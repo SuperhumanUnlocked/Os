@@ -1,0 +1,177 @@
+2025-10-06 07:48:05,394 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 07:48:05,394 INFO [33mPress CTRL+C to quit[0m
+2025-10-06 07:58:13,498 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 07:58:13,498 INFO [33mPress CTRL+C to quit[0m
+2025-10-06 08:04:21,748 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 08:04:21,748 INFO [33mPress CTRL+C to quit[0m
+2025-10-06 08:11:43,191 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 08:11:43,191 INFO [33mPress CTRL+C to quit[0m
+2025-10-06 08:12:05,466 INFO 127.0.0.1 - - [06/Oct/2025 08:12:05] "GET /health HTTP/1.1" 200 -
+2025-10-06 08:13:36,456 ERROR Exception on /query [POST]
+Traceback (most recent call last):
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "D:\ai\cordis\api\cordis_service.py", line 32, in query
+    logfile = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "logs", "api.log"))
+              ^^^^^^^^^^^^^^^
+  File "D:\ai\cordis\api\cordis_service.py", line 13, in handle_query
+    try:
+    
+NameError: name 'e' is not defined
+2025-10-06 08:13:36,493 INFO 127.0.0.1 - - [06/Oct/2025 08:13:36] "[35m[1mPOST /query HTTP/1.1[0m" 500 -
+orchestrator import failed: cannot import name 'handle_query' from 'planner.query_orchestrator' (D:\ai\cordis\planner\query_orchestrator.py)
+Traceback (most recent call last):
+  File "D:\ai\cordis\api\cordis_service.py", line 14, in <module>
+    from planner.query_orchestrator import handle_query
+ImportError: cannot import name 'handle_query' from 'planner.query_orchestrator' (D:\ai\cordis\planner\query_orchestrator.py)
+
+2025-10-06 08:14:04,238 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 08:14:04,238 INFO [33mPress CTRL+C to quit[0m
+2025-10-06 08:14:14,724 ERROR Exception on /query [POST]
+Traceback (most recent call last):
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "D:\ai\cordis\api\cordis_service.py", line 45, in query
+    res = handle_query(q)
+  File "D:\ai\cordis\api\cordis_service.py", line 26, in handle_query
+    return {"status":"miss","answer":None,"node_id":None,"from":"miss","error":str(e)}
+                                                                                   ^
+NameError: name 'e' is not defined
+2025-10-06 08:14:14,727 INFO 127.0.0.1 - - [06/Oct/2025 08:14:14] "[35m[1mPOST /query HTTP/1.1[0m" 500 -
+2025-10-06 08:21:17,758 INFO 127.0.0.1 - - [06/Oct/2025 08:21:17] "GET /health HTTP/1.1" 200 -
+2025-10-06 08:21:26,384 ERROR Exception on /query [POST]
+Traceback (most recent call last):
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+  File "D:\python\python313\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "D:\ai\cordis\api\cordis_service.py", line 45, in query
+    res = handle_query(q)
+  File "D:\ai\cordis\api\cordis_service.py", line 26, in handle_query
+    return {"status":"miss","answer":None,"node_id":None,"from":"miss","error":str(e)}
+                                                                                   ^
+NameError: name 'e' is not defined
+2025-10-06 08:21:26,385 INFO 127.0.0.1 - - [06/Oct/2025 08:21:26] "[35m[1mPOST /query HTTP/1.1[0m" 500 -
+orchestrator import failed: cannot import name 'handle_query' from 'planner.query_orchestrator' (D:\ai\cordis\planner\query_orchestrator.py)
+Traceback (most recent call last):
+  File "D:\ai\cordis\api\cordis_service.py", line 19, in <module>
+    from planner.query_orchestrator import handle_query  # must exist
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ImportError: cannot import name 'handle_query' from 'planner.query_orchestrator' (D:\ai\cordis\planner\query_orchestrator.py)
+
+2025-10-06 08:42:08,267 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 08:42:08,267 INFO [33mPress CTRL+C to quit[0m
+orchestrator import failed: cannot import name 'handle_query' from 'planner.query_orchestrator' (D:\ai\cordis\planner\query_orchestrator.py)
+Traceback (most recent call last):
+  File "D:\ai\cordis\api\cordis_service.py", line 19, in <module>
+    from planner.query_orchestrator import handle_query  # must exist
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ImportError: cannot import name 'handle_query' from 'planner.query_orchestrator' (D:\ai\cordis\planner\query_orchestrator.py)
+
+2025-10-06 08:51:32,470 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 08:51:32,470 INFO [33mPress CTRL+C to quit[0m
+2025-10-06 09:33:19,916 INFO 127.0.0.1 - - [06/Oct/2025 09:33:19] "GET /health HTTP/1.1" 200 -
+2025-10-06 09:33:31,789 INFO query='What is Gematrie?' -> error
+2025-10-06 09:33:31,790 INFO 127.0.0.1 - - [06/Oct/2025 09:33:31] "POST /query HTTP/1.1" 200 -
+2025-10-06 10:44:04,552 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 10:44:04,552 INFO [33mPress CTRL+C to quit[0m
+2025-10-06 10:44:19,923 INFO 127.0.0.1 - - [06/Oct/2025 10:44:19] "GET /health HTTP/1.1" 200 -
+2025-10-06 10:44:37,223 ERROR query failed
+Traceback (most recent call last):
+  File "D:\ai\cordis\api\cordis_service.py", line 49, in query
+    res = handle_query(q)
+  File "D:\ai\cordis\planner\query_orchestrator.py", line 30, in handle_query
+    row = con.execute(
+          ~~~~~~~~~~~^
+        """
+        ^^^
+    ...<5 lines>...
+        (f"%{q}%",),
+        ^^^^^^^^^^^^
+    ).fetchone()
+    ^
+sqlite3.OperationalError: no such column: question
+2025-10-06 10:44:37,227 INFO 127.0.0.1 - - [06/Oct/2025 10:44:37] "[35m[1mPOST /query HTTP/1.1[0m" 500 -
+2025-10-06 11:01:17,372 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 11:01:17,373 INFO [33mPress CTRL+C to quit[0m
+2025-10-06 11:01:17,385 INFO  * Restarting with stat
+2025-10-06 11:01:17,620 WARNING  * Debugger is active!
+2025-10-06 11:01:17,637 INFO  * Debugger PIN: 114-826-054
+2025-10-06 11:01:32,989 INFO 127.0.0.1 - - [06/Oct/2025 11:01:32] "GET /health HTTP/1.1" 200 -
+2025-10-06 11:01:49,106 INFO Query: What is Gematrie? -> miss
+2025-10-06 11:01:49,106 INFO 127.0.0.1 - - [06/Oct/2025 11:01:49] "POST /query HTTP/1.1" 200 -
+2025-10-06 11:03:40,600 INFO Query: Gematrie -> cache
+2025-10-06 11:03:40,601 INFO 127.0.0.1 - - [06/Oct/2025 11:03:40] "POST /query HTTP/1.1" 200 -
+2025-10-06 11:18:32,373 INFO  * Detected change in 'D:\\ai\\cordis\\src\\knowledge_node.py', reloading
+2025-10-06 11:18:32,451 INFO  * Restarting with stat
+2025-10-06 11:18:32,724 WARNING  * Debugger is active!
+2025-10-06 11:18:32,727 INFO  * Debugger PIN: 114-826-054
+2025-10-06 11:19:51,703 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 11:19:51,703 INFO [33mPress CTRL+C to quit[0m
+2025-10-06 11:19:51,704 INFO  * Restarting with stat
+2025-10-06 11:19:51,912 WARNING  * Debugger is active!
+2025-10-06 11:19:51,914 INFO  * Debugger PIN: 114-826-054
+2025-10-06 11:20:06,073 INFO Query: What is Gematrie? -> miss
+2025-10-06 11:20:06,074 INFO 127.0.0.1 - - [06/Oct/2025 11:20:06] "POST /query HTTP/1.1" 200 -
+2025-10-06 11:24:08,001 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 11:24:08,001 INFO [33mPress CTRL+C to quit[0m
+2025-10-06 11:24:08,002 INFO  * Restarting with stat
+2025-10-06 11:24:08,214 WARNING  * Debugger is active!
+2025-10-06 11:24:08,216 INFO  * Debugger PIN: 114-826-054
+2025-10-06 11:24:16,498 INFO Query: What is Gematrie? -> miss
+2025-10-06 11:24:16,498 INFO 127.0.0.1 - - [06/Oct/2025 11:24:16] "POST /query HTTP/1.1" 200 -
+2025-10-06 11:44:39,775 INFO [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-06 11:44:39,775 INFO [33mPress CTRL+C to quit[0m
+2025-10-06 11:44:39,776 INFO  * Restarting with stat
+2025-10-06 11:44:39,988 WARNING  * Debugger is active!
+2025-10-06 11:44:39,990 INFO  * Debugger PIN: 114-826-054
+2025-10-06 11:44:50,977 INFO Query: Gematrie -> cache
+2025-10-06 11:44:50,978 INFO 127.0.0.1 - - [06/Oct/2025 11:44:50] "POST /query HTTP/1.1" 200 -
+2025-10-07 10:03:48,985 - __main__ - INFO - Starting CORDIS API Service (Phase 2)...
+2025-10-07 10:03:48,995 - __main__ - INFO - Listening on http://127.0.0.1:8081
+2025-10-07 10:03:49,251 - werkzeug - INFO - [31m[1mWARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.[0m
+ * Running on http://127.0.0.1:8081
+2025-10-07 10:03:49,252 - werkzeug - INFO - [33mPress CTRL+C to quit[0m
+2025-10-07 10:03:49,256 - werkzeug - INFO -  * Restarting with stat
+2025-10-07 10:03:49,548 - __main__ - INFO - Starting CORDIS API Service (Phase 2)...
+2025-10-07 10:03:49,548 - __main__ - INFO - Listening on http://127.0.0.1:8081
+2025-10-07 10:03:49,561 - werkzeug - WARNING -  * Debugger is active!
+2025-10-07 10:03:49,563 - werkzeug - INFO -  * Debugger PIN: 114-826-054
+2025-10-07 10:04:44,938 - __main__ - INFO - Query received: 'Gematrie'
+2025-10-07 10:04:44,940 - __main__ - INFO - Query result: ok, from: cache
+2025-10-07 10:04:44,962 - werkzeug - INFO - 127.0.0.1 - - [07/Oct/2025 10:04:44] "POST /query HTTP/1.1" 200 -
+2025-10-07 10:05:04,524 - werkzeug - INFO - 127.0.0.1 - - [07/Oct/2025 10:05:04] "GET /stats HTTP/1.1" 200 -
+2025-10-07 10:05:23,045 - __main__ - INFO - Query received: 'What is Quantum Physics?'
+2025-10-07 10:05:23,046 - __main__ - INFO - Query result: ok, from: miss
+2025-10-07 10:05:23,047 - werkzeug - INFO - 127.0.0.1 - - [07/Oct/2025 10:05:23] "POST /query HTTP/1.1" 200 -
