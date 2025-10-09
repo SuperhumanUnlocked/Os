@@ -1,0 +1,90 @@
+# Gepetto .gitignore
+# Created: 2025-10-09
+
+# ============================================
+# Ollama Models (12+ GB - re-downloadable)
+# ============================================
+models/
+*.gguf
+*.bin
+*.safetensors
+
+# ============================================
+# Python
+# ============================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+.venv
+
+# ============================================
+# RAG Theater (deprecated)
+# ============================================
+rag_theater/cache/
+rag_theater/app/__pycache__/
+rag_theater/app/chroma/
+rag_theater/data/chunks/
+rag_theater/data/stage/
+
+# ============================================
+# Logs & Temp
+# ============================================
+logs/
+*.log
+*.tmp
+*.temp
+*.bak
+
+# ============================================
+# Workspace Outputs (large test files)
+# ============================================
+workspace/*.txt
+workspace/*.jsonl
+
+# ============================================
+# CORDIS Data (SQLite DB - in Google Drive)
+# ============================================
+CORDIS/data/cordis.db
+CORDIS/data/cordis.db-*
+CORDIS/data/logs/
+CORDIS/data/sources/*.txt
+
+# ============================================
+# Cache & Temp
+# ============================================
+cache/
+*.cache
+
+# ============================================
+# OS Files
+# ============================================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ============================================
+# Node/NPM
+# ============================================
+node_modules/
+package-lock.json
+
+# ============================================
+# IDE
+# ============================================
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ============================================
+# Secrets (NEVER commit!)
+# ============================================
+.env
+*.key
+*_secret.*
+*_token.*
