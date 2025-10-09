@@ -15,13 +15,30 @@ Gepetto is a local-first AI development environment combining human expertise, A
 
 ## 🏗️ Architecture Stack
 
-### **AI Layer**
-| Component | Purpose | Location |
-|-----------|---------|----------|
-| **Claude Desktop** (Anthropic) | Queens - Orchestration, high-level reasoning | Cloud + Local MCP |
-| **Ollama** (Local) | Worker Bees - Fast drafting, specialized tasks | Local (`models/`) |
-| - Qwen 2.5 7B-Instruct | Fast text generation (4.7 GB) | Excluded from Git |
-| - Llama 3.2 Vision 11B | Vision + editorial review (7.8 GB) | Excluded from Git |
+### **AI Collaboration Strategy**
+
+**Queens Layer (Orchestration & Strategy):**
+
+| Queen | Role | Strengths | Limitations |
+|-------|------|-----------|-------------|
+| **Claude Desktop** (Anthropic) | Primary Executor + Co-Architect | MCP integration, direct filesystem/git access, precision, code implementation | Token limits (~190k/session), chat limits |
+| **ChatGPT** (OpenAI) | Co-Architect + Strategic Planner | Workflow design, architecture decisions, strategic planning, high capacity | No direct MCP access |
+| **Gemini** (Google) | Emerging Third Perspective | Alternative viewpoints, brainstorming, learning, backup capacity | Still being integrated |
+
+**Worker Bees Layer (Execution):**
+
+| Component | Purpose | Size | Location |
+|-----------|---------|------|----------|
+| **Ollama** (Local Runtime) | Fast, specialized tasks | - | Local (`models/`) |
+| - Qwen 2.5 7B-Instruct | Fast text generation, drafting | 4.7 GB | Excluded from Git |
+| - Llama 3.2 Vision 11B | Vision + editorial review | 7.8 GB | Excluded from Git |
+
+**Multi-AI Orchestration Note:**  
+Developer velocity exceeds single AI capacity limits. The Queens collaborate in rotation:
+- **Claude** handles technical implementation with MCP access until token limits
+- **ChatGPT** manages strategic planning and provides overflow capacity
+- **Gemini** offers alternative perspectives and backup capacity
+- This multi-AI approach enables continuous high-velocity development
 
 ### **Development Tools**
 | Tool | Purpose | Configuration |
