@@ -140,9 +140,10 @@ Knowledge must be temporal, dialectical, structural, consolidated, tested, and n
 
 ## References
 
-- `CORDIS Phase 3 - Evidence Gate Planning.md` - Implementation planning
-- `CORDIS - Handover_Document.md` - System handover specifications
-- ILE v2.1 Concept (Notion, 18 modules) - Full architecture blueprint
+- [`CORDIS_ILE_v2.1_Complete.md`](CORDIS_ILE_v2.1_Complete.md) - Complete 18-module architecture (rescued from Notion)
+- [`CORDIS_ILE_v2.1_Notion_Archive.md`](CORDIS_ILE_v2.1_Notion_Archive.md) - Full Notion export archive
+- [`CORDIS Phase 3 - Evidence Gate Planning.md`](CORDIS%20Phase%203%20-%20Evidence%20Gate%20Planning.md) - Implementation planning
+- [`CORDIS - Handover_Document.md`](CORDIS%20-%20Handover_Document.md) - System handover specifications
 
 ---
 
