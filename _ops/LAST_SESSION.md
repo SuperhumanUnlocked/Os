@@ -1,12 +1,14 @@
 # Gepetto Session Handover
-**Ended:** 2025-10-10 16:30 (approx)
-**Duration:** ~2 hours  
-**Phase:** Documentation Consolidation + Handover System Implementation
+**Ended:** 2025-10-10 18:45 (approx)
+**Duration:** ~4 hours (2 sessions)  
+**Phase:** Documentation Consolidation + CORDIS Architecture Rescue
 **Branch:** master (clean)
 
 ---
 
 ## What We Did
+
+### Session 1 (Morning): Handover System + CORDIS Philosophy
 
 1. **Discovered CORDIS Definition Loss**
    - ChatGPT deleted fundamental CORDIS philosophy from docs
@@ -16,7 +18,7 @@
 2. **Clarified Project Status**
    - RAG implementation completely skipped (August cognitive overload)
    - Direct jump to CORDIS/ILE v2.1 development
-   - 18-module concept in Notion (needs revision → Phase 2 blueprint)
+   - 18-module concept was ONLY in Notion (critical single point of failure)
    - Practical approach: fine-tuning during implementation
 
 3. **Implemented Hybrid Handover System**
@@ -25,47 +27,108 @@
    - Auto-resume with "opening" command
    - ChatGPT-ready Quick Context section
 
-4. **Improved Security Architecture** (from earlier in full chat)
-   - MCP security tracking files added
-   - Helper scripts for MCP commits
+4. **Rescued CORDIS Philosophy** ✅
+   - Created `CORDIS/CORDIS_Philosophy.md` with complete foundation
+   - Updated `GEPETTO_MASTER.md` with CORDIS link
+   - Added high-level CORDIS section in main README
+   - Preserved all 6 core principles and original roadmap
 
-5. **Documentation Consolidation (Phase 1)**
-   - Created docs/README.md as navigation hub
-   - Deprecated environment-overview.md (warning banner added)
-   - Established single sources for Phase 2 migration
-   - Zero-migration approach (low risk)
+### Session 2 (Afternoon): ILE v2.1 Architecture Rescue
+
+5. **CRITICAL: Rescued ILE v2.1 from Notion** ✅
+   - Identified single point of failure: 18-module specification ONLY in Notion
+   - Created `CORDIS/CORDIS_ILE_v2.1_Complete.md` (structured navigation)
+   - Created `CORDIS/CORDIS_ILE_v2.1_Notion_Archive.md` (full preservation)
+   - Complete RKI evaluation framework now in Git
+   - All 14 modules (18 original, consolidated) preserved
+   - ~150KB of critical architecture documentation secured
+
+6. **Updated Documentation Links**
+   - CORDIS_Philosophy.md now references ILE v2.1 spec
+   - Cross-referenced all CORDIS documentation
+   - Improved navigation across all docs
 
 ---
 
 ## Git Commits (Today)
 
+**Session 1 (Morning):**
 ```
+765d1c4 - docs(cordis): rescue CORDIS philosophy and implement handover system
 a521a91 - feat(ops): implement hybrid chat handover system
 585b72a - ops: add helper script for MCP commits
 791229e - ops: add MCP security tracking files
 946a651 - docs: Phase 1 documentation consolidation (cleanup)
 ```
 
-**Repository Status:** Clean (all changes committed)
+**Session 2 (Afternoon):**
+```
+3bee9a3 - feat(cordis): rescue ILE v2.1 complete specification from Notion
+```
+
+**Repository Status:** Clean (all changes committed) ✅  
+**Total Commits Today:** 6
+
+---
+
+## What We Rescued
+
+### CORDIS Philosophy Document
+- **Location:** `CORDIS/CORDIS_Philosophy.md`
+- **Content:** 6 core principles, original roadmap, current status
+- **Why:** ChatGPT had deleted this from docs
+- **Impact:** Foundation for all CORDIS development
+
+### ILE v2.1 Complete Specification  
+- **Location:** `CORDIS/CORDIS_ILE_v2.1_Complete.md`
+- **Content:** 14 modules (18 original)
+- **Size:** ~150KB
+- **Why:** Was ONLY in Notion (critical single point of failure)
+- **Impact:** Complete blueprint for Phase 2+ implementation
+
+**Modules Preserved:**
+1. Header & Version Metadata
+2. Executive Abstract (RKI framework)
+3. Philosophical Foundation (epistemic shift)
+4. Evaluation Architecture (6-layer pipeline)
+5. Process Flow & Lifecycle Integration
+6. Meta-Dependencies & System Interfaces
+7. Transparency & Provenance System (TPS)
+8. Resonance Matrix & Cross-Domain Calibration
+9. Dialectical Engine & Synthesis Mechanism
+10. Node Lifecycle & Metabolic Dynamics
+11. Governance Layer & System Reflection Cycle
+12. (Merged into Module 7)
+13. Interface & External Connectors
+14. Interface & External Connectors (IEC)
+
+**Key Concepts Now Preserved:**
+- RKI Score Formula: `RKI = Transparency × (0.70 × InnerLogic + 0.20 × Resonance)`
+- Node Lifecycle States (Active, Dialectical, Synthesis, Provisional, Quarantine, Decay)
+- Six Core Principles (Temporal, Dialectical, Structural, Consolidated, Tested, Networked)
+- Complete evaluation pipeline (Formal → Semantic → Emergence → Dialectical → Resonance → Transparency)
 
 ---
 
 ## Next Steps
 
-1. **Rescue CORDIS Philosophy**
-   - Create `_docs/CORDIS/CORDIS_Philosophy.md` with original definition
-   - Update `GEPETTO_MASTER.md` with CORDIS link
-   - Add high-level CORDIS mention in main README
-
-2. **Test Handover System**
-   - Test "opening" command in next session
-   - Verify ChatGPT can use Quick Context
+### Immediate (Next Session):
+1. **Test Handover System**
+   - Use "opening" command to verify auto-resume
+   - Confirm ChatGPT can use Quick Context
    - Iterate based on real-world usage
 
-3. **CORDIS Phase 3 Planning**
-   - Review `CORDIS/CORDIS Phase 3 - Evidence Gate Planning.md`
-   - Align with ILE v2.1 concept (18 modules in Notion)
-   - Determine concrete implementation steps
+2. **Begin Phase 2 Planning**
+   - Review Evidence Gate requirements
+   - Map ILE v2.1 modules to implementation sequence
+   - Identify MVP features for initial buildout
+
+### Short-term (This Week):
+3. **CORDIS Phase 2 Implementation Planning**
+   - Define Evidence Gate MVP (basic tier validation)
+   - Design Node Manager (JSON storage for Knowledge Nodes)
+   - Specify ILE Core evaluation pipeline
+   - Plan Transparency Ledger basics
 
 4. **Documentation Phase 2** (after CORDIS Phase 3)
    - Migrate content to single sources
@@ -74,12 +137,19 @@ a521a91 - feat(ops): implement hybrid chat handover system
 
 ---
 
-## Files to Review
+## Files to Review (Next Session)
 
+**Critical CORDIS Documentation:**
+- `CORDIS/CORDIS_Philosophy.md` ✅ (foundation)
+- `CORDIS/CORDIS_ILE_v2.1_Complete.md` ✅ (complete spec)
+- `CORDIS/CORDIS_ILE_v2.1_Notion_Archive.md` ✅ (archive)
+- `CORDIS/CORDIS Phase 3 - Evidence Gate Planning.md` (implementation roadmap)
+
+**System Documentation:**
 - `_ops/LAST_SESSION.md` (this file)
-- `CORDIS/CORDIS Phase 3 - Evidence Gate Planning.md`
-- `docs/README.md` (new navigation hub)
-- `GEPETTO_MASTER.md` (needs CORDIS section)
+- `docs/README.md` (navigation hub)
+- `GEPETTO_MASTER.md` (updated with CORDIS links)
+- `README.md` (now has CORDIS summary)
 
 ---
 
@@ -88,26 +158,36 @@ a521a91 - feat(ops): implement hybrid chat handover system
 **Copy-Paste Ready:**
 
 ```
-Project Gepetto session ended 2025-10-10. Main achievements:
+Project Gepetto session ended 2025-10-10 18:45. Major achievements:
 
-1. Discovered ChatGPT had deleted CORDIS philosophy from docs. CORDIS (COherent Relational Dialectical Integrated System) is the core knowledge architecture - not traditional RAG. It's temporal, dialectical, structural, consolidated, tested, and networked.
+1. CRITICAL RESCUE: Migrated complete CORDIS/ILE v2.1 specification (18 modules, ~150KB) 
+   from Notion to Git repository. This was a single point of failure - now preserved with 
+   version control and backup redundancy.
 
-2. Clarified project status: RAG implementation was completely skipped. Now working directly on CORDIS/ILE v2.1 (18-module concept). Practical approach: fine-tuning during implementation.
+2. CORDIS Philosophy rescued and documented:
+   - 6 core principles: Temporal, Dialectical, Structural, Consolidated, Tested, Networked
+   - Original 3-stage roadmap (now skipped to Stage 3: Full CORDIS)
+   - Complete RKI evaluation framework preserved
+   
+3. Project Status: RAG skipped → Direct to CORDIS/ILE v2.1 (18-module architecture)
+   - Phase 1 (Foundation): ✅ Complete
+   - Phase 2 (MVC): 🔨 Next - Evidence Gate, ILE Core, Node Manager
+   - Practical approach: fine-tuning during implementation
 
-3. Implemented single-file handover system (_ops/LAST_SESSION.md) with auto-analyze on "closing" and auto-resume on "opening" commands. Replaces 3-file manual workflow.
+4. Handover system implemented: Single-file _ops/LAST_SESSION.md with "opening"/"closing" 
+   commands for session continuity.
 
-4. Completed Documentation Phase 1: Created navigation hub, deprecated redundancies, established single sources for Phase 2 migration.
+5. Documentation consolidated: CORDIS philosophy + ILE v2.1 spec + navigation updated 
+   across GEPETTO_MASTER.md, README.md, and CORDIS docs.
 
-Next: Rescue CORDIS philosophy into docs, test handover system, continue CORDIS Phase 3 (Evidence Gate).
-
-Repository clean, 4 commits today.
+Repository clean, 6 commits today. Ready for Phase 2 implementation planning.
 ```
 
 ---
 
 ## Full Details
 
-### CORDIS Philosophy (Original Definition)
+### CORDIS Philosophy (Rescued)
 
 **CORDIS = COherent Relational Dialectical Integrated System**
 
@@ -126,27 +206,59 @@ CORDIS is the envisioned heart of Project Gepetto's knowledge management. Unlike
 - Stage 2: Hybrid (RAG + CORDIS)
 - Stage 3: Full CORDIS ← **Current Target**
 
-**Current Status:**
-- Grobdefinition complete (18 modules in Notion)
-- Needs revision → Blaupause for Phase 2
-- Practical fine-tuning during implementation
+### ILE v2.1 Architecture (Rescued from Notion)
+
+**RKI Score Formula:**
+```
+RKI = Transparency × (0.70 × InnerLogic + 0.20 × Resonance)
+
+Where:
+- InnerLogic = 0.20×Formal + 0.25×Semantic + 0.25×Emergence + 0.30×Dialectical
+- Resonance = 0.5×Physical + 0.3×Symbolic + 0.2×Cognitive
+- Transparency = Multiplicative gate (opacity = disqualification)
+```
+
+**Node Lifecycle States:**
+- **Active** - RKI ≥ 0.70, structurally sound
+- **Dialectical** - Paired with antithesis for stress testing
+- **Synthesis** - Emergent from reconciled contradiction
+- **Provisional** - Valid but low transparency (< 0.6)
+- **Quarantine** - Structural failure (RKI < 0.5)
+- **Decay** - TTL expired or relevance dropped
+
+**Implementation Phases:**
+- Phase 1 (Foundation): ✅ Philosophy + Architecture defined
+- Phase 2 (MVC): 🔨 Evidence Gate, ILE Core, Node Manager, Basic lifecycle
+- Phase 3 (Enhancement): ⏸️ Transparency Ledger, Resonance Matrix, Dialectical Engine
+- Phase 4 (Sophistication): ⏸️ Full governance, System Reflection Cycle, Advanced interfaces
 
 ### Session Context
 
-**Session Type:** Documentation + Architecture Planning  
-**Cognitive Load:** Medium  
+**Session Type:** Critical Documentation Rescue + Architecture Preservation  
+**Cognitive Load:** Medium → High (large document migration)  
 **Blockers:** None  
-**Flow State:** High (consolidation work completed efficiently)
+**Flow State:** High (efficient rescue operation)
 
 **Key Decisions:**
-- Single-file handover system > multi-file complexity
-- CORDIS philosophy must be rescued into docs
-- Phase 2 docs migration postponed until after CORDIS Phase 3
+- Immediate migration from Notion to Git (prevented data loss)
+- Dual file structure: Complete spec + Archive reference
+- Updated all cross-references for navigation
+- Preserved complete original content without modification
 
-**Challenges:**
-- ChatGPT's destructive edits highlighted need for version control
-- Balancing documentation completeness vs. implementation progress
+**Risks Mitigated:**
+- ✅ Notion single point of failure eliminated
+- ✅ No version control → Git history established
+- ✅ Limited AI access → Full repository accessibility
+- ✅ Potential data loss → Backup redundancy created
+
+**Impact:**
+- **Critical:** 18-module architecture now safe and versioned
+- **Foundation:** Phase 2 implementation can proceed with confidence
+- **Collaboration:** All AIs can access complete specification
+- **Knowledge:** No dependency on external platforms for core architecture
 
 ---
 
-**Status:** Ready for next session 🚀
+**Status:** Ready for Phase 2 planning 🚀  
+**Critical Achievement:** Single point of failure eliminated ✅  
+**Next Session Focus:** Evidence Gate MVP + ILE Core planning
