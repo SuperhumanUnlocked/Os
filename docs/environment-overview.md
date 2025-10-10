@@ -1,3 +1,16 @@
+> ⚠️ **DEPRECATED** (2025-10-10)
+> 
+> This document is no longer maintained and contains redundant information.
+> 
+> **Please use instead:**
+> - System Architecture → [02_ARCHITECTURE.md](02_ARCHITECTURE.md) *(to be created)*
+> - Daily Operations → [04_OPERATIONS.md](04_OPERATIONS.md) *(=operating-manual.md renamed)*
+> - Quick Start → [README.md](README.md) *(to be created)*
+>
+> This file is kept for historical reference only.
+
+---
+
 # Gepetto Development Environment
 
 **Version:** 0.3.0  
