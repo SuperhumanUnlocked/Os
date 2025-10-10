@@ -467,6 +467,11 @@ Log every request: `timestamp, session_id, trust_level, op, path, bytes, sha256,
 
 # PART III: KNOWLEDGE MANAGEMENT (CORDIS)
 
+> **📖 For the complete CORDIS Philosophy and foundational principles, see:**  
+> **[`CORDIS/CORDIS_Philosophy.md`](CORDIS/CORDIS_Philosophy.md)**
+
+---
+
 ## 14. CORDIS Purpose & First Principles
 
 **CORDIS** = COherent Relational Dialectical Integrated System

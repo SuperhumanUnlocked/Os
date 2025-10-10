@@ -58,6 +58,20 @@ User ↔ Queens (Claude/ChatGPT/Gemini)
    Knowledge (CORDIS) + Outputs
 ```
 
+### What is CORDIS?
+
+**CORDIS** (COherent Relational Dialectical Integrated System) is Gepetto's knowledge management core - treating knowledge as a **living organism** rather than accumulated data.
+
+**Six Core Principles:**
+1. **Temporal** - Knowledge expires (decay enforces renewal)
+2. **Dialectical** - Every node holds thesis + antithesis
+3. **Structural** - Quality = coherence, not ideology
+4. **Consolidated** - Max 3 versions (evolution, not proliferation)
+5. **Tested** - Automated stress tests (Challenge Source/Knot)
+6. **Networked** - Changes propagate across graph
+
+**See:** [`CORDIS/CORDIS_Philosophy.md`](CORDIS/CORDIS_Philosophy.md) for complete philosophy.
+
 ### Current Status
 
 **Production (✅ Working):**
