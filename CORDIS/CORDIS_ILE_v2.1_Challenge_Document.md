@@ -52,9 +52,21 @@ Phase 7: Governance & System Reflection
 - System resources wasted on obvious spam
 - Rate limiting alone insufficient
 
-**Defense:** [TO BE FILLED]
+**Defense:** ✅ **ADDRESSED via P1 - Spam/Flooding Mitigation**
 
-**Resolution:** [TO BE FILLED]
+**Mitigations Implemented:**
+1. **Submitter Roles (T1-T5):** Only T2+ can submit to pipeline intake
+2. **Intake Queue:** Per-identity rate limits + CAPTCHA/Proof-of-Work
+3. **Pre-gate Heuristics:** URL/MIME allowlist + size caps + MIME sniffing
+
+**Design Philosophy:** CORDIS is *curated*, not "everything goes in"
+
+**Resolution:** ✅ **MITIGATED** - Multi-layer filtering before Evidence Gate
+
+**Implementation Notes:**
+- Intake policy defined in YAML (roles, quotas, limits)
+- Rate limiting is token-based per identity
+- Pre-validation saves Evidence Gate resources
 
 ---
 
@@ -67,9 +79,20 @@ Phase 7: Governance & System Reflection
 - No differentiation between consumption and contribution
 - Same pipeline for fundamentally different intents
 
-**Defense:** [TO BE FILLED]
+**Defense:** ⚠️ **PARTIALLY ADDRESSED** - Needs explicit classification
 
-**Resolution:** [TO BE FILLED]
+**Current Status:** Not explicitly handled in P1-P16
+
+**Proposed Solution:**
+- Input type tagging: QUERY | CONTRIBUTION | CHALLENGE | META
+- Different processing paths per type
+- Queries bypass some validation layers
+
+**Resolution:** ⏸️ **OPEN** - Requires design decision
+
+**Implementation Notes:**
+- Could be added as Phase 0.5 (Intent Classification)
+- Affects routing to Evidence Gate vs. direct retrieval
 
 ---
 
@@ -82,9 +105,24 @@ Phase 7: Governance & System Reflection
 - Whitelist curation is bottleneck
 - Breakthrough research from unknown institution gets rejected
 
-**Defense:** [TO BE FILLED]
+**Defense:** ✅ **ADDRESSED via P3 - Domain-Whitelist Stagnation Mitigation**
 
-**Resolution:** [TO BE FILLED]
+**Mitigations Implemented:**
+1. **Two-List Regime:**
+   - *Core Allowlist* (stable, trusted)
+   - *Discovery List* (probation, stricter limits)
+2. **Promotion Policy:** Domains promoted via performance & audit metrics
+   - False positive/negative rates
+   - Uptime & TLS security
+   - Provenance verification
+3. **Sunset Mechanism:** Inactive/suspicious domains auto-degrade
+
+**Resolution:** ✅ **SOLVED** - Dynamic domain management with promotion path
+
+**Implementation Notes:**
+- Discovery list allows new sources with monitoring
+- Performance metrics determine promotion
+- Automatic degradation prevents decay
 
 ---
 
@@ -100,9 +138,26 @@ Phase 7: Governance & System Reflection
 - Metadata often incomplete or misleading
 - Malicious actors can fake tier indicators
 
-**Defense:** [TO BE FILLED]
+**Defense:** ✅ **ADDRESSED via P2 - Tier-Klassifikation unsicher**
 
-**Resolution:** [TO BE FILLED]
+**Mitigations Implemented:**
+1. **Hybrid Classification:**
+   - DOI resolver (Crossref/Handles)
+   - Domain metadata analysis
+   - **Manual override** via steward review
+2. **Confidence Scoring:**
+   - Each tier assignment has confidence score
+   - Low-confidence → **PROVISIONAL** state (not ACTIVE)
+3. **Multi-signal Detection:**
+   - Not just domain or DOI alone
+   - Combining multiple heuristics reduces gaming
+
+**Resolution:** ✅ **MITIGATED** - Hybrid approach with human oversight
+
+**Implementation Notes:**
+- Tier detection is probabilistic, not deterministic
+- Low-confidence sources enter probationary state
+- Stewards can override automatic classification
 
 ---
 
@@ -115,9 +170,26 @@ Phase 7: Governance & System Reflection
 - Tier 1 "official document" that's propaganda  
 - Tier 2 peer-reviewed paper with p-hacked results
 
-**Defense:** [TO BE FILLED]
+**Defense:** ✅ **ACKNOWLEDGED** - Tier is input filter, not quality verdict
 
-**Resolution:** [TO BE FILLED]
+**Design Philosophy:**
+- Evidence Gate checks **provenance**, not **correctness**
+- Quality evaluation happens in ILE Layers 1-6
+- Tier affects **weight**, not **acceptance**
+
+**Key Insight:** 
+- Tier 1 propaganda still enters system
+- BUT: Gets low Transparency score in Layer 6
+- AND: Fails Coherence in Layer 1
+- Tier 3 brilliant blog enters with lower weight
+- BUT: Can score high on Semantic Depth & Emergence
+
+**Resolution:** ✅ **FEATURE, NOT BUG** - Separation of concerns
+
+**Implementation Notes:**
+- Tier determines starting weight, not final RKI
+- ILE layers provide quality filtering
+- System can discover high-quality low-tier sources
 
 ---
 
@@ -132,9 +204,30 @@ Phase 7: Governance & System Reflection
 - Independent researchers excluded
 - Non-traditional knowledge sources blocked
 
-**Defense:** [TO BE FILLED]
+**Defense:** ✅ **ADDRESSED via P3 - Domain Management + P4 - Rate Limits**
 
-**Resolution:** [TO BE FILLED]
+**Mitigations Implemented:**
+1. **Two-List System:**
+   - Core allowlist (stable, trusted)
+   - Discovery list (probation, monitored)
+2. **Promotion Mechanism:**
+   - Domains promoted via performance metrics
+   - Prevents Western/English bias through data-driven promotion
+3. **Manual Override:**
+   - Stewards can add exceptional sources
+   - Appeals process for rejected domains
+
+**Bias Mitigation:**
+- Discovery list allows non-traditional sources
+- Performance metrics are language-agnostic
+- Sunset mechanism removes inactive domains regardless of origin
+
+**Resolution:** ✅ **MITIGATED** - Dynamic, performance-based management
+
+**Implementation Notes:**
+- Whitelist is not static
+- Discovery list provides entry path
+- Appeals workflow for edge cases
 
 ---
 
@@ -147,9 +240,33 @@ Phase 7: Governance & System Reflection
 - Too high: Doesn't prevent spam
 - Easily circumvented (distributed sources, IP rotation)
 
-**Defense:** [TO BE FILLED]
+**Defense:** ✅ **ADDRESSED via P4 - Rate Limits richtig wählen**
 
-**Resolution:** [TO BE FILLED]
+**Mitigations Implemented:**
+1. **Token-Based System:**
+   - Per-identity quotas (not just IP)
+   - Per-domain quotas
+2. **Burst + Refill:**
+   - Allows legitimate bulk imports
+   - Prevents sustained flooding
+3. **Backoff on Errors:**
+   - Gate failures trigger cooldown
+   - Prevents retry storms
+4. **Role-Based Quotas:**
+   - Privileged roles get higher limits
+   - T2+ submitters have elevated quotas
+
+**Anti-Circumvention:**
+- Identity-based (not just IP) prevents VPN/proxy gaming
+- Proof-of-Work for suspicious patterns
+- CAPTCHA for burst violations
+
+**Resolution:** ✅ **MITIGATED** - Multi-layered rate limiting
+
+**Implementation Notes:**
+- Tuning via monitoring false positives/negatives
+- Different limits per role/domain
+- Adaptive backoff prevents abuse
 
 ---
 
@@ -163,9 +280,29 @@ Phase 7: Governance & System Reflection
 - No feedback loop for improvement
 - Users don't know why content was rejected
 
-**Defense:** [TO BE FILLED]
+**Defense:** ✅ **ADDRESSED via P5 - Quarantine-Handling**
 
-**Resolution:** [TO BE FILLED]
+**Mitigations Implemented:**
+1. **Retention + Review Queue:**
+   - All quarantined content is logged
+   - Reviewable by stewards
+2. **Appeal Workflow:**
+   - Submitters can appeal rejections
+   - Gate logs with appeal endpoint
+3. **Hashing + Logging:**
+   - Content is hashed and logged, not deleted
+   - False negatives can be promoted
+4. **Sample Preservation:**
+   - Representative samples kept for analysis
+   - Helps improve gate heuristics
+
+**Resolution:** ✅ **SOLVED** - Full transparency with appeals
+
+**Implementation Notes:**
+- Gate logs accessible to authorized roles
+- Appeal endpoint in system API
+- Quarantine retention policy (e.g., 90 days)
+- Statistical reporting on rejection reasons
 
 ---
 
