@@ -1,0 +1,112 @@
+# Domain-Specific Weight Configuration
+
+# Each domain has customized weights for the 6 ILE layers
+# Weights must sum to 1.0 (excluding transparency which is multiplicative)
+
+default:
+  description: "Fallback for unclassified content"
+  weights:
+    formal_coherence: 0.20
+    semantic_depth: 0.20
+    emergence: 0.15
+    dialectical: 0.15
+    resonance:
+      physical: 0.10
+      symbolic: 0.10
+      cognitive: 0.10
+  transparency: MULTIPLICATIVE
+
+physics:
+  description: "Natural sciences, experimental validation crucial"
+  weights:
+    formal_coherence: 0.25
+    semantic_depth: 0.15
+    emergence: 0.10
+    dialectical: 0.10
+    resonance:
+      physical: 0.30   # Empirical validation key
+      symbolic: 0.05
+      cognitive: 0.05
+  transparency: MULTIPLICATIVE
+
+mathematics:
+  description: "Pure mathematics, proof-based"
+  weights:
+    formal_coherence: 0.40   # Logical rigor paramount
+    semantic_depth: 0.20
+    emergence: 0.10
+    dialectical: 0.05
+    resonance:
+      physical: 0.05
+      symbolic: 0.15   # Proof structures
+      cognitive: 0.05
+  transparency: MULTIPLICATIVE
+
+philosophy:
+  description: "Humanities, dialectical reasoning important"
+  weights:
+    formal_coherence: 0.15
+    semantic_depth: 0.25
+    emergence: 0.15
+    dialectical: 0.20   # Argumentation key
+    resonance:
+      physical: 0.05
+      symbolic: 0.15
+      cognitive: 0.05   # Capped to prevent groupthink
+  transparency: MULTIPLICATIVE
+
+social_science:
+  description: "Empirical social research"
+  weights:
+    formal_coherence: 0.20
+    semantic_depth: 0.20
+    emergence: 0.15
+    dialectical: 0.15
+    resonance:
+      physical: 0.10
+      symbolic: 0.10
+      cognitive: 0.10
+  transparency: MULTIPLICATIVE
+
+cutting_edge_physics:
+  description: "Speculative theoretical physics, lower barriers"
+  weights:
+    formal_coherence: 0.15   # Lower - paradoxes OK
+    semantic_depth: 0.20
+    emergence: 0.35          # Higher - novelty valued
+    dialectical: 0.10
+    resonance:
+      physical: 0.10         # Can be lower initially
+      symbolic: 0.20         # Theory-first approach
+      cognitive: 0.05
+  transparency: MULTIPLICATIVE
+  special_handling:
+    coherence_min: 0.30      # Lower than default 0.50
+    ttl_multiplier: 2.0
+    exploration_budget: true
+
+news_journalism:
+  description: "Current events, fast decay"
+  weights:
+    formal_coherence: 0.15
+    semantic_depth: 0.15
+    emergence: 0.10
+    dialectical: 0.10
+    resonance:
+      physical: 0.20   # Factual grounding
+      symbolic: 0.15
+      cognitive: 0.15
+  transparency: MULTIPLICATIVE
+  ttl_override: 90  # days
+
+# RKI Thresholds (can be domain-specific)
+thresholds:
+  default:
+    active: 0.70
+    provisional: 0.50
+    hysteresis: 0.02
+  
+  cutting_edge_physics:
+    active: 0.65      # Lower bar for innovation
+    provisional: 0.45
+    hysteresis: 0.03
