@@ -208,6 +208,9 @@ modes:
    ↓
 2. External Sources (Slower, Filtered)
    Only if internal insufficient
+   ↓
+3. META Discovery (AI-Generated) 🔮
+   Phase 2 feature - see below
 ```
 
 ### Internal Discovery
@@ -237,6 +240,38 @@ modes:
 2. API calls (rate-limited)
 3. Parse results
 4. Create candidate list
+
+### META Discovery 🔮 (Future - Phase 2)
+
+**Status:** Planned for Q2 2025  
+**See:** [META Discovery Design](../future/META_Discovery_Design.md)
+
+**What it does:**
+- **Synthesizes NEW knowledge** from existing nodes
+- **Discovers patterns** across knowledge domains
+- **Generates hypotheses** through reasoning
+- **Creates connections** not found in sources
+
+**Examples:**
+```
+Node A + Node B → META discovers connection C
+Pattern analysis → META generates hypothesis H
+Thesis + Antithesis → META synthesizes S
+```
+
+**Key Difference:**
+- Internal/External: **Retrieval** (finding existing knowledge)
+- META: **Creation** (generating new knowledge)
+
+**Phase 1 Preparation:**
+System designed with extension points to add META later without refactoring.
+
+**Learn More:** See [META Discovery Design](../future/META_Discovery_Design.md) for:
+- Use cases & examples
+- META-RKI formula
+- Hallucination prevention
+- Validation workflow
+- Implementation roadmap
 
 ### Configuration Parameters
 ```yaml
