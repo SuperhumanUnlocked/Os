@@ -20,8 +20,10 @@
   - Qwen 2.5 7B-Instruct (4.7 GB) - Fast drafting
   - Llama 3.2 Vision 11B (7.8 GB) - Editorial/vision
 
-**Backup:**
-- Google Drive: Selective sync (excludes models/, venv/, cache/)
+**Backup Strategy (3 Layers):**
+- **Layer 1 (Primary):** GitHub Remote (git@github.com:SuperhumanUnlocked/Gepetto.git)
+- **Layer 2 (Local):** Git Repository (D:\ai\.git)
+- **Layer 3 (Secondary):** Google Drive Desktop App (selective folders only)
 
 **Location:** `D:\ai\`
 
@@ -92,12 +94,16 @@ git tag -a v0.x.y -m "Release description"
 D:\ai\_ops\auto-commit.ps1
 ```
 
-### Manual Commit
+### Manual Commit + Push
 
 ```powershell
 cd D:\ai
 git add -A
 git status
+git commit -m "description"
+
+# IMPORTANT: Push to GitHub for cloud backup
+git push origin master
 git commit -m "description"
 ```
 
@@ -301,21 +307,94 @@ git reset --soft HEAD~1
 
 ---
 
+## Backup System Details
+
+### Layer 1: GitHub (Primary Cloud Backup)
+
+**Remote:** `git@github.com:SuperhumanUnlocked/Gepetto.git`
+
+**What's backed up:**
+- All files tracked by Git
+- Complete version history
+- All branches and tags
+
+**What's NOT backed up:**
+- `models/` (12+ GB, excluded via .gitignore)
+- `venv/` (reproducible)
+- `logs/` (transient)
+- `cache/` (temporary)
+
+**Frequency:** On every `git push`
+
+**Recovery:**
+```powershell
+git clone git@github.com:SuperhumanUnlocked/Gepetto.git
+```
+
+### Layer 2: Local Git Repository
+
+**Location:** `D:\ai\.git`
+
+**Purpose:**
+- Version control
+- Local history
+- Offline work
+
+**Frequency:** On every commit
+
+### Layer 3: Google Drive Desktop App
+
+**Synced Folders (manually selected):**
+- `D:\ai\CORDIS\`
+- `D:\ai\docs\`
+- `D:\ai\gateway\`
+- *(Add more as needed)*
+
+**NOT synced:**
+- Root files like `README.md`, `GEPETTO_MASTER.md` ❌
+- New subfolders (must be added manually) ❌
+- `models/`, `venv/`, `cache/`, `logs/`
+
+**Limitation:**
+Google Drive Desktop doesn't sync:
+1. Files directly in `D:\ai\` (only subfolders)
+2. New subfolders automatically
+
+**Workaround:** GitHub is the primary backup for all code/docs
+
+### Backup Verification
+
+**Check unpushed commits:**
+```powershell
+cd D:\ai
+git log origin/master..HEAD --oneline
+```
+
+**If empty:** ✅ Everything backed up to GitHub
+
+**If shows commits:** ⚠️ Push needed:
+```powershell
+git push origin master
+```
+
+---
+
 ## Security Notes
 
 - No API keys or secrets in repository
 - `.gitignore` blocks common secret patterns
-- Local-only repository (no remote yet)
-- Google Drive as secondary backup
+- GitHub remote configured (SSH authentication)
+- Google Drive as secondary backup for selected folders
 - MCP servers run in read-only mode when possible
 
 ---
 
 ## Future Enhancements
 
-- [ ] Pre-commit hook for blocking forbidden files
-- [ ] Task Scheduler auto-commit setup
-- [ ] GitHub remote (optional)
+- [x] Pre-commit hook for blocking forbidden files ✅
+- [x] GitHub remote configured ✅
+- [ ] Task Scheduler auto-push to GitHub
+- [ ] Backup verification script (warns about unpushed commits)
 - [ ] CI/CD pipeline (if needed)
 - [ ] LFS setup for large binaries (if models must be versioned)
 
@@ -334,5 +413,6 @@ git reset --soft HEAD~1
 
 ---
 
-**Last Review:** 2025-10-09  
+**Last Review:** 2025-10-11  
+**Version:** 0.4.0  
 **Next Review:** When Phase 3 complete

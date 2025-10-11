@@ -102,7 +102,7 @@ User ↔ Queens (Claude/ChatGPT/Gemini)
 - Worker Bees (Qwen 2.5 7B, Llama 3.2 Vision 11B)
 - Queens orchestration (Claude, ChatGPT, Gemini)
 - Git automation (pre-commit hooks, auto-commit)
-- Backup strategy (Git + Google Drive + GitHub)
+- 3-Layer Backup (GitHub Primary + Local Git + Google Drive)
 
 **In Development (🔨 CORDIS Phase 1):**
 - Evidence Gate (3-tier quality control) ✅ Designed
