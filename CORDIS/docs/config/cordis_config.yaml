@@ -1,0 +1,660 @@
+# CORDIS Configuration File
+# Complete system configuration with all tunable parameters
+
+# =============================================================================
+# ENVIRONMENT & META
+# =============================================================================
+env: dev  # dev | staging | prod
+version: 0.1.0
+instance_id: "cordis-main-001"
+organization: "your-org-name"
+
+# Feature flags for gradual rollout
+feature_flags:
+  enable_evidence_gate: true
+  enable_full_ile: true          # All 6 layers
+  enable_dialectics: true
+  enable_hive_graph: false       # Start with private only
+  enable_federation: false       # Enable later
+  enable_background_tasks: true
+  enable_roundtable: false       # Advanced feature
+
+# =============================================================================
+# DISCOVERY SETTINGS
+# =============================================================================
+discovery:
+  # Default mode if not auto-determined
+  mode_default: FAST  # FAST | BALANCED | DEEP
+  
+  # Override modes based on query intent
+  intent_overrides:
+    FACTUAL: FAST
+    EXPLORATORY: DEEP
+    TIME_SENSITIVE: BALANCED  # Minimum mode
+  
+  # Timeouts per discovery phase
+  internal_timeout_ms: 4000     # 4 seconds for internal sources
+  external_timeout_ms: 15000    # 15 seconds for external sources
+  
+  # Parallelization
+  max_parallel_requests: 6
+  max_parallel_sources: 10
+  
+  # Result limits
+  max_sources_per_tier: 3
+  max_total_sources: 15
+  
+  # Retry behavior
+  retry_on_timeout: true
+  max_retries: 2
+  retry_backoff_ms: 1000
+
+# =============================================================================
+# META-CHECK SETTINGS
+# =============================================================================
+meta_check:
+  # Confidence thresholds for mode selection
+  min_confidence_fast: 0.80      # Direct answer
+  min_confidence_balanced: 0.50  # Targeted search
+  # Below 0.50 → DEEP mode
+  
+  # Freshness requirements
+  require_fresh_days_fast: 90
+  require_fresh_days_balanced: 180
+  
+  # Coverage requirements
+  min_coverage_fast: 0.80        # 80% of query covered
+  coverage_gap_triggers_balanced: true
+  
+  # Performance
+  vector_search_top_k: 10
+  embedding_model: "text-embedding-3-small"
+  similarity_threshold: 0.70
+
+# =============================================================================
+# MODE TIMING SETTINGS
+# =============================================================================
+modes:
+  fast:
+    max_time_s: 3
+    sources: ["meta_nodes"]
+    allow_partial_answer: false
+  
+  balanced:
+    max_time_s: 8
+    sources: ["meta_nodes", "internal"]
+    allow_partial_answer: true
+    partial_answer_threshold: 0.60
+  
+  deep:
+    max_time_s: 90
+    sources: ["meta_nodes", "internal", "external"]
+    allow_partial_answer: false
+    require_high_quality: true
+
+# =============================================================================
+# EVIDENCE GATE CONFIGURATION
+# =============================================================================
+evidence_gate:
+  enabled: true
+  
+  # Domain whitelists per tier
+  domain_whitelist:
+    tier1:  # Primary sources (highest quality)
+      - "doi.org"
+      - "arxiv.org"
+      - "*.gov"
+      - "nist.gov"
+      - "iso.org"
+      - "ieee.org"
+    
+    tier2:  # Secondary sources (professional)
+      - "acm.org"
+      - "springer.com"
+      - "nature.com"
+      - "science.org"
+      - "*.edu"  # With additional filters
+    
+    tier3:  # Context sources (supplementary)
+      - "reuters.com"
+      - "stackoverflow.com"
+      - "wikipedia.org"
+      - "medium.com"
+  
+  # Internal domain patterns (always tier1)
+  internal_domains:
+    - "*.company-internal.com"
+    - "confluence.company.com"
+    - "sharepoint.company.com"
+  
+  # Rate limiting
+  rate_limits:
+    per_minute: 30
+    per_domain_per_minute: 5
+    per_user_per_hour: 100
+    burst_allowance: 10
+  
+  # Source classification
+  classify:
+    doi_regex: "^10\\.\\d{4,9}/[-._;()/:A-Z0-9]+$"
+    require_https: true
+    block_localhost: true
+    
+    # Auto-tier detection rules
+    has_doi: tier1
+    has_peer_review_indicator: tier1
+    edu_domain_with_paper: tier2
+    edu_domain_blog: tier3
+  
+  # Quality requirements
+  rules:
+    no_source_no_claim: true
+    min_transparency_tier1: 0.80
+    min_transparency_tier2: 0.60
+    min_transparency_tier3: 0.40
+    require_metadata: true
+    block_paywalled: false  # Allow but mark
+
+# =============================================================================
+# ILE (INNER LOGIC ENGINE) CONFIGURATION
+# =============================================================================
+ile:
+  enabled: true
+  
+  # Overall RKI formula weights
+  # RKI = transparency * (w_inner*inner + w_resonance*resonance)
+  weights:
+    transparency_multiplier: 1.0  # Multiplicative factor
+    w_inner: 0.70                 # Inner logic component
+    w_resonance: 0.30             # Reality resonance component
+  
+  # Layer 1-4: Inner Logic components
+  inner_logic:
+    formal_coherence: 0.20
+    semantic_depth: 0.25
+    conceptual_emergence: 0.25
+    dialectical_depth: 0.30
+  
+  # Layer 5: Reality Resonance components
+  resonance:
+    physical: 0.50    # Empirical validation
+    symbolic: 0.30    # Theoretical grounding
+    cognitive: 0.20   # Expert consensus (capped)
+    
+    # Domain-specific overrides
+    domain_profiles:
+      physics:
+        physical: 0.70
+        symbolic: 0.20
+        cognitive: 0.10
+      
+      mathematics:
+        physical: 0.05
+        symbolic: 0.80
+        cognitive: 0.15
+      
+      philosophy:
+        physical: 0.10
+        symbolic: 0.50
+        cognitive: 0.20  # Still capped
+  
+  # Layer 6: Transparency (multiplicative)
+  transparency:
+    source_attribution: 0.40
+    method_disclosure: 0.30
+    data_availability: 0.30
+  
+  # RKI thresholds for lifecycle states
+  thresholds:
+    active: 0.70
+    provisional: 0.50
+    quarantine: 0.50  # Below this
+    
+    # Hysteresis bands (prevent flip-flop)
+    hysteresis:
+      active: 0.02      # Need to drop below 0.68 to demote
+      provisional: 0.02 # Need to rise above 0.52 to promote
+
+# =============================================================================
+# LIFECYCLE & TTL SETTINGS
+# =============================================================================
+lifecycle:
+  # Time-to-live by content type
+  ttl_days:
+    default: 180
+    
+    # Type-specific overrides
+    axiom: NO_DECAY
+    theorem: NO_DECAY
+    theory: 540
+    research: 180
+    news: 90
+    opinion: 30
+    
+    # Timeless topics (never decay)
+    timeless_topics:
+      - "mathematics"
+      - "logic"
+      - "classics"
+  
+  # TTL modifiers based on tier
+  tier_modifiers:
+    tier1_bonus_days: 90   # Add 90 days for high-quality
+    tier2_bonus_days: 30
+    tier3_penalty_days: -30  # Subtract 30 days
+  
+  # Decay behavior
+  decay:
+    enabled: true
+    daily_decay_rate: 0.002  # RKI drops by 0.002 per day
+    
+    # Citation reinforcement
+    citation_reinforcement: 0.02  # Max bonus per citation
+    citation_independence_required: true
+    citation_diminishing_returns: true
+    
+    # Max versions to keep
+    max_versions_per_node: 3
+    archive_old_versions: true
+
+# =============================================================================
+# COVERAGE MAP SETTINGS
+# =============================================================================
+coverage:
+  enabled: true
+  
+  # Thresholds
+  min_coverage_fast: 0.80
+  min_coverage_balanced: 0.60
+  
+  # Gap handling
+  partial_discovery_on_gap: true
+  max_missing_aspects: 5
+  
+  # Coverage calculation
+  aspect_extraction_method: "semantic"  # semantic | keyword | hybrid
+  similarity_threshold: 0.75
+
+# =============================================================================
+# DIALECTICS CONFIGURATION
+# =============================================================================
+dialectics:
+  enabled: true
+  
+  # Antithesis requirements
+  require_antithesis_for_claims: false  # Not forced
+  antithesis_quality_threshold: 0.40
+  
+  # Synthesis settings
+  synthesis:
+    attempt_synthesis: true
+    min_delta_rki: 0.05  # Required improvement
+    
+    # Outcome options
+    allow_sustained_tension: true  # Don't force resolution
+    allow_partition: true          # Multiple hypothesis universes
+  
+  # Settled claims (no opposition needed)
+  settled_claims_db: "data/settled_claims.json"
+  
+  # Opposition search
+  max_antithesis_candidates: 5
+  opposition_search_depth: "balanced"  # fast | balanced | deep
+
+# =============================================================================
+# KNOWLEDGE GRAPHS: PRIVATE & HIVE
+# =============================================================================
+graphs:
+  # Private Graph (PG) - Default home for all knowledge
+  private:
+    enabled: true
+    path: "data/private/"
+    encryption:
+      enabled: true
+      algorithm: "AES-256-GCM"
+      key_source: "env"  # environment variable
+      key_rotation_days: 90
+    
+    backup:
+      enabled: true
+      path: "backups/private/"
+      retention_days: 365
+      schedule: "0 2 * * *"  # 02:00 daily
+  
+  # Hive Graph (HG) - Published knowledge only
+  hive:
+    enabled: false  # Start disabled, enable when ready
+    path: "data/hive/"
+    encryption:
+      enabled: true
+      algorithm: "AES-256-GCM"
+      key_source: "env"
+      separate_key: true  # Different from PG
+      key_rotation_days: 180
+    
+    export:
+      format: "json"
+      signature_required: true
+      include_fields:
+        - summary
+        - claims
+        - rki_score
+        - sources_hashes
+        - license
+        - scope
+      
+      exclude_fields:
+        - raw_text
+        - full_content
+        - pii
+        - internal_notes
+
+# =============================================================================
+# VISIBILITY & SENSITIVITY DEFAULTS
+# =============================================================================
+defaults:
+  visibility: "private"  # private | team | org | hive
+  sensitivity: "medium"  # low | medium | high | secret
+  
+  # Auto-classification rules
+  auto_classification:
+    enabled: true
+    rules:
+      - pattern: "CONFIDENTIAL"
+        sensitivity: "high"
+      - pattern: "SECRET"
+        sensitivity: "secret"
+      - pattern: "PUBLIC"
+        sensitivity: "low"
+      - contains_pii: true
+        sensitivity: "high"
+      - contains_secrets: true
+        sensitivity: "secret"
+
+# =============================================================================
+# PUBLISHING PROCESS
+# =============================================================================
+publishing:
+  require_steward_approval: true
+  min_rki_for_publish: 0.70
+  require_license: true
+  require_scope: true
+  require_redaction_log: true
+  
+  # Redaction settings
+  redaction:
+    pii_detection: "strict"  # strict | moderate | loose
+    pii_scrub_mode: "replace"  # replace | redact | hash
+    
+    secrets_detection: "strict"
+    secrets_patterns:
+      - "api[_-]?key"
+      - "password"
+      - "token"
+      - "secret"
+      - "[a-f0-9]{32,}"  # Hex strings (potential keys)
+    
+    custom_patterns:
+      - "AKT-\\d{6}"           # Internal ID format
+      - "PROJECT\\s+[A-Z]+"    # Project codenames
+      - "\\b[A-Z]{2}\\d{4}\\b" # Employee IDs
+  
+  # Review SLA
+  review_sla_hours: 48
+  
+  # Default license
+  default_license: "CC-BY-NC-4.0"
+
+# =============================================================================
+# FEDERATION SETTINGS (Optional - Start Disabled)
+# =============================================================================
+federation:
+  enabled: false  # Enable only when ready
+  mode: "manual"  # disabled | manual | scheduled
+  
+  # When enabled:
+  trusted_namespaces:
+    - "org.your-company.*"
+    - "org.trusted-partner.*"
+  
+  endpoints: []
+    # Example:
+    # - url: "https://partner.com/gepetto/federation"
+    #   org_id: "partner-org"
+    #   trust_level: "high"
+    #   api_key_env: "FEDERATION_PARTNER_KEY"
+  
+  # Push settings
+  push_schedule: "0 3 * * *"  # Daily at 03:00
+  push_batch_size: 50
+  
+  # Auto-accept settings
+  auto_accept_from:
+    - "org.your-company.*"  # Own organization
+  
+  # Rate limits
+  rate_limits:
+    max_push_per_day: 100
+    max_receive_per_day: 500
+    max_push_size_mb: 10
+  
+  # Conflict resolution
+  conflict_strategy: "create_dialectic"  # create_dialectic | keep_local | keep_remote | manual
+
+# =============================================================================
+# BACKGROUND TASKS
+# =============================================================================
+background:
+  enabled: true
+  
+  # Scheduled refreshes
+  refresh:
+    enabled: true
+    cron: "0 3 * * *"  # 03:00 daily
+    
+    criteria:
+      min_age_days: 60
+      min_usage_count_30d: 5
+      min_rki: 0.60
+    
+    batch_size: 100
+    max_refresh_per_night: 500
+  
+  # Quality audits
+  audit:
+    enabled: true
+    cron: "0 4 * * 0"  # 04:00 Sunday
+    
+    check:
+      - low_rki_high_usage
+      - stale_but_active
+      - orphaned_nodes
+      - broken_sources
+    
+    report_to: "stewards@company.com"
+  
+  # Maintenance tasks
+  maintenance:
+    # Cleanup old quarantine entries
+    cleanup_quarantine_days: 90
+    
+    # Archive old versions
+    archive_versions_older_than: 365
+    
+    # Reindex for search
+    reindex_cron: "0 2 * * *"  # 02:00 daily
+    reindex_batch_size: 1000
+
+# =============================================================================
+# SECURITY & ACCESS CONTROL
+# =============================================================================
+security:
+  # Encryption
+  encryption:
+    algorithm: "AES-256-GCM"
+    key_derivation: "PBKDF2"
+    iterations: 100000
+  
+  # Access control
+  roles:
+    owner:
+      can_create: true
+      can_edit_own: true
+      can_delete_own: true
+      can_read_own: true
+    
+    steward:
+      inherits: "owner"
+      can_publish: true
+      can_revoke: true
+      can_edit_redaction_rules: true
+      can_approve_publishing: true
+      requires_2fa: true
+    
+    challenger:
+      inherits: "owner"
+      can_challenge: true
+      can_create_antithesis: true
+    
+    observer:
+      can_read: true
+      can_read_published_only: true
+  
+  # Audit logging
+  audit:
+    enabled: true
+    log_path: "data/audit.log"
+    
+    events:
+      - node_created
+      - node_updated
+      - node_deleted
+      - node_published
+      - node_revoked
+      - access_granted
+      - access_denied
+      - federation_push
+      - federation_receive
+      - config_changed
+    
+    retention_days: 2555  # 7 years
+    
+    integrity:
+      hash_chain: true
+      sign_entries: true
+      immutable: true
+  
+  # PII protection
+  pii:
+    detection_enabled: true
+    auto_scrub: true
+    
+    detectors:
+      - email_addresses
+      - phone_numbers
+      - ssn
+      - credit_card
+      - ip_addresses
+      - names  # Context-aware
+      - addresses
+    
+    notify_on_detection: true
+    quarantine_if_pii_found: false  # Just scrub
+
+# =============================================================================
+# MONITORING & METRICS
+# =============================================================================
+monitoring:
+  enabled: true
+  
+  # Performance metrics
+  performance:
+    - meta_check_latency_ms
+    - discovery_latency_ms
+    - ile_evaluation_latency_ms
+    - cache_hit_rate
+    - mode_distribution
+  
+  # Quality metrics
+  quality:
+    - avg_rki_score
+    - false_positive_rate
+    - false_negative_rate
+    - coverage_accuracy
+    - node_freshness_rate
+  
+  # System health
+  health:
+    - active_nodes_count
+    - provisional_nodes_count
+    - quarantine_nodes_count
+    - ttl_expired_count
+    - discovery_success_rate
+  
+  # Alerts
+  alerts:
+    enabled: true
+    
+    thresholds:
+      false_positive_rate: 0.05
+      false_negative_rate: 0.10
+      cache_hit_rate: 0.50
+      discovery_failure_rate: 0.20
+    
+    notify: "ops@company.com"
+    
+    alert_budget:
+      critical_per_week: 5
+      warning_per_week: 20
+
+# =============================================================================
+# LOGGING
+# =============================================================================
+logging:
+  level: INFO  # DEBUG | INFO | WARNING | ERROR
+  
+  output:
+    console: true
+    file: true
+    file_path: "logs/cordis.log"
+  
+  rotation:
+    max_size_mb: 100
+    max_files: 10
+  
+  format: "json"  # json | text
+  
+  include:
+    - timestamp
+    - level
+    - component
+    - message
+    - context
+    - duration_ms
+  
+  # PII scrubbing in logs
+  scrub_pii: true
+  scrub_secrets: true
+
+# =============================================================================
+# GUARDS (Safety Limits - Cannot Be Overridden)
+# =============================================================================
+guards:
+  # Hard limits to prevent dangerous configurations
+  max_rate_per_minute: 60
+  min_transparency_floor: 0.20
+  min_active_threshold: 0.60
+  max_ttl_days: 1825  # 5 years
+  min_ttl_days: 1
+  max_federation_endpoints: 10
+  max_parallel_discovery: 20
+
+# =============================================================================
+# END OF CONFIGURATION
+# =============================================================================
+# This configuration file should be:
+# - Version controlled (git)
+# - Environment-specific (dev/staging/prod variants)
+# - Validated on startup
+# - Hot-reloadable (with safety checks)
+# - Documented (comments like these)
