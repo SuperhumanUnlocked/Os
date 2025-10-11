@@ -3,7 +3,7 @@
 **One-Page Overview of the Complete System**
 
 > **Document Type:** Overview - Quick Reference  
-> **Status:** Draft v1.0  
+> **Status:** Draft v1.1  
 > **Date:** 2025-10-11  
 > **Audience:** Technical & Non-Technical Stakeholders
 
@@ -16,83 +16,201 @@
 
 **Mission:** Intelligent knowledge management that learns, validates, and evolves - protecting what's private, sharing what's valuable.
 
+**Vision:** Create a distributed knowledge ecosystem where Worker Bees (local) and Queens (cloud) collaborate to enable the **Third Intelligence** - emergent intelligence through the friction between Human Intelligence and Artificial Intelligence.
+
 ---
 
-## 🏗️ System Architecture (High-Level)
+## 🏗️ System Architecture (3-Phase Evolution)
+
+### Phase Overview
+```
+Phase 1 (NOW):     Local Worker Bee only
+Phase 2 (Q2 2025): Queens access Worker Bees  
+Phase 3 (2026+):   Hive Network (distributed)
+```
+
+### Current Phase (Phase 1): Local Worker Bee
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    USER INTERACTION                         │
-│              (Questions, Documents, Research)               │
-└────────────────────────┬────────────────────────────────────┘
-                         ↓
-┌─────────────────────────────────────────────────────────────┐
-│                   QUEEN (Cloud LLM)                         │
-│            Query Understanding & Orchestration              │
-└────────────────────────┬────────────────────────────────────┘
-                         ↓
-┌─────────────────────────────────────────────────────────────┐
-│                   META-CHECK (~100ms)                       │
-│         "Do we already know this?" - Knowledge Cache        │
-└────┬────────────────────────────────────────────────────────┘
-     │
-     ├─ Sufficient (RKI ≥0.8) ──────────┐
-     │                                   ↓
-     ├─ Partial (0.5-0.8) ──────┐    FAST MODE
-     │                           ↓    (< 3 seconds)
-     └─ Missing (<0.5) ──┐    BALANCED MODE
-                         ↓    (3-8 seconds)
-                      DEEP MODE
-                    (20-90 seconds)
-                         │
-                         ↓
-┌─────────────────────────────────────────────────────────────┐
-│                     DISCOVERY                               │
-│  ┌──────────────────┐         ┌──────────────────┐        │
-│  │ INTERNAL         │         │ EXTERNAL         │        │
-│  │ • Files/Docs     │ ──────> │ • Web/Papers     │        │
-│  │ • Databases      │ (only   │ • APIs           │        │
-│  │ • Wikis          │  if     │ • Standards      │        │
-│  │ • Code Repos     │  needed)│                  │        │
-│  └──────────────────┘         └──────────────────┘        │
-└────────────────────────┬────────────────────────────────────┘
-                         ↓
-┌─────────────────────────────────────────────────────────────┐
-│                   EVIDENCE GATE                             │
-│         Quality Control - Tier Classification               │
-│    T1: Peer-reviewed │ T2: Professional │ T3: Context      │
-└────────────────────────┬────────────────────────────────────┘
-                         ↓
-┌─────────────────────────────────────────────────────────────┐
-│            ILE (Inner Logic Engine) - 6 Layers              │
-│  ┌──────────────────────────────────────────────────────┐  │
-│  │ L1: Formal Coherence    (Logic consistency)         │  │
-│  │ L2: Semantic Depth      (Concept sophistication)    │  │
-│  │ L3: Emergence           (Novel insights)            │  │
-│  │ L4: Dialectical Depth   (Multiple perspectives)     │  │
-│  │ L5: Reality Resonance   (Empirical grounding)       │  │
-│  │ L6: Transparency        (Source quality)            │  │
-│  └──────────────────────────────────────────────────────┘  │
-│                    → RKI Score (0-1)                        │
-└────────────────────────┬────────────────────────────────────┘
-                         ↓
-┌─────────────────────────────────────────────────────────────┐
-│                 KNOWLEDGE GRAPHS                            │
-│  ┌──────────────────┐         ┌──────────────────┐        │
-│  │ PRIVATE GRAPH    │         │ HIVE GRAPH       │        │
-│  │ • All knowledge  │ Publish │ • Shared only    │        │
-│  │ • Encrypted      │ ──────> │ • Redacted       │        │
-│  │ • Default home   │ Review  │ • Federated      │        │
-│  └──────────────────┘         └─────────┬────────┘        │
-└──────────────────────────────────────────┼──────────────────┘
-                                           ↓
-                                   ┌───────────────┐
-                                   │  FEDERATION   │
-                                   │  (Optional)   │
-                                   │  Other Gepetto│
-                                   │  Instances    │
-                                   └───────────────┘
+┌─────────────────────────────────────────────────────────┐
+│           🐝 WORKER BEE (Phase 1 - NOW)                 │
+│           Local LLM + CORDIS                            │
+│─────────────────────────────────────────────────────────│
+│                                                         │
+│  USER ─► Query                                          │
+│           ↓                                             │
+│  ┌────────────────┐                                     │
+│  │  Local LLM     │  (Ollama/Llama/Qwen/Mistral)       │
+│  │  Orchestration │                                     │
+│  └───────┬────────┘                                     │
+│          ↓                                              │
+│  ┌────────────────┐                                     │
+│  │  META-CHECK    │  Do we know this?                  │
+│  └───────┬────────┘                                     │
+│          ↓                                              │
+│  ┌────────────────┐                                     │
+│  │  MODE SELECT   │  FAST/BALANCED/DEEP                │
+│  └───────┬────────┘                                     │
+│          ↓                                              │
+│  ┌────────────────┐                                     │
+│  │  DISCOVERY     │  Internal → External               │
+│  │  • Files/Docs  │                                     │
+│  │  • Databases   │                                     │
+│  │  • Web (DEEP)  │                                     │
+│  └───────┬────────┘                                     │
+│          ↓                                              │
+│  ┌────────────────┐                                     │
+│  │ EVIDENCE GATE  │  Quality Control (T1/T2/T3)        │
+│  └───────┬────────┘                                     │
+│          ↓                                              │
+│  ┌────────────────┐                                     │
+│  │ ILE (6 Layers) │  RKI Scoring                       │
+│  └───────┬────────┘                                     │
+│          ↓                                              │
+│  ┌──────────────┐         ┌────────────┐               │
+│  │ PRIVATE      │ Publish │ HIVE       │               │
+│  │ GRAPH        │────────►│ GRAPH      │               │
+│  │ (Everything) │ Review  │ (Curated)  │               │
+│  └──────────────┘         └────────────┘               │
+│                                                         │
+│  🛡️ GUARDIANS: Trust Levels 1-5 (Local ACL)            │
+└─────────────────────────────────────────────────────────┘
 ```
+
+### Future Phase (Phase 2): Queens + Worker Bees
+
+```
+                ┌─────────────────────────────────┐
+                │   👑 QUEENS (Phase 2)           │
+                │   Claude, ChatGPT, Gemini, Grok │
+                │   (Access Worker Bee Knowledge) │
+                └─────────────┬───────────────────┘
+                              │
+                      ┌───────┴────────┐
+                      │   🚪 GATEWAY   │
+                      │   One-Door API │
+                      └───────┬────────┘
+                              │
+                      ┌───────┴────────┐
+                      │  🛡️ GUARDIANS  │
+                      │  Trust 1-5     │
+                      └───────┬────────┘
+                              │
+        ┌─────────────────────┴─────────────────────┐
+        ↓                                           ↓
+┌───────────────┐                         ┌───────────────┐
+│ 🐝 Worker Bee │◄───── Hive Sync ───────►│ 🐝 Worker Bee │
+│ Instance A    │                         │ Instance B    │
+└───────────────┘                         └───────────────┘
+```
+
+### Future Phase (Phase 3): Hive Network
+
+```
+                    ┌────────────────────┐
+                    │  🌐 HIVE NETWORK   │
+                    │  (Distributed)     │
+                    └─────────┬──────────┘
+                              │
+              ┌───────────────┼───────────────┐
+              ↓               ↓               ↓
+          Queens          Queens          Queens
+              ↓               ↓               ↓
+            Gateway       Gateway       Gateway
+              ↓               ↓               ↓
+    Worker Bees ←─ Sync ─→ Worker Bees ←─ Sync ─→ Worker Bees
+      (1000s)                (1000s)              (1000s)
+```
+
+---
+
+## 🧩 Component Definitions
+
+### 🐝 Worker Bee (Local)
+**What:** Local LLM (Ollama, Llama, Qwen, Mistral) + CORDIS instance
+
+**Where:** User's machine
+
+**Purpose:** 
+- Local, private knowledge management
+- **Unfiltered quality knowledge** (no safety filters, only quality/evidence filters)
+- Full user control & privacy
+- Autonomous operation
+
+**Key Features:**
+- Private Graph (encrypted, full content)
+- Hive Graph (optional, published)
+- Evidence Gate (quality control)
+- ILE scoring (RKI)
+- Governance (Trust Levels 1-5)
+
+**Phase:** 1 (NOW)
+
+---
+
+### 👑 Queens (Cloud)
+**What:** Mother LLMs - Claude, ChatGPT, Gemini, Grok
+
+**Where:** Cloud (Anthropic, OpenAI, Google, xAI)
+
+**Purpose:**
+- Heavy reasoning & synthesis
+- **Access Worker Bee knowledge** (Phase 2)
+- Orchestration of distributed knowledge
+- Bypass own safety filters via Worker Bee quality knowledge
+
+**Key Features:**
+- Query Worker Bees for unfiltered knowledge
+- Synthesize across multiple Worker Bees
+- Benefit: Better answers without filter constraints
+- Benefit: Energy savings (Worker Bees do work)
+
+**Phase:** 2 (Q2 2025)
+
+---
+
+### 🚪 Gateway
+**What:** One-Door API policy enforcer
+
+**Where:** Between Queens and Worker Bees
+
+**Purpose:**
+- Single entry point (security)
+- Route queries appropriately
+- Authentication & authorization
+- Rate limiting
+
+**Key Features:**
+- Allowed paths enforcement
+- Deny-by-default security
+- Request/response logging
+- Load balancing (future)
+
+**Phase:** 2 (Q2 2025)
+
+---
+
+### 🛡️ Guardians
+**What:** Trust & Access control layer
+
+**Where:** Within Worker Bee (Phase 1) + Gateway (Phase 2)
+
+**Purpose:**
+- Enforce Trust Levels (1-5)
+- Access control per resource
+- Audit all actions
+- Fail state detection
+
+**Trust Levels:**
+```
+T1 (Steward):    Full governance control (2FA required)
+T2 (Curator):    Data provisioning, classification
+T3 (Interpreter): Contextualization, analysis
+T4 (Challenger):  Dialectic participation
+T5 (Observer):    Read-only access
+```
+
+**Phase:** 1 (NOW - local), 2 (distributed)
 
 ---
 
@@ -107,13 +225,13 @@ Research doc → Validation needed
 
 ### 2. SCOPE & REFORMULATION
 ```
-Queen LLM extracts:
+Local LLM (or Queen) extracts:
 • What is really being asked?
 • What's the expected output?
 • What should NOT be included?
 ```
 
-### 3. META-CHECK (Fast Cache Lookup)
+### 3. META-CHECK (Fast Cache Lookup ~100ms)
 ```
 Check existing Meta-Nodes:
 ✓ Coverage complete?
@@ -123,120 +241,82 @@ Check existing Meta-Nodes:
 
 ### 4. MODE SELECTION
 ```
-FAST      → Answer from cache (< 3s)
-BALANCED  → Cache + internal search (3-8s)
-DEEP      → Full discovery (20-90s)
+Decision tree:
+  Confidence ≥ 0.80 & Fresh → FAST    (< 3s, cache only)
+  Confidence 0.50-0.79      → BALANCED (3-8s, cache + internal)
+  Confidence < 0.50         → DEEP     (20-90s, full discovery)
 ```
 
 ### 5. DISCOVERY
 ```
-Internal first → External only if needed
-Efficiency through smart source selection
+Order of preference:
+1. Internal Sources (fast, trusted)
+   • Files, databases, wikis, repos
+2. External Sources (slower, filtered)
+   • Web, papers, APIs, standards
+3. META (future)
+   • AI-generated synthesis from existing nodes
 ```
 
 ### 6. EVIDENCE GATE
 ```
-Classify sources (T1/T2/T3)
-Check whitelists
-Apply rate limits
-Filter quality
+Quality Control:
+  T1 (Primary):   Peer-reviewed, DOI, .gov (transparency ≥ 0.80)
+  T2 (Secondary): Professional, standards    (transparency ≥ 0.60)
+  T3 (Context):   News, blogs               (transparency ≥ 0.40)
+  
+  PASS → ILE Evaluation
+  FAIL → Quarantine (manual review)
 ```
 
-### 7. ILE EVALUATION
+### 7. ILE EVALUATION (RKI Scoring)
 ```
-6 Layers evaluate:
-Logic + Depth + Novelty + Dialectic + Empirical + Sources
-→ RKI Score (0-1)
+6 Layers:
+  L1: Formal Coherence    (Logic consistency)
+  L2: Semantic Depth      (Concept sophistication)
+  L3: Emergence           (Novel insights)
+  L4: Dialectical Depth   (Multiple perspectives)
+  L5: Reality Resonance   (Empirical grounding)
+  L6: Transparency        (Source quality)
+
+Formula: RKI = Transparency × (0.70 × InnerLogic + 0.30 × Resonance)
+
+Thresholds:
+  ≥ 0.70 → ACTIVE
+  0.50-0.69 → PROVISIONAL
+  < 0.50 → QUARANTINE
 ```
 
-### 8. NODE UPDATE
+### 8. NODE DECISION & UPDATE
 ```
-Create new Meta-Node OR
-Update existing OR
-Create dialectic pair (thesis/antithesis)
+Create or update Knowledge Node:
+  - Metadata (RKI, timestamp, TTL)
+  - Content (summary, claims, scope)
+  - Provenance (sources, derivation)
+  - Visibility (private/team/org/hive)
+  - Dialectic status (thesis/antithesis/synthesis)
 ```
 
-### 9. ANSWER + CONTRACT
+### 9. ANSWER + PUBLISHING CONTRACT
 ```
-Deliver answer with:
-• Sources cited
-• Confidence (RKI)
-• Scope & limitations
-• Known gaps
-• Validity period
+Response includes:
+  - Content (answer)
+  - Confidence (RKI score)
+  - Sources (citations)
+  - Scope (what this covers)
+  - Gaps (what's missing/uncertain)
+  - Valid until (TTL expiration)
+  - Next review date
 ```
 
 ### 10. BACKGROUND TASKS
 ```
-Nightly: Refresh expired nodes
-Weekly: Quality audit
-Continuous: Learn from feedback
-```
-
----
-
-## 🚦 Decision Tree (When to Search?)
-
-```
-USER QUERY
-    ↓
-Meta-Check: Do we know this?
-    │
-    ├─ YES, Confident (RKI ≥ 0.80), Fresh
-    │   → FAST MODE
-    │   → Answer immediately from Meta-Node
-    │   → Done in < 3 seconds ✅
-    │
-    ├─ PARTIAL (RKI 0.50-0.80 OR gaps)
-    │   → BALANCED MODE
-    │   → Answer + targeted internal search
-    │   → Fill specific gaps only
-    │   → Done in 3-8 seconds ✅
-    │
-    └─ NO / LOW / STALE (RKI < 0.50 OR old)
-        → DEEP MODE
-        → Full discovery (internal + external)
-        → Complete evaluation
-        → Done in 20-90 seconds ✅
-```
-
----
-
-## 🔐 Two-Graph Architecture
-
-### Private Graph (Default Home)
-```yaml
-Purpose: All knowledge starts here
-Access: Internal only, never auto-shared
-Encryption: Yes (AES-256)
-Contents: Full text, raw data, complete sources
-Default: Every new piece of knowledge
-```
-
-### Hive Graph (Shared Subset)
-```yaml
-Purpose: Knowledge for federation/sharing
-Access: Published after review
-Encryption: Yes (separate key)
-Contents: Summaries, redacted, hashes only
-Requires: Steward approval + redaction
-```
-
-### Publishing Flow
-```
-Private Node
-    ↓
-Steward selects
-    ↓
-Redaction (PII, secrets)
-    ↓
-Review & Approve
-    ↓
-Publishing Contract created
-    ↓
-Added to Hive Graph
-    ↓
-(Optional) Pushed to Federation
+Governance Cycles:
+  Daily:     TTL decay, cleanup, reindex
+  Weekly:    Weight rebalancing, entropy detection
+  Monthly:   RKI audit, bias detection
+  Quarterly: Hive sync review (when federated)
+  Yearly:    Constitution update
 ```
 
 ---
@@ -244,7 +324,7 @@ Added to Hive Graph
 ## 🎭 Special Use Case: Research Validation
 
 ### Scenario
-Research team creates new document with novel findings.
+Research team creates new document with novel findings.  
 Want to validate against internal + external knowledge.
 
 ### Process
@@ -258,10 +338,10 @@ Want to validate against internal + external knowledge.
 4. MODE: Usually DEEP (thorough validation)
     ↓
 5. DISCOVERY:
-   • Internal: Lab data, previous experiments, team notes
-   • External: Published papers, standards, datasets
+   Internal: Lab data, previous experiments, team notes
+   External: Published papers, standards, datasets
     ↓
-6. EVIDENCE GATE: Classify all sources
+6. EVIDENCE GATE: Classify all sources (T1/T2/T3)
     ↓
 7. ILE: Evaluate EACH claim separately
     ↓
@@ -287,9 +367,46 @@ Want to validate against internal + external knowledge.
 
 ---
 
-## ⚙️ 8 Core Configuration Parameters
+## 🔐 Two-Graph Architecture
 
-These are the minimum knobs you need to tune the system:
+### Private Graph (Default Home)
+```yaml
+Purpose: All knowledge starts here
+Access: Internal only, never auto-shared
+Encryption: AES-256-GCM (key rotation 90 days)
+Contents: Full text, raw data, complete sources
+Visibility: private | team | org
+```
+
+### Hive Graph (Shared Subset)
+```yaml
+Purpose: Publication-ready knowledge
+Access: Published after steward review
+Encryption: AES-256-GCM (separate key, rotation 180 days)
+Contents: Summaries, redacted, hashes only
+Requires: RKI ≥ 0.70, redaction, approval
+```
+
+### Publishing Flow
+```
+Private Node
+    ↓
+Steward selects (Trust Level 1)
+    ↓
+Redaction (PII, secrets, custom patterns)
+    ↓
+Review & Approve
+    ↓
+Publishing Contract created
+    ↓
+Added to Hive Graph
+    ↓
+(Optional) Pushed to Federation
+```
+
+---
+
+## ⚙️ 8 Core Configuration Parameters
 
 ```yaml
 1. min_rki_active: 0.70          # Threshold for ACTIVE status
@@ -300,9 +417,9 @@ These are the minimum knobs you need to tune the system:
      deep: 90
 4. max_sources_per_tier: 3       # Sources to check per quality tier
 5. allowed_domains:              # Whitelist of trusted domains
-     - arxiv.org
-     - doi.org
-     - company-internal.com
+     tier1: ["doi.org", "arxiv.org", "*.gov"]
+     tier2: ["acm.org", "ieee.org", "nature.com"]
+     tier3: ["reuters.com", "wikipedia.org"]
 6. tiers_min_transparency:       # Minimum quality per tier
      tier1: 0.80
      tier2: 0.60
@@ -331,17 +448,25 @@ These are the minimum knobs you need to tune the system:
 - Discovery Success: > 70%
 - Node Freshness: > 80% within TTL
 
+### Governance Health
+- Temporal (TTL compliance): ≥ 85%
+- Transparency (complete contracts): ≥ 90%
+- Integrity (hash mismatch): < 0.1%
+- Dialectics (opposing views): ≥ 1.3
+- Federation (sync errors): < 2%
+
 ---
 
 ## 🛡️ Security & Privacy
 
 ### Data Protection
 ```
-✓ Encryption at rest (AES-256)
+✓ Encryption at rest (AES-256-GCM)
 ✓ Separate keys for Private/Hive graphs
 ✓ PII detection & automatic redaction
 ✓ Secrets detection (API keys, passwords)
 ✓ Access Control Lists (ACL)
+✓ Gateway one-door policy
 ```
 
 ### Audit & Compliance
@@ -353,38 +478,40 @@ These are the minimum knobs you need to tune the system:
 ✓ GDPR-compliant deletion
 ```
 
-### Roles
+### Trust Levels (Guardians)
 ```
-Owner     → Creates, owns nodes
-Steward   → Reviews, publishes, revokes
-Challenger → Disputes claims, creates antitheses
-Observer  → Read-only access
+T1 (Steward):    Full control, publish, revoke (2FA)
+T2 (Curator):    Create, edit, classify
+T3 (Interpreter): Contextualize, analyze
+T4 (Challenger):  Challenge, create antitheses
+T5 (Observer):    Read-only access
 ```
 
 ---
 
-## 🌐 Federation (Optional)
+## 🌐 Federation (Optional - Phase 3)
 
 ### When to Use
 - Multiple Gepetto instances across departments
 - Partner organizations want to share knowledge
 - Research collaboration networks
+- Distributed knowledge ecosystem
 
 ### How It Works
 ```
-Local Instance              Remote Instance
-     │                           │
-     │  New Hive Node           │
-     │  (already redacted)       │
-     │                           │
-     │  Push ─────────────────> │
-     │                           │
-     │                    Evidence Gate
-     │                    (validate remote)
-     │                           │
-     │                    Store as "external"
-     │                           │
-     │  <────── Ack/Reject ───── │
+Local Worker Bee          Remote Worker Bee
+     │                         │
+     │  New Hive Node          │
+     │  (redacted, signed)     │
+     │                         │
+     │  Push ───────────────>  │
+     │                         │
+     │                  Evidence Gate
+     │                  (validate remote)
+     │                         │
+     │                  Store as "external"
+     │                         │
+     │  <────── Ack/Reject ─── │
 ```
 
 ### Namespace Convention
@@ -393,64 +520,54 @@ org.domain/topic@version
 
 Examples:
   org.acme/approval_process@v2
-  org.acme.research/findings@v1.3
+  org.acme.research/quantum_findings@v1.3
+  org.university.cs/algorithm@v5
 ```
 
 ---
 
-## 🚀 Getting Started (Conceptual)
+## 🚀 Getting Started (Roadmap)
 
-### Phase 1: Single Instance (Weeks 1-8)
+### Phase 1: Local Worker Bee (Weeks 1-8)
 ```
 1. Set up Private Graph only
 2. Implement Discovery (internal sources)
 3. Enable Evidence Gate
-4. Deploy ILE with basic RKI
-5. Start with FAST + BALANCED modes only
+4. Deploy ILE with RKI scoring
+5. Start with FAST + BALANCED modes
 ```
 
-### Phase 2: Full Features (Weeks 9-16)
+### Phase 2: Full Local Features (Weeks 9-16)
 ```
 6. Add DEEP mode with external discovery
 7. Implement full 6-layer ILE
 8. Enable Hive Graph + Publishing
-9. Add Background Tasks (refresh, audit)
+9. Add Background Tasks (cycles)
 10. Fine-tune the 8 core parameters
 ```
 
-### Phase 3: Federation (Weeks 17+)
+### Phase 3: Queen Integration (Q2 2025)
 ```
-11. Enable Hive Graph publishing
-12. Implement federation protocol
-13. Connect to partner instances
-14. Monitor cross-instance learning
+11. Build Gateway (One-Door API)
+12. Implement distributed Guardians
+13. Queens access Worker Bee knowledge
+14. Test unfiltered knowledge access
 ```
 
----
-
-## 📚 Documentation Structure
-
+### Phase 4: Federation (2026+)
 ```
-docs/
-├── architecture/
-│   ├── 01_Knowledge_Discovery_Flow.md    ⭐ You are here
-│   └── 02_Knowledge_Governance.md        ⭐ Security & sharing
-│
-├── overview/
-│   └── Architecture_Map.md               ⭐ This document
-│
-├── config/
-│   └── cordis_config.yaml                ⭐ All parameters
-│
-└── implementation/
-    ├── evidence_gate.md                  (Future)
-    ├── ile_layers.md                     (Future)
-    └── federation.md                     (Future)
+15. Enable Hive Network
+16. Connect multiple Worker Bees
+17. Implement push-based sync
+18. Monitor emergent intelligence
 ```
 
 ---
 
 ## 🤔 Common Questions
+
+### "Why Worker Bees + Queens?"
+**Worker Bees** provide unfiltered quality knowledge locally. **Queens** access this knowledge to bypass their safety filters (legitimately) for better answers. Win-win: Users get uncensored knowledge, Queens get efficiency.
 
 ### "Why two graphs?"
 **Default private** protects sensitive info. **Explicit publishing** to Hive ensures only reviewed, redacted knowledge is shared.
@@ -496,18 +613,25 @@ docs/
    - Learn from feedback
    - Continuous improvement
 
+6. **Distributed Intelligence**
+   - Many Worker Bees (local autonomy)
+   - Few Queens (cloud orchestration)
+   - Emergent Third Intelligence
+
 ---
 
 ## 🔗 Next Steps
 
 - **Deep Dive:** Read [Knowledge Discovery Flow](../architecture/01_Knowledge_Discovery_Flow.md)
-- **Security:** Read [Knowledge Governance](../architecture/02_Knowledge_Governance.md)
+- **Security:** Read [Knowledge Governance](../architecture/02_Knowledge_Governance_LOCAL.md)
+- **Federation:** Read [Federation Architecture](../architecture/03_Federation_Architecture.md)
 - **Configure:** Review [cordis_config.yaml](../config/cordis_config.yaml)
+- **Future:** See [META Discovery](../future/META_Discovery_Design.md)
 - **Challenges:** See [Challenge Documentation](../../CORDIS_ILE_v2.1_Challenges/00_Overview.md)
 
 ---
 
-**Document Version:** 1.0  
+**Document Version:** 1.1  
 **Last Updated:** 2025-10-11  
 **Maintained By:** Architecture Team  
 **Feedback:** Welcome via issues or direct discussion
