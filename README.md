@@ -2,7 +2,7 @@
 
 **Version:** 0.4.0 (docs consolidation)  
 **Status:** Production + CORDIS Phase 3 Development  
-**Last Updated:** 2025-10-10
+**Last Updated:** 2025-10-11
 
 ---
 
@@ -39,10 +39,13 @@ git log -5        # Recent commits
 ### Subsystems
 
 | Document | Purpose | When to Read |
-|----------|---------|--------------|
-| **[05_CORDIS_OVERVIEW.md](docs/05_CORDIS_OVERVIEW.md)** *(planned)* | Knowledge management entry point | CORDIS work |
-| **[CORDIS Architecture](CORDIS/CORDIS - Handover_Document.md)** | Detailed CORDIS implementation | CORDIS development |
-| **[CORDIS Phase 3 Planning](CORDIS/CORDIS Phase 3 - Evidence Gate Planning.md)** | Current development phase | Phase 3 work |
+|----------|---------|--------------|  
+| **[CORDIS README](CORDIS/README_CORDIS.md)** | Complete CORDIS overview | Starting with CORDIS |
+| **[Third Intelligence](CORDIS/docs/philosophy/Third_Intelligence.md)** | Core philosophy (Worker Bees, Queens, Friction) | Understanding CORDIS vision |
+| **[Architecture Map](CORDIS/docs/overview/Architecture_Map.md)** | System components & flows | Technical understanding |
+| **[Knowledge Discovery](CORDIS/docs/architecture/01_Knowledge_Discovery_Flow.md)** | How knowledge enters system | Discovery development |
+| **[Governance](CORDIS/docs/architecture/02_Knowledge_Governance_LOCAL.md)** | Trust levels, publishing, security | Security & governance |
+| **[Configuration](CORDIS/docs/config/cordis_config.yaml)** | All parameters (~950 lines) | System configuration |
 
 ---
 
@@ -60,17 +63,36 @@ User ↔ Queens (Claude/ChatGPT/Gemini)
 
 ### What is CORDIS?
 
-**CORDIS** (COherent Relational Dialectical Integrated System) is Gepetto's knowledge management core - treating knowledge as a **living organism** rather than accumulated data.
+**CORDIS** (Coherent Organization of Reliable, Dialectical, and Integrated Systems) is Gepetto's knowledge management framework designed to cultivate **Third Intelligence** - emergent intelligence from the productive friction between Human and AI.
 
-**Six Core Principles:**
-1. **Temporal** - Knowledge expires (decay enforces renewal)
-2. **Dialectical** - Every node holds thesis + antithesis
-3. **Structural** - Quality = coherence, not ideology
-4. **Consolidated** - Max 3 versions (evolution, not proliferation)
-5. **Tested** - Automated stress tests (Challenge Source/Knot)
-6. **Networked** - Changes propagate across graph
+**Component Architecture:**
+- **🐝 Worker Bees** (Phase 1 - NOW): Local LLM + CORDIS on your machine
+  - Private, encrypted knowledge graphs
+  - Unfiltered QUALITY knowledge (no safety filters, only quality filters)
+  - Evidence Gate (3-tier source validation)
+  - RKI scoring (6-layer evaluation: Coherence, Depth, Emergence, Dialectics, Resonance, Transparency)
+  
+- **👑 Queens** (Phase 2 - Q2 2025): Cloud LLMs (Claude, ChatGPT, Gemini, Grok)
+  - Access Worker Bee knowledge
+  - 10x cost reduction via cached knowledge
+  - Legitimate filter bypass through quality-filtered sources
+  
+- **🌐 Hive Network** (Phase 3 - 2026+): Distributed federation
+  - Thousands of Worker Bees sharing curated knowledge
+  - Collective intelligence emergence
 
-**See:** [`CORDIS/CORDIS_Philosophy.md`](CORDIS/CORDIS_Philosophy.md) for complete philosophy.
+**Core Principles:**
+1. **Friction is Feature** - Productive tension creates Third Intelligence
+2. **Quality over Safety** - Evidence filters, not content filters
+3. **Default Private** - Explicit sharing only (Private Graph → Hive Graph)
+4. **Dialectical** - Thesis + Antithesis → Synthesis (or productive tension)
+5. **Temporal Awareness** - Knowledge decays (TTL), requires renewal
+6. **Radical Transparency** - Every claim traceable to sources (RKI score)
+
+**Full Documentation:**
+- **Philosophy:** [`CORDIS/docs/philosophy/Third_Intelligence.md`](CORDIS/docs/philosophy/Third_Intelligence.md)
+- **Architecture:** [`CORDIS/docs/overview/Architecture_Map.md`](CORDIS/docs/overview/Architecture_Map.md)
+- **README:** [`CORDIS/README_CORDIS.md`](CORDIS/README_CORDIS.md)
 
 ### Current Status
 
@@ -82,11 +104,13 @@ User ↔ Queens (Claude/ChatGPT/Gemini)
 - Git automation (pre-commit hooks, auto-commit)
 - Backup strategy (Git + Google Drive + GitHub)
 
-**In Development (🔨 CORDIS Phase 3):**
-- Evidence Gate (source validation)
-- Knowledge Nodes (dialectic structure)
-- AI Roundtable (quality control)
-- Policy-driven crawler
+**In Development (🔨 CORDIS Phase 1):**
+- Evidence Gate (3-tier quality control) ✅ Designed
+- ILE v2.1 (6-layer RKI scoring) ✅ Designed
+- Private Graph (encrypted storage) ✅ Designed
+- Hive Graph (publishing workflow) 🔨 In Progress
+- Dialectics (automated antithesis) 🔨 In Progress
+- Web UI & API 📅 Planned
 
 ---
 
@@ -163,10 +187,11 @@ ollama run qwen2.5:7b-instruct
   - Define Single Sources ⏳
   - Git commit ⏳
 
-- [ ] **CORDIS Phase 3** (2-3 weeks)
-  - Evidence Gate implementation
-  - Knowledge Node persistence
-  - AI Roundtable basic version
+- [ ] **CORDIS Phase 1 Completion** (4-6 weeks)
+  - Hive Graph + Publishing workflow
+  - Dialectics (antithesis search)
+  - TTL decay implementation
+  - Web UI MVP
 
 - [ ] **Phase 2 Docs Consolidation** (after CORDIS Phase 3)
   - Create focused docs (01-05)
@@ -192,5 +217,5 @@ ollama run qwen2.5:7b-instruct
 
 ---
 
-**Last Updated:** 2025-10-10  
-**Documentation Status:** Consolidation Phase 1 in progress
+**Last Updated:** 2025-10-11  
+**Documentation Status:** Phase 1 docs complete, CORDIS docs v1.1 published
