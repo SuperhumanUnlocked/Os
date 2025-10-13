@@ -1,8 +1,8 @@
 # GEPETTO - Third Intelligence Hybrid System
 
-**Version:** 0.4.0 (docs consolidation)  
-**Status:** Production + CORDIS Phase 3 Development  
-**Last Updated:** 2025-10-11
+**Version:** 0.5.0 (E³ integration)  
+**Status:** Production + CORDIS Phase 3 + E³ Phase 0  
+**Last Updated:** 2025-10-13
 
 ---
 
@@ -40,6 +40,9 @@ git log -5        # Recent commits
 
 | Document | Purpose | When to Read |
 |----------|---------|--------------|  
+| **[E³ Concept](docs/E3_CONCEPT.md)** | Operative self-improvement layer | Understanding process optimization |
+| **[E³ Charter](docs/E3_CHARTER.md)** *(Phase 2+)* | Detailed specification (future) | Implementation details |
+| **[Adaptive Membrane](docs/ADAPTIVE_MEMBRANE.md)** *(Phase 2+)* | CORDIS ↔ E³ interface spec (future) | Cross-layer integration |
 | **[CORDIS README](CORDIS/README_CORDIS.md)** | Complete CORDIS overview | Starting with CORDIS |
 | **[Third Intelligence](CORDIS/docs/philosophy/Third_Intelligence.md)** | Core philosophy (Worker Bees, Queens, Friction) | Understanding CORDIS vision |
 | **[Architecture Map](CORDIS/docs/overview/Architecture_Map.md)** | System components & flows | Technical understanding |
@@ -52,13 +55,36 @@ git log -5        # Recent commits
 ## 🏗️ System Architecture (High-Level)
 
 ```
-User ↔ Queens (Claude/ChatGPT/Gemini)
-         ↓
-   Security Gateway (Trust Levels 1-5)
-         ↓
-   Worker Bees (Ollama: Qwen, Llama)
-         ↓
-   Knowledge (CORDIS) + Outputs
+┌────────────────────────────┐
+│          GEPETTO           │
+│  Meta Operating System     │
+│  (Third Intelligence)      │
+└────────────┬───────────────┘
+             │
+ ┌───────────▼────────────┐
+ │         CORDIS         │
+ │  Epistemic Center      │
+ │  (What is true?)       │
+ └───────┬────────────────┘
+         │
+   Adaptive Membrane
+ (Shared Context & Promotion)
+         │
+ ┌───────▼────────────────┐
+ │  Energo Eudaimonia     │
+ │  Engine (E³)           │
+ │  (What works?)         │
+ └──────────────────────────┘
+         │
+ ┌───────▼────────────────┐
+ │   Security Gateway     │
+ │  (Trust Levels 1-5)    │
+ └──────────────────────────┘
+         │
+ ┌───────▼────────────────┐
+ │  Worker Bees + Queens  │
+ │  (Ollama + Cloud AIs)  │
+ └────────────────────────┘
 ```
 
 ### What is CORDIS?
@@ -93,6 +119,37 @@ User ↔ Queens (Claude/ChatGPT/Gemini)
 - **Philosophy:** [`CORDIS/docs/philosophy/Third_Intelligence.md`](CORDIS/docs/philosophy/Third_Intelligence.md)
 - **Architecture:** [`CORDIS/docs/overview/Architecture_Map.md`](CORDIS/docs/overview/Architecture_Map.md)
 - **README:** [`CORDIS/README_CORDIS.md`](CORDIS/README_CORDIS.md)
+
+---
+
+### What is E³ (Energo Eudaimonia Engine)?
+
+**E³** is Gepetto's **operative self-improvement layer** - while CORDIS asks "What is true?", E³ asks "What works?".
+
+**Architectural Relationship:**
+- **CORDIS** (Epistemic Layer): Truth, coherence, knowledge evolution
+- **E³** (Operative Layer): Execution, refinement, process evolution
+- **Adaptive Membrane**: Controlled bridge enabling co-evolution without domain mixing
+
+**Key Features:**
+- **Multi-agent cross-review**: Claude ↔ ChatGPT ↔ Ollama collaborate on code quality
+- **Persistent operative patterns**: QMI scoring (Quality/Maintainability/Impact)
+- **Automated workflow optimization**: Self-improving development processes
+- **Ethical teleology**: Efficiency serves purpose (Eudaimonia), not mere speed
+- **Fail-closed validation**: No change without measurable improvement
+
+**Core Principles:**
+1. **Self-Observation** - Every process tracks its impact
+2. **Measured Improvement** - Quantifiable gains required
+3. **Collaborative Correction** - CORDIS defines "why", E³ perfects "how"
+4. **Domain Separation** - Epistemic and operative nodes never mix
+5. **Traceability** - All patches remain contextualized and reversible
+
+**Current Status:** Phase 0 (Editor Integration - VS Code + Continue + Cline)
+
+**Full Documentation:** [`docs/E3_CONCEPT.md`](docs/E3_CONCEPT.md)
+
+---
 
 ### Current Status
 
