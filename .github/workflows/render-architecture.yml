@@ -1,0 +1,82 @@
+name: Render Architecture Diagrams
+
+on:
+  push:
+    paths:
+      - 'docs/architecture/architecture_manifest.yaml'
+      - 'docs/architecture/parse_architecture.py'
+      - '.github/workflows/render-architecture.yml'
+  workflow_dispatch:
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      
+      - name: Install Python dependencies
+        run: |
+          pip install pyyaml
+      
+      - name: Run architecture parser
+        run: |
+          cd docs/architecture
+          python parse_architecture.py
+      
+      - name: Install Structurizr CLI
+        run: |
+          wget https://github.com/structurizr/cli/releases/latest/download/structurizr-cli.zip
+          unzip structurizr-cli.zip -d structurizr-cli
+          chmod +x structurizr-cli/structurizr.sh
+      
+      - name: Export Structurizr diagrams
+        run: |
+          mkdir -p docs/architecture/diagrams
+          ./structurizr-cli/structurizr.sh export \
+            -workspace docs/architecture/workspace.dsl \
+            -format plantuml \
+            -output docs/architecture/diagrams
+      
+      - name: Install PlantUML
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y plantuml
+      
+      - name: Render PlantUML to PNG
+        run: |
+          cd docs/architecture/diagrams
+          for file in *.puml; do
+            plantuml -tpng "$file"
+          done
+      
+      - name: Install Mermaid CLI
+        run: |
+          npm install -g @mermaid-js/mermaid-cli
+      
+      - name: Render Mermaid diagrams
+        run: |
+          mkdir -p docs/architecture/diagrams/flows
+          cd docs/architecture/flows
+          for file in *.md; do
+            mmdc -i "$file" -o "../diagrams/flows/${file%.md}.png" -t dark -b transparent
+          done
+        continue-on-error: true
+      
+      - name: Commit generated diagrams
+        run: |
+          git config user.name "Architecture Bot"
+          git config user.email "bot@gepetto.local"
+          git add docs/architecture/workspace.dsl
+          git add docs/architecture/flows/*.md
+          git add docs/architecture/diagrams/
+          git diff --quiet && git diff --staged --quiet || git commit -m "🏗️ Update architecture diagrams [automated]"
+          git push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
