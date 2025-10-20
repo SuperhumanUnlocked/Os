@@ -1,0 +1,76 @@
+name: Documentation Loss Guard
+
+on:
+  pull_request:
+    paths:
+      - '**/*.md'
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      
+      - name: Check for large deletions in Markdown files
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          
+          echo "🔍 Checking Markdown files for large deletions..."
+          echo "Base: $base"
+          echo "Head: $head"
+          
+          # Get diff stats for all .md files
+          git diff --numstat "$base" "$head" -- '**/*.md' > stats.txt || true
+          
+          if [ ! -s stats.txt ]; then
+            echo "✅ No Markdown files changed"
+            exit 0
+          fi
+          
+          echo ""
+          echo "📊 Changed files:"
+          cat stats.txt
+          echo ""
+          
+          # Check each file for >30% deletion ratio
+          awk '{
+            added=$1; deleted=$2; path=$3;
+            total=added+deleted;
+            
+            if(total==0) next;
+            
+            deletion_ratio=deleted/total;
+            deletion_pct=deletion_ratio*100;
+            
+            if(deletion_ratio > 0.30) {
+              printf("❌ FAIL\t%.0f%% deletions\t%s\n", deletion_pct, path);
+              print path > "failed_files.txt";
+            } else {
+              printf("✅ OK\t%.0f%% deletions\t%s\n", deletion_pct, path);
+            }
+          }' stats.txt
+          
+          if [ -f failed_files.txt ]; then
+            echo ""
+            echo "⚠️  WARNING: Detected large deletions (>30%) in the following files:"
+            cat failed_files.txt
+            echo ""
+            echo "This might indicate:"
+            echo "  - Accidental data loss"
+            echo "  - Context window truncation"
+            echo "  - Intentional major refactoring"
+            echo ""
+            echo "If this is intentional, please:"
+            echo "  1. Review the diff carefully: git diff $base $head -- <file>"
+            echo "  2. Add a comment to the PR explaining the deletion"
+            echo "  3. Re-run this check if needed"
+            echo ""
+            exit 1
+          fi
+          
+          echo ""
+          echo "✅ All Markdown files passed the deletion check!"
