@@ -1,3 +1,26 @@
+---
+Title: "Security Gateway Service"
+DocType: "Code"
+System: "3.1_Gepetto_OS.md"
+System_Ref: "docs/3.1_Gepetto_OS.md"
+Subsystem: "3.1.3_Gepetto_OS_Security.md"
+Subsystem_Ref: "docs/3.1.3_Gepetto_OS_Security.md"
+Component: "GepettoOS.SecurityGateway"
+Layer: "Validation"
+Owner: "Claude Assistant"
+Maturity: "3 - Review"
+Summary: "Authenticates and validates inter-agent communications."
+LastReviewed: "2025-10-24"
+Status: "Active"
+Criticality: "Critical"
+Security_Level: "Restricted"
+Related_ADRs: ["ADR-002","ADR-003","ADR-006"]
+Interfaces: ["message_bus","trust_gate"]
+Dependencies: ["cryptography","pyjwt","duckdb"]
+Tech: ["Python 3.11"]
+Version: "1.5.2"
+---
+
 #!/usr/bin/env python3
 """
 Security Gateway for Project Gepetto

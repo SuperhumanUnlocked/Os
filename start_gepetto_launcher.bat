@@ -1,3 +1,24 @@
+---
+Title: "Start Gepetto Secure Gateway"
+DocType: "Script"
+System: "3.1_Gepetto_OS.md"
+System_Ref: "docs/3.1_Gepetto_OS.md"
+Subsystem: "3.1.2_Gepetto_OS_Start.md"
+Subsystem_Ref: "docs/3.1.2_Gepetto_OS_Start.md"
+Component: "GepettoOS.Start.Launcher"
+Layer: "Presentation"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Summary: "Primary launcher activating venv and security gateway."
+LastReviewed: "2025-10-24"
+Status: "Active"
+Criticality: "High"
+Security_Level: "Internal"
+Dependencies: ["Python 3.11", "venv", "PowerShell"]
+Tech: ["Batch"]
+Version: "2.1.0"
+---
+
 @echo off
 title 🚀 Start Gepetto Secure Gateway
 echo ­ƒÜÇ Start Gepetto Secure Gateway

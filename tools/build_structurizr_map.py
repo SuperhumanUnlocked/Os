@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""
+Scans the repo for YAML front matter (HEADER.v1 and Epoptis signal defs),
+then generates:
+- docs/architecture/structurizr.dsl   (C4-ish overview)
+- docs/architecture/system-graph.mmd  (Mermaid fallback)
+- docs/architecture/build_report.json (what was parsed and why)
+
+Rules:
+- YAML front matter must appear at the very top of the file between --- lines.
+- We look for keys defined by WP3 HEADER.v1. Minimal required here:
+  Title, DocType, System, System_Ref, Component, Layer, Owner, Maturity, Summary.
+- Optional: Calls, CalledBy, Dependencies, Tech, Related_ADRs.
+- Epoptis signals: any YAML block containing signal_id and component is treated
+  as a "Signal node" attached to its owner component with "emits" edges.
+
+Assumptions:
+- Single software system "GepettoOS" (fits your chapters). If you later have more,
+  extend SYSTEM_NAME resolution from headers.
+
+Safe defaults:
+- If a header is missing or malformed, it is skipped and recorded in build_report.json.
+"""
+
+import os
+import re
+import json
+import hashlib
+from pathlib import Path
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]  # repo root
+OUT_DIR = REPO_ROOT / "docs" / "architecture"
+OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+DSL_PATH = OUT_DIR / "structurizr.dsl"
+MRD_PATH = OUT_DIR / "system-graph.mmd"
+RPT_PATH = OUT_DIR / "build_report.json"
+
+# Layers to tags mapping (for coloring in views, optional)
+LAYER_TAGS = {
+    "Presentation": "Layer-Presentation",
+    "Orchestration": "Layer-Orchestration",
+    "Validation": "Layer-Validation",
+    "Persistence": "Layer-Persistence",
+    "Utility": "Layer-Utility",
+    "Documentation": "Layer-Documentation",
+}
+
+REQUIRED_FIELDS = [
+    "Title", "DocType", "System", "System_Ref",
+    "Component", "Layer", "Owner", "Maturity", "Summary"
+]
+
+# Simple YAML front matter pattern at file top
+FM_RE = re.compile(r'^---\r?\n(.*?)\r?\n---\r?$', re.DOTALL | re.MULTILINE)
+
+def read_text_safe(p: Path) -> str:
+    try:
+        return p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return p.read_text(encoding="latin-1")
+    except Exception:
+        return ""
+
+def parse_front_matter(text: str):
+    m = FM_RE.search(text)
+    if not m:
+        return None
+    try:
+        data = yaml.safe_load(m.group(1))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+def norm_id(name: str) -> str:
+    """Structurizr identifier-friendly string."""
+    base = re.sub(r'[^A-Za-z0-9_]', '_', name)
+    if not re.match(r'^[A-Za-z_]', base):
+        base = "C_" + base
+    return base
+
+def sha(s: str) -> str:
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()[:8]
+
+def collect_headers(root: Path):
+    components = []
+    signals = []
+    skipped = []
+
+    for p in root.rglob("*"):
+        if not p.is_file():
+            continue
+        # skip some heavy or irrelevant dirs
+        if any(seg in p.parts for seg in [".git", ".pytest_cache", "venv", "__pycache__", ".mypy_cache"]):
+            continue
+
+        text = read_text_safe(p)
+        if not text:
+            continue
+
+        fm = parse_front_matter(text)
+        if fm:
+            # HEADER.v1 candidates
+            if all(k in fm for k in ["Component", "Layer", "DocType", "Title", "System", "System_Ref"]):
+                # sanity for required set
+                missing = [k for k in REQUIRED_FIELDS if k not in fm]
+                if missing:
+                    skipped.append({"path": str(p), "reason": f"missing fields {missing}"})
+                else:
+                    item = dict(fm)
+                    item["_path"] = str(p.relative_to(root))
+                    components.append(item)
+                    # continue scanning same file for signal blocks? For now, we also look
+                    # for standalone signal files below
+            # Epoptis signal candidates inside this YAML (your signals often live in separate files)
+            if ("signal_id" in fm) and ("component" in fm):
+                sig = {
+                    "signal_id": fm.get("signal_id"),
+                    "component": fm.get("component"),
+                    "unit": fm.get("unit"),
+                    "aggregation": fm.get("aggregation"),
+                    "sample_interval": fm.get("sample_interval") or fm.get("sampling"),
+                    "_path": str(p.relative_to(root))
+                }
+                signals.append(sig)
+        else:
+            # Also allow "in-file" signal registry YAMLs without front matter fences
+            if "signal_id:" in text and "component:" in text and "unit:" in text:
+                # very naive parse: try to load whole file as YAML
+                try:
+                    data = yaml.safe_load(text)
+                    if isinstance(data, dict) and "signal_id" in data and "component" in data:
+                        signals.append({
+                            "signal_id": data.get("signal_id"),
+                            "component": data.get("component"),
+                            "unit": data.get("unit"),
+                            "aggregation": data.get("aggregation"),
+                            "sample_interval": data.get("sample_interval") or data.get("sampling"),
+                            "_path": str(p.relative_to(root))
+                        })
+                except Exception:
+                    pass
+
+    return components, signals, skipped
+
+def index_components(components):
+    by_component = {}
+    by_path = {}
+    for c in components:
+        by_component[c["Component"]] = c
+        by_path[c["_path"]] = c
+    return by_component, by_path
+
+def derive_relationships(components, by_component):
+    """
+    Build relationships from Calls/CalledBy entries.
+    Calls can be:
+      - Component names (preferred)
+      - File paths (try to resolve to a component by path ending)
+      - Bare module names (best effort: match by suffix in Component)
+    """
+    rels = []
+    # quick path index for heuristic
+    path_index = {Path(c["_path"]).name: c["Component"] for c in components}
+
+    for c in components:
+        src = c["Component"]
+        calls = c.get("Calls", []) or []
+        if isinstance(calls, str):
+            calls = [calls]
+        for ref in calls:
+            target_comp = None
+            # direct component match
+            if ref in by_component:
+                target_comp = ref
+            else:
+                # try by filename
+                fname = Path(str(ref)).name
+                if fname in path_index:
+                    target_comp = path_index[fname]
+                else:
+                    # try suffix match by dotted name end
+                    for cand in by_component.keys():
+                        if cand.endswith(ref):
+                            target_comp = cand
+                            break
+            if target_comp and target_comp != src:
+                rels.append((src, target_comp, "calls"))
+    # dedupe
+    rels = list({(a, b, t) for a, b, t in rels})
+    return rels
+
+def build_structurizr_dsl(components, signals, relationships):
+    # Tags set
+    tags = set()
+    for c in components:
+        layer = c.get("Layer")
+        if layer in LAYER_TAGS:
+            tags.add(LAYER_TAGS[layer])
+
+    lines = []
+    lines.append("workspace \"GepettoOS Architecture\" \"Auto-generated from headers\" {")
+    lines.append("  model {")
+    lines.append("    softwareSystem GepettoOS \"Gepetto Operating System\" {")
+    # Components as Structurizr components in a fake container "Core"
+    # Slightly bending C4; if you want container-level later, extend fields.
+    lines.append("      container Core \"Core logical container\" {")
+    # components
+    for c in components:
+        cid = norm_id(c["Component"])
+        title = c.get("Title", c["Component"]).replace('"', "'")
+        descr = c.get("Summary", "").replace('"', "'")
+        doc_type = c.get("DocType", "")
+        layer = c.get("Layer", "")
+        tag_list = ["Component"]
+        if layer in LAYER_TAGS:
+            tag_list.append(LAYER_TAGS[layer])
+        if doc_type:
+            tag_list.append(f"DocType-{doc_type}")
+        tag_str = ", ".join(tag_list)
+        lines.append(f'        component {cid} "{title}" "{descr}" "{tag_str}"')
+    # signals as special components with tag "Signal"
+    for s in signals:
+        sid = norm_id(s["signal_id"])
+        title = s["signal_id"]
+        descr = f'unit={s.get("unit","")}, agg={s.get("aggregation","")}, interval={s.get("sample_interval","")}'
+        lines.append(f'        component {sid} "{title}" "{descr}" "Signal"')
+    # relationships: component -> component
+    for a, b, t in relationships:
+        aid = norm_id(a)
+        bid = norm_id(b)
+        lines.append(f'        {aid} -> {bid} "{t}"')
+    # relationships: component -> signal (emits)
+    # attach each signal to its owner component when known
+    for s in signals:
+        owner = s.get("component")
+        if owner:
+            if owner:  # only if present in component list
+                aid = norm_id(owner)
+                sid = norm_id(s["signal_id"])
+                lines.append(f'        {aid} -> {sid} "emits"')
+    lines.append("      }")  # end container
+    lines.append("    }")    # end system
+    lines.append("  }")      # end model
+
+    # views
+    lines.append("  views {")
+    lines.append('    systemLandscape systemLandscape "Gepetto Landscape" {')
+    lines.append("      include *")
+    lines.append("      autoLayout")
+    lines.append("    }")
+    lines.append('    styles {')
+    lines.append('      element "Signal" { shape RoundedBox; background #FFF8E1; color #3E2723; }')
+    for layer, tag in LAYER_TAGS.items():
+        color = {
+            "Layer-Presentation": "#E3F2FD",
+            "Layer-Orchestration": "#E8F5E9",
+            "Layer-Validation": "#FFF3E0",
+            "Layer-Persistence": "#F3E5F5",
+            "Layer-Utility": "#ECEFF1",
+            "Layer-Documentation": "#FFFDE7",
+        }.get(tag, "#EEEEEE")
+        lines.append(f'      element "{tag}" {{ background {color}; }}')
+    lines.append("    }")
+    lines.append("  }")
+    lines.append("}")
+
+    return "\n".join(lines)
+
+def build_mermaid(components, signals, relationships):
+    lines = []
+    lines.append("graph TD")
+    # Nodes
+    for c in components:
+        cid = norm_id(c["Component"])
+        title = c.get("Title", c["Component"])
+        layer = c.get("Layer", "")
+        lines.append(f'    {cid}["{title}\\n({layer})"]')
+    for s in signals:
+        sid = norm_id(s["signal_id"])
+        lines.append(f'    {sid}(["{s["signal_id"]}\\nSignal"])')
+    # Edges
+    for a, b, _ in relationships:
+        lines.append(f"    {norm_id(a)} --> {norm_id(b)}")
+    for s in signals:
+        owner = s.get("component")
+        if owner:
+            lines.append(f"    {norm_id(owner)} -. emits .-> {norm_id(s['signal_id'])}")
+    return "\n".join(lines)
+
+def main():
+    components, signals, skipped = collect_headers(REPO_ROOT)
+    by_component, by_path = index_components(components)
+    relationships = derive_relationships(components, by_component)
+
+    dsl = build_structurizr_dsl(components, signals, relationships)
+    mmd = build_mermaid(components, signals, relationships)
+
+    DSL_PATH.write_text(dsl, encoding="utf-8")
+    MRD_PATH.write_text(mmd, encoding="utf-8")
+
+    report = {
+        "summary": {
+            "components_count": len(components),
+            "signals_count": len(signals),
+            "relationships_count": len(relationships),
+            "skipped_count": len(skipped),
+        },
+        "skipped": skipped,
+        "outputs": {
+            "structurizr_dsl": str(DSL_PATH.relative_to(REPO_ROOT)),
+            "mermaid": str(MRD_PATH.relative_to(REPO_ROOT)),
+        }
+    }
+    RPT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(json.dumps(report, indent=2))
+
+if __name__ == "__main__":
+    main()
