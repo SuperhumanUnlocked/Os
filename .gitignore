@@ -59,6 +59,9 @@ CORDIS/data/sources/*.txt
 # ============================================
 cache/
 *.cache
+.pytest_cache/
+*.pyc
+*.pyo
 
 # ============================================
 # OS Files
@@ -93,3 +96,18 @@ tools/structurizr-cli/
 *.key
 *_secret.*
 *_token.*
+
+# ============================================
+# Runtime (outside repo structure)
+# ============================================
+runtime/
+
+# ============================================
+# Product Subfolder (separate repo)
+# ============================================
+/gepetto_os/
+Z_Archiv/
+ProjectJanitor_reports/
+Gepetto_OS/
+gepetto_os/
+tools/structurizr-cli/structurizr-cli.zip
