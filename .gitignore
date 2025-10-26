@@ -105,9 +105,7 @@ runtime/
 # ============================================
 # Product Subfolder (separate repo)
 # ============================================
-/gepetto_os/
+# /gepetto_os/  # DISABLED - Gepetto_OS/ is now part of main repo
 Z_Archiv/
 ProjectJanitor_reports/
-Gepetto_OS/
-gepetto_os/
 tools/structurizr-cli/structurizr-cli.zip
