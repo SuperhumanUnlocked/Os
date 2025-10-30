@@ -1,51 +1,52 @@
-# 🧩 Header Standard V1.2.1 — Unified Epoptis Identity Envelope
+# 🧩 Header Standard V1.2.2 — Unified Epoptis Identity Envelope
 
-## ✅ Pflichtfelder
+## ✅ Required Fields
 
-| Feld | Typ | Beschreibung | Beispiel |
-|------|-----|--------------|----------|
-| **Header_Standard** | `string` | Schema-Version (immer zuerst!) | `V1.2.1` |
-| **Title** | `string` | Klarer Name (≤80 Zeichen, keine Emojis) | `"Start Gepetto Secure Gateway"` |
-| **DocType** | `enum` | Art des Dokuments | `Code` |
-| **System** | `enum` | Hauptsystem | `Gepetto` |
-| **Subsystem** | `string` | Modul im System | `Start` |
-| **Component** | `string` | Punktnotation (Pattern: `System.Module.Name`) | `Gepetto.Start.Launcher` |
-| **Layer** | `enum` | Architektur-Schicht | `Presentation` |
-| **Owner** | `string` | Verantwortliche Person | `Mirko Kubin` |
-| **Maturity** | `enum` | Reifegrad | `4 - Mature` |
-| **Status** | `enum` | Aktueller Status | `Active` |
-| **Summary** | `string` | Kurzbeschreibung (1-3 Sätze) | `Primary launcher...` |
-| **LastReviewed** | `date` | Letztes Review (YYYY-MM-DD) | `2025-10-26` |
-| **C4_Level** | `enum` | C4-Modell Ebene (Pflicht bei Code/Specs) | `Component` |
-| **DocID** | `hash` | Eindeutige ID (32-64 Hex-Zeichen) | `9f2c3ad0b3f5...` |
-| **Visibility** | `enum` | Sichtbarkeit im System | `Visible` |
+| Field | Type | Description | Example |
+|-------|------|-------------|---------|
+| **Header_Standard** | `string` | Schema version (always first!) | `V1.2.2` |
+| **Title** | `string` | Clear name (≤80 chars, no emojis) | `"Start Gepetto Secure Gateway"` |
+| **DocType** | `enum` | Document type | `Code` |
+| **System** | `enum` | Primary system | `Gepetto` |
+| **Subsystem** | `string` | Module within system | `Start` |
+| **Component** | `string` | Dot notation (Pattern: `System.Module.Name`) | `Gepetto.Start.Launcher` |
+| **Layer** | `enum` | Architecture layer | `Presentation` |
+| **Owner** | `string` | Responsible person (currently accountable) | `Mirko Kubin` |
+| **FilePath** | `string` | Repo-relative path (required for Code/Config/Diagram) | `Gepetto_OS/start.ps1` |
+| **Maturity** | `enum` | Maturity level | `4 - Mature` |
+| **Status** | `enum` | Current status | `Active` |
+| **Summary** | `string` | Brief description (1-3 sentences, ≤320 chars) | `Primary launcher...` |
+| **LastReviewed** | `date` | Last review date (YYYY-MM-DD) | `2025-10-26` |
+| **C4_Level** | `enum` | C4 model level (required for Code/Specification/Diagram/ADR/Config) | `Component` |
+| **DocID** | `hash` | Unique ID (lowercase hex, 32-64 chars) | `9f2c3ad0b3f5...` |
+| **Visibility** | `enum` | System visibility | `Visible` |
 
 ---
 
-## ⚙️ Optionale Felder
+## ⚙️ Optional Fields
 
-| Feld | Typ | Beschreibung | Beispiel |
-|------|-----|--------------|----------|
-| **Author** | `string` | Ursprünglicher Ersteller | `Mirko Kubin` |
-| **Created_Date** | `date` | Erstelldatum (wird vom CI gesetzt) | `2025-08-15` |
-| **Security_Level** | `enum` | Sicherheitsstufe | `Internal` |
-| **Criticality** | `enum` | Kritikalität | `High` |
-| **License** | `string` | Lizenz | `Proprietary` |
+| Field | Type | Description | Example |
+|-------|------|-------------|---------|
+| **Author** | `string` | Original creator (historical, optional) | `Mirko Kubin` |
+| **Created_Date** | `date` | Creation date (set by CI) | `2025-08-15` |
+| **Security_Level** | `enum` | Security classification | `Internal` |
+| **Criticality** | `enum` | Criticality level | `High` |
+| **License** | `string` | License | `Proprietary` |
 | **Version** | `string` | Code: SemVer / Docs: Date-based | `2.1.0` |
-| **CodeType** | `enum` | Art des Codes (nur bei DocType=Code) | `Script` |
-| **FilePath** | `string` | Pfad relativ zum Repo-Root (Unix-Style) | `Gepetto_OS/start.ps1` |
-| **Tech_Stack** | `object` | Technologie-Details | siehe unten |
-| **Dependencies** | `array` | Abhängigkeiten | siehe unten |
-| **Relationships** | `array` | Beziehungen zu anderen Komponenten | siehe unten |
-| **Test_Coverage** | `integer` | Testabdeckung (0-100%) | `85` |
-| **Observed_By** | `array` | Epoptis-Sensoren | `["Epoptis.Core.Observer"]` |
-| **Correlation_ID** | `null` | Muss im Repo `null` sein (Runtime-Wert) | `null` |
+| **CodeType** | `enum` | Code type (only for DocType=Code) | `Script` |
+| **Tech_Stack** | `object` | Technology details | see below |
+| **Dependencies** | `array` | Dependencies | see below |
+| **Relationships** | `array` | Relationships to other components | see below |
+| **Usage_Context** | `string` | Usage context (who/when/how, 1-2 sentences) | `Invoked by start_system.ps1...` |
+| **Test_Coverage** | `integer` | Test coverage (0-100%) | `85` |
+| **Observed_By** | `array` | Epoptis sensors | `["Epoptis.Core.Observer"]` |
+| **Correlation_ID** | `null` | Must be `null` in repo (runtime value) | `null` |
 
-**Hinweis:** Alle Pfade repo-relativ, immer Forward-Slash (`/`), keine Backslashes.
+**Note:** All paths repo-relative, always forward-slash (`/`), no backslashes.
 
 ---
 
-## 📚 Erlaubte Werte (Enums)
+## 📚 Allowed Values (Enums)
 
 ### DocType
 ```
@@ -77,14 +78,14 @@ Draft | Active | Frozen | Deprecated | Retired
 ```
 System | Container | Component
 ```
-*(Pflicht wenn DocType = Code, Specification, Diagram, ADR oder Config)*
+*(Required when DocType = Code, Specification, Diagram, ADR, or Config)*
 
 ### Visibility
 ```
 Visible | Hidden | Shadow | Synthetic
 ```
 
-### CodeType (optional, nur bei DocType=Code)
+### CodeType (optional, only for DocType=Code)
 ```
 Script | Component | Module | Service | Library | API | CLI | Tooling
 ```
@@ -101,67 +102,110 @@ Low | Medium | High
 
 ---
 
-## 🔧 Komplexe Felder
+## 🔧 Complex Fields
 
 ### Tech_Stack (object)
 ```yaml
 Tech_Stack:
-  Language: "PowerShell"           # string (frei)
-  Runtime: "PowerShell 7.4"        # string (frei)
+  Language: "PowerShell"           # string (free text)
+  Runtime: "PowerShell 7.4+"       # string (free text)
   Platform: ["Windows"]            # array: Windows|Linux|macOS|WSL2|Docker|Other
-  Framework: null                  # string oder null
+  Framework: null                  # string or null
   Protocols: ["HTTPS"]             # array: HTTP|HTTPS|gRPC|WebSocket|SSH|SMTP|...
 ```
 
 ### Dependencies (array of objects)
 
-**Package-Refs müssen Schema `<registry>:<name>@<version>` folgen (pip:/npm:/nuget:).**
+**Package refs must follow schema `<registry>:<name>@<version>` (pip:/npm:/nuget:).**
 
 ```yaml
 Dependencies:
   - type: "Component"              # Component|Document|ADR|Package|Service|Dataset|ExternalSystem
     ref: "Gepetto.Security.Gateway"
   - type: "Package"
-    ref: "pip:requests==2.32.3"    # Format: pip:|npm:|nuget:
+    ref: "pip:requests@2.32.3"    # Format: pip:|npm:|nuget:
   - type: "Service"
     ref: "Windows.PowerShell"
 ```
 
 ### Relationships (array of objects)
 
-**Description ist PFLICHT bei externen Zielen und EMPFOHLEN bei allen Beziehungen (bessere Diagramme!).**
+**Description is REQUIRED for external targets and RECOMMENDED for all relationships.**
+
+**Best Practice (appears as label in diagrams):**
+- Technically precise: ports, methods, protocols
+- Short and concrete (≤80 chars)
+- Examples:
+  - ✅ "Healthcheck GET /api/tags on 127.0.0.1:11434"
+  - ✅ "Exec via pwsh.exe -ExecutionPolicy Bypass"
+  - ❌ "Uses component for various operations"
 
 ```yaml
 Relationships:
   - target: "Gepetto.Security.Gateway"
     type: "uses"                   # uses|depends_on|includes
-    description: "Initializes and validates access"
+    description: "Validates access via POST /api/auth/validate with session token"
   - target: "Gepetto.Core.Logger"
     type: "depends_on"
-    description: "Logs startup events"
+    description: "Logs startup events to logs/startup.log"
 ```
 
 ---
 
-## 🚨 CI Validierungsregeln
+## 🚨 CI Validation Rules
 
-1. ✅ **Alle Pflichtfelder** müssen vorhanden sein
-2. ✅ **Header_Standard** muss erste Zeile nach `---` sein
-3. ✅ **C4_Level** ist Pflicht bei `Code | Specification | Diagram | ADR | Config`
-4. ✅ **Relationships.description** ist Pflicht bei externen Zielen und `type: uses/depends_on`
-5. ✅ **Correlation_ID** muss im Repo `null` sein
-6. ✅ **Maturity** muss exakt dem Pattern `N - Label` folgen
-7. ✅ **FilePath** darf keine Backslashes enthalten (nur `/`)
-8. ✅ **Component** muss Pattern `^[A-Z][A-Za-z0-9]+(\.[A-Z][A-Za-z0-9]+){1,2}$` folgen
-9. ⚠️ **Warning:** wenn `Package` nicht dem Schema `registry:name@version` folgt
+1. ✅ **All required fields** must be present
+2. ✅ **Header_Standard** must be first line after `---`
+3. ✅ **C4_Level** is required for `Code | Specification | Diagram | ADR | Config`
+4. ✅ **Relationships.description** is required for external targets; recommended for `type: uses/depends_on` generally
+5. ✅ **Correlation_ID** must be `null` in repo
+6. ✅ **Maturity** must exactly follow pattern `N - Label`
+7. ✅ **FilePath** must not contain backslashes (only `/`)
+8. ✅ **Component** must match pattern `^[A-Z][A-Za-z0-9]+(\.[A-Z][A-Za-z0-9]+){1,2}$`
+9. ⚠️ **Warning:** if `Package` does not follow schema `registry:name@version`
+10. ✅ **Required for DocType in {Code, Config, Diagram}:** `FilePath` must be set (repo-relative, only `/`)
+11. ✅ **DocID** must match regex `^[a-f0-9]{32,64}$` (lowercase hex)
+12. ✅ **Owner** is required; **Author** is optional (historical)
+13. ⚠️ **Summary** ≤320 characters **or** ≤3 sentences (warning on violation)
+14. ⚠️ **Relationships.description** recommended for `uses/depends_on` (in addition to rule 4)
 
 ---
 
-## 📝 Vollständiges Beispiel
+## 💬 Inline Documentation (Best Practice)
+
+**Header = machine-readable** (Epoptis, CI, diagrams). **Inline comments = human-readable** (developers).
+
+### PowerShell/Batch
+```powershell
+# Purpose: Starts Gepetto core services, validates env, hands off to gateway.
+# Run: manual or via start_system.ps1 option 5; logs to logs/
+# Dependencies: PowerShell 7.4+, Ollama running on 127.0.0.1:11434
+# Error handling: Retries 3x with 2s delay, exits with code 1 on failure
+```
+
+### Python
+```python
+"""
+Purpose: Security gateway with authentication and request validation.
+Run: Called by start_gepetto_launcher.bat after venv activation.
+Dependencies: FastAPI, uvicorn, python-jose (see requirements.txt)
+Environment: Requires GEPETTO_SECRET_KEY and GEPETTO_PORT env vars
+"""
+```
+
+### General Guidelines
+- ✅ Technical details: ports, protocols, endpoints, timeouts
+- ✅ Error handling and retry logic
+- ✅ Dependencies and prerequisites
+- ❌ Avoid vague descriptions like "does stuff" or "handles things"
+
+---
+
+## 📝 Complete Example
 
 ```yaml
 ---
-Header_Standard: "V1.2.1"
+Header_Standard: "V1.2.2"
 Title: "Start Gepetto Secure Gateway"
 DocType: "Code"
 CodeType: "Script"
@@ -179,7 +223,7 @@ Status: "Active"
 Summary: >
   Primary launcher activating venv and security gateway.
   Ensures controlled system initialization with full validation.
-LastReviewed: "2025-10-26"
+LastReviewed: "2025-10-28"
 
 Security_Level: "Internal"
 Criticality: "High"
@@ -197,16 +241,22 @@ Dependencies:
   - type: "Component"
     ref: "Gepetto.Security.Gateway"
   - type: "Service"
-    ref: "Windows.PowerShell"
+    ref: "PowerShell.7.4+"
+  - type: "Package"
+    ref: "pip:fastapi@0.104.1"
 
 Relationships:
   - target: "Gepetto.Security.Gateway"
     type: "uses"
-    description: "Initializes and validates access"
-  - target: "Windows.PowerShell"
+    description: "Validates access via POST /api/auth/validate with session token"
+  - target: "PowerShell.7.4+"
     type: "depends_on"
-    description: "Executes startup script"
+    description: "Executes via pwsh.exe (PowerShell 7.4+) with -ExecutionPolicy Bypass"
+  - target: "Ollama.Server"
+    type: "depends_on"
+    description: "Healthcheck GET /api/tags on 127.0.0.1:11434"
 
+Usage_Context: "Startup: System initialization with security validation; triggered by user/scheduled task."
 Test_Coverage: 85
 Observed_By: ["Epoptis.Core.Observer"]
 DocID: "9f2c3ad0b3f54f2c9a8d2a7e4a1b77a1"
@@ -217,7 +267,7 @@ Visibility: "Visible"
 
 ---
 
-## 🎯 Subsystem-Beispiele nach System
+## 🎯 Subsystem Examples by System
 
 ### Gepetto
 - `OS` - Operating System Layer
@@ -225,7 +275,7 @@ Visibility: "Visible"
 - `Security` - Security Components
 
 ### CORDIS
-- `Knowledge` - Wissensmanagement
+- `Knowledge` - Knowledge management
 - `Validation` - Epistemic validation
 - `Evolution` - Knowledge evolution
 
@@ -251,6 +301,47 @@ Visibility: "Visible"
 
 ---
 
+## 📋 Migration Notes from V1.2.1
+
+**Breaking Changes:**
+1. **FilePath** now required for `DocType` in {Code, Config, Diagram}
+2. **Owner** is now explicitly required (was implicit before)
+3. **DocID** must match stricter regex `^[a-f0-9]{32,64}$`
+4. **Summary** length limit enforced (≤320 chars or ≤3 sentences)
+
+**New Fields:**
+- **Usage_Context** (optional) - Provides usage scenarios
+
+**Enhanced Guidance:**
+- Relationships.description now has specific technical examples
+- Inline documentation best practices added
+- PowerShell 7.4+ is now the standard runtime reference
+
+---
+
+## ⚠️ Header-Exempt Files
+
+The following files are **exempt from the Header Standard V1.2.2** and must NOT contain YAML headers:
+
+### Third-Party Generated Files
+```
+Gepetto/venv/Scripts/activate.bat
+Gepetto/venv/Scripts/Activate.ps1
+```
+
+**Reason:** Auto-generated by Python's `venv` module. Adding headers would break functionality.
+
+### Configuration Files (Context-Dependent)
+```
+.gitignore
+requirements.txt
+requirements.lock
+```
+
+**Reason:** Standard format files that should remain in canonical form.
+
+---
+
 **Maintainer:** Mirko Kubin  
-**Version:** 1.2.1  
-**LastUpdated:** 2025-10-26
+**Version:** 1.2.2  
+**LastUpdated:** 2025-10-30

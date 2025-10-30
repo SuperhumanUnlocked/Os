@@ -22,7 +22,7 @@ Created_Date: "2025-08-15"
 Security_Level: "Internal"
 Criticality: "High"
 License: "Proprietary"
-Version: "2.2.2"
+Version: "2.3.0"
 
 Tech_Stack:
   Language: "Batch"
@@ -80,8 +80,8 @@ if not exist "%~dp0venv\Scripts\activate.bat" (
     echo ❌ Missing: venv\Scripts\activate.bat
     exit /b 2
 )
-if not exist "%~dp0gateway\security_gateway.py" (
-    echo ❌ Missing: gateway\security_gateway.py
+if not exist "%~dp0system\gateway\security_gateway.py" (
+    echo ❌ Missing: system\gateway\security_gateway.py
     exit /b 3
 )
 
@@ -100,9 +100,9 @@ if errorlevel 1 (
     exit /b 4
 )
 
-rem Start gateway in background window (non-blocking)
+rem Start gateway in background window (non-blocking, noninteractive)
 echo 🛡️ Launching Security Gateway (background)...
-start "Gepetto Gateway" cmd /c "\"%~dp0venv\Scripts\python.exe\" \"%~dp0gateway\security_gateway.py\""
+start "Gepetto Gateway" cmd /c "\"%~dp0venv\Scripts\python.exe\" \"%~dp0system\gateway\security_gateway.py\" --noninteractive --trust-level 3 --no-launch"
 
 rem Small delay to let gateway come up (optional)
 timeout /t 2 /nobreak >nul

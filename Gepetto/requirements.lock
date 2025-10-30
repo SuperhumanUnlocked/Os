@@ -1,0 +1,15 @@
+# Generated from venv analysis on 2025-10-30
+# Python 3.13.7
+# To rebuild: pip install -r requirements.lock
+
+certifi==2025.8.3
+charset-normalizer==3.4.3
+colorama==0.4.6
+idna==3.10
+iniconfig==2.1.0
+packaging==25.0
+pluggy==1.6.0
+pygments==2.19.2
+pytest==8.4.2
+requests==2.32.4
+urllib3==2.5.0
