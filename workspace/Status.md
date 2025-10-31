@@ -5,14 +5,17 @@
 Migrate verified files into `D:\ai\Gepetto` while keeping the original lab setup untouched until the new system runs stable.
 
 ## Last Actions
+- **2025-10-31:** Fixed critical CMD parser crash in launcher (v2.4.1 → v2.5.0)
+- **2025-10-31:** Restored interactive Security Gateway (removed background mode)
+- **2025-10-31:** Fixed start_system.ps1 YAML header (v1.1.2 → v1.2.0)
+- **2025-10-31:** Moved dependencies to subroutine for parser isolation
+- **2025-10-31:** Simplified launcher flow (removed problematic for-loop YAML check)
 - Modernized 3 startup scripts to V1.2.2 (launcher.bat, start.ps1, start_system.ps1)
 - Fixed critical path bugs (all paths now in Gepetto/ structure)
 - Implemented Service-first Ollama logic with CLI fallback
 - Added UTF-8 console encoding for proper emoji display
 - Created `workspace/File_Descriptions.md` (human-readable inventory)
 - All startup files: Production-ready with comprehensive error handling
-- **Analyzed venv/ structure and finalized project architecture**
-- **Defined minimal Phase 1 structure (system/gateway/, venv/Scripts/)**
 
 ---
 
@@ -25,14 +28,20 @@ graph TB
     User[👤 User<br/>Double-click]
     Dev[👨‍💻 Developer<br/>Manual run]
     
-    User -->|starts| Launcher[start_gepetto_launcher.bat<br/>✅ v2.2.2<br/>Entry Point]
-    Dev -->|runs| DebugMenu[start_system.ps1<br/>✅ v1.1.2<br/>Debug Menu]
+    User -->|starts| Launcher[start_gepetto_launcher.bat<br/>✅ v2.5.0<br/>Entry Point]
+    Dev -->|runs| DebugMenu[start_system.ps1<br/>✅ v1.2.0<br/>Debug Menu]
     
-    Launcher -->|1. activates| VenvBat[venv/Scripts/activate.bat<br/>⏳ Ready to migrate]
-    Launcher -->|2. starts background| Gateway[system/gateway/security_gateway.py<br/>⏳ Ready to migrate]
-    Launcher -->|3. calls pwsh.exe| StartPS1[start.ps1<br/>✅ v1.6.2<br/>Full System]
+    Launcher -->|1. activates| VenvBat[venv/Scripts/activate.bat<br/>✅ Migrated]
+    Launcher -->|2. starts INTERACTIVE| Gateway[system/gateway/security_gateway.py<br/>✅ v1.6.0<br/>Interactive Mode]
     
-    DebugMenu -->|Option 1| VenvPS1[venv/Scripts/Activate.ps1<br/>⏳ Ready to migrate]
+    Gateway -->|asks user| TrustLevel[Trust Level Menu<br/>1-5 Selection]
+    Gateway -->|asks user| AIStart[Start AI? y/n]
+    Gateway -->|asks user| DebugMode[Debug Mode? y/n]
+    
+    Gateway -->|if yes + full| StartPS1[start.ps1<br/>✅ v1.6.2<br/>Full System]
+    Gateway -->|if yes + debug| DebugMenu
+    
+    DebugMenu -->|Option 1| VenvPS1[venv/Scripts/Activate.ps1<br/>✅ Migrated]
     DebugMenu -->|Option 2| OllamaStart[Ollama Service/CLI]
     DebugMenu -->|Option 3| OllamaTest[Ollama API<br/>127.0.0.1:11434]
     DebugMenu -->|Option 4| Logs[logs/*.log<br/>✅ Auto-created]
@@ -42,22 +51,23 @@ graph TB
     StartPS1 -->|writes to| Logs
     StartPS1 -->|triggers| RAG[RAG Indexer<br/>🚧 Placeholder]
     
-    Gateway -.->|security layer| StartPS1
-    
     style Launcher fill:#90EE90,stroke:#333,stroke-width:2px
+    style Gateway fill:#90EE90,stroke:#333,stroke-width:3px
+    style TrustLevel fill:#FFD700,stroke:#333,stroke-width:2px
+    style AIStart fill:#FFD700,stroke:#333,stroke-width:2px
+    style DebugMode fill:#FFD700,stroke:#333,stroke-width:2px
     style StartPS1 fill:#90EE90,stroke:#333,stroke-width:2px
     style DebugMenu fill:#90EE90,stroke:#333,stroke-width:2px
-    style VenvBat fill:#FFD700,stroke:#333,stroke-width:2px
-    style VenvPS1 fill:#FFD700,stroke:#333,stroke-width:2px
-    style Gateway fill:#FFD700,stroke:#333,stroke-width:2px
+    style VenvBat fill:#90EE90,stroke:#333,stroke-width:2px
+    style VenvPS1 fill:#90EE90,stroke:#333,stroke-width:2px
     style RAG fill:#FFD700,stroke:#333,stroke-width:2px
     style Logs fill:#87CEEB,stroke:#333,stroke-width:2px
     style Ollama fill:#D3D3D3,stroke:#333,stroke-width:2px
 ```
 
 **Legend:**
-- 🟢 **Green** = Migrated & Stable (v2.2.2, v1.6.2, v1.1.2)
-- 🟡 **Yellow** = Ready to migrate (P0 Critical)
+- 🟢 **Green** = Migrated & Stable (v2.5.0, v1.6.2, v1.2.0, v1.6.0)
+- 🟡 **Yellow** = User interaction / Placeholder components
 - 🔵 **Blue** = Auto-created at runtime
 - ⚪ **Gray** = External dependency
 
@@ -68,15 +78,12 @@ graph TB
 ```mermaid
 graph LR
     subgraph "✅ Migrated & Production-Ready"
-        L[launcher.bat<br/>v2.2.2]
+        L[launcher.bat<br/>v2.5.0]
         S[start.ps1<br/>v1.6.2]
-        D[start_system.ps1<br/>v1.1.2]
-    end
-    
-    subgraph "⏳ P0 Critical - Ready to Migrate"
-        VB[activate.bat<br/>Windows CMD<br/>header-exempt]
-        VP[Activate.ps1<br/>PowerShell<br/>header-exempt]
-        GW[security_gateway.py<br/>Python<br/>→ system/gateway/]
+        D[start_system.ps1<br/>v1.2.0]
+        VB[activate.bat<br/>header-exempt]
+        VP[Activate.ps1<br/>header-exempt]
+        GW[security_gateway.py<br/>v1.6.0<br/>Interactive]
     end
     
     subgraph "🌐 External Services"
@@ -92,9 +99,11 @@ graph LR
     end
     
     L -->|requires| VB
-    L -->|requires| GW
+    L -->|starts| GW
     L -->|requires| PW
-    L -->|calls| S
+    
+    GW -->|calls| S
+    GW -->|or calls| D
     
     D -->|requires| VP
     D -->|requires| PW
@@ -107,9 +116,9 @@ graph LR
     style L fill:#90EE90,stroke:#333,stroke-width:3px
     style S fill:#90EE90,stroke:#333,stroke-width:3px
     style D fill:#90EE90,stroke:#333,stroke-width:3px
-    style VB fill:#FFD700,stroke:#FF0000,stroke-width:3px
-    style VP fill:#FFD700,stroke:#FF0000,stroke-width:3px
-    style GW fill:#FFD700,stroke:#FF0000,stroke-width:3px
+    style VB fill:#90EE90,stroke:#333,stroke-width:3px
+    style VP fill:#90EE90,stroke:#333,stroke-width:3px
+    style GW fill:#90EE90,stroke:#333,stroke-width:4px
     style OL fill:#D3D3D3,stroke:#333,stroke-width:2px
     style PW fill:#D3D3D3,stroke:#333,stroke-width:2px
     style LG fill:#87CEEB,stroke:#333,stroke-width:2px
@@ -120,7 +129,7 @@ graph LR
 
 **Graph Legend:**
 - 🟢 **Green** = Ready for use
-- 🟡 **Yellow with Red Border** = Blocking migration (P0)
+- 🟡 **Yellow** = Future/Placeholder components
 - ⚪ **Gray** = External (not migrated)
 - 🔵 **Blue** = Runtime artifact
 
@@ -132,21 +141,21 @@ graph LR
 
 ```
 D:/ai/Gepetto/
-├── start_gepetto_launcher.bat    (✅ v2.2.2)
+├── start_gepetto_launcher.bat    (✅ v2.5.0 - Interactive Gateway restored)
 ├── start.ps1                      (✅ v1.6.2)
-├── start_system.ps1               (✅ v1.1.2)
-├── .gitignore                     (⏳ to create)
-├── requirements.lock              (⏳ to create - pip freeze)
-├── runtime.md                     (⏳ to create - provenance)
+├── start_system.ps1               (✅ v1.2.0 - YAML header fixed)
+├── .gitignore                     (✅ created)
+├── requirements.lock              (✅ created)
+├── runtime.md                     (✅ created)
 │
-├── system/                        (⏳ to create)
+├── System/                        (✅ created)
 │   └── gateway/
-│       └── security_gateway.py    (⏳ to migrate - Header V1.2.2)
+│       └── security_gateway.py    (✅ v1.6.0 - Interactive mode)
 │
-└── venv/                          (⏳ to create)
+└── venv/                          (✅ created)
     └── Scripts/
-        ├── activate.bat           (⏳ to migrate - header-exempt)
-        └── Activate.ps1           (⏳ to migrate - header-exempt)
+        ├── activate.bat           (✅ migrated - header-exempt)
+        └── Activate.ps1           (✅ migrated - header-exempt)
 ```
 
 ### **Future Structure (Phase 2+)**
@@ -168,9 +177,9 @@ Gepetto/
 ### ✅ Migrated (3/6 Core Files)
 | File | Version | Status | Last Reviewed |
 |------|---------|--------|---------------|
-| ✅ `Gepetto/start_gepetto_launcher.bat` | 2.2.2 | Production-Ready | 2025-10-30 |
+| ✅ `Gepetto/start_gepetto_launcher.bat` | 2.5.0 | Production-Ready | 2025-10-31 |
 | ✅ `Gepetto/start.ps1` | 1.6.2 | Production-Ready | 2025-10-30 |
-| ✅ `Gepetto/start_system.ps1` | 1.1.2 | Production-Ready | 2025-10-30 |
+| ✅ `Gepetto/start_system.ps1` | 1.2.0 | Production-Ready | 2025-10-31 |
 
 ### ✅ Phase 1: P0 Critical Dependencies (COMPLETED)
 
@@ -180,7 +189,7 @@ Gepetto/
 |------|------|-----------------|---------|----------|--------|
 | ✅ `venv/Scripts/activate.bat` | Script (CMD) | `Gepetto/venv/Scripts/` | ❌ Exempt | P0 | ✅ Migrated |
 | ✅ `venv/Scripts/Activate.ps1` | Script (PS) | `Gepetto/venv/Scripts/` | ❌ Exempt | P0 | ✅ Migrated |
-| ✅ `security_gateway.py` | Component | `Gepetto/system/gateway/` | ✅ V1.2.2 | P0 | ✅ Migrated |
+| ✅ `security_gateway.py` | Component | `Gepetto/System/gateway/` | ✅ V1.6.0 | P0 | ✅ Migrated |
 | ✅ `Gepetto/.gitignore` | Config | `Gepetto/` | ❌ Config | P0 | ✅ Created |
 | ✅ `Gepetto/requirements.lock` | Config | `Gepetto/` | ❌ Generated | P0 | ✅ Created |
 | ✅ `Gepetto/runtime.md` | Docs | `Gepetto/` | ❌ Docs | P0 | ✅ Created |
@@ -194,16 +203,43 @@ Gepetto/
 
 ---
 
+## 🐛 Recent Bug Fixes (2025-10-31)
+
+### **Critical CMD Parser Crash**
+**Issue:** `"." kann syntaktisch an dieser Stelle nicht verarbeitet werden`
+
+**Root Cause:**
+- Complex `for /f "usebackq delims=" %%L in ("start.ps1")` loop with `goto` inside
+- CMD parser couldn't handle the combination of:
+  - for-loop with usebackq
+  - goto within loop body
+  - Delayed expansion
+  - Nested IF blocks
+
+**Solution:**
+1. ✅ Removed problematic YAML-check for-loop
+2. ✅ Moved dependencies to `:__deps` subroutine for isolation
+3. ✅ Simplified launcher flow (Security Gateway handles all startup logic)
+4. ✅ Removed direct start.ps1 invocation from launcher
+
+**Files Modified:**
+- `start_gepetto_launcher.bat`: v2.4.1 → v2.5.0
+- `start_system.ps1`: v1.1.2 → v1.2.0 (YAML wrapped in `<# #>`)
+
+**Commit:** `c889160` - fix(launcher): restore interactive Security Gateway and fix CMD parser crash
+
+---
+
 ## 🎯 Phase 1: Exact Steps
 
 ### **1. Create Minimal Structure**
 ```
-D:/ai/Gepetto/system/gateway/
+D:/ai/Gepetto/System/gateway/
 D:/ai/Gepetto/venv/Scripts/
 ```
 
 ### **2. Migrate Files**
-- ✅ `gateway/security_gateway.py` → `system/gateway/security_gateway.py`
+- ✅ `gateway/security_gateway.py` → `System/gateway/security_gateway.py`
   - Update Header V1.2.2: FilePath, Component
 - ✅ `venv/Scripts/activate.bat` → `Gepetto/venv/Scripts/activate.bat`
   - NO header (3rd-party generated)
@@ -213,7 +249,7 @@ D:/ai/Gepetto/venv/Scripts/
 ### **3. Update Paths**
 - ✅ `start_gepetto_launcher.bat`:
   - `OLD: ..\gateway\security_gateway.py`
-  - `NEW: system\gateway\security_gateway.py`
+  - `NEW: System\gateway\security_gateway.py`
 
 ### **4. Create Runtime Artifacts**
 - ✅ `Gepetto/.gitignore` (venv, __pycache__, logs exclusions)
@@ -222,17 +258,19 @@ D:/ai/Gepetto/venv/Scripts/
 
 ### **5. Update Documentation**
 - ✅ `workspace/Template_Header.md`: Add header-exempt list
-- ✅ `workspace/Status.md`: Mark P0 as migrated (this file)
+- ✅ `workspace/Status.md`: Updated with v2.5.0 status (this file)
 - ✅ `workspace/File_Descriptions.md`: Add new entries
 
 ### **6. Commit**
 ```
-Janitor: move gateway to system/, migrate venv activators, add runtime artifacts
+fix(launcher): restore interactive Security Gateway and fix CMD parser crash
 
-- Move: system/gateway/security_gateway.py (V1.2.2; FilePath updated)
-- Add: Gepetto/venv/Scripts/activate.bat, Activate.ps1 (header-exempt)
-- Add: Gepetto/.gitignore, requirements.lock, runtime.md
-- Update: launcher path to system/gateway; status.md, File_Descriptions.md, Template_Header.md
+- Fix: CMD parser crash ("." syntax error)
+- Restore: Interactive Security Gateway (like v2.1.0)
+- Move: Dependencies to :__deps subroutine
+- Simplify: Launcher flow (Gateway handles startup logic)
+- Update: start_gepetto_launcher.bat v2.4.1 → v2.5.0
+- Update: start_system.ps1 v1.1.2 → v1.2.0
 ```
 
 ---
@@ -244,8 +282,13 @@ Janitor: move gateway to system/, migrate venv activators, add runtime artifacts
 - ✅ No variations: gepetto, Geptto, etc.
 
 ### **Gateway Location**
-- ✅ `system/gateway/` (Core Service)
+- ✅ `System/gateway/` (Core Service)
 - ❌ NOT top-level `gateway/`
+
+### **Gateway Startup Mode**
+- ✅ **Interactive (foreground)** - Default for user interaction
+- ✅ Gateway handles: Trust Level → AI Start → Debug Mode selection
+- ❌ NO background mode with flags (removed in v2.5.0)
 
 ### **Header-Exempt Files**
 ```
@@ -262,11 +305,12 @@ Janitor: move gateway to system/, migrate venv activators, add runtime artifacts
 ---
 
 ## Current Work Focus
-- ✅ 3 startup scripts: **Production-ready**
-- ✅ Architecture: **Finalized (minimal Phase 1)**
-- ✅ venv structure: **Analyzed & understood**
-- ✅ P0 migration: **COMPLETED (2025-10-30)**
-- ⏳ Next: File_Descriptions.md update + Git commit
+- ✅ Phase 1: **COMPLETED & COMMITTED (2025-10-31)**
+- ✅ All startup scripts: **Production-ready**
+- ✅ Security gateway: **V1.6.0 (interactive, pwsh.exe, path-relative)**
+- ✅ Runtime artifacts: **Created & documented**
+- ✅ Critical bug fixed: **CMD parser crash resolved**
+- ⏳ Next: Phase 2 planning / Old structure cleanup
 
 ---
 
@@ -290,8 +334,9 @@ Janitor: move gateway to system/, migrate venv activators, add runtime artifacts
 - **Inventory:** `workspace/File_Descriptions.md`
 - **Mapping target:** Structurizr (C4) + Mermaid diagrams
 - **Architecture:** Minimal now, full structure later (reduces churn)
+- **Launcher Flow:** User → Launcher → **Interactive Gateway** → AI System
 
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-10-30 (Phase 1 COMPLETED)
+**Last Updated:** 2025-10-31 (v2.5.0 Bug Fix + Gateway Restoration COMPLETED)
