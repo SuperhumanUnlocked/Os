@@ -342,6 +342,51 @@ requirements.lock
 
 ---
 
+## 🛠️ Special Header Formats
+
+### Batch/CMD Files (.bat, .cmd)
+
+**Problem:** Windows CMD interprets YAML as commands, causing execution errors.
+
+**Solution:** Use GOTO-Skip block to isolate header:
+
+```batch
+@echo off
+setlocal enabledelayedexpansion
+title Your Script Title
+
+rem ===== Skip YAML header when executing =====
+goto :START
+
+:HEADER_YAML
+---
+Header_Standard: "V1.2.2"
+Title: "Your Title"
+[... rest of YAML header ...]
+---
+goto :EOF
+rem ===== End of YAML header =====
+
+:START
+echo Starting script...
+[... your actual batch code ...]
+```
+
+**How it works:**
+1. `goto :START` jumps over the entire `:HEADER_YAML` section
+2. YAML block is never executed by CMD
+3. `goto :EOF` after YAML prevents fallthrough
+4. Parsers can extract YAML between `:HEADER_YAML` and first `goto :EOF`
+
+**Parser Regex:**
+```regex
+:HEADER_YAML\s*\n---(.*?)---\s*\ngoto :EOF
+```
+
+**Example:** `Gepetto/start_gepetto_launcher.bat`
+
+---
+
 **Maintainer:** Mirko Kubin  
 **Version:** 1.2.2  
-**LastUpdated:** 2025-10-30
+**LastUpdated:** 2025-10-31

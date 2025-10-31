@@ -1,3 +1,4 @@
+<#
 ---
 Header_Standard: "V1.2.2"
 Title: "Gepetto AI Full System Startup"
@@ -15,14 +16,14 @@ Status: "Active"
 Summary: >
   Main orchestration script for full Gepetto AI system startup.
   Validates Ollama service, initializes RAG indexer, and performs health checks.
-LastReviewed: "2025-10-30"
+LastReviewed: "2025-10-31"
 
 Author: "Mirko Kubin"
 Created_Date: "2025-08-17"
 Security_Level: "Internal"
 Criticality: "High"
 License: "Proprietary"
-Version: "1.6.2"
+Version: "1.6.3"
 
 Tech_Stack:
   Language: "PowerShell"
@@ -58,6 +59,7 @@ DocID: "48542d74e451af0d146f1f6329c71145"
 Correlation_ID: null
 Visibility: "Visible"
 ---
+#>
 
 # Purpose: Orchestrates full Gepetto startup; validates Ollama, logs to logs/.
 # Run: Manual or via start_system.ps1 (option 5); requires PowerShell 7.4+.

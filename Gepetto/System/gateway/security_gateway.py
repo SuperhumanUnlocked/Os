@@ -1,3 +1,4 @@
+"""
 ---
 Header_Standard: "V1.2.2"
 Title: "Security Gateway Service"
@@ -14,7 +15,7 @@ Maturity: "3 - Review"
 Status: "Active"
 Summary: >
   Authenticates and validates inter-agent operations; enforces trust levels and confirmation rules; logs activity.
-LastReviewed: "2025-10-30"
+LastReviewed: "2025-10-31"
 
 Author: "Mirko Kubin"
 Created_Date: "2025-08-15"
@@ -58,6 +59,7 @@ DocID: "e3a9fd3f6f4c4b2d9f0c6b1a2f8d7c3b"
 Correlation_ID: null
 Visibility: "Visible"
 ---
+"""
 
 #!/usr/bin/env python3
 """
@@ -197,9 +199,19 @@ class SecurityGateway:
                     "file_write", "network_request", "install_package", "delete_file"
                 ]
             },
+            "2": {
+                "auto_approve": ["read_file"],
+                "require_confirmation": [
+                    "file_write", "web_access", "system_command"
+                ]
+            },
             "3": {
                 "auto_approve": ["read_file", "list_directory"],
                 "require_confirmation": ["file_write", "web_access"]
+            },
+            "4": {
+                "auto_approve": ["read_file", "list_directory", "chat_ollama"],
+                "require_confirmation": ["file_write"]
             },
             "5": {
                 "auto_approve": ["*"],

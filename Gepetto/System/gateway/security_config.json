@@ -26,6 +26,6 @@
   "max_file_size_mb": 10,
   "allowed_domains": [],
   "launch_ai": true,
-  "ai_start_script": "D:/ai/start.ps1",
-  "ai_debug_script": "D:/ai/start_system.ps1"
+  "ai_start_script": "D:\\ai\\Gepetto\\start.ps1",
+  "ai_debug_script": "D:\\ai\\Gepetto\\start_system.ps1"
 }
