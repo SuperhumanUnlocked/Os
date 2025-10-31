@@ -1,3 +1,4 @@
+<#
 ---
 Header_Standard: "V1.2.2"
 Title: "Gepetto Debug Control Menu"
@@ -15,14 +16,14 @@ Status: "Active"
 Summary: >
   Interactive debug menu for Gepetto AI system.
   Provides manual control over venv, Ollama, logs, and full system startup.
-LastReviewed: "2025-10-30"
+LastReviewed: "2025-10-31"
 
 Author: "Mirko Kubin"
 Created_Date: "2025-08-17"
 Security_Level: "Internal"
 Criticality: "Medium"
 License: "Proprietary"
-Version: "1.1.2"
+Version: "1.2.0"
 
 Tech_Stack:
   Language: "PowerShell"
@@ -59,8 +60,9 @@ Correlation_ID: null
 Visibility: "Visible"
 ---
 
-# Purpose: Interactive debug menu for Gepetto; venv, Ollama, logs, full startup.
-# Run: Developer tool; requires PowerShell 7.4+.
+Purpose: Interactive debug menu for Gepetto; venv, Ollama, logs, full startup.
+Run: Developer tool; requires PowerShell 7.4+.
+#>
 
 #Requires -Version 7.4
 
