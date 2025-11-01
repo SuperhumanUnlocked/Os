@@ -30,7 +30,8 @@ from pathlib import Path
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[1]  # repo root
+REPO_ROOT = Path(__file__).resolve().parents[1]  # repo root (D:/ai/)
+SCAN_DIRS = [REPO_ROOT / "Gepetto"]  # Only scan Gepetto directory
 OUT_DIR = REPO_ROOT / "docs" / "architecture"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -48,9 +49,11 @@ LAYER_TAGS = {
     "Documentation": "Layer-Documentation",
 }
 
+# V1.3 Required Fields
 REQUIRED_FIELDS = [
-    "Title", "DocType", "System", "System_Ref",
-    "Component", "Layer", "Owner", "Maturity", "Summary"
+    "Header_Standard", "Title", "DocType", "System",
+    "Component", "FilePath", "Layer", "Owner",
+    "Maturity", "Status", "Summary", "DocID", "Visibility"
 ]
 
 # Simple YAML front matter pattern at file top
@@ -84,27 +87,29 @@ def norm_id(name: str) -> str:
 def sha(s: str) -> str:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()[:8]
 
-def collect_headers(root: Path):
+def collect_headers(scan_dirs):
+    """Collect headers from multiple scan directories."""
     components = []
     signals = []
     skipped = []
 
-    for p in root.rglob("*"):
-        if not p.is_file():
+    for root in scan_dirs:
+        if not root.exists():
             continue
-        # skip some heavy or irrelevant dirs
-        if any(seg in p.parts for seg in [".git", ".pytest_cache", "venv", "__pycache__", ".mypy_cache"]):
-            continue
+        for p in root.rglob("*"):
+            if not p.is_file():
+                continue
+            # skip some heavy or irrelevant dirs
+            if any(seg in p.parts for seg in [".git", ".pytest_cache", "venv", "__pycache__", ".mypy_cache"]):
+                continue
 
-        text = read_text_safe(p)
-        if not text:
-            continue
+            text = read_text_safe(p)
+            if not text:
+                continue
 
-        fm = parse_front_matter(text)
-        if fm:
-            # HEADER.v1 candidates
-            if all(k in fm for k in ["Component", "Layer", "DocType", "Title", "System", "System_Ref"]):
-                # sanity for required set
+            fm = parse_front_matter(text)
+            if fm:
+                # V1.3 Header check - all required fields must exist
                 missing = [k for k in REQUIRED_FIELDS if k not in fm]
                 if missing:
                     skipped.append({"path": str(p), "reason": f"missing fields {missing}"})
@@ -112,36 +117,34 @@ def collect_headers(root: Path):
                     item = dict(fm)
                     item["_path"] = str(p.relative_to(root))
                     components.append(item)
-                    # continue scanning same file for signal blocks? For now, we also look
-                    # for standalone signal files below
-            # Epoptis signal candidates inside this YAML (your signals often live in separate files)
-            if ("signal_id" in fm) and ("component" in fm):
-                sig = {
-                    "signal_id": fm.get("signal_id"),
-                    "component": fm.get("component"),
-                    "unit": fm.get("unit"),
-                    "aggregation": fm.get("aggregation"),
-                    "sample_interval": fm.get("sample_interval") or fm.get("sampling"),
-                    "_path": str(p.relative_to(root))
-                }
-                signals.append(sig)
-        else:
-            # Also allow "in-file" signal registry YAMLs without front matter fences
-            if "signal_id:" in text and "component:" in text and "unit:" in text:
-                # very naive parse: try to load whole file as YAML
-                try:
-                    data = yaml.safe_load(text)
-                    if isinstance(data, dict) and "signal_id" in data and "component" in data:
-                        signals.append({
-                            "signal_id": data.get("signal_id"),
-                            "component": data.get("component"),
-                            "unit": data.get("unit"),
-                            "aggregation": data.get("aggregation"),
-                            "sample_interval": data.get("sample_interval") or data.get("sampling"),
-                            "_path": str(p.relative_to(root))
-                        })
-                except Exception:
-                    pass
+                # Epoptis signal candidates inside this YAML
+                if ("signal_id" in fm) and ("component" in fm):
+                    sig = {
+                        "signal_id": fm.get("signal_id"),
+                        "component": fm.get("component"),
+                        "unit": fm.get("unit"),
+                        "aggregation": fm.get("aggregation"),
+                        "sample_interval": fm.get("sample_interval") or fm.get("sampling"),
+                        "_path": str(p.relative_to(root))
+                    }
+                    signals.append(sig)
+            else:
+                # Also allow "in-file" signal registry YAMLs without front matter fences
+                if "signal_id:" in text and "component:" in text and "unit:" in text:
+                    # very naive parse: try to load whole file as YAML
+                    try:
+                        data = yaml.safe_load(text)
+                        if isinstance(data, dict) and "signal_id" in data and "component" in data:
+                            signals.append({
+                                "signal_id": data.get("signal_id"),
+                                "component": data.get("component"),
+                                "unit": data.get("unit"),
+                                "aggregation": data.get("aggregation"),
+                                "sample_interval": data.get("sample_interval") or data.get("sampling"),
+                                "_path": str(p.relative_to(root))
+                            })
+                    except Exception:
+                        pass
 
     return components, signals, skipped
 
@@ -291,7 +294,7 @@ def build_mermaid(components, signals, relationships):
     return "\n".join(lines)
 
 def main():
-    components, signals, skipped = collect_headers(REPO_ROOT)
+    components, signals, skipped = collect_headers(SCAN_DIRS)
     by_component, by_path = index_components(components)
     relationships = derive_relationships(components, by_component)
 

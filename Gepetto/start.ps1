@@ -1,11 +1,9 @@
 <#
 ---
-Header_Standard: "V1.2.2"
+Header_Standard: "V1.3"
 Title: "Gepetto AI Full System Startup"
 DocType: "Code"
-CodeType: "Script"
 System: "Gepetto"
-Subsystem: "Start"
 Component: "Gepetto.Start.Main"
 FilePath: "Gepetto/start.ps1"
 Layer: "Orchestration"
@@ -16,48 +14,27 @@ Status: "Active"
 Summary: >
   Main orchestration script for full Gepetto AI system startup.
   Validates Ollama service, initializes RAG indexer, and performs health checks.
-LastReviewed: "2025-10-31"
+DocID: "48542d74e451af0d146f1f6329c71145"
+Visibility: "Visible"
+
+Calls:
+  - "Gepetto.RAG.Indexer"
+
+DependsOn:
+  - "service:Ollama.Server"
+  - "service:PowerShell.7.4+"
 
 Author: "Mirko Kubin"
 Created_Date: "2025-08-17"
+Version: "1.6.3"
+CodeType: "Script"
 Security_Level: "Internal"
 Criticality: "High"
 License: "Proprietary"
-Version: "1.6.3"
-
-Tech_Stack:
-  Language: "PowerShell"
-  Runtime: "PowerShell 7.4+"
-  Platform: ["Windows"]
-  Framework: null
-  Protocols: ["HTTP"]
-
-Dependencies:
-  - type: "Service"
-    ref: "Ollama.Server"
-  - type: "Component"
-    ref: "Gepetto.RAG.Indexer"
-
-Relationships:
-  - target: "Ollama.Server"
-    type: "depends_on"
-    description: "GET /api/tags on 127.0.0.1:11434; start service if down"
-  - target: "Gepetto.RAG.Indexer"
-    type: "uses"
-    description: "Triggers local RAG rebuild (placeholder)"
-  - target: "Gepetto/logs/"
-    type: "uses"
-    description: "Writes timestamped logs to logs/"
-
+Tech: ["PowerShell", "HTTP"]
 Usage_Context: >
   Full system initialization with Ollama validation and RAG indexing.
   Invoked manually or via start_system.ps1 option 5.
-
-Test_Coverage: 0
-Observed_By: []
-DocID: "48542d74e451af0d146f1f6329c71145"
-Correlation_ID: null
-Visibility: "Visible"
 ---
 #>
 

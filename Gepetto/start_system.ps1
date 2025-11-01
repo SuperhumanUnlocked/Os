@@ -1,11 +1,9 @@
 <#
 ---
-Header_Standard: "V1.2.2"
+Header_Standard: "V1.3"
 Title: "Gepetto Debug Control Menu"
 DocType: "Code"
-CodeType: "Script"
 System: "Gepetto"
-Subsystem: "Diagnostics"
 Component: "Gepetto.Diagnostics.DebugMenu"
 FilePath: "Gepetto/start_system.ps1"
 Layer: "Presentation"
@@ -16,48 +14,27 @@ Status: "Active"
 Summary: >
   Interactive debug menu for Gepetto AI system.
   Provides manual control over venv, Ollama, logs, and full system startup.
-LastReviewed: "2025-10-31"
+DocID: "5643d41283eab3a34c8c929b5944be74"
+Visibility: "Visible"
+
+Calls:
+  - "Gepetto.Start.Main"
+
+DependsOn:
+  - "service:Ollama.Server"
+  - "service:PowerShell.7.4+"
 
 Author: "Mirko Kubin"
 Created_Date: "2025-08-17"
+Version: "1.2.0"
+CodeType: "Script"
 Security_Level: "Internal"
 Criticality: "Medium"
 License: "Proprietary"
-Version: "1.2.0"
-
-Tech_Stack:
-  Language: "PowerShell"
-  Runtime: "PowerShell 7.4+"
-  Platform: ["Windows"]
-  Framework: null
-  Protocols: ["HTTP"]
-
-Dependencies:
-  - type: "Service"
-    ref: "Ollama.Server"
-  - type: "Component"
-    ref: "Gepetto.Start.Main"
-
-Relationships:
-  - target: "Ollama.Server"
-    type: "depends_on"
-    description: "GET /api/tags on 127.0.0.1:11434; start service or CLI"
-  - target: "Gepetto.Start.Main"
-    type: "uses"
-    description: "Invokes start.ps1 when option 5 selected"
-  - target: "logs/"
-    type: "uses"
-    description: "Reads latest log file from logs/"
-
+Tech: ["PowerShell", "HTTP"]
 Usage_Context: >
   Development: Interactive menu for testing and debugging.
   Options: venv activation, Ollama control, log viewing, full system launch.
-
-Test_Coverage: 0
-Observed_By: []
-DocID: "5643d41283eab3a34c8c929b5944be74"
-Correlation_ID: null
-Visibility: "Visible"
 ---
 
 Purpose: Interactive debug menu for Gepetto; venv, Ollama, logs, full startup.

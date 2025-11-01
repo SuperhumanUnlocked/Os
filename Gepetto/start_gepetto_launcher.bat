@@ -9,12 +9,10 @@ goto :START
 
 :HEADER_YAML
 ---
-Header_Standard: "V1.2.2"
+Header_Standard: "V1.3"
 Title: "Start Gepetto Secure Gateway"
 DocType: "Code"
-CodeType: "Script"
 System: "Gepetto"
-Subsystem: "Start"
 Component: "Gepetto.Start.Launcher"
 FilePath: "Gepetto/start_gepetto_launcher.bat"
 Layer: "Presentation"
@@ -25,58 +23,28 @@ Status: "Active"
 Summary: >
   Primary launcher with venv bootstrap: creates venv if missing, installs dependencies,
   activates environment, starts security gateway (non-blocking), and launches full system.
-LastReviewed: "2025-10-31"
+DocID: "9f2c3ad0b3f54f2c9a8d2a7e4a1b77a1"
+Visibility: "Visible"
+
+Calls:
+  - "Gepetto.System.SecurityGateway"
+  - "Gepetto.Start.Main"
+
+DependsOn:
+  - "service:PowerShell.7.4+"
+  - "file:Gepetto/venv/Scripts/activate.bat"
+  - "file:Gepetto/requirements.lock"
 
 Author: "Mirko Kubin"
 Created_Date: "2025-08-15"
+Version: "2.5.0"
+CodeType: "Script"
 Security_Level: "Internal"
 Criticality: "High"
 License: "Proprietary"
-Version: "2.5.0"
-
-Tech_Stack:
-  Language: "Batch"
-  Runtime: "Windows CMD"
-  Platform: ["Windows"]
-  Framework: null
-  Protocols: []
-
-Dependencies:
-  - type: "File"
-    ref: "Gepetto/venv/Scripts/activate.bat"
-  - type: "File"
-    ref: "Gepetto/requirements.lock"
-  - type: "Component"
-    ref: "Gepetto.System.SecurityGateway"
-  - type: "Service"
-    ref: "PowerShell.7.4+"
-  - type: "File"
-    ref: "Gepetto/start.ps1"
-
-Relationships:
-  - target: "Gepetto/venv/Scripts/activate.bat"
-    type: "depends_on"
-    description: "Activates Python venv; creates if missing"
-  - target: "Gepetto/requirements.lock"
-    type: "uses"
-    description: "Installs pinned packages on first run via venv python"
-  - target: "Gepetto.System.SecurityGateway"
-    type: "uses"
-    description: "Starts background: python system/gateway/security_gateway.py --noninteractive"
-  - target: "Gepetto/start.ps1"
-    type: "calls"
-    description: "pwsh.exe -ExecutionPolicy Bypass (parallel)"
-
+Tech: ["Batch", "CMD"]
 Usage_Context: >
-  User-triggered startup with confirmation; validates Python >= 3.11, creates/activates venv,
-  hydrates dependencies from requirements.lock using venv's python, launches Security Gateway
-  in background, runs system startup via PowerShell 7.4+ in parallel. Bootstrap-ready for fresh machines.
-
-Test_Coverage: 0
-Observed_By: []
-DocID: "8576065c7a9691a946ec74706ee71ec2"
-Correlation_ID: null
-Visibility: "Visible"
+  User entry point: double-click to start full Gepetto system with security checks.
 ---
 goto :EOF
 rem ===== End of YAML header =====

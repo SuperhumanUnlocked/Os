@@ -1,13 +1,11 @@
 """
 ---
-Header_Standard: "V1.2.2"
+Header_Standard: "V1.3"
 Title: "Security Gateway Service"
 DocType: "Code"
-CodeType: "Component"
 System: "Gepetto"
-Subsystem: "System"
 Component: "Gepetto.System.SecurityGateway"
-FilePath: "Gepetto/system/gateway/security_gateway.py"
+FilePath: "Gepetto/System/gateway/security_gateway.py"
 Layer: "Validation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
@@ -15,49 +13,28 @@ Maturity: "3 - Review"
 Status: "Active"
 Summary: >
   Authenticates and validates inter-agent operations; enforces trust levels and confirmation rules; logs activity.
-LastReviewed: "2025-10-31"
+DocID: "e3a9fd3f6f4c4b2d9f0c6b1a2f8d7c3b"
+Visibility: "Visible"
+
+Calls:
+  - "Gepetto.Start.Main"
+  - "Gepetto.Diagnostics.DebugMenu"
+
+DependsOn:
+  - "service:PowerShell.7.4+"
+  - "file:Gepetto/System/gateway/security_config.json"
+  - "file:Gepetto/System/gateway/trust_policy.json"
 
 Author: "Mirko Kubin"
 Created_Date: "2025-08-15"
+Version: "1.6.0"
+CodeType: "Component"
 Security_Level: "Restricted"
 Criticality: "High"
 License: "Proprietary"
-Version: "1.6.0"
-
-Tech_Stack:
-  Language: "Python"
-  Runtime: "Python 3.13"
-  Platform: ["Windows"]
-  Framework: null
-  Protocols: ["HTTP"]
-
-Dependencies:
-  - type: "File"
-    ref: "Gepetto/system/gateway/security_config.json"
-  - type: "File"
-    ref: "Gepetto/system/gateway/trust_policy.json"
-  - type: "Service"
-    ref: "PowerShell.7.4+"
-
-Relationships:
-  - target: "Gepetto/start.ps1"
-    type: "calls"
-    description: "Launches via pwsh.exe -ExecutionPolicy Bypass (full start)"
-  - target: "Gepetto/start_system.ps1"
-    type: "calls"
-    description: "Launches debug menu when requested"
-  - target: "logs/"
-    type: "uses"
-    description: "Writes JSON session logs under logs/security"
-
+Tech: ["Python", "HTTP"]
 Usage_Context: >
   Runs as gateway process; noninteractive in production; interactive prompts only in dev.
-
-Test_Coverage: 0
-Observed_By: []
-DocID: "e3a9fd3f6f4c4b2d9f0c6b1a2f8d7c3b"
-Correlation_ID: null
-Visibility: "Visible"
 ---
 """
 
