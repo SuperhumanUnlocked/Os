@@ -10,11 +10,12 @@ This directory contains essential files for managing the Gepetto OS project and 
 
 | File | Purpose |
 |------|---------|
-| **Status.md** | Current focus, open tasks, next steps |
+| **Status.md** | Phase 2B central tracking: current WP, milestones, all work packages |
+| **Phase2_Detailed_Spec.md** | Technical specification v0.3.2 (single source of truth) |
 | **LOG.md** | Completed projects, historical record |
 | **Architecture.md** | System overview, flows, C4 diagrams |
 | **File_Descriptions.md** | Detailed file inventory |
-| **Template_Header.md** | Standard file header template (V1.2.2) |
+| **Template_Header_1.3.md** | Standard file header template (V1.3) |
 | **readme.md** | This file - workspace guide |
 
 ---
@@ -38,11 +39,32 @@ This directory contains essential files for managing the Gepetto OS project and 
 
 ---
 
+## 🤖 Chat Start Protocol
+
+**For LLM Context Loading (optimal token efficiency):**
+
+1. **Always load first:** `README.md` (this file) - navigation & orientation
+2. **Core working file:** `Status.md` - current WP, milestones, compact WP overview
+3. **On-demand reference:** `Phase2_Detailed_Spec.md` - technical details when needed
+4. **Optional context:** `Architecture.md`, `Template_Header_1.3.md` - load if relevant
+
+**Memory hint for LLM:**  
+*"Phase 2B active; current WP in Status.md; technical details in Spec; refer to Status.md for what to work on next."*
+
+**Estimated token budget:**
+- README.md: ~800 tokens
+- Status.md: ~2,300 tokens  
+- Phase2_Detailed_Spec.md: ~16,000 tokens
+- **Total:** ~19,100 tokens (90% context remaining for work)
+
+---
+
 ## 💡 Key Principles
 
-- **Status.md** = NOW (open tasks, current focus)
+- **Status.md** = NOW (current WP, next actions, progress tracking)
+- **Phase2_Detailed_Spec.md** = HOW (technical details, schemas, acceptance criteria)
 - **LOG.md** = DONE (completed projects, history)
-- **Architecture.md** = HOW (system structure, flows)
+- **Architecture.md** = STRUCTURE (system overview, flows, C4 diagrams)
 - Keep everything short and token-efficient
 - No duplicate information across files
 
@@ -52,10 +74,11 @@ This directory contains essential files for managing the Gepetto OS project and 
 
 **Need to know:**
 - What we're working on? → Status.md
+- Technical details for current WP? → Phase2_Detailed_Spec.md
 - How system works? → Architecture.md
 - What we completed? → LOG.md
 - What files exist? → File_Descriptions.md
-- How to write headers? → Template_Header.md
+- How to write headers? → Template_Header_1.3.md
 
 ---
 
