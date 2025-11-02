@@ -4,7 +4,7 @@ graph TD
     Gepetto_Diagnostics_DebugMenu["Gepetto Debug Control Menu\n(Presentation)"]
     Gepetto_System_SecurityGateway["Security Gateway Service\n(Validation)"]
     Gepetto_Diagnostics_DebugMenu --> Gepetto_Start_Main
+    Gepetto_Start_Launcher --> Gepetto_System_SecurityGateway
     Gepetto_System_SecurityGateway --> Gepetto_Start_Main
     Gepetto_System_SecurityGateway --> Gepetto_Diagnostics_DebugMenu
     Gepetto_Start_Launcher --> Gepetto_Start_Main
-    Gepetto_Start_Launcher --> Gepetto_System_SecurityGateway

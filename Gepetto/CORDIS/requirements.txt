@@ -1,0 +1,17 @@
+# CORDIS Requirements - Phase 2
+# Python 3.13+ compatible
+
+# API Service
+flask>=3.0.0
+flask-cors>=4.0.0
+werkzeug>=3.0.0
+
+# Web Crawling
+requests>=2.31.0
+beautifulsoup4>=4.12.0
+
+# HTTP Client (for Ollama)
+httpx>=0.25.0
+
+# Optional: Testing
+pytest>=7.4.0

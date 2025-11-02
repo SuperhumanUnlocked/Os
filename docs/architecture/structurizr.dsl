@@ -11,10 +11,10 @@ workspace "GepettoOS Architecture" "Auto-generated from headers" {
         component Gepetto_System_SecurityGateway "Security Gateway Service" "Authenticates and validates inter-agent operations; enforces trust levels and confirmation rules; logs activity.
 " "Component, Layer-Validation, DocType-Code"
         Gepetto_Diagnostics_DebugMenu -> Gepetto_Start_Main "calls"
+        Gepetto_Start_Launcher -> Gepetto_System_SecurityGateway "calls"
         Gepetto_System_SecurityGateway -> Gepetto_Start_Main "calls"
         Gepetto_System_SecurityGateway -> Gepetto_Diagnostics_DebugMenu "calls"
         Gepetto_Start_Launcher -> Gepetto_Start_Main "calls"
-        Gepetto_Start_Launcher -> Gepetto_System_SecurityGateway "calls"
       }
     }
   }

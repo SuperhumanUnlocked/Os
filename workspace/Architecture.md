@@ -1,7 +1,7 @@
 # Gepetto OS - Architecture Documentation
 
-**Version:** v2.5.0  
-**Last Updated:** 2025-10-31  
+**Version:** v2.6.0  
+**Last Updated:** 2025-11-02  
 **Type:** IST-Stand (Current State)
 
 ---
@@ -90,6 +90,36 @@ runtime.md
 ├─ Rebuild Instructions
 ├─ Provenance Documentation
 └─ System: Documentation
+
+═══════════════════════════════════════════════
+KNOWLEDGE SYSTEMS
+═══════════════════════════════════════════════
+
+CORDIS (Phase 2 - Operational)
+├─ Location: D:\ai\Gepetto\CORDIS
+├─ API Service: Port 8081
+├─ Database: SQLite (cordis.db)
+├─ Components:
+│  ├─ adapters/ (Phase 2 Core Logic)
+│  │  ├─ contracts.py (Typed Interfaces)
+│  │  ├─ relevance.py (Relevance Gate)
+│  │  ├─ provenance.py (Content Addressing)
+│  │  ├─ crawler.py (Holofeeling Adapter)
+│  │  ├─ summarizer.py (Ollama Adapter)
+│  │  └─ persister.py (SQLite Adapter)
+│  ├─ api/cordis_service.py (Flask REST API)
+│  ├─ planner/query_orchestrator.py (ILE v1.0)
+│  ├─ src/ (Foundation Layer)
+│  │  ├─ database.py (SQLite Wrapper)
+│  │  ├─ knowledge_node.py (Node CRUD)
+│  │  ├─ config.py (Configuration)
+│  │  └─ source_handler.py (Source Management)
+│  ├─ models/ollama_client.py (LLM Client)
+│  └─ crawler/holofeeling_crawler.py (Domain Crawler)
+├─ Bootstrap: run_cordis.py
+├─ Tests: check_bootstrap.py, test_database.py
+├─ Status: ✅ Operational (Migrated 2025-11-02)
+└─ System: CORDIS.KnowledgeAcquisition
 
 ═══════════════════════════════════════════════
 DEPENDENCIES (External)
@@ -367,6 +397,9 @@ workspace "Gepetto OS - IST v2.5.0" {
 | start.ps1 | v1.6.2 | ✅ Production |
 | start_system.ps1 | v1.2.0 | ✅ Production |
 | venv | Python 3.13 | ✅ Stable |
+| **CORDIS** | **Phase 2** | **✅ Operational** |
+| CORDIS API | Port 8081 | ✅ Running |
+| CORDIS DB | 2 nodes | ✅ Migrated |
 
 ---
 
@@ -376,6 +409,8 @@ workspace "Gepetto OS - IST v2.5.0" {
 - **LOG.md** - Completed projects history
 - **File_Descriptions.md** - Detailed file inventory
 - **Template_Header_1.3.md** - File header standard (V1.3)
+- **CORDIS_Migration_Summary.md** - CORDIS Phase 2 migration details
+- **Archive_CORDIS_Legacy.md** - Legacy CORDIS documentation
 
 ---
 
@@ -394,4 +429,5 @@ workspace "Gepetto OS - IST v2.5.0" {
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Review:** 2025-11-01
+**Last Review:** 2025-11-02  
+**Changes:** Added CORDIS Phase 2 (Knowledge Systems section)
