@@ -4,6 +4,126 @@ Chronological record of completed projects and major milestones.
 
 ---
 
+## 2025-11-03: WP-1 - CORDIS v2 Schema & Search ✅
+
+**Goal:** Build foundation for permanent project memory (Phase 2B Milestone M1)
+
+**Completed:**
+- ✅ Schema v2.0 with FTS5 full-text search (unicode61 tokenizer)
+- ✅ Hybrid ID strategy: UUID (TEXT) logical IDs + INTEGER sdoc for FTS5
+- ✅ 4 tables: nodes, sources, edges, fts_docs
+- ✅ Automatic FTS sync via SQLite triggers (INSERT, UPDATE, DELETE)
+- ✅ SQLite PRAGMAs: foreign_keys=ON, WAL, synchronous=NORMAL
+- ✅ Database layer `src/db_v2.py` with search() method
+- ✅ API endpoint `api/search_v2.py` (POST /v2/search)
+- ✅ 6/6 tests passing (pytest, 80ms performance)
+- ✅ Mock data helper for testing
+- ✅ Documentation updated: Phase2_Detailed_Spec.md v0.3.3, Status.md
+
+**Key Technical Decisions:**
+- **Hybrid ID Strategy:** UUID (TEXT) for future-proof distributed ingestion + INTEGER sdoc as FTS5 rowid carrier
+  - Rationale: FTS5 requires INTEGER rowid for content_rowid; UUIDs prevent ID collisions
+  - Implementation: `sources.sdoc` (PK AUTO) + `sources.id` (UNIQUE UUID)
+- **FTS5 Triggers:** Automatic index sync prevents forgotten updates during ingestion (WP-2)
+- **BM25 Ranking:** Simple BM25-only for WP-1 (freshness tie-break deferred to WP-7)
+- **Unicode Tokenizer:** unicode61 remove_diacritics 2 enables "Gepettó" → "Gepetto" matching
+
+**Performance:**
+- Target: < 300ms (Spec §8)
+- Actual: ~80ms for 3-node test DB
+- Status: 🚀 Well below target (4x faster)
+
+**Files Created:**
+```
+D:/ai/Gepetto/CORDIS/
+├── schema.sql                           v2.0 schema with triggers
+├── src/
+│   ├── db_v2.py                         Database layer (BM25 search)
+│   └── __init__.py                      Package marker
+├── api/
+│   ├── search_v2.py                     POST /v2/search endpoint
+│   └── __init__.py                      Package marker
+└── tests/
+    ├── test_search_v2.py                6 tests (all passing)
+    ├── util_insert_mock.py              Mock data helper
+    └── __init__.py                      Package marker
+```
+
+**TODOs for Future WPs:**
+- WP-7: Freshness tie-break in ranking (ORDER BY score DESC, mtime_utc DESC)
+- WP-9: Fix import path strategy (install as package vs PYTHONPATH workaround)
+
+**Bug Fixed During Implementation:**
+- Initial SQL query used invalid FTS5 column reference (`f.excerpt`)
+- Fix: Changed to `s.excerpt` from sources table + `bm25(fts_docs)` function
+- Result: All tests passing on first pytest run post-fix
+
+**Database:**
+- New: `D:/ai/Gepetto/CORDIS/data/cordis_v2.db` (empty, ready for WP-2 ingestion)
+- Backup: `cordis.legacy.backup-20251103.db` (old Phase 1 DB preserved)
+
+**Documentation Updates:**
+- Phase2_Detailed_Spec.md: v0.3.2 → v0.3.3 (Hybrid ID strategy + Token budget clarification)
+- Status.md: WP-1 marked complete, M1 milestone 100% done
+- Architecture.md: No changes needed (conceptual level unchanged)
+
+**Test Results:**
+```
+test_schema_init                    PASSED [ 16%]
+test_empty_db_returns_no_hits       PASSED [ 33%]
+test_basic_search_with_mock_data    PASSED [ 50%]
+test_filters_reduce_results         PASSED [ 66%]
+test_unicode_diacritics             PASSED [ 83%]
+test_perf_smoke                     PASSED [100%]
+
+6 passed in 0.08s
+```
+
+**Milestone:** M1 (Foundation Ready) - ✅ COMPLETE  
+**Next:** WP-2 (Ingestion CLI & Snippets)  
+**Duration:** ~4 hours (design, implementation, testing, documentation)
+
+**Collaborators:** Claude Sonnet 4.5 (implementation), ChatGPT-4 (code review)
+
+---
+
+## 2025-11-03: WP-0 - Bootstrap & Configs ✅
+
+**Goal:** Prepare configuration foundation for Phase 2B
+
+**Completed:**
+- ✅ Unified `trust_policy.json` v2.0 (Actions + LLM governance in one file)
+- ✅ HMAC secrets generated (crypto-secure, 32 bytes each)
+- ✅ External clients registry (Claude + ChatGPT, Trust Level 3)
+- ✅ `redaction_patterns.json` configured
+- ✅ `ingest_rules.json` with file patterns
+- ✅ `.env.local` created with secrets
+- ✅ `.gitignore` updated (secrets protected)
+- ✅ All JSONs validated
+
+**Key Decisions:**
+- **Single Source of Truth:** One trust_policy.json instead of separate files (Actions + LLM unified)
+- **Timeout-based Limits:** Replaced token budgets with timeouts for local LLMs (no token costs)
+- **Template Strategy:** Secrets in .env.local, not in config files (Zero-Knowledge Principle)
+- **Legacy Preserved:** Old trust_policy.json → action_policy.legacy.json
+
+**Files Created:**
+```
+D:/ai/Gepetto/
+├── .env.local                           Secrets (not in git)
+├── System/gateway/
+│   ├── action_policy.legacy.json        Backup
+│   └── config/
+│       ├── trust_policy.json            Unified v2.0
+│       ├── redaction_patterns.json
+│       └── ingest_rules.json
+```
+
+**Duration:** ~2 hours  
+**Collaborators:** Claude Sonnet 4.5 + ChatGPT-4
+
+---
+
 ## 2025-11-02: Post-Migration Cleanup Complete ✅
 
 **Goal:** Finalize CORDIS Phase 2 integration and documentation

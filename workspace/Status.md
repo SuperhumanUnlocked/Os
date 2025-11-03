@@ -3,9 +3,9 @@
 **Version:** v1.1 (Compact)  
 **Last Updated:** 2025-11-03  
 **Phase:** 2B - Gateway→Ollama Integration  
-**Current WP:** WP-1 CORDIS Schema & Search  
-**Progress:** 1/10 Complete  
-**Milestone:** M1 (Foundation Ready) - 1/2 WPs done
+**Current WP:** WP-2 Ingestion CLI & Snippets  
+**Progress:** 3/10 Complete (WP-2: 4/7 modules + schema done, ~67%)  
+**Milestone:** M1 (Foundation Ready) - 2/2 WPs done ✅
 
 ---
 
@@ -27,8 +27,8 @@
 
 | Milestone | Goal | WPs | Status |
 |-----------|------|-----|--------|
-| **M1: Foundation Ready** | Config + DB schema ready | 0-1 | 🔵 1/2 ACTIVE |
-| **M2: Knowledge Base Populated** | Gepetto data indexed in CORDIS | 2 | ⏸️ |
+| **M1: Foundation Ready** | Config + DB schema ready | 0-1 | ✅ COMPLETE |
+| **M2: Knowledge Base Populated** | Gepetto data indexed in CORDIS | 2 | 🔵 IN PROGRESS (67%) |
 | **M3: Local Intelligence Operational** | Worker Bee autonomous | 3 | ⏸️ |
 | **M4: Gateway Governance Active** | Policy enforcement live | 4-6.5 | ⏸️ |
 | **M5: Production Ready** | All tests pass, docs complete | 7-9 | ⏸️ |
@@ -41,31 +41,116 @@ WP-0 → WP-1 → WP-3 → WP-4 → WP-5 → WP-6 → WP-6.5 → WP-7 → WP-8 �
 
 ---
 
-## 📋 Current Work Package: WP-1
+## 📋 Current Work Package: WP-2 (IN PROGRESS)
 
-### CORDIS Schema & Search (Spec §3, §5.2, §13)
+### Ingestion CLI & Snippets (Spec §11)
 
-**Why this matters:** Foundation for permanent project memory. Without schema, no knowledge storage.
+**Progress:** 5/7 modules + CORDIS v2.1 schema complete (~71%)  
+**Why this matters:** Populates CORDIS with Gepetto project knowledge. Empty database = no answers.  
+**Session 3 Milestone:** DB Layer production-ready & fully tested ✅
 
 **Definition of Done:**
-- [ ] Schema per §3 implemented (nodes, sources, edges, fts_docs)
-- [ ] SQLite PRAGMAs configured (foreign_keys, WAL, synchronous)
-- [ ] POST /search endpoint functional
-- [ ] FTS5 full-text search working
-- [ ] Basic tests pass (query, filter, pagination)
+- [x] File scanner with include/exclude + normalization
+- [x] YAML header extraction + validation
+- [x] Snippet extraction (context-aware)
+- [x] **CORDIS Schema v2.1 migration** (production constraints)
+- [x] Database writer (upsert + change detection)
+- [ ] Reporting (dry-run + JSON output)
+- [ ] CLI orchestrator
+- [ ] Integration test (workspace/ ingestion)
 
-**Next Actions:**
-1. Create `CORDIS/schema.sql` from Spec §3.1-3.2
-2. Implement `CORDIS/api/search.py` endpoint
-3. Write basic search tests
-4. Validate against Spec acceptance criteria
+**Completed Modules (2025-11-03):**
+
+1. ✅ **`tools/file_scanner.py`**
+   - Include/Exclude pattern matching with fnmatch
+   - Directory pruning before traversal (efficient)
+   - Text normalization (UTF-8, BOM removal, CRLF→LF)
+   - Dual SHA1 (normalized + raw for change detection)
+   - Binary detection (null bytes + control char ratio)
+   - Tests: Passed manual smoke test on workspace/
+
+2. ✅ **`tools/header_parser.py`**
+   - YAML extraction (standard + batch wrapper)
+   - Template_Header_1.3.md validation
+   - Required fields check (15 fields)
+   - DocID: lowercase hex 32-64 chars (strict)
+   - Component: PascalCase pattern validation
+   - Summary: ≤320 chars after normalization
+   - C4_Level: conditional required for Code/Config/Diagram/ADR/Spec/Test
+   - Tests: Architecture.md + Phase2_Detailed_Spec.md validated
+
+3. ✅ **`tools/snippet_extractor.py`** (+ ChatGPT patches)
+   - Context-aware extraction with priority scoring
+   - Markdown: H1-H3 headings + first 1-3 sentences of body
+   - Code blocks: fenced (with language tags) + indented (4-space/tab)
+   - Comments: up to 2 lines before AND after code blocks
+   - Markers: TODO/FIXME/NOTE/WARNING/IMPORTANT detection
+   - Lists: collapsed contiguous blocks under headings
+   - Budget enforcement: per_snippet_max=350, total_budget=1000
+   - Word-boundary truncation with ellipsis
+   - De-duplication of identical snippets
+   - **NEW:** Heading body sanitization (strip emphasis, collapse spaces)
+   - **NEW:** Diversity guard (max 2 snippets per heading level)
+   - Tests: Phase2_Detailed_Spec.md extracted 4 snippets (674 chars)
+
+4. ✅ **CORDIS Schema v2.1** (migrated 2025-11-03)
+   - **NEW:** `UNIQUE(node_id, file_path)` - Primary identity constraint
+   - **NEW:** `INDEX(node_id, sha1)` - Rename detection performance
+   - **NEW:** `metadata_json TEXT` - Full audit trail column
+   - **NEW:** Node title/summary FTS trigger (auto-sync on metadata changes)
+   - PRAGMAs: foreign_keys=ON, WAL mode, synchronous=NORMAL
+   - FTS5: content_rowid='sdoc' linkage verified
+   - Migration: Fresh start (WP-1 data non-critical)
+   - Backup: cordis_v2.0_backup_20251103_151152.db
+   - Validation: ✅ All checks passed (version 3, constraints present)
+
+5. ✅ **`tools/db_writer.py`** (production-ready, 2025-11-03)
+   - **Dual-key upsert strategy:**
+     - Primary: `(node_id, file_path)` lookup
+     - Secondary: `(node_id, sha1)` for rename detection
+   - **Decision tree:** created | updated_full | updated_meta | skipped
+   - **Transaction safety:** BEGIN IMMEDIATE per upsert
+   - **Metadata guard:** 32 KB size limit with validation
+   - **Type safety:** Literal["created", ...] type hints
+   - **UUID generation:** Standard uuid.uuid4() (not timestamp)
+   - **NULL-safe:** metadata_json comparison with `or "{}"`
+   - **sha1_raw handling:** Stored in metadata_json by caller
+   - **Keyword-only API:** Prevents positional argument errors
+   - Tests: ✅ **ALL PASSED** (created → skipped → updated_full → rename_detect)
+   - **FTS5 Triggers:** ✅ Contentless design, INSERT/UPDATE/DELETE verified
+
+**Next Actions (Session 4 - New Chat):**
+
+1. **Implement `tools/reporting.py`:**
+   - Dry-run report generation
+   - Top 10 by action (would_create, would_update, would_skip)
+   - Violations summary
+   - Unresolved calls + truncated files tracking
+
+2. **Implement `tools/ingest_gepetto.py`:**
+   - CLI orchestrator with argparse
+   - Flags: --root, --rules, --dry-run, --apply, --json-out, --fail-on-invalid, --limit, --verbose
+   - Exit codes: 0=success, 1=error, 2=invalid_headers (with --fail-on-invalid)
+
+3. **Integration test:**
+   - Ingest workspace/ directory (8 .md files)
+   - Verify CORDIS population
+   - Verify FTS5 search works
 
 **Blockers:** None
 
-**Files to Create/Modify:**
-- `Gepetto/CORDIS/schema.sql` (new)
-- `Gepetto/CORDIS/api/search.py` (new or update)
-- `Gepetto/CORDIS/test_search.py` (new)
+**Files Modified This Session (Session 3):**
+- `tools/snippet_extractor.py` - Added V1.3 header, numeral stripping patch
+- `tools/db_writer.py` - Created with production-ready implementation
+- `schema.sql` (applied) - FTS5 contentless triggers (fixed "T.title" error)
+- `workspace/Status.md` - Updated progress to 71% (5/7 modules)
+
+**Technical Decisions (Session 3):**
+- FTS5 contentless design: Triggers fetch title/summary via JOIN to nodes table
+- `sha1_raw` stored in metadata_json (not as separate column)
+- Keyword-only API for upsert_source (prevents positional errors)
+- Heading numeral stripping: "1 Purpose" → "Purpose" in snippets
+- Transaction safety: BEGIN IMMEDIATE prevents write races
 
 ---
 
@@ -75,7 +160,7 @@ All details in **Phase2_Detailed_Spec.md** - referenced by section below:
 
 | WP | Name | Spec Reference | Status |
 |----|------|----------------|--------|
-| 2 | Ingestion CLI & Snippets | §11 | ⏸️ Waiting WP-1 |
+| 2 | Ingestion CLI & Snippets | §11 | 🔵 NEXT |
 | 3 | Worker Bee Core | §2, §12 | ⏸️ Waiting WP-1, WP-2 |
 | 4 | Gateway APIs & Policy | §4, §5, §6.1 | ⏸️ Waiting WP-3 |
 | 5 | Auth (HMAC+Replay) | §6.3, §6.5 | ⏸️ Waiting WP-4 |
@@ -99,6 +184,59 @@ All details in **Phase2_Detailed_Spec.md** - referenced by section below:
 ---
 
 ## ✅ Recently Completed
+
+### 2025-11-03: WP-1 - CORDIS Schema & Search ✅
+
+**Delivered:**
+- ✅ Schema v2.0 with FTS5 full-text search (unicode61 tokenizer)
+- ✅ Hybrid ID strategy: UUID (TEXT) logical IDs + INTEGER sdoc for FTS5
+- ✅ 4 tables: nodes, sources, edges, fts_docs
+- ✅ Automatic FTS sync via SQLite triggers (INSERT, UPDATE, DELETE)
+- ✅ SQLite PRAGMAs: foreign_keys=ON, WAL, synchronous=NORMAL
+- ✅ Database layer `src/db_v2.py` with search() method
+- ✅ API endpoint `api/search_v2.py` (POST /v2/search)
+- ✅ 6/6 tests passing (pytest, 80ms performance)
+- ✅ Mock data helper for testing
+
+**Key Decisions:**
+- **UUID vs INTEGER:** Chose UUID (TEXT) for future-proof distributed ingestion
+- **FTS5 rowid:** Hybrid approach with INTEGER sdoc as AUTOINCREMENT carrier
+- **Triggers:** Automatic FTS index sync prevents forgotten updates in WP-2
+- **BM25 Ranking:** Simple BM25-only for WP-1 (freshness tie-break deferred to WP-7)
+- **Unicode Tokenizer:** unicode61 remove_diacritics 2 for "Gepettó" → "Gepetto" matching
+
+**Technical Details:**
+- Schema: D:/ai/Gepetto/CORDIS/schema.sql
+- Database: D:/ai/Gepetto/CORDIS/data/cordis_v2.db
+- Legacy backup: cordis.legacy.backup-20251103.db
+- Test coverage: Empty DB, basic search, filters, unicode, performance
+
+**TODOs for later WPs:**
+- WP-7: Freshness tie-break in ranking (ORDER BY score DESC, mtime_utc DESC)
+- WP-9: Fix import path strategy (install as package vs PYTHONPATH)
+
+**Performance:**
+- Target: < 300ms (Spec §8)
+- Actual: ~80ms for 3-node test DB
+- Status: 🚀 Well below target
+
+**Files Created:**
+```
+D:/ai/Gepetto/CORDIS/
+├── schema.sql                           ← v2.0 schema
+├── src/
+│   ├── db_v2.py                         ← Database layer
+│   └── __init__.py
+├── api/
+│   ├── search_v2.py                     ← POST /v2/search
+│   └── __init__.py
+└── tests/
+    ├── test_search_v2.py                ← 6 tests (all passing)
+    ├── util_insert_mock.py              ← Mock data helper
+    └── __init__.py
+```
+
+---
 
 ### 2025-11-03: WP-0 - Bootstrap & Configs ✅
 
@@ -154,7 +292,7 @@ All criteria must pass - no exceptions:
 | Gepetto Launcher | v2.5.0 | ✅ Production | Core OS |
 | Security Gateway | v1.6.0 | ✅ Production | HTTP→Ollama proxy |
 | **Trust Policy** | **v2.0** | **✅ NEW** | Unified Actions+LLM |
-| **CORDIS** | **Phase 2 WP-1** | **🔵 BUILDING** | Schema next |
+| **CORDIS v2** | **2.0.0** | **✅ READY** | Schema + Search operational |
 | CORDIS API | Port 8081 | ✅ Running | Legacy (to be replaced) |
 | Ollama | 28GB | ✅ Active | qwen2.5:32b primary |
 
@@ -177,4 +315,5 @@ All criteria must pass - no exceptions:
 **Phase 1 Complete:** 2025-11-02  
 **Phase 2B Started:** 2025-11-02  
 **WP-0 Complete:** 2025-11-03  
-**Current Milestone:** M1 (Foundation Ready) - 50% complete
+**WP-1 Complete:** 2025-11-03  
+**Current Milestone:** M1 (Foundation Ready) - ✅ COMPLETE

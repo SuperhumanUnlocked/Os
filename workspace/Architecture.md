@@ -1,3 +1,21 @@
+---
+Header_Standard: "V1.3"
+Title: "Architecture Overview"
+DocType: "Overview"
+System: "Gepetto"
+Component: "Gepetto.Architecture.Overview"
+FilePath: "workspace/Architecture.md"
+Layer: "Infrastructure"
+Owner: "Mirko Kubin"
+Maturity: "3 - Review"
+Status: "Active"
+Summary: "Conceptual system overview, flows, and rationale; complements auto-generated IST diagrams."
+DocID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+Visibility: "Visible"
+Calls: []
+DependsOn: []
+---
+
 # Gepetto OS - Architecture Documentation
 
 **Version:** v2.6.0  

@@ -1,16 +1,28 @@
 ---
-title: "Phase 2B - Worker Bee + Bidirectional Gateway"
-version: "0.3.2"
-created: "2025-11-02"
-updated: "2025-11-02"
-status: "Production Ready"
-authors: ["ChatGPT-4", "Claude Sonnet 4.5"]
+Header_Standard: "V1.3"
+Title: "Phase 2B — Worker Bee + Bidirectional Gateway (Spec)"
+DocType: "Spec"
+System: "Gepetto"
+Component: "Gepetto.Phase2.WorkerBee"
+FilePath: "workspace/Phase2_Detailed_Spec.md"
+Layer: "Orchestration"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "3 - Review"
+Status: "Active"
+Summary: "Production-ready spec for Phase 2B: Worker Bee, Gateway, CORDIS integration, policies, acceptance tests."
+DocID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+Visibility: "Visible"
+Calls: []
+DependsOn: []
 ---
 
-# Phase 2B — Worker Bee + Bidirectional Gateway (v0.3.2)
+# Phase 2B — Worker Bee + Bidirectional Gateway (v0.3.3)
 
 **Purpose:** Single production-ready spec merging Claude v0.2 detail and ChatGPT v0.2.1 resilience.  
 **Goal:** Compact, full coverage, ~3 pages.
+
+**Update Note (v0.3.3):** Post-WP-1 implementation refinements - hybrid ID strategy documented in §3.1.
 
 ---
 
@@ -51,10 +63,16 @@ else:
 
 | Table | Key Fields | Purpose |
 |-------|-----------|---------|
-| **nodes** | id, kind, system, component, title, summary?, tags_json?, version?, status, created_at, updated_at | Logical anchor / meta-component |
-| **sources** | id, node_id, file_path, line_start?, line_end?, sha1, **mtime_utc**, excerpt?, full_text?, updated_at | Provenance + **freshness tracking** |
-| **edges** | id, src_node_id, dst_node_id, rel_type, weight? | Relationships (depends_on, implements, tests, documents) |
-| **fts_docs** | doc_id UNINDEXED, title, summary, excerpt | Full-text search index (FTS5) |
+| **nodes** | id (UUID TEXT), kind, system, component, title, summary?, tags_json?, version?, status, created_at, updated_at | Logical anchor / meta-component |
+| **sources** | sdoc (INTEGER PK AUTO), id (UUID TEXT UNIQUE), node_id, file_path, line_start?, line_end?, sha1, **mtime_utc**, excerpt?, full_text?, updated_at | Provenance + **freshness tracking** + **FTS5 rowid carrier** |
+| **edges** | id (UUID TEXT), src_node_id, dst_node_id, rel_type, weight? | Relationships (depends_on, implements, tests, documents) |
+| **fts_docs** | VIRTUAL TABLE - title, summary, excerpt (content='sources', content_rowid='sdoc') | Full-text search index (FTS5) |
+
+**Hybrid ID Strategy (sources table):**
+- `sdoc`: INTEGER PRIMARY KEY AUTOINCREMENT - FTS5 rowid carrier (required by SQLite FTS5 content_rowid)
+- `id`: TEXT (UUID) UNIQUE - Logical ID for queries, future-proof for distributed ingestion
+- **Rationale:** FTS5 requires INTEGER rowid for external content linking. UUIDs provide collision-free IDs for parallel ingestion (WP-2+). Both coexist without conflict.
+- **Triggers:** Reference `new.sdoc`/`old.sdoc` for FTS index sync (see schema.sql)
 
 **Indexes:** system, kind, status, node_id, sha1, **mtime_utc**, src_node_id, dst_node_id.
 
@@ -85,6 +103,11 @@ PRAGMA synchronous = NORMAL;     -- Balance between safety and performance
 | 3 | 3 | 1000 | Yes | On |
 | 4 | 5 | 1500 | Yes | On |
 | 5 | 5 | 1500 | Yes | Off (admin) |
+
+**Budget (tokens):**
+- **External LLMs (Claude, ChatGPT):** Hard token limits as shown (cost control)
+- **Local LLMs (Ollama):** Use timeout-based limits instead (e.g., `max_response_time_ms: 30000`)
+- **Rationale:** Local models have no token costs; timeouts prevent runaway generations
 
 **Default CORDIS mode:** `rag-lite` for Trust ≥ 3.  
 **Escalations:** Always routed through Gateway for policy enforcement.
@@ -811,6 +834,7 @@ ERROR: ALL_MODELS_UNAVAILABLE (500)
 | 0.3 | 2025-11-02 | Compact production-ready (ChatGPT lead) | ChatGPT-4 |
 | 0.3.1 | 2025-11-02 | Added API examples, stats structure, ingestion CLI, mtime_utc details | Claude Sonnet 4.5 |
 | 0.3.2 | 2025-11-02 | Production details: HMAC/Replay protection, cache strategy, SQLite config, health check, rate limiting, query fingerprint, model fallback telemetry, security tests, trust-policy hot-reload | Claude Sonnet 4.5 |
+| 0.3.3 | 2025-11-03 | Post WP-1: Hybrid ID strategy (sdoc + UUID), FTS5 implementation details, trigger references, updated §3.1 table definitions | Claude Sonnet 4.5 |
 
 ---
 
