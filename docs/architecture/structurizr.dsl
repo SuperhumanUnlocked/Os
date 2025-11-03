@@ -10,11 +10,14 @@ workspace "GepettoOS Architecture" "Auto-generated from headers" {
 " "Component, Layer-Presentation, DocType-Code"
         component Gepetto_System_SecurityGateway "Security Gateway Service" "Authenticates and validates inter-agent operations; enforces trust levels and confirmation rules; logs activity.
 " "Component, Layer-Validation, DocType-Code"
-        Gepetto_Diagnostics_DebugMenu -> Gepetto_Start_Main "calls"
+        component Gepetto_Security_Gateway "Gateway Trust Policy" "Unified trust policy combining local action permissions and LLM governance policies. Maps trust levels 1-5 to behavior rules for both local operations and external LLM communication." "Component, DocType-Config"
+        component Gepetto_Security_Gateway "Redaction Patterns" "Patterns for masking secrets, paths and PII in outbound requests. Protects sensitive information when escalating to external LLMs." "Component, DocType-Config"
+        component Gepetto_CORDIS "Ingest Rules" "Include/exclude patterns and fulltext rules for CORDIS knowledge base ingestion. Defines which files are indexed and how." "Component, DocType-Config"
         Gepetto_Start_Launcher -> Gepetto_System_SecurityGateway "calls"
-        Gepetto_System_SecurityGateway -> Gepetto_Start_Main "calls"
         Gepetto_System_SecurityGateway -> Gepetto_Diagnostics_DebugMenu "calls"
+        Gepetto_Diagnostics_DebugMenu -> Gepetto_Start_Main "calls"
         Gepetto_Start_Launcher -> Gepetto_Start_Main "calls"
+        Gepetto_System_SecurityGateway -> Gepetto_Start_Main "calls"
       }
     }
   }
