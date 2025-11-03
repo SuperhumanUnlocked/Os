@@ -77,6 +77,37 @@ def parse_front_matter(text: str):
     except Exception:
         return None
 
+def load_registry_headers():
+    """Yield (virtual_path, header_dict) from headers.yaml registries."""
+    registry_paths = [
+        "System/gateway/config/headers.yaml",
+        # Future: "CORDIS/config/headers.yaml", "E3/config/headers.yaml"
+    ]
+    for root in SCAN_DIRS:
+        for rel in registry_paths:
+            reg = root / rel
+            if not reg.exists():
+                continue
+            try:
+                data = yaml.safe_load(reg.read_text(encoding="utf-8"))
+            except Exception as e:
+                print(f"[builder] Warning: failed to load registry {reg}: {e}")
+                continue
+            if not isinstance(data, list):
+                print(f"[builder] Warning: registry {reg} must be a list")
+                continue
+            for hdr in data:
+                if not isinstance(hdr, dict) or "FilePath" not in hdr:
+                    continue
+                virtual_path = REPO_ROOT / hdr["FilePath"]
+                # Existenz-Check
+                if not virtual_path.exists():
+                    print(f"[builder] Warning: registry references non-existent file: {hdr['FilePath']}")
+                    continue
+                fm = dict(hdr)
+                fm["_path"] = str(Path(hdr["FilePath"]))
+                yield (virtual_path, fm)
+
 def norm_id(name: str) -> str:
     """Structurizr identifier-friendly string."""
     base = re.sub(r'[^A-Za-z0-9_]', '_', name)
@@ -145,6 +176,16 @@ def collect_headers(scan_dirs):
                             })
                     except Exception:
                         pass
+
+    # Add registry-provided headers for non-frontmatter files (JSON configs, etc.)
+    for virtual_path, fm in load_registry_headers():
+        missing = [k for k in REQUIRED_FIELDS if k not in fm]
+        if missing:
+            skipped.append({"path": str(virtual_path), "reason": f"missing fields {missing}"})
+        else:
+            # Duplikat-Check
+            if fm["_path"] not in {c["_path"] for c in components}:
+                components.append(fm)
 
     return components, signals, skipped
 

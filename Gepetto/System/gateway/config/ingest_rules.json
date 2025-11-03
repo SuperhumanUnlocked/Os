@@ -1,0 +1,23 @@
+{
+  "include": [
+    "Gepetto/**/*.{md,py,ps1,json,yml}",
+    "docs/**/*.md",
+    "workspace/*.md"
+  ],
+  "exclude": [
+    "venv/",
+    "__pycache__/",
+    ".git/",
+    "logs/",
+    "Z_Archiv/",
+    "models/**/*.bin",
+    "*.log",
+    "*.tmp"
+  ],
+  "fulltext": [
+    "workspace/Status.md",
+    "workspace/Architecture.md",
+    "docs/1.2_Principles.md",
+    "docs/1.1_Philosophical_Pillars.md"
+  ]
+}

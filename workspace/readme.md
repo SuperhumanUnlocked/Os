@@ -88,17 +88,22 @@ This directory contains essential files for managing the Gepetto OS project and 
 
 **Build System:** YAML Headers → Structurizr/Mermaid
 
-### Generated Artifacts
-📂 [docs/architecture/](../docs/architecture/)
-- System Graph (Mermaid)
-- Structurizr DSL (C4)
-- Build Report (JSON)
-- IST from Headers
+### Two Complementary Views
 
-### Update Process
-```bash
-python tools/build_structurizr_map.py
-```
+**1. workspace/Architecture.md** - Conceptual Overview
+- Human-readable flows, layers, design rationale
+- Manually maintained, stable over time
+- **Load on-demand:** When discussing system structure or design decisions
+
+**2. docs/architecture/** - Auto-Generated IST (Current State)
+- `system-graph.mmd` - Mermaid diagram (Component Graph)
+- `structurizr.dsl` - C4 model for Structurizr tools
+- `build_report.json` - Build metadata & validation stats
+- **Updated automatically:** `python tools/build_structurizr_map.py`
+
+**When to use which:**
+- Discussing "Why?" or "How does X work?" → Architecture.md
+- Need current component list or relationships → docs/architecture/
 
 ### Header Standard
 📄 [Template_Header_1.3.md](./Template_Header_1.3.md)

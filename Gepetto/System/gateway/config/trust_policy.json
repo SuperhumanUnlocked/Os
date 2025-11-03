@@ -1,0 +1,106 @@
+{
+  "version": "2.0",
+  "description": "Unified policy: local actions + LLM governance in one file. Levels 1–5 map to legacy semantics.",
+  "trust_levels": {
+    "1": {
+      "name": "Restricted",
+      "local_actions": {
+        "auto_approve": [],
+        "require_confirmation": ["file_write", "network_request", "install_package", "delete_file"]
+      },
+      "cordis": { "mode": "rag-lite", "top_k": 2 },
+      "llm": {
+        "escalation_allowed": false,
+        "redaction_enabled": true,
+        "max_response_time_ms": 30000,
+        "max_concurrent_requests": 2,
+        "rate_limit_per_minute": 30
+      }
+    },
+    "2": {
+      "name": "Guarded",
+      "local_actions": {
+        "auto_approve": ["read_file"],
+        "require_confirmation": ["file_write", "web_access", "system_command"]
+      },
+      "cordis": { "mode": "rag-lite", "top_k": 2 },
+      "llm": {
+        "escalation_allowed": false,
+        "redaction_enabled": true,
+        "max_response_time_ms": 45000,
+        "max_concurrent_requests": 2,
+        "rate_limit_per_minute": 45
+      }
+    },
+    "3": {
+      "name": "Standard",
+      "local_actions": {
+        "auto_approve": ["read_file", "list_directory"],
+        "require_confirmation": ["file_write", "web_access"]
+      },
+      "cordis": { "mode": "rag-lite", "top_k": 3 },
+      "llm": {
+        "escalation_allowed": true,
+        "redaction_enabled": true,
+        "max_response_time_ms": 60000,
+        "max_concurrent_requests": 3,
+        "rate_limit_per_minute": 60
+      }
+    },
+    "4": {
+      "name": "Power",
+      "local_actions": {
+        "auto_approve": ["read_file", "list_directory", "chat_ollama"],
+        "require_confirmation": ["file_write"]
+      },
+      "cordis": { "mode": "rag-lite", "top_k": 5 },
+      "llm": {
+        "escalation_allowed": true,
+        "redaction_enabled": true,
+        "max_response_time_ms": 90000,
+        "max_concurrent_requests": 4,
+        "rate_limit_per_minute": 90
+      }
+    },
+    "5": {
+      "name": "Admin",
+      "local_actions": {
+        "auto_approve": ["*"],
+        "require_confirmation": []
+      },
+      "cordis": { "mode": "rag-strict", "top_k": 5 },
+      "llm": {
+        "escalation_allowed": true,
+        "redaction_enabled": false,
+        "max_response_time_ms": 120000,
+        "max_concurrent_requests": 8,
+        "rate_limit_per_minute": 120
+      }
+    }
+  },
+
+  "external_clients": {
+    "claude": {
+      "trust_level": 3,
+      "hmac_secret_env": "GATEWAY_HMAC_SECRET_CLAUDE",
+      "api_key_env": "CLAUDE_API_KEY",
+      "api_key_hash": "sha256:1c9696c77cad2229e8e438807ba2d893341e300ad8a249de2fa825d851d124fb",
+      "max_tokens_per_request": 4000,
+      "daily_budget_tokens": 100000
+    },
+    "chatgpt": {
+      "trust_level": 3,
+      "hmac_secret_env": "GATEWAY_HMAC_SECRET_CHATGPT",
+      "api_key_env": "CHATGPT_API_KEY",
+      "api_key_hash": "sha256:1c9696c77cad2229e8e438807ba2d893341e300ad8a249de2fa825d851d124fb",
+      "max_tokens_per_request": 4000,
+      "daily_budget_tokens": 100000
+    }
+  },
+
+  "redaction_patterns": {
+    "secrets": ["SECRET=", "TOKEN=", "API_KEY=", "PASSWORD="],
+    "mask_paths": true,
+    "pii": { "email": true, "phone": true, "rfc1918": true }
+  }
+}

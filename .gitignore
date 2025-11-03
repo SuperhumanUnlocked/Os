@@ -93,6 +93,7 @@ tools/structurizr-cli/
 # Secrets (NEVER commit!)
 # ============================================
 .env
+.env.local
 *.key
 *_secret.*
 *_token.*

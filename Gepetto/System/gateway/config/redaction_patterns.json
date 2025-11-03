@@ -1,0 +1,9 @@
+{
+  "secrets": ["SECRET=", "TOKEN=", "API_KEY=", "PASSWORD="],
+  "mask_paths": true,
+  "pii": {
+    "email": true,
+    "phone": true,
+    "rfc1918": true
+  }
+}

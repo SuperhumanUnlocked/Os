@@ -1,8 +1,15 @@
 # Gepetto OS - Architecture Documentation
 
 **Version:** v2.6.0  
-**Last Updated:** 2025-11-02  
-**Type:** IST-Stand (Current State)
+**Last Updated:** 2025-11-03  
+**Type:** Conceptual Overview + IST References
+
+**Note for LLMs:** This document describes conceptual architecture and design rationale.  
+For current auto-generated component inventory and relationships, see:
+- **Component Graph (Mermaid):** [docs/architecture/system-graph.mmd](../docs/architecture/system-graph.mmd)
+- **C4 Model (Structurizr):** [docs/architecture/structurizr.dsl](../docs/architecture/structurizr.dsl)
+- **Build Report & Stats:** [docs/architecture/build_report.json](../docs/architecture/build_report.json)
+- **Generated:** Run `python tools/build_structurizr_map.py` to update
 
 ---
 
