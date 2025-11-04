@@ -17,12 +17,12 @@ Calls: []
 DependsOn: []
 ---
 
-# Phase 2B — Worker Bee + Bidirectional Gateway (v0.3.4)
+# Phase 2B — Worker Bee + Bidirectional Gateway (v0.3.5)
 
 **Purpose:** Single production-ready spec merging Claude v0.2 detail and ChatGPT v0.2.1 resilience.  
 **Goal:** Compact, full coverage, essential facts only.
 
-**Update Note (v0.3.4):** Post-WP-2 Session 3 - FTS5 contentless, db_writer complete, ~5k tokens trimmed.
+**Update Note (v0.3.5):** Post-WP-2 Session 4 - Ingestion pipeline complete (44 files, 0 errors). Key decisions: `sha1_raw` in `metadata_json`, `ensure_node()` FK handling, `isolation_level=None` for read-only dry-run.
 
 ---
 
