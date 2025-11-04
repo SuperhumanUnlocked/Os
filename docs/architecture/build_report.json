@@ -1,11 +1,16 @@
 {
   "summary": {
-    "components_count": 7,
+    "components_count": 9,
     "signals_count": 0,
     "relationships_count": 5,
-    "skipped_count": 0
+    "skipped_count": 1
   },
-  "skipped": [],
+  "skipped": [
+    {
+      "path": "D:\\ai\\Gepetto\\CORDIS\\tools\\README.md",
+      "reason": "missing fields ['Header_Standard', 'Title', 'DocType', 'System', 'Component', 'FilePath', 'Layer', 'Owner', 'Maturity', 'Status', 'Summary', 'DocID', 'Visibility']"
+    }
+  ],
   "outputs": {
     "structurizr_dsl": "docs\\architecture\\structurizr.dsl",
     "mermaid": "docs\\architecture\\system-graph.mmd"

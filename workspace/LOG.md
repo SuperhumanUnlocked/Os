@@ -4,6 +4,88 @@ Chronological record of completed projects and major milestones.
 
 ---
 
+## 2025-11-04: WP-2 Complete - Ingestion Pipeline (Session 4)
+
+**Goal:** Build CORDIS ingestion CLI to populate knowledge base
+
+**Milestone:** M2 (Knowledge Base Populated) ✅ COMPLETE
+
+**Completed Modules (7/7):**
+1. ✅ `tools/file_scanner.py` - Pattern matching, normalization, SHA1 (dual)
+2. ✅ `tools/header_parser.py` - YAML extraction, Template 1.3 validation
+3. ✅ `tools/snippet_extractor.py` - Context-aware, budget-enforced extraction
+4. ✅ `tools/db_writer.py` - Upsert with rename detection, change classification
+5. ✅ `tools/reporting.py` - Console + JSON reports, TTY-aware ANSI colors
+6. ✅ `tools/ingest_gepetto.py` - CLI orchestrator with FK handling
+7. ✅ **Integration Test** - 44 Gepetto files ingested successfully
+
+**Production Stats:**
+```
+Files Ingested:    44 operative files
+Sources Created:   44 (CORDIS.sources)
+Nodes Created:     44 (CORDIS.nodes, auto-created)
+DB Size:          ~0.17 MB
+Runtime:           1.3s
+Errors:            0
+Exit Code:         0
+```
+
+**Key Technical Decisions:**
+- **UUID Strategy:** `uuid5(NAMESPACE_DNS, "gepetto.cordis")` for deterministic node IDs
+- **FK Handling:** `ensure_node()` with immediate commit before `upsert_source()` (avoids nested transactions)
+- **Read-Only Dry-Run:** SQLite `mode=ro` for realistic simulation without DB writes
+- **Operative Files Only:** Excludes venv, tests, logs, caches (ingest_rules.json)
+- **Owner Validation:** Only for docs (`docs/`, `workspace/`), not code (reduces noise)
+- **Transaction Safety:** Separate commits to avoid "cannot start transaction within transaction" errors
+
+**CLI Usage:**
+```powershell
+# Dry-run (read-only)
+python -m tools.ingest_gepetto \
+  --root D:/ai/Gepetto \
+  --rules D:/ai/Gepetto/System/gateway/config/ingest_rules.json \
+  --db D:/ai/Gepetto/CORDIS/data/cordis_v2.db
+
+# Apply (write to DB)
+python -m tools.ingest_gepetto \
+  --root D:/ai/Gepetto \
+  --rules D:/ai/Gepetto/System/gateway/config/ingest_rules.json \
+  --db D:/ai/Gepetto/CORDIS/data/cordis_v2.db \
+  --apply
+```
+
+**Files Created/Modified:**
+- `Gepetto/CORDIS/tools/ingest_gepetto.py` (new, 450+ lines)
+- `Gepetto/CORDIS/tools/reporting.py` (new, 200+ lines)
+- `Gepetto/CORDIS/tools/__init__.py` (new)
+- `Gepetto/CORDIS/schema_v2_1.sql` (new, metadata_json column)
+- `Gepetto/CORDIS/data/cordis_v2.db` (populated, 44 sources)
+- `Gepetto/System/gateway/config/ingest_rules.json` (updated excludes)
+- `workspace/Status.md` (v1.2, M2 complete)
+
+**Known Issues (Non-Blocking):**
+- FilePath headers use short form (`tools/`) vs full (`Gepetto/CORDIS/tools/`)
+  - Mitigation: System field provides context
+  - Plan: Bulk-fix during Sparks migration (~1 month)
+- ~30 code files missing Owner in headers
+  - Mitigation: Owner warnings suppressed for code
+  - Plan: Bulk-fix during Sparks migration
+
+**Debugging Journey:**
+- Issue 1: `venv/` files scanned (983 files!) → Fixed: Exclude pattern matching with relative paths
+- Issue 2: `sha1_raw` parameter missing → Fixed: Added to `upsert_source()` call
+- Issue 3: `metadata_json` column missing → Fixed: Applied schema_v2_1.sql
+- Issue 4: FK constraint failed → Fixed: Added `ensure_node()` auto-creation
+- Issue 5: Nested transactions → Fixed: `conn.commit()` in `ensure_node()`
+
+**Git Commit:** `877e047` (7 files, +1278/-287 lines, 61 KiB)  
+**Session Duration:** ~4 hours (with ChatGPT collaboration)  
+**Token Usage:** 116k / 190k (61%)
+
+**Next:** WP-3 (Worker Bee Core) - Local LLM decision engine
+
+---
+
 ## 2025-11-03: WP-1 - CORDIS v2 Schema & Search ✅
 
 **Goal:** Build foundation for permanent project memory (Phase 2B Milestone M1)
