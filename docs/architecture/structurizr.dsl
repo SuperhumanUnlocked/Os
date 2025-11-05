@@ -42,13 +42,13 @@ workspace "GepettoOS Architecture" "Auto-generated from headers" {
         component Gepetto_Security_Gateway "Redaction Patterns" "Patterns for masking secrets, paths and PII in outbound requests. Protects sensitive information when escalating to external LLMs." "Component, DocType-Config"
         component Gepetto_CORDIS "Ingest Rules" "Include/exclude patterns and fulltext rules for CORDIS knowledge base ingestion. Defines which files are indexed and how." "Component, DocType-Config"
         CORDIS_Tests -> CORDIS_Storage_Database "calls"
-        Gepetto_System_SecurityGateway -> Gepetto_Start_Main "calls"
+        Gepetto_Diagnostics_DebugMenu -> Gepetto_Start_Main "calls"
         Gepetto_System_SecurityGateway -> Gepetto_Diagnostics_DebugMenu "calls"
         Gepetto_Start_Launcher -> Gepetto_Start_Main "calls"
-        Gepetto_Diagnostics_DebugMenu -> Gepetto_Start_Main "calls"
-        Gepetto_Start_Launcher -> Gepetto_System_SecurityGateway "calls"
         CORDIS_Tests -> CORDIS_Tests_Utils "calls"
         CORDIS_API_Search -> CORDIS_Storage_Database "calls"
+        Gepetto_System_SecurityGateway -> Gepetto_Start_Main "calls"
+        Gepetto_Start_Launcher -> Gepetto_System_SecurityGateway "calls"
       }
     }
   }

@@ -455,24 +455,81 @@ def build_structurizr_dsl(components, signals, relationships):
     return "\n".join(lines)
 
 def build_mermaid(components, signals, relationships):
+    """Build improved Mermaid diagram with layer-based clustering and vertical layout."""
     lines = []
+    
+    # Theme and config
+    lines.append("%%{init: {'theme':'neutral', 'themeVariables': {'fontSize':'14px'}}}%%")
     lines.append("graph TD")
-    # Nodes
+    lines.append("")
+    
+    # Group components by Layer for subgraphs
+    by_layer = {}
     for c in components:
-        cid = norm_id(c["Component"])
-        title = c.get("Title", c["Component"])
-        layer = c.get("Layer", "")
-        lines.append(f'    {cid}["{title}\\n({layer})"]')
-    for s in signals:
-        sid = norm_id(s["signal_id"])
-        lines.append(f'    {sid}(["{s["signal_id"]}\\nSignal"])')
-    # Edges
+        layer = c.get("Layer", "Other")
+        if layer not in by_layer:
+            by_layer[layer] = []
+        by_layer[layer].append(c)
+    
+    # Group by System (Gepetto vs CORDIS)
+    by_system = {}
+    for c in components:
+        system = c.get("System", "Other")
+        if system not in by_system:
+            by_system[system] = []
+        by_system[system].append(c)
+    
+    # Render: System -> Layer -> Components
+    for system, sys_components in sorted(by_system.items()):
+        lines.append(f"    subgraph {system}[{system}]")
+        
+        # Group by layer within system
+        sys_by_layer = {}
+        for c in sys_components:
+            layer = c.get("Layer", "Other")
+            if layer not in sys_by_layer:
+                sys_by_layer[layer] = []
+            sys_by_layer[layer].append(c)
+        
+        for layer, layer_components in sorted(sys_by_layer.items()):
+            lines.append(f"        subgraph {system}_{layer}[{layer}]")
+            for c in layer_components:
+                cid = norm_id(c["Component"])
+                title = c.get("Title", c["Component"])
+                # Shorten title for readability
+                if len(title) > 40:
+                    title = title[:37] + "..."
+                lines.append(f'            {cid}["{title}"]')
+            lines.append("        end")
+        
+        lines.append("    end")
+        lines.append("")
+    
+    # Signals (if any)
+    if signals:
+        lines.append("    subgraph Signals[Epoptis Signals]")
+        for s in signals:
+            sid = norm_id(s["signal_id"])
+            lines.append(f'        {sid}(["{s["signal_id"]}"])')
+        lines.append("    end")
+        lines.append("")
+    
+    # Relationships
     for a, b, _ in relationships:
         lines.append(f"    {norm_id(a)} --> {norm_id(b)}")
     for s in signals:
         owner = s.get("component")
         if owner:
-            lines.append(f"    {norm_id(owner)} -. emits .-> {norm_id(s['signal_id'])}")
+            lines.append(f"    {norm_id(owner)} -.-> {norm_id(s['signal_id'])}")
+    
+    # Styling
+    lines.append("")
+    lines.append("    classDef presentation fill:#E3F2FD,stroke:#1976D2,stroke-width:2px")
+    lines.append("    classDef orchestration fill:#E8F5E9,stroke:#388E3C,stroke-width:2px")
+    lines.append("    classDef validation fill:#FFF3E0,stroke:#F57C00,stroke-width:2px")
+    lines.append("    classDef data fill:#F3E5F5,stroke:#7B1FA2,stroke-width:2px")
+    lines.append("    classDef storage fill:#E1F5FE,stroke:#0277BD,stroke-width:2px")
+    
     return "\n".join(lines)
 
 def main():

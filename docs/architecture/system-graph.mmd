@@ -1,44 +1,80 @@
+%%{init: {'theme':'neutral', 'themeVariables': {'fontSize':'14px'}}}%%
 graph TD
-    Gepetto_Start_Main["Gepetto AI Full System Startup\n(Orchestration)"]
-    Gepetto_Start_Launcher["Start Gepetto Secure Gateway\n(Presentation)"]
-    Gepetto_Diagnostics_DebugMenu["Gepetto Debug Control Menu\n(Presentation)"]
-    Gepetto_System_SecurityGateway["Security Gateway Service\n(Validation)"]
-    CORDIS_Adapters_Contracts["contracts\n(Data)"]
-    CORDIS_Adapters_Crawler["crawler\n(Data)"]
-    CORDIS_Adapters_Persister["persister\n(Data)"]
-    CORDIS_Data_Provenance["provenance\n(Data)"]
-    CORDIS_Validation_RelevanceGate["relevance\n(Data)"]
-    CORDIS_Adapters_Summarizer["summarizer\n(Data)"]
-    CORDIS_API_Service["cordis_service\n(Presentation)"]
-    CORDIS_API_Search["CORDIS Search API v2\n(Presentation)"]
-    CORDIS_Crawler_Holofeeling["holofeeling_crawler\n(Infrastructure)"]
-    CORDIS_Models_Ollama["ollama_client\n(Infrastructure)"]
-    CORDIS_Orchestration_ILE["query_orchestrator\n(Orchestration)"]
-    CORDIS_planner_test_end_to_end["test_end_to_end\n(Orchestration)"]
-    CORDIS_Core_Config["config\n(Data)"]
-    CORDIS_Storage_Database["database\n(Storage)"]
-    CORDIS_Storage_Database["CORDIS Database v2\n(Storage)"]
-    CORDIS_src_debug_db["debug_db\n(Data)"]
-    CORDIS_Data_KnowledgeNode["knowledge_node\n(Data)"]
-    CORDIS_Storage_SourceHandler["source_handler\n(Storage)"]
-    CORDIS_src_test_holofeeling["test_holofeeling\n(Data)"]
-    CORDIS_Tests["CORDIS Search Tests v2\n(Test)"]
-    CORDIS_Tests_Utils["CORDIS Test Mock Data\n(Test)"]
-    Gepetto_CORDIS_Tools["CORDIS Database Writer\n(Data)"]
-    Gepetto_CORDIS_Tools["Gepetto Ingestion CLI\n(Orchestration)"]
-    Gepetto_CORDIS_Tools["Ingestion Report Generator\n(Orchestration)"]
-    Gepetto_CORDIS_Tools["Context-Aware Snippet Extractor\n(Data)"]
-    CORDIS_adapters_debug_relevance["debug_relevance\n(Data)"]
-    CORDIS_Tests_test_provenance["test_provenance\n(Data)"]
-    CORDIS_Tests_test_relevance["test_relevance\n(Data)"]
-    Gepetto_Security_Gateway["Gateway Trust Policy\n(Infrastructure)"]
-    Gepetto_Security_Gateway["Redaction Patterns\n(Infrastructure)"]
-    Gepetto_CORDIS["Ingest Rules\n(Data)"]
+
+    subgraph CORDIS[CORDIS]
+        subgraph CORDIS_Data[Data]
+            CORDIS_Adapters_Contracts["contracts"]
+            CORDIS_Adapters_Crawler["crawler"]
+            CORDIS_Adapters_Persister["persister"]
+            CORDIS_Data_Provenance["provenance"]
+            CORDIS_Validation_RelevanceGate["relevance"]
+            CORDIS_Adapters_Summarizer["summarizer"]
+            CORDIS_Core_Config["config"]
+            CORDIS_src_debug_db["debug_db"]
+            CORDIS_Data_KnowledgeNode["knowledge_node"]
+            CORDIS_src_test_holofeeling["test_holofeeling"]
+            CORDIS_adapters_debug_relevance["debug_relevance"]
+            CORDIS_Tests_test_provenance["test_provenance"]
+            CORDIS_Tests_test_relevance["test_relevance"]
+        end
+        subgraph CORDIS_Infrastructure[Infrastructure]
+            CORDIS_Crawler_Holofeeling["holofeeling_crawler"]
+            CORDIS_Models_Ollama["ollama_client"]
+        end
+        subgraph CORDIS_Orchestration[Orchestration]
+            CORDIS_Orchestration_ILE["query_orchestrator"]
+            CORDIS_planner_test_end_to_end["test_end_to_end"]
+        end
+        subgraph CORDIS_Presentation[Presentation]
+            CORDIS_API_Service["cordis_service"]
+            CORDIS_API_Search["CORDIS Search API v2"]
+        end
+        subgraph CORDIS_Storage[Storage]
+            CORDIS_Storage_Database["database"]
+            CORDIS_Storage_Database["CORDIS Database v2"]
+            CORDIS_Storage_SourceHandler["source_handler"]
+        end
+        subgraph CORDIS_Test[Test]
+            CORDIS_Tests["CORDIS Search Tests v2"]
+            CORDIS_Tests_Utils["CORDIS Test Mock Data"]
+        end
+    end
+
+    subgraph Gepetto[Gepetto]
+        subgraph Gepetto_Data[Data]
+            Gepetto_CORDIS_Tools["CORDIS Database Writer"]
+            Gepetto_CORDIS_Tools["Context-Aware Snippet Extractor"]
+            Gepetto_CORDIS["Ingest Rules"]
+        end
+        subgraph Gepetto_Infrastructure[Infrastructure]
+            Gepetto_Security_Gateway["Gateway Trust Policy"]
+            Gepetto_Security_Gateway["Redaction Patterns"]
+        end
+        subgraph Gepetto_Orchestration[Orchestration]
+            Gepetto_Start_Main["Gepetto AI Full System Startup"]
+            Gepetto_CORDIS_Tools["Gepetto Ingestion CLI"]
+            Gepetto_CORDIS_Tools["Ingestion Report Generator"]
+        end
+        subgraph Gepetto_Presentation[Presentation]
+            Gepetto_Start_Launcher["Start Gepetto Secure Gateway"]
+            Gepetto_Diagnostics_DebugMenu["Gepetto Debug Control Menu"]
+        end
+        subgraph Gepetto_Validation[Validation]
+            Gepetto_System_SecurityGateway["Security Gateway Service"]
+        end
+    end
+
     CORDIS_Tests --> CORDIS_Storage_Database
-    Gepetto_System_SecurityGateway --> Gepetto_Start_Main
+    Gepetto_Diagnostics_DebugMenu --> Gepetto_Start_Main
     Gepetto_System_SecurityGateway --> Gepetto_Diagnostics_DebugMenu
     Gepetto_Start_Launcher --> Gepetto_Start_Main
-    Gepetto_Diagnostics_DebugMenu --> Gepetto_Start_Main
-    Gepetto_Start_Launcher --> Gepetto_System_SecurityGateway
     CORDIS_Tests --> CORDIS_Tests_Utils
     CORDIS_API_Search --> CORDIS_Storage_Database
+    Gepetto_System_SecurityGateway --> Gepetto_Start_Main
+    Gepetto_Start_Launcher --> Gepetto_System_SecurityGateway
+
+    classDef presentation fill:#E3F2FD,stroke:#1976D2,stroke-width:2px
+    classDef orchestration fill:#E8F5E9,stroke:#388E3C,stroke-width:2px
+    classDef validation fill:#FFF3E0,stroke:#F57C00,stroke-width:2px
+    classDef data fill:#F3E5F5,stroke:#7B1FA2,stroke-width:2px
+    classDef storage fill:#E1F5FE,stroke:#0277BD,stroke-width:2px
