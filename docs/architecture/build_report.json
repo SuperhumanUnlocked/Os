@@ -1,16 +1,29 @@
 {
   "summary": {
-    "components_count": 9,
+    "components_count": 35,
     "signals_count": 0,
-    "relationships_count": 5,
+    "relationships_count": 8,
     "skipped_count": 1
   },
   "skipped": [
     {
       "path": "D:\\ai\\Gepetto\\CORDIS\\tools\\README.md",
-      "reason": "missing fields ['Header_Standard', 'Title', 'DocType', 'System', 'Component', 'FilePath', 'Layer', 'Owner', 'Maturity', 'Status', 'Summary', 'DocID', 'Visibility']"
+      "reason": "missing fields ['DocType', 'System', 'Component', 'FilePath', 'Layer', 'Owner', 'Maturity', 'Status', 'Summary', 'DocID', 'Visibility']"
     }
   ],
+  "debug": {
+    "found_blocks": {
+      "fenced": 7,
+      "docstring": 3,
+      "comment": 6,
+      "comment_expanded": 24
+    },
+    "files_with_header_keyword_but_unparsed": [
+      "CORDIS\\schema.sql",
+      "System\\gateway\\config\\headers.yaml",
+      "CORDIS\\data\\cordis_v2.db"
+    ]
+  },
   "outputs": {
     "structurizr_dsl": "docs\\architecture\\structurizr.dsl",
     "mermaid": "docs\\architecture\\system-graph.mmd"

@@ -56,8 +56,16 @@ REQUIRED_FIELDS = [
     "Maturity", "Status", "Summary", "DocID", "Visibility"
 ]
 
-# Simple YAML front matter pattern at file top
-FM_RE = re.compile(r'^---\r?\n(.*?)\r?\n---\r?$', re.DOTALL | re.MULTILINE)
+# Front matter und Varianten:
+# 1) Fenced YAML irgendwo im File: --- ... ---
+# 2) Kommentierter YAML-Header:   # --- ... ---  (Zeilen beginnen mit # oder # )
+# 3) Docstring-Frontmatter:       """--- ... ---"""  oder '''--- ... ---'''
+FM_FENCED_RE = re.compile(r'(?ms)^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)')
+FM_DOCSTRING_RE = re.compile(r'(?ms)^[ \t]*[\'"]{3}\s*---\s*\r?\n(.*?)\r?\n---\s*[\'"]{3}')
+# comment block (legacy collector): at least two consecutive comment lines
+FM_COMMENT_RE = re.compile(r'(?ms)(?:^[ \t]*#.*\r?\n){2,}')
+# marker to locate real headers in comments regardless of blank lines around them
+COMMENT_HEADER_MARK_RE = re.compile(r'(?m)^[ \t]*#.*\bHeader_Standard\s*:', re.IGNORECASE)
 
 def read_text_safe(p: Path) -> str:
     try:
@@ -67,15 +75,135 @@ def read_text_safe(p: Path) -> str:
     except Exception:
         return ""
 
-def parse_front_matter(text: str):
-    m = FM_RE.search(text)
-    if not m:
-        return None
+def _try_yaml(s: str):
     try:
-        data = yaml.safe_load(m.group(1))
+        data = yaml.safe_load(s)
         return data if isinstance(data, dict) else None
     except Exception:
         return None
+
+def _strip_comment_prefix(block: str) -> str:
+    """
+    Aggressively normalize comment lines so fenced markers and keys align at column 0.
+    Turns '# ---' into '---' and '#   Header_Standard:' into 'Header_Standard:'.
+    Also removes any leading indentation that survived before '#'.
+    """
+    out = []
+    for line in block.splitlines():
+        s = line.lstrip()                 # drop any leading spaces/tabs before '#'
+        if s.startswith('#'):
+            s = s[1:].lstrip()            # drop '#' then any following space
+        out.append(s)
+    return '\n'.join(out)
+
+def _expand_comment_block(text: str, pos: int) -> tuple[int, int]:
+    """
+    Expand from 'pos' (anywhere on the 'Header_Standard' line) to include the
+    contiguous region of comment OR blank lines above and below.
+    Stops when a non-blank, non-comment line is encountered.
+    Returns (start_index, end_index) slice bounds.
+    """
+    n = len(text)
+    # find line start containing pos
+    line_start = text.rfind('\n', 0, pos)
+    line_start = 0 if line_start == -1 else line_start + 1
+    # helpers
+    def is_comment_or_blank(start_idx: int, end_idx: int) -> bool:
+        line = text[start_idx:end_idx]
+        stripped = line.lstrip()
+        return stripped.startswith('#') or stripped == ''
+    # expand up
+    start = line_start
+    i = start
+    while True:
+        prev_nl = text.rfind('\n', 0, i - 1)
+        if prev_nl == -1:
+            cand_start = 0
+            cand_end = i - 1 if i > 0 else 0
+        else:
+            cand_start = text.rfind('\n', 0, prev_nl) + 1 if prev_nl != -1 else 0
+            cand_end = prev_nl
+        if cand_start < 0:
+            break
+        if cand_end < cand_start:
+            break
+        if not is_comment_or_blank(cand_start, cand_end):
+            break
+        start = cand_start
+        i = cand_start
+        if start == 0:
+            break
+    # expand down
+    next_nl = text.find('\n', line_start)
+    end = next_nl if next_nl != -1 else n
+    j = end + 1
+    while j <= n:
+        nxt = text.find('\n', j)
+        line_end = n if nxt == -1 else nxt
+        if not is_comment_or_blank(j, line_end):
+            break
+        end = line_end
+        if nxt == -1:
+            break
+        j = line_end + 1
+    return (start, end)
+
+def extract_front_matters(text: str):
+    """Liefert Liste von (kind, payload, span) für gefundene Header."""
+    hits = []
+    # 1) Fenced YAML
+    for m in FM_FENCED_RE.finditer(text):
+        y = _try_yaml(m.group(1))
+        hits.append(("fenced", y, m.span()))
+    # 2) Docstring
+    for m in FM_DOCSTRING_RE.finditer(text):
+        y = _try_yaml(m.group(1))
+        hits.append(("docstring", y, m.span()))
+    # 3) Kommentarblöcke: erst vollständig normalisieren, dann fenced suchen
+    seen = set()  # dedupe spans
+    for m in FM_COMMENT_RE.finditer(text):
+        raw_block = m.group(0)
+        norm = _strip_comment_prefix(raw_block)
+        added = False
+        # Kommentierte fenced Frontmatter (# --- ... ---) nach dem Strippen
+        for fm in re.finditer(r'(?ms)^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)', norm):
+            y = _try_yaml(fm.group(1))
+            span = m.span()
+            if span not in seen:
+                hits.append(("comment", y, span))
+                seen.add(span)
+            added = True
+        # Fallback: ganzer normalisierter Kommentarblock als YAML versuchen
+        if not added:
+            y = _try_yaml(norm)
+            span = m.span()
+            if span not in seen:
+                hits.append(("comment", y, span))
+                seen.add(span)
+
+    # 4) Marker-basierte Expansion: robust gegen Leerzeilen vor/nach dem Header
+    for m in COMMENT_HEADER_MARK_RE.finditer(text):
+        block_start, block_end = _expand_comment_block(text, m.start())
+        span = (block_start, block_end)
+        if span in seen:
+            continue
+        raw = text[block_start:block_end]
+        norm = _strip_comment_prefix(raw)
+        # Bevorzugt fenced im normalisierten Block, sonst gesamter Block
+        match = re.search(r'(?ms)^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|$)', norm)
+        y = _try_yaml(match.group(1)) if match else _try_yaml(norm)
+        hits.append(("comment_expanded", y, span))
+        seen.add(span)
+    
+    hits.sort(key=lambda t: t[2][0])
+    return hits
+
+def parse_first_valid_header(text: str):
+    """Nimmt ersten YAML-Block mit Header_Standard."""
+    for kind, payload, _ in extract_front_matters(text):
+        if isinstance(payload, dict) and "Header_Standard" in payload:
+            return payload
+    return None
 
 def load_registry_headers():
     """Yield (virtual_path, header_dict) from headers.yaml registries."""
@@ -123,6 +251,10 @@ def collect_headers(scan_dirs):
     components = []
     signals = []
     skipped = []
+    debug = {
+        "found_blocks": {"fenced": 0, "docstring": 0, "comment": 0, "comment_expanded": 0},
+        "files_with_header_keyword_but_unparsed": []
+    }
 
     for root in scan_dirs:
         if not root.exists():
@@ -138,7 +270,13 @@ def collect_headers(scan_dirs):
             if not text:
                 continue
 
-            fm = parse_front_matter(text)
+            # Count raw hits for telemetry (only valid headers with Header_Standard)
+            for kind, payload, _ in extract_front_matters(text):
+                if isinstance(payload, dict) and "Header_Standard" in payload:
+                    if kind in debug["found_blocks"]:
+                        debug["found_blocks"][kind] += 1
+            
+            fm = parse_first_valid_header(text)
             if fm:
                 # V1.3 Header check - all required fields must exist
                 missing = [k for k in REQUIRED_FIELDS if k not in fm]
@@ -160,6 +298,9 @@ def collect_headers(scan_dirs):
                     }
                     signals.append(sig)
             else:
+                # Mark files where the keyword appears but parse failed
+                if re.search(r'Header_Standard\s*:', text):
+                    debug["files_with_header_keyword_but_unparsed"].append(str(p.relative_to(root)))
                 # Also allow "in-file" signal registry YAMLs without front matter fences
                 if "signal_id:" in text and "component:" in text and "unit:" in text:
                     # very naive parse: try to load whole file as YAML
@@ -187,7 +328,7 @@ def collect_headers(scan_dirs):
             if fm["_path"] not in {c["_path"] for c in components}:
                 components.append(fm)
 
-    return components, signals, skipped
+    return components, signals, skipped, debug
 
 def index_components(components):
     by_component = {}
@@ -335,7 +476,7 @@ def build_mermaid(components, signals, relationships):
     return "\n".join(lines)
 
 def main():
-    components, signals, skipped = collect_headers(SCAN_DIRS)
+    components, signals, skipped, debug = collect_headers(SCAN_DIRS)
     by_component, by_path = index_components(components)
     relationships = derive_relationships(components, by_component)
 
@@ -353,6 +494,7 @@ def main():
             "skipped_count": len(skipped),
         },
         "skipped": skipped,
+        "debug": debug,
         "outputs": {
             "structurizr_dsl": str(DSL_PATH.relative_to(REPO_ROOT)),
             "mermaid": str(MRD_PATH.relative_to(REPO_ROOT)),
