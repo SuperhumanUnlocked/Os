@@ -34,7 +34,8 @@ DependsOn: []
 ## Rules
 
 - **All required fields must exist**; Owner required, Author optional
-- **FilePath**: Only forward slashes (`/`), no backslashes
+- **FilePath**: MUST be LAB-root relative (e.g., `Gepetto/CORDIS/tools/file.py`)  
+  Use forward slashes `/` only (no backslashes). Short forms like `tools/file.py` are INVALID (not unique across systems)
 - **Component**: Must match regex `^[A-Z][A-Za-z0-9]+(\.[A-Z][A-Za-z0-9]+){1,2}
 - **C4_Level**: Required for DocType in {Code, Config, Diagram, ADR, Spec, Test}
 - **Summary**: ≤320 chars or ≤3 sentences
