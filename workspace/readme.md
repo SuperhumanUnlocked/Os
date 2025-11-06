@@ -15,7 +15,7 @@ Coordination hub Gepetto development.
 | `Architecture.md` | System overview (C4 diagrams) |
 | `LOG.md` | Completed sessions (historical record) |
 | `File_Descriptions.md` | File inventory (all workspace files) |
-| `Template_Header_1.3.md` | Header standard for all files |
+| `Header_Template.md` | Header standard for all files |
 | `readme.md` | This file (workflow + orientation) |
 
 See `File_Descriptions.md` for complete inventory.
@@ -28,7 +28,7 @@ See `File_Descriptions.md` for complete inventory.
 1. `readme.md` (this file)
 2. `Status.md` (vision, milestone, progress)
 3. `Phase2_Detailed_Spec.md` (§X for current WP scope)
-4. `Template_Header_1.3.md` (if creating new files)
+4. `Header_Template.md` (if creating new files)
 
 **Claude-specific rules:**
 - PowerShell commands: Suggest to Mirko, never execute directly (token efficiency)
@@ -79,7 +79,7 @@ See `File_Descriptions.md` for complete inventory.
 - Discussing "Why?" or "How does X work?" → Architecture.md
 - Need current component list or relationships → docs/architecture/
 
-**Header Standard:** See [Template_Header_1.3.md](./Template_Header_1.3.md)
+**Header Standard:** See [Header_Template.md](./Header_Template.md)
 
 ---
 
