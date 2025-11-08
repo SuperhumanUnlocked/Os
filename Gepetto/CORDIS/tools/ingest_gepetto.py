@@ -82,34 +82,42 @@ def utcnow_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def ensure_node(conn: sqlite3.Connection, node_id: str, header: dict, file_path_rel: str) -> None:
+def ensure_node(conn: sqlite3.Connection, node_id: str, header: dict, file_path_rel: str) -> bool:
     """
     Create a minimal node row if it doesn't exist already.
-    Required before inserting into sources (FK constraint).
-    COMMITS immediately to avoid nested transaction issues.
+    Required before inserting into sources (FK constraint prevention).
+    
+    Returns:
+        True if node was created/exists, False if creation failed.
+    
+    Note: Does NOT commit - caller must commit the transaction.
     """
-    cur = conn.execute("SELECT 1 FROM nodes WHERE id = ?", (node_id,))
-    if cur.fetchone():
-        return
+    try:
+        cur = conn.execute("SELECT 1 FROM nodes WHERE id = ?", (node_id,))
+        if cur.fetchone():
+            return True  # Node exists
 
-    # Pull from header if present, otherwise sane defaults
-    kind = header.get("Kind") or "file"
-    system = header.get("System") or "Gepetto"
-    component = header.get("Component") or "Unknown.Component"
-    title = header.get("Title") or Path(file_path_rel).name
-    summary = header.get("Summary") or None
-    status = header.get("Status") or "Active"
+        # Pull from header if present, otherwise sane defaults
+        kind = header.get("Kind") or "file"
+        system = header.get("System") or "Gepetto"
+        component = header.get("Component") or "Unknown.Component"
+        title = header.get("Title") or Path(file_path_rel).name
+        summary = header.get("Summary") or None
+        status = header.get("Status") or "Active"
 
-    now = utcnow_iso()
+        now = utcnow_iso()
 
-    conn.execute(
-        """
-        INSERT INTO nodes (id, kind, system, component, title, summary, status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (node_id, kind, system, component, title, summary, status, now, now),
-    )
-    conn.commit()  # Commit immediately to avoid nested transaction with db_writer
+        conn.execute(
+            """
+            INSERT INTO nodes (id, kind, system, component, title, summary, status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (node_id, kind, system, component, title, summary, status, now, now),
+        )
+        return True  # Node created successfully
+    except Exception as e:
+        print(f"WARNING: Failed to ensure node {node_id}: {e}", file=sys.stderr)
+        return False  # Node creation failed
 
 
 def sha1_bytes(data: bytes) -> str:
@@ -361,16 +369,18 @@ def process_one_file(
 
     # Apply-mode: echte Upsert-Logik
     try:
-        # Ensure node exists BEFORE upsert_source (which starts its own transaction)
+        # Ensure node exists BEFORE upsert_source - CRITICAL for FK integrity
         if apply_conn:
-            ensure_node(apply_conn, node_id, header_map, file_path_rel)
+            node_created = ensure_node(apply_conn, node_id, header_map, file_path_rel)
+            if not node_created:
+                raise RuntimeError(f"Failed to ensure node for {file_path_rel}")
         
         act, _details = upsert_source(
             apply_conn,
             node_id=node_id,
             file_path=file_path_rel,
             sha1_normalized=sha1_norm,
-            sha1_raw=sha1_raw,  # db_writer BRAUCHT diesen Parameter!
+            sha1_raw=sha1_raw,
             mtime_utc=mtime,
             excerpt=excerpt,
             full_text=full_text,
@@ -391,7 +401,7 @@ def process_one_file(
             action="error",
             node_id=node_id,
             source_id=None,
-            error=str(e),
+            error=f"Node/Source creation failed: {str(e)}",
             validation_issues=validation_issues,
         )
 
@@ -488,10 +498,14 @@ def main(argv: Optional[list[str]] = None) -> int:
             estimated_db_size_mb=est_db_mb,
             force_color=args.force_color,
             no_color=args.no_color,
+            is_apply_mode=args.apply,
             version="1.0",
             spec_rev="Phase2B v0.3.4",
         )
         if fmt == "console":
+            # Ensure UTF-8 output on Windows (emojis + box-drawing chars)
+            import io
+            sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
             print(report)
 
         # Exit codes: 0 ok, 2 validation fail (if flag), 1 error present

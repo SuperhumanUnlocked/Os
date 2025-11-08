@@ -364,4 +364,23 @@ D:/ai/Gepetto/
 
 ---
 
+## 2025-11-07: WP-2 Completed (Ingestion CLI + Banner Fix)
+
+**Completed:**
+- ✅ Ingestion CLI modules (7/7): file_scanner, header_parser, snippet_extractor, db_writer, reporting, ingest_gepetto, integration tests
+- ✅ Bug fix: CLI banner now correctly shows "APPLY MODE" vs "DRY-RUN"
+- ✅ UTF-8 output handling for Windows (emojis + box-drawing chars)
+- ✅ DB populated: 44 nodes, 46 sources, 45 FTS entries, 0 errors
+- ✅ Documentation updated: Phase2_Detailed_Spec.md v0.3.5, Header standard unified to V1.4
+
+**Stats:**
+- Duration: ~1.3s
+- DB size: ~0.17 MB
+- Files ingested: 44 (Gepetto workspace)
+
+**Tag:** (pending)  
+**Spec Version:** v0.3.5
+
+---
+
 **Note:** This log contains completed projects only. For current work, see Status.md

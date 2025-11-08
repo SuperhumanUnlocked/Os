@@ -124,7 +124,8 @@ def _format_console(
     estimated_time_s: Optional[float],
     estimated_db_size_mb: Optional[float],
     use_color: bool,
-    width: int
+    width: int,
+    is_apply_mode: bool = False
 ) -> str:
     """Format results as human-readable console output."""
     
@@ -169,7 +170,8 @@ def _format_console(
     
     # Header
     lines.append(sep)
-    lines.append(colorize("📊 GEPETTO INGESTION REPORT (DRY-RUN)", Colors.BOLD))
+    mode_text = "APPLY MODE" if is_apply_mode else "DRY-RUN"
+    lines.append(colorize(f"📊 GEPETTO INGESTION REPORT ({mode_text})", Colors.BOLD))
     lines.append(sep)
     lines.append("")
     
@@ -264,7 +266,8 @@ def _format_json(
     estimated_time_s: Optional[float],
     estimated_db_size_mb: Optional[float],
     version: str,
-    spec_rev: str
+    spec_rev: str,
+    is_apply_mode: bool = False
 ) -> str:
     """Format results as machine-parseable JSON."""
     
@@ -305,7 +308,7 @@ def _format_json(
     # Build final structure
     report = {
         "timestamp": datetime.now(UTC).isoformat(),
-        "mode": "dry_run",
+        "mode": "apply" if is_apply_mode else "dry_run",
         "version": version,
         "spec_rev": spec_rev,
         "summary": summary,
@@ -332,6 +335,7 @@ def generate_report(
     estimated_db_size_mb: Optional[float] = None,
     force_color: bool = False,
     no_color: bool = False,
+    is_apply_mode: bool = False,
     version: str = "1.0",
     spec_rev: str = "Phase2B v0.3.4"
 ) -> str:
@@ -358,11 +362,11 @@ def generate_report(
         use_color = _should_use_color(force_color, no_color)
         width = _get_terminal_width()
         report = _format_console(
-            results, top_n, estimated_time_s, estimated_db_size_mb, use_color, width
+            results, top_n, estimated_time_s, estimated_db_size_mb, use_color, width, is_apply_mode
         )
     else:  # json
         report = _format_json(
-            results, estimated_time_s, estimated_db_size_mb, version, spec_rev
+            results, estimated_time_s, estimated_db_size_mb, version, spec_rev, is_apply_mode
         )
     
     # Write to file if requested (JSON only)

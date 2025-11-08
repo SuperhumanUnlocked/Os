@@ -1,31 +1,246 @@
 {
+  "timestamp": "2025-11-08T13:21:35.617076+00:00",
+  "mode": "apply",
+  "version": "1.0",
+  "spec_rev": "Phase2B v0.3.4",
   "summary": {
-    "components_count": 35,
-    "signals_count": 0,
-    "relationships_count": 8,
-    "skipped_count": 1
+    "files_scanned": 44,
+    "created": 0,
+    "updated_full": 0,
+    "updated_meta": 0,
+    "skipped": 44,
+    "errors": 0,
+    "estimated_time_s": 1.3,
+    "estimated_db_size_mb": 0.0
   },
-  "skipped": [
-    {
-      "path": "D:\\ai\\Gepetto\\CORDIS\\tools\\README.md",
-      "reason": "missing fields ['DocType', 'System', 'Component', 'FilePath', 'Layer', 'Owner', 'Maturity', 'Status', 'Summary', 'DocID', 'Visibility']"
-    }
-  ],
-  "debug": {
-    "found_blocks": {
-      "fenced": 7,
-      "docstring": 3,
-      "comment": 6,
-      "comment_expanded": 24
+  "actions": {
+    "created": [],
+    "updated_full": [],
+    "updated_meta": [],
+    "skipped": [
+      "CORDIS/adapters/contracts.py",
+      "CORDIS/adapters/crawler.py",
+      "CORDIS/adapters/persister.py",
+      "CORDIS/adapters/provenance.py",
+      "CORDIS/adapters/relevance.py",
+      "CORDIS/adapters/summarizer.py",
+      "CORDIS/api/__init__.py",
+      "CORDIS/api/cordis_service.py",
+      "CORDIS/api/search_v2.py",
+      "CORDIS/check_bootstrap.py",
+      "CORDIS/crawler/holofeeling_crawler.py",
+      "CORDIS/models/ollama_client.py",
+      "CORDIS/planner/__init__.py",
+      "CORDIS/planner/query_orchestrator.py",
+      "CORDIS/run_cordis.py",
+      "CORDIS/schema.sql",
+      "CORDIS/schema_v2_1.sql",
+      "CORDIS/src/__init__.py",
+      "CORDIS/src/config.py",
+      "CORDIS/src/database.py",
+      "CORDIS/src/db_v2.py",
+      "CORDIS/src/debug_db.py",
+      "CORDIS/src/knowledge_node.py",
+      "CORDIS/src/source_handler.py",
+      "CORDIS/start_api.py",
+      "CORDIS/tools/README.md",
+      "CORDIS/tools/__init__.py",
+      "CORDIS/tools/db_writer.py",
+      "CORDIS/tools/file_scanner.py",
+      "CORDIS/tools/header_parser.py",
+      "CORDIS/tools/ingest_gepetto.py",
+      "CORDIS/tools/reporting.py",
+      "CORDIS/tools/snippet_extractor.py",
+      "System/gateway/action_policy.legacy.json",
+      "System/gateway/config/headers.yaml",
+      "System/gateway/config/ingest_rules.json",
+      "System/gateway/config/redaction_patterns.json",
+      "System/gateway/config/trust_policy.json",
+      "System/gateway/security_config.json",
+      "System/gateway/security_gateway.py",
+      "runtime.md",
+      "start.ps1",
+      "start_gepetto_launcher.bat",
+      "start_system.ps1"
+    ],
+    "error": []
+  },
+  "by_file": {
+    "runtime.md": {
+      "action": "skipped",
+      "issues": []
     },
-    "files_with_header_keyword_but_unparsed": [
-      "CORDIS\\schema.sql",
-      "System\\gateway\\config\\headers.yaml",
-      "CORDIS\\data\\cordis_v2.db"
-    ]
-  },
-  "outputs": {
-    "structurizr_dsl": "docs\\architecture\\structurizr.dsl",
-    "mermaid": "docs\\architecture\\system-graph.mmd"
+    "CORDIS/tools/README.md": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/check_bootstrap.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/run_cordis.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/start_api.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "System/gateway/security_gateway.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/adapters/contracts.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/adapters/crawler.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/adapters/persister.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/adapters/provenance.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/adapters/relevance.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/adapters/summarizer.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/api/cordis_service.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/api/search_v2.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/api/__init__.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/crawler/holofeeling_crawler.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/models/ollama_client.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/planner/query_orchestrator.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/planner/__init__.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/src/config.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/src/database.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/src/db_v2.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/src/debug_db.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/src/knowledge_node.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/src/source_handler.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/src/__init__.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/tools/db_writer.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/tools/file_scanner.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/tools/header_parser.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/tools/ingest_gepetto.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/tools/reporting.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/tools/snippet_extractor.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/tools/__init__.py": {
+      "action": "skipped",
+      "issues": []
+    },
+    "start.ps1": {
+      "action": "skipped",
+      "issues": []
+    },
+    "start_system.ps1": {
+      "action": "skipped",
+      "issues": []
+    },
+    "System/gateway/action_policy.legacy.json": {
+      "action": "skipped",
+      "issues": []
+    },
+    "System/gateway/security_config.json": {
+      "action": "skipped",
+      "issues": []
+    },
+    "System/gateway/config/ingest_rules.json": {
+      "action": "skipped",
+      "issues": []
+    },
+    "System/gateway/config/redaction_patterns.json": {
+      "action": "skipped",
+      "issues": []
+    },
+    "System/gateway/config/trust_policy.json": {
+      "action": "skipped",
+      "issues": []
+    },
+    "System/gateway/config/headers.yaml": {
+      "action": "skipped",
+      "issues": []
+    },
+    "start_gepetto_launcher.bat": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/schema.sql": {
+      "action": "skipped",
+      "issues": []
+    },
+    "CORDIS/schema_v2_1.sql": {
+      "action": "skipped",
+      "issues": []
+    }
   }
 }

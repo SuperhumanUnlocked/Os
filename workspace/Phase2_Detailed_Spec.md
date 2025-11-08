@@ -1,5 +1,5 @@
 ---
-Header_Standard: "V1.3"
+Header_Standard: "V1.4"
 Title: "Phase 2B — Worker Bee + Bidirectional Gateway (Spec)"
 DocType: "Spec"
 System: "Gepetto"
@@ -22,7 +22,7 @@ DependsOn: []
 **Purpose:** Single production-ready spec merging Claude v0.2 detail and ChatGPT v0.2.1 resilience.  
 **Goal:** Compact, full coverage, essential facts only.
 
-**Update Note (v0.3.5):** Post-WP-2 Session 4 - Ingestion pipeline complete (44 files, 0 errors). Key decisions: `sha1_raw` in `metadata_json`, `ensure_node()` FK handling, `isolation_level=None` for read-only dry-run.
+**Update Note (v0.3.5):** Post-WP-2 Session 4 - Ingestion pipeline complete (44 files, 0 errors). Key decisions: `sha1_raw` in `metadata_json`, `ensure_node()` FK handling with transaction safety, `isolation_level=None` for read-only dry-run. Orphan prevention: `ensure_node()` must succeed before source insert.
 
 ---
 
@@ -282,49 +282,26 @@ ERROR: ALL_MODELS_UNAVAILABLE (500)
 
 ---
 
-## 11 WP-2: Ingestion CLI & Snippets (Status)
+## 11 WP-2: Ingestion CLI & Snippets (Completed 2025-11-07)
 
-**Progress:** 5/7 modules complete (71%) — DB Layer production-ready ✅
+**Outcome:** 7/7 modules shipped. One cosmetic CLI bug (banner showed DRY-RUN during apply) fixed.
+- Files: 44
+- Sources: 46
+- Errors: 0
+- Duration: ~1.3 s
+- DB size: ~0.17 MB
 
-**Completed (2025-11-03):**
+**Modules:**
+1. tools/file_scanner.py ✅
+2. tools/header_parser.py ✅
+3. tools/snippet_extractor.py ✅
+4. CORDIS Schema v2.1 ✅
+5. tools/db_writer.py ✅
+6. tools/reporting.py ✅
+7. tools/ingest_gepetto.py ✅
+8. Integration tests ✅ (smoke, ingestion, rename-detect)
 
-1. ✅ `tools/file_scanner.py` - Include/exclude patterns, text normalization, dual SHA1, binary detection
-2. ✅ `tools/header_parser.py` - YAML extraction, Template_Header_1.3.md validation
-3. ✅ `tools/snippet_extractor.py` - Context-aware extraction, heading sanitization, numeral stripping, V1.3 header
-4. ✅ **CORDIS Schema v2.1** - Contentless FTS5 (fixes "T.title" error), `UNIQUE(node_id, file_path)`, `INDEX(node_id, sha1)`
-5. ✅ `tools/db_writer.py` - Upsert with rename detection, keyword-only API, transaction safety (BEGIN IMMEDIATE)
-   - Tests: ✅ ALL PASSED (created → skipped → updated_full → rename_detect)
-
-**Remaining:**
-6. ⏸️ `tools/reporting.py` - Dry-run reports, JSON output (~150 lines)
-7. ⏸️ `tools/ingest_gepetto.py` - CLI orchestrator (~200 lines)
-8. ⏸️ Integration tests - End-to-end workspace/ ingestion
-
-**Key Technical Decisions:**
-- FTS5 contentless design: Triggers fetch title/summary via JOIN (no external content table)
-- `sha1_raw` stored in metadata_json (not separate column)
-- Keyword-only API for type safety (`upsert_source()`)
-- Transaction safety: BEGIN IMMEDIATE prevents write races
-- Heading numeral stripping: "1 Purpose" → "Purpose" in snippets
-
-**CLI Usage (after completion):**
-```bash
-python tools/ingest_gepetto.py \
-    --root D:/ai/Gepetto \
-    --rules System/gateway/config/ingest_rules.json \
-    --dry-run  # or --apply
-```
-
-**Expected Output:**
-```json
-{
-  "files_scanned": 842,
-  "nodes_created": 236,
-  "sources_created": 781,
-  "duration_s": 31.4,
-  "db_size_mb": 14.8
-}
-```
+**Notes:** Contentless FTS5; sha1_raw in metadata_json; BEGIN IMMEDIATE write safety; dry-run default (no --dry-run flag needed); --apply writes; --json-out emits build_report.json; UTF-8 output handling for Windows.
 
 ---
 
@@ -344,12 +321,12 @@ python tools/ingest_gepetto.py \
 
 **Config Files:** See `System/gateway/config/` for trust_policy.json, redaction_patterns.json, ingest_rules.json
 
-**API Details:** See `api/search_v2.py`, `src/db_v2.py`, tests in `tests/`
+**API Details:** See `Gepetto/CORDIS/api/search_v2.py`, `Gepetto/CORDIS/src/db_v2.py`, tests in `Gepetto/CORDIS/tests/`
 
-**Next:** Complete WP-2 (reporting.py + CLI + integration tests) → WP-3 (Worker Bee Core)
+**Next:** WP-3 (Worker Bee Core)
 
 ---
 
-**Version:** v0.3.4 (2025-11-03)  
+**Version:** v0.3.5 (2025-11-07)  
 **Maintainer:** Mirko Kubin  
 **Changes:** FTS5 contentless, db_writer complete, trimmed ~5k tokens (API examples, cache details, config schemas removed - live in code/files)
