@@ -3,75 +3,77 @@ graph TD
 
     subgraph CORDIS[CORDIS]
         subgraph CORDIS_Data[Data]
-            CORDIS_Adapters_Contracts["contracts"]
-            CORDIS_Adapters_Crawler["crawler"]
-            CORDIS_Adapters_Persister["persister"]
-            CORDIS_Data_Provenance["provenance"]
-            CORDIS_Validation_RelevanceGate["relevance"]
-            CORDIS_Adapters_Summarizer["summarizer"]
-            CORDIS_Core_Config["config"]
-            CORDIS_src_debug_db["debug_db"]
-            CORDIS_Data_KnowledgeNode["knowledge_node"]
-            CORDIS_src_test_holofeeling["test_holofeeling"]
-            CORDIS_adapters_debug_relevance["debug_relevance"]
-            CORDIS_Tests_test_provenance["test_provenance"]
-            CORDIS_Tests_test_relevance["test_relevance"]
+            CORDIS_Adapters_Contracts_c0b63d03["contracts"]
+            CORDIS_Adapters_Crawler_abd49791["crawler"]
+            CORDIS_Adapters_Persister_152d171a["persister"]
+            CORDIS_Data_Provenance_b19d03bc["provenance"]
+            CORDIS_Validation_RelevanceGate_da4fde74["relevance"]
+            CORDIS_Adapters_Summarizer_b153f10b["summarizer"]
+            CORDIS_Core_Config_d2b21436["config"]
+            CORDIS_src_debug_db_64d34874["debug_db"]
+            CORDIS_Data_KnowledgeNode_404bd528["knowledge_node"]
+            CORDIS_src_test_holofeeling_2b66b4e4["test_holofeeling"]
+            CORDIS_adapters_debug_relevance_0f0eb01e["debug_relevance"]
+            CORDIS_Tests_test_provenance_4b4ee0a5["test_provenance"]
+            CORDIS_Tests_test_relevance_0c585ae9["test_relevance"]
         end
         subgraph CORDIS_Infrastructure[Infrastructure]
-            CORDIS_Crawler_Holofeeling["holofeeling_crawler"]
-            CORDIS_Models_Ollama["ollama_client"]
+            CORDIS_Crawler_Holofeeling_f08c69cb["holofeeling_crawler"]
+            CORDIS_Models_Ollama_98fd7a6f["ollama_client"]
         end
         subgraph CORDIS_Orchestration[Orchestration]
-            CORDIS_Orchestration_ILE["query_orchestrator"]
-            CORDIS_planner_test_end_to_end["test_end_to_end"]
+            CORDIS_Orchestration_ILE_23b7f845["query_orchestrator"]
+            CORDIS_planner_test_end_to_end_768bd015["test_end_to_end"]
         end
         subgraph CORDIS_Presentation[Presentation]
-            CORDIS_API_Service["cordis_service"]
-            CORDIS_API_Search["CORDIS Search API v2"]
+            CORDIS_API_Service_22d1fd2d["cordis_service"]
+            CORDIS_API_Search_ab2d21ba["CORDIS Search API v2"]
         end
         subgraph CORDIS_Storage[Storage]
-            CORDIS_Storage_Database["database"]
-            CORDIS_Storage_Database["CORDIS Database v2"]
-            CORDIS_Storage_SourceHandler["source_handler"]
+            CORDIS_Storage_Database_ae499b28["database"]
+            CORDIS_Storage_Database_1bd251df["CORDIS Database v2"]
+            CORDIS_Storage_SourceHandler_8f61abf5["source_handler"]
         end
         subgraph CORDIS_Test[Test]
-            CORDIS_Tests["CORDIS Search Tests v2"]
-            CORDIS_Tests_Utils["CORDIS Test Mock Data"]
+            CORDIS_Tests_16f304be["CORDIS Search Tests v2"]
+            CORDIS_Tests_Utils_0b8a7e5f["CORDIS Test Mock Data"]
         end
     end
 
     subgraph Gepetto[Gepetto]
         subgraph Gepetto_Data[Data]
-            Gepetto_CORDIS_Tools["CORDIS Database Writer"]
-            Gepetto_CORDIS_Tools["Context-Aware Snippet Extractor"]
-            Gepetto_CORDIS["Ingest Rules"]
+            Gepetto_CORDIS_Tools_86f78677["CORDIS Database Writer"]
+            Gepetto_CORDIS_Tools_3fd84ecc["Context-Aware Snippet Extractor"]
+            Gepetto_CORDIS_66dc3f4d["Ingest Rules"]
         end
         subgraph Gepetto_Infrastructure[Infrastructure]
-            Gepetto_Security_Gateway["Gateway Trust Policy"]
-            Gepetto_Security_Gateway["Redaction Patterns"]
+            Gepetto_Security_Gateway_68fc5e3f["Gateway Trust Policy"]
+            Gepetto_Security_Gateway_75016dbe["Redaction Patterns"]
         end
         subgraph Gepetto_Orchestration[Orchestration]
-            Gepetto_Start_Main["Gepetto AI Full System Startup"]
-            Gepetto_CORDIS_Tools["Gepetto Ingestion CLI"]
-            Gepetto_CORDIS_Tools["Ingestion Report Generator"]
+            Gepetto_Start_Main_f0175687["Gepetto AI Full System Startup"]
+            Gepetto_CORDIS_Tools_16d8c7ca["Gepetto Ingestion CLI"]
+            Gepetto_CORDIS_Tools_28add304["Ingestion Report Generator"]
         end
         subgraph Gepetto_Presentation[Presentation]
-            Gepetto_Start_Launcher["Start Gepetto Secure Gateway"]
-            Gepetto_Diagnostics_DebugMenu["Gepetto Debug Control Menu"]
+            Gepetto_Start_Launcher_f843aa45["Start Gepetto Secure Gateway"]
+            Gepetto_Diagnostics_DebugMenu_e1e58ec0["Gepetto Debug Control Menu"]
         end
         subgraph Gepetto_Validation[Validation]
-            Gepetto_System_SecurityGateway["Security Gateway Service"]
+            Gepetto_System_SecurityGateway_d2bdb621["Security Gateway Service"]
         end
     end
 
-    CORDIS_Tests --> CORDIS_Storage_Database
-    Gepetto_Diagnostics_DebugMenu --> Gepetto_Start_Main
-    Gepetto_System_SecurityGateway --> Gepetto_Diagnostics_DebugMenu
-    Gepetto_Start_Launcher --> Gepetto_Start_Main
-    CORDIS_Tests --> CORDIS_Tests_Utils
-    CORDIS_API_Search --> CORDIS_Storage_Database
-    Gepetto_System_SecurityGateway --> Gepetto_Start_Main
-    Gepetto_Start_Launcher --> Gepetto_System_SecurityGateway
+    Gepetto_System_SecurityGateway_d2bdb621 --> Gepetto_Diagnostics_DebugMenu_e1e58ec0
+    CORDIS_API_Search_ab2d21ba --> CORDIS_Storage_Database_ae499b28
+    CORDIS_API_Search_ab2d21ba --> CORDIS_Storage_Database_1bd251df
+    Gepetto_System_SecurityGateway_d2bdb621 --> Gepetto_Start_Main_f0175687
+    Gepetto_Diagnostics_DebugMenu_e1e58ec0 --> Gepetto_Start_Main_f0175687
+    CORDIS_Tests_16f304be --> CORDIS_Tests_Utils_0b8a7e5f
+    CORDIS_Tests_16f304be --> CORDIS_Storage_Database_ae499b28
+    CORDIS_Tests_16f304be --> CORDIS_Storage_Database_1bd251df
+    Gepetto_Start_Launcher_f843aa45 --> Gepetto_Start_Main_f0175687
+    Gepetto_Start_Launcher_f843aa45 --> Gepetto_System_SecurityGateway_d2bdb621
 
     classDef presentation fill:#E3F2FD,stroke:#1976D2,stroke-width:2px
     classDef orchestration fill:#E8F5E9,stroke:#388E3C,stroke-width:2px

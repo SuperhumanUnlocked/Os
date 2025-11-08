@@ -15,8 +15,8 @@
 *.yaml text eol=lf
 *.yml text eol=lf
 
-# Architecture docs: LF
-docs/architecture/* text eol=lf
+# Architecture docs: LF + mark as generated
+docs/architecture/* text eol=lf linguist-generated
 
 # Shell scripts: LF
 *.sh text eol=lf

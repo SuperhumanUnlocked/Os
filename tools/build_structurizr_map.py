@@ -26,6 +26,7 @@ import os
 import re
 import json
 import hashlib
+import sys
 from pathlib import Path
 
 import yaml
@@ -246,6 +247,20 @@ def norm_id(name: str) -> str:
 def sha(s: str) -> str:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()[:8]
 
+def make_struct_id(c: dict) -> str:
+    """Generate unique stable ID for component using Component name + FilePath hash."""
+    base = norm_id(c["Component"])
+    unique = sha(c.get("FilePath", c.get("_path", "")))
+    return f"{base}_{unique}"
+
+def find_duplicate_components(components):
+    """Find components with duplicate Component names."""
+    from collections import defaultdict
+    by_name = defaultdict(list)
+    for c in components:
+        by_name[c["Component"]].append(c["_path"])
+    return {name: paths for name, paths in by_name.items() if len(paths) > 1}
+
 def collect_headers(scan_dirs):
     """Collect headers from multiple scan directories."""
     components = []
@@ -394,7 +409,7 @@ def build_structurizr_dsl(components, signals, relationships):
     lines.append("      container Core \"Core logical container\" {")
     # components
     for c in components:
-        cid = norm_id(c["Component"])
+        cid = make_struct_id(c)  # Use unique ID instead of norm_id
         title = c.get("Title", c["Component"]).replace('"', "'")
         descr = c.get("Summary", "").replace('"', "'")
         doc_type = c.get("DocType", "")
@@ -413,17 +428,25 @@ def build_structurizr_dsl(components, signals, relationships):
         descr = f'unit={s.get("unit","")}, agg={s.get("aggregation","")}, interval={s.get("sample_interval","")}'
         lines.append(f'        component {sid} "{title}" "{descr}" "Signal"')
     # relationships: component -> component
+    # Build mapping: Component name -> list of unique struct IDs
+    ids_by_component = {}
+    for c in components:
+        comp_name = c["Component"]
+        if comp_name not in ids_by_component:
+            ids_by_component[comp_name] = []
+        ids_by_component[comp_name].append(make_struct_id(c))
+    
     for a, b, t in relationships:
-        aid = norm_id(a)
-        bid = norm_id(b)
-        lines.append(f'        {aid} -> {bid} "{t}"')
+        for aid in ids_by_component.get(a, []):
+            for bid in ids_by_component.get(b, []):
+                if aid != bid:  # Avoid self-loops
+                    lines.append(f'        {aid} -> {bid} "{t}"')
     # relationships: component -> signal (emits)
     # attach each signal to its owner component when known
     for s in signals:
         owner = s.get("component")
         if owner:
-            if owner:  # only if present in component list
-                aid = norm_id(owner)
+            for aid in ids_by_component.get(owner, []):
                 sid = norm_id(s["signal_id"])
                 lines.append(f'        {aid} -> {sid} "emits"')
     lines.append("      }")  # end container
@@ -473,11 +496,19 @@ def build_mermaid(components, signals, relationships):
     
     # Group by System (Gepetto vs CORDIS)
     by_system = {}
+    ids_by_component = {}  # Track unique IDs for relationships
+    
     for c in components:
         system = c.get("System", "Other")
         if system not in by_system:
             by_system[system] = []
         by_system[system].append(c)
+        
+        # Build ID mapping for relationships
+        comp_name = c["Component"]
+        if comp_name not in ids_by_component:
+            ids_by_component[comp_name] = []
+        ids_by_component[comp_name].append(make_struct_id(c))
     
     # Render: System -> Layer -> Components
     for system, sys_components in sorted(by_system.items()):
@@ -494,7 +525,7 @@ def build_mermaid(components, signals, relationships):
         for layer, layer_components in sorted(sys_by_layer.items()):
             lines.append(f"        subgraph {system}_{layer}[{layer}]")
             for c in layer_components:
-                cid = norm_id(c["Component"])
+                cid = make_struct_id(c)  # Use unique ID
                 title = c.get("Title", c["Component"])
                 # Shorten title for readability
                 if len(title) > 40:
@@ -516,11 +547,16 @@ def build_mermaid(components, signals, relationships):
     
     # Relationships
     for a, b, _ in relationships:
-        lines.append(f"    {norm_id(a)} --> {norm_id(b)}")
+        for aid in ids_by_component.get(a, []):
+            for bid in ids_by_component.get(b, []):
+                if aid != bid:  # Avoid self-loops
+                    lines.append(f"    {aid} --> {bid}")
+    
     for s in signals:
         owner = s.get("component")
         if owner:
-            lines.append(f"    {norm_id(owner)} -.-> {norm_id(s['signal_id'])}")
+            for aid in ids_by_component.get(owner, []):
+                lines.append(f"    {aid} -.-> {norm_id(s['signal_id'])}")
     
     # Styling
     lines.append("")
@@ -534,6 +570,18 @@ def build_mermaid(components, signals, relationships):
 
 def main():
     components, signals, skipped, debug = collect_headers(SCAN_DIRS)
+    
+    # Find and report duplicate Component names
+    duplicates = find_duplicate_components(components)
+    debug["duplicate_components"] = duplicates
+    if duplicates:
+        print(f"\n⚠️  WARNING: {len(duplicates)} duplicate Component names found:", file=sys.stderr)
+        for comp, paths in duplicates.items():
+            print(f"  - {comp}: {len(paths)} files", file=sys.stderr)
+            for p in paths:
+                print(f"    • {p}", file=sys.stderr)
+        print("\nℹ️  Using unique IDs for rendering (Component_hash)\n", file=sys.stderr)
+    
     by_component, by_path = index_components(components)
     relationships = derive_relationships(components, by_component)
 
