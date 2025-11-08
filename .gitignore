@@ -47,10 +47,12 @@ workspace/*.txt
 workspace/*.jsonl
 
 # ============================================
-# CORDIS Data (SQLite DB - in Google Drive)
+# CORDIS Data (SQLite DB + Backups)
 # ============================================
-CORDIS/data/cordis.db
-CORDIS/data/cordis.db-*
+CORDIS/data/*.db
+CORDIS/data/*.db-*
+CORDIS/data/*.sqlite
+CORDIS/data/*.backup
 CORDIS/data/logs/
 CORDIS/data/sources/*.txt
 

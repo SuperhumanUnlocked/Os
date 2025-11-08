@@ -1,28 +1,39 @@
 # Gepetto .gitattributes
 # Line ending normalization
 
-* text=auto eol=lf
+# Default: auto-detect
+* text=auto
 
-# Windows-specific files
-*.ps1 text eol=crlf
-*.bat text eol=crlf
-*.cmd text eol=crlf
-
-# Unix-style files
+# Python source files: LF
 *.py text eol=lf
-*.json text eol=lf
-*.md text eol=lf
-*.sh text eol=lf
 
-# Binary files
+# Markdown files: LF
+*.md text eol=lf
+
+# JSON/YAML: LF
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+
+# Architecture docs: LF
+docs/architecture/* text eol=lf
+
+# Shell scripts: LF
+*.sh text eol=lf
+*.bash text eol=lf
+
+# PowerShell: CRLF (Windows native)
+*.ps1 text eol=crlf
+
+# Binary files: no conversion
+*.db binary
+*.sqlite binary
+*.gguf binary
+*.bin binary
+*.safetensors binary
 *.png binary
 *.jpg binary
 *.jpeg binary
 *.gif binary
-*.ico binary
-*.db binary
-
-# Large File Storage (LFS) - if needed later
-*.gguf filter=lfs diff=lfs merge=lfs -text
-*.bin filter=lfs diff=lfs merge=lfs -text
-*.safetensors filter=lfs diff=lfs merge=lfs -text
+*.pdf binary
+*.zip binary
