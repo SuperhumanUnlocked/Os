@@ -4,6 +4,142 @@ Chronological record of completed projects and major milestones.
 
 ---
 
+## 🔍 **Was bleibt unverändert**
+
+Alle Einträge **bis einschließlich WP-2 (2025-11-07)** bleiben gültig.
+Sie dokumentieren korrekt den Abschluss von Bootstrap (WP-0), Schema (WP-1) und Ingestion (WP-2).
+Auch der technische Detailgrad ist perfekt für den Audit-Trail – da fassen wir nichts an.
+
+---
+
+## 🧩 **Was ergänzt werden muss**
+
+### 🆕 **1️⃣ 2025-11-09 – WP-3 Complete: Worker Bee Core**
+
+**Warum:** Der gesamte Block mit `core.py`, `intents.py`, `score.py`, `generate.py`, `types.py`, Adaptern und 60 Tests fehlt vollständig.
+
+**Neuer Log-Eintrag (oberhalb der WP-2-Sektion):**
+
+---
+
+## 2025-11-09: WP-3 Complete – Worker Bee Core ✅
+
+**Goal:** Implement local reasoning engine (library, not service) for autonomous query handling.
+**Milestone:** M3 (Local Intelligence) ✅ COMPLETE
+
+**Scope:**
+
+* Deterministic intent classification
+* CORDIS retrieval via API (port 8081)
+* Snippet-based confidence scoring (`0.8*rel + 0.2*fresh`)
+* Ollama generation with fallback chain
+* Escalation stub for low confidence (< 0.7)
+* Library API: `WorkerBeeCore.process(request) → QueryResponse`
+
+**Completed Modules (8 / 8):**
+
+1. ✅ `types.py` – Pydantic data models (QueryRequest/Response, Intent, Mode, Config)
+2. ✅ `adapters/cordis_client.py` – HTTP client (fail-open)
+3. ✅ `adapters/ollama_client.py` – Fallback chain + health check
+4. ✅ `intents.py` – Deterministic intent mapping + top_k selection
+5. ✅ `score.py` – Min-max normalization + freshness bonus
+6. ✅ `generate.py` – Prompt builder (rag-lite / strict modes)
+7. ✅ `core.py` – State machine (RECEIVED→RETRIEVE→SCORE→DECIDE→RESPOND)
+8. ✅ Tests – 60 total (59 initial + 1 fix = 100 %) passing
+
+**Performance / DoD Results:**
+
+```
+Local reasoning latency (p95):   <3 s
+Total tests executed:            60 / 60 passed
+Confidence threshold:            0.7
+Escalation stubs:                active for trust≥3
+Forced-local fallback:           trust<3
+```
+
+**Key Technical Decisions:**
+
+* **Pure Library:** No HTTP server in WP-3 (scope limited to local execution)
+* **Policy-Driven Thresholds:** Confidence cut-off from `WorkerConfig`, not hardcoded
+* **Fail-Open Retrieval:** Empty CORDIS responses return generic answers
+* **JSON Structured Logging:** for decision path and telemetry
+* **AllModelsUnavailable:** Graceful degradation without exception propagation
+
+**Files Created / Modified:**
+
+```
+Gepetto/WorkerBee/
+│   ├── core.py
+│   ├── types.py
+│   ├── intents.py
+│   ├── score.py
+│   ├── generate.py
+│   └── adapters/
+│       ├── cordis_client.py
+│       └── ollama_client.py
+Gepetto/System/gateway/config/worker_policy.yaml
+Gepetto/tests/WorkerBee/test_core.py
+Gepetto/tests/WorkerBee/test_adapters.py
+Gepetto/tests/WorkerBee/test_types_models.py
+```
+
+**Testing Summary:**
+
+```
+test_types_models.py        23 / 23 ✅
+test_adapters.py             6 / 6 ✅
+test_core.py                30 / 30 ✅
+smoke_test.py                5 / 5 ✅
+Total:                      60 / 60 ✅
+```
+
+**Known Follow-Up (Planned Phase 4 / 4.5):**
+
+* Adapter signature extension (timeout + request_id)
+* Structured telemetry via `structlog`
+* Gateway API integration (FastAPI port 8082)
+* Live trust-policy reload
+
+**Git Commit:** `v2.6.0 (Phase-2/WP-3)`
+**Duration:** ~6 hours (session + review + debug)
+**Collaborators:** ChatGPT-5 (design) + Claude Sonnet 4.5 (implementation)
+**Next:** WP-4 (Gateway Governance API)
+
+---
+
+### 🆕 **2️⃣ Optional „Doc Alignment Prep“-Eintrag**
+
+Wenn du willst, kannst du direkt darunter noch einen kurzen Meta-Eintrag ergänzen, um den geplanten Dokumentations-Sync (Architecture v2 rebuild) festzuhalten:
+
+---
+
+## 2025-11-10: Documentation Sync Preparation 📝
+
+**Goal:** Align Architecture.md and SystemSpec.md with implemented WP-3 state.
+**Planned Actions:**
+
+* Consolidate Design Notes (WP-3 → SystemSpec.md)
+* Rebuild Architecture.md (v2.0 Single Source of Truth)
+* Validate header versions (V1.4 uniform)
+* Synchronize Status.md + LOG.md
+  **Outcome:** Pre-approved plan for Phase 4 documentation session.
+
+---
+
+## 🔧 **Was du danach tun solltest**
+
+1. Füge diese beiden Blöcke **oberhalb von WP-2 (2025-11-07)** ein.
+2. Aktualisiere oben die Versionszeile des Logs auf **v1.5 (2025-11-09)**.
+3. Commit:
+
+   ```powershell
+   git add workspace/LOG.md
+   git commit -m "doc: add WP-3 completion and doc-sync preparation (v1.5)"
+   ```
+
+---
+---
+
 ## 2025-11-04: WP-2 Complete - Ingestion Pipeline (Session 4)
 
 **Goal:** Build CORDIS ingestion CLI to populate knowledge base
