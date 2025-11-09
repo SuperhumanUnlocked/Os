@@ -1,21 +1,3 @@
----
-Header_Standard: "V1.3"
-Title: "Architecture Overview"
-DocType: "Overview"
-System: "Gepetto"
-Component: "Gepetto.Architecture.Overview"
-FilePath: "workspace/Architecture.md"
-Layer: "Infrastructure"
-Owner: "Mirko Kubin"
-Maturity: "3 - Review"
-Status: "Active"
-Summary: "Conceptual system overview, flows, and rationale; complements auto-generated IST diagrams."
-DocID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
-
 # Gepetto OS - Architecture Documentation
 
 **Version:** v2.6.0  
@@ -425,6 +407,21 @@ workspace "Gepetto OS - IST v2.5.0" {
 | **CORDIS** | **Phase 2** | **✅ Operational** |
 | CORDIS API | Port 8081 | ✅ Running |
 | CORDIS DB | 2 nodes | ✅ Migrated |
+
+---
+
+## 🔌 Port Allocation
+
+| Port | Service | Status | Protocol | Notes |
+|------|---------|--------|----------|-------|
+| **8081** | CORDIS API | ✅ Operational | HTTP | Local search & retrieval |
+| **8082** | Gateway API | 🚧 Planned (WP-4) | HTTP | External queries, HMAC auth |
+| **11434** | Ollama Server | ✅ External | HTTP | LLM inference (per worker_policy.yaml) |
+
+**Security Notes:**
+- Port 8081: Bind to 127.0.0.1 only (localhost, no external access)
+- Port 8082: External-facing, requires HMAC authentication
+- Port 11434: External dependency, service/CLI fallback
 
 ---
 

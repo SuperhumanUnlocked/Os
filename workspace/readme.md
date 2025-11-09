@@ -79,7 +79,7 @@ See `File_Descriptions.md` for complete inventory.
 - Discussing "Why?" or "How does X work?" → Architecture.md
 - Need current component list or relationships → docs/architecture/
 
-**Header Standard:** See [Header_Template.md](./Header_Template.md)
+**Header Standard:** See [Template_Header.md](./Template_Header.md) (V1.4)
 
 ---
 

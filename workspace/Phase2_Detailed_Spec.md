@@ -1,22 +1,3 @@
----
-Header_Standard: "V1.4"
-Title: "Phase 2B — Worker Bee + Bidirectional Gateway (Spec)"
-DocType: "Spec"
-System: "Gepetto"
-Component: "Gepetto.Phase2.WorkerBee"
-FilePath: "workspace/Phase2_Detailed_Spec.md"
-Layer: "Orchestration"
-C4_Level: "Component"
-Owner: "Mirko Kubin"
-Maturity: "3 - Review"
-Status: "Active"
-Summary: "Production-ready spec for Phase 2B: Worker Bee, Gateway, CORDIS integration, policies, acceptance tests."
-DocID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-Visibility: "Visible"
-Calls: []
-DependsOn: []
----
-
 # Phase 2B — Worker Bee + Bidirectional Gateway (v0.3.5)
 
 **Purpose:** Single production-ready spec merging Claude v0.2 detail and ChatGPT v0.2.1 resilience.  

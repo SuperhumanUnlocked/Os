@@ -1,10 +1,10 @@
 # ---
-# Header_Standard: "V1.3"
+# Header_Standard: "V1.4"
 # Title: "CORDIS Database v2"
 # DocType: "Code"
 # CodeType: "Module"
 # System: "CORDIS"
-# Component: "CORDIS.Storage.Database"
+# Component: "CORDIS.Storage.Database.V2"
 # FilePath: "Gepetto/CORDIS/src/db_v2.py"
 # Layer: "Storage"
 # C4_Level: "Component"
