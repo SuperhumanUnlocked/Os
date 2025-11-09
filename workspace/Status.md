@@ -1,6 +1,6 @@
 # Workspace Status
 
-**v1.3 (2025-11-04)** – Phase 2B · M2 Complete · Next WP-3 (Worker Bee Core)
+**v1.4 (2025-11-09)** – Phase 2B · M2 Complete · WP-3 In Progress (Worker Bee Core)
 
 ---
 
@@ -65,11 +65,25 @@ Files: 44 · Sources: 44 · DB: 0.17 MB · Time: 1.3 s · Errors: 0
 
 ---
 
-## 🚀 Next: WP-3 (Worker Bee Core)
+## 🚧 Current: WP-3 (Worker Bee Core) - In Progress
 
 **Goal:** Autonomous local reasoning (simple queries <3 s, no external calls)  
 **Scope:** intent classification · CORDIS retrieval · Ollama orchestration · confidence scoring · response formatting · escalation stub  
 **Done when:** local p95 < 3 s · 5/5 test queries answered locally · escalate only below 0.7 confidence  
+
+**Progress (2025-11-09):**  
+✅ Phase 1-3 Complete (Library Implementation):  
+- `types.py` - Pydantic models (QueryRequest/Response, Intent, Mode)  
+- `adapters/cordis_client.py` - CORDIS HTTP client  
+- `adapters/ollama_client.py` - Ollama client with fallback chain  
+- `intents.py` - Intent classification (keyword-based)  
+- `score.py` - Snippet confidence scoring (0.8*rel + 0.2*fresh)  
+- `generate.py` - Prompt builder (rag-lite + strict modes)  
+- **Tests:** 23/23 PASSED (test_core_logic.py)  
+
+⏸️ Phase 4 Next:  
+- `core.py` - State Machine orchestrator  
+- `smoke_test.py` - End-to-end DoD validation (5 queries)  
 
 ---
 
@@ -80,7 +94,7 @@ Files: 44 · Sources: 44 · DB: 0.17 MB · Time: 1.3 s · Errors: 0
 | 0 | Bootstrap & Configs | ✅ | trust_policy v2.0, secrets |
 | 1 | CORDIS Schema & Search | ✅ | FTS5, triggers |
 | 2 | Ingestion CLI & Snippets | ✅ | 44 files ingested |
-| **3** | **Worker Bee Core** | **⏸️ NEXT** | local reasoning engine |
+| **3** | **Worker Bee Core** | **🚧 IN PROGRESS** | 6/8 modules done, 23 tests pass |
 | 4 | Gateway APIs & Policy | ⏸️ | trust enforcement |
 | 5 | Auth (HMAC+Replay) | ⏸️ | security layer |
 | 6 | Health/Stats/Rate | ⏸️ | observability |
