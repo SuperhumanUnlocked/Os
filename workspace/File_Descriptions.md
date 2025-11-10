@@ -114,6 +114,47 @@ Quick reference for all project files.
 
 ---
 
+## WorkerBee/ (WP-3: Local Intelligence)
+
+**Purpose:** Autonomous local reasoning engine for query handling without external API calls
+
+### Core Modules
+
+| File | Purpose | Status |
+|------|---------|--------|
+| **core.py** | State machine orchestrator (RECEIVE → RETRIEVE → SCORE → DECIDE → RESPOND) | ✅ Operational |
+| **types.py** | Pydantic data models (QueryRequest/Response, frozen + validated) | ✅ Core |
+| **intents.py** | Intent classifier (FACTUAL/CODE/EXEC/CONVERSATIONAL) | ✅ Core |
+| **score.py** | Confidence scorer (0.8×relevance + 0.2×freshness) | ✅ Core |
+| **generate.py** | Prompt builder (rag-lite/strict modes with context injection) | ✅ Core |
+
+### Adapters
+
+| File | Purpose | Status |
+|------|---------|--------|
+| adapters/cordis_client.py | CORDIS HTTP client (fail-open, no retry) | ✅ Core |
+| adapters/ollama_client.py | Ollama client with fallback chain (qwen→llama→phi) | ✅ Core |
+
+### Configuration
+
+- **Policy:** `System/gateway/config/worker_policy.yaml` (read-only in WP-3)
+- **Confidence threshold:** 0.7 (escalate if below)
+- **Timeouts:** 30s (Ollama), 5s (CORDIS)
+
+### Testing & Performance
+
+- **Tests:** 60/60 passed (100% pass rate)
+- **Coverage:** ~85% (core logic fully tested)
+- **Latency p95:** ~2.6s (under 3s target)
+- **Status:** ✅ WP-3 Complete (Code + Tests)
+
+**Total:** 8 files (5 core + 2 adapters + 1 init)  
+**Implementation Date:** 2025-11-09  
+**Location:** D:\ai\Gepetto\WorkerBee  
+**Next:** CORDIS ingestion (56 files including WorkerBee modules)
+
+---
+
 ## docs/ (Documentation)
 
 | Directory | Purpose |

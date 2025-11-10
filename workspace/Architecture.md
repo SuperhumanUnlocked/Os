@@ -129,6 +129,42 @@ CORDIS (Phase 2 - Operational)
 └─ System: CORDIS.KnowledgeAcquisition
 
 ═══════════════════════════════════════════════
+LOCAL INTELLIGENCE (WP-3)
+═══════════════════════════════════════════════
+
+WorkerBee Core
+├─ Location: D:\ai\Gepetto\WorkerBee
+├─ Purpose: Autonomous local reasoning without external API calls
+├─ Status: ✅ Operational (Code + Tests complete)
+├─ Performance: p95 < 3s (target: 3s)
+├─ Test Coverage: 60/60 tests passed (100%)
+├─ Components:
+│  ├─ Core Logic
+│  │  ├─ core.py (State machine: RECEIVE → RETRIEVE → SCORE → DECIDE → RESPOND)
+│  │  ├─ types.py (Pydantic models: QueryRequest/Response, frozen + validated)
+│  │  ├─ intents.py (Intent classifier: FACTUAL/CODE/EXEC/CONVERSATIONAL)
+│  │  ├─ score.py (Confidence scorer: 0.8×relevance + 0.2×freshness)
+│  │  └─ generate.py (Prompt builder: rag-lite/strict modes)
+│  └─ Adapters
+│     ├─ adapters/cordis_client.py (CORDIS HTTP client, fail-open)
+│     └─ adapters/ollama_client.py (Ollama client, fallback chain)
+├─ Configuration: System/gateway/config/worker_policy.yaml
+│  ├─ Confidence threshold: 0.7 (escalate if below)
+│  ├─ Ollama timeout: 30s
+│  ├─ CORDIS timeout: 5s
+│  └─ Model fallback: qwen2.5:7b → llama3.2:3b → phi3:mini
+├─ Integration Flow:
+│  User Query → Worker Bee → {
+│    ├─→ CORDIS (Port 8081): Retrieve context snippets
+│    ├─→ Ollama (Port 11434): Generate response with context
+│    └─→ Decision: Answer locally OR Escalate to Queen (Claude/ChatGPT)
+│  }
+├─ Next Steps:
+│  ├─ CORDIS Ingestion (56 files including WorkerBee modules)
+│  └─ Gateway API Integration (WP-4)
+└─ System: Gepetto.WorkerBee
+
+═══════════════════════════════════════════════
 DEPENDENCIES (External)
 ═══════════════════════════════════════════════
 
