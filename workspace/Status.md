@@ -19,7 +19,7 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 
 ---
 
-## 🧩 Current Milestone: M3 → M4 Transition
+## 🧩 Current Milestone: M4 (Gateway Governance)
 
 **Goal:** Enable Gateway-based governance and external LLM integration.
 
@@ -28,12 +28,23 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 - CORDIS knowledge base (56 sources)
 - Autonomous query handling (p95 < 3s)
 
-**M4 Target (Gateway Governance):**
-- Gateway 8082 operativ, 5 Endpunkte
-- HMAC + Replay + Allowlist scharf (401/403/429/503 korrekt)
-- Policy-Router aktiv (Trust, Budgets, Modell-Allowlist, Redaction)
-- Observability vollständig (/health, /stats) + CORDIS `trust_log`
-- Performance: p95 local ≤ 3 s, escalation ≤ 5 s
+**M4 Progress (Gateway Governance):**
+- ✅ **Sprint-1 Complete (2025-11-10):** Routing + Auth
+  - Gateway API server (FastAPI, port 8082)
+  - HMAC-SHA256 authentication (timing-safe)
+  - Replay protection (nonce cache, TTL 5min)
+  - Client allowlist + API key validation
+  - Health aggregation (/health endpoint)
+  - 11 pytest tests (100% passing)
+  - Static validation suite (deterministic gate)
+  - Runtime smoke test (p95 ~1200ms with downstream timeouts)
+- 🚧 **Sprint-2 Next:** Policy + Worker integration
+  - Policy router (Trust levels, budgets, model allowlist)
+  - Worker Bee adapter (signed calls, retries)
+  - Health optimization (parallel probes, cache)
+- ⏸️ **Sprint-3:** Observability + Audit
+  - /stats endpoint (Prometheus metrics)
+  - CORDIS trust_log integration
 
 ---
 
@@ -88,7 +99,7 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 | 1 | CORDIS Schema & Search | ✅ | FTS5 + triggers |
 | 2 | Ingestion CLI & Snippets | ✅ | 56 sources |
 | 3 | Worker Bee Core | ✅ | M3 complete |
-| **4** | **Gateway Core (3 Sprints)** | **🚧** | **Planning complete, Sprint 1 pending** |
+| **4** | **Gateway Core (3 Sprints)** | **🚧** | **Sprint-1 ✅ Complete (2025-11-10)** |
 | 5 | External LLM Adapters | ⏸️ | Claude/ChatGPT mit Retries/Backoff |
 | 6 | E³ Cross-Validation | ⏸️ | Multi-Model Loops |
 | 6.5 | Trust-Policy Hot-Reload | ⏸️ | Live Config Reload |
@@ -109,8 +120,8 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 | CORDIS API | Port 8081 | ✅ |
 | Ollama Engine | 28 GB | ✅ (qwen2.5:32b) |
 | Worker Bee Core | v1.0.0 | ✅ |
-| Builder | v1.1.0 | ✅ (50 components) |
-| Gateway API | Port 8082 | 🚧 Sprint 1 pending |
+| Builder | v1.1.0 | ✅ (57 components) |
+| Gateway API | Port 8082 | ✅ Sprint-1 complete (v1.7.0) |
 | CORDIS trust_log | Schema 2.2 | ⏸️ Sprint 3 |
 
 ---
@@ -119,6 +130,7 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 **M1 Complete:** 2025-11-03  
 **M2 Complete:** 2025-11-04  
 **M3 Complete:** 2025-11-09  
-**Current Focus:** WP-4 (Gateway Governance)
+**WP-4 Sprint-1 Complete:** 2025-11-10 (v1.7.0-wp4-sprint1)  
+**Current Focus:** WP-4 Sprint-2 (Policy + Worker)
 
 ---
