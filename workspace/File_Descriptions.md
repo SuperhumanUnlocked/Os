@@ -155,6 +155,80 @@ Quick reference for all project files.
 
 ---
 
+## System/gateway/ (WP-4 Sprint-1: Gateway Routing + Auth)
+
+**Purpose:** Trust-based routing gateway with HMAC authentication, replay protection, and health aggregation
+
+### API Layer
+
+| File | Purpose | Endpoints | Status |
+|------|---------|-----------|--------|
+| **api/server.py** | FastAPI server with HMAC auth chain | POST /v1/local/query, GET /health, GET / | ✅ Operational |
+
+### Authentication Layer
+
+| File | Purpose | Status |
+|------|---------|--------|
+| **auth/hmac.py** | Timing-safe HMAC-SHA256 signature verification | ✅ Core |
+| **auth/replay.py** | Nonce cache with LRU eviction (TTL 5min, max 5000) | ✅ Core |
+| **auth/allowlist.py** | Client-ID allowlist + API key SHA256 validation | ✅ Core |
+
+### Adapters Layer
+
+| File | Purpose | Status |
+|------|---------|--------|
+| **adapters/workerbee_client.py** | HMAC-signed HTTP client for Worker Bee (stub for Sprint-1) | ✅ Stub |
+
+### Observability Layer
+
+| File | Purpose | Status |
+|------|---------|--------|
+| **observability/health.py** | Aggregated health check (Gateway/CORDIS/Worker) with logging | ✅ Core |
+
+### Configuration
+
+| File | Purpose | Status |
+|------|---------|--------|
+| **config/__init__.py** | ENV loader with hard validation (HMAC secret ≥32 chars) | ✅ Core |
+| **config/trust_policy.json** | Client allowlist + API key hashes | ✅ Config |
+
+### Testing & Validation
+
+| File | Purpose | Status |
+|------|---------|--------|
+| **tests/test_auth.py** | 11 pytest tests (HMAC, Replay, Allowlist) | ✅ Test |
+
+### Tools & Documentation
+
+| File | Purpose | Status |
+|------|---------|--------|
+| **.env.gateway.example** | Configuration template | ✅ Doc |
+| **README_Sprint1.md** | Setup guide + troubleshooting | ✅ Doc |
+
+### Validation Suite (Root)
+
+| File | Purpose | Status |
+|------|---------|--------|
+| **tools/check_sprint1_headers.py** | V1.4 header validator (exit 0/1) | ✅ Tool |
+| **tools/validate_sprint1_static.ps1** | 7-step static gate (headers, builder, pytest, ENV) | ✅ Tool |
+| **smoke_test.ps1** | Runtime smoke test with p95 measurement | ✅ Tool |
+
+### Performance & Security
+
+- **Auth:** HMAC-SHA256 (timing-safe), nonce cache (prevents replay)
+- **Tests:** 11/11 passed (100% pass rate)
+- **Latency p95:** ~1200ms (includes 2×500ms downstream timeouts)
+- **Gateway overhead:** <50ms (measured without downstream)
+- **Builder:** 57 components (0 duplicates)
+
+**Total:** 7 core modules + 1 test file + 3 validation tools  
+**Implementation Date:** 2025-11-10  
+**Tag:** v1.7.0-wp4-sprint1  
+**Location:** D:\ai\Gepetto\System\gateway  
+**Next:** Sprint-2 (Policy Router + Worker Adapter complete + Health optimization)
+
+---
+
 ## docs/ (Documentation)
 
 | Directory | Purpose |
