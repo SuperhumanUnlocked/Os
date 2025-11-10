@@ -496,6 +496,45 @@ D:/ai/Gepetto/
 
 ---
 
+## 2025-11-10: WP-4 Sprint-1 Complete — Gateway Routing + Auth ✅
+
+**Goal:** Production-ready Gateway with HMAC authentication, routing, and validation suite
+
+**Delivered:**
+* ✅ 7 Gateway modules (FastAPI server, HMAC auth, replay protection, allowlist, health, config, Worker client stub)
+* ✅ 11 pytest tests (HMAC valid/invalid, replay duplicate/expired/LRU, allowlist 5 tests) — 100% passing
+* ✅ Static validation suite:
+  - `tools/check_sprint1_headers.py` — V1.4 header validator (exit 0/1)
+  - `tools/validate_sprint1_static.ps1` — 7-step orchestrator (headers, builder, pytest, ENV)
+  - `smoke_test.ps1` — Runtime test with server start, health check, p95 measurement
+* ✅ ENV validation: GATEWAY_HMAC_SECRET ≥32 chars enforced (ValueError on violation)
+* ✅ Health endpoint: Aggregates Gateway/CORDIS/Worker status with proper logging (no silent fails)
+* ✅ Builder integration: 57 components (was 50), 0 duplicates
+
+**Results:**
+* Static gate: Headers 7/7 valid, tests 11/11 passed, builder clean
+* Runtime smoke: Gateway ok, health 200, p95 ~1200ms (includes 2×500ms downstream timeouts)
+* Security: Timing-safe HMAC, nonce cache (TTL 5min, LRU 5000), allowlist with API key SHA256
+
+**Performance Notes:**
+* Gateway overhead: Minimal (health check dominates due to downstream timeouts)
+* Sprint-2 optimization planned: Parallel probes + 2s cache → target p95 <50ms
+
+**Files:**
+* Modules: `Gepetto/System/gateway/{api,auth,adapters,observability,config}/`
+* Tests: `Gepetto/System/gateway/tests/test_auth.py`
+* Docs: `README_Sprint1.md`, `.env.gateway.example`
+* Tools: `tools/{check_sprint1_headers.py,validate_sprint1_static.ps1}`, `smoke_test.ps1`
+
+**Commits:**
+* feat(gateway): 63a6d60, 19be385
+* Merge: 9faf468
+* Tag: v1.7.0-wp4-sprint1
+
+**Next:** WP-4 Sprint-2 (Policy Router + Worker Adapter + Health optimization)
+
+---
+
 ## 2025-11-10: WP-4 Kickoff Sync
 
 **Actions:**
