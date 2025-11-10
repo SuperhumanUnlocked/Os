@@ -1,15 +1,15 @@
 {
   "summary": {
-    "components_count": 50,
+    "components_count": 58,
     "signals_count": 0,
-    "relationships_count": 26,
+    "relationships_count": 36,
     "skipped_count": 0
   },
   "skipped": [],
   "debug": {
     "found_blocks": {
-      "fenced": 7,
-      "docstring": 3,
+      "fenced": 15,
+      "docstring": 11,
       "comment": 20,
       "comment_expanded": 38
     },

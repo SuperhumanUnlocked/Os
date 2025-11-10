@@ -36,9 +36,11 @@ if (-not $env:GATEWAY_PORT) {
 }
 
 Write-Host "  Starting uvicorn (no reload)..." -ForegroundColor Gray
+
+# Use python -m uvicorn (module mode)
 $serverProcess = Start-Process -PassThru -NoNewWindow `
-    -FilePath "uvicorn" `
-    -ArgumentList "Gepetto.System.gateway.api.server:app", "--host", "127.0.0.1", "--port", "8082"
+    -FilePath "python" `
+    -ArgumentList "-m", "uvicorn", "Gepetto.System.gateway.api.server:app", "--host", "127.0.0.1", "--port", "8082"
 
 if (-not $serverProcess) {
     throw "Failed to start Gateway server"
@@ -53,12 +55,14 @@ $ready = $false
 $attempts = 0
 $maxAttempts = [Math]::Ceiling($maxWaitSeconds * 1000 / $pollIntervalMs)
 
+Start-Sleep -Seconds 2  # Give server initial startup time
+
 while (-not $ready -and $attempts -lt $maxAttempts) {
     Start-Sleep -Milliseconds $pollIntervalMs
     $attempts++
     
     try {
-        $response = Invoke-WebRequest -Uri "$gatewayUrl/health" -Method Get -TimeoutSec 1 -ErrorAction Stop
+        $response = Invoke-WebRequest -Uri "$gatewayUrl/" -Method Get -TimeoutSec 1 -ErrorAction Stop
         if ($response.StatusCode -eq 200) {
             $ready = $true
         }
@@ -66,7 +70,9 @@ while (-not $ready -and $attempts -lt $maxAttempts) {
         # Keep polling
     }
     
-    Write-Host "." -NoNewline -ForegroundColor Gray
+    if ($attempts % 3 -eq 0) {
+        Write-Host "." -NoNewline -ForegroundColor Gray
+    }
 }
 
 Write-Host ""

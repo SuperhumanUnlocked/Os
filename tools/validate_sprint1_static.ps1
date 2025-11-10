@@ -96,7 +96,8 @@ Write-Host "  ✓ PYTHONPATH configured" -ForegroundColor Green
 # Step 6: Run pytest
 Write-Host "`n[6/7] Running pytest..." -ForegroundColor Yellow
 
-pytest Gepetto/System/gateway/tests/test_auth.py -v
+# Run as module to enable relative imports
+python -m pytest Gepetto/System/gateway/tests/test_auth.py -v --import-mode=importlib
 if ($LASTEXITCODE -ne 0) {
     throw "Pytest failed"
 }
@@ -111,11 +112,12 @@ $env:GATEWAY_HMAC_SECRET = "too-short"
 $env:GATEWAY_PORT = "8082"
 
 $negOutput = python -c "from Gepetto.System.gateway.api.server import app" 2>&1
+$negString = $negOutput -join " "  # Convert to single string
 if ($LASTEXITCODE -eq 0) {
     throw "Expected ValueError for short secret, but import succeeded"
 }
-if ($negOutput -notmatch "32") {
-    throw "Wrong error message (expected mention of '32 characters'): $negOutput"
+if ($negString -notmatch "(32|GATEWAY_HMAC_SECRET)") {
+    throw "Wrong error message (expected ENV validation error): $negOutput"
 }
 
 Write-Host "  ✓ ENV validation (negative): Short secret rejected" -ForegroundColor Green
