@@ -33,6 +33,28 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]  # repo root (D:/ai/)
 SCAN_DIRS = [REPO_ROOT / "Gepetto"]  # Only scan Gepetto directory
+
+# Path exclusion patterns (substring match)
+EXCLUDE_PATTERNS = [
+    "workspace/",
+    "/docs/",
+    "/data/",
+    "/snapshots/",
+    "__pycache__/",
+    ".git/", "venv/", "Z_Archiv/",
+]
+
+# Binary/config file exclusions (glob patterns)
+EXCLUDE_GLOBS = [
+    "*.db", "*.sqlite", "*.sqlite3",
+    "*.log", "*.lock", "*.tmp",
+    "*.sql",
+    "*.pyc", "*.pyo", "*.pyd",
+]
+
+# Production DocTypes for architecture diagrams
+PRODUCTION_DOCTYPES = {"Code", "Config", "Diagram", "ADR", "Spec", "Test", "CI"}
+
 OUT_DIR = REPO_ROOT / "docs" / "architecture"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -67,6 +89,25 @@ FM_DOCSTRING_RE = re.compile(r'(?ms)^[ \t]*[\'"]{3}\s*---\s*\r?\n(.*?)\r?\n---\s
 FM_COMMENT_RE = re.compile(r'(?ms)(?:^[ \t]*#.*\r?\n){2,}')
 # marker to locate real headers in comments regardless of blank lines around them
 COMMENT_HEADER_MARK_RE = re.compile(r'(?m)^[ \t]*#.*\bHeader_Standard\s*:', re.IGNORECASE)
+
+def _excluded_by_path(p: Path) -> bool:
+    """Check if path should be excluded from scanning."""
+    s = p.as_posix()
+    
+    # Must be under SCAN_DIRS
+    if not any(s.startswith(d.as_posix()) for d in SCAN_DIRS):
+        return True
+    
+    # Check exclusion patterns (path contains token)
+    if any(token in s for token in EXCLUDE_PATTERNS):
+        return True
+    
+    # Check glob patterns
+    from fnmatch import fnmatch
+    if any(fnmatch(p.name, pat) for pat in EXCLUDE_GLOBS):
+        return True
+    
+    return False
 
 def read_text_safe(p: Path) -> str:
     try:
@@ -277,8 +318,8 @@ def collect_headers(scan_dirs):
         for p in root.rglob("*"):
             if not p.is_file():
                 continue
-            # skip some heavy or irrelevant dirs
-            if any(seg in p.parts for seg in [".git", ".pytest_cache", "venv", "__pycache__", ".mypy_cache"]):
+            # Path-based exclusions (workspace/, docs/, data/, binaries)
+            if _excluded_by_path(p):
                 continue
 
             text = read_text_safe(p)
@@ -297,10 +338,27 @@ def collect_headers(scan_dirs):
                 missing = [k for k in REQUIRED_FIELDS if k not in fm]
                 if missing:
                     skipped.append({"path": str(p), "reason": f"missing fields {missing}"})
-                else:
-                    item = dict(fm)
-                    item["_path"] = str(p.relative_to(root))
-                    components.append(item)
+                    continue
+                
+                # Extension filter - exclude Markdown and RST docs
+                if p.suffix.lower() in {".md", ".rst"}:
+                    skipped.append({"path": str(p), "reason": "excluded extension"})
+                    continue
+                
+                # DocType filter - only production types
+                if fm.get("DocType") not in PRODUCTION_DOCTYPES:
+                    skipped.append({"path": str(p), "reason": f"excluded DocType: {fm.get('DocType')}"})
+                    continue
+                
+                # Visibility filter - only visible components
+                if fm.get("Visibility", "Visible") != "Visible":
+                    skipped.append({"path": str(p), "reason": f"excluded Visibility: {fm.get('Visibility')}"})
+                    continue
+                
+                # Passed all filters - add component
+                item = dict(fm)
+                item["_path"] = str(p.relative_to(root))
+                components.append(item)
                 # Epoptis signal candidates inside this YAML
                 if ("signal_id" in fm) and ("component" in fm):
                     sig = {

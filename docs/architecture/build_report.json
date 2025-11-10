@@ -1,8 +1,8 @@
 {
   "summary": {
-    "components_count": 49,
+    "components_count": 50,
     "signals_count": 0,
-    "relationships_count": 26,
+    "relationships_count": 27,
     "skipped_count": 1
   },
   "skipped": [
@@ -13,16 +13,13 @@
   ],
   "debug": {
     "found_blocks": {
-      "fenced": 7,
+      "fenced": 8,
       "docstring": 3,
       "comment": 20,
       "comment_expanded": 38
     },
     "files_with_header_keyword_but_unparsed": [
-      "CORDIS\\schema.sql",
-      "System\\gateway\\config\\headers.yaml",
-      "CORDIS\\data\\snapshots\\cordis_interrupted_20251109_152138.sqlite",
-      "CORDIS\\data\\snapshots\\cordis_pre_wp3_20251109_151107.sqlite"
+      "System\\gateway\\config\\headers.yaml"
     ],
     "duplicate_components": {
       "Gepetto.CORDIS.Tools": [

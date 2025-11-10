@@ -75,35 +75,40 @@ graph TD
         end
         subgraph Gepetto_Validation[Validation]
             Gepetto_System_SecurityGateway_d2bdb621["Security Gateway Service"]
+            Gepetto_CORDIS_Tests_eaeb81ab["DB Writer Transaction Tests"]
         end
     end
 
     Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Types_2227d578
     Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Generate_417abe6f
-    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Generate_417abe6f
-    Gepetto_WorkerBee_Adapters_Test_ead4f98f --> Gepetto_WorkerBee_Adapters_Cordis_8bbdd689
-    Gepetto_WorkerBee_Score_cba595dd --> Gepetto_WorkerBee_Types_2227d578
-    CORDIS_Tests_16f304be --> CORDIS_Tests_Utils_0b8a7e5f
-    Gepetto_WorkerBee_Intents_5380283b --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_System_SecurityGateway_d2bdb621 --> Gepetto_Diagnostics_DebugMenu_e1e58ec0
-    Gepetto_Start_Launcher_f843aa45 --> Gepetto_System_SecurityGateway_d2bdb621
-    Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Score_cba595dd
-    Gepetto_WorkerBee_Generate_417abe6f --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_WorkerBee_Adapters_Test_ead4f98f --> Gepetto_WorkerBee_Adapters_Ollama_d7c84662
-    Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Intents_5380283b
-    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Intents_5380283b
+    Gepetto_CORDIS_Tests_eaeb81ab --> Gepetto_CORDIS_Tools_86f78677
+    Gepetto_CORDIS_Tests_eaeb81ab --> Gepetto_CORDIS_Tools_16d8c7ca
+    Gepetto_CORDIS_Tests_eaeb81ab --> Gepetto_CORDIS_Tools_28add304
+    Gepetto_CORDIS_Tests_eaeb81ab --> Gepetto_CORDIS_Tools_3fd84ecc
     Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Score_cba595dd
-    CORDIS_API_Search_ab2d21ba --> CORDIS_Storage_Database_ae499b28
-    Gepetto_WorkerBee_Tests_Core_ff9b0b22 --> Gepetto_WorkerBee_Core_f563dd98
-    Gepetto_WorkerBee_Tests_Core_ff9b0b22 --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_System_SecurityGateway_d2bdb621 --> Gepetto_Start_Main_f0175687
-    Gepetto_Start_Launcher_f843aa45 --> Gepetto_Start_Main_f0175687
+    Gepetto_System_SecurityGateway_d2bdb621 --> Gepetto_Diagnostics_DebugMenu_e1e58ec0
     Gepetto_WorkerBee_Adapters_Cordis_8bbdd689 --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_WorkerBee_Types_Test_6eff90b1 --> Gepetto_WorkerBee_Types_2227d578
-    CORDIS_Tests_16f304be --> CORDIS_Storage_Database_ae499b28
-    Gepetto_Diagnostics_DebugMenu_e1e58ec0 --> Gepetto_Start_Main_f0175687
+    Gepetto_System_SecurityGateway_d2bdb621 --> Gepetto_Start_Main_f0175687
+    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Intents_5380283b
+    Gepetto_WorkerBee_Adapters_Test_ead4f98f --> Gepetto_WorkerBee_Adapters_Cordis_8bbdd689
+    Gepetto_WorkerBee_Adapters_Test_ead4f98f --> Gepetto_WorkerBee_Adapters_Ollama_d7c84662
     Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Types_2227d578
+    Gepetto_Start_Launcher_f843aa45 --> Gepetto_Start_Main_f0175687
+    Gepetto_WorkerBee_Score_cba595dd --> Gepetto_WorkerBee_Types_2227d578
+    CORDIS_Tests_16f304be --> CORDIS_Storage_Database_ae499b28
+    Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Score_cba595dd
+    Gepetto_WorkerBee_Tests_Core_ff9b0b22 --> Gepetto_WorkerBee_Types_2227d578
     Gepetto_WorkerBee_Adapters_Ollama_d7c84662 --> Gepetto_WorkerBee_Types_2227d578
+    Gepetto_WorkerBee_Generate_417abe6f --> Gepetto_WorkerBee_Types_2227d578
+    Gepetto_WorkerBee_Types_Test_6eff90b1 --> Gepetto_WorkerBee_Types_2227d578
+    CORDIS_API_Search_ab2d21ba --> CORDIS_Storage_Database_ae499b28
+    CORDIS_Tests_16f304be --> CORDIS_Tests_Utils_0b8a7e5f
+    Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Intents_5380283b
+    Gepetto_WorkerBee_Intents_5380283b --> Gepetto_WorkerBee_Types_2227d578
+    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Generate_417abe6f
+    Gepetto_Start_Launcher_f843aa45 --> Gepetto_System_SecurityGateway_d2bdb621
+    Gepetto_Diagnostics_DebugMenu_e1e58ec0 --> Gepetto_Start_Main_f0175687
+    Gepetto_WorkerBee_Tests_Core_ff9b0b22 --> Gepetto_WorkerBee_Core_f563dd98
 
     classDef presentation fill:#E3F2FD,stroke:#1976D2,stroke-width:2px
     classDef orchestration fill:#E8F5E9,stroke:#388E3C,stroke-width:2px
