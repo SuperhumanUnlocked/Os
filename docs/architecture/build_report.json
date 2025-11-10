@@ -2,37 +2,20 @@
   "summary": {
     "components_count": 50,
     "signals_count": 0,
-    "relationships_count": 27,
-    "skipped_count": 1
+    "relationships_count": 26,
+    "skipped_count": 0
   },
-  "skipped": [
-    {
-      "path": "D:\\ai\\Gepetto\\CORDIS\\tools\\README.md",
-      "reason": "missing fields ['DocType', 'System', 'Component', 'FilePath', 'Layer', 'Owner', 'Maturity', 'Status', 'Summary', 'DocID', 'Visibility']"
-    }
-  ],
+  "skipped": [],
   "debug": {
     "found_blocks": {
-      "fenced": 8,
+      "fenced": 7,
       "docstring": 3,
       "comment": 20,
       "comment_expanded": 38
     },
-    "files_with_header_keyword_but_unparsed": [
-      "System\\gateway\\config\\headers.yaml"
-    ],
-    "duplicate_components": {
-      "Gepetto.CORDIS.Tools": [
-        "CORDIS\\tools\\db_writer.py",
-        "CORDIS\\tools\\ingest_gepetto.py",
-        "CORDIS\\tools\\reporting.py",
-        "CORDIS\\tools\\snippet_extractor.py"
-      ],
-      "Gepetto.Security.Gateway": [
-        "Gepetto\\System\\gateway\\config\\trust_policy.json",
-        "Gepetto\\System\\gateway\\config\\redaction_patterns.json"
-      ]
-    }
+    "files_with_header_keyword_but_unparsed": [],
+    "meta_yaml_loaded": 2,
+    "duplicate_components": {}
   },
   "outputs": {
     "structurizr_dsl": "docs\\architecture\\structurizr.dsl",

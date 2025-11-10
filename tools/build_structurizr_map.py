@@ -52,6 +52,20 @@ EXCLUDE_GLOBS = [
     "*.pyc", "*.pyo", "*.pyd",
 ]
 
+# Documentation files - never parse, never diagram
+SKIP_EXTENSIONS = {".md", ".rst"}
+
+# Exact files to skip (no parsing, no counting)
+SKIP_EXACT = {
+    "Gepetto/CORDIS/tools/README.md",
+}
+
+# Meta/Registry files - parsed differently, don't flag as "unparsed"
+META_OR_REGISTRY = {
+    "System/gateway/config/headers.yaml",
+    "System\\gateway\\config\\headers.yaml",  # Windows path variant
+}
+
 # Production DocTypes for architecture diagrams
 PRODUCTION_DOCTYPES = {"Code", "Config", "Diagram", "ADR", "Spec", "Test", "CI"}
 
@@ -96,6 +110,15 @@ def _excluded_by_path(p: Path) -> bool:
     
     # Must be under SCAN_DIRS
     if not any(s.startswith(d.as_posix()) for d in SCAN_DIRS):
+        return True
+    
+    # Exact file exclusions
+    rel_path = s.replace(REPO_ROOT.as_posix() + "/", "")
+    if rel_path in SKIP_EXACT:
+        return True
+    
+    # Extension-based exclusions (docs)
+    if p.suffix.lower() in SKIP_EXTENSIONS:
         return True
     
     # Check exclusion patterns (path contains token)
@@ -302,6 +325,41 @@ def find_duplicate_components(components):
         by_name[c["Component"]].append(c["_path"])
     return {name: paths for name, paths in by_name.items() if len(paths) > 1}
 
+def _load_meta_yaml_files(root: Path):
+    """Load *.meta.yaml files as authoritative headers for non-commentable formats."""
+    metas = []
+    for mp in root.rglob("*.meta.yaml"):
+        if _excluded_by_path(mp):
+            continue
+        try:
+            data = yaml.safe_load(mp.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                continue
+            fp = (data.get("FilePath") or "").replace("\\", "/")
+            if not fp or not data.get("Component"):
+                continue
+            # defaults and normalization
+            data["_path"] = fp
+            if "Visibility" not in data:
+                data["Visibility"] = "Visible"
+            metas.append(data)
+        except Exception as e:
+            print(f"[builder] warn: meta load failed {mp}: {e}")
+    return metas
+
+def _merge_meta_overrides(components: list[dict], metas: list[dict]) -> list[dict]:
+    """Merge meta.yaml overrides into components list (meta wins on collision)."""
+    by_fp = {c.get("FilePath"): i for i, c in enumerate(components) if c.get("FilePath")}
+    for meta in metas:
+        fp = meta["FilePath"]
+        if fp in by_fp:
+            i = by_fp[fp]
+            components[i] = {**components[i], **meta}  # meta wins
+        else:
+            components.append(meta)
+            by_fp[fp] = len(components) - 1
+    return components
+
 def collect_headers(scan_dirs):
     """Collect headers from multiple scan directories."""
     components = []
@@ -309,7 +367,8 @@ def collect_headers(scan_dirs):
     skipped = []
     debug = {
         "found_blocks": {"fenced": 0, "docstring": 0, "comment": 0, "comment_expanded": 0},
-        "files_with_header_keyword_but_unparsed": []
+        "files_with_header_keyword_but_unparsed": [],
+        "meta_yaml_loaded": 0
     }
 
     for root in scan_dirs:
@@ -340,22 +399,7 @@ def collect_headers(scan_dirs):
                     skipped.append({"path": str(p), "reason": f"missing fields {missing}"})
                     continue
                 
-                # Extension filter - exclude Markdown and RST docs
-                if p.suffix.lower() in {".md", ".rst"}:
-                    skipped.append({"path": str(p), "reason": "excluded extension"})
-                    continue
-                
-                # DocType filter - only production types
-                if fm.get("DocType") not in PRODUCTION_DOCTYPES:
-                    skipped.append({"path": str(p), "reason": f"excluded DocType: {fm.get('DocType')}"})
-                    continue
-                
-                # Visibility filter - only visible components
-                if fm.get("Visibility", "Visible") != "Visible":
-                    skipped.append({"path": str(p), "reason": f"excluded Visibility: {fm.get('Visibility')}"})
-                    continue
-                
-                # Passed all filters - add component
+                # Passed validation - add component (filtering happens at end)
                 item = dict(fm)
                 item["_path"] = str(p.relative_to(root))
                 components.append(item)
@@ -372,8 +416,14 @@ def collect_headers(scan_dirs):
                     signals.append(sig)
             else:
                 # Mark files where the keyword appears but parse failed
-                if re.search(r'Header_Standard\s*:', text):
-                    debug["files_with_header_keyword_but_unparsed"].append(str(p.relative_to(root)))
+                # SKIP meta.yaml and registry files (parsed via different path)
+                rel_path = str(p.relative_to(root))
+                is_meta_or_registry = (
+                    p.name.endswith(".meta.yaml") or
+                    rel_path in META_OR_REGISTRY
+                )
+                if re.search(r'Header_Standard\s*:', text) and not is_meta_or_registry:
+                    debug["files_with_header_keyword_but_unparsed"].append(rel_path)
                 # Also allow "in-file" signal registry YAMLs without front matter fences
                 if "signal_id:" in text and "component:" in text and "unit:" in text:
                     # very naive parse: try to load whole file as YAML
@@ -391,7 +441,7 @@ def collect_headers(scan_dirs):
                     except Exception:
                         pass
 
-    # Add registry-provided headers for non-frontmatter files (JSON configs, etc.)
+    # Add registry-provided headers FIRST (base layer)
     for virtual_path, fm in load_registry_headers():
         missing = [k for k in REQUIRED_FIELDS if k not in fm]
         if missing:
@@ -400,6 +450,23 @@ def collect_headers(scan_dirs):
             # Duplikat-Check
             if fm["_path"] not in {c["_path"] for c in components}:
                 components.append(fm)
+    
+    # Load *.meta.yaml overrides AFTER registry (authoritative, meta wins)
+    metas = []
+    for root in scan_dirs:
+        metas.extend(_load_meta_yaml_files(root))
+    debug["meta_yaml_loaded"] = len(metas)
+    
+    # Merge meta.yaml into components (meta wins)
+    components = _merge_meta_overrides(components, metas)
+    
+    # Apply final filters AFTER merge (DocType + Visibility only)
+    # Extension filter already applied in _excluded_by_path()
+    components = [
+        c for c in components
+        if c.get("Visibility", "Visible") == "Visible"
+        and c.get("DocType") in PRODUCTION_DOCTYPES
+    ]
 
     return components, signals, skipped, debug
 
