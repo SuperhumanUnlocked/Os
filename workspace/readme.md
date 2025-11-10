@@ -24,11 +24,16 @@ See `File_Descriptions.md` for complete inventory.
 
 ## 3️⃣ LLM Start Protocol
 
-**Load sequence:**
-1. `readme.md` (this file)
-2. `Status.md` (vision, milestone, progress)
-3. `Phase2_Detailed_Spec.md` (§X for current WP scope)
-4. `Header_Template.md` (if creating new files)
+**Context files for understanding project state:**
+- `readme.md` (workflows, conventions - in Claude Project)
+- `Phase2_Detailed_Spec.md` (WP specifications - in Claude Project)
+- `Architecture.md` (system overview - in Claude Project)
+- `Template_Header.md` (V1.4 standard - in Claude Project)
+- `File_Descriptions.md` (file inventory - in Claude Project)
+- `Status.md` (current focus - **LOAD via MCP at chat start**)
+
+**Claude Projects:** Core docs pre-loaded, only Status.md needs MCP load
+**ChatGPT:** All files must be provided in chat context
 
 **Claude-specific rules:**
 - PowerShell commands: Suggest to Mirko, never execute directly (token efficiency)

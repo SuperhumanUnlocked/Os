@@ -481,7 +481,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             actions_only.append(res.action)
 
         if args.apply and conn:
-            conn.commit()
+            # Check for errors before commit
+            has_error = any(r.action == "error" for r in results)
+            if has_error:
+                conn.rollback()
+            else:
+                conn.commit()
 
         # Estimates
         est_time_s = round(max(0.3, len(files) * 0.03), 1)  # heuristisch
@@ -517,6 +522,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.fail_on_invalid and has_validation:
             return 2
         return 0
+    except Exception as e:
+        # Rollback on any unexpected error
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                pass  # Already closed or in bad state
+        raise
     finally:
         if conn:
             conn.close()

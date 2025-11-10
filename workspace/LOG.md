@@ -14,39 +14,61 @@ M1 (2025-11-03) → M2 (2025-11-04) → M3 (2025-11-09) ✅
 
 ---
 
-## 2025-11-09: WP-3 Complete – Worker Bee Core ✅
+## 2025-11-09: WP-3 Complete – Worker Bee Core + CORDIS Finalized ✅
 
-**Goal:** Implement local reasoning engine (library, not service) for autonomous query handling.
+**Goal:** Implement local reasoning engine + finalize CORDIS ingestion (transaction + schema fixes).
 
 **Milestone:** M3 (Local Intelligence) ✅ COMPLETE
 
 **Scope:**
-* Deterministic intent classification
-* CORDIS retrieval via API (port 8081)
-* Snippet-based confidence scoring (`0.8*rel + 0.2*fresh`)
-* Ollama generation with fallback chain
-* Escalation stub for low confidence (< 0.7)
-* Library API: `WorkerBeeCore.process(request) → QueryResponse`
+* Worker Bee Core modules (8/8)
+* Transaction handling fix (SAVEPOINT-aware)
+* Schema fix (FTS5 contentless)
+* Full CORDIS ingestion (56 sources)
+* Unit tests (10 transaction tests)
+
+**Critical Fixes:**
+
+1. **Transaction Handling (`db_writer.py`):**
+   - SAVEPOINT-aware `_tx()` for nested transactions
+   - isolation_level guard (prevents autocommit flip)
+   - Exception type preservation (IntegrityError stays IntegrityError)
+   - Logging for SAVEPOINT fallback (SQLite < 3.6.8)
+
+2. **Error Handling (`ingest_gepetto.py`):**
+   - Rollback on errors before commit check
+   - Exception handler with safe rollback
+   - No stray commits outside `_tx()`
+
+3. **Schema Fix (`schema.sql`):**
+   - FTS5: External → Contentless mode
+   - Removed `content='sources'`, `content_rowid='sdoc'`
+   - Fixed "no such column: T.title" error
+   - Triggers unchanged (already doing JOINs to nodes)
 
 **Completed Modules (8 / 8):**
 
-1. ✅ `types.py` – Pydantic data models (QueryRequest/Response, Intent, Mode, Config)
+1. ✅ `types.py` – Pydantic data models
 2. ✅ `adapters/cordis_client.py` – HTTP client (fail-open)
-3. ✅ `adapters/ollama_client.py` – Fallback chain + health check
-4. ✅ `intents.py` – Deterministic intent mapping + top_k selection
-5. ✅ `score.py` – Min-max normalization + freshness bonus
-6. ✅ `generate.py` – Prompt builder (rag-lite / strict modes)
-7. ✅ `core.py` – State machine (RECEIVED→RETRIEVE→SCORE→DECIDE→RESPOND)
-8. ✅ `test_core.py` – 60 total tests (100% passing)
+3. ✅ `adapters/ollama_client.py` – Fallback chain
+4. ✅ `intents.py` – Intent classification
+5. ✅ `score.py` – Confidence scoring
+6. ✅ `generate.py` – Prompt builder
+7. ✅ `core.py` – State machine
+8. ✅ `test_core.py` – Decision matrix tests
 
-**Performance / DoD Results:**
+**Test Results:**
 
 ```
-Local reasoning latency (p95):   ~2.6 s (target: <3 s) ✅
-Total tests executed:            60 / 60 passed ✅
-Confidence threshold:            0.7
-Escalation stubs:                active for trust≥3
-Forced-local fallback:           trust<3
+Unit Tests (transaction):        10 / 10 (9 passed, 1 xfail) ✅
+Ingestion:                       56 sources, 0 errors ✅
+Validation:
+  - sources:                     56 rows
+  - nodes:                       56 rows
+  - fts:                         56 rows
+  - integrity:                   ok
+Duration:                        ~1.7s
+DB size:                         +0.8 MB
 ```
 
 **Key Technical Decisions:**

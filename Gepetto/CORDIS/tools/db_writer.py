@@ -33,9 +33,12 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+import logging
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Dict, Tuple, Literal, Optional, Any
+
+log = logging.getLogger(__name__)
 
 ActionType = Literal["created", "updated_full", "updated_meta", "skipped"]
 
@@ -62,17 +65,68 @@ def _serialize_metadata(metadata: Dict[str, Any]) -> str:
 
 
 @contextmanager
-def _tx(conn: sqlite3.Connection):
+def _tx(conn: sqlite3.Connection, name: str | None = None):
     """
-    BEGIN IMMEDIATE to avoid write races; rollback on failure.
+    SAVEPOINT-aware transaction helper for nested calls.
+    
+    Design:
+        - Top-level: BEGIN IMMEDIATE / COMMIT / ROLLBACK
+        - Nested: SAVEPOINT / RELEASE SAVEPOINT / ROLLBACK TO SAVEPOINT
+        - Fallback: Yield without bracketing (SQLite < 3.6.8, rare)
+    
+    Args:
+        conn: SQLite connection
+        name: Optional SAVEPOINT name. If None, auto-generates UUID.
+              WARNING: If provided, caller must ensure uniqueness to avoid collisions.
+    
+    Raises:
+        Exception: Re-raises any exception after rollback WITHOUT modifying type.
+                   E.g., IntegrityError remains IntegrityError.
+    
+    Note:
+        This context manager does NOT alter exception types. All exceptions
+        are re-raised as-is after appropriate rollback.
     """
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        yield
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    top_level = not conn.in_transaction
+    
+    if top_level:
+        # Top-level transaction: Use BEGIN IMMEDIATE
+        old_iso = conn.isolation_level
+        
+        # Guard: Only modify isolation_level if it's not already None
+        if old_iso is not None:
+            conn.isolation_level = None  # Manual transaction control
+        
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise  # Re-raise WITHOUT modifying exception type
+        finally:
+            # Restore original isolation_level (if we changed it)
+            if old_iso is not None:
+                conn.isolation_level = old_iso
+    else:
+        # Nested call: Use SAVEPOINT
+        sp = name or f"sp_{uuid.uuid4().hex[:8]}"
+        
+        try:
+            conn.execute(f"SAVEPOINT {sp}")
+            try:
+                yield
+                conn.execute(f"RELEASE SAVEPOINT {sp}")
+            except Exception:
+                # Critical: ROLLBACK TO before RELEASE
+                conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                conn.execute(f"RELEASE SAVEPOINT {sp}")
+                raise  # Re-raise WITHOUT modifying exception type
+        except sqlite3.OperationalError:
+            # Fallback: SAVEPOINT not supported (SQLite < 3.6.8, extremely rare)
+            log.warning("SAVEPOINT unsupported; proceeding without bracketed tx")
+            yield
 
 
 def _fetch_one(conn: sqlite3.Connection, sql: str, args: tuple) -> Optional[sqlite3.Row]:

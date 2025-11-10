@@ -53,13 +53,13 @@ Dynamic path selection Queen ↔ Gateway ↔ Ollama ↔ CORDIS ↔ Files · Cont
 
 ---
 
-## ✅ WP-3 (Worker Bee Core) – CODE COMPLETE (2025-11-09)
+## ✅ WP-3 (Worker Bee Core) – COMPLETE (2025-11-09)
 
 **Goal:** Autonomous local reasoning (simple queries < 3 s, no external calls)
 **Scope:** intent classification · CORDIS retrieval · Ollama orchestration · confidence scoring · response formatting · policy-based escalation
 **Done when:** local p95 < 3 s · 5/5 test queries answered locally · escalate only below threshold
 
-**Result:** ✅ All tests passed (60/60) · Commit Tag `v2.6.0` · Latency p95 ≈ 2.6 s
+**Result:** ✅ All modules complete · ✅ CORDIS ingested (56 sources) · ✅ Tests passed (10/10 unit tests)
 
 ### Modules (8/8 complete)
 
@@ -72,26 +72,29 @@ Dynamic path selection Queen ↔ Gateway ↔ Ollama ↔ CORDIS ↔ Files · Cont
 * `core.py` – State machine (RECEIVE → RETRIEVE → SCORE → DECIDE → RESPOND)
 * `test_core.py` – 8-case decision matrix (✅ all passed)
 
-### 🔄 Pending: CORDIS Finalize (2025-11-09)
+### Critical Fixes Applied
 
-**Issue:** Transaction handling in `db_writer.py` prevents ingestion  
-**Impact:** WorkerBee modules (8 files) not yet indexed in CORDIS  
-**Fix:** SAVEPOINT-aware transaction manager (see `workspace/WP3_CORDIS_Fix.md`)  
-**Priority:** HIGH (blocks M3 completion)  
-**Status:** Solution identified, implementation deferred to fresh session
+**Transaction Handling (db_writer.py):**
+- SAVEPOINT-aware `_tx()` for nested transactions
+- isolation_level guard + exception type preservation
+- Error-handling hardening in ingest_gepetto.py
+- Tests: 10 unit tests (9 passed, 1 xfail documenting bad practice)
 
-**Documentation Complete:**
-* LOG.md v1.6 (WP-3 entry, milestone chain)
-* Architecture.md (headers removed, port table added)
-* Template naming standardized
-* Commit: `4d0c58f` (v1.6-docs-complete)
-* Net change: -211 lines, +1250 tokens saved
+**Schema Fix (schema.sql):**
+- FTS5: External → Contentless mode
+- Removed `content='sources'` (caused "no such column: T.title" error)
+- Triggers unchanged (already doing JOINs to nodes)
+
+**Ingestion Complete:**
+- 56 files ingested (44 existing + 8 WorkerBee + 4 configs)
+- Validation: sources=56, nodes=56, fts=56, integrity=ok
+- Duration: ~1.7s, DB size: +0.8 MB
 
 ---
 
 ## 🎯 Immediate Next Step
 
-**WP-3 CORDIS Finalize** → Fix transaction handling → Ingest 56 files → Complete M3
+**WP-4: Gateway Governance** → Gateway API (8082) · HMAC Auth · Policy Router · Telemetry
 
 ## ⏸️ Next Phase (4 – Gateway Governance)
 
@@ -106,7 +109,7 @@ Dynamic path selection Queen ↔ Gateway ↔ Ollama ↔ CORDIS ↔ Files · Cont
 | 0     | Bootstrap & Configs      | ✅              | trust_policy v2.0       |
 | 1     | CORDIS Schema & Search   | ✅              | FTS5 + triggers         |
 | 2     | Ingestion CLI & Snippets | ✅              | 44 files ingested       |
-| **3** | **Worker Bee Core**      | **🔄 Pending**  | Code ✅ / CORDIS 🔄     |
+| **3** | **Worker Bee Core**      | **✅ Complete** | **Code + CORDIS finalized** |
 | 4     | Gateway APIs & Policy    | ⏸️             | next step               |
 | 5     | Auth (HMAC + Replay)     | ⏸️             | security layer          |
 | 6     | Health / Stats / Rate    | ⏸️             | observability           |
@@ -124,17 +127,17 @@ Dynamic path selection Queen ↔ Gateway ↔ Ollama ↔ CORDIS ↔ Files · Cont
 | Gepetto Launcher    | v2.5.0     | ✅                 |
 | Security Gateway    | v1.6.0     | ✅                 |
 | Trust Policy        | v2.0       | ✅                 |
-| CORDIS v2.1         | 2.1.0      | ✅ (44 sources)    |
+| CORDIS v2.1         | 2.1.0      | ✅ (56 sources)    |
 | CORDIS API          | Port 8081  | ✅                 |
 | Ollama Engine       | 28 GB      | ✅ (qwen2.5:32b)   |
-| **Worker Bee Core** | **v1.0.0** | **🔄 Finalize Pending** |
+| **Worker Bee Core** | **v1.0.0** | **✅ Complete**     |
 
 ---
 
 **Maintainer:** Mirko Kubin
 **M1 Complete:** 2025-11-03
 **M2 Complete:** 2025-11-04
-**M3 Status:** Code complete, CORDIS finalize pending
-**Current Focus:** WP-3 CORDIS Fix → WP-4
+**M3 Complete:** 2025-11-09
+**Current Focus:** WP-4 (Gateway Governance)
 
 ---

@@ -118,22 +118,21 @@ CREATE INDEX IF NOT EXISTS idx_edges_src ON edges(src_node_id);
 CREATE INDEX IF NOT EXISTS idx_edges_dst ON edges(dst_node_id);
 
 -- ============================================================================
--- FTS5: Full-text search index (external content)
+-- FTS5: Full-text search index (contentless)
 -- ============================================================================
 -- Purpose: Fast full-text search over sources
 -- Tokenizer: unicode61 remove_diacritics 2
 --   - unicode61: Unicode-aware tokenization
 --   - remove_diacritics 2: "Gepettó" matches "Gepetto"
--- Content: External (linked to sources.sdoc via content_rowid)
+-- Content: Contentless (FTS5 stores own copies, populated via triggers)
 -- Ranking: BM25 (Best Match 25) algorithm
+-- Note: title/summary from nodes, excerpt from sources (via triggers)
 -- ============================================================================
 CREATE VIRTUAL TABLE IF NOT EXISTS fts_docs
 USING fts5(
-  title,       -- From nodes.title
-  summary,     -- From nodes.summary
-  excerpt,     -- From sources.excerpt
-  content='sources',              -- External content table
-  content_rowid='sdoc',           -- Link to sources.sdoc
+  title,
+  summary,
+  excerpt,
   tokenize='unicode61 remove_diacritics 2'
 );
 
