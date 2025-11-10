@@ -494,4 +494,22 @@ D:/ai/Gepetto/
 
 ---
 
+---
+
+## 2025-11-10: WP-4 Kickoff Sync
+
+**Actions:**
+* ✅ Status.md: WP-4 section replaced (7 modules, 3 sprints, DoD)
+* ✅ Work-Package table harmonized (WP-4 bundles Auth/Policy/Obs)
+* ✅ System-Status: Gateway :8082 + trust_log added
+* ✅ Builder fix: meta.yaml overrides + noise elimination (50 components, 0 duplicates)
+* ✅ WP4_Master_Design.md created (verbindlich)
+
+**Next:**
+* Sprint-1 skeletons (api/server.py, auth/*, FastAPI + HMAC)
+
+**Commits:** 5d695a3 (builder), [pending] (wp4-kickoff)
+
+---
+
 **Note:** This log contains completed projects only. For current work, see Status.md
