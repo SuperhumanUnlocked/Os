@@ -43,7 +43,14 @@ from ..auth.hmac import verify_signature
 from ..auth.replay import NonceCache
 from ..auth.allowlist import is_allowed, verify_api_key
 from ..observability.health import health as health_probe
-from ..adapters.workerbee_client import post_generate
+from ..adapters.workerbee_client import post_generate, query_workerbee, WorkerBeeError
+from ..policy import load_policy as load_policy_v21, get_client_config, get_redaction_config
+from ..policy.budget import TokenBudget
+from ..policy.router import enforce_trust, allowed_model, get_model_allowlist
+from ..policy.redaction import load_patterns, redact_payload
+from ..policy import load_redaction_patterns
+from fastapi.responses import JSONResponse
+import time
 
 # Configure logging
 logging.basicConfig(
@@ -66,6 +73,34 @@ app = FastAPI(
     version="0.1.0",
     description="Trust-based routing and authentication gateway"
 )
+
+# Global state for policy enforcement (Sprint-2)
+budget_manager = None
+redaction_patterns_compiled = None
+
+
+@app.on_event("startup")
+async def startup_event():
+    """
+    Initialize Sprint-2 policy modules at server startup.
+    
+    Loads:
+    - TokenBudget with two-phase reserve/confirm/rollback
+    - Redaction patterns (compiled regex) for field-selective masking
+    """
+    global budget_manager, redaction_patterns_compiled
+    
+    # Load trust_policy.json v2.1
+    policy_v21 = load_policy_v21()
+    
+    # Initialize budget manager with hourly + daily limits
+    budget_manager = TokenBudget(policy_v21)
+    
+    # Compile redaction patterns once at startup
+    patterns_dict = load_redaction_patterns()
+    redaction_patterns_compiled = load_patterns(patterns_dict)
+    
+    logger.info("Sprint-2 Policy modules initialized (Budget + Redaction)")
 
 
 def _require_auth(req: Request, body_bytes: bytes) -> None:
@@ -131,13 +166,24 @@ async def get_health():
 @app.post("/v1/local/query")
 async def local_query(req: Request):
     """
-    Route authenticated request to Worker Bee.
+    Route authenticated request to Worker Bee with full policy enforcement.
+    
+    Sprint-2 Flow:
+    1. Authentication (existing _require_auth)
+    2. Trust level enforcement
+    3. Model allowlist check
+    4. Budget reserve (two-phase)
+    5. Request redaction (field-selective)
+    6. WorkerBee call with retry/backoff
+    7. Response redaction
+    8. Budget confirm/rollback
+    9. Rate-limit headers
     
     Request body: {task_id, prompt, model, params}
-    Response: {task_id, result, mode, duration_ms, worker}
+    Response: {task_id, result, mode, duration_ms, worker} + rate-limit headers
     
     Raises:
-        HTTPException: 401/403 for auth failures, 500 for internal errors
+        HTTPException: 401/403/429/408/503 with standardized error codes
     """
     body = await req.body()
     _require_auth(req, body)
@@ -147,22 +193,136 @@ async def local_query(req: Request):
     except json.JSONDecodeError:
         raise HTTPException(status_code=400, detail="INVALID_JSON")
     
+    client_id = req.headers.get("X-Client-Id", "")
     trust_level = int(req.headers.get("X-Trust-Level", "3"))
     request_id = req.headers.get("X-Request-Id")
+    model = payload.get("model", "")
+    max_tokens = payload.get("params", {}).get("max_tokens", 2048)
     
+    # Load v2.1 policy
+    policy_v21 = load_policy_v21()
+    
+    # STEP 1: Trust enforcement
+    ok, error_code = enforce_trust(payload, client_id, trust_level, policy_v21)
+    if not ok:
+        logger.warning(f"Trust enforcement failed for {client_id}: {error_code}")
+        raise HTTPException(status_code=403, detail=error_code)
+    
+    # STEP 2: Model allowlist check
+    if not allowed_model(model, policy_v21, client_id, trust_level):
+        allowed_models = get_model_allowlist(policy_v21, client_id, trust_level)
+        logger.warning(f"Model {model} blocked for {client_id} (trust={trust_level})")
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": "MODEL_BLOCKED",
+                "model": model,
+                "allowed_models": allowed_models,
+                "trust_level": trust_level
+            }
+        )
+    
+    # STEP 3: Budget reserve (two-phase)
+    ok, meta = await budget_manager.reserve(client_id, max_tokens)
+    if not ok:
+        logger.warning(f"Budget exceeded for {client_id}: {meta.get('blocked_by')}")
+        
+        # Extract metadata from budget response
+        tokens_info = meta.get("tokens", {})
+        window_info = meta.get("window", {})
+        blocked_by = meta.get("blocked_by", "unknown")
+        
+        return JSONResponse(
+            status_code=429,
+            content={
+                "error": "RATE_LIMIT",
+                "blocked_by": blocked_by,
+                "message": meta.get("message", "Rate limit exceeded"),
+                "suggestion": meta.get("suggestion", "Reduce prompt length or wait"),
+                "tokens": tokens_info,
+                "window": window_info
+            },
+            headers={
+                "X-RateLimit-Limit-Hourly": str(tokens_info.get("hourly_limit", 0)),
+                "X-RateLimit-Remaining-Hourly": str(tokens_info.get("hourly_remaining", 0)),
+                "X-RateLimit-Limit-Daily": str(tokens_info.get("daily_limit", 0)),
+                "X-RateLimit-Remaining-Daily": str(tokens_info.get("daily_remaining", 0)),
+                "Retry-After": str(window_info.get("hourly_reset_in_sec", 3600))
+            }
+        )
+    
+    reservation_id = meta["reservation_id"]
+    
+    # STEP 4: Request redaction (field-selective)
+    redaction_config = get_redaction_config(policy_v21)
+    redacted_payload, redaction_meta = redact_payload(
+        payload,
+        redaction_patterns_compiled,
+        redaction_config["fields"],
+        redaction_config["soft_cap_bytes"]
+    )
+    
+    # STEP 5: Call WorkerBee with retry/backoff
     try:
-        result = await post_generate(
+        start_time = time.time()
+        result = await query_workerbee(
             env["WORKER_URL"],
             env["SECRET"],
-            payload,
-            client_id="gateway",
+            redacted_payload,
+            client_id=client_id,
             trust=trust_level,
             request_id=request_id
         )
-        return result
+        duration_ms = int((time.time() - start_time) * 1000)
+        
+        # Extract actual token usage from WorkerBee response
+        tokens_used = result.get("tokens_used", max_tokens)
+        
+        # STEP 6: Budget confirm
+        await budget_manager.confirm(reservation_id, tokens_used)
+        
+        # STEP 7: Response redaction
+        redacted_result, _ = redact_payload(
+            result,
+            redaction_patterns_compiled,
+            redaction_config["fields"],
+            redaction_config["soft_cap_bytes"]
+        )
+        
+        # STEP 8: Rate-limit headers (success case)
+        usage = budget_manager.get_usage(client_id)
+        
+        return JSONResponse(
+            status_code=200,
+            content=redacted_result,
+            headers={
+                "X-RateLimit-Limit-Hourly": str(usage["hourly_limit"]),
+                "X-RateLimit-Remaining-Hourly": str(usage["hourly_remaining"]),
+                "X-RateLimit-Limit-Daily": str(usage["daily_limit"]),
+                "X-RateLimit-Remaining-Daily": str(usage["daily_remaining"]),
+                "X-Gateway-Duration-Ms": str(duration_ms)
+            }
+        )
+    
+    except WorkerBeeError as e:
+        # STEP 9: Rollback budget on failure
+        await budget_manager.rollback(reservation_id)
+        
+        if e.status_code == 408:
+            logger.error(f"WorkerBee timeout for {client_id}: {e}")
+            raise HTTPException(status_code=408, detail="WORKER_TIMEOUT")
+        elif e.status_code >= 500:
+            logger.error(f"WorkerBee unavailable for {client_id}: {e}")
+            raise HTTPException(status_code=503, detail="WORKER_UNAVAILABLE")
+        else:
+            logger.error(f"WorkerBee error for {client_id}: {e}")
+            raise HTTPException(status_code=500, detail="WORKER_ERROR")
+    
     except Exception as e:
-        logger.error(f"Worker Bee request failed: {e}")
-        raise HTTPException(status_code=503, detail="WORKERBEE_UNAVAILABLE")
+        # STEP 10: Rollback on unexpected error
+        await budget_manager.rollback(reservation_id)
+        logger.error(f"Unexpected error for {client_id}: {e}")
+        raise HTTPException(status_code=500, detail="INTERNAL_ERROR")
 
 
 @app.get("/")

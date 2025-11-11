@@ -1,6 +1,7 @@
 {
-  "version": "2.0",
-  "description": "Unified policy: local actions + LLM governance in one file. Levels 1–5 map to legacy semantics.",
+  "version": "2.1",
+  "description": "Sprint-2: Added hourly limits, model allowlists, field-level redaction config. Backward-compatible with v2.0 via fallbacks.",
+  
   "trust_levels": {
     "1": {
       "name": "Restricted",
@@ -79,28 +80,71 @@
     }
   },
 
+  "defaults": {
+    "hourly_token_limit_by_level": {
+      "1": 500,
+      "2": 500,
+      "3": 1000,
+      "4": 1500,
+      "5": 1500
+    },
+    "daily_token_limit_by_level": {
+      "1": 8000,
+      "2": 12000,
+      "3": 24000,
+      "4": 48000,
+      "5": 96000
+    },
+    "max_tokens_per_request_by_level": {
+      "1": 1000,
+      "2": 2000,
+      "3": 4000,
+      "4": 6000,
+      "5": 8000
+    },
+    "redaction": {
+      "enabled": true,
+      "fields": ["prompt", "system", "response", "sources", "context", "history", "metadata"],
+      "soft_cap_bytes": 65536,
+      "truncate_at_bytes": 262144,
+      "patterns_file": "config/redaction_patterns.json"
+    }
+  },
+
   "external_clients": {
     "claude": {
       "trust_level": 3,
       "hmac_secret_env": "GATEWAY_HMAC_SECRET_CLAUDE",
       "api_key_env": "CLAUDE_API_KEY",
       "api_key_hash": "sha256:1c9696c77cad2229e8e438807ba2d893341e300ad8a249de2fa825d851d124fb",
+      
+      "hourly_token_limit": 4000,
+      "daily_budget_tokens": 100000,
       "max_tokens_per_request": 4000,
-      "daily_budget_tokens": 100000
+      
+      "allowed_models": [
+        "qwen2.5:7b-instruct",
+        "qwen2.5:3b-instruct",
+        "llama3.1:8b-instruct"
+      ],
+      "redaction_enabled": true,
+      "escalation_allowed": true
     },
     "chatgpt": {
       "trust_level": 3,
       "hmac_secret_env": "GATEWAY_HMAC_SECRET_CHATGPT",
       "api_key_env": "CHATGPT_API_KEY",
       "api_key_hash": "sha256:1c9696c77cad2229e8e438807ba2d893341e300ad8a249de2fa825d851d124fb",
-      "max_tokens_per_request": 4000,
-      "daily_budget_tokens": 100000
+      
+      "hourly_token_limit": 3000,
+      "daily_budget_tokens": 80000,
+      "max_tokens_per_request": 3000,
+      
+      "allowed_models": [
+        "qwen2.5:7b-instruct"
+      ],
+      "redaction_enabled": true,
+      "escalation_allowed": false
     }
-  },
-
-  "redaction_patterns": {
-    "secrets": ["SECRET=", "TOKEN=", "API_KEY=", "PASSWORD="],
-    "mask_paths": true,
-    "pii": { "email": true, "phone": true, "rfc1918": true }
   }
 }
