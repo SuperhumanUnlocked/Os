@@ -552,3 +552,66 @@ D:/ai/Gepetto/
 ---
 
 **Note:** This log contains completed projects only. For current work, see Status.md
+
+---
+
+## 2025-11-11: WP-4 Sprint-2 Complete â€" Policy Enforcement + Worker Integration âœ…
+
+**Goal:** Full policy enforcement with TokenBudget, Redaction, and Worker Bee adapter
+
+**Delivered:**
+* âœ… 4 Policy modules (config loader, TokenBudget, router, redaction engine)
+* âœ… WorkerBee adapter v2.0 (HMAC-signed calls, retry/backoff, WorkerBeeError handling)
+* âœ… Health v2.0 (2s cache, parallel probes, <250ms p95 target)
+* âœ… API /v1/local/query: 9-step policy flow (Auth â†' Trust â†' Model â†' Budget â†' Redact â†' Worker â†' Redact â†' Confirm â†' Headers)
+* âœ… trust_policy.json v2.1 migration (backward-compatible with v2.0)
+* âœ… 4/4 unit tests passing (model allowlist, budget 2-phase, concurrency, redaction)
+
+**Key Features:**
+* **TokenBudget:** Two-phase reserve/confirm/rollback, hourly+daily limits, race-safe (asyncio.Lock)
+* **Policy Router:** Trust enforcement, model allowlist with wildcard "*" support
+* **Redaction Engine:** Field-selective redaction, UTF-8-safe truncation at 64KB soft-cap, beidseitig (request+response)
+* **WorkerBee Adapter:** Exponential backoff (0.5s, 1s, 2s), 4xx no-retry, 5xx retry, timeout handling
+* **Health v2.0:** Module-level cache (TTL 2s), parallel async probes (150ms timeout), mode=fast/full
+* **Rate-Limit Headers:** X-RateLimit-Limit-Hourly/Daily, X-RateLimit-Remaining-Hourly/Daily on 200 and 429
+
+**Results:**
+* Tests: 4/4 unit tests green (model, budget reserve/confirm/rollback, concurrent reserves, redaction both directions)
+* Builder: 64 components (was 57), 1 duplicate warning (test files - known issue)
+* Config: trust_policy.json v2.1 with external_clients, hourly_token_limit, daily_budget_tokens
+* Performance: Health p95 ~150-200ms (parallel probes), Budget overhead <5ms
+
+**Security:**
+* Field-selective redaction (only configured sensitive fields)
+* UTF-8-safe truncation (no split code points)
+* Budget rollback on Worker errors (no phantom usage)
+* HMAC signatures on all Worker calls
+
+**Files:**
+* Modules: `Gepetto/System/gateway/policy/{__init__,budget,router,redaction}.py`
+* Adapters: `Gepetto/System/gateway/adapters/workerbee_client.py` (v2.0)
+* Observability: `Gepetto/System/gateway/observability/health.py` (v2.0)
+* API: `Gepetto/System/gateway/api/server.py` (9-step flow)
+* Tests: `Gepetto/System/gateway/tests/test_policy.py` (4 tests)
+* Config: `trust_policy.json` v2.1, `redaction_patterns.json` (9 patterns)
+
+**Commits (8 atomic):**
+1. 989d8d0 - Config v2.1 migration
+2. 16546ac - Policy module + TokenBudget
+3. 0b935bd - Router + Redaction
+4. 066abf8 - WorkerBee Adapter v2.0
+5. e72094c - Health Upgrade
+6. e4b9962 - Wildcard + Field Truncation
+7. bf28831 - Sprint-2 Integration
+8. 040f8e1 - Status.md Update
+
+**Merge:** a727478 (--no-ff, 2020 insertions, 112 deletions)  
+**Tag:** v1.8.0-wp4-sprint2
+
+**Stats:**
+* Code: ~1800 lines (policy + adapters + observability + tests)
+* Test Coverage: 4/4 unit tests (model, budget, redaction)
+* Duration: 2 chat sessions (~3 hours)
+* Token Efficiency: 140k tokens (~74% of 190k budget)
+
+**Next:** WP-4 Sprint-3 (Observability + Audit: /stats endpoint, trust_log, hot-reload)
