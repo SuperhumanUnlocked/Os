@@ -110,7 +110,7 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 | 6 | E³ Cross-Validation | ⏸️ | Multi-Model Loops |
 | 6.5 | Trust-Policy Hot-Reload | ⏸️ | Live Config Reload |
 | 7 | Cache & Telemetry | ⏸️ | performance |
-| 8 | Acceptance Tests | ⏸️ | validation |
+| 8 | Acceptance Tests | ⏸️ | validation (WIP: test_integration_sprint2.py in .gitignore) |
 | 9 | Runbook & Docs | ⏸️ | ops readiness |
 
 ---
