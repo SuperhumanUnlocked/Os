@@ -15,12 +15,7 @@
     },
     "files_with_header_keyword_but_unparsed": [],
     "meta_yaml_loaded": 2,
-    "duplicate_components": {
-      "Gepetto.Gateway.Tests": [
-        "System\\gateway\\tests\\test_integration_sprint2.py",
-        "System\\gateway\\tests\\test_policy.py"
-      ]
-    }
+    "duplicate_components": {}
   },
   "outputs": {
     "structurizr_dsl": "docs\\architecture\\structurizr.dsl",
