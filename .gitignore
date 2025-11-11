@@ -120,3 +120,6 @@ Gepetto/CORDIS/data/cordis.db
 *.legacy.*
 Gepetto/System/gateway/tests/test_integration_sprint2.py
 check_test_deps.ps1
+
+# Local databases
+*.db
