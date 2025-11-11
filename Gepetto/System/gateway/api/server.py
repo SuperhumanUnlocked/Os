@@ -37,12 +37,13 @@ Error handling: Returns 401/403/408/500/503 with standardized error codes
 import json
 import datetime
 import logging
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request, HTTPException, Response
 from ..config import load_env, load_policy
 from ..auth.hmac import verify_signature
 from ..auth.replay import NonceCache
 from ..auth.allowlist import is_allowed, verify_api_key
 from ..observability.health import health as health_probe
+from ..observability.metrics import metrics
 from ..adapters.workerbee_client import post_generate, query_workerbee, WorkerBeeError
 from ..policy import load_policy as load_policy_v21, get_client_config, get_redaction_config
 from ..policy.budget import TokenBudget
@@ -325,11 +326,36 @@ async def local_query(req: Request):
         raise HTTPException(status_code=500, detail="INTERNAL_ERROR")
 
 
+@app.get("/stats")
+async def stats(format: str = "prometheus"):
+    """Metrics endpoint with Prometheus and JSON export.
+    
+    Query params:
+        format: 'prometheus' (default) or 'json'
+    
+    Returns:
+        Prometheus text format or JSON structure
+    """
+    if format == "json":
+        return JSONResponse(
+            status_code=200,
+            content=metrics.export_json(),
+            media_type="application/json"
+        )
+    else:
+        # Prometheus text format
+        prom_text = metrics.export_prometheus()
+        return Response(
+            content=prom_text,
+            media_type="text/plain; version=0.0.4"
+        )
+
+
 @app.get("/")
 async def root():
     """Root endpoint with basic info."""
     return {
         "service": "Gepetto Gateway",
         "version": "0.1.0",
-        "endpoints": ["/health", "/v1/local/query"]
+        "endpoints": ["/health", "/stats", "/v1/local/query"]
     }

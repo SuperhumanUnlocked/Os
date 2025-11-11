@@ -55,6 +55,9 @@ graph TD
             Gepetto_Gateway_Config_19c97afb["Gateway Configuration Loader"]
             Gepetto_Gateway_Observability_Health_0e05c0d4["Gateway Health Check with Cache and P..."]
         end
+        subgraph Gepetto_Observability[Observability]
+            Gepetto_Gateway_Observability_Metrics_a068d803["Gateway Metrics Collector (Epoptis v0.1)"]
+        end
         subgraph Gepetto_Orchestration[Orchestration]
             Gepetto_Start_Main_f0175687["Gepetto AI Full System Startup"]
             Gepetto_WorkerBee_Core_f563dd98["Worker Bee Core Orchestrator"]
@@ -81,6 +84,7 @@ graph TD
         end
         subgraph Gepetto_Testing[Testing]
             Gepetto_Gateway_Tests_Integration_6b22e506["Sprint-2 Integration Tests"]
+            Gepetto_Gateway_Tests_Metrics_47178688["Metrics Module Unit Tests"]
             Gepetto_Gateway_Tests_3c06d491["Policy Module Unit Tests"]
         end
         subgraph Gepetto_Validation[Validation]
@@ -95,47 +99,48 @@ graph TD
         end
     end
 
-    Gepetto_Gateway_Tests_Integration_6b22e506 --> Gepetto_Gateway_Observability_Health_0e05c0d4
-    Gepetto_WorkerBee_Generate_417abe6f --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_Security_Gateway_Router_98c8c72a --> Gepetto_Security_Gateway_Policy_8e8ca6d5
-    Gepetto_WorkerBee_Intents_5380283b --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_Gateway_Tests_Auth_fa98bbc7 --> Gepetto_Gateway_Auth_Replay_69051142
-    CORDIS_Tests_16f304be --> CORDIS_Storage_Database_ae499b28
-    Gepetto_WorkerBee_Adapters_Test_ead4f98f --> Gepetto_WorkerBee_Adapters_Ollama_d7c84662
-    Gepetto_Security_Gateway_Budget_c7a7e26c --> Gepetto_Security_Gateway_Policy_8e8ca6d5
-    CORDIS_API_Search_ab2d21ba --> CORDIS_Storage_Database_ae499b28
-    Gepetto_System_SecurityGateway_d2bdb621 --> Gepetto_Diagnostics_DebugMenu_e1e58ec0
-    CORDIS_Tests_16f304be --> CORDIS_Tests_Utils_0b8a7e5f
-    Gepetto_WorkerBee_Score_cba595dd --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Intents_5380283b
-    Gepetto_Gateway_API_3e6e1d12 --> Gepetto_Gateway_Adapters_WorkerBee_5f84aef2
-    Gepetto_Start_Launcher_f843aa45 --> Gepetto_Start_Main_f0175687
-    Gepetto_Diagnostics_DebugMenu_e1e58ec0 --> Gepetto_Start_Main_f0175687
-    Gepetto_WorkerBee_Adapters_Test_ead4f98f --> Gepetto_WorkerBee_Adapters_Cordis_8bbdd689
-    Gepetto_WorkerBee_Tests_Core_ff9b0b22 --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_System_SecurityGateway_d2bdb621 --> Gepetto_Start_Main_f0175687
-    Gepetto_WorkerBee_Tests_Core_ff9b0b22 --> Gepetto_WorkerBee_Core_f563dd98
-    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Score_cba595dd
-    Gepetto_Gateway_Adapters_WorkerBee_5f84aef2 --> Gepetto_WorkerBee_Core_f563dd98
-    Gepetto_Gateway_API_3e6e1d12 --> Gepetto_Gateway_Auth_Allowlist_ffb7fa60
-    Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_Gateway_API_3e6e1d12 --> Gepetto_Gateway_Observability_Health_0e05c0d4
-    Gepetto_WorkerBee_Adapters_Cordis_8bbdd689 --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_WorkerBee_Adapters_Ollama_d7c84662 --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_Gateway_Tests_Auth_fa98bbc7 --> Gepetto_Gateway_Auth_Allowlist_ffb7fa60
-    Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Generate_417abe6f
-    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Intents_5380283b
-    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Types_2227d578
-    Gepetto_Security_Gateway_Redaction_ad9fa784 --> Gepetto_Security_Gateway_Policy_8e8ca6d5
     Gepetto_Gateway_API_3e6e1d12 --> Gepetto_Gateway_Auth_HMAC_aa6f1901
-    Gepetto_Gateway_Tests_Integration_6b22e506 --> Gepetto_Gateway_Adapters_WorkerBee_5f84aef2
-    Gepetto_Gateway_API_3e6e1d12 --> Gepetto_Gateway_Auth_Replay_69051142
+    Gepetto_WorkerBee_Adapters_Test_ead4f98f --> Gepetto_WorkerBee_Adapters_Cordis_8bbdd689
+    Gepetto_Gateway_Tests_Metrics_47178688 --> Gepetto_Gateway_Observability_Metrics_a068d803
+    Gepetto_Gateway_Tests_Auth_fa98bbc7 --> Gepetto_Gateway_Auth_Replay_69051142
+    CORDIS_API_Search_ab2d21ba --> CORDIS_Storage_Database_ae499b28
+    Gepetto_WorkerBee_Tests_Core_ff9b0b22 --> Gepetto_WorkerBee_Types_2227d578
+    CORDIS_Tests_16f304be --> CORDIS_Storage_Database_ae499b28
     Gepetto_Gateway_Tests_Auth_fa98bbc7 --> Gepetto_Gateway_Auth_HMAC_aa6f1901
-    Gepetto_Gateway_API_3e6e1d12 --> Gepetto_Gateway_Config_19c97afb
+    Gepetto_System_SecurityGateway_d2bdb621 --> Gepetto_Start_Main_f0175687
+    Gepetto_Start_Launcher_f843aa45 --> Gepetto_Start_Main_f0175687
+    Gepetto_Gateway_API_3e6e1d12 --> Gepetto_Gateway_Adapters_WorkerBee_5f84aef2
+    Gepetto_WorkerBee_Generate_417abe6f --> Gepetto_WorkerBee_Types_2227d578
+    Gepetto_System_SecurityGateway_d2bdb621 --> Gepetto_Diagnostics_DebugMenu_e1e58ec0
     Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Score_cba595dd
-    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Generate_417abe6f
-    Gepetto_Start_Launcher_f843aa45 --> Gepetto_System_SecurityGateway_d2bdb621
+    Gepetto_Diagnostics_DebugMenu_e1e58ec0 --> Gepetto_Start_Main_f0175687
+    Gepetto_WorkerBee_Adapters_Test_ead4f98f --> Gepetto_WorkerBee_Adapters_Ollama_d7c84662
+    Gepetto_Gateway_Tests_Integration_6b22e506 --> Gepetto_Gateway_Adapters_WorkerBee_5f84aef2
+    Gepetto_Gateway_Tests_Auth_fa98bbc7 --> Gepetto_Gateway_Auth_Allowlist_ffb7fa60
+    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Score_cba595dd
+    Gepetto_WorkerBee_Score_cba595dd --> Gepetto_WorkerBee_Types_2227d578
+    Gepetto_Security_Gateway_Router_98c8c72a --> Gepetto_Security_Gateway_Policy_8e8ca6d5
+    Gepetto_Gateway_API_3e6e1d12 --> Gepetto_Gateway_Auth_Allowlist_ffb7fa60
+    Gepetto_WorkerBee_Adapters_Ollama_d7c84662 --> Gepetto_WorkerBee_Types_2227d578
     Gepetto_WorkerBee_Types_Test_6eff90b1 --> Gepetto_WorkerBee_Types_2227d578
+    Gepetto_Gateway_API_3e6e1d12 --> Gepetto_Gateway_Observability_Health_0e05c0d4
+    Gepetto_WorkerBee_Intents_5380283b --> Gepetto_WorkerBee_Types_2227d578
+    Gepetto_Gateway_Tests_Integration_6b22e506 --> Gepetto_Gateway_Observability_Health_0e05c0d4
+    Gepetto_Gateway_Adapters_WorkerBee_5f84aef2 --> Gepetto_WorkerBee_Core_f563dd98
+    Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Generate_417abe6f
+    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Generate_417abe6f
+    Gepetto_Security_Gateway_Redaction_ad9fa784 --> Gepetto_Security_Gateway_Policy_8e8ca6d5
+    Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Intents_5380283b
+    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Intents_5380283b
+    Gepetto_Security_Gateway_Budget_c7a7e26c --> Gepetto_Security_Gateway_Policy_8e8ca6d5
+    Gepetto_WorkerBee_Adapters_Cordis_8bbdd689 --> Gepetto_WorkerBee_Types_2227d578
+    Gepetto_Gateway_API_3e6e1d12 --> Gepetto_Gateway_Config_19c97afb
+    Gepetto_WorkerBee_Tests_Core_ff9b0b22 --> Gepetto_WorkerBee_Core_f563dd98
+    Gepetto_Start_Launcher_f843aa45 --> Gepetto_System_SecurityGateway_d2bdb621
+    CORDIS_Tests_16f304be --> CORDIS_Tests_Utils_0b8a7e5f
+    Gepetto_WorkerBee_Core_f563dd98 --> Gepetto_WorkerBee_Types_2227d578
+    Gepetto_Gateway_API_3e6e1d12 --> Gepetto_Gateway_Auth_Replay_69051142
+    Gepetto_WorkerBee_Tests_CoreLogic_8b6b83fb --> Gepetto_WorkerBee_Types_2227d578
 
     classDef presentation fill:#E3F2FD,stroke:#1976D2,stroke-width:2px
     classDef orchestration fill:#E8F5E9,stroke:#388E3C,stroke-width:2px
