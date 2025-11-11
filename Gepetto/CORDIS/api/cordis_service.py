@@ -13,6 +13,10 @@ from datetime import datetime
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'planner'))
 from query_orchestrator import handle_query
 
+# Add src to path for trust_log_writer
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
+from trust_log_writer import TrustLogWriter
+
 # Setup logging
 log_dir = os.path.join(os.path.dirname(__file__), '..', 'data', 'logs')
 os.makedirs(log_dir, exist_ok=True)
@@ -30,6 +34,9 @@ logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
 CORS(app)
+
+# Initialize trust log writer
+writer = TrustLogWriter()
 
 @app.route('/health', methods=['GET'])
 def health():
@@ -135,6 +142,40 @@ def stats():
             "status": "error",
             "error": str(e)
         }), 500
+
+@app.route('/trust_log', methods=['POST'])
+def write_trust_log():
+    """Write audit entry to trust_log (idempotent).
+    
+    Accepts JSON: {request_id, client_id, trust_level, worker, status, duration_ms, task_id?, error_code?}
+    Returns: 200 on success/duplicate, 500 on DB error
+    """
+    data = request.get_json(silent=True) or {}
+    
+    # Minimal validation (Gateway pre-validated)
+    required = ["request_id", "client_id", "trust_level", "worker", "status", "duration_ms"]
+    missing = [k for k in required if k not in data]
+    if missing:
+        logger.warning(f"trust_log missing fields: {missing}")
+        # For MVP: Accept anyway, log warning
+    
+    ok = writer.write(
+        request_id=str(data.get("request_id", "")),
+        task_id=data.get("task_id"),
+        client_id=str(data.get("client_id", "unknown")),
+        trust_level=int(data.get("trust_level", 0)),
+        worker=str(data.get("worker", "unknown")),
+        status=str(data.get("status", "unknown")),
+        duration_ms=int(data.get("duration_ms", 0)),
+        error_code=data.get("error_code")
+    )
+    
+    if not ok:
+        logger.error(f"Database error writing trust_log for {data.get('request_id')}")
+        return jsonify({"status": "DATABASE_ERROR"}), 500
+    
+    return jsonify({"status": "ok", "request_id": data.get("request_id")}), 200
+
 
 if __name__ == '__main__':
     logger.info("Starting CORDIS API Service (Phase 2)...")
