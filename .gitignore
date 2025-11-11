@@ -55,6 +55,7 @@ CORDIS/data/*.sqlite
 CORDIS/data/*.backup
 CORDIS/data/logs/
 CORDIS/data/sources/*.txt
+Gepetto/CORDIS/data/snapshots/
 
 # ============================================
 # Cache & Temp

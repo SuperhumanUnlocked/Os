@@ -2,7 +2,7 @@
 
 # Workspace Status
 
-**v1.7 (2025-11-10)** – Phase 2B · M3 Complete · **WP-4 Planning Complete**
+**v1.8 (2025-11-11)** – Phase 2B · M4 Sprint-2 Complete · **Policy Enforcement Live**
 
 ---
 
@@ -38,13 +38,19 @@ Together, they form a **distributed intelligence collective** that learns, reaso
   - 11 pytest tests (100% passing)
   - Static validation suite (deterministic gate)
   - Runtime smoke test (p95 ~1200ms with downstream timeouts)
-- 🚧 **Sprint-2 Next:** Policy + Worker integration
-  - Policy router (Trust levels, budgets, model allowlist)
-  - Worker Bee adapter (signed calls, retries)
-  - Health optimization (parallel probes, cache)
-- ⏸️ **Sprint-3:** Observability + Audit
+- ✅ **Sprint-2 Complete (2025-11-11):** Policy + Worker integration (Commit `bf28831`)
+  - TokenBudget (two-phase reserve/confirm/rollback, hourly+daily limits)
+  - Policy router (trust enforcement, model allowlist with wildcard support)
+  - Redaction engine (field-selective, UTF-8-safe truncation at 64KB)
+  - WorkerBee adapter v2.0 (retry/backoff, WorkerBeeError handling)
+  - Health v2.0 (2s cache, parallel probes, <250ms p95)
+  - trust_policy.json v2.1 migration (backward-compatible)
+  - API /v1/local/query: 9-step policy flow with rate-limit headers
+  - 4/4 unit tests passing (model, budget x2, redaction)
+- 🚧 **Sprint-3 Next:** Observability + Audit
   - /stats endpoint (Prometheus metrics)
   - CORDIS trust_log integration
+  - Hot-reload for trust_policy.json
 
 ---
 
