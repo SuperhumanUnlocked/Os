@@ -1,3 +1,4 @@
+"""
 ---
 Header_Standard: "V1.4"
 Title: "Redaction Engine - Field-Selective with Soft-Cap"
@@ -17,6 +18,8 @@ Visibility: "Visible"
 Calls: ["Gepetto.Security.Gateway.Policy"]
 DependsOn: []
 ---
+"""
+
 """Field-selective redaction engine with soft-cap handling.
 
 Provides:
@@ -78,6 +81,28 @@ def load_patterns(patterns_dict: Dict) -> List[Dict]:
     return compiled
 
 
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    """Truncate string to max_bytes on UTF-8 boundary.
+    
+    Args:
+        text: Input string
+        max_bytes: Maximum bytes allowed
+        
+    Returns:
+        Truncated string (safe UTF-8)
+    """
+    encoded = text.encode('utf-8')
+    if len(encoded) <= max_bytes:
+        return text
+    
+    # Backtrack to avoid splitting UTF-8 code point
+    cut = max_bytes
+    while cut > 0 and (encoded[cut] & 0b11000000) == 0b10000000:
+        cut -= 1
+    
+    return encoded[:cut].decode('utf-8', errors='ignore')
+
+
 def redact_payload(
     payload: Dict,
     patterns: List[Dict],
@@ -119,6 +144,8 @@ def redact_payload(
     
     result = payload.copy()
     redacted_fields = []
+    truncated_fields = []
+    truncated_bytes = {}
     
     # Determine redaction strategy
     if payload_size > soft_cap_bytes:
@@ -134,11 +161,22 @@ def redact_payload(
     for field in active_fields:
         if field in result and isinstance(result[field], str):
             original = result[field]
+            
+            # Step 1: Apply regex patterns
             redacted = _apply_patterns(original, patterns)
             
             if redacted != original:
-                result[field] = redacted
                 redacted_fields.append(field)
+            
+            # Step 2: Per-field truncation
+            field_bytes = len(redacted.encode('utf-8'))
+            if field_bytes > soft_cap_bytes:
+                truncated = _truncate_utf8(redacted, soft_cap_bytes)
+                truncated_fields.append(field)
+                truncated_bytes[field] = field_bytes - len(truncated.encode('utf-8'))
+                result[field] = truncated
+            else:
+                result[field] = redacted
     
     # Handle nested fields (e.g., "sources" as list of dicts)
     if "sources" in active_fields and "sources" in result:
@@ -155,8 +193,10 @@ def redact_payload(
                                     redacted_fields.append("sources")
     
     metadata = {
-        "status": status if redacted_fields else "none",
+        "status": status if redacted_fields or truncated_fields else "none",
         "redacted_fields": redacted_fields,
+        "truncated_fields": truncated_fields,
+        "truncated_bytes": truncated_bytes,
         "payload_size_bytes": payload_size
     }
     

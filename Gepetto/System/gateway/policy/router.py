@@ -1,3 +1,4 @@
+"""
 ---
 Header_Standard: "V1.4"
 Title: "Policy Router - Trust Enforcement & Model Allowlist"
@@ -17,6 +18,8 @@ Visibility: "Visible"
 Calls: ["Gepetto.Security.Gateway.Policy"]
 DependsOn: []
 ---
+"""
+
 """Policy router for trust enforcement and model allowlist.
 
 Provides:
@@ -142,6 +145,10 @@ def allowed_model(
     # Empty list = deny all
     if not allowed_models_list:
         return False
+    
+    # Wildcard support: "*" allows all models
+    if "*" in allowed_models_list:
+        return True
     
     return model in allowed_models_list
 
