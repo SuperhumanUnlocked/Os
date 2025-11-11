@@ -1,0 +1,150 @@
+{
+  "version": "2.1",
+  "description": "Sprint-2: Added hourly limits, model allowlists, field-level redaction config. Backward-compatible with v2.0 via fallbacks.",
+  
+  "trust_levels": {
+    "1": {
+      "name": "Restricted",
+      "local_actions": {
+        "auto_approve": [],
+        "require_confirmation": ["file_write", "network_request", "install_package", "delete_file"]
+      },
+      "cordis": { "mode": "rag-lite", "top_k": 2 },
+      "llm": {
+        "escalation_allowed": false,
+        "redaction_enabled": true,
+        "max_response_time_ms": 30000,
+        "max_concurrent_requests": 2,
+        "rate_limit_per_minute": 30
+      }
+    },
+    "2": {
+      "name": "Guarded",
+      "local_actions": {
+        "auto_approve": ["read_file"],
+        "require_confirmation": ["file_write", "web_access", "system_command"]
+      },
+      "cordis": { "mode": "rag-lite", "top_k": 2 },
+      "llm": {
+        "escalation_allowed": false,
+        "redaction_enabled": true,
+        "max_response_time_ms": 45000,
+        "max_concurrent_requests": 2,
+        "rate_limit_per_minute": 45
+      }
+    },
+    "3": {
+      "name": "Standard",
+      "local_actions": {
+        "auto_approve": ["read_file", "list_directory"],
+        "require_confirmation": ["file_write", "web_access"]
+      },
+      "cordis": { "mode": "rag-lite", "top_k": 3 },
+      "llm": {
+        "escalation_allowed": true,
+        "redaction_enabled": true,
+        "max_response_time_ms": 60000,
+        "max_concurrent_requests": 3,
+        "rate_limit_per_minute": 60
+      }
+    },
+    "4": {
+      "name": "Power",
+      "local_actions": {
+        "auto_approve": ["read_file", "list_directory", "chat_ollama"],
+        "require_confirmation": ["file_write"]
+      },
+      "cordis": { "mode": "rag-lite", "top_k": 5 },
+      "llm": {
+        "escalation_allowed": true,
+        "redaction_enabled": true,
+        "max_response_time_ms": 90000,
+        "max_concurrent_requests": 4,
+        "rate_limit_per_minute": 90
+      }
+    },
+    "5": {
+      "name": "Admin",
+      "local_actions": {
+        "auto_approve": ["*"],
+        "require_confirmation": []
+      },
+      "cordis": { "mode": "rag-strict", "top_k": 5 },
+      "llm": {
+        "escalation_allowed": true,
+        "redaction_enabled": false,
+        "max_response_time_ms": 120000,
+        "max_concurrent_requests": 8,
+        "rate_limit_per_minute": 120
+      }
+    }
+  },
+
+  "defaults": {
+    "hourly_token_limit_by_level": {
+      "1": 500,
+      "2": 500,
+      "3": 1000,
+      "4": 1500,
+      "5": 1500
+    },
+    "daily_token_limit_by_level": {
+      "1": 8000,
+      "2": 12000,
+      "3": 24000,
+      "4": 48000,
+      "5": 96000
+    },
+    "max_tokens_per_request_by_level": {
+      "1": 1000,
+      "2": 2000,
+      "3": 4000,
+      "4": 6000,
+      "5": 8000
+    },
+    "redaction": {
+      "enabled": true,
+      "fields": ["prompt", "system", "response", "sources", "context", "history", "metadata"],
+      "soft_cap_bytes": 65536,
+      "truncate_at_bytes": 262144,
+      "patterns_file": "config/redaction_patterns.json"
+    }
+  },
+
+  "external_clients": {
+    "claude": {
+      "trust_level": 3,
+      "hmac_secret_env": "GATEWAY_HMAC_SECRET_CLAUDE",
+      "api_key_env": "CLAUDE_API_KEY",
+      "api_key_hash": "sha256:1c9696c77cad2229e8e438807ba2d893341e300ad8a249de2fa825d851d124fb",
+      
+      "hourly_token_limit": 4000,
+      "daily_budget_tokens": 100000,
+      "max_tokens_per_request": 4000,
+      
+      "allowed_models": [
+        "qwen2.5:7b-instruct",
+        "qwen2.5:3b-instruct",
+        "llama3.1:8b-instruct"
+      ],
+      "redaction_enabled": true,
+      "escalation_allowed": true
+    },
+    "chatgpt": {
+      "trust_level": 3,
+      "hmac_secret_env": "GATEWAY_HMAC_SECRET_CHATGPT",
+      "api_key_env": "CHATGPT_API_KEY",
+      "api_key_hash": "sha256:1c9696c77cad2229e8e438807ba2d893341e300ad8a249de2fa825d851d124fb",
+      
+      "hourly_token_limit": 3000,
+      "daily_budget_tokens": 80000,
+      "max_tokens_per_request": 3000,
+      
+      "allowed_models": [
+        "qwen2.5:7b-instruct"
+      ],
+      "redaction_enabled": true,
+      "escalation_allowed": false
+    }
+  }
+}
