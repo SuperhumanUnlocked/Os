@@ -1,3 +1,4 @@
+"""
 ---
 Header_Standard: "V1.4"
 Title: "Two-Phase Token Budget Manager"
@@ -17,6 +18,8 @@ Visibility: "Visible"
 Calls: ["Gepetto.Security.Gateway.Policy"]
 DependsOn: []
 ---
+"""
+
 """Two-phase token budget manager with hourly and daily limits.
 
 Provides race-safe budget tracking with:
@@ -319,3 +322,37 @@ class TokenBudget:
             meta["suggestion"] = "Reduce prompt length or wait for limit reset."
         
         return meta
+    
+    def get_usage(self, client_id: str) -> Dict[str, int]:
+        """Get current usage for client (for rate-limit headers).
+        
+        Returns dict with: hourly_limit, hourly_used, hourly_remaining,
+                           daily_limit, daily_used, daily_remaining
+        
+        This is a synchronous helper for generating X-RateLimit-* headers
+        in successful responses. Unlike reserve(), this doesn't modify state.
+        
+        Args:
+            client_id: Client identifier
+            
+        Returns:
+            Dict with 6 keys: hourly_limit, hourly_used, hourly_remaining,
+                              daily_limit, daily_used, daily_remaining
+        """
+        hourly_key = self._current_hourly_key(client_id)
+        daily_key = self._current_daily_key(client_id)
+        
+        hourly_used = self._hourly_windows.get(hourly_key, 0)
+        daily_used = self._daily_windows.get(daily_key, 0)
+        
+        hourly_limit = self._limit_for(client_id, "hourly")
+        daily_limit = self._limit_for(client_id, "daily")
+        
+        return {
+            "hourly_limit": hourly_limit,
+            "hourly_used": hourly_used,
+            "hourly_remaining": max(0, hourly_limit - hourly_used),
+            "daily_limit": daily_limit,
+            "daily_used": daily_used,
+            "daily_remaining": max(0, daily_limit - daily_used)
+        }

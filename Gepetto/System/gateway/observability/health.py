@@ -1,3 +1,4 @@
+"""
 ---
 Header_Standard: "V1.4"
 Title: "Gateway Health Check with Cache and Parallel Probes"
@@ -17,6 +18,8 @@ Visibility: "Visible"
 Calls: []
 DependsOn: ["pip:httpx@0.25.0"]
 ---
+"""
+
 """Gateway health check with caching and parallel probes.
 
 Provides:

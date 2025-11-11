@@ -1,3 +1,4 @@
+"""
 ---
 Header_Standard: "V1.4"
 Title: "Policy Module - Config Loader & Fallbacks"
@@ -17,6 +18,8 @@ Visibility: "Visible"
 Calls: []
 DependsOn: ["pip:pydantic"]
 ---
+"""
+
 """Policy configuration loader with backward-compatible fallbacks.
 
 Loads trust_policy.json v2.1 and redaction_patterns.json.

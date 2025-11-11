@@ -1,3 +1,4 @@
+"""
 ---
 Header_Standard: "V1.4"
 Title: "Worker Bee Client Adapter with Retry"
@@ -17,6 +18,8 @@ Visibility: "Visible"
 Calls: ["Gepetto.WorkerBee.Core"]
 DependsOn: ["pip:httpx@0.25.0"]
 ---
+"""
+
 """Worker Bee client adapter with HMAC authentication and retry logic.
 
 Provides:
