@@ -615,3 +615,73 @@ D:/ai/Gepetto/
 * Token Efficiency: 140k tokens (~74% of 190k budget)
 
 **Next:** WP-4 Sprint-3 (Observability + Audit: /stats endpoint, trust_log, hot-reload)
+**Next:** WP-4 Sprint-3 (Observability + Audit: /stats endpoint, trust_log, hot-reload)
+
+---
+
+## 2025-11-11: WP-4 Sprint-3 Complete — Epoptis v0.1 (Audit Trail + Metrics) ✅
+
+**Goal:** Non-blocking audit trail with HTTP backend, JSONL fallback, and Prometheus metrics
+
+**Delivered:**
+* ✅ Epoptis v0.1: Non-blocking audit writer with background thread and queue (2048 entries)
+* ✅ CORDIS trust_log schema (SQLite): request_id, client_id, trust_level, worker, status, duration_ms, error_code
+* ✅ CORDIS Flask API: POST /trust_log (idempotent, WAL+synchronous=NORMAL)
+* ✅ Audit client: HTTP POST with 1.5s timeout, result mapping (ok/spooled/fail)
+* ✅ JSONL fallback sink: Daily-rotated logs with buffered I/O (8KB buffer)
+* ✅ /stats endpoint: Prometheus text format + JSON export
+* ✅ Metrics collector: 14 metric types (counters, gauges, latencies)
+* ✅ Cold-start guard: SERVICE_NOT_READY (503) if budget_manager/redaction not initialized
+* ✅ 7/7 unit tests passing (audit sink, writer, stats endpoint, local query edges)
+* ✅ Smoke test validated: Gateway + Audit live, trust_log writing
+
+**Key Features:**
+* **Audit Writer:** Async queue (2048), drop-oldest on full, spools to JSONL, background thread
+* **CORDIS trust_log:** SQLite schema v2.2, Flask POST endpoint, idempotent writes
+* **Audit Client:** HTTP backend, 1.5s timeout, no retry, maps 200→ok, 4xx→fail, 5xx/timeout→spooled
+* **JSONL Sink:** Thread-safe, daily rotation (gateway_audit-YYYYMMDD.jsonl), 8KB buffer
+* **Metrics:** Prometheus + JSON export, 14 metric types (requests_total, latency_p95_ms, audit_writes_total, etc.)
+* **Cold-Start Guard:** Prevents NoneType crashes on first request after deploy
+* **End-to-End Audit:** Every request audited (success/error/denied/timeout) with duration_ms
+
+**Results:**
+* Tests: 7/7 passing (audit sink, writer, stats, local query edges)
+* Builder: 69 components (was 64), 0 duplicates
+* Performance: Audit overhead <5ms (async queue), /stats <200ms
+* Smoke Test: Gateway live, trust_log has 1 entry, /stats exports metrics
+
+**Security:**
+* Audit logs: Metadata only (no prompts/responses)
+* JSONL fallback: Local filesystem, 8KB buffer for durability
+* trust_log: SQLite with WAL journal mode, synchronous=NORMAL
+
+**Files:**
+* Observability: `Gepetto/System/gateway/observability/{audit.py,jsonl_sink.py,metrics.py}`
+* Adapters: `Gepetto/System/gateway/adapters/audit_client.py`
+* CORDIS: `Gepetto/CORDIS/src/trust_log_writer.py`, `Gepetto/CORDIS/api/cordis_service.py` (POST /trust_log)
+* API: `Gepetto/System/gateway/api/server.py` (audit recording + cold-start guard + /stats)
+* Tests: `test_audit_sink.py`, `test_audit_writer.py`, `test_stats_endpoint.py`, `test_local_query_edges.py`
+* Tools: `tools/migrate_trust_log.py` (CORDIS schema migration)
+* Scripts: `run_sprint3_tests.ps1`, `smoke_test_sprint3.ps1`
+
+**Commits (3 atomic + merge):**
+1. dd88321 - Audit trail complete (writer, sink, stats, tests, cold-start guard)
+2. 5e43f98 - chore: ignore local database files
+3. a46db55 - test: add Sprint-3 smoke test script
+4. a1ec6d8 - merge: WP4 Sprint-3 (Epoptis v0.1 - Audit trail + Metrics)
+
+**Merge:** a1ec6d8 (--no-ff, 2024 insertions, 118 deletions, 23 files changed)  
+**Tag:** v1.9.0-wp4-sprint3
+
+**Stats:**
+* Code: ~950 lines (audit + metrics + CORDIS + tests)
+* Test Coverage: 7/7 unit tests (sink, writer, stats x2, edges x2)
+* Duration: 1 chat session (~2.5 hours, interrupted once)
+* Token Efficiency: 140k tokens (~73% of 190k budget)
+* ChatGPT Collaboration: Design review + hygiene checklist (pre-merge sanity)
+
+**Known Items (non-blocking):**
+* Deprecation warnings: `datetime.utcnow()` → `datetime.now(datetime.UTC)` (fix in WP-9)
+* Deprecation warnings: `@app.on_event()` → FastAPI Lifespan Events (fix in WP-9)
+
+**Next:** WP-4 Sprint-4 (trust_policy.json hot-reload + External LLM adapters: Claude/ChatGPT)

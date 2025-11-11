@@ -2,7 +2,7 @@
 
 # Workspace Status
 
-**v1.8 (2025-11-11)** – Phase 2B · M4 Sprint-2 Complete · **Policy Enforcement Live**
+**v1.9 (2025-11-11)** – Phase 2B · M4 Sprint-3 Complete · **Epoptis v0.1 Live**
 
 ---
 
@@ -38,19 +38,25 @@ Together, they form a **distributed intelligence collective** that learns, reaso
   - 11 pytest tests (100% passing)
   - Static validation suite (deterministic gate)
   - Runtime smoke test (p95 ~1200ms with downstream timeouts)
-- ✅ **Sprint-2 Complete (2025-11-11):** Policy + Worker integration (Commit `bf28831`)
+- ✅ **Sprint-2 Complete (2025-11-11):** Policy + Worker integration
   - TokenBudget (two-phase reserve/confirm/rollback, hourly+daily limits)
   - Policy router (trust enforcement, model allowlist with wildcard support)
   - Redaction engine (field-selective, UTF-8-safe truncation at 64KB)
   - WorkerBee adapter v2.0 (retry/backoff, WorkerBeeError handling)
   - Health v2.0 (2s cache, parallel probes, <250ms p95)
   - trust_policy.json v2.1 migration (backward-compatible)
-  - API /v1/local/query: 9-step policy flow with rate-limit headers
   - 4/4 unit tests passing (model, budget x2, redaction)
-- 🚧 **Sprint-3 Next:** Observability + Audit
-  - /stats endpoint (Prometheus metrics)
-  - CORDIS trust_log integration
-  - Hot-reload for trust_policy.json
+- ✅ **Sprint-3 Complete (2025-11-11):** Observability + Audit (Tag `v1.9.0-wp4-sprint3`)
+  - Epoptis v0.1: Non-blocking audit writer with queue (2048 entries)
+  - CORDIS trust_log schema + Flask POST endpoint
+  - /stats endpoint (Prometheus text + JSON format)
+  - Audit client with HTTP backend + JSONL fallback
+  - Cold-start guard (SERVICE_NOT_READY protection)
+  - 7/7 unit tests passing (audit sink, writer, stats, edges)
+  - Smoke test validated (Gateway + Audit live)
+- ⏸️ **Sprint-4 Next:** Hot-reload + External LLM Adapters
+  - trust_policy.json hot-reload (5s mtime check)
+  - Claude/ChatGPT adapters with retry/backoff
 
 ---
 
@@ -61,7 +67,7 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 | M1: Foundation Ready | ✅ | 0–1 |
 | M2: Knowledge Base Populated | ✅ | 2 |
 | M3: Local Intelligence | ✅ | 3 |
-| **M4: Gateway Governance** | **🚧 In Progress** | **4–6.5** |
+| **M4: Gateway Governance** | **🚧 Sprint 3/4 Done** | **4–6.5** |
 | M5: Production Ready | ⏸️ | 7–9 |
 
 ---
@@ -105,7 +111,7 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 | 1 | CORDIS Schema & Search | ✅ | FTS5 + triggers |
 | 2 | Ingestion CLI & Snippets | ✅ | 56 sources |
 | 3 | Worker Bee Core | ✅ | M3 complete |
-| **4** | **Gateway Core (3 Sprints)** | **🚧** | **Sprint-1 ✅ Complete (2025-11-10)** |
+| **4** | **Gateway Core (4 Sprints)** | **🚧** | **Sprint-3 ✅ Complete (2025-11-11)** |
 | 5 | External LLM Adapters | ⏸️ | Claude/ChatGPT mit Retries/Backoff |
 | 6 | E³ Cross-Validation | ⏸️ | Multi-Model Loops |
 | 6.5 | Trust-Policy Hot-Reload | ⏸️ | Live Config Reload |
@@ -127,8 +133,9 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 | Ollama Engine | 28 GB | ✅ (qwen2.5:32b) |
 | Worker Bee Core | v1.0.0 | ✅ |
 | Builder | v1.1.0 | ✅ (57 components) |
-| Gateway API | Port 8082 | ✅ Sprint-1 complete (v1.7.0) |
-| CORDIS trust_log | Schema 2.2 | ⏸️ Sprint 3 |
+| Gateway API | Port 8082 | ✅ Sprint-3 complete (v1.9.0) |
+| CORDIS trust_log | Schema 2.2 | ✅ Live (Epoptis v0.1) |
+| Audit Writer | Epoptis v0.1 | ✅ Queue + JSONL fallback |
 
 ---
 
@@ -137,6 +144,8 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 **M2 Complete:** 2025-11-04  
 **M3 Complete:** 2025-11-09  
 **WP-4 Sprint-1 Complete:** 2025-11-10 (v1.7.0-wp4-sprint1)  
-**Current Focus:** WP-4 Sprint-2 (Policy + Worker)
+**WP-4 Sprint-2 Complete:** 2025-11-11 (v1.8.0-wp4-sprint2)  
+**WP-4 Sprint-3 Complete:** 2025-11-11 (v1.9.0-wp4-sprint3)  
+**Current Focus:** WP-4 Sprint-4 (Hot-reload + External Adapters)
 
 ---
