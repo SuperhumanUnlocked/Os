@@ -1,26 +1,21 @@
 {
   "summary": {
-    "components_count": 64,
+    "components_count": 67,
     "signals_count": 0,
-    "relationships_count": 41,
+    "relationships_count": 42,
     "skipped_count": 0
   },
   "skipped": [],
   "debug": {
     "found_blocks": {
-      "fenced": 21,
-      "docstring": 17,
+      "fenced": 24,
+      "docstring": 19,
       "comment": 20,
       "comment_expanded": 38
     },
     "files_with_header_keyword_but_unparsed": [],
     "meta_yaml_loaded": 2,
-    "duplicate_components": {
-      "Gepetto.Gateway.Tests": [
-        "System\\gateway\\tests\\test_integration_sprint2.py",
-        "System\\gateway\\tests\\test_policy.py"
-      ]
-    }
+    "duplicate_components": {}
   },
   "outputs": {
     "structurizr_dsl": "docs\\architecture\\structurizr.dsl",
