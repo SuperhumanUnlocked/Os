@@ -26,20 +26,18 @@ Provides:
 - Trust level validation
 - Model allowlist checking
 - Policy-based routing decisions
+- PolicyRef integration (hot-reload ready)
 
 Example:
-    from policy import load_policy
     from policy.router import enforce_trust, allowed_model
     
-    policy = load_policy()
-    
-    # Check trust level
-    ok, error_code = enforce_trust(request, "claude", 3, policy)
+    # Check trust level (reads from PolicyRef)
+    ok, error_code = enforce_trust(request, "claude", 3)
     if not ok:
         return JSONResponse({"error": error_code}, status_code=403)
     
-    # Check model allowlist
-    if not allowed_model("qwen2.5:32b", policy, "claude", 3):
+    # Check model allowlist (reads from PolicyRef)
+    if not allowed_model("qwen2.5:32b", "claude", 3):
         return JSONResponse({"error": "MODEL_BLOCKED"}, status_code=403)
 """
 
@@ -53,10 +51,9 @@ __all__ = ["enforce_trust", "allowed_model", "check_escalation"]
 def enforce_trust(
     request: Dict,
     client_id: str,
-    trust_level: int,
-    policy: Dict
+    trust_level: int
 ) -> Tuple[bool, str]:
-    """Enforce trust level policies on request.
+    """Enforce trust level policies on request (PolicyRef-backed).
     
     Validates that the request is allowed based on client's trust level
     and policy settings. Checks escalation permissions if requested.
@@ -65,7 +62,6 @@ def enforce_trust(
         request: Request payload dict (may contain "escalate": true)
         client_id: Client identifier
         trust_level: Client's trust level (1-5)
-        policy: Loaded policy dict
         
     Returns:
         (allowed, error_code)
@@ -74,12 +70,15 @@ def enforce_trust(
         - "ESCALATION_NOT_ALLOWED" - Escalation requested but not permitted
         - "POLICY_VIOLATION" - Generic policy violation
     """
+    from .helpers import get_active_policy
+    
     # Check minimum trust level (currently all levels allowed for local queries)
     if trust_level < 1 or trust_level > 5:
         return False, "TRUST_LEVEL_TOO_LOW"
     
     # Check escalation permission if requested
     if request.get("escalate", False):
+        policy = get_active_policy()
         escalation_ok = check_escalation(client_id, trust_level, policy)
         if not escalation_ok:
             return False, "ESCALATION_NOT_ALLOWED"
@@ -113,18 +112,16 @@ def check_escalation(client_id: str, trust_level: int, policy: Dict) -> bool:
 
 def allowed_model(
     model: str,
-    policy: Dict,
     client_id: str,
     trust_level: int
 ) -> bool:
-    """Check if model is allowed for client.
+    """Check if model is allowed for client (PolicyRef-backed).
     
     Models are whitelisted per client in trust_policy.json.
     Empty allowlist means no models allowed.
     
     Args:
         model: Model name (e.g., "qwen2.5:7b-instruct")
-        policy: Loaded policy dict
         client_id: Client identifier
         trust_level: Client's trust level (unused, kept for future extensions)
         
@@ -132,14 +129,15 @@ def allowed_model(
         True if model allowed, False otherwise
         
     Example:
-        >>> policy = {"external_clients": {"claude": {"allowed_models": ["qwen2.5:7b-instruct"]}}}
-        >>> allowed_model("qwen2.5:7b-instruct", policy, "claude", 3)
+        >>> allowed_model("qwen2.5:7b-instruct", "claude", 3)
         True
-        >>> allowed_model("qwen2.5:32b", policy, "claude", 3)
+        >>> allowed_model("qwen2.5:32b", "claude", 3)
         False
     """
     from . import get_allowed_models
+    from .helpers import get_active_policy
     
+    policy = get_active_policy()
     allowed_models_list = get_allowed_models(policy, client_id)
     
     # Empty list = deny all
@@ -153,15 +151,17 @@ def allowed_model(
     return model in allowed_models_list
 
 
-def get_model_allowlist(policy: Dict, client_id: str) -> List[str]:
-    """Get full allowlist for client (for error messages).
+def get_model_allowlist(client_id: str) -> List[str]:
+    """Get full allowlist for client (for error messages) from PolicyRef.
     
     Args:
-        policy: Loaded policy dict
         client_id: Client identifier
         
     Returns:
         List of allowed model names
     """
     from . import get_allowed_models
+    from .helpers import get_active_policy
+    
+    policy = get_active_policy()
     return get_allowed_models(policy, client_id)

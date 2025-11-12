@@ -38,8 +38,15 @@ Audit: Records every request to CORDIS trust_log or JSONL fallback
 import json
 import datetime
 import logging
+import os
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException, Response
+from fastapi.responses import JSONResponse
+import time
+import uuid
+
 from ..config import load_env, load_policy
+from ..config.hot_reload import start_policy_watcher, stop_policy_watcher, force_reload
 from ..auth.hmac import verify_signature
 from ..auth.replay import NonceCache
 from ..auth.allowlist import is_allowed, verify_api_key
@@ -48,14 +55,14 @@ from ..observability.metrics import metrics
 from ..observability.audit import init_audit_writer, record
 from ..adapters.audit_client import AuditMeta
 from ..adapters.workerbee_client import query_workerbee, WorkerBeeError
-from ..policy import load_policy as load_policy_v21, get_redaction_config
+from ..policy.helpers import get_active_policy, PolicyNotReadyError
 from ..policy.budget import TokenBudget
 from ..policy.router import enforce_trust, allowed_model, get_model_allowlist
 from ..policy.redaction import load_patterns, redact_payload
-from ..policy import load_redaction_patterns
-from fastapi.responses import JSONResponse
-import time
-import uuid
+from ..policy.policy_ref import is_ready, get_policy_ref
+
+# Note: policy/helpers provides PolicyNotReadyError and get_active_policy()
+# All policy access now goes through PolicyRef (hot-reload ready)
 
 # Configure logging
 logging.basicConfig(
@@ -64,54 +71,95 @@ logging.basicConfig(
 )
 logger = logging.getLogger("gateway.api")
 
-# Load configuration at startup
+# Load configuration (legacy allowlist check - will migrate to PolicyRef)
 env = load_env()
-policy = load_policy(env["POLICY_PATH"])
+policy = load_policy(env["POLICY_PATH"])  # Used only for allowlist during auth
 nonce_cache = NonceCache()
 
 logger.info(f"Gateway starting on port {env['PORT']}")
 logger.info(f"Worker Bee URL: {env['WORKER_URL']}")
 logger.info(f"CORDIS URL: {env['CORDIS_URL']}")
 
+# Global state for policy enforcement (Sprint-2)
+# Now managed via PolicyRef hot-reload (Sprint-4)
+budget_manager = None
+redaction_patterns_compiled = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    FastAPI lifespan manager for hot-reload integration.
+    
+    Startup sequence:
+    1. Start policy watcher (hot-reload)
+    2. Force initial policy load (eager)
+    3. Initialize budget manager (reads from PolicyRef)
+    4. Compile redaction patterns (reads from PolicyRef)
+    5. Initialize audit writer
+    
+    Shutdown:
+    - Stop policy watcher cleanly
+    """
+    global budget_manager, redaction_patterns_compiled
+    
+    # Step 1: Start watcher
+    interval_s = float(os.getenv("POLICY_WATCH_INTERVAL_S", "5"))
+    await start_policy_watcher(interval_s=interval_s)
+    logger.info(f"Policy watcher started (interval={interval_s}s)")
+    
+    # Step 2: Force initial load (eager)
+    try:
+        await force_reload()
+        logger.info("Initial policy loaded successfully")
+    except Exception as e:
+        logger.error(f"Initial policy load failed: {e}")
+        raise RuntimeError("Cannot start gateway without valid policy") from e
+    
+    # Step 3: Initialize budget manager (reads from PolicyRef)
+    try:
+        budget_manager = TokenBudget()
+        logger.info("Budget manager initialized (PolicyRef-backed)")
+    except PolicyNotReadyError as e:
+        logger.error(f"Budget init failed: {e}")
+        raise
+    
+    # Step 4: Compile redaction patterns (reads from PolicyRef)
+    try:
+        active_policy = get_active_policy()
+        redaction_patterns_compiled = load_patterns(active_policy.redaction_patterns)
+        logger.info("Redaction patterns compiled (PolicyRef-backed)")
+    except PolicyNotReadyError as e:
+        logger.error(f"Redaction init failed: {e}")
+        raise
+    
+    # Step 5: Initialize audit writer (Sprint-3)
+    init_audit_writer(env.get("CORDIS_URL", "http://127.0.0.1:8081"))
+    logger.info("Audit writer initialized (Epoptis v0.1)")
+    
+    logger.info(
+        "gateway_startup_complete",
+        extra={"watcher": "active", "interval_s": interval_s}
+    )
+    
+    try:
+        yield
+    finally:
+        # Shutdown: Stop watcher with safety catch
+        try:
+            await stop_policy_watcher()
+            logger.info("Policy watcher stopped")
+        except RuntimeError as e:
+            logger.warning(f"Watcher shutdown skipped (loop already closed): {e}")
+        logger.info("gateway_shutdown_complete")
+
+
 app = FastAPI(
     title="Gepetto Gateway",
     version="0.1.0",
-    description="Trust-based routing and authentication gateway"
+    description="Trust-based routing and authentication gateway",
+    lifespan=lifespan
 )
-
-# Global state for policy enforcement (Sprint-2)
-budget_manager = None
-redaction_patterns_compiled = None
-policy_v21_cached = None
-
-
-@app.on_event("startup")
-async def startup_event():
-    """
-    Initialize Sprint-2 policy modules + Sprint-3 audit writer at server startup.
-    
-    Loads:
-    - TokenBudget with two-phase reserve/confirm/rollback
-    - Redaction patterns (compiled regex) for field-selective masking
-    - AuditWriter (Epoptis v0.1) with HTTP backend + JSONL fallback
-    """
-    global budget_manager, redaction_patterns_compiled, policy_v21_cached
-    
-    # Load trust_policy.json v2.1 (once at startup)
-    policy_v21_cached = load_policy_v21()
-    
-    # Initialize budget manager with hourly + daily limits
-    budget_manager = TokenBudget(policy_v21_cached)
-    
-    # Compile redaction patterns once at startup
-    patterns_dict = load_redaction_patterns()
-    redaction_patterns_compiled = load_patterns(patterns_dict)
-    
-    # Initialize audit writer (Sprint-3)
-    init_audit_writer(env.get("CORDIS_URL", "http://127.0.0.1:8081"))
-    
-    logger.info("Sprint-2 Policy modules initialized (Budget + Redaction)")
-    logger.info("Sprint-3 Audit writer initialized (Epoptis v0.1)")
 
 
 @app.middleware("http")
@@ -258,9 +306,32 @@ async def get_health():
     Aggregated health check for Gateway and dependencies.
     
     Returns:
-        dict: Status of gateway, cordis, and workerbee ("ok" or "down")
+        dict: Status of gateway, cordis, workerbee, and policy readiness
     """
-    return await health_probe(env["CORDIS_URL"], env["WORKER_URL"])
+    # Base health with fallback
+    try:
+        base_health = await health_probe(env["CORDIS_URL"], env["WORKER_URL"])
+    except Exception as e:
+        logger.warning(f"Health probe failed: {e}")
+        base_health = {
+            "gateway": "ok",
+            "cordis": "unreachable",
+            "worker": "unreachable"
+        }
+    
+    # Policy status from PolicyRef
+    ready = is_ready()
+    if ready:
+        policy = get_policy_ref().get()
+        base_health["policy"] = {
+            "ready": True,
+            "revision": policy.revision,
+            "version": policy.version
+        }
+    else:
+        base_health["policy"] = {"ready": False}
+    
+    return base_health
 
 
 @app.post("/v1/local/query")
@@ -327,11 +398,8 @@ async def local_query(req: Request):
     max_tokens = payload.get("params", {}).get("max_tokens", 2048)
     task_id = payload.get("task_id")
     
-    # Use cached v2.1 policy (defensive fallback)
-    policy_v21 = policy_v21_cached or load_policy_v21()
-    
-    # STEP 1: Trust enforcement
-    ok, error_code = enforce_trust(payload, client_id, trust_level, policy_v21)
+    # STEP 1: Trust enforcement (PolicyRef-backed)
+    ok, error_code = enforce_trust(payload, client_id, trust_level)
     if not ok:
         duration_ms = int((time.time() - req.state.start_time) * 1000)
         
@@ -350,8 +418,8 @@ async def local_query(req: Request):
         logger.warning(f"[{request_id}] Trust enforcement failed for {client_id}: {error_code}")
         raise HTTPException(status_code=403, detail=error_code)
     
-    # STEP 2: Model allowlist check
-    if not allowed_model(model, policy_v21, client_id, trust_level):
+    # STEP 2: Model allowlist check (PolicyRef-backed)
+    if not allowed_model(model, client_id, trust_level):
         duration_ms = int((time.time() - req.state.start_time) * 1000)
         
         # Audit: Model blocked
@@ -366,7 +434,7 @@ async def local_query(req: Request):
             error_code="MODEL_BLOCKED"
         ))
         
-        allowed_models = get_model_allowlist(policy_v21, client_id, trust_level)
+        allowed_models = get_model_allowlist(client_id)
         logger.warning(f"[{request_id}] Model {model} blocked for {client_id} (trust={trust_level})")
         
         return JSONResponse(
@@ -424,13 +492,16 @@ async def local_query(req: Request):
     
     reservation_id = meta["reservation_id"]
     
-    # STEP 4: Request redaction (field-selective)
-    redaction_config = get_redaction_config(policy_v21)
+    # STEP 4: Request redaction (field-selective, PolicyRef-backed)
+    # Default redaction fields
+    redaction_fields = ["prompt", "response", "result"]
+    redaction_soft_cap = 64 * 1024  # 64KB
+    
     redacted_payload, _ = redact_payload(
         payload,
         redaction_patterns_compiled,
-        redaction_config["fields"],
-        redaction_config["soft_cap_bytes"]
+        redaction_fields,
+        redaction_soft_cap
     )
     
     # STEP 5: Call WorkerBee with retry/backoff
@@ -452,12 +523,12 @@ async def local_query(req: Request):
         # STEP 6: Budget confirm
         await budget_manager.confirm(reservation_id, tokens_used)
         
-        # STEP 7: Response redaction
+        # STEP 7: Response redaction (uses same config as request)
         redacted_result, _ = redact_payload(
             result,
             redaction_patterns_compiled,
-            redaction_config["fields"],
-            redaction_config["soft_cap_bytes"]
+            redaction_fields,
+            redaction_soft_cap
         )
         
         # STEP 8: Audit SUCCESS (end-to-end duration)

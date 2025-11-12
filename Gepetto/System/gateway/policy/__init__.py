@@ -174,8 +174,24 @@ def get_max_tokens_per_request(policy: Dict[str, Any], client_id: str) -> int:
     return int(level_limits.get(trust_level, 1000))
 
 
-def get_allowed_models(policy: Dict[str, Any], client_id: str) -> list:
-    """Get allowed models list for client."""
+def get_allowed_models(policy, client_id: str) -> list:
+    """Get allowed models list for client.
+    
+    Args:
+        policy: Policy dict or Policy object
+        client_id: Client identifier
+        
+    Returns:
+        List of allowed model strings (only models where value is True)
+    """
+    # Handle both dict and Policy object
+    if hasattr(policy, '__dict__'):
+        # Policy object - filter model_allowlist for True values
+        if not policy.model_allowlist:
+            return []
+        return [model for model, allowed in policy.model_allowlist.items() if allowed]
+    
+    # Legacy dict format
     clients = policy.get("external_clients", {})
     client_cfg = clients.get(client_id, {})
     

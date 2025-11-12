@@ -27,10 +27,10 @@ Provides race-safe budget tracking with:
 - Hourly + Daily limit enforcement
 - Lazy cleanup of expired reservations
 - Smart feedback (X-RateLimit headers + JSON body)
+- PolicyRef integration (hot-reload ready)
 
 Example:
-    policy = load_policy()
-    budget = TokenBudget(policy)
+    budget = TokenBudget()  # Reads from PolicyRef
     
     # Reserve before WorkerBee call
     ok, meta = await budget.reserve("claude", 1000)
@@ -61,14 +61,20 @@ class TokenBudget:
     Automatically cleans up old windows and expired reservations.
     """
     
-    def __init__(self, policy: Dict, reserve_ttl_sec: int = 120):
-        """Initialize budget manager.
+    def __init__(self, reserve_ttl_sec: int = 120):
+        """Initialize budget manager with PolicyRef integration.
         
         Args:
-            policy: Loaded trust_policy.json dict
             reserve_ttl_sec: Reservation expiry timeout (default: 120s)
+            
+        Raises:
+            PolicyNotReadyError: If policy not yet loaded by watcher
         """
-        self._policy = policy
+        from .helpers import get_active_policy, PolicyNotReadyError
+        
+        # Validate policy is ready
+        _ = get_active_policy()  # Raises if not ready
+        
         self._ttl = reserve_ttl_sec
         self._lock = asyncio.Lock()
         
@@ -242,7 +248,7 @@ class TokenBudget:
         return f"{client_id}:{now.strftime('%Y%m%d')}"
     
     def _limit_for(self, client_id: str, limit_type: str) -> int:
-        """Get limit for client (hourly or daily).
+        """Get limit for client (hourly or daily) from PolicyRef.
         
         Uses policy loader functions with fallback chain:
         client-specific → level-based → default
@@ -255,11 +261,14 @@ class TokenBudget:
             Token limit as integer
         """
         from . import get_hourly_limit, get_daily_limit
+        from .helpers import get_active_policy
+        
+        policy = get_active_policy()
         
         if limit_type == "hourly":
-            return get_hourly_limit(self._policy, client_id)
+            return get_hourly_limit(policy, client_id)
         elif limit_type == "daily":
-            return get_daily_limit(self._policy, client_id)
+            return get_daily_limit(policy, client_id)
         else:
             raise ValueError(f"Unknown limit_type: {limit_type}")
     
@@ -270,7 +279,7 @@ class TokenBudget:
         daily_used: int,
         blocked_by: Optional[str]
     ) -> Dict:
-        """Generate rate limit metadata for response.
+        """Generate rate limit metadata for response from PolicyRef.
         
         Provides detailed info for both hourly and daily limits,
         including remaining tokens and reset times.
@@ -285,9 +294,11 @@ class TokenBudget:
             Metadata dict with tokens, window, suggestion
         """
         from . import get_hourly_limit, get_daily_limit
+        from .helpers import get_active_policy
         
-        hourly_limit = get_hourly_limit(self._policy, client_id)
-        daily_limit = get_daily_limit(self._policy, client_id)
+        policy = get_active_policy()
+        hourly_limit = get_hourly_limit(policy, client_id)
+        daily_limit = get_daily_limit(policy, client_id)
         
         now = datetime.now(timezone.utc)
         
