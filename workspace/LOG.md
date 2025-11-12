@@ -685,3 +685,54 @@ D:/ai/Gepetto/
 * Deprecation warnings: `@app.on_event()` → FastAPI Lifespan Events (fix in WP-9)
 
 **Next:** WP-4 Sprint-4 (trust_policy.json hot-reload + External LLM adapters: Claude/ChatGPT)
+
+---
+
+## Session 2025-11-12 - WP-4 Sprint-4 Phase-1: PolicyRef Integration
+
+**Goal:** Integrate PolicyRef into budget/router + fix test patterns for policy updates
+
+**Context:**
+* Previous chat (ChatGPT + Claude) hit mid-air debugging of PolicyRef tests
+* 3 test failures: (1) double init_policy_ref(), (2) router ignoring explicit False, (3) relative imports
+* Fresh chat to apply fixes and validate
+
+**What We Built:**
+* **PolicyRef Integration:** Budget + Router now read from PolicyRef (single source of truth)
+* **policy/helpers.py:** PolicyNotReadyError exception + get_active_policy() helper
+* **Test Pattern Fix:** Use get_policy_ref().set() for updates (not re-init)
+* **Router Logic:** Explicit model deny (False) beats wildcard allow (*: True)
+* **Absolute Imports:** Converted api/server.py from relative to absolute imports
+
+**Results:**
+* Tests: 14/14 passing (hot_reload 7/7, policyref 3/3, budget_router 4/4)
+* All three failing tests from previous chat now green
+* Clean autouse fixture (_reset_policyref) prevents test state leakage
+
+**Security:**
+* PolicyRef guards against accidental re-init with different policy (RuntimeError)
+* Explicit model deny enforcement (gpt-4o: False blocks even with *: True)
+
+**Files:**
+* Core: `policy/helpers.py` (new), `policy/__init__.py`, `policy/budget.py`, `policy/router.py`, `api/server.py`
+* Tests: `tests/test_policyref_integration.py` (new), `tests/test_budget_router_wireup.py` (new)
+
+**Commits:**
+* ce11469 - feat(policy): integrate PolicyRef into budget and router (7 files, 372 insertions, 83 deletions)
+
+**Tag:** v1.10.0-wp4-sprint4-phase1 (pending)
+
+**Stats:**
+* Code: ~450 lines (helpers + tests + integration)
+* Test Coverage: 14/14 unit tests (3 new suites)
+* Duration: 1 chat session (~1 hour, token-efficient with PowerShell outputs)
+* Token Usage: ~100k tokens (~53% of 190k budget)
+* Collaboration: ChatGPT provided surgical fixes, Claude executed with MCP
+
+**Known Items (deferred to Phase-2):**
+* Server lifespan integration (FastAPI context manager)
+* Router precedence hardening tests
+* Metrics churn validation (5-10 revision bumps)
+* External LLM adapters (Claude/ChatGPT stubs)
+
+**Next:** WP-4 Sprint-4 Phase-2 (Server Lifespan + Hardening Tests)
