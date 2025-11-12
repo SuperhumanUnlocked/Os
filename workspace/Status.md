@@ -62,11 +62,18 @@ Together, they form a **distributed intelligence collective** that learns, reaso
   - policy/helpers.py with PolicyNotReadyError
   - 14/14 total tests passing across all suites
   - Commit: ce11469
-- 🚧 **Sprint-4 Phase-2 Next:** Server Lifespan + Hardening
-  - FastAPI lifespan integration
-  - Router precedence hardening tests
-  - Metrics churn validation
-  - External LLM adapters (Claude/ChatGPT stubs)
+- 🚧 **Sprint-4 Phase-2a Complete (2025-11-12):** Lifespan & Health Integration (Commit `49dbe80`)
+  - Extended health.py with health_with_policy() (PolicyRef integration)
+  - Added /health endpoint in server.py with policy status
+  - FastAPI lifespan logic implemented (watcher start/stop)
+  - Tests prepared (2 lifespan tests unskipped)
+  - **Known Issue:** Import scope conflict (relative vs absolute imports)
+  - Status: 14/14 core tests passing, 2/2 lifespan tests blocked by imports
+- ⏸️ **Sprint-4 Phase-2b Next:** Import Migration
+  - Migrate all gateway imports to fully qualified paths (Gepetto.System.gateway.*)
+  - Resolve import scope conflict for test compatibility
+  - Target: 16/16 tests passing (all suites green)
+  - External LLM Adapters deferred to WP-5
 
 ---
 
