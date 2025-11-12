@@ -22,23 +22,103 @@ See `File_Descriptions.md` for complete inventory.
 
 ---
 
-## 3️⃣ LLM Start Protocol
+## 3️⃣ LLM Start Protocol (NO Claude Projects!)
 
-**Context files for understanding project state:**
-- `readme.md` (workflows, conventions - in Claude Project)
-- `Phase2_Detailed_Spec.md` (WP specifications - in Claude Project)
-- `Architecture.md` (system overview - in Claude Project)
-- `Template_Header.md` (V1.4 standard - in Claude Project)
-- `File_Descriptions.md` (file inventory - in Claude Project)
-- `Status.md` (current focus - **LOAD via MCP at chat start**)
+**CRITICAL: All context via MCP fs-local tools!**
 
-**Claude Projects:** Core docs pre-loaded, only Status.md needs MCP load
-**ChatGPT:** All files must be provided in chat context
+### First Action (Every Chat Start)
 
-**Claude-specific rules:**
-- PowerShell commands: Suggest to Mirko, never execute directly (token efficiency)
-- File operations: Use fs-local tools, minimize reads
-- Large files: Read with `head`/`tail` parameters when possible
+**Load Essential Context (ONE multi-read call):**
+```
+fs-local:read_multiple_files → 
+  [
+    "workspace/Status.md",
+    "workspace/readme.md",
+    "workspace/Phase2_Detailed_Spec.md",
+    "workspace/WP4_Master_Design.md"
+  ]
+```
+
+**Why these 4?**
+- `Status.md`: Current milestone, WP progress, blockers
+- `readme.md`: Workflow rules, this protocol
+- `Phase2_Detailed_Spec.md`: Technical specs (APIs, data models)
+- `WP4_Master_Design.md`: Gateway architecture (ACTIVE WP!)
+
+**Token Cost:** ~24k (12% budget) - Essential overhead!
+
+---
+
+### On-Demand Context (Load when relevant)
+
+**System Architecture:**
+```
+fs-local:read_text_file → workspace/Architecture.md (~8k)
+```
+
+**Creating New Files:**
+```
+fs-local:read_text_file → workspace/Header_Template.md (~5k)
+```
+
+**Historical Context:**
+```
+fs-local:read_text_file → workspace/LOG.md (tail:50 for recent)
+```
+
+---
+
+### Project Code (ONLY when working on it!)
+
+**DO NOT auto-load any code files!**
+
+Load via fs-local:read_text_file ONLY when:
+- Editing specific module
+- Reviewing test failures  
+- Debugging errors
+
+**Use head/tail for efficiency:**
+```
+fs-local:read_text_file → api/server.py (head:100)
+```
+
+---
+
+### Token Efficiency Rules
+
+✅ **DO:**
+- ONE multi-read at chat start (4 essential files)
+- Use head/tail for large code files
+- Load on-demand (Architecture.md, LOG.md)
+
+❌ **DON'T:**
+- Multiple single reads (wastes tokens on overhead)
+- Auto-load code files "just in case"
+- Load Architecture.md unless discussing design
+
+---
+
+### ChatGPT Workflow
+
+**No MCP access - Mirko provides context:**
+- Paste same 4 essential files manually
+- Or provide handover prompt with embedded context
+
+---
+
+### Validation Check
+
+At chat start, Claude confirms:
+```
+✅ Multi-read complete: 4 essential files loaded
+✅ Status.md: Current version and phase
+✅ readme.md: Workflow understood
+✅ Phase2_Detailed_Spec.md: Technical specs loaded
+✅ WP4_Master_Design.md: Gateway architecture loaded
+✅ Working directory: D:\ai
+✅ Token budget: Remaining after context load
+✅ Ready to work!
+```
 
 ---
 
