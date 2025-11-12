@@ -3,7 +3,6 @@
 Header_Standard: "V1.4"
 Title: "Gateway Metrics Collector (Epoptis v0.1)"
 DocType: "Code"
-CodeType: "Module"
 System: "Gepetto"
 Component: "Gepetto.Gateway.Observability.Metrics"
 FilePath: "Gepetto/System/gateway/observability/metrics.py"
@@ -12,8 +11,8 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Active"
-Summary: "Thread-safe metrics collector with Prometheus and JSON export for Gateway telemetry."
-DocID: "wp4-sprint3-metrics-v1"
+Summary: "Thread-safe metrics collector with Prometheus Summary and JSON export for Gateway telemetry. Supports counters, summaries (with quantiles), and gauges with labels."
+DocID: "4f3a7aa3-5d3f-4a7a-9a0b-4b5e1a2f7c90"
 Visibility: "Visible"
 Calls: []
 DependsOn: []
@@ -23,13 +22,18 @@ DependsOn: []
 """Gateway Metrics Collector (Epoptis v0.1).
 
 Provides thread-safe metrics collection with dual export formats:
-- Prometheus text format (text/plain)
+- Prometheus text format (text/plain) with proper Summary support
 - JSON format (application/json)
 
 Metrics tracked:
-- Counters: requests, errors, policy denials
-- Histograms: latency with p50/p95/p99
-- Gauges: worker/cordis health latency
+- Counters: requests, errors, policy denials (with labels)
+- Summaries: latency with quantiles (p50/p95/p99), _sum, _count
+- Gauges: worker/cordis health latency, policy revision (with labels)
+
+Prometheus compliance:
+- Summary type with quantile labels
+- Proper label escaping (backslash, quotes, newlines)
+- Gauges support labels for Info metrics (e.g., policy_version_info{version="2.2.0"})
 """
 
 import threading
@@ -75,21 +79,29 @@ class Gauge:
 
 @dataclass
 class Histogram:
-    """Thread-safe histogram for latency tracking."""
+    """Thread-safe summary for latency tracking (Prometheus Summary type).
+    
+    Tracks rolling window of samples plus cumulative _sum and _count.
+    """
     samples: List[float] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
-    max_samples: int = 1000  # Rolling window
+    max_samples: int = 1000  # Rolling window for quantiles
+    _sum: float = 0.0  # Cumulative sum (never reset)
+    _count: int = 0  # Cumulative count (never reset)
     
     def observe(self, value: float) -> None:
         """Record a sample value."""
         with self._lock:
             self.samples.append(value)
-            # Keep only last N samples (rolling window)
+            self._sum += value
+            self._count += 1
+            # Keep only last N samples for quantile calculation
+            # But _sum and _count remain cumulative
             if len(self.samples) > self.max_samples:
                 self.samples = self.samples[-self.max_samples:]
     
     def quantile(self, q: float) -> float:
-        """Calculate quantile (0.0-1.0)."""
+        """Calculate quantile (0.0-1.0) from rolling window."""
         with self._lock:
             if not self.samples:
                 return 0.0
@@ -110,15 +122,21 @@ class Histogram:
         return self.quantile(0.99)
     
     def count(self) -> int:
-        """Get sample count."""
+        """Get cumulative sample count."""
         with self._lock:
-            return len(self.samples)
+            return self._count
+    
+    def total(self) -> float:
+        """Get cumulative sum."""
+        with self._lock:
+            return self._sum
 
 
 class MetricsCollector:
     """Central metrics collector for Gateway telemetry.
     
     Thread-safe singleton for collecting and exporting metrics.
+    Prometheus-compliant Summary and Gauge with labels.
     """
     
     _instance: Optional['MetricsCollector'] = None
@@ -140,11 +158,11 @@ class MetricsCollector:
         # Counters with labels
         self._counters: Dict[str, Dict[tuple, Counter]] = defaultdict(lambda: defaultdict(Counter))
         
-        # Histograms
+        # Histograms (Prometheus Summary type)
         self._histograms: Dict[str, Dict[tuple, Histogram]] = defaultdict(lambda: defaultdict(Histogram))
         
-        # Gauges
-        self._gauges: Dict[str, Gauge] = {}
+        # Gauges with labels (for Info metrics like policy_version_info{version="2.2.0"})
+        self._gauges: Dict[str, Dict[tuple, Gauge]] = defaultdict(dict)
         
         self._initialized = True
     
@@ -165,7 +183,7 @@ class MetricsCollector:
         label_tuple = tuple(sorted((labels or {}).items()))
         return self._counters[name][label_tuple].get()
     
-    # Histogram operations
+    # Histogram operations (Prometheus Summary)
     def observe_latency(self, name: str, value_ms: float, labels: Optional[Dict[str, str]] = None) -> None:
         """Record latency observation.
         
@@ -182,28 +200,32 @@ class MetricsCollector:
         label_tuple = tuple(sorted((labels or {}).items()))
         return self._histograms[name][label_tuple]
     
-    # Gauge operations
-    def set_gauge(self, name: str, value: float) -> None:
+    # Gauge operations (with labels for Info metrics)
+    def set_gauge(self, name: str, value: float, labels: Optional[Dict[str, str]] = None) -> None:
         """Set gauge value.
         
         Args:
-            name: Metric name (e.g., 'worker_latency_ms')
+            name: Metric name (e.g., 'worker_latency_ms', 'policy_version_info')
             value: Gauge value
+            labels: Label dict (e.g., {'version': '2.2.0'} for Info metrics)
         """
-        if name not in self._gauges:
-            self._gauges[name] = Gauge()
-        self._gauges[name].set(value)
+        label_tuple = tuple(sorted((labels or {}).items()))
+        if label_tuple not in self._gauges[name]:
+            self._gauges[name][label_tuple] = Gauge()
+        self._gauges[name][label_tuple].set(value)
     
-    def get_gauge(self, name: str) -> float:
+    def get_gauge(self, name: str, labels: Optional[Dict[str, str]] = None) -> float:
         """Get gauge value."""
-        return self._gauges.get(name, Gauge()).get()
+        label_tuple = tuple(sorted((labels or {}).items()))
+        gauge = self._gauges.get(name, {}).get(label_tuple)
+        return gauge.get() if gauge else 0.0
     
     # Export formats
     def export_prometheus(self) -> str:
         """Export metrics in Prometheus text format.
         
         Returns:
-            Prometheus-formatted metrics string
+            Prometheus-formatted metrics string with proper Summary type
         """
         lines = []
         
@@ -214,32 +236,28 @@ class MetricsCollector:
                 labels_str = self._format_labels(label_tuple)
                 lines.append(f"{metric_name}{labels_str} {counter.get()}")
         
-        # Histograms (simplified - just p50/p95/p99)
+        # Summaries (with quantiles, _sum, _count)
         for metric_name, label_dict in self._histograms.items():
-            lines.append(f"# TYPE {metric_name} histogram")
+            lines.append(f"# TYPE {metric_name} summary")
             for label_tuple, histogram in label_dict.items():
                 base_labels = dict(label_tuple)
                 
-                # p50
-                p50_labels = {**base_labels, 'quantile': '0.5'}
-                lines.append(f"{metric_name}{self._format_labels(p50_labels)} {histogram.p50():.2f}")
+                # Quantiles
+                for q_val, q_str in [(0.5, "0.5"), (0.95, "0.95"), (0.99, "0.99")]:
+                    q_labels = {**base_labels, "quantile": q_str}
+                    q_value = histogram.quantile(q_val)
+                    lines.append(f"{metric_name}{self._format_labels(q_labels)} {q_value:.2f}")
                 
-                # p95
-                p95_labels = {**base_labels, 'quantile': '0.95'}
-                lines.append(f"{metric_name}{self._format_labels(p95_labels)} {histogram.p95():.2f}")
-                
-                # p99
-                p99_labels = {**base_labels, 'quantile': '0.99'}
-                lines.append(f"{metric_name}{self._format_labels(p99_labels)} {histogram.p99():.2f}")
-                
-                # Count
-                count_labels = {**base_labels}
-                lines.append(f"{metric_name}_count{self._format_labels(count_labels)} {histogram.count()}")
+                # _sum and _count (cumulative, no quantile label)
+                lines.append(f"{metric_name}_sum{self._format_labels(base_labels)} {histogram.total():.2f}")
+                lines.append(f"{metric_name}_count{self._format_labels(base_labels)} {histogram.count()}")
         
         # Gauges
-        for metric_name, gauge in self._gauges.items():
+        for metric_name, label_dict in self._gauges.items():
             lines.append(f"# TYPE {metric_name} gauge")
-            lines.append(f"{metric_name} {gauge.get():.2f}")
+            for label_tuple, gauge in label_dict.items():
+                labels_str = self._format_labels(label_tuple)
+                lines.append(f"{metric_name}{labels_str} {gauge.get():.2f}")
         
         return "\n".join(lines) + "\n"
     
@@ -252,7 +270,7 @@ class MetricsCollector:
         result = {
             "timestamp": time.time(),
             "counters": {},
-            "histograms": {},
+            "summaries": {},
             "gauges": {}
         }
         
@@ -265,26 +283,43 @@ class MetricsCollector:
                     "value": counter.get()
                 })
         
-        # Histograms
+        # Summaries
         for metric_name, label_dict in self._histograms.items():
-            result["histograms"][metric_name] = []
+            result["summaries"][metric_name] = []
             for label_tuple, histogram in label_dict.items():
-                result["histograms"][metric_name].append({
+                result["summaries"][metric_name].append({
                     "labels": dict(label_tuple),
                     "p50": histogram.p50(),
                     "p95": histogram.p95(),
                     "p99": histogram.p99(),
+                    "sum": histogram.total(),
                     "count": histogram.count()
                 })
         
         # Gauges
-        for metric_name, gauge in self._gauges.items():
-            result["gauges"][metric_name] = gauge.get()
+        for metric_name, label_dict in self._gauges.items():
+            result["gauges"][metric_name] = []
+            for label_tuple, gauge in label_dict.items():
+                result["gauges"][metric_name].append({
+                    "labels": dict(label_tuple),
+                    "value": gauge.get()
+                })
         
         return result
     
+    def _escape_label_value(self, s: str) -> str:
+        """Escape special characters in label values for Prometheus format.
+        
+        Args:
+            s: Label value string
+            
+        Returns:
+            Escaped string safe for Prometheus format
+        """
+        return s.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+    
     def _format_labels(self, labels: any) -> str:
-        """Format labels for Prometheus format.
+        """Format labels for Prometheus format with proper escaping.
         
         Args:
             labels: Either tuple of (key,val) pairs or dict
@@ -298,7 +333,10 @@ class MetricsCollector:
         if not labels:
             return ""
         
-        label_parts = [f'{k}="{v}"' for k, v in sorted(labels.items())]
+        label_parts = [
+            f'{k}="{self._escape_label_value(str(v))}"' 
+            for k, v in sorted(labels.items())
+        ]
         return "{" + ",".join(label_parts) + "}"
 
 
@@ -346,3 +384,39 @@ def set_worker_latency(latency_ms: float) -> None:
 def set_cordis_latency(latency_ms: float) -> None:
     """Set CORDIS health probe latency."""
     metrics.set_gauge("cordis_latency_ms", latency_ms)
+
+
+# Policy Hot-Reload Metrics (WP-4 Sprint-4)
+
+def set_policy_revision(revision: int) -> None:
+    """Set current policy revision number."""
+    metrics.set_gauge("policy_revision", revision)
+
+
+def set_policy_version(version: str) -> None:
+    """Set current policy version (SemVer).
+    
+    Info metric pattern: gauge with version label, value=1.0
+    Example: policy_version_info{version="2.2.0"} 1.0
+    """
+    metrics.set_gauge("policy_version_info", 1.0, {"version": version})
+
+
+def inc_policy_reload(result: str) -> None:
+    """Increment policy reload counter.
+    
+    Args:
+        result: One of: ok, validation_error, json_error, io_error,
+                unknown_error, skip_revision, revision_not_bumped,
+                downgrade_blocked
+    """
+    metrics.inc_counter("policy_reload_total", {"result": result})
+
+
+def inc_policy_deprecation(key: str) -> None:
+    """Increment deprecated policy field usage counter.
+    
+    Args:
+        key: Deprecated field name (e.g., 'external_clients')
+    """
+    metrics.inc_counter("policy_deprecations_total", {"key": key})
