@@ -35,12 +35,13 @@ import asyncio
 import json
 import logging
 import os
+from contextlib import suppress
 from hashlib import sha256
 from json import JSONDecodeError
 from typing import Optional, Tuple
 
 from policy.schema import validate_policy, PolicyValidationError
-from policy.policy_ref import get_policy_ref
+from policy.policy_ref import get_policy_ref, init_policy_ref
 from observability.metrics import (
     inc_policy_reload,
     set_policy_revision,
@@ -100,13 +101,19 @@ async def start_policy_watcher(
         logger.warning("policy_watcher_already_running")
         return
 
+    # Initialize PolicyRef if not already done (idempotent)
+    try:
+        _ = get_policy_ref()
+    except RuntimeError:
+        init_policy_ref()  # Create empty ref
+
     _STATE["running"] = True
     _STATE["path"] = path or _resolve_default_path()
     
     # Resolve interval: parameter > env > default
     if interval_s is None:
-        interval_s = int(os.getenv("POLICY_WATCH_INTERVAL_S", "5"))
-    _STATE["interval_s"] = max(1, int(interval_s))
+        interval_s = float(os.getenv("POLICY_WATCH_INTERVAL_S", "5.0"))
+    _STATE["interval_s"] = max(0.05, float(interval_s))  # Min 50ms for tests
     _STATE["last_sig"] = None  # Reset signature on start
 
     logger.info(
@@ -126,21 +133,25 @@ async def stop_policy_watcher() -> None:
     
     Cancels task cleanly and waits for graceful shutdown.
     Idempotent: Multiple calls are safe.
+    Robust: Handles closed event loops gracefully.
     """
-    if not _STATE["running"]:
+    task = _STATE.get("task")
+    _STATE["running"] = False
+
+    if not task:
+        _STATE["task"] = None
         return
 
-    _STATE["running"] = False
-    task = _STATE["task"]
-
-    if task:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass  # Expected on clean shutdown
-        finally:
-            _STATE["task"] = None
+    # Try to cancel cleanly; ignore closed loops
+    try:
+        if not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError, RuntimeError):
+                await task
+    except RuntimeError:
+        pass  # Event loop already closed (Windows tests)
+    finally:
+        _STATE["task"] = None
 
     logger.info("policy_watcher_stopped")
 
@@ -165,6 +176,19 @@ def get_current_signature() -> Optional[Tuple[int, int, str]]:
         Tuple of (mtime_ns, size, sha256_hex) or None if not yet loaded
     """
     return _STATE["last_sig"]
+
+
+def _reset_for_tests() -> None:
+    """Hard reset of watcher state (TESTS ONLY).
+    
+    WARNING: Only for test isolation. Clears all module state.
+    Not exported in __all__.
+    """
+    _STATE["running"] = False
+    _STATE["task"] = None
+    _STATE["last_sig"] = None
+    _STATE["path"] = None
+    _STATE["interval_s"] = 5
 
 
 async def _watch_loop() -> None:
@@ -306,7 +330,7 @@ async def _tick_once_locked() -> bool:
         inc_policy_reload("json_error")
         logger.error(
             "policy_json_error",
-            extra={"lineno": getattr(e, "lineno", None), "path": path},
+            extra={"json_line": getattr(e, "lineno", None), "path": path},
         )
         return False
 
