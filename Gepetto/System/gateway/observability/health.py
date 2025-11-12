@@ -70,7 +70,7 @@ CACHE_TTL = 2.0
 # Per-probe timeout in seconds
 PROBE_TIMEOUT = 0.15
 
-__all__ = ["health", "clear_cache"]
+__all__ = ["health", "health_with_policy", "clear_cache"]
 
 
 async def health(
@@ -157,6 +157,42 @@ async def _probe_service(base_url: str, service_name: str) -> str:
     except Exception as e:
         logger.warning(f"{service_name} health check failed: {type(e).__name__}")
         return "down"
+
+
+# --- WP4 Sprint-4 Phase-2: Extended Health with PolicyRef --------------------
+
+async def health_with_policy(
+    cordis_url: str = "http://127.0.0.1:8081",
+    worker_url: str = "http://127.0.0.1:8083",
+    mode: str = "full"
+) -> Dict:
+    """
+    Extended health check including PolicyRef status.
+
+    Returns same keys as health(), plus:
+        "policy": {"ready": bool, "revision": int, "version": str}
+    """
+    # Base health
+    base = await health(cordis_url, worker_url, mode)
+
+    # Append policy status
+    try:
+        from policy.policy_ref import is_ready, get_policy_ref
+
+        if is_ready():
+            policy = get_policy_ref().get()
+            base["policy"] = {
+                "ready": True,
+                "revision": policy.revision,
+                "version": policy.version,
+            }
+        else:
+            base["policy"] = {"ready": False}
+    except Exception as e:
+        logger.warning(f"Policy health check failed: {e}")
+        base["policy"] = {"ready": False, "error": str(e)}
+
+    return base
 
 
 async def clear_cache() -> None:

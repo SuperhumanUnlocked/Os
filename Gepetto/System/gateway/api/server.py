@@ -45,21 +45,22 @@ from fastapi.responses import JSONResponse
 import time
 import uuid
 
-from ..config import load_env, load_policy
-from ..config.hot_reload import start_policy_watcher, stop_policy_watcher, force_reload
-from ..auth.hmac import verify_signature
-from ..auth.replay import NonceCache
-from ..auth.allowlist import is_allowed, verify_api_key
-from ..observability.health import health as health_probe
-from ..observability.metrics import metrics
-from ..observability.audit import init_audit_writer, record
-from ..adapters.audit_client import AuditMeta
-from ..adapters.workerbee_client import query_workerbee, WorkerBeeError
-from ..policy.helpers import get_active_policy, PolicyNotReadyError
-from ..policy.budget import TokenBudget
-from ..policy.router import enforce_trust, allowed_model, get_model_allowlist
-from ..policy.redaction import load_patterns, redact_payload
-from ..policy.policy_ref import is_ready, get_policy_ref
+from config import load_env, load_policy
+from config.hot_reload import start_policy_watcher, stop_policy_watcher, force_reload
+from auth.hmac import verify_signature
+from observability.health import health_with_policy
+from auth.replay import NonceCache
+from auth.allowlist import is_allowed, verify_api_key
+from observability.health import health as health_probe
+from observability.metrics import metrics
+from observability.audit import init_audit_writer, record
+from adapters.audit_client import AuditMeta
+from adapters.workerbee_client import query_workerbee, WorkerBeeError
+from policy.helpers import get_active_policy, PolicyNotReadyError
+from policy.budget import TokenBudget
+from policy.router import enforce_trust, allowed_model, get_model_allowlist
+from policy.redaction import load_patterns, redact_payload
+from policy.policy_ref import is_ready, get_policy_ref
 
 # Note: policy/helpers provides PolicyNotReadyError and get_active_policy()
 # All policy access now goes through PolicyRef (hot-reload ready)
@@ -634,6 +635,24 @@ async def stats(format: str = "prometheus"):
         return Response(
             content=prom_text,
             media_type="text/plain; version=0.0.4"
+        )
+
+
+@app.get("/health")
+async def get_health():
+    """Gateway health endpoint including PolicyRef status."""
+    try:
+        result = await health_with_policy(
+            cordis_url=env.get("CORDIS_URL", "http://127.0.0.1:8081"),
+            worker_url=env.get("WORKER_URL", "http://127.0.0.1:8083"),
+            mode="full",
+        )
+        return result
+    except Exception as e:
+        logger.exception("health_check_failed")
+        return JSONResponse(
+            status_code=503,
+            content={"status": "error", "reason": str(e)},
         )
 
 
