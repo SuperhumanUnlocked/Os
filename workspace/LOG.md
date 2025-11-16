@@ -777,3 +777,66 @@ D:/ai/Gepetto/
 * External LLM adapters (Claude/ChatGPT stubs)
 
 **Next:** WP-4 Sprint-4 Phase-2 (Server Lifespan + Hardening Tests)
+
+---
+
+## Session 2025-11-16 - WP-4 Sprint-4 Phase-2B: Import Migration & Lifespan Integration
+
+**Goal:** Complete import migration to fully qualified paths + integrate lifespan with PolicyRef hot-reload
+
+**Context:**
+* Phase-1 (PolicyRef integration) complete with 14/14 tests passing
+* Import conflicts blocking lifespan tests (relative vs absolute imports)
+* Needed hierarchical ENV discovery for GATEWAY_HMAC_SECRET
+* Policy v2.1 → v2.2 migration required for redaction patterns
+
+**What We Built:**
+* **Import Migration:** All gateway modules use `Gepetto.System.gateway.*` (no relative imports)
+* **Package Structure:** Complete `__init__.py` coverage (api, auth, policy, adapters, observability, config)
+* **ENV Discovery:** Hierarchical search (OS env → repo/.env → Gepetto/.env → gateway/.env.local)
+* **Policy v2.2 Migration:** Updated `trust_policy.json` schema (backup preserved as trust_policy_v2.1_backup.json)
+* **Lifespan Integration:** FastAPI lifespan context with watcher start + force_reload + Budget + Redaction + Audit
+* **Test Fixes:** Updated lifespan smoke tests (httpx AsyncClient API change, test policy schema)
+* **Security Template:** Added `.env.example` (secrets excluded via .gitignore)
+
+**Results:**
+* Tests: **16/16 passing** (hot_reload 7/7, policyref 3/3, budget_router 4/4, lifespan_smoke 2/2)
+* Gateway starts cleanly with policy hot-reload enabled
+* No import conflicts or circular dependencies
+* .env.local properly excluded from git (security preserved)
+
+**Technical Details:**
+* ENV discovery priority: OS env > repo/.env > Gepetto/.env > gateway/.env.local
+* Policy hot-reload metrics exposed via /health endpoint
+* Redaction patterns aligned with v2.2 schema (field_patterns instead of flat patterns)
+* Lifespan smoke tests validate both policy revision reporting and watcher lifecycle
+
+**Files Changed:**
+* Core: `config/__init__.py`, `config/trust_policy.json` (v2.2), `tests/test_server_lifespan_smoke.py`
+* Added: `config/trust_policy_v2.1_backup.json`, `Gepetto/.env.example`
+* Removed: `workspace/Sprint3_Handover.md` (cleanup)
+
+**Commits:**
+* [PENDING] - feat(wp4): complete Phase-2B - env discovery, policy v2.2, lifespan integration
+
+**Tag:** v1.11.0-wp4-phase2b (pending)
+
+**Stats:**
+* Code: ~200 lines changed (config + tests + env)
+* Test Coverage: 16/16 unit tests (2 new lifespan smoke tests)
+* Duration: 1 chat session (~2 hours, ChatGPT collaboration)
+* Token Usage: ~88k tokens (~46% of 190k budget)
+* Collaboration: ChatGPT provided surgical guidance, Claude executed via MCP
+
+**Phase-2B Deliverables (COMPLETE):**
+* ✅ All imports migrated to fully qualified paths
+* ✅ ENV discovery implemented (multi-level hierarchy)
+* ✅ Policy v2.2 migration complete
+* ✅ Lifespan integration with hot-reload
+* ✅ All 16/16 tests passing (including lifespan smoke)
+* ✅ Security preserved (.env.local excluded, .env.example added)
+* ✅ Gateway operational with real policy hot-reload
+
+**WP-4 Status:** Sprint-4 Phase-2B COMPLETE → Ready for Phase-3 (External LLM Adapters)
+
+**Next:** WP-5 External LLM Adapters (Claude/ChatGPT integration with retry/backoff)

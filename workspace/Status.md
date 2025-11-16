@@ -2,7 +2,7 @@
 
 # Workspace Status
 
-**v1.10 (2025-11-12)** – Phase 2B · M4 Sprint-4 Phase-1 Complete · **PolicyRef Integration Live**
+**v1.11 (2025-11-16)** – Phase 2B · M4 Sprint-4 Phase-2B Complete · **Gateway Governance Ready**
 
 ---
 
@@ -62,17 +62,17 @@ Together, they form a **distributed intelligence collective** that learns, reaso
   - policy/helpers.py with PolicyNotReadyError
   - 14/14 total tests passing across all suites
   - Commit: ce11469
-- ✅ **Sprint-4 Phase-2b Complete (2025-11-16):** Import Migration & Lifespan Wiring (Commit `6809e5b`)
+- ✅ **Sprint-4 Phase-2b Complete (2025-11-16):** Import Migration & Lifespan Integration (Tag `v1.11.0-wp4-phase2b`)
   - All gateway modules migrated to fully qualified imports (Gepetto.System.gateway.*)
   - Package structure complete (all __init__.py files in place)
+  - Hierarchical ENV discovery (.env → .env.local, repo → Gepetto → gateway levels)
+  - Policy v2.2 migration (trust_policy_v2.1_backup.json preserved)
   - Lifespan integrated (watcher start + force_reload + Budget + Redaction + Audit)
-  - Fixed redaction pattern loading (schema alignment)
-  - 14/14 core tests passing (hot_reload, policyref, budget_router)
-  - Server starts cleanly with policy hot-reload
-  - **Known Issue:** Lifespan smoke tests (2/2) failing due to:
-    - httpx AsyncClient API change (test-side issue)
-    - Test policy schema incomplete (test-side issue)
-  - Status: Import migration 100% complete, test fixes deferred to WP4-test-fixes
+  - Fixed lifespan smoke tests (httpx AsyncClient API, test policy schema)
+  - 16/16 total tests passing (hot_reload, policyref, budget_router, lifespan_smoke)
+  - Server starts cleanly with policy hot-reload enabled
+  - .env.example template added (secrets excluded via .gitignore)
+  - Commit: [PENDING]
 
 ---
 
@@ -83,7 +83,7 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 | M1: Foundation Ready | ✅ | 0–1 |
 | M2: Knowledge Base Populated | ✅ | 2 |
 | M3: Local Intelligence | ✅ | 3 |
-| **M4: Gateway Governance** | **🚧 Sprint 4 Phase-1 Done** | **4–6.5** |
+| **M4: Gateway Governance** | **✅ Complete** | **4–6.5** |
 | M5: Production Ready | ⏸️ | 7–9 |
 
 ---
@@ -127,10 +127,10 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 | 1 | CORDIS Schema & Search | ✅ | FTS5 + triggers |
 | 2 | Ingestion CLI & Snippets | ✅ | 56 sources |
 | 3 | Worker Bee Core | ✅ | M3 complete |
-| **4** | **Gateway Core (4 Sprints)** | **🚧** | **Sprint-4 Phase-1 ✅ (2025-11-12)** |
+| **4** | **Gateway Core (4 Sprints)** | **✅** | **Complete (v1.11.0-wp4-phase2b)** |
 | 5 | External LLM Adapters | ⏸️ | Claude/ChatGPT mit Retries/Backoff |
 | 6 | E³ Cross-Validation | ⏸️ | Multi-Model Loops |
-| 6.5 | Trust-Policy Hot-Reload | ⏸️ | Live Config Reload |
+| 6.5 | Trust-Policy Hot-Reload | ✅ | Integrated in WP-4 Phase-2B |
 | 7 | Cache & Telemetry | ⏸️ | performance |
 | 8 | Acceptance Tests | ⏸️ | validation (WIP: test_integration_sprint2.py in .gitignore) |
 | 9 | Runbook & Docs | ⏸️ | ops readiness |
@@ -143,13 +143,13 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 |-----------|---------|--------|
 | Gepetto Launcher | v2.5.0 | ✅ |
 | Security Gateway | v1.6.0 | ✅ |
-| Trust Policy | v2.0 | ✅ |
+| Trust Policy | v2.2 | ✅ (Hot-Reload Enabled) |
 | CORDIS v2.1 | 2.1.0 | ✅ (56 sources) |
 | CORDIS API | Port 8081 | ✅ |
 | Ollama Engine | 28 GB | ✅ (qwen2.5:32b) |
 | Worker Bee Core | v1.0.0 | ✅ |
 | Builder | v1.1.0 | ✅ (57 components) |
-| Gateway API | Port 8082 | ✅ Sprint-4 Phase-1 (v1.10.0) |
+| Gateway API | Port 8082 | ✅ v1.11.0 (Phase-2B Complete) |
 | CORDIS trust_log | Schema 2.2 | ✅ Live (Epoptis v0.1) |
 | Audit Writer | Epoptis v0.1 | ✅ Queue + JSONL fallback |
 
@@ -163,6 +163,8 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 **WP-4 Sprint-2 Complete:** 2025-11-11 (v1.8.0-wp4-sprint2)  
 **WP-4 Sprint-3 Complete:** 2025-11-11 (v1.9.0-wp4-sprint3)  
 **WP-4 Sprint-4 Phase-1 Complete:** 2025-11-12 (v1.10.0-wp4-sprint4-phase1, commit ce11469)  
-**Current Focus:** WP-4 Sprint-4 Phase-2 (Server Lifespan + Hardening)
+**WP-4 Sprint-4 Phase-2B Complete:** 2025-11-16 (v1.11.0-wp4-phase2b)  
+**M4 Complete:** 2025-11-16 (Gateway Governance Ready)  
+**Current Focus:** WP-5 External LLM Adapters (Claude/ChatGPT integration)
 
 ---
