@@ -35,13 +35,53 @@ def load_env() -> dict:
     """
     Load and validate Gateway environment configuration.
     
+    Multi-level ENV discovery (priority order):
+    1. OS environment variables (highest priority)
+    2. .env.local / .env in gateway/config/
+    3. .env.local / .env in Gepetto/
+    4. .env.local / .env in project root (D:\ai)
+    
     Returns:
         dict: Configuration with validated values
         
     Raises:
         ValueError: If GATEWAY_HMAC_SECRET is missing or too short
     """
-    secret = os.getenv("GATEWAY_HMAC_SECRET")
+    # Build search paths (global → specific)
+    cfg_dir = Path(__file__).resolve().parent           # gateway/config
+    gateway_dir = cfg_dir.parent                        # gateway
+    system_dir = gateway_dir.parent                     # System
+    gepetto_dir = system_dir.parent                     # Gepetto
+    repo_root = gepetto_dir.parent                      # D:\ai
+    
+    search_bases = [repo_root, gepetto_dir, gateway_dir]
+    env = {}
+    
+    # Load .env files (global → specific, later overrides earlier)
+    for base in search_bases:
+        for filename in (".env", ".env.local"):
+            filepath = base / filename
+            if not filepath.exists():
+                continue
+            
+            try:
+                for line in filepath.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if "=" not in line:
+                        continue
+                    key, value = line.split("=", 1)
+                    env[key.strip()] = value.strip()
+            except Exception:
+                # Skip malformed .env files silently
+                pass
+    
+    # OS environment overrides everything
+    env.update(os.environ)
+    
+    # Extract secret with fallback to legacy names
+    secret = env.get("GATEWAY_HMAC_SECRET") or env.get("SECRET")
     
     # Hard validation: Secret must be at least 32 characters
     if not secret or len(secret) < 32:
@@ -51,14 +91,11 @@ def load_env() -> dict:
         )
     
     return {
-        "PORT": int(os.getenv("GATEWAY_PORT", "8082")),
+        "PORT": int(env.get("GATEWAY_PORT") or env.get("PORT") or "8082"),
         "SECRET": secret.encode("utf-8"),
-        "WORKER_URL": os.getenv("GATEWAY_WORKERBEE_URL", "http://127.0.0.1:8083"),
-        "CORDIS_URL": os.getenv("GATEWAY_CORDIS_URL", "http://127.0.0.1:8081"),
-        "POLICY_PATH": os.getenv(
-            "GATEWAY_TRUST_POLICY_PATH",
-            "Gepetto/System/gateway/config/trust_policy.json"
-        ),
+        "WORKER_URL": env.get("GATEWAY_WORKERBEE_URL") or env.get("WORKER_URL") or "http://127.0.0.1:8083",
+        "CORDIS_URL": env.get("GATEWAY_CORDIS_URL") or env.get("CORDIS_URL") or "http://127.0.0.1:8081",
+        "POLICY_PATH": env.get("GATEWAY_TRUST_POLICY_PATH") or env.get("POLICY_PATH") or "Gepetto/System/gateway/config/trust_policy.json",
     }
 
 

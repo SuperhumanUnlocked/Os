@@ -20,10 +20,10 @@ async def test_health_reports_policy_revision(tmp_path: Path, monkeypatch):
     """Health endpoint should report policy revision from PolicyRef."""
     # Import here to avoid loading app before monkeypatch
     from asgi_lifespan import LifespanManager
-    from httpx import AsyncClient
+    from httpx import AsyncClient, ASGITransport
     from Gepetto.System.gateway.api.server import app
     
-    # Create temporary policy file
+    # Create temporary policy file (v2.2 schema compliant)
     policy = {
         "version": "2.2.0",
         "revision": 1,
@@ -46,13 +46,14 @@ async def test_health_reports_policy_revision(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("POLICY_WATCH_INTERVAL_S", "0.2")
     monkeypatch.setenv("CORDIS_URL", "http://127.0.0.1:8081")
     monkeypatch.setenv("WORKER_URL", "http://127.0.0.1:8083")
-    monkeypatch.setenv("SECRET", "test-secret-key")
+    monkeypatch.setenv("GATEWAY_HMAC_SECRET", "test-secret-key-with-32-chars-min!")
     monkeypatch.setenv("PORT", "8082")
     monkeypatch.setenv("POLICY_PATH", str(pfile))
     
     # Start app with lifespan
     async with LifespanManager(app):
-        async with AsyncClient(app=app, base_url="http://test") as client:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
             # Health should report policy revision
             r = await client.get("/health")
             assert r.status_code == 200
@@ -80,11 +81,17 @@ async def test_lifespan_starts_and_stops_watcher(tmp_path: Path, monkeypatch):
     policies_dir = tmp_path / "policies"
     policies_dir.mkdir(parents=True, exist_ok=True)
     policy_file = policies_dir / "trust_policy.json"
+    # Create v2.2 schema compliant policy
     policy_file.write_text(json.dumps({
         "version": "2.2.0",
         "revision": 1,
-        "clients": {},
-        "model_allowlist": {},
+        "clients": {
+            "test-client": {
+                "trust": 3,
+                "budget": {"daily": 1000, "hourly": 100}
+            }
+        },
+        "model_allowlist": {"test-model": True},
         "budgets": {"default_max_tokens": 8192},
         "redaction": {"patterns": []}
     }), encoding="utf-8")
@@ -93,7 +100,7 @@ async def test_lifespan_starts_and_stops_watcher(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("POLICY_WATCH_INTERVAL_S", "0.2")
     monkeypatch.setenv("CORDIS_URL", "http://127.0.0.1:8081")
     monkeypatch.setenv("WORKER_URL", "http://127.0.0.1:8083")
-    monkeypatch.setenv("SECRET", "test-secret")
+    monkeypatch.setenv("GATEWAY_HMAC_SECRET", "test-secret-key-with-32-chars-min!")
     monkeypatch.setenv("PORT", "8082")
     monkeypatch.setenv("POLICY_PATH", str(policy_file))
     
