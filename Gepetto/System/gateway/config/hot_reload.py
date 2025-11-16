@@ -40,9 +40,9 @@ from hashlib import sha256
 from json import JSONDecodeError
 from typing import Optional, Tuple
 
-from policy.schema import validate_policy, PolicyValidationError
-from policy.policy_ref import get_policy_ref, init_policy_ref
-from observability.metrics import (
+from Gepetto.System.gateway.policy.schema import validate_policy, PolicyValidationError
+from Gepetto.System.gateway.policy.policy_ref import get_policy_ref, init_policy_ref
+from Gepetto.System.gateway.observability.metrics import (
     inc_policy_reload,
     set_policy_revision,
     set_policy_version,

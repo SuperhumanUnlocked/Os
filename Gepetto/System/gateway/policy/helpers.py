@@ -26,8 +26,8 @@ consistent error behavior across the gateway.
 """
 
 import logging
-from .policy_ref import is_ready, get_policy_ref
-from .schema import Policy
+from Gepetto.System.gateway.policy.policy_ref import is_ready, get_policy_ref
+from Gepetto.System.gateway.policy.schema import Policy
 
 logger = logging.getLogger(__name__)
 

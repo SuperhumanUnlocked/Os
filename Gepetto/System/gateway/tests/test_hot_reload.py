@@ -35,26 +35,22 @@ import asyncio
 import copy
 import json
 import os
-import sys
 from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-# Add parent directory to path for imports
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
 import pytest
 import pytest_asyncio
 
-from config.hot_reload import (
+from Gepetto.System.gateway.config.hot_reload import (
     start_policy_watcher,
     stop_policy_watcher,
     force_reload,
     get_current_signature,
     _reset_for_tests as _reset_watcher_state,
 )
-from policy.policy_ref import get_policy_ref, is_ready, _reset_for_tests
-from observability.metrics import metrics
+from Gepetto.System.gateway.policy.policy_ref import get_policy_ref, is_ready, _reset_for_tests
+from Gepetto.System.gateway.observability.metrics import metrics
 
 
 @pytest.fixture

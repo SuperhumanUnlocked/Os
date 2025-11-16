@@ -70,7 +70,7 @@ def enforce_trust(
         - "ESCALATION_NOT_ALLOWED" - Escalation requested but not permitted
         - "POLICY_VIOLATION" - Generic policy violation
     """
-    from .helpers import get_active_policy
+    from Gepetto.System.gateway.policy.helpers import get_active_policy
     
     # Check minimum trust level (currently all levels allowed for local queries)
     if trust_level < 1 or trust_level > 5:
@@ -134,8 +134,8 @@ def allowed_model(
         >>> allowed_model("qwen2.5:32b", "claude", 3)
         False
     """
-    from . import get_allowed_models
-    from .helpers import get_active_policy
+    from Gepetto.System.gateway.policy import get_allowed_models
+    from Gepetto.System.gateway.policy.helpers import get_active_policy
     
     policy = get_active_policy()
     allowed_models_list = get_allowed_models(policy, client_id)
@@ -160,8 +160,8 @@ def get_model_allowlist(client_id: str) -> List[str]:
     Returns:
         List of allowed model names
     """
-    from . import get_allowed_models
-    from .helpers import get_active_policy
+    from Gepetto.System.gateway.policy import get_allowed_models
+    from Gepetto.System.gateway.policy.helpers import get_active_policy
     
     policy = get_active_policy()
     return get_allowed_models(policy, client_id)
