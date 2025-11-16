@@ -45,22 +45,22 @@ from fastapi.responses import JSONResponse
 import time
 import uuid
 
-from config import load_env, load_policy
-from config.hot_reload import start_policy_watcher, stop_policy_watcher, force_reload
-from auth.hmac import verify_signature
-from observability.health import health_with_policy
-from auth.replay import NonceCache
-from auth.allowlist import is_allowed, verify_api_key
-from observability.health import health as health_probe
-from observability.metrics import metrics
-from observability.audit import init_audit_writer, record
-from adapters.audit_client import AuditMeta
-from adapters.workerbee_client import query_workerbee, WorkerBeeError
-from policy.helpers import get_active_policy, PolicyNotReadyError
-from policy.budget import TokenBudget
-from policy.router import enforce_trust, allowed_model, get_model_allowlist
-from policy.redaction import load_patterns, redact_payload
-from policy.policy_ref import is_ready, get_policy_ref
+from Gepetto.System.gateway.config import load_env, load_policy
+from Gepetto.System.gateway.config.hot_reload import start_policy_watcher, stop_policy_watcher, force_reload
+from Gepetto.System.gateway.auth.hmac import verify_signature
+from Gepetto.System.gateway.observability.health import health_with_policy
+from Gepetto.System.gateway.auth.replay import NonceCache
+from Gepetto.System.gateway.auth.allowlist import is_allowed, verify_api_key
+from Gepetto.System.gateway.observability.health import health as health_probe
+from Gepetto.System.gateway.observability.metrics import metrics
+from Gepetto.System.gateway.observability.audit import init_audit_writer, record
+from Gepetto.System.gateway.adapters.audit_client import AuditMeta
+from Gepetto.System.gateway.adapters.workerbee_client import query_workerbee, WorkerBeeError
+from Gepetto.System.gateway.policy.helpers import get_active_policy, PolicyNotReadyError
+from Gepetto.System.gateway.policy.budget import TokenBudget
+from Gepetto.System.gateway.policy.router import enforce_trust, allowed_model, get_model_allowlist
+from Gepetto.System.gateway.policy.redaction import load_patterns, redact_payload
+from Gepetto.System.gateway.policy.policy_ref import is_ready, get_policy_ref
 
 # Note: policy/helpers provides PolicyNotReadyError and get_active_policy()
 # All policy access now goes through PolicyRef (hot-reload ready)
@@ -128,7 +128,9 @@ async def lifespan(app: FastAPI):
     # Step 4: Compile redaction patterns (reads from PolicyRef)
     try:
         active_policy = get_active_policy()
-        redaction_patterns_compiled = load_patterns(active_policy.redaction_patterns)
+        # Pass full redaction config (has .patterns attribute)
+        redaction_config_dict = {"patterns": active_policy.redaction.patterns}
+        redaction_patterns_compiled = load_patterns(redaction_config_dict)
         logger.info("Redaction patterns compiled (PolicyRef-backed)")
     except PolicyNotReadyError as e:
         logger.error(f"Redaction init failed: {e}")

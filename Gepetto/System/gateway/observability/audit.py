@@ -31,9 +31,9 @@ from dataclasses import asdict
 import time
 import logging
 
-from ..adapters.audit_client import CordisAuditClient, AuditMeta
-from .jsonl_sink import JSONLSink
-from .metrics import metrics
+from Gepetto.System.gateway.adapters.audit_client import CordisAuditClient, AuditMeta
+from Gepetto.System.gateway.observability.jsonl_sink import JSONLSink
+from Gepetto.System.gateway.observability.metrics import metrics
 
 logger = logging.getLogger("gateway.audit")
 

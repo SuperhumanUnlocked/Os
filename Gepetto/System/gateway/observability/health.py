@@ -177,7 +177,7 @@ async def health_with_policy(
 
     # Append policy status
     try:
-        from policy.policy_ref import is_ready, get_policy_ref
+        from Gepetto.System.gateway.policy.policy_ref import is_ready, get_policy_ref
 
         if is_ready():
             policy = get_policy_ref().get()
