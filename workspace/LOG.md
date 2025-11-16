@@ -1,6 +1,6 @@
 # Project History Log
 
-**Version:** v1.6 (2025-11-09)  
+**Version:** v1.7 (2025-11-16)  
 **Note:** LOG.md tracks workspace documentation versioning independently of Gepetto core versions.
 
 Chronological record of completed projects and major milestones.
@@ -9,8 +9,49 @@ Chronological record of completed projects and major milestones.
 
 ## **Milestone Progression**
 
-M1 (2025-11-03) → M2 (2025-11-04) → M3 (2025-11-09) ✅  
-**Next:** M4 (Gateway Governance)
+M1 (2025-11-03) → M2 (2025-11-04) → M3 (2025-11-09) → M4 Sprint-4 Phase-2B (2025-11-16) ✅  
+**Next:** M4 Completion (WP4-test-fixes) → M5 (External Adapters)
+
+---
+
+## 2025-11-16: WP-4 Sprint-4 Phase-2B – Import Migration Complete ✅
+
+**Goal:**  
+Consolidate Gateway imports to fully qualified paths and integrate PolicyRef-based lifespan into FastAPI server.
+
+**What Happened:**
+- All gateway modules migrated to `Gepetto.System.gateway.*` import pattern:
+  - `config/hot_reload.py`
+  - `policy/helpers.py`, `policy/router.py`
+  - `observability/audit.py`, `observability/health.py`
+  - `api/server.py`
+- Tests cleaned up:
+  - Removed `sys.path.insert()` hacks
+  - Migrated test imports to match production
+- Package structure completed (all `__init__.py` files in place)
+- Lifespan integration:
+  - Policy watcher starts on server startup
+  - `force_reload()` loads initial policy
+  - Budget manager and redaction patterns initialize from PolicyRef
+  - Fixed schema mismatch (redaction.patterns access)
+
+**Test Results:**
+- ✅ Core tests: 14/14 passing (`test_hot_reload`, `test_policyref_integration`, `test_budget_router_wireup`)
+- ✅ Server lifespan starts successfully
+- ⚠️ Lifespan smoke tests: 2/2 failing (test-side issues, not production bugs):
+  - httpx AsyncClient API deprecation (`app=` parameter removed)
+  - Test policy JSON schema incomplete
+
+**Commits:**
+- `b19ba60`: Layer 1+2 (Config + Policy)
+- `8a81084`: Package structure
+- `6809e5b`: Layer 3+4 (Observability + API) - **FINAL**
+
+**Known Issues (Non-Blocking):**
+- `test_server_lifespan_smoke.py` requires test fixes (separate mini-WP: WP4-test-fixes)
+- Issues classified as test hygiene, not production code defects
+
+**Status:** Phase-2B COMPLETE. Import migration 100% done.
 
 ---
 
