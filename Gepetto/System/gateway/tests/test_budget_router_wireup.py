@@ -5,10 +5,10 @@ Validates that TokenBudget and router functions read from PolicyRef.
 """
 
 import pytest
-from policy.policy_ref import init_policy_ref, get_policy_ref, _reset_for_tests
-from policy.schema import Policy, BudgetConfig, RedactionConfig
-from policy.budget import TokenBudget
-from policy.router import allowed_model
+from Gepetto.System.gateway.policy.policy_ref import init_policy_ref, get_policy_ref, _reset_for_tests
+from Gepetto.System.gateway.policy.schema import Policy, BudgetConfig, RedactionConfig
+from Gepetto.System.gateway.policy.budget import TokenBudget
+from Gepetto.System.gateway.policy.router import allowed_model
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +47,7 @@ def test_budget_reads_from_policyref():
 
 def test_budget_fails_before_policy_ready():
     """TokenBudget() should raise if policy not ready."""
-    from policy.helpers import PolicyNotReadyError
+    from Gepetto.System.gateway.policy.helpers import PolicyNotReadyError
     
     # No init_policy_ref() called
     with pytest.raises(PolicyNotReadyError):

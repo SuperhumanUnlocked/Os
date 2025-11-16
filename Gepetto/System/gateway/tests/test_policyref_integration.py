@@ -5,9 +5,9 @@ Validates that get_active_policy() works correctly with PolicyRef.
 """
 
 import pytest
-from policy.policy_ref import init_policy_ref, _reset_for_tests
-from policy.helpers import get_active_policy, PolicyNotReadyError
-from policy.schema import Policy, BudgetConfig, RedactionConfig
+from Gepetto.System.gateway.policy.policy_ref import init_policy_ref, _reset_for_tests
+from Gepetto.System.gateway.policy.helpers import get_active_policy, PolicyNotReadyError
+from Gepetto.System.gateway.policy.schema import Policy, BudgetConfig, RedactionConfig
 
 
 @pytest.fixture(autouse=True)
@@ -48,7 +48,7 @@ def test_get_active_policy_after_init_ok():
 
 def test_get_active_policy_reflects_updates():
     """get_active_policy() should reflect PolicyRef updates."""
-    from policy.policy_ref import get_policy_ref
+    from Gepetto.System.gateway.policy.policy_ref import get_policy_ref
     
     init_policy_ref(_make_policy(rev=1))
     assert get_active_policy().revision == 1
