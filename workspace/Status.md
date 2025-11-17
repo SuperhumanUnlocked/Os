@@ -148,7 +148,7 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 | CORDIS API | Port 8081 | ✅ |
 | Ollama Engine | 28 GB | ✅ (qwen2.5:32b) |
 | Worker Bee Core | v1.0.0 | ✅ |
-| Builder | v1.1.0 | ✅ (57 components) |
+| Builder | v1.1.0 | ✅ (80 components) |
 | Gateway API | Port 8082 | ✅ v1.11.0 (Phase-2B Complete) |
 | CORDIS trust_log | Schema 2.2 | ✅ Live (Epoptis v0.1) |
 | Audit Writer | Epoptis v0.1 | ✅ Queue + JSONL fallback |

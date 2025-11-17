@@ -1,0 +1,750 @@
+```yaml
+---
+Header_Standard: "V1.4"
+Title: "WP-5 Master Design — External LLM Adapters"
+DocType: "Spec"
+System: "Gepetto"
+Component: "Gepetto.Security.Gateway"
+FilePath: "workspace/WP5_Master_Design.md"
+Layer: "Orchestration"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "2 - Draft"
+Status: "Active"
+Summary: "External LLM integration (OpenAI, Anthropic) with governance, budgets, redaction, audit. Phase 2B final milestone."
+DocID: "9f2c3ad0b3f54f2c9a8d2a7e4a1b77a2"
+Visibility: "Visible"
+Calls: ["Gepetto.WorkerBee.Core", "Gepetto.CORDIS.API"]
+DependsOn:
+  - "service:OpenAI.API"
+  - "service:Anthropic.API"
+  - "pip:httpx@0.27.0"
+  - "pip:pydantic@2.10.3"
+---
+```
+
+# WP-5 Master Design — External LLM Adapters
+
+**Version:** v2.1 (Consolidated + Reviewed)  
+**Created:** 2025-11-16  
+**Phase:** Phase 2B — Post-M4 Extension (Hybrid External LLMs)  
+**Prerequisites:** WP-4 Complete (Gateway v1.11.0), M4 Milestone Complete
+
+---
+
+## 🎯 Objective
+
+Enable Gateway to route requests to external LLM providers (OpenAI, Anthropic) with full governance:
+- HMAC authentication
+- Trust-level enforcement
+- Token budgets (shared with local)
+- Bidirectional redaction
+- Comprehensive audit trail
+- Retry/timeout handling
+
+**Expected Result:** First truly hybrid system (local WorkerBee + external Queens).
+
+---
+
+## 📐 Scope (Non-Negotiable)
+
+### ✅ In Scope (WP-5)
+1. External LLM Client Interface (`ExternalLLMClient` Protocol)
+2. ChatGPT Client implementation
+3. Claude Client implementation
+4. Complete `/v1/external/generate` endpoint
+5. Full pipeline: HMAC → Replay → Allowlist → Trust → Budget → Redaction (out) → Adapter → Redaction (in) → Audit → Return
+6. Test suite for external flows
+7. ENV configuration + secrets handling
+8. DB schema extension (`metadata_json`)
+9. Policy extension (`external_providers`)
+
+### ❌ Out of Scope (Phase 3)
+- E³ (Triple-E) Cross-Validation
+- Dual-Agent Reasoning
+- Multi-Provider Load Balancing
+- Model-Factual-SelfCheck
+- Hierarchical Routing Logic
+- Spark-specific optimizations
+
+---
+
+## 🏗️ Architecture
+
+### Module Structure
+
+**New Files:**
+```
+Gepetto/System/gateway/adapters/external_base.py      # Interface + Response type
+Gepetto/System/gateway/adapters/chatgpt_client.py     # OpenAI implementation
+Gepetto/System/gateway/adapters/claude_client.py      # Anthropic implementation
+Gepetto/System/gateway/tests/test_external_chatgpt.py # ChatGPT unit tests
+Gepetto/System/gateway/tests/test_external_claude.py  # Claude unit tests
+Gepetto/System/gateway/tests/test_external_endpoint.py # Endpoint integration tests
+```
+
+**Modified Files:**
+```
+api/server.py                  # Add /v1/external/generate endpoint
+policy/router.py               # Extend model allowlist checks
+config/.env.example            # Add OPENAI_API_KEY, ANTHROPIC_API_KEY, retry config
+config/trust_policy.json       # Add external_providers section
+```
+
+---
+
+## 🔌 Interface Design
+
+### API Endpoint: /v1/external/generate
+
+**Request Schema:**
+```json
+{
+  "request_id": "550e8400-e29b-41d4-a716-446655440000",
+  "provider": "openai",          // optional: auto-detected from model if omitted
+  "model": "gpt-4.1-mini",       // required
+  "prompt": "User text...",       // required
+  "max_tokens": 512,              // optional: default from policy
+  "temperature": 0.7              // optional: default 0.7
+}
+```
+
+**Response Schema:**
+```json
+{
+  "request_id": "550e8400-e29b-41d4-a716-446655440000",
+  "mode": "external",
+  "provider": "openai",
+  "model": "gpt-4.1-mini",
+  "text": "Generated completion...",
+  "usage": {
+    "prompt_tokens": 120,
+    "completion_tokens": 85,
+    "total_tokens": 205
+  },
+  "duration_ms": 1234
+}
+```
+
+**Provider Selection Rules:**
+1. If `provider` param is set → use specified provider (validate against policy)
+2. If `provider` is omitted → auto-detect from model prefix:
+   - `gpt-*` → openai
+   - `claude-*` → anthropic
+   - Unknown prefix → 400 BAD_INPUT
+3. Validate: model must be in `external_providers[provider].allowed_models`
+4. Validate: client trust level ≥ `external_providers[provider].min_trust_level`
+
+---
+
+### ExternalLLMClient Protocol
+
+```python
+# adapters/external_base.py
+
+from typing import Protocol
+from dataclasses import dataclass
+
+@dataclass
+class ExternalLLMResponse:
+    """Normalized response from external LLM providers."""
+    text: str
+    model: str
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    raw: dict  # Provider-specific raw response (IN-MEMORY ONLY, never persist)
+
+class ExternalLLMClient(Protocol):
+    """Interface for external LLM providers (OpenAI, Anthropic, etc.)."""
+    
+    async def generate(
+        self,
+        prompt: str,
+        *,
+        model: str,
+        max_tokens: int,
+        temperature: float,
+        timeout_s: float
+    ) -> ExternalLLMResponse:
+        """Generate completion from external LLM.
+        
+        Raises:
+            ExternalAuthError: Invalid API key (401, 403)
+            ExternalRateLimitError: Rate limit exceeded (429)
+            ExternalBadRequestError: Invalid request (400, 404, 413)
+            ExternalUpstreamError: Provider error (500, 502, 503, network)
+            ExternalTimeoutError: Request timeout
+            ExternalUnknownError: Unexpected error
+        """
+        ...
+```
+
+### Error Hierarchy
+
+```python
+class ExternalLLMError(Exception):
+    """Base exception for external LLM errors."""
+    pass
+
+class ExternalAuthError(ExternalLLMError):
+    """Authentication failed (401, 403)."""
+    pass
+
+class ExternalRateLimitError(ExternalLLMError):
+    """Rate limit exceeded (429)."""
+    pass
+
+class ExternalBadRequestError(ExternalLLMError):
+    """Invalid request (400, 404, 413)."""
+    pass
+
+class ExternalUpstreamError(ExternalLLMError):
+    """Provider/network error (500, 502, 503, DNS, TLS)."""
+    pass
+
+class ExternalTimeoutError(ExternalLLMError):
+    """Request timeout."""
+    pass
+
+class ExternalUnknownError(ExternalLLMError):
+    """Unexpected error (catch-all)."""
+    pass
+```
+
+**Gateway API Error Mapping:**
+```
+ExternalAuthError       → 401 AUTH_FAILED
+ExternalRateLimitError  → 429 RATE_LIMIT
+ExternalBadRequestError → 400 BAD_INPUT
+ExternalUpstreamError   → 502 UPSTREAM_DOWN
+ExternalTimeoutError    → 408 TIMEOUT
+ExternalUnknownError    → 502 UPSTREAM_DOWN
+```
+
+---
+
+## 📝 Policy Extension
+
+### trust_policy.json Schema Addition
+
+```json
+{
+  "version": "2.3.0",
+  "revision": 1,
+  "clients": { ... },
+  "model_allowlist": { ... },
+  "budgets": { ... },
+  "redaction": { ... },
+  
+  "external_providers": {
+    "openai": {
+      "allowed_models": ["gpt-4.1", "gpt-4.1-mini", "gpt-4o"],
+      "min_trust_level": 3
+    },
+    "anthropic": {
+      "allowed_models": ["claude-3.5-sonnet", "claude-3-opus"],
+      "min_trust_level": 3
+    }
+  }
+}
+```
+
+**Policy Validation Rules:**
+- `allowed_models`: List of model identifiers (strings)
+- `min_trust_level`: Integer 1-5 (clients below this cannot use provider)
+- Policy Router checks: Trust Level ≥ min_trust_level AND model in allowed_models
+
+**NOT in Policy (handled via ENV):**
+- Provider timeouts → `UPSTREAM_TIMEOUT_S`
+- Retry delays → `EXTERNAL_RETRY_DELAYS_MS`
+- Cost multipliers (Phase 3)
+
+**Hot-Reload Integration:**
+- `external_providers` section is included in PolicyRef hot-reload (5s interval)
+- Invalid `external_providers` configuration → old policy remains active, error logged, no crash
+- Schema validation enforces: `allowed_models` (list), `min_trust_level` (1-5)
+- Downgrade protection: revision must be monotonically increasing
+
+---
+
+## 🔐 Environment Configuration
+
+### .env.example Additions
+
+```bash
+# External LLM Providers (WP-5)
+OPENAI_API_KEY=sk-...
+ANTHROPIC_API_KEY=sk-ant-...
+
+# Upstream Configuration
+UPSTREAM_TIMEOUT_S=30
+EXTERNAL_RETRY_DELAYS_MS=250,500,1000
+
+# Gateway-wide timeout cap (prevents retry explosion)
+GATEWAY_REQUEST_TIMEOUT_S=15
+```
+
+**Configuration Priority:**
+1. OS environment variables
+2. `D:/ai/.env` (repo root)
+3. `D:/ai/Gepetto/.env` (system level)
+4. `D:/ai/Gepetto/System/gateway/.env.local` (gateway specific)
+
+**Validation:**
+- API keys: Must be non-empty strings
+- Timeouts: Positive integers, max 300s
+- Retry delays: Comma-separated integers, max 5000ms per step, max 5 steps
+
+---
+
+## 🔄 Retry & Timeout Strategy
+
+### Design Principles
+1. **Total Request Timeout:** Gateway enforces `GATEWAY_REQUEST_TIMEOUT_S` (default 15s)
+2. **Upstream Timeout:** Individual adapter calls timeout at `UPSTREAM_TIMEOUT_S` (default 30s)
+3. **Retry Logic:** Exponential backoff within total timeout budget
+
+### Implementation
+
+```python
+# Config parsing
+retry_delays_ms = parse_env_list("EXTERNAL_RETRY_DELAYS_MS", default=[250, 500, 1000])
+gateway_timeout_s = parse_env_int("GATEWAY_REQUEST_TIMEOUT_S", default=15)
+
+# Retry loop (simplified)
+async def call_with_retry(adapter, prompt, model, ...):
+    start_time = time.time()
+    
+    for i, delay_ms in enumerate(retry_delays_ms):
+        if time.time() - start_time > gateway_timeout_s:
+            raise ExternalTimeoutError("Gateway timeout exceeded")
+        
+        try:
+            return await adapter.generate(prompt, model=model, timeout_s=...)
+        except (ExternalUpstreamError, ExternalTimeoutError) as e:
+            if i == len(retry_delays_ms) - 1:
+                raise  # Last attempt failed
+            await asyncio.sleep(delay_ms / 1000.0)
+```
+
+**Critical:** Retries are **within** gateway timeout, not additive.
+
+---
+
+## 🗄️ Database Schema Extension
+
+### ALTER TABLE trust_log
+
+**Before WP-5 Sprint 1 (Sprint 0 Prep):**
+
+```sql
+-- Backup first
+-- cp cordis.db cordis.db.backup-20251116
+
+-- Add metadata column
+ALTER TABLE trust_log ADD COLUMN metadata_json TEXT;
+
+-- Update schema version (increment by +1, e.g., 220 → 221)
+PRAGMA user_version = <current_version + 1>;
+```
+
+### metadata_json Structure (Structured Keys Only)
+
+**Allowed Fields (WP-5):**
+```json
+{
+  "usage_type": "external",          // "local" | "external"
+  "provider": "openai",               // "openai" | "anthropic"
+  "model": "gpt-4.1-mini",           // Actual model used
+  "prompt_tokens": 512,              // Input tokens
+  "completion_tokens": 220,          // Output tokens
+  "total_tokens": 732,               // Sum
+  "error_class": "rate_limit",       // If error occurred
+  "retry_count": 2                   // Number of retries before success/failure
+}
+```
+
+**Forbidden in metadata_json:**
+- Prompts or completions (privacy/compliance)
+- Raw API responses (use `raw` field in ExternalLLMResponse only in-memory, never persist)
+- Client IPs or PII
+
+**Critical:** Audit/trust_log uses **only redacted data**. No raw prompts, no raw responses, no unmasked secrets. Only metadata-level info (provider, model, token counts, error codes).
+
+**Read Logic:**
+```python
+# If metadata_json is NULL → treat as local request (pre-WP5)
+# If metadata_json exists → parse JSON, extract fields
+```
+
+---
+
+## 🔒 Redaction Strategy
+
+### Design: Single Pattern Set, Dual Application
+
+**Policy Configuration (Unchanged):**
+```json
+"redaction": {
+  "patterns": [
+    "(?i)password",
+    "SECRET=.*",
+    "sk-[a-zA-Z0-9]{48}",
+    "[A-Z]:\\\\.*",
+    "/home/.*"
+  ]
+}
+```
+
+**Application Points:**
+1. **Request Redaction (Outbound):** Before sending to external LLM
+   - Apply patterns to `prompt` field
+   - Prevent secrets leaking to external provider
+
+2. **Response Redaction (Inbound):** After receiving from external LLM
+   - Apply patterns to `text` field
+   - Prevent hallucinated secrets or paths from reaching client
+
+**Phase 3 Extension (if needed):**
+```json
+"redaction": {
+  "request_patterns": [...],  // Outbound-specific
+  "response_patterns": [...]  // Inbound-specific
+}
+```
+
+---
+
+## 💰 Budget Integration
+
+### Design: Shared Token Bucket (Local + External)
+
+**No Separate Budgets:**
+- External requests use **same** TokenBudget instance as local requests
+- Same reserve/confirm/rollback logic
+- Same hourly/daily limits
+
+**Differentiation via Audit:**
+- `metadata_json.usage_type = "external"` marks external token usage
+- Analytics can filter/aggregate by usage_type
+
+**Future Extension (Phase 3):**
+- Cost multipliers (e.g., external = 2× tokens)
+- Separate budget pools
+- Provider-specific limits
+
+**Critical:** Budget operations must be **atomic** (asyncio.Lock protects reserve/confirm/rollback).
+
+---
+
+## 🧪 Testing Strategy
+
+**CRITICAL RULE: NO LIVE API CALLS**  
+All WP-5 tests (unit + integration) use **mocked adapters only**. No live calls to OpenAI/Anthropic APIs are permitted in pytest suite. Real API testing happens manually in dedicated smoke tests only.
+
+---
+
+### Unit Tests (Adapters)
+
+**test_external_chatgpt.py:**
+- ✅ Successful generation with valid response parsing
+- ✅ 401 → ExternalAuthError
+- ✅ 429 → ExternalRateLimitError
+- ✅ 400/404/413 → ExternalBadRequestError
+- ✅ 500/502/503 → ExternalUpstreamError
+- ✅ Timeout → ExternalTimeoutError
+- ✅ Network error → ExternalUpstreamError
+- ✅ Token counting accuracy
+
+**test_external_claude.py:** (Same structure as ChatGPT)
+
+### Integration Tests (Endpoint)
+
+**test_external_endpoint.py:**
+- ✅ Happy path: HMAC + Trust + Budget + Adapter → Success, `mode="external"`
+- ✅ Budget reserve/confirm flow
+- ✅ Budget rollback on adapter error
+- ✅ Request redaction (secrets removed before external call)
+- ✅ Response redaction (secrets removed before client return)
+- ✅ Trust level enforcement (Trust < 3 → 403 FORBIDDEN)
+- ✅ Model allowlist enforcement (unlisted model → 403 MODEL_BLOCKED)
+- ✅ Replay detection (duplicate nonce → 401 REPLAY_DETECTED)
+- ✅ Invalid HMAC (→ 401 INVALID_SIGNATURE)
+- ✅ Audit log entry with metadata_json populated
+
+**Test Fixtures:**
+- Mock adapters (no real API calls)
+- Fake policy with external_providers
+- Test API keys in .env.test
+
+---
+
+## 📊 Sprint Structure
+
+### Sprint 0 — Prep (Before Sprint 1)
+
+**Goal:** Clean foundation for WP-5
+
+**Tasks:**
+1. Stop Gateway + CORDIS
+2. Backup `cordis.db` → `cordis.db.backup-20251116`
+3. Execute DB migration:
+   ```sql
+   ALTER TABLE trust_log ADD COLUMN metadata_json TEXT;
+   PRAGMA user_version = 221;
+   ```
+4. Add stub `external_providers` section to `trust_policy.json`:
+   ```json
+   "external_providers": {}
+   ```
+5. Update `.env.example` with WP-5 vars
+6. Restart Gateway + CORDIS
+7. Mini smoke test: 1 local request → verify trust_log write (metadata_json NULL)
+
+**DoD:**
+- DB migration successful, backup exists
+- Gateway starts cleanly
+- Local requests still work (regression check)
+- All files committed + tagged `v1.11.1-wp5-prep`
+
+---
+
+### Sprint 1 — Interface + ChatGPT + Endpoint Stub
+
+**Goal:** First vertical slice (E2E light)
+
+**Deliverables:**
+1. `adapters/external_base.py`:
+   - `ExternalLLMClient` Protocol
+   - `ExternalLLMResponse` dataclass
+   - Error hierarchy (6 exception types)
+
+2. `adapters/chatgpt_client.py`:
+   - Async HTTPX client
+   - Retry logic (configurable delays)
+   - Error mapping (HTTP codes → exceptions)
+   - Token extraction from OpenAI response
+
+3. `api/server.py`:
+   - `/v1/external/generate` endpoint (minimal):
+     - HMAC + Replay + Allowlist (reuse WP-4)
+     - Simple trust check (Trust ≥ 3)
+     - Simple model check (model in external_providers.openai.allowed_models)
+     - Call adapter (no budget, no redaction yet)
+     - Return response
+
+4. `tests/test_external_chatgpt.py`:
+   - 7 unit tests (success + 6 error cases)
+
+5. `tests/test_external_endpoint.py`:
+   - 2 E2E tests (happy path + auth failure) with mocked adapter
+
+6. Update `trust_policy.json`:
+   ```json
+   "external_providers": {
+     "openai": {
+       "allowed_models": ["gpt-4.1-mini"],
+       "min_trust_level": 3
+     }
+   }
+   ```
+
+**DoD:**
+- All 9 tests passing
+- Endpoint responds with `mode="external"`
+- No budget or redaction yet (acknowledged gap)
+- Commit + tag `v1.11.2-wp5-sprint1`
+
+---
+
+### Sprint 2 — Claude + Endpoint Complete
+
+**Goal:** Second provider + full adapter selection
+
+**Deliverables:**
+1. `adapters/claude_client.py`:
+   - Anthropic API format
+   - Same error mapping as ChatGPT
+   - Token extraction (Anthropic format differs)
+
+2. `api/server.py` enhancement:
+   - Adapter selection logic (based on `provider` param or model prefix)
+   - Support both OpenAI and Anthropic models
+
+3. `tests/test_external_claude.py`:
+   - 7 unit tests (same structure as ChatGPT)
+
+4. `tests/test_external_endpoint.py` extension:
+   - Test matrix: OpenAI + Anthropic (mocked)
+   - Model routing (gpt-4.1 → OpenAI, claude-3.5 → Anthropic)
+
+5. Update `trust_policy.json`:
+   ```json
+   "external_providers": {
+     "openai": { ... },
+     "anthropic": {
+       "allowed_models": ["claude-3.5-sonnet"],
+       "min_trust_level": 3
+     }
+   }
+   ```
+
+**DoD:**
+- 14+ tests passing (7 OpenAI + 7 Claude + endpoint tests)
+- Both providers functional (mocked)
+- Adapter selection works correctly
+- Commit + tag `v1.11.3-wp5-sprint2`
+
+---
+
+### Sprint 3 — Budget + Redaction + Audit Integration
+
+**Goal:** Full governance pipeline
+
+**Deliverables:**
+1. Budget integration:
+   - Reserve before adapter call
+   - Confirm after success (actual token usage from response)
+   - Rollback on error
+
+2. Redaction integration:
+   - Apply redaction to request.prompt (outbound)
+   - Apply redaction to response.text (inbound)
+   - Use existing redaction engine from WP-4
+
+3. Audit integration:
+   - Populate `metadata_json` on every external request:
+     ```json
+     {
+       "usage_type": "external",
+       "provider": "openai",
+       "model": "gpt-4.1-mini",
+       "prompt_tokens": 120,
+       "completion_tokens": 85,
+       "total_tokens": 205
+     }
+     ```
+   - Include `error_class` + `retry_count` on failures
+
+4. Tests:
+   - Budget reserve/confirm/rollback flows
+   - Redaction (secrets masked in request + response)
+   - Audit metadata_json validation
+
+**DoD:**
+- Full pipeline operational
+- Budget prevents over-spending
+- Redaction blocks secrets
+- Audit captures external usage
+- 20+ tests passing
+- Commit + tag `v1.11.4-wp5-sprint3`
+
+---
+
+### Sprint 4 — Hardening + Regression
+
+**Goal:** Production readiness
+
+**Deliverables:**
+1. **Torture Tests:**
+   - Replay attack (1000 duplicate nonces)
+   - Model allowlist bypass attempts
+   - Budget exhaustion under load
+   - Timeout edge cases (retry boundary conditions)
+
+2. **Performance:**
+   - p95 latency measurement (target: <5s external, <50ms gateway overhead)
+   - Concurrent request handling (10 parallel external calls)
+
+3. **Regression:**
+   - All WP-4 tests still pass
+   - Local queries unaffected
+   - CORDIS integration intact
+
+4. **Documentation:**
+   - Update Architecture.md (external flow diagram)
+   - Update Phase2_Detailed_Spec.md (WP-5 section)
+   - Update File_Descriptions.md (new modules)
+
+5. **Final Checks:**
+   - Builder: 0 duplicates, component count updated
+   - All V1.4 headers present
+   - No relative imports
+
+**DoD:**
+- All tests passing (30+ total)
+- p95 targets met
+- No WP-4 regressions
+- Documentation updated
+- Commit + tag `v1.12.0-wp5-complete`
+- M4 Milestone COMPLETE in Status.md
+
+---
+
+## ✅ Definition of Done (WP-5)
+
+WP-5 is complete when:
+
+### Technical
+- [ ] Both adapters (ChatGPT + Claude) functional
+- [ ] `/v1/external/generate` fully implemented
+- [ ] 30+ tests passing (unit + integration)
+- [ ] No WP-4 regressions
+- [ ] Gateway/WorkerBee/CORDIS process external requests end-to-end
+
+### Governance
+- [ ] Budget reserve/confirm/rollback working
+- [ ] Redaction applied bidirectionally
+- [ ] Trust level enforcement active
+- [ ] Model allowlist enforced
+- [ ] Audit trail with metadata_json
+
+### Quality
+- [ ] All new files have V1.4 headers
+- [ ] No relative imports introduced
+- [ ] Policy hot-reload works for external_providers
+- [ ] Builder clean (0 duplicates)
+- [ ] p95 latency <5s external, <50ms gateway overhead
+
+### Documentation
+- [ ] Architecture.md updated (external flow diagram)
+- [ ] Phase2_Detailed_Spec.md updated (WP-5 section)
+- [ ] File_Descriptions.md updated (new modules)
+- [ ] Status.md updated: "WP-5 Complete (External LLM Adapters)"
+
+---
+
+## ⚠️ Risks & Mitigation
+
+| Risk | Impact | Mitigation |
+|------|--------|------------|
+| External API failures block local WorkerBee | High | Timeouts + retries + fallback to local |
+| Inconsistent JSON formats across providers | Medium | Robust parsing + error handling |
+| Token budget misconfigured | High | Tests + validation + alerts |
+| Redaction gaps (privacy leak) | Critical | Pattern coverage + tests + audit |
+| Policy drift (code vs config) | Medium | Schema validation + tests |
+| ENV discovery fails | Medium | Hierarchical fallback + validation |
+| HMAC/Replay bypassed | Critical | Maintain WP-4 strictness + tests |
+
+---
+
+## 📚 Dependencies
+
+**Prerequisites:**
+- WP-4 Complete (Gateway v1.11.0)
+- trust_policy.json v2.2
+- CORDIS trust_log schema 2.2
+- Builder clean
+
+**External:**
+- OpenAI API access (API key required)
+- Anthropic API access (API key required)
+- Network connectivity
+
+---
+
+**Maintainer:** Mirko Kubin  
+**Created:** 2025-11-16  
+**Status:** Draft (Pre-Sprint 0)  
+**Next Action:** Sprint 0 Prep (DB Migration + ENV Setup)

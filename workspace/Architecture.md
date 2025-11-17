@@ -1,8 +1,9 @@
 # Gepetto OS - Architecture Documentation
 
-**Version:** v2.6.0  
-**Last Updated:** 2025-11-03  
-**Type:** Conceptual Overview + IST References
+**Version:** v1.11.0  
+**Last Updated:** 2025-11-16  
+**Type:** Conceptual Overview + IST References  
+**Update Note:** Synchronized with WP-4 completion (Gateway Governance v1.11.0, M4 Complete)
 
 **Note for LLMs:** This document describes conceptual architecture and design rationale.  
 For current auto-generated component inventory and relationships, see:
@@ -163,6 +164,57 @@ WorkerBee Core
 │  ├─ CORDIS Ingestion (56 files including WorkerBee modules)
 │  └─ Gateway API Integration (WP-4)
 └─ System: Gepetto.WorkerBee
+
+═══════════════════════════════════════════════
+GATEWAY API LAYER (WP-4 - COMPLETE)
+═══════════════════════════════════════════════
+
+Gateway API (v1.11.0)
+├─ Location: D:\ai\Gepetto\System\gateway
+├─ Port: 8082 (External-facing, HMAC auth)
+├─ Purpose: Trust-based routing with governance
+├─ Status: ✅ Production (M4 Complete - 2025-11-16)
+├─ Architecture Layers:
+│  ├─ API: FastAPI server with lifespan integration
+│  ├─ Auth: HMAC-SHA256 + Replay protection + Client allowlist
+│  ├─ Policy: Router + TokenBudget + Redaction + Hot-Reload + PolicyRef + Schema
+│  ├─ Observability: Health + Metrics + Stats + Audit (Epoptis v0.1)
+│  └─ Adapters: WorkerBee client (retry/backoff)
+├─ Key Features:
+│  ├─ Hot-Reload: Policy updates without restart (5s interval, revision monotonic)
+│  ├─ Policy v2.2: SemVer validated, hot-reload enabled
+│  ├─ HMAC Auth: Timing-safe signature verification (±60s drift tolerance)
+│  ├─ Token Budgets: Two-phase reserve/confirm/rollback (race-safe)
+│  ├─ Redaction: Field-selective bidirectional (UTF-8 safe, 64KB soft-cap)
+│  ├─ Audit Trail: Non-blocking queue (2048 entries) + JSONL fallback
+│  ├─ Lifespan: watcher start → force_reload → Budget → Redaction → Audit
+│  └─ ENV Discovery: Hierarchical (OS → repo → Gepetto → gateway/.env.local)
+├─ Endpoints:
+│  ├─ POST /v1/local/query (Worker Bee routing)
+│  ├─ POST /v1/external/generate (External LLM stub - WP-5)
+│  ├─ POST /v1/local/cordis/search (CORDIS passthrough)
+│  ├─ GET /health (Aggregated: Gateway + CORDIS + Worker)
+│  └─ GET /stats (Prometheus text + JSON formats)
+├─ Configuration:
+│  ├─ trust_policy.json v2.2 (hot-reload enabled)
+│  ├─ trust_policy_v2.1_backup.json (migration safety)
+│  └─ .env.example template (secrets excluded via .gitignore)
+├─ Performance:
+│  ├─ Tests: 16/16 passing (100% pass rate)
+│  ├─ Latency p95: local <3s, health <250ms, gateway overhead <50ms
+│  └─ Builder: 80 components (0 duplicates)
+├─ WP-4 Milestones:
+│  ├─ Sprint-1 (2025-11-10): Routing + Auth (v1.7.0-wp4-sprint1)
+│  ├─ Sprint-2 (2025-11-11): Policy + Worker (v1.8.0-wp4-sprint2)
+│  ├─ Sprint-3 (2025-11-11): Observability + Audit (v1.9.0-wp4-sprint3)
+│  ├─ Sprint-4 Phase-1 (2025-11-12): PolicyRef Integration (v1.10.0)
+│  └─ Sprint-4 Phase-2B (2025-11-16): Lifespan + Migration (v1.11.0)
+├─ Integration Flow:
+│  External Client → Gateway :8082 (HMAC auth) → {
+│    ├─→ Worker Bee :8083 (local reasoning)
+│    └─→ CORDIS :8081 (knowledge retrieval)
+│  }
+└─ System: Gepetto.Security.Gateway
 
 ═══════════════════════════════════════════════
 DEPENDENCIES (External)
@@ -436,13 +488,16 @@ workspace "Gepetto OS - IST v2.5.0" {
 | Component | Version | Status |
 |-----------|---------|--------|
 | Launcher | v2.5.0 | ✅ Production |
-| Gateway | v1.6.0 | ✅ Production |
+| **Gateway API (New Architecture)** | **v1.11.0** | **✅ Production** |
+| Gateway (Legacy Interactive) | v1.6.0 | ⚠️ Superseded |
 | start.ps1 | v1.6.2 | ✅ Production |
 | start_system.ps1 | v1.2.0 | ✅ Production |
 | venv | Python 3.13 | ✅ Stable |
-| **CORDIS** | **Phase 2** | **✅ Operational** |
+| **CORDIS** | **Phase 2 (v2.1)** | **✅ Operational** |
 | CORDIS API | Port 8081 | ✅ Running |
-| CORDIS DB | 2 nodes | ✅ Migrated |
+| CORDIS DB | 56 sources | ✅ Migrated |
+| **WorkerBee** | **v1.0.0** | **✅ Operational** |
+| **Builder** | **v1.1.0** | **✅ 80 components** |
 
 ---
 
@@ -451,7 +506,7 @@ workspace "Gepetto OS - IST v2.5.0" {
 | Port | Service | Status | Protocol | Notes |
 |------|---------|--------|----------|-------|
 | **8081** | CORDIS API | ✅ Operational | HTTP | Local search & retrieval |
-| **8082** | Gateway API | 🚧 Planned (WP-4) | HTTP | External queries, HMAC auth |
+| **8082** | Gateway API | ✅ Operational (v1.11.0) | HTTP | HMAC auth, hot-reload, governance |
 | **11434** | Ollama Server | ✅ External | HTTP | LLM inference (per worker_policy.yaml) |
 
 **Security Notes:**
@@ -487,5 +542,10 @@ workspace "Gepetto OS - IST v2.5.0" {
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Review:** 2025-11-02  
-**Changes:** Added CORDIS Phase 2 (Knowledge Systems section)
+**Last Review:** 2025-11-16  
+**Changes:**  
+- Added Gateway API v1.11.0 (WP-4 Complete)  
+- Updated Port 8082 status: Planned → Operational  
+- Marked Legacy Gateway v1.6.0 as Superseded  
+- Updated Builder: 80 components (verified 2025-11-16)  
+- Synchronized with Status.md v1.11
