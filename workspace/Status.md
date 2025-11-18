@@ -1,8 +1,9 @@
 # Workspace Status
 
-**v1.11.0 (2025-11-17)**
+**v1.11.2 (2025-11-18)**
+**Tag:** `v1.11.2-wp5-sprint1`
 **Branch:** `feature/wp5-external-llm`
-Phase 2B · Gateway Governance Complete · WP-5 in progress
+Phase 2B · Gateway Governance Complete · WP-5 Sprint-1 Complete
 
 ---
 
@@ -19,12 +20,12 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 
 ---
 
-## 🧩 Current Milestone: M4 Complete → WP-5 Active
+## 🧩 Current Milestone: M5 Active → WP-5 Sprint-1 Complete
 
 **M4 Gateway Governance completed (2025-11-16)**
-**WP-5 External LLM Adapters started on 2025-11-17**
+**WP-5 Sprint-1 completed (2025-11-18)**
 
-The system is now stable enough to integrate external LLM providers (OpenAI, Anthropic) under full policy governance (auth, trust, budget, redaction, audit).
+The system can now route to external LLM providers (OpenAI) under full policy governance (auth, trust, budget, redaction, audit).
 
 ---
 
@@ -64,14 +65,29 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 
 ---
 
-### **Sprint-1 — Adapter Interface & ChatGPT Client (planned)**
+### **Sprint-1 — Adapter Interface & ChatGPT Client (✔ Completed – 2025-11-18)**
 
-* `ExternalLLMClient` Protocol
+**Deliverables:**
+* `ExternalLLMClient` Protocol + error hierarchy (6 exception types)
 * `ExternalLLMResponse` normalized response
 * ChatGPT Adapter with retry/backoff, timeout, error mapping
-* `/v1/external/generate` endpoint (stub)
-* Policy: `external_providers.openai` initialized
-* Tests: Adapter unit tests + endpoint smoke tests
+* `/v1/external/generate` endpoint fully implemented
+  - Auth: HMAC + replay + allowlist (reuse `_require_auth`)
+  - Trust check: `policy.external_providers[provider].min_trust_level`
+  - Model allowlist: `policy.external_providers[provider].allowed_models`
+  - Provider auto-detect: `gpt-*` → openai
+* Policy v2.3: `external_providers.openai` configured
+* ENV: `OPENAI_API_KEY`, `UPSTREAM_TIMEOUT_S`
+
+**Testing:**
+* New tests: `test_external_chatgpt.py` (14 tests), `test_external_endpoint.py` (9 tests)
+* Test maintenance: Fixed auth mocking, metrics migration, policy compatibility
+* **Result: 91/92 tests passing** (1 intentionally skipped)
+
+**Compatibility:**
+* Policy: Pydantic/dict dual support (`clients` vs `external_clients`)
+* Backward compatible with WP-4 configurations
+* Tag: `v1.11.2-wp5-sprint1`
 
 ---
 
@@ -121,12 +137,13 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 
 | Component        | Version      | Status                                    |
 | ---------------- | ------------ | ----------------------------------------- |
-| Security Gateway | v1.11.0      | ✔ running                                 |
+| Security Gateway | v1.11.2      | ✔ running                                 |
+| External Adapter | v0.9 (S1)    | ✔ ready (OpenAI)                          |
 | CORDIS DB        | v2.1.0       | ✔ running                                 |
 | CORDIS trust_log | schema 2.2   | ✔ active                                  |
 | Audit Writer     | Epoptis v0.1 | ✔ operational                             |
 | Worker Bee       | v1.0.0       | optional / not required for WP-5 Sprint-1 |
-| Gateway Tests    | 16/16        | 🟢                                        |
+| Gateway Tests    | 91/92        | 🟢 (1 skipped)                            |
 
 ---
 
@@ -139,7 +156,7 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 | 2     | Ingestion CLI             | ✔               |               |
 | 3     | Worker Bee Core           | ✔               |               |
 | **4** | **Gateway Core**          | **✔ Complete**  |               |
-| **5** | **External LLM Adapters** | **In Progress** | Sprint-0 done |
+| **5** | **External LLM Adapters** | **In Progress** | Sprint-1 done |
 | 6     | E³ Cross-Validation       | ⏸               |               |
 | 7     | Cache & Telemetry         | ⏸               |               |
 | 8     | Acceptance Tests          | ⏸               |               |
@@ -193,5 +210,5 @@ Run/update once Sprint-1 introduces new files.
 ---
 
 **Maintainer:** Mirko Kubin
-**Last Update:** 2025-11-17
-**Current Focus:** WP-5 Sprint-1 (Adapter Interface + ChatGPT Client)
+**Last Update:** 2025-11-18
+**Current Focus:** WP-5 Sprint-2 (Claude Adapter + Multi-Provider Routing)
