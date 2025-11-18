@@ -25,10 +25,16 @@ DependsOn:
 
 # WP-5 Master Design — External LLM Adapters
 
-**Version:** v2.1 (Consolidated + Reviewed)  
+**Version:** v2.2 (Aligned with WP-5 Sprint-1)  
 **Created:** 2025-11-16  
+**Last Updated:** 2025-11-18  
 **Phase:** Phase 2B — Post-M4 Extension (Hybrid External LLMs)  
 **Prerequisites:** WP-4 Complete (Gateway v1.11.0), M4 Milestone Complete
+
+**Current Position (2025-11-18):**  
+- Sprint-0 (Prep) → completed  
+- Sprint-1 (ChatGPT + endpoint) → completed  
+- Sprint-2–4 → planned / not implemented yet
 
 ---
 
@@ -42,7 +48,7 @@ Enable Gateway to route requests to external LLM providers (OpenAI, Anthropic) w
 - Comprehensive audit trail
 - Retry/timeout handling
 
-**Expected Result:** First truly hybrid system (local WorkerBee + external Queens).
+**Target Result (end of WP-5):** First hybrid system (local WorkerBee + external Queens) under the same governance pipeline.
 
 ---
 
@@ -71,24 +77,30 @@ Enable Gateway to route requests to external LLM providers (OpenAI, Anthropic) w
 
 ## 🏗️ Architecture
 
-### Module Structure
+### Module Structure (Target) + Sprint-1 Status
 
-**New Files:**
-```
-Gepetto/System/gateway/adapters/external_base.py      # Interface + Response type
-Gepetto/System/gateway/adapters/chatgpt_client.py     # OpenAI implementation
-Gepetto/System/gateway/adapters/claude_client.py      # Anthropic implementation
-Gepetto/System/gateway/tests/test_external_chatgpt.py # ChatGPT unit tests
-Gepetto/System/gateway/tests/test_external_claude.py  # Claude unit tests
-Gepetto/System/gateway/tests/test_external_endpoint.py # Endpoint integration tests
+**New / Extended Modules (target design):**
+```text
+Gepetto/System/gateway/adapters/external_base.py       # Implemented (Sprint-1)
+Gepetto/System/gateway/adapters/chatgpt_client.py      # Implemented (Sprint-1)
+Gepetto/System/gateway/adapters/claude_client.py       # Planned (Sprint-2)
+
+Gepetto/System/gateway/tests/test_external_chatgpt.py  # Implemented (Sprint-1)
+Gepetto/System/gateway/tests/test_external_claude.py   # Planned (Sprint-2)
+Gepetto/System/gateway/tests/test_external_endpoint.py # Implemented (Sprint-1)
 ```
 
-**Modified Files:**
-```
-api/server.py                  # Add /v1/external/generate endpoint
-policy/router.py               # Extend model allowlist checks
-config/.env.example            # Add OPENAI_API_KEY, ANTHROPIC_API_KEY, retry config
-config/trust_policy.json       # Add external_providers section
+**Modified Files (actual, as of Sprint-1):**
+
+```text
+Gepetto/System/gateway/api/server.py          # Add /v1/external/generate
+Gepetto/System/gateway/auth/allowlist.py      # clients / external_clients compatibility
+Gepetto/System/gateway/policy/__init__.py     # Pydantic/dict dual support, budgets, client config
+Gepetto/System/gateway/policy/schema.py       # external_providers schema
+Gepetto/System/gateway/config/trust_policy.json  # external_providers.openai
+.env.gateway.example                          # External LLM env vars
+Gepetto/.env.example                          # External LLM env vars
+Gepetto/CORDIS/src/trust_log_writer.py        # cordis_v2.db as canonical DB
 ```
 
 ---
@@ -126,14 +138,16 @@ config/trust_policy.json       # Add external_providers section
 }
 ```
 
-**Provider Selection Rules:**
-1. If `provider` param is set → use specified provider (validate against policy)
+**Provider Selection Rules (current behaviour):**
+1. If `provider` param is set → use specified provider (currently only `"openai"` supported in Sprint-1)
 2. If `provider` is omitted → auto-detect from model prefix:
    - `gpt-*` → openai
-   - `claude-*` → anthropic
-   - Unknown prefix → 400 BAD_INPUT
+   - other prefixes → 400 BAD_INPUT (Sprint-1)
 3. Validate: model must be in `external_providers[provider].allowed_models`
 4. Validate: client trust level ≥ `external_providers[provider].min_trust_level`
+
+**Planned (Sprint-2):**
+- `claude-*` → anthropic
 
 ---
 
@@ -241,11 +255,8 @@ ExternalUnknownError    → 502 UPSTREAM_DOWN
     "openai": {
       "allowed_models": ["gpt-4.1", "gpt-4.1-mini", "gpt-4o"],
       "min_trust_level": 3
-    },
-    "anthropic": {
-      "allowed_models": ["claude-3.5-sonnet", "claude-3-opus"],
-      "min_trust_level": 3
     }
+    // "anthropic" planned for Sprint-2
   }
 }
 ```
@@ -338,9 +349,11 @@ async def call_with_retry(adapter, prompt, model, ...):
 
 **Before WP-5 Sprint 1 (Sprint 0 Prep):**
 
+**Note:** Canonical DB for CORDIS is `cordis_v2.db`. All migrations apply to this file; legacy `cordis.db` backups remain untouched.
+
 ```sql
 -- Backup first
--- cp cordis.db cordis.db.backup-20251116
+-- cp cordis_v2.db cordis_v2.db.backup-20251117
 
 -- Add metadata column
 ALTER TABLE trust_log ADD COLUMN metadata_json TEXT;
@@ -461,17 +474,22 @@ All WP-5 tests (unit + integration) use **mocked adapters only**. No live calls 
 
 ### Integration Tests (Endpoint)
 
-**test_external_endpoint.py:**
-- ✅ Happy path: HMAC + Trust + Budget + Adapter → Success, `mode="external"`
-- ✅ Budget reserve/confirm flow
-- ✅ Budget rollback on adapter error
-- ✅ Request redaction (secrets removed before external call)
-- ✅ Response redaction (secrets removed before client return)
+**Current (Sprint-1):**
+- ✅ Happy path: HMAC + Trust + Adapter → Success, `mode="external"`
 - ✅ Trust level enforcement (Trust < 3 → 403 FORBIDDEN)
 - ✅ Model allowlist enforcement (unlisted model → 403 MODEL_BLOCKED)
-- ✅ Replay detection (duplicate nonce → 401 REPLAY_DETECTED)
-- ✅ Invalid HMAC (→ 401 INVALID_SIGNATURE)
-- ✅ Audit log entry with metadata_json populated
+- ✅ Provider auto-detect and validation
+- ✅ Adapter error mapping to HTTP codes
+- ✅ Adapter is fully mocked (no live API calls)
+
+**Target (Sprint-3):**
+- Budget reserve/confirm flow
+- Budget rollback on adapter error
+- Request redaction (secrets removed before external call)
+- Response redaction (secrets removed before client return)
+- Replay detection (duplicate nonce → 401 REPLAY_DETECTED)
+- Invalid HMAC (→ 401 INVALID_SIGNATURE)
+- Audit log entry with `metadata_json` populated
 
 **Test Fixtures:**
 - Mock adapters (no real API calls)
@@ -510,11 +528,11 @@ All WP-5 tests (unit + integration) use **mocked adapters only**. No live calls 
 
 ---
 
-### Sprint 1 — Interface + ChatGPT + Endpoint Stub
+### Sprint 1 — Interface + ChatGPT + Endpoint (✅ Completed – 2025-11-18)
 
 **Goal:** First vertical slice (E2E light)
 
-**Deliverables:**
+**Deliverables (Achieved):**
 1. `adapters/external_base.py`:
    - `ExternalLLMClient` Protocol
    - `ExternalLLMResponse` dataclass
@@ -549,6 +567,12 @@ All WP-5 tests (unit + integration) use **mocked adapters only**. No live calls 
      }
    }
    ```
+
+7. Test maintenance (no production logic changed):
+   - Updated `test_integration_sprint2.py` for auth mocking & WorkerBeeError signature
+   - Updated `test_metrics.py` for histogram → summary migration
+   - Adjusted `test_auth.py` and `test_policy.py` for new Policy/allowlist semantics
+   - Result: 91/92 tests passing (1 intentionally skipped)
 
 **DoD:**
 - All 9 tests passing
@@ -746,5 +770,6 @@ WP-5 is complete when:
 
 **Maintainer:** Mirko Kubin  
 **Created:** 2025-11-16  
-**Status:** Draft (Pre-Sprint 0)  
-**Next Action:** Sprint 0 Prep (DB Migration + ENV Setup)
+**Status:** Active (Post-Sprint-1)  
+**Current Position:** Sprint-2 design & planning  
+**Tag:** v1.11.2-wp5-sprint1
