@@ -922,3 +922,231 @@ D:/ai/Gepetto/
 **WP-4 Status:** Sprint-4 Phase-2B COMPLETE → Ready for Phase-3 (External LLM Adapters)
 
 **Next:** WP-5 External LLM Adapters (Claude/ChatGPT integration with retry/backoff)
+
+---
+
+## 2025-11-18 — WP-5 Sprint-1 (External LLM, ChatGPT Adapter) + Test Maintenance
+
+### Context
+- Branch: `feature/wp5-external-llm`
+- Phase: 2B — WP-5 External LLM Adapters
+- Status: Sprint-0 (Prep) + Sprint-1 (ChatGPT + Endpoint) completed
+
+---
+
+### Gateway / External LLM
+
+- Implemented new endpoint in `server.py`:
+  - `POST /v1/external/generate`
+  - Flow (Sprint-1 scope):  
+    `HMAC + Replay + Allowlist → Trust (min_trust_level) → Provider/model check → ChatGPT adapter → Audit (minimal)`
+  - Supports:
+    - Explicit `provider="openai"`
+    - Auto-detect `provider="openai"` for models starting with `gpt-`
+    - Returns normalized response: `{request_id, mode="external", provider, model, text, usage, duration_ms}`
+
+- Added external adapter interface:
+  - `Gepetto/System/gateway/adapters/external_base.py`
+    - `ExternalLLMResponse` dataclass (normalized provider response)
+    - `ExternalLLMClient` Protocol (generate API)
+    - Error hierarchy:
+      - `ExternalAuthError`
+      - `ExternalRateLimitError`
+      - `ExternalBadRequestError`
+      - `ExternalUpstreamError`
+      - `ExternalTimeoutError`
+      - `ExternalUnknownError`
+    - Defined mapping to Gateway HTTP errors:
+      - Auth → 401 `AUTH_FAILED`
+      - Rate limit → 429 `RATE_LIMIT`
+      - Bad request → 400 `BAD_INPUT`
+      - Upstream / Unknown → 502 `UPSTREAM_DOWN`
+      - Timeout → 408 `TIMEOUT`
+
+- Implemented ChatGPT adapter:
+  - `Gepetto/System/gateway/adapters/chatgpt_client.py`
+  - Async HTTP client using `httpx`
+  - Reads config from ENV:
+    - `OPENAI_API_KEY`
+    - `UPSTREAM_TIMEOUT_S`
+  - Handles:
+    - Successful completion with token accounting
+    - HTTP error mapping into the ExternalLLMError hierarchy
+    - Network / timeout handling
+  - No live API calls in tests (adapter is fully mocked in pytest)
+
+---
+
+### Policy / Auth / Config
+
+- Policy client handling:
+  - `Gepetto/System/gateway/auth/allowlist.py`
+    - Normalized access for:
+      - `policy["clients"]` (new canonical)
+      - `policy["external_clients"]` (legacy)
+    - `is_allowed()` and `verify_api_key()` now use unified client mapping
+
+- Policy utilities:
+  - `Gepetto/System/gateway/policy/__init__.py`
+    - Introduced `_get_clients_mapping(policy)` to support:
+      - Pydantic Policy objects (`policy.clients`)
+      - dict-based policies (`"clients"` / `"external_clients"`)
+    - Updated helpers:
+      - `get_client_config`
+      - `get_hourly_limit`
+      - `get_daily_limit`
+      - `get_max_tokens_per_request`
+    - All functions now work with both Pydantic and dict policies and support new `budgets` layout.
+
+- Policy schema:
+  - `Gepetto/System/gateway/policy/schema.py`
+    - Added `external_providers` section to schema
+    - Validates:
+      - `allowed_models` (list of strings)
+      - `min_trust_level` (int, 1–5)
+
+- Trust policy configuration:
+  - `Gepetto/System/gateway/config/trust_policy.json`
+    - Added `external_providers.openai`:
+      - `allowed_models`: e.g. `["gpt-4.1", "gpt-4.1-mini", "gpt-4o"]`
+      - `min_trust_level`: 3
+    - Anthropic provider entries remain planned for later sprints (not active yet).
+
+- ENV Examples:
+  - `.env.gateway.example`
+  - `Gepetto/.env.example`
+    - Added:
+      - `OPENAI_API_KEY`
+      - `ANTHROPIC_API_KEY` (placeholder for Sprint-2)
+      - `UPSTREAM_TIMEOUT_S`
+      - `EXTERNAL_RETRY_DELAYS_MS`
+      - `GATEWAY_REQUEST_TIMEOUT_S`
+
+---
+
+### CORDIS / Audit
+
+- Trust log writer:
+  - `Gepetto/CORDIS/src/trust_log_writer.py`
+    - Switched canonical DB path to:
+      - `cordis_v2.db` (via `CORDIS_DB_PATH` or default)
+    - Confirms `cordis_v2.db` as the active CORDIS DB for trust logging; legacy `cordis.db` remains as backup only.
+
+- DB migration (conceptual, documented in WP-5 Master Design):
+  - `trust_log` table extended with `metadata_json` column (for future WP-5 Sprints)
+  - Current Sprint-1 code does **not** yet populate `metadata_json` for external calls (budget/redaction/audit integration follows in Sprint-3).
+
+---
+
+### Tests / Test Maintenance
+
+- New WP-5 tests:
+  - `Gepetto/System/gateway/tests/test_external_chatgpt.py`
+    - Unit tests for ChatGPT adapter:
+      - Success path
+      - Auth error
+      - Rate limit
+      - Bad request
+      - Upstream error
+      - Timeout
+      - Network error
+  - `Gepetto/System/gateway/tests/test_external_endpoint.py`
+    - Endpoint-level tests (with mocked adapter):
+      - Happy path: HMAC + trust + adapter → `mode="external"`
+      - Auth failure scenario
+
+- Test drift fixes (no production logic changed):
+  - `Gepetto/System/gateway/tests/test_integration_sprint2.py`
+    - Updated auth mocking strategy:
+      - Direct patching of `_require_auth` where used in `server.py`
+    - Fixed `WorkerBeeError` instantiation (correct argument order)
+    - Adjusted health probe mocking (`_probe_service` instead of higher-level functions)
+  - `Gepetto/System/gateway/tests/test_metrics.py`
+    - Updated expectations for metrics backend:
+      - Migration from histograms → summaries
+      - Adjusted JSON + Prometheus export structure
+  - `Gepetto/System/gateway/tests/test_auth.py`
+    - Synced expectations with new `clients` / `external_clients` compatibility
+  - `Gepetto/System/gateway/tests/test_policy.py`
+    - Updated usage of policy helpers for new Pydantic/dict dual behaviour
+    - Fixed signature changes in TokenBudget / PolicyRef usage
+
+- Resulting test status (after Sprint-1 commit):
+  - `pytest Gepetto/System/gateway/tests -v`
+  - Outcome:
+    - 91 tests passed
+    - 1 test skipped (known/intentional HMAC edge-case test)
+    - 0 failures
+  - All changes confined to:
+    - new adapter/endpoint files
+    - configuration/policy helpers
+    - test suite updates
+    - CORDIS DB path alignment  
+    → No behavioural regressions in existing Gateway features.
+
+---
+
+### Limitations / Open Points (WP-5 after Sprint-1)
+
+- External path currently:
+  - Uses auth + trust + basic model allowlist
+  - Calls ChatGPT adapter
+  - Does **not yet**:
+    - Apply budget reserve/confirm/rollback to external token usage
+    - Apply redaction to external requests/responses
+    - Populate `metadata_json` for external calls in `trust_log`
+- Anthropic adapter (`claude_client.py`) and `external_providers.anthropic`:
+  - Not implemented yet (planned for Sprint-2).
+- WorkerBee:
+  - Still not required for external path; local WorkerBee can be down while `/v1/external/generate` remains functional (design goal to be fully verified in later sprints).
+
+---
+
+### Tag / Version
+
+- Commit includes:
+  - External LLM adapter foundation
+  - `/v1/external/generate` endpoint (OpenAI-only, Sprint-1 scope)
+  - Policy + config updates
+  - CORDIS DB path alignment
+  - Test maintenance for Gateway
+- Tag: `v1.11.2-wp5-sprint1`
+
+---
+
+## Session: WP-5 Sprint-2 — Claude Adapter & Multi-Provider Routing
+
+**Date:** 2025-11-18  
+**Tag:** `v1.11.3-wp5-sprint2`  
+**Branch:** `feature/wp5-external-llm`
+
+### Deliverables
+- ClaudeClient adapter (Anthropic Messages API)
+- Multi-provider routing in `/v1/external/generate`
+  - Provider detection: explicit param or auto-detect (`gpt-*` → openai, `claude-*` → anthropic)
+  - Policy checks: `external_providers[provider].min_trust_level` + `allowed_models`
+- Error detail alignment: `TRUST_LEVEL_TOO_LOW`, `MODEL_BLOCKED`
+- Policy v2.3: `external_providers.anthropic` configured
+
+### Testing
+- Unit tests: 12/12 (Claude adapter)
+- Endpoint tests: 23/23 (1 skipped)
+- Gateway regression: **117/118 passing** (1 skipped)
+- No WP-4 regressions
+
+### Scope Separation
+- ✅ Adapters + Routing implemented
+- ⏸ Budget/Redaction/Audit deferred to Sprint-3
+
+### Files Changed
+- `Gepetto/System/gateway/api/server.py`
+- `Gepetto/System/gateway/adapters/claude_client.py`
+- `Gepetto/System/gateway/tests/test_external_claude.py`
+- `Gepetto/System/gateway/tests/test_external_endpoint.py`
+- `workspace/Status.md` (v1.11.3)
+- `workspace/WP5_Master_Design.md` (v2.3)
+
+### Notes
+- Mock-path fix: Tests now patch `server.ChatGPTClient` (not `chatgpt_client.ChatGPTClient`)
+- Error strings standardized for API contract consistency
+- Gateway v1.11.3, External Adapter v1.0 (first full multi-provider release)
