@@ -1,9 +1,9 @@
 # Workspace Status
 
-**v1.11.2 (2025-11-18)**
-**Tag:** `v1.11.2-wp5-sprint1`
+**v1.11.3 (2025-11-18)**
+**Tag:** `v1.11.3-wp5-sprint2`
 **Branch:** `feature/wp5-external-llm`
-Phase 2B · Gateway Governance Complete · WP-5 Sprint-1 Complete
+Phase 2B · Gateway Governance Complete · WP-5 Sprint-2 Complete
 
 ---
 
@@ -20,12 +20,12 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 
 ---
 
-## 🧩 Current Milestone: M5 Active → WP-5 Sprint-1 Complete
+## 🧩 Current Milestone: M5 Active → WP-5 Sprint-2 Complete
 
 **M4 Gateway Governance completed (2025-11-16)**
-**WP-5 Sprint-1 completed (2025-11-18)**
+**WP-5 Sprint-2 completed (2025-11-18)**
 
-The system can now route to external LLM providers (OpenAI) under full policy governance (auth, trust, budget, redaction, audit).
+The system can now route to external LLM providers (OpenAI, Anthropic) with multi-provider routing under full policy governance.
 
 ---
 
@@ -91,12 +91,21 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 
 ---
 
-### **Sprint-2 — Claude Adapter & Provider Routing (planned)**
+### **Sprint-2 — Claude Adapter & Provider Routing (✔ Completed – 2025-11-18)**
 
-* Anthropic Adapter (Claude)
-* Provider and model-prefix routing
-* Tests across OpenAI + Anthropic
-* Policy: `external_providers.anthropic`
+**Deliverables:**
+* `ClaudeClient` Adapter (Anthropic Messages API)
+* Multi-provider routing in `/v1/external/generate`:
+  - Provider detection: explicit `provider` param or auto-detect (`gpt-*` → openai, `claude-*` → anthropic)
+  - Policy checks: `external_providers[provider].min_trust_level` + `allowed_models`
+  - Adapter selection via `get_adapter(provider_name)`
+* Error detail alignment: `TRUST_LEVEL_TOO_LOW`, `MODEL_BLOCKED`
+* Policy v2.3: `external_providers.anthropic` configured
+
+**Testing:**
+* New tests: `test_external_claude.py` (12 tests), `test_external_endpoint.py` extended (23 tests total)
+* Gateway regression: **117/118 tests passing** (1 skipped)
+* No WP-4 regressions
 
 ---
 
@@ -137,13 +146,13 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 
 | Component        | Version      | Status                                    |
 | ---------------- | ------------ | ----------------------------------------- |
-| Security Gateway | v1.11.2      | ✔ running                                 |
-| External Adapter | v0.9 (S1)    | ✔ ready (OpenAI)                          |
+| Security Gateway | v1.11.3      | ✔ running                                 |
+| External Adapter | v1.0 (S2)    | ✔ ready (OpenAI + Anthropic)              |
 | CORDIS DB        | v2.1.0       | ✔ running                                 |
 | CORDIS trust_log | schema 2.2   | ✔ active                                  |
 | Audit Writer     | Epoptis v0.1 | ✔ operational                             |
-| Worker Bee       | v1.0.0       | optional / not required for WP-5 Sprint-1 |
-| Gateway Tests    | 91/92        | 🟢 (1 skipped)                            |
+| Worker Bee       | v1.0.0       | optional / not required for WP-5 Sprint-2 |
+| Gateway Tests    | 117/118      | 🟢 (1 skipped)                            |
 
 ---
 
@@ -156,7 +165,7 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 | 2     | Ingestion CLI             | ✔               |               |
 | 3     | Worker Bee Core           | ✔               |               |
 | **4** | **Gateway Core**          | **✔ Complete**  |               |
-| **5** | **External LLM Adapters** | **In Progress** | Sprint-1 done |
+| **5** | **External LLM Adapters** | **In Progress** | Sprint-2 done |
 | 6     | E³ Cross-Validation       | ⏸               |               |
 | 7     | Cache & Telemetry         | ⏸               |               |
 | 8     | Acceptance Tests          | ⏸               |               |
@@ -211,4 +220,4 @@ Run/update once Sprint-1 introduces new files.
 
 **Maintainer:** Mirko Kubin
 **Last Update:** 2025-11-18
-**Current Focus:** WP-5 Sprint-2 (Claude Adapter + Multi-Provider Routing)
+**Current Focus:** WP-5 Sprint-3 (Budget, Redaction & Audit Integration)

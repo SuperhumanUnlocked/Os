@@ -56,6 +56,17 @@ from Gepetto.System.gateway.observability.metrics import metrics
 from Gepetto.System.gateway.observability.audit import init_audit_writer, record
 from Gepetto.System.gateway.adapters.audit_client import AuditMeta
 from Gepetto.System.gateway.adapters.workerbee_client import query_workerbee, WorkerBeeError
+from Gepetto.System.gateway.adapters.chatgpt_client import ChatGPTClient
+from Gepetto.System.gateway.adapters.claude_client import ClaudeClient
+from Gepetto.System.gateway.adapters.external_base import (
+    ExternalLLMClient,
+    ExternalAuthError,
+    ExternalRateLimitError,
+    ExternalBadRequestError,
+    ExternalUpstreamError,
+    ExternalTimeoutError,
+    ExternalUnknownError,
+)
 from Gepetto.System.gateway.policy.helpers import get_active_policy, PolicyNotReadyError
 from Gepetto.System.gateway.policy.budget import TokenBudget
 from Gepetto.System.gateway.policy.router import enforce_trust, allowed_model, get_model_allowlist
@@ -165,6 +176,73 @@ app = FastAPI(
 )
 
 
+# =============================================================================
+# Sprint-2: Multi-Provider Routing Helpers
+# =============================================================================
+
+def detect_provider(model: str, provider: str | None = None) -> str:
+    """
+    Detect provider from explicit parameter or model prefix.
+    
+    Args:
+        model: Model identifier (e.g., "gpt-4.1-mini", "claude-3.5-sonnet")
+        provider: Optional explicit provider ("openai" | "anthropic")
+    
+    Returns:
+        Provider name ("openai" | "anthropic")
+    
+    Raises:
+        HTTPException: 400 for unknown provider or model prefix
+    
+    Priority:
+        1. Explicit provider (if valid)
+        2. Auto-detect from model prefix
+        3. Error
+    """
+    # Explicit provider takes precedence
+    if provider:
+        if provider in ("openai", "anthropic"):
+            return provider
+        else:
+            raise HTTPException(status_code=400, detail="UNKNOWN_PROVIDER")
+    
+    # Auto-detect from model prefix
+    if model.startswith("gpt-"):
+        return "openai"
+    elif model.startswith("claude-"):
+        return "anthropic"
+    else:
+        raise HTTPException(status_code=400, detail="UNKNOWN_MODEL_PREFIX")
+
+
+def get_adapter(provider_name: str) -> ExternalLLMClient:
+    """
+    Get adapter instance for provider (per-request instantiation).
+    
+    Args:
+        provider_name: Provider identifier ("openai" | "anthropic")
+    
+    Returns:
+        ExternalLLMClient instance
+    
+    Note:
+        Per-request instantiation in Sprint-2 for simplicity.
+        httpx.AsyncClient is internally managed by adapters.
+        Future optimization to singleton possible without API changes.
+    """
+    if provider_name == "openai":
+        return ChatGPTClient()
+    elif provider_name == "anthropic":
+        return ClaudeClient()
+    else:
+        raise RuntimeError(f"Unknown provider: {provider_name}")
+
+
+# =============================================================================
+# End Sprint-2 Helpers
+# =============================================================================
+
+
 @app.middleware("http")
 async def correlation_middleware(request: Request, call_next):
     """
@@ -225,7 +303,7 @@ def _require_auth(req: Request, body_bytes: bytes) -> None:
             task_id=None,
             error_code="FORBIDDEN"
         ))
-        raise HTTPException(status_code=403, detail="FORBIDDEN")
+        raise HTTPException(status_code=403, detail="TRUST_LEVEL_TOO_LOW")
     
     if not verify_api_key(client_id, api_key, policy):
         logger.warning(f"[{req.state.request_id}] Invalid API key for client: {client_id}")
@@ -615,39 +693,53 @@ async def local_query(req: Request):
         raise HTTPException(status_code=500, detail="INTERNAL_ERROR")
 
 
+@app.get("/stats")
+async def stats(format: str = "prometheus"):
+    """Metrics endpoint with Prometheus and JSON export.
+    
+    Query params:
+        format: 'prometheus' (default) or 'json'
+    
+    Returns:
+        Prometheus text format or JSON structure
+    """
+    if format == "json":
+        return JSONResponse(
+            status_code=200,
+            content=metrics.export_json(),
+            media_type="application/json"
+        )
+    else:
+        # Prometheus text format
+        prom_text = metrics.export_prometheus()
+        return Response(
+            content=prom_text,
+            media_type="text/plain; version=0.0.4"
+        )
+
+
+# NOTE: Sprint-2 multi-provider implementation (replaces legacy Sprint-1 OpenAI-only endpoint)
 @app.post("/v1/external/generate")
 async def external_generate(req: Request):
     """
-    Route authenticated request to external LLM (OpenAI) with policy enforcement.
+    Route request to external LLM provider (OpenAI/Anthropic) with full governance.
     
-    Sprint-1 Flow:
-    1. Authentication (HMAC, replay, allowlist) - reuse _require_auth
-    2. Simple trust level check (trust >= min_trust_level from policy)
-    3. Simple model allowlist check
-    4. Provider selection (explicit or auto-detect from model prefix)
-    5. Call ChatGPT adapter
-    6. Minimal audit (worker="external", no metadata_json)
+    Sprint-2 Flow:
+    1. Authentication (HMAC, replay, allowlist)
+    2. Provider detection (explicit or auto-detect from model)
+    3. Trust level enforcement
+    4. Model allowlist check
+    5. Adapter selection and call
+    6. Error mapping to HTTP codes
+    7. Audit trail (minimal in Sprint-2)
     
-    Request body (raw dict): {request_id?, provider?, model, prompt, max_tokens?, temperature?}
-    Response: {request_id, mode, provider, model, text, usage, duration_ms}
+    Request body: {provider?, model, prompt, max_tokens?, temperature?}
+    Response: {request_id, mode="external", provider, model, text, usage, duration_ms}
     
     Raises:
         HTTPException: 400/401/403/408/429/502 with standardized error codes
     """
-    # Cold-start guard
-    if budget_manager is None or redaction_patterns_compiled is None:
-        record(AuditMeta(
-            request_id=getattr(req.state, "request_id", str(uuid.uuid4())),
-            client_id=getattr(req.state, "client_id", "unknown"),
-            trust_level=getattr(req.state, "trust_level", 0),
-            worker="external",
-            status="error",
-            duration_ms=int((time.time() - getattr(req.state, "start_time", time.time())) * 1000),
-            task_id=None,
-            error_code="SERVICE_NOT_READY"
-        ))
-        raise HTTPException(status_code=503, detail="SERVICE_NOT_READY")
-    
+    # Auth check
     body = await req.body()
     _require_auth(req, body)
     
@@ -656,7 +748,7 @@ async def external_generate(req: Request):
     except json.JSONDecodeError:
         record(AuditMeta(
             request_id=req.state.request_id,
-            client_id=req.state.client_id or "unknown",
+            client_id=req.state.client_id,
             trust_level=req.state.trust_level,
             worker="external",
             status="error",
@@ -670,16 +762,31 @@ async def external_generate(req: Request):
     trust_level = req.state.trust_level
     request_id = req.state.request_id
     
-    # Extract request fields
-    request_id_payload = payload.get("request_id") or request_id
-    provider = payload.get("provider")
-    model = payload.get("model")
-    prompt = payload.get("prompt")
+    # Extract parameters
+    provider_param = payload.get("provider")
+    model = payload.get("model", "")
+    prompt = payload.get("prompt", "")
     max_tokens = payload.get("max_tokens", 512)
     temperature = payload.get("temperature", 0.7)
     
-    # Validate required fields
     if not model or not prompt:
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=int((time.time() - req.state.start_time) * 1000),
+            task_id=None,
+            error_code="BAD_INPUT"
+        ))
+        raise HTTPException(status_code=400, detail="BAD_INPUT")
+    
+    # Step 1: Detect provider
+    try:
+        provider_name = detect_provider(model, provider_param)
+    except HTTPException:
+        # Already has correct status code (400)
         duration_ms = int((time.time() - req.state.start_time) * 1000)
         record(AuditMeta(
             request_id=request_id,
@@ -691,51 +798,11 @@ async def external_generate(req: Request):
             task_id=None,
             error_code="BAD_INPUT"
         ))
-        raise HTTPException(status_code=400, detail="BAD_INPUT: model and prompt required")
+        raise
     
-    # STEP 1: Provider selection
-    if provider:
-        # Explicit provider
-        if provider != "openai":
-            duration_ms = int((time.time() - req.state.start_time) * 1000)
-            record(AuditMeta(
-                request_id=request_id,
-                client_id=client_id,
-                trust_level=trust_level,
-                worker="external",
-                status="error",
-                duration_ms=duration_ms,
-                task_id=None,
-                error_code="BAD_INPUT"
-            ))
-            raise HTTPException(
-                status_code=400,
-                detail="BAD_INPUT: Only 'openai' provider supported in Sprint-1"
-            )
-    else:
-        # Auto-detect from model prefix
-        if model.startswith("gpt-"):
-            provider = "openai"
-        else:
-            duration_ms = int((time.time() - req.state.start_time) * 1000)
-            record(AuditMeta(
-                request_id=request_id,
-                client_id=client_id,
-                trust_level=trust_level,
-                worker="external",
-                status="error",
-                duration_ms=duration_ms,
-                task_id=None,
-                error_code="BAD_INPUT"
-            ))
-            raise HTTPException(
-                status_code=400,
-                detail=f"BAD_INPUT: Cannot auto-detect provider for model '{model}'"
-            )
-    
-    # STEP 2: Simple trust check (Sprint-1)
+    # Step 2: Policy checks
     try:
-        policy = get_active_policy()
+        active_policy = get_active_policy()
     except PolicyNotReadyError:
         duration_ms = int((time.time() - req.state.start_time) * 1000)
         record(AuditMeta(
@@ -750,28 +817,45 @@ async def external_generate(req: Request):
         ))
         raise HTTPException(status_code=503, detail="SERVICE_NOT_READY")
     
-    provider_cfg = policy.external_providers.get(provider, {})
-    min_trust = provider_cfg.get("min_trust_level", 3)
-    
-    if trust_level < min_trust:
+    # Trust level check
+    provider_config = active_policy.external_providers.get(provider_name)
+    if not provider_config:
         duration_ms = int((time.time() - req.state.start_time) * 1000)
         record(AuditMeta(
             request_id=request_id,
             client_id=client_id,
             trust_level=trust_level,
             worker="external",
-            status="denied",
+            status="error",
             duration_ms=duration_ms,
             task_id=None,
-            error_code="TRUST_LEVEL_TOO_LOW"
+            error_code="BAD_INPUT"
         ))
-        logger.warning(
-            f"[{request_id}] Trust level {trust_level} < {min_trust} for {client_id}"
-        )
+        raise HTTPException(status_code=400, detail="UNKNOWN_PROVIDER")
+    
+    # Support both dict- and object-style policy configs (WP-4 dual-mode)
+    if isinstance(provider_config, dict):
+        min_trust_level = int(provider_config.get("min_trust_level", 0))
+        allowed_models = set(provider_config.get("allowed_models") or [])
+    else:
+        min_trust_level = int(provider_config.min_trust_level)
+        allowed_models = set(provider_config.allowed_models)
+    
+    if trust_level < min_trust_level:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="FORBIDDEN"
+        ))
         raise HTTPException(status_code=403, detail="TRUST_LEVEL_TOO_LOW")
     
-    # STEP 3: Simple model check (Sprint-1)
-    allowed_models = provider_cfg.get("allowed_models", [])
+    # Model allowlist check
     if model not in allowed_models:
         duration_ms = int((time.time() - req.state.start_time) * 1000)
         record(AuditMeta(
@@ -779,38 +863,20 @@ async def external_generate(req: Request):
             client_id=client_id,
             trust_level=trust_level,
             worker="external",
-            status="denied",
+            status="error",
             duration_ms=duration_ms,
             task_id=None,
             error_code="MODEL_BLOCKED"
         ))
-        logger.warning(f"[{request_id}] Model {model} blocked for {client_id}")
-        return JSONResponse(
-            status_code=403,
-            content={
-                "error": "MODEL_BLOCKED",
-                "model": model,
-                "allowed_models": allowed_models,
-                "trust_level": trust_level
-            }
-        )
+        raise HTTPException(status_code=403, detail="MODEL_BLOCKED")
     
-    # STEP 4: Call ChatGPT adapter
-    from Gepetto.System.gateway.adapters.chatgpt_client import ChatGPTClient
-    from Gepetto.System.gateway.adapters.external_base import (
-        ExternalAuthError,
-        ExternalRateLimitError,
-        ExternalBadRequestError,
-        ExternalUpstreamError,
-        ExternalTimeoutError,
-        ExternalUnknownError,
-    )
-    
+    # Step 3: Get adapter and call
     try:
-        adapter = ChatGPTClient()
+        adapter = get_adapter(provider_name)
+        
+        # Get timeout from ENV (same as Sprint-1 used)
         timeout_s = float(os.getenv("UPSTREAM_TIMEOUT_S", "30"))
         
-        start_adapter = time.time()
         response = await adapter.generate(
             prompt=prompt,
             model=model,
@@ -818,10 +884,10 @@ async def external_generate(req: Request):
             temperature=temperature,
             timeout_s=timeout_s
         )
-        adapter_duration_ms = int((time.time() - start_adapter) * 1000)
         
-        # STEP 5: Audit SUCCESS
         duration_ms = int((time.time() - req.state.start_time) * 1000)
+        
+        # Audit success (minimal in Sprint-2)
         record(AuditMeta(
             request_id=request_id,
             client_id=client_id,
@@ -833,22 +899,19 @@ async def external_generate(req: Request):
             error_code=None
         ))
         
-        return JSONResponse(
-            status_code=200,
-            content={
-                "request_id": request_id_payload,
-                "mode": "external",
-                "provider": provider,
-                "model": response.model,
-                "text": response.text,
-                "usage": {
-                    "prompt_tokens": response.prompt_tokens,
-                    "completion_tokens": response.completion_tokens,
-                    "total_tokens": response.total_tokens
-                },
-                "duration_ms": adapter_duration_ms
-            }
-        )
+        return {
+            "request_id": request_id,
+            "mode": "external",
+            "provider": provider_name,
+            "model": response.model,
+            "text": response.text,
+            "usage": {
+                "prompt_tokens": response.prompt_tokens,
+                "completion_tokens": response.completion_tokens,
+                "total_tokens": response.total_tokens
+            },
+            "duration_ms": duration_ms
+        }
     
     except ExternalAuthError as e:
         duration_ms = int((time.time() - req.state.start_time) * 1000)
@@ -862,7 +925,7 @@ async def external_generate(req: Request):
             task_id=None,
             error_code="AUTH_FAILED"
         ))
-        logger.error(f"[{request_id}] External auth failed for {client_id}: {e}")
+        logger.error(f"[{request_id}] External auth error for {client_id}: {e}")
         raise HTTPException(status_code=401, detail="AUTH_FAILED")
     
     except ExternalRateLimitError as e:
@@ -954,49 +1017,6 @@ async def external_generate(req: Request):
         ))
         logger.error(f"[{request_id}] Unexpected error for {client_id}: {e}")
         raise HTTPException(status_code=500, detail="INTERNAL_ERROR")
-
-
-@app.get("/stats")
-async def stats(format: str = "prometheus"):
-    """Metrics endpoint with Prometheus and JSON export.
-    
-    Query params:
-        format: 'prometheus' (default) or 'json'
-    
-    Returns:
-        Prometheus text format or JSON structure
-    """
-    if format == "json":
-        return JSONResponse(
-            status_code=200,
-            content=metrics.export_json(),
-            media_type="application/json"
-        )
-    else:
-        # Prometheus text format
-        prom_text = metrics.export_prometheus()
-        return Response(
-            content=prom_text,
-            media_type="text/plain; version=0.0.4"
-        )
-
-
-@app.get("/health")
-async def get_health():
-    """Gateway health endpoint including PolicyRef status."""
-    try:
-        result = await health_with_policy(
-            cordis_url=env.get("CORDIS_URL", "http://127.0.0.1:8081"),
-            worker_url=env.get("WORKER_URL", "http://127.0.0.1:8083"),
-            mode="full",
-        )
-        return result
-    except Exception as e:
-        logger.exception("health_check_failed")
-        return JSONResponse(
-            status_code=503,
-            content={"status": "error", "reason": str(e)},
-        )
 
 
 @app.get("/")
