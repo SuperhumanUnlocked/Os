@@ -146,6 +146,7 @@ class Policy:
     budgets: BudgetConfig
     redaction: RedactionConfig
     trust_levels: Dict[str, Dict] = field(default_factory=dict)
+    external_providers: Dict[str, Dict] = field(default_factory=dict)
     deprecated_keys: List[str] = field(default_factory=list)
     unknown_keys: List[str] = field(default_factory=list)
     
@@ -326,9 +327,18 @@ def validate_policy(data: dict) -> Policy:
     # Unknown top-level keys tracking (for hot_reload.py warnings)
     known_keys = {
         "version", "revision", "clients", "external_clients",
-        "trust_levels", "model_allowlist", "budgets", "redaction"
+        "trust_levels", "model_allowlist", "budgets", "redaction",
+        "external_providers"
     }
     unknown_keys = sorted(set(data.keys()) - known_keys)
+    
+    # External providers (optional, for WP-5)
+    external_providers = data.get("external_providers", {})
+    if not isinstance(external_providers, dict):
+        raise PolicyValidationError(
+            "external_providers must be an object",
+            field="external_providers"
+        )
     
     return Policy(
         version=version,
@@ -338,6 +348,7 @@ def validate_policy(data: dict) -> Policy:
         budgets=budgets,
         redaction=redaction,
         trust_levels=trust_levels,
+        external_providers=external_providers,
         deprecated_keys=deprecated_keys,
         unknown_keys=unknown_keys
     )

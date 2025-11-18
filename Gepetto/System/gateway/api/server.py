@@ -511,11 +511,11 @@ async def local_query(req: Request):
     try:
         start_time = time.time()
         result = await query_workerbee(
-            env["WORKER_URL"],
-            env["SECRET"],
-            redacted_payload,
+            payload=redacted_payload,
+            secret=env["SECRET"],
+            worker_url=env["WORKER_URL"],
             client_id=client_id,
-            trust=trust_level,
+            trust_level=trust_level,
             request_id=request_id
         )
         worker_duration_ms = int((time.time() - start_time) * 1000)
@@ -580,7 +580,7 @@ async def local_query(req: Request):
             status=status,
             duration_ms=duration_ms,
             task_id=task_id,
-            error_code=e.detail or "WORKER_ERROR"
+            error_code=e.details.get("error") if e.details else "WORKER_ERROR"
         ))
         
         if e.status_code == 408:
@@ -611,6 +611,347 @@ async def local_query(req: Request):
             error_code="INTERNAL_ERROR"
         ))
         
+        logger.error(f"[{request_id}] Unexpected error for {client_id}: {e}")
+        raise HTTPException(status_code=500, detail="INTERNAL_ERROR")
+
+
+@app.post("/v1/external/generate")
+async def external_generate(req: Request):
+    """
+    Route authenticated request to external LLM (OpenAI) with policy enforcement.
+    
+    Sprint-1 Flow:
+    1. Authentication (HMAC, replay, allowlist) - reuse _require_auth
+    2. Simple trust level check (trust >= min_trust_level from policy)
+    3. Simple model allowlist check
+    4. Provider selection (explicit or auto-detect from model prefix)
+    5. Call ChatGPT adapter
+    6. Minimal audit (worker="external", no metadata_json)
+    
+    Request body (raw dict): {request_id?, provider?, model, prompt, max_tokens?, temperature?}
+    Response: {request_id, mode, provider, model, text, usage, duration_ms}
+    
+    Raises:
+        HTTPException: 400/401/403/408/429/502 with standardized error codes
+    """
+    # Cold-start guard
+    if budget_manager is None or redaction_patterns_compiled is None:
+        record(AuditMeta(
+            request_id=getattr(req.state, "request_id", str(uuid.uuid4())),
+            client_id=getattr(req.state, "client_id", "unknown"),
+            trust_level=getattr(req.state, "trust_level", 0),
+            worker="external",
+            status="error",
+            duration_ms=int((time.time() - getattr(req.state, "start_time", time.time())) * 1000),
+            task_id=None,
+            error_code="SERVICE_NOT_READY"
+        ))
+        raise HTTPException(status_code=503, detail="SERVICE_NOT_READY")
+    
+    body = await req.body()
+    _require_auth(req, body)
+    
+    try:
+        payload = json.loads(body or b"{}")
+    except json.JSONDecodeError:
+        record(AuditMeta(
+            request_id=req.state.request_id,
+            client_id=req.state.client_id or "unknown",
+            trust_level=req.state.trust_level,
+            worker="external",
+            status="error",
+            duration_ms=int((time.time() - req.state.start_time) * 1000),
+            task_id=None,
+            error_code="INVALID_JSON"
+        ))
+        raise HTTPException(status_code=400, detail="INVALID_JSON")
+    
+    client_id = req.state.client_id
+    trust_level = req.state.trust_level
+    request_id = req.state.request_id
+    
+    # Extract request fields
+    request_id_payload = payload.get("request_id") or request_id
+    provider = payload.get("provider")
+    model = payload.get("model")
+    prompt = payload.get("prompt")
+    max_tokens = payload.get("max_tokens", 512)
+    temperature = payload.get("temperature", 0.7)
+    
+    # Validate required fields
+    if not model or not prompt:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="BAD_INPUT"
+        ))
+        raise HTTPException(status_code=400, detail="BAD_INPUT: model and prompt required")
+    
+    # STEP 1: Provider selection
+    if provider:
+        # Explicit provider
+        if provider != "openai":
+            duration_ms = int((time.time() - req.state.start_time) * 1000)
+            record(AuditMeta(
+                request_id=request_id,
+                client_id=client_id,
+                trust_level=trust_level,
+                worker="external",
+                status="error",
+                duration_ms=duration_ms,
+                task_id=None,
+                error_code="BAD_INPUT"
+            ))
+            raise HTTPException(
+                status_code=400,
+                detail="BAD_INPUT: Only 'openai' provider supported in Sprint-1"
+            )
+    else:
+        # Auto-detect from model prefix
+        if model.startswith("gpt-"):
+            provider = "openai"
+        else:
+            duration_ms = int((time.time() - req.state.start_time) * 1000)
+            record(AuditMeta(
+                request_id=request_id,
+                client_id=client_id,
+                trust_level=trust_level,
+                worker="external",
+                status="error",
+                duration_ms=duration_ms,
+                task_id=None,
+                error_code="BAD_INPUT"
+            ))
+            raise HTTPException(
+                status_code=400,
+                detail=f"BAD_INPUT: Cannot auto-detect provider for model '{model}'"
+            )
+    
+    # STEP 2: Simple trust check (Sprint-1)
+    try:
+        policy = get_active_policy()
+    except PolicyNotReadyError:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="SERVICE_NOT_READY"
+        ))
+        raise HTTPException(status_code=503, detail="SERVICE_NOT_READY")
+    
+    provider_cfg = policy.external_providers.get(provider, {})
+    min_trust = provider_cfg.get("min_trust_level", 3)
+    
+    if trust_level < min_trust:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="denied",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="TRUST_LEVEL_TOO_LOW"
+        ))
+        logger.warning(
+            f"[{request_id}] Trust level {trust_level} < {min_trust} for {client_id}"
+        )
+        raise HTTPException(status_code=403, detail="TRUST_LEVEL_TOO_LOW")
+    
+    # STEP 3: Simple model check (Sprint-1)
+    allowed_models = provider_cfg.get("allowed_models", [])
+    if model not in allowed_models:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="denied",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="MODEL_BLOCKED"
+        ))
+        logger.warning(f"[{request_id}] Model {model} blocked for {client_id}")
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": "MODEL_BLOCKED",
+                "model": model,
+                "allowed_models": allowed_models,
+                "trust_level": trust_level
+            }
+        )
+    
+    # STEP 4: Call ChatGPT adapter
+    from Gepetto.System.gateway.adapters.chatgpt_client import ChatGPTClient
+    from Gepetto.System.gateway.adapters.external_base import (
+        ExternalAuthError,
+        ExternalRateLimitError,
+        ExternalBadRequestError,
+        ExternalUpstreamError,
+        ExternalTimeoutError,
+        ExternalUnknownError,
+    )
+    
+    try:
+        adapter = ChatGPTClient()
+        timeout_s = float(os.getenv("UPSTREAM_TIMEOUT_S", "30"))
+        
+        start_adapter = time.time()
+        response = await adapter.generate(
+            prompt=prompt,
+            model=model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            timeout_s=timeout_s
+        )
+        adapter_duration_ms = int((time.time() - start_adapter) * 1000)
+        
+        # STEP 5: Audit SUCCESS
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="ok",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code=None
+        ))
+        
+        return JSONResponse(
+            status_code=200,
+            content={
+                "request_id": request_id_payload,
+                "mode": "external",
+                "provider": provider,
+                "model": response.model,
+                "text": response.text,
+                "usage": {
+                    "prompt_tokens": response.prompt_tokens,
+                    "completion_tokens": response.completion_tokens,
+                    "total_tokens": response.total_tokens
+                },
+                "duration_ms": adapter_duration_ms
+            }
+        )
+    
+    except ExternalAuthError as e:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="AUTH_FAILED"
+        ))
+        logger.error(f"[{request_id}] External auth failed for {client_id}: {e}")
+        raise HTTPException(status_code=401, detail="AUTH_FAILED")
+    
+    except ExternalRateLimitError as e:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="RATE_LIMIT"
+        ))
+        logger.error(f"[{request_id}] External rate limit for {client_id}: {e}")
+        raise HTTPException(status_code=429, detail="RATE_LIMIT")
+    
+    except ExternalBadRequestError as e:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="BAD_INPUT"
+        ))
+        logger.error(f"[{request_id}] External bad request for {client_id}: {e}")
+        raise HTTPException(status_code=400, detail="BAD_INPUT")
+    
+    except ExternalUpstreamError as e:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="UPSTREAM_DOWN"
+        ))
+        logger.error(f"[{request_id}] External upstream error for {client_id}: {e}")
+        raise HTTPException(status_code=502, detail="UPSTREAM_DOWN")
+    
+    except ExternalTimeoutError as e:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="TIMEOUT"
+        ))
+        logger.error(f"[{request_id}] External timeout for {client_id}: {e}")
+        raise HTTPException(status_code=408, detail="TIMEOUT")
+    
+    except ExternalUnknownError as e:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="UPSTREAM_DOWN"
+        ))
+        logger.error(f"[{request_id}] External unknown error for {client_id}: {e}")
+        raise HTTPException(status_code=502, detail="UPSTREAM_DOWN")
+    
+    except Exception as e:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="INTERNAL_ERROR"
+        ))
         logger.error(f"[{request_id}] Unexpected error for {client_id}: {e}")
         raise HTTPException(status_code=500, detail="INTERNAL_ERROR")
 
@@ -664,5 +1005,5 @@ async def root():
     return {
         "service": "Gepetto Gateway",
         "version": "0.1.0",
-        "endpoints": ["/health", "/stats", "/v1/local/query"]
+        "endpoints": ["/health", "/stats", "/v1/local/query", "/v1/external/generate"]
     }

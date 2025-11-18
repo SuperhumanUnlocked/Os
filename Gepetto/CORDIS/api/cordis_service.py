@@ -145,36 +145,66 @@ def stats():
 
 @app.route('/trust_log', methods=['POST'])
 def write_trust_log():
-    """Write audit entry to trust_log (idempotent).
+    """Write audit entry to trust_log table.
     
-    Accepts JSON: {request_id, client_id, trust_level, worker, status, duration_ms, task_id?, error_code?}
-    Returns: 200 on success/duplicate, 500 on DB error
+    Accepts JSON matching trust_log schema:
+    {request_id, client_id, route, provider, model, trust_level, 
+     result_code, error_class, retry_count, *_tokens, metadata_json}
+    
+    Returns: 200 {status: ok} on success, 500 on DB error
     """
-    data = request.get_json(silent=True) or {}
-    
-    # Minimal validation (Gateway pre-validated)
-    required = ["request_id", "client_id", "trust_level", "worker", "status", "duration_ms"]
-    missing = [k for k in required if k not in data]
-    if missing:
-        logger.warning(f"trust_log missing fields: {missing}")
-        # For MVP: Accept anyway, log warning
-    
-    ok = writer.write(
-        request_id=str(data.get("request_id", "")),
-        task_id=data.get("task_id"),
-        client_id=str(data.get("client_id", "unknown")),
-        trust_level=int(data.get("trust_level", 0)),
-        worker=str(data.get("worker", "unknown")),
-        status=str(data.get("status", "unknown")),
-        duration_ms=int(data.get("duration_ms", 0)),
-        error_code=data.get("error_code")
-    )
-    
-    if not ok:
-        logger.error(f"Database error writing trust_log for {data.get('request_id')}")
-        return jsonify({"status": "DATABASE_ERROR"}), 500
-    
-    return jsonify({"status": "ok", "request_id": data.get("request_id")}), 200
+    try:
+        data = request.get_json(silent=True) or {}
+        
+        # Minimal validation
+        if not data.get("request_id"):
+            return jsonify({"status": "error", "detail": "request_id required"}), 400
+        
+        # Direct SQL INSERT to trust_log table
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
+        import sqlite3
+        
+        db_path = os.path.join(os.path.dirname(__file__), '..', 'data', 'cordis_v2.db')
+        conn = sqlite3.connect(db_path)
+        cursor = conn.cursor()
+        
+        cursor.execute(
+            """
+            INSERT INTO trust_log (
+                request_id, client_id, route, provider, model, trust_level,
+                result_code, error_class, retry_count,
+                prompt_tokens, completion_tokens, total_tokens, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                data.get("request_id"),
+                data.get("client_id"),
+                data.get("route"),
+                data.get("provider"),
+                data.get("model"),
+                data.get("trust_level"),
+                data.get("result_code"),
+                data.get("error_class"),
+                data.get("retry_count", 0),
+                data.get("prompt_tokens"),
+                data.get("completion_tokens"),
+                data.get("total_tokens"),
+                data.get("metadata_json")
+            )
+        )
+        
+        conn.commit()
+        conn.close()
+        
+        logger.info(f"trust_log written: {data.get('request_id')}")
+        return jsonify({"status": "ok"}), 200
+        
+    except sqlite3.IntegrityError as e:
+        logger.warning(f"Duplicate request_id: {data.get('request_id')}")
+        return jsonify({"status": "ok"}), 200  # Idempotent
+    except Exception as e:
+        logger.error(f"trust_log error: {e}", exc_info=True)
+        return jsonify({"status": "error", "detail": str(e)}), 500
 
 
 if __name__ == '__main__':

@@ -28,5 +28,11 @@
   },
   "redaction": {
     "patterns": []
+  },
+  "external_providers": {
+    "openai": {
+      "allowed_models": ["gpt-4.1-mini"],
+      "min_trust_level": 3
+    }
   }
 }

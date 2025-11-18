@@ -1,8 +1,8 @@
----
+# Workspace Coordination Hub
 
-## 1️⃣ Filedescription
+## 1️⃣ File Description
 
-Coordination hub Gepetto development.
+Coordination hub for Gepetto development.
 
 ---
 
@@ -10,142 +10,89 @@ Coordination hub Gepetto development.
 
 | File | Purpose |
 |------|---------|
-| `Status.md` | Vision, Milestone, Progress (start here!) |
+| `Status.md` | Vision, milestones, progress, **open/deferred topics (canonical)** |
 | `Phase2_Detailed_Spec.md` | Technical source of truth (v0.3.5) |
 | `Architecture.md` | System overview (C4 diagrams) |
-| `LOG.md` | Completed sessions (historical record) |
-| `File_Descriptions.md` | File inventory (all workspace files) |
-| `Header_Template.md` | Header standard for all files |
+| `LOG.md` | Historical record |
+| `File_Descriptions.md` | File inventory |
+| `Header_Template.md` | Header standard (V1.4) |
+| `WP4_Master_Design.md` | Gateway Governance (completed) |
+| `WP5_Master_Design.md` | External LLM Adapters (active) |
 | `readme.md` | This file (workflow + orientation) |
 
 See `File_Descriptions.md` for complete inventory.
 
 ---
 
-## 3️⃣ LLM Start Protocol (NO Claude Projects!)
+## 3️⃣ LLM Start Protocol
 
-**CRITICAL: All context via MCP fs-local tools!**
+### Context Loading Strategy
 
-### First Action (Every Chat Start)
+**Claude Projects:** Core docs (Header_Template.md, Phase2_Detailed_Spec.md, Architecture.md, WP5_Master_Design.md) are pre-loaded in Project Knowledge.
 
-**Load Essential Context (ONE multi-read call):**
+**Always load via MCP at chat start:**
 ```
-fs-local:read_multiple_files → 
-  [
-    "workspace/Status.md",
-    "workspace/readme.md",
-    "workspace/Phase2_Detailed_Spec.md",
-    "workspace/WP4_Master_Design.md"
-  ]
+fs-local:read_text_file → workspace/Status.md
 ```
 
-**Why these 4?**
-- `Status.md`: Current milestone, WP progress, blockers
-- `readme.md`: Workflow rules, this protocol
-- `Phase2_Detailed_Spec.md`: Technical specs (APIs, data models)
-- `WP4_Master_Design.md`: Gateway architecture (ACTIVE WP!)
-
-**Token Cost:** ~24k (12% budget) - Essential overhead!
+**Check order:** Project Knowledge → then MCP fs-local if missing
 
 ---
 
-### On-Demand Context (Load when relevant)
+### On-Demand Context
 
-**System Architecture:**
+**History:**
 ```
-fs-local:read_text_file → workspace/Architecture.md (~8k)
-```
-
-**Creating New Files:**
-```
-fs-local:read_text_file → workspace/Header_Template.md (~5k)
+fs-local:read_text_file → workspace/LOG.md (tail:50)
 ```
 
-**Historical Context:**
+**Code (only when needed):**
 ```
-fs-local:read_text_file → workspace/LOG.md (tail:50 for recent)
+fs-local:read_text_file → <path> (use head/tail parameters)
 ```
 
 ---
 
-### Project Code (ONLY when working on it!)
+### 🔴 CRITICAL: MCP Tool Usage
 
-**DO NOT auto-load any code files!**
+**File Access:** Use ONLY `fs-local:read_text_file` - bash/curl don't work
 
-Load via fs-local:read_text_file ONLY when:
-- Editing specific module
-- Reviewing test failures  
-- Debugging errors
+**Token Warning:** Each MCP call loads full tool definitions (~6-8k tokens overhead)
+- Minimize file reads
+- Use head/tail parameters for large files
+- Check Project Knowledge FIRST before MCP
+- Never read same file multiple times
 
-**Use head/tail for efficiency:**
-```
-fs-local:read_text_file → api/server.py (head:100)
-```
-
----
-
-### Token Efficiency Rules
-
-✅ **DO:**
-- ONE multi-read at chat start (4 essential files)
-- Use head/tail for large code files
-- Load on-demand (Architecture.md, LOG.md)
-
-❌ **DON'T:**
-- Multiple single reads (wastes tokens on overhead)
-- Auto-load code files "just in case"
-- Load Architecture.md unless discussing design
-
----
-
-### ChatGPT Workflow
-
-**No MCP access - Mirko provides context:**
-- Paste same 4 essential files manually
-- Or provide handover prompt with embedded context
-
----
-
-### Validation Check
-
-At chat start, Claude confirms:
-```
-✅ Multi-read complete: 4 essential files loaded
-✅ Status.md: Current version and phase
-✅ readme.md: Workflow understood
-✅ Phase2_Detailed_Spec.md: Technical specs loaded
-✅ WP4_Master_Design.md: Gateway architecture loaded
-✅ Working directory: D:\ai
-✅ Token budget: Remaining after context load
-✅ Ready to work!
-```
+**Never:**
+- ❌ `bash_tool` (doesn't exist)
+- ❌ `curl` for file operations
+- ❌ Multiple reads of same file
+- ❌ Loading full LOG.md or large code files without head/tail
 
 ---
 
 ## 4️⃣ 6-Eyes Workflow
 
 **Roles:**
-- **ChatGPT:** Strategic design, go/no-go decisions
+- **ChatGPT:** Strategic design, architecture, go/no-go decisions
 - **Claude:** Implementation (modules, CLI, reports, tests)
-- **Mirko:** Design-notes, critical modules, production testing
+- **Mirko:** Design notes, critical modules, production testing
 
 **Flow (Design → Build → Review → Ship):**
-1. ChatGPT writes 1-page design-note (goal, scope, DoD)
-2. Claude builds module (V1.3 header, smoke test, rollback snippet)
+1. ChatGPT writes 1-page design note (goal, scope, DoD)
+2. Claude builds module (V1.4 header, smoke test, rollback snippet)
 3. Mirko reviews code + tests in production
 4. ChatGPT final go/no-go decision
 5. Git commit + tag + push
 
 **Rules:**
 - 1 chat = 1 module
-- V1.3 header + smoke test + rollback = mandatory
+- V1.4 header + smoke test + rollback = mandatory
 - Discuss and agree before starting any work
 
 ---
 
-## 5️⃣ Auto-Gen. Architecture
-
-**Build System:** YAML Headers → Structurizr/Mermaid
+## 5️⃣ Auto-Generated Architecture
 
 **Two Complementary Views:**
 
@@ -164,7 +111,7 @@ At chat start, Claude confirms:
 - Discussing "Why?" or "How does X work?" → Architecture.md
 - Need current component list or relationships → docs/architecture/
 
-**Header Standard:** See [Template_Header.md](./Template_Header.md) (V1.4)
+**Header Standard:** See Header_Template.md (V1.4)
 
 ---
 
@@ -185,7 +132,7 @@ Always:
    git add <files>
    git commit --no-verify -m "..."
    git tag vX.Y.Z -m "..."
-   git push origin master --tags
+   git push origin <branch> --tags
 ```
 5. **Mirko executes commands and confirms**
 
@@ -196,8 +143,70 @@ Optional (when relevant):
 
 ---
 
-## 7️⃣ Footer
+## 7️⃣ Branch Policy (WP-5)
 
-**Version:** v2.0 (6-Eyes Workflow)  
-**Last Updated:** 2025-11-04  
+Development for WP-5 happens exclusively on:
+
+```
+feature/wp5-external-llm
+```
+
+`master` remains stable, clean, and deployable.
+Merge occurs **only after Sprint-4 completion**
+(tag: `v1.12.0-wp5-complete`).
+
+**ALWAYS check branch before commit:**
+```powershell
+git branch  # Must show: * feature/wp5-external-llm
+```
+
+---
+
+## 8️⃣ Service Start Commands
+
+> Canonical startup commands. Never guess these.
+
+### 🔹 CORDIS (Port 8081)
+```powershell
+cd D:\ai
+python Gepetto/CORDIS/api/cordis_service.py
+```
+
+### 🔹 Gateway (Port 8082)
+```powershell
+cd D:\ai
+python -m uvicorn Gepetto.System.gateway.api.server:app --host 127.0.0.1 --port 8082
+```
+
+### 🔹 WorkerBee (Local Runtime — no standalone server)
+
+The WorkerBee currently runs **as a local Python module**, not as a standalone HTTP service.
+
+Gateway calls WorkerBee via:
+- `Gepetto.System.gateway.adapters.workerbee_client.py`
+- Local function invocation (no port, no uvicorn)
+
+**There is no WorkerBee server to start.**
+
+A dedicated WorkerBee HTTP service may be introduced in a future WP (optional).
+
+---
+
+## 9️⃣ Reference for Open / Deferred Topics
+
+All unresolved or postponed topics are listed in:
+
+```
+Status.md → Open / Deferred Topics
+```
+
+This is the **single source of truth**.
+readme.md must not carry its own list.
+
+---
+
+## 🔟 Footer
+
+**Version:** v2.2 (LLM Start Protocol + WP-5 + Service Commands + MCP Token Warning)
+**Last Updated:** 2025-11-17
 **Maintainer:** Mirko Kubin

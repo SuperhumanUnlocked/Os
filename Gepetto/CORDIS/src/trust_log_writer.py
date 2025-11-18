@@ -26,7 +26,7 @@ import logging
 from typing import Optional
 
 log = logging.getLogger("cordis.trust_writer")
-DB_PATH = os.getenv("CORDIS_DB_PATH", r"D:\ai\Gepetto\CORDIS\data\cordis.db")
+DB_PATH = os.getenv("CORDIS_DB_PATH", r"D:\ai\Gepetto\CORDIS\data\cordis_v2.db")
 
 class TrustLogWriter:
     def __init__(self, db_path: str = DB_PATH) -> None:
