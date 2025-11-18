@@ -25,7 +25,7 @@ DependsOn:
 
 # WP-5 Master Design — External LLM Adapters
 
-**Version:** v2.2 (Aligned with WP-5 Sprint-1)  
+**Version:** v2.3 (Aligned with WP-5 Sprint-2)  
 **Created:** 2025-11-16  
 **Last Updated:** 2025-11-18  
 **Phase:** Phase 2B — Post-M4 Extension (Hybrid External LLMs)  
@@ -34,7 +34,8 @@ DependsOn:
 **Current Position (2025-11-18):**  
 - Sprint-0 (Prep) → completed  
 - Sprint-1 (ChatGPT + endpoint) → completed  
-- Sprint-2–4 → planned / not implemented yet
+- Sprint-2 (Claude + Multi-Provider) → completed  
+- Sprint-3–4 → planned / not implemented yet
 
 ---
 
@@ -83,11 +84,11 @@ Enable Gateway to route requests to external LLM providers (OpenAI, Anthropic) w
 ```text
 Gepetto/System/gateway/adapters/external_base.py       # Implemented (Sprint-1)
 Gepetto/System/gateway/adapters/chatgpt_client.py      # Implemented (Sprint-1)
-Gepetto/System/gateway/adapters/claude_client.py       # Planned (Sprint-2)
+Gepetto/System/gateway/adapters/claude_client.py       # Implemented (Sprint-2)
 
 Gepetto/System/gateway/tests/test_external_chatgpt.py  # Implemented (Sprint-1)
-Gepetto/System/gateway/tests/test_external_claude.py   # Planned (Sprint-2)
-Gepetto/System/gateway/tests/test_external_endpoint.py # Implemented (Sprint-1)
+Gepetto/System/gateway/tests/test_external_claude.py   # Implemented (Sprint-2)
+Gepetto/System/gateway/tests/test_external_endpoint.py # Extended (Sprint-2: 23 tests)
 ```
 
 **Modified Files (actual, as of Sprint-1):**
@@ -582,31 +583,50 @@ All WP-5 tests (unit + integration) use **mocked adapters only**. No live calls 
 
 ---
 
-### Sprint 2 — Claude + Endpoint Complete
+### Sprint 2 — Claude + Endpoint Complete (✅ Completed — 2025-11-18)
 
 **Goal:** Second provider + full adapter selection
 
-**Deliverables:**
+**Deliverables (Achieved):**
 1. `adapters/claude_client.py`:
-   - Anthropic API format
-   - Same error mapping as ChatGPT
-   - Token extraction (Anthropic format differs)
+   - Anthropic Messages API integration
+   - Error mapping (HTTP codes → ExternalLLMClient exceptions)
+   - Token extraction from Anthropic response format
+   - Retry/timeout/backoff handling
 
-2. `api/server.py` enhancement:
-   - Adapter selection logic (based on `provider` param or model prefix)
-   - Support both OpenAI and Anthropic models
+2. `api/server.py` enhancements:
+   - **Provider detection:**
+     - Explicit `provider` parameter
+     - Auto-detect: `gpt-*` → openai, `claude-*` → anthropic
+     - Unknown prefix → 400 UNKNOWN_MODEL_PREFIX
+   - **Policy checks:**
+     - `external_providers[provider].min_trust_level` enforcement
+     - `external_providers[provider].allowed_models` validation
+   - **Adapter selection:**
+     - `get_adapter(provider_name)` returns per-request instance
+     - ChatGPTClient() for openai
+     - ClaudeClient() for anthropic
+   - **Error detail alignment:**
+     - Trust level: `TRUST_LEVEL_TOO_LOW` (was: `FORBIDDEN`)
+     - Model blocked: `MODEL_BLOCKED` (was: `MODEL_NOT_ALLOWED`)
 
 3. `tests/test_external_claude.py`:
-   - 7 unit tests (same structure as ChatGPT)
+   - 12 unit tests (success + 6 error cases + edge cases)
+   - Coverage: auth errors, rate limits, bad requests, upstream errors, timeouts, network errors
 
 4. `tests/test_external_endpoint.py` extension:
+   - Expanded to 23 tests total (from 9)
    - Test matrix: OpenAI + Anthropic (mocked)
-   - Model routing (gpt-4.1 → OpenAI, claude-3.5 → Anthropic)
+   - Provider routing validation
+   - Policy enforcement tests
 
-5. Update `trust_policy.json`:
+5. **Policy v2.3 (external_providers section):**
    ```json
    "external_providers": {
-     "openai": { ... },
+     "openai": {
+       "allowed_models": ["gpt-4.1-mini", "gpt-4.1"],
+       "min_trust_level": 3
+     },
      "anthropic": {
        "allowed_models": ["claude-3.5-sonnet"],
        "min_trust_level": 3
@@ -614,15 +634,24 @@ All WP-5 tests (unit + integration) use **mocked adapters only**. No live calls 
    }
    ```
 
+**Testing Results:**
+- Unit tests: 12/12 passing (Claude adapter)
+- Endpoint tests: 23/23 passing (1 skipped - HMAC in test_auth.py)
+- Gateway regression: **117/118 passing** (1 skipped)
+- No WP-4 governance regressions
+
 **DoD:**
-- 14+ tests passing (7 OpenAI + 7 Claude + endpoint tests)
-- Both providers functional (mocked)
-- Adapter selection works correctly
-- Commit + tag `v1.11.3-wp5-sprint2`
+- ✅ Both adapters (ChatGPT + Claude) functional
+- ✅ `/v1/external/generate` multi-provider routing complete
+- ✅ Test suite passing (unit + integration)
+- ✅ No WP-4 regressions
+- ⏸ Budget/Redaction/Audit deferred to Sprint-3
+
+**Tag:** `v1.11.3-wp5-sprint2`
 
 ---
 
-### Sprint 3 — Budget + Redaction + Audit Integration
+### Sprint 3 — Budget + Redaction + Audit Integration (Planned)
 
 **Goal:** Full governance pipeline
 
