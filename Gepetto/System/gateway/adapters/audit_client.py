@@ -41,6 +41,7 @@ class AuditMeta:
     duration_ms: int
     task_id: Optional[str] = None
     error_code: Optional[str] = None
+    metadata_json: Optional[str] = None  # Sprint-3: Structured audit metadata
 
 class CordisAuditClient:
     """HTTP client for CORDIS trust_log writes."""

@@ -80,7 +80,19 @@ def mock_global_state(monkeypatch):
         req.state.request_id = req.headers.get("X-Request-Id", str(uuid.uuid4()))
         req.state.start_time = 0.0
     
-    with patch.object(server_module, "budget_manager", MagicMock()), \
+    # Mock budget_manager with AsyncMock (Sprint-3 requirement)
+    mock_budget = MagicMock()
+    mock_budget.reserve = AsyncMock(return_value=(True, {"reservation_id": "test-reservation-123"}))
+    mock_budget.confirm = AsyncMock(return_value=None)
+    mock_budget.rollback = AsyncMock(return_value=None)
+    mock_budget.get_usage = MagicMock(return_value={
+        "hourly_limit": 10000,
+        "hourly_remaining": 9000,
+        "daily_limit": 50000,
+        "daily_remaining": 45000
+    })
+    
+    with patch.object(server_module, "budget_manager", mock_budget), \
          patch.object(server_module, "redaction_patterns_compiled", []), \
          patch.object(server_module, "_require_auth", mock_require_auth):
         yield
