@@ -768,6 +768,134 @@ WP-5 is complete when:
 
 ---
 
+## Sprint-4/5 — Optional Hardening Enhancements (Planned)
+
+**Status:** Backlog (nicht blockierend für M5 completion)
+
+### 1. Audit Field: `source`
+
+**Definition:**
+```json
+{
+  "source": "local" | "external"
+}
+```
+
+**Beschreibung:**
+- Kennzeichnet Herkunft des Audit-Events eindeutig
+- `"local"`: WorkerBee/LCC-Pfad (Ollama)
+- `"external"`: External-LLM-Pfad (OpenAI, Anthropic)
+
+**Zweck:**
+- Erleichtert spätere Analyse in Phase 3 (Review Loop Tracking)
+- Kein Einfluss auf bestehende Logik oder Tests
+- Rein telemetrisch
+
+**Implementation:**
+```python
+audit.write({
+    "source": "external",  # Neu
+    "usage_type": "external",
+    "provider": "openai",
+    ...
+})
+```
+
+---
+
+### 2. Audit Field: `review_candidate`
+
+**Definition:**
+```json
+{
+  "review_candidate": false
+}
+```
+
+**Beschreibung:**
+- Boolean-Flag für potenzielle Cloud-Review-Loop-Kandidaten
+- **WP-5:** Immer `false` (keine aktive Nutzung)
+- **Phase 3:** LCC setzt `true` bei niedrigem Confidence Score
+
+**Zweck:**
+- Vorbereitung für Phase 3 Confidence-basierte Routing
+- Telemetrie-Basis für Epoptis v2
+- Keine Entscheidungslogik in WP-5
+
+**Implementation:**
+```python
+audit.write({
+    "review_candidate": False,  # Neu, immer False in WP-5
+    "source": "external",
+    ...
+})
+```
+
+---
+
+### 3. Error-Class Taxonomy (External LLMs)
+
+**Verbindliches Set für `metadata_json.error_class`:**
+
+```
+auth_error      # 401, 403 (Invalid API key)
+rate_limit      # 429 (Quota exceeded)
+timeout         # Request timeout
+upstream_error  # 500, 502, 503, network errors
+bad_request     # 400, 404, 413 (Invalid request)
+unknown         # Unexpected errors
+none            # Success (no error)
+```
+
+**Mapping zu ExternalLLMError Hierarchy:**
+
+| Exception Type | error_class |
+|----------------|-------------|
+| ExternalAuthError | auth_error |
+| ExternalRateLimitError | rate_limit |
+| ExternalTimeoutError | timeout |
+| ExternalUpstreamError | upstream_error |
+| ExternalBadRequestError | bad_request |
+| ExternalUnknownError | unknown |
+| (Success) | none |
+
+**Zweck:**
+- Einheitliche Fehlerklassifikation über alle Provider
+- Stabile Grundlage für Phase 3 Loop-Analysen
+- Konsistenz mit Sprint-2 Error Handling
+
+**Implementation:**
+```python
+def classify_error(exc: ExternalLLMError) -> str:
+    """Map exception to error_class for audit."""
+    mapping = {
+        ExternalAuthError: "auth_error",
+        ExternalRateLimitError: "rate_limit",
+        ExternalTimeoutError: "timeout",
+        ExternalUpstreamError: "upstream_error",
+        ExternalBadRequestError: "bad_request",
+        ExternalUnknownError: "unknown",
+    }
+    return mapping.get(type(exc), "unknown")
+```
+
+---
+
+### Sprint-4/5 Implementation Notes
+
+**Kritisch:**
+- **Keine Logikänderungen** an bestehenden Endpoints
+- **Keine neuen Tests** erforderlich (nur Audit-Enrichment)
+- **Kein Breaking Change** für existierende Clients
+- **Optional:** Kann übersprungen werden wenn Sprint-3 M5 abschließt
+
+**DoD (wenn implementiert):**
+- Audit-Events enthalten `source` + `review_candidate`
+- Error-Class Mapping ist konsistent dokumentiert
+- Keine Regressionen in 117/118 Tests
+
+---
+
 ## ⚠️ Risks & Mitigation
 
 | Risk | Impact | Mitigation |

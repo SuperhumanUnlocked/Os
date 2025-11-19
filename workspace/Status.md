@@ -118,7 +118,25 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 
 ---
 
-### **Sprint-4 — Hardening, Regression, Documentation (planned)**
+### **Sprint-4/5 — Optional Hardening (Planned)**
+
+**Ziel:** Future-proofing für Phase 3 (kein neuer Code, nur Audit-Enrichment)
+
+**Deliverables:**
+* Audit-Feld `source` ("local" | "external")
+* Audit-Feld `review_candidate` (boolean, default: false)
+* Error-Class Taxonomy finalisiert (7 Kategorien)
+
+**Rationale:**
+- Keine Logikänderungen, keine neuen Tests
+- Erhöht Erweiterbarkeit für Phase 3 Review Loops
+- Telemetrie-Basis für Epoptis v2
+
+**Status:** Backlog (Sprint-3 hat Priorität)
+
+---
+
+### **Sprint-6 — Final Hardening & Documentation (planned)**
 
 * Replay attack tests
 * Budget exhaustion tests
