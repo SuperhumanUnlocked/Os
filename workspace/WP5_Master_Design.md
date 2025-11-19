@@ -768,6 +768,335 @@ WP-5 is complete when:
 
 ---
 
+## Sprint-3 — Budget, Redaction & Audit Integration
+
+**Status:** Design Complete, Implementation Pending  
+**Version:** Final Consolidated (ChatGPT + Claude Adjustments)  
+**Dependencies:** Gateway v1.11.3, Policy v2.2, Redaction Layer (WP-4), Budget Engine (WP-4), Audit Writer v0.1
+
+---
+
+### 1. Objective
+
+Extend Phase-2 governance guarantees (budget, redaction, audit) to all external LLM requests performed through:
+
+```
+POST /v1/external/generate
+```
+
+This endpoint must behave identically to `/v1/local/query` regarding:
+
+* Token budget enforcement
+* Redaction of prompts/responses
+* Audit & metadata generation
+* Error-class consistency
+* Future extensibility (Phase-3 requirements)
+
+Streaming and new providers remain out of scope.
+
+---
+
+### 2. Required Behaviour
+
+#### 2.1 Budget Enforcement (Two-Phase Model)
+
+##### 2.1.1 Reserve Phase (Before External Request)
+
+Reserve must occur **after** trust/model validation and **before** calling the external adapter.
+
+**Reservation amount:**
+
+```python
+reserve_amount = min(
+    req.max_tokens or policy.external_providers[provider].default_max_tokens,
+    policy.budgets[client].max_tokens_per_request
+)
+```
+
+**Rules:**
+
+* Over-reservation must be avoided.
+* If reserve fails → return `HTTP 429 BUDGET_EXCEEDED`.
+* This mirrors the WorkerBee/local-query governance path.
+
+##### 2.1.2 Confirm Phase (After Successful Response)
+
+Apply normalized external token usage:
+
+```python
+response.prompt_tokens
+response.completion_tokens
+response.total_tokens
+```
+
+Budget Engine performs:
+
+```python
+confirm(client_id, prompt_tokens, completion_tokens)
+```
+
+##### 2.1.3 Rollback Phase (On Errors)
+
+On any adapter-level error:
+
+```python
+rollback(client_id)
+```
+
+Rollback must occur exactly once and before raising the mapped exception.
+
+---
+
+#### 2.2 Redaction (Outbound & Inbound)
+
+##### 2.2.1 Outbound Redaction (Always On)
+
+Outbound redaction is **immutable** in Sprint-3:
+
+* Applies to all trust levels (1–5)
+* No bypass, no override
+* All outbound prompts to external LLMs must pass through the existing WP-4 redaction layer
+
+**Critical Sequence:** Redaction occurs **before** Budget Reserve (fails fast if redaction crashes).
+
+Redacted prompt is the one forwarded to the external provider.
+
+##### 2.2.2 Inbound Redaction
+
+Before audit/logging or response delivery:
+
+* Apply redaction to `response.text`
+* Ensure hallucinated sensitive data cannot re-enter the system
+
+##### 2.2.3 Persistence Guarantees
+
+* No raw prompts/responses may be written to disk
+* Audit and JSONL sinks must store only redacted content
+* Memory-only raw copies are allowed but must remain transient
+
+---
+
+#### 2.3 Audit & Metadata
+
+##### 2.3.1 Required metadata_json fields
+
+Each external LLM call must produce the following fields:
+
+```json
+{
+  "usage_type": "external",
+  "source": "external",
+  "review_candidate": false,
+  "provider": "<openai|anthropic>",
+  "model": "<model-name>",
+  "prompt_tokens": <int>,
+  "completion_tokens": <int>,
+  "total_tokens": <int>,
+  "duration_ms": <int>,
+  "retry_count": <int>,
+  "error_class": "<enum>"
+}
+```
+
+##### 2.3.2 Error-Class Taxonomy (FINAL)
+
+Allowed values:
+
+```
+auth_error
+rate_limit
+timeout
+upstream_error
+bad_request
+unknown
+none
+```
+
+Mapping must be consistent across all adapters.
+
+##### 2.3.3 Future-Proofing (Phase-3 Prep)
+
+The following fields are added but do not participate in logic:
+
+* `source`: `"external"` (WP-5 Sprint-3 hardcoded)
+* `review_candidate`: always `false` in WP-5
+
+Purpose:
+
+* Enables Phase-3 Review Loop analytics
+* Zero logic impact during Phase-2
+
+**Retry Count Handling (Sprint-3):**
+- `retry_count` hardcoded to `0` in audit
+- Adapter-internal retries not exposed to endpoint
+- Phase 3: Enhance ExternalLLMResponse with retry tracking
+
+---
+
+#### 2.4 Endpoint Flow (Canonical)
+
+```
+Client → Gateway  
+→ HMAC + Replay + Allowlist  
+→ Trust-Level enforcement  
+→ External model allowlist  
+→ Redaction (outbound)  
+→ Budget Reserve  
+→ External Adapter Call  
+→ Redaction (inbound)  
+→ Budget Confirm / Rollback  
+→ Audit Write  
+→ Response Delivery
+```
+
+---
+
+### 3. Pseudo-Code (Canonical Implementation)
+
+```python
+async def external_generate(req: ExternalRequest, client_id: str):
+    validate_hmac(...)
+    validate_replay(...)
+    validate_allowlist(client_id)
+
+    trust = policy.get_trust_level(client_id)
+    validate_external_allowed(trust, req.provider)
+    validate_model(req.provider, req.model)
+
+    # Outbound Redaction (BEFORE Budget Reserve)
+    safe_prompt = redact(req.prompt)
+
+    # Budget Reserve
+    requested_tokens = req.max_tokens or policy.external_providers[req.provider].default_max_tokens
+    reserve_amount = min(requested_tokens, policy.budgets[client_id].max_tokens_per_request)
+    budget.reserve(client_id, reserve_amount)
+
+    start_ts = now()
+    retry_count = 0  # Sprint-3: Always 0 (adapter-internal retries not exposed)
+
+    try:
+        response = await adapter.generate(
+            prompt=safe_prompt,
+            model=req.model,
+            max_tokens=req.max_tokens,
+            temperature=req.temperature,
+            timeout_s=UPSTREAM_TIMEOUT_S
+        )
+
+        duration = ms_since(start_ts)
+
+        # Budget Confirm
+        budget.confirm(
+            client_id,
+            prompt_tokens=response.prompt_tokens,
+            completion_tokens=response.completion_tokens
+        )
+
+        # Inbound Redaction
+        safe_text = redact(response.text)
+
+        # Audit
+        audit.write({
+            "usage_type": "external",
+            "source": "external",
+            "review_candidate": False,
+            "provider": req.provider,
+            "model": response.model,
+            "prompt_tokens": response.prompt_tokens,
+            "completion_tokens": response.completion_tokens,
+            "total_tokens": response.total_tokens,
+            "duration_ms": duration,
+            "retry_count": retry_count,
+            "error_class": "none"
+        })
+
+        return safe_text
+
+    except ExternalLLMError as exc:
+        budget.rollback(client_id)
+        audit.write({
+            "usage_type": "external",
+            "source": "external",
+            "review_candidate": False,
+            "provider": req.provider,
+            "model": req.model,
+            "error_class": classify(exc),
+            "retry_count": retry_count
+        })
+        raise map_to_http_error(exc)
+```
+
+---
+
+### 4. Required Test Coverage
+
+#### 4.1 Budget Tests
+
+* Reserve → Confirm flow
+* Reserve → Rollback flow
+* Insufficient budget → `HTTP 429`
+* Local-query budget behaviour must remain unchanged (regression test)
+
+#### 4.2 Redaction Tests
+
+* Outbound prompt always redacted
+* Inbound response always redacted
+* Audit sink contains only redacted data
+* No raw content in persisted files (Mocked JSONL/AuditWriter)
+
+#### 4.3 Audit Tests
+
+* metadata_json contains all required fields
+* `source == "external"`
+* `review_candidate == false`
+* error_class consistent
+* duration_ms present
+* retry_count present (always 0)
+* provider/model fields correct
+
+#### 4.4 Endpoint Integration Tests
+
+* Happy path: correct token accounting
+* Error path: rollback executed
+* External adapter errors mapped correctly
+* No regression of local endpoints (117/118 must remain passing)
+
+---
+
+### 5. Non-Goals (Explicit)
+
+* No streaming
+* No new providers
+* No Phase-3 abstractions
+* No changes to WorkerBee
+* No DB migrations
+* No new Epoptis functionality
+* No model switching based on errors
+* No rewrite of Policy engine
+* No cloud cost logic
+
+---
+
+### 6. Completion Criteria
+
+Sprint-3 is complete when:
+
+* Code changes compile
+* All existing tests still pass (117/118, 1 skipped intentionally)
+* New tests for: budget, redaction, audit all pass
+* External happy paths unchanged
+* No raw prompts leaked in logs/audit
+* Audit events contain new `source` + `review_candidate` fields
+* Error classes fully normalized
+
+**Tag recommendation:**
+
+```
+v1.11.4-wp5-sprint3
+```
+
+---
+
 ## Sprint-4/5 — Optional Hardening Enhancements (Planned)
 
 **Status:** Backlog (nicht blockierend für M5 completion)
