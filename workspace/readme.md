@@ -1,212 +1,178 @@
 # Workspace Coordination Hub
 
-## 1️⃣ File Description
+*Kompakte Version (alle wichtigen Infos enthalten)*
 
-Coordination hub for Gepetto development.
+## 1️⃣ Purpose
 
----
-
-## 2️⃣ Workspace Files
-
-| File | Purpose |
-|------|---------|
-| `Status.md` | Vision, milestones, progress, **open/deferred topics (canonical)** |
-| `Phase2_Detailed_Spec.md` | Technical source of truth (v0.3.5) |
-| `Architecture.md` | System overview (C4 diagrams) |
-| `LOG.md` | Historical record |
-| `File_Descriptions.md` | File inventory |
-| `Header_Template.md` | Header standard (V1.4) |
-| `WP4_Master_Design.md` | Gateway Governance (completed) |
-| `WP5_Master_Design.md` | External LLM Adapters (active) |
-| `readme.md` | This file (workflow + orientation) |
-
-See `File_Descriptions.md` for complete inventory.
+Zentrale Orientierung für Entwicklung, Dateirollen und LLM-Arbeitsprozess im Workspace.
 
 ---
 
-## 3️⃣ LLM Start Protocol
+## 2️⃣ Document Hierarchy (WP-5 Active)
 
-### Context Loading Strategy
+### **Primary (Single Source of Truth)**
 
-**Claude Projects:** Core docs (Header_Template.md, Phase2_Detailed_Spec.md, Architecture.md, WP5_Master_Design.md) are pre-loaded in Project Knowledge.
+Diese Dokumente sind **verbindlich** und immer aktuell:
 
-**Always load via MCP at chat start:**
+| File                     | Purpose                                                  |
+| ------------------------ | -------------------------------------------------------- |
+| **Status.md**            | Vision, Milestones, aktueller Fortschritt, offene Themen |
+| **WP5_Master_Design.md** | Aktive Spezifikation für WP-5 (External LLM Adapters)    |
+| **LOG.md**               | Chronologische Historie aller Sessions                   |
+| **Header_Template.md**   | Aktueller Header-Standard V1.4                           |
+
+---
+
+### **Archived (nicht mehr verändert, nur Referenz)**
+
+Diese Dokumente bleiben bestehen, aber **werden nicht mehr gepflegt**:
+
+| File                        | Status                                               |
+| --------------------------- | ---------------------------------------------------- |
+| **Phase2_Detailed_Spec.md** | Archiv der Phase-2-Spezifikation, nicht mehr aktuell |
+| **WP4_Master_Design.md**    | Gateway Governance abgeschlossen & eingefroren       |
+
+---
+
+### **Outdated (aktuell bewusst NICHT gepflegt, nach WP-5 aktualisiert)**
+
+| File                     | Status                                                    |
+| ------------------------ | --------------------------------------------------------- |
+| **Architecture.md**      | Veraltet (Phase-2-Struktur); Update nach Sprint-4         |
+| **File_Descriptions.md** | Veraltet; Builder regeneriert nach Sprint-4               |
+| **docs/architecture/**   | Auto-generierte IST-Modelle, nicht aktualisiert seit WP-4 |
+
+**Hinweis:**
+Veraltete Dokumente dürfen **kein Input für WP-5-Entscheidungen** sein.
+Sie bleiben nur als strukturelle Orientierung.
+
+---
+
+## 3️⃣ LLM Start Protocol (Kurzfassung)
+
+### **Pflicht: Immer Status.md laden**
+
 ```
 fs-local:read_text_file → workspace/Status.md
 ```
 
-**Check order:** Project Knowledge → then MCP fs-local if missing
+### **Context Load Reihenfolge**
+
+1. **Project Knowledge** (Cursor/Claude)
+2. Falls nicht vorhanden → MCP `fs-local`
+3. Große Files nur mit `head` / `tail` laden
+
+### **Token Essentials**
+
+* MCP-Calls erzeugen 6–8k Token Overhead (Tool-Definitionen)
+* Vermeide Mehrfachladen derselben Datei
+* LOG.md nur in `tail:50` lesen
+* Code nur gezielt mit `head/tail`, niemals komplett
+
+**Niemals verwenden:**
+
+* kein `bash_tool`, kein `curl`, keine doppelten Reads
 
 ---
 
-### On-Demand Context
+## 4️⃣ 6-Eyes Workflow (ultrakomprimiert)
 
-**History:**
-```
-fs-local:read_text_file → workspace/LOG.md (tail:50)
-```
-
-**Code (only when needed):**
-```
-fs-local:read_text_file → <path> (use head/tail parameters)
-```
+**ChatGPT** designt & entscheidet.
+**Claude** implementiert mit V1.4-Header, Smoke-Test und Rollback.
+**Mirko** testet und reviewed produktionsnah.
+Ein Chat = ein Modul. Vor Umsetzung immer gemeinsam abstimmen.
 
 ---
 
-### 🔴 CRITICAL: MCP Tool Usage
+## 5️⃣ Auto-Generated Architecture (Kurzversion)
 
-**File Access:** Use ONLY `fs-local:read_text_file` - bash/curl don't work
+### **Architektur.md (manuell, konzeptionell)**
 
-**Token Warning:** Each MCP call loads full tool definitions (~6-8k tokens overhead)
-- Minimize file reads
-- Use head/tail parameters for large files
-- Check Project Knowledge FIRST before MCP
-- Never read same file multiple times
+Für: Layer, Flows, Design-Why.
+Status: **veraltet** (Phase-2), Update nach WP-5 Sprint-4.
 
-**Never:**
-- ❌ `bash_tool` (doesn't exist)
-- ❌ `curl` for file operations
-- ❌ Multiple reads of same file
-- ❌ Loading full LOG.md or large code files without head/tail
+### **docs/architecture/** (auto-generiert, IST-Zustand)
 
----
+* `system-graph.mmd`
+* `build_report.json`
+* `structurizr.dsl`
 
-## 4️⃣ 6-Eyes Workflow
-
-**Roles:**
-- **ChatGPT:** Strategic design, architecture, go/no-go decisions
-- **Claude:** Implementation (modules, CLI, reports, tests)
-- **Mirko:** Design notes, critical modules, production testing
-
-**Flow (Design → Build → Review → Ship):**
-1. ChatGPT writes 1-page design note (goal, scope, DoD)
-2. Claude builds module (V1.4 header, smoke test, rollback snippet)
-3. Mirko reviews code + tests in production
-4. ChatGPT final go/no-go decision
-5. Git commit + tag + push
-
-**Rules:**
-- 1 chat = 1 module
-- V1.4 header + smoke test + rollback = mandatory
-- Discuss and agree before starting any work
+Wird neu generiert sobald WP-5 abgeschlossen ist.
+Bis dahin: **nicht verwenden** für Systementscheidungen.
 
 ---
 
-## 5️⃣ Auto-Generated Architecture
+## 6️⃣ Maintenance Checklist (reduziert)
 
-**Two Complementary Views:**
+**Nach jedem WP-Schritt:**
 
-**1. workspace/Architecture.md** - Conceptual Overview
-- Human-readable flows, layers, design rationale
-- Manually maintained, stable over time
-- Load on-demand: When discussing system structure or design decisions
+1. Status.md aktualisieren
+2. LOG.md Eintrag
+3. Commit + Tag (Claude liefert Befehle, Mirko führt aus)
+4. Optional: DB-Snapshot bei Schema-Änderungen
 
-**2. docs/architecture/** - Auto-Generated IST (Current State)
-- `system-graph.mmd` - Mermaid diagram (Component Graph)
-- `build_report.json` - Build metadata & validation stats
-- `structurizr.dsl` - C4 model for Structurizr tools
-- Updated automatically: `python tools/build_structurizr_map.py`
+**Nach WP-5 Sprint-4:**
 
-**When to use which:**
-- Discussing "Why?" or "How does X work?" → Architecture.md
-- Need current component list or relationships → docs/architecture/
-
-**Header Standard:** See Header_Template.md (V1.4)
+* Builder laufen lassen
+* Architecture.md aktualisieren
+* File_Descriptions neu generieren
+* docs/architecture rebuilden
 
 ---
 
-## 6️⃣ Maintenance Checklist
+## 7️⃣ Branch Policy
 
-**Before starting any work:**
-- Discuss scope and approach with Mirko
-- Get agreement before implementation
-
-**After each WP completion:**
-
-Always:
-1. Update `Status.md` (WP progress, next WP scope)
-2. Bump `Phase2_Detailed_Spec.md` version (vX.Y.Z + update note)
-3. Append to `LOG.md` (session summary with stats)
-4. **Claude provides PowerShell commands for Git:**
-```powershell
-   git add <files>
-   git commit --no-verify -m "..."
-   git tag vX.Y.Z -m "..."
-   git push origin <branch> --tags
-```
-5. **Mirko executes commands and confirms**
-
-Optional (when relevant):
-6. DB snapshot (schema changes or major data ingestion)
-7. C4 Builder run (new containers/services added)
-8. Architecture.md update (system structure changed)
-
----
-
-## 7️⃣ Branch Policy (WP-5)
-
-Development for WP-5 happens exclusively on:
+WP-5 Entwicklung passiert ausschließlich in:
 
 ```
 feature/wp5-external-llm
 ```
 
-`master` remains stable, clean, and deployable.
-Merge occurs **only after Sprint-4 completion**
-(tag: `v1.12.0-wp5-complete`).
+`master` bleibt stabil.
+Merge erst nach WP-5 Sprint-4:
 
-**ALWAYS check branch before commit:**
-```powershell
-git branch  # Must show: * feature/wp5-external-llm
+```
+v1.12.0-wp5-complete
 ```
 
 ---
 
 ## 8️⃣ Service Start Commands
 
-> Canonical startup commands. Never guess these.
+### CORDIS (8081)
 
-### 🔹 CORDIS (Port 8081)
 ```powershell
 cd D:\ai
 python Gepetto/CORDIS/api/cordis_service.py
 ```
 
-### 🔹 Gateway (Port 8082)
+### Gateway (8082)
+
 ```powershell
 cd D:\ai
 python -m uvicorn Gepetto.System.gateway.api.server:app --host 127.0.0.1 --port 8082
 ```
 
-### 🔹 WorkerBee (Local Runtime — no standalone server)
+### WorkerBee
 
-The WorkerBee currently runs **as a local Python module**, not as a standalone HTTP service.
-
-Gateway calls WorkerBee via:
-- `Gepetto.System.gateway.adapters.workerbee_client.py`
-- Local function invocation (no port, no uvicorn)
-
-**There is no WorkerBee server to start.**
-
-A dedicated WorkerBee HTTP service may be introduced in a future WP (optional).
+Kein Server; läuft als lokales Modul über Gateway Adapter.
 
 ---
 
-## 9️⃣ Reference for Open / Deferred Topics
+## 9️⃣ Open / Deferred Topics
 
-All unresolved or postponed topics are listed in:
+Immer ausschließlich aus:
 
 ```
 Status.md → Open / Deferred Topics
 ```
 
-This is the **single source of truth**.
-readme.md must not carry its own list.
+README trägt **keine eigene Liste**.
 
 ---
 
 ## 🔟 Footer
 
-**Version:** v2.2 (LLM Start Protocol + WP-5 + Service Commands + MCP Token Warning)
-**Last Updated:** 2025-11-17
+**Version:** v2.3 (kompakt konsolidiert)  
+**Last Updated:** 2025-11-19  
 **Maintainer:** Mirko Kubin
