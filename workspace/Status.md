@@ -1,9 +1,9 @@
 # Workspace Status
 
-**v1.11.3 (2025-11-18)**
-**Tag:** `v1.11.3-wp5-sprint2`
+**v1.11.4 (2025-11-19)**
+**Tag:** `v1.11.4-wp5-sprint3`
 **Branch:** `feature/wp5-external-llm`
-Phase 2B · Gateway Governance Complete · WP-5 Sprint-2 Complete
+Phase 2B · Gateway Governance Complete · WP-5 Sprint-3 Complete
 
 ---
 
@@ -20,12 +20,12 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 
 ---
 
-## 🧩 Current Milestone: M5 Active → WP-5 Sprint-2 Complete
+## 🧩 Current Milestone: M5 Active → WP-5 Sprint-3 Complete
 
 **M4 Gateway Governance completed (2025-11-16)**
-**WP-5 Sprint-2 completed (2025-11-18)**
+**WP-5 Sprint-3 completed (2025-11-19)**
 
-The system can now route to external LLM providers (OpenAI, Anthropic) with multi-provider routing under full policy governance.
+The system can now route to external LLM providers (OpenAI, Anthropic) with full governance: budget, redaction, and audit integration.
 
 ---
 
@@ -109,34 +109,35 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 
 ---
 
-### **Sprint-3 — Budget, Redaction & Audit Integration (planned)**
-
-* Budget reserve/confirm/rollback in external path
-* Bidirectional redaction (request + response)
-* metadata_json enrichment for external usage
-* Full integration tests across both adapters
-
----
-
-### **Sprint-4/5 — Optional Hardening (Planned)**
-
-**Ziel:** Future-proofing für Phase 3 (kein neuer Code, nur Audit-Enrichment)
+### **Sprint-3 — Budget, Redaction & Audit Integration (✓ Completed – 2025-11-19)**
 
 **Deliverables:**
-* Audit-Feld `source` ("local" | "external")
-* Audit-Feld `review_candidate` (boolean, default: false)
-* Error-Class Taxonomy finalisiert (7 Kategorien)
+* Vollständige Governance Pipeline in `/v1/external/generate`:
+  - Outbound Redaction vor Budget Reserve
+  - Two-Phase Budget (reserve / confirm / rollback)
+  - Adapter Call mit redacted prompt
+  - Inbound Redaction
+  - Audit mit strukturiertem `metadata_json`
+* Erweiterte Exception-Pfadlogik:
+  - 6 Handler → rollback + lowercase `error_class`
+* Audit Field Standardization:
+  - `error_class` taxonomy finalized (auth_error, rate_limit, bad_request, upstream_error, timeout, unknown, none)
+  - `review_candidate` hardcoded to false (Phase-3 feature)
+  - `retry_count` hardcoded to 0 (adapter-internal retries not tracked in WP-5)
+* Test-Fixes:
+  - Budget Manager AsyncMock aktualisiert
 
-**Rationale:**
-- Keine Logikänderungen, keine neuen Tests
-- Erhöht Erweiterbarkeit für Phase 3 Review Loops
-- Telemetrie-Basis für Epoptis v2
+**Testing & Verification:**
+* 117/118 Gateway Tests erfolgreich (1 skipped)
+* Keine WP-4 Regressionen
+* Server Startup clean
+* Live-Endpoint: korrekter 403 ohne 500
 
-**Status:** Backlog (Sprint-3 hat Priorität)
+**Tag:** `v1.11.4-wp5-sprint3`
 
 ---
 
-### **Sprint-6 — Final Hardening & Documentation (planned)**
+### **Sprint-4 — Final Hardening & Documentation (Planned)**
 
 * Replay attack tests
 * Budget exhaustion tests
@@ -164,12 +165,12 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 
 | Component        | Version      | Status                                    |
 | ---------------- | ------------ | ----------------------------------------- |
-| Security Gateway | v1.11.3      | ✔ running                                 |
-| External Adapter | v1.0 (S2)    | ✔ ready (OpenAI + Anthropic)              |
+| Security Gateway | v1.11.4      | 🟢 running (Sprint-3 integrated)             |
+| External Adapter | v1.0 (WP-5)  | 🟢 OpenAI + Anthropic + Governance complete |
 | CORDIS DB        | v2.1.0       | ✔ running                                 |
 | CORDIS trust_log | schema 2.2   | ✔ active                                  |
 | Audit Writer     | Epoptis v0.1 | ✔ operational                             |
-| Worker Bee       | v1.0.0       | optional / not required for WP-5 Sprint-2 |
+| Worker Bee       | v1.0.0       | optional (not required for WP-5 S3)         |
 | Gateway Tests    | 117/118      | 🟢 (1 skipped)                            |
 
 ---
@@ -183,7 +184,7 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 | 2     | Ingestion CLI             | ✔               |               |
 | 3     | Worker Bee Core           | ✔               |               |
 | **4** | **Gateway Core**          | **✔ Complete**  |               |
-| **5** | **External LLM Adapters** | **In Progress** | Sprint-2 done |
+| **5** | **External LLM Adapters** | **In Progress** | Sprint-3 done |
 | 6     | E³ Cross-Validation       | ⏸               |               |
 | 7     | Cache & Telemetry         | ⏸               |               |
 | 8     | Acceptance Tests          | ⏸               |               |
@@ -237,5 +238,5 @@ Run/update once Sprint-1 introduces new files.
 ---
 
 **Maintainer:** Mirko Kubin
-**Last Update:** 2025-11-18
-**Current Focus:** WP-5 Sprint-3 (Budget, Redaction & Audit Integration)
+**Last Update:** 2025-11-19
+**Current Focus:** WP-5 Sprint-4 (Final Hardening)

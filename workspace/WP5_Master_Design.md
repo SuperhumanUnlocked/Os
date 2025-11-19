@@ -25,17 +25,18 @@ DependsOn:
 
 # WP-5 Master Design — External LLM Adapters
 
-**Version:** v2.3 (Aligned with WP-5 Sprint-2)  
+**Version:** v2.4 (Aligned with WP-5 Sprint-3 Complete)  
 **Created:** 2025-11-16  
-**Last Updated:** 2025-11-18  
+**Last Updated:** 2025-11-19  
 **Phase:** Phase 2B — Post-M4 Extension (Hybrid External LLMs)  
 **Prerequisites:** WP-4 Complete (Gateway v1.11.0), M4 Milestone Complete
 
-**Current Position (2025-11-18):**  
+**Current Position (2025-11-19):**  
 - Sprint-0 (Prep) → completed  
 - Sprint-1 (ChatGPT + endpoint) → completed  
 - Sprint-2 (Claude + Multi-Provider) → completed  
-- Sprint-3–4 → planned / not implemented yet
+- Sprint-3 (Budget + Redaction + Audit) → completed  
+- Sprint-4 → planned
 
 ---
 
@@ -651,53 +652,82 @@ All WP-5 tests (unit + integration) use **mocked adapters only**. No live calls 
 
 ---
 
-### Sprint 3 — Budget + Redaction + Audit Integration (Planned)
+### Sprint 3 — Budget + Redaction + Audit Integration (✅ Completed — 2025-11-19)
 
-**Goal:** Full governance pipeline
+**Goal:** Full governance pipeline integration
 
-**Deliverables:**
-1. Budget integration:
-   - Reserve before adapter call
-   - Confirm after success (actual token usage from response)
-   - Rollback on error
+**Deliverables (Achieved):**
 
-2. Redaction integration:
-   - Apply redaction to request.prompt (outbound)
-   - Apply redaction to response.text (inbound)
-   - Use existing redaction engine from WP-4
+1. **Extended Request Pipeline:**
+   ```
+   1. Authentication (HMAC + Replay + Allowlist)
+   2. Provider Detection
+   3. Trust-Level Enforcement
+   4. Model Allowlist Check
+   5. Outbound Redaction            ← Sprint-3
+   6. Budget Reserve (Two-Phase)    ← Sprint-3
+   7. Adapter Call (safe_prompt)
+   8. Inbound Redaction             ← Sprint-3
+   9. Budget Confirm / Rollback     ← Sprint-3
+   10. Audit (metadata_json)        ← Sprint-3 enhanced
+   ```
 
-3. Audit integration:
-   - Populate `metadata_json` on every external request:
+2. **Redaction Integration:**
+   - Outbound: Applied before Budget Reserve
+   - Inbound: Applied before Budget Confirm
+   - Uses WP-4 redaction patterns (unchanged)
+   - Fields: `prompt` (outbound), `text` (inbound)
+
+3. **Budget Integration (Two-Phase Model):**
+   - **Reserve Phase:** After trust/model validation, before adapter call
+   - **Confirm Phase:** After successful response with actual token usage
+   - **Rollback Phase:** On any adapter error (6 exception handlers)
+   - Atomic operations (asyncio.Lock protected)
+
+4. **Audit Enhancement:**
+   - Extended `metadata_json` structure:
      ```json
      {
        "usage_type": "external",
-       "provider": "openai",
-       "model": "gpt-4.1-mini",
-       "prompt_tokens": 120,
-       "completion_tokens": 85,
-       "total_tokens": 205
+       "source": "external",
+       "review_candidate": false,
+       "provider": "openai|anthropic",
+       "model": "...",
+       "prompt_tokens": <int>,
+       "completion_tokens": <int>,
+       "total_tokens": <int>,
+       "duration_ms": <int>,
+       "retry_count": 0,
+       "error_class": "none|auth_error|rate_limit|..."
      }
      ```
-   - Include `error_class` + `retry_count` on failures
+   - Lowercase `error_class` values
+   - `retry_count` hardcoded to 0 (Phase-3 enhancement)
 
-4. Tests:
-   - Budget reserve/confirm/rollback flows
-   - Redaction (secrets masked in request + response)
-   - Audit metadata_json validation
+5. **Exception Handling:**
+   - 6 specific handlers (ExternalAuthError, RateLimitError, BadRequestError, UpstreamError, TimeoutError, UnknownError)
+   - Generic `Exception` handler for unexpected errors
+   - Each handler: rollback → audit → raise HTTP error
+   - Consistent error_class mapping
 
-**DoD:**
-- Full pipeline operational
-- Budget prevents over-spending
-- Redaction blocks secrets
-- Audit captures external usage
-- 20+ tests passing
-- Commit + tag `v1.11.4-wp5-sprint3`
+**Testing & Verification:**
+- Gateway tests: 117/118 passing (1 skipped - HMAC replay in test_auth.py)
+- No WP-4 regressions
+- Server startup clean
+- Live endpoint: Correct 403 without 500 fallback
+
+**Known Issues Fixed:**
+- Budget Manager AsyncMock signature updated
+- Exception handling for all 7 error paths
+- Lowercase error_class enforcement
+
+**Tag:** `v1.11.4-wp5-sprint3`
 
 ---
 
-### Sprint 4 — Hardening + Regression
+### Sprint 4 — Final Hardening + Documentation (Planned)
 
-**Goal:** Production readiness
+**Goal:** Production readiness & WP-5 completion
 
 **Deliverables:**
 1. **Torture Tests:**
@@ -726,12 +756,12 @@ All WP-5 tests (unit + integration) use **mocked adapters only**. No live calls 
    - No relative imports
 
 **DoD:**
-- All tests passing (30+ total)
+- All tests passing (117+ total)
 - p95 targets met
 - No WP-4 regressions
 - Documentation updated
 - Commit + tag `v1.12.0-wp5-complete`
-- M4 Milestone COMPLETE in Status.md
+- M5 Milestone COMPLETE in Status.md
 
 ---
 
@@ -1256,6 +1286,6 @@ def classify_error(exc: ExternalLLMError) -> str:
 
 **Maintainer:** Mirko Kubin  
 **Created:** 2025-11-16  
-**Status:** Active (Post-Sprint-1)  
-**Current Position:** Sprint-2 design & planning  
-**Tag:** v1.11.2-wp5-sprint1
+**Status:** Active (Post-Sprint-3)  
+**Current Position:** Sprint-3 completed, Sprint-4 planning  
+**Tag:** v1.11.4-wp5-sprint3

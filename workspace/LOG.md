@@ -1150,3 +1150,70 @@ D:/ai/Gepetto/
 - Mock-path fix: Tests now patch `server.ChatGPTClient` (not `chatgpt_client.ChatGPTClient`)
 - Error strings standardized for API contract consistency
 - Gateway v1.11.3, External Adapter v1.0 (first full multi-provider release)
+
+---
+
+## Session: WP-5 Sprint-3 — Budget, Redaction & Audit Integration
+
+**Date:** 2025-11-19  
+**Tag:** `v1.11.4-wp5-sprint3`  
+**Branch:** `feature/wp5-external-llm`
+
+### Summary
+
+Completed the full external governance pipeline for `/v1/external/generate`:
+- Outbound redaction (before budget reserve)
+- Two-phase budget handling (reserve/confirm/rollback)
+- Adapter call with safe_prompt (redacted)
+- Inbound redaction (response sanitization)
+- Audit extended with structured `metadata_json`
+- All 6 external exception handlers: rollback + lowercase `error_class` mapping
+
+### Deliverables
+
+**Extended Request Pipeline (10 steps):**
+1. Authentication (HMAC + Replay + Allowlist)
+2. Provider Detection
+3. Trust-Level Enforcement
+4. Model Allowlist Check
+5. Outbound Redaction (← Sprint-3)
+6. Budget Reserve (← Sprint-3)
+7. Adapter Call (safe_prompt)
+8. Inbound Redaction (← Sprint-3)
+9. Budget Confirm / Rollback (← Sprint-3)
+10. Audit Write (← Sprint-3 enhanced)
+
+**Audit Field Standardization:**
+- `error_class` taxonomy finalized: auth_error, rate_limit, bad_request, upstream_error, timeout, unknown, none
+- `review_candidate` hardcoded to false (Phase-3 feature placeholder)
+- `retry_count` hardcoded to 0 (adapter-internal retries not tracked in WP-5)
+
+**Exception Handling:**
+- 6 specific handlers (ExternalAuthError, RateLimitError, BadRequestError, UpstreamError, TimeoutError, UnknownError)
+- Generic `Exception` handler for unexpected errors
+- Each handler: rollback → audit → raise HTTP error
+
+### Testing
+- 117/118 Gateway tests passing (1 skipped - HMAC replay in test_auth.py)
+- No WP-4 regressions
+- Server startup clean
+- Live endpoint validated: Correct 403 (trust-level denial) without 500 fallback
+
+### Files Changed
+- `Gepetto/System/gateway/api/server.py` (pipeline integration)
+- `Gepetto/System/gateway/adapters/audit_client.py` (metadata_json structure)
+- `Gepetto/System/gateway/tests/test_external_endpoint.py` (governance tests)
+- `Gepetto/System/gateway/tests/test_budget.py` (AsyncMock signature fix)
+- `workspace/Status.md` (v1.11.4)
+- `workspace/WP5_Master_Design.md` (v2.4)
+
+### Known Issues Fixed
+- Budget Manager AsyncMock signature updated for test compatibility
+- Exception handling covers all 7 error paths (6 specific + 1 generic)
+- Lowercase `error_class` enforcement across all audit paths
+
+### Notes
+- External governance now at feature parity with local WorkerBee path
+- Budget operations are atomic (asyncio.Lock protected)
+- Redaction uses WP-4 patterns unchanged (bidirectional application)
+- Sprint-4 (Final Hardening + Documentation) remains planned
