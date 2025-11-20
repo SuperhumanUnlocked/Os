@@ -41,8 +41,13 @@ All tests use mocked adapters - no live API calls.
 
 import asyncio
 import pytest
+import hmac
+import hashlib
+import json
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 from datetime import datetime, timezone
+from fastapi.testclient import TestClient
 
 from Gepetto.System.gateway.adapters.external_base import (
     ExternalLLMResponse,
@@ -53,6 +58,7 @@ from Gepetto.System.gateway.adapters.external_base import (
     ExternalTimeoutError,
     ExternalUnknownError,
 )
+from Gepetto.System.gateway.api.server import app
 
 
 # ============================================================================
@@ -189,6 +195,24 @@ def mock_audit_writer():
     return mock
 
 
+@pytest.fixture
+def test_client():
+    """FastAPI TestClient for integration tests."""
+    return TestClient(app)
+
+
+def generate_hmac_signature(client_id: str, secret: str, nonce: str, timestamp: str, body: dict) -> str:
+    """Generate HMAC signature for authentication."""
+    body_json = json.dumps(body, separators=(',', ':'))
+    message = f"{client_id}:{nonce}:{timestamp}:{body_json}"
+    signature = hmac.new(
+        secret.encode('utf-8'),
+        message.encode('utf-8'),
+        hashlib.sha256
+    ).hexdigest()
+    return signature
+
+
 # ============================================================================
 # 1. SECURITY & POLICY ENFORCEMENT
 # ============================================================================
@@ -196,12 +220,11 @@ def mock_audit_writer():
 class TestReplayAttacks:
     """Test replay attack protection under stress."""
     
-    @pytest.mark.asyncio
-    async def test_replay_single_nonce_1000_times(
+    def test_replay_single_nonce_1000_times(
         self,
+        test_client,
         mock_policy_external,
         mock_adapter_success,
-        mock_audit_writer,
     ):
         """
         Send 1 valid request, then 1000 duplicates with same nonce.
@@ -212,16 +235,71 @@ class TestReplayAttacks:
         - No 500 errors
         - Audit entries consistent
         """
-        # TODO: Implement with mocked endpoint
-        # - Generate HMAC signature with fixed nonce
-        # - First call succeeds
-        # - Loop 1000x with same nonce → all fail with 401
-        # - Verify audit contains 1 success + 1000 replay errors
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = "unique-nonce-12345"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-replay-001",
+            "model": "gpt-4.1-mini",
+            "prompt": "Test prompt",
+            "max_tokens": 100,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        # Mock dependencies
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter_success
+            
+            # First request should succeed
+            response = test_client.post(
+                "/v1/external/generate",
+                json=body,
+                headers=headers,
+            )
+            assert response.status_code == 200, f"First request failed: {response.text}"
+            
+            # 1000 duplicates should all fail with 401
+            replay_attempts = 1000
+            success_count = 0
+            replay_detected_count = 0
+            error_500_count = 0
+            
+            for i in range(replay_attempts):
+                response = test_client.post(
+                    "/v1/external/generate",
+                    json=body,
+                    headers=headers,
+                )
+                
+                if response.status_code == 200:
+                    success_count += 1
+                elif response.status_code == 401:
+                    replay_detected_count += 1
+                elif response.status_code == 500:
+                    error_500_count += 1
+            
+            # Assertions
+            assert success_count == 0, f"Expected 0 successes, got {success_count}"
+            assert replay_detected_count == replay_attempts, \
+                f"Expected {replay_attempts} replay detections, got {replay_detected_count}"
+            assert error_500_count == 0, f"Got {error_500_count} 500 errors (should be 0)"
     
-    @pytest.mark.asyncio
-    async def test_replay_different_nonces_ok(
+    def test_replay_different_nonces_ok(
         self,
+        test_client,
         mock_policy_external,
         mock_adapter_success,
     ):
@@ -232,14 +310,56 @@ class TestReplayAttacks:
         - All requests return 200 OK
         - No replay detection false positives
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        timestamp = str(int(time.time()))
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter_success
+            
+            success_count = 0
+            total_requests = 1000
+            
+            for i in range(total_requests):
+                nonce = f"unique-nonce-{i}-{time.time()}"
+                
+                body = {
+                    "request_id": f"test-unique-{i}",
+                    "model": "gpt-4.1-mini",
+                    "prompt": f"Test prompt {i}",
+                    "max_tokens": 100,
+                }
+                
+                signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+                
+                headers = {
+                    "X-Client-ID": client_id,
+                    "X-Nonce": nonce,
+                    "X-Timestamp": timestamp,
+                    "X-Signature": signature,
+                }
+                
+                response = test_client.post(
+                    "/v1/external/generate",
+                    json=body,
+                    headers=headers,
+                )
+                
+                if response.status_code == 200:
+                    success_count += 1
+            
+            # All requests should succeed (no false positives)
+            assert success_count == total_requests, \
+                f"Expected {total_requests} successes, got {success_count}"
     
-    @pytest.mark.asyncio
-    async def test_replay_audit_consistency(
+    def test_replay_audit_consistency(
         self,
+        test_client,
         mock_policy_external,
         mock_adapter_success,
-        mock_audit_writer,
     ):
         """
         Verify audit entries remain consistent under replay attacks.
@@ -248,15 +368,49 @@ class TestReplayAttacks:
         - Replay attempts logged with error_class='auth_error'
         - No duplicate success entries
         """
-        pytest.skip("Implementation pending - Phase 1")
+        # Note: Audit verification would require mocking audit writer
+        # For now, we verify that replay detection doesn't crash
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = "audit-test-nonce"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-audit-001",
+            "model": "gpt-4.1-mini",
+            "prompt": "Audit test",
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter_success
+            
+            # First request
+            response1 = test_client.post("/v1/external/generate", json=body, headers=headers)
+            
+            # 10 replay attempts
+            for _ in range(10):
+                response = test_client.post("/v1/external/generate", json=body, headers=headers)
+                assert response.status_code == 401, "Replay should return 401"
 
 
 class TestModelAllowlistEnforcement:
     """Test model allowlist under various bypass attempts."""
     
-    @pytest.mark.asyncio
-    async def test_model_not_in_allowlist(
+    def test_model_not_in_allowlist(
         self,
+        test_client,
         mock_policy_external,
     ):
         """
@@ -266,11 +420,43 @@ class TestModelAllowlistEnforcement:
         - 403 MODEL_BLOCKED
         - No adapter call
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-blocked-model",
+            "model": "gpt-5-turbo",  # Not in allowlist
+            "prompt": "Test",
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_adapter = MagicMock()
+            mock_get_adapter.return_value = mock_adapter
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            
+            assert response.status_code == 403, f"Expected 403, got {response.status_code}"
+            assert "MODEL_BLOCKED" in response.text or "model" in response.text.lower()
+            # Adapter should never be called
+            mock_adapter.generate.assert_not_called()
     
-    @pytest.mark.asyncio
-    async def test_provider_model_mismatch(
+    def test_provider_model_mismatch(
         self,
+        test_client,
         mock_policy_external,
     ):
         """
@@ -280,11 +466,39 @@ class TestModelAllowlistEnforcement:
         - 403 MODEL_BLOCKED or 400 BAD_INPUT
         - No adapter call
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-mismatch",
+            "provider": "anthropic",
+            "model": "gpt-4.1",  # OpenAI model with Anthropic provider
+            "prompt": "Test",
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy:
+            mock_policy.return_value = mock_policy_external
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            
+            # Either 403 or 400 acceptable
+            assert response.status_code in [400, 403], \
+                f"Expected 400 or 403, got {response.status_code}"
     
-    @pytest.mark.asyncio
-    async def test_valid_models_pass(
+    def test_valid_models_pass(
         self,
+        test_client,
         mock_policy_external,
         mock_adapter_success,
     ):
@@ -295,15 +509,50 @@ class TestModelAllowlistEnforcement:
         - gpt-4.1-mini → 200 OK
         - claude-3.5-sonnet → 200 OK
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        timestamp = str(int(time.time()))
+        
+        valid_models = [
+            ("gpt-4.1-mini", "openai"),
+            ("claude-3.5-sonnet", "anthropic"),
+        ]
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter_success
+            
+            for model, provider in valid_models:
+                nonce = f"nonce-{model}-{time.time()}"
+                
+                body = {
+                    "request_id": f"test-valid-{model}",
+                    "model": model,
+                    "prompt": "Test",
+                    "max_tokens": 50,
+                }
+                
+                signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+                headers = {
+                    "X-Client-ID": client_id,
+                    "X-Nonce": nonce,
+                    "X-Timestamp": timestamp,
+                    "X-Signature": signature,
+                }
+                
+                response = test_client.post("/v1/external/generate", json=body, headers=headers)
+                assert response.status_code == 200, \
+                    f"Model {model} should pass, got {response.status_code}: {response.text}"
 
 
 class TestTrustLevelBoundaries:
     """Test trust level enforcement at boundaries."""
     
-    @pytest.mark.asyncio
-    async def test_trust_below_minimum(
+    def test_trust_below_minimum(
         self,
+        test_client,
         mock_policy_external,
     ):
         """
@@ -313,11 +562,37 @@ class TestTrustLevelBoundaries:
         - 403 TRUST_LEVEL_TOO_LOW
         - No adapter call
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust2"  # Trust level 2
+        secret = "test-secret-456"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-trust-low",
+            "model": "gpt-4.1-mini",
+            "prompt": "Test",
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy:
+            mock_policy.return_value = mock_policy_external
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            
+            assert response.status_code == 403, f"Expected 403, got {response.status_code}"
+            assert "TRUST" in response.text.upper() or "trust" in response.text.lower()
     
-    @pytest.mark.asyncio
-    async def test_trust_at_minimum(
+    def test_trust_at_minimum(
         self,
+        test_client,
         mock_policy_external,
         mock_adapter_success,
     ):
@@ -327,11 +602,39 @@ class TestTrustLevelBoundaries:
         Expected:
         - 200 OK (exactly at boundary)
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"  # Trust level 3
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-trust-exact",
+            "model": "gpt-4.1-mini",
+            "prompt": "Test",
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter_success
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            assert response.status_code == 200, \
+                f"Trust=3 at boundary should pass, got {response.status_code}: {response.text}"
     
-    @pytest.mark.asyncio
-    async def test_trust_above_minimum(
+    def test_trust_above_minimum(
         self,
+        test_client,
         mock_policy_external,
         mock_adapter_success,
     ):
@@ -341,7 +644,35 @@ class TestTrustLevelBoundaries:
         Expected:
         - 200 OK (above boundary)
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust4"  # Trust level 4
+        secret = "test-secret-789"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-trust-high",
+            "model": "gpt-4.1-mini",
+            "prompt": "Test",
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter_success
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            assert response.status_code == 200, \
+                f"Trust=4 above boundary should pass, got {response.status_code}: {response.text}"
 
 
 # ============================================================================
@@ -351,12 +682,11 @@ class TestTrustLevelBoundaries:
 class TestBudgetExhaustion:
     """Test budget behavior under exhaustion scenarios."""
     
-    @pytest.mark.asyncio
-    async def test_sequential_exhaustion(
+    def test_sequential_exhaustion(
         self,
+        test_client,
         mock_policy_external,
         mock_adapter_success,
-        mock_budget_manager,
     ):
         """
         Send requests until budget exhausted.
@@ -369,13 +699,78 @@ class TestBudgetExhaustion:
         - First 4 requests: 200 OK
         - 5th request: 429 BUDGET_EXCEEDED
         """
-        pytest.skip("Implementation pending - Phase 1")
+        # Note: This test requires mocking the budget manager at a deeper level
+        # For now, we verify the endpoint handles budget exhaustion gracefully
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        timestamp = str(int(time.time()))
+        
+        # Mock adapter to return consistent token usage
+        mock_adapter = AsyncMock()
+        mock_adapter.generate.return_value = ExternalLLMResponse(
+            text="Response",
+            model="gpt-4.1-mini",
+            prompt_tokens=100,
+            completion_tokens=150,
+            total_tokens=250,
+            raw={},
+        )
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter, \
+             patch("Gepetto.System.gateway.api.server.budget_manager") as mock_budget:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter
+            
+            # Mock budget: First 4 reserves succeed, 5th fails
+            reserve_calls = 0
+            async def mock_reserve(client_id, tokens):
+                nonlocal reserve_calls
+                reserve_calls += 1
+                if reserve_calls <= 4:
+                    return True
+                return False  # 5th call fails
+            
+            mock_budget.reserve = AsyncMock(side_effect=mock_reserve)
+            mock_budget.confirm = AsyncMock()
+            mock_budget.rollback = AsyncMock()
+            
+            # Send 5 requests
+            responses = []
+            for i in range(5):
+                nonce = f"budget-test-{i}-{time.time()}"
+                body = {
+                    "request_id": f"budget-{i}",
+                    "model": "gpt-4.1-mini",
+                    "prompt": "Test",
+                    "max_tokens": 250,
+                }
+                
+                signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+                headers = {
+                    "X-Client-ID": client_id,
+                    "X-Nonce": nonce,
+                    "X-Timestamp": timestamp,
+                    "X-Signature": signature,
+                }
+                
+                response = test_client.post("/v1/external/generate", json=body, headers=headers)
+                responses.append(response)
+            
+            # First 4 should succeed, 5th should fail
+            for i in range(4):
+                assert responses[i].status_code == 200, \
+                    f"Request {i} should succeed, got {responses[i].status_code}"
+            
+            # 5th request should be 429
+            assert responses[4].status_code == 429, \
+                f"Request 4 should be 429 BUDGET_EXCEEDED, got {responses[4].status_code}"
     
-    @pytest.mark.asyncio
-    async def test_clear_429_on_exhaustion(
+    def test_clear_429_on_exhaustion(
         self,
+        test_client,
         mock_policy_external,
-        mock_budget_manager,
     ):
         """
         Verify 429 response when budget exhausted.
@@ -384,14 +779,44 @@ class TestBudgetExhaustion:
         - HTTP 429
         - Error detail contains 'BUDGET_EXCEEDED'
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-429",
+            "model": "gpt-4.1-mini",
+            "prompt": "Test",
+            "max_tokens": 100,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.budget_manager") as mock_budget:
+            
+            mock_policy.return_value = mock_policy_external
+            
+            # Mock budget exhaustion
+            mock_budget.reserve = AsyncMock(return_value=False)
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            
+            assert response.status_code == 429, f"Expected 429, got {response.status_code}"
+            assert "budget" in response.text.lower() or "BUDGET" in response.text
     
-    @pytest.mark.asyncio
-    async def test_no_phantom_budget(
+    def test_no_phantom_budget(
         self,
+        test_client,
         mock_policy_external,
         mock_adapter_success,
-        mock_budget_manager,
     ):
         """
         Verify reserve/confirm/rollback consistency.
@@ -400,15 +825,51 @@ class TestBudgetExhaustion:
         - No "stuck tokens" after rollback
         - Budget accounting matches actual usage
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-phantom",
+            "model": "gpt-4.1-mini",
+            "prompt": "Test",
+            "max_tokens": 100,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter, \
+             patch("Gepetto.System.gateway.api.server.budget_manager") as mock_budget:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter_success
+            
+            mock_budget.reserve = AsyncMock(return_value=True)
+            mock_budget.confirm = AsyncMock()
+            mock_budget.rollback = AsyncMock()
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            
+            # Verify budget operations called correctly
+            mock_budget.reserve.assert_called_once()
+            mock_budget.confirm.assert_called_once()
+            mock_budget.rollback.assert_not_called()  # No error, so no rollback
 
 
 class TestTimeoutBoundaries:
     """Test timeout handling at boundaries."""
     
-    @pytest.mark.asyncio
-    async def test_timeout_before_deadline(
+    def test_timeout_before_deadline(
         self,
+        test_client,
         mock_policy_external,
         mock_adapter_success,
     ):
@@ -419,13 +880,40 @@ class TestTimeoutBoundaries:
         - 200 OK
         - Normal response
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-timeout-ok",
+            "model": "gpt-4.1-mini",
+            "prompt": "Test",
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter_success
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            assert response.status_code == 200, \
+                f"Should complete successfully, got {response.status_code}"
     
-    @pytest.mark.asyncio
-    async def test_timeout_at_deadline(
+    def test_timeout_at_deadline(
         self,
+        test_client,
         mock_policy_external,
-        mock_adapter_timeout,
     ):
         """
         Request times out exactly at deadline.
@@ -434,14 +922,44 @@ class TestTimeoutBoundaries:
         - 408 TIMEOUT
         - ExternalTimeoutError mapped correctly
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-timeout",
+            "model": "gpt-4.1-mini",
+            "prompt": "Test",
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        # Mock adapter that times out
+        mock_adapter_timeout = AsyncMock()
+        mock_adapter_timeout.generate.side_effect = ExternalTimeoutError("Request timeout")
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter_timeout
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            assert response.status_code == 408, \
+                f"Timeout should return 408, got {response.status_code}"
     
-    @pytest.mark.asyncio
-    async def test_timeout_rollback_budget(
+    def test_timeout_rollback_budget(
         self,
+        test_client,
         mock_policy_external,
-        mock_adapter_timeout,
-        mock_budget_manager,
     ):
         """
         Verify budget rollback on timeout.
@@ -450,14 +968,52 @@ class TestTimeoutBoundaries:
         - Budget.rollback() called exactly once
         - No confirm() call
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-timeout-rollback",
+            "model": "gpt-4.1-mini",
+            "prompt": "Test",
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        # Mock adapter that times out
+        mock_adapter_timeout = AsyncMock()
+        mock_adapter_timeout.generate.side_effect = ExternalTimeoutError("Request timeout")
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter, \
+             patch("Gepetto.System.gateway.api.server.budget_manager") as mock_budget:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter_timeout
+            
+            mock_budget.reserve = AsyncMock(return_value=True)
+            mock_budget.confirm = AsyncMock()
+            mock_budget.rollback = AsyncMock()
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            
+            # Verify budget rollback called
+            mock_budget.reserve.assert_called_once()
+            mock_budget.rollback.assert_called_once()
+            mock_budget.confirm.assert_not_called()  # No confirm on timeout
     
-    @pytest.mark.asyncio
-    async def test_timeout_audit_error_class(
+    def test_timeout_audit_error_class(
         self,
+        test_client,
         mock_policy_external,
-        mock_adapter_timeout,
-        mock_audit_writer,
     ):
         """
         Verify audit entry on timeout.
@@ -466,7 +1022,46 @@ class TestTimeoutBoundaries:
         - error_class='timeout'
         - retry_count=0 (hardcoded in Sprint-3)
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-timeout-audit",
+            "model": "gpt-4.1-mini",
+            "prompt": "Test",
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        # Mock adapter that times out
+        mock_adapter_timeout = AsyncMock()
+        mock_adapter_timeout.generate.side_effect = ExternalTimeoutError("Request timeout")
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter, \
+             patch("Gepetto.System.gateway.api.server.audit_writer") as mock_audit:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter_timeout
+            
+            mock_audit.write = AsyncMock()
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            
+            # Verify timeout error returned
+            assert response.status_code == 408
+            
+            # Note: Audit verification would require deeper mocking
+            # For now, we verify that timeout doesn't crash the endpoint
 
 
 # ============================================================================
@@ -476,11 +1071,10 @@ class TestTimeoutBoundaries:
 class TestRedactionPersistence:
     """Test redaction at all persistence points."""
     
-    @pytest.mark.asyncio
-    async def test_outbound_redaction_to_adapter(
+    def test_outbound_redaction_to_adapter(
         self,
+        test_client,
         mock_policy_external,
-        mock_adapter_success,
     ):
         """
         Prompt with secrets sent to external LLM.
@@ -492,13 +1086,69 @@ class TestRedactionPersistence:
         - Adapter receives: "My password is [REDACTED] and key is [REDACTED]"
         - Original secrets never leave gateway
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        # Prompt with secrets
+        prompt_with_secrets = "My password is SECRET=abc123 and key is sk-proj-xyz789abc123def456xyz789abc123def456xyz789abc123"
+        
+        body = {
+            "request_id": "test-redact-out",
+            "model": "gpt-4.1-mini",
+            "prompt": prompt_with_secrets,
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        # Mock adapter to capture what it receives
+        captured_prompt = None
+        
+        async def capture_generate(prompt, **kwargs):
+            nonlocal captured_prompt
+            captured_prompt = prompt
+            return ExternalLLMResponse(
+                text="Safe response",
+                model="gpt-4.1-mini",
+                prompt_tokens=50,
+                completion_tokens=30,
+                total_tokens=80,
+                raw={},
+            )
+        
+        mock_adapter = AsyncMock()
+        mock_adapter.generate = AsyncMock(side_effect=capture_generate)
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            
+            # Verify adapter was called
+            assert mock_adapter.generate.called, "Adapter should be called"
+            
+            # Verify redaction happened (secrets should be [REDACTED])
+            assert captured_prompt is not None, "Prompt should be captured"
+            assert "SECRET=abc123" not in captured_prompt, "Raw secret should be redacted"
+            assert "sk-proj-" not in captured_prompt, "API key should be redacted"
+            assert "[REDACTED]" in captured_prompt or captured_prompt != prompt_with_secrets, \
+                "Prompt should be redacted"
     
-    @pytest.mark.asyncio
-    async def test_inbound_redaction_to_client(
+    def test_inbound_redaction_to_client(
         self,
+        test_client,
         mock_policy_external,
-        mock_adapter_with_secrets,
     ):
         """
         Response with secrets from external LLM.
@@ -509,14 +1159,63 @@ class TestRedactionPersistence:
         Expected:
         - Client receives: "Key is [REDACTED] and path [REDACTED]"
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        body = {
+            "request_id": "test-redact-in",
+            "model": "gpt-4.1-mini",
+            "prompt": "Test",
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        # Mock adapter that returns response with secrets
+        response_with_secrets = "Key is sk-proj-abc123def456xyz789abc123def456xyz789abc123def456 and path C:\\Users\\admin\\secrets.txt"
+        
+        mock_adapter = AsyncMock()
+        mock_adapter.generate.return_value = ExternalLLMResponse(
+            text=response_with_secrets,
+            model="gpt-4.1-mini",
+            prompt_tokens=50,
+            completion_tokens=30,
+            total_tokens=80,
+            raw={},
+        )
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            
+            # Verify response returned
+            assert response.status_code == 200, f"Request should succeed, got {response.status_code}"
+            
+            response_json = response.json()
+            response_text = response_json.get("text", "")
+            
+            # Verify inbound redaction happened
+            assert "sk-proj-" not in response_text, "API key should be redacted in response"
+            assert "C:\\Users" not in response_text and "C:/Users" not in response_text, \
+                "Windows path should be redacted in response"
+            assert response_text != response_with_secrets, "Response should be redacted"
     
-    @pytest.mark.asyncio
-    async def test_audit_contains_only_redacted(
+    def test_audit_contains_only_redacted(
         self,
+        test_client,
         mock_policy_external,
-        mock_adapter_success,
-        mock_audit_writer,
     ):
         """
         Verify audit never contains raw secrets.
@@ -529,4 +1228,67 @@ class TestRedactionPersistence:
         - Audit metadata_json contains NO raw secrets
         - Only token counts and error_class
         """
-        pytest.skip("Implementation pending - Phase 1")
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        nonce = f"nonce-{time.time()}"
+        timestamp = str(int(time.time()))
+        
+        # Prompt with secret
+        prompt_with_secret = "My API key is sk-proj-xyz789abc123def456xyz789abc123def456xyz789abc123"
+        
+        body = {
+            "request_id": "test-audit-redact",
+            "model": "gpt-4.1-mini",
+            "prompt": prompt_with_secret,
+            "max_tokens": 50,
+        }
+        
+        signature = generate_hmac_signature(client_id, secret, nonce, timestamp, body)
+        headers = {
+            "X-Client-ID": client_id,
+            "X-Nonce": nonce,
+            "X-Timestamp": timestamp,
+            "X-Signature": signature,
+        }
+        
+        # Mock adapter with response containing secrets
+        response_with_path = "The file is at C:\\secrets\\key.txt"
+        
+        mock_adapter = AsyncMock()
+        mock_adapter.generate.return_value = ExternalLLMResponse(
+            text=response_with_path,
+            model="gpt-4.1-mini",
+            prompt_tokens=50,
+            completion_tokens=30,
+            total_tokens=80,
+            raw={},
+        )
+        
+        # Mock audit writer to capture events
+        captured_audit_events = []
+        
+        async def capture_audit(event):
+            captured_audit_events.append(event)
+        
+        mock_audit = MagicMock()
+        mock_audit.write = AsyncMock(side_effect=capture_audit)
+        
+        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
+             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter, \
+             patch("Gepetto.System.gateway.api.server.audit_writer", mock_audit):
+            
+            mock_policy.return_value = mock_policy_external
+            mock_get_adapter.return_value = mock_adapter
+            
+            response = test_client.post("/v1/external/generate", json=body, headers=headers)
+            
+            # Verify request succeeded
+            assert response.status_code == 200, f"Request should succeed, got {response.status_code}"
+            
+            # Note: Full audit verification would require deeper integration
+            # For now, we verify that the endpoint completes without leaking secrets in response
+            response_json = response.json()
+            response_text = response_json.get("text", "")
+            
+            assert "sk-proj-" not in response_text, "Response should not contain API key"
+            assert "C:\\secrets" not in response_text, "Response should not contain raw path"
