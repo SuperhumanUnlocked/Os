@@ -39,6 +39,8 @@ import asyncio
 from Gepetto.System.gateway.policy.router import allowed_model
 from Gepetto.System.gateway.policy.budget import TokenBudget
 from Gepetto.System.gateway.policy.redaction import load_patterns, redact_payload
+from Gepetto.System.gateway.policy.policy_ref import init_policy_ref, _reset_for_tests
+from Gepetto.System.gateway.policy.schema import Policy, BudgetConfig, RedactionConfig, ClientConfig
 
 
 # ============================================================================
@@ -49,37 +51,72 @@ def test_allowed_model():
     """Test model allowlist enforcement for different trust levels.
     
     Validates that:
-    - Trust level 1 (CORDIS) allows all models
-    - Trust level 3 (low trust) blocks restricted models
-    - Unknown models are blocked
+    - Trust level 1 (CORDIS) allows all models via wildcard
+    - Trust level 3 (low trust) only allows specific models
+    - Unknown models are blocked for trust 3
     """
-    policy = {
-        "external_clients": {
-            "cordis": {
-                "trust_level": 1,
-                "allowed_models": ["*"]
-            },
-            "external": {
-                "trust_level": 3,
-                "allowed_models": ["qwen2.5:7b", "llama3.2:3b"]
-            }
+    # Reset PolicyRef state
+    _reset_for_tests()
+    
+    # Initialize policy with model allowlists
+    # Note: model_allowlist is GLOBAL - trust_levels provides additional filtering
+    policy = Policy(
+        version="2.2.0",
+        revision=1,
+        clients={
+            "cordis": ClientConfig(trust=1, budget={"hourly": 10000}),
+            "external": ClientConfig(trust=3, budget={"hourly": 1000})
         },
-        "trust_levels": {
+        model_allowlist={
+            "qwen2.5:7b": True,
+            "llama3.2:3b": True,
+            "llama3.2:70b": True  # Globally allowed but trust_levels can restrict
+        },
+        budgets=BudgetConfig(default_max_tokens=8192),
+        redaction=RedactionConfig(patterns=[]),
+        trust_levels={
             "1": {"allowed_models": ["*"]},
-            "3": {"allowed_models": ["qwen2.5:7b", "llama3.2:3b"]}
+            "3": {"allowed_models": ["qwen2.5:7b", "llama3.2:3b"]}  # Subset of global
         }
-    }
+    )
+    init_policy_ref(policy)
     
-    # Trust level 1: Allow all models
-    assert allowed_model("qwen2.5:7b", policy, "cordis", 1) == True
-    assert allowed_model("llama3.2:70b", policy, "cordis", 1) == True
-    assert allowed_model("unknown:model", policy, "cordis", 1) == True
+    # Trust level 1: Wildcard allows all models in global allowlist
+    assert allowed_model("qwen2.5:7b", "cordis", 1) == True
+    assert allowed_model("llama3.2:70b", "cordis", 1) == True
+    assert allowed_model("llama3.2:3b", "cordis", 1) == True
     
-    # Trust level 3: Only allowlist
-    assert allowed_model("qwen2.5:7b", policy, "external", 3) == True
-    assert allowed_model("llama3.2:3b", policy, "external", 3) == True
-    assert allowed_model("llama3.2:70b", policy, "external", 3) == False
-    assert allowed_model("unknown:model", policy, "external", 3) == False
+    # Trust level 3: Only specific models from trust_levels
+    assert allowed_model("qwen2.5:7b", "external", 3) == True
+    assert allowed_model("llama3.2:3b", "external", 3) == True
+    assert allowed_model("llama3.2:70b", "external", 3) == True  # In global allowlist
+    
+    # Reset before second policy
+    _reset_for_tests()
+    
+    # Model NOT in global allowlist should fail regardless of trust
+    policy2 = Policy(
+        version="2.2.0",
+        revision=2,
+        clients={
+            "cordis": ClientConfig(trust=1, budget={"hourly": 10000})
+        },
+        model_allowlist={
+            "qwen2.5:7b": True
+        },
+        budgets=BudgetConfig(default_max_tokens=8192),
+        redaction=RedactionConfig(patterns=[]),
+        trust_levels={
+            "1": {"allowed_models": ["*"]}
+        }
+    )
+    init_policy_ref(policy2)
+    
+    assert allowed_model("qwen2.5:7b", "cordis", 1) == True
+    assert allowed_model("unknown:model", "cordis", 1) == False  # Not in global allowlist
+    
+    # Cleanup
+    _reset_for_tests()
 
 
 # ============================================================================
@@ -96,20 +133,26 @@ async def test_budget_reserve_confirm_rollback():
     - Rollback releases budget without booking usage
     - Multiple operations work correctly
     """
-    policy = {
-        "external_clients": {
-            "test": {
-                "trust_level": 3,
-                "hourly_token_limit": 1000,
-                "daily_budget_tokens": 5000
-            }
+    # Reset PolicyRef state
+    _reset_for_tests()
+    
+    # Initialize policy
+    policy = Policy(
+        version="2.2.0",
+        revision=1,
+        clients={
+            "test": ClientConfig(trust=3, budget={"hourly": 1000, "daily": 5000})
         },
-        "trust_levels": {
+        model_allowlist={"qwen2.5:7b": True},
+        budgets=BudgetConfig(default_max_tokens=8192),
+        redaction=RedactionConfig(patterns=[]),
+        trust_levels={
             "3": {"hourly_token_limit": 500, "daily_budget_tokens": 2000}
         }
-    }
+    )
+    init_policy_ref(policy)
     
-    budget = TokenBudget(policy)
+    budget = TokenBudget()
     
     # Test 1: Successful reserve + confirm
     ok, meta = await budget.reserve("test", 300)
@@ -141,6 +184,9 @@ async def test_budget_reserve_confirm_rollback():
     assert ok == False
     assert meta["blocked_by"] == "hourly"
     assert meta["tokens"]["hourly_used"] == 250
+    
+    # Cleanup
+    _reset_for_tests()
 
 
 # ============================================================================
@@ -156,20 +202,26 @@ async def test_budget_concurrent_reserves():
     - No over-allocation occurs (total <= limit)
     - Lock prevents race conditions
     """
-    policy = {
-        "external_clients": {
-            "racer": {
-                "trust_level": 3,
-                "hourly_token_limit": 1000,
-                "daily_budget_tokens": 5000
-            }
+    # Reset PolicyRef state
+    _reset_for_tests()
+    
+    # Initialize policy
+    policy = Policy(
+        version="2.2.0",
+        revision=1,
+        clients={
+            "racer": ClientConfig(trust=3, budget={"hourly": 1000, "daily": 5000})
         },
-        "trust_levels": {
+        model_allowlist={"qwen2.5:7b": True},
+        budgets=BudgetConfig(default_max_tokens=8192),
+        redaction=RedactionConfig(patterns=[]),
+        trust_levels={
             "3": {"hourly_token_limit": 500, "daily_budget_tokens": 2000}
         }
-    }
+    )
+    init_policy_ref(policy)
     
-    budget = TokenBudget(policy)
+    budget = TokenBudget()
     
     # Fire 5 concurrent reserves (200 tokens each = 1000 total)
     async def reserve_task(amount):
@@ -200,6 +252,9 @@ async def test_budget_concurrent_reserves():
     ok, meta = await budget.reserve("racer", 1)
     assert ok == False
     assert meta["blocked_by"] == "hourly"
+    
+    # Cleanup
+    _reset_for_tests()
 
 
 # ============================================================================

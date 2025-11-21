@@ -1,5 +1,14 @@
 # Phase 2B — Worker Bee + Bidirectional Gateway (v0.3.5)
 
+> **ARCHIVE NOTE (2025-11-19):**  
+> This specification reflects Phase 2 architecture **before WP-4 (Gateway Governance) and WP-5 (External LLM Adapters)**.  
+> It is preserved for historical accuracy and Phase 2 context.  
+> For current technical definitions, see:
+> - `WP4_Master_Design.md` (Gateway Core)
+> - `WP5_Master_Design.md` (External LLM Integration)
+> - `Architecture.md` (System Overview)
+> - `Status.md` (Current State)
+
 **Purpose:** Single production-ready spec merging Claude v0.2 detail and ChatGPT v0.2.1 resilience.  
 **Goal:** Compact, full coverage, essential facts only.
 

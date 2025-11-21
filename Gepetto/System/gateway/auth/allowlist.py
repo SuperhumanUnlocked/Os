@@ -40,7 +40,9 @@ def is_allowed(client_id: str, policy: dict) -> bool:
     Returns:
         True if client is in allowlist, False otherwise
     """
-    return client_id in policy.get("external_clients", {})
+    # Primary: 'clients' (canonical), fallback: 'external_clients' (legacy)
+    clients = policy.get("clients") or policy.get("external_clients") or {}
+    return client_id in clients
 
 
 def verify_api_key(client_id: str, api_key: str | None, policy: dict) -> bool:
@@ -58,7 +60,9 @@ def verify_api_key(client_id: str, api_key: str | None, policy: dict) -> bool:
     Note:
         Policy format for api_key_hash: "sha256:<hex>" or just "<hex>"
     """
-    entry = policy.get("external_clients", {}).get(client_id, {})
+    # Primary: 'clients' (canonical), fallback: 'external_clients' (legacy)
+    clients = policy.get("clients") or policy.get("external_clients") or {}
+    entry = clients.get(client_id, {})
     target_hash = entry.get("api_key_hash")
     
     # No API key required for this client

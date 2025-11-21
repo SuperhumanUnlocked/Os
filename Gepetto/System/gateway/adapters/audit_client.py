@@ -22,6 +22,7 @@ DependsOn: ["pip:requests@2.31.0"]
 HTTP client for CORDIS trust_log writes. Maps responses to ok/spooled/fail.
 """
 import os
+import json
 import requests
 import logging
 from typing import Optional
@@ -40,6 +41,7 @@ class AuditMeta:
     duration_ms: int
     task_id: Optional[str] = None
     error_code: Optional[str] = None
+    metadata_json: Optional[str] = None  # Sprint-3: Structured audit metadata
 
 class CordisAuditClient:
     """HTTP client for CORDIS trust_log writes."""
@@ -60,13 +62,21 @@ class CordisAuditClient:
         try:
             payload = {
                 "request_id": meta.request_id,
-                "task_id": meta.task_id,
                 "client_id": meta.client_id,
+                "route": "local",  # Fixed for WP-4 local requests
+                "provider": meta.worker or "workerbee",
+                "model": "unknown",  # NOT NULL constraint - use placeholder
                 "trust_level": meta.trust_level,
-                "worker": meta.worker,
-                "status": meta.status,
-                "duration_ms": meta.duration_ms,
-                "error_code": meta.error_code
+                "result_code": (meta.status or "unknown").upper(),
+                "error_class": meta.error_code,
+                "retry_count": 0,
+                "metadata_json": json.dumps({
+                    "worker": meta.worker,
+                    "status": meta.status,
+                    "duration_ms": meta.duration_ms,
+                    "task_id": meta.task_id,
+                    "error_code": meta.error_code,
+                })
             }
             
             response = requests.post(

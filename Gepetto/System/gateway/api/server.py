@@ -56,6 +56,17 @@ from Gepetto.System.gateway.observability.metrics import metrics
 from Gepetto.System.gateway.observability.audit import init_audit_writer, record
 from Gepetto.System.gateway.adapters.audit_client import AuditMeta
 from Gepetto.System.gateway.adapters.workerbee_client import query_workerbee, WorkerBeeError
+from Gepetto.System.gateway.adapters.chatgpt_client import ChatGPTClient
+from Gepetto.System.gateway.adapters.claude_client import ClaudeClient
+from Gepetto.System.gateway.adapters.external_base import (
+    ExternalLLMClient,
+    ExternalAuthError,
+    ExternalRateLimitError,
+    ExternalBadRequestError,
+    ExternalUpstreamError,
+    ExternalTimeoutError,
+    ExternalUnknownError,
+)
 from Gepetto.System.gateway.policy.helpers import get_active_policy, PolicyNotReadyError
 from Gepetto.System.gateway.policy.budget import TokenBudget
 from Gepetto.System.gateway.policy.router import enforce_trust, allowed_model, get_model_allowlist
@@ -165,6 +176,73 @@ app = FastAPI(
 )
 
 
+# =============================================================================
+# Sprint-2: Multi-Provider Routing Helpers
+# =============================================================================
+
+def detect_provider(model: str, provider: str | None = None) -> str:
+    """
+    Detect provider from explicit parameter or model prefix.
+    
+    Args:
+        model: Model identifier (e.g., "gpt-4.1-mini", "claude-3.5-sonnet")
+        provider: Optional explicit provider ("openai" | "anthropic")
+    
+    Returns:
+        Provider name ("openai" | "anthropic")
+    
+    Raises:
+        HTTPException: 400 for unknown provider or model prefix
+    
+    Priority:
+        1. Explicit provider (if valid)
+        2. Auto-detect from model prefix
+        3. Error
+    """
+    # Explicit provider takes precedence
+    if provider:
+        if provider in ("openai", "anthropic"):
+            return provider
+        else:
+            raise HTTPException(status_code=400, detail="UNKNOWN_PROVIDER")
+    
+    # Auto-detect from model prefix
+    if model.startswith("gpt-"):
+        return "openai"
+    elif model.startswith("claude-"):
+        return "anthropic"
+    else:
+        raise HTTPException(status_code=400, detail="UNKNOWN_MODEL_PREFIX")
+
+
+def get_adapter(provider_name: str) -> ExternalLLMClient:
+    """
+    Get adapter instance for provider (per-request instantiation).
+    
+    Args:
+        provider_name: Provider identifier ("openai" | "anthropic")
+    
+    Returns:
+        ExternalLLMClient instance
+    
+    Note:
+        Per-request instantiation in Sprint-2 for simplicity.
+        httpx.AsyncClient is internally managed by adapters.
+        Future optimization to singleton possible without API changes.
+    """
+    if provider_name == "openai":
+        return ChatGPTClient()
+    elif provider_name == "anthropic":
+        return ClaudeClient()
+    else:
+        raise RuntimeError(f"Unknown provider: {provider_name}")
+
+
+# =============================================================================
+# End Sprint-2 Helpers
+# =============================================================================
+
+
 @app.middleware("http")
 async def correlation_middleware(request: Request, call_next):
     """
@@ -225,7 +303,7 @@ def _require_auth(req: Request, body_bytes: bytes) -> None:
             task_id=None,
             error_code="FORBIDDEN"
         ))
-        raise HTTPException(status_code=403, detail="FORBIDDEN")
+        raise HTTPException(status_code=403, detail="TRUST_LEVEL_TOO_LOW")
     
     if not verify_api_key(client_id, api_key, policy):
         logger.warning(f"[{req.state.request_id}] Invalid API key for client: {client_id}")
@@ -511,11 +589,11 @@ async def local_query(req: Request):
     try:
         start_time = time.time()
         result = await query_workerbee(
-            env["WORKER_URL"],
-            env["SECRET"],
-            redacted_payload,
+            payload=redacted_payload,
+            secret=env["SECRET"],
+            worker_url=env["WORKER_URL"],
             client_id=client_id,
-            trust=trust_level,
+            trust_level=trust_level,
             request_id=request_id
         )
         worker_duration_ms = int((time.time() - start_time) * 1000)
@@ -580,7 +658,7 @@ async def local_query(req: Request):
             status=status,
             duration_ms=duration_ms,
             task_id=task_id,
-            error_code=e.detail or "WORKER_ERROR"
+            error_code=e.details.get("error") if e.details else "WORKER_ERROR"
         ))
         
         if e.status_code == 408:
@@ -640,22 +718,488 @@ async def stats(format: str = "prometheus"):
         )
 
 
-@app.get("/health")
-async def get_health():
-    """Gateway health endpoint including PolicyRef status."""
+# NOTE: Sprint-2 multi-provider implementation (replaces legacy Sprint-1 OpenAI-only endpoint)
+@app.post("/v1/external/generate")
+async def external_generate(req: Request):
+    """
+    Route request to external LLM provider (OpenAI/Anthropic) with full governance.
+    
+    Sprint-3 Flow:
+    1. Authentication (HMAC, replay, allowlist)
+    2. Provider detection
+    3. Trust level enforcement
+    4. Model allowlist check
+    5. Outbound redaction (before budget reserve)
+    6. Budget reserve (two-phase)
+    7. Adapter call (with redacted prompt)
+    8. Inbound redaction
+    9. Budget confirm/rollback
+    10. Audit with metadata_json
+    
+    Request body: {provider?, model, prompt, max_tokens?, temperature?}
+    Response: {request_id, mode="external", provider, model, text, usage, duration_ms}
+    
+    Raises:
+        HTTPException: 400/401/403/408/429/502 with standardized error codes
+    """
+    # Auth check
+    body = await req.body()
+    _require_auth(req, body)
+    
     try:
-        result = await health_with_policy(
-            cordis_url=env.get("CORDIS_URL", "http://127.0.0.1:8081"),
-            worker_url=env.get("WORKER_URL", "http://127.0.0.1:8083"),
-            mode="full",
+        payload = json.loads(body or b"{}")
+    except json.JSONDecodeError:
+        record(AuditMeta(
+            request_id=req.state.request_id,
+            client_id=req.state.client_id,
+            trust_level=req.state.trust_level,
+            worker="external",
+            status="error",
+            duration_ms=int((time.time() - req.state.start_time) * 1000),
+            task_id=None,
+            error_code="INVALID_JSON"
+        ))
+        raise HTTPException(status_code=400, detail="INVALID_JSON")
+    
+    client_id = req.state.client_id
+    trust_level = req.state.trust_level
+    request_id = req.state.request_id
+    
+    # Extract parameters
+    provider_param = payload.get("provider")
+    model = payload.get("model", "")
+    prompt = payload.get("prompt", "")
+    max_tokens = payload.get("max_tokens", 512)
+    temperature = payload.get("temperature", 0.7)
+    
+    if not model or not prompt:
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=int((time.time() - req.state.start_time) * 1000),
+            task_id=None,
+            error_code="BAD_INPUT"
+        ))
+        raise HTTPException(status_code=400, detail="BAD_INPUT")
+    
+    # Step 1: Detect provider
+    try:
+        provider_name = detect_provider(model, provider_param)
+    except HTTPException:
+        # Already has correct status code (400)
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="BAD_INPUT"
+        ))
+        raise
+    
+    # Step 2: Policy checks
+    try:
+        active_policy = get_active_policy()
+    except PolicyNotReadyError:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="SERVICE_NOT_READY"
+        ))
+        raise HTTPException(status_code=503, detail="SERVICE_NOT_READY")
+    
+    # Trust level check
+    provider_config = active_policy.external_providers.get(provider_name)
+    if not provider_config:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="BAD_INPUT"
+        ))
+        raise HTTPException(status_code=400, detail="UNKNOWN_PROVIDER")
+    
+    # Support both dict- and object-style policy configs (WP-4 dual-mode)
+    if isinstance(provider_config, dict):
+        min_trust_level = int(provider_config.get("min_trust_level", 0))
+        allowed_models = set(provider_config.get("allowed_models") or [])
+    else:
+        min_trust_level = int(provider_config.min_trust_level)
+        allowed_models = set(provider_config.allowed_models)
+    
+    if trust_level < min_trust_level:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="FORBIDDEN"
+        ))
+        raise HTTPException(status_code=403, detail="TRUST_LEVEL_TOO_LOW")
+    
+    # Model allowlist check
+    if model not in allowed_models:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        record(AuditMeta(
+            request_id=request_id,
+            client_id=client_id,
+            trust_level=trust_level,
+            worker="external",
+            status="error",
+            duration_ms=duration_ms,
+            task_id=None,
+            error_code="MODEL_BLOCKED"
+        ))
+        raise HTTPException(status_code=403, detail="MODEL_BLOCKED")
+    
+    # Step 3: Outbound redaction (before budget reserve)
+    redaction_fields = ["prompt"]
+    redaction_soft_cap = 64 * 1024  # 64KB
+    
+    redacted_payload, _ = redact_payload(
+        {"prompt": prompt},
+        redaction_patterns_compiled,
+        redaction_fields,
+        redaction_soft_cap,
+    )
+    safe_prompt = redacted_payload.get("prompt", prompt)
+    
+    # Step 4: Budget reserve (two-phase)
+    # Derive defaults from policy
+    if isinstance(provider_config, dict):
+        default_max_tokens = int(provider_config.get("default_max_tokens", 512))
+    else:
+        default_max_tokens = int(getattr(provider_config, "default_max_tokens", 512))
+    
+    requested_tokens = max_tokens or default_max_tokens
+    
+    # Get client budget (dual-mode: dict or BudgetConfig object)
+    budgets = getattr(active_policy, "budgets", {})
+    if isinstance(budgets, dict):
+        client_budget = budgets.get(client_id)
+    else:
+        client_budget = getattr(budgets, client_id, None)
+    
+    if client_budget is None:
+        max_per_request = requested_tokens
+    elif isinstance(client_budget, dict):
+        max_per_request = int(client_budget.get("max_tokens_per_request", requested_tokens))
+    else:
+        max_per_request = int(getattr(client_budget, "max_tokens_per_request", requested_tokens))
+    
+    reserve_amount = min(requested_tokens, max_per_request)
+    
+    ok, budget_meta = await budget_manager.reserve(client_id, reserve_amount)
+    if not ok:
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        metadata = {
+            "source": "external",
+            "review_candidate": False,
+            "provider": provider_name,
+            "model": model,
+            "error_class": "rate_limit",
+            "retry_count": 0,
+        }
+        record(
+            AuditMeta(
+                request_id=request_id,
+                client_id=client_id,
+                trust_level=trust_level,
+                worker="external",
+                status="denied",
+                duration_ms=duration_ms,
+                task_id=None,
+                error_code="BUDGET_EXCEEDED",
+                metadata_json=json.dumps(metadata),
+            )
         )
-        return result
+        logger.warning(
+            f"[{request_id}] Budget exceeded for {client_id}: {budget_meta.get('blocked_by')}"
+        )
+        raise HTTPException(status_code=429, detail="BUDGET_EXCEEDED")
+    
+    reservation_id = budget_meta["reservation_id"]
+
+    # Step 5: Get adapter and call
+    try:
+        adapter = get_adapter(provider_name)
+
+        # Get timeout from ENV (same as Sprint-1 used)
+        timeout_s = float(os.getenv("UPSTREAM_TIMEOUT_S", "30"))
+
+        response = await adapter.generate(
+            prompt=safe_prompt,
+            model=model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            timeout_s=timeout_s,
+        )
+
+        # Step 6: Budget confirm with actual usage
+        tokens_used = response.total_tokens
+        await budget_manager.confirm(reservation_id, tokens_used)
+
+        # Step 7: Inbound redaction
+        response_redacted_payload, _ = redact_payload(
+            {"text": response.text},
+            redaction_patterns_compiled,
+            ["text"],
+            redaction_soft_cap,
+        )
+        safe_text = response_redacted_payload.get("text", response.text)
+
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+
+        metadata = {
+            "source": "external",
+            "review_candidate": False,
+            "provider": provider_name,
+            "model": response.model,
+            "prompt_tokens": response.prompt_tokens,
+            "completion_tokens": response.completion_tokens,
+            "total_tokens": response.total_tokens,
+            "retry_count": 0,
+            "error_class": "none",
+        }
+
+        record(
+            AuditMeta(
+                request_id=request_id,
+                client_id=client_id,
+                trust_level=trust_level,
+                worker="external",
+                status="ok",
+                duration_ms=duration_ms,
+                task_id=None,
+                error_code=None,
+                metadata_json=json.dumps(metadata),
+            )
+        )
+
+        return {
+            "request_id": request_id,
+            "mode": "external",
+            "provider": provider_name,
+            "model": response.model,
+            "text": safe_text,
+            "usage": {
+                "prompt_tokens": response.prompt_tokens,
+                "completion_tokens": response.completion_tokens,
+                "total_tokens": response.total_tokens,
+            },
+            "duration_ms": duration_ms,
+        }
+
+    except ExternalAuthError as e:
+        await budget_manager.rollback(reservation_id)
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        metadata = {
+            "source": "external",
+            "review_candidate": False,
+            "provider": provider_name,
+            "model": model,
+            "retry_count": 0,
+            "error_class": "auth_error",
+        }
+        record(
+            AuditMeta(
+                request_id=request_id,
+                client_id=client_id,
+                trust_level=trust_level,
+                worker="external",
+                status="error",
+                duration_ms=duration_ms,
+                task_id=None,
+                error_code="AUTH_FAILED",
+                metadata_json=json.dumps(metadata),
+            )
+        )
+        logger.error(f"[{request_id}] External auth error for {client_id}: {e}")
+        raise HTTPException(status_code=401, detail="AUTH_FAILED")
+
+    except ExternalRateLimitError as e:
+        await budget_manager.rollback(reservation_id)
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        metadata = {
+            "source": "external",
+            "review_candidate": False,
+            "provider": provider_name,
+            "model": model,
+            "retry_count": 0,
+            "error_class": "rate_limit",
+        }
+        record(
+            AuditMeta(
+                request_id=request_id,
+                client_id=client_id,
+                trust_level=trust_level,
+                worker="external",
+                status="error",
+                duration_ms=duration_ms,
+                task_id=None,
+                error_code="RATE_LIMIT",
+                metadata_json=json.dumps(metadata),
+            )
+        )
+        logger.error(f"[{request_id}] External rate limit for {client_id}: {e}")
+        raise HTTPException(status_code=429, detail="RATE_LIMIT")
+
+    except ExternalBadRequestError as e:
+        await budget_manager.rollback(reservation_id)
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        metadata = {
+            "source": "external",
+            "review_candidate": False,
+            "provider": provider_name,
+            "model": model,
+            "retry_count": 0,
+            "error_class": "bad_request",
+        }
+        record(
+            AuditMeta(
+                request_id=request_id,
+                client_id=client_id,
+                trust_level=trust_level,
+                worker="external",
+                status="error",
+                duration_ms=duration_ms,
+                task_id=None,
+                error_code="BAD_INPUT",
+                metadata_json=json.dumps(metadata),
+            )
+        )
+        logger.error(f"[{request_id}] External bad request for {client_id}: {e}")
+        raise HTTPException(status_code=400, detail="BAD_INPUT")
+
+    except ExternalUpstreamError as e:
+        await budget_manager.rollback(reservation_id)
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        metadata = {
+            "source": "external",
+            "review_candidate": False,
+            "provider": provider_name,
+            "model": model,
+            "retry_count": 0,
+            "error_class": "upstream_error",
+        }
+        record(
+            AuditMeta(
+                request_id=request_id,
+                client_id=client_id,
+                trust_level=trust_level,
+                worker="external",
+                status="error",
+                duration_ms=duration_ms,
+                task_id=None,
+                error_code="UPSTREAM_DOWN",
+                metadata_json=json.dumps(metadata),
+            )
+        )
+        logger.error(f"[{request_id}] External upstream error for {client_id}: {e}")
+        raise HTTPException(status_code=502, detail="UPSTREAM_DOWN")
+
+    except ExternalTimeoutError as e:
+        await budget_manager.rollback(reservation_id)
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        metadata = {
+            "source": "external",
+            "review_candidate": False,
+            "provider": provider_name,
+            "model": model,
+            "retry_count": 0,
+            "error_class": "timeout",
+        }
+        record(
+            AuditMeta(
+                request_id=request_id,
+                client_id=client_id,
+                trust_level=trust_level,
+                worker="external",
+                status="error",
+                duration_ms=duration_ms,
+                task_id=None,
+                error_code="TIMEOUT",
+                metadata_json=json.dumps(metadata),
+            )
+        )
+        logger.error(f"[{request_id}] External timeout for {client_id}: {e}")
+        raise HTTPException(status_code=408, detail="TIMEOUT")
+
+    except ExternalUnknownError as e:
+        await budget_manager.rollback(reservation_id)
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        metadata = {
+            "source": "external",
+            "review_candidate": False,
+            "provider": provider_name,
+            "model": model,
+            "retry_count": 0,
+            "error_class": "unknown",
+        }
+        record(
+            AuditMeta(
+                request_id=request_id,
+                client_id=client_id,
+                trust_level=trust_level,
+                worker="external",
+                status="error",
+                duration_ms=duration_ms,
+                task_id=None,
+                error_code="UPSTREAM_DOWN",
+                metadata_json=json.dumps(metadata),
+            )
+        )
+        logger.error(f"[{request_id}] External unknown error for {client_id}: {e}")
+        raise HTTPException(status_code=502, detail="UPSTREAM_DOWN")
+
     except Exception as e:
-        logger.exception("health_check_failed")
-        return JSONResponse(
-            status_code=503,
-            content={"status": "error", "reason": str(e)},
+        await budget_manager.rollback(reservation_id)
+        duration_ms = int((time.time() - req.state.start_time) * 1000)
+        metadata = {
+            "source": "external",
+            "review_candidate": False,
+            "provider": provider_name,
+            "model": model,
+            "retry_count": 0,
+            "error_class": "unknown",
+        }
+        record(
+            AuditMeta(
+                request_id=request_id,
+                client_id=client_id,
+                trust_level=trust_level,
+                worker="external",
+                status="error",
+                duration_ms=duration_ms,
+                task_id=None,
+                error_code="INTERNAL_ERROR",
+                metadata_json=json.dumps(metadata),
+            )
         )
+        logger.error(f"[{request_id}] Unexpected error for {client_id}: {e}")
+        raise HTTPException(status_code=500, detail="INTERNAL_ERROR")
+
 
 
 @app.get("/")
@@ -664,5 +1208,5 @@ async def root():
     return {
         "service": "Gepetto Gateway",
         "version": "0.1.0",
-        "endpoints": ["/health", "/stats", "/v1/local/query"]
+        "endpoints": ["/health", "/stats", "/v1/local/query", "/v1/external/generate"]
     }

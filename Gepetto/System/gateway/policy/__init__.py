@@ -29,9 +29,42 @@ Provides fallback logic for missing client-specific settings.
 import json
 import os
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Mapping
 
 __version__ = "1.0.0"
+
+
+def _get_clients_mapping(policy: Any) -> Mapping[str, Any]:
+    """Normalize policy.clients access for both Pydantic and dict formats.
+    
+    Supports:
+    - Pydantic Policy objects with .clients attribute
+    - Dict-like policies with ["clients"] or ["external_clients"] keys
+    
+    Args:
+        policy: Policy object (Pydantic) or dict
+        
+    Returns:
+        Mapping of client_id -> client config
+        
+    Raises:
+        TypeError: If policy format unsupported
+    """
+    # Pydantic Policy object
+    if hasattr(policy, "clients") and policy.clients is not None:
+        return policy.clients
+    
+    # Dict-like policy
+    if isinstance(policy, Mapping):
+        # Try "clients" first (v2.2+), then "external_clients" (legacy)
+        clients = policy.get("clients") or policy.get("external_clients")
+        if clients is not None:
+            return clients
+    
+    raise TypeError(
+        f"Unsupported policy type for clients access: {type(policy).__name__}. "
+        "Expected Pydantic Policy object or dict with 'clients' key."
+    )
 
 # Module exports
 __all__ = [
@@ -96,20 +129,19 @@ def load_redaction_patterns(patterns_path: Optional[str] = None) -> Dict[str, An
         return json.load(f)
 
 
-def get_client_config(policy: Dict[str, Any], client_id: str) -> Dict[str, Any]:
+def get_client_config(policy: Any, client_id: str) -> Dict[str, Any]:
     """Get merged config for a client (client-specific + defaults).
     
     Args:
-        policy: Loaded policy dict
+        policy: Policy object (Pydantic) or dict
         client_id: Client identifier (e.g., 'claude', 'chatgpt')
         
     Returns:
         Merged configuration with fallbacks applied
     """
-    clients = policy.get("external_clients", {})
+    clients = _get_clients_mapping(policy)
     client_cfg = clients.get(client_id, {})
-    defaults = policy.get("defaults", {})
-    trust_level = str(client_cfg.get("trust_level", 1))
+    trust_level = client_cfg.get("trust", client_cfg.get("trust_level", 1))
     
     return {
         "client_id": client_id,
@@ -123,55 +155,69 @@ def get_client_config(policy: Dict[str, Any], client_id: str) -> Dict[str, Any]:
     }
 
 
-def get_hourly_limit(policy: Dict[str, Any], client_id: str) -> int:
-    """Get hourly token limit with fallback chain."""
-    clients = policy.get("external_clients", {})
+def get_hourly_limit(policy: Any, client_id: str) -> int:
+    """Get hourly token limit with fallback chain (Pydantic/dict compatible)."""
+    clients = _get_clients_mapping(policy)
     client_cfg = clients.get(client_id, {})
     
-    # Client-specific override
-    if "hourly_token_limit" in client_cfg:
-        return int(client_cfg["hourly_token_limit"])
+    # Client-specific override: check budget.hourly (Pydantic or dict)
+    if hasattr(client_cfg, "budget") and client_cfg.budget is not None:
+        return int(client_cfg.budget.get("hourly", 4000))
+    elif isinstance(client_cfg, Mapping) and "budget" in client_cfg and "hourly" in client_cfg["budget"]:
+        return int(client_cfg["budget"]["hourly"])
     
-    # Level-based default
-    defaults = policy.get("defaults", {})
-    level_limits = defaults.get("hourly_token_limit_by_level", {})
-    trust_level = str(client_cfg.get("trust_level", 1))
+    # Legacy format: hourly_token_limit
+    hourly_limit = getattr(client_cfg, "hourly_token_limit", None) or (client_cfg.get("hourly_token_limit") if isinstance(client_cfg, Mapping) else None)
+    if hourly_limit is not None:
+        return int(hourly_limit)
     
-    return int(level_limits.get(trust_level, 500))
+    # Fallback: budgets.default_max_tokens or hard default
+    if hasattr(policy, "budgets"):
+        return int(policy.budgets.default_max_tokens or 4000)
+    
+    defaults = policy.get("defaults", {}) if isinstance(policy, Mapping) else {}
+    return int(defaults.get("hourly_token_limit", 4000))
 
 
-def get_daily_limit(policy: Dict[str, Any], client_id: str) -> int:
-    """Get daily token limit with fallback chain."""
-    clients = policy.get("external_clients", {})
+def get_daily_limit(policy: Any, client_id: str) -> int:
+    """Get daily token limit with fallback chain (Pydantic/dict compatible)."""
+    clients = _get_clients_mapping(policy)
     client_cfg = clients.get(client_id, {})
     
-    # Client-specific override
-    if "daily_budget_tokens" in client_cfg:
-        return int(client_cfg["daily_budget_tokens"])
+    # Client-specific override: check budget.daily (Pydantic or dict)
+    if hasattr(client_cfg, "budget") and client_cfg.budget is not None:
+        return int(client_cfg.budget.get("daily", 40000))
+    elif isinstance(client_cfg, Mapping) and "budget" in client_cfg and "daily" in client_cfg["budget"]:
+        return int(client_cfg["budget"]["daily"])
     
-    # Level-based default
-    defaults = policy.get("defaults", {})
-    level_limits = defaults.get("daily_token_limit_by_level", {})
-    trust_level = str(client_cfg.get("trust_level", 1))
+    # Legacy format: daily_budget_tokens
+    daily_limit = getattr(client_cfg, "daily_budget_tokens", None) or (client_cfg.get("daily_budget_tokens") if isinstance(client_cfg, Mapping) else None)
+    if daily_limit is not None:
+        return int(daily_limit)
     
-    return int(level_limits.get(trust_level, 8000))
+    # Fallback: budgets.default_max_tokens * 10 or hard default
+    if hasattr(policy, "budgets"):
+        return int((policy.budgets.default_max_tokens or 4000) * 10)
+    
+    defaults = policy.get("defaults", {}) if isinstance(policy, Mapping) else {}
+    return int(defaults.get("daily_token_limit", 40000))
 
 
-def get_max_tokens_per_request(policy: Dict[str, Any], client_id: str) -> int:
-    """Get max tokens per request with fallback chain."""
-    clients = policy.get("external_clients", {})
+def get_max_tokens_per_request(policy: Any, client_id: str) -> int:
+    """Get max tokens per request with fallback chain (Pydantic/dict compatible)."""
+    clients = _get_clients_mapping(policy)
     client_cfg = clients.get(client_id, {})
     
     # Client-specific override
     if "max_tokens_per_request" in client_cfg:
         return int(client_cfg["max_tokens_per_request"])
     
-    # Level-based default
-    defaults = policy.get("defaults", {})
-    level_limits = defaults.get("max_tokens_per_request_by_level", {})
-    trust_level = str(client_cfg.get("trust_level", 1))
+    # Fallback: budgets.default_max_tokens or hard default
+    if hasattr(policy, "budgets"):
+        return int(policy.budgets.default_max_tokens or 8192)
     
-    return int(level_limits.get(trust_level, 1000))
+    defaults = policy.get("defaults", {}) if isinstance(policy, Mapping) else {}
+    return int(defaults.get("max_tokens_per_request", 8192))
 
 
 def get_allowed_models(policy, client_id: str) -> list:

@@ -34,9 +34,9 @@ import hmac
 import hashlib
 import base64
 import time
-from ..auth.hmac import verify_signature
-from ..auth.replay import NonceCache
-from ..auth.allowlist import is_allowed, verify_api_key
+from Gepetto.System.gateway.auth.hmac import verify_signature
+from Gepetto.System.gateway.auth.replay import NonceCache
+from Gepetto.System.gateway.auth.allowlist import is_allowed, verify_api_key
 
 
 class TestHMAC:

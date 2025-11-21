@@ -106,7 +106,8 @@ def test_histogram_rolling_window():
         hist.observe(float(i))
     
     # Should only keep last 10
-    assert hist.count() == 10
+    assert len(hist.samples) == 10
+    assert hist.count() == 20  # Total count (not sample length)
 
 
 def test_metrics_collector_counters():
@@ -162,7 +163,7 @@ def test_prometheus_export():
     assert "# TYPE test_counter counter" in prom_text
     assert 'test_counter{label="value"} 5' in prom_text
     
-    assert "# TYPE test_latency histogram" in prom_text
+    assert "# TYPE test_latency summary" in prom_text
     assert "test_latency{" in prom_text  # Should have quantile labels
     
     assert "# TYPE test_gauge gauge" in prom_text
@@ -183,19 +184,20 @@ def test_json_export():
     # Check structure
     assert "timestamp" in json_data
     assert "counters" in json_data
-    assert "histograms" in json_data
+    assert "summaries" in json_data
     assert "gauges" in json_data
     
     # Check counter
     assert "json_test_counter" in json_data["counters"]
     assert json_data["counters"]["json_test_counter"][0]["value"] == 3
     
-    # Check histogram
-    assert "json_test_latency" in json_data["histograms"]
-    assert "p50" in json_data["histograms"]["json_test_latency"][0]
+    # Check summary
+    assert "json_test_latency" in json_data["summaries"]
+    assert "p50" in json_data["summaries"]["json_test_latency"][0]
     
     # Check gauge
-    assert json_data["gauges"]["json_test_gauge"] == 99.9
+    assert "json_test_gauge" in json_data["gauges"]
+    assert json_data["gauges"]["json_test_gauge"][0]["value"] == 99.9
 
 
 def test_convenience_functions():
