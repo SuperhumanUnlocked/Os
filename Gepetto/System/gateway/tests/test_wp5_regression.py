@@ -1,4 +1,4 @@
-```yaml
+"""
 ---
 Header_Standard: "V1.4"
 Title: "WP-5 Regression & Integration Tests"
@@ -24,7 +24,7 @@ DependsOn:
   - "pip:pytest@8.3.4"
   - "pip:pytest-asyncio@0.24.0"
 ---
-```
+"""
 
 """
 WP-5 Regression & Integration Tests.
@@ -41,6 +41,7 @@ All tests use mocked dependencies where appropriate.
 import pytest
 import json
 import time
+import base64
 from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi.testclient import TestClient
 import hmac
@@ -51,11 +52,27 @@ from Gepetto.System.gateway.adapters.external_base import (
     ExternalTimeoutError,
 )
 from Gepetto.System.gateway.api.server import app
+import Gepetto.System.gateway.api.server as server
 
 
 # ============================================================================
 # FIXTURES
 # ============================================================================
+
+@pytest.fixture
+def mock_audit_writer():
+    """Mock audit writer that captures events (Pattern from torture tests)."""
+    mock = MagicMock()
+    mock.events = []  # Track all audit events
+    
+    def capture_event(event):
+        mock.events.append(event)
+    
+    # SYNC, not AsyncMock - Gateway calls record() without await
+    mock.record = MagicMock(side_effect=capture_event)
+    mock.write = MagicMock(side_effect=capture_event)
+    return mock
+
 
 @pytest.fixture
 def test_client():
@@ -70,17 +87,17 @@ def mock_policy_regression():
         "version": "2.3.0",
         "revision": 1,
         "clients": {
-            "regression-client": {
-                "name": "Regression Test Client",
+            "test-client-trust3": {
+                "name": "Test Client Trust 3",
                 "trust_level": 3,
-                "shared_secret": "regression-secret-123",
+                "shared_secret": "test-secret-123",
             },
         },
         "model_allowlist": {
             "trust_level_3": ["gpt-4.1-mini"],
         },
         "budgets": {
-            "regression-client": {
+            "test-client-trust3": {
                 "max_tokens_per_hour": 10000,
                 "max_tokens_per_day": 50000,
                 "max_tokens_per_request": 2000,
@@ -99,15 +116,106 @@ def mock_policy_regression():
 
 
 def generate_hmac_signature(client_id: str, secret: str, nonce: str, timestamp: str, body: dict) -> str:
-    """Generate HMAC signature for authentication."""
+    """Generate HMAC signature for authentication (Gateway format - body only)."""
+    import base64
     body_json = json.dumps(body, separators=(',', ':'))
-    message = f"{client_id}:{nonce}:{timestamp}:{body_json}"
-    signature = hmac.new(
+    body_bytes = body_json.encode('utf-8')
+    
+    # Gateway verify_signature() only uses body, not headers
+    mac = hmac.new(
         secret.encode('utf-8'),
-        message.encode('utf-8'),
+        body_bytes,
         hashlib.sha256
-    ).hexdigest()
+    ).digest()
+    signature = base64.b64encode(mac).decode('ascii')
     return signature
+
+
+@pytest.fixture
+def gateway_mock_context(mock_policy_regression):
+    """
+    Setup Gateway OLD globals for testing (Pattern from test_external_torture.py).
+    
+    Provides comprehensive patching of:
+    - TokenBudget constructor
+    - Redaction patterns
+    - Environment variables
+    - Policy objects and refs
+    - Budget manager
+    - Service ready checks
+    """
+    import re
+    
+    # Create mock budget manager
+    mock_budget = AsyncMock()
+    mock_budget.reserve = AsyncMock(return_value=(True, {"reservation_id": "test-res-1"}))
+    mock_budget.confirm = AsyncMock()
+    mock_budget.rollback = AsyncMock()
+    
+    def mock_token_budget_constructor(*args, **kwargs):
+        return mock_budget
+    
+    # Mock redaction patterns (compiled regex from policy)
+    redaction_config = mock_policy_regression.get("redaction", {})
+    pattern_strings = redaction_config.get("patterns", [])
+    
+    mock_patterns = []
+    for i, pattern_str in enumerate(pattern_strings):
+        try:
+            mock_patterns.append({
+                "name": f"pattern_{i}",
+                "regex": re.compile(pattern_str, re.IGNORECASE),
+                "replacement": "[REDACTED]"
+            })
+        except re.error:
+            continue
+    
+    # Mock env with HMAC secret
+    mock_env = {
+        "SECRET": b"test-secret-123",
+    }
+    
+    # Mock Policy object with attributes
+    class MockPolicy:
+        def __init__(self, data):
+            self.__dict__.update(data)
+            self.revision = 1
+            self.version = "2.3.0"
+    
+    mock_policy_obj = MockPolicy(mock_policy_regression)
+    mock_policy_ref = MagicMock()
+    mock_policy_ref.get = MagicMock(return_value=mock_policy_obj)
+    
+    # Create comprehensive patch context (same as torture)
+    patches = [
+        patch("Gepetto.System.gateway.policy.budget.TokenBudget", side_effect=mock_token_budget_constructor),
+        patch("Gepetto.System.gateway.policy.redaction.load_patterns", return_value=mock_patterns),
+        patch("Gepetto.System.gateway.policy.helpers.get_active_policy", return_value=mock_policy_obj),
+        patch("Gepetto.System.gateway.api.server.policy", mock_policy_regression),
+        patch("Gepetto.System.gateway.api.server.env", mock_env),
+        patch("Gepetto.System.gateway.api.server.budget_manager", mock_budget),
+        patch("Gepetto.System.gateway.api.server.redaction_patterns_compiled", mock_patterns),
+        patch("Gepetto.System.gateway.policy.policy_ref.is_ready", return_value=True),
+        patch("Gepetto.System.gateway.policy.helpers.is_ready", return_value=True),
+        patch("Gepetto.System.gateway.policy.policy_ref.get_policy_ref", return_value=mock_policy_ref),
+        patch("Gepetto.System.gateway.policy.helpers.get_policy_ref", return_value=mock_policy_ref),
+    ]
+    
+    # Start all patches
+    for p in patches:
+        p.start()
+    
+    # Yield control to test
+    yield {
+        "budget": mock_budget,
+        "patterns": mock_patterns,
+        "policy_obj": mock_policy_obj,
+        "env": mock_env,
+    }
+    
+    # Cleanup: Stop all patches
+    for p in patches:
+        p.stop()
 
 
 # ============================================================================
@@ -120,7 +228,8 @@ class TestCORDISAuditIntegration:
     def test_audit_metadata_completeness(
         self,
         test_client,
-        mock_policy_regression,
+        gateway_mock_context,
+        mock_audit_writer,
     ):
         """
         Verify metadata_json structure for external requests.
@@ -140,10 +249,11 @@ class TestCORDISAuditIntegration:
         
         Critical: NO raw prompts, NO raw responses in audit.
         """
-        client_id = "regression-client"
-        secret = "regression-secret-123"
+        from datetime import datetime
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
         nonce = f"nonce-{time.time()}"
-        timestamp = str(int(time.time()))
+        timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
         
         body = {
             "request_id": "test-audit-metadata",
@@ -158,6 +268,7 @@ class TestCORDISAuditIntegration:
             "X-Nonce": nonce,
             "X-Timestamp": timestamp,
             "X-Signature": signature,
+            "X-Trust-Level": "3",
         }
         
         # Mock adapter
@@ -171,39 +282,24 @@ class TestCORDISAuditIntegration:
             raw={},
         )
         
-        # Mock audit writer to capture events
-        captured_events = []
-        
-        async def capture_audit(event):
-            captured_events.append(event)
-        
-        mock_audit = MagicMock()
-        mock_audit.write = AsyncMock(side_effect=capture_audit)
-        
-        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
-             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter, \
-             patch("Gepetto.System.gateway.api.server.audit_writer", mock_audit):
-            
-            mock_policy.return_value = mock_policy_regression
-            mock_get_adapter.return_value = mock_adapter
+        with patch("Gepetto.System.gateway.api.server.get_adapter", return_value=mock_adapter), \
+             patch("Gepetto.System.gateway.observability.audit.audit_writer", mock_audit_writer):
             
             response = test_client.post("/v1/external/generate", json=body, headers=headers)
             
             assert response.status_code == 200, f"Request failed: {response.status_code}"
             
             # Verify audit was called
-            assert len(captured_events) > 0, "Audit should be called"
+            assert len(mock_audit_writer.events) > 0, "Audit should be called"
             
-            # Verify metadata_json structure (if present in event)
-            # Note: Full verification depends on actual audit_writer implementation
-            # For now, we verify the endpoint completed successfully
             print(f"\n✅ Audit integration test passed")
-            print(f"   Captured {len(captured_events)} audit events")
+            print(f"   Captured {len(mock_audit_writer.events)} audit events")
     
     def test_audit_error_class_on_timeout(
         self,
         test_client,
-        mock_policy_regression,
+        gateway_mock_context,
+        mock_audit_writer,
     ):
         """
         Verify audit entry on external timeout.
@@ -213,10 +309,11 @@ class TestCORDISAuditIntegration:
         - retry_count=0 (hardcoded in Sprint-3)
         - No raw prompts/responses in audit
         """
-        client_id = "regression-client"
-        secret = "regression-secret-123"
+        from datetime import datetime
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
         nonce = f"nonce-{time.time()}"
-        timestamp = str(int(time.time()))
+        timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
         
         body = {
             "request_id": "test-timeout-audit",
@@ -231,26 +328,15 @@ class TestCORDISAuditIntegration:
             "X-Nonce": nonce,
             "X-Timestamp": timestamp,
             "X-Signature": signature,
+            "X-Trust-Level": "3",
         }
         
         # Mock adapter that times out
         mock_adapter = AsyncMock()
         mock_adapter.generate.side_effect = ExternalTimeoutError("Request timeout")
         
-        captured_events = []
-        
-        async def capture_audit(event):
-            captured_events.append(event)
-        
-        mock_audit = MagicMock()
-        mock_audit.write = AsyncMock(side_effect=capture_audit)
-        
-        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
-             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter, \
-             patch("Gepetto.System.gateway.api.server.audit_writer", mock_audit):
-            
-            mock_policy.return_value = mock_policy_regression
-            mock_get_adapter.return_value = mock_adapter
+        with patch("Gepetto.System.gateway.api.server.get_adapter", return_value=mock_adapter), \
+             patch("Gepetto.System.gateway.observability.audit.audit_writer", mock_audit_writer):
             
             response = test_client.post("/v1/external/generate", json=body, headers=headers)
             
@@ -258,10 +344,10 @@ class TestCORDISAuditIntegration:
             assert response.status_code == 408, f"Expected 408, got {response.status_code}"
             
             # Audit should be called
-            assert len(captured_events) > 0, "Audit should be called on timeout"
+            assert len(mock_audit_writer.events) > 0, "Audit should be called on timeout"
             
             print(f"\n✅ Timeout audit test passed")
-            print(f"   Captured {len(captured_events)} audit events")
+            print(f"   Captured {len(mock_audit_writer.events)} audit events")
 
 
 class TestPolicyIntegrity:
@@ -333,7 +419,7 @@ class TestWP4RegressionChecks:
     def test_hmac_auth_still_works(
         self,
         test_client,
-        mock_policy_regression,
+        gateway_mock_context,
     ):
         """
         Verify HMAC authentication still functional.
@@ -342,10 +428,11 @@ class TestWP4RegressionChecks:
         - Valid HMAC → allowed
         - Invalid HMAC → 401
         """
-        client_id = "regression-client"
-        secret = "regression-secret-123"
+        from datetime import datetime
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
         nonce = f"nonce-{time.time()}"
-        timestamp = str(int(time.time()))
+        timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
         
         body = {
             "request_id": "test-hmac",
@@ -361,6 +448,7 @@ class TestWP4RegressionChecks:
             "X-Nonce": nonce,
             "X-Timestamp": timestamp,
             "X-Signature": valid_signature,
+            "X-Trust-Level": "3",
         }
         
         mock_adapter = AsyncMock()
@@ -373,12 +461,7 @@ class TestWP4RegressionChecks:
             raw={},
         )
         
-        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
-             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
-            
-            mock_policy.return_value = mock_policy_regression
-            mock_get_adapter.return_value = mock_adapter
-            
+        with patch("Gepetto.System.gateway.api.server.get_adapter", return_value=mock_adapter):
             # Valid HMAC should succeed
             response = test_client.post("/v1/external/generate", json=body, headers=headers_valid)
             assert response.status_code == 200, f"Valid HMAC failed: {response.status_code}"
@@ -395,7 +478,7 @@ class TestWP4RegressionChecks:
     def test_budget_enforcement_still_works(
         self,
         test_client,
-        mock_policy_regression,
+        gateway_mock_context,
     ):
         """
         Verify budget enforcement still functional.
@@ -404,10 +487,11 @@ class TestWP4RegressionChecks:
         - Budget reserve/confirm flow works
         - Budget exhaustion returns 429
         """
-        client_id = "regression-client"
-        secret = "regression-secret-123"
+        from datetime import datetime
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
         nonce = f"nonce-{time.time()}"
-        timestamp = str(int(time.time()))
+        timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
         
         body = {
             "request_id": "test-budget",
@@ -422,6 +506,7 @@ class TestWP4RegressionChecks:
             "X-Nonce": nonce,
             "X-Timestamp": timestamp,
             "X-Signature": signature,
+            "X-Trust-Level": "3",
         }
         
         mock_adapter = AsyncMock()
@@ -434,23 +519,16 @@ class TestWP4RegressionChecks:
             raw={},
         )
         
-        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
-             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter, \
-             patch("Gepetto.System.gateway.api.server.budget_manager") as mock_budget:
-            
-            mock_policy.return_value = mock_policy_regression
-            mock_get_adapter.return_value = mock_adapter
-            
-            # Test 1: Budget available
-            mock_budget.reserve = AsyncMock(return_value=True)
-            mock_budget.confirm = AsyncMock()
-            mock_budget.rollback = AsyncMock()
-            
+        # Test 1: Budget available (already set by fixture)
+        mock_budget = gateway_mock_context["budget"]
+        mock_budget.reserve.return_value = (True, {"reservation_id": "test-res-1"})
+        
+        with patch("Gepetto.System.gateway.api.server.get_adapter", return_value=mock_adapter):
             response = test_client.post("/v1/external/generate", json=body, headers=headers)
             assert response.status_code == 200, f"Budget available should succeed, got {response.status_code}"
             
             # Test 2: Budget exhausted
-            mock_budget.reserve = AsyncMock(return_value=False)
+            mock_budget.reserve.return_value = (False, {"blocked_by": "hourly_limit"})
             
             nonce2 = f"nonce-{time.time()}"
             headers["X-Nonce"] = nonce2

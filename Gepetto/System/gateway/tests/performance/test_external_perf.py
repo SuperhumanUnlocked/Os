@@ -1,4 +1,4 @@
-```yaml
+"""
 ---
 Header_Standard: "V1.4"
 Title: "External LLM Performance Tests"
@@ -23,7 +23,7 @@ DependsOn:
   - "pip:pytest@8.3.4"
   - "pip:pytest-asyncio@0.24.0"
 ---
-```
+"""
 
 """
 External LLM Performance Tests.
@@ -40,6 +40,7 @@ No live API calls, no flaky timing assertions.
 import asyncio
 import time
 import statistics
+import base64
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi.testclient import TestClient
@@ -68,17 +69,17 @@ def mock_policy_perf():
         "version": "2.3.0",
         "revision": 1,
         "clients": {
-            "perf-client": {
+            "test-client-trust3": {
                 "name": "Performance Test Client",
                 "trust_level": 3,
-                "shared_secret": "perf-secret-123",
+                "shared_secret": "test-secret-123",
             },
         },
         "model_allowlist": {
             "trust_level_3": ["gpt-4.1-mini"],
         },
         "budgets": {
-            "perf-client": {
+            "test-client-trust3": {
                 "max_tokens_per_hour": 100000,
                 "max_tokens_per_day": 500000,
                 "max_tokens_per_request": 5000,
@@ -96,15 +97,99 @@ def mock_policy_perf():
     }
 
 
+@pytest.fixture
+def gateway_mock_context(mock_policy_perf):
+    """
+    Setup Gateway OLD globals for testing (Pattern from test_external_torture.py).
+    
+    Provides comprehensive patching of:
+    - TokenBudget constructor
+    - Redaction patterns
+    - Environment variables
+    - Policy objects and refs
+    - Budget manager
+    - Service ready checks
+    """
+    import re
+    
+    # Create mock budget manager
+    mock_budget = AsyncMock()
+    mock_budget.reserve = AsyncMock(return_value=(True, {"reservation_id": "test-res-1"}))
+    mock_budget.confirm = AsyncMock()
+    mock_budget.rollback = AsyncMock()
+    
+    def mock_token_budget_constructor(*args, **kwargs):
+        return mock_budget
+    
+    # Mock redaction patterns (compiled regex from policy)
+    redaction_config = mock_policy_perf.get("redaction", {})
+    pattern_strings = redaction_config.get("patterns", [])
+    
+    mock_patterns = []
+    for i, pattern_str in enumerate(pattern_strings):
+        try:
+            mock_patterns.append({
+                "name": f"pattern_{i}",
+                "regex": re.compile(pattern_str, re.IGNORECASE),
+                "replacement": "[REDACTED]"
+            })
+        except re.error:
+            continue
+    
+    # Mock env with HMAC secret
+    mock_env = {
+        "SECRET": b"test-secret-123",
+    }
+    
+    # Mock Policy object with attributes
+    class MockPolicy:
+        def __init__(self, data):
+            self.__dict__.update(data)
+            self.revision = 1
+            self.version = "2.3.0"
+    
+    mock_policy_obj = MockPolicy(mock_policy_perf)
+    mock_policy_ref = MagicMock()
+    mock_policy_ref.get = MagicMock(return_value=mock_policy_obj)
+    
+    # Create comprehensive patch context (same as torture)
+    patches = [
+        patch("Gepetto.System.gateway.policy.budget.TokenBudget", side_effect=mock_token_budget_constructor),
+        patch("Gepetto.System.gateway.policy.redaction.load_patterns", return_value=mock_patterns),
+        patch("Gepetto.System.gateway.policy.helpers.get_active_policy", return_value=mock_policy_obj),
+        patch("Gepetto.System.gateway.api.server.policy", mock_policy_perf),
+        patch("Gepetto.System.gateway.api.server.env", mock_env),
+        patch("Gepetto.System.gateway.api.server.budget_manager", mock_budget),
+        patch("Gepetto.System.gateway.api.server.redaction_patterns_compiled", mock_patterns),
+        patch("Gepetto.System.gateway.policy.policy_ref.is_ready", return_value=True),
+        patch("Gepetto.System.gateway.policy.helpers.is_ready", return_value=True),
+        patch("Gepetto.System.gateway.policy.policy_ref.get_policy_ref", return_value=mock_policy_ref),
+        patch("Gepetto.System.gateway.policy.helpers.get_policy_ref", return_value=mock_policy_ref),
+    ]
+    
+    # Start all patches
+    for p in patches:
+        p.start()
+    
+    # Yield control to test
+    yield {
+        "budget": mock_budget,
+        "patterns": mock_patterns,
+        "policy_obj": mock_policy_obj,
+        "env": mock_env,
+    }
+    
+    # Cleanup: Stop all patches
+    for p in patches:
+        p.stop()
+
+
 def generate_hmac_signature(client_id: str, secret: str, nonce: str, timestamp: str, body: dict) -> str:
-    """Generate HMAC signature for authentication."""
+    """Generate HMAC signature for authentication (matches Gateway implementation)."""
     body_json = json.dumps(body, separators=(',', ':'))
-    message = f"{client_id}:{nonce}:{timestamp}:{body_json}"
-    signature = hmac.new(
-        secret.encode('utf-8'),
-        message.encode('utf-8'),
-        hashlib.sha256
-    ).hexdigest()
+    body_bytes = body_json.encode('utf-8')
+    mac = hmac.new(secret.encode('utf-8'), body_bytes, hashlib.sha256).digest()
+    signature = base64.b64encode(mac).decode('ascii')
     return signature
 
 
@@ -118,7 +203,7 @@ class TestExternalPerformance:
     def test_p95_latency_under_mocked_load(
         self,
         test_client,
-        mock_policy_perf,
+        gateway_mock_context,
     ):
         """
         Measure p95 latency under mocked load (100 requests).
@@ -132,9 +217,10 @@ class TestExternalPerformance:
         - Gateway overhead < 50ms average
         - No failures
         """
-        client_id = "perf-client"
-        secret = "perf-secret-123"
-        timestamp = str(int(time.time()))
+        from datetime import datetime
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
         
         # Mock adapter with varying delays
         import random
@@ -157,12 +243,7 @@ class TestExternalPerformance:
         
         latencies = []
         
-        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
-             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
-            
-            mock_policy.return_value = mock_policy_perf
-            mock_get_adapter.return_value = mock_adapter
-            
+        with patch("Gepetto.System.gateway.api.server.get_adapter", return_value=mock_adapter):
             # Send 100 requests
             for i in range(100):
                 nonce = f"perf-nonce-{i}-{time.time()}"
@@ -180,6 +261,7 @@ class TestExternalPerformance:
                     "X-Nonce": nonce,
                     "X-Timestamp": timestamp,
                     "X-Signature": signature,
+                    "X-Trust-Level": "3",
                 }
                 
                 start = time.time()
@@ -211,7 +293,7 @@ class TestExternalPerformance:
     async def test_concurrent_external_requests(
         self,
         test_client,
-        mock_policy_perf,
+        gateway_mock_context,
     ):
         """
         Test concurrent request handling (10-20 parallel).
@@ -221,9 +303,10 @@ class TestExternalPerformance:
         - No lock-related exceptions
         - All responses consistent with sequential behavior
         """
-        client_id = "perf-client"
-        secret = "perf-secret-123"
-        timestamp = str(int(time.time()))
+        from datetime import datetime
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
         
         # Mock adapter with small delay
         async def mock_generate(prompt, **kwargs):
@@ -240,12 +323,7 @@ class TestExternalPerformance:
         mock_adapter = AsyncMock()
         mock_adapter.generate = AsyncMock(side_effect=mock_generate)
         
-        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
-             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter:
-            
-            mock_policy.return_value = mock_policy_perf
-            mock_get_adapter.return_value = mock_adapter
-            
+        with patch("Gepetto.System.gateway.api.server.get_adapter", return_value=mock_adapter):
             # Create 20 concurrent requests
             async def make_request(i):
                 nonce = f"concurrent-{i}-{time.time()}"
@@ -262,6 +340,7 @@ class TestExternalPerformance:
                     "X-Nonce": nonce,
                     "X-Timestamp": timestamp,
                     "X-Signature": signature,
+                    "X-Trust-Level": "3",
                 }
                 
                 # Note: TestClient is synchronous, so we run in executor
@@ -290,7 +369,7 @@ class TestExternalPerformance:
     async def test_budget_race_condition(
         self,
         test_client,
-        mock_policy_perf,
+        gateway_mock_context,
     ):
         """
         CRITICAL: Test for budget double-counting under concurrency.
@@ -311,9 +390,10 @@ class TestExternalPerformance:
         
         This test validates asyncio.Lock protection in Budget Manager.
         """
-        client_id = "perf-client"
-        secret = "perf-secret-123"
-        timestamp = str(int(time.time()))
+        from datetime import datetime
+        client_id = "test-client-trust3"
+        secret = "test-secret-123"
+        timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
         
         # Mock adapter returning consistent 500 tokens per request
         async def mock_generate(prompt, **kwargs):
@@ -343,13 +423,15 @@ class TestExternalPerformance:
                 reserve_count += 1
                 if current_budget >= tokens:
                     current_budget -= tokens
-                    return True
-                return False
+                    return (True, {"reservation_id": f"res-{reserve_count}"})
+                return (False, {"blocked_by": "test_limit"})
         
-        async def mock_confirm(client_id, prompt_tokens, completion_tokens):
+        async def mock_confirm(*args, **kwargs):
+            """Accept any call signature for confirm."""
             nonlocal confirm_count
             async with budget_lock:
                 confirm_count += 1
+                return None
         
         async def mock_rollback(client_id):
             nonlocal rollback_count, current_budget
@@ -358,17 +440,13 @@ class TestExternalPerformance:
                 # Restore reserved tokens (simplified)
                 current_budget += 500
         
-        with patch("Gepetto.System.gateway.api.server.policy_ref.get") as mock_policy, \
-             patch("Gepetto.System.gateway.api.server.get_adapter") as mock_get_adapter, \
-             patch("Gepetto.System.gateway.api.server.budget_manager") as mock_budget:
-            
-            mock_policy.return_value = mock_policy_perf
-            mock_get_adapter.return_value = mock_adapter
-            
-            mock_budget.reserve = AsyncMock(side_effect=mock_reserve)
-            mock_budget.confirm = AsyncMock(side_effect=mock_confirm)
-            mock_budget.rollback = AsyncMock(side_effect=mock_rollback)
-            
+        # Override fixture budget with test-specific tracking budget
+        mock_budget = gateway_mock_context["budget"]
+        mock_budget.reserve = AsyncMock(side_effect=mock_reserve)
+        mock_budget.confirm = AsyncMock(side_effect=mock_confirm)
+        mock_budget.rollback = AsyncMock(side_effect=mock_rollback)
+        
+        with patch("Gepetto.System.gateway.api.server.get_adapter", return_value=mock_adapter):
             # Create 10 concurrent requests
             async def make_request(i):
                 nonce = f"budget-race-{i}-{time.time()}"
@@ -385,6 +463,7 @@ class TestExternalPerformance:
                     "X-Nonce": nonce,
                     "X-Timestamp": timestamp,
                     "X-Signature": signature,
+                    "X-Trust-Level": "3",
                 }
                 
                 loop = asyncio.get_event_loop()
