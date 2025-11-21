@@ -1217,3 +1217,52 @@ Completed the full external governance pipeline for `/v1/external/generate`:
 - Budget operations are atomic (asyncio.Lock protected)
 - Redaction uses WP-4 patterns unchanged (bidirectional application)
 - Sprint-4 (Final Hardening + Documentation) remains planned
+
+---
+
+## [2025-11-21] WP-5 Sprint-4 Complete: Full Test Hardening
+
+**Session Goal:** Complete WP-5 Sprint-4 with comprehensive test coverage and governance validation.
+
+### Achievement
+**143 tests passing, 2 skipped, 0 failures**
+- Torture Tests: 19/19 (replay, allowlist, trust, budget, timeout, redaction)
+- Performance Tests: 3/3 (p95 latency, concurrency, budget race)
+- Regression Tests: 6/7 (1 intentional skip)
+- All WP-4 tests: No regressions
+
+### Test Infrastructure Fixes
+1. **Audit Mock Pattern:**
+   - Changed from AsyncMock to sync MagicMock
+   - Gateway calls `audit_writer.record()` synchronously (no await)
+   - Fixed `RuntimeWarning: coroutine was never awaited`
+
+2. **Budget Mock Signatures:**
+   - Changed `mock_confirm(client_id, prompt_tokens, completion_tokens)` to `(*args, **kwargs)`
+   - Fixed parameter mismatch errors in budget_race_condition test
+   - Reserve now returns `(False, {"blocked_by": ...})` instead of `(False, None)`
+
+3. **pytest-asyncio Configuration:**
+   - Installed `pytest-asyncio==1.3.0`
+   - Created `pytest.ini` with `asyncio_mode = auto`
+   - Enabled async test execution for performance/concurrency tests
+
+4. **Header Alignment:**
+   - Standardized on `X-Client-ID` (not `X-Client-Id`)
+   - Added `X-Trust-Level` header to all test requests
+   - Fixed timestamp format: `datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")`
+
+### Files Changed
+- `Gepetto/System/gateway/tests/test_wp5_regression.py` (6/7 passing)
+- `Gepetto/System/gateway/tests/performance/test_external_perf.py` (3/3 passing, complete rewrite)
+- `pytest.ini` (NEW - asyncio configuration)
+- `workspace/Status.md` (v1.11.5, M5 Complete)
+- `workspace/LOG.md` (this entry)
+
+### Tag
+`v1.11.5-wp5-sprint4`
+
+### Status
+**WP-5 Complete**
+**M5 Milestone Complete**
+**Phase 2B Complete**

@@ -1,9 +1,9 @@
 # Workspace Status
 
-**v1.11.4 (2025-11-19)**
-**Tag:** `v1.11.4-wp5-sprint3`
+**v1.11.5 (2025-11-21)**
+**Tag:** `v1.11.5-wp5-sprint4`
 **Branch:** `feature/wp5-external-llm`
-Phase 2B · Gateway Governance Complete · WP-5 Sprint-3 Complete
+Phase 2B · Gateway Governance Complete · WP-5 Sprint-4 Complete
 
 ---
 
@@ -20,12 +20,13 @@ Together, they form a **distributed intelligence collective** that learns, reaso
 
 ---
 
-## 🧩 Current Milestone: M5 Active → WP-5 Sprint-3 Complete
+## 🧩 Current Milestone: M5 Complete → WP-5 Sprint-4 Complete
 
 **M4 Gateway Governance completed (2025-11-16)**
-**WP-5 Sprint-3 completed (2025-11-19)**
+**WP-5 Sprint-4 completed (2025-11-21)**
 
 The system can now route to external LLM providers (OpenAI, Anthropic) with full governance: budget, redaction, and audit integration.
+**All 143 tests passing, 2 skipped. No WP-4 regressions.**
 
 ---
 
@@ -137,14 +138,22 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 
 ---
 
-### **Sprint-4 — Final Hardening & Documentation (Planned)**
+### **Sprint-4 — Final Hardening & Documentation (✅ Completed — 2025-11-21)**
 
-* Replay attack tests
-* Budget exhaustion tests
-* Timeout/Retry edge cases
-* Regression across WP-4
-* Documentation updates
-* Tag: `v1.12.0-wp5-complete`
+**Deliverables:**
+* Torture Tests: 19/19 passing (replay, allowlist, trust, budget, timeout, redaction)
+* Performance Tests: 3/3 passing (p95 latency, concurrency, budget race)
+* Regression Tests: 6/7 passing (1 intentional skip)
+* Test infrastructure hardening:
+  - Audit writer sync mock pattern (no AsyncMock for `record()`)
+  - Budget mock signature fixes (`*args, **kwargs`)
+  - pytest-asyncio configured (`pytest.ini`)
+  - Header alignment (`X-Client-ID`, `X-Trust-Level`)
+* Total: **143 tests passing, 2 skipped**
+* No WP-4 regressions
+* All governance flows stable
+
+**Tag:** `v1.11.5-wp5-sprint4`
 
 ---
 
@@ -156,7 +165,7 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 | M2        | ✔ Complete      | WP-2          |
 | M3        | ✔ Complete      | WP-3          |
 | **M4**    | **✔ Complete**  | **WP-4**      |
-| **M5**    | **In Progress** | **WP-5**      |
+| **M5**    | **✅ Complete** | **WP-5**      |
 | M6+       | ⏸ Pending       | WP-7–9        |
 
 ---
@@ -165,13 +174,13 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 
 | Component        | Version      | Status                                    |
 | ---------------- | ------------ | ----------------------------------------- |
-| Security Gateway | v1.11.4      | 🟢 running (Sprint-3 integrated)             |
+| Security Gateway | v1.11.5      | 🟢 running (Sprint-4 complete)           |
 | External Adapter | v1.0 (WP-5)  | 🟢 OpenAI + Anthropic + Governance complete |
 | CORDIS DB        | v2.1.0       | ✔ running                                 |
 | CORDIS trust_log | schema 2.2   | ✔ active                                  |
 | Audit Writer     | Epoptis v0.1 | ✔ operational                             |
 | Worker Bee       | v1.0.0       | optional (not required for WP-5 S3)         |
-| Gateway Tests    | 117/118      | 🟢 (1 skipped)                            |
+| Gateway Tests    | 143/145      | 🟢 (2 skipped)                          |
 
 ---
 
@@ -184,7 +193,7 @@ HMAC → Replay → Trust → Budget → Redaction → External Adapter → Audi
 | 2     | Ingestion CLI             | ✔               |               |
 | 3     | Worker Bee Core           | ✔               |               |
 | **4** | **Gateway Core**          | **✔ Complete**  |               |
-| **5** | **External LLM Adapters** | **In Progress** | Sprint-3 done |
+| **5** | **External LLM Adapters** | **✅ Complete**  | Sprint-4 done |
 | 6     | E³ Cross-Validation       | ⏸               |               |
 | 7     | Cache & Telemetry         | ⏸               |               |
 | 8     | Acceptance Tests          | ⏸               |               |
@@ -238,5 +247,5 @@ Run/update once Sprint-1 introduces new files.
 ---
 
 **Maintainer:** Mirko Kubin
-**Last Update:** 2025-11-19
-**Current Focus:** WP-5 Sprint-4 (Final Hardening)
+**Last Update:** 2025-11-21
+**Current Focus:** WP-5 Complete / M5 Complete
