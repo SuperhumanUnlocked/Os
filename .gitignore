@@ -131,3 +131,6 @@ check_test_deps.ps1
 
 # Garbage/Typos
 Gepetto/]
+
+# Spark deployment (separate repo)
+spark/
