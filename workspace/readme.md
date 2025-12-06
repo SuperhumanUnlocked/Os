@@ -1,178 +1,135 @@
 # Workspace Coordination Hub
 
-*Kompakte Version (alle wichtigen Infos enthalten)*
+**Purpose:** Central orientation for Gepetto OS development, document roles, and LLM workflow.
 
-## 1️⃣ Purpose
-
-Zentrale Orientierung für Entwicklung, Dateirollen und LLM-Arbeitsprozess im Workspace.
+**Current Focus:** Phase 2B complete (Gateway + External LLMs). Phase 2.1 (Local UI) in design.
 
 ---
 
-## 2️⃣ Document Hierarchy (WP-5 Active)
+---
 
-### **Primary (Single Source of Truth)**
+## 1️⃣ Document Hierarchy
 
-Diese Dokumente sind **verbindlich** und immer aktuell:
+### **Primary (Mandatory)**
 
-| File                     | Purpose                                                  |
-| ------------------------ | -------------------------------------------------------- |
-| **Status.md**            | Vision, Milestones, aktueller Fortschritt, offene Themen |
-| **WP5_Master_Design.md** | Aktive Spezifikation für WP-5 (External LLM Adapters)    |
-| **LOG.md**               | Chronologische Historie aller Sessions                   |
-| **Header_Template.md**   | Aktueller Header-Standard V1.4                           |
+| File                       | Purpose                                      |
+| -------------------------- | -------------------------------------------- |
+| **Status.md**              | Vision, milestones, current progress         |
+| **LOG.md**                 | Session history (chronological)              |
+| **Header_Template.md**     | V1.4 header standard for all files           |
+| **WP-2.1-Router-UI-Spec.md** | Active spec for Phase 2.1 (Local UI)      |
+
+### **Reference (Historical)**
+
+| File                        | Status                                    |
+| --------------------------- | ----------------------------------------- |
+| **WP5_Master_Design.md**    | WP-5 complete (External LLMs)             |
+| **WP4_Master_Design.md**    | WP-4 complete (Gateway Governance)        |
+| **Phase2_Detailed_Spec.md** | Archived (Phase 2 overview)               |
+
+### **Outdated (Rebuild After Phase 2.1)**
+
+| File                     | Status                                        |
+| ------------------------ | --------------------------------------------- |
+| **Architecture.md**      | Conceptual; rebuild after Phase 2.1           |
+| **File_Descriptions.md** | Auto-generated; rebuild with Builder          |
+| **docs/architecture/**   | Auto-generated IST models (not current)       |
 
 ---
 
-### **Archived (nicht mehr verändert, nur Referenz)**
+## 2️⃣ LLM Start Protocol
 
-Diese Dokumente bleiben bestehen, aber **werden nicht mehr gepflegt**:
+**Always load:** `Status.md` via MCP `fs-local:read_text_file`
 
-| File                        | Status                                               |
-| --------------------------- | ---------------------------------------------------- |
-| **Phase2_Detailed_Spec.md** | Archiv der Phase-2-Spezifikation, nicht mehr aktuell |
-| **WP4_Master_Design.md**    | Gateway Governance abgeschlossen & eingefroren       |
+**Context Loading:**
+1. Project Knowledge (if available in Claude Project)
+2. MCP `fs-local` for missing files
+3. Large files: use `head`/`tail` parameters
 
----
-
-### **Outdated (aktuell bewusst NICHT gepflegt, nach WP-5 aktualisiert)**
-
-| File                     | Status                                                    |
-| ------------------------ | --------------------------------------------------------- |
-| **Architecture.md**      | Veraltet (Phase-2-Struktur); Update nach Sprint-4         |
-| **File_Descriptions.md** | Veraltet; Builder regeneriert nach Sprint-4               |
-| **docs/architecture/**   | Auto-generierte IST-Modelle, nicht aktualisiert seit WP-4 |
-
-**Hinweis:**
-Veraltete Dokumente dürfen **kein Input für WP-5-Entscheidungen** sein.
-Sie bleiben nur als strukturelle Orientierung.
+**Token Efficiency:**
+- MCP calls: 6-8k token overhead
+- Avoid re-reading same file
+- LOG.md: `tail:50` only
+- Code: targeted `head/tail`, never full files
+- Never use: `bash_tool`, `curl`, duplicate reads
 
 ---
 
-## 3️⃣ LLM Start Protocol (Kurzfassung)
+## 3️⃣ 6-Eyes Workflow
 
-### **Pflicht: Immer Status.md laden**
+- **ChatGPT:** Design & strategic decisions
+- **Claude:** Implementation (V1.4 headers, smoke tests, rollback snippets)
+- **Mirko:** Production testing & final review
 
-```
-fs-local:read_text_file → workspace/Status.md
-```
-
-### **Context Load Reihenfolge**
-
-1. **Project Knowledge** (Cursor/Claude)
-2. Falls nicht vorhanden → MCP `fs-local`
-3. Große Files nur mit `head` / `tail` laden
-
-### **Token Essentials**
-
-* MCP-Calls erzeugen 6–8k Token Overhead (Tool-Definitionen)
-* Vermeide Mehrfachladen derselben Datei
-* LOG.md nur in `tail:50` lesen
-* Code nur gezielt mit `head/tail`, niemals komplett
-
-**Niemals verwenden:**
-
-* kein `bash_tool`, kein `curl`, keine doppelten Reads
+**Rule:** One chat = one module. Align before implementation.
 
 ---
 
-## 4️⃣ 6-Eyes Workflow (ultrakomprimiert)
+## 4️⃣ Architecture Documentation
 
-**ChatGPT** designt & entscheidet.
-**Claude** implementiert mit V1.4-Header, Smoke-Test und Rollback.
-**Mirko** testet und reviewed produktionsnah.
-Ein Chat = ein Modul. Vor Umsetzung immer gemeinsam abstimmen.
+**Manual (Conceptual):**
+- `Architecture.md`: Layers, flows, design rationale
+- Status: Outdated (Phase 2 structure), rebuild after Phase 2.1
 
----
-
-## 5️⃣ Auto-Generated Architecture (Kurzversion)
-
-### **Architektur.md (manuell, konzeptionell)**
-
-Für: Layer, Flows, Design-Why.
-Status: **veraltet** (Phase-2), Update nach WP-5 Sprint-4.
-
-### **docs/architecture/** (auto-generiert, IST-Zustand)
-
-* `system-graph.mmd`
-* `build_report.json`
-* `structurizr.dsl`
-
-Wird neu generiert sobald WP-5 abgeschlossen ist.
-Bis dahin: **nicht verwenden** für Systementscheidungen.
+**Auto-Generated (Current State):**
+- `docs/architecture/system-graph.mmd`
+- `docs/architecture/build_report.json`
+- `docs/architecture/structurizr.dsl`
+- Regenerate via: `python tools/build_structurizr_map.py`
+- Status: Not updated since WP-4 (do not use for current decisions)
 
 ---
 
-## 6️⃣ Maintenance Checklist (reduziert)
+## 5️⃣ Maintenance Checklist
 
-**Nach jedem WP-Schritt:**
+**After Each WP:**
+1. Update Status.md (progress, next WP)
+2. Append to LOG.md (session summary)
+3. Git commit + tag (Claude provides commands, Mirko executes)
+4. Optional: DB snapshot (schema changes)
 
-1. Status.md aktualisieren
-2. LOG.md Eintrag
-3. Commit + Tag (Claude liefert Befehle, Mirko führt aus)
-4. Optional: DB-Snapshot bei Schema-Änderungen
-
-**Nach WP-5 Sprint-4:**
-
-* Builder laufen lassen
-* Architecture.md aktualisieren
-* File_Descriptions neu generieren
-* docs/architecture rebuilden
+**After Major Phases:**
+- Run Builder (`build_structurizr_map.py`)
+- Update Architecture.md
+- Regenerate File_Descriptions.md
 
 ---
 
-## 7️⃣ Branch Policy
+## 6️⃣ Branch Policy
 
-WP-5 Entwicklung passiert ausschließlich in:
+**Applies to:** Software components stored in this repository
 
-```
-feature/wp5-external-llm
-```
+**Development branches:** `feature/*` (e.g., `feature/wp5-external-llm`)
+**Stable branch:** `master` (deployable)
+**Merge trigger:** After WP completion + all tests passing
 
-`master` bleibt stabil.
-Merge erst nach WP-5 Sprint-4:
-
-```
-v1.12.0-wp5-complete
-```
+**Note:** Phase 2.1 code (Router, UI) runs on Spark hardware and is managed in separate deployment repository (`gepetto-spark`). Not committed to this repo.
 
 ---
 
-## 8️⃣ Service Start Commands
+## 7️⃣ Runtime Services
 
-### CORDIS (8081)
+**This workspace contains no active runtime services.**
 
-```powershell
-cd D:\ai
-python Gepetto/CORDIS/api/cordis_service.py
-```
+Phase 2.1 services (Router, UI) run directly on DGX Spark and are managed in separate deployment repository.
 
-### Gateway (8082)
-
-```powershell
-cd D:\ai
-python -m uvicorn Gepetto.System.gateway.api.server:app --host 127.0.0.1 --port 8082
-```
-
-### WorkerBee
-
-Kein Server; läuft als lokales Modul über Gateway Adapter.
+**Historical reference (WP-4/WP-5):**
+- Gateway: `uvicorn Gepetto.System.gateway.api.server:app --port 8082`
+- CORDIS: `python Gepetto/CORDIS/api/cordis_service.py`
+- WorkerBee: Local module (no server)
 
 ---
 
-## 9️⃣ Open / Deferred Topics
+## 8️⃣ Open Topics
 
-Immer ausschließlich aus:
+**Source of truth:** `Status.md → Open / Deferred Topics`
 
-```
-Status.md → Open / Deferred Topics
-```
-
-README trägt **keine eigene Liste**.
+This readme maintains no separate list.
 
 ---
 
-## 🔟 Footer
+---
 
-**Version:** v2.3 (kompakt konsolidiert)  
-**Last Updated:** 2025-11-19  
+**Version:** v2.5 (token-optimized, temporal content removed)  
+**Last Updated:** 2025-01-06  
 **Maintainer:** Mirko Kubin

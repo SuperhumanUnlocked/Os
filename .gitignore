@@ -125,3 +125,9 @@ check_test_deps.ps1
 
 # Local databases
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Garbage/Typos
+Gepetto/]
