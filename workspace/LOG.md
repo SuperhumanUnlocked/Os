@@ -1266,3 +1266,49 @@ Completed the full external governance pipeline for `/v1/external/generate`:
 **WP-5 Complete**
 **M5 Milestone Complete**
 **Phase 2B Complete**
+
+---
+
+## Session 2025-12-06: Phase 2.1.a Backend Complete
+
+### Context
+Continuation of Phase 2.1 Local Intelligence Layer. Router backend deployment on DGX Spark.
+
+### Achievements
+
+1. **systemd Service Deployment:**
+   - Fixed venv path in `uvicorn.service` (`router/venv` → `venv`)
+   - Router now runs as persistent systemd service
+   - Auto-start on reboot enabled
+   - Survives SSH disconnects
+
+2. **All 4 Engines Tested:**
+   | Engine | Model | Latency | Status |
+   |--------|-------|---------|--------|
+   | local_worker_small | deepseek-coder-v2:16b | ~6s | ✅ |
+   | local_worker_heavy | qwen3-coder:30b | ~18s | ✅ |
+   | local_thinker | deepseek-r1:32b | ~17s | ✅ |
+   | local_thinker_heavy | deepseek-r1:70b | ~2min | ✅ |
+
+3. **Backup & System Tools:**
+   - `backup.sh` operational (fixed ui/ directory issue)
+   - `system-check.sh` shows healthy system
+   - GPU: GB10 @ 40°C, 4W idle
+   - Disk: 8% used (3.3TB free)
+
+4. **Git Workflow Established:**
+   - D:\ai\spark (PC) → GitHub → Spark pull
+   - Service file changes via proper Git flow
+
+### Files Changed
+- `D:\ai\spark\router\uvicorn.service` (venv path fix)
+- `D:\ai\workspace\Status.md` (Router → Operational)
+- `D:\ai\workspace\LOG.md` (this entry)
+
+### Next Steps
+- UI Setup (chatbot-ui on PC connecting to Spark:8000)
+- Phase 2.1.a completion after UI verified
+
+### Status
+**Phase 2.1.a Backend: Complete**
+**Phase 2.1.a UI: Pending**

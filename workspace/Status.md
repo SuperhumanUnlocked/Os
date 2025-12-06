@@ -1,7 +1,7 @@
 # Gepetto OS – Status Overview
 
 **Version:** v3.0.0  
-**Date:** 2025-01-06  
+**Date:** 2025-12-06  
 **Focus:** Phase 2.1 – Local Intelligence Layer (Spark Prototype)
 
 ---
@@ -32,7 +32,7 @@ Gepetto OS besteht aus drei Schichten:
 
 3. **Local Intelligence Layer (Spark)**  
    LLM-Ausführung, Router, UI, direkte Browser-Interaktion  
-   🟡 Status: Design/Build (Phase 2.1)
+   🟢 Status: Backend Operational (Phase 2.1.a complete, UI pending)
 
 ---
 
@@ -87,7 +87,7 @@ Gepetto OS besteht aus drei Schichten:
 | Gateway            | v1.11.5 | 🟢 Stable          |
 | CORDIS DB          | v2.1.0  | 🟢 Operational     |
 | WorkerBee Core     | v1.0.0  | 🟢 Stable          |
-| Local Router       | -       | 🟡 In Design       |
+| Local Router       | v1.0.0  | 🟢 Operational     |
 | Local UI           | -       | 🟡 In Design       |
 | Ollama Stack       | -       | 🟢 Ready on Spark  |
 
@@ -115,11 +115,11 @@ Gepetto OS besteht aus drei Schichten:
 
 ## 6. Open Topics
 
-### 1. Spark Code Backup Strategy
+### 1. ~~Spark Code Backup Strategy~~ ✅ COMPLETE
 **Issue:** Code lives on Spark hardware, needs version control  
-**Solution:** Create separate `gepetto-spark` deployment repository  
+**Solution:** Created `gepetto-spark` repository with backup.sh and system-check.sh  
 **Owner:** Mirko  
-**Status:** In Progress
+**Status:** Complete (2025-12-06)
 
 ### 2. Ollama Model Management
 **Issue:** Model updates need systematic approach  
@@ -181,5 +181,5 @@ Gepetto OS besteht aus drei Schichten:
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-01-06  
+**Last Updated:** 2025-12-06  
 **Next Review:** After Phase 2.1.a completion
