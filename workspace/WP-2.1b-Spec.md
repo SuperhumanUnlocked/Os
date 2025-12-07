@@ -1,6 +1,6 @@
 ---
 Header_Standard: "V1.4"
-Title: "WP-2.1b Spec - SG-Lang Integration (DeepSeek V2.5)"
+Title: "WP-2.1b Spec - SG-Lang Integration (Heavy Architect Engine)"
 DocType: "Spec"
 System: "Gepetto"
 Component: "Gepetto.Router.SGLang"
@@ -11,12 +11,12 @@ Owner: "Mirko Kubin"
 Maturity: "3 - Review"
 Status: "Active"
 Summary: >
-  Phase 2.1b extends local intelligence with SG-Lang runtime for DeepSeek V2.5.
-  Ollama remains for smaller models (16B-70B). SG-Lang handles heavy architect
-  workloads. Includes VRAM constraints and realistic model sizing.
+  Phase 2.1b extends local intelligence with SG-Lang runtime for heavy architect
+  workloads. Uses dense 32B-72B models (DeepSeek-R1-Distill-Qwen-32B or Qwen2.5-72B).
+  Ollama remains for standard models. Lays foundation for Phase 2.2 BackendRegistry.
 DocID: "wp21b0001spec0000000000000000001"
 Visibility: "Visible"
-Version: "1.0.0"
+Version: "1.1.0"
 Created_Date: "2025-12-07"
 
 Calls:
@@ -29,9 +29,9 @@ DependsOn:
   - "service:SGLang.Server"
 ---
 
-# WP-2.1b Spec – SG-Lang Integration (DeepSeek V2.5)
+# WP-2.1b Spec – SG-Lang Integration (Heavy Architect Engine)
 
-**Version:** v1.0.0  
+**Version:** v1.1.0  
 **Status:** Review  
 **Phase:** 2.1b  
 **Predecessor:** Phase 2.1.a (Router + UI) ✅ COMPLETE
@@ -45,11 +45,13 @@ Phase 2.1b extends the local intelligence layer with a second model runtime:
 | Runtime | Purpose | Models |
 |---------|---------|--------|
 | **Ollama** (existing) | Standard models | 16B, 30B, 32B, 70B |
-| **SG-Lang** (new) | Heavy architect | DeepSeek V2.5 (32B/70B quantized) |
+| **SG-Lang** (new) | Heavy architect | Heavy reasoning model in 32B–72B class (e.g. DeepSeek-R1-Distill-Qwen-32B or Qwen2.5-72B-Instruct) |
 
-**Why SG-Lang for V2.5?**
-- SG-Lang provides better tensor scheduling and batching for large models
+**Why SG-Lang as second runtime?**
+- Establishes multi-backend architecture (foundation for Phase 2.2)
+- Better tensor scheduling and batching for large models
 - Separate runtime prevents interference with Ollama workloads
+- Enables future scaling: Multi-User, Batching, PagedAttention
 - Optimized for reasoning-heavy architect tasks
 
 **Result:** New engine `local_architect` available in UI for heavy architecture/planning tasks.
@@ -60,13 +62,17 @@ Phase 2.1b extends the local intelligence layer with a second model runtime:
 
 ### 2.1 VRAM Constraints (CRITICAL)
 
+**DGX Spark: 128 GB unified LPDDR5x memory**
+
 | Model | VRAM Required | Spark Feasibility |
 |-------|---------------|-------------------|
-| DeepSeek V2.5 236B (full) | ~180+ GB | ❌ Does NOT fit |
-| DeepSeek V2.5 70B (quantized) | ~42-50 GB | ✅ Fits with headroom |
-| DeepSeek V2.5 32B (quantized) | ~20-25 GB | ✅ Comfortable fit |
+| DeepSeek-R1-Distill-Qwen-32B | ~20-25 GB | ✅ Comfortable fit |
+| Qwen2.5-72B-Instruct | ~45-55 GB | ✅ Fits with headroom |
+| DeepSeek V2.5 236B (full MoE) | ~136-180 GB | ❌ Not used (stability constraints) |
 
-**Decision:** Start with **32B quantized**, add 70B if VRAM permits.
+**Decision:** Start with **DeepSeek-R1-Distill-Qwen-32B**, optional upgrade to **Qwen2.5-72B-Instruct** after stability validation.
+
+**Note:** Phase 2.1b uses dense 32B–72B models on SG-Lang. DeepSeek-V2.5 236B is excluded from production use on DGX Spark due to VRAM headroom and stability constraints on GB10. V2.5-236B may be explored as Phase 3 experiment.
 
 ### 2.2 System Requirements
 
@@ -93,8 +99,12 @@ Phase 2.1b extends the local intelligence layer with a second model runtime:
 
 - Installation on Spark as separate service
 - Dedicated port: **9000**
-- Model: Start with **deepseek-v2.5:32b** (upgrade to 70b after VRAM validation)
+- Model: Start with **DeepSeek-R1-Distill-Qwen-32B** (HF: `deepseek-ai/DeepSeek-R1-Distill-Qwen-32B`), optional upgrade to **Qwen2.5-72B-Instruct** (`qwen2.5:72b-instruct`) after VRAM + stability validation
 - systemd service: `gepetto-sglang.service`
+
+**Note:**
+- Architect engine is defined as "heavy reasoning / planning model on SG-Lang", not strictly tied to a single vendor
+- Model choice may evolve based on benchmarks and stability testing
 
 ### 3.2 Router Extension
 
@@ -113,19 +123,22 @@ New engine entries:
 local_architect:
   provider: sglang
   endpoint: http://127.0.0.1:9000
-  model: deepseek-v2.5:32b
+  # Primary heavy reasoning / architect engine
+  # Example: DeepSeek-R1-Distill-Qwen-32B on SG-Lang
+  model: deepseek-r1-distill-qwen-32b
   max_context: 32768
-  description: "DeepSeek V2.5 architect (via SG-Lang)"
+  description: "DeepSeek R1 Distill Qwen 32B (via SG-Lang)"
   tags: [architecture, reasoning]
   enabled: true
 
-# Enabled after VRAM validation
+# Optional heavy profile after VRAM & stability validation
 local_architect_heavy:
   provider: sglang
   endpoint: http://127.0.0.1:9000
-  model: deepseek-v2.5:70b
+  # Example: Qwen2.5-72B-Instruct on SG-Lang
+  model: qwen2.5-72b-instruct
   max_context: 32768
-  description: "DeepSeek V2.5 heavy architect (via SG-Lang)"
+  description: "Qwen2.5 72B heavy architect (via SG-Lang)"
   tags: [architecture, reasoning, heavy]
   enabled: false  # Enable after VRAM check
 ```
@@ -147,7 +160,7 @@ SG-Lang has no native `/health` endpoint. Implement fallback chain:
 {
   "sglang": {
     "status": "up|degraded|down",
-    "model_loaded": "deepseek-v2.5:32b",
+    "model_loaded": "deepseek-r1-distill-qwen-32b",
     "latency_ms": 45,
     "check_method": "api|tcp|none"
   }
@@ -178,7 +191,7 @@ SG-Lang has no native `/health` endpoint. Implement fallback chain:
 | Epoptis integration | Phase 2.5+ |
 | Chat persistence | Phase 2.5+ |
 | Authentication | Phase 2.5+ |
-| Full 236B model | Not feasible on Spark |
+| DeepSeek V2.5 236B MoE | Phase 3 experiment (if at all) |
 
 ---
 
@@ -191,8 +204,8 @@ SG-Lang has no native `/health` endpoint. Implement fallback chain:
 **Tasks:**
 1. Check available VRAM on Spark (`nvidia-smi`)
 2. Create directory structure: `~/gepetto-spark/sglang/`
-3. Install SG-Lang (pip in dedicated venv)
-4. Download/configure DeepSeek V2.5:32b model
+3. Install SG-Lang (pip in dedicated venv or Docker)
+4. Download/configure DeepSeek-R1-Distill-Qwen-32B model
 5. Create systemd service `gepetto-sglang.service`
 6. Verify with direct curl test
 
@@ -223,7 +236,7 @@ SG-Lang has no native `/health` endpoint. Implement fallback chain:
 
 ### WP-2.1b-3: engines.yaml & UI Update
 
-**Goal:** V2.5 accessible via UI.
+**Goal:** Architect engine accessible via UI.
 
 **Tasks:**
 1. Add `local_architect` to engines.yaml
@@ -258,7 +271,7 @@ SG-Lang has no native `/health` endpoint. Implement fallback chain:
 ## 6. Acceptance Criteria (Phase 2.1b Complete)
 
 - [ ] SG-Lang runs as systemd service on Spark
-- [ ] DeepSeek V2.5:32b responds via Router
+- [ ] DeepSeek-R1-Distill-Qwen-32B (or chosen model) responds via Router
 - [ ] `local_architect` visible in `/api/models`
 - [ ] UI can chat with `local_architect`
 - [ ] Health endpoint shows both backends with status
@@ -285,6 +298,20 @@ pip install sglang[all]
 python -c "import sglang; print(sglang.__version__)"
 ```
 
+**Alternative: Docker (recommended by LMSYS for Spark)**
+```bash
+docker run --gpus all \
+    --shm-size 32g \
+    -p 9000:9000 \
+    -v ~/.cache/huggingface:/root/.cache/huggingface \
+    --env "HF_TOKEN=<secret>" \
+    --ipc=host \
+    lmsysorg/sglang:spark \
+    python3 -m sglang.launch_server \
+    --model-path deepseek-ai/DeepSeek-R1-Distill-Qwen-32B \
+    --host 0.0.0.0 --port 9000
+```
+
 ### 7.2 systemd Service
 
 `/etc/systemd/system/gepetto-sglang.service`:
@@ -298,7 +325,7 @@ Type=simple
 User=gepetto
 WorkingDirectory=/home/gepetto/gepetto-spark/sglang
 ExecStart=/home/gepetto/gepetto-spark/sglang/venv/bin/python -m sglang.launch_server \
-    --model-path deepseek-ai/deepseek-v2.5-32b \
+    --model-path deepseek-ai/DeepSeek-R1-Distill-Qwen-32B \
     --port 9000 \
     --host 127.0.0.1
 Restart=on-failure
@@ -316,7 +343,7 @@ Phase 2.1b uses simple operational rules:
 |------|-------------|
 | Single model | SG-Lang runs only one model at a time |
 | Max concurrency | 1 request at a time to SG-Lang |
-| Manual discipline | Avoid parallel 70B Ollama + SG-Lang |
+| Manual discipline | Avoid parallel 70B Ollama + SG-Lang heavy model |
 | Restart to switch | Model change requires service restart |
 
 **Note:** No automatic enforcement in 2.1b. Documented as operational constraint.
@@ -329,7 +356,7 @@ The `SGLangAdapter` translates between Router and SG-Lang formats:
 ```
 POST /v1/chat/completions
 {
-  "model": "deepseek-v2.5:32b",
+  "model": "deepseek-r1-distill-qwen-32b",
   "messages": [{"role": "user", "content": "..."}],
   "stream": true
 }
@@ -351,7 +378,8 @@ ChatResponse → { content, tokens, timing, backend }
 | local_worker_heavy | ollama | qwen3-coder:30b | 18GB | Heavy coding |
 | local_thinker | ollama | deepseek-r1:32b | 19GB | Reasoning |
 | local_thinker_heavy | ollama | deepseek-r1:70b | 42GB | Deep reasoning |
-| **local_architect** | **sglang** | **deepseek-v2.5:32b** | **~22GB** | **Architecture** |
+| **local_architect** | **sglang** | **deepseek-r1-distill-qwen-32b** | **~20-25GB** | **Architecture / heavy reasoning** |
+| local_architect_heavy | sglang | qwen2.5-72b-instruct | ~45-55GB | Heavy architect (optional) |
 
 ---
 
@@ -372,11 +400,28 @@ ChatResponse → { content, tokens, timing, backend }
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| 32B model still too large | High | Check VRAM first, have fallback plan |
+| Chosen model doesn't perform well | Medium | Test alternatives (Qwen2.5-72B, other R1 variants) |
 | SG-Lang API changes | Medium | Pin version, adapter abstracts differences |
 | GPU contention Ollama/SG-Lang | Medium | Operational rules, monitor VRAM |
 | Long response times | Low | Document in UI, user expectations set |
 | Service instability | Medium | Restart policy in systemd, health monitoring |
+| Docker vs native install complexity | Low | Start with Docker (LMSYS-tested), migrate if needed |
+
+---
+
+## 11. Model Selection Rationale
+
+**Why DeepSeek-R1-Distill-Qwen-32B as primary choice?**
+
+| Criterion | DeepSeek-R1-Distill-Qwen-32B | Qwen2.5-72B-Instruct |
+|-----------|------------------------------|----------------------|
+| VRAM | ~20-25 GB (comfortable) | ~45-55 GB (fits) |
+| Reasoning | Strong (R1 distillation) | Strong |
+| Architecture tasks | Good | Very good |
+| Stability on Spark | Expected good | Needs validation |
+| Availability | HuggingFace | HuggingFace + Ollama |
+
+**Fallback path:** If R1-Distill-32B underperforms, switch to Qwen2.5-72B-Instruct.
 
 ---
 
