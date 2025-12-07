@@ -1,8 +1,8 @@
 # Gepetto OS – Status Overview
 
-**Version:** v3.0.0  
+**Version:** v3.1.0  
 **Date:** 2025-12-06  
-**Focus:** Phase 2.1 – Local Intelligence Layer (Spark Prototype)
+**Focus:** Phase 2.1.a COMPLETE – Next: Phase 2.1.b (SG-Lang)
 
 ---
 
@@ -32,7 +32,7 @@ Gepetto OS besteht aus drei Schichten:
 
 3. **Local Intelligence Layer (Spark)**  
    LLM-Ausführung, Router, UI, direkte Browser-Interaktion  
-   🟢 Status: Backend Operational (Phase 2.1.a complete, UI pending)
+   🟢 Status: Operational (Phase 2.1.a COMPLETE)
 
 ---
 
@@ -88,7 +88,7 @@ Gepetto OS besteht aus drei Schichten:
 | CORDIS DB          | v2.1.0  | 🟢 Operational     |
 | WorkerBee Core     | v1.0.0  | 🟢 Stable          |
 | Local Router       | v1.0.0  | 🟢 Operational     |
-| Local UI           | -       | 🟡 In Design       |
+| Local UI           | v1.0.0  | 🟢 Operational     |
 | Ollama Stack       | -       | 🟢 Ready on Spark  |
 
 ---
@@ -182,4 +182,4 @@ Gepetto OS besteht aus drei Schichten:
 
 **Maintainer:** Mirko Kubin  
 **Last Updated:** 2025-12-06  
-**Next Review:** After Phase 2.1.a completion
+**Next Review:** After Phase 2.1.b completion

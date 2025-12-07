@@ -1305,10 +1305,45 @@ Continuation of Phase 2.1 Local Intelligence Layer. Router backend deployment on
 - `D:\ai\workspace\Status.md` (Router → Operational)
 - `D:\ai\workspace\LOG.md` (this entry)
 
-### Next Steps
-- UI Setup (chatbot-ui on PC connecting to Spark:8000)
-- Phase 2.1.a completion after UI verified
+### UI Implementation (Session continued)
+
+5. **Gepetto Local Console (Custom UI):**
+   - Decided against chatbot-ui (OpenAI API mismatch)
+   - Built minimal HTML/JS UI instead
+   - Features: Engine dropdown, Preset buttons, Telemetry display
+   - Location: `D:\ai\spark\ui\index.html`
+   - Runs on PC, connects to Spark:8000
+
+6. **End-to-End Test:**
+   - All 4 engines responding via UI
+   - 6 Ollama models online (4 mapped to engines)
+   - Health status indicator working
+   - Latency & token display functional
+
+### Test Results Summary
+| Engine | Model | Latency | Quality |
+|--------|-------|---------|--------|
+| local_worker_small | deepseek-coder-v2:16b | ~6s | ✅ Fast |
+| local_worker_heavy | qwen3-coder:30b | ~18s | ✅ Detailed |
+| local_thinker | deepseek-r1:32b | ~17s | ✅ Reasoning |
+| local_thinker_heavy | deepseek-r1:70b | ~2min | ✅ Works |
+
+### Files Changed
+- `D:\ai\spark\router\uvicorn.service` (venv path fix)
+- `D:\ai\spark\ui\index.html` (NEW - Gepetto Local Console)
+- `D:\ai\workspace\Status.md` (v3.1.0 - Phase 2.1.a complete)
+- `D:\ai\workspace\LOG.md` (this entry)
+
+### Phase 2.1.a Definition of Done
+- [x] Router as systemd service
+- [x] All 4 engines tested
+- [x] UI functional in browser
+- [x] Telemetry (tokens, latency) visible
+- [x] Backup & system-check tools
+- [x] Git workflow established
 
 ### Status
-**Phase 2.1.a Backend: Complete**
-**Phase 2.1.a UI: Pending**
+**🎉 PHASE 2.1.a: COMPLETE**
+
+### Tag
+`v3.1.0-phase2.1a-complete`
