@@ -1,8 +1,8 @@
 # Gepetto OS – Status Overview
 
-**Version:** v3.2.0  
+**Version:** v3.3.0  
 **Date:** 2025-12-07  
-**Focus:** Phase 2.1.a COMPLETE – Next: Phase 2.1.b (SG-Lang)
+**Focus:** Phase 2.1.a+ COMPLETE (6 Engines) – Next: Phase 2.1.b (SG-Lang)
 
 ---
 
@@ -32,7 +32,7 @@ Gepetto OS besteht aus drei Schichten:
 
 3. **Local Intelligence Layer (Spark)**  
    LLM-Ausführung, Router, UI, direkte Browser-Interaktion  
-   🟢 Status: Operational (Phase 2.1.a COMPLETE)
+   🟢 Status: Operational (Phase 2.1.a+ COMPLETE, 6 Engines)
 
 ---
 
@@ -40,33 +40,51 @@ Gepetto OS besteht aus drei Schichten:
 
 **Ziel:** Lokale Interaktion mit LLMs (Ollama, später SG-Lang) über eine Browser-UI.
 
-### Phase 2.1.a – Minimal System (KISS) ✅ COMPLETE
+### Phase 2.1.a+ – Extended System ✅ COMPLETE
 
-**Scope:**
+**Scope (Original 2.1.a):**
 - FastAPI Router auf Spark (Port 8000)
-- `engines.yaml` (4 Ollama-Modelle: 16B / 30B / 32B / 70B)
 - Endpoints: `/api/health`, `/api/models`, `/api/chat` (inkl. Streaming)
-- Browser UI: chatbot-ui Fork (Next.js)
+- Browser UI mit Engine-Auswahl
 - Workflow Presets: `code_review`, `quick_question`, `architecture`, `refactor`, `debug`
 - Token-Schätzung (±25% Genauigkeit)
 - Telemetrie-fähiges Response-Format (Epoptis-ready)
 
+**Extended (2.1.a+):**
+- `engines.yaml` erweitert auf **6 Engines** (war: 4)
+- Neue Modelle: `qwen2.5:32b`, `qwen2.5:72b-instruct`
+- `local_architect` Engine für Heavy Planning (72B)
+- `architecture` Preset nutzt jetzt `local_architect`
+
+**Engines (6 total):**
+
+| Engine | Model | Size | Use Case |
+|--------|-------|------|----------|
+| local_worker_small | deepseek-coder-v2:16b | 8.9 GB | Fast coding |
+| local_worker_heavy | qwen3-coder:30b | 18 GB | Heavy coding |
+| local_thinker | deepseek-r1:32b | 19 GB | Reasoning |
+| local_thinker_qwen | qwen2.5:32b | 19 GB | Reasoning (Qwen) |
+| local_thinker_heavy | deepseek-r1:70b | 42 GB | Deep reasoning |
+| **local_architect** | **qwen2.5:72b-instruct** | **47 GB** | **Architecture/Planning** |
+
 **Deployment:**
-- Code-Lokation: DGX Spark (`~/gepetto/router`, `~/gepetto/ui`)
+- Code-Lokation: DGX Spark (`~/gepetto-spark/router`, `~/gepetto-spark/ui`)
 - Deployment-Repo: `gepetto-spark` (separate from architecture repo)
+- Model Matrix: `workspace/Spark_Model_Matrix.md`
 
 ### Phase 2.1.b – SG-Lang Integration (NEXT)
 
-**Spec:** `workspace/WP-2.1b-Spec.md` (v1.0.0)
+**Spec:** `workspace/WP-2.1b-Spec.md` (v1.1.0)
 
 **Scope:**
-- SG-Lang Runtime (Port 9000)
+- SG-Lang Runtime (Port 9000) als **zweites Backend**
 - Neuer Adapter: `SGLangAdapter`
-- DeepSeek V2.5:32b (quantized, VRAM-constrained)
-- Engine: `local_architect`
+- Engine: `local_architect_sglang` (32B-72B class)
 - Concurrency Limits (Semaphore)
 
-**VRAM Constraint:** 236B full model does NOT fit. Start with 32B quantized.
+**Klarstellung:** `local_architect` ist jetzt via Ollama verfügbar und produktiv nutzbar. SG-Lang bleibt **Architektur-Baustein** für Phase 2.2 (Multi-Backend), nicht Ersatz für Ollama-Architect.
+
+**VRAM Constraint:** DeepSeek V2.5 236B MoE ist instabil auf Spark via Ollama. SG-Lang testet 32B-72B dense models.
 
 ### Phase 2.2 – Backend Orchestration (Planned)
 
@@ -75,7 +93,7 @@ Gepetto OS besteht aus drei Schichten:
 **Scope:**
 - `backends.yaml` Registry
 - `BackendRegistry` class
-- Multi-Endpoint Routing
+- Multi-Endpoint Routing (Ollama + SG-Lang)
 - Health Monitoring (up/degraded/down)
 - Failover-Logik (only on `down`)
 - `/api/capabilities` Endpoint
@@ -90,9 +108,9 @@ Gepetto OS besteht aus drei Schichten:
 | Gateway            | v1.11.5 | 🟢 Stable          |
 | CORDIS DB          | v2.1.0  | 🟢 Operational     |
 | WorkerBee Core     | v1.0.0  | 🟢 Stable          |
-| Local Router       | v1.0.0  | 🟢 Operational     |
-| Local UI           | v1.0.0  | 🟢 Operational     |
-| Ollama Stack       | -       | 🟢 Ready on Spark  |
+| Local Router       | v1.1.0  | 🟢 Operational (6 engines) |
+| Local UI           | v1.1.0  | 🟢 Operational     |
+| Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) |
 | SG-Lang            | -       | 🟡 Phase 2.1.b     |
 
 ---
@@ -101,7 +119,8 @@ Gepetto OS besteht aus drei Schichten:
 
 **Primary:**
 - `Status.md` (this document)
-- `WP-2.1b-Spec.md` (Phase 2.1.b spec – SG-Lang) **v1.0.0**
+- `Spark_Model_Matrix.md` (model inventory) **v1.1.0**
+- `WP-2.1b-Spec.md` (Phase 2.1.b spec – SG-Lang) **v1.1.0**
 - `WP-2.2-Spec.md` (Phase 2.2 spec – Backend Orchestration) **v1.0.0**
 - `LOG.md` (session history)
 - `Header_Template.md` (V1.4 standard)
@@ -135,17 +154,17 @@ Gepetto OS besteht aus drei Schichten:
 **Owner:** Mirko  
 **Status:** Complete (2025-12-06)
 
-### 2. VRAM Check for SG-Lang
+### 2. ~~Ollama ARM64 Recovery~~ ✅ COMPLETE
+**Issue:** Ollama upgrade installed wrong architecture (amd64 on ARM64)  
+**Solution:** Reinstalled ARM64 binary, fixed systemd service path  
+**Owner:** Claude/Mirko  
+**Status:** Complete (2025-12-07)
+
+### 3. VRAM Check for SG-Lang
 **Issue:** Need to verify available VRAM on Spark before model selection  
 **Solution:** Run `nvidia-smi` and document in WP-2.1b-1  
 **Owner:** Mirko  
 **Status:** Pending (Phase 2.1.b prerequisite)
-
-### 3. Ollama Model Management
-**Issue:** Model updates need systematic approach  
-**Solution:** Document in WP-2.1 troubleshooting guide  
-**Owner:** Mirko  
-**Status:** Deferred to 2.1.b
 
 ### 4. Token Estimation Accuracy
 **Issue:** Current ±25% estimate too rough for production  
@@ -163,7 +182,7 @@ Gepetto OS besteht aus drei Schichten:
 
 ## 7. Timeline
 
-**Phase 2.1.a – Router + UI:** ✅ COMPLETE
+**Phase 2.1.a+ – Router + UI + Architect:** ✅ COMPLETE (2025-12-07)
 
 **Phase 2.1.b – SG-Lang (~3-4 days):**
 - WP-2.1b-1: SG-Lang Installation & VRAM Check
