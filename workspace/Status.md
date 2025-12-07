@@ -1,7 +1,7 @@
 # Gepetto OS – Status Overview
 
-**Version:** v3.1.0  
-**Date:** 2025-12-06  
+**Version:** v3.2.0  
+**Date:** 2025-12-07  
 **Focus:** Phase 2.1.a COMPLETE – Next: Phase 2.1.b (SG-Lang)
 
 ---
@@ -40,7 +40,7 @@ Gepetto OS besteht aus drei Schichten:
 
 **Ziel:** Lokale Interaktion mit LLMs (Ollama, später SG-Lang) über eine Browser-UI.
 
-### Phase 2.1.a – Minimal System (KISS)
+### Phase 2.1.a – Minimal System (KISS) ✅ COMPLETE
 
 **Scope:**
 - FastAPI Router auf Spark (Port 8000)
@@ -51,32 +51,35 @@ Gepetto OS besteht aus drei Schichten:
 - Token-Schätzung (±25% Genauigkeit)
 - Telemetrie-fähiges Response-Format (Epoptis-ready)
 
-**Non-Goals (explizit später):**
-- ❌ Multi-Backend Registry (`backends.yaml` → Phase 2.2)
-- ❌ SG-Lang Integration (→ Phase 2.1.b)
-- ❌ Epoptis Logging (nur Format vorbereiten)
-- ❌ Gateway Integration (unabhängige Schicht)
-- ❌ Authentication / Multi-User Support
-
 **Deployment:**
 - Code-Lokation: DGX Spark (`~/gepetto/router`, `~/gepetto/ui`)
 - Deployment-Repo: `gepetto-spark` (separate from architecture repo)
-- Spezifikation: `workspace/WP-2.1-Router-UI-Spec.md`
 
-### Phase 2.1.b – SG-Lang Integration (Planned)
+### Phase 2.1.b – SG-Lang Integration (NEXT)
 
+**Spec:** `workspace/WP-2.1b-Spec.md` (v1.0.0)
+
+**Scope:**
 - SG-Lang Runtime (Port 9000)
-- Neuer Adapter im Router
-- DeepSeek R1 heavy Models via SG-Lang
-- Performance-Tuning & Tests
+- Neuer Adapter: `SGLangAdapter`
+- DeepSeek V2.5:32b (quantized, VRAM-constrained)
+- Engine: `local_architect`
+- Concurrency Limits (Semaphore)
 
-### Phase 2.2 – Multi-Backend Orchestration (Future)
+**VRAM Constraint:** 236B full model does NOT fit. Start with 32B quantized.
 
+### Phase 2.2 – Backend Orchestration (Planned)
+
+**Spec:** `workspace/WP-2.2-Spec.md` (v1.0.0)
+
+**Scope:**
 - `backends.yaml` Registry
+- `BackendRegistry` class
 - Multi-Endpoint Routing
-- Backend Health Monitoring
-- Failover-Logik
+- Health Monitoring (up/degraded/down)
+- Failover-Logik (only on `down`)
 - `/api/capabilities` Endpoint
+- Telemetry with `session_hash`
 
 ---
 
@@ -90,6 +93,7 @@ Gepetto OS besteht aus drei Schichten:
 | Local Router       | v1.0.0  | 🟢 Operational     |
 | Local UI           | v1.0.0  | 🟢 Operational     |
 | Ollama Stack       | -       | 🟢 Ready on Spark  |
+| SG-Lang            | -       | 🟡 Phase 2.1.b     |
 
 ---
 
@@ -97,17 +101,27 @@ Gepetto OS besteht aus drei Schichten:
 
 **Primary:**
 - `Status.md` (this document)
-- `WP-2.1-Router-UI-Spec.md` (Phase 2.1 complete spec)
+- `WP-2.1b-Spec.md` (Phase 2.1.b spec – SG-Lang) **v1.0.0**
+- `WP-2.2-Spec.md` (Phase 2.2 spec – Backend Orchestration) **v1.0.0**
 - `LOG.md` (session history)
 - `Header_Template.md` (V1.4 standard)
 
 **Reference (Historical):**
-- `WP5_Master_Design.md` (External LLMs - complete)
-- `WP4_Master_Design.md` (Gateway Governance - complete)
-- `Phase2_Detailed_Spec.md` (Phase 2 overview - archived)
+- `WP-2.1-Router-UI-Spec.md` (Phase 2.1.a – complete)
+- `WP5_Master_Design.md` (External LLMs – complete)
+- `WP4_Master_Design.md` (Gateway Governance – complete)
+- `Phase2_Detailed_Spec.md` (Phase 2 overview – archived)
 
-**Outdated (Rebuild After Phase 2.1):**
-- `Architecture.md` (conceptual; rebuild after Phase 2.1)
+**Backlog:**
+- `workspace/Backlog/3.5_Epoptis.md` (Observability concept)
+- `workspace/Backlog/Phase3_Plan_*.md` (Phase 3 planning)
+- `workspace/Backlog/CORDIS_Status.md` (CORDIS component status)
+
+**Reports:**
+- `docs/design/Phase2_Completion_Report.md` (Phase 2 summary)
+
+**Outdated (Rebuild After Phase 2.2):**
+- `Architecture.md` (conceptual; rebuild after Phase 2.2)
 - `File_Descriptions.md` (auto-generated; rebuild with Builder)
 - `docs/architecture/*` (auto-generated IST models)
 
@@ -121,21 +135,27 @@ Gepetto OS besteht aus drei Schichten:
 **Owner:** Mirko  
 **Status:** Complete (2025-12-06)
 
-### 2. Ollama Model Management
+### 2. VRAM Check for SG-Lang
+**Issue:** Need to verify available VRAM on Spark before model selection  
+**Solution:** Run `nvidia-smi` and document in WP-2.1b-1  
+**Owner:** Mirko  
+**Status:** Pending (Phase 2.1.b prerequisite)
+
+### 3. Ollama Model Management
 **Issue:** Model updates need systematic approach  
 **Solution:** Document in WP-2.1 troubleshooting guide  
 **Owner:** Mirko  
 **Status:** Deferred to 2.1.b
 
-### 3. Token Estimation Accuracy
+### 4. Token Estimation Accuracy
 **Issue:** Current ±25% estimate too rough for production  
 **Solution:** Evaluate tiktoken integration  
 **Owner:** Claude/Mirko  
-**Status:** Deferred to 2.1.b
+**Status:** Deferred to 2.2
 
-### 4. Builder Update for Phase 2.1
+### 5. Builder Update for Phase 2.1
 **Issue:** Builder not aware of new Spark modules  
-**Solution:** Run after Phase 2.1 code stabilizes  
+**Solution:** Run after Phase 2.2 code stabilizes  
 **Owner:** Mirko  
 **Status:** Deferred to 2.2
 
@@ -143,18 +163,20 @@ Gepetto OS besteht aus drei Schichten:
 
 ## 7. Timeline
 
-**Phase 2.1.a – Router + UI (3 weeks):**
-- Week 1: Router Skeleton + engines.yaml + Config Loader
-- Week 2: Ollama Adapter + Endpoints (`/api/health`, `/api/models`, `/api/chat`)
-- Week 3: UI Integration + Streaming + Manual Testing
+**Phase 2.1.a – Router + UI:** ✅ COMPLETE
 
-**Phase 2.1.b – SG-Lang (+2 weeks):**
-- SG-Lang Runtime Setup
-- Adapter Implementation
-- Integration Testing
+**Phase 2.1.b – SG-Lang (~3-4 days):**
+- WP-2.1b-1: SG-Lang Installation & VRAM Check
+- WP-2.1b-2: SGLangAdapter Implementation
+- WP-2.1b-3: engines.yaml & UI Update
+- WP-2.1b-4: Concurrency & Operational Rules
 
-**Phase 2.2 – Multi-Backend (TBD):**
-- Depends on learnings from Phase 2.1
+**Phase 2.2 – Backend Orchestration (~4-5 days):**
+- WP-2.2-1: Config Refactor (backends.yaml)
+- WP-2.2-2: BackendRegistry Implementation
+- WP-2.2-3: Capabilities Endpoint
+- WP-2.2-4: Failover Logic
+- WP-2.2-5: Telemetry Logging
 
 ---
 
@@ -181,5 +203,5 @@ Gepetto OS besteht aus drei Schichten:
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-06  
+**Last Updated:** 2025-12-07  
 **Next Review:** After Phase 2.1.b completion
