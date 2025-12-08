@@ -72,11 +72,22 @@ Gepetto OS besteht aus drei Schichten:
 **Spec:** `workspace/WP-2.1b-Spec.md` (v2.1.0)
 
 **Scope (Updated Dec 2025):**
-- WP-2.1b-1: Engine Matrix Dokumentation ✅ COMPLETE
-- WP-2.1b-2: Performance Profiling (Benchmarks) ✅ COMPLETE
-- WP-2.1b-3: Telemetrie-Erweiterung (backend, first_token_ms, session_hash)
-- WP-2.1b-4: Backend-Abstraktion vorbereiten (backends.yaml Schema, BackendClient Protocol)
+- WP-2.1b-1: Engine Matrix Dokumentation ✅ COMPLETE (2025-12-07)
+- WP-2.1b-2: Performance Profiling (Benchmarks) ✅ COMPLETE (2025-12-08)
+- WP-2.1b-3: Telemetrie-Erweiterung ✅ COMPLETE (2025-12-08)
+- WP-2.1b-4: Backend-Abstraktion (Design) ✅ COMPLETE (Implementation → 2.2)
 - SG-Lang Referenz-Dokumentation ✅ COMPLETE
+
+**Telemetry Extension (WP-2.1b-3):**
+Router `/api/chat` response now includes Epoptis-ready telemetry:
+- `backend`: Backend ID (e.g., "spark_ollama")
+- `backend_type`: Backend type (e.g., "ollama")
+- `session_hash`: 12-char correlation hash for observability
+- `tokens.input_tokens`, `tokens.output_tokens`, `tokens.total_tokens`
+- `timing.first_token_ms`: Time to first token (already existed)
+- `timing.latency_ms`: Total request time
+
+Benchmark script updated to consume new telemetry schema with backward compatibility.
 
 **Strategische Änderung:**
 > SG-Lang wurde erfolgreich auf der Spark validiert (Docker, CUDA 13, DeepSeek-R1-Distill-32B), aber aufgrund von Memory-Constraints (~100 GB) und Single-User-Optimierung **geparkt**. Fokus liegt nun auf Ollama-Stabilisierung mit generischer Backend-Abstraktion für spätere Erweiterung.
@@ -213,8 +224,8 @@ Gepetto OS besteht aus drei Schichten:
 **Phase 2.1.b – Engine Stabilization (~3 days):**
 - WP-2.1b-1: Engine Matrix Documentation ✅ COMPLETE (2025-12-07)
 - WP-2.1b-2: Performance Profiling ✅ COMPLETE (2025-12-08)
-- WP-2.1b-3: Telemetry Extension (pending)
-- WP-2.1b-4: Backend Abstraction Design (pending)
+- WP-2.1b-3: Telemetry Extension ✅ COMPLETE (2025-12-08)
+- WP-2.1b-4: Backend Abstraction Design ✅ COMPLETE (Implementation → 2.2)
 
 **Phase 2.2 – Backend Orchestration (~4-5 days):**
 - WP-2.2-1: Config Refactor (backends.yaml)
