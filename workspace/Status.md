@@ -1,8 +1,8 @@
 # Gepetto OS – Status Overview
 
-**Version:** v3.3.0  
+**Version:** v3.4.0  
 **Date:** 2025-12-07  
-**Focus:** Phase 2.1.a+ COMPLETE (6 Engines) – Next: Phase 2.1.b (SG-Lang)
+**Focus:** Phase 2.1.b (Engine Stabilization & Backend Preparation)
 
 ---
 
@@ -32,13 +32,13 @@ Gepetto OS besteht aus drei Schichten:
 
 3. **Local Intelligence Layer (Spark)**  
    LLM-Ausführung, Router, UI, direkte Browser-Interaktion  
-   🟢 Status: Operational (Phase 2.1.a+ COMPLETE, 6 Engines)
+   🟢 Status: Operational (Phase 2.1.a+ COMPLETE, 6 Ollama Engines)
 
 ---
 
 ## 3. Aktive Phase: 2.1 – Local Intelligence
 
-**Ziel:** Lokale Interaktion mit LLMs (Ollama, später SG-Lang) über eine Browser-UI.
+**Ziel:** Lokale Interaktion mit LLMs über eine Browser-UI.
 
 ### Phase 2.1.a+ – Extended System ✅ COMPLETE
 
@@ -51,7 +51,7 @@ Gepetto OS besteht aus drei Schichten:
 - Telemetrie-fähiges Response-Format (Epoptis-ready)
 
 **Extended (2.1.a+):**
-- `engines.yaml` erweitert auf **6 Engines** (war: 4)
+- `engines.yaml` erweitert auf **6 Engines**
 - Neue Modelle: `qwen2.5:32b`, `qwen2.5:72b-instruct`
 - `local_architect` Engine für Heavy Planning (72B)
 - `architecture` Preset nutzt jetzt `local_architect`
@@ -67,24 +67,19 @@ Gepetto OS besteht aus drei Schichten:
 | local_thinker_heavy | deepseek-r1:70b | 42 GB | Deep reasoning |
 | **local_architect** | **qwen2.5:72b-instruct** | **47 GB** | **Architecture/Planning** |
 
-**Deployment:**
-- Code-Lokation: DGX Spark (`~/gepetto-spark/router`, `~/gepetto-spark/ui`)
-- Deployment-Repo: `gepetto-spark` (separate from architecture repo)
-- Model Matrix: `workspace/Spark_Model_Matrix.md`
+### Phase 2.1.b – Engine Stabilization & Backend Preparation 🟡 IN PROGRESS
 
-### Phase 2.1.b – SG-Lang Integration (NEXT)
+**Spec:** `workspace/WP-2.1b-Spec.md` (v2.0.0)
 
-**Spec:** `workspace/WP-2.1b-Spec.md` (v1.1.0)
+**Scope (Updated Dec 2025):**
+- Engine Matrix Dokumentation ✅
+- Performance Profiling (Benchmarks)
+- Telemetrie-Erweiterung (backend, first_token_ms, session_hash)
+- Backend-Abstraktion vorbereiten (backends.yaml Schema)
+- SG-Lang Referenz-Dokumentation ✅
 
-**Scope:**
-- SG-Lang Runtime (Port 9000) als **zweites Backend**
-- Neuer Adapter: `SGLangAdapter`
-- Engine: `local_architect_sglang` (32B-72B class)
-- Concurrency Limits (Semaphore)
-
-**Klarstellung:** `local_architect` ist jetzt via Ollama verfügbar und produktiv nutzbar. SG-Lang bleibt **Architektur-Baustein** für Phase 2.2 (Multi-Backend), nicht Ersatz für Ollama-Architect.
-
-**VRAM Constraint:** DeepSeek V2.5 236B MoE ist instabil auf Spark via Ollama. SG-Lang testet 32B-72B dense models.
+**Strategische Änderung:**
+> SG-Lang wurde erfolgreich auf der Spark validiert (Docker, CUDA 13, DeepSeek-R1-Distill-32B), aber aufgrund von Memory-Constraints (~100 GB) und Single-User-Optimierung **geparkt**. Fokus liegt nun auf Ollama-Stabilisierung mit generischer Backend-Abstraktion für spätere Erweiterung.
 
 ### Phase 2.2 – Backend Orchestration (Planned)
 
@@ -93,11 +88,11 @@ Gepetto OS besteht aus drei Schichten:
 **Scope:**
 - `backends.yaml` Registry
 - `BackendRegistry` class
-- Multi-Endpoint Routing (Ollama + SG-Lang)
 - Health Monitoring (up/degraded/down)
-- Failover-Logik (only on `down`)
 - `/api/capabilities` Endpoint
 - Telemetry with `session_hash`
+
+**Hinweis:** Phase 2.2 orchestriert zunächst nur `spark_ollama`. SG-Lang bleibt als "planned backend" im Schema, wird aber nicht deployed.
 
 ---
 
@@ -111,17 +106,46 @@ Gepetto OS besteht aus drei Schichten:
 | Local Router       | v1.1.0  | 🟢 Operational (6 engines) |
 | Local UI           | v1.1.0  | 🟢 Operational     |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) |
-| SG-Lang            | -       | 🟡 Phase 2.1.b     |
+| SG-Lang            | -       | 🔵 Validated & Parked |
 
 ---
 
-## 5. Active Documents
+## 5. SG-Lang Status (Dec 2025)
+
+### Validation Summary
+
+| Check | Status |
+|-------|--------|
+| Docker + GPU | ✅ Working |
+| Image | `lmsysorg/sglang:dev-arm64-cu13` |
+| Model | DeepSeek-R1-Distill-Qwen-32B |
+| API | ✅ OpenAI-compatible (port 9000) |
+| CUDA Graphs | ✅ Working |
+
+### Decision: Parked (Not Failed)
+
+**Rationale:**
+- Memory footprint ~100 GB (vs ~47 GB Ollama GGUF für 72B)
+- Kein paralleler Betrieb mit Ollama 70B+ möglich
+- Marginaler Speed-Benefit für Single-User
+- Ollama-Ecosystem reifer (Model-Management, Updates)
+
+**Reactivation Trigger:**
+- Multi-User Anforderung
+- Modelle nicht in Ollama/GGUF verfügbar
+- Signifikante Performance-Anforderungen
+
+**Reference:** `D:\ai\spark\docs\sglang-reference.md`
+
+---
+
+## 6. Active Documents
 
 **Primary:**
 - `Status.md` (this document)
 - `Spark_Model_Matrix.md` (model inventory) **v1.1.0**
-- `WP-2.1b-Spec.md` (Phase 2.1.b spec – SG-Lang) **v1.1.0**
-- `WP-2.2-Spec.md` (Phase 2.2 spec – Backend Orchestration) **v1.0.0**
+- `WP-2.1b-Spec.md` (Phase 2.1.b spec) **v2.0.0**
+- `WP-2.2-Spec.md` (Phase 2.2 spec) **v1.0.0**
 - `LOG.md` (session history)
 - `Header_Template.md` (V1.4 standard)
 
@@ -131,48 +155,46 @@ Gepetto OS besteht aus drei Schichten:
 - `WP4_Master_Design.md` (Gateway Governance – complete)
 - `Phase2_Detailed_Spec.md` (Phase 2 overview – archived)
 
+**Deployment Docs:**
+- `D:\ai\spark\docs\sglang-reference.md` (SG-Lang validated setup)
+
 **Backlog:**
 - `workspace/Backlog/3.5_Epoptis.md` (Observability concept)
 - `workspace/Backlog/Phase3_Plan_*.md` (Phase 3 planning)
 - `workspace/Backlog/CORDIS_Status.md` (CORDIS component status)
 
-**Reports:**
-- `docs/design/Phase2_Completion_Report.md` (Phase 2 summary)
-
-**Outdated (Rebuild After Phase 2.2):**
-- `Architecture.md` (conceptual; rebuild after Phase 2.2)
-- `File_Descriptions.md` (auto-generated; rebuild with Builder)
-- `docs/architecture/*` (auto-generated IST models)
-
 ---
 
-## 6. Open Topics
+## 7. Open Topics
 
 ### 1. ~~Spark Code Backup Strategy~~ ✅ COMPLETE
 **Issue:** Code lives on Spark hardware, needs version control  
 **Solution:** Created `gepetto-spark` repository with backup.sh and system-check.sh  
-**Owner:** Mirko  
 **Status:** Complete (2025-12-06)
 
 ### 2. ~~Ollama ARM64 Recovery~~ ✅ COMPLETE
 **Issue:** Ollama upgrade installed wrong architecture (amd64 on ARM64)  
 **Solution:** Reinstalled ARM64 binary, fixed systemd service path  
-**Owner:** Claude/Mirko  
 **Status:** Complete (2025-12-07)
 
-### 3. VRAM Check for SG-Lang
-**Issue:** Need to verify available VRAM on Spark before model selection  
-**Solution:** Run `nvidia-smi` and document in WP-2.1b-1  
-**Owner:** Mirko  
-**Status:** Pending (Phase 2.1.b prerequisite)
+### 3. ~~SG-Lang Evaluation~~ ✅ COMPLETE
+**Issue:** Evaluate SG-Lang as second backend for Spark  
+**Solution:** Validated successfully, parked due to memory constraints  
+**Status:** Complete (2025-12-07) - Reference in `sglang-reference.md`
 
-### 4. Token Estimation Accuracy
+### 4. Engine Performance Benchmarks
+**Issue:** No systematic benchmarks for 6 engines  
+**Solution:** Create benchmark script, document in Spark_Model_Matrix.md  
+**Owner:** Mirko  
+**Status:** Pending (WP-2.1b-2)
+
+### 5. Token Estimation Accuracy
 **Issue:** Current ±25% estimate too rough for production  
 **Solution:** Evaluate tiktoken integration  
 **Owner:** Claude/Mirko  
 **Status:** Deferred to 2.2
 
-### 5. Builder Update for Phase 2.1
+### 6. Builder Update for Phase 2.1
 **Issue:** Builder not aware of new Spark modules  
 **Solution:** Run after Phase 2.2 code stabilizes  
 **Owner:** Mirko  
@@ -180,44 +202,56 @@ Gepetto OS besteht aus drei Schichten:
 
 ---
 
-## 7. Timeline
+## 8. Timeline
 
-**Phase 2.1.a+ – Router + UI + Architect:** ✅ COMPLETE (2025-12-07)
+**Phase 2.1.a+ – Router + UI + 6 Engines:** ✅ COMPLETE (2025-12-07)
 
-**Phase 2.1.b – SG-Lang (~3-4 days):**
-- WP-2.1b-1: SG-Lang Installation & VRAM Check
-- WP-2.1b-2: SGLangAdapter Implementation
-- WP-2.1b-3: engines.yaml & UI Update
-- WP-2.1b-4: Concurrency & Operational Rules
+**Phase 2.1.b – Engine Stabilization (~3 days):**
+- WP-2.1b-1: Engine Matrix Documentation ✅
+- WP-2.1b-2: Performance Profiling
+- WP-2.1b-3: Telemetry Extension
+- WP-2.1b-4: Backend Abstraction Design
 
 **Phase 2.2 – Backend Orchestration (~4-5 days):**
 - WP-2.2-1: Config Refactor (backends.yaml)
 - WP-2.2-2: BackendRegistry Implementation
 - WP-2.2-3: Capabilities Endpoint
-- WP-2.2-4: Failover Logic
+- WP-2.2-4: Failover Logic (Ollama-only initially)
 - WP-2.2-5: Telemetry Logging
 
 ---
 
-## 8. Repository Structure
+## 9. Repository Structure
 
-**This Repository (D:\ai):**
+**Architecture Repository (D:\ai):**
 - Architecture & design documents
 - Governance specifications (WP-4, WP-5)
 - Work package definitions
 - Historical reference materials
 
-**Deployment Repository (gepetto-spark):**
+**Deployment Repository (D:\ai\spark → gepetto-spark):**
 - Production code (Router, UI)
 - Service definitions (systemd)
 - Installation & deployment scripts
-- Backup/restore tools
+- SG-Lang reference documentation
 
 **Separation Rationale:**
 - Architecture ≠ Deployment
 - Reusable specs vs. hardware-specific code
 - Clear disaster recovery path
 - Hardware portability (DGX migrations)
+
+---
+
+## 10. Lessons Learned (Dec 2025)
+
+| Lesson | Detail |
+|--------|--------|
+| New hardware needs newest images | Blackwell/GB10 requires `dev-*-cu13`, not stable releases |
+| Unified memory changes calculations | 128 GB shared between CPU and GPU on Spark |
+| GGUF is more memory-efficient | Ollama's quantization saves ~50% vs full weights |
+| Validate before integrate | Testing SG-Lang revealed constraints early, saved implementation effort |
+| Strategic parking ≠ failure | SG-Lang works, just not optimal for current use case |
 
 ---
 
