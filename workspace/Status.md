@@ -1,7 +1,7 @@
 # Gepetto OS – Status Overview
 
-**Version:** v3.4.0  
-**Date:** 2025-12-07  
+**Version:** v3.5.0  
+**Date:** 2025-12-08  
 **Focus:** Phase 2.1.b (Engine Stabilization & Backend Preparation)
 
 ---
@@ -69,14 +69,14 @@ Gepetto OS besteht aus drei Schichten:
 
 ### Phase 2.1.b – Engine Stabilization & Backend Preparation 🟡 IN PROGRESS
 
-**Spec:** `workspace/WP-2.1b-Spec.md` (v2.0.0)
+**Spec:** `workspace/WP-2.1b-Spec.md` (v2.1.0)
 
 **Scope (Updated Dec 2025):**
-- Engine Matrix Dokumentation ✅
-- Performance Profiling (Benchmarks)
-- Telemetrie-Erweiterung (backend, first_token_ms, session_hash)
-- Backend-Abstraktion vorbereiten (backends.yaml Schema)
-- SG-Lang Referenz-Dokumentation ✅
+- WP-2.1b-1: Engine Matrix Dokumentation ✅ COMPLETE
+- WP-2.1b-2: Performance Profiling (Benchmarks) ✅ COMPLETE
+- WP-2.1b-3: Telemetrie-Erweiterung (backend, first_token_ms, session_hash)
+- WP-2.1b-4: Backend-Abstraktion vorbereiten (backends.yaml Schema, BackendClient Protocol)
+- SG-Lang Referenz-Dokumentation ✅ COMPLETE
 
 **Strategische Änderung:**
 > SG-Lang wurde erfolgreich auf der Spark validiert (Docker, CUDA 13, DeepSeek-R1-Distill-32B), aber aufgrund von Memory-Constraints (~100 GB) und Single-User-Optimierung **geparkt**. Fokus liegt nun auf Ollama-Stabilisierung mit generischer Backend-Abstraktion für spätere Erweiterung.
@@ -143,7 +143,7 @@ Gepetto OS besteht aus drei Schichten:
 
 **Primary:**
 - `Status.md` (this document)
-- `Spark_Model_Matrix.md` (model inventory) **v1.1.0**
+- `Spark_Model_Matrix.md` (model inventory + benchmarks) **v1.2.0**
 - `WP-2.1b-Spec.md` (Phase 2.1.b spec) **v2.0.0**
 - `WP-2.2-Spec.md` (Phase 2.2 spec) **v1.0.0**
 - `LOG.md` (session history)
@@ -182,11 +182,15 @@ Gepetto OS besteht aus drei Schichten:
 **Solution:** Validated successfully, parked due to memory constraints  
 **Status:** Complete (2025-12-07) - Reference in `sglang-reference.md`
 
-### 4. Engine Performance Benchmarks
+### 4. ~~Engine Performance Benchmarks~~ ✅ COMPLETE
 **Issue:** No systematic benchmarks for 6 engines  
-**Solution:** Create benchmark script, document in Spark_Model_Matrix.md  
-**Owner:** Mirko  
-**Status:** Pending (WP-2.1b-2)
+**Solution:** Created benchmark_engines.py, full benchmark run completed  
+**Results:** Documented in Spark_Model_Matrix.md v1.2.0  
+**Key Findings:**
+- 16-30B models optimal for interactive use (88-122 t/s)
+- DeepSeek-R1 2-3x slower than Qwen equivalents (reasoning overhead)
+- 70B+ models not suitable for interactive use (5+ min responses)
+**Status:** Complete (2025-12-08)
 
 ### 5. Token Estimation Accuracy
 **Issue:** Current ±25% estimate too rough for production  
@@ -207,10 +211,10 @@ Gepetto OS besteht aus drei Schichten:
 **Phase 2.1.a+ – Router + UI + 6 Engines:** ✅ COMPLETE (2025-12-07)
 
 **Phase 2.1.b – Engine Stabilization (~3 days):**
-- WP-2.1b-1: Engine Matrix Documentation ✅
-- WP-2.1b-2: Performance Profiling
-- WP-2.1b-3: Telemetry Extension
-- WP-2.1b-4: Backend Abstraction Design
+- WP-2.1b-1: Engine Matrix Documentation ✅ COMPLETE (2025-12-07)
+- WP-2.1b-2: Performance Profiling ✅ COMPLETE (2025-12-08)
+- WP-2.1b-3: Telemetry Extension (pending)
+- WP-2.1b-4: Backend Abstraction Design (pending)
 
 **Phase 2.2 – Backend Orchestration (~4-5 days):**
 - WP-2.2-1: Config Refactor (backends.yaml)
@@ -252,9 +256,13 @@ Gepetto OS besteht aus drei Schichten:
 | GGUF is more memory-efficient | Ollama's quantization saves ~50% vs full weights |
 | Validate before integrate | Testing SG-Lang revealed constraints early, saved implementation effort |
 | Strategic parking ≠ failure | SG-Lang works, just not optimal for current use case |
+| English prompts = faster inference | 20-30% speed improvement, better model performance |
+| Reasoning models trade speed for quality | DeepSeek-R1 2-3x slower than Qwen, but deeper analysis |
+| 70B+ models need different UX | 5+ min responses → batch processing, not interactive |
+| System restart improves performance | Fresh GPU state, defragmented memory → faster inference |
 
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-07  
+**Last Updated:** 2025-12-08  
 **Next Review:** After Phase 2.1.b completion

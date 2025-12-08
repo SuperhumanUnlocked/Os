@@ -13,31 +13,30 @@ Status: "Draft"
 Summary: >
   Phase 2.2 introduces backend abstraction via backends.yaml and BackendRegistry.
   Transforms Router from simple proxy to orchestrator with health monitoring,
-  failover capability, and telemetry logging (Epoptis-ready).
+  engine-to-engine failover, and telemetry logging (Epoptis-ready).
+  Implements BackendClient protocol from Phase 2.1b for future extensibility.
 DocID: "wp220001spec0000000000000000001"
 Visibility: "Visible"
-Version: "1.0.0"
+Version: "1.1.0"
 Created_Date: "2025-12-07"
 
 Calls:
   - "Gepetto.Router.Service"
   - "Gepetto.Router.Adapters"
-  - "Gepetto.Router.SGLang"
 
 DependsOn:
   - "pip:fastapi@0.109.0"
   - "pip:httpx@0.26.0"
   - "pip:pyyaml@6.0.1"
   - "service:Ollama.Server"
-  - "service:SGLang.Server"
 ---
 
 # WP-2.2 Spec – Backend Orchestration Layer
 
-**Version:** v1.0.0  
+**Version:** v1.1.0  
 **Status:** Review  
 **Phase:** 2.2  
-**Predecessor:** Phase 2.1.b (SG-Lang Integration)
+**Predecessor:** Phase 2.1.b (Engine Stabilization & Backend Preparation)
 
 ---
 
@@ -52,51 +51,97 @@ Engine → endpoint (hardcoded) → Adapter → Model
 
 **After (2.2):**
 ```
-Engine → Backend (registry) → Adapter → Model
+Engine → Backend (registry) → BackendClient → Model
 ```
 
 **Benefits:**
 - Clean separation: "what" (engine) vs "where" (backend)
 - Multi-machine ready (Spark, Laptop, Cloud)
-- Health monitoring with failover
+- Health monitoring with engine-to-engine failover
 - Telemetry foundation for Epoptis
+- **Backend-neutral architecture** (prepared for SG-Lang, TensorRT-LLM, vLLM, NIM)
 
 ---
 
-## 2. In Scope
+## 2. Backend-Neutrality Principle
 
-### 2.1 backends.yaml Introduction
+> **CRITICAL DESIGN CONSTRAINT (from WP-2.1b):**
+> All modules must treat backends as **pluggable runtime units**. No code may assume Ollama-specific behavior without going through the `BackendClient` abstraction.
+
+### 2.1 Implementation Strategy
+
+Phase 2.2 implements **only `OllamaClient`**, but the architecture supports any backend type:
+
+| Backend Type | Protocol | Phase 2.2 Status |
+|--------------|----------|------------------|
+| `ollama` | HTTP/REST | ✅ Implemented |
+| `sglang` | HTTP/REST | 📋 Schema only (validated, parked) |
+| `trt_llm` | gRPC | 📋 Schema only |
+| `vllm` | HTTP/REST | 📋 Schema only |
+| `nim` | HTTP/REST | 📋 Schema only |
+
+### 2.2 Backend-Neutrality Checklist
+
+Apply to all Phase 2.2 modules:
+
+- [ ] No hardcoded URLs, ports, or paths (use `backends.yaml`)
+- [ ] No `if backend_type == "ollama"` branches in core logic
+- [ ] All backend interaction via `BackendClient` protocol
+- [ ] Health queries use generic `HealthStatus` structure
+- [ ] Telemetry uses `backend_type` field, not specific names
+- [ ] Capabilities discovered via `BackendCapabilities`, not assumed
+
+---
+
+## 3. In Scope
+
+### 3.1 backends.yaml Introduction
 
 New configuration file defining physical backends:
 
 ```yaml
-# ~/gepetto-spark/router/backends.yaml
+# ~/gepetto-spark/router/config/backends.yaml
 
 backends:
   spark_ollama:
     type: ollama
-    host: http://127.0.0.1
+    protocol: http
+    host: 127.0.0.1
     port: 11434
-    enabled: true
+    status: active
+    health_endpoint: /api/tags
+    chat_endpoint: /api/chat
+    timeout_seconds: 300
+    capabilities:
+      streaming: true
+      tool_calls: false
+      max_context: 128000
 
-  spark_sglang:
-    type: sglang
-    host: http://127.0.0.1
-    port: 9000
-    enabled: true
+  # Future backends (validated but not deployed)
+  # spark_sglang:
+  #   type: sglang
+  #   protocol: http
+  #   host: 127.0.0.1
+  #   port: 9000
+  #   status: planned
+  #   health_endpoint: /health
+  #   chat_endpoint: /v1/chat/completions
+  #   capabilities:
+  #     streaming: true
+  #     supports_batching: true
 
-  # Future backends (disabled for now)
-  laptop_ollama:
-    type: ollama
-    host: http://laptop.local
-    port: 11434
-    enabled: false
+  # spark_trt:
+  #   type: trt_llm
+  #   protocol: grpc
+  #   host: 127.0.0.1
+  #   port: 50051
+  #   status: planned
 
-  cloud_openai:
-    type: openai
-    base_url: https://api.openai.com
-    api_key_env: OPENAI_API_KEY
-    enabled: false
+  # laptop_ollama:
+  #   type: ollama
+  #   host: laptop.local
+  #   port: 11434
+  #   status: planned
 
 # Centralized health policy (applies to all backends)
 health_policy:
@@ -107,12 +152,12 @@ health_policy:
   max_failures: 3
 ```
 
-### 2.2 engines.yaml Refactor
+### 3.2 engines.yaml Refactor
 
 Engines reference backends instead of direct endpoints:
 
 ```yaml
-# ~/gepetto-spark/router/engines.yaml (v2.2 format)
+# ~/gepetto-spark/router/config/engines.yaml (v2.2 format)
 
 engines:
   local_worker_small:
@@ -120,6 +165,7 @@ engines:
     model: deepseek-coder-v2:16b
     max_context: 16384
     description: "Fast coding assistant"
+    role: worker
     tags: [coding, worker, fast]
     enabled: true
 
@@ -128,6 +174,7 @@ engines:
     model: qwen3-coder:30b
     max_context: 32768
     description: "Heavy coding assistant"
+    role: worker
     tags: [coding, worker, heavy]
     enabled: true
 
@@ -136,7 +183,17 @@ engines:
     model: deepseek-r1:32b
     max_context: 32768
     description: "Reasoning model"
+    role: thinker
     tags: [reasoning, thinker]
+    enabled: true
+
+  local_thinker_qwen:
+    backend: spark_ollama
+    model: qwen2.5:32b
+    max_context: 32768
+    description: "Reasoning model (Qwen)"
+    role: thinker
+    tags: [reasoning, thinker, qwen]
     enabled: true
 
   local_thinker_heavy:
@@ -144,17 +201,21 @@ engines:
     model: deepseek-r1:70b
     max_context: 32768
     description: "Heavy reasoning model"
+    role: thinker
     tags: [reasoning, thinker, heavy]
+    # Engine-to-engine failover (within same backend)
+    fallback_engine: local_thinker
     enabled: true
 
   local_architect:
-    backend: spark_sglang
-    model: deepseek-v2.5:32b
+    backend: spark_ollama
+    model: qwen2.5:72b-instruct
     max_context: 32768
-    description: "DeepSeek V2.5 architect"
-    tags: [architecture, reasoning]
-    fallback_backend: spark_ollama
-    fallback_model: deepseek-r1:70b
+    description: "Architecture and planning"
+    role: architect
+    tags: [architecture, planning, heavy]
+    # Engine-to-engine failover (different model, same backend)
+    fallback_engine: local_thinker_heavy
     enabled: true
 
 presets:
@@ -165,65 +226,97 @@ presets:
   debug: local_worker_small
 ```
 
-### 2.3 BackendRegistry
+**Key Change:** Failover is now **engine-to-engine** (e.g., `local_architect` → `local_thinker_heavy`), not backend-to-backend. This makes more sense for single-backend deployments.
 
-New class managing backend lifecycle:
+### 3.3 BackendRegistry
+
+Implements the `BackendClient` protocol from WP-2.1b:
 
 ```python
 class BackendRegistry:
+    """
+    Central registry for backend management.
+    Implements BackendClient protocol for each backend type.
+    """
+    
     def __init__(self, config_path: str):
         self.backends: Dict[str, BackendConfig] = {}
+        self.clients: Dict[str, BackendClient] = {}
         self.health_cache: Dict[str, HealthStatus] = {}
         self.health_policy: HealthPolicy = None
         self.reload(config_path)
     
-    def resolve(self, backend_id: str) -> BackendConfig
-    def get_adapter(self, backend_id: str) -> BaseAdapter
-    def health_check(self, backend_id: str) -> HealthStatus
-    def health_check_all(self) -> Dict[str, HealthStatus]
+    def get_client(self, backend_id: str) -> BackendClient:
+        """
+        Returns BackendClient for the specified backend.
+        Client type determined by backend's 'type' field.
+        """
+        ...
+    
+    def resolve_engine(self, engine_id: str) -> tuple[BackendClient, str]:
+        """
+        Resolves engine to (client, model_name).
+        Handles failover if primary engine unavailable.
+        """
+        ...
+    
+    def health_check(self, backend_id: str) -> HealthStatus:
+        """Uses cached result if within TTL."""
+        ...
+    
+    def health_check_all(self) -> Dict[str, HealthStatus]:
+        """Check all enabled backends."""
+        ...
 ```
 
-### 2.4 Health Check Strategy
+**Phase 2.2 Implementation:**
+- `OllamaClient` implementing `BackendClient` protocol
+- Other client types return `NotImplementedError` with helpful message
+
+### 3.4 Health Check Strategy
 
 **State Machine:**
 ```
-UP → (timeout/error) → DEGRADED → (max_failures reached) → DOWN
-DOWN → (TTL expires) → probe → UP/DOWN
+HEALTHY → (timeout/error) → DEGRADED → (max_failures) → UNHEALTHY
+UNHEALTHY → (TTL expires) → probe → HEALTHY/UNHEALTHY
 ```
 
-**Health Status Values:**
+**Health Status Values (from WP-2.1b):**
+
 | Status | Meaning | Failover Behavior |
 |--------|---------|-------------------|
-| `up` | Backend responding normally | Use primary |
-| `degraded` | Slow/partial response | **Use primary (NO failover)** |
-| `down` | Not responding | Trigger failover if configured |
+| `healthy` | Backend responding normally | Use primary engine |
+| `degraded` | Slow/partial response | Use primary engine (NO failover) |
+| `unhealthy` | Not responding | Trigger engine failover if configured |
 
-**CRITICAL:** Failover triggers ONLY on `down`, NOT on `degraded`.
+**CRITICAL:** Failover triggers ONLY on `unhealthy`, NOT on `degraded`.
 
-### 2.5 Failover Logic
+### 3.5 Failover Logic (Engine-to-Engine)
 
-Engines can specify fallback:
+**Important Change:** Failover is between **engines**, not backends. This is more appropriate for single-backend deployments.
 
 ```yaml
 local_architect:
-  backend: spark_sglang
-  fallback_backend: spark_ollama
-  fallback_model: deepseek-r1:70b
+  backend: spark_ollama
+  model: qwen2.5:72b-instruct
+  fallback_engine: local_thinker_heavy  # Different model on SAME backend
 ```
 
 **Behavior:**
-1. Check primary backend health
-2. If `up` or `degraded` → use primary
-3. If `down` and `fallback_backend` configured → try fallback once
-4. Response includes `backend_used` field
-5. Fallback failure → return clear error
+1. Check primary engine's backend health
+2. If `healthy` or `degraded` → use primary engine
+3. If `unhealthy` → check if `fallback_engine` configured
+4. Try fallback engine (may be different model on same or different backend)
+5. Response includes `engine_used` and `fallback_triggered` fields
+6. If all options exhausted → return clear error
 
-**Circuit Breaker:**
-- Opens after `max_failures` consecutive failures
-- Stays open for `health_ttl_s` seconds
-- Then attempts single probe request
+**Why Engine-to-Engine?**
+- Single-backend deployment (only `spark_ollama` active)
+- Allows graceful degradation to smaller/faster models
+- Simpler mental model: "if 72B is busy, use 70B"
+- Backend-to-backend failover still possible in future (multi-machine)
 
-### 2.6 /api/capabilities Endpoint
+### 3.6 /api/capabilities Endpoint
 
 New endpoint aggregating system state:
 
@@ -232,29 +325,30 @@ GET /api/capabilities
 
 {
   "status": "healthy",
-  "timestamp": "2025-12-07T12:00:00Z",
+  "timestamp": "2025-12-08T12:00:00Z",
   "backends": {
     "spark_ollama": {
-      "status": "up",
+      "status": "healthy",
       "type": "ollama",
-      "models": ["deepseek-coder-v2:16b", "qwen3-coder:30b", ...],
+      "protocol": "http",
+      "models_loaded": ["qwen2.5:72b-instruct"],
       "latency_ms": 15,
-      "last_check": "2025-12-07T11:59:45Z"
-    },
-    "spark_sglang": {
-      "status": "up",
-      "type": "sglang",
-      "models": ["deepseek-v2.5:32b"],
-      "latency_ms": 80,
-      "last_check": "2025-12-07T11:59:50Z"
+      "last_check": "2025-12-08T11:59:45Z",
+      "capabilities": {
+        "streaming": true,
+        "tool_calls": false,
+        "max_context": 128000
+      }
     }
   },
   "engines": [
     {
-      "id": "local_worker_small",
+      "id": "local_architect",
       "backend": "spark_ollama",
-      "model": "deepseek-coder-v2:16b",
-      "available": true
+      "model": "qwen2.5:72b-instruct",
+      "role": "architect",
+      "available": true,
+      "fallback_engine": "local_thinker_heavy"
     }
   ],
   "health_policy": {
@@ -264,7 +358,7 @@ GET /api/capabilities
 }
 ```
 
-### 2.7 Telemetry Logging (Epoptis-Ready)
+### 3.7 Telemetry Logging (Epoptis-Ready)
 
 Optional JSON Lines logging for future Epoptis integration:
 
@@ -278,14 +372,15 @@ telemetry:
 **Log Entry Format:**
 ```json
 {
-  "timestamp": "2025-12-07T12:00:00.000Z",
+  "timestamp": "2025-12-08T12:00:00.000Z",
   "session_id": "abc123-def456",
   "session_hash": "sha256:a1b2c3d4...",
   "engine_id": "local_architect",
-  "backend_id": "spark_sglang",
-  "backend_used": "spark_sglang",
+  "engine_used": "local_architect",
+  "backend_id": "spark_ollama",
+  "backend_type": "ollama",
   "fallback_triggered": false,
-  "model": "deepseek-v2.5:32b",
+  "model": "qwen2.5:72b-instruct",
   "tokens_in": 150,
   "tokens_out": 500,
   "tokens_total": 650,
@@ -296,60 +391,68 @@ telemetry:
 }
 ```
 
-**Fields Added (v1.0):**
+**Fields (v1.1):**
+- `engine_used`: Actual engine (may differ from `engine_id` if failover)
+- `backend_type`: Generic type, not specific backend name
+- `fallback_triggered`: Boolean indicating if failover was used
 - `session_hash`: SHA256 of session_id (for privacy-safe correlation)
-- `fallback_triggered`: Boolean indicating if fallback was used
-- `error`: Error message if status != "success"
 
 ---
 
-## 3. Out of Scope
+## 4. Out of Scope
 
-| Item | Reason |
-|------|--------|
-| UI changes | UI can optionally use `/api/capabilities` |
-| Load balancing | Simple failover only, no weighted distribution |
-| Epoptis DB integration | Only file logging, DB comes in 2.5+ |
-| Cloud API integration | Config prepared, implementation later |
-| Multi-user / Auth | Phase 2.5+ |
+| Item | Reason | Phase |
+|------|--------|-------|
+| SG-Lang deployment | Validated, parked (memory constraints) | 3.0+ |
+| TensorRT-LLM / vLLM / NIM | Schema prepared, no implementation | 3.0+ |
+| UI changes | UI can optionally use `/api/capabilities` | 2.3 |
+| Load balancing | Simple failover only | 3.0+ |
+| Epoptis DB integration | Only file logging | 2.5+ |
+| Cloud API integration | Config prepared, implementation later | 2.5+ |
+| Multi-user / Auth | Future phase | 2.5+ |
+| Backend-to-backend failover | Engine-to-engine sufficient for now | 3.0+ |
 
 ---
 
-## 4. Work Packages
+## 5. Work Packages
 
 ### WP-2.2-1: Config Refactor
 
 **Goal:** Introduce `backends.yaml`, migrate `engines.yaml`.
 
 **Tasks:**
-1. Create `backends.yaml` with Spark backends
+1. Create `backends.yaml` with `spark_ollama` backend
 2. Add centralized `health_policy` section
 3. Refactor `engines.yaml` to use `backend` field
-4. Write migration documentation
-5. Update config loader in Router
+4. Add `fallback_engine` support (engine-to-engine)
+5. Write migration documentation
+6. Update config loader in Router
+7. **Verify Backend-Neutrality Checklist**
 
 **Acceptance:**
 - [ ] Router starts with new config format
 - [ ] `/api/models` shows engines with backend info
 - [ ] Hot-reload works for both files
-- [ ] Health policy loaded correctly
+- [ ] Backend-Neutrality Checklist passed
 
 ### WP-2.2-2: BackendRegistry Implementation
 
-**Goal:** Central registry for backend management.
+**Goal:** Central registry implementing `BackendClient` protocol.
 
 **Tasks:**
 1. Implement `BackendRegistry` class
-2. Implement health status enum (up/degraded/down)
-3. Add health check caching (TTL-based)
-4. Implement `resolve()` and `get_adapter()`
-5. Integrate with existing adapters
+2. Implement `OllamaClient` using `BackendClient` protocol
+3. Implement health status enum (healthy/degraded/unhealthy)
+4. Add health check caching (TTL-based)
+5. Implement `resolve_engine()` with failover logic
+6. **Verify Backend-Neutrality Checklist**
 
 **Acceptance:**
 - [ ] Registry loads backends from config
+- [ ] `OllamaClient` implements full `BackendClient` protocol
 - [ ] Health checks are cached correctly
-- [ ] Status transitions work (up → degraded → down)
-- [ ] Adapters selected by backend type
+- [ ] Status transitions work (healthy → degraded → unhealthy)
+- [ ] Backend-Neutrality Checklist passed
 
 ### WP-2.2-3: Capabilities Endpoint
 
@@ -358,31 +461,32 @@ telemetry:
 **Tasks:**
 1. Implement `/api/capabilities` endpoint
 2. Aggregate backend health from registry
-3. Include engine availability status
-4. Add health policy info
-5. Add timestamp and metadata
+3. Include engine availability with fallback info
+4. Add capabilities from `BackendCapabilities`
+5. Add health policy info
 
 **Acceptance:**
 - [ ] Endpoint returns valid JSON
-- [ ] Backend status reflects actual health
-- [ ] Engine availability accurate
+- [ ] Backend capabilities included (not hardcoded)
+- [ ] Engine availability accurate with fallback info
 - [ ] Health policy visible
 
-### WP-2.2-4: Failover Logic
+### WP-2.2-4: Failover Logic (Engine-to-Engine)
 
-**Goal:** Graceful degradation when backends fail.
+**Goal:** Graceful degradation when engines fail.
 
 **Tasks:**
-1. Add `fallback_backend` support to engine config
-2. Implement failover in `/api/chat` (only on `down`)
-3. Add `backend_used` and `fallback_triggered` to response
+1. Add `fallback_engine` support to engine config
+2. Implement failover in `/api/chat` (only on `unhealthy`)
+3. Add `engine_used` and `fallback_triggered` to response
 4. Test with simulated backend failure
+5. Test chain failover (architect → thinker_heavy → thinker)
 
 **Acceptance:**
-- [ ] Failover triggers only when primary is `down`
+- [ ] Failover triggers only when backend is `unhealthy`
 - [ ] `degraded` status does NOT trigger failover
-- [ ] Response indicates which backend was used
-- [ ] Clear error if all backends fail
+- [ ] Response indicates which engine was used
+- [ ] Clear error if all engines fail
 
 ### WP-2.2-5: Telemetry Logging
 
@@ -393,39 +497,48 @@ telemetry:
 2. Implement JSON Lines writer
 3. Add `session_hash` generation (SHA256)
 4. Log all chat requests with metadata
-5. Add log rotation consideration
+5. Include `backend_type` (not hardcoded backend name)
+6. Add log rotation consideration
 
 **Acceptance:**
 - [ ] Telemetry file created when enabled
 - [ ] Each request logged with full metadata
-- [ ] `session_hash` included for privacy
+- [ ] Uses `backend_type` not specific names
 - [ ] File format valid JSON Lines
 
 ---
 
-## 5. Acceptance Criteria (Phase 2.2 Complete)
+## 6. Acceptance Criteria (Phase 2.2 Complete)
 
-- [ ] `backends.yaml` defines all backends with health policy
+- [ ] `backends.yaml` defines backends with capabilities
 - [ ] `engines.yaml` uses backend references
-- [ ] BackendRegistry manages all backends
-- [ ] Health status includes up/degraded/down
-- [ ] `/api/capabilities` returns aggregated status
-- [ ] Health checks work with TTL caching
-- [ ] Failover works ONLY when primary is `down`
-- [ ] Telemetry logging operational with session_hash
+- [ ] BackendRegistry implements `BackendClient` protocol
+- [ ] `OllamaClient` is sole implementation (others return helpful error)
+- [ ] Health status includes healthy/degraded/unhealthy
+- [ ] `/api/capabilities` returns aggregated status with capabilities
+- [ ] Engine-to-engine failover works ONLY when backend is `unhealthy`
+- [ ] Telemetry logging uses generic `backend_type` field
 - [ ] All existing functionality preserved
+- [ ] **Backend-Neutrality Checklist passed for all modules**
 
 ---
 
-## 6. Architecture After 2.2
+## 7. Architecture After 2.2
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                         Router                               │
 │                                                              │
 │  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐  │
-│  │ engines.yaml │───▶│BackendRegistry│───▶│   Adapters   │  │
-│  └──────────────┘    └──────────────┘    └──────────────┘  │
+│  │ engines.yaml │───▶│BackendRegistry│───▶│BackendClient │  │
+│  │              │    │              │    │  Protocol    │  │
+│  │ (6 engines)  │    │              │    └──────────────┘  │
+│  └──────────────┘    │              │           │          │
+│          │           │              │           ▼          │
+│          │           │              │    ┌──────────────┐  │
+│          │           │              │    │ OllamaClient │  │
+│          │           │              │    │ (impl v2.2)  │  │
+│          │           └──────────────┘    └──────────────┘  │
 │          │                  │                    │          │
 │          │           ┌──────────────┐            │          │
 │          │           │backends.yaml │            │          │
@@ -436,10 +549,10 @@ telemetry:
 │  │                    /api/chat                         │   │
 │  │  1. Resolve engine → backend                        │   │
 │  │  2. Check health (cached, TTL-based)                │   │
-│  │  3. If DOWN and fallback configured → try fallback  │   │
-│  │  4. Get adapter for backend type                    │   │
-│  │  5. Execute request                                 │   │
-│  │  6. Log telemetry (with session_hash)               │   │
+│  │  3. If UNHEALTHY → try fallback_engine              │   │
+│  │  4. Get BackendClient for backend type              │   │
+│  │  5. Execute request via BackendClient protocol      │   │
+│  │  6. Log telemetry (with backend_type, session_hash) │   │
 │  └─────────────────────────────────────────────────────┘   │
 │                                                              │
 │  Endpoints:                                                  │
@@ -448,22 +561,31 @@ telemetry:
 │  • GET  /api/capabilities (NEW)                             │
 │  • POST /api/chat         (existing, enhanced)              │
 └─────────────────────────────────────────────────────────────┘
-         │                           │
-         ▼                           ▼
-┌─────────────────┐         ┌─────────────────┐
-│   spark_ollama  │         │   spark_sglang  │
-│   :11434        │         │   :9000         │
-│                 │         │                 │
-│  • 16B coder    │         │  • V2.5 32B     │
-│  • 30B coder    │         │                 │
-│  • 32B R1       │         │                 │
-│  • 70B R1       │         │                 │
-└─────────────────┘         └─────────────────┘
+                            │
+                            ▼
+              ┌─────────────────────────┐
+              │      spark_ollama       │
+              │      :11434             │
+              │                         │
+              │  • deepseek-coder:16b   │
+              │  • qwen3-coder:30b      │
+              │  • deepseek-r1:32b      │
+              │  • qwen2.5:32b          │
+              │  • deepseek-r1:70b      │
+              │  • qwen2.5:72b-instruct │
+              └─────────────────────────┘
+              
+              Future (when needed):
+              ┌─────────────────────────┐
+              │    spark_sglang (📋)    │
+              │    spark_trt (📋)       │
+              │    laptop_ollama (📋)   │
+              └─────────────────────────┘
 ```
 
 ---
 
-## 7. Timeline Estimate
+## 8. Timeline Estimate
 
 | WP | Effort | Dependencies |
 |----|--------|--------------|
@@ -477,32 +599,29 @@ telemetry:
 
 ---
 
-## 8. Risks & Mitigations
+## 9. Risks & Mitigations
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| Config migration breaks existing setup | High | Maintain backward compatibility, migration docs |
+| Config migration breaks existing setup | High | Backward compatibility, migration docs |
 | Health check overhead | Low | TTL caching, lazy checks |
-| Failover complexity | Medium | Start simple, one fallback only, clear rules |
+| Engine failover complexity | Medium | Clear rules, limited chain depth |
 | Telemetry file growth | Low | Document rotation, keep format simple |
-| Degraded vs Down confusion | Medium | Clear documentation, explicit behavior |
+| "Ollama comfort trap" | Medium | Backend-Neutrality Checklist enforced |
+| Over-engineering abstraction | Low | Only implement OllamaClient |
 
 ---
 
-## 9. Future Considerations (Post-2.2)
+## 10. Change Log
 
-| Item | Phase |
-|------|-------|
-| Epoptis DB integration | 2.5+ |
-| Cloud backend activation | 2.5+ |
-| Load balancing policies | 3.0+ |
-| Multi-user / Auth | 2.5+ |
-| UI dynamic engine loading | 2.3 or 2.5 |
-| Automatic GPU coordination | 3.0+ |
+| Version | Date | Changes |
+|---------|------|---------|
+| v1.0.0 | 2025-12-07 | Initial spec |
+| v1.1.0 | 2025-12-08 | Backend-neutral architecture, engine-to-engine failover, BackendClient protocol reference, removed SG-Lang as active backend |
 
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-07  
-**Predecessor:** Phase 2.1.b  
+**Last Updated:** 2025-12-08  
+**Predecessor:** Phase 2.1.b (Engine Stabilization)  
 **Successor:** Phase 2.5 (Epoptis Integration)
