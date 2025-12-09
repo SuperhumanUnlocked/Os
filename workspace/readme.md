@@ -2,7 +2,7 @@
 
 **Purpose:** Central orientation for Gepetto OS development, document roles, and LLM workflow.
 
-**Current Focus:** Phase 2.1.a+ COMPLETE (6 Engines). Phase 2.1.b (SG-Lang) next.
+**Current Focus:** Phase 2.2 COMPLETE (Backend Orchestration + Telemetry). Phase 2.5 (Epoptis) next.
 
 ---
 
@@ -16,14 +16,14 @@
 | **Spark_Model_Matrix.md**  | Spark model inventory & VRAM budget          |
 | **LOG.md**                 | Session history (chronological)              |
 | **Header_Template.md**     | V1.4 header standard for all files           |
-| **WP-2.1b-Spec.md**        | Active spec for Phase 2.1.b (SG-Lang)        |
-| **WP-2.2-Spec.md**         | Upcoming spec (Backend Orchestration)        |
+| **WP-2.2-Spec.md**         | Phase 2.2 spec (Backend Orchestration) - COMPLETE |
 
 ### **Reference (Historical)**
 
 | File                        | Status                                    |
 | --------------------------- | ----------------------------------------- |
-| **WP-2.1-Router-UI-Spec.md**| WP-2.1.a complete (Router + UI)           |
+| **WP-2.1b-Spec.md**         | Phase 2.1.b complete (Engine Stabilization) |
+| **WP-2.1-Router-UI-Spec.md**| Phase 2.1.a complete (Router + UI)           |
 | **WP5_Master_Design.md**    | WP-5 complete (External LLMs)             |
 | **WP4_Master_Design.md**    | WP-4 complete (Gateway Governance)        |
 | **Phase2_Detailed_Spec.md** | Archived (Phase 2 overview)               |
@@ -42,11 +42,17 @@
 | --------------------------------------- | -------------------------------- |
 | **docs/design/Phase2_Completion_Report.md** | Phase 2 completion summary   |
 
-### **Outdated (Rebuild After Phase 2.2)**
+### **Deployment Docs**
+
+| File                          | Purpose                                   |
+| ----------------------------- | ----------------------------------------- |
+| **spark/docs/sglang-reference.md** | SG-Lang validation (parked)          |
+
+### **Outdated (Rebuild After Phase 2.5)**
 
 | File                     | Status                                        |
 | ------------------------ | --------------------------------------------- |
-| **Architecture.md**      | Conceptual; rebuild after Phase 2.2           |
+| **Architecture.md**      | Conceptual; rebuild after Phase 2.5           |
 | **File_Descriptions.md** | Auto-generated; rebuild with Builder          |
 | **docs/architecture/**   | Auto-generated IST models (not current)       |
 
@@ -239,6 +245,6 @@ This readme maintains no separate list.
 
 ---
 
-**Version:** v2.7 (Two-Repo documentation)  
-**Last Updated:** 2025-12-07  
+**Version:** v2.8 (Phase 2.2 Complete)  
+**Last Updated:** 2025-12-09  
 **Maintainer:** Mirko Kubin
