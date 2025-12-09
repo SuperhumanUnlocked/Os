@@ -1,8 +1,8 @@
 # Gepetto OS – Status Overview
 
-**Version:** v3.6.0  
+**Version:** v3.7.0  
 **Date:** 2025-12-09  
-**Focus:** Phase 2.2 (Backend Orchestration) - Steps 2.2-2.4 COMPLETE
+**Focus:** Phase 2.2 Code Cleanup COMPLETE
 
 ---
 
@@ -117,10 +117,17 @@ Benchmark script updated to consume new telemetry schema with backward compatibi
 - Response fields: `engine_used`, `fallback_triggered`, `backend`, `backend_type`
 - UI fixed to show correct model count (6 engines available)
 
+**Code Cleanup (2025-12-09):** ✅ COMPLETE
+- Removed `OllamaAdapter` class (74 lines) - replaced by `OllamaClient`
+- Removed `ollama` instance variable - no longer used
+- Removed `EngineConfig.resolve_engine()` method - replaced by `registry.resolve_engine()`
+- Added docstring to `EngineConfig` explaining it's only used for `/api/admin/reload`
+- Total: ~81 lines of dead code removed
+- All endpoints tested and functional (health, models, chat, capabilities, admin/reload)
+
 **Deferred to Later Phases:**
 - WP-2.2-5: Telemetry JSONL Logging → Deferred to Phase 2.5 (Epoptis Integration)
   - Rationale: Telemetry already in API responses, file logging not critical until Epoptis
-- Code Cleanup (remove `OllamaAdapter`, simplify `EngineConfig`) → Optional cleanup
 
 **Architecture After 2.2:**
 ```
@@ -144,7 +151,7 @@ Router → BackendRegistry → BackendClient Protocol → OllamaClient → Ollam
 | Gateway            | v1.11.5 | 🟢 Stable          |
 | CORDIS DB          | v2.1.0  | 🟢 Operational     |
 | WorkerBee Core     | v1.0.0  | 🟢 Stable          |
-| Local Router       | v1.2.0  | 🟢 Operational (BackendRegistry) |
+| Local Router       | v1.2.1  | 🟢 Operational (BackendRegistry, cleaned) |
 | Local UI           | v1.1.0  | 🟢 Operational     |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) |
 | SG-Lang            | -       | 🔵 Validated & Parked |
