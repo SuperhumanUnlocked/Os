@@ -1,8 +1,8 @@
 # Gepetto OS – Status Overview
 
-**Version:** v3.9.0  
+**Version:** v4.0.0  
 **Date:** 2025-12-09  
-**Focus:** Phase 2.2 COMPLETE (Backend Orchestration + Telemetry)
+**Focus:** Phase 2.3 IN PROGRESS (Local LLM UX & Performance)
 
 ---
 
@@ -38,37 +38,33 @@ Gepetto OS besteht aus drei Schichten:
 
 ## 3. Current Phase Status
 
+### Phase 2.3 – Local LLM UX & Performance 🔄 IN PROGRESS
+
+**Spec:** `workspace/Phase2.3_TechSpec.md` (v1.0.0)  
+**Branch:** `feature/wp2.3-local-ux-perf`  
+**Prerequisite:** Phase 2.2 complete ✅
+
+**Work Packages:**
+
+| Group | WP | Status |
+|-------|-----|--------|
+| A (UI) | UI-1: Engine-Auswahl & Model-Labels | ⏳ |
+| A (UI) | UI-2: Eingabeverhalten & Shortcuts | ⏳ |
+| A (UI) | UI-3: Token & Zeit-Anzeige | ⏳ |
+| A (UI) | UI-4: Copy-Button | ⏳ |
+| B (BE) | BE-1: TensorRT-LLM Client (Experiment) | ⏳ |
+| B (BE) | BE-2: Benchmark & Modellauswahl | ⏳ |
+| B (BE) | BE-3: Backend-Switch & Rollback | ⏳ |
+| C (Opt) | LOG-1: Simple Log-Rotation | ⏳ |
+
+**Priorities:** Gruppe A first (sofort spürbar), Gruppe B as controlled experiment.
+
+---
+
 ### Phase 2.2 – Backend Orchestration ✅ COMPLETE
 
-**Completion Date:** 2025-12-09  
-**Spec:** `workspace/WP-2.2-Spec.md` (v1.1.0)  
-**Tag:** `v2.2.5` (Spark repo)  
-**Router Version:** `v1.2.1`
-
-**Completed Work Packages:**
-- WP-2.2-1: Config Refactor (`backends.yaml` + `engines.yaml` v2.2) ✅
-- WP-2.2-2: BackendRegistry + BackendClient Protocol ✅
-- WP-2.2-3: `/api/capabilities` Endpoint ✅
-- WP-2.2-4: Engine-to-Engine Failover ✅
-- WP-2.2-5: Telemetry JSONL Logging ✅
-
-**Key Achievements:**
-- Router fully migrated to BackendRegistry architecture
-- Backend-neutral design via `BackendClient` protocol
-- Minimal telemetry JSONL: `router/logs/router_telemetry.jsonl`
-- Engine-to-engine failover configurable via `engines.yaml`
-- Foundation for Epoptis integration (Phase 2.5)
-
-**Architecture:**
-```
-Router → BackendRegistry → BackendClient Protocol → OllamaClient → Ollama
-         ↓                                           ↓
-         backends.yaml                               engines.yaml v2.2
-```
-
-**Engines Deployed:** 6 Ollama models (16B–72B)  
-**Active Backend:** `spark_ollama` (OllamaClient)  
-**Prepared Backends:** SG-Lang, TensorRT-LLM, vLLM, NIM (via BackendClient protocol)
+**Tag:** `v2.2.5` | **Router:** v1.2.1  
+**Key:** BackendRegistry + BackendClient Protocol established, 6 Ollama engines (16B–72B)
 
 ---
 
@@ -87,38 +83,22 @@ Router → BackendRegistry → BackendClient Protocol → OllamaClient → Ollam
 
 ## 5. Open Topics
 
-### 1. Token Estimation Accuracy
-**Issue:** Current ±25% estimate too rough for production  
-**Solution:** Evaluate tiktoken integration  
-**Owner:** Claude/Mirko  
-**Status:** Deferred to Phase 2.5
-
-### 2. Builder Update for Phase 2.2
-**Issue:** Builder not aware of new Spark modules (BackendRegistry, OllamaClient, logger)  
-**Solution:** Run `build_structurizr_map.py` after Phase 2.5  
-**Owner:** Mirko  
-**Status:** Deferred to Phase 2.5
+| Topic | Status |
+|-------|--------|
+| Token Estimation (±25% too rough) | Deferred to Phase 3 |
+| Builder Update (new Spark modules) | Deferred to Phase 3 |
 
 ---
 
-## 6. Next Phase
+## 6. Roadmap
 
-### Phase 2.5 – Epoptis Integration (Planned)
-
-**Focus:** Observability & Advanced Monitoring
-
-**Planned Work Packages:**
-- Log rotation for telemetry files
-- Epoptis dashboard integration
-- Advanced health metrics & alerting
-- Performance analytics
-
-**Prerequisites:**
-- Phase 2.2 complete ✅
-- Telemetry JSONL established ✅
+| Phase | Focus | Status |
+|-------|-------|--------|
+| 2.2 | Backend Orchestration | ✅ Complete |
+| 2.3 | Local LLM UX & Performance | 🔄 Current |
+| 3 | Epoptis (Observability) | Planned |
 
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-09  
-**Next Review:** Phase 2.5 planning
+**Last Updated:** 2025-12-09

@@ -2,7 +2,7 @@
 
 **Purpose:** Central orientation for Gepetto OS development, document roles, and LLM workflow.
 
-**Current Focus:** Phase 2.2 COMPLETE (Backend Orchestration + Telemetry). Phase 2.5 (Epoptis) next.
+**Current Focus:** Phase 2.3 IN PROGRESS (Local LLM UX & Performance)
 
 ---
 
@@ -16,24 +16,21 @@
 | **Spark_Model_Matrix.md**  | Spark model inventory & VRAM budget          |
 | **LOG.md**                 | Session history (chronological)              |
 | **Header_Template.md**     | V1.4 header standard for all files           |
-| **WP-2.2-Spec.md**         | Phase 2.2 spec (Backend Orchestration) - COMPLETE |
+| **Phase2.3_TechSpec.md**   | Phase 2.3 spec (UX & Performance) - CURRENT  |
 
 ### **Reference (Historical)**
 
 | File                        | Status                                    |
 | --------------------------- | ----------------------------------------- |
-| **WP-2.1b-Spec.md**         | Phase 2.1.b complete (Engine Stabilization) |
-| **WP-2.1-Router-UI-Spec.md**| Phase 2.1.a complete (Router + UI)           |
+| **WP-2.2-Spec.md**          | Phase 2.2 complete (Backend Orchestration)  |
 | **WP5_Master_Design.md**    | WP-5 complete (External LLMs)             |
 | **WP4_Master_Design.md**    | WP-4 complete (Gateway Governance)        |
-| **Phase2_Detailed_Spec.md** | Archived (Phase 2 overview)               |
 
 ### **Backlog (Future Phases)**
 
 | File                        | Purpose                                   |
 | --------------------------- | ----------------------------------------- |
-| **Backlog/3.5_Epoptis.md**  | Epoptis observability concept             |
-| **Backlog/Phase3_Plan_*.md**| Phase 3 planning (ChatGPT/Claude views)   |
+| **Backlog/Epoptis.md**      | Phase 3: Epoptis observability concept    |
 | **Backlog/CORDIS_Status.md**| CORDIS component status                   |
 
 ### **Reports**
@@ -245,6 +242,6 @@ This readme maintains no separate list.
 
 ---
 
-**Version:** v2.8 (Phase 2.2 Complete)  
+**Version:** v2.9 (Phase 2.3 Start)  
 **Last Updated:** 2025-12-09  
 **Maintainer:** Mirko Kubin
