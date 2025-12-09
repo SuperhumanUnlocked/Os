@@ -1,8 +1,8 @@
 # WP-2.3 – Local LLM UX & Performance
 
-**Version:** v1.0.0  
+**Version:** v1.2.0  
 **Date:** 2025-12-09  
-**Status:** Draft  
+**Status:** Active  
 **Branch:** `feature/wp2.3-local-ux-perf`  
 **Prerequisite:** Phase 2.2 complete (v2.2.5)
 
@@ -13,16 +13,21 @@
 **Ziel:** Lokale LLM-Nutzung soll sich **schnell** und **friktionsarm** anfühlen.
 
 **Scope:**
-- **Gruppe A (UI/UX):** Sofort spürbare Verbesserungen, backend-neutral
-- **Gruppe B (Backend):** Kontrolliertes TensorRT-LLM Experiment
+- **Gruppe A (UI/UX):** Sofort spürbare Verbesserungen, backend-neutral — ✅ COMPLETE
+- **Gruppe B (Backend):** TensorRT-LLM Experiment mit dokumentierter Entscheidung — PFLICHT
 - **Gruppe C (Optional):** Simple Log-Rotation
 
 **Prinzipien:**
-- UI-WPs haben Priorität (sofortiger Nutzen)
-- TensorRT-LLM ist **Experiment**, nicht Pflicht
+- UI-WPs haben Priorität (sofortiger Nutzen) — ✅ erledigt
+- TensorRT-LLM ist **Experiment mit Entscheidungszwang** (nicht ergebnisoffen parken)
 - Single-Stack Betrieb (Ollama ODER TensorRT-LLM, nie parallel)
-- Klare Abbruchkriterien für Backend-Experiment
+- Klare Abbruchkriterien für Backend-Experiment (4h Regel)
+- **Fail Loud**: Wenn gewähltes Backend nicht läuft → Fehler, kein stilles Fallback
+- **Kein Auto-Detect** in dieser Phase (Future Work)
 - `main` bleibt stabil, alle Arbeit auf Feature-Branch
+
+**Ziel von Phase 2.3 (Backend):**
+> "Phase 2.3 beantwortet die Frage, ob TensorRT-LLM auf der Spark stabil läuft und messbare Performancevorteile gegenüber Ollama bringt. Ergebnis ist eine dokumentierte Empfehlung: TensorRT als zweites Backend behalten oder verwerfen."
 
 ---
 
@@ -79,13 +84,13 @@ UI (enhanced) → Router → BackendRegistry → BackendClient Protocol
 | UI-3 | Token & Zeit-Anzeige | S | Low |
 | UI-4 | Copy-Button | S | Low |
 
-### Gruppe B – Backend/Performance (Priority 2)
+### Gruppe B – Backend/Performance (PFLICHT)
 
-| WP | Title | Effort | Risk |
-|----|-------|--------|------|
-| BE-1 | TensorRT-LLM BackendClient | L | Medium |
-| BE-2 | Benchmark & Modellauswahl | M | Low |
-| BE-3 | Backend-Switch & Rollback | S | Low |
+| WP | Title | Effort | Risk | Status |
+|----|-------|--------|------|--------|
+| BE-1 | TensorRT-LLM BackendClient | L | Medium | Pflicht (4h Abort) |
+| BE-2 | Benchmark & Entscheidung | M | Low | Pflicht |
+| BE-3 | Backend-Switch (manuell) | S | Low | Pflicht (Light) |
 
 ### Gruppe C – Optional
 
@@ -376,9 +381,44 @@ async function copyToClipboard(text) {
 
 ## 4. Gruppe B – Backend/Performance Specifications
 
+### 4.0 Design-Prinzipien (Phase 2.3 Backend)
+
+1. **Single-Backend-Modus pro Deployment**
+   - Zu jedem Zeitpunkt ist **genau ein** Backend `status: active`
+   - Zwei logische Profile: OLLAMA und TENSOR
+   - Umschaltung geschieht rein über Konfiguration
+
+2. **Fail Loud bei Konfigurationsfehlern**
+   - **Config-Fehler sind FATAL** (Router startet nicht):
+     - 0 Backends mit `status: active`
+     - >1 Backends mit `status: active`
+     - `force_global_backend` zeigt auf Backend mit `status: disabled`
+   - **Health-Probleme sind nur WARNING** (Router startet trotzdem):
+     - Active Backend ist beim Start nicht erreichbar
+     - Grund: Netzwerk-Glitches sollen nicht den ganzen Router blockieren
+   - Kein heimliches Zurückfallen auf Ollama während Tensor-Tests
+
+3. **Verhältnis `force_global_backend` ↔ `status: active`**
+   - Wenn `force_global_backend` gesetzt ist:
+     - Genau dieses Backend **muss** `status: active` haben
+     - Alle anderen Backends **müssen** `status: disabled` haben
+     - Sonst: Router startet nicht (Config-Fehler)
+   - Wenn `force_global_backend: null`: Engines nutzen ihr konfiguriertes Backend
+
+4. **Experiment mit hartem Rahmen**
+   - TensorRT-LLM ist Experiment, kein Pflicht-Upgrade
+   - Klare Abort-Kriterien für gesamte Gruppe B (4h Regel)
+   - Am Ende von 2.3: dokumentierte Entscheidung (behalten/verwerfen)
+
+5. **Kein Auto-Detect in dieser Phase**
+   - "Router nimmt was läuft" = Future Work (Phase 2.4 oder Epoptis)
+   - 2.3 braucht explizite, manuelle Kontrolle für belastbare Tests
+
+---
+
 ### WP-2.3-BE-1: TensorRT-LLM BackendClient
 
-**Goal:** TensorRT-LLM as optional second backend type (disabled by default).
+**Goal:** Router kennt Backend-Typ `tensor_llm` und kann ihn technisch ansprechen, ohne Ollama zu verändern.
 
 #### 4.1.1 Config Changes (`backends.yaml`)
 
@@ -386,20 +426,40 @@ async function copyToClipboard(text) {
 backends:
   spark_ollama:
     type: ollama
+    protocol: http
     host: 127.0.0.1
     port: 11434
     status: active
-    health_ttl: 30
+    capabilities:
+      streaming: true
+      tool_calls: false
+      max_context_tokens: 128000
 
   spark_tensor:
     type: tensor_llm
+    protocol: http
     host: 127.0.0.1
-    port: 8080
-    status: disabled  # IMPORTANT: disabled by default
-    health_ttl: 30
+    port: 8001                    # NICHT 8080 (Konflikt-Vermeidung)
+    status: disabled              # WICHTIG: initial IMMER disabled
+    capabilities:
+      streaming: true
+      tool_calls: false
+      max_context_tokens: 128000
 ```
 
-#### 4.1.2 New File: `router/app/adapters/tensor_client.py`
+#### 4.1.2 Runtime Config (`runtime.yaml` — NEU)
+
+```yaml
+runtime:
+  force_global_backend: null      # oder "spark_ollama" / "spark_tensor"
+```
+
+**Logik:**
+- Wenn `force_global_backend` gesetzt: Router routet **alle Engines** über dieses Backend
+- Perfekt für A/B-Benchmarks ohne 5x `engines.yaml` zu editieren
+- Wenn nicht gesetzt: Engines nutzen ihr konfiguriertes Backend
+
+#### 4.1.3 New File: `router/app/adapters/tensor_client.py`
 
 ```python
 """
@@ -417,7 +477,7 @@ class TensorClient(BackendClient):
     def __init__(self, backend_id: str, config: dict):
         self._backend_id = backend_id
         self._host = config.get("host", "127.0.0.1")
-        self._port = config.get("port", 8080)
+        self._port = config.get("port", 8001)
         self._base_url = f"http://{self._host}:{self._port}"
     
     @property
@@ -459,7 +519,7 @@ class TensorClient(BackendClient):
         }
 ```
 
-#### 4.1.3 Registry Update (`backend_registry.py`)
+#### 4.1.4 Registry Update (`backend_registry.py`)
 
 ```python
 def _build_client(self, backend_id: str, config: dict) -> BackendClient:
@@ -473,123 +533,331 @@ def _build_client(self, backend_id: str, config: dict) -> BackendClient:
         raise ValueError(f"Unknown backend type: {backend_type}")
 ```
 
-#### 4.1.4 Files to Create/Modify
+#### 4.1.5 Safety Checks (Router Start)
+
+```python
+def _validate_backend_config(self):
+    """
+    Synchrone Validierung der Backend-Konfiguration.
+    Prüft NUR status-Flags und force_global_backend Konsistenz.
+    Health-Check passiert SEPARAT (async, beim ersten Request oder in startup hook).
+    """
+    active_backends = [b for b in self.backends if b.status == "active"]
+    
+    # Check 1: Genau ein Backend muss active sein
+    if len(active_backends) == 0:
+        raise RuntimeError("FATAL: No backend with status=active. Cannot start.")
+    
+    if len(active_backends) > 1:
+        names = [b.id for b in active_backends]
+        raise RuntimeError(f"FATAL: Multiple active backends: {names}. Exactly one required.")
+    
+    # Check 2: force_global_backend Konsistenz
+    force_backend = self.runtime_config.get("force_global_backend")
+    if force_backend:
+        if force_backend not in [b.id for b in active_backends]:
+            raise RuntimeError(
+                f"FATAL: force_global_backend={force_backend} but this backend is not active."
+            )
+
+# Health-Check ist NICHT Teil von _validate_backend_config!
+# Wird separat gehandhabt:
+async def _check_backend_health_on_startup(self):
+    """Optional: Warnung wenn Backend beim Start nicht erreichbar."""
+    active = self._get_active_backend()
+    health = await active.health_check()
+    if not health.is_healthy:
+        logger.warning(f"Backend {active.id} is UNHEALTHY at startup (continuing anyway)")
+```
+
+#### 4.1.6 Files to Create/Modify
 
 | File | Action |
 |------|--------|
 | `router/app/adapters/tensor_client.py` | Create |
 | `router/app/adapters/__init__.py` | Export TensorClient |
-| `router/app/core/backend_registry.py` | Add tensor_llm case |
+| `router/app/core/backend_registry.py` | Add tensor_llm case + safety checks |
 | `router/app/config/backends.yaml` | Add spark_tensor entry |
+| `router/app/config/runtime.yaml` | Create (force_global_backend) |
 
-#### 4.1.5 Acceptance Criteria
+#### 4.1.7 Smoke Test (ohne laufenden TensorRT-Server)
 
-- [ ] App starts with `spark_ollama: active`, `spark_tensor: disabled`
-- [ ] No errors or warnings about disabled backend
-- [ ] Setting `spark_tensor: active` doesn't crash (may fail health check)
-- [ ] `/api/health` reports backend status correctly
+```python
+# test_tensor_client_smoke.py
+def test_tensor_client_instantiation():
+    """TensorClient kann instanziiert werden ohne laufenden Server."""
+    config = {"host": "127.0.0.1", "port": 8001, "status": "disabled"}
+    client = TensorClient("spark_tensor", config)
+    assert client.backend_id == "spark_tensor"
+    assert client.backend_type == "tensor_llm"
 
-#### 4.1.6 Abort Criteria
+def test_registry_with_disabled_tensor():
+    """Registry startet sauber mit disabled tensor backend."""
+    # spark_ollama: active, spark_tensor: disabled
+    # Kein Crash, keine Warnings
+    pass
+```
 
-**Stop BE-1 if:**
-- TensorRT-LLM installation on Spark fails
-- Server setup takes >4 hours
-- ARM64 compatibility issues discovered
+**Wichtig:** BE-1 kann abgeschlossen werden **bevor** TensorRT-LLM installiert ist. Der Code existiert, ist testbar, aber das Backend bleibt `disabled`.
 
-**On abort:** Document findings, keep `tensor_client.py` as stub, proceed with Gruppe A only.
+#### 4.1.8 Acceptance Criteria
+
+- [ ] App startet mit `spark_ollama: active`, `spark_tensor: disabled`
+- [ ] Keine Errors oder Warnings über disabled Backend
+- [ ] Safety Check: Start verweigert wenn 0 oder >1 Backend active
+- [ ] Smoke Tests laufen ohne TensorRT-Server
+- [ ] `/api/health` reportet Backend-Status korrekt (siehe Response-Format unten)
+
+#### 4.1.8b `/api/health` Response-Format
+
+`/api/health` MUSS Informationen über das aktive Backend enthalten:
+
+```json
+{
+  "status": "healthy",
+  "router_version": "1.2.1",
+  "active_backend": {
+    "backend_id": "spark_ollama",
+    "backend_type": "ollama",
+    "status": "active",
+    "healthy": true,
+    "last_health_check": "2025-12-09T14:30:00Z"
+  },
+  "force_global_backend": null,
+  "engines_available": 6
+}
+```
+
+**Felder:**
+- `active_backend.backend_id`: Welches Backend ist aktiv
+- `active_backend.backend_type`: `ollama` oder `tensor_llm`
+- `active_backend.healthy`: Ergebnis des letzten Health-Checks
+- `force_global_backend`: Zeigt ob Override aktiv ist
+
+#### 4.1.9 Abort-Kriterien (Gruppe B Experiment)
+
+> **Hinweis:** Diese Kriterien gelten für das gesamte TensorRT-LLM Experiment (BE-1, BE-2, BE-3), nicht nur für BE-1.
+
+**Experiment abbrechen wenn:**
+- TensorRT-LLM Installation auf Spark scheitert
+- Setup/Debugging > 4 Stunden netto ohne stabilen Lauf
+- ARM64 Kompatibilitätsprobleme entdeckt
+- Wiederholte Crashes oder Deadlocks während Benchmarks
+
+**Bei Abort:**
+- Findings dokumentieren (was wurde versucht, warum gescheitert)
+- `tensor_client.py` als Stub behalten (Future Work)
+- `spark_tensor` bleibt in `backends.yaml` mit `status: disabled`
+- Ollama bleibt einziges aktives Backend
+- Gruppe B gilt als "abgeschlossen mit Ergebnis: nicht praktikabel"
 
 ---
 
-### WP-2.3-BE-2: Benchmark & Modellauswahl
+### WP-2.3-BE-2: Benchmark & Entscheidung
 
-**Goal:** Objective Tensor vs Ollama comparison, then model consolidation.
+**Goal:** Objektiver Tensor vs Ollama Vergleich mit dokumentierter Empfehlung am Ende.
 
 #### 4.2.1 Benchmark Setup
 
-**Tool:** `tools/benchmark_engines.py` (existing)
+**Tool:** `tools/benchmark_engines.py` (existiert, ggf. erweitern)
 
-**Test Matrix:**
+**Erweiterung:** Backend-Typ im Output taggen (`backend: "ollama" | "tensor_llm"`)
 
-| Engine | Ollama | TensorRT-LLM |
-|--------|--------|--------------|
-| Worker 16B | ✓ | ✓ |
-| Worker 30B | ✓ | ✓ |
-| Thinker 32B | ✓ | ✓ |
-| Architect 72B | ✓ | (if VRAM allows) |
+#### 4.2.2 Test Matrix
 
-**Metrics:**
-- `cold_start_s`: Time from request to first processing
-- `first_token_ms`: Time to first output token
-- `tokens_per_s`: Output generation speed
-- `vram_gb`: GPU memory consumption
+| Engine | Ollama | TensorRT-LLM | Pflicht? |
+|--------|--------|--------------|----------|
+| Worker 16B | ✓ | ✓ | **Ja** |
+| Worker 30B | ✓ | ✓ | **Ja** |
+| Thinker 32B | ✓ | ✓ | **Ja** |
+| Architect 72B | ✓ | (if VRAM allows) | Nein (optional) |
 
-#### 4.2.2 Decision Matrix
+> **Wichtig:** Der 72B-Test ist **optional** und kein Kriterium dafür, ob das Experiment als Ganzes "bestanden" gilt. Die Entscheidung basiert auf den 16B/30B/32B Ergebnissen.
 
-| Metric | Ollama Baseline | Tensor Target | Result |
-|--------|-----------------|---------------|--------|
-| tokens/s (16B) | 122 | >130 | ? |
-| tokens/s (32B) | 11.7 | >15 | ? |
-| first_token (16B) | 3.6s | <3s | ? |
+**Prompts pro Engine:**
+- 2–3 repräsentative Prompts (kurz, mittel, lang)
+- Identische Prompts für beide Backends
+
+#### 4.2.3 Metriken (erweitert)
+
+| Metrik | Beschreibung |
+|--------|--------------|
+| `load_time_s` | **NEU:** Zeit bis Modell im VRAM (TensorRT lädt oft schwer) |
+| `first_token_ms` | Zeit bis erstes Token |
+| `tokens_per_s` | Output-Geschwindigkeit |
+| `total_latency_ms` | Gesamtzeit Request → Response |
+| `vram_gb` | GPU-Speicher (manuell via `nvidia-smi`) |
+| `stability` | Subjektiv: Crashes, Deadlocks, Verhalten unter Last |
+
+#### 4.2.4 Benchmark-Workflow (4 Schritte)
+
+**Schritt 1 — Ollama-Baseline**
+```yaml
+# backends.yaml
+spark_ollama.status: active
+spark_tensor.status: disabled
+
+# runtime.yaml (optional)
+force_global_backend: spark_ollama
+```
+```bash
+python tools/benchmark_engines.py --profile ollama \
+  --output benchmarks/wp2.3_ollama_$(date +%Y%m%d).json
+```
+
+**Schritt 2 — Tensor-Profil aktivieren**
+```yaml
+# backends.yaml
+spark_ollama.status: disabled
+spark_tensor.status: active
+
+# runtime.yaml
+force_global_backend: spark_tensor
+```
+```bash
+# Sicherstellen dass TensorRT-Server läuft
+sudo systemctl status tensor-llm  # oder manueller Start
+```
+
+**Schritt 3 — Tensor-Benchmark**
+```bash
+python tools/benchmark_engines.py --profile tensor \
+  --output benchmarks/wp2.3_tensor_$(date +%Y%m%d).json
+```
+
+**Schritt 4 — Rollback auf Ollama**
+```yaml
+# backends.yaml
+spark_ollama.status: active
+spark_tensor.status: disabled
+
+# runtime.yaml
+force_global_backend: null  # oder spark_ollama
+```
+```bash
+sudo systemctl restart gepetto-router
+curl http://127.0.0.1:8000/api/health | jq .
+curl http://127.0.0.1:8000/api/models | jq .
+```
+
+#### 4.2.5 Entscheidungs-Matrix
+
+| Metrik | Ollama Baseline | Tensor Target | Ergebnis |
+|--------|-----------------|---------------|----------|
+| tokens/s (16B) | 122 | >130 (+7%) | ? |
+| tokens/s (32B) | 11.7 | >14 (+20%) | ? |
+| first_token (16B) | 3.6s | <3s (-17%) | ? |
+| load_time (32B) | ~44s | <60s | ? |
 | VRAM (32B) | ~19GB | <22GB | ? |
 
-**Pass Criteria:** At least 20% improvement in tokens/s OR first_token_ms without VRAM increase.
+**Pass Criteria:** Mindestens **20% Verbesserung** in `tokens_per_s` ODER `first_token_ms`, **ohne** VRAM-Anstieg der andere Modelle verdrängt.
 
-#### 4.2.3 Model Consolidation
+#### 4.2.6 Dokumentierte Entscheidung (PFLICHT)
 
-**Target Configuration (4 Primary Models):**
+Am Ende von BE-2 muss ein Abschnitt in der Spec stehen:
 
-| Role | Engine | Why |
-|------|--------|-----|
-| Worker | `local_worker_small` | Fast interactive (16B) |
-| Worker Heavy | `local_worker_heavy` | Code review (30B) |
-| Thinker | `local_thinker_qwen` | Best reasoning speed (32B Qwen) |
-| Architect | `local_architect` | Highest quality (72B) |
+```markdown
+## Tensor-Experiment: Ergebnis
 
-**Demoted to `primary: false`:**
-- `local_thinker` (DeepSeek R1 32B) – 2.3x slower than Qwen
-- `local_thinker_heavy` (DeepSeek R1 70B) – Timeout-prone
+**Datum:** 2025-12-XX
 
-#### 4.2.4 Deliverables
+**Zusammenfassung:**
+[TensorRT bringt X% Verbesserung / ist gleichwertig / ist langsamer]
 
-- [ ] `Spark_Model_Matrix.md` updated with Tensor comparison
-- [ ] `engines.yaml` reduced to 4 primary models
-- [ ] Benchmark JSON: `benchmark_results_tensor_2025-12-XX.json`
+**Empfehlung:**
+- [ ] TensorRT als zweites Backend aktiv vorhalten
+- [ ] TensorRT im Code lassen, aber deaktiviert (später revisit)
+- [ ] TensorRT komplett entfernen (nicht den Aufwand wert)
+
+**Begründung:**
+[2-3 Sätze basierend auf Benchmark-Daten]
+```
+
+#### 4.2.7 Deliverables
+
+- [ ] `benchmarks/wp2.3_ollama_YYYYMMDD.json`
+- [ ] `benchmarks/wp2.3_tensor_YYYYMMDD.json`
+- [ ] `Spark_Model_Matrix.md` aktualisiert mit Vergleichstabelle
+- [ ] Dokumentierte Entscheidung in dieser Spec
 
 ---
 
-### WP-2.3-BE-3: Backend-Switch & Rollback
+### WP-2.3-BE-3: Backend-Switch (manuell)
 
-**Goal:** Switch between backends via config only, zero code changes.
+**Goal:** Wechsel zwischen Backends ohne Code-Änderungen, nur über Konfiguration.
 
-#### 4.3.1 Switch Procedure
+#### 4.3.1 Switch-Mechanismus
 
-**To Tensor:**
+**Variante A: Status-Flag in backends.yaml**
 ```yaml
-# backends.yaml
-spark_ollama:
-  status: disabled
-spark_tensor:
-  status: active
-
-# engines.yaml (all engines)
-local_worker_small:
-  backend: spark_tensor
+backends:
+  spark_ollama:
+    status: active      # oder disabled
+  spark_tensor:
+    status: disabled    # oder active
 ```
 
-**To Ollama (Rollback):**
+**Variante B: Globaler Override in runtime.yaml**
 ```yaml
-# backends.yaml
-spark_ollama:
-  status: active
-spark_tensor:
-  status: disabled
-
-# engines.yaml (all engines)
-local_worker_small:
-  backend: spark_ollama
+runtime:
+  force_global_backend: spark_tensor  # überschreibt alle Engine-Zuordnungen
 ```
 
-#### 4.3.2 Rollback Commit Template
+**Empfehlung für 2.3:** Beide Varianten implementieren.
+- Variante A für permanente Umstellung
+- Variante B für schnelle A/B-Tests (kein Engine-YAML-Edit nötig)
+
+#### 4.3.2 Switch Procedure
+
+**Zu Tensor wechseln:**
+```bash
+# 1. Router stoppen
+sudo systemctl stop gepetto-router
+
+# 2. Config anpassen
+vim ~/gepetto-spark/router/app/config/backends.yaml
+# spark_ollama.status: disabled
+# spark_tensor.status: active
+
+# Oder schneller via runtime.yaml:
+vim ~/gepetto-spark/router/app/config/runtime.yaml
+# force_global_backend: spark_tensor
+
+# 3. Router starten
+sudo systemctl start gepetto-router
+
+# 4. Verifizieren
+curl http://127.0.0.1:8000/api/health | jq .
+```
+
+**Zurück zu Ollama (Rollback):**
+```bash
+# Umgekehrte Schritte
+# spark_ollama.status: active
+# spark_tensor.status: disabled
+# force_global_backend: null
+```
+
+#### 4.3.3 Safety Checks
+
+| Check | Verhalten |
+|-------|----------|
+| 0 Backends active | **Start verweigern**, klarer Fehler |
+| >1 Backends active | **Start verweigern**, klarer Fehler |
+| force_global_backend auf disabled Backend | **Start verweigern** |
+| Active Backend unhealthy bei Start | **Warnung**, Start erlaubt |
+
+**Kein stilles Fallback!** Das ist essenziell für saubere Experimente.
+
+#### 4.3.4 Was NICHT in 2.3 kommt
+
+| Feature | Status | Wann |
+|---------|--------|------|
+| Auto-Detect ("Router nimmt was läuft") | Future Work | Phase 2.4 / Epoptis |
+| Live-Failover zwischen Backends | Future Work | Wenn Multi-Backend sinnvoll |
+| Health-basiertes Auto-Pick | Future Work | Epoptis Integration |
+
+#### 4.3.5 Rollback Commit Template
 
 ```bash
 git commit -m "Rollback: Revert to Ollama backend
@@ -600,12 +868,13 @@ TensorRT-LLM experiment concluded:
 - spark_tensor remains in codebase (disabled) for future reference"
 ```
 
-#### 4.3.3 Acceptance Criteria
+#### 4.3.6 Acceptance Criteria
 
-- [ ] Switch requires only `backends.yaml` + `engines.yaml` changes
-- [ ] No code modifications needed
-- [ ] System recovers to known-good state within 2 minutes
-- [ ] Rollback tested and documented
+- [ ] Switch erfordert nur YAML-Änderungen (backends.yaml / runtime.yaml)
+- [ ] Keine Code-Modifikationen nötig
+- [ ] Safety Checks verhindern Fehlkonfigurationen
+- [ ] System ist in <2 Minuten im known-good Zustand
+- [ ] Rollback-Prozedur getestet und dokumentiert
 
 ---
 
@@ -709,20 +978,23 @@ git push origin main --tags
 
 ## 8. Success Criteria (Phase 2.3 Complete)
 
-### Must Have
-- [ ] UI shows primary/other model separation
-- [ ] Enter sends, Shift+Enter newline
-- [ ] Token & time visible per response
-- [ ] Copy button functional
+### Gruppe A (UI/UX) — ✅ COMPLETE
+- [x] UI shows primary/other model separation
+- [x] Enter sends, Shift+Enter newline
+- [x] Token & time visible per response
+- [x] Copy button functional
 
-### Should Have
-- [ ] TensorRT-LLM benchmark completed
-- [ ] Model selection reduced to 4 primary
-- [ ] Backend switch documented
+### Gruppe B (Backend) — PFLICHT
+- [ ] BE-1: TensorClient implementiert, Safety Checks aktiv
+- [ ] BE-2: Benchmark durchgeführt, dokumentierte Entscheidung vorhanden
+- [ ] BE-3: Manueller Switch funktioniert, Rollback getestet
 
-### Nice to Have
-- [ ] Log rotation implemented
-- [ ] TensorRT-LLM as viable alternative (depends on benchmark)
+### Gruppe C (Optional)
+- [ ] Log rotation implementiert
+
+### End-Deliverable
+- [ ] Dokumentierte Empfehlung: TensorRT behalten / verwerfen
+- [ ] Spark_Model_Matrix.md mit Vergleichstabelle aktualisiert
 
 ---
 
@@ -743,6 +1015,8 @@ git push origin main --tags
 
 | Version | Date | Changes |
 |---------|------|---------|
+| v1.2.0 | 2025-12-09 | ChatGPT Review Fixes: force_global_backend/status Konsistenz, sync/async getrennt, Abort-Kriterien auf Gruppe B, Fail Loud präzisiert, 72B als optional, /api/health Response-Format |
+| v1.1.0 | 2025-12-09 | Gruppe B überarbeitet: BE-1/2/3 als Pflicht, force_global_backend, Safety Checks, kein Auto-Detect, Load-Time Metrik, 4-Schritt Workflow |
 | v1.0.0 | 2025-12-09 | Initial specification |
 
 ---

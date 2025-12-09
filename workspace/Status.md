@@ -1,8 +1,8 @@
 # Gepetto OS – Status Overview
 
-**Version:** v4.0.0  
+**Version:** v4.1.0  
 **Date:** 2025-12-09  
-**Focus:** Phase 2.3 IN PROGRESS (Local LLM UX & Performance)
+**Focus:** Phase 2.3.1 COMPLETE (UI/UX) – Phase 2.3.2 (Backend) optional
 
 ---
 
@@ -32,32 +32,32 @@ Gepetto OS besteht aus drei Schichten:
 
 3. **Local Intelligence Layer (Spark)**  
    LLM-Ausführung, Router, UI, direkte Browser-Interaktion  
-   🟢 Status: Operational (Phase 2.2 COMPLETE)
+   🟢 Status: Operational (Phase 2.3.1 COMPLETE)
 
 ---
 
 ## 3. Current Phase Status
 
-### Phase 2.3 – Local LLM UX & Performance 🔄 IN PROGRESS
+### Phase 2.3.1 – Local LLM UX ✅ COMPLETE
 
-**Spec:** `workspace/Phase2.3_TechSpec.md` (v1.0.0)  
-**Branch:** `feature/wp2.3-local-ux-perf`  
-**Prerequisite:** Phase 2.2 complete ✅
+**Tag:** `v2.3.1`  
+**Spec:** `workspace/Phase2.3_TechSpec.md`
 
-**Work Packages:**
+| WP | Status |
+|----|--------|
+| UI-1: Engine-Auswahl & Model-Labels | ✅ |
+| UI-2: Enter = senden, Shift+Enter = Zeile | ✅ |
+| UI-3: Token & Zeit-Anzeige | ✅ |
+| UI-4: Copy-Button | ✅ |
 
-| Group | WP | Status |
-|-------|-----|--------|
-| A (UI) | UI-1: Engine-Auswahl & Model-Labels | ⏳ |
-| A (UI) | UI-2: Eingabeverhalten & Shortcuts | ⏳ |
-| A (UI) | UI-3: Token & Zeit-Anzeige | ⏳ |
-| A (UI) | UI-4: Copy-Button | ⏳ |
-| B (BE) | BE-1: TensorRT-LLM Client (Experiment) | ⏳ |
-| B (BE) | BE-2: Benchmark & Modellauswahl | ⏳ |
-| B (BE) | BE-3: Backend-Switch & Rollback | ⏳ |
-| C (Opt) | LOG-1: Simple Log-Rotation | ⏳ |
+### Phase 2.3.2 – Backend Experiment (Optional)
 
-**Priorities:** Gruppe A first (sofort spürbar), Gruppe B as controlled experiment.
+| WP | Status |
+|----|--------|
+| BE-1: TensorRT-LLM Client | ⏳ Deferred |
+| BE-2: Benchmark & Modellauswahl | ⏳ Deferred |
+| BE-3: Backend-Switch & Rollback | ⏳ Deferred |
+| LOG-1: Simple Log-Rotation | ⏳ Deferred |
 
 ---
 
@@ -75,8 +75,8 @@ Gepetto OS besteht aus drei Schichten:
 | Gateway            | v1.11.5 | 🟢 Stable          |
 | CORDIS DB          | v2.1.0  | 🟢 Operational     |
 | WorkerBee Core     | v1.0.0  | 🟢 Stable          |
-| Local Router       | v1.2.1  | 🟢 Operational (Phase 2.2 complete) |
-| Local UI           | v1.1.0  | 🟢 Operational     |
+| Local Router       | v1.2.1  | 🟢 Operational     |
+| Local UI           | v1.2.0  | 🟢 Operational (Phase 2.3.1) |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) |
 
 ---
@@ -95,7 +95,8 @@ Gepetto OS besteht aus drei Schichten:
 | Phase | Focus | Status |
 |-------|-------|--------|
 | 2.2 | Backend Orchestration | ✅ Complete |
-| 2.3 | Local LLM UX & Performance | 🔄 Current |
+| 2.3.1 | Local LLM UX | ✅ Complete |
+| 2.3.2 | Backend Experiment (TensorRT-LLM) | ⏳ Optional |
 | 3 | Epoptis (Observability) | Planned |
 
 ---
