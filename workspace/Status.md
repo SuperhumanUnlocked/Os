@@ -1,8 +1,8 @@
 # Gepetto OS – Status Overview
 
-**Version:** v3.5.0  
-**Date:** 2025-12-08  
-**Focus:** Phase 2.1.b (Engine Stabilization & Backend Preparation)
+**Version:** v3.6.0  
+**Date:** 2025-12-09  
+**Focus:** Phase 2.2 (Backend Orchestration) - Steps 2.2-2.4 COMPLETE
 
 ---
 
@@ -92,12 +92,42 @@ Benchmark script updated to consume new telemetry schema with backward compatibi
 **Strategische Änderung:**
 > SG-Lang wurde erfolgreich auf der Spark validiert (Docker, CUDA 13, DeepSeek-R1-Distill-32B), aber aufgrund von Memory-Constraints (~100 GB) und Single-User-Optimierung **geparkt**. Fokus liegt nun auf Ollama-Stabilisierung mit generischer Backend-Abstraktion für spätere Erweiterung.
 
-### Phase 2.2 – Backend Orchestration (Planned)
+### Phase 2.2 – Backend Orchestration 🟢 FUNCTIONAL COMPLETE
 
-**Spec:** `workspace/WP-2.2-Spec.md` (v1.0.0)
+**Spec:** `workspace/WP-2.2-Spec.md` (v1.1.0)
 
-**Scope:**
-- `backends.yaml` Registry
+**Status:** Core implementation complete (2025-12-09)
+
+**Completed Work Packages:**
+- WP-2.2-1: Config Refactor (`backends.yaml`, `engines.yaml` v2.2) ✅ COMPLETE
+- WP-2.2-2: BackendRegistry Implementation ✅ COMPLETE
+- WP-2.2-3: `/api/capabilities` Endpoint ✅ COMPLETE
+- WP-2.2-4: Failover Logic (Engine-to-Engine) ✅ COMPLETE
+- WP-2.2 Steps 2.2-2.4: Core Endpoint Migration ✅ COMPLETE
+
+**Implementation Summary:**
+- All core endpoints migrated to BackendRegistry:
+  - `/api/health`: Registry-based backend status
+  - `/api/models`: Registry-based engine listing with health checks
+  - `/api/chat`: Registry-based with engine-to-engine failover support
+  - `/api/capabilities`: Aggregated system status
+- Backend-neutral architecture via `BackendClient` protocol
+- `OllamaClient` implementing full protocol
+- Health status: `healthy`, `degraded`, `unhealthy` with TTL caching
+- Response fields: `engine_used`, `fallback_triggered`, `backend`, `backend_type`
+- UI fixed to show correct model count (6 engines available)
+
+**Deferred to Later Phases:**
+- WP-2.2-5: Telemetry JSONL Logging → Deferred to Phase 2.5 (Epoptis Integration)
+  - Rationale: Telemetry already in API responses, file logging not critical until Epoptis
+- Code Cleanup (remove `OllamaAdapter`, simplify `EngineConfig`) → Optional cleanup
+
+**Architecture After 2.2:**
+```
+Router → BackendRegistry → BackendClient Protocol → OllamaClient → Ollama
+         ↓                                           ↓
+         backends.yaml                               engines.yaml v2.2
+```
 - `BackendRegistry` class
 - Health Monitoring (up/degraded/down)
 - `/api/capabilities` Endpoint
@@ -114,7 +144,7 @@ Benchmark script updated to consume new telemetry schema with backward compatibi
 | Gateway            | v1.11.5 | 🟢 Stable          |
 | CORDIS DB          | v2.1.0  | 🟢 Operational     |
 | WorkerBee Core     | v1.0.0  | 🟢 Stable          |
-| Local Router       | v1.1.0  | 🟢 Operational (6 engines) |
+| Local Router       | v1.2.0  | 🟢 Operational (BackendRegistry) |
 | Local UI           | v1.1.0  | 🟢 Operational     |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) |
 | SG-Lang            | -       | 🔵 Validated & Parked |
@@ -221,18 +251,24 @@ Benchmark script updated to consume new telemetry schema with backward compatibi
 
 **Phase 2.1.a+ – Router + UI + 6 Engines:** ✅ COMPLETE (2025-12-07)
 
-**Phase 2.1.b – Engine Stabilization (~3 days):**
+**Phase 2.1.b – Engine Stabilization:** ✅ COMPLETE (2025-12-08)
 - WP-2.1b-1: Engine Matrix Documentation ✅ COMPLETE (2025-12-07)
 - WP-2.1b-2: Performance Profiling ✅ COMPLETE (2025-12-08)
 - WP-2.1b-3: Telemetry Extension ✅ COMPLETE (2025-12-08)
 - WP-2.1b-4: Backend Abstraction Design ✅ COMPLETE (Implementation → 2.2)
 
-**Phase 2.2 – Backend Orchestration (~4-5 days):**
-- WP-2.2-1: Config Refactor (backends.yaml)
-- WP-2.2-2: BackendRegistry Implementation
-- WP-2.2-3: Capabilities Endpoint
-- WP-2.2-4: Failover Logic (Ollama-only initially)
-- WP-2.2-5: Telemetry Logging
+**Phase 2.2 – Backend Orchestration:** 🟢 FUNCTIONAL COMPLETE (2025-12-09)
+- WP-2.2-1: Config Refactor ✅ COMPLETE
+- WP-2.2-2: BackendRegistry Implementation ✅ COMPLETE
+- WP-2.2-3: Capabilities Endpoint ✅ COMPLETE
+- WP-2.2-4: Failover Logic ✅ COMPLETE
+- WP-2.2 Steps 2.2-2.4: Core Endpoints ✅ COMPLETE
+- WP-2.2-5: Telemetry Logging → Deferred to Phase 2.5
+
+**Phase 2.3+ – Future Work:**
+- UI Refinements
+- Performance Optimizations
+- Optional Code Cleanup
 
 ---
 
@@ -275,5 +311,5 @@ Benchmark script updated to consume new telemetry schema with backward compatibi
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-08  
-**Next Review:** After Phase 2.1.b completion
+**Last Updated:** 2025-12-09  
+**Next Review:** After Phase 2.3 planning

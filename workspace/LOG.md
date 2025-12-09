@@ -1347,3 +1347,82 @@ Continuation of Phase 2.1 Local Intelligence Layer. Router backend deployment on
 
 ### Tag
 `v3.1.0-phase2.1a-complete`
+
+---
+
+## Session 2025-12-09: Phase 2.2 Core Endpoints Migration Complete
+
+### Context
+Phase 2.2 Backend Orchestration - Migration of core endpoints from direct Ollama calls to BackendRegistry architecture. Establishes backend-neutral foundation for future multi-backend support.
+
+### Achievements
+
+1. **BackendRegistry Implementation:**
+   - `BackendClient` protocol for backend abstraction
+   - `OllamaClient` implementing full protocol
+   - Health status: `healthy`, `degraded`, `unhealthy` with TTL caching (30s)
+   - Engine-to-engine failover support
+   - Config files: `backends.yaml` (backends), `engines.yaml` v2.2 (engines)
+
+2. **Core Endpoints Migrated:**
+   - `/api/health`: Registry-based backend status
+   - `/api/models`: Registry-based engine listing with health checks
+   - `/api/chat`: Registry-based with failover support
+   - `/api/capabilities`: Aggregated system status (already implemented)
+
+3. **New Response Fields:**
+   - `engine_used`: Actual engine used (may differ if failover)
+   - `fallback_triggered`: Boolean indicating failover occurred
+   - `backend`: Backend ID (e.g., "spark_ollama")
+   - `backend_type`: Backend type (e.g., "ollama")
+
+4. **UI Fix:**
+   - `checkHealth()` now uses `/api/models` instead of `/api/health`
+   - Correctly counts available engines (shows "6 models online")
+   - Fixed "0 models online" bug
+
+### Test Results
+| Endpoint | Status | Notes |
+|----------|--------|-------|
+| /api/health | ✅ | Returns healthy with backend latency |
+| /api/models | ✅ | All 6 engines show available: true |
+| /api/chat (non-streaming) | ✅ | Response includes engine_used, fallback_triggered |
+| /api/chat (streaming) | ✅ | Streaming works with telemetry |
+| /api/capabilities | ✅ | Aggregated backend + engine status |
+| UI | ✅ | Shows "6 models online", chat functional |
+
+### Architecture After Phase 2.2
+```
+Router → BackendRegistry → BackendClient Protocol → OllamaClient → Ollama
+         ↓                                           ↓
+         backends.yaml                               engines.yaml v2.2
+```
+
+### Files Changed
+- `D:\ai\spark\router\app\main.py` (endpoints migrated to registry)
+- `D:\ai\spark\router\app\core\registry.py` (BackendRegistry implementation)
+- `D:\ai\spark\router\app\core\protocols.py` (BackendClient protocol)
+- `D:\ai\spark\router\app\adapters\ollama_client.py` (OllamaClient)
+- `D:\ai\spark\router\app\config\backends.yaml` (NEW - backend definitions)
+- `D:\ai\spark\router\app\config\engines.yaml` (v2.2 format)
+- `D:\ai\spark\ui\index.html` (checkHealth() fix)
+- `D:\ai\workspace\Status.md` (v3.6.0 - Phase 2.2 functional complete)
+- `D:\ai\workspace\LOG.md` (this entry)
+
+### Work Packages Completed
+- WP-2.2-1: Config Refactor (backends.yaml, engines.yaml v2.2) ✅
+- WP-2.2-2: BackendRegistry Implementation ✅
+- WP-2.2-3: Capabilities Endpoint ✅
+- WP-2.2-4: Failover Logic (Engine-to-Engine) ✅
+- WP-2.2 Steps 2.2-2.4: Core Endpoint Migration ✅
+
+### Deferred
+- WP-2.2-5: Telemetry JSONL Logging → Deferred to Phase 2.5
+  - Rationale: Telemetry already in API responses, file logging not critical until Epoptis
+- Code Cleanup: Remove `OllamaAdapter`, simplify `EngineConfig` → Optional
+
+### Status
+**🎉 PHASE 2.2: FUNCTIONAL COMPLETE**
+
+### Tag
+`v1.2.0-phase2.2-core-complete`
