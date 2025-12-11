@@ -1,7 +1,7 @@
 # Spark Model Matrix
 
-**Version:** v1.2.0  
-**Date:** 2025-12-08  
+**Version:** v1.4.0  
+**Date:** 2025-12-10  
 **Hardware:** DGX Spark (128 GB unified LPDDR5x memory)
 
 ---
@@ -198,10 +198,175 @@ Preset: architecture
 
 ---
 
-## 7. Changelog
+## 7. TensorRT-LLM Experiment (Phase 2.3.2)
+
+**Status:** ✅ COMPLETE (Result: autodeploy BF16 not viable on Spark/GB10)  
+**Start:** 2025-12-10  
+**End:** 2025-12-10  
+**Branch:** `feature/wp2.3.2-backend-experiment` (retired, no merge)
+
+### 7.1 Ziel
+
+Beantwortung der Frage: "Lohnt sich TensorRT-LLM als zweites Backend neben Ollama?"
+
+### 7.2 Infrastruktur
+
+| Element | Pfad | Status |
+|---------|------|--------|
+| Ollama Models | `/usr/share/ollama/.ollama/models/` | ✅ Systemweit |
+| TensorRT Models | `/usr/share/tensor/models/` | ✅ Angelegt |
+| TensorRT Engines | `/usr/share/tensor/models/engines/` | ⏳ Wird erstellt |
+| Docker Image | `nvcr.io/nvidia/tensorrt-llm/release:spark-single-gpu-dev` | ✅ |
+| HF CLI | `pipx install huggingface_hub[cli]` → `hf` | ✅ |
+
+### 7.3 Geplante Builds
+
+| Modell | Params | Quell-Pfad | Engine-Name | Input | Output | Priorität |
+|--------|--------|------------|-------------|-------|--------|----------|
+| Qwen2.5-32B-Instruct | 32B | `/models/qwen2.5-32b` | `qwen2.5-32b-fp16-b1-l16k-o8k` | 16384 | 8192 | **Hero (Phase 2.3)** |
+| Qwen2.5-7B-Instruct | 7B | `/models/qwen2.5-7b` | `qwen2.5-7b-fp16-b1-l16k-o8k` | 16384 | 8192 | Fallback |
+| DeepSeek-Coder-V2-16B | 16B | `/models/deepseek-coder-16b` | `deepseek-coder-16b-fp16-b1-l16k-o8k` | 16384 | 8192 | Optional (Worker) |
+| Qwen2.5-72B-Instruct | 72B | `/models/qwen2.5-72b` | `qwen2.5-72b-fp16-b1-l32k-o8k` | 32768 | 8192 | Architect (Future) |
+
+### 7.4 Build-Parameter (Standard-Profil)
+
+| Parameter | Wert | Begründung |
+|-----------|------|------------|
+| `--gemm_plugin` | float16 | Standard für Spark / Blackwell |
+| `--max_batch_size` | 1 | Single-User, kein Batching nötig |
+| `--max_input_len` | 16384 | Thinker-Profil (Architect: 32768) |
+| `--max_output_len` | 8192 | Ausreichend für lange Antworten |
+
+> **Hinweis:** Für spezialisierte Coder-Engines kann `max_output_len` später auf 12k–16k erhöht werden, falls große Refactors (1000+ Zeilen) nötig sind.
+
+#### Build-Befehl (Hero 32B)
+
+```bash
+# Im Container:
+trtllm-build \
+  --checkpoint_dir /models/qwen2.5-32b \
+  --output_dir /models/engines/qwen2.5-32b-fp16-b1-l16k-o8k \
+  --gemm_plugin float16 \
+  --max_batch_size 1 \
+  --max_input_len 16384 \
+  --max_output_len 8192
+```
+
+**Hinweis:** Möglicherweise ist ein Konvertierungsschritt (HuggingFace → TRT-LLM Checkpoint) vorgeschaltet. Wird im Container exploriert.
+
+#### Container-Start
+
+```bash
+docker run --rm -it --gpus all \
+  --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 \
+  -v /usr/share/tensor/models:/models \
+  nvcr.io/nvidia/tensorrt-llm/release:spark-single-gpu-dev \
+  bash
+```
+
+#### Serve-Befehl (nach erfolgreichem Build)
+
+```bash
+trtllm-serve serve /models/engines/qwen2.5-32b-fp16-b1-l16k-o8k \
+  --host 0.0.0.0 \
+  --port 8000
+```
+
+### 7.5 Build-Status
+
+| Modell | Download | Convert | Build | Serve | Status |
+|--------|----------|---------|-------|-------|--------|
+| Qwen2.5-32B | ✅ 62GB | ⚠️ skipped* | ❌ skipped | ⚠️ autodeploy | **Aborted (autodeploy only)** |
+
+| Qwen2.5-7B | ❌ | - | - | - | Deferred |
+| DeepSeek-Coder-16B | ❌ | - | - | - | Deferred |
+| Qwen2.5-72B | ❌ | - | - | - | Future (Phase 3) |
+
+> *No official Spark converter for Qwen2.5-32B FP16/FP8 exists; autodeploy fallback used.
+
+### 7.6 Checkpoints
+
+| # | Checkpoint | Status | Ergebnis |
+|---|------------|--------|----------|
+| 1 | TensorRT-LLM Container läuft | ✅ | Image funktioniert auf Spark |
+| 2 | Server antwortet direkt | ✅ | 0.5B Testmodell OK |
+| 3 | Router Health-Integration | ✅ | spark_tensor backend healthy |
+| 4 | Chat durch Router | ✅ | 73ms E2E (0.5B) |
+| 5 | PyTorch-Serve 32B | ❌ | **OOM bei 98% Load** |
+| 6 | TensorRT Engine Build | ❌ | Skipped – unsupported model build path |
+| 7 | Benchmark Ollama vs TensorRT | ✅ | autodeploy tested (BF16 → -69%, +247% VRAM) |
+
+### 7.7 PyTorch-Serve Ergebnis
+
+**Modell:** Qwen2.5-32B-Instruct (FP16 unquantisiert)  
+**Speicherbedarf:** ~64GB + PyTorch Overhead  
+**Verfügbar:** 116GB frei  
+**Ergebnis:** OOM Kill bei 98% Model Load  
+**Fazit:** FP16 unquantisiert für 32B nicht machbar auf Spark
+
+### 7.8 Benchmark-Ergebnisse
+
+| Modell | Backend | Cold Start | First Token | Tokens/s | VRAM | Stabilität |
+|--------|---------|------------|-------------|----------|------|------------|
+| Qwen2.5-32B | Ollama GGUF Q4_K_M | 44s | ~28s | **11.7** | **~19GB** | Stable (Baseline, quantized) |
+| Qwen2.5-32B | PyTorch-Serve | - | - | - | - | ❌ OOM |
+| Qwen2.5-32B | TensorRT autodeploy (BF16) | - | ~33s | **3.6** | **~66GB** | ⚠️ GB10 Warning |
+
+> **Note:** Comparison is technically unfair – Ollama uses Q4_K_M quantization (~4-bit) while TensorRT autodeploy runs BF16 (~16-bit). Despite this advantage, TensorRT still underperforms.
+
+### 7.9 Vergleich: Ollama vs TensorRT (32B Hero)
+
+| Metrik | Ollama Baseline | TensorRT Target | TensorRT Actual | Delta | Pass? |
+|--------|-----------------|-----------------|-----------------|-------|-------|
+| Tokens/s | 11.7 | >14 (+20%) | **3.6** | **-69%** | ❌ FAIL |
+| First Token | ~28s | <22s (-20%) | ~33s | +18% | ❌ FAIL |
+| VRAM | ~19GB | <22GB | **~66GB** | **+247%** | ❌ FAIL |
+| Stabilität | Stable | Stable | ⚠️ GB10 Warning | - | ❌ FAIL |
+
+**Pass-Kriterium:** ≥20% Verbesserung in Tokens/s ODER First Token, ohne VRAM-Explosion
+
+### 7.10 Abort-Kriterien
+
+- Build scheitert nach 4h netto Debugging
+- Wiederholte Crashes oder Deadlocks
+- ARM64 / Blackwell Kompatibilitätsprobleme
+- Keine messbare Verbesserung vs Ollama
+
+### 7.11 Ergebnis
+
+**Datum:** 2025-12-10
+
+**Zusammenfassung:**  
+TensorRT-LLM `_autodeploy` (BF16) ist nicht praktikabel für Qwen2.5-32B auf DGX Spark (GB10).  
+- Nutzt **PyTorch + flashinfer** (nicht echte TensorRT Engines)
+- Container zeigt Hardware-Warnung: *"GB10 may not yet be supported"*
+- Performt signifikant schlechter als Ollama GGUF Q4_K_M – trotz höherer Präzision (BF16 vs Q4)
+
+**Benchmark-Vergleich (Qwen2.5-32B):**
+
+| Backend | Tokens/s | VRAM | Verdict |
+|---------|----------|------|--------|
+| Ollama GGUF Q4_K_M | **11.7** | **~19 GB** | 🟢 Best Option |
+| TensorRT autodeploy (BF16) | **3.6** | **~66 GB** | 🔴 Not Viable |
+
+**Empfehlung:**  
+- [ ] TensorRT als zweites Backend aktiv vorhalten  
+- [x] **TensorRT im Code lassen, aber deaktiviert (später revisit)**  
+- [ ] TensorRT komplett entfernen
+
+**Future Re-evaluation (Phase 3.x) wenn:**
+- NVIDIA offizielle Spark/GB10-optimierte Container released
+- Qwen3 NVFP4/FP8 Modelle Qwen2.5 im Gepetto Stack ersetzen
+- TensorRT-LLM GB10 Kernels unterstützt (FP8/INT8)
+
+---
+
+## 8. Changelog
 
 | Version | Date | Changes |
 |---------|------|---------|
+| v1.4.0 | 2025-12-10 | TensorRT Experiment closed. autodeploy tested; negative result documented. |
+| v1.3.0 | 2025-12-10 | Added TensorRT-LLM Experiment section (Phase 2.3.2) |
 | v1.2.0 | 2025-12-08 | Added performance benchmarks, use-case recommendations, fallback strategies |
 | v1.1.0 | 2025-12-07 | Added qwen2.5:32b and qwen2.5:72b-instruct, updated engine mapping |
 | v1.0.0 | 2025-12-07 | Initial matrix with 6 Ollama models |
@@ -209,5 +374,5 @@ Preset: architecture
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-08  
+**Last Updated:** 2025-12-10  
 **Related:** WP-2.1b-Spec.md, WP-2.2-Spec.md, `benchmark_results_2025-12-08.json`

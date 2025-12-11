@@ -1,9 +1,9 @@
 # WP-2.3 – Local LLM UX & Performance
 
-**Version:** v1.2.0  
-**Date:** 2025-12-09  
-**Status:** Active  
-**Branch:** `feature/wp2.3-local-ux-perf`  
+**Version:** v1.3.0  
+**Date:** 2025-12-10  
+**Status:** Complete (Experiment concluded: TensorRT non-viable on Spark/GB10)  
+**Branch:** `feature/wp2.3-local-ux-perf` (retired)  
 **Prerequisite:** Phase 2.2 complete (v2.2.5)
 
 ---
@@ -14,7 +14,7 @@
 
 **Scope:**
 - **Gruppe A (UI/UX):** Sofort spürbare Verbesserungen, backend-neutral — ✅ COMPLETE
-- **Gruppe B (Backend):** TensorRT-LLM Experiment mit dokumentierter Entscheidung — PFLICHT
+- **Gruppe B (Backend):** TensorRT-LLM Experiment mit dokumentierter Entscheidung — ✅ COMPLETE (Result: Not viable)
 - **Gruppe C (Optional):** Simple Log-Rotation
 
 **Prinzipien:**
@@ -754,31 +754,57 @@ curl http://127.0.0.1:8000/api/models | jq .
 
 #### 4.2.6 Dokumentierte Entscheidung (PFLICHT)
 
-Am Ende von BE-2 muss ein Abschnitt in der Spec stehen:
-
-```markdown
 ## Tensor-Experiment: Ergebnis
 
-**Datum:** 2025-12-XX
+**Datum:** 2025-12-10  
+**Hardware:** DGX Spark (GB10)  
+**Container:** nvcr.io/nvidia/tensorrt-llm/release:spark-single-gpu-dev (≈2 months old)
 
-**Zusammenfassung:**
-[TensorRT bringt X% Verbesserung / ist gleichwertig / ist langsamer]
+### Zusammenfassung
 
-**Empfehlung:**
-- [ ] TensorRT als zweites Backend aktiv vorhalten
-- [ ] TensorRT im Code lassen, aber deaktiviert (später revisit)
-- [ ] TensorRT komplett entfernen (nicht den Aufwand wert)
+TensorRT-LLM `_autodeploy` liefert keinen Vorteil auf DGX Spark.  
+Es nutzt **keine echten TensorRT-Engines**, sondern PyTorch + flashinfer.  
+Es zeigt eine deutliche Warnung: *"GB10 may not yet be supported."*
 
-**Begründung:**
-[2-3 Sätze basierend auf Benchmark-Daten]
-```
+### Benchmark (Qwen2.5-32B)
+
+| Metrik | Ollama (GGUF Q4_K_M) | TensorRT autodeploy (BF16) | Delta |
+|--------|------------------------|------------------------------|--------|
+| Tokens/s | **11.7** | **3.6** | -69% |
+| VRAM | **~19 GB** | **~66 GB** | +247% |
+| Completion 120 tokens | ~10s | ~33s | +230% |
+
+### Bewertung gegen Akzeptanzkriterien
+
+- ❌ ≥20% Performancegewinn → Gegenteil (-69%)  
+- ❌ VRAM neutral → massive Erhöhung  
+- ❌ Stabiler Betrieb → Container weist fehlende GB10-Unterstützung aus  
+
+### Entscheidung
+
+- [ ] TensorRT als aktives Backend einführen  
+- [x] **TensorRT Backend im Code behalten, aber deaktiviert (revisit in Phase 3.x)**  
+- [ ] TensorRT komplett entfernen  
+
+### Begründung
+
+Ollama mit GGUF-Quantisierung ist auf der Spark-Hardware derzeit erheblich effizienter als `_autodeploy` in BF16.  
+Der aktuelle TensorRT-LLM Spark-Container zeigt fehlende Optimierungen für GB10 und arbeitet ohne echten TRT-Build.
+
+### Future Re-evaluation (Phase 3.x)
+
+Revisit wenn:
+- FP8/INT8 RTX Blackwell Kernels veröffentlicht werden  
+- Offizielle NVIDIA-Unterstützung für GB10 erscheint  
+- Spark-optimierter TRT-LLM Container (>2026) verfügbar ist  
+- Qwen2.5-32B offiziell als TRT-Engine validiert ist
 
 #### 4.2.7 Deliverables
 
-- [ ] `benchmarks/wp2.3_ollama_YYYYMMDD.json`
-- [ ] `benchmarks/wp2.3_tensor_YYYYMMDD.json`
-- [ ] `Spark_Model_Matrix.md` aktualisiert mit Vergleichstabelle
-- [ ] Dokumentierte Entscheidung in dieser Spec
+- [x] `benchmarks/wp2.3_ollama_20251210.json` (Baseline aus Phase 2.2)
+- [x] `benchmarks/wp2.3_tensor_autodeploy_20251210.json` (experiment-only)
+- [x] `Spark_Model_Matrix.md` aktualisiert mit Vergleichstabelle
+- [x] Dokumentierte Entscheidung in dieser Spec (Section 4.2.6)
 
 ---
 
@@ -984,17 +1010,17 @@ git push origin main --tags
 - [x] Token & time visible per response
 - [x] Copy button functional
 
-### Gruppe B (Backend) — PFLICHT
-- [ ] BE-1: TensorClient implementiert, Safety Checks aktiv
-- [ ] BE-2: Benchmark durchgeführt, dokumentierte Entscheidung vorhanden
-- [ ] BE-3: Manueller Switch funktioniert, Rollback getestet
+### Gruppe B (Backend) — ✅ COMPLETE
+- [x] BE-1: TensorClient implementiert, Safety Checks aktiv
+- [x] BE-2: Benchmark durchgeführt, Entscheidung dokumentiert (Ollama bleibt)
+- [x] BE-3: Rollback verified (Tensor experiment removed, router returned to Ollama-only)
 
 ### Gruppe C (Optional)
-- [ ] Log rotation implementiert
+- [ ] Log rotation implementiert (deferred to Phase 3)
 
 ### End-Deliverable
-- [ ] Dokumentierte Empfehlung: TensorRT behalten / verwerfen
-- [ ] Spark_Model_Matrix.md mit Vergleichstabelle aktualisiert
+- [x] Dokumentierte Empfehlung: TensorRT deaktiviert behalten, revisit in Phase 3.x
+- [x] Spark_Model_Matrix.md mit Vergleichstabelle aktualisiert
 
 ---
 
@@ -1015,6 +1041,7 @@ git push origin main --tags
 
 | Version | Date | Changes |
 |---------|------|---------|
+| v1.3.0 | 2025-12-10 | Phase 2.3.2 complete. TensorRT autodeploy benchmarked (negative result). Backend remains in codebase as disabled experimental stub. |
 | v1.2.0 | 2025-12-09 | ChatGPT Review Fixes: force_global_backend/status Konsistenz, sync/async getrennt, Abort-Kriterien auf Gruppe B, Fail Loud präzisiert, 72B als optional, /api/health Response-Format |
 | v1.1.0 | 2025-12-09 | Gruppe B überarbeitet: BE-1/2/3 als Pflicht, force_global_backend, Safety Checks, kein Auto-Detect, Load-Time Metrik, 4-Schritt Workflow |
 | v1.0.0 | 2025-12-09 | Initial specification |
@@ -1024,4 +1051,4 @@ git push origin main --tags
 **Author:** Claude (Implementation)  
 **Design:** ChatGPT (Strategy)  
 **Owner:** Mirko Kubin  
-**Last Updated:** 2025-12-09
+**Last Updated:** 2025-12-10
