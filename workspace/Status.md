@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.5.0  
+**Version:** v4.6.0  
 **Date:** 2025-12-12  
-**Focus:** Phase 2.4 IN PROGRESS — Access Service (Filesystem Governance)
+**Focus:** Phase 2.4 + 2.5 SPECS APPROVED — System Services (Access + Git)
 
 ---
 
@@ -35,14 +35,14 @@ Gepetto OS besteht aus drei Schichten:
    🟢 Status: Stable (Phase 2.3 COMPLETE, Ollama-only)
 
 4. **System Services (NEU)**  
-   Access Service, Git Service (geplant)  
-   🟡 Status: In Development (Phase 2.4)
+   Access Service (Filesystem), Git Service (VCS)  
+   🟡 Status: Specs Approved, Implementation Pending
 
 ---
 
 ## 3. Current Phase Status
 
-### Phase 2.4 — Access Service 🟡 IN PROGRESS
+### Phase 2.4 — Access Service ✅ SPEC APPROVED
 
 **Spec:** `workspace/WP-2.4-Access-Service.md` (v0.5.0)  
 **Component:** `Gepetto.Services.Access`  
@@ -63,6 +63,31 @@ Gepetto OS besteht aus drei Schichten:
 - Session-basierte Lesebestätigung für externe KIs
 - Schreibbestätigung für alle Clients
 - IP-Whitelist für Spark-Zugriff
+
+---
+
+### Phase 2.5 — Git Service ✅ SPEC APPROVED
+
+**Spec:** `workspace/WP-2.5-Git-Service.md` (v0.3.0)  
+**Component:** `Gepetto.Services.Git`  
+**Path:** `Gepetto/services/git/`
+
+**Ziel:** Zentrale Governance-Schicht für alle Git-Operationen auf Whitelist-Repos. MCP (read-only) für Cloud-KIs, HTTP für Spark-LLMs.
+
+| WP | Scope | Status |
+|----|-------|--------|
+| GIT-1 | Core + Policy Engine + RepoState + Gates Config | ⏳ Pending |
+| GIT-2 | MCP Adapter (Read-Only) | ⏳ Pending |
+| GIT-3 | Pre-Approve Gates + Confirmation Flow | ⏳ Pending |
+| GIT-4 | HTTP Adapter + Spark Integration | ⏳ Pending |
+
+**Key Features:**
+- Logical Repo IDs (`ai`, `spark`) statt freier Pfade
+- **Externe KIs = Read-only** (status, log, diff – kein commit/push)
+- Pre-Approve Gates (Always-on: Dateigröße, Binaries, Forbidden Paths)
+- Approval Integrity via `staged_diff_hash`
+- Remote-State Contract (fetch/timeout/failure handling)
+- `--no-verify` als Standard (Gates + Human Review ersetzen Hooks)
 
 ---
 
@@ -112,7 +137,8 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | Local Router       | v2.3.2  | 🟢 Stable (Ollama-only) |
 | Local UI           | v1.2.0  | 🟢 Operational     |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) |
-| **Access Service** | v0.1.0  | 🟡 In Development  |
+| **Access Service** | v0.5.0  | 🟡 Spec Approved   |
+| **Git Service**    | v0.3.0  | 🟡 Spec Approved   |
 
 ---
 
@@ -123,6 +149,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | Token Estimation (±25% too rough) | Deferred to Phase 3 |
 | Builder Update (new Spark modules) | Deferred to Phase 3 |
 | Simple Log-Rotation | Deferred to Phase 3 |
+| Zentrale Network Config (network.yaml) | Deferred to Phase 3 |
 
 ---
 
@@ -133,10 +160,29 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | 2.2 | Backend Orchestration | ✅ Complete |
 | 2.3.1 | Local LLM UX | ✅ Complete |
 | 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
-| **2.4** | **Access Service (Filesystem Governance)** | 🟡 **In Progress** |
-| 2.5 | Git System Service | Planned |
-| 2.6 | UI Refactoring (Move + Access Integration) | Planned |
+| **2.4** | **Access Service (Filesystem Governance)** | ✅ **Spec Approved** |
+| **2.5** | **Git Service (VCS Governance)** | ✅ **Spec Approved** |
+| 2.6 | UI Refactoring (Move + Service Integration) | Planned |
 | 3 | Epoptis (Observability) | Planned |
+
+---
+
+## 7. Implementation Order (Empfehlung)
+
+**Reihenfolge für Phase 2.4 + 2.5:**
+
+| Step | WP | Begründung |
+|------|----|----|
+| 1 | ACCESS-1 | Core-Infrastruktur für beide Services ähnlich |
+| 2 | GIT-1 | Parallel entwickelbar, ähnliche Patterns |
+| 3 | ACCESS-2 | MCP Adapter für Claude-Integration |
+| 4 | ACCESS-3 | Confirmation Flow (Basis für Git) |
+| 5 | GIT-2 | MCP Adapter (read-only) |
+| 6 | GIT-3 | Gates + Confirmation (nutzt Patterns aus ACCESS-3) |
+| 7 | ACCESS-4 | HTTP für Spark |
+| 8 | GIT-4 | HTTP für Spark |
+
+**Alternativ:** ACCESS komplett fertig, dann GIT komplett.
 
 ---
 
