@@ -54,6 +54,13 @@ logging:
   # Log level (DEBUG, INFO, WARNING, ERROR)
   level: "INFO"
   
+  # Audit log settings
+  audit:
+    # Store absolute paths in audit log
+    # WARNING: Absolute paths may leak sensitive info in shared logs
+    # Only stored for non-external clients when enabled
+    store_absolute_paths: false
+  
   # Log rotation (future improvement)
   rotation:
     enabled: false

@@ -1,0 +1,346 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "File Operations Unit Tests"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.Services.Access"
+# FilePath: "Gepetto/services/access/tests/test_file_ops.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Unit tests for file_ops.py including path validation, truncation,
+#   and all read operations with limit enforcement.
+# Version: "0.1.0"
+# DocID: "a2b3c4d5e6f7889012345678901234ab"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.Services.Access"
+# DependsOn:
+#   - "pip:pytest@7.4.3"
+# ---
+
+"""
+Unit Tests for File Operations
+
+Tests cover:
+- Path validation and escape prevention
+- UTF-8 safe truncation
+- List directory
+- Read preview/tail/range with limits
+"""
+
+import pytest
+import tempfile
+import shutil
+import os
+from pathlib import Path
+
+# Import with flexible package/script handling
+try:
+    from ..file_ops import (
+        FileOperations,
+        ClientLimits,
+        FileOpResult,
+        resolve_and_validate_path,
+        truncate_to_bytes_safe,
+        PathValidationError
+    )
+except ImportError:
+    import sys
+    sys.path.insert(0, str(Path(__file__).parent.parent))
+    from file_ops import (
+        FileOperations,
+        ClientLimits,
+        FileOpResult,
+        resolve_and_validate_path,
+        truncate_to_bytes_safe,
+        PathValidationError
+    )
+
+
+class TestPathValidation:
+    """Test path validation and escape prevention"""
+    
+    def setup_method(self):
+        """Create temporary workspace"""
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        
+        # Create test structure
+        (self.workspace / "subdir").mkdir()
+        (self.workspace / "file.txt").write_text("test")
+    
+    def teardown_method(self):
+        """Cleanup temporary workspace"""
+        shutil.rmtree(self.temp_dir)
+    
+    def test_valid_path(self):
+        """Valid paths should resolve correctly"""
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace, "file.txt"
+        )
+        
+        assert abs_path.exists()
+        assert rel_path == "file.txt"
+    
+    def test_valid_subdirectory_path(self):
+        """Paths in subdirectories should work"""
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace, "subdir"
+        )
+        
+        assert abs_path.is_dir()
+        assert rel_path == "subdir"
+    
+    def test_parent_escape_attempt(self):
+        """Parent directory escape should be blocked"""
+        with pytest.raises(PathValidationError):
+            resolve_and_validate_path(self.workspace, "../etc/passwd")
+    
+    def test_absolute_path_attempt(self):
+        """Absolute paths should be blocked"""
+        with pytest.raises(PathValidationError):
+            resolve_and_validate_path(self.workspace, "/etc/passwd")
+    
+    @pytest.mark.skipif(
+        not hasattr(os, 'symlink'),
+        reason="Symlinks not supported"
+    )
+    def test_symlink_escape_attempt(self):
+        """Symlinks escaping workspace should be blocked"""
+        # Create symlink to outside workspace
+        outside_file = Path(tempfile.gettempdir()) / "outside.txt"
+        outside_file.write_text("outside")
+        
+        symlink = self.workspace / "escape_link"
+        try:
+            try:
+                symlink.symlink_to(outside_file)
+            except OSError as e:
+                # Windows requires admin rights for symlinks
+                if "required privilege" in str(e).lower() or "1314" in str(e):
+                    pytest.skip("Symlink creation requires admin rights on Windows")
+                raise
+            
+            with pytest.raises(PathValidationError):
+                resolve_and_validate_path(self.workspace, "escape_link")
+        finally:
+            if symlink.exists():
+                symlink.unlink()
+            if outside_file.exists():
+                outside_file.unlink()
+    
+    def test_normalized_slashes(self):
+        """Relative path should use forward slashes"""
+        (self.workspace / "a").mkdir()
+        (self.workspace / "a" / "b").mkdir()
+        
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace, "a/b"
+        )
+        
+        assert "\\" not in rel_path
+        assert rel_path == "a/b"
+
+
+class TestTruncation:
+    """Test UTF-8 safe byte truncation"""
+    
+    def test_no_truncation_needed(self):
+        """Content under limit should not be truncated"""
+        content = "Hello World"
+        result, truncated = truncate_to_bytes_safe(content, 100)
+        
+        assert result == content
+        assert truncated is False
+    
+    def test_ascii_truncation(self):
+        """ASCII content should truncate cleanly"""
+        content = "Hello World" * 10
+        result, truncated = truncate_to_bytes_safe(content, 50)
+        
+        assert len(result.encode('utf-8')) <= 50
+        assert truncated is True
+        assert result.startswith("Hello")
+    
+    def test_utf8_safe_truncation(self):
+        """Truncation should not break UTF-8 encoding"""
+        # Use multi-byte UTF-8 characters
+        content = "🔒" * 100  # Each emoji is 4 bytes
+        result, truncated = truncate_to_bytes_safe(content, 50)
+        
+        # Should not raise encoding errors
+        result.encode('utf-8')
+        
+        assert len(result.encode('utf-8')) <= 50
+        assert truncated is True
+    
+    def test_mixed_utf8_truncation(self):
+        """Mixed ASCII and UTF-8 should truncate safely"""
+        content = "Hello 🌍 World 🚀" * 20
+        result, truncated = truncate_to_bytes_safe(content, 100)
+        
+        # Should decode without errors
+        result.encode('utf-8')
+        
+        assert len(result.encode('utf-8')) <= 100
+        assert truncated is True
+
+
+class TestFileOperations:
+    """Test FileOperations class"""
+    
+    def setup_method(self):
+        """Create temporary workspace with test files"""
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations(self.workspace)
+        
+        # Create test files
+        self.test_file = self.workspace / "test.txt"
+        self.test_file.write_text("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n")
+        
+        self.large_file = self.workspace / "large.txt"
+        self.large_file.write_text("".join(f"Line {i}\n" for i in range(1, 101)))
+        
+        # Create subdirectory
+        (self.workspace / "subdir").mkdir()
+        (self.workspace / "subdir" / "nested.txt").write_text("Nested content")
+    
+    def teardown_method(self):
+        """Cleanup temporary workspace"""
+        shutil.rmtree(self.temp_dir)
+    
+    def test_list_directory_root(self):
+        """List root directory"""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        result = self.file_ops.list_directory(".", limits)
+        
+        assert result["path"] == "."
+        assert result["total_items"] == 3  # test.txt, large.txt, subdir
+        assert len(result["files"]) == 2
+        assert len(result["directories"]) == 1
+    
+    def test_list_directory_subdirectory(self):
+        """List subdirectory"""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        result = self.file_ops.list_directory("subdir", limits)
+        
+        assert result["path"] == "subdir"
+        assert len(result["files"]) == 1
+        assert result["files"][0]["name"] == "nested.txt"
+    
+    def test_list_nonexistent_directory(self):
+        """List nonexistent directory should raise error"""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        
+        with pytest.raises(FileNotFoundError):
+            self.file_ops.list_directory("nonexistent", limits)
+    
+    def test_read_preview_no_limit(self):
+        """Read preview without limits"""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        result = self.file_ops.read_preview("test.txt", lines=3, limits=limits)
+        
+        assert result.lines_returned == 3
+        assert result.total_lines == 5
+        assert result.truncated is True
+        assert "Line 1" in result.content
+        assert "Line 3" in result.content
+        assert "Line 4" not in result.content
+    
+    def test_read_preview_with_line_limit(self):
+        """Read preview with max_lines limit"""
+        limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
+        result = self.file_ops.read_preview("test.txt", lines=10, limits=limits)
+        
+        # Should enforce max_lines=2
+        assert result.lines_returned == 2
+        assert result.truncated is True
+        assert "Line 1" in result.content
+        assert "Line 2" in result.content
+        assert "Line 3" not in result.content
+    
+    def test_read_preview_with_byte_limit(self):
+        """Read preview with max_bytes limit"""
+        limits = ClientLimits(max_lines=100, max_bytes=20, allow_full_file=False)
+        result = self.file_ops.read_preview("test.txt", lines=10, limits=limits)
+        
+        # Should enforce max_bytes=20
+        assert len(result.content.encode('utf-8')) <= 20
+        assert result.truncated is True
+    
+    def test_read_tail_no_limit(self):
+        """Read tail without limits"""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        result = self.file_ops.read_tail("test.txt", lines=2, limits=limits)
+        
+        assert result.lines_returned == 2
+        assert result.total_lines == 5
+        assert result.truncated is True
+        assert "Line 4" in result.content
+        assert "Line 5" in result.content
+        assert "Line 1" not in result.content
+    
+    def test_read_tail_with_line_limit(self):
+        """Read tail with max_lines limit"""
+        limits = ClientLimits(max_lines=1, max_bytes=0, allow_full_file=False)
+        result = self.file_ops.read_tail("test.txt", lines=10, limits=limits)
+        
+        # Should enforce max_lines=1
+        assert result.lines_returned == 1
+        assert result.truncated is True
+        assert "Line 5" in result.content
+    
+    def test_read_range_valid(self):
+        """Read valid line range"""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        result = self.file_ops.read_range("test.txt", start=2, end=4, limits=limits)
+        
+        assert result.lines_returned == 3  # Lines 2, 3, 4
+        assert "Line 2" in result.content
+        assert "Line 4" in result.content
+        assert "Line 1" not in result.content
+        assert "Line 5" not in result.content
+    
+    def test_read_range_with_limit(self):
+        """Read range with max_lines limit"""
+        limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
+        result = self.file_ops.read_range("test.txt", start=1, end=10, limits=limits)
+        
+        # Should enforce max_lines=2
+        assert result.lines_returned == 2
+        assert result.truncated is True
+    
+    def test_read_range_invalid(self):
+        """Invalid line range should raise error"""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        
+        with pytest.raises(ValueError):
+            self.file_ops.read_range("test.txt", start=0, end=5, limits=limits)
+        
+        with pytest.raises(ValueError):
+            self.file_ops.read_range("test.txt", start=5, end=2, limits=limits)
+    
+    def test_read_nonexistent_file(self):
+        """Reading nonexistent file should raise error"""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        
+        with pytest.raises(FileNotFoundError):
+            self.file_ops.read_preview("nonexistent.txt", lines=10, limits=limits)
+    
+    def test_truncation_marker(self):
+        """Truncation marker should be generated correctly"""
+        limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
+        result = self.file_ops.read_preview("large.txt", lines=10, limits=limits)
+        
+        assert result.truncated is True
+        assert result.truncation_marker is not None
+        assert "more lines" in result.truncation_marker
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

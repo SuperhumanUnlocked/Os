@@ -58,10 +58,12 @@ try:
     from .session_manager import SessionManager
     from .policy_engine import PolicyEngine
     from .stores.in_memory_store import InMemorySessionStore
+    from .file_ops import FileOperations
 except ImportError:
     from session_manager import SessionManager
     from policy_engine import PolicyEngine
     from stores.in_memory_store import InMemorySessionStore
+    from file_ops import FileOperations
 
 
 class AccessService:
@@ -98,6 +100,17 @@ class AccessService:
             self.clients_config['clients'],
             self.workspace_root
         )
+        
+        # Initialize file operations (ACCESS-2)
+        from pathlib import Path
+        self.file_ops = FileOperations(Path(self.workspace_root))
+        
+        # Store raw config for adapters (ACCESS-2)
+        self.config = type('Config', (), {
+            'clients': self.clients_config['clients'],
+            'zones': self.zones_config['zones'],
+            'raw': self.service_config
+        })()
         
         # Audit log path
         self.audit_log_path = os.path.join(

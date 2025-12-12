@@ -20,6 +20,7 @@ DependsOn:
   - "pip:fastapi@0.104.1"
   - "pip:uvicorn@0.24.0"
   - "pip:pyyaml@6.0.1"
+  - "pip:fastmcp@2.14.0"
 ---
 
 # WP-2.4 – Access Service
