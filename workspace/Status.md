@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.6.0  
+**Version:** v4.7.0  
 **Date:** 2025-12-12  
-**Focus:** Phase 2.4 + 2.5 SPECS APPROVED — System Services (Access + Git)
+**Focus:** Phase 2.4 ACCESS-1 COMPLETE — System Services (Access + Git)
 
 ---
 
@@ -52,7 +52,7 @@ Gepetto OS besteht aus drei Schichten:
 
 | WP | Scope | Status |
 |----|-------|--------|
-| ACCESS-1 | Core + Policy Engine + Session Manager | ⏳ Pending |
+| ACCESS-1 | Core + Policy Engine + Session Manager | ✅ COMPLETE |
 | ACCESS-2 | MCP Adapter | ⏳ Pending |
 | ACCESS-3 | Confirmation Flow + CLI | ⏳ Pending |
 | ACCESS-4 | HTTP Adapter + Spark Integration | ⏳ Pending |
@@ -63,6 +63,13 @@ Gepetto OS besteht aus drei Schichten:
 - Session-basierte Lesebestätigung für externe KIs
 - Schreibbestätigung für alle Clients
 - IP-Whitelist für Spark-Zugriff
+
+**ACCESS-1 Milestone (2025-12-12):**
+- Core-Infrastruktur mit Session-Gate und Policy Engine
+- 40 Unit/Integration Tests (100% passing)
+- In-Memory Sessions, Zone-basierte Policies (10 Zones, 5 Clients)
+- Fixes während Implementation: YAML-Header Kommentierung, flexible Imports
+- Nächster Schritt: ACCESS-2 (MCP Adapter)
 
 ---
 
@@ -137,7 +144,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | Local Router       | v2.3.2  | 🟢 Stable (Ollama-only) |
 | Local UI           | v1.2.0  | 🟢 Operational     |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) |
-| **Access Service** | v0.5.0  | 🟡 Spec Approved   |
+| **Access Service** | v1.0.0  | 🟢 Core Ready (ACCESS-1) |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   |
 
 ---
@@ -160,7 +167,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | 2.2 | Backend Orchestration | ✅ Complete |
 | 2.3.1 | Local LLM UX | ✅ Complete |
 | 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
-| **2.4** | **Access Service (Filesystem Governance)** | ✅ **Spec Approved** |
+| **2.4** | **Access Service (Filesystem Governance)** | 🟡 **In Progress (ACCESS-1 done)** |
 | **2.5** | **Git Service (VCS Governance)** | ✅ **Spec Approved** |
 | 2.6 | UI Refactoring (Move + Service Integration) | Planned |
 | 3 | Epoptis (Observability) | Planned |

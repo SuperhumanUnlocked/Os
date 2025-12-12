@@ -1,0 +1,196 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Access Service Session Manager"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "Gepetto"
+# Component: "Gepetto.Services.Access.SessionManager"
+# FilePath: "Gepetto/services/access/session_manager.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Draft"
+# Summary: >
+#   Manages read sessions for external clients. Handles session creation,
+#   validation, timeout, and activity tracking. Works with any SessionStore implementation.
+# DocID: "acc1000003e5f6789012345678901234567890ab"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.Services.Access.SessionStore"
+# DependsOn: []
+# ---
+
+"""
+Session Manager for Access Service
+
+Purpose: Manages read sessions for external clients (Claude, ChatGPT)
+Dependencies: SessionStore interface for storage
+Session Lifecycle: create → active → timeout/terminate → expired
+Error Handling: Returns None on errors, logs issues
+
+Session Flow:
+1. External client requests read without session → session_required
+2. Admin approves session → session becomes active
+3. Subsequent reads refresh activity timestamp
+4. After timeout (default 4h) → session expires
+5. Next read requires new session approval
+"""
+
+from typing import Optional, Dict
+from datetime import datetime, timedelta
+import uuid
+
+# Support both package import and direct execution
+try:
+    from .stores.session_store import SessionStore, SessionData
+except ImportError:
+    from stores.session_store import SessionStore, SessionData
+
+
+class SessionManager:
+    """
+    Manages read sessions for external clients
+    
+    External clients (type=external) require active session for reads.
+    Local clients (type=local_remote, admin) do not require sessions.
+    """
+    
+    def __init__(self, store: SessionStore, timeout_minutes: int = 240):
+        """
+        Initialize session manager
+        
+        Args:
+            store: SessionStore implementation
+            timeout_minutes: Session timeout in minutes (default 4 hours)
+        """
+        self.store = store
+        self.timeout_delta = timedelta(minutes=timeout_minutes)
+    
+    def requires_session(self, client_type: str) -> bool:
+        """
+        Check if client type requires session for reads
+        
+        Args:
+            client_type: Client type ("external", "local_remote", "admin")
+            
+        Returns:
+            True if client requires session, False otherwise
+        """
+        return client_type == "external"
+    
+    def check_session(self, client_id: str) -> Optional[str]:
+        """
+        Check if client has active session
+        
+        Args:
+            client_id: Client identifier
+            
+        Returns:
+            Session ID if active, None if expired or missing
+        """
+        session = self.store.get(client_id)
+        
+        if not session:
+            return None
+        
+        # Check if expired
+        if session.expires_at < datetime.now():
+            session.status = "expired"
+            self.store.delete(client_id)
+            return None
+        
+        # Check status
+        if session.status != "active":
+            return None
+        
+        return session.session_id
+    
+    def create_session(self, client_id: str) -> str:
+        """
+        Create new session for client
+        
+        Args:
+            client_id: Client identifier
+            
+        Returns:
+            New session ID
+        """
+        session_id = f"sess_{uuid.uuid4().hex[:16]}"
+        now = datetime.now()
+        expires_at = now + self.timeout_delta
+        
+        session = SessionData(
+            session_id=session_id,
+            client_id=client_id,
+            started_at=now,
+            last_activity=now,
+            expires_at=expires_at,
+            status="active"
+        )
+        
+        self.store.set(client_id, session)
+        return session_id
+    
+    def refresh_session(self, client_id: str) -> bool:
+        """
+        Refresh session activity timestamp
+        
+        Called on each read to extend session lifetime.
+        
+        Args:
+            client_id: Client identifier
+            
+        Returns:
+            True if session refreshed, False if session not found
+        """
+        session = self.store.get(client_id)
+        
+        if not session or session.status != "active":
+            return False
+        
+        # Update activity and extend expiration
+        now = datetime.now()
+        session.last_activity = now
+        session.expires_at = now + self.timeout_delta
+        
+        self.store.set(client_id, session)
+        return True
+    
+    def terminate_session(self, client_id: str) -> bool:
+        """
+        Manually terminate session
+        
+        Args:
+            client_id: Client identifier
+            
+        Returns:
+            True if session terminated, False if not found
+        """
+        session = self.store.get(client_id)
+        
+        if not session:
+            return False
+        
+        session.status = "terminated"
+        self.store.delete(client_id)
+        return True
+    
+    def list_active_sessions(self) -> list[Dict]:
+        """
+        Get all active sessions
+        
+        Returns:
+            List of session dictionaries
+        """
+        sessions = self.store.list_active()
+        return [session.to_dict() for session in sessions]
+    
+    def cleanup_expired_sessions(self) -> int:
+        """
+        Remove expired sessions from store
+        
+        Returns:
+            Number of sessions cleaned up
+        """
+        return self.store.cleanup_expired(datetime.now())

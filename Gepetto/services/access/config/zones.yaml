@@ -1,0 +1,260 @@
+# Gepetto Access Service - Zone Definitions
+# Version: 1.0.0 (ACCESS-1)
+#
+# All paths are RELATIVE to workspace_root from service.yaml
+# Zones are matched by longest prefix match
+# Higher priority zones take precedence
+
+zones:
+  # ========================================
+  # Workspace (Specs, Status, Docs)
+  # ========================================
+  
+  - name: workspace_status
+    path_prefix: "workspace/Status.md"
+    description: "System status file - critical, high protection"
+    priority: 100
+    fallback_on_service_down: deny
+    
+    policies:
+      external:
+        read: allow           # Readable after session confirmation
+        write: deny           # Only admin can write status
+        append: deny
+      
+      local_remote:
+        read: allow
+        write: deny           # Spark LLMs cannot write status
+        append: deny
+      
+      admin:
+        read: allow
+        write: allow
+        append: allow
+
+  - name: workspace_logs
+    path_prefix: "workspace/LOG.md"
+    description: "Session log - append only for most clients"
+    priority: 90
+    fallback_on_service_down: allow_read_only
+    
+    policies:
+      external:
+        read: allow
+        write: deny
+        append: require_confirmation
+      
+      local_remote:
+        read: allow
+        write: deny
+        append: require_confirmation
+      
+      admin:
+        read: allow
+        write: allow
+        append: allow
+
+  - name: workspace_specs
+    path_prefix: "workspace/"
+    description: "Specifications and documentation"
+    priority: 50
+    fallback_on_service_down: allow_read_only
+    
+    policies:
+      external:
+        read: allow
+        write: require_confirmation
+        append: require_confirmation
+      
+      local_remote:
+        read: allow
+        write: require_confirmation
+        append: require_confirmation
+      
+      admin:
+        read: allow
+        write: allow
+        append: allow
+
+  # ========================================
+  # Spark Deployment Code
+  # ========================================
+  
+  - name: spark_router_code
+    path_prefix: "spark/router/app/"
+    description: "Production router code - highly protected"
+    priority: 100
+    fallback_on_service_down: deny
+    
+    policies:
+      external:
+        read: allow           # Code review allowed
+        write: deny           # External clients NEVER write production code
+        append: deny
+      
+      local_remote:
+        read: allow
+        write: require_confirmation  # Spark LLMs with confirmation
+        append: deny
+      
+      admin:
+        read: allow
+        write: allow
+        append: deny
+
+  - name: spark_ui
+    path_prefix: "spark/ui/"
+    description: "UI files - DEPRECATED after Phase 2.6 (move to Gepetto/ui/)"
+    priority: 90
+    fallback_on_service_down: deny
+    
+    policies:
+      external:
+        read: allow
+        write: deny
+        append: deny
+      
+      local_remote:
+        read: allow
+        write: require_confirmation
+        append: deny
+      
+      admin:
+        read: allow
+        write: allow
+        append: deny
+
+  # ========================================
+  # Gepetto UI (Phase 2.6 ready)
+  # ========================================
+  
+  - name: gepetto_ui
+    path_prefix: "Gepetto/ui/"
+    description: "Gepetto UI Dashboard (after Phase 2.6 move)"
+    priority: 90
+    fallback_on_service_down: deny
+    
+    policies:
+      external:
+        read: allow           # Code review allowed
+        write: deny           # External clients cannot modify UI code
+        append: deny
+      
+      local_remote:
+        read: allow
+        write: require_confirmation
+        append: deny
+      
+      admin:
+        read: allow
+        write: allow
+        append: deny
+
+  # ========================================
+  # Gepetto Services (Access Service)
+  # ========================================
+  
+  - name: access_service_config
+    path_prefix: "Gepetto/services/access/config/"
+    description: "Access Service configuration - admin only"
+    priority: 100
+    fallback_on_service_down: deny
+    
+    policies:
+      external:
+        read: deny            # External clients cannot see config
+        write: deny
+        append: deny
+      
+      local_remote:
+        read: deny            # Spark LLMs cannot see config
+        write: deny
+        append: deny
+      
+      admin:
+        read: allow
+        write: allow
+        append: deny
+
+  - name: access_service_data
+    path_prefix: "Gepetto/services/access/data/"
+    description: "Access Service runtime data (logs, sessions)"
+    priority: 100
+    fallback_on_service_down: deny
+    
+    policies:
+      external:
+        read: deny
+        write: deny
+        append: deny
+      
+      local_remote:
+        read: deny
+        write: deny
+        append: deny
+      
+      admin:
+        read: allow           # Admin can inspect logs
+        write: deny           # Logs are append-only
+        append: deny
+
+  - name: access_service_code
+    path_prefix: "Gepetto/services/access/"
+    description: "Access Service source code"
+    priority: 80
+    fallback_on_service_down: deny
+    
+    policies:
+      external:
+        read: allow           # Code review allowed
+        write: deny
+        append: deny
+      
+      local_remote:
+        read: allow
+        write: require_confirmation
+        append: deny
+      
+      admin:
+        read: allow
+        write: allow
+        append: deny
+
+  # ========================================
+  # Default (Catch-All)
+  # ========================================
+  
+  - name: default
+    path_prefix: ""
+    description: "Default policy for unlisted paths"
+    priority: 0
+    fallback_on_service_down: deny
+    
+    policies:
+      external:
+        read: require_confirmation  # Unknown paths require extra caution
+        write: deny
+        append: deny
+      
+      local_remote:
+        read: allow
+        write: require_confirmation
+        append: require_confirmation
+      
+      admin:
+        read: allow
+        write: allow
+        append: allow
+
+# ========================================
+# Policy Values
+# ========================================
+#
+# allow                 - Operation allowed immediately
+# deny                  - Operation denied
+# require_confirmation  - Operation requires manual confirmation
+#
+# Fallback Behaviors:
+# deny                  - All operations denied if service down
+# allow_read_only       - Reads allowed, writes denied if service down
+# allow                 - All operations allowed if service down (dangerous!)

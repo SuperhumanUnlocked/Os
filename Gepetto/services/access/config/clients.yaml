@@ -1,0 +1,117 @@
+# Gepetto Access Service - Client Definitions
+# Version: 1.0.0 (ACCESS-1)
+
+clients:
+  # ========================================
+  # External Clients (Cloud LLMs)
+  # ========================================
+  
+  claude_desktop:
+    type: external
+    description: "Claude via MCP (Anthropic)"
+    
+    # Output limits for external clients
+    limits:
+      max_lines: 150          # Primary limit for text output
+      max_bytes: 15000        # Hard ceiling (overrides max_lines)
+      allow_full_file: false  # Never return complete files
+    
+    # Confirmation requirements
+    confirmation:
+      read: auto              # Reads allowed after session confirmed
+      write: always           # Writes always require confirmation
+      append: always          # Appends always require confirmation
+    
+  chatgpt_desktop:
+    type: external
+    description: "ChatGPT via MCP (OpenAI)"
+    
+    limits:
+      max_lines: 180
+      max_bytes: 20000
+      allow_full_file: false
+    
+    confirmation:
+      read: auto
+      write: always
+      append: always
+
+  # ========================================
+  # Local Remote Clients (Spark LLMs)
+  # ========================================
+  
+  spark_llm:
+    type: local_remote
+    description: "Local LLMs on Spark via HTTP"
+    
+    # No limits for local clients
+    limits:
+      max_lines: 0            # 0 = unlimited
+      max_bytes: 0
+      allow_full_file: true
+    
+    confirmation:
+      read: auto              # Reads allowed without confirmation
+      write: require          # Writes require confirmation (zone-dependent)
+      append: auto            # Appends allowed for logs
+  
+  gepetto_router:
+    type: local_remote
+    description: "Gepetto Router on Spark"
+    
+    limits:
+      max_lines: 0
+      max_bytes: 0
+      allow_full_file: true
+    
+    confirmation:
+      read: auto
+      write: require
+      append: auto
+
+  # ========================================
+  # Admin Clients
+  # ========================================
+  
+  access_admin:
+    type: admin
+    description: "Access Admin CLI Tool"
+    
+    limits:
+      max_lines: 0
+      max_bytes: 0
+      allow_full_file: true
+    
+    confirmation:
+      read: auto              # Admin can read everything
+      write: auto             # Admin can write without confirmation
+      append: auto
+
+# ========================================
+# Client Type Definitions
+# ========================================
+
+client_types:
+  external:
+    description: "Cloud-based LLMs (Claude, ChatGPT)"
+    requires_session: true
+    default_trust_level: "low"
+  
+  local_remote:
+    description: "Local LLMs on Spark via HTTP"
+    requires_session: false
+    default_trust_level: "medium"
+  
+  admin:
+    description: "Administrative tools and users"
+    requires_session: false
+    default_trust_level: "high"
+
+# ========================================
+# Confirmation Values
+# ========================================
+# 
+# auto              - Operation executed immediately
+# always            - Always requires confirmation
+# require           - Requires confirmation based on zone policy
+# never             - Operation denied (not used in v1)

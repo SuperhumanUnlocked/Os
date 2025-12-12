@@ -1,0 +1,61 @@
+# Gepetto Access Service Configuration
+# Version: 1.0.0 (ACCESS-1)
+
+service:
+  name: "Gepetto Access Service"
+  version: "1.0.0"
+  description: "Central filesystem governance layer for Gepetto OS"
+
+workspace:
+  # Current workspace root (configurable via UI in Phase 2.6)
+  root: "D:\\ai"
+  
+  # Whitelist for UI workspace selection (Phase 2.6 ready)
+  allowed_roots:
+    - "D:\\ai"
+    - "D:\\ai\\Gepetto"
+    - "D:\\ai\\spark"
+  
+  # Note: Relative paths in zones.yaml are resolved against this root
+
+http:
+  # HTTP interface for Spark LLMs (Phase 2.4 - ACCESS-4)
+  enabled: false  # Will be enabled in ACCESS-4
+  host: "0.0.0.0"
+  port: 8100
+  
+  # IP whitelist for network access
+  allowed_ips:
+    - "127.0.0.1"      # Localhost
+    - "192.168.1.100"  # Spark IP (adjust to your network)
+
+mcp:
+  # MCP interface for Claude/ChatGPT (Phase 2.4 - ACCESS-2)
+  enabled: false  # Will be enabled in ACCESS-2
+  # MCP runs on localhost via stdio, no additional config needed
+
+sessions:
+  # Session timeout for external clients (in minutes)
+  timeout_minutes: 240  # 4 hours
+  
+  # Cleanup interval for expired sessions (in minutes)
+  cleanup_interval_minutes: 60
+
+confirmations:
+  # Default timeout for pending write requests (in minutes)
+  default_timeout_minutes: 60
+  
+  # Note: Confirmation Hub will be implemented in ACCESS-3
+
+logging:
+  # Audit log configuration
+  audit_log_path: "data/access_log.jsonl"
+  
+  # Log level (DEBUG, INFO, WARNING, ERROR)
+  level: "INFO"
+  
+  # Log rotation (future improvement)
+  rotation:
+    enabled: false
+    max_size_mb: 100
+    max_files: 5

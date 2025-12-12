@@ -1,0 +1,272 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Access Service Main Module"
+# DocType: "Code"
+# CodeType: "Service"
+# System: "Gepetto"
+# Component: "Gepetto.Services.Access.Core"
+# FilePath: "Gepetto/services/access/access_service.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Draft"
+# Summary: >
+#   Main access service module with request dispatch, config loading,
+#   session-gate logic, and audit logging. Orchestrates SessionManager and PolicyEngine.
+# DocID: "acc1000005e5f6789012345678901234567890ab"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.Services.Access.SessionManager"
+#   - "Gepetto.Services.Access.PolicyEngine"
+#   - "Gepetto.Services.Access.InMemoryStore"
+# DependsOn:
+#   - "pip:pyyaml@6.0.1"
+# ---
+
+"""
+Access Service - Central Filesystem Governance
+
+Purpose: Request dispatch with session-gate and policy evaluation
+Dependencies: session_manager.py, policy_engine.py, config YAMLs
+Run: python access_service.py --test-config (for testing)
+Error Handling: Returns structured responses, logs all operations
+
+Request Flow:
+1. Client request arrives (client_id, action, path)
+2. Resolve client_id → client_type
+3. IF external + read: Check session (return session_required if missing)
+4. Evaluate policy via PolicyEngine
+5. Return decision: allow, deny, require_confirmation, session_required
+6. Log operation to audit log
+
+Example:
+  request("claude_desktop", "read", "workspace/Status.md")
+  → No session: {"status": "session_required", "session_id": "sess_abc"}
+  → With session: {"status": "allow", "content": "..."}
+"""
+
+import yaml
+import os
+import sys
+import json
+from datetime import datetime
+from typing import Dict, Optional, Tuple
+
+# Support both package import and direct execution
+try:
+    from .session_manager import SessionManager
+    from .policy_engine import PolicyEngine
+    from .stores.in_memory_store import InMemorySessionStore
+except ImportError:
+    from session_manager import SessionManager
+    from policy_engine import PolicyEngine
+    from stores.in_memory_store import InMemorySessionStore
+
+
+class AccessService:
+    """
+    Central Access Service orchestrator
+    """
+    
+    def __init__(self, config_dir: str = None):
+        """
+        Initialize Access Service
+        
+        Args:
+            config_dir: Path to config directory (default: ./config)
+        """
+        if config_dir is None:
+            config_dir = os.path.join(os.path.dirname(__file__), 'config')
+        
+        self.config_dir = config_dir
+        
+        # Load configuration
+        self.service_config = self._load_yaml('service.yaml')
+        self.clients_config = self._load_yaml('clients.yaml')
+        self.zones_config = self._load_yaml('zones.yaml')
+        
+        # Extract settings
+        self.workspace_root = self.service_config['workspace']['root']
+        session_timeout = self.service_config['sessions']['timeout_minutes']
+        
+        # Initialize components
+        self.session_store = InMemorySessionStore()
+        self.session_manager = SessionManager(self.session_store, session_timeout)
+        self.policy_engine = PolicyEngine(
+            self.zones_config['zones'],
+            self.clients_config['clients'],
+            self.workspace_root
+        )
+        
+        # Audit log path
+        self.audit_log_path = os.path.join(
+            os.path.dirname(__file__),
+            self.service_config['logging']['audit_log_path']
+        )
+        
+        # Ensure data directory exists
+        os.makedirs(os.path.dirname(self.audit_log_path), exist_ok=True)
+    
+    def _load_yaml(self, filename: str) -> Dict:
+        """Load YAML configuration file"""
+        path = os.path.join(self.config_dir, filename)
+        with open(path, 'r', encoding='utf-8') as f:
+            return yaml.safe_load(f)
+    
+    def handle_request(
+        self,
+        client_id: str,
+        action: str,
+        path: str
+    ) -> Tuple[str, Optional[Dict]]:
+        """
+        Handle access request with session-gate and policy evaluation
+        
+        Args:
+            client_id: Client identifier
+            action: Action type ("read", "write", "append")
+            path: Relative path from workspace_root
+            
+        Returns:
+            Tuple of (decision, metadata)
+            decision: "allow", "deny", "require_confirmation", "session_required"
+            metadata: Additional info (session_id, reason, etc.)
+        """
+        # Get client type
+        client = self.clients_config['clients'].get(client_id)
+        if not client:
+            self._log_request(client_id, action, path, "denied", "unknown_client")
+            return ("deny", {"reason": "Unknown client"})
+        
+        client_type = client['type']
+        
+        # Session-Gate: Check if external client requires session for read
+        if action == "read" and self.session_manager.requires_session(client_type):
+            session_id = self.session_manager.check_session(client_id)
+            
+            if not session_id:
+                # Create pending session
+                new_session_id = self.session_manager.create_session(client_id)
+                self._log_request(client_id, action, path, "session_required", new_session_id)
+                
+                return ("session_required", {
+                    "session_id": new_session_id,
+                    "message": "Read session required. Awaiting admin approval.",
+                    "client_id": client_id
+                })
+            
+            # Refresh session activity
+            self.session_manager.refresh_session(client_id)
+        
+        # Evaluate policy
+        decision = self.policy_engine.evaluate(client_id, action, path)
+        
+        # Log request
+        self._log_request(client_id, action, path, decision, None)
+        
+        # Return decision
+        if decision == "deny":
+            return ("deny", {"reason": "Policy denied access", "path": path, "action": action})
+        elif decision == "require_confirmation":
+            return ("require_confirmation", {
+                "message": f"{action.capitalize()} operation requires confirmation",
+                "path": path,
+                "action": action
+            })
+        else:
+            return ("allow", {"path": path, "action": action})
+    
+    def _log_request(
+        self,
+        client_id: str,
+        action: str,
+        path: str,
+        result: str,
+        metadata: Optional[str]
+    ) -> None:
+        """
+        Log request to audit log
+        
+        Args:
+            client_id: Client identifier
+            action: Action type
+            path: Requested path
+            result: Request result
+            metadata: Additional metadata (session_id, etc.)
+        """
+        log_entry = {
+            "timestamp": datetime.now().isoformat(),
+            "client_id": client_id,
+            "action": action,
+            "path": path,
+            "result": result
+        }
+        
+        if metadata:
+            log_entry["metadata"] = metadata
+        
+        # Append to JSONL log
+        try:
+            with open(self.audit_log_path, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(log_entry) + '\n')
+        except Exception as e:
+            print(f"ERROR: Failed to write audit log: {e}", file=sys.stderr)
+    
+    def get_workspace_root(self) -> str:
+        """Get current workspace root"""
+        return self.workspace_root
+    
+    def get_active_sessions(self) -> list:
+        """Get list of active sessions"""
+        return self.session_manager.list_active_sessions()
+    
+    def cleanup_expired_sessions(self) -> int:
+        """Clean up expired sessions"""
+        return self.session_manager.cleanup_expired_sessions()
+
+
+def test_config_loading():
+    """Test configuration loading"""
+    print("=== Access Service Config Test ===\n")
+    
+    try:
+        service = AccessService()
+        
+        print(f"✅ Service Config Loaded")
+        print(f"   Workspace Root: {service.workspace_root}")
+        print(f"   Session Timeout: {service.service_config['sessions']['timeout_minutes']} minutes")
+        
+        print(f"\n✅ Clients Loaded: {len(service.clients_config['clients'])} clients")
+        for client_id in service.clients_config['clients'].keys():
+            client = service.clients_config['clients'][client_id]
+            print(f"   - {client_id}: {client['type']}")
+        
+        print(f"\n✅ Zones Loaded: {len(service.zones_config['zones'])} zones")
+        for zone in service.zones_config['zones'][:5]:  # Show first 5
+            print(f"   - {zone['name']}: {zone['path_prefix'] or '(default)'}")
+        
+        print(f"\n✅ Policy Engine Initialized")
+        print(f"   Zone Count: {len(service.policy_engine.zones)}")
+        
+        print(f"\n✅ Session Manager Initialized")
+        print(f"   Store Type: {type(service.session_store).__name__}")
+        
+        print("\n=== All Config Tests Passed ===")
+        return True
+        
+    except Exception as e:
+        print(f"\n❌ Config Test Failed: {e}")
+        import traceback
+        traceback.print_exc()
+        return False
+
+
+if __name__ == "__main__":
+    # Test mode
+    if len(sys.argv) > 1 and sys.argv[1] == "--test-config":
+        success = test_config_loading()
+        sys.exit(0 if success else 1)
+    
+    print("Access Service (ACCESS-1)")
+    print("Usage: python access_service.py --test-config")
