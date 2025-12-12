@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.4.0  
-**Date:** 2025-12-10  
-**Focus:** Phase 2.3 COMPLETE — Ollama bleibt einziges lokales Backend
+**Version:** v4.5.0  
+**Date:** 2025-12-12  
+**Focus:** Phase 2.4 IN PROGRESS — Access Service (Filesystem Governance)
 
 ---
 
@@ -34,9 +34,37 @@ Gepetto OS besteht aus drei Schichten:
    LLM-Ausführung, Router, UI, direkte Browser-Interaktion  
    🟢 Status: Stable (Phase 2.3 COMPLETE, Ollama-only)
 
+4. **System Services (NEU)**  
+   Access Service, Git Service (geplant)  
+   🟡 Status: In Development (Phase 2.4)
+
 ---
 
 ## 3. Current Phase Status
+
+### Phase 2.4 — Access Service 🟡 IN PROGRESS
+
+**Spec:** `workspace/WP-2.4-Access-Service.md` (v0.5.0)  
+**Component:** `Gepetto.Services.Access`  
+**Path:** `Gepetto/services/access/`
+
+**Ziel:** Zentrale Governance-Schicht für alle Dateizugriffe auf den Workspace. MCP für Cloud-KIs (Claude, ChatGPT), HTTP für Spark-LLMs.
+
+| WP | Scope | Status |
+|----|-------|--------|
+| ACCESS-1 | Core + Policy Engine + Session Manager | ⏳ Pending |
+| ACCESS-2 | MCP Adapter | ⏳ Pending |
+| ACCESS-3 | Confirmation Flow + CLI | ⏳ Pending |
+| ACCESS-4 | HTTP Adapter + Spark Integration | ⏳ Pending |
+
+**Key Features:**
+- Variabler Workspace-Root (UI-ready)
+- Drei Client-Typen: `external`, `local_remote`, `admin`
+- Session-basierte Lesebestätigung für externe KIs
+- Schreibbestätigung für alle Clients
+- IP-Whitelist für Spark-Zugriff
+
+---
 
 ### Phase 2.3.1 — Local LLM UX ✅ COMPLETE
 
@@ -55,40 +83,15 @@ Gepetto OS besteht aus drei Schichten:
 ### Phase 2.3.2 — Backend Experiment (TensorRT-LLM) ✅ COMPLETE
 
 **Tag:** `v2.3.2`  
-**Branch Lifecycle:** `feature/wp2.3.2-backend-experiment` erstellt → deployed → getestet → **gelöscht** (no merge to main)
-
 **Ergebnis:** TensorRT-LLM auf DGX Spark (GB10) liefert **keine Performancevorteile gegenüber Ollama**.  
 Ollama bleibt das **einzige aktive lokale Backend**.
 
-| WP | Status |
-|----|--------|
-| BE-1: TensorRT-LLM Client | ✅ Implementiert (Code bleibt als disabled Stub) |
-| BE-2: Benchmark & Modellauswahl | ✅ Abgeschlossen — Ollama 3x schneller |
-| BE-3: Backend-Switch & Rollback | ✅ Nicht benötigt (Experiment negativ) |
-| LOG-1: Simple Log-Rotation | ⏳ Deferred to Phase 3 |
-
 **Benchmark-Ergebnis (Qwen2.5-32B):**
 
-| Metrik | Ollama (GGUF Q4_K_M) | TensorRT-LLM autodeploy (BF16) |
-|--------|----------------------|--------------------------------|
+| Metrik | Ollama (GGUF Q4_K_M) | TensorRT-LLM (BF16) |
+|--------|----------------------|---------------------|
 | Tokens/s | **11.7** | **3.6** |
 | VRAM | **~19 GB** | **~66 GB** |
-| First Token | ~28s | ~33s |
-| Stability | Stabil | Instabil (GB10-Warnung) |
-
-**Akzeptanzkriterien — Keines erfüllt:**
-- ❌ Kein ≥20% Performancegewinn (stattdessen -69%)
-- ❌ Deutlich höherer VRAM-Verbrauch (+247%)
-- ❌ Kein stabiler Engine-Betrieb auf GB10
-
-**Fazit:**  
-TensorRT-LLM auf Spark in der aktuellen Container-Generation (2 Monate alt) **nicht praktikabel**.  
-`spark_tensor` bleibt im Code als **disabled** Backend für spätere Experimente.
-
-**Future Work (Re-evaluate in Phase 3.x wenn):**
-- Neuer Spark-optimierter Container verfügbar
-- FP8-Kernel für GB10 released
-- Qwen2.5-32B Engine offiziell validiert auf Blackwell
 
 ---
 
@@ -109,6 +112,7 @@ TensorRT-LLM auf Spark in der aktuellen Container-Generation (2 Monate alt) **ni
 | Local Router       | v2.3.2  | 🟢 Stable (Ollama-only) |
 | Local UI           | v1.2.0  | 🟢 Operational     |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) |
+| **Access Service** | v0.1.0  | 🟡 In Development  |
 
 ---
 
@@ -128,10 +132,13 @@ TensorRT-LLM auf Spark in der aktuellen Container-Generation (2 Monate alt) **ni
 |-------|-------|--------|
 | 2.2 | Backend Orchestration | ✅ Complete |
 | 2.3.1 | Local LLM UX | ✅ Complete |
-| 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Result: Not viable) |
+| 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
+| **2.4** | **Access Service (Filesystem Governance)** | 🟡 **In Progress** |
+| 2.5 | Git System Service | Planned |
+| 2.6 | UI Refactoring (Move + Access Integration) | Planned |
 | 3 | Epoptis (Observability) | Planned |
 
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-10
+**Last Updated:** 2025-12-12
