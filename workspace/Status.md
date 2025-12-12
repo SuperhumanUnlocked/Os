@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.7.0  
+**Version:** v4.8.0  
 **Date:** 2025-12-12  
-**Focus:** Phase 2.4 ACCESS-1 COMPLETE — System Services (Access + Git)
+**Focus:** Phase 2.4 ACCESS-1 + ACCESS-2 COMPLETE — System Services (Access + Git)
 
 ---
 
@@ -53,7 +53,7 @@ Gepetto OS besteht aus drei Schichten:
 | WP | Scope | Status |
 |----|-------|--------|
 | ACCESS-1 | Core + Policy Engine + Session Manager | ✅ COMPLETE |
-| ACCESS-2 | MCP Adapter | ⏳ Pending |
+| ACCESS-2 | MCP Adapter | ✅ COMPLETE |
 | ACCESS-3 | Confirmation Flow + CLI | ⏳ Pending |
 | ACCESS-4 | HTTP Adapter + Spark Integration | ⏳ Pending |
 
@@ -70,6 +70,17 @@ Gepetto OS besteht aus drei Schichten:
 - In-Memory Sessions, Zone-basierte Policies (10 Zones, 5 Clients)
 - Fixes während Implementation: YAML-Header Kommentierung, flexible Imports
 - Nächster Schritt: ACCESS-2 (MCP Adapter)
+
+**ACCESS-2 Milestone (2025-12-12):**
+- MCP Server mit FastMCP (stdio) für Claude Desktop
+- 4 Read-Tools: `list`, `read_preview`, `read_tail`, `read_range`
+- Session-basierte Read-Genehmigung (auto-activate in Phase 2.4)
+- Zone-basierte Policy-Durchsetzung via PolicyEngine
+- Audit Logging (MCP-sicher, kein stdout pollution)
+- Live-Test mit Claude Desktop: ✅ Erfolgreich
+- 73/73 Tests passing (1 skipped - symlink Admin-Rechte)
+- **Proof of Concept:** MCP Governance-Layer funktioniert!
+- Nächster Schritt: ACCESS-3 (Write-Tools + Confirmation Flow)
 
 ---
 
@@ -144,7 +155,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | Local Router       | v2.3.2  | 🟢 Stable (Ollama-only) |
 | Local UI           | v1.2.0  | 🟢 Operational     |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) |
-| **Access Service** | v1.0.0  | 🟢 Core Ready (ACCESS-1) |
+| **Access Service** | v1.1.0  | 🟢 MCP Ready (ACCESS-1 + ACCESS-2) |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   |
 
 ---
@@ -167,7 +178,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | 2.2 | Backend Orchestration | ✅ Complete |
 | 2.3.1 | Local LLM UX | ✅ Complete |
 | 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
-| **2.4** | **Access Service (Filesystem Governance)** | 🟡 **In Progress (ACCESS-1 done)** |
+| **2.4** | **Access Service (Filesystem Governance)** | 🟡 **In Progress (ACCESS-1 + ACCESS-2 done)** |
 | **2.5** | **Git Service (VCS Governance)** | ✅ **Spec Approved** |
 | 2.6 | UI Refactoring (Move + Service Integration) | Planned |
 | 3 | Epoptis (Observability) | Planned |
