@@ -44,7 +44,7 @@ logs/
 # Workspace Outputs (large test files)
 # ============================================
 workspace/*.txt
-workspace/*.jsonl
+workspace/*.jsonll
 
 # ============================================
 # CORDIS Data (SQLite DB + Backups)
@@ -134,6 +134,15 @@ Gepetto/]
 
 # Spark deployment (separate repo)
 spark/
-Gepetto/services/access/data/*.jsonl
-Gepetto/services/access/config/*mcp*.json
+Gepetto/services/access/data/*.jsonll
+Gepetto/services/access/config/*mcp*.jsonl
 Gepetto/services/access/SMOKE_TEST*.md
+
+# Access Service runtime config (deployment-specific)
+Gepetto/services/access/config/service.yaml
+Gepetto/services/access/data/
+
+# Access runtime/test artifacts
+Gepetto/services/access/data/*.jsonll
+Gepetto/services/access/data/pending_payloads/
+

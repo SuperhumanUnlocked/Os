@@ -14,7 +14,8 @@
 # Summary: >
 #   MCP server adapter for external LLM clients (Claude, ChatGPT).
 #   Provides file operations with session and policy enforcement.
-# Version: "0.2.0"
+#   Step 0 refactored to use central AccessService.check_access().
+# Version: "0.3.0"
 # DocID: "b2c3d4e5f6a7889012345678901234bc"
 # Visibility: "Visible"
 # Calls:
@@ -62,17 +63,13 @@ from mcp.server.fastmcp import FastMCP
 
 # Import with flexible package/script handling
 try:
-    from ..access_service import AccessService
+    from ..access_service import AccessService, AccessDecision
     from ..file_ops import FileOperations, ClientLimits, PathValidationError
-    from ..session_manager import SessionManager
-    from ..policy_engine import PolicyEngine
     from ..confirmation_hub import ConfirmationHub
 except ImportError:
     sys.path.insert(0, str(Path(__file__).parent.parent))
-    from access_service import AccessService
+    from access_service import AccessService, AccessDecision
     from file_ops import FileOperations, ClientLimits, PathValidationError
-    from session_manager import SessionManager
-    from policy_engine import PolicyEngine
     from confirmation_hub import ConfirmationHub
 
 
@@ -104,19 +101,12 @@ class MCPAdapter:
         
         self.client_type = self.client_config.get("type", "external")
         
-        # Setup limits
-        limits_config = self.client_config.get("limits", {})
-        self.client_limits = ClientLimits(
-            max_lines=limits_config.get("max_lines", 150),
-            max_bytes=limits_config.get("max_bytes", 15000),
-            allow_full_file=limits_config.get("allow_full_file", False)
-        )
+        # Get client limits via central method (Step 0 refactor)
+        self.client_limits = self.access_service.get_client_limits(client_id)
         
         # Get components
         self.file_ops = self.access_service.file_ops
-        self.session_manager = self.access_service.session_manager
-        self.policy_engine = self.access_service.policy_engine
-        self.confirmation_hub = self.access_service.confirmation_hub  # NEW (ACCESS-3)
+        self.confirmation_hub = self.access_service.confirmation_hub
         
         # Audit log setup (injectable for tests)
         if audit_log_path is not None:
@@ -132,57 +122,10 @@ class MCPAdapter:
         # Check if we should store absolute paths in audit
         self.audit_store_absolute = self.access_service.config.raw.get("logging", {}).get("audit", {}).get("store_absolute_paths", False)
     
-    def _check_session(self) -> Optional[dict]:
-        """
-        Check if external client has active session.
-        
-        Returns:
-            None if session valid, error dict otherwise
-        """
-        if self.client_type != "external":
-            return None  # Local clients don't need sessions
-        
-        session_id = self.session_manager.check_session(self.client_id)
-        if not session_id:
-            # Create new active session
-            new_session_id = self.session_manager.create_session(self.client_id)
-            return {
-                "status": "session_required",
-                "session_id": new_session_id,
-                "message": f"Read session created and activated for {self.client_id}.",
-                "client_id": self.client_id
-            }
-        
-        # Refresh session activity
-        self.session_manager.refresh_session(self.client_id)
-        return None
-    
-    def _check_policy(self, action: str, path: str) -> Optional[dict]:
-        """
-        Check policy for action on path.
-        
-        Args:
-            action: Operation (read, write, append)
-            path: Relative path
-        
-        Returns:
-            None if allowed, error dict otherwise
-        """
-        decision = self.policy_engine.evaluate(self.client_id, action, path)
-        
-        if decision == "deny":
-            return {
-                "status": "denied",
-                "reason": f"Policy denied {action} on {path} for {self.client_id}",
-                "action": action,
-                "path": path
-            }
-        
-        if decision == "require_confirmation":
-            # Write operations go through confirmation flow (ACCESS-3)
-            return None  # OK to proceed to confirmation
-        
-        return None
+    # ========================================================================
+    # Step 0 Refactor: Removed _check_session() and _check_policy()
+    # All governance now handled by AccessService.check_access()
+    # ========================================================================
     
     def _write_audit_log(self, entry: dict):
         """
@@ -220,17 +163,14 @@ class MCPAdapter:
     # ============================================================================
     
     def handle_list(self, path: str) -> dict:
-        """Handle access_list tool call"""
+        """Handle access_list tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Session check (external only)
-        session_error = self._check_session()
-        if session_error:
-            return session_error
+        # Check access via central gatekeeper
+        decision = self.access_service.check_access(self.client_id, "read", path)
         
-        # Policy check
-        policy_error = self._check_policy("read", path)
-        if policy_error:
+        # Handle non-success decisions
+        if decision.status != "allow":
             self._write_audit_log({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "client_id": self.client_id,
@@ -238,13 +178,25 @@ class MCPAdapter:
                 "tool": "access_list",
                 "action": "read",
                 "path": path,
-                "result": "denied",
-                "reason": policy_error.get("reason"),
+                "result": decision.status,
+                "reason": decision.reason,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return policy_error
+            
+            # Format response based on decision
+            if decision.status == "session_required":
+                return {
+                    "status": "session_required",
+                    "session_id": decision.meta.get("session_id"),
+                    "message": f"Read session required for {self.client_id}"
+                }
+            else:
+                return {
+                    "status": decision.status,
+                    "reason": decision.reason
+                }
         
-        # Execute operation
+        # Execute operation (decision.status == "allow")
         try:
             result = self.file_ops.list_directory(path, self.client_limits)
             
@@ -272,17 +224,14 @@ class MCPAdapter:
             return {"status": "error", "message": str(e)}
     
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
-        """Handle access_read_preview tool call"""
+        """Handle access_read_preview tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Session check
-        session_error = self._check_session()
-        if session_error:
-            return session_error
+        # Check access via central gatekeeper
+        decision = self.access_service.check_access(self.client_id, "read", path)
         
-        # Policy check
-        policy_error = self._check_policy("read", path)
-        if policy_error:
+        # Handle non-success decisions
+        if decision.status != "allow":
             self._write_audit_log({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "client_id": self.client_id,
@@ -290,13 +239,21 @@ class MCPAdapter:
                 "tool": "access_read_preview",
                 "action": "read",
                 "path": path,
-                "result": "denied",
-                "reason": policy_error.get("reason"),
+                "result": decision.status,
+                "reason": decision.reason,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return policy_error
+            
+            if decision.status == "session_required":
+                return {
+                    "status": "session_required",
+                    "session_id": decision.meta.get("session_id"),
+                    "message": f"Read session required for {self.client_id}"
+                }
+            else:
+                return {"status": decision.status, "reason": decision.reason}
         
-        # Execute operation
+        # Execute operation (decision.status == "allow")
         try:
             result = self.file_ops.read_preview(path, lines, self.client_limits)
             
@@ -342,17 +299,14 @@ class MCPAdapter:
             return {"status": "error", "message": str(e)}
     
     def handle_read_tail(self, path: str, lines: int = 80) -> dict:
-        """Handle access_read_tail tool call"""
+        """Handle access_read_tail tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Session check
-        session_error = self._check_session()
-        if session_error:
-            return session_error
+        # Check access via central gatekeeper
+        decision = self.access_service.check_access(self.client_id, "read", path)
         
-        # Policy check
-        policy_error = self._check_policy("read", path)
-        if policy_error:
+        # Handle non-success decisions
+        if decision.status != "allow":
             self._write_audit_log({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "client_id": self.client_id,
@@ -360,13 +314,21 @@ class MCPAdapter:
                 "tool": "access_read_tail",
                 "action": "read",
                 "path": path,
-                "result": "denied",
-                "reason": policy_error.get("reason"),
+                "result": decision.status,
+                "reason": decision.reason,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return policy_error
+            
+            if decision.status == "session_required":
+                return {
+                    "status": "session_required",
+                    "session_id": decision.meta.get("session_id"),
+                    "message": f"Read session required for {self.client_id}"
+                }
+            else:
+                return {"status": decision.status, "reason": decision.reason}
         
-        # Execute operation
+        # Execute operation (decision.status == "allow")
         try:
             result = self.file_ops.read_tail(path, lines, self.client_limits)
             
@@ -411,17 +373,14 @@ class MCPAdapter:
             return {"status": "error", "message": str(e)}
     
     def handle_read_range(self, path: str, start: int, end: int) -> dict:
-        """Handle access_read_range tool call"""
+        """Handle access_read_range tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Session check
-        session_error = self._check_session()
-        if session_error:
-            return session_error
+        # Check access via central gatekeeper
+        decision = self.access_service.check_access(self.client_id, "read", path)
         
-        # Policy check
-        policy_error = self._check_policy("read", path)
-        if policy_error:
+        # Handle non-success decisions
+        if decision.status != "allow":
             self._write_audit_log({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "client_id": self.client_id,
@@ -429,13 +388,21 @@ class MCPAdapter:
                 "tool": "access_read_range",
                 "action": "read",
                 "path": path,
-                "result": "denied",
-                "reason": policy_error.get("reason"),
+                "result": decision.status,
+                "reason": decision.reason,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return policy_error
+            
+            if decision.status == "session_required":
+                return {
+                    "status": "session_required",
+                    "session_id": decision.meta.get("session_id"),
+                    "message": f"Read session required for {self.client_id}"
+                }
+            else:
+                return {"status": decision.status, "reason": decision.reason}
         
-        # Execute operation
+        # Execute operation (decision.status == "allow")
         try:
             result = self.file_ops.read_range(path, start, end, self.client_limits)
             
@@ -486,7 +453,7 @@ class MCPAdapter:
     
     def handle_write(self, path: str, content: str) -> dict:
         """
-        Handle access_write tool call.
+        Handle access_write tool call (Step 0 refactored).
         
         CRITICAL SECURITY:
         - ALWAYS creates pending request
@@ -502,10 +469,11 @@ class MCPAdapter:
         """
         start_time = time.time()
         
-        # Policy check
-        policy_error = self._check_policy("write", path)
-        if policy_error and policy_error["status"] == "denied":
-            # Hard deny from policy
+        # Check access via central gatekeeper
+        decision = self.access_service.check_access(self.client_id, "write", path)
+        
+        # Handle policy denial (zone forbidden)
+        if decision.status == "denied":
             self._write_audit_log({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "client_id": self.client_id,
@@ -514,10 +482,13 @@ class MCPAdapter:
                 "action": "write",
                 "path": path,
                 "result": "denied",
-                "reason": policy_error.get("reason"),
+                "reason": decision.reason,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return policy_error
+            return {"status": "denied", "reason": decision.reason}
+        
+        # decision.status should be "pending_confirmation" for writes
+        # Now validate path and create request
         
         # Validate path (CRITICAL!)
         try:
@@ -579,7 +550,7 @@ class MCPAdapter:
     
     def handle_append(self, path: str, content: str) -> dict:
         """
-        Handle access_append tool call.
+        Handle access_append tool call (Step 0 refactored).
         
         CRITICAL SECURITY:
         - ALWAYS creates pending request
@@ -596,9 +567,11 @@ class MCPAdapter:
         """
         start_time = time.time()
         
-        # Policy check
-        policy_error = self._check_policy("append", path)
-        if policy_error and policy_error["status"] == "denied":
+        # Check access via central gatekeeper
+        decision = self.access_service.check_access(self.client_id, "append", path)
+        
+        # Handle policy denial (zone forbidden)
+        if decision.status == "denied":
             self._write_audit_log({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "client_id": self.client_id,
@@ -607,10 +580,13 @@ class MCPAdapter:
                 "action": "append",
                 "path": path,
                 "result": "denied",
-                "reason": policy_error.get("reason"),
+                "reason": decision.reason,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return policy_error
+            return {"status": "denied", "reason": decision.reason}
+        
+        # decision.status should be "pending_confirmation" for appends
+        # Now validate path and create request
         
         # Validate path (CRITICAL!)
         try:

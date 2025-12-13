@@ -69,7 +69,9 @@ class ConfirmationHub:
         self.queue_file = queue_file
         self.payload_dir = payload_dir
         self.workspace_root = workspace_root
-        self.timeout_minutes = config['confirmations']['default_timeout_minutes']
+        # Defensive config loading with fallback default
+        confirmations_config = config.get('confirmations', {})
+        self.timeout_minutes = confirmations_config.get('default_timeout_minutes', 60)
         self.write_executor = write_executor
         self.audit = audit_logger
         

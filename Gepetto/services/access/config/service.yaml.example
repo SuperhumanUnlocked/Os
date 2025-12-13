@@ -1,0 +1,95 @@
+# Gepetto Access Service Configuration - EXAMPLE
+# Version: 1.0.0 (ACCESS-4)
+#
+# SETUP INSTRUCTIONS:
+# 1. Copy this file to service.yaml:
+#    cp service.yaml.example service.yaml
+# 2. Edit service.yaml for your deployment environment
+# 3. NEVER commit service.yaml (it's in .gitignore)
+#
+# This example contains SAFE DEFAULTS for development.
+# Production deployments require environment-specific configuration.
+
+service:
+  name: "Gepetto Access Service"
+  version: "1.0.0"
+  description: "Central filesystem governance layer for Gepetto OS"
+
+workspace:
+  # Current workspace root (configurable via UI in Phase 2.6)
+  # IMPORTANT: Change this to your actual workspace path
+  root: "D:\\ai"
+  
+  # Whitelist for UI workspace selection (Phase 2.6 ready)
+  # Add paths the UI is allowed to switch between
+  allowed_roots:
+    - "D:\\ai"
+    - "D:\\ai\\Gepetto"
+    - "D:\\ai\\spark"
+  
+  # Note: Relative paths in zones.yaml are resolved against this root
+
+http:
+  # HTTP interface for Spark LLMs (Phase 2.4 - ACCESS-4)
+  # SECURITY: Only enable when needed for specific deployment
+  enabled: false  # ← SAFE DEFAULT: disabled
+  
+  # SECURITY: Use 127.0.0.1 for localhost-only, 0.0.0.0 for network access
+  host: "127.0.0.1"  # ← SAFE DEFAULT: localhost only
+  
+  port: 8100
+  
+  # IP whitelist for network access (Layer 1 Security)
+  # IMPORTANT: Exact string match only, no CIDR in v1
+  # PRODUCTION: Add your Spark/UI host IPs here
+  allowed_ips:
+    - "127.0.0.1"        # Localhost (always safe)
+    # - "192.168.x.x"    # ← Add your network IPs here
+  
+  # IP → Client-ID Binding (Layer 2 Security)
+  # Maps IP addresses to allowed client_ids
+  # Request with client_id not in this mapping → denied
+  # CRITICAL: access_admin is NOT in any HTTP binding - admin only via CLI
+  ip_client_binding:
+    "127.0.0.1":
+      - "spark_llm"        # For local testing
+      - "gepetto_router"
+    # "192.168.x.x":       # ← Add your Spark IP binding here
+    #   - "spark_llm"
+    #   - "gepetto_router"
+
+mcp:
+  # MCP interface for Claude/ChatGPT (Phase 2.4 - ACCESS-2)
+  enabled: false  # Enable when using Claude Desktop MCP
+  # MCP runs on localhost via stdio, no additional config needed
+
+sessions:
+  # Session timeout for external clients (in minutes)
+  timeout_minutes: 240  # 4 hours
+  
+  # Cleanup interval for expired sessions (in minutes)
+  cleanup_interval_minutes: 60
+
+confirmations:
+  # Default timeout for pending write requests (in minutes)
+  default_timeout_minutes: 60
+
+logging:
+  # Audit log configuration
+  audit_log_path: "data/access_log.jsonl"
+  
+  # Log level (DEBUG, INFO, WARNING, ERROR)
+  level: "INFO"
+  
+  # Audit log settings
+  audit:
+    # Store absolute paths in audit log
+    # WARNING: Absolute paths may leak sensitive info in shared logs
+    # Only stored for non-external clients when enabled
+    store_absolute_paths: false
+  
+  # Log rotation (future improvement)
+  rotation:
+    enabled: false
+    max_size_mb: 100
+    max_files: 5

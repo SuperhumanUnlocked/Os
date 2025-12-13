@@ -105,3 +105,48 @@ class AuditLogger:
         with self.log_file.open('a', encoding='utf-8') as f:
             f.write(json.dumps(entry) + '\n')
             f.flush()  # Synchronous flush for governance integrity
+    
+    def log_with_context(self,
+                        client_id: str,
+                        action: str,
+                        path: str,
+                        result: str,
+                        client_ip: Optional[str] = None,
+                        correlation_id: Optional[str] = None,
+                        **extra) -> None:
+        """
+        Log event with HTTP-specific context (IP, request_id).
+        
+        Args:
+            client_id: Client performing the operation
+            action: Operation type (read_preview, write, etc.)
+            path: Target path
+            result: Result (success, denied, pending, etc.)
+            client_ip: Optional client IP address (for HTTP requests)
+            correlation_id: Optional correlation ID (request_id)
+            **extra: Additional fields to include
+        
+        This method is synchronous like log_sync() for consistency.
+        Used by HTTP adapter for network-based requests.
+        """
+        entry = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "client_id": client_id,
+            "action": action,
+            "path": path,
+            "result": result
+        }
+        
+        if client_ip:
+            entry["client_ip"] = client_ip
+        
+        if correlation_id:
+            entry["correlation_id"] = correlation_id
+        
+        # Add any extra fields
+        entry.update(extra)
+        
+        # Write and flush (SYNC!)
+        with self.log_file.open('a', encoding='utf-8') as f:
+            f.write(json.dumps(entry) + '\n')
+            f.flush()  # Synchronous flush for governance integrity

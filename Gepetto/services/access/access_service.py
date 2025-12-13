@@ -54,14 +54,15 @@ import sys
 import json
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple, Literal, Any
+from dataclasses import dataclass
 
 # Support both package import and direct execution
 try:
     from .session_manager import SessionManager
     from .policy_engine import PolicyEngine
     from .stores.in_memory_store import InMemorySessionStore
-    from .file_ops import FileOperations
+    from .file_ops import FileOperations, ClientLimits
     from .audit_logger import AuditLogger
     from .write_executor import WriteExecutor
     from .confirmation_hub import ConfirmationHub
@@ -69,10 +70,42 @@ except ImportError:
     from session_manager import SessionManager
     from policy_engine import PolicyEngine
     from stores.in_memory_store import InMemorySessionStore
-    from file_ops import FileOperations
+    from file_ops import FileOperations, ClientLimits
     from audit_logger import AuditLogger
     from write_executor import WriteExecutor
     from confirmation_hub import ConfirmationHub
+
+
+# ============================================================================
+# Access Decision (Step 0 - Core Gatekeeper)
+# ============================================================================
+
+DecisionStatus = Literal[
+    "allow",
+    "denied",
+    "session_required",
+    "pending_confirmation",
+    "error",
+]
+
+
+@dataclass
+class AccessDecision:
+    """
+    Central access decision result.
+    
+    Returned by AccessService.check_access() to provide a deterministic
+    decision that adapters translate into responses.
+    """
+    status: DecisionStatus
+    client_id: str
+    client_type: str
+    action: str
+    path: str
+    reason: Optional[str] = None
+    request_id: Optional[str] = None
+    expires_at: Optional[str] = None
+    meta: Optional[Dict[str, Any]] = None
 
 
 class AccessService:
@@ -113,11 +146,15 @@ class AccessService:
         # Initialize file operations (ACCESS-2)
         self.file_ops = FileOperations(self.workspace_root)
         
+        # Data directory: relative to config_dir parent (not code location!)
+        # This makes paths testable - tests can use temp config_dir
+        config_path = Path(config_dir)
+        data_dir = config_path.parent / "data"
+        data_dir.mkdir(exist_ok=True)
+        
         # Initialize audit logger (ACCESS-3)
-        audit_log_path = (
-            Path(__file__).parent / 
-            self.service_config['logging']['audit_log_path']
-        )
+        audit_log_path = config_path.parent / self.service_config['logging']['audit_log_path']
+        audit_log_path.parent.mkdir(parents=True, exist_ok=True)
         self.audit_logger = AuditLogger(audit_log_path)
         
         # Initialize write executor (ACCESS-3)
@@ -128,8 +165,9 @@ class AccessService:
         )
         
         # Initialize confirmation hub (ACCESS-3)
-        queue_file = Path(__file__).parent / "data" / "pending_queue.jsonl"
-        payload_dir = Path(__file__).parent / "data" / "pending_payloads"
+        queue_file = data_dir / "pending_queue.jsonl"
+        payload_dir = data_dir / "pending_payloads"
+        payload_dir.mkdir(exist_ok=True)
         
         self.confirmation_hub = ConfirmationHub(
             queue_file=queue_file,
@@ -158,6 +196,124 @@ class AccessService:
         path = os.path.join(self.config_dir, filename)
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
+    
+    # ========================================================================
+    # Core Gatekeeper (Step 0 - Central Access Control)
+    # ========================================================================
+    
+    def check_access(self, client_id: str, action: str, path: str) -> AccessDecision:
+        """
+        Central access control gatekeeper.
+        
+        Performs all governance checks and returns a deterministic decision.
+        Adapters MUST use this method instead of calling policy/session directly.
+        
+        Args:
+            client_id: Client identifier (e.g., 'claude_desktop', 'spark_llm')
+            action: Action type ('read', 'write', 'append')
+            path: Relative path from workspace root
+        
+        Returns:
+            AccessDecision with status and metadata
+        
+        Decision Flow:
+            1. Client exists?
+            2. Session gate (external + read only)
+            3. Policy evaluation
+            4. Write operations → always pending_confirmation
+            5. Read allowed → allow
+        """
+        # 1) Check if client exists
+        client = self.clients_config['clients'].get(client_id)
+        if not client:
+            return AccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type="unknown",
+                action=action,
+                path=path,
+                reason="unknown_client"
+            )
+        
+        client_type = client['type']
+        
+        # 2) Session gate (external clients + read operations only)
+        if action == "read" and client_type == "external":
+            session_id = self.session_manager.check_session(client_id)
+            if not session_id:
+                # Create new session (will be pending until admin approves)
+                new_session_id = self.session_manager.create_session(client_id)
+                return AccessDecision(
+                    status="session_required",
+                    client_id=client_id,
+                    client_type=client_type,
+                    action=action,
+                    path=path,
+                    reason="no_active_session",
+                    meta={"session_id": new_session_id}
+                )
+            
+            # Refresh session activity
+            self.session_manager.refresh_session(client_id)
+        
+        # 3) Policy evaluation
+        policy_decision = self.policy_engine.evaluate(client_id, action, path)
+        
+        if policy_decision == "deny":
+            return AccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type=client_type,
+                action=action,
+                path=path,
+                reason="policy_deny"
+            )
+        
+        # 4) Write/Append operations ALWAYS require confirmation
+        #    (even if policy says 'allow')
+        if action in ("write", "append"):
+            return AccessDecision(
+                status="pending_confirmation",
+                client_id=client_id,
+                client_type=client_type,
+                action=action,
+                path=path,
+                reason="writes_require_confirmation"
+            )
+        
+        # 5) Read operation allowed
+        return AccessDecision(
+            status="allow",
+            client_id=client_id,
+            client_type=client_type,
+            action=action,
+            path=path
+        )
+    
+    def get_client_limits(self, client_id: str):
+        """
+        Get client limits for file operations.
+        
+        Args:
+            client_id: Client identifier
+        
+        Returns:
+            ClientLimits object or None if client not found
+        """
+        client = self.clients_config['clients'].get(client_id)
+        if not client:
+            return None
+        
+        limits_config = client.get('limits', {})
+        return ClientLimits(
+            max_lines=limits_config.get('max_lines', 150),
+            max_bytes=limits_config.get('max_bytes', 15000),
+            allow_full_file=limits_config.get('allow_full_file', False)
+        )
+    
+    # ========================================================================
+    # Legacy Request Handler (kept for backward compatibility)
+    # ========================================================================
     
     def handle_request(
         self,

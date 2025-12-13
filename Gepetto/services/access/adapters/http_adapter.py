@@ -1,0 +1,787 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Access Service HTTP Adapter"
+# DocType: "Code"
+# CodeType: "Service"
+# System: "Gepetto"
+# Component: "Gepetto.Services.Access.HttpAdapter"
+# FilePath: "Gepetto/services/access/adapters/http_adapter.py"
+# Layer: "Presentation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   HTTP adapter for Spark-based LLM access to filesystem.
+#   IP allowlist + client-ID binding, all writes pending.
+# Version: "1.0.0"
+# DocID: "c3d4e5f6a78901234567890abcdef456"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.Services.Access"
+#   - "Gepetto.Services.Access.ConfirmationHub"
+# DependsOn:
+#   - "pip:fastapi@0.104.1"
+#   - "pip:uvicorn@0.24.0"
+#   - "pip:pyyaml@6.0.1"
+# ---
+
+"""
+HTTP Adapter for Access Service
+
+Provides HTTP API for Spark-based LLM access to the filesystem.
+Runs as separate process with shared config and separate service instance.
+
+Security Layers:
+1. IP Allowlist (exact match)
+2. IP→Client-ID Binding
+3. Zone-based Policy Enforcement
+4. Write Confirmation (ALWAYS pending)
+
+Key Design Decisions (from ChatGPT Review):
+- Config via app.state + startup event (not global)
+- IP allowlist: exact match only (no CIDR in v1)
+- IP→client_id binding enforced
+- Adapter logic inline (like MCP), no imaginary handlers
+- request_id + client_ip in all audit entries
+- Header-first identity (X-Access-Client-Id primary, body fallback)
+"""
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from contextlib import asynccontextmanager
+import uvicorn
+import uuid
+from pathlib import Path
+from typing import Optional
+from pydantic import BaseModel
+
+# Import with flexible package/script handling (same as MCP adapter)
+try:
+    from ..access_service import AccessService
+    from ..file_ops import FileOperations, ClientLimits, PathValidationError
+    from ..policy_engine import PolicyEngine
+    from ..confirmation_hub import ConfirmationHub
+    from ..audit_logger import AuditLogger
+except ImportError:
+    import sys
+    sys.path.insert(0, str(Path(__file__).parent.parent))
+    from access_service import AccessService
+    from file_ops import FileOperations, ClientLimits, PathValidationError
+    from policy_engine import PolicyEngine
+    from confirmation_hub import ConfirmationHub
+    from audit_logger import AuditLogger
+
+
+# ============================================
+# Decision Mapper (Central HTTP Response Logic)
+# ============================================
+
+def decision_to_http(decision: 'AccessDecision') -> tuple[int, dict]:
+    """
+    Convert AccessDecision to HTTP response.
+    
+    Central mapper - single source of truth for HTTP responses.
+    Ensures type safety and consistent status code mapping.
+    
+    Args:
+        decision: AccessDecision dataclass from check_access()
+    
+    Returns:
+        tuple: (status_code, response_dict)
+    
+    ChatGPT Corrections:
+    - meta encapsulated (not blind update)
+    - session_required → 401 (not 403)
+    - expires_at string-safe
+    """
+    # Base response (safe fields only)
+    response = {
+        "status": decision.status,
+        "client_id": decision.client_id,
+        "action": decision.action,
+        "path": decision.path
+    }
+    
+    # Add optional fields if present
+    if decision.reason:
+        response["reason"] = decision.reason
+    
+    if decision.request_id:
+        response["request_id"] = decision.request_id
+    
+    # Ensure expires_at is string (ISO format)
+    if decision.expires_at:
+        if isinstance(decision.expires_at, str):
+            response["expires_at"] = decision.expires_at
+        else:
+            # Convert datetime to ISO string
+            response["expires_at"] = decision.expires_at.isoformat()
+    
+    # Encapsulate meta (don't leak internals)
+    if decision.meta:
+        response["meta"] = decision.meta
+    
+    # Map status to HTTP code (ChatGPT-corrected)
+    status_code_map = {
+        "allow": 200,
+        "denied": 403,
+        "session_required": 401,  # ← Changed from 403 (proper auth semantics)
+        "pending_confirmation": 202,
+        "error": 500
+    }
+    
+    status_code = status_code_map.get(decision.status, 500)
+    
+    return status_code, response
+
+
+# ============================================
+# Lifespan (Config via app.state)
+# ============================================
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Initialize service on startup, cleanup on shutdown."""
+    # Startup
+    config_path = Path(__file__).parent.parent / "config"
+    app.state.access_service = AccessService(config_path)
+    # Use raw service_config dict, not the Config object!
+    app.state.config = app.state.access_service.service_config
+    
+    host = app.state.config["http"]["host"]
+    port = app.state.config["http"]["port"]
+    allowed_ips = app.state.config["http"]["allowed_ips"]
+    
+    print(f"Access Service HTTP Adapter starting...")
+    print(f"  Listening: {host}:{port}")
+    print(f"  Allowed IPs: {allowed_ips}")
+    print(f"  Workspace: {app.state.config['workspace']['root']}")
+    
+    yield
+    
+    # Shutdown
+    print("HTTP Adapter shutting down...")
+
+
+app = FastAPI(
+    title="Gepetto Access Service HTTP API",
+    version="1.0.0",
+    lifespan=lifespan
+)
+
+
+# ============================================
+# Middleware
+# ============================================
+
+@app.middleware("http")
+async def ip_allowlist_middleware(request: Request, call_next):
+    """
+    Layer 1: Block requests from non-whitelisted IPs.
+    Uses exact string matching (no CIDR in v1).
+    
+    NOTE: IP allowlist uses request.client.host (direct LAN, no proxy).
+    If proxy/forwarding needed later: implement X-Forwarded-For logic.
+    """
+    # Health endpoint always allowed (for monitoring)
+    if request.url.path == "/health":
+        return await call_next(request)
+    
+    client_ip = request.client.host
+    config = request.app.state.config
+    allowed_ips = config["http"]["allowed_ips"]
+    
+    if client_ip not in allowed_ips:
+        return JSONResponse(
+            status_code=403,
+            content={
+                "status": "denied",
+                "reason": f"IP {client_ip} not in allowlist"
+            }
+        )
+    
+    # Store client_ip for later use
+    request.state.client_ip = client_ip
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def request_id_middleware(request: Request, call_next):
+    """Add request ID for audit correlation."""
+    request.state.request_id = f"http_{uuid.uuid4().hex[:8]}"
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request.state.request_id
+    return response
+
+
+# ============================================
+# Helper: Extract and validate client_id
+# ============================================
+
+def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[Optional[str], Optional[dict]]:
+    """
+    Extract client_id with Header-first, Body-fallback logic.
+    
+    Priority:
+    1. X-Access-Client-Id header (primary)
+    2. body.client_id (fallback)
+    
+    If both present and different: 403 (identity mismatch)
+    
+    Returns: (client_id, error_response)
+    - If valid: (client_id, None)
+    - If error: (None, error_dict)
+    """
+    header_client_id = request.headers.get("X-Access-Client-Id")
+    
+    # Both present but different = mismatch
+    if header_client_id and body_client_id and header_client_id != body_client_id:
+        return None, {
+            "status": "denied",
+            "reason": f"Identity mismatch: header='{header_client_id}', body='{body_client_id}'"
+        }
+    
+    # Use header if present, else body
+    client_id = header_client_id or body_client_id
+    
+    if not client_id:
+        return None, {
+            "status": "error",
+            "error": "MissingClientId",
+            "message": "client_id required in X-Access-Client-Id header or request body"
+        }
+    
+    return client_id, None
+
+
+def validate_client_id_for_ip(request: Request, client_id: str) -> Optional[dict]:
+    """
+    Layer 2: Validate client_id is allowed for this IP.
+    Returns error response dict if invalid, None if valid.
+    """
+    config = request.app.state.config
+    client_ip = request.state.client_ip
+    
+    ip_binding = config["http"].get("ip_client_binding", {})
+    allowed_clients = ip_binding.get(client_ip, [])
+    
+    if client_id not in allowed_clients:
+        return {
+            "status": "denied",
+            "reason": f"client_id '{client_id}' not allowed for IP {client_ip}"
+        }
+    
+    return None  # Valid
+
+
+# ============================================
+# Models
+# ============================================
+
+class ListRequest(BaseModel):
+    client_id: Optional[str] = None  # Optional, header primary
+    path: str
+
+class ReadRequest(BaseModel):
+    client_id: Optional[str] = None  # Optional, header primary
+    path: str
+    lines: int = 80
+
+class ReadRangeRequest(BaseModel):
+    client_id: Optional[str] = None  # Optional, header primary
+    path: str
+    start: int
+    end: int
+
+class WriteRequest(BaseModel):
+    client_id: Optional[str] = None  # Optional, header primary
+    path: str
+    content: str
+
+
+# ============================================
+# Endpoints: Health & Config
+# ============================================
+
+@app.get("/health")
+async def health(request: Request):
+    """Health check with config sanity info."""
+    config = request.app.state.config
+    return {
+        "status": "healthy",
+        "service": "Gepetto Access Service",
+        "version": "1.0.0",
+        "http_enabled": config["http"]["enabled"],
+        "ip_allowlist_count": len(config["http"]["allowed_ips"]),
+        "workspace_configured": bool(config["workspace"]["root"])
+    }
+
+
+@app.get("/config/workspace")
+async def get_workspace(request: Request):
+    """
+    Return current workspace root.
+    NOTE: Does NOT expose allowed_roots (security).
+    """
+    config = request.app.state.config
+    return {
+        "status": "success",
+        "workspace_root": config["workspace"]["root"]
+        # allowed_roots intentionally NOT exposed
+    }
+
+
+# ============================================
+# Endpoints: Read Operations
+# ============================================
+
+@app.post("/fs/list")
+async def fs_list(req: ListRequest, request: Request):
+    """List directory contents."""
+    # Extract client_id (header primary, body fallback)
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+    
+    # Validate client_id is allowed for this IP
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+    
+    svc = request.app.state.access_service
+    
+    # Check access via central gatekeeper
+    decision = svc.check_access(client_id, "read", req.path)
+    if decision.status != "allow":
+        status_code, response = decision_to_http(decision)
+        return JSONResponse(status_code=status_code, content=response)
+    
+    # Get client limits
+    limits = svc.get_client_limits(client_id)
+    
+    # Execute list
+    try:
+        result = svc.file_ops.list_directory(req.path, limits)
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="list",
+            path=req.path,
+            result="success",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id
+        )
+        return {"status": "success", "path": req.path, **result}
+    except PathValidationError as e:
+        return JSONResponse(status_code=400, content={
+            "status": "error",
+            "error": "PathValidationError",
+            "message": str(e)
+        })
+    except Exception as e:
+        return JSONResponse(status_code=500, content={
+            "status": "error",
+            "error": type(e).__name__,
+            "message": str(e)
+        })
+
+
+@app.post("/fs/read_preview")
+async def fs_read_preview(req: ReadRequest, request: Request):
+    """Read first N lines of a file."""
+    # Extract client_id
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+    
+    # Validate client_id for IP
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+    
+    svc = request.app.state.access_service
+    
+    # Check access via central gatekeeper
+    decision = svc.check_access(client_id, "read", req.path)
+    if decision.status != "allow":
+        status_code, response = decision_to_http(decision)
+        return JSONResponse(status_code=status_code, content=response)
+    
+    # Get client limits
+    limits = svc.get_client_limits(client_id)
+    
+    # Execute read
+    try:
+        result = svc.file_ops.read_preview(req.path, req.lines, limits)
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="read_preview",
+            path=req.path,
+            result="success",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id,
+            lines_returned=result.lines_returned
+        )
+        return {"status": "success", **result.to_dict()}
+    except PathValidationError as e:
+        return JSONResponse(status_code=400, content={
+            "status": "error",
+            "error": "PathValidationError",
+            "message": str(e)
+        })
+    except FileNotFoundError:
+        return JSONResponse(status_code=400, content={
+            "status": "error",
+            "error": "FileNotFoundError",
+            "message": f"File not found: {req.path}"
+        })
+    except Exception as e:
+        return JSONResponse(status_code=500, content={
+            "status": "error",
+            "error": type(e).__name__,
+            "message": str(e)
+        })
+
+
+@app.post("/fs/read_tail")
+async def fs_read_tail(req: ReadRequest, request: Request):
+    """Read last N lines of a file."""
+    # Extract client_id
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+    
+    # Validate client_id for IP
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+    
+    svc = request.app.state.access_service
+    
+    # Check access via central gatekeeper
+    decision = svc.check_access(client_id, "read", req.path)
+    if decision.status != "allow":
+        status_code, response = decision_to_http(decision)
+        return JSONResponse(status_code=status_code, content=response)
+    
+    limits = svc.get_client_limits(client_id)
+    
+    try:
+        result = svc.file_ops.read_tail(req.path, req.lines, limits)
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="read_tail",
+            path=req.path,
+            result="success",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id
+        )
+        return {"status": "success", **result.to_dict()}
+    except PathValidationError as e:
+        return JSONResponse(status_code=400, content={
+            "status": "error", "error": "PathValidationError", "message": str(e)
+        })
+    except FileNotFoundError:
+        return JSONResponse(status_code=400, content={
+            "status": "error", "error": "FileNotFoundError", "message": f"File not found: {req.path}"
+        })
+    except Exception as e:
+        return JSONResponse(status_code=500, content={
+            "status": "error", "error": type(e).__name__, "message": str(e)
+        })
+
+
+@app.post("/fs/read_range")
+async def fs_read_range(req: ReadRangeRequest, request: Request):
+    """Read specific line range from a file."""
+    # Extract client_id
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+    
+    # Validate client_id for IP
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+    
+    svc = request.app.state.access_service
+    
+    # Check access via central gatekeeper
+    decision = svc.check_access(client_id, "read", req.path)
+    if decision.status != "allow":
+        status_code, response = decision_to_http(decision)
+        return JSONResponse(status_code=status_code, content=response)
+    
+    limits = svc.get_client_limits(client_id)
+    
+    try:
+        result = svc.file_ops.read_range(req.path, req.start, req.end, limits)
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="read_range",
+            path=req.path,
+            result="success",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id
+        )
+        return {"status": "success", **result.to_dict()}
+    except PathValidationError as e:
+        return JSONResponse(status_code=400, content={
+            "status": "error", "error": "PathValidationError", "message": str(e)
+        })
+    except FileNotFoundError:
+        return JSONResponse(status_code=400, content={
+            "status": "error", "error": "FileNotFoundError", "message": f"File not found: {req.path}"
+        })
+    except Exception as e:
+        return JSONResponse(status_code=500, content={
+            "status": "error", "error": type(e).__name__, "message": str(e)
+        })
+
+
+# ============================================
+# Endpoints: Write Operations (ALWAYS PENDING)
+# ============================================
+
+@app.post("/fs/write")
+async def fs_write(req: WriteRequest, request: Request):
+    """
+    Write file - ALWAYS creates pending request.
+    Never executes directly, even for local_remote.
+    """
+    # Extract client_id
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+    
+    # Validate client_id for IP
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+    
+    svc = request.app.state.access_service
+    
+    # Check access via central gatekeeper (may deny outright for protected zones)
+    decision = svc.check_access(client_id, "write", req.path)
+    if decision.status == "denied":
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="write",
+            path=req.path,
+            result="denied",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id,
+            reason=decision.reason or "policy denied"
+        )
+        status_code, response = decision_to_http(decision)
+        return JSONResponse(status_code=status_code, content=response)
+    
+    # Create pending request (always, even if policy says "allow")
+    try:
+        request_id = svc.confirmation_hub.create_request(
+            client_id=client_id,
+            action="write",
+            path=req.path,
+            content=req.content
+        )
+        
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="write",
+            path=req.path,
+            result="pending",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id,
+            request_id=request_id
+        )
+        
+        return JSONResponse(status_code=202, content={
+            "status": "pending_confirmation",
+            "request_id": request_id,
+            "message": f"Write requires confirmation. Use: python access_admin.py approve {request_id}"
+        })
+    except Exception as e:
+        return JSONResponse(status_code=500, content={
+            "status": "error",
+            "error": type(e).__name__,
+            "message": str(e)
+        })
+
+
+@app.post("/fs/append")
+async def fs_append(req: WriteRequest, request: Request):
+    """
+    Append to file - ALWAYS creates pending request.
+    Never executes directly, even for local_remote.
+    """
+    # Extract client_id
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+    
+    # Validate client_id for IP
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+    
+    svc = request.app.state.access_service
+    
+    # Check access via central gatekeeper
+    decision = svc.check_access(client_id, "append", req.path)
+    if decision.status == "denied":
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="append",
+            path=req.path,
+            result="denied",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id,
+            reason=decision.reason or "policy denied"
+        )
+        status_code, response = decision_to_http(decision)
+        return JSONResponse(status_code=status_code, content=response)
+    
+    try:
+        request_id = svc.confirmation_hub.create_request(
+            client_id=client_id,
+            action="append",
+            path=req.path,
+            content=req.content
+        )
+        
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="append",
+            path=req.path,
+            result="pending",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id,
+            request_id=request_id
+        )
+        
+        return JSONResponse(status_code=202, content={
+            "status": "pending_confirmation",
+            "request_id": request_id,
+            "message": f"Append requires confirmation. Use: python access_admin.py approve {request_id}"
+        })
+    except Exception as e:
+        return JSONResponse(status_code=500, content={
+            "status": "error",
+            "error": type(e).__name__,
+            "message": str(e)
+        })
+
+
+# ============================================
+# Factory for Testing
+# ============================================
+
+def create_app(config_dir: Path = None) -> FastAPI:
+    """
+    Factory for creating testable app instances.
+    
+    Use this in tests to inject a custom config directory.
+    Production uses the global `app` instance with default config.
+    
+    Args:
+        config_dir: Optional config directory path. If None, uses default.
+    
+    Returns:
+        FastAPI app instance ready for TestClient
+    
+    Example:
+        from adapters.http_adapter import create_app
+        app = create_app(test_config_dir)
+        client = TestClient(app)
+    
+    Note:
+        State is set SYNCHRONOUSLY (not in lifespan) to ensure
+        middleware can access app.state immediately. This is the
+        recommended pattern for testable FastAPI apps.
+    """
+    # Determine config path
+    if config_dir:
+        actual_config_path = Path(config_dir)
+    else:
+        actual_config_path = Path(__file__).parent.parent / "config"
+    
+    # Create app WITHOUT lifespan (state set synchronously below)
+    new_app = FastAPI(
+        title="Gepetto Access Service HTTP API",
+        version="1.0.0"
+    )
+    
+    # Set state SYNCHRONOUSLY - critical for middleware access!
+    new_app.state.access_service = AccessService(actual_config_path)
+    new_app.state.config = new_app.state.access_service.service_config
+    
+    # Register middleware (same logic as global app)
+    @new_app.middleware("http")
+    async def _ip_allowlist(request: Request, call_next):
+        if request.url.path == "/health":
+            return await call_next(request)
+        client_ip = request.client.host
+        config = request.app.state.config
+        allowed_ips = config["http"]["allowed_ips"]
+        if client_ip not in allowed_ips:
+            return JSONResponse(
+                status_code=403,
+                content={"status": "denied", "reason": f"IP {client_ip} not in allowlist"}
+            )
+        request.state.client_ip = client_ip
+        return await call_next(request)
+    
+    @new_app.middleware("http")
+    async def _request_id(request: Request, call_next):
+        request.state.request_id = f"http_{uuid.uuid4().hex[:8]}"
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request.state.request_id
+        return response
+    
+    # Register endpoints (reuse existing handler functions)
+    new_app.get("/health")(health)
+    new_app.get("/config/workspace")(get_workspace)
+    new_app.post("/fs/list")(fs_list)
+    new_app.post("/fs/read_preview")(fs_read_preview)
+    new_app.post("/fs/read_tail")(fs_read_tail)
+    new_app.post("/fs/read_range")(fs_read_range)
+    new_app.post("/fs/write")(fs_write)
+    new_app.post("/fs/append")(fs_append)
+    
+    return new_app
+
+
+# ============================================
+# Main
+# ============================================
+
+def main():
+    """Run HTTP adapter as standalone process."""
+    import yaml
+    
+    # Load config to get host/port
+    config_path = Path(__file__).parent.parent / "config" / "service.yaml"
+    with open(config_path) as f:
+        config = yaml.safe_load(f)
+    
+    host = config["http"]["host"]
+    port = config["http"]["port"]
+    
+    # Run with uvicorn (direct app object for script execution)
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        reload=False,
+        log_level="info"
+    )
+
+
+if __name__ == "__main__":
+    main()
