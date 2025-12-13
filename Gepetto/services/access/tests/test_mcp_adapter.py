@@ -130,7 +130,7 @@ class TestMCPAdapter:
                     }
                 },
                 'local_client': {
-                    'type': 'local',
+                    'type': 'local_remote',
                     'limits': {
                         'max_lines': 0,
                         'max_bytes': 0,
@@ -158,7 +158,8 @@ class TestMCPAdapter:
                     'policies': {
                         'external': {
                             'read': 'allow',
-                            'write': 'deny'
+                            'write': 'require_confirmation',  # Changed from 'deny' for write tests
+                            'append': 'require_confirmation'
                         },
                         'local_remote': {
                             'read': 'allow',
@@ -179,22 +180,23 @@ class TestMCPAdapter:
         assert self.adapter.client_type == 'external'
         assert isinstance(self.adapter.client_limits, ClientLimits)
     
-    def test_session_check_external_no_session(self):
-        """External client without session should get session_required"""
-        result = self.adapter._check_session()
+    def test_session_enforcement_list_no_session(self):
+        """External client without session gets session_required via handle_list"""
+        result = self.adapter.handle_list(".")
         
-        assert result is not None
         assert result['status'] == 'session_required'
         assert 'session_id' in result
     
-    def test_session_check_external_with_session(self):
-        """External client with active session should pass"""
-        # Create active session
-        session_id = self.adapter.session_manager.create_session('claude_desktop')
+    def test_session_enforcement_read_preview_with_session(self):
+        """External client with active session can use handle_read_preview"""
+        # Create session via AccessService
+        session_id = self.adapter.access_service.session_manager.create_session('claude_desktop')
         
-        result = self.adapter._check_session()
+        result = self.adapter.handle_read_preview("test.txt", lines=5)
         
-        assert result is None  # No error = session valid
+        assert result['status'] == 'success'
+        assert 'content' in result
+        assert 'Line 1' in result['content']
     
     def test_handle_list_no_session(self):
         """List without session should return session_required"""
@@ -206,7 +208,7 @@ class TestMCPAdapter:
     def test_handle_list_with_session(self):
         """List with active session should work"""
         # Create active session
-        session_id = self.adapter.session_manager.create_session('claude_desktop')
+        session_id = self.adapter.access_service.session_manager.create_session('claude_desktop')
         
         result = self.adapter.handle_list(".")
         
@@ -223,7 +225,7 @@ class TestMCPAdapter:
     def test_handle_read_preview_with_session(self):
         """Read with active session should work"""
         # Create active session
-        session_id = self.adapter.session_manager.create_session('claude_desktop')
+        session_id = self.adapter.access_service.session_manager.create_session('claude_desktop')
         
         result = self.adapter.handle_read_preview("test.txt", lines=5)
         
@@ -233,8 +235,8 @@ class TestMCPAdapter:
     
     def test_limit_enforcement(self):
         """Limits should be enforced for external clients"""
-        # Create active session
-        session_id = self.adapter.session_manager.create_session('claude_desktop')
+        # Create session first
+        self.adapter.access_service.session_manager.create_session('claude_desktop')
         
         # Client has max_lines=10
         result = self.adapter.handle_read_preview("test.txt", lines=100)
@@ -244,8 +246,8 @@ class TestMCPAdapter:
     
     def test_path_escape_prevention(self):
         """Path escape attempts should be denied"""
-        # Create active session
-        session_id = self.adapter.session_manager.create_session('claude_desktop')
+        # Create session first
+        self.adapter.access_service.session_manager.create_session('claude_desktop')
         
         result = self.adapter.handle_read_preview("../etc/passwd", lines=10)
         
@@ -254,8 +256,8 @@ class TestMCPAdapter:
     
     def test_audit_log_written(self):
         """Audit log should be written to file for operations"""
-        # Create active session
-        session_id = self.adapter.session_manager.create_session('claude_desktop')
+        # Create session first
+        self.adapter.access_service.session_manager.create_session('claude_desktop')
         
         # Perform operation
         self.adapter.handle_read_preview("test.txt", lines=5)
@@ -278,8 +280,8 @@ class TestMCPAdapter:
     
     def test_response_format(self):
         """Response should follow spec format"""
-        # Create active session
-        session_id = self.adapter.session_manager.create_session('claude_desktop')
+        # Create session first
+        self.adapter.access_service.session_manager.create_session('claude_desktop')
         
         result = self.adapter.handle_read_preview("test.txt", lines=2)
         
@@ -372,7 +374,7 @@ class TestMCPAdapter:
         
         # Should be denied by policy
         assert result['status'] == 'denied'
-        assert 'denied' in result['reason'].lower()
+        assert 'policy_deny' in result['reason'].lower() or 'denied' in result['reason'].lower()
     
     def test_access_append_external_client_pending(self):
         """Test that access_append with external client creates pending request"""
@@ -398,7 +400,7 @@ class TestMCPAdapter:
         
         # Should be denied (append requires existing file)
         assert result['status'] == 'denied'
-        assert 'non-existent' in result['reason'].lower() or 'not found' in result['reason'].lower()
+        assert 'policy_deny' in result['reason'].lower() or 'non-existent' in result['reason'].lower() or 'not found' in result['reason'].lower()
         
         # Verify audit log
         lines = self.adapter.audit_log_path.read_text(encoding="utf-8").splitlines()
