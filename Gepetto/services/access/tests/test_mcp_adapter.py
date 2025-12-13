@@ -296,5 +296,141 @@ class TestMCPAdapter:
         assert not result['path'].startswith('C:')
 
 
+    # ============================================================================
+    # ACCESS-3: Write-Tool Tests
+    # ============================================================================
+    
+    def test_access_write_external_client_pending(self):
+        """Test that access_write with external client creates pending request"""
+        result = self.adapter.handle_write("test_write.txt", "New Content")
+        
+        # External clients should get pending (NEVER direct execution!)
+        assert result['status'] == 'pending_confirmation'
+        assert 'request_id' in result
+        assert result['request_id'].startswith('req_')
+        assert 'expires_in_minutes' in result
+        
+        # Verify audit log
+        lines = self.adapter.audit_log_path.read_text(encoding="utf-8").splitlines()
+        last_entry = json.loads(lines[-1])
+        assert last_entry['action'] == 'write'
+        assert last_entry['result'] == 'pending'
+    
+    def test_access_write_admin_client_also_pending(self):
+        """Test that even admin via MCP gets pending (no direct execution!)"""
+        # NOTE: This is CRITICAL security - even admin via MCP must go through confirmation
+        
+        # Create local_client adapter (which could be admin-like)
+        audit_file = self.workspace / "data" / "local_access_log.jsonl"
+        with patch('adapters.mcp_adapter.Path') as mock_path:
+            mock_path.return_value.parent.parent = self.workspace
+            local_adapter = MCPAdapter('local_client', audit_log_path=audit_file)
+        
+        result = local_adapter.handle_write("test_admin.txt", "Admin Content")
+        
+        # EVEN local_client should get pending via MCP!
+        assert result['status'] == 'pending_confirmation'
+        assert 'request_id' in result
+    
+    def test_access_write_denied_zone(self):
+        """Test that write to denied zone is rejected"""
+        # Add a denied zone to config
+        zones_config = {
+            'zones': [
+                {
+                    'name': 'denied_zone',
+                    'path_prefix': 'secrets/',
+                    'priority': 100,
+                    'policies': {
+                        'external': {'read': 'deny', 'write': 'deny'},
+                        'local_remote': {'read': 'deny', 'write': 'deny'}
+                    }
+                },
+                {
+                    'name': 'default',
+                    'path_prefix': '',
+                    'priority': 0,
+                    'policies': {
+                        'external': {'read': 'allow', 'write': 'deny'},
+                        'local_remote': {'read': 'allow', 'write': 'require_confirmation'}
+                    }
+                }
+            ]
+        }
+        
+        with open(self.config_dir / 'zones.yaml', 'w') as f:
+            import yaml
+            yaml.dump(zones_config, f)
+        
+        # Reinitialize adapter with updated config
+        audit_file = self.workspace / "data" / "denied_access_log.jsonl"
+        with patch('adapters.mcp_adapter.Path') as mock_path:
+            mock_path.return_value.parent.parent = self.workspace
+            adapter = MCPAdapter('claude_desktop', audit_log_path=audit_file)
+        
+        result = adapter.handle_write("secrets/password.txt", "Secret Content")
+        
+        # Should be denied by policy
+        assert result['status'] == 'denied'
+        assert 'denied' in result['reason'].lower()
+    
+    def test_access_append_external_client_pending(self):
+        """Test that access_append with external client creates pending request"""
+        # Create target file first
+        target_file = self.workspace / "append_test.txt"
+        target_file.write_text("Original Content", encoding='utf-8')
+        
+        result = self.adapter.handle_append("append_test.txt", "\nAppended Content")
+        
+        # Should get pending
+        assert result['status'] == 'pending_confirmation'
+        assert 'request_id' in result
+        
+        # Verify audit log
+        lines = self.adapter.audit_log_path.read_text(encoding="utf-8").splitlines()
+        last_entry = json.loads(lines[-1])
+        assert last_entry['action'] == 'append'
+        assert last_entry['result'] == 'pending'
+    
+    def test_access_append_nonexistent_file_denied(self):
+        """Test that append to non-existent file is denied"""
+        result = self.adapter.handle_append("nonexistent.txt", "Content")
+        
+        # Should be denied (append requires existing file)
+        assert result['status'] == 'denied'
+        assert 'non-existent' in result['reason'].lower() or 'not found' in result['reason'].lower()
+        
+        # Verify audit log
+        lines = self.adapter.audit_log_path.read_text(encoding="utf-8").splitlines()
+        last_entry = json.loads(lines[-1])
+        assert last_entry['action'] == 'append'
+        assert last_entry['result'] == 'denied'
+    
+    def test_target_pre_hash_calculated_for_write(self):
+        """Test that target_pre_hash is calculated when file exists for write"""
+        # Create existing target file
+        target_file = self.workspace / "existing.txt"
+        target_file.write_text("Existing Content", encoding='utf-8')
+        
+        # Mock confirmation_hub to capture request
+        requests_captured = []
+        original_create = self.adapter.confirmation_hub.create_request
+        
+        def capture_request(*args, **kwargs):
+            requests_captured.append(kwargs)
+            return original_create(*args, **kwargs)
+        
+        self.adapter.confirmation_hub.create_request = capture_request
+        
+        # Write to existing file
+        result = self.adapter.handle_write("existing.txt", "New Content")
+        
+        # Verify target_pre_hash was set
+        assert len(requests_captured) == 1
+        assert 'target_pre_hash' in requests_captured[0]
+        assert requests_captured[0]['target_pre_hash'] is not None
+        assert requests_captured[0]['target_pre_hash'].startswith('sha256:')
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

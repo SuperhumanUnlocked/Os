@@ -20,6 +20,8 @@
 #   - "Gepetto.Services.Access.SessionManager"
 #   - "Gepetto.Services.Access.PolicyEngine"
 #   - "Gepetto.Services.Access.InMemoryStore"
+#   - "Gepetto.Services.Access.ConfirmationHub"
+#   - "Gepetto.Services.Access.WriteExecutor"
 # DependsOn:
 #   - "pip:pyyaml@6.0.1"
 # ---
@@ -50,6 +52,7 @@ import yaml
 import os
 import sys
 import json
+from pathlib import Path
 from datetime import datetime
 from typing import Dict, Optional, Tuple
 
@@ -59,11 +62,17 @@ try:
     from .policy_engine import PolicyEngine
     from .stores.in_memory_store import InMemorySessionStore
     from .file_ops import FileOperations
+    from .audit_logger import AuditLogger
+    from .write_executor import WriteExecutor
+    from .confirmation_hub import ConfirmationHub
 except ImportError:
     from session_manager import SessionManager
     from policy_engine import PolicyEngine
     from stores.in_memory_store import InMemorySessionStore
     from file_ops import FileOperations
+    from audit_logger import AuditLogger
+    from write_executor import WriteExecutor
+    from confirmation_hub import ConfirmationHub
 
 
 class AccessService:
@@ -89,7 +98,7 @@ class AccessService:
         self.zones_config = self._load_yaml('zones.yaml')
         
         # Extract settings
-        self.workspace_root = self.service_config['workspace']['root']
+        self.workspace_root = Path(self.service_config['workspace']['root'])
         session_timeout = self.service_config['sessions']['timeout_minutes']
         
         # Initialize components
@@ -98,12 +107,38 @@ class AccessService:
         self.policy_engine = PolicyEngine(
             self.zones_config['zones'],
             self.clients_config['clients'],
-            self.workspace_root
+            str(self.workspace_root)
         )
         
         # Initialize file operations (ACCESS-2)
-        from pathlib import Path
-        self.file_ops = FileOperations(Path(self.workspace_root))
+        self.file_ops = FileOperations(self.workspace_root)
+        
+        # Initialize audit logger (ACCESS-3)
+        audit_log_path = (
+            Path(__file__).parent / 
+            self.service_config['logging']['audit_log_path']
+        )
+        self.audit_logger = AuditLogger(audit_log_path)
+        
+        # Initialize write executor (ACCESS-3)
+        self.write_executor = WriteExecutor(
+            workspace_root=self.workspace_root,
+            file_ops=self.file_ops,
+            audit_logger=self.audit_logger
+        )
+        
+        # Initialize confirmation hub (ACCESS-3)
+        queue_file = Path(__file__).parent / "data" / "pending_queue.jsonl"
+        payload_dir = Path(__file__).parent / "data" / "pending_payloads"
+        
+        self.confirmation_hub = ConfirmationHub(
+            queue_file=queue_file,
+            payload_dir=payload_dir,
+            workspace_root=self.workspace_root,
+            config=self.service_config,
+            write_executor=self.write_executor,
+            audit_logger=self.audit_logger
+        )
         
         # Store raw config for adapters (ACCESS-2)
         self.config = type('Config', (), {
@@ -112,11 +147,8 @@ class AccessService:
             'raw': self.service_config
         })()
         
-        # Audit log path
-        self.audit_log_path = os.path.join(
-            os.path.dirname(__file__),
-            self.service_config['logging']['audit_log_path']
-        )
+        # Legacy audit log path (for old-style logging)
+        self.audit_log_path = str(audit_log_path)
         
         # Ensure data directory exists
         os.makedirs(os.path.dirname(self.audit_log_path), exist_ok=True)
@@ -228,7 +260,7 @@ class AccessService:
     
     def get_workspace_root(self) -> str:
         """Get current workspace root"""
-        return self.workspace_root
+        return str(self.workspace_root)
     
     def get_active_sessions(self) -> list:
         """Get list of active sessions"""
@@ -265,6 +297,11 @@ def test_config_loading():
         print(f"\n✅ Session Manager Initialized")
         print(f"   Store Type: {type(service.session_store).__name__}")
         
+        print(f"\n✅ Write Components Initialized (ACCESS-3)")
+        print(f"   WriteExecutor: {type(service.write_executor).__name__}")
+        print(f"   ConfirmationHub: {type(service.confirmation_hub).__name__}")
+        print(f"   AuditLogger: {type(service.audit_logger).__name__}")
+        
         print("\n=== All Config Tests Passed ===")
         return True
         
@@ -281,5 +318,5 @@ if __name__ == "__main__":
         success = test_config_loading()
         sys.exit(0 if success else 1)
     
-    print("Access Service (ACCESS-1)")
+    print("Access Service (ACCESS-3)")
     print("Usage: python access_service.py --test-config")

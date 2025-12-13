@@ -14,11 +14,12 @@
 # Summary: >
 #   MCP server adapter for external LLM clients (Claude, ChatGPT).
 #   Provides file operations with session and policy enforcement.
-# Version: "0.1.0"
+# Version: "0.2.0"
 # DocID: "b2c3d4e5f6a7889012345678901234bc"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.Services.Access"
+#   - "Gepetto.Services.Access.ConfirmationHub"
 # DependsOn:
 #   - "pip:fastmcp@2.14.0"
 #   - "pip:pyyaml@6.0.1"
@@ -29,16 +30,21 @@ MCP Adapter for Access Service
 
 Provides MCP server for external LLM clients (Claude Desktop, ChatGPT Desktop).
 
-Tools:
+Read Tools:
 - access_list: List directory contents
 - access_read_preview: Read first N lines
 - access_read_tail: Read last N lines
 - access_read_range: Read line range
 
+Write Tools (ACCESS-3):
+- access_write: Overwrite file (requires confirmation)
+- access_append: Append to file (requires confirmation)
+
 Security:
 - Session-based read approval for external clients
 - Zone-based policy enforcement
-- Path redaction (only relative paths)
+- Write operations ALWAYS pending (even for admin!)
+- Path validation (CRITICAL!)
 - Output limits (max_lines, max_bytes)
 """
 
@@ -46,6 +52,7 @@ import sys
 import os
 import json
 import time
+import hashlib
 from pathlib import Path
 from typing import Optional
 from datetime import datetime, timezone
@@ -59,12 +66,14 @@ try:
     from ..file_ops import FileOperations, ClientLimits, PathValidationError
     from ..session_manager import SessionManager
     from ..policy_engine import PolicyEngine
+    from ..confirmation_hub import ConfirmationHub
 except ImportError:
     sys.path.insert(0, str(Path(__file__).parent.parent))
     from access_service import AccessService
     from file_ops import FileOperations, ClientLimits, PathValidationError
     from session_manager import SessionManager
     from policy_engine import PolicyEngine
+    from confirmation_hub import ConfirmationHub
 
 
 class MCPAdapter:
@@ -107,6 +116,7 @@ class MCPAdapter:
         self.file_ops = self.access_service.file_ops
         self.session_manager = self.access_service.session_manager
         self.policy_engine = self.access_service.policy_engine
+        self.confirmation_hub = self.access_service.confirmation_hub  # NEW (ACCESS-3)
         
         # Audit log setup (injectable for tests)
         if audit_log_path is not None:
@@ -169,14 +179,8 @@ class MCPAdapter:
             }
         
         if decision == "require_confirmation":
-            # Write operations need confirmation (ACCESS-3)
-            # For now, deny writes in ACCESS-2
-            return {
-                "status": "denied",
-                "reason": "Write operations require confirmation (not yet implemented)",
-                "action": action,
-                "path": path
-            }
+            # Write operations go through confirmation flow (ACCESS-3)
+            return None  # OK to proceed to confirmation
         
         return None
     
@@ -191,10 +195,29 @@ class MCPAdapter:
         try:
             with open(self.audit_log_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry) + "\n")
+                f.flush()  # SYNC flush for governance events
         except Exception as e:
             print(f"Warning: Failed to write audit log: {e}", file=sys.stderr, flush=True)
+    
+    def _calculate_file_hash(self, file_path: Path) -> str:
+        """
+        Calculate SHA256 hash of file content.
         
-        # TODO: Add file locking for atomic writes (tech debt for parallel requests)
+        Args:
+            file_path: Path to file
+        
+        Returns:
+            Hash string in format "sha256:<hex>"
+        """
+        sha256 = hashlib.sha256()
+        with file_path.open('rb') as f:
+            while chunk := f.read(8192):
+                sha256.update(chunk)
+        return f"sha256:{sha256.hexdigest()}"
+    
+    # ============================================================================
+    # Read Operations (ACCESS-2)
+    # ============================================================================
     
     def handle_list(self, path: str) -> dict:
         """Handle access_list tool call"""
@@ -456,6 +479,211 @@ class MCPAdapter:
             return {"status": "denied", "reason": str(e)}
         except Exception as e:
             return {"status": "error", "message": str(e)}
+    
+    # ============================================================================
+    # Write Operations (ACCESS-3)
+    # ============================================================================
+    
+    def handle_write(self, path: str, content: str) -> dict:
+        """
+        Handle access_write tool call.
+        
+        CRITICAL SECURITY:
+        - ALWAYS creates pending request
+        - NEVER executes directly (even for admin!)
+        - Approval only via local CLI (access_admin.py)
+        
+        Args:
+            path: Relative path to file
+            content: New file content
+        
+        Returns:
+            {"status": "pending_confirmation"/"denied", ...}
+        """
+        start_time = time.time()
+        
+        # Policy check
+        policy_error = self._check_policy("write", path)
+        if policy_error and policy_error["status"] == "denied":
+            # Hard deny from policy
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_write",
+                "action": "write",
+                "path": path,
+                "result": "denied",
+                "reason": policy_error.get("reason"),
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            return policy_error
+        
+        # Validate path (CRITICAL!)
+        try:
+            target_path = self.file_ops.validate_and_resolve_path(path)
+        except PathValidationError as e:
+            # Path validation failed
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_write",
+                "action": "write",
+                "path": path,
+                "result": "denied",
+                "reason": f"path_validation_failed: {e}",
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            return {
+                "status": "denied",
+                "reason": f"Invalid path: {e}",
+                "path": path
+            }
+        
+        # Calculate target_pre_hash if file exists
+        target_pre_hash = None
+        if target_path.exists():
+            target_pre_hash = self._calculate_file_hash(target_path)
+        
+        # Create Pending Request
+        # CRITICAL: NEVER direct execution, even for admin!
+        request_id = self.confirmation_hub.create_request(
+            client_id=self.client_id,
+            action="write",
+            path=path,
+            content=content,
+            target_pre_hash=target_pre_hash
+        )
+        
+        # Audit (SYNC!)
+        self._write_audit_log({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "client_id": self.client_id,
+            "client_type": self.client_type,
+            "tool": "access_write",
+            "action": "write",
+            "path": path,
+            "result": "pending",
+            "request_id": request_id,
+            "duration_ms": int((time.time() - start_time) * 1000)
+        })
+        
+        return {
+            "status": "pending_confirmation",
+            "request_id": request_id,
+            "message": f"Write to {path} requires confirmation. Use access_admin to approve.",
+            "path": path,
+            "expires_in_minutes": self.confirmation_hub.timeout_minutes
+        }
+    
+    def handle_append(self, path: str, content: str) -> dict:
+        """
+        Handle access_append tool call.
+        
+        CRITICAL SECURITY:
+        - ALWAYS creates pending request
+        - NEVER executes directly (even for admin!)
+        - target_pre_hash REQUIRED (append must know basis!)
+        - Append to non-existent file → denied
+        
+        Args:
+            path: Relative path to file
+            content: Content to append
+        
+        Returns:
+            {"status": "pending_confirmation"/"denied", ...}
+        """
+        start_time = time.time()
+        
+        # Policy check
+        policy_error = self._check_policy("append", path)
+        if policy_error and policy_error["status"] == "denied":
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_append",
+                "action": "append",
+                "path": path,
+                "result": "denied",
+                "reason": policy_error.get("reason"),
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            return policy_error
+        
+        # Validate path (CRITICAL!)
+        try:
+            target_path = self.file_ops.validate_and_resolve_path(path)
+        except PathValidationError as e:
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_append",
+                "action": "append",
+                "path": path,
+                "result": "denied",
+                "reason": f"path_validation_failed: {e}",
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            return {
+                "status": "denied",
+                "reason": f"Invalid path: {e}",
+                "path": path
+            }
+        
+        # Append requires existing file
+        if not target_path.exists():
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_append",
+                "action": "append",
+                "path": path,
+                "result": "denied",
+                "reason": "file_not_exists",
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            return {
+                "status": "denied",
+                "reason": f"Cannot append to non-existent file: {path}",
+                "path": path
+            }
+        
+        # Calculate target_pre_hash (REQUIRED for append!)
+        target_pre_hash = self._calculate_file_hash(target_path)
+        
+        # Create Pending Request
+        request_id = self.confirmation_hub.create_request(
+            client_id=self.client_id,
+            action="append",
+            path=path,
+            content=content,
+            target_pre_hash=target_pre_hash
+        )
+        
+        # Audit (SYNC!)
+        self._write_audit_log({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "client_id": self.client_id,
+            "client_type": self.client_type,
+            "tool": "access_append",
+            "action": "append",
+            "path": path,
+            "result": "pending",
+            "request_id": request_id,
+            "duration_ms": int((time.time() - start_time) * 1000)
+        })
+        
+        return {
+            "status": "pending_confirmation",
+            "request_id": request_id,
+            "message": f"Append to {path} requires confirmation. Use access_admin to approve.",
+            "path": path,
+            "expires_in_minutes": self.confirmation_hub.timeout_minutes
+        }
 
 
 def main():
@@ -486,7 +714,10 @@ def main():
     # Create FastMCP server
     mcp = FastMCP("Gepetto Access Service")
     
-    # Register tools
+    # ============================================================================
+    # Read Tools
+    # ============================================================================
+    
     @mcp.tool()
     def access_list(path: str) -> dict:
         """
@@ -544,6 +775,61 @@ def main():
             Dictionary with 'content' and metadata
         """
         return adapter.handle_read_range(path, start, end)
+    
+    # ============================================================================
+    # Write Tools (ACCESS-3)
+    # ============================================================================
+    
+    @mcp.tool()
+    def access_write(path: str, content: str) -> dict:
+        """
+        Overwrite a file completely (requires confirmation).
+        
+        SECURITY:
+        - ALWAYS creates pending request
+        - NEVER executes directly (even for admin via MCP!)
+        - Approval only via local CLI: access_admin.py
+        
+        Args:
+            path: Relative path to file (e.g., "workspace/test.md")
+            content: New file content
+        
+        Returns:
+            {
+                "status": "pending_confirmation" | "denied",
+                "request_id": "req_...",  (only if pending)
+                "message": "...",
+                "expires_in_minutes": 60
+            }
+        
+        Integrity:
+            - target_pre_hash is set if file exists
+            - Prevents race conditions on approval
+        """
+        return adapter.handle_write(path, content)
+    
+    @mcp.tool()
+    def access_append(path: str, content: str) -> dict:
+        """
+        Append content to a file (requires confirmation).
+        
+        SECURITY:
+        - ALWAYS creates pending request
+        - NEVER executes directly (even for admin via MCP!)
+        - Approval only via local CLI: access_admin.py
+        
+        Args:
+            path: Relative path to file (e.g., "workspace/LOG.md")
+            content: Content to append
+        
+        Returns:
+            Like access_write
+        
+        Integrity:
+            - target_pre_hash is ALWAYS set (append MUST know basis!)
+            - Append to non-existent file → denied
+        """
+        return adapter.handle_append(path, content)
     
     # Run server
     mcp.run()

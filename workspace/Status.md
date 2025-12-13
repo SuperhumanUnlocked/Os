@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.8.0  
-**Date:** 2025-12-12  
-**Focus:** Phase 2.4 ACCESS-1 + ACCESS-2 COMPLETE — System Services (Access + Git)
+**Version:** v4.10.0  
+**Date:** 2025-12-13  
+**Focus:** Phase 2.4 ACCESS-3 COMPLETE — Write Governance with Confirmation Flow + Admin CLI
 
 ---
 
@@ -54,7 +54,7 @@ Gepetto OS besteht aus drei Schichten:
 |----|-------|--------|
 | ACCESS-1 | Core + Policy Engine + Session Manager | ✅ COMPLETE |
 | ACCESS-2 | MCP Adapter | ✅ COMPLETE |
-| ACCESS-3 | Confirmation Flow + CLI | ⏳ Pending |
+| ACCESS-3 | Confirmation Flow + CLI | ✅ COMPLETE |
 | ACCESS-4 | HTTP Adapter + Spark Integration | ⏳ Pending |
 
 **Key Features:**
@@ -81,6 +81,17 @@ Gepetto OS besteht aus drei Schichten:
 - 73/73 Tests passing (1 skipped - symlink Admin-Rechte)
 - **Proof of Concept:** MCP Governance-Layer funktioniert!
 - Nächster Schritt: ACCESS-3 (Write-Tools + Confirmation Flow)
+
+**ACCESS-3 Milestone (2025-12-13):**
+- ConfirmationHub: Event-based State Machine mit JSONL persistence
+- WriteExecutor: Clean execution layer mit Hub/Executor separation
+- MCP Write-Tools: `access_write`, `access_append` (IMMER pending für MCP!)
+- Admin CLI: 8 Commands (list, show, show-payload, show-context, approve, reject, cleanup, sessions)
+- Governance-Grade Integrity: payload_hash + target_pre_hash verification
+- 33 Tests implementiert (10 ConfirmationHub, 6 WriteExecutor, 6 CLI, 6 MCP, 5 Integration)
+- **Security:** MCP = external channel → auch admin nur pending/denied, niemals direct execution
+- **Key Design:** Hub/Executor Separation, Event-based Persistence, Payload Cleanup Policy
+- Nächster Schritt: ACCESS-4 (HTTP Adapter für Spark-LLMs)
 
 ---
 
@@ -155,7 +166,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | Local Router       | v2.3.2  | 🟢 Stable (Ollama-only) |
 | Local UI           | v1.2.0  | 🟢 Operational     |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) |
-| **Access Service** | v1.1.0  | 🟢 MCP Ready (ACCESS-1 + ACCESS-2) |
+| **Access Service** | v1.3.0  | 🟢 Production-Ready (Read + Write with Governance) |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   |
 
 ---
@@ -178,7 +189,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | 2.2 | Backend Orchestration | ✅ Complete |
 | 2.3.1 | Local LLM UX | ✅ Complete |
 | 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
-| **2.4** | **Access Service (Filesystem Governance)** | 🟡 **In Progress (ACCESS-1 + ACCESS-2 done)** |
+| **2.4** | **Access Service (Filesystem Governance)** | ✅ **Complete (ACCESS-1/2/3, Smoke Test pending)** |
 | **2.5** | **Git Service (VCS Governance)** | ✅ **Spec Approved** |
 | 2.6 | UI Refactoring (Move + Service Integration) | Planned |
 | 3 | Epoptis (Observability) | Planned |
@@ -205,4 +216,4 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-12
+**Last Updated:** 2025-12-13

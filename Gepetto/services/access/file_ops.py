@@ -171,6 +171,22 @@ class FileOperations:
         """
         self.workspace_root = workspace_root.resolve()
     
+    def validate_and_resolve_path(self, path: str) -> Path:
+        """
+        Validate and resolve path (wrapper for standalone function).
+        
+        Args:
+            path: Relative path to validate
+        
+        Returns:
+            Absolute resolved path
+        
+        Raises:
+            PathValidationError: If path escapes workspace
+        """
+        abs_path, _ = resolve_and_validate_path(self.workspace_root, path)
+        return abs_path
+    
     def list_directory(
         self, 
         path: str,
@@ -460,6 +476,68 @@ class FileOperations:
             truncated=truncated,
             truncation_marker=truncation_marker
         )
+    
+    def write_file(self, path: str, content: str) -> dict:
+        """
+        Write content to file (overwrite).
+        
+        Args:
+            path: Relative path to file
+            content: Content to write
+        
+        Returns:
+            dict with status and metadata
+        
+        Raises:
+            PathValidationError: Path escapes workspace
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        # Ensure parent directory exists
+        abs_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Write file
+        abs_path.write_text(content, encoding='utf-8')
+        
+        return {
+            "status": "success",
+            "path": rel_path,
+            "bytes_written": len(content.encode('utf-8'))
+        }
+    
+    def append_file(self, path: str, content: str) -> dict:
+        """
+        Append content to file.
+        
+        Args:
+            path: Relative path to file
+            content: Content to append
+        
+        Returns:
+            dict with status and metadata
+        
+        Raises:
+            PathValidationError: Path escapes workspace
+            FileNotFoundError: File doesn't exist
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        if not abs_path.exists():
+            raise FileNotFoundError(f"Cannot append to non-existent file: {rel_path}")
+        
+        # Append to file
+        with abs_path.open('a', encoding='utf-8') as f:
+            f.write(content)
+        
+        return {
+            "status": "success",
+            "path": rel_path,
+            "bytes_written": len(content.encode('utf-8'))
+        }
 
 
 if __name__ == "__main__":
