@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.12.0  
+**Version:** v4.13.0  
 **Date:** 2025-12-13  
-**Focus:** Phase 2.4 ACCESS-4 COMPLETE — HTTP Adapter Production-Ready
+**Focus:** Phase 2.4 COMPLETE, Phase 2.6 UI Upgrade NEXT
 
 ---
 
@@ -20,7 +20,7 @@ Gepetto OS ist ein verteiltes KI-System aus:
 
 ## 2. Architektur — High Level
 
-Gepetto OS besteht aus drei Schichten:
+Gepetto OS besteht aus vier Schichten:
 
 1. **Gateway (Security & Governance)**  
    HMAC Auth, Trust Levels, Token Budgets, Redaction, External LLM Routing  
@@ -34,15 +34,15 @@ Gepetto OS besteht aus drei Schichten:
    LLM-Ausführung, Router, UI, direkte Browser-Interaktion  
    🟢 Status: Stable (Phase 2.3 COMPLETE, Ollama-only)
 
-4. **System Services (NEU)**  
+4. **System Services (Phase 2.4+)**  
    Access Service (Filesystem), Git Service (VCS)  
-   🟡 Status: Specs Approved, Implementation Pending
+   🟢 Status: Access Service Production-Ready, Git Service Spec Approved
 
 ---
 
 ## 3. Current Phase Status
 
-### Phase 2.4 — Access Service ✅ SPEC APPROVED
+### Phase 2.4 — Access Service ✅ COMPLETE
 
 **Spec:** `workspace/WP-2.4-Access-Service.md` (v0.5.0)  
 **Component:** `Gepetto.Services.Access`  
@@ -61,15 +61,15 @@ Gepetto OS besteht aus drei Schichten:
 - Variabler Workspace-Root (UI-ready)
 - Drei Client-Typen: `external`, `local_remote`, `admin`
 - Session-basierte Lesebestätigung für externe KIs
-- Schreibbestätigung für alle Clients
+- Schreibbestätigung für alle Clients (IMMER pending via MCP!)
 - IP-Whitelist für Spark-Zugriff
+- Governance-Grade Integrity (payload_hash + target_pre_hash)
 
 **ACCESS-1 Milestone (2025-12-12):**
 - Core-Infrastruktur mit Session-Gate und Policy Engine
 - 40 Unit/Integration Tests (100% passing)
 - In-Memory Sessions, Zone-basierte Policies (10 Zones, 5 Clients)
 - Fixes während Implementation: YAML-Header Kommentierung, flexible Imports
-- Nächster Schritt: ACCESS-2 (MCP Adapter)
 
 **ACCESS-2 Milestone (2025-12-12):**
 - MCP Server mit FastMCP (stdio) für Claude Desktop
@@ -79,8 +79,6 @@ Gepetto OS besteht aus drei Schichten:
 - Audit Logging (MCP-sicher, kein stdout pollution)
 - Live-Test mit Claude Desktop: ✅ Erfolgreich
 - 73/73 Tests passing (1 skipped - symlink Admin-Rechte)
-- **Proof of Concept:** MCP Governance-Layer funktioniert!
-- Nächster Schritt: ACCESS-3 (Write-Tools + Confirmation Flow)
 
 **ACCESS-3 Milestone (2025-12-13):**
 - ConfirmationHub: Event-based State Machine mit JSONL persistence
@@ -88,24 +86,56 @@ Gepetto OS besteht aus drei Schichten:
 - MCP Write-Tools: `access_write`, `access_append` (IMMER pending für MCP!)
 - Admin CLI: 8 Commands (list, show, show-payload, show-context, approve, reject, cleanup, sessions)
 - Governance-Grade Integrity: payload_hash + target_pre_hash verification
-- 33 Tests implementiert (10 ConfirmationHub, 6 WriteExecutor, 6 CLI, 6 MCP, 5 Integration)
+- 33 neue Tests (10 ConfirmationHub, 6 WriteExecutor, 6 CLI, 6 MCP, 5 Integration)
 - **Security:** MCP = external channel → auch admin nur pending/denied, niemals direct execution
-- **Key Design:** Hub/Executor Separation, Event-based Persistence, Payload Cleanup Policy
-- Nächster Schritt: ACCESS-4 (HTTP Adapter für Spark-LLMs)
 
 **ACCESS-4 Milestone (2025-12-13):**
 - HTTP Adapter mit IP Allowlist + Client-ID Binding
-- Smoke Test: Localhost + Network (Spark 192.168.50.197) ✅
-- Write Confirmation Flow validated ✅
-- Audit Trail mit client_ip tracking ✅
-- 9/9 HTTP Adapter Tests passing ✅
+- ✅ Smoke Test: Localhost + Network (Spark 192.168.50.197)
+- ✅ Write Confirmation Flow validated
+- ✅ Audit Trail mit client_ip tracking
+- ⚠️ **Real-life validation pending via UI harness (Phase 2.6)**
+- 9 HTTP Adapter Tests + 5 HTTP Integration Tests
 - Config: service.yaml.example pattern (security)
-- Test-Maintenance: 18 tests marked @maintenance (deferred)
-- **Phase 2.4 Access Service COMPLETE** ✅
+- HTTP Integration Tests auf aktuelle APIs migriert
+
+**Test-Maintenance Milestone (2025-12-13):**
+- MCP Adapter Session-Tests vollständig repariert
+- 6 Session-Tests restauriert, 4 Read-Tests gefixt, 1 Config-Fix
+- **Final Test Status:** 120 passed, 1 skipped (121 total) ✅
+
+**Phase 2.4 COMPLETE** — MCP + HTTP Adapters production-ready, awaiting real-world validation via UI.
 
 ---
 
-### Phase 2.5 — Git Service ✅ SPEC APPROVED
+### Phase 2.6 — UI Upgrade + Access Integration ⏳ NEXT
+
+**Spec:** TBD  
+**Component:** `Gepetto/ui/`  
+**Ziel:** Service-Plugin-Architektur + vollständige Access Service Integration
+
+**Scope:**
+1. **UI Core Upgrade**
+   - Service Hub (dynamische Service Tabs)
+   - Shared API client layer
+   - Shared Pending Center UI (list/approve/reject)
+   - Shared Audit Viewer UI
+
+2. **Access Service Integration**
+   - Read-Tools: preview, tail, range, list
+   - Write-Tools: pending requests anzeigen
+   - Decision: UI approval via HTTP Admin Endpoints vs. CLI-only?
+
+3. **Service Contract Stabilisierung**
+   - UI Service Adapter Interface
+   - Standard Fields: request_id, correlation_id, client_id, action, path
+   - Git Service (2.5) wird später einfach neuer Adapter
+
+**Rationale:** UI einmal richtig modular → 2.5 Git Service wird painless Plugin
+
+---
+
+### Phase 2.5 — Git Service ✅ SPEC APPROVED (nach 2.6)
 
 **Spec:** `workspace/WP-2.5-Git-Service.md` (v0.3.0)  
 **Component:** `Gepetto.Services.Git`  
@@ -127,6 +157,8 @@ Gepetto OS besteht aus drei Schichten:
 - Approval Integrity via `staged_diff_hash`
 - Remote-State Contract (fetch/timeout/failure handling)
 - `--no-verify` als Standard (Gates + Human Review ersetzen Hooks)
+
+**Implementation:** Nach Phase 2.6 (nutzt Service-Plugin-Architektur)
 
 ---
 
@@ -168,16 +200,16 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 
 ## 4. Component Status
 
-| Component           | Version | Status             |
-|--------------------|---------|--------------------|
-| Gateway            | v1.11.5 | 🟢 Stable          |
-| CORDIS DB          | v2.1.0  | 🟢 Operational     |
-| WorkerBee Core     | v1.0.0  | 🟢 Stable          |
-| Local Router       | v2.3.2  | 🟢 Stable (Ollama-only) |
-| Local UI           | v1.2.0  | 🟢 Operational     |
-| Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) |
-| **Access Service** | v1.4.0  | 🟢 Production-Ready (MCP + HTTP Adapters) |
-| **Git Service**    | v0.3.0  | 🟡 Spec Approved   |
+| Component           | Version | Status             | Test Coverage |
+|--------------------|---------|--------------------|---------------|
+| Gateway            | v1.11.5 | 🟢 Stable          | N/A |
+| CORDIS DB          | v2.1.0  | 🟢 Operational     | N/A |
+| WorkerBee Core     | v1.0.0  | 🟢 Stable          | N/A |
+| Local Router       | v2.3.2  | 🟢 Stable (Ollama-only) | N/A |
+| Local UI           | v1.2.0  | 🟢 Operational     | N/A |
+| Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) | N/A |
+| **Access Service** | **v1.4.0**  | 🟢 **Production-Ready** | **120/121 (99.2%)** |
+| **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 ---
 
@@ -200,28 +232,23 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | 2.3.1 | Local LLM UX | ✅ Complete |
 | 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
 | **2.4** | **Access Service (Filesystem Governance)** | ✅ **COMPLETE** |
-| **2.5** | **Git Service (VCS Governance)** | ✅ **Spec Approved** |
-| 2.6 | UI Refactoring (Move + Service Integration) | Planned |
+| **2.6** | **UI Upgrade + Access Integration** | ⏳ **NEXT** |
+| **2.5** | **Git Service (VCS Governance)** | 🟡 **Spec Approved (after 2.6)** |
 | 3 | Epoptis (Observability) | Planned |
 
 ---
 
-## 7. Implementation Order (Empfehlung)
+## 7. Next Steps
 
-**Reihenfolge für Phase 2.4 + 2.5:**
+**Phase 2.6 — UI Upgrade (IMMEDIATE):**
+1. UI Core: Service-Plugin-Architektur (Service Hub, Shared API Client, Pending Center, Audit Viewer)
+2. Access Integration: Read/Write-Tools, Pending UI
+3. Decision: UI approval via HTTP Admin Endpoints vs. CLI-only?
+4. Real-life validation: Access Service via UI Harness
 
-| Step | WP | Begründung |
-|------|----|----|
-| 1 | ACCESS-1 | Core-Infrastruktur für beide Services ähnlich |
-| 2 | GIT-1 | Parallel entwickelbar, ähnliche Patterns |
-| 3 | ACCESS-2 | MCP Adapter für Claude-Integration |
-| 4 | ACCESS-3 | Confirmation Flow (Basis für Git) |
-| 5 | GIT-2 | MCP Adapter (read-only) |
-| 6 | GIT-3 | Gates + Confirmation (nutzt Patterns aus ACCESS-3) |
-| 7 | ACCESS-4 | HTTP für Spark |
-| 8 | GIT-4 | HTTP für Spark |
-
-**Alternativ:** ACCESS komplett fertig, dann GIT komplett.
+**Phase 2.5 — Git Service (AFTER 2.6):**
+1. Implementation nutzt etablierte UI-Plugin-Patterns aus 2.6
+2. Git Service wird einfacher Service-Adapter
 
 ---
 
