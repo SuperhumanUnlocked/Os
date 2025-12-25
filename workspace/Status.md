@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.13.0  
-**Date:** 2025-12-13  
-**Focus:** Phase 2.4 COMPLETE, Phase 2.6 UI Upgrade NEXT
+**Version:** v4.14.0  
+**Date:** 2025-12-14  
+**Focus:** Phase 2.4 COMPLETE, Phase 2.6 UI Upgrade SPEC APPROVED
 
 ---
 
@@ -108,28 +108,40 @@ Gepetto OS besteht aus vier Schichten:
 
 ---
 
-### Phase 2.6 — UI Upgrade + Access Integration ⏳ NEXT
+### Phase 2.6 — UI Upgrade + Access Integration ✅ SPEC APPROVED
 
-**Spec:** TBD  
+**Spec:** `workspace/WP-2.6-UI-Upgrade.md` (v0.2.2)  
 **Component:** `Gepetto/ui/`  
-**Ziel:** Service-Plugin-Architektur + vollständige Access Service Integration
+**Path:** `Gepetto/ui/` (nach Migration von `spark/ui/`)
 
-**Scope:**
-1. **UI Core Upgrade**
-   - Service Hub (dynamische Service Tabs)
-   - Shared API client layer
-   - Shared Pending Center UI (list/approve/reject)
-   - Shared Audit Viewer UI
+**Ziel:** Service-orientierte Arbeitsumgebung mit zentralem Approval Point für Schreiboperationen.
 
-2. **Access Service Integration**
-   - Read-Tools: preview, tail, range, list
-   - Write-Tools: pending requests anzeigen
-   - Decision: UI approval via HTTP Admin Endpoints vs. CLI-only?
+**Tranche-Strategie:**
 
-3. **Service Contract Stabilisierung**
-   - UI Service Adapter Interface
-   - Standard Fields: request_id, correlation_id, client_id, action, path
-   - Git Service (2.5) wird später einfach neuer Adapter
+| Tranche | Scope | Status |
+|---------|-------|--------|
+| **A (2.6.1)** | Foundation + Access Integration + UI Approvals | ⏳ NEXT |
+| B (2.6.2) | Multi-Model + External LLM Relay | Backlog |
+| C (2.6.3) | Orchestration + Sandbox Pattern | Backlog |
+
+**Tranche A (2.6.1) Work Packages:**
+
+| WP | Scope | Status |
+|----|-------|--------|
+| WP-A | UI Migration + IST-Analyse | ⏳ Pending |
+| WP-B | Service-Plugin-Architektur | ⏳ Pending |
+| WP-C | Access Service Integration + Ops Endpoints | ⏳ Pending |
+| WP-D | Chat Panel Refactoring | ⏳ Pending |
+| WP-E | MCP Validation (Claude Desktop) | ⏳ Pending |
+| WP-F | Integration + Validation | ⏳ Pending |
+
+**Key Decisions (v0.2.2):**
+- **Same-Origin:** UI wird von Access Service ausgeliefert (keine CORS)
+- **UI Approvals:** Approve/Reject Buttons im Pending Center (nicht CLI-only)
+- **Ops Endpoints:** `/ops/pending`, `/ops/audit`, `approve`, `reject`
+- **Serverseitige Filterung:** `ops.visible_client_ids` + `ops.approve_client_ids` in service.yaml
+- **Security Gate:** Nur `gepetto_ui` darf approven (Requesting Actor ≠ Approving Actor)
+- **MCP:** Claude Desktop required, ChatGPT Desktop optional
 
 **Rationale:** UI einmal richtig modular → 2.5 Git Service wird painless Plugin
 
@@ -209,6 +221,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | Local UI           | v1.2.0  | 🟢 Operational     | N/A |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) | N/A |
 | **Access Service** | **v1.4.0**  | 🟢 **Production-Ready** | **120/121 (99.2%)** |
+| **UI Upgrade**     | v0.2.2  | 🟡 **Spec Approved** | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 ---
@@ -232,7 +245,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | 2.3.1 | Local LLM UX | ✅ Complete |
 | 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
 | **2.4** | **Access Service (Filesystem Governance)** | ✅ **COMPLETE** |
-| **2.6** | **UI Upgrade + Access Integration** | ⏳ **NEXT** |
+| **2.6** | **UI Upgrade + Access Integration** | 🟡 **SPEC APPROVED** |
 | **2.5** | **Git Service (VCS Governance)** | 🟡 **Spec Approved (after 2.6)** |
 | 3 | Epoptis (Observability) | Planned |
 
@@ -240,11 +253,13 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 
 ## 7. Next Steps
 
-**Phase 2.6 — UI Upgrade (IMMEDIATE):**
-1. UI Core: Service-Plugin-Architektur (Service Hub, Shared API Client, Pending Center, Audit Viewer)
-2. Access Integration: Read/Write-Tools, Pending UI
-3. Decision: UI approval via HTTP Admin Endpoints vs. CLI-only?
-4. Real-life validation: Access Service via UI Harness
+**Phase 2.6.1 — Tranche A (IMMEDIATE):**
+1. **WP-A:** UI Migration von `spark/ui` nach `Gepetto/ui` + IST-Analyse
+2. **WP-B:** Service-Plugin-Architektur (Service Hub, Shared API Client)
+3. **WP-C:** Access Service Integration + Ops Endpoints (`/ops/pending`, `/ops/audit`, approve/reject)
+4. **WP-D:** Chat Panel Refactoring als Plugin
+5. **WP-E:** MCP Validation (Claude Desktop)
+6. **WP-F:** Integration + 14 Acceptance Criteria
 
 **Phase 2.5 — Git Service (AFTER 2.6):**
 1. Implementation nutzt etablierte UI-Plugin-Patterns aus 2.6
@@ -253,4 +268,4 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-13
+**Last Updated:** 2025-12-14

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "gepetto-access": {
+      "command": "python",
+      "args": [
+        "D:/ai/Gepetto/services/access/adapters/mcp_adapter.py"
+      ],
+      "env": {
+        "ACCESS_CLIENT_ID": "claude_desktop"
+      }
+    }
+  }
+}
