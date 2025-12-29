@@ -934,20 +934,397 @@ async def ops_get_pending_detail(request: Request, request_id: str):
     })
 
 
+# ============================================
+# Helper Functions for Ops Endpoints
+# ============================================
+
+def _extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Optional[JSONResponse]]:
+    """
+    Extract client_id for Ops endpoints (Header-only, NO body).
+    Validates IP binding.
+    
+    Args:
+        request: FastAPI request
+    
+    Returns:
+        tuple: (client_id, error_response)
+        - If valid: (client_id, None)
+        - If error: (None, JSONResponse)
+    
+    ChatGPT Correction: Ops endpoints use NO body client_id (security).
+    """
+    # Extract from header only (no body fallback for Ops)
+    client_id = request.headers.get("X-Access-Client-Id")
+    
+    if not client_id:
+        return None, JSONResponse(
+            {"status": "error", "error": "MissingClientId",
+             "message": "X-Access-Client-Id header required"},
+            status_code=400
+        )
+    
+    # Validate IP binding
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return None, JSONResponse(error, status_code=403)
+    
+    return client_id, None
+
+
+def _check_ops_visibility(
+    pending_request: dict,
+    ops_config: dict
+) -> Optional[JSONResponse]:
+    """
+    Check if requesting client is visible (server-side filtering).
+    
+    Args:
+        pending_request: Request metadata from ConfirmationHub
+        ops_config: ops section from service.yaml
+    
+    Returns:
+        None if visible, JSONResponse(404) if not visible (no leak)
+    
+    Security: 404 hides request existence (info protection).
+    """
+    requesting_client_id = pending_request.get('client_id')
+    visible_client_ids = ops_config.get('visible_client_ids', [])
+    
+    if requesting_client_id not in visible_client_ids:
+        # Not visible → 404 (no leak, treat as "not found")
+        return JSONResponse(
+            {"status": "error", "error": "NotFound", "message": "Request not found"},
+            status_code=404
+        )
+    
+    return None  # Visible
+
+
+def _check_ops_authorization(
+    approving_client_id: str,
+    requesting_client_id: str,
+    ops_config: dict
+) -> Optional[JSONResponse]:
+    """
+    Check if approving client is authorized (approve_client_ids).
+    Enforces Actor≠Actor governance invariant.
+    
+    Args:
+        approving_client_id: Client performing approve/reject
+        requesting_client_id: Client who created the request
+        ops_config: ops section from service.yaml
+    
+    Returns:
+        None if authorized, JSONResponse(403) if not authorized
+    
+    Governance Invariant: Requesting client ≠ Approving client
+    """
+    approve_client_ids = ops_config.get('approve_client_ids', [])
+    
+    # Check: in approve list?
+    if approving_client_id not in approve_client_ids:
+        return JSONResponse(
+            {"status": "denied", "error": "Forbidden",
+             "reason": "Client not authorized to approve requests"},
+            status_code=403
+        )
+    
+    # Check: Actor≠Actor (EXPLICIT governance invariant)
+    if approving_client_id == requesting_client_id:
+        return JSONResponse(
+            {"status": "denied", "error": "Forbidden",
+             "reason": "Cannot approve own request (Actor≠Actor invariant)"},
+            status_code=403
+        )
+    
+    return None  # Authorized
+
+
+# ============================================
+# Ops Action Endpoints
+# ============================================
+
 async def ops_approve_request(request: Request, request_id: str):
-    """[STUB] Approve and execute pending request."""
-    return JSONResponse(
-        {"status": "not_implemented", "message": "Ops endpoint stub (Commit 1)"},
-        status_code=501
+    """
+    Approve and execute pending request.
+    
+    Security Layers (correct order - ChatGPT-reviewed):
+    1. IP Allowlist (middleware)
+    2. Extract & validate client_id (IP binding)
+    3. Request existence check
+    4. Visibility check (404 no leak)
+    5. Authorization check (403)
+    6. Actor≠Actor check (403)
+    7. Execute
+    
+    Returns:
+        200: Request approved and executed
+        400: Missing client_id
+        403: Not authorized or Actor≠Actor
+        404: Request not found or not visible (no leak)
+        500: Execution error
+    
+    Audit: Logs ALL outcomes (404, 403, success, error).
+    """
+    audit_logger = request.app.state.access_service.audit_logger
+    client_ip = request.state.client_ip
+    correlation_id = request.state.request_id
+    
+    # Layer 2: Extract & validate client_id (Header-only)
+    client_id, error_resp = _extract_and_validate_ops_client(request)
+    if error_resp:
+        # Audit: validation error
+        audit_logger.log_with_context(
+            client_id=client_id or "unknown",
+            action="ops_approve",
+            path=f"/ops/pending/{request_id}/approve",
+            result="denied",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        return error_resp
+    
+    # Get config and hub
+    config = request.app.state.config
+    hub = request.app.state.access_service.confirmation_hub
+    
+    # Layer 3: Get request from hub
+    pending = hub.get_request(request_id)
+    
+    if not pending:
+        # Not found (or already resolved) → 404
+        # ChatGPT: Already-resolved = 404 (no leak)
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_approve",
+            path=f"/ops/pending/{request_id}/approve",
+            result="not_found",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        return JSONResponse(
+            {"status": "error", "error": "NotFound", "message": "Request not found"},
+            status_code=404
+        )
+    
+    # Layer 4: Visibility check (server-side filtering)
+    ops_config = config.get('http', {}).get('ops', {})
+    error_resp = _check_ops_visibility(pending, ops_config)
+    if error_resp:
+        # Not visible → 404 (no leak)
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_approve",
+            path=f"/ops/pending/{request_id}/approve",
+            result="not_visible",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        return error_resp
+    
+    # Layer 5+6: Authorization + Actor≠Actor
+    requesting_client_id = pending.get('client_id')
+    error_resp = _check_ops_authorization(
+        approving_client_id=client_id,
+        requesting_client_id=requesting_client_id,
+        ops_config=ops_config
     )
+    if error_resp:
+        # Not authorized or Actor≠Actor → 403
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_approve",
+            path=f"/ops/pending/{request_id}/approve",
+            result="forbidden",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        return error_resp
+    
+    # Layer 7: Execute
+    try:
+        # Approve and execute via hub
+        hub.approve_request(request_id)
+        
+        # Audit: success
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_approve",
+            path=f"/ops/pending/{request_id}/approve",
+            result="executed",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        
+        return JSONResponse({
+            "status": "executed",
+            "request_id": request_id,
+            "correlation_id": correlation_id,
+            "message": "Request approved and executed"
+        })
+    
+    except Exception as e:
+        # Execution error
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_approve",
+            path=f"/ops/pending/{request_id}/approve",
+            result="error",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        return JSONResponse(
+            {"status": "error", "error": "ExecutionFailed",
+             "message": str(e)},
+            status_code=500
+        )
 
 
 async def ops_reject_request(request: Request, request_id: str):
-    """[STUB] Reject and cleanup pending request."""
-    return JSONResponse(
-        {"status": "not_implemented", "message": "Ops endpoint stub (Commit 1)"},
-        status_code=501
+    """
+    Reject and cleanup pending request.
+    
+    Security Layers (identical to approve):
+    1. IP Allowlist (middleware)
+    2. Extract & validate client_id (IP binding)
+    3. Request existence check
+    4. Visibility check (404 no leak)
+    5. Authorization check (403)
+    6. Actor≠Actor check (403)
+    7. Reject
+    
+    Returns:
+        200: Request rejected and removed
+        400: Missing client_id
+        403: Not authorized or Actor≠Actor
+        404: Request not found or not visible (no leak)
+        500: Cleanup error
+    
+    Audit: Logs ALL outcomes (404, 403, success, error).
+    """
+    audit_logger = request.app.state.access_service.audit_logger
+    client_ip = request.state.client_ip
+    correlation_id = request.state.request_id
+    
+    # Layer 2: Extract & validate client_id (Header-only)
+    client_id, error_resp = _extract_and_validate_ops_client(request)
+    if error_resp:
+        # Audit: validation error
+        audit_logger.log_with_context(
+            client_id=client_id or "unknown",
+            action="ops_reject",
+            path=f"/ops/pending/{request_id}/reject",
+            result="denied",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        return error_resp
+    
+    # Get config and hub
+    config = request.app.state.config
+    hub = request.app.state.access_service.confirmation_hub
+    
+    # Layer 3: Get request from hub
+    pending = hub.get_request(request_id)
+    
+    if not pending:
+        # Not found (or already resolved) → 404
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_reject",
+            path=f"/ops/pending/{request_id}/reject",
+            result="not_found",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        return JSONResponse(
+            {"status": "error", "error": "NotFound", "message": "Request not found"},
+            status_code=404
+        )
+    
+    # Layer 4: Visibility check (server-side filtering)
+    ops_config = config.get('http', {}).get('ops', {})
+    error_resp = _check_ops_visibility(pending, ops_config)
+    if error_resp:
+        # Not visible → 404 (no leak)
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_reject",
+            path=f"/ops/pending/{request_id}/reject",
+            result="not_visible",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        return error_resp
+    
+    # Layer 5+6: Authorization + Actor≠Actor
+    requesting_client_id = pending.get('client_id')
+    error_resp = _check_ops_authorization(
+        approving_client_id=client_id,
+        requesting_client_id=requesting_client_id,
+        ops_config=ops_config
     )
+    if error_resp:
+        # Not authorized or Actor≠Actor → 403
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_reject",
+            path=f"/ops/pending/{request_id}/reject",
+            result="forbidden",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        return error_resp
+    
+    # Layer 7: Reject
+    try:
+        # Reject and cleanup via hub
+        hub.reject_request(request_id)
+        
+        # Audit: success
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_reject",
+            path=f"/ops/pending/{request_id}/reject",
+            result="rejected",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        
+        return JSONResponse({
+            "status": "rejected",
+            "request_id": request_id,
+            "correlation_id": correlation_id,
+            "message": "Request rejected and removed"
+        })
+    
+    except Exception as e:
+        # Cleanup error
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_reject",
+            path=f"/ops/pending/{request_id}/reject",
+            result="error",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            request_id=request_id
+        )
+        return JSONResponse(
+            {"status": "error", "error": "CleanupFailed",
+             "message": str(e)},
+            status_code=500
+        )
 
 
 async def ops_get_audit(

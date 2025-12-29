@@ -797,5 +797,397 @@ zones:
         assert data["error"] == "NotFound"
 
 
+@pytest.fixture
+def app_with_pending(tmp_path):
+    """
+    Fixture: App with pre-created pending requests.
+    
+    Returns:
+        tuple: (app, client, request_ids)
+        - app: FastAPI app instance
+        - client: TestClient
+        - request_ids: List of 2 pending request IDs [write, append]
+    """
+    # Setup workspace
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "test.txt").write_text("Line 1\nLine 2\nLine 3\n")
+    
+    # Setup config
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    
+    # service.yaml with Ops config
+    config_content = f"""
+service:
+  name: "Test Access Service"
+  version: "1.0.0"
+workspace:
+  root: "{str(workspace).replace(chr(92), '/')}"
+  allowed_roots:
+    - "{str(workspace).replace(chr(92), '/')}"
+http:
+  enabled: true
+  host: "127.0.0.1"
+  port: 8100
+  allowed_ips:
+    - "testclient"
+  ip_client_binding:
+    "testclient":
+      - "gepetto_ui"
+      - "claude_desktop"
+  ops:
+    enabled: true
+    visible_client_ids:
+      - "claude_desktop"
+    approve_client_ids:
+      - "gepetto_ui"
+mcp:
+  enabled: false
+sessions:
+  timeout_minutes: 240
+confirmations:
+  default_timeout_minutes: 60
+logging:
+  audit_log_path: "{str(data_dir).replace(chr(92), '/')}/test_audit.jsonl"
+  level: "INFO"
+    """
+    (config_dir / "service.yaml").write_text(config_content)
+    
+    # zones.yaml
+    (config_dir / "zones.yaml").write_text("""
+zones:
+  - name: "public"
+    path_prefix: ""
+    priority: 0
+    policies:
+      local_remote:
+        read: allow
+        write: require_confirmation
+        append: require_confirmation
+      admin:
+        read: allow
+        write: allow
+""")
+    
+    # clients.yaml
+    (config_dir / "clients.yaml").write_text("""
+clients:
+  gepetto_ui:
+    type: local_remote
+  claude_desktop:
+    type: local_remote
+""")
+    
+    # Create app
+    app = create_app(config_dir)
+    client = TestClient(app)
+    
+    # Create 2 pending requests
+    request_ids = []
+    
+    # Request 1: Write from claude_desktop
+    response1 = client.post(
+        "/fs/write",
+        headers={"X-Access-Client-Id": "claude_desktop"},
+        json={"path": "pending_write.txt", "content": "Test write content"}
+    )
+    assert response1.status_code == 202
+    request_ids.append(response1.json()["request_id"])
+    
+    # Request 2: Append from claude_desktop
+    response2 = client.post(
+        "/fs/append",
+        headers={"X-Access-Client-Id": "claude_desktop"},
+        json={"path": "pending_append.txt", "content": "Test append content"}
+    )
+    assert response2.status_code == 202
+    request_ids.append(response2.json()["request_id"])
+    
+    return app, client, request_ids
+
+
+class TestOpsActionEndpoints:
+    """Test Ops action endpoints (approve/reject) - Phase 2."""
+    
+    # ========================================
+    # APPROVE TESTS
+    # ========================================
+    
+    def test_ops_approve_success(self, app_with_pending):
+        """Approve executes request and returns 200."""
+        app, client, request_ids = app_with_pending
+        
+        # Approve first pending request (claude_desktop write)
+        response = client.post(
+            f"/ops/pending/{request_ids[0]}/approve",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "executed"
+        assert data["request_id"] == request_ids[0]
+        assert "correlation_id" in data
+        assert data["message"] == "Request approved and executed"
+    
+    def test_ops_approve_unauthorized_client(self, app_with_pending):
+        """Client not in approve_client_ids returns 403."""
+        app, client, request_ids = app_with_pending
+        
+        # Try to approve with claude_desktop (not in approve_client_ids)
+        response = client.post(
+            f"/ops/pending/{request_ids[0]}/approve",
+            headers={"X-Access-Client-Id": "claude_desktop"}
+        )
+        
+        assert response.status_code == 403
+        data = response.json()
+        assert data["status"] == "denied"
+        assert data["error"] == "Forbidden"
+        assert "not authorized to approve" in data["reason"]
+    
+    def test_ops_approve_request_not_found(self, app_with_pending):
+        """Approve non-existent request returns 404."""
+        app, client, request_ids = app_with_pending
+        
+        response = client.post(
+            "/ops/pending/REQ-nonexistent/approve",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        assert response.status_code == 404
+        data = response.json()
+        assert data["status"] == "error"
+        assert data["error"] == "NotFound"
+    
+    def test_ops_approve_request_not_visible(self, app_with_pending):
+        """Approve request from hidden_client returns 404 (no leak)."""
+        app, client, request_ids = app_with_pending
+        
+        # Add hidden_client to IP binding AND client config
+        app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')
+        # Also register as valid client (but NOT in visible_client_ids)
+        app.state.access_service.clients_config['clients']['hidden_client'] = {
+            'type': 'local_remote',
+            'limits': {'max_lines': 1000, 'max_bytes': 10485760, 'allow_full_file': False}
+        }
+        
+        # Create pending from hidden_client
+        response_hidden = client.post(
+            "/fs/write",
+            headers={"X-Access-Client-Id": "hidden_client"},
+            json={"path": "hidden.txt", "content": "Hidden content"}
+        )
+        assert response_hidden.status_code == 202
+        hidden_request_id = response_hidden.json()["request_id"]
+        
+        # Try to approve as gepetto_ui (request not visible)
+        response = client.post(
+            f"/ops/pending/{hidden_request_id}/approve",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        # MUST return 404 (not 403) to avoid leaking existence
+        assert response.status_code == 404
+        data = response.json()
+        assert data["status"] == "error"
+        assert data["error"] == "NotFound"
+    
+    def test_ops_approve_same_actor_denied(self, app_with_pending):
+        """Client cannot approve own request (Actor≠Actor invariant)."""
+        app, client, request_ids = app_with_pending
+        
+        # Add gepetto_ui to visible list (so request is visible)
+        app.state.config['http']['ops']['visible_client_ids'].append('gepetto_ui')
+        
+        # Create request from gepetto_ui
+        response_create = client.post(
+            "/fs/write",
+            headers={"X-Access-Client-Id": "gepetto_ui"},
+            json={"path": "self.txt", "content": "Self-created"}
+        )
+        assert response_create.status_code == 202
+        self_request_id = response_create.json()["request_id"]
+        
+        # Try to approve own request
+        response = client.post(
+            f"/ops/pending/{self_request_id}/approve",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        # MUST return 403 (Actor≠Actor)
+        assert response.status_code == 403
+        data = response.json()
+        assert data["status"] == "denied"
+        assert data["error"] == "Forbidden"
+        assert "Actor≠Actor" in data["reason"]
+    
+    def test_ops_approve_writes_file(self, app_with_pending):
+        """Approve actually executes the write operation."""
+        app, client, request_ids = app_with_pending
+        
+        # Get path of first pending request
+        response_detail = client.get(
+            f"/ops/pending/{request_ids[0]}",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        assert response_detail.status_code == 200
+        pending_path = response_detail.json()["request"]["path"]
+        
+        # Approve
+        response_approve = client.post(
+            f"/ops/pending/{request_ids[0]}/approve",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        assert response_approve.status_code == 200
+        
+        # Verify file exists
+        workspace_root = app.state.config["workspace"]["root"]
+        full_path = Path(workspace_root) / pending_path.lstrip('/')
+        assert full_path.exists(), f"File should exist after approve: {full_path}"
+        assert full_path.read_text() == "Test write content"
+    
+    # ========================================
+    # REJECT TESTS
+    # ========================================
+    
+    def test_ops_reject_success(self, app_with_pending):
+        """Reject removes request and returns 200."""
+        app, client, request_ids = app_with_pending
+        
+        # Reject second pending request (claude_desktop append)
+        response = client.post(
+            f"/ops/pending/{request_ids[1]}/reject",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "rejected"
+        assert data["request_id"] == request_ids[1]
+        assert "correlation_id" in data
+        assert data["message"] == "Request rejected and removed"
+    
+    def test_ops_reject_unauthorized_client(self, app_with_pending):
+        """Client not in approve_client_ids returns 403."""
+        app, client, request_ids = app_with_pending
+        
+        # Try to reject with claude_desktop (not in approve_client_ids)
+        response = client.post(
+            f"/ops/pending/{request_ids[0]}/reject",
+            headers={"X-Access-Client-Id": "claude_desktop"}
+        )
+        
+        assert response.status_code == 403
+        data = response.json()
+        assert data["status"] == "denied"
+        assert data["error"] == "Forbidden"
+        assert "not authorized to approve" in data["reason"]
+    
+    def test_ops_reject_request_not_found(self, app_with_pending):
+        """Reject non-existent request returns 404."""
+        app, client, request_ids = app_with_pending
+        
+        response = client.post(
+            "/ops/pending/REQ-nonexistent/reject",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        assert response.status_code == 404
+        data = response.json()
+        assert data["status"] == "error"
+        assert data["error"] == "NotFound"
+    
+    def test_ops_reject_request_not_visible(self, app_with_pending):
+        """Reject request from hidden_client returns 404 (no leak)."""
+        app, client, request_ids = app_with_pending
+        
+        # Add hidden_client to IP binding AND client config
+        app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')
+        # Also register as valid client (but NOT in visible_client_ids)
+        app.state.access_service.clients_config['clients']['hidden_client'] = {
+            'type': 'local_remote',
+            'limits': {'max_lines': 1000, 'max_bytes': 10485760, 'allow_full_file': False}
+        }
+        
+        # Create pending from hidden_client
+        response_hidden = client.post(
+            "/fs/write",
+            headers={"X-Access-Client-Id": "hidden_client"},
+            json={"path": "hidden.txt", "content": "Hidden content"}
+        )
+        assert response_hidden.status_code == 202
+        hidden_request_id = response_hidden.json()["request_id"]
+        
+        # Try to reject as gepetto_ui (request not visible)
+        response = client.post(
+            f"/ops/pending/{hidden_request_id}/reject",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        # MUST return 404 (not 403) to avoid leaking existence
+        assert response.status_code == 404
+        data = response.json()
+        assert data["status"] == "error"
+        assert data["error"] == "NotFound"
+    
+    def test_ops_reject_same_actor_denied(self, app_with_pending):
+        """Client cannot reject own request (Actor≠Actor invariant)."""
+        app, client, request_ids = app_with_pending
+        
+        # Add gepetto_ui to visible list
+        app.state.config['http']['ops']['visible_client_ids'].append('gepetto_ui')
+        
+        # Create request from gepetto_ui
+        response_create = client.post(
+            "/fs/write",
+            headers={"X-Access-Client-Id": "gepetto_ui"},
+            json={"path": "self.txt", "content": "Self-created"}
+        )
+        assert response_create.status_code == 202
+        self_request_id = response_create.json()["request_id"]
+        
+        # Try to reject own request
+        response = client.post(
+            f"/ops/pending/{self_request_id}/reject",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        # MUST return 403 (Actor≠Actor)
+        assert response.status_code == 403
+        data = response.json()
+        assert data["status"] == "denied"
+        assert data["error"] == "Forbidden"
+        assert "Actor≠Actor" in data["reason"]
+    
+    def test_ops_reject_removes_request(self, app_with_pending):
+        """Reject actually removes the pending request."""
+        app, client, request_ids = app_with_pending
+        
+        # Reject
+        response_reject = client.post(
+            f"/ops/pending/{request_ids[1]}/reject",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        assert response_reject.status_code == 200
+        
+        # Verify request is gone
+        response_list = client.get(
+            "/ops/pending",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        assert response_list.status_code == 200
+        data = response_list.json()
+        
+        # Should only have 1 request left (we rejected request_ids[1])
+        assert data["count"] == 1
+        remaining_ids = [r["request_id"] for r in data["pending_requests"]]
+        assert request_ids[1] not in remaining_ids
+        assert request_ids[0] in remaining_ids  # First one still pending
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
