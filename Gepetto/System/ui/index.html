@@ -4,6 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Gepetto Local Console</title>
+  
+  <!-- Config (MUST be first) -->
+  <script src="config.js"></script>
+  
+  <!-- Services -->
+  <script src="js/services/api-client.js"></script>
+  <script src="js/services/router-client.js"></script>
+  
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     
@@ -352,9 +360,12 @@
     </div>
   </div>
 
+  <!-- Bootstrap -->
+  <script src="js/main.js"></script>
+
   <script>
-    // Configuration
-    const API_BASE = 'http://spark-509a.local:8000';
+    // Initialize RouterClient (inline script owns it)
+    const routerClient = new RouterClient();
     
     // State
     let isLoading = false;
@@ -371,10 +382,7 @@
     // Load models and populate dropdown
     async function loadModels() {
       try {
-        const res = await fetch(`${API_BASE}/api/models`);
-        if (!res.ok) throw new Error('API not available');
-        
-        const data = await res.json();
+        const data = await routerClient.listModels();
         const engines = data.engines || [];
         
         // Separate primary and other models
@@ -440,13 +448,8 @@
     // Check API health (lightweight)
     async function checkHealth() {
       try {
-        const res = await fetch(`${API_BASE}/api/health`);
-        if (res.ok) {
-          const data = await res.json();
-          statusDot.className = data.status === 'healthy' ? 'status-dot online' : 'status-dot offline';
-        } else {
-          throw new Error('Not OK');
-        }
+        const data = await routerClient.health();
+        statusDot.className = data.status === 'healthy' ? 'status-dot online' : 'status-dot offline';
       } catch (e) {
         statusDot.className = 'status-dot offline';
         statusText.textContent = 'Offline – Check Spark connection';
@@ -595,6 +598,9 @@
       
       const engine = currentPreset || engineSelect.value;
       
+      // Generate ONE correlation ID for this user action
+      const correlationId = routerClient._generateCorrelationId();
+      
       isLoading = true;
       sendBtn.disabled = true;
       promptInput.disabled = true;
@@ -607,26 +613,10 @@
       addLoading();
       
       try {
-        const res = await fetch(`${API_BASE}/api/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            engine: engine,
-            message: message,
-            stream: false
-          })
-        });
+        // Pass correlationId to chat call
+        const data = await routerClient.chat(engine, message, false, correlationId);
         
         removeLoading();
-        
-        if (!res.ok) {
-          const error = await res.json();
-          addMessage('assistant', `Error: ${error.detail || 'Unknown error'}`, null);
-          return;
-        }
-        
-        const data = await res.json();
-        
         addMessage('assistant', data.content, formatTelemetry(data));
         
       } catch (e) {

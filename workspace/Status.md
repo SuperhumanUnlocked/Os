@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.15.0  
-**Date:** 2025-12-15  
-**Focus:** Phase 2.6.1 Tranche A - WP-A COMPLETE (IST-Analyse)
+**Version:** v4.16.0  
+**Date:** 2025-12-29  
+**Focus:** Phase 2.6.1 Tranche A - WP-B COMPLETE (Config + Router Client)
 
 ---
 
@@ -129,8 +129,8 @@ Gepetto OS besteht aus vier Schichten:
 | WP | Scope | Status |
 |----|-------|--------|
 | **WP-A** | **UI Migration + IST-Analyse** | ✅ **COMPLETE** |
-| WP-B | Service-Plugin-Architektur | ⏳ NEXT |
-| WP-C | Access Service Integration + Ops Endpoints | ⏳ Pending |
+| **WP-B** | **Config Externalization + Router Client** | ✅ **COMPLETE** |
+| WP-C | Access Service Integration + Ops Endpoints | ⏳ NEXT |
 | WP-D | Chat Panel Refactoring | ⏳ Pending |
 | WP-E | MCP Validation (Claude Desktop) | ⏳ Pending |
 | WP-F | Integration + Validation | ⏳ Pending |
@@ -144,6 +144,17 @@ Gepetto OS besteht aus vier Schichten:
 - **Reality-Check Gate: 🔴 Spark-only assumption found**
   - Hardcoded API Base: `http://spark-509a.local:8000` (index.html:443)
   - Resolution: Deferred to WP-B (Config Externalization)
+
+**WP-B Milestone (2025-12-29):**
+- Config Externalization: `config.js` mit clientId + router baseUrl
+- API Client Foundation: Unified request wrapper mit correlation ID support
+- Router Client: `listModels()`, `health()`, `chat()` methods
+- Correlation ID: Per user action (nicht per request)
+- crypto.randomUUID() mit Math.random fallback
+- Bootstrap: `main.js` mit config validation (minimal, kein Framework)
+- Gate geschlossen: ✅ Keine hardcoded URLs außerhalb config.js
+- **Testing:** Script-Reihenfolge, Headers, CORS, Error-Handling, Telemetry validated
+- **Code Audit:** Alle `fetch()` Calls durch RouterClient ersetzt, `API_BASE` entfernt
 
 **Key Decisions (v0.2.2):**
 - **Same-Origin:** UI wird von Access Service ausgeliefert (keine CORS)
@@ -231,7 +242,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | Local UI           | v1.2.0  | 🟢 Operational     | N/A |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) | N/A |
 | **Access Service** | **v1.4.0**  | 🟢 **Production-Ready** | **120/121 (99.2%)** |
-| **UI Upgrade**     | v0.3.0  | 🟡 **WP-A Complete** | N/A |
+| **UI Upgrade**     | v0.4.0  | 🟡 **WP-B Complete** | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 ---
@@ -265,8 +276,8 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 
 **Phase 2.6.1 — Tranche A (IN PROGRESS):**
 1. ✅ **WP-A Complete:** UI Migration + IST-Analyse (🔴 Gate Flag: Hardcoded API Base)
-2. ⏳ **WP-B NEXT:** Config Externalization + Service-Plugin-Architektur
-3. **WP-C:** Access Service Integration + Ops Endpoints
+2. ✅ **WP-B Complete:** Config Externalization + Router Client Foundation
+3. ⏳ **WP-C NEXT:** Access Service Integration + Ops Endpoints
 4. **WP-D:** Chat Panel Refactoring als Plugin
 5. **WP-E:** MCP Validation (Claude Desktop)
 6. **WP-F:** Integration + 14 Acceptance Criteria
@@ -278,4 +289,4 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-15
+**Last Updated:** 2025-12-29
