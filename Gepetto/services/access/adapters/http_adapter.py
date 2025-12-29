@@ -158,6 +158,9 @@ async def lifespan(app: FastAPI):
     print(f"  Allowed IPs: {allowed_ips}")
     print(f"  Workspace: {app.state.config['workspace']['root']}")
     
+    # Register Ops routes conditionally (Phase 2.6 - WP-C1)
+    _register_ops_routes(app)
+    
     yield
     
     # Shutdown
@@ -679,6 +682,152 @@ async def fs_append(req: WriteRequest, request: Request):
 
 
 # ============================================
+# Ops Helpers (Phase 2.6 - WP-C1)
+# ============================================
+
+def _normalize_path(path: str) -> str:
+    """
+    Segment-based canonical path normalization for Ops responses.
+    
+    Rules:
+    - Must be relative (no leading /)
+    - No absolute paths
+    - No drive letters (C:, D:, etc.)
+    - No '..' segments (path traversal)
+    - Forward slashes only (PurePosixPath)
+    
+    Raises:
+        ValueError: If path violates any rule
+    """
+    from pathlib import PurePosixPath
+    
+    # Check for drive letters (Windows absolute)
+    if len(path) >= 2 and path[1] == ':':
+        raise ValueError(f"Drive letters not allowed: {path}")
+    
+    # Check for absolute path
+    if path.startswith('/') or path.startswith('\\'):
+        raise ValueError(f"Absolute paths not allowed: {path}")
+    
+    # Normalize with PurePosixPath (segment-based)
+    try:
+        normalized = PurePosixPath(path)
+    except Exception as e:
+        raise ValueError(f"Invalid path: {path} ({e})")
+    
+    # Check for '..' in segments (traversal)
+    if '..' in normalized.parts:
+        raise ValueError(f"Path traversal not allowed: {path}")
+    
+    # Return as string (forward slashes only)
+    return str(normalized)
+
+
+def _check_approve_permission(
+    approving_client_id: str,
+    requesting_client_id: str,
+    config: dict
+) -> tuple[bool, Optional[str]]:
+    """
+    Two-phase approval gate (Governance Invariant: Actor ≠ Actor).
+    
+    Args:
+        approving_client_id: Client attempting to approve
+        requesting_client_id: Client who created the request
+        config: Service configuration
+    
+    Returns:
+        (allowed, reason_if_denied)
+    """
+    ops_config = config.get('http', {}).get('ops', {})
+    approve_client_ids = ops_config.get('approve_client_ids', [])
+    
+    # Check 1: Is approver authorized?
+    if approving_client_id not in approve_client_ids:
+        return False, f"Client {approving_client_id} not in approve_client_ids"
+    
+    # Check 2: Actor ≠ Actor (Governance Invariant)
+    if approving_client_id == requesting_client_id:
+        return False, "Cannot approve own request (Actor ≠ Actor)"
+    
+    return True, None
+
+
+def _register_ops_routes(app_instance: FastAPI):
+    """
+    Register Ops routes conditionally (only if enabled).
+    
+    If ops.enabled is false, routes are NOT mounted (clean 404).
+    """
+    config = app_instance.state.config
+    ops_enabled = config.get('http', {}).get('ops', {}).get('enabled', False)
+    
+    if not ops_enabled:
+        print("  Ops endpoints: DISABLED (routes not mounted)")
+        return
+    
+    print("  Ops endpoints: ENABLED")
+    
+    # Mount stub endpoints (501 Not Implemented)
+    app_instance.add_api_route("/ops/pending", ops_get_pending_list, methods=["GET"])
+    app_instance.add_api_route("/ops/pending/{request_id}", ops_get_pending_detail, methods=["GET"])
+    app_instance.add_api_route("/ops/pending/{request_id}/approve", ops_approve_request, methods=["POST"])
+    app_instance.add_api_route("/ops/pending/{request_id}/reject", ops_reject_request, methods=["POST"])
+    app_instance.add_api_route("/ops/audit", ops_get_audit, methods=["GET"])
+
+
+# ============================================
+# Ops Endpoints (Stubs for Commit 1)
+# ============================================
+
+async def ops_get_pending_list(request: Request, limit: int = 50):
+    """[STUB] List pending requests (server-side filtered)."""
+    return JSONResponse(
+        {"status": "not_implemented", "message": "Ops endpoint stub (Commit 1)"},
+        status_code=501
+    )
+
+
+async def ops_get_pending_detail(request: Request, request_id: str):
+    """[STUB] Get single pending request details."""
+    return JSONResponse(
+        {"status": "not_implemented", "message": "Ops endpoint stub (Commit 1)"},
+        status_code=501
+    )
+
+
+async def ops_approve_request(request: Request, request_id: str):
+    """[STUB] Approve and execute pending request."""
+    return JSONResponse(
+        {"status": "not_implemented", "message": "Ops endpoint stub (Commit 1)"},
+        status_code=501
+    )
+
+
+async def ops_reject_request(request: Request, request_id: str):
+    """[STUB] Reject and cleanup pending request."""
+    return JSONResponse(
+        {"status": "not_implemented", "message": "Ops endpoint stub (Commit 1)"},
+        status_code=501
+    )
+
+
+async def ops_get_audit(
+    request: Request,
+    limit: int = 50,
+    client_id: Optional[str] = None,
+    action: Optional[str] = None,
+    correlation_id: Optional[str] = None,
+    since: Optional[str] = None
+):
+    """[STUB] Get audit log entries with filters."""
+    return JSONResponse(
+        {"status": "not_implemented", "message": "Ops endpoint stub (Commit 1)"},
+        status_code=501
+    )
+
+
+# ============================================
 # Factory for Testing
 # ============================================
 
@@ -753,6 +902,9 @@ def create_app(config_dir: Path = None) -> FastAPI:
     new_app.post("/fs/read_range")(fs_read_range)
     new_app.post("/fs/write")(fs_write)
     new_app.post("/fs/append")(fs_append)
+    
+    # Register Ops routes conditionally (Phase 2.6 - WP-C1)
+    _register_ops_routes(new_app)
     
     return new_app
 

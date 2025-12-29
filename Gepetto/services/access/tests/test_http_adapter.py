@@ -303,5 +303,206 @@ class TestHTTPAdapter:
         assert "allowed_roots" not in data  # Security: not exposed
 
 
+class TestOpsEndpointsStubs:
+    """
+    Smoke tests for Ops endpoints (Phase 2.6 - WP-C1).
+    
+    Commit 1: Stubs return 501 when enabled.
+    Commit 2: Full implementation.
+    """
+    
+    @pytest.fixture
+    def config_with_ops_enabled(self, tmp_path):
+        """Test config with Ops endpoints enabled."""
+        config_dir = tmp_path / "config_ops"
+        config_dir.mkdir()
+        
+        config_content = """
+service:
+  name: "Test Access Service"
+  version: "1.0.0"
+
+workspace:
+  root: "."  # Use current dir for tests
+
+http:
+  enabled: true
+  host: "127.0.0.1"
+  port: 8100
+  allowed_ips:
+    - "127.0.0.1"
+  ip_client_binding:
+    "127.0.0.1":
+      - "gepetto_ui"
+      - "claude_desktop"
+  ops:
+    enabled: true  # <- ENABLED for testing
+    visible_client_ids:
+      - "gepetto_ui"
+      - "claude_desktop"
+    approve_client_ids:
+      - "gepetto_ui"
+
+mcp:
+  enabled: false
+
+sessions:
+  timeout_minutes: 240
+  cleanup_interval_minutes: 60
+
+confirmations:
+  default_timeout_minutes: 60
+
+logging:
+  audit_log_path: "data/test_audit.jsonl"
+  level: "INFO"
+  audit:
+    store_absolute_paths: false
+        """
+        
+        (config_dir / "service.yaml").write_text(config_content)
+        
+        # Create zones.yaml (correct PolicyEngine schema)
+        zones_content = """
+zones:
+  - name: "public"
+    path_prefix: ""
+    description: "Default catch-all zone"
+    priority: 0
+    policies:
+      external:
+        read: allow
+        write: require_confirmation
+        append: require_confirmation
+      local_remote:
+        read: allow
+        write: require_confirmation
+        append: require_confirmation
+      admin:
+        read: allow
+        write: allow
+        append: allow
+        """
+        (config_dir / "zones.yaml").write_text(zones_content)
+        
+        # Create clients.yaml (minimal)
+        clients_content = """
+clients:
+  - id: "gepetto_ui"
+    type: "local_remote"
+  - id: "claude_desktop"
+    type: "external"
+        """
+        (config_dir / "clients.yaml").write_text(clients_content)
+        
+        return config_dir
+    
+    def test_ops_routes_mounted_when_enabled(self, config_with_ops_enabled):
+        """[SEMANTIC] All 5 Ops routes are mounted when ops.enabled: true."""
+        from adapters.http_adapter import create_app
+        
+        app = create_app(config_with_ops_enabled)
+        
+        # Collect all route paths
+        route_paths = [route.path for route in app.routes]
+        
+        # All 5 Ops endpoints must be present
+        expected_ops_routes = [
+            "/ops/pending",
+            "/ops/pending/{request_id}",
+            "/ops/pending/{request_id}/approve",
+            "/ops/pending/{request_id}/reject",
+            "/ops/audit"
+        ]
+        
+        for expected_route in expected_ops_routes:
+            assert expected_route in route_paths, f"Route {expected_route} not mounted"
+    
+    def test_ops_routes_not_mounted_when_disabled(self, tmp_path):
+        """[SEMANTIC] No Ops routes are mounted when ops.enabled: false."""
+        from adapters.http_adapter import create_app
+        
+        # Config with ops.enabled: false
+        config_dir = tmp_path / "config_ops_disabled"
+        config_dir.mkdir()
+        
+        config_content = """
+service:
+  name: "Test Access Service"
+  version: "1.0.0"
+
+workspace:
+  root: "."
+
+http:
+  enabled: true
+  host: "127.0.0.1"
+  port: 8100
+  allowed_ips:
+    - "127.0.0.1"
+  ip_client_binding:
+    "127.0.0.1":
+      - "gepetto_ui"
+  ops:
+    enabled: false  # <- DISABLED
+
+mcp:
+  enabled: false
+
+sessions:
+  timeout_minutes: 240
+
+confirmations:
+  default_timeout_minutes: 60
+
+logging:
+  audit_log_path: "data/test_audit.jsonl"
+  level: "INFO"
+        """
+        
+        (config_dir / "service.yaml").write_text(config_content)
+        
+        # Correct zones.yaml schema
+        zones_content = """
+zones:
+  - name: "public"
+    path_prefix: ""
+    description: "Default zone"
+    priority: 0
+    policies:
+      external:
+        read: allow
+        write: deny
+        append: deny
+      local_remote:
+        read: allow
+        write: deny
+        append: deny
+      admin:
+        read: allow
+        write: allow
+        append: allow
+        """
+        (config_dir / "zones.yaml").write_text(zones_content)
+        (config_dir / "clients.yaml").write_text("clients: []")
+        
+        app = create_app(config_dir)
+        
+        # Collect all route paths
+        route_paths = [route.path for route in app.routes]
+        
+        # NO Ops routes should be present
+        ops_routes = [
+            "/ops/pending",
+            "/ops/pending/{request_id}",
+            "/ops/pending/{request_id}/approve",
+            "/ops/pending/{request_id}/reject",
+            "/ops/audit"
+        ]
+        
+        for ops_route in ops_routes:
+            assert ops_route not in route_paths, f"Route {ops_route} should not be mounted when disabled"
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

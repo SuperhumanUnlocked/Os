@@ -186,6 +186,39 @@ class ConfirmationHub:
         
         return requests
     
+    def get_request(self, request_id: str) -> Optional[Dict]:
+        """
+        Get a single pending request by ID.
+        
+        Returns metadata without payload content (for Ops API).
+        Used by HTTP Ops endpoints to get requesting_client_id for Actor≠Actor gate.
+        
+        Args:
+            request_id: Request ID to retrieve
+        
+        Returns:
+            Request dict with metadata (no payload content)
+            None if request not found
+        """
+        if request_id not in self.state:
+            return None
+        
+        request = self.state[request_id]
+        created = request["created_event"]
+        
+        return {
+            "request_id": request_id,
+            "status": request["status"],
+            "client_id": created["client_id"],  # requesting_client_id for gate
+            "action": created["action"],
+            "path": created["path"],
+            "payload_hash": created["payload_hash"],
+            "target_pre_hash": created.get("target_pre_hash"),
+            "created_at": created["timestamp"],
+            "expires_at": created["expires_at"],
+            "payload_bytes": created["payload_bytes"]
+        }
+    
     def approve_request(self, request_id: str, approved_by: str = "admin") -> Dict:
         """
         Approve and execute a pending request.

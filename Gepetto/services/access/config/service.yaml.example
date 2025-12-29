@@ -54,9 +54,30 @@ http:
     "127.0.0.1":
       - "spark_llm"        # For local testing
       - "gepetto_router"
+      - "gepetto_ui"       # For UI approvals
     # "192.168.x.x":       # ← Add your Spark IP binding here
     #   - "spark_llm"
     #   - "gepetto_router"
+  
+  # Operations Endpoints (Phase 2.6 - WP-C1)
+  # Management API for pending requests and audit logs
+  # SECURITY: Disabled by default
+  ops:
+    enabled: false  # ← SAFE DEFAULT: disabled
+    
+    # Clients whose pending requests are visible in /ops/pending
+    # UI will only see requests from these clients
+    # Server-side filtering (never client-side)
+    visible_client_ids:
+      - "gepetto_ui"       # UI's own requests
+      - "claude_desktop"   # MCP requests from Claude
+      - "chatgpt_desktop"  # MCP requests from ChatGPT
+    
+    # Clients allowed to approve/reject pending requests
+    # Governance Invariant: Approving Actor ≠ Requesting Actor
+    # Only these clients can finalize write operations
+    approve_client_ids:
+      - "gepetto_ui"       # Only UI can approve (for now)
 
 mcp:
   # MCP interface for Claude/ChatGPT (Phase 2.4 - ACCESS-2)
