@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gepetto Local Console</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #1a1a2e;
+      color: #eee;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+    }
+    
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      padding-bottom: 15px;
+      border-bottom: 1px solid #333;
+    }
+    
+    h1 {
+      font-size: 1.5rem;
+      color: #00d4ff;
+    }
+    
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.85rem;
+    }
+    
+    .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #666;
+    }
+    
+    .status-dot.online { background: #4ade80; }
+    .status-dot.offline { background: #f87171; }
+    
+    .controls {
+      display: flex;
+      gap: 15px;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+    
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    
+    label {
+      font-size: 0.75rem;
+      color: #888;
+      text-transform: uppercase;
+    }
+    
+    select {
+      padding: 10px 15px;
+      background: #252540;
+      border: 1px solid #444;
+      border-radius: 8px;
+      color: #fff;
+      font-size: 0.95rem;
+      cursor: pointer;
+      min-width: 200px;
+    }
+    
+    select:focus {
+      outline: none;
+      border-color: #00d4ff;
+    }
+    
+    .presets {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: flex-end;
+    }
+    
+    .preset-btn {
+      padding: 10px 16px;
+      background: #333355;
+      border: 1px solid #444;
+      border-radius: 8px;
+      color: #ccc;
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    
+    .preset-btn:hover {
+      background: #444466;
+      border-color: #00d4ff;
+      color: #fff;
+    }
+    
+    .preset-btn.active {
+      background: #00d4ff;
+      color: #000;
+      border-color: #00d4ff;
+    }
+    
+    .chat-container {
+      background: #252540;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+      min-height: 400px;
+      max-height: 500px;
+      overflow-y: auto;
+    }
+    
+    .message {
+      margin-bottom: 20px;
+      padding: 15px;
+      border-radius: 10px;
+    }
+    
+    .message.user {
+      background: #333366;
+      margin-left: 40px;
+    }
+    
+    .message.assistant {
+      background: #1a1a2e;
+      margin-right: 40px;
+    }
+    
+    .message-header {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      font-size: 0.75rem;
+      color: #888;
+    }
+    
+    .message-content {
+      line-height: 1.6;
+      white-space: pre-wrap;
+    }
+    
+    .message-content code {
+      background: #1a1a2e;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: 'Fira Code', monospace;
+    }
+    
+    .message-content pre {
+      background: #1a1a2e;
+      padding: 15px;
+      border-radius: 8px;
+      overflow-x: auto;
+      margin: 10px 0;
+    }
+    
+    .telemetry {
+      display: flex;
+      gap: 15px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid #333;
+      font-size: 0.75rem;
+      color: #666;
+      align-items: center;
+    }
+    
+    .telemetry span {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    
+    .copy-btn {
+      background: #333;
+      border: 1px solid #444;
+      cursor: pointer;
+      font-size: 0.7rem;
+      padding: 3px 8px;
+      margin-left: auto;
+      border-radius: 4px;
+      color: #888;
+      transition: all 0.2s;
+    }
+    
+    .copy-btn:hover {
+      background: #444;
+      color: #fff;
+      border-color: #00d4ff;
+    }
+    
+    .input-area {
+      display: flex;
+      gap: 10px;
+    }
+    
+    textarea {
+      flex: 1;
+      padding: 15px;
+      background: #252540;
+      border: 1px solid #444;
+      border-radius: 10px;
+      color: #fff;
+      font-size: 1rem;
+      resize: none;
+      min-height: 80px;
+      font-family: inherit;
+    }
+    
+    textarea:focus {
+      outline: none;
+      border-color: #00d4ff;
+    }
+    
+    textarea::placeholder {
+      color: #666;
+    }
+    
+    .send-btn {
+      padding: 15px 30px;
+      background: #00d4ff;
+      border: none;
+      border-radius: 10px;
+      color: #000;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    
+    .send-btn:hover {
+      background: #00b8e6;
+    }
+    
+    .send-btn:disabled {
+      background: #444;
+      color: #888;
+      cursor: not-allowed;
+    }
+    
+    .loading {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #888;
+    }
+    
+    .spinner {
+      width: 20px;
+      height: 20px;
+      border: 2px solid #444;
+      border-top-color: #00d4ff;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    
+    .empty-state {
+      text-align: center;
+      color: #666;
+      padding: 100px 20px;
+    }
+    
+    .clear-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      padding: 5px 10px;
+      background: transparent;
+      border: 1px solid #444;
+      border-radius: 5px;
+      color: #888;
+      font-size: 0.75rem;
+      cursor: pointer;
+    }
+    
+    .clear-btn:hover {
+      border-color: #f87171;
+      color: #f87171;
+    }
+    
+    .chat-wrapper {
+      position: relative;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🐝 Gepetto Local Console</h1>
+      <div class="status">
+        <div class="status-dot" id="statusDot"></div>
+        <span id="statusText">Checking...</span>
+      </div>
+    </header>
+    
+    <div class="controls">
+      <div class="control-group">
+        <label>Engine</label>
+        <select id="engineSelect">
+          <option value="">Loading models...</option>
+        </select>
+      </div>
+      
+      <div class="control-group">
+        <label>Quick Presets</label>
+        <div class="presets">
+          <button class="preset-btn" data-preset="quick_question">Quick Question</button>
+          <button class="preset-btn" data-preset="code_review">Code Review</button>
+          <button class="preset-btn" data-preset="architecture">Architecture</button>
+          <button class="preset-btn" data-preset="refactor">Refactor</button>
+          <button class="preset-btn" data-preset="debug">Debug</button>
+        </div>
+      </div>
+    </div>
+    
+    <div class="chat-wrapper">
+      <button class="clear-btn" onclick="clearChat()">Clear</button>
+      <div class="chat-container" id="chatContainer">
+        <div class="empty-state">
+          <p>Select an engine and start chatting with your local LLMs</p>
+        </div>
+      </div>
+    </div>
+    
+    <div class="input-area">
+      <textarea 
+        id="promptInput" 
+        placeholder="Type your message... (Enter to send, Shift+Enter for new line)"
+        rows="3"
+      ></textarea>
+      <button class="send-btn" id="sendBtn" onclick="sendMessage()">Send</button>
+    </div>
+  </div>
+
+  <script>
+    // Configuration
+    const API_BASE = 'http://spark-509a.local:8000';
+    
+    // State
+    let isLoading = false;
+    let currentPreset = null;
+    
+    // Elements
+    const engineSelect = document.getElementById('engineSelect');
+    const promptInput = document.getElementById('promptInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const chatContainer = document.getElementById('chatContainer');
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    
+    // Load models and populate dropdown
+    async function loadModels() {
+      try {
+        const res = await fetch(`${API_BASE}/api/models`);
+        if (!res.ok) throw new Error('API not available');
+        
+        const data = await res.json();
+        const engines = data.engines || [];
+        
+        // Separate primary and other models
+        const primary = engines.filter(e => e.primary && e.available);
+        const other = engines.filter(e => !e.primary && e.available);
+        const unavailable = engines.filter(e => !e.available);
+        
+        // Build select options
+        engineSelect.innerHTML = '';
+        
+        // Primary models
+        if (primary.length > 0) {
+          const primaryGroup = document.createElement('optgroup');
+          primaryGroup.label = '★ Primary Models';
+          primary.forEach(e => {
+            const opt = document.createElement('option');
+            opt.value = e.id;
+            opt.textContent = e.display_name;
+            primaryGroup.appendChild(opt);
+          });
+          engineSelect.appendChild(primaryGroup);
+        }
+        
+        // Other models
+        if (other.length > 0) {
+          const otherGroup = document.createElement('optgroup');
+          otherGroup.label = '▷ Other Models';
+          other.forEach(e => {
+            const opt = document.createElement('option');
+            opt.value = e.id;
+            opt.textContent = e.display_name;
+            otherGroup.appendChild(opt);
+          });
+          engineSelect.appendChild(otherGroup);
+        }
+        
+        // Unavailable (disabled)
+        if (unavailable.length > 0) {
+          const unavailGroup = document.createElement('optgroup');
+          unavailGroup.label = '– Unavailable';
+          unavailable.forEach(e => {
+            const opt = document.createElement('option');
+            opt.value = e.id;
+            opt.textContent = e.display_name;
+            opt.disabled = true;
+            unavailGroup.appendChild(opt);
+          });
+          engineSelect.appendChild(unavailGroup);
+        }
+        
+        // Update status
+        const availableCount = engines.filter(e => e.available).length;
+        statusDot.className = 'status-dot online';
+        statusText.textContent = `Online – ${availableCount} models`;
+        
+      } catch (e) {
+        statusDot.className = 'status-dot offline';
+        statusText.textContent = 'Offline – Check Spark connection';
+        engineSelect.innerHTML = '<option value="">Connection failed</option>';
+      }
+    }
+    
+    // Check API health (lightweight)
+    async function checkHealth() {
+      try {
+        const res = await fetch(`${API_BASE}/api/health`);
+        if (res.ok) {
+          const data = await res.json();
+          statusDot.className = data.status === 'healthy' ? 'status-dot online' : 'status-dot offline';
+        } else {
+          throw new Error('Not OK');
+        }
+      } catch (e) {
+        statusDot.className = 'status-dot offline';
+        statusText.textContent = 'Offline – Check Spark connection';
+      }
+    }
+    
+    // Preset buttons
+    document.querySelectorAll('.preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentPreset = btn.dataset.preset;
+      });
+    });
+    
+    // Keyboard shortcuts: Enter = send, Shift+Enter = new line
+    promptInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+      // Shift+Enter: default behavior (new line)
+    });
+    
+    // Clear chat
+    function clearChat() {
+      chatContainer.innerHTML = '<div class="empty-state"><p>Select an engine and start chatting with your local LLMs</p></div>';
+    }
+    
+    // Copy to clipboard
+    async function copyToClipboard(text, btn) {
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = 'Copied!';
+        btn.style.color = '#4ade80';
+        setTimeout(() => {
+          btn.textContent = 'Copy';
+          btn.style.color = '';
+        }, 1500);
+      } catch (err) {
+        console.error('Copy failed:', err);
+      }
+    }
+    
+    // Format telemetry for display
+    function formatTelemetry(data) {
+      // Time formatting
+      let timeStr = '—';
+      if (data.timing?.latency_ms) {
+        const secs = (data.timing.latency_ms / 1000).toFixed(1);
+        timeStr = `${secs}s`;
+        if (data.timing.first_token_ms) {
+          const firstSecs = (data.timing.first_token_ms / 1000).toFixed(1);
+          timeStr += ` (first: ${firstSecs}s)`;
+        }
+      }
+      
+      // Token formatting - just total
+      let tokenStr = '—';
+      if (data.tokens?.total_tokens) {
+        tokenStr = `${data.tokens.total_tokens} tokens`;
+      }
+      
+      // Engine display name (use engine_used if fallback occurred)
+      const engineId = data.engine_used || data.engine || '—';
+      
+      return { time: timeStr, tokens: tokenStr, engine: engineId };
+    }
+    
+    // Add message to chat
+    function addMessage(role, content, telemetry = null) {
+      // Remove empty state
+      const emptyState = chatContainer.querySelector('.empty-state');
+      if (emptyState) emptyState.remove();
+      
+      const div = document.createElement('div');
+      div.className = `message ${role}`;
+      
+      // Copy button for assistant messages
+      const copyBtn = role === 'assistant' 
+        ? `<button class="copy-btn" onclick="copyToClipboard(this.closest('.message').querySelector('.message-content').textContent, this)">Copy</button>`
+        : '';
+      
+      let html = `
+        <div class="message-header">
+          <span>${role === 'user' ? '👤 You' : '🐝 Gepetto'}</span>
+          <span>${new Date().toLocaleTimeString()}</span>
+        </div>
+        <div class="message-content">${escapeHtml(content)}</div>
+      `;
+      
+      if (telemetry) {
+        html += `
+          <div class="telemetry">
+            <span>⏱️ ${telemetry.time}</span>
+            <span>🎫 ${telemetry.tokens}</span>
+            <span>🔧 ${telemetry.engine}</span>
+            ${copyBtn}
+          </div>
+        `;
+      } else if (role === 'assistant') {
+        // Show copy button even without telemetry (e.g. errors)
+        html += `<div class="telemetry">${copyBtn}</div>`;
+      }
+      
+      div.innerHTML = html;
+      chatContainer.appendChild(div);
+      chatContainer.scrollTop = chatContainer.scrollHeight;
+    }
+    
+    // Add loading indicator
+    function addLoading() {
+      const emptyState = chatContainer.querySelector('.empty-state');
+      if (emptyState) emptyState.remove();
+      
+      const div = document.createElement('div');
+      div.className = 'message assistant';
+      div.id = 'loadingMessage';
+      div.innerHTML = `
+        <div class="loading">
+          <div class="spinner"></div>
+          <span>Thinking...</span>
+        </div>
+      `;
+      chatContainer.appendChild(div);
+      chatContainer.scrollTop = chatContainer.scrollHeight;
+    }
+    
+    // Remove loading
+    function removeLoading() {
+      const loading = document.getElementById('loadingMessage');
+      if (loading) loading.remove();
+    }
+    
+    // Escape HTML
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+    
+    // Send message
+    async function sendMessage() {
+      const message = promptInput.value.trim();
+      if (!message || isLoading) return;
+      
+      const engine = currentPreset || engineSelect.value;
+      
+      isLoading = true;
+      sendBtn.disabled = true;
+      promptInput.disabled = true;
+      
+      // Add user message
+      addMessage('user', message);
+      promptInput.value = '';
+      
+      // Add loading
+      addLoading();
+      
+      try {
+        const res = await fetch(`${API_BASE}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            engine: engine,
+            message: message,
+            stream: false
+          })
+        });
+        
+        removeLoading();
+        
+        if (!res.ok) {
+          const error = await res.json();
+          addMessage('assistant', `Error: ${error.detail || 'Unknown error'}`, null);
+          return;
+        }
+        
+        const data = await res.json();
+        
+        addMessage('assistant', data.content, formatTelemetry(data));
+        
+      } catch (e) {
+        removeLoading();
+        addMessage('assistant', `Connection error: ${e.message}`, null);
+      } finally {
+        isLoading = false;
+        sendBtn.disabled = false;
+        promptInput.disabled = false;
+        promptInput.focus();
+      }
+    }
+    
+    // Init
+    loadModels();  // Load models on startup
+    setInterval(checkHealth, 30000);  // Lightweight health check every 30s
+    promptInput.focus();
+  </script>
+</body>
+</html>

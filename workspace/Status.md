@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.14.0  
-**Date:** 2025-12-14  
-**Focus:** Phase 2.4 COMPLETE, Phase 2.6 UI Upgrade SPEC APPROVED
+**Version:** v4.15.0  
+**Date:** 2025-12-15  
+**Focus:** Phase 2.6.1 Tranche A - WP-A COMPLETE (IST-Analyse)
 
 ---
 
@@ -108,11 +108,11 @@ Gepetto OS besteht aus vier Schichten:
 
 ---
 
-### Phase 2.6 — UI Upgrade + Access Integration ✅ SPEC APPROVED
+### Phase 2.6 — UI Upgrade + Access Integration 🟡 IN PROGRESS
 
 **Spec:** `workspace/WP-2.6-UI-Upgrade.md` (v0.2.2)  
-**Component:** `Gepetto/ui/`  
-**Path:** `Gepetto/ui/` (nach Migration von `spark/ui/`)
+**Component:** `Gepetto.System.UI`  
+**Path:** `Gepetto/system/ui/` (migriert von `spark/ui/`)
 
 **Ziel:** Service-orientierte Arbeitsumgebung mit zentralem Approval Point für Schreiboperationen.
 
@@ -120,7 +120,7 @@ Gepetto OS besteht aus vier Schichten:
 
 | Tranche | Scope | Status |
 |---------|-------|--------|
-| **A (2.6.1)** | Foundation + Access Integration + UI Approvals | ⏳ NEXT |
+| **A (2.6.1)** | Foundation + Access Integration + UI Approvals | 🟡 **IN PROGRESS** |
 | B (2.6.2) | Multi-Model + External LLM Relay | Backlog |
 | C (2.6.3) | Orchestration + Sandbox Pattern | Backlog |
 
@@ -128,12 +128,22 @@ Gepetto OS besteht aus vier Schichten:
 
 | WP | Scope | Status |
 |----|-------|--------|
-| WP-A | UI Migration + IST-Analyse | ⏳ Pending |
-| WP-B | Service-Plugin-Architektur | ⏳ Pending |
+| **WP-A** | **UI Migration + IST-Analyse** | ✅ **COMPLETE** |
+| WP-B | Service-Plugin-Architektur | ⏳ NEXT |
 | WP-C | Access Service Integration + Ops Endpoints | ⏳ Pending |
 | WP-D | Chat Panel Refactoring | ⏳ Pending |
 | WP-E | MCP Validation (Claude Desktop) | ⏳ Pending |
 | WP-F | Integration + Validation | ⏳ Pending |
+
+**WP-A Milestone (2025-12-15):**
+- UI kopiert: `spark/ui/` → `Gepetto/system/ui/`
+- IST-Analyse komplett: Single-File Application (index.html, 617 Zeilen)
+- Architecture Pattern: Inline CSS/JS, keine externen Dependencies
+- API Calls dokumentiert: `/api/models`, `/api/health`, `/api/chat`
+- Features identifiziert: Model Selection, Presets, Chat Display, Copy Button, Keyboard Shortcuts, Telemetry
+- **Reality-Check Gate: 🔴 Spark-only assumption found**
+  - Hardcoded API Base: `http://spark-509a.local:8000` (index.html:443)
+  - Resolution: Deferred to WP-B (Config Externalization)
 
 **Key Decisions (v0.2.2):**
 - **Same-Origin:** UI wird von Access Service ausgeliefert (keine CORS)
@@ -221,7 +231,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | Local UI           | v1.2.0  | 🟢 Operational     | N/A |
 | Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) | N/A |
 | **Access Service** | **v1.4.0**  | 🟢 **Production-Ready** | **120/121 (99.2%)** |
-| **UI Upgrade**     | v0.2.2  | 🟡 **Spec Approved** | N/A |
+| **UI Upgrade**     | v0.3.0  | 🟡 **WP-A Complete** | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 ---
@@ -253,10 +263,10 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 
 ## 7. Next Steps
 
-**Phase 2.6.1 — Tranche A (IMMEDIATE):**
-1. **WP-A:** UI Migration von `spark/ui` nach `Gepetto/ui` + IST-Analyse
-2. **WP-B:** Service-Plugin-Architektur (Service Hub, Shared API Client)
-3. **WP-C:** Access Service Integration + Ops Endpoints (`/ops/pending`, `/ops/audit`, approve/reject)
+**Phase 2.6.1 — Tranche A (IN PROGRESS):**
+1. ✅ **WP-A Complete:** UI Migration + IST-Analyse (🔴 Gate Flag: Hardcoded API Base)
+2. ⏳ **WP-B NEXT:** Config Externalization + Service-Plugin-Architektur
+3. **WP-C:** Access Service Integration + Ops Endpoints
 4. **WP-D:** Chat Panel Refactoring als Plugin
 5. **WP-E:** MCP Validation (Claude Desktop)
 6. **WP-F:** Integration + 14 Acceptance Criteria
@@ -268,4 +278,4 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-14
+**Last Updated:** 2025-12-15
