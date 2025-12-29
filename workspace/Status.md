@@ -2,7 +2,7 @@
 
 **Version:** v4.17.0  
 **Date:** 2025-12-29  
-**Focus:** Phase 2.6.1 Tranche A - WP-C IN PROGRESS (Ops Read Endpoints)
+**Focus:** Phase 2.6.1 Tranche A — WP-C1.2 Phase 2 (Approve/Reject)
 
 ---
 
@@ -46,16 +46,8 @@ Gepetto OS besteht aus vier Schichten:
 
 **Spec:** `workspace/WP-2.4-Access-Service.md` (v0.5.0)  
 **Component:** `Gepetto.Services.Access`  
-**Path:** `Gepetto/services/access/`
-
-**Ziel:** Zentrale Governance-Schicht für alle Dateizugriffe auf den Workspace. MCP für Cloud-KIs (Claude, ChatGPT), HTTP für Spark-LLMs.
-
-| WP | Scope | Status |
-|----|-------|--------|
-| ACCESS-1 | Core + Policy Engine + Session Manager | ✅ COMPLETE |
-| ACCESS-2 | MCP Adapter | ✅ COMPLETE |
-| ACCESS-3 | Confirmation Flow + CLI | ✅ COMPLETE |
-| ACCESS-4 | HTTP Adapter + Spark Integration | ✅ COMPLETE |
+**Status:** Production-Ready (2025-12-13)  
+**Test Coverage:** 120/121 (99.2%)
 
 **Key Features:**
 - Variabler Workspace-Root (UI-ready)
@@ -65,46 +57,12 @@ Gepetto OS besteht aus vier Schichten:
 - IP-Whitelist für Spark-Zugriff
 - Governance-Grade Integrity (payload_hash + target_pre_hash)
 
-**ACCESS-1 Milestone (2025-12-12):**
-- Core-Infrastruktur mit Session-Gate und Policy Engine
-- 40 Unit/Integration Tests (100% passing)
-- In-Memory Sessions, Zone-basierte Policies (10 Zones, 5 Clients)
-- Fixes während Implementation: YAML-Header Kommentierung, flexible Imports
+**Adapters:**
+- MCP: 4 Read-Tools + 2 Write-Tools (pending)
+- HTTP: IP Allowlist + Client-ID Binding
+- Admin CLI: 8 Commands (list, approve, reject, cleanup, sessions)
 
-**ACCESS-2 Milestone (2025-12-12):**
-- MCP Server mit FastMCP (stdio) für Claude Desktop
-- 4 Read-Tools: `list`, `read_preview`, `read_tail`, `read_range`
-- Session-basierte Read-Genehmigung (auto-activate in Phase 2.4)
-- Zone-basierte Policy-Durchsetzung via PolicyEngine
-- Audit Logging (MCP-sicher, kein stdout pollution)
-- Live-Test mit Claude Desktop: ✅ Erfolgreich
-- 73/73 Tests passing (1 skipped - symlink Admin-Rechte)
-
-**ACCESS-3 Milestone (2025-12-13):**
-- ConfirmationHub: Event-based State Machine mit JSONL persistence
-- WriteExecutor: Clean execution layer mit Hub/Executor separation
-- MCP Write-Tools: `access_write`, `access_append` (IMMER pending für MCP!)
-- Admin CLI: 8 Commands (list, show, show-payload, show-context, approve, reject, cleanup, sessions)
-- Governance-Grade Integrity: payload_hash + target_pre_hash verification
-- 33 neue Tests (10 ConfirmationHub, 6 WriteExecutor, 6 CLI, 6 MCP, 5 Integration)
-- **Security:** MCP = external channel → auch admin nur pending/denied, niemals direct execution
-
-**ACCESS-4 Milestone (2025-12-13):**
-- HTTP Adapter mit IP Allowlist + Client-ID Binding
-- ✅ Smoke Test: Localhost + Network (Spark 192.168.50.197)
-- ✅ Write Confirmation Flow validated
-- ✅ Audit Trail mit client_ip tracking
-- ⚠️ **Real-life validation pending via UI harness (Phase 2.6)**
-- 9 HTTP Adapter Tests + 5 HTTP Integration Tests
-- Config: service.yaml.example pattern (security)
-- HTTP Integration Tests auf aktuelle APIs migriert
-
-**Test-Maintenance Milestone (2025-12-13):**
-- MCP Adapter Session-Tests vollständig repariert
-- 6 Session-Tests restauriert, 4 Read-Tests gefixt, 1 Config-Fix
-- **Final Test Status:** 120 passed, 1 skipped (121 total) ✅
-
-**Phase 2.4 COMPLETE** — MCP + HTTP Adapters production-ready, awaiting real-world validation via UI.
+**Details:** See WP-2.4 spec for milestone breakdown
 
 ---
 
@@ -136,25 +94,22 @@ Gepetto OS besteht aus vier Schichten:
 | WP-F | Integration + Validation | ⏳ Pending |
 
 **WP-A Milestone (2025-12-15):**
-- UI kopiert: `spark/ui/` → `Gepetto/system/ui/`
-- IST-Analyse komplett: Single-File Application (index.html, 617 Zeilen)
-- Architecture Pattern: Inline CSS/JS, keine externen Dependencies
-- API Calls dokumentiert: `/api/models`, `/api/health`, `/api/chat`
-- Features identifiziert: Model Selection, Presets, Chat Display, Copy Button, Keyboard Shortcuts, Telemetry
-- **Reality-Check Gate: 🔴 Spark-only assumption found**
-  - Hardcoded API Base: `http://spark-509a.local:8000` (index.html:443)
-  - Resolution: Deferred to WP-B (Config Externalization)
+- UI Migration: `spark/ui/` → `Gepetto/system/ui/`
+- IST-Analyse: Single-file app (617 lines), inline CSS/JS
+- Reality-Check Gate: Hardcoded API base (resolved in WP-B)
 
 **WP-B Milestone (2025-12-29):**
-- Config Externalization: `config.js` mit clientId + router baseUrl
-- API Client Foundation: Unified request wrapper mit correlation ID support
-- Router Client: `listModels()`, `health()`, `chat()` methods
-- Correlation ID: Per user action (nicht per request)
-- crypto.randomUUID() mit Math.random fallback
-- Bootstrap: `main.js` mit config validation (minimal, kein Framework)
-- Gate geschlossen: ✅ Keine hardcoded URLs außerhalb config.js
-- **Testing:** Script-Reihenfolge, Headers, CORS, Error-Handling, Telemetry validated
-- **Code Audit:** Alle `fetch()` Calls durch RouterClient ersetzt, `API_BASE` entfernt
+- Config externalization: `config.js` (clientId, router baseUrl)
+- Router Client: `listModels()`, `health()`, `chat()` with correlation ID
+- Code Audit: All `fetch()` calls replaced, `API_BASE` removed
+
+**WP-C1.2 Phase 1 Milestone (2025-12-29):**
+- Ops Read Endpoints: GET `/ops/pending` (list + detail)
+- Security: Server-side filtering, 404 on not-visible, metadata-only
+- Tests: 5 new (list, empty, detail, not-found, not-visible)
+- Commits: da28b79 (fixtures), 49f82be (feature)
+
+**WP-C1.2 Phase 2 NEXT:** Approve/Reject endpoints
 
 **Key Decisions (v0.2.2):**
 - **Same-Origin:** UI wird von Access Service ausgeliefert (keine CORS)
@@ -164,70 +119,38 @@ Gepetto OS besteht aus vier Schichten:
 - **Security Gate:** Nur `gepetto_ui` darf approven (Requesting Actor ≠ Approving Actor)
 - **MCP:** Claude Desktop required, ChatGPT Desktop optional
 
-**Rationale:** UI einmal richtig modular → 2.5 Git Service wird painless Plugin
-
 ---
 
 ### Phase 2.5 — Git Service ✅ SPEC APPROVED (nach 2.6)
 
 **Spec:** `workspace/WP-2.5-Git-Service.md` (v0.3.0)  
-**Component:** `Gepetto.Services.Git`  
-**Path:** `Gepetto/services/git/`
+**Component:** `Gepetto.Services.Git`
 
-**Ziel:** Zentrale Governance-Schicht für alle Git-Operationen auf Whitelist-Repos. MCP (read-only) für Cloud-KIs, HTTP für Spark-LLMs.
+**Essence:** Logical Repo IDs (ai, spark), externe KIs = read-only, Pre-Approve Gates, `--no-verify` Standard
 
-| WP | Scope | Status |
-|----|-------|--------|
-| GIT-1 | Core + Policy Engine + RepoState + Gates Config | ⏳ Pending |
-| GIT-2 | MCP Adapter (Read-Only) | ⏳ Pending |
-| GIT-3 | Pre-Approve Gates + Confirmation Flow | ⏳ Pending |
-| GIT-4 | HTTP Adapter + Spark Integration | ⏳ Pending |
-
-**Key Features:**
-- Logical Repo IDs (`ai`, `spark`) statt freier Pfade
-- **Externe KIs = Read-only** (status, log, diff – kein commit/push)
-- Pre-Approve Gates (Always-on: Dateigröße, Binaries, Forbidden Paths)
-- Approval Integrity via `staged_diff_hash`
-- Remote-State Contract (fetch/timeout/failure handling)
-- `--no-verify` als Standard (Gates + Human Review ersetzen Hooks)
-
-**Implementation:** Nach Phase 2.6 (nutzt Service-Plugin-Architektur)
+**Implementation:** Nach Phase 2.6 (nutzt UI-Plugin-Architektur)
 
 ---
 
 ### Phase 2.3.1 — Local LLM UX ✅ COMPLETE
 
-**Tag:** `v2.3.1`  
-**Spec:** `workspace/Phase2.3_TechSpec.md`
-
-| WP | Status |
-|----|--------|
-| UI-1: Engine-Auswahl & Model-Labels | ✅ |
-| UI-2: Enter = senden, Shift+Enter = Zeile | ✅ |
-| UI-3: Token & Zeit-Anzeige | ✅ |
-| UI-4: Copy-Button | ✅ |
+**Key Result:** Engine-Auswahl, Enter=Send, Token/Zeit-Anzeige, Copy-Button  
+**Tag:** `v2.3.1`
 
 ---
 
 ### Phase 2.3.2 — Backend Experiment (TensorRT-LLM) ✅ COMPLETE
 
-**Tag:** `v2.3.2`  
-**Ergebnis:** TensorRT-LLM auf DGX Spark (GB10) liefert **keine Performancevorteile gegenüber Ollama**.  
-Ollama bleibt das **einzige aktive lokale Backend**.
-
-**Benchmark-Ergebnis (Qwen2.5-32B):**
-
-| Metrik | Ollama (GGUF Q4_K_M) | TensorRT-LLM (BF16) |
-|--------|----------------------|---------------------|
-| Tokens/s | **11.7** | **3.6** |
-| VRAM | **~19 GB** | **~66 GB** |
+**Key Result:** TensorRT-LLM nicht viable (3.6 tok/s vs Ollama 11.7 tok/s)  
+**Decision:** Ollama-only stack  
+**Tag:** `v2.3.2`
 
 ---
 
 ### Phase 2.2 — Backend Orchestration ✅ COMPLETE
 
-**Tag:** `v2.2.5` | **Router:** v1.2.1  
-**Key:** BackendRegistry + BackendClient Protocol established, 6 Ollama engines (16B–72B)
+**Key Result:** BackendRegistry + BackendClient Protocol, 6 Ollama engines (16B–72B)  
+**Tag:** `v2.2.5`
 
 ---
 
@@ -235,26 +158,17 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 
 | Component           | Version | Status             | Test Coverage |
 |--------------------|---------|--------------------|---------------|
-| Gateway            | v1.11.5 | 🟢 Stable          | N/A |
-| CORDIS DB          | v2.1.0  | 🟢 Operational     | N/A |
-| WorkerBee Core     | v1.0.0  | 🟢 Stable          | N/A |
-| Local Router       | v2.3.2  | 🟢 Stable (Ollama-only) | N/A |
-| Local UI           | v1.2.0  | 🟢 Operational     | N/A |
-| Ollama Stack       | v0.13.1 | 🟢 Ready on Spark (ARM64) | N/A |
 | **Access Service** | **v1.4.0**  | 🟢 **Production-Ready** | **120/121 (99.2%)** |
-| **UI Upgrade**     | v0.4.0  | 🟡 **WP-B Complete** | N/A |
+| **UI Upgrade**     | v0.4.0  | 🟡 **WP-C1.2 Phase 1 Complete** | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
+
+**Stable Components:** Gateway (v1.11.5), CORDIS (v2.1.0), Spark Router (v2.3.2), Ollama (v0.13.1)
 
 ---
 
 ## 5. Open Topics
 
-| Topic | Status |
-|-------|--------|
-| Token Estimation (±25% too rough) | Deferred to Phase 3 |
-| Builder Update (new Spark modules) | Deferred to Phase 3 |
-| Simple Log-Rotation | Deferred to Phase 3 |
-| Zentrale Network Config (network.yaml) | Deferred to Phase 3 |
+**All open topics deferred to Phase 3** (Token Estimation, Builder Update, Log-Rotation, Network Config)
 
 ---
 
@@ -266,7 +180,7 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 | 2.3.1 | Local LLM UX | ✅ Complete |
 | 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
 | **2.4** | **Access Service (Filesystem Governance)** | ✅ **COMPLETE** |
-| **2.6** | **UI Upgrade + Access Integration** | 🟡 **SPEC APPROVED** |
+| **2.6** | **UI Upgrade + Access Integration** | 🟡 **IN PROGRESS** |
 | **2.5** | **Git Service (VCS Governance)** | 🟡 **Spec Approved (after 2.6)** |
 | 3 | Epoptis (Observability) | Planned |
 
@@ -275,9 +189,11 @@ Ollama bleibt das **einzige aktive lokale Backend**.
 ## 7. Next Steps
 
 **Phase 2.6.1 — Tranche A (IN PROGRESS):**
-1. ✅ **WP-A Complete:** UI Migration + IST-Analyse (🔴 Gate Flag: Hardcoded API Base)
-2. ✅ **WP-B Complete:** Config Externalization + Router Client Foundation
-3. ⏳ **WP-C NEXT:** Access Service Integration + Ops Endpoints
+1. ✅ **WP-A Complete:** UI Migration + IST-Analyse
+2. ✅ **WP-B Complete:** Config Externalization + Router Client
+3. 🟡 **WP-C IN PROGRESS:** 
+   - ✅ C1.2 Phase 1: Ops Read Endpoints COMPLETE (2025-12-29)
+   - ⏳ C1.2 Phase 2: Ops Action Endpoints (approve/reject) NEXT
 4. **WP-D:** Chat Panel Refactoring als Plugin
 5. **WP-E:** MCP Validation (Claude Desktop)
 6. **WP-F:** Integration + 14 Acceptance Criteria
