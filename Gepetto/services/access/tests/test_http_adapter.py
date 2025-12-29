@@ -508,5 +508,294 @@ zones:
             assert ops_route not in route_paths, f"Route {ops_route} should not be mounted when disabled"
 
 
+class TestOpsReadEndpoints:
+    """
+    Tests for Ops Read endpoints (Phase 2.6 - WP-C1.2 Phase 1).
+    
+    GET /ops/pending (list)
+    GET /ops/pending/{request_id} (detail)
+    """
+    
+    @pytest.fixture
+    def app_with_pending(self, tmp_path):
+        """Test app with ops enabled and some pending requests."""
+        from adapters.http_adapter import create_app
+        from fastapi.testclient import TestClient
+        
+        # Setup config
+        config_dir = tmp_path / "config_ops"
+        config_dir.mkdir()
+        (tmp_path / "data").mkdir(exist_ok=True)
+        
+        config_content = f"""
+service:
+  name: "Test Access Service"
+  version: "1.0.0"
+
+workspace:
+  root: "{str(tmp_path).replace(chr(92), '/')}"
+
+http:
+  enabled: true
+  host: "127.0.0.1"
+  port: 8100
+  allowed_ips:
+    - "127.0.0.1"
+    - "testclient"
+  ip_client_binding:
+    "testclient":
+      - "gepetto_ui"
+      - "claude_desktop"
+  ops:
+    enabled: true
+    visible_client_ids:
+      - "gepetto_ui"
+      - "claude_desktop"
+    approve_client_ids:
+      - "gepetto_ui"
+
+mcp:
+  enabled: false
+
+sessions:
+  timeout_minutes: 240
+
+confirmations:
+  default_timeout_minutes: 60
+
+logging:
+  audit_log_path: "{str(tmp_path).replace(chr(92), '/')}/data/test_audit.jsonl"
+  level: "INFO"
+        """
+        
+        (config_dir / "service.yaml").write_text(config_content)
+        
+        # Zones
+        zones_content = """
+zones:
+  - name: "public"
+    path_prefix: ""
+    description: "Default zone"
+    priority: 0
+    policies:
+      external:
+        read: allow
+        write: require_confirmation
+        append: require_confirmation
+      local_remote:
+        read: allow
+        write: require_confirmation
+        append: require_confirmation
+      admin:
+        read: allow
+        write: allow
+        append: allow
+        """
+        (config_dir / "zones.yaml").write_text(zones_content)
+        
+        # Clients (Dict format - PolicyEngine expects clients.get(client_id))
+        clients_content = """
+clients:
+  gepetto_ui:
+    type: local_remote
+  claude_desktop:
+    type: external
+  hidden_client:
+    type: external
+        """
+        (config_dir / "clients.yaml").write_text(clients_content)
+        
+        app = create_app(config_dir)
+        client = TestClient(app)
+        
+        # Create some pending requests
+        # Request 1: from claude_desktop (visible)
+        response1 = client.post(
+            "/fs/write",
+            headers={"X-Access-Client-Id": "claude_desktop"},
+            json={"path": "test1.txt", "content": "Test content 1"}
+        )
+        assert response1.status_code == 202
+        request_id_1 = response1.json()["request_id"]
+        
+        # Request 2: from gepetto_ui (visible)
+        response2 = client.post(
+            "/fs/append",
+            headers={"X-Access-Client-Id": "gepetto_ui"},
+            json={"path": "test2.txt", "content": "Test content 2"}
+        )
+        assert response2.status_code == 202
+        request_id_2 = response2.json()["request_id"]
+        
+        return app, client, [request_id_1, request_id_2]
+    
+    def test_ops_pending_list_returns_filtered_requests(self, app_with_pending):
+        """GET /ops/pending returns only visible requests."""
+        app, client, request_ids = app_with_pending
+        
+        response = client.get(
+            "/ops/pending",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["count"] == 2
+        assert len(data["pending_requests"]) == 2
+        
+        # Check that requests have expected fields (no payload)
+        for req in data["pending_requests"]:
+            assert "request_id" in req
+            assert "client_id" in req
+            assert "action" in req
+            assert "path" in req
+            assert "created_at" in req
+            # MUST NOT have payload content
+            assert "content" not in req
+            assert "payload" not in req
+    
+    def test_ops_pending_list_empty_when_no_requests(self, tmp_path):
+        """GET /ops/pending returns empty list when no pending requests."""
+        from adapters.http_adapter import create_app
+        from fastapi.testclient import TestClient
+        
+        # Setup minimal config (no requests created)
+        config_dir = tmp_path / "config_empty"
+        config_dir.mkdir()
+        (tmp_path / "data").mkdir(exist_ok=True)
+        
+        config_content = f"""
+service:
+  name: "Test"
+  version: "1.0.0"
+workspace:
+  root: "{str(tmp_path).replace(chr(92), '/')}"
+http:
+  enabled: true
+  host: "127.0.0.1"
+  port: 8100
+  allowed_ips:
+    - "127.0.0.1"
+    - "testclient"
+  ip_client_binding:
+    "testclient":
+      - "gepetto_ui"
+  ops:
+    enabled: true
+    visible_client_ids:
+      - "gepetto_ui"
+    approve_client_ids:
+      - "gepetto_ui"
+mcp:
+  enabled: false
+sessions:
+  timeout_minutes: 240
+confirmations:
+  default_timeout_minutes: 60
+logging:
+  audit_log_path: "{str(tmp_path).replace(chr(92), '/')}/data/test_audit.jsonl"
+  level: "INFO"
+        """
+        (config_dir / "service.yaml").write_text(config_content)
+        (config_dir / "zones.yaml").write_text("""
+zones:
+  - name: "public"
+    path_prefix: ""
+    priority: 0
+    policies:
+      external:
+        read: allow
+        write: deny
+      local_remote:
+        read: allow
+        write: deny
+      admin:
+        read: allow
+        write: allow
+""")
+        (config_dir / "clients.yaml").write_text("clients:\n  gepetto_ui:\n    type: local_remote")
+        
+        app = create_app(config_dir)
+        client = TestClient(app)
+        
+        response = client.get(
+            "/ops/pending",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["count"] == 0
+        assert data["pending_requests"] == []
+    
+    def test_ops_pending_detail_returns_metadata(self, app_with_pending):
+        """GET /ops/pending/{id} returns metadata without payload."""
+        app, client, request_ids = app_with_pending
+        
+        response = client.get(
+            f"/ops/pending/{request_ids[0]}",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "success"
+        
+        req = data["request"]
+        assert req["request_id"] == request_ids[0]
+        assert req["client_id"] == "claude_desktop"
+        assert req["action"] == "write"
+        assert "path" in req
+        assert "created_at" in req
+        # MUST NOT have payload content
+        assert "content" not in req
+        assert "payload" not in req
+    
+    def test_ops_pending_detail_not_found_returns_404(self, app_with_pending):
+        """GET /ops/pending/{id} returns 404 for non-existent request."""
+        app, client, request_ids = app_with_pending
+        
+        response = client.get(
+            "/ops/pending/REQ-nonexistent",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        assert response.status_code == 404
+        data = response.json()
+        assert data["status"] == "error"
+        assert data["error"] == "NotFound"
+    
+    def test_ops_pending_detail_not_visible_returns_404(self, app_with_pending):
+        """GET /ops/pending/{id} returns 404 if not visible (security - no leak)."""
+        app, client, request_ids = app_with_pending
+        
+        # Create request from hidden_client (not in visible_client_ids)
+        # First, we need to add hidden_client to IP binding for this test
+        app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')
+        
+        # Create pending from hidden_client
+        response_hidden = client.post(
+            "/fs/write",
+            headers={"X-Access-Client-Id": "hidden_client"},
+            json={"path": "hidden.txt", "content": "Hidden content"}
+        )
+        assert response_hidden.status_code == 202
+        hidden_request_id = response_hidden.json()["request_id"]
+        
+        # Try to access as gepetto_ui
+        response = client.get(
+            f"/ops/pending/{hidden_request_id}",
+            headers={"X-Access-Client-Id": "gepetto_ui"}
+        )
+        
+        # MUST return 404 (not 403) to avoid leaking existence
+        assert response.status_code == 404
+        data = response.json()
+        assert data["status"] == "error"
+        assert data["error"] == "NotFound"
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

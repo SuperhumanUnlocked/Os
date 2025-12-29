@@ -781,19 +781,157 @@ def _register_ops_routes(app_instance: FastAPI):
 # ============================================
 
 async def ops_get_pending_list(request: Request, limit: int = 50):
-    """[STUB] List pending requests (server-side filtered)."""
-    return JSONResponse(
-        {"status": "not_implemented", "message": "Ops endpoint stub (Commit 1)"},
-        status_code=501
+    """
+    List pending requests (server-side filtered by visible_client_ids).
+    
+    Returns metadata only (NO payload content).
+    Filters by ops.visible_client_ids to prevent info leakage.
+    
+    Args:
+        limit: Max number of results (default 50, max 100)
+    
+    Returns:
+        200: List of pending requests (may be empty)
+        403: IP not allowed or client_id binding failed
+    """
+    # Extract and validate client_id (uses existing helpers)
+    # Note: For Ops endpoints, client_id is typically in header
+    client_id, error = extract_client_id(request, body_client_id=None)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+    
+    # Validate client_id for IP
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+    
+    # Get config and hub
+    config = request.app.state.config
+    hub = request.app.state.access_service.confirmation_hub
+    
+    # Server-side filtering by visible_client_ids
+    ops_config = config.get('http', {}).get('ops', {})
+    visible_client_ids = ops_config.get('visible_client_ids', [])
+    
+    # Get all pending requests from hub
+    all_requests = hub.get_pending_requests()
+    
+    # Filter by visibility (only show requests from visible clients)
+    filtered_requests = [
+        req for req in all_requests
+        if req.get('client_id') in visible_client_ids
+    ]
+    
+    # Sort by created_at (newest first) and apply limit
+    # Limit to max 100 for safety
+    limit = min(limit, 100)
+    sorted_requests = sorted(
+        filtered_requests,
+        key=lambda r: r.get('created_at', ''),
+        reverse=True
+    )[:limit]
+    
+    # Normalize paths in responses (defense in depth)
+    for req in sorted_requests:
+        try:
+            req['path'] = _normalize_path(req['path'])
+        except ValueError:
+            # If normalization fails, leave as-is (shouldn't happen)
+            pass
+    
+    # Log access (audit trail)
+    request.app.state.access_service.audit_logger.log_with_context(
+        client_id=client_id,
+        action="ops_list_pending",
+        path="/ops/pending",
+        result="success",
+        client_ip=request.state.client_ip,
+        correlation_id=request.state.request_id,
+        count=len(sorted_requests)
     )
+    
+    return JSONResponse({
+        "status": "success",
+        "count": len(sorted_requests),
+        "pending_requests": sorted_requests
+    })
 
 
 async def ops_get_pending_detail(request: Request, request_id: str):
-    """[STUB] Get single pending request details."""
-    return JSONResponse(
-        {"status": "not_implemented", "message": "Ops endpoint stub (Commit 1)"},
-        status_code=501
+    """
+    Get single pending request details (metadata only, NO payload).
+    
+    Security: Returns 404 if request not visible (visible_client_ids).
+    This prevents info leakage about existence of requests.
+    
+    Args:
+        request_id: Pending request ID
+    
+    Returns:
+        200: Request metadata (no payload content)
+        404: Request not found or not visible (no leak)
+        403: IP not allowed or client_id binding failed
+    """
+    # Extract and validate client_id
+    client_id, error = extract_client_id(request, body_client_id=None)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+    
+    # Validate client_id for IP
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+    
+    # Get config and hub
+    config = request.app.state.config
+    hub = request.app.state.access_service.confirmation_hub
+    
+    # Get request from hub (metadata only)
+    pending = hub.get_request(request_id)
+    
+    if not pending:
+        # Not found → 404 (don't reveal existence)
+        return JSONResponse(
+            {"status": "error", "error": "NotFound", "message": "Request not found"},
+            status_code=404
+        )
+    
+    # Visibility check (server-side filtering)
+    ops_config = config.get('http', {}).get('ops', {})
+    visible_client_ids = ops_config.get('visible_client_ids', [])
+    
+    requesting_client_id = pending.get('client_id')
+    if requesting_client_id not in visible_client_ids:
+        # Not visible → 404 (no leak, treat as "not found")
+        return JSONResponse(
+            {"status": "error", "error": "NotFound", "message": "Request not found"},
+            status_code=404
+        )
+    
+    # Normalize path (defense in depth)
+    try:
+        pending['path'] = _normalize_path(pending['path'])
+    except ValueError:
+        # If normalization fails, leave as-is (shouldn't happen)
+        pass
+    
+    # Log access (audit trail)
+    request.app.state.access_service.audit_logger.log_with_context(
+        client_id=client_id,
+        action="ops_get_pending",
+        path=f"/ops/pending/{request_id}",
+        result="success",
+        client_ip=request.state.client_ip,
+        correlation_id=request.state.request_id,
+        request_id=request_id
     )
+    
+    return JSONResponse({
+        "status": "success",
+        "request": pending
+    })
 
 
 async def ops_approve_request(request: Request, request_id: str):

@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.16.0  
+**Version:** v4.17.0  
 **Date:** 2025-12-29  
-**Focus:** Phase 2.6.1 Tranche A - WP-B COMPLETE (Config + Router Client)
+**Focus:** Phase 2.6.1 Tranche A - WP-C IN PROGRESS (Ops Read Endpoints)
 
 ---
 
@@ -130,7 +130,7 @@ Gepetto OS besteht aus vier Schichten:
 |----|-------|--------|
 | **WP-A** | **UI Migration + IST-Analyse** | ✅ **COMPLETE** |
 | **WP-B** | **Config Externalization + Router Client** | ✅ **COMPLETE** |
-| WP-C | Access Service Integration + Ops Endpoints | ⏳ NEXT |
+| **WP-C** | **Access Service Integration + Ops Endpoints** | 🟡 **IN PROGRESS** |
 | WP-D | Chat Panel Refactoring | ⏳ Pending |
 | WP-E | MCP Validation (Claude Desktop) | ⏳ Pending |
 | WP-F | Integration + Validation | ⏳ Pending |
