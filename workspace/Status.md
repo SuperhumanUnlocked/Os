@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.17.0  
+**Version:** v4.18.0  
 **Date:** 2025-12-29  
-**Focus:** Phase 2.6.1 Tranche A — WP-C1.2 Phase 2 (Approve/Reject)
+**Focus:** Phase 2.6.1 Tranche A — WP-D (Chat Panel Refactoring)
 
 ---
 
@@ -88,8 +88,8 @@ Gepetto OS besteht aus vier Schichten:
 |----|-------|--------|
 | **WP-A** | **UI Migration + IST-Analyse** | ✅ **COMPLETE** |
 | **WP-B** | **Config Externalization + Router Client** | ✅ **COMPLETE** |
-| **WP-C** | **Access Service Integration + Ops Endpoints** | 🟡 **IN PROGRESS** |
-| WP-D | Chat Panel Refactoring | ⏳ Pending |
+| **WP-C** | **Access Service Integration + Ops Endpoints** | ✅ **COMPLETE** |
+| WP-D | Chat Panel Refactoring | ⏳ **NEXT** |
 | WP-E | MCP Validation (Claude Desktop) | ⏳ Pending |
 | WP-F | Integration + Validation | ⏳ Pending |
 
@@ -106,10 +106,18 @@ Gepetto OS besteht aus vier Schichten:
 **WP-C1.2 Phase 1 Milestone (2025-12-29):**
 - Ops Read Endpoints: GET `/ops/pending` (list + detail)
 - Security: Server-side filtering, 404 on not-visible, metadata-only
-- Tests: 5 new (list, empty, detail, not-found, not-visible)
+- Tests: 5 new (16 total HTTP adapter)
 - Commits: da28b79 (fixtures), 49f82be (feature)
 
-**WP-C1.2 Phase 2 NEXT:** Approve/Reject endpoints
+**WP-C1.2 Phase 2 Milestone (2025-12-29):**
+- Ops Action Endpoints: POST `/ops/pending/{id}/approve`, `/ops/pending/{id}/reject`
+- Security Gates: Visibility → Authorization → Actor≠Actor (ChatGPT-reviewed)
+- Helper Functions: 3 separate (extract, visibility, authorization)
+- Audit: ALL outcomes (404, 403, success, error)
+- Tests: 12 new (28 total HTTP adapter passing)
+- Commit: feat(access) ops action endpoints
+
+**WP-C Status:** ✅ **COMPLETE** (Read + Action Endpoints done)
 
 **Key Decisions (v0.2.2):**
 - **Same-Origin:** UI wird von Access Service ausgeliefert (keine CORS)
@@ -158,8 +166,8 @@ Gepetto OS besteht aus vier Schichten:
 
 | Component           | Version | Status             | Test Coverage |
 |--------------------|---------|--------------------|---------------|
-| **Access Service** | **v1.4.0**  | 🟢 **Production-Ready** | **120/121 (99.2%)** |
-| **UI Upgrade**     | v0.4.0  | 🟡 **WP-C1.2 Phase 1 Complete** | N/A |
+| **Access Service** | **v1.4.1**  | 🟢 **Production-Ready** | **133/134 (99.3%)** |
+| **UI Upgrade**     | v0.4.1  | 🟡 **WP-C Complete, WP-D Next** | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 **Stable Components:** Gateway (v1.11.5), CORDIS (v2.1.0), Spark Router (v2.3.2), Ollama (v0.13.1)
@@ -191,10 +199,8 @@ Gepetto OS besteht aus vier Schichten:
 **Phase 2.6.1 — Tranche A (IN PROGRESS):**
 1. ✅ **WP-A Complete:** UI Migration + IST-Analyse
 2. ✅ **WP-B Complete:** Config Externalization + Router Client
-3. 🟡 **WP-C IN PROGRESS:** 
-   - ✅ C1.2 Phase 1: Ops Read Endpoints COMPLETE (2025-12-29)
-   - ⏳ C1.2 Phase 2: Ops Action Endpoints (approve/reject) NEXT
-4. **WP-D:** Chat Panel Refactoring als Plugin
+3. ✅ **WP-C Complete:** Access Service Integration + Ops Endpoints (Read + Action)
+4. ⏳ **WP-D NEXT:** Chat Panel Refactoring als Plugin
 5. **WP-E:** MCP Validation (Claude Desktop)
 6. **WP-F:** Integration + 14 Acceptance Criteria
 
