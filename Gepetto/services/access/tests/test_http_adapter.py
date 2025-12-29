@@ -316,14 +316,15 @@ class TestOpsEndpointsStubs:
         """Test config with Ops endpoints enabled."""
         config_dir = tmp_path / "config_ops"
         config_dir.mkdir()
+        (tmp_path / "data").mkdir(exist_ok=True)
         
-        config_content = """
+        config_content = f"""
 service:
   name: "Test Access Service"
   version: "1.0.0"
 
 workspace:
-  root: "."  # Use current dir for tests
+  root: "{str(tmp_path).replace(chr(92), '/')}"
 
 http:
   enabled: true
@@ -331,12 +332,14 @@ http:
   port: 8100
   allowed_ips:
     - "127.0.0.1"
+    - "testclient"  # For FastAPI TestClient
   ip_client_binding:
-    "127.0.0.1":
+    "testclient":  # TestClient uses "testclient" as IP
       - "gepetto_ui"
       - "claude_desktop"
+      - "hidden_client"
   ops:
-    enabled: true  # <- ENABLED for testing
+    enabled: true
     visible_client_ids:
       - "gepetto_ui"
       - "claude_desktop"
@@ -354,10 +357,8 @@ confirmations:
   default_timeout_minutes: 60
 
 logging:
-  audit_log_path: "data/test_audit.jsonl"
+  audit_log_path: "{str(tmp_path).replace(chr(92), '/')}/data/test_audit.jsonl"
   level: "INFO"
-  audit:
-    store_absolute_paths: false
         """
         
         (config_dir / "service.yaml").write_text(config_content)
@@ -385,13 +386,13 @@ zones:
         """
         (config_dir / "zones.yaml").write_text(zones_content)
         
-        # Create clients.yaml (minimal)
+        # Create clients.yaml (Dict format - PolicyEngine expects clients.get(client_id))
         clients_content = """
 clients:
-  - id: "gepetto_ui"
-    type: "local_remote"
-  - id: "claude_desktop"
-    type: "external"
+  gepetto_ui:
+    type: local_remote
+  claude_desktop:
+    type: external
         """
         (config_dir / "clients.yaml").write_text(clients_content)
         
@@ -426,13 +427,15 @@ clients:
         config_dir = tmp_path / "config_ops_disabled"
         config_dir.mkdir()
         
-        config_content = """
+        (tmp_path / "data").mkdir(exist_ok=True)
+        
+        config_content = f"""
 service:
   name: "Test Access Service"
   version: "1.0.0"
 
 workspace:
-  root: "."
+  root: "{str(tmp_path).replace(chr(92), '/')}"
 
 http:
   enabled: true
@@ -440,11 +443,12 @@ http:
   port: 8100
   allowed_ips:
     - "127.0.0.1"
+    - "testclient"
   ip_client_binding:
-    "127.0.0.1":
+    "testclient":
       - "gepetto_ui"
   ops:
-    enabled: false  # <- DISABLED
+    enabled: false
 
 mcp:
   enabled: false
@@ -456,7 +460,7 @@ confirmations:
   default_timeout_minutes: 60
 
 logging:
-  audit_log_path: "data/test_audit.jsonl"
+  audit_log_path: "{str(tmp_path).replace(chr(92), '/')}/data/test_audit.jsonl"
   level: "INFO"
         """
         

@@ -224,7 +224,26 @@ class AccessService:
             5. Read allowed → allow
         """
         # 1) Check if client exists
-        client = self.clients_config['clients'].get(client_id)
+        # Support both dict (canonical) and list (legacy) formats
+        clients = self.clients_config['clients']
+        
+        if isinstance(clients, dict):
+            # Dict format (canonical): {"gepetto_ui": {"type": "local_remote"}, ...}
+            client = clients.get(client_id)
+            if client:
+                # Add 'id' for consistency with list format
+                client = {**client, 'id': client_id}
+        else:
+            # List format (legacy): [{"id": "gepetto_ui", "type": "local_remote"}, ...]
+            # WARN: Legacy format detected - governance clarity demands migration
+            import logging
+            logging.warning(
+                f"Legacy list format detected in clients.yaml. "
+                f"Migrate to dict format: clients: {{client_id: {{type: ...}}}}. "
+                f"Legacy support will be removed in future versions."
+            )
+            client = next((c for c in clients if c.get('id') == client_id), None)
+        
         if not client:
             return AccessDecision(
                 status="denied",
