@@ -21,6 +21,68 @@
       margin: 0 auto;
     }
     
+    /* Global Header Styles */
+    .global-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 15px 20px;
+      margin-bottom: 20px;
+      background: #252540;
+      border-radius: 12px;
+      border: 1px solid #333;
+    }
+    
+    .global-header .header-left h1 {
+      font-size: 1.5rem;
+      color: #00d4ff;
+      margin: 0;
+    }
+    
+    .global-header .header-right {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+    
+    .global-header .status-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.85rem;
+      color: #ccc;
+    }
+    
+    .global-header .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #666; /* default gray */
+    }
+    
+    .global-header .status-dot.online {
+      background: #4ade80; /* green */
+    }
+    
+    .global-header .status-dot.offline {
+      background: #f87171; /* red */
+    }
+    
+    .global-header .status-dot.loading {
+      background: #facc15; /* yellow */
+    }
+    
+    .global-header .pending-badge {
+      background: #f87171;
+      color: #fff;
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      min-width: 24px;
+      text-align: center;
+    }
+    
     /* Panel Architecture Styles */
     #service-tabs {
       display: flex;
@@ -74,83 +136,40 @@
       color: #888;
     }
     
-    /* Legacy Chat Styles (hidden for Paket 1) */
-    header {
+    /* Chat Panel Styles */
+    #chat-panel {
       display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 20px;
+      flex-direction: column;
+      height: 600px;
+    }
+    
+    .chat-header {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 15px;
       padding-bottom: 15px;
       border-bottom: 1px solid #333;
     }
     
-    h1 {
-      font-size: 1.5rem;
-      color: #00d4ff;
-    }
-    
-    .status {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 0.85rem;
-    }
-    
-    .status-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: #666;
-    }
-    
-    .status-dot.online { background: #4ade80; }
-    .status-dot.offline { background: #f87171; }
-    
-    .controls {
-      display: flex;
-      gap: 15px;
-      margin-bottom: 20px;
-      flex-wrap: wrap;
-    }
-    
-    .control-group {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-    
-    label {
-      font-size: 0.75rem;
-      color: #888;
-      text-transform: uppercase;
-    }
-    
-    select {
+    .model-selector {
+      flex: 1;
       padding: 10px 15px;
-      background: #252540;
+      background: #1a1a2e;
       border: 1px solid #444;
       border-radius: 8px;
       color: #fff;
-      font-size: 0.95rem;
+      font-size: 0.9rem;
       cursor: pointer;
-      min-width: 200px;
     }
     
-    select:focus {
+    .model-selector:focus {
       outline: none;
       border-color: #00d4ff;
     }
     
-    .presets {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      align-items: flex-end;
-    }
-    
-    .preset-btn {
-      padding: 10px 16px;
-      background: #333355;
+    .header-btn {
+      padding: 10px 20px;
+      background: #333366;
       border: 1px solid #444;
       border-radius: 8px;
       color: #ccc;
@@ -159,42 +178,41 @@
       transition: all 0.2s;
     }
     
-    .preset-btn:hover {
+    .header-btn:hover {
       background: #444466;
       border-color: #00d4ff;
       color: #fff;
     }
     
-    .preset-btn.active {
-      background: #00d4ff;
-      color: #000;
-      border-color: #00d4ff;
-    }
-    
-    .chat-container {
-      background: #252540;
-      border-radius: 12px;
-      padding: 20px;
-      margin-bottom: 20px;
-      min-height: 400px;
-      max-height: 500px;
+    .chat-messages {
+      flex: 1;
       overflow-y: auto;
+      padding: 20px;
+      background: #1a1a2e;
+      border-radius: 10px;
+      margin-bottom: 15px;
     }
     
     .message {
       margin-bottom: 20px;
       padding: 15px;
       border-radius: 10px;
+      animation: fadeIn 0.2s;
     }
     
     .message.user {
       background: #333366;
-      margin-left: 40px;
+      margin-left: 60px;
     }
     
     .message.assistant {
-      background: #1a1a2e;
-      margin-right: 40px;
+      background: #252540;
+      margin-right: 60px;
+    }
+    
+    .message.system {
+      background: #4a2020;
+      border: 1px solid #f87171;
     }
     
     .message-header {
@@ -208,21 +226,7 @@
     .message-content {
       line-height: 1.6;
       white-space: pre-wrap;
-    }
-    
-    .message-content code {
-      background: #1a1a2e;
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-family: 'Fira Code', monospace;
-    }
-    
-    .message-content pre {
-      background: #1a1a2e;
-      padding: 15px;
-      border-radius: 8px;
-      overflow-x: auto;
-      margin: 10px 0;
+      word-wrap: break-word;
     }
     
     .telemetry {
@@ -247,7 +251,7 @@
       border: 1px solid #444;
       cursor: pointer;
       font-size: 0.7rem;
-      padding: 3px 8px;
+      padding: 4px 10px;
       margin-left: auto;
       border-radius: 4px;
       color: #888;
@@ -260,30 +264,60 @@
       border-color: #00d4ff;
     }
     
-    .input-area {
+    .loading {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #888;
+    }
+    
+    .spinner {
+      width: 20px;
+      height: 20px;
+      border: 2px solid #444;
+      border-top-color: #00d4ff;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    
+    .empty-state {
+      text-align: center;
+      color: #666;
+      padding: 100px 20px;
+    }
+    
+    .chat-input-area {
       display: flex;
       gap: 10px;
     }
     
-    textarea {
+    .chat-input {
       flex: 1;
       padding: 15px;
-      background: #252540;
+      background: #1a1a2e;
       border: 1px solid #444;
       border-radius: 10px;
       color: #fff;
       font-size: 1rem;
       resize: none;
-      min-height: 80px;
       font-family: inherit;
     }
     
-    textarea:focus {
+    .chat-input:focus {
       outline: none;
       border-color: #00d4ff;
     }
     
-    textarea::placeholder {
+    .chat-input::placeholder {
       color: #666;
     }
     
@@ -308,369 +342,31 @@
       color: #888;
       cursor: not-allowed;
     }
-    
-    .loading {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      color: #888;
-    }
-    
-    .spinner {
-      width: 20px;
-      height: 20px;
-      border: 2px solid #444;
-      border-top-color: #00d4ff;
-      border-radius: 50%;
-      animation: spin 1s linear infinite;
-    }
-    
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
-    
-    .empty-state {
-      text-align: center;
-      color: #666;
-      padding: 100px 20px;
-    }
-    
-    .clear-btn {
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      padding: 5px 10px;
-      background: transparent;
-      border: 1px solid #444;
-      border-radius: 5px;
-      color: #888;
-      font-size: 0.75rem;
-      cursor: pointer;
-    }
-    
-    .clear-btn:hover {
-      border-color: #f87171;
-      color: #f87171;
-    }
-    
-    .chat-wrapper {
-      position: relative;
-    }
   </style>
 </head>
 <body>
   <div class="container">
-    <!-- Panel Architecture (Paket 1 - active) -->
+    <!-- Global Header -->
+    <header class="global-header">
+      <div class="header-left">
+        <h1>🐝 Gepetto</h1>
+      </div>
+      <div class="header-right">
+        <div class="status-item">
+          <span class="status-dot loading" id="router-status"></span>
+          <span id="router-text">Router</span>
+        </div>
+        <div class="status-item">
+          <span class="status-dot loading" id="access-status"></span>
+          <span>Access</span>
+        </div>
+        <div class="pending-badge" id="pending-badge" style="display:none">0</div>
+      </div>
+    </header>
+    
+    <!-- Panel Architecture -->
     <div id="service-tabs"></div>
     <div id="service-content"></div>
-    
-    <!-- Legacy Chat UI (hidden for Paket 1, will be removed in Paket 2) -->
-    <div id="legacy-chat-wrapper" style="display: none;">
-      <header>
-        <h1>🐝 Gepetto Local Console</h1>
-        <div class="status">
-          <div class="status-dot" id="statusDot"></div>
-          <span id="statusText">Checking...</span>
-        </div>
-      </header>
-      
-      <div class="controls">
-        <div class="control-group">
-          <label>Engine</label>
-          <select id="engineSelect">
-            <option value="">Loading models...</option>
-          </select>
-        </div>
-        
-        <div class="control-group">
-          <label>Quick Presets</label>
-          <div class="presets">
-            <button class="preset-btn" data-preset="quick_question">Quick Question</button>
-            <button class="preset-btn" data-preset="code_review">Code Review</button>
-            <button class="preset-btn" data-preset="architecture">Architecture</button>
-            <button class="preset-btn" data-preset="refactor">Refactor</button>
-            <button class="preset-btn" data-preset="debug">Debug</button>
-          </div>
-        </div>
-      </div>
-      
-      <div class="chat-wrapper">
-        <button class="clear-btn" onclick="clearChat()">Clear</button>
-        <div class="chat-container" id="chatContainer">
-          <div class="empty-state">
-            <p>Select an engine and start chatting with your local LLMs</p>
-          </div>
-        </div>
-      </div>
-      
-      <div class="input-area">
-        <textarea 
-          id="promptInput" 
-          placeholder="Type your message... (Enter to send, Shift+Enter for new line)"
-          rows="3"
-        ></textarea>
-        <button class="send-btn" id="sendBtn" onclick="sendMessage()">Send</button>
-      </div>
-      
-      <!-- Legacy inline script (will be refactored in Paket 2) -->
-      <script>
-        // Initialize RouterClient (inline script owns it)
-        const routerClient = new RouterClient();
-        
-        // State
-        let isLoading = false;
-        let currentPreset = null;
-        
-        // Elements
-        const engineSelect = document.getElementById('engineSelect');
-        const promptInput = document.getElementById('promptInput');
-        const sendBtn = document.getElementById('sendBtn');
-        const chatContainer = document.getElementById('chatContainer');
-        const statusDot = document.getElementById('statusDot');
-        const statusText = document.getElementById('statusText');
-        
-        // Load models and populate dropdown
-        async function loadModels() {
-          try {
-            const data = await routerClient.listModels();
-            const engines = data.engines || [];
-            
-            // Separate primary and other models
-            const primary = engines.filter(e => e.primary && e.available);
-            const other = engines.filter(e => !e.primary && e.available);
-            const unavailable = engines.filter(e => !e.available);
-            
-            // Build select options
-            engineSelect.innerHTML = '';
-            
-            // Primary models
-            if (primary.length > 0) {
-              const primaryGroup = document.createElement('optgroup');
-              primaryGroup.label = '★ Primary Models';
-              primary.forEach(e => {
-                const opt = document.createElement('option');
-                opt.value = e.id;
-                opt.textContent = e.display_name;
-                primaryGroup.appendChild(opt);
-              });
-              engineSelect.appendChild(primaryGroup);
-            }
-            
-            // Other models
-            if (other.length > 0) {
-              const otherGroup = document.createElement('optgroup');
-              otherGroup.label = '▷ Other Models';
-              other.forEach(e => {
-                const opt = document.createElement('option');
-                opt.value = e.id;
-                opt.textContent = e.display_name;
-                otherGroup.appendChild(opt);
-              });
-              engineSelect.appendChild(otherGroup);
-            }
-            
-            // Unavailable (disabled)
-            if (unavailable.length > 0) {
-              const unavailGroup = document.createElement('optgroup');
-              unavailGroup.label = '– Unavailable';
-              unavailable.forEach(e => {
-                const opt = document.createElement('option');
-                opt.value = e.id;
-                opt.textContent = e.display_name;
-                opt.disabled = true;
-                unavailGroup.appendChild(opt);
-              });
-              engineSelect.appendChild(unavailGroup);
-            }
-            
-            // Update status
-            const availableCount = engines.filter(e => e.available).length;
-            statusDot.className = 'status-dot online';
-            statusText.textContent = `Online – ${availableCount} models`;
-            
-          } catch (e) {
-            statusDot.className = 'status-dot offline';
-            statusText.textContent = 'Offline – Check Spark connection';
-            engineSelect.innerHTML = '<option value="">Connection failed</option>';
-          }
-        }
-        
-        // Check API health (lightweight)
-        async function checkHealth() {
-          try {
-            const data = await routerClient.health();
-            statusDot.className = data.status === 'healthy' ? 'status-dot online' : 'status-dot offline';
-          } catch (e) {
-            statusDot.className = 'status-dot offline';
-            statusText.textContent = 'Offline – Check Spark connection';
-          }
-        }
-        
-        // Preset buttons
-        document.querySelectorAll('.preset-btn').forEach(btn => {
-          btn.addEventListener('click', () => {
-            document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            currentPreset = btn.dataset.preset;
-          });
-        });
-        
-        // Keyboard shortcuts: Enter = send, Shift+Enter = new line
-        promptInput.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            sendMessage();
-          }
-        });
-        
-        // Clear chat
-        function clearChat() {
-          chatContainer.innerHTML = '<div class="empty-state"><p>Select an engine and start chatting with your local LLMs</p></div>';
-        }
-        
-        // Copy to clipboard
-        async function copyToClipboard(text, btn) {
-          try {
-            await navigator.clipboard.writeText(text);
-            btn.textContent = 'Copied!';
-            btn.style.color = '#4ade80';
-            setTimeout(() => {
-              btn.textContent = 'Copy';
-              btn.style.color = '';
-            }, 1500);
-          } catch (err) {
-            console.error('Copy failed:', err);
-          }
-        }
-        
-        // Format telemetry for display
-        function formatTelemetry(data) {
-          let timeStr = '—';
-          if (data.timing?.latency_ms) {
-            const secs = (data.timing.latency_ms / 1000).toFixed(1);
-            timeStr = `${secs}s`;
-            if (data.timing.first_token_ms) {
-              const firstSecs = (data.timing.first_token_ms / 1000).toFixed(1);
-              timeStr += ` (first: ${firstSecs}s)`;
-            }
-          }
-          
-          let tokenStr = '—';
-          if (data.tokens?.total_tokens) {
-            tokenStr = `${data.tokens.total_tokens} tokens`;
-          }
-          
-          const engineId = data.engine_used || data.engine || '—';
-          
-          return { time: timeStr, tokens: tokenStr, engine: engineId };
-        }
-        
-        // Add message to chat
-        function addMessage(role, content, telemetry = null) {
-          const emptyState = chatContainer.querySelector('.empty-state');
-          if (emptyState) emptyState.remove();
-          
-          const div = document.createElement('div');
-          div.className = `message ${role}`;
-          
-          const copyBtn = role === 'assistant' 
-            ? `<button class="copy-btn" onclick="copyToClipboard(this.closest('.message').querySelector('.message-content').textContent, this)">Copy</button>`
-            : '';
-          
-          let html = `
-            <div class="message-header">
-              <span>${role === 'user' ? '👤 You' : '🐝 Gepetto'}</span>
-              <span>${new Date().toLocaleTimeString()}</span>
-            </div>
-            <div class="message-content">${escapeHtml(content)}</div>
-          `;
-          
-          if (telemetry) {
-            html += `
-              <div class="telemetry">
-                <span>⏱️ ${telemetry.time}</span>
-                <span>🎫 ${telemetry.tokens}</span>
-                <span>🔧 ${telemetry.engine}</span>
-                ${copyBtn}
-              </div>
-            `;
-          } else if (role === 'assistant') {
-            html += `<div class="telemetry">${copyBtn}</div>`;
-          }
-          
-          div.innerHTML = html;
-          chatContainer.appendChild(div);
-          chatContainer.scrollTop = chatContainer.scrollHeight;
-        }
-        
-        function addLoading() {
-          const emptyState = chatContainer.querySelector('.empty-state');
-          if (emptyState) emptyState.remove();
-          
-          const div = document.createElement('div');
-          div.className = 'message assistant';
-          div.id = 'loadingMessage';
-          div.innerHTML = `
-            <div class="loading">
-              <div class="spinner"></div>
-              <span>Thinking...</span>
-            </div>
-          `;
-          chatContainer.appendChild(div);
-          chatContainer.scrollTop = chatContainer.scrollHeight;
-        }
-        
-        function removeLoading() {
-          const loading = document.getElementById('loadingMessage');
-          if (loading) loading.remove();
-        }
-        
-        function escapeHtml(text) {
-          const div = document.createElement('div');
-          div.textContent = text;
-          return div.innerHTML;
-        }
-        
-        async function sendMessage() {
-          const message = promptInput.value.trim();
-          if (!message || isLoading) return;
-          
-          const engine = currentPreset || engineSelect.value;
-          const correlationId = routerClient._generateCorrelationId();
-          
-          isLoading = true;
-          sendBtn.disabled = true;
-          promptInput.disabled = true;
-          
-          addMessage('user', message);
-          promptInput.value = '';
-          addLoading();
-          
-          try {
-            const data = await routerClient.chat(engine, message, false, correlationId);
-            removeLoading();
-            addMessage('assistant', data.content, formatTelemetry(data));
-          } catch (e) {
-            removeLoading();
-            addMessage('assistant', `Connection error: ${e.message}`, null);
-          } finally {
-            isLoading = false;
-            sendBtn.disabled = false;
-            promptInput.disabled = false;
-            promptInput.focus();
-          }
-        }
-        
-        // Init legacy chat (only runs if wrapper visible)
-        if (document.getElementById('legacy-chat-wrapper').style.display !== 'none') {
-          loadModels();
-          setInterval(checkHealth, 30000);
-          promptInput.focus();
-        }
-      </script>
-    </div>
-    <!-- End Legacy Chat Wrapper -->
-    
   </div>
 
   <!-- Scripts at END of body (STRICT order) -->
