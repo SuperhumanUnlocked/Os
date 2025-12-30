@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.18.0  
-**Date:** 2025-12-29  
-**Focus:** Phase 2.6.1 Tranche A — WP-D (Chat Panel Refactoring)
+**Version:** v4.19.0  
+**Date:** 2025-12-30  
+**Focus:** Phase 2.6.1 Tranche A — WP-D (Chat Panel Refactoring) **Paket 2 COMPLETE**
 
 ---
 
@@ -70,7 +70,7 @@ Gepetto OS besteht aus vier Schichten:
 
 **Spec:** `workspace/WP-2.6-UI-Upgrade.md` (v0.2.2)  
 **Component:** `Gepetto.System.UI`  
-**Path:** `Gepetto/system/ui/` (migriert von `spark/ui/`)
+**Path:** `Gepetto/System/ui/` (migriert von `spark/ui/`)
 
 **Ziel:** Service-orientierte Arbeitsumgebung mit zentralem Approval Point für Schreiboperationen.
 
@@ -89,12 +89,14 @@ Gepetto OS besteht aus vier Schichten:
 | **WP-A** | **UI Migration + IST-Analyse** | ✅ **COMPLETE** |
 | **WP-B** | **Config Externalization + Router Client** | ✅ **COMPLETE** |
 | **WP-C** | **Access Service Integration + Ops Endpoints** | ✅ **COMPLETE** |
-| WP-D | Chat Panel Refactoring | ⏳ **NEXT** |
+| **WP-D Paket 1** | **Global Header + Status Polling** | ✅ **COMPLETE** |
+| **WP-D Paket 2** | **Chat Panel Refactor + Quick Polish** | ✅ **COMPLETE** |
+| WP-D Paket 3 | Pending Panel Implementation | ⏳ **NEXT** |
 | WP-E | MCP Validation (Claude Desktop) | ⏳ Pending |
 | WP-F | Integration + Validation | ⏳ Pending |
 
 **WP-A Milestone (2025-12-15):**
-- UI Migration: `spark/ui/` → `Gepetto/system/ui/`
+- UI Migration: `spark/ui/` → `Gepetto/System/ui/`
 - IST-Analyse: Single-file app (617 lines), inline CSS/JS
 - Reality-Check Gate: Hardcoded API base (resolved in WP-B)
 
@@ -118,6 +120,41 @@ Gepetto OS besteht aus vier Schichten:
 - Commit: feat(access) ops action endpoints
 
 **WP-C Status:** ✅ **COMPLETE** (Read + Action Endpoints done)
+
+**WP-D Paket 1 Milestone (2025-12-30):**
+- Global Header: 3 status indicators (Router, Access, Pending badge)
+- Status Polling: 30s Health + 10s Pending baseline
+- Badge Logic: Hidden when 0, shows "200+" when limit reached
+- Tab Visibility: No poll when tab hidden
+- Commit: feat(ui) phase 1 global header
+
+**WP-D Paket 2 Milestone (2025-12-30):**
+- Legacy Wrapper Removal: ~300 LOC cleanup (RouterClient error eliminated)
+- ChatPanel Implementation: 374 LOC
+  - Model dropdown with conditional optgroups (7 models)
+  - Send/Enter/Shift+Enter handling
+  - Message bubbles (user/assistant/system)
+  - Copy button + telemetry display (⏱️ time, 🎫 tokens, 🔧 engine)
+  - New Chat + Pending shortcut (with pre-refresh)
+  - Event leak prevention (bound handlers)
+- Chat Panel CSS: 207 LOC inline (extraction deferred to separate commit)
+- 4 ChatGPT Corrections Applied:
+  1. System-bubble UI-only (no LLM history pollution)
+  2. Pending shortcut via serviceHub.getPanel() (safety)
+  3. Model optgroups conditional on backend fields
+  4. Enter handling via keydown (not keypress)
+- Quick Polish (ChatGPT feedback):
+  - Logging only on status change (reduce console spam)
+  - Pending poll skip when Access offline (no failed request spam)
+  - PendingPanel fast-poll guarded (only when Access online)
+  - Export lastAccessStatus as read-only global (for panel guards)
+- Stats: +674/-461 = +213 net LOC
+- Tests: Browser smoke tested (all features functional)
+- Console: Spam reduced from 6 logs/10s to 2 logs/30s
+- Tag: v2.6.1-paket-2
+- Commit: 3737a39 feat(ui) phase 2 chat panel + quick polish
+
+**WP-D Paket 2 Status:** ✅ **COMPLETE** (Chat functional, console clean, ready for Paket 3)
 
 **Key Decisions (v0.2.2):**
 - **Same-Origin:** UI wird von Access Service ausgeliefert (keine CORS)
@@ -167,7 +204,7 @@ Gepetto OS besteht aus vier Schichten:
 | Component           | Version | Status             | Test Coverage |
 |--------------------|---------|--------------------|---------------|
 | **Access Service** | **v1.4.1**  | 🟢 **Production-Ready** | **133/134 (99.3%)** |
-| **UI Upgrade**     | v0.4.1  | 🟡 **WP-C Complete, WP-D Next** | N/A |
+| **UI Upgrade**     | **v0.5.0**  | 🟡 **WP-D Paket 2 Complete, Paket 3 Next** | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 **Stable Components:** Gateway (v1.11.5), CORDIS (v2.1.0), Spark Router (v2.3.2), Ollama (v0.13.1)
@@ -200,9 +237,11 @@ Gepetto OS besteht aus vier Schichten:
 1. ✅ **WP-A Complete:** UI Migration + IST-Analyse
 2. ✅ **WP-B Complete:** Config Externalization + Router Client
 3. ✅ **WP-C Complete:** Access Service Integration + Ops Endpoints (Read + Action)
-4. ⏳ **WP-D NEXT:** Chat Panel Refactoring als Plugin
-5. **WP-E:** MCP Validation (Claude Desktop)
-6. **WP-F:** Integration + 14 Acceptance Criteria
+4. ✅ **WP-D Paket 1 Complete:** Global Header + Status Polling
+5. ✅ **WP-D Paket 2 Complete:** Chat Panel Refactor + Quick Polish
+6. ⏳ **WP-D Paket 3 NEXT:** Pending Panel Implementation
+7. **WP-E:** MCP Validation (Claude Desktop)
+8. **WP-F:** Integration + 14 Acceptance Criteria
 
 **Phase 2.5 — Git Service (AFTER 2.6):**
 1. Implementation nutzt etablierte UI-Plugin-Patterns aus 2.6
@@ -211,4 +250,4 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-29
+**Last Updated:** 2025-12-30
