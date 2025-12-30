@@ -1,0 +1,95 @@
+// Gepetto/system/ui/js/services/access-client.js
+// Access Service API client for filesystem operations and pending approvals
+// Uses ServiceRegistry for base URL
+
+class AccessClient extends GepettoApiClient {
+  constructor() {
+    const baseUrl = ServiceRegistry.getAccessBaseUrl();
+    const clientId = window.GEPETTO_CONFIG.clientId;
+    super(baseUrl, clientId);
+  }
+
+  /**
+   * List pending write requests (server-side filtered by visible_client_ids)
+   * @param {number} limit - Max number of results (default 50, max 100)
+   * @returns {Promise<object>} { status: "success", count: N, pending_requests: [...] }
+   */
+  async listPending(limit = 50) {
+    const response = await this.request('GET', `/ops/pending?limit=${limit}`);
+    if (!response.ok) {
+      throw new Error('Failed to list pending requests');
+    }
+    return await response.json();
+  }
+
+  /**
+   * Get single pending request details (metadata only, no payload)
+   * @param {string} requestId - Pending request ID
+   * @returns {Promise<object>} { status: "success", request: {...} }
+   */
+  async getPending(requestId) {
+    const response = await this.request('GET', `/ops/pending/${requestId}`);
+    if (!response.ok) {
+      throw new Error(`Failed to get pending request: ${requestId}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Approve and execute pending request
+   * @param {string} requestId - Pending request ID
+   * @returns {Promise<object>} { status: "executed", request_id, correlation_id, message }
+   */
+  async approvePending(requestId) {
+    // NO body - approval is header-only client_id
+    const response = await this.request('POST', `/ops/pending/${requestId}/approve`);
+    if (!response.ok) {
+      throw new Error(`Failed to approve request: ${requestId}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Reject and cleanup pending request
+   * @param {string} requestId - Pending request ID
+   * @returns {Promise<object>} { status: "rejected", request_id, correlation_id, message }
+   */
+  async rejectPending(requestId) {
+    // NO body - rejection is header-only client_id
+    const response = await this.request('POST', `/ops/pending/${requestId}/reject`);
+    if (!response.ok) {
+      throw new Error(`Failed to reject request: ${requestId}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Read file preview (first N lines)
+   * @param {string} path - File path (workspace-relative)
+   * @param {number} lines - Number of lines to read (default 50, UI preference)
+   * @returns {Promise<object>} { status: "success", path, content, lines_returned }
+   */
+  async readPreview(path, lines = 50) {
+    // Body: ONLY path and lines (client_id comes from header via api-client.js)
+    const response = await this.request('POST', '/fs/read_preview', {
+      path,
+      lines
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to read preview: ${path}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Health check (optional, if Access Service implements /health)
+   * @returns {Promise<object>} { status: "healthy"|"unhealthy" }
+   */
+  async health() {
+    const response = await this.request('GET', '/health');
+    if (!response.ok) {
+      throw new Error('Access service health check failed');
+    }
+    return await response.json();
+  }
+}

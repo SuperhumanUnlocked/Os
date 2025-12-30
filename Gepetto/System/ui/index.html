@@ -5,13 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Gepetto Local Console</title>
   
-  <!-- Config (MUST be first) -->
-  <script src="config.js"></script>
-  
-  <!-- Services -->
-  <script src="js/services/api-client.js"></script>
-  <script src="js/services/router-client.js"></script>
-  
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     
@@ -28,6 +21,60 @@
       margin: 0 auto;
     }
     
+    /* Panel Architecture Styles */
+    #service-tabs {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 20px;
+      border-bottom: 1px solid #333;
+      padding-bottom: 10px;
+    }
+    
+    .service-tab {
+      padding: 10px 20px;
+      background: #252540;
+      border: 1px solid #444;
+      border-radius: 8px 8px 0 0;
+      color: #ccc;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-size: 0.95rem;
+    }
+    
+    .service-tab:hover {
+      background: #333366;
+      border-color: #00d4ff;
+      color: #fff;
+    }
+    
+    .service-tab.active {
+      background: #00d4ff;
+      color: #000;
+      border-color: #00d4ff;
+    }
+    
+    #service-content {
+      min-height: 400px;
+      padding: 20px;
+      background: #252540;
+      border-radius: 12px;
+    }
+    
+    .panel-stub {
+      text-align: center;
+      padding: 60px 20px;
+    }
+    
+    .panel-stub h2 {
+      color: #00d4ff;
+      margin-bottom: 10px;
+    }
+    
+    .panel-stub p {
+      color: #888;
+    }
+    
+    /* Legacy Chat Styles (hidden for Paket 1) */
     header {
       display: flex;
       justify-content: space-between;
@@ -313,327 +360,328 @@
 </head>
 <body>
   <div class="container">
-    <header>
-      <h1>🐝 Gepetto Local Console</h1>
-      <div class="status">
-        <div class="status-dot" id="statusDot"></div>
-        <span id="statusText">Checking...</span>
-      </div>
-    </header>
+    <!-- Panel Architecture (Paket 1 - active) -->
+    <div id="service-tabs"></div>
+    <div id="service-content"></div>
     
-    <div class="controls">
-      <div class="control-group">
-        <label>Engine</label>
-        <select id="engineSelect">
-          <option value="">Loading models...</option>
-        </select>
+    <!-- Legacy Chat UI (hidden for Paket 1, will be removed in Paket 2) -->
+    <div id="legacy-chat-wrapper" style="display: none;">
+      <header>
+        <h1>🐝 Gepetto Local Console</h1>
+        <div class="status">
+          <div class="status-dot" id="statusDot"></div>
+          <span id="statusText">Checking...</span>
+        </div>
+      </header>
+      
+      <div class="controls">
+        <div class="control-group">
+          <label>Engine</label>
+          <select id="engineSelect">
+            <option value="">Loading models...</option>
+          </select>
+        </div>
+        
+        <div class="control-group">
+          <label>Quick Presets</label>
+          <div class="presets">
+            <button class="preset-btn" data-preset="quick_question">Quick Question</button>
+            <button class="preset-btn" data-preset="code_review">Code Review</button>
+            <button class="preset-btn" data-preset="architecture">Architecture</button>
+            <button class="preset-btn" data-preset="refactor">Refactor</button>
+            <button class="preset-btn" data-preset="debug">Debug</button>
+          </div>
+        </div>
       </div>
       
-      <div class="control-group">
-        <label>Quick Presets</label>
-        <div class="presets">
-          <button class="preset-btn" data-preset="quick_question">Quick Question</button>
-          <button class="preset-btn" data-preset="code_review">Code Review</button>
-          <button class="preset-btn" data-preset="architecture">Architecture</button>
-          <button class="preset-btn" data-preset="refactor">Refactor</button>
-          <button class="preset-btn" data-preset="debug">Debug</button>
+      <div class="chat-wrapper">
+        <button class="clear-btn" onclick="clearChat()">Clear</button>
+        <div class="chat-container" id="chatContainer">
+          <div class="empty-state">
+            <p>Select an engine and start chatting with your local LLMs</p>
+          </div>
         </div>
       </div>
-    </div>
-    
-    <div class="chat-wrapper">
-      <button class="clear-btn" onclick="clearChat()">Clear</button>
-      <div class="chat-container" id="chatContainer">
-        <div class="empty-state">
-          <p>Select an engine and start chatting with your local LLMs</p>
-        </div>
+      
+      <div class="input-area">
+        <textarea 
+          id="promptInput" 
+          placeholder="Type your message... (Enter to send, Shift+Enter for new line)"
+          rows="3"
+        ></textarea>
+        <button class="send-btn" id="sendBtn" onclick="sendMessage()">Send</button>
       </div>
+      
+      <!-- Legacy inline script (will be refactored in Paket 2) -->
+      <script>
+        // Initialize RouterClient (inline script owns it)
+        const routerClient = new RouterClient();
+        
+        // State
+        let isLoading = false;
+        let currentPreset = null;
+        
+        // Elements
+        const engineSelect = document.getElementById('engineSelect');
+        const promptInput = document.getElementById('promptInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const chatContainer = document.getElementById('chatContainer');
+        const statusDot = document.getElementById('statusDot');
+        const statusText = document.getElementById('statusText');
+        
+        // Load models and populate dropdown
+        async function loadModels() {
+          try {
+            const data = await routerClient.listModels();
+            const engines = data.engines || [];
+            
+            // Separate primary and other models
+            const primary = engines.filter(e => e.primary && e.available);
+            const other = engines.filter(e => !e.primary && e.available);
+            const unavailable = engines.filter(e => !e.available);
+            
+            // Build select options
+            engineSelect.innerHTML = '';
+            
+            // Primary models
+            if (primary.length > 0) {
+              const primaryGroup = document.createElement('optgroup');
+              primaryGroup.label = '★ Primary Models';
+              primary.forEach(e => {
+                const opt = document.createElement('option');
+                opt.value = e.id;
+                opt.textContent = e.display_name;
+                primaryGroup.appendChild(opt);
+              });
+              engineSelect.appendChild(primaryGroup);
+            }
+            
+            // Other models
+            if (other.length > 0) {
+              const otherGroup = document.createElement('optgroup');
+              otherGroup.label = '▷ Other Models';
+              other.forEach(e => {
+                const opt = document.createElement('option');
+                opt.value = e.id;
+                opt.textContent = e.display_name;
+                otherGroup.appendChild(opt);
+              });
+              engineSelect.appendChild(otherGroup);
+            }
+            
+            // Unavailable (disabled)
+            if (unavailable.length > 0) {
+              const unavailGroup = document.createElement('optgroup');
+              unavailGroup.label = '– Unavailable';
+              unavailable.forEach(e => {
+                const opt = document.createElement('option');
+                opt.value = e.id;
+                opt.textContent = e.display_name;
+                opt.disabled = true;
+                unavailGroup.appendChild(opt);
+              });
+              engineSelect.appendChild(unavailGroup);
+            }
+            
+            // Update status
+            const availableCount = engines.filter(e => e.available).length;
+            statusDot.className = 'status-dot online';
+            statusText.textContent = `Online – ${availableCount} models`;
+            
+          } catch (e) {
+            statusDot.className = 'status-dot offline';
+            statusText.textContent = 'Offline – Check Spark connection';
+            engineSelect.innerHTML = '<option value="">Connection failed</option>';
+          }
+        }
+        
+        // Check API health (lightweight)
+        async function checkHealth() {
+          try {
+            const data = await routerClient.health();
+            statusDot.className = data.status === 'healthy' ? 'status-dot online' : 'status-dot offline';
+          } catch (e) {
+            statusDot.className = 'status-dot offline';
+            statusText.textContent = 'Offline – Check Spark connection';
+          }
+        }
+        
+        // Preset buttons
+        document.querySelectorAll('.preset-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            currentPreset = btn.dataset.preset;
+          });
+        });
+        
+        // Keyboard shortcuts: Enter = send, Shift+Enter = new line
+        promptInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            sendMessage();
+          }
+        });
+        
+        // Clear chat
+        function clearChat() {
+          chatContainer.innerHTML = '<div class="empty-state"><p>Select an engine and start chatting with your local LLMs</p></div>';
+        }
+        
+        // Copy to clipboard
+        async function copyToClipboard(text, btn) {
+          try {
+            await navigator.clipboard.writeText(text);
+            btn.textContent = 'Copied!';
+            btn.style.color = '#4ade80';
+            setTimeout(() => {
+              btn.textContent = 'Copy';
+              btn.style.color = '';
+            }, 1500);
+          } catch (err) {
+            console.error('Copy failed:', err);
+          }
+        }
+        
+        // Format telemetry for display
+        function formatTelemetry(data) {
+          let timeStr = '—';
+          if (data.timing?.latency_ms) {
+            const secs = (data.timing.latency_ms / 1000).toFixed(1);
+            timeStr = `${secs}s`;
+            if (data.timing.first_token_ms) {
+              const firstSecs = (data.timing.first_token_ms / 1000).toFixed(1);
+              timeStr += ` (first: ${firstSecs}s)`;
+            }
+          }
+          
+          let tokenStr = '—';
+          if (data.tokens?.total_tokens) {
+            tokenStr = `${data.tokens.total_tokens} tokens`;
+          }
+          
+          const engineId = data.engine_used || data.engine || '—';
+          
+          return { time: timeStr, tokens: tokenStr, engine: engineId };
+        }
+        
+        // Add message to chat
+        function addMessage(role, content, telemetry = null) {
+          const emptyState = chatContainer.querySelector('.empty-state');
+          if (emptyState) emptyState.remove();
+          
+          const div = document.createElement('div');
+          div.className = `message ${role}`;
+          
+          const copyBtn = role === 'assistant' 
+            ? `<button class="copy-btn" onclick="copyToClipboard(this.closest('.message').querySelector('.message-content').textContent, this)">Copy</button>`
+            : '';
+          
+          let html = `
+            <div class="message-header">
+              <span>${role === 'user' ? '👤 You' : '🐝 Gepetto'}</span>
+              <span>${new Date().toLocaleTimeString()}</span>
+            </div>
+            <div class="message-content">${escapeHtml(content)}</div>
+          `;
+          
+          if (telemetry) {
+            html += `
+              <div class="telemetry">
+                <span>⏱️ ${telemetry.time}</span>
+                <span>🎫 ${telemetry.tokens}</span>
+                <span>🔧 ${telemetry.engine}</span>
+                ${copyBtn}
+              </div>
+            `;
+          } else if (role === 'assistant') {
+            html += `<div class="telemetry">${copyBtn}</div>`;
+          }
+          
+          div.innerHTML = html;
+          chatContainer.appendChild(div);
+          chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+        
+        function addLoading() {
+          const emptyState = chatContainer.querySelector('.empty-state');
+          if (emptyState) emptyState.remove();
+          
+          const div = document.createElement('div');
+          div.className = 'message assistant';
+          div.id = 'loadingMessage';
+          div.innerHTML = `
+            <div class="loading">
+              <div class="spinner"></div>
+              <span>Thinking...</span>
+            </div>
+          `;
+          chatContainer.appendChild(div);
+          chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+        
+        function removeLoading() {
+          const loading = document.getElementById('loadingMessage');
+          if (loading) loading.remove();
+        }
+        
+        function escapeHtml(text) {
+          const div = document.createElement('div');
+          div.textContent = text;
+          return div.innerHTML;
+        }
+        
+        async function sendMessage() {
+          const message = promptInput.value.trim();
+          if (!message || isLoading) return;
+          
+          const engine = currentPreset || engineSelect.value;
+          const correlationId = routerClient._generateCorrelationId();
+          
+          isLoading = true;
+          sendBtn.disabled = true;
+          promptInput.disabled = true;
+          
+          addMessage('user', message);
+          promptInput.value = '';
+          addLoading();
+          
+          try {
+            const data = await routerClient.chat(engine, message, false, correlationId);
+            removeLoading();
+            addMessage('assistant', data.content, formatTelemetry(data));
+          } catch (e) {
+            removeLoading();
+            addMessage('assistant', `Connection error: ${e.message}`, null);
+          } finally {
+            isLoading = false;
+            sendBtn.disabled = false;
+            promptInput.disabled = false;
+            promptInput.focus();
+          }
+        }
+        
+        // Init legacy chat (only runs if wrapper visible)
+        if (document.getElementById('legacy-chat-wrapper').style.display !== 'none') {
+          loadModels();
+          setInterval(checkHealth, 30000);
+          promptInput.focus();
+        }
+      </script>
     </div>
+    <!-- End Legacy Chat Wrapper -->
     
-    <div class="input-area">
-      <textarea 
-        id="promptInput" 
-        placeholder="Type your message... (Enter to send, Shift+Enter for new line)"
-        rows="3"
-      ></textarea>
-      <button class="send-btn" id="sendBtn" onclick="sendMessage()">Send</button>
-    </div>
   </div>
 
-  <!-- Bootstrap -->
+  <!-- Scripts at END of body (STRICT order) -->
+  <script src="config.js"></script>
+  <script src="js/services/api-client.js"></script>
+  <script src="js/services/router-client.js"></script>
+  <script src="js/services/access-client.js"></script>
+  <script src="js/services/service-registry.js"></script>
+  <script src="js/ui/service-hub.js"></script>
+  <script src="js/panels/chat-panel.js"></script>
+  <script src="js/panels/pending-panel.js"></script>
   <script src="js/main.js"></script>
-
-  <script>
-    // Initialize RouterClient (inline script owns it)
-    const routerClient = new RouterClient();
-    
-    // State
-    let isLoading = false;
-    let currentPreset = null;
-    
-    // Elements
-    const engineSelect = document.getElementById('engineSelect');
-    const promptInput = document.getElementById('promptInput');
-    const sendBtn = document.getElementById('sendBtn');
-    const chatContainer = document.getElementById('chatContainer');
-    const statusDot = document.getElementById('statusDot');
-    const statusText = document.getElementById('statusText');
-    
-    // Load models and populate dropdown
-    async function loadModels() {
-      try {
-        const data = await routerClient.listModels();
-        const engines = data.engines || [];
-        
-        // Separate primary and other models
-        const primary = engines.filter(e => e.primary && e.available);
-        const other = engines.filter(e => !e.primary && e.available);
-        const unavailable = engines.filter(e => !e.available);
-        
-        // Build select options
-        engineSelect.innerHTML = '';
-        
-        // Primary models
-        if (primary.length > 0) {
-          const primaryGroup = document.createElement('optgroup');
-          primaryGroup.label = '★ Primary Models';
-          primary.forEach(e => {
-            const opt = document.createElement('option');
-            opt.value = e.id;
-            opt.textContent = e.display_name;
-            primaryGroup.appendChild(opt);
-          });
-          engineSelect.appendChild(primaryGroup);
-        }
-        
-        // Other models
-        if (other.length > 0) {
-          const otherGroup = document.createElement('optgroup');
-          otherGroup.label = '▷ Other Models';
-          other.forEach(e => {
-            const opt = document.createElement('option');
-            opt.value = e.id;
-            opt.textContent = e.display_name;
-            otherGroup.appendChild(opt);
-          });
-          engineSelect.appendChild(otherGroup);
-        }
-        
-        // Unavailable (disabled)
-        if (unavailable.length > 0) {
-          const unavailGroup = document.createElement('optgroup');
-          unavailGroup.label = '– Unavailable';
-          unavailable.forEach(e => {
-            const opt = document.createElement('option');
-            opt.value = e.id;
-            opt.textContent = e.display_name;
-            opt.disabled = true;
-            unavailGroup.appendChild(opt);
-          });
-          engineSelect.appendChild(unavailGroup);
-        }
-        
-        // Update status
-        const availableCount = engines.filter(e => e.available).length;
-        statusDot.className = 'status-dot online';
-        statusText.textContent = `Online – ${availableCount} models`;
-        
-      } catch (e) {
-        statusDot.className = 'status-dot offline';
-        statusText.textContent = 'Offline – Check Spark connection';
-        engineSelect.innerHTML = '<option value="">Connection failed</option>';
-      }
-    }
-    
-    // Check API health (lightweight)
-    async function checkHealth() {
-      try {
-        const data = await routerClient.health();
-        statusDot.className = data.status === 'healthy' ? 'status-dot online' : 'status-dot offline';
-      } catch (e) {
-        statusDot.className = 'status-dot offline';
-        statusText.textContent = 'Offline – Check Spark connection';
-      }
-    }
-    
-    // Preset buttons
-    document.querySelectorAll('.preset-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        currentPreset = btn.dataset.preset;
-      });
-    });
-    
-    // Keyboard shortcuts: Enter = send, Shift+Enter = new line
-    promptInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        sendMessage();
-      }
-      // Shift+Enter: default behavior (new line)
-    });
-    
-    // Clear chat
-    function clearChat() {
-      chatContainer.innerHTML = '<div class="empty-state"><p>Select an engine and start chatting with your local LLMs</p></div>';
-    }
-    
-    // Copy to clipboard
-    async function copyToClipboard(text, btn) {
-      try {
-        await navigator.clipboard.writeText(text);
-        btn.textContent = 'Copied!';
-        btn.style.color = '#4ade80';
-        setTimeout(() => {
-          btn.textContent = 'Copy';
-          btn.style.color = '';
-        }, 1500);
-      } catch (err) {
-        console.error('Copy failed:', err);
-      }
-    }
-    
-    // Format telemetry for display
-    function formatTelemetry(data) {
-      // Time formatting
-      let timeStr = '—';
-      if (data.timing?.latency_ms) {
-        const secs = (data.timing.latency_ms / 1000).toFixed(1);
-        timeStr = `${secs}s`;
-        if (data.timing.first_token_ms) {
-          const firstSecs = (data.timing.first_token_ms / 1000).toFixed(1);
-          timeStr += ` (first: ${firstSecs}s)`;
-        }
-      }
-      
-      // Token formatting - just total
-      let tokenStr = '—';
-      if (data.tokens?.total_tokens) {
-        tokenStr = `${data.tokens.total_tokens} tokens`;
-      }
-      
-      // Engine display name (use engine_used if fallback occurred)
-      const engineId = data.engine_used || data.engine || '—';
-      
-      return { time: timeStr, tokens: tokenStr, engine: engineId };
-    }
-    
-    // Add message to chat
-    function addMessage(role, content, telemetry = null) {
-      // Remove empty state
-      const emptyState = chatContainer.querySelector('.empty-state');
-      if (emptyState) emptyState.remove();
-      
-      const div = document.createElement('div');
-      div.className = `message ${role}`;
-      
-      // Copy button for assistant messages
-      const copyBtn = role === 'assistant' 
-        ? `<button class="copy-btn" onclick="copyToClipboard(this.closest('.message').querySelector('.message-content').textContent, this)">Copy</button>`
-        : '';
-      
-      let html = `
-        <div class="message-header">
-          <span>${role === 'user' ? '👤 You' : '🐝 Gepetto'}</span>
-          <span>${new Date().toLocaleTimeString()}</span>
-        </div>
-        <div class="message-content">${escapeHtml(content)}</div>
-      `;
-      
-      if (telemetry) {
-        html += `
-          <div class="telemetry">
-            <span>⏱️ ${telemetry.time}</span>
-            <span>🎫 ${telemetry.tokens}</span>
-            <span>🔧 ${telemetry.engine}</span>
-            ${copyBtn}
-          </div>
-        `;
-      } else if (role === 'assistant') {
-        // Show copy button even without telemetry (e.g. errors)
-        html += `<div class="telemetry">${copyBtn}</div>`;
-      }
-      
-      div.innerHTML = html;
-      chatContainer.appendChild(div);
-      chatContainer.scrollTop = chatContainer.scrollHeight;
-    }
-    
-    // Add loading indicator
-    function addLoading() {
-      const emptyState = chatContainer.querySelector('.empty-state');
-      if (emptyState) emptyState.remove();
-      
-      const div = document.createElement('div');
-      div.className = 'message assistant';
-      div.id = 'loadingMessage';
-      div.innerHTML = `
-        <div class="loading">
-          <div class="spinner"></div>
-          <span>Thinking...</span>
-        </div>
-      `;
-      chatContainer.appendChild(div);
-      chatContainer.scrollTop = chatContainer.scrollHeight;
-    }
-    
-    // Remove loading
-    function removeLoading() {
-      const loading = document.getElementById('loadingMessage');
-      if (loading) loading.remove();
-    }
-    
-    // Escape HTML
-    function escapeHtml(text) {
-      const div = document.createElement('div');
-      div.textContent = text;
-      return div.innerHTML;
-    }
-    
-    // Send message
-    async function sendMessage() {
-      const message = promptInput.value.trim();
-      if (!message || isLoading) return;
-      
-      const engine = currentPreset || engineSelect.value;
-      
-      // Generate ONE correlation ID for this user action
-      const correlationId = routerClient._generateCorrelationId();
-      
-      isLoading = true;
-      sendBtn.disabled = true;
-      promptInput.disabled = true;
-      
-      // Add user message
-      addMessage('user', message);
-      promptInput.value = '';
-      
-      // Add loading
-      addLoading();
-      
-      try {
-        // Pass correlationId to chat call
-        const data = await routerClient.chat(engine, message, false, correlationId);
-        
-        removeLoading();
-        addMessage('assistant', data.content, formatTelemetry(data));
-        
-      } catch (e) {
-        removeLoading();
-        addMessage('assistant', `Connection error: ${e.message}`, null);
-      } finally {
-        isLoading = false;
-        sendBtn.disabled = false;
-        promptInput.disabled = false;
-        promptInput.focus();
-      }
-    }
-    
-    // Init
-    loadModels();  // Load models on startup
-    setInterval(checkHealth, 30000);  // Lightweight health check every 30s
-    promptInput.focus();
-  </script>
 </body>
 </html>
