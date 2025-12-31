@@ -82,6 +82,26 @@ class ConfirmationHub:
         # Load current state from JSONL events
         self.state = self._load_queue()
     
+    def reload(self):
+        """
+        Reload pending requests from JSONL (hot-reload for multi-process scenarios).
+        
+        Use when:
+        - HTTP adapter needs fresh state after MCP created requests
+        - Before approve/reject to ensure latest state
+        
+        NOTE: MCP and HTTP adapter run in separate processes.
+        Reload ensures JSONL-backed pending state is fresh.
+        
+        Design: Fail-soft (returns empty state on error, no exception).
+        """
+        try:
+            self.state = self._load_queue()
+        except Exception as e:
+            # Fail-soft: Log warning, reset to empty state
+            warnings.warn(f"Failed to reload pending queue: {e}")
+            self.state = {}
+    
     def create_request(self,
                       client_id: str,
                       action: str,

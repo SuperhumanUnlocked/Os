@@ -9,7 +9,7 @@ window.GEPETTO_CONFIG = {
       baseUrl: "http://spark-509a.local:8000" 
     },
     access: {
-      baseUrl: "http://192.168.50.5:8100"
+      baseUrl: ""  // Empty = same origin as UI (Same-Origin: no CORS!)
     }
   }
 };

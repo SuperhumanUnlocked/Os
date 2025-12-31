@@ -48,7 +48,8 @@ Key Design Decisions (from ChatGPT Review):
 """
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
 import uvicorn
 import uuid
@@ -173,6 +174,34 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# ============================================
+# UI Static Files Mount (Phase 2.6 - WP-C)
+# ============================================
+
+# Resolve UI directory robustly (ChatGPT-approved pattern)
+# From: Gepetto/services/access/adapters/http_adapter.py
+# To:   Gepetto/System/ui
+ui_dir = Path(__file__).resolve()
+repo_root = ui_dir.parents[3]  # adapters/ -> access/ -> services/ -> Gepetto/
+ui_path = repo_root / "System" / "ui"
+
+# Fail loud if UI path doesn't exist (ChatGPT: no silent failures!)
+if not ui_path.exists():
+    raise RuntimeError(
+        f"UI path not found: {ui_path}\n"
+        f"Expected structure: Gepetto/System/ui\n"
+        f"Resolved from: {ui_dir}"
+    )
+
+print(f"  UI mount: {ui_path}")
+app.mount("/ui", StaticFiles(directory=str(ui_path), html=True), name="ui")
+
+# Root redirect (convenience - optional but nice)
+@app.get("/")
+async def root_redirect():
+    """Redirect root to UI (convenience)."""
+    return RedirectResponse(url="/ui/")
+
 
 # ============================================
 # Middleware
@@ -236,7 +265,12 @@ def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[
     - If valid: (client_id, None)
     - If error: (None, error_dict)
     """
-    header_client_id = request.headers.get("X-Access-Client-Id")
+    # Header-first with fallback (tolerant to both header names)
+    # Priority: X-Access-Client-Id (canonical) or X-Client-Id (legacy/UI)
+    header_client_id = (
+        request.headers.get("X-Access-Client-Id")
+        or request.headers.get("X-Client-Id")
+    )
     
     # Both present but different = mismatch
     if header_client_id and body_client_id and header_client_id != body_client_id:
@@ -810,6 +844,9 @@ async def ops_get_pending_list(request: Request, limit: int = 50):
     config = request.app.state.config
     hub = request.app.state.access_service.confirmation_hub
     
+    # RELOAD from JSONL (MCP may have created new requests!)
+    hub.reload()
+    
     # Server-side filtering by visible_client_ids
     ops_config = config.get('http', {}).get('ops', {})
     visible_client_ids = ops_config.get('visible_client_ids', [])
@@ -954,7 +991,11 @@ def _extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], O
     ChatGPT Correction: Ops endpoints use NO body client_id (security).
     """
     # Extract from header only (no body fallback for Ops)
-    client_id = request.headers.get("X-Access-Client-Id")
+    # Tolerant to both X-Access-Client-Id (canonical) and X-Client-Id (legacy/UI)
+    client_id = (
+        request.headers.get("X-Access-Client-Id")
+        or request.headers.get("X-Client-Id")
+    )
     
     if not client_id:
         return None, JSONResponse(
@@ -1088,6 +1129,9 @@ async def ops_approve_request(request: Request, request_id: str):
     # Get config and hub
     config = request.app.state.config
     hub = request.app.state.access_service.confirmation_hub
+    
+    # RELOAD before approve (stale data protection!)
+    hub.reload()
     
     # Layer 3: Get request from hub
     pending = hub.get_request(request_id)
@@ -1230,6 +1274,9 @@ async def ops_reject_request(request: Request, request_id: str):
     # Get config and hub
     config = request.app.state.config
     hub = request.app.state.access_service.confirmation_hub
+    
+    # RELOAD before reject (stale data protection!)
+    hub.reload()
     
     # Layer 3: Get request from hub
     pending = hub.get_request(request_id)
