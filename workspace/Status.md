@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.19.0  
-**Date:** 2025-12-30  
-**Focus:** Phase 2.6.1 Tranche A — WP-D (Chat Panel Refactoring) **Paket 2 COMPLETE**
+**Version:** v4.20.0  
+**Date:** 2025-12-31  
+**Focus:** Phase 2.6.1 Tranche A — WP-D (Chat Panel Refactoring) **Paket 3 COMPLETE**
 
 ---
 
@@ -91,8 +91,8 @@ Gepetto OS besteht aus vier Schichten:
 | **WP-C** | **Access Service Integration + Ops Endpoints** | ✅ **COMPLETE** |
 | **WP-D Paket 1** | **Global Header + Status Polling** | ✅ **COMPLETE** |
 | **WP-D Paket 2** | **Chat Panel Refactor + Quick Polish** | ✅ **COMPLETE** |
-| WP-D Paket 3 | Pending Panel Implementation | ⏳ **NEXT** |
-| WP-E | MCP Validation (Claude Desktop) | ⏳ Pending |
+| **WP-D Paket 3** | **Pending Panel + Multi-Process State-Sync** | ✅ **COMPLETE** |
+| WP-E | MCP Validation (Claude Desktop) | ⏳ **NEXT** |
 | WP-F | Integration + Validation | ⏳ Pending |
 
 **WP-A Milestone (2025-12-15):**
@@ -155,6 +155,24 @@ Gepetto OS besteht aus vier Schichten:
 - Commit: 3737a39 feat(ui) phase 2 chat panel + quick polish
 
 **WP-D Paket 2 Status:** ✅ **COMPLETE** (Chat functional, console clean, ready for Paket 3)
+
+**WP-D Paket 3 Milestone (2025-12-31):**
+- Pending Panel Implementation: List/Approve/Reject/Preview (432 LOC)
+  - Card layout, diff-aware auto-refresh, event delegation
+  - Modal preview, approve/reject workflow, toast feedback
+- Pending Panel CSS: 310 LOC inline
+- Multi-Process State-Sync Fix:
+  - Problem: MCP (short-lived) writes JSONL, HTTP (long-lived) has stale state
+  - Solution: ConfirmationHub.reload() + hub.reload() in 3 handlers
+  - Design: Fail-soft (warnings, empty state fallback)
+- Header-Fallback: X-Client-Id OR X-Access-Client-Id (compat)
+- Same-Origin CORS: access.baseUrl = ''
+- Known Issue (deferred): Data-Mapping shows "Invalid Date/n/A"
+- Integration Test: MCP write → UI shows instantly → Approve → file written
+- Tag: v2.6.1-wp-d-p3-accessfix
+- Commits: 24c69d7 (feat), 9d11e1e (chore uvicorn)
+
+**WP-D Paket 3 Status:** ✅ **COMPLETE** (Pending workflow functional, multi-process sync solved)
 
 **Key Decisions (v0.2.2):**
 - **Same-Origin:** UI wird von Access Service ausgeliefert (keine CORS)
@@ -250,4 +268,4 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-30
+**Last Updated:** 2025-12-31
