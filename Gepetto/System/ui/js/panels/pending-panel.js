@@ -186,19 +186,19 @@ class PendingPanel {
       card.className = 'pending-card';
       
       // ChatGPT Fix #5: Preview button ONLY for file operations
-      const hasPreview = req.operation === 'write_file' && req.target_path;
+      const hasPreview = req.action === 'write' && req.path;
       const previewBtn = hasPreview 
-        ? `<button class="preview-btn" data-request-id="${req.request_id}" data-target-path="${req.target_path}">Preview</button>`
+        ? `<button class="preview-btn" data-request-id="${req.request_id}" data-target-path="${req.path}">Preview</button>`
         : `<button class="preview-btn" disabled title="No preview available for this operation">Preview</button>`;
       
       card.innerHTML = `
         <div class="pending-card-header">
-          <span class="timestamp">${this.formatTimestamp(req.timestamp)}</span>
+          <span class="timestamp">${this.formatTimestamp(req.created_at || req.timestamp)}</span>
           <span class="client-badge">${req.client_id}</span>
         </div>
         <div class="pending-card-body">
-          <div class="operation">${this.humanizeOperation(req.operation)}</div>
-          <div class="target-path">${req.target_path || 'N/A'}</div>
+          <div class="operation">${this.humanizeOperation(req.action)}</div>
+          <div class="target-path">${req.path || 'N/A'}</div>
         </div>
         <div class="pending-actions">
           ${previewBtn}
@@ -434,12 +434,15 @@ class PendingPanel {
   }
 
   /**
-   * Humanize operation name (e.g., "write_file" → "Write File")
+   * Humanize operation name (e.g., "write" → "Write File")
    */
   humanizeOperation(operation) {
     const map = {
+      'write': 'Write File',
       'write_file': 'Write File',
+      'read': 'Read File',
       'read_file': 'Read File',
+      'list': 'List Directory',
       'list_directory': 'List Directory',
       'create_directory': 'Create Directory',
       'append': 'Append File'
