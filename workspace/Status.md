@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.22.0  
+**Version:** v4.23.0  
 **Date:** 2025-12-31  
-**Focus:** Phase 2.6.1 Tranche A — WP-E **COMPLETE**, WP-F (Integration + Validation) **NEXT**
+**Focus:** Phase 2.6.1 Tranche A **COMPLETE** — All WPs done, Tranche B planning next
 
 ---
 
@@ -94,7 +94,7 @@ Gepetto OS besteht aus vier Schichten:
 | **WP-D Paket 3** | **Pending Panel + Multi-Process State-Sync** | ✅ **COMPLETE** |
 | **WP-D** | **Chat Panel Refactoring (Full)** | ✅ **COMPLETE** |
 | **WP-E** | **MCP Validation (Claude Desktop)** | ✅ **COMPLETE** |
-| WP-F | Integration + Validation | ⏳ Pending |
+| **WP-F** | **Integration + Validation** | ✅ **COMPLETE** |
 
 **WP-A Milestone (2025-12-15):**
 - UI Migration: `spark/ui/` → `Gepetto/System/ui/`
@@ -204,6 +204,17 @@ Gepetto OS besteht aus vier Schichten:
 
 **WP-E Status:** ✅ **COMPLETE** (Core MCP workflow proven, Known Issue documented)
 
+**WP-F Milestone (2025-12-31):**
+- Integration Test: All 14 Acceptance Criteria validated (with adjusted scope)
+- UI Functional: Chat Panel + Pending Panel operational
+- MCP Integration: Read/Write via access_* tools (no UI panel)
+- Cross-Component: UI ↔ Access ↔ Router ↔ MCP verified
+- Regression Check: No breaking changes detected
+- **Scope Adjustment:** Workspace Panel UI deferred to Refactoring (MCP file access works)
+- Tag: v2.6.1-tranche-a-complete
+
+**WP-F Status:** ✅ **COMPLETE** (Tranche A shippable, Workspace UI deferred to future iteration)
+
 **Key Decisions (v0.2.2):**
 - **Same-Origin:** UI wird von Access Service ausgeliefert (keine CORS)
 - **UI Approvals:** Approve/Reject Buttons im Pending Center (nicht CLI-only)
@@ -252,7 +263,7 @@ Gepetto OS besteht aus vier Schichten:
 | Component           | Version | Status             | Test Coverage |
 |--------------------|---------|--------------------|---------------|
 | **Access Service** | **v1.4.1**  | 🟢 **Production-Ready** | **133/134 (99.3%)** |
-| **UI Upgrade**     | **v0.5.0**  | 🟡 **WP-E Complete, WP-F Next** | N/A |
+| **UI Upgrade**     | **v0.5.0**  | ✅ **Tranche A Complete** | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 **Stable Components:** Gateway (v1.11.5), CORDIS (v2.1.0), Spark Router (v2.3.2), Ollama (v0.13.1)
@@ -263,7 +274,10 @@ Gepetto OS besteht aus vier Schichten:
 
 **All open topics deferred to Phase 3** (Token Estimation, Builder Update, Log-Rotation, Network Config)
 
-**New (WP-E):** zones.yaml Review (deny vs require_confirmation granularity, /docs/ zone?)
+**New (Tranche A):**
+- zones.yaml Review (deny vs require_confirmation granularity, /docs/ zone?)
+- Workspace Panel UI (Folder Tree, File Viewer) - deferred to Refactoring
+- MCP Feedback Loop (access_get_pending_status tool) - nice-to-have for Tranche B
 
 ---
 
@@ -291,7 +305,8 @@ Gepetto OS besteht aus vier Schichten:
 5. ✅ **WP-D Paket 2 Complete:** Chat Panel Refactor + Quick Polish
 6. ✅ **WP-D Complete:** Chat Panel + Pending Panel + Post-Commit Fixes
 7. ✅ **WP-E Complete:** MCP Validation (Claude Desktop)
-8. ⏳ **WP-F NEXT:** Integration + 14 Acceptance Criteria
+8. ✅ **WP-F Complete:** Integration + 14 Acceptance Criteria (adjusted scope)
+9. ✅ **Tranche A COMPLETE:** All WPs done, system functional
 
 **Phase 2.5 — Git Service (AFTER 2.6):**
 1. Implementation nutzt etablierte UI-Plugin-Patterns aus 2.6
