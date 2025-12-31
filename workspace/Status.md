@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.20.0  
+**Version:** v4.22.0  
 **Date:** 2025-12-31  
-**Focus:** Phase 2.6.1 Tranche A — WP-D (Chat Panel Refactoring) **Paket 3 COMPLETE**
+**Focus:** Phase 2.6.1 Tranche A — WP-E **COMPLETE**, WP-F (Integration + Validation) **NEXT**
 
 ---
 
@@ -92,7 +92,8 @@ Gepetto OS besteht aus vier Schichten:
 | **WP-D Paket 1** | **Global Header + Status Polling** | ✅ **COMPLETE** |
 | **WP-D Paket 2** | **Chat Panel Refactor + Quick Polish** | ✅ **COMPLETE** |
 | **WP-D Paket 3** | **Pending Panel + Multi-Process State-Sync** | ✅ **COMPLETE** |
-| WP-E | MCP Validation (Claude Desktop) | ⏳ **NEXT** |
+| **WP-D** | **Chat Panel Refactoring (Full)** | ✅ **COMPLETE** |
+| **WP-E** | **MCP Validation (Claude Desktop)** | ✅ **COMPLETE** |
 | WP-F | Integration + Validation | ⏳ Pending |
 
 **WP-A Milestone (2025-12-15):**
@@ -174,6 +175,35 @@ Gepetto OS besteht aus vier Schichten:
 
 **WP-D Paket 3 Status:** ✅ **COMPLETE** (Pending workflow functional, multi-process sync solved)
 
+**WP-D Post-Commit Fixes (2025-12-31):**
+- Fix: Pending panel data mapping (created_at, action, path)
+  - Problem: Field names mismatch (timestamp/operation/target_path vs created_at/action/path)
+  - Solution: Update card rendering with fallbacks, humanizeOperation() supports both formats
+  - Result: "Invalid Date" and "undefined" display issues resolved
+- Chore: Extract inline CSS to css/styles.css
+  - Moved 652 lines from <style> block to separate stylesheet
+  - No functional changes, pure code organization
+- Tag: v2.6.1-wp-d-complete
+- Commits: df657d0 (fix), 0360ad2 (chore)
+
+**WP-D Status:** ✅ **COMPLETE** (All 3 Pakets + Post-Commit Fixes done, no known issues)
+
+**WP-E Milestone (2025-12-31):**
+- MCP Server Discovery: Claude Desktop sees 6 gepetto-access tools
+- Read Operations: List, Preview, Multiple Files all functional
+- Write → Pending → Approve: Full workflow validated
+  - Write creates pending request (req_15a5efb465ae)
+  - UI shows request instantly (multi-process state-sync works)
+  - Approve → file written with correct content
+  - Reject → file NOT created (verified)
+- Known Issue: No feedback loop (Claude doesn't get approve/reject notification)
+- Config: stdio mode (not HTTP), client_id=claude_desktop
+- Documentation: WP-E-MCP-Validation-Results.md
+- Tag: v2.6.1-wp-e-complete
+- Duration: ~2h validation
+
+**WP-E Status:** ✅ **COMPLETE** (Core MCP workflow proven, Known Issue documented)
+
 **Key Decisions (v0.2.2):**
 - **Same-Origin:** UI wird von Access Service ausgeliefert (keine CORS)
 - **UI Approvals:** Approve/Reject Buttons im Pending Center (nicht CLI-only)
@@ -222,7 +252,7 @@ Gepetto OS besteht aus vier Schichten:
 | Component           | Version | Status             | Test Coverage |
 |--------------------|---------|--------------------|---------------|
 | **Access Service** | **v1.4.1**  | 🟢 **Production-Ready** | **133/134 (99.3%)** |
-| **UI Upgrade**     | **v0.5.0**  | 🟡 **WP-D Paket 2 Complete, Paket 3 Next** | N/A |
+| **UI Upgrade**     | **v0.5.0**  | 🟡 **WP-E Complete, WP-F Next** | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 **Stable Components:** Gateway (v1.11.5), CORDIS (v2.1.0), Spark Router (v2.3.2), Ollama (v0.13.1)
@@ -232,6 +262,8 @@ Gepetto OS besteht aus vier Schichten:
 ## 5. Open Topics
 
 **All open topics deferred to Phase 3** (Token Estimation, Builder Update, Log-Rotation, Network Config)
+
+**New (WP-E):** zones.yaml Review (deny vs require_confirmation granularity, /docs/ zone?)
 
 ---
 
@@ -257,9 +289,9 @@ Gepetto OS besteht aus vier Schichten:
 3. ✅ **WP-C Complete:** Access Service Integration + Ops Endpoints (Read + Action)
 4. ✅ **WP-D Paket 1 Complete:** Global Header + Status Polling
 5. ✅ **WP-D Paket 2 Complete:** Chat Panel Refactor + Quick Polish
-6. ⏳ **WP-D Paket 3 NEXT:** Pending Panel Implementation
-7. **WP-E:** MCP Validation (Claude Desktop)
-8. **WP-F:** Integration + 14 Acceptance Criteria
+6. ✅ **WP-D Complete:** Chat Panel + Pending Panel + Post-Commit Fixes
+7. ✅ **WP-E Complete:** MCP Validation (Claude Desktop)
+8. ⏳ **WP-F NEXT:** Integration + 14 Acceptance Criteria
 
 **Phase 2.5 — Git Service (AFTER 2.6):**
 1. Implementation nutzt etablierte UI-Plugin-Patterns aus 2.6
