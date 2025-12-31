@@ -39,6 +39,7 @@ logs/
 *.tmp
 *.temp
 *.bak
+**/.tmp.driveupload/
 
 # ============================================
 # Workspace Outputs (large test files)
