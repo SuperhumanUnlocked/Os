@@ -197,6 +197,150 @@ class AccessService:
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
     
+    def _update_workspace_root_in_config(self, new_root: str) -> None:
+        """
+        Update workspace.root in active service.yaml.
+        
+        INVARIANTS:
+        - Only modifies service.yaml (NOT .example)
+        - Removes 'allowed_roots' if present
+        - Handles empty YAML files (safe_load → None)
+        """
+        config_path = os.path.join(self.config_dir, 'service.yaml')
+        
+        with open(config_path, 'r', encoding='utf-8') as f:
+            config = yaml.safe_load(f) or {}  # Handle None!
+        
+        config.setdefault('workspace', {})
+        config['workspace']['root'] = new_root
+        config['workspace'].pop('allowed_roots', None)  # Cleanup
+        
+        with open(config_path, 'w', encoding='utf-8') as f:
+            yaml.dump(config, f, default_flow_style=False, sort_keys=False)
+    
+    def reload_config(self) -> None:
+        """
+        Reload service.yaml and reinitialize workspace-root-dependent components.
+        
+        MINIMAL RELOAD:
+        - Only service.yaml (NOT zones/clients)
+        - Deterministic component list (no guessing)
+        """
+        # 1. Reload service.yaml only
+        self.service_config = self._load_yaml('service.yaml')
+        
+        # 2. Update workspace root (safely resolve)
+        old_root = self.workspace_root
+        root_str = self.service_config['workspace']['root']
+        
+        try:
+            self.workspace_root = Path(root_str).resolve()
+        except Exception:
+            # Fallback: Use raw path if resolve() fails (UNC edge case)
+            self.workspace_root = Path(root_str)
+        
+        # 3. Reinitialize components (DETERMINISTIC!)
+        self.policy_engine = PolicyEngine(
+            self.zones_config['zones'],
+            self.clients_config['clients'],
+            str(self.workspace_root)
+        )
+        
+        self.file_ops = FileOperations(self.workspace_root)
+        
+        # Optional components (skip if no workspace_root attribute)
+        if hasattr(self.write_executor, 'workspace_root'):
+            self.write_executor.workspace_root = self.workspace_root
+        
+        if hasattr(self.confirmation_hub, 'workspace_root'):
+            self.confirmation_hub.workspace_root = self.workspace_root
+        
+        # 4. Audit log
+        self.audit_logger.log_sync(
+            client_id="system",
+            action="config_reload",
+            path="",
+            result="success",
+            event="config_reloaded",
+            old_root=str(old_root),
+            new_root=str(self.workspace_root)
+        )
+    
+    def apply_workspace_root_change(self, new_root: str) -> Dict[str, Any]:
+        """
+        Apply workspace root change with all side effects.
+        
+        TRANSACTION:
+        1. Validate (absolute, exists, is_dir)
+        2. Persist config
+        3. Hot reload
+        4. Revoke ALL sessions
+        5. Audit log
+        """
+        # 1. Validate (CRITICAL: Check absolute BEFORE resolve!)
+        p = Path(new_root)
+        
+        if not p.is_absolute():
+            raise ValueError("workspace_root must be absolute path")
+        
+        try:
+            p = p.resolve()
+        except Exception as e:
+            raise ValueError(f"path resolution failed: {e}")
+        
+        if not p.exists():
+            raise ValueError(f"path does not exist: {new_root}")
+        
+        if not p.is_dir():
+            raise ValueError(f"path is not a directory: {new_root}")
+        
+        new_root_resolved = str(p)
+        
+        # 2. Persist
+        old_root = str(self.workspace_root)
+        self._update_workspace_root_in_config(new_root_resolved)
+        
+        # 3. Hot reload
+        self.reload_config()
+        
+        # 4. Revoke ALL sessions
+        active_sessions = self.session_manager.list_active_sessions()
+        sessions_revoked = 0
+        
+        for session in active_sessions:
+            # Normalize: dict or SessionData object
+            client_id = session['client_id'] if isinstance(session, dict) else session.client_id
+            
+            # Only count if actually revoked
+            if self.session_manager.terminate_session(client_id):
+                sessions_revoked += 1
+        
+        # 5. Audit
+        self.audit_logger.log_sync(
+            client_id="system",
+            action="workspace_root_change",
+            path="",
+            result="success",
+            event="workspace_root_changed",
+            old_root=old_root,
+            new_root=new_root_resolved
+        )
+        
+        self.audit_logger.log_sync(
+            client_id="system",
+            action="sessions_revocation",
+            path="",
+            result="success",
+            event="sessions_revoked_on_root_change",
+            count=sessions_revoked
+        )
+        
+        return {
+            "status": "ok",
+            "workspace_root": new_root_resolved,
+            "sessions_revoked": sessions_revoked
+        }
+    
     def _is_within_workspace(self, requested_path: str) -> Tuple[bool, Optional[Path], str]:
         """
         Check if requested path is within workspace root.
