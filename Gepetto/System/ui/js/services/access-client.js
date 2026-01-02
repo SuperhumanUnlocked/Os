@@ -92,4 +92,58 @@ class AccessClient extends GepettoApiClient {
     }
     return await response.json();
   }
+
+  // === Ops Endpoints (WP-2.7.2) ===
+
+  /**
+   * Get current workspace root
+   * @returns {Promise<object>} { status: "success", workspace_root: "D:\\ai" }
+   */
+  async getWorkspaceCurrent() {
+    const response = await this.request('GET', '/ops/workspace/current');
+    if (!response.ok) {
+      throw new Error(`Failed to get workspace: HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Set new workspace root (hot reload + session revocation)
+   * @param {object} body - { workspace_root: "D:\\ai\\Gepetto" }
+   * @returns {Promise<object>} { status: "ok", workspace_root, sessions_revoked }
+   */
+  async setWorkspaceRoot(body) {
+    const response = await this.request('POST', '/ops/workspace/set', body);
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * List active sessions
+   * @returns {Promise<object>} { status: "success", sessions: [...] }
+   */
+  async getSessionsList() {
+    const response = await this.request('GET', '/ops/sessions/list');
+    if (!response.ok) {
+      throw new Error(`Failed to list sessions: HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Revoke session (idempotent)
+   * @param {object} body - { client_id: "claude_desktop" }
+   * @returns {Promise<object>} { status: "ok", revoked: true/false }
+   */
+  async revokeSession(body) {
+    const response = await this.request('POST', '/ops/sessions/revoke', body);
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
 }

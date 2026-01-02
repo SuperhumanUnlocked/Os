@@ -655,3 +655,120 @@
         opacity: 1;
       }
     }
+
+    /* Ops Panel Styles (WP-2.7.2) - Theme-compatible, dark-friendly */
+
+    .ops-content {
+      padding: 20px;
+      max-width: 900px;
+    }
+
+    .ops-note {
+      opacity: 0.7;
+      font-size: 0.9em;
+      margin-bottom: 20px;
+    }
+
+    .ops-section {
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+
+    .ops-section h3 {
+      margin-top: 0;
+      margin-bottom: 15px;
+    }
+
+    .ops-field {
+      margin-bottom: 15px;
+    }
+
+    .ops-field label {
+      display: block;
+      font-weight: bold;
+      margin-bottom: 5px;
+    }
+
+    .ops-field code {
+      display: block;
+      padding: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 4px;
+      font-family: 'Consolas', monospace;
+    }
+
+    .ops-field input {
+      width: 400px;
+      padding: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      border-radius: 4px;
+      font-family: 'Consolas', monospace;
+      background: rgba(0, 0, 0, 0.3);
+      color: inherit;
+    }
+
+    .ops-warning {
+      opacity: 0.8;
+      font-size: 0.9em;
+      margin: 10px 0;
+    }
+
+    .ops-success {
+      color: #5cb85c;
+      font-weight: bold;
+    }
+
+    .ops-error {
+      color: #d9534f;
+      font-weight: bold;
+    }
+
+    .ops-info {
+      opacity: 0.8;
+    }
+
+    .ops-empty {
+      opacity: 0.6;
+      font-style: italic;
+    }
+
+    .ops-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+    }
+
+    .ops-table th,
+    .ops-table td {
+      padding: 10px;
+      text-align: left;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .ops-table th {
+      font-weight: bold;
+      opacity: 0.9;
+    }
+
+    .ops-table code {
+      font-size: 0.85em;
+      padding: 2px 6px;
+      border-radius: 3px;
+      background: rgba(0, 0, 0, 0.3);
+    }
+
+    .btn-revoke {
+      background: #d9534f;
+      color: white;
+      border: none;
+      padding: 6px 12px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.9em;
+    }
+
+    .btn-revoke:hover {
+      background: #c9302c;
+    }

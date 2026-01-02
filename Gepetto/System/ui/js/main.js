@@ -19,9 +19,11 @@
   // Register panels
   const chatPanel = new ChatPanel();
   const pendingPanel = new PendingPanel();
+  const opsPanel = new OpsPanel();
   
   hub.registerPanel(chatPanel);
   hub.registerPanel(pendingPanel);
+  hub.registerPanel(opsPanel);
   
   // Default to Chat panel
   hub.switchToPanel('chat');
@@ -29,7 +31,7 @@
   // Expose for debugging
   window.serviceHub = hub;
   
-  console.log('[Gepetto UI] ServiceHub initialized with 2 panels');
+  console.log('[Gepetto UI] ServiceHub initialized with 3 panels');
   
   // === Global Status Polling (Phase 1) ===
   
