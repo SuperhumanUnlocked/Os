@@ -88,11 +88,7 @@ Gepetto/services/access/
 
 ```yaml
 workspace:
-  root: "D:\\ai"              # Current workspace path (configurable)
-  allowed_roots:              # Whitelist for UI selection (Phase 2.6)
-    - "D:\\ai"
-    - "D:\\ai\\Gepetto"
-    - "D:\\ai\\spark"
+  root: "D:\\ai"              # Current workspace path (changeable via /ops/workspace/set)
 
 sessions:
   timeout_minutes: 240        # 4 hours session timeout
@@ -694,13 +690,13 @@ workspace:
   root: "D:\\newpath"
 ```
 
-**Option B: HTTP API (Phase 2.6)**
+**Option B: HTTP API (WP-2.7.2)**
 ```http
-PUT /config/workspace
-{"root": "D:\\newpath"}
+POST /ops/workspace/set
+{"workspace_root": "D:\\newpath"}
 ```
 
-Must be in `allowed_roots` list!
+Note: Changing workspace root will revoke all active sessions.
 
 ---
 

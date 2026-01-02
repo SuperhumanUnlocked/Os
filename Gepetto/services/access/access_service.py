@@ -197,6 +197,78 @@ class AccessService:
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
     
+    def _is_within_workspace(self, requested_path: str) -> Tuple[bool, Optional[Path], str]:
+        """
+        Check if requested path is within workspace root.
+        
+        CRITICAL SECURITY:
+        - Handles path traversal attacks (../../)
+        - Handles symlinks (resolve both paths)
+        - Handles Windows drive letters (C: vs D:)
+        - Handles UNC paths (\\\\server\\share - may have empty drive)
+        
+        Args:
+            requested_path: Path from client (relative or absolute)
+            
+        Returns:
+            (is_valid, resolved_path, error_msg)
+            
+        Examples:
+            >>> _is_within_workspace("workspace/Status.md")
+            (True, Path("D:/ai/workspace/Status.md"), "")
+            
+            >>> _is_within_workspace("../../Windows/System32")
+            (False, Path("C:/Windows/System32"), "path outside workspace root")
+            
+            >>> _is_within_workspace("C:\\\\other")  # Different drive
+            (False, Path("C:/other"), "path on different drive: C: != D:")
+        """
+        try:
+            # 1. Convert to absolute
+            req_path = Path(requested_path)
+            
+            if not req_path.is_absolute():
+                # Relative path: join with workspace root
+                abs_path = (self.workspace_root / req_path).resolve()
+            else:
+                # Absolute path: resolve directly
+                abs_path = req_path.resolve()
+            
+            # 2. Resolve workspace root (handles symlinks in root path)
+            workspace_resolved = self.workspace_root.resolve()
+            
+            # 3. WINDOWS: Check drive letters match
+            # UNC paths may have empty drive - handle gracefully
+            if hasattr(abs_path, 'drive') and hasattr(workspace_resolved, 'drive'):
+                abs_drive = abs_path.drive.lower() if abs_path.drive else ""
+                ws_drive = workspace_resolved.drive.lower() if workspace_resolved.drive else ""
+                
+                # One has drive, other doesn't - DENY
+                if bool(abs_drive) != bool(ws_drive):
+                    return (
+                        False,
+                        abs_path,
+                        f"path drive mismatch: '{abs_drive}' vs '{ws_drive}'"
+                    )
+                
+                # Both have drives but different - DENY
+                if abs_drive and ws_drive and abs_drive != ws_drive:
+                    return (
+                        False,
+                        abs_path,
+                        f"path on different drive: {abs_drive} != {ws_drive}"
+                    )
+            
+            # 4. Boundary check
+            try:
+                abs_path.relative_to(workspace_resolved)
+                return (True, abs_path, "")
+            except ValueError:
+                return (False, abs_path, "path outside workspace root")
+                
+        except Exception as e:
+            return (False, None, f"path resolution failed: {e}")
+    
     # ========================================================================
     # Core Gatekeeper (Step 0 - Central Access Control)
     # ========================================================================
@@ -217,12 +289,26 @@ class AccessService:
             AccessDecision with status and metadata
         
         Decision Flow:
+            0. Workspace boundary check (HARD DENY outside root)
             1. Client exists?
             2. Session gate (external + read only)
             3. Policy evaluation
             4. Write operations → always pending_confirmation
             5. Read allowed → allow
         """
+        # 0) WORKSPACE BOUNDARY CHECK (before all other checks)
+        is_valid, resolved_path, error_msg = self._is_within_workspace(path)
+        
+        if not is_valid:
+            return AccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type="unknown",  # Don't lookup yet
+                action=action,
+                path=path,
+                reason=f"workspace_boundary_violation: {error_msg}"
+            )
+        
         # 1) Check if client exists
         # Support both dict (canonical) and list (legacy) formats
         clients = self.clients_config['clients']
