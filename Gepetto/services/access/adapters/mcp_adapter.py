@@ -185,8 +185,8 @@ class MCPAdapter:
         """Handle access_list tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "read", path)
+        # Check access via central gatekeeper (granular action!)
+        decision = self.access_service.check_access(self.client_id, "list", path)
         
         # Handle non-success decisions
         if decision.status != "allow":
@@ -242,8 +242,8 @@ class MCPAdapter:
         """Handle access_read_preview tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "read", path)
+        # Check access via central gatekeeper (granular action!)
+        decision = self.access_service.check_access(self.client_id, "read_preview", path)
         
         # Handle non-success decisions
         if decision.status != "allow":
@@ -313,8 +313,8 @@ class MCPAdapter:
         """Handle access_read_tail tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "read", path)
+        # Check access via central gatekeeper (granular action!)
+        decision = self.access_service.check_access(self.client_id, "read_tail", path)
         
         # Handle non-success decisions
         if decision.status != "allow":
@@ -383,8 +383,8 @@ class MCPAdapter:
         """Handle access_read_range tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "read", path)
+        # Check access via central gatekeeper (granular action!)
+        decision = self.access_service.check_access(self.client_id, "read_range", path)
         
         # Handle non-success decisions
         if decision.status != "allow":

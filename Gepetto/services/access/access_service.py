@@ -475,7 +475,7 @@ class AccessService:
         
         Args:
             client_id: Client identifier (e.g., 'claude_desktop', 'spark_llm')
-            action: Action type ('read', 'write', 'append')
+            action: Action type (granular: 'list', 'read_preview', 'read_tail', 'read_range', 'write', 'append')
             path: Relative path from workspace root
         
         Returns:
@@ -483,8 +483,9 @@ class AccessService:
         
         Decision Flow:
             0. Workspace boundary check (HARD DENY outside root)
+            0.5 File existence + type check (BEFORE session gate!)
             1. Client exists?
-            2. Session gate (external + read only)
+            2. Session gate (external + read_* and list)
             3. Policy evaluation
             4. Write operations → always pending_confirmation
             5. Read allowed → allow
@@ -501,6 +502,69 @@ class AccessService:
                 path=path,
                 reason=f"workspace_boundary_violation: {error_msg}"
             )
+        
+        # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
+        # Prevents session requests for non-existent paths
+        if action in ("read_preview", "read_tail", "read_range"):
+            if not resolved_path.exists():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="file_not_found"
+                )
+            if not resolved_path.is_file():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="not_a_file"
+                )
+        
+        if action == "list":
+            if not resolved_path.exists():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="path_not_found"
+                )
+            if not resolved_path.is_dir():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="not_a_directory"
+                )
+        
+        # For append: require file exists (append without basis = write)
+        if action == "append":
+            if not resolved_path.exists():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="file_not_found_append_requires_existing_file"
+                )
+            if not resolved_path.is_file():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="not_a_file"
+                )
         
         # 1) Check if client exists
         # Support both dict (canonical) and list (legacy) formats
@@ -535,8 +599,8 @@ class AccessService:
         
         client_type = client['type']
         
-        # 2) Session gate (external clients + read operations only)
-        if action == "read" and client_type == "external":
+        # 2) Session gate (external clients + all read operations AND list)
+        if action in ("read_preview", "read_tail", "read_range", "list", "read") and client_type == "external":
             current_revision = self.session_store.get_current_root_revision()
             session_id = self.session_manager.check_session(client_id, current_revision)
             if not session_id:
