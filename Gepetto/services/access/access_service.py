@@ -486,8 +486,8 @@ class AccessService:
             0.5 File existence + type check (BEFORE session gate!)
             1. Client exists?
             2. Session gate (external + read_* and list)
-            3. Policy evaluation
-            4. Write operations → always pending_confirmation
+            3. Write/Append → always pending_confirmation (SKIP policy!)
+            4. Policy evaluation (ONLY for reads!)
             5. Read allowed → allow
         """
         # 0) WORKSPACE BOUNDARY CHECK (before all other checks)
@@ -628,7 +628,19 @@ class AccessService:
             # Refresh session activity
             self.session_manager.refresh_session(client_id)
         
-        # 3) Policy evaluation
+        # 3) Write/Append ALWAYS require confirmation (SKIP policy!)
+        #    Policy will be checked later at approval time
+        if action in ("write", "append"):
+            return AccessDecision(
+                status="pending_confirmation",
+                client_id=client_id,
+                client_type=client_type,
+                action=action,
+                path=path,
+                reason="writes_require_confirmation"
+            )
+        
+        # 4) Policy evaluation (ONLY for read operations!)
         policy_decision = self.policy_engine.evaluate(client_id, action, path)
         
         if policy_decision == "deny":
@@ -639,18 +651,6 @@ class AccessService:
                 action=action,
                 path=path,
                 reason="policy_deny"
-            )
-        
-        # 4) Write/Append operations ALWAYS require confirmation
-        #    (even if policy says 'allow')
-        if action in ("write", "append"):
-            return AccessDecision(
-                status="pending_confirmation",
-                client_id=client_id,
-                client_type=client_type,
-                action=action,
-                path=path,
-                reason="writes_require_confirmation"
             )
         
         # 5) Read operation allowed

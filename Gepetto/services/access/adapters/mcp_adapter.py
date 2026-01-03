@@ -112,10 +112,8 @@ class MCPAdapter:
         if audit_log_path is not None:
             self.audit_log_path = audit_log_path
         else:
-            self.audit_log_path = (
-                Path(self.access_service.workspace_root) / 
-                "Gepetto/services/access/data/access_log.jsonl"
-            )
+            # Use audit_log_path from AccessService (NOT workspace_root!)
+            self.audit_log_path = Path(self.access_service.audit_log_path)
         
         self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
         
