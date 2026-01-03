@@ -127,6 +127,25 @@ class MCPAdapter:
     # All governance now handled by AccessService.check_access()
     # ========================================================================
     
+    def _session_required_response(self, decision: AccessDecision) -> dict:
+        """
+        Build standardized session_required response.
+        
+        Handles both old (session_id in meta) and new (request flow) patterns.
+        
+        Args:
+            decision: AccessDecision with status="session_required"
+        
+        Returns:
+            MCP response dict with status, session_id, message, and meta
+        """
+        return {
+            "status": "session_required",
+            "session_id": decision.meta.get("session_id") if decision.meta else None,
+            "message": f"Read session required for {self.client_id}",
+            "meta": decision.meta or {}
+        }
+    
     def _write_audit_log(self, entry: dict):
         """
         Write entry to audit log file.
@@ -185,11 +204,7 @@ class MCPAdapter:
             
             # Format response based on decision
             if decision.status == "session_required":
-                return {
-                    "status": "session_required",
-                    "session_id": decision.meta.get("session_id"),
-                    "message": f"Read session required for {self.client_id}"
-                }
+                return self._session_required_response(decision)
             else:
                 return {
                     "status": decision.status,
@@ -245,11 +260,7 @@ class MCPAdapter:
             })
             
             if decision.status == "session_required":
-                return {
-                    "status": "session_required",
-                    "session_id": decision.meta.get("session_id"),
-                    "message": f"Read session required for {self.client_id}"
-                }
+                return self._session_required_response(decision)
             else:
                 return {"status": decision.status, "reason": decision.reason}
         
@@ -320,11 +331,7 @@ class MCPAdapter:
             })
             
             if decision.status == "session_required":
-                return {
-                    "status": "session_required",
-                    "session_id": decision.meta.get("session_id"),
-                    "message": f"Read session required for {self.client_id}"
-                }
+                return self._session_required_response(decision)
             else:
                 return {"status": decision.status, "reason": decision.reason}
         
@@ -394,11 +401,7 @@ class MCPAdapter:
             })
             
             if decision.status == "session_required":
-                return {
-                    "status": "session_required",
-                    "session_id": decision.meta.get("session_id"),
-                    "message": f"Read session required for {self.client_id}"
-                }
+                return self._session_required_response(decision)
             else:
                 return {"status": decision.status, "reason": decision.reason}
         

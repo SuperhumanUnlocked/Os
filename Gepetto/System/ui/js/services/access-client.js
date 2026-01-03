@@ -146,4 +146,46 @@ class AccessClient extends GepettoApiClient {
     }
     return await response.json();
   }
+
+  // === Session Request Endpoints (WP-2.7.3) ===
+
+  /**
+   * List pending session requests
+   * @returns {Promise<object>} { status: "success", count: N, requests: [...] }
+   */
+  async getSessionRequests() {
+    const response = await this.request('GET', '/ops/sessions/requests');
+    if (!response.ok) {
+      throw new Error(`Failed to list session requests: HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Approve session request (creates active session)
+   * @param {object} body - { target_client_id: "claude_desktop" }
+   * @returns {Promise<object>} { status: "ok", approved: true, session: {...} }
+   */
+  async approveSessionRequest(body) {
+    const response = await this.request('POST', '/ops/sessions/requests/approve', body);
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Deny session request (cleanup without creating session)
+   * @param {object} body - { target_client_id: "claude_desktop" }
+   * @returns {Promise<object>} { status: "ok", denied: true }
+   */
+  async denySessionRequest(body) {
+    const response = await this.request('POST', '/ops/sessions/requests/deny', body);
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
 }

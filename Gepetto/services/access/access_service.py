@@ -62,6 +62,7 @@ try:
     from .session_manager import SessionManager
     from .policy_engine import PolicyEngine
     from .stores.in_memory_store import InMemorySessionStore
+    from .stores.session_request_store import SessionRequestStore
     from .file_ops import FileOperations, ClientLimits
     from .audit_logger import AuditLogger
     from .write_executor import WriteExecutor
@@ -70,6 +71,7 @@ except ImportError:
     from session_manager import SessionManager
     from policy_engine import PolicyEngine
     from stores.in_memory_store import InMemorySessionStore
+    from stores.session_request_store import SessionRequestStore
     from file_ops import FileOperations, ClientLimits
     from audit_logger import AuditLogger
     from write_executor import WriteExecutor
@@ -134,9 +136,26 @@ class AccessService:
         self.workspace_root = Path(self.service_config['workspace']['root'])
         session_timeout = self.service_config['sessions']['timeout_minutes']
         
+        # Data directory setup (BEFORE component init)
+        # relative to config_dir parent (not code location!)
+        # This makes paths testable - tests can use temp config_dir
+        config_path = Path(config_dir)
+        data_dir = config_path.parent / "data"
+        data_dir.mkdir(exist_ok=True)
+        
         # Initialize components
-        self.session_store = InMemorySessionStore()
+        # Session store with file persistence (multi-process sync)
+        session_store_file = data_dir / "active_sessions.json"
+        self.session_store = InMemorySessionStore(store_file=session_store_file)
         self.session_manager = SessionManager(self.session_store, session_timeout)
+        
+        # Session request store with file persistence
+        store_file = data_dir / "session_requests.json"
+        self.session_request_store = SessionRequestStore(
+            max_age_minutes=60,
+            store_file=store_file
+        )
+        
         self.policy_engine = PolicyEngine(
             self.zones_config['zones'],
             self.clients_config['clients'],
@@ -145,12 +164,6 @@ class AccessService:
         
         # Initialize file operations (ACCESS-2)
         self.file_ops = FileOperations(self.workspace_root)
-        
-        # Data directory: relative to config_dir parent (not code location!)
-        # This makes paths testable - tests can use temp config_dir
-        config_path = Path(config_dir)
-        data_dir = config_path.parent / "data"
-        data_dir.mkdir(exist_ok=True)
         
         # Initialize audit logger (ACCESS-3)
         audit_log_path = config_path.parent / self.service_config['logging']['audit_log_path']
@@ -490,16 +503,25 @@ class AccessService:
         if action == "read" and client_type == "external":
             session_id = self.session_manager.check_session(client_id)
             if not session_id:
-                # Create new session (will be pending until admin approves)
-                new_session_id = self.session_manager.create_session(client_id)
+                # Create/update session REQUEST (not active session!)
+                # Session will be created only after admin approval
+                req = self.session_request_store.upsert(
+                    client_id=client_id,
+                    source_ip="unknown",  # TODO: Pass from adapter context
+                    scopes=["read"],
+                    reason="MCP read operation"
+                )
                 return AccessDecision(
                     status="session_required",
                     client_id=client_id,
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="no_active_session",
-                    meta={"session_id": new_session_id}
+                    reason="no_active_session_pending_approval",
+                    meta={
+                        "request_created": True,
+                        "requested_at": req.requested_at.isoformat()
+                    }
                 )
             
             # Refresh session activity

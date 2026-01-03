@@ -35,6 +35,7 @@ class OpsPanel {
     // Bind handlers
     this.boundSetRoot = this.handleSetRoot.bind(this);
     this.boundSessionsClick = this.handleSessionsClick.bind(this);
+    this.boundSessionRequestsClick = this.handleSessionRequestsClick.bind(this);
     
     // Render content
     await this.renderContent();
@@ -43,6 +44,7 @@ class OpsPanel {
     const setRootBtn = document.getElementById('ops-set-root-btn');
     // BUGFIX: Listener on CONTAINER, not table (table doesn't exist yet!)
     const sessionsContainer = document.getElementById('ops-sessions-container');
+    const sessionRequestsContainer = document.getElementById('ops-session-requests-container');
     
     if (setRootBtn) {
       setRootBtn.addEventListener('click', this.boundSetRoot);
@@ -51,10 +53,15 @@ class OpsPanel {
       // Event delegation: listen on container, check target in handler
       sessionsContainer.addEventListener('click', this.boundSessionsClick);
     }
+    if (sessionRequestsContainer) {
+      // Event delegation for session requests approve/deny buttons
+      sessionRequestsContainer.addEventListener('click', this.boundSessionRequestsClick);
+    }
     
     // Start polling (30s interval - not aggressive)
     this.refreshTimer = setInterval(() => {
-      this.refreshSessions();
+      this.refreshSessions();  // Active sessions
+      this.fetchSessionRequests();  // Pending requests
     }, 30000);
     
     console.log('[OpsPanel] Polling started (30s)');
@@ -67,6 +74,7 @@ class OpsPanel {
     const setRootBtn = document.getElementById('ops-set-root-btn');
     // BUGFIX: Remove from CONTAINER (not table)
     const sessionsContainer = document.getElementById('ops-sessions-container');
+    const sessionRequestsContainer = document.getElementById('ops-session-requests-container');
     
     if (this.boundSetRoot && setRootBtn) {
       setRootBtn.removeEventListener('click', this.boundSetRoot);
@@ -76,6 +84,11 @@ class OpsPanel {
     if (this.boundSessionsClick && sessionsContainer) {
       sessionsContainer.removeEventListener('click', this.boundSessionsClick);
       this.boundSessionsClick = null;
+    }
+    
+    if (this.boundSessionRequestsClick && sessionRequestsContainer) {
+      sessionRequestsContainer.removeEventListener('click', this.boundSessionRequestsClick);
+      this.boundSessionRequestsClick = null;
     }
     
     // Stop polling
@@ -134,7 +147,15 @@ class OpsPanel {
           <div id="ops-set-result"></div>
         </div>
         
-        <!-- Sessions Section -->
+        <!-- Session Requests Section (WP-2.7.3) -->
+        <div class="ops-section">
+          <h3>Pending Session Requests</h3>
+          <div id="ops-session-requests-container">
+            <p>Loading session requests...</p>
+          </div>
+        </div>
+        
+        <!-- Active Sessions Section -->
         <div class="ops-section">
           <h3>Active Sessions</h3>
           <div id="ops-sessions-container">
@@ -144,8 +165,9 @@ class OpsPanel {
       </div>
     `;
     
-    // Load sessions
+    // Load sessions AND session requests
     await this.refreshSessions();
+    await this.fetchSessionRequests();
   }
 
   async refreshSessions() {
@@ -317,6 +339,133 @@ class OpsPanel {
       setTimeout(() => {
         element.innerHTML = '';
       }, 5000);
+    }
+  }
+
+  // === Session Requests (WP-2.7.3) ===
+
+  async fetchSessionRequests() {
+    try {
+      const data = await this.accessClient.getSessionRequests();
+      this.renderSessionRequests(data.requests || []);
+    } catch (e) {
+      console.error('[OpsPanel] Failed to fetch session requests:', e);
+      // Show error in container
+      const container = document.getElementById('ops-session-requests-container');
+      if (container) {
+        container.innerHTML = `<p class="ops-error">Failed to load session requests: ${this.escapeHtml(e.message)}</p>`;
+      }
+    }
+  }
+
+  renderSessionRequests(requests) {
+    const container = document.getElementById('ops-session-requests-container');
+    if (!container) return;
+    
+    if (requests.length === 0) {
+      container.innerHTML = '<p class="info-text">No pending session requests</p>';
+      return;
+    }
+    
+    const html = `
+      <table class="ops-table">
+        <thead>
+          <tr>
+            <th>Client ID</th>
+            <th>Requested</th>
+            <th>Source IP</th>
+            <th>Scopes</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${requests.map(req => `
+            <tr>
+              <td><code>${this.escapeHtml(req.client_id)}</code></td>
+              <td>${this.formatDate(req.requested_at)}</td>
+              <td>${this.escapeHtml(req.source_ip || 'N/A')}</td>
+              <td>${this.escapeHtml(req.scopes.join(', '))}</td>
+              <td>
+                <button class="btn-approve" data-client-id="${this.escapeHtml(req.client_id)}">Approve</button>
+                <button class="btn-deny" data-client-id="${this.escapeHtml(req.client_id)}">Deny</button>
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+    
+    container.innerHTML = html;
+  }
+
+  async handleSessionRequestsClick(e) {
+    // Event delegation: check if clicked element is approve/deny button
+    const isApprove = e.target.classList.contains('btn-approve');
+    const isDeny = e.target.classList.contains('btn-deny');
+    
+    if (!isApprove && !isDeny) return;
+    
+    const clientId = e.target.dataset.clientId;
+    
+    if (isApprove) {
+      await this.handleApproveSession(clientId);
+    } else if (isDeny) {
+      await this.handleDenySession(clientId);
+    }
+  }
+
+  async handleApproveSession(clientId) {
+    if (!confirm(`Approve session request for ${clientId}?`)) return;
+    
+    try {
+      const data = await this.accessClient.approveSessionRequest({ target_client_id: clientId });
+      
+      if (data.status === 'ok') {
+        console.log(`[OpsPanel] Session approved: ${clientId}`);
+        
+        // Refresh both requests AND sessions
+        await this.fetchSessionRequests();
+        await this.refreshSessions();
+        
+        // Show success message (temporary)
+        const container = document.getElementById('ops-session-requests-container');
+        const successDiv = document.createElement('div');
+        successDiv.className = 'ops-success';
+        successDiv.textContent = `✓ Session approved for ${clientId}`;
+        container.insertBefore(successDiv, container.firstChild);
+        setTimeout(() => successDiv.remove(), 3000);
+      }
+      
+    } catch (e) {
+      console.error('[OpsPanel] Approve failed:', e);
+      alert(`Failed to approve: ${e.message}`);
+    }
+  }
+
+  async handleDenySession(clientId) {
+    if (!confirm(`Deny session request for ${clientId}?`)) return;
+    
+    try {
+      const data = await this.accessClient.denySessionRequest({ target_client_id: clientId });
+      
+      if (data.status === 'ok') {
+        console.log(`[OpsPanel] Session denied: ${clientId}`);
+        
+        // Refresh requests
+        await this.fetchSessionRequests();
+        
+        // Show success message (temporary)
+        const container = document.getElementById('ops-session-requests-container');
+        const successDiv = document.createElement('div');
+        successDiv.className = 'ops-success';
+        successDiv.textContent = `✓ Session request denied for ${clientId}`;
+        container.insertBefore(successDiv, container.firstChild);
+        setTimeout(() => successDiv.remove(), 3000);
+      }
+      
+    } catch (e) {
+      console.error('[OpsPanel] Deny failed:', e);
+      alert(`Failed to deny: ${e.message}`);
     }
   }
 }
