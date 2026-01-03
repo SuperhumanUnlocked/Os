@@ -1,10 +1,14 @@
 # ---
 # file: sqlite_session_request_store.py
-# version: 1.0.0
+# version: 1.2.0
 # description: SQLite-based session request storage with executed log
 # author: Claude (6-Eyes Workflow)
 # created: 2025-01-03
+# modified: 2025-01-03
 # status: production
+# changelog:
+#   - v1.2.0: Fixed timezone bug in cleanup_expired (use localtime instead of UTC)
+#   - v1.1.0: Added missing methods (upsert, cleanup_expired, clear, count) - Bug fix for MCP AttributeError
 # dependencies:
 #   - sqlite3
 #   - stores/session_request_store.py
@@ -279,13 +283,114 @@ class SQLiteSessionRequestStore(SessionRequestStore):
             
             return None
     
+    def upsert(
+        self,
+        client_id: str,
+        source_ip: str,
+        scopes: Optional[List[str]] = None,
+        reason: Optional[str] = None
+    ) -> SessionRequest:
+        """
+        Create or update session request (idempotent).
+        
+        Uses SQLite UPSERT for atomic operation.
+        If request exists, updates timestamp and resets to pending.
+        
+        Args:
+            client_id: Client identifier
+            source_ip: Client IP address
+            scopes: Requested permissions (default: ['read'])
+            reason: Human-readable reason
+        
+        Returns:
+            SessionRequest object
+        """
+        now = datetime.now()
+        scopes_final = scopes or ["read"]
+        reason_final = reason or "MCP read operation"
+        
+        with self._connect() as conn:
+            # Atomic upsert with ON CONFLICT
+            conn.execute("""
+                INSERT INTO session_requests 
+                (client_id, requested_at, source_ip, scopes, reason, status)
+                VALUES (?, ?, ?, ?, ?, 'pending')
+                ON CONFLICT(client_id) DO UPDATE SET
+                    requested_at = excluded.requested_at,
+                    source_ip = excluded.source_ip,
+                    status = 'pending'
+            """, (
+                client_id,
+                now.isoformat(),
+                source_ip,
+                json.dumps(scopes_final),
+                reason_final
+            ))
+            conn.commit()
+        
+        return SessionRequest(
+            client_id=client_id,
+            requested_at=now,
+            source_ip=source_ip,
+            scopes=scopes_final,
+            reason=reason_final,
+            status="pending"
+        )
+    
+    def cleanup_expired(self, max_age_minutes: int = 60) -> int:
+        """
+        Remove expired pending requests.
+        
+        Args:
+            max_age_minutes: Requests older than this are expired
+        
+        Returns:
+            Number of requests cleaned up
+        """
+        with self._connect() as conn:
+            # Note: Use 'localtime' since Python datetime.now() is local, not UTC
+            cursor = conn.execute(f"""
+                DELETE FROM session_requests 
+                WHERE status = 'pending' 
+                AND datetime(requested_at) < datetime('now', 'localtime', '-{max_age_minutes} minutes')
+            """)
+            conn.commit()
+            return cursor.rowcount
+    
+    def clear(self) -> int:
+        """
+        Clear all pending requests.
+        
+        Note: Does NOT clear executed_requests log.
+        
+        Returns:
+            Number of requests cleared
+        """
+        with self._connect() as conn:
+            cursor = conn.execute("DELETE FROM session_requests")
+            conn.commit()
+            return cursor.rowcount
+    
+    def count(self) -> int:
+        """
+        Get count of pending requests.
+        
+        Returns:
+            Number of pending requests
+        """
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) as cnt FROM session_requests WHERE status = 'pending'"
+            ).fetchone()
+            return row['cnt'] if row else 0
+    
     def cleanup_old_executed(self, hours: int = 24) -> int:
         """Cleanup old executed log entries"""
         with self._connect() as conn:
-            # SQLite date arithmetic
-            cursor = conn.execute("""
+            # Use 'localtime' to match Python datetime.now()
+            cursor = conn.execute(f"""
                 DELETE FROM executed_requests 
-                WHERE datetime(executed_at) < datetime('now', ?)
-            """, (f'-{hours} hours',))
+                WHERE datetime(executed_at) < datetime('now', 'localtime', '-{hours} hours')
+            """)
             conn.commit()
             return cursor.rowcount

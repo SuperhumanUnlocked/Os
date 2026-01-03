@@ -1,0 +1,251 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Session Request Store Unit Tests"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.Services.Access.SessionRequestStore.Tests"
+# FilePath: "Gepetto/services/access/tests/test_session_request_store.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Unit tests for SQLiteSessionRequestStore: upsert, cleanup, count, approve/deny"
+# Version: "1.0.0"
+# DocID: "acc1100002e5f6789012345678901234567890ab"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.Services.Access.SQLiteSessionRequestStore"
+# DependsOn:
+#   - "pip:pytest@7.4.3"
+# ---
+
+"""
+Session Request Store Unit Tests
+
+Tests:
+- upsert() - idempotent create/update
+- cleanup_expired() - remove old requests
+- clear() - remove all requests
+- count() - pending request count
+- approve/deny workflow
+"""
+
+import pytest
+from pathlib import Path
+import tempfile
+import os
+from datetime import datetime, timedelta
+
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+from stores.sqlite_session_request_store import SQLiteSessionRequestStore
+
+
+@pytest.fixture
+def store():
+    """Fixture: SQLiteSessionRequestStore with temp DB"""
+    with tempfile.NamedTemporaryFile(delete=False, suffix='.db') as tmp:
+        db_path = Path(tmp.name)
+    
+    store = SQLiteSessionRequestStore(db_path)
+    yield store
+    
+    # Cleanup
+    if db_path.exists():
+        db_path.unlink()
+
+
+def test_upsert_creates_new_request(store):
+    """upsert() creates new request if not exists"""
+    req = store.upsert(
+        client_id="test_client",
+        source_ip="192.168.1.100",
+        scopes=["read", "write"],
+        reason="Integration test"
+    )
+    
+    assert req.client_id == "test_client"
+    assert req.source_ip == "192.168.1.100"
+    assert req.scopes == ["read", "write"]
+    assert req.reason == "Integration test"
+    assert req.status == "pending"
+
+
+def test_upsert_updates_existing_request(store):
+    """upsert() updates timestamp on existing request (idempotent)"""
+    # First upsert
+    req1 = store.upsert(
+        client_id="test_client",
+        source_ip="192.168.1.100"
+    )
+    
+    # Wait a bit
+    import time
+    time.sleep(0.1)
+    
+    # Second upsert - should update timestamp
+    req2 = store.upsert(
+        client_id="test_client",
+        source_ip="192.168.1.101"  # Different IP
+    )
+    
+    # Same client_id
+    assert req2.client_id == req1.client_id
+    
+    # Updated IP
+    assert req2.source_ip == "192.168.1.101"
+    
+    # Timestamp should be newer
+    assert req2.requested_at > req1.requested_at
+    
+    # Should only be one request in DB
+    pending = store.list_pending()
+    assert len(pending) == 1
+
+
+def test_upsert_defaults(store):
+    """upsert() uses default values for scopes and reason"""
+    req = store.upsert(
+        client_id="test_client",
+        source_ip="192.168.1.100"
+    )
+    
+    assert req.scopes == ["read"]
+    assert req.reason == "MCP read operation"
+
+
+def test_count_pending_requests(store):
+    """count() returns number of pending requests"""
+    assert store.count() == 0
+    
+    store.upsert("client1", "192.168.1.1")
+    assert store.count() == 1
+    
+    store.upsert("client2", "192.168.1.2")
+    assert store.count() == 2
+    
+    # Approve one - should decrease count
+    store.approve("client1")
+    assert store.count() == 1
+
+
+def test_clear_removes_all(store):
+    """clear() removes all pending requests"""
+    store.upsert("client1", "192.168.1.1")
+    store.upsert("client2", "192.168.1.2")
+    
+    assert store.count() == 2
+    
+    cleared = store.clear()
+    assert cleared == 2
+    assert store.count() == 0
+
+
+def test_cleanup_expired_removes_old(store):
+    """cleanup_expired() removes requests older than max_age"""
+    # Create old request (simulate by manual SQL insert)
+    old_time = (datetime.now() - timedelta(minutes=65)).isoformat()
+    
+    with store._connect() as conn:
+        conn.execute("""
+            INSERT INTO session_requests 
+            (client_id, requested_at, source_ip, scopes, reason, status)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (
+            "old_client",
+            old_time,
+            "192.168.1.1",
+            '["read"]',
+            "Old request",
+            "pending"
+        ))
+        conn.commit()
+    
+    # Create recent request
+    store.upsert("new_client", "192.168.1.2")
+    
+    # Should have 2 requests
+    assert store.count() == 2
+    
+    # Cleanup with 60min threshold
+    cleaned = store.cleanup_expired(max_age_minutes=60)
+    
+    # Should remove 1 old request
+    assert cleaned == 1
+    assert store.count() == 1
+    
+    # Verify only new request remains
+    pending = store.list_pending()
+    assert len(pending) == 1
+    assert pending[0].client_id == "new_client"
+
+
+def test_approve_removes_and_returns_request(store):
+    """approve() removes request and returns it"""
+    store.upsert("test_client", "192.168.1.100")
+    
+    assert store.count() == 1
+    
+    req = store.approve("test_client")
+    
+    assert req is not None
+    assert req.client_id == "test_client"
+    assert req.status == "approved"
+    
+    # Should be removed from pending
+    assert store.count() == 0
+
+
+def test_deny_removes_request(store):
+    """deny() removes request"""
+    store.upsert("test_client", "192.168.1.100")
+    
+    assert store.count() == 1
+    
+    result = store.deny("test_client")
+    
+    assert result == True
+    assert store.count() == 0
+
+
+def test_upsert_resets_denied_to_pending(store):
+    """upsert() resets denied request to pending"""
+    # Create and deny request
+    store.upsert("test_client", "192.168.1.100")
+    store.deny("test_client")
+    
+    # Re-upsert should reset to pending
+    req = store.upsert("test_client", "192.168.1.100")
+    
+    assert req.status == "pending"
+    assert store.count() == 1
+
+
+def test_list_pending_returns_all(store):
+    """list_pending() returns all pending requests"""
+    store.upsert("client1", "192.168.1.1")
+    store.upsert("client2", "192.168.1.2")
+    store.upsert("client3", "192.168.1.3")
+    
+    pending = store.list_pending()
+    
+    assert len(pending) == 3
+    assert {req.client_id for req in pending} == {"client1", "client2", "client3"}
+
+
+def test_get_returns_specific_request(store):
+    """get() returns specific pending request"""
+    store.upsert("client1", "192.168.1.1")
+    store.upsert("client2", "192.168.1.2")
+    
+    req = store.get("client1")
+    
+    assert req is not None
+    assert req.client_id == "client1"
+    assert req.source_ip == "192.168.1.1"
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])
