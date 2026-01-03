@@ -258,7 +258,7 @@ class OpsPanel {
       
       if (data.status === 'ok') {
         // Success
-        document.getElementById('ops-current-root').textContent = data.workspace_root;
+        document.getElementById('ops-current-root').textContent = data.new_root;
         this.showMessage(
           resultDiv,
           `✓ Root changed. Sessions revoked: ${data.sessions_revoked}`,

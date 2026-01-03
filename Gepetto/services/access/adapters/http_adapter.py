@@ -1514,7 +1514,7 @@ async def ops_set_workspace_root(req: SetWorkspaceRequest, request: Request):
             result="success",
             client_ip=client_ip,
             correlation_id=correlation_id,
-            new_root=result['workspace_root'],
+            new_root=result['new_root'],
             sessions_revoked=result['sessions_revoked']
         )
         
