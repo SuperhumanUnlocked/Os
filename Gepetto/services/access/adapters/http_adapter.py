@@ -1833,8 +1833,9 @@ async def ops_approve_session_request(req: dict, request: Request):
             status_code=404
         )
     
-    # Create ACTIVE session
-    session_id = svc.session_manager.create_session(target_client_id)
+    # Create ACTIVE session (WP-2.7: with root_revision)
+    current_revision = svc.session_store.get_current_root_revision()
+    session_id = svc.session_manager.create_session(target_client_id, current_revision)
     session = svc.session_manager.store.get(target_client_id)
     
     # Audit

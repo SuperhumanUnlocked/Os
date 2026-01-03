@@ -61,8 +61,8 @@ from dataclasses import dataclass
 try:
     from .session_manager import SessionManager
     from .policy_engine import PolicyEngine
-    from .stores.in_memory_store import InMemorySessionStore
-    from .stores.session_request_store import SessionRequestStore
+    from .stores.sqlite_session_store import SQLiteSessionStore
+    from .stores.sqlite_session_request_store import SQLiteSessionRequestStore
     from .file_ops import FileOperations, ClientLimits
     from .audit_logger import AuditLogger
     from .write_executor import WriteExecutor
@@ -70,8 +70,8 @@ try:
 except ImportError:
     from session_manager import SessionManager
     from policy_engine import PolicyEngine
-    from stores.in_memory_store import InMemorySessionStore
-    from stores.session_request_store import SessionRequestStore
+    from stores.sqlite_session_store import SQLiteSessionStore
+    from stores.sqlite_session_request_store import SQLiteSessionRequestStore
     from file_ops import FileOperations, ClientLimits
     from audit_logger import AuditLogger
     from write_executor import WriteExecutor
@@ -143,18 +143,20 @@ class AccessService:
         data_dir = config_path.parent / "data"
         data_dir.mkdir(exist_ok=True)
         
-        # Initialize components
-        # Session store with file persistence (multi-process sync)
-        session_store_file = data_dir / "active_sessions.json"
-        self.session_store = InMemorySessionStore(store_file=session_store_file)
+        # Initialize components with SQLite (WP-2.7)
+        db_file = data_dir / "access.db"
+        self.session_store = SQLiteSessionStore(db_file)
+        self.session_request_store = SQLiteSessionRequestStore(db_file)
         self.session_manager = SessionManager(self.session_store, session_timeout)
         
-        # Session request store with file persistence
-        store_file = data_dir / "session_requests.json"
-        self.session_request_store = SessionRequestStore(
-            max_age_minutes=60,
-            store_file=store_file
-        )
+        # Startup cleanup (Gemini recommendation)
+        cleaned_exec = self.session_request_store.cleanup_old_executed(hours=24)
+        if cleaned_exec > 0:
+            print(f"[AccessService] Startup: cleaned {cleaned_exec} old executed_requests")
+        
+        cleaned_sessions = self.session_store.cleanup_expired(datetime.now())
+        if cleaned_sessions > 0:
+            print(f"[AccessService] Startup: cleaned {cleaned_sessions} expired sessions")
         
         self.policy_engine = PolicyEngine(
             self.zones_config['zones'],
@@ -281,77 +283,111 @@ class AccessService:
     
     def apply_workspace_root_change(self, new_root: str) -> Dict[str, Any]:
         """
-        Apply workspace root change with all side effects.
+        Apply workspace root change and invalidate all sessions/requests.
         
-        TRANSACTION:
-        1. Validate (absolute, exists, is_dir)
-        2. Persist config
-        3. Hot reload
-        4. Revoke ALL sessions
-        5. Audit log
+        CRITICAL INVARIANT (WP-2.7):
+        1. Increment root_revision (DB first = master)
+        2. Delete ALL active sessions
+        3. Delete ALL pending session requests
+        4. Update workspace_root (in-memory)
+        5. Persist config (secondary)
+        6. Log audit trail
+        
+        Args:
+            new_root: New workspace root (must be absolute path)
+        
+        Returns:
+            dict with change summary
+        
+        Raises:
+            ValueError: If new_root invalid or not absolute
+            RuntimeError: If critical error during state update
         """
-        # 1. Validate (CRITICAL: Check absolute BEFORE resolve!)
-        p = Path(new_root)
-        
-        if not p.is_absolute():
-            raise ValueError("workspace_root must be absolute path")
+        # 1. Validate
+        new_root_path = Path(new_root)
+        if not new_root_path.is_absolute():
+            raise ValueError(f"Root must be absolute path: {new_root}")
         
         try:
-            p = p.resolve()
+            new_root_path = new_root_path.resolve()
         except Exception as e:
-            raise ValueError(f"path resolution failed: {e}")
+            raise ValueError(f"Path resolution failed: {e}")
         
-        if not p.exists():
-            raise ValueError(f"path does not exist: {new_root}")
+        if not new_root_path.exists():
+            raise ValueError(f"Root does not exist: {new_root}")
         
-        if not p.is_dir():
-            raise ValueError(f"path is not a directory: {new_root}")
+        if not new_root_path.is_dir():
+            raise ValueError(f"Root is not a directory: {new_root}")
         
-        new_root_resolved = str(p)
-        
-        # 2. Persist
         old_root = str(self.workspace_root)
-        self._update_workspace_root_in_config(new_root_resolved)
+        new_root_resolved = str(new_root_path)
+        new_revision = None
+        sessions_deleted = 0
+        requests_deleted = 0
         
-        # 3. Hot reload
-        self.reload_config()
-        
-        # 4. Revoke ALL sessions
-        active_sessions = self.session_manager.list_active_sessions()
-        sessions_revoked = 0
-        
-        for session in active_sessions:
-            # Normalize: dict or SessionData object
-            client_id = session['client_id'] if isinstance(session, dict) else session.client_id
+        try:
+            # DB operations first (DB is master state)
+            # 2. Increment revision
+            new_revision = self.session_store.increment_root_revision()
             
-            # Only count if actually revoked
-            if self.session_manager.terminate_session(client_id):
-                sessions_revoked += 1
+            # 3. Delete ALL sessions
+            sessions_deleted = self.session_store.delete_all_sessions()
+            
+            # 4. Delete ALL session requests
+            requests_deleted = self.session_request_store.delete_all_requests()
+            
+            # 5. Update workspace_root (in-memory)
+            self.workspace_root = new_root_path
+            
+            # 6. Persist config (secondary, best-effort)
+            try:
+                self._update_workspace_root_in_config(new_root_resolved)
+            except Exception as cfg_err:
+                import logging
+                logging.warning(f"Config persist failed (non-critical): {cfg_err}")
+            
+        except Exception as e:
+            # CRITICAL: DB state may be inconsistent with RAM
+            import logging
+            logging.critical(
+                f"CRITICAL ERROR during workspace_root_change: {e}\n"
+                f"  old_root: {old_root}\n"
+                f"  new_root: {new_root_resolved}\n"
+                f"  revision: {new_revision}\n"
+                f"  sessions_deleted: {sessions_deleted}\n"
+                f"  requests_deleted: {requests_deleted}\n"
+                f"  ACTION REQUIRED: Check DB state and restart service!"
+            )
+            raise RuntimeError(
+                f"Critical error during root change: {e}. "
+                f"Service restart required!"
+            ) from e
         
-        # 5. Audit
-        self.audit_logger.log_sync(
-            client_id="system",
-            action="workspace_root_change",
-            path="",
-            result="success",
-            event="workspace_root_changed",
-            old_root=old_root,
-            new_root=new_root_resolved
-        )
-        
-        self.audit_logger.log_sync(
-            client_id="system",
-            action="sessions_revocation",
-            path="",
-            result="success",
-            event="sessions_revoked_on_root_change",
-            count=sessions_revoked
-        )
+        # 7. Audit log (non-critical, best-effort)
+        try:
+            self.audit_logger.log_sync(
+                client_id="admin",
+                action="workspace_root_change",
+                path=new_root_resolved,
+                result="success",
+                event="workspace_root_changed",
+                old_root=old_root,
+                new_root=new_root_resolved,
+                root_revision=new_revision,
+                sessions_revoked=sessions_deleted,
+                requests_cleared=requests_deleted
+            )
+        except Exception as audit_err:
+            import logging
+            logging.warning(f"Audit log failed for root change: {audit_err}")
         
         return {
             "status": "ok",
-            "workspace_root": new_root_resolved,
-            "sessions_revoked": sessions_revoked
+            "old_root": old_root,
+            "new_root": new_root_resolved,
+            "root_revision": new_revision,
+            "sessions_revoked": sessions_deleted,
+            "requests_cleared": requests_deleted
         }
     
     def _is_within_workspace(self, requested_path: str) -> Tuple[bool, Optional[Path], str]:
@@ -501,7 +537,8 @@ class AccessService:
         
         # 2) Session gate (external clients + read operations only)
         if action == "read" and client_type == "external":
-            session_id = self.session_manager.check_session(client_id)
+            current_revision = self.session_store.get_current_root_revision()
+            session_id = self.session_manager.check_session(client_id, current_revision)
             if not session_id:
                 # Create/update session REQUEST (not active session!)
                 # Session will be created only after admin approval
@@ -615,11 +652,12 @@ class AccessService:
         
         # Session-Gate: Check if external client requires session for read
         if action == "read" and self.session_manager.requires_session(client_type):
-            session_id = self.session_manager.check_session(client_id)
+            current_revision = self.session_store.get_current_root_revision()
+            session_id = self.session_manager.check_session(client_id, current_revision)
             
             if not session_id:
                 # Create pending session
-                new_session_id = self.session_manager.create_session(client_id)
+                new_session_id = self.session_manager.create_session(client_id, current_revision)
                 self._log_request(client_id, action, path, "session_required", new_session_id)
                 
                 return ("session_required", {
