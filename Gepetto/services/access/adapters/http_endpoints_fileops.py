@@ -47,16 +47,19 @@ try:
     from .http_deps import get_access_service
     from ..file_ops import PathValidationError
 except ImportError:
-    # Fallback for script execution
-    from http_common import (
+    # Fallback for script execution - add parent to path first
+    import sys
+    from pathlib import Path
+    parent_dir = str(Path(__file__).parent.parent)
+    if parent_dir not in sys.path:
+        sys.path.insert(0, parent_dir)
+    
+    from adapters.http_common import (
         extract_client_id,
         validate_client_id_for_ip,
         decision_to_http
     )
-    from http_deps import get_access_service
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).parent.parent))
+    from adapters.http_deps import get_access_service
     from file_ops import PathValidationError
 
 

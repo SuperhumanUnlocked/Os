@@ -39,8 +39,14 @@ from pydantic import BaseModel
 try:
     from .http_common import extract_and_validate_ops_client
 except ImportError:
-    # Fallback for script execution
-    from http_common import extract_and_validate_ops_client
+    # Fallback for script execution - add parent to path first
+    import sys
+    from pathlib import Path
+    parent_dir = str(Path(__file__).parent.parent)
+    if parent_dir not in sys.path:
+        sys.path.insert(0, parent_dir)
+    
+    from adapters.http_common import extract_and_validate_ops_client
 
 
 # ============================================

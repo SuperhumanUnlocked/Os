@@ -88,6 +88,7 @@ try:
     from .http_endpoints_fileops import router as fileops_router
     from .http_endpoints_ops_pending import router as ops_pending_router
     from .http_endpoints_ops_workspace import router as ops_workspace_router
+    from .http_endpoints_ops_sessions import router as ops_sessions_router
 except ImportError:
     # If running as script, deps must be in same directory
     from http_deps import get_access_service, get_config, get_confirmation_hub, get_audit_logger
@@ -103,6 +104,7 @@ except ImportError:
     from http_endpoints_fileops import router as fileops_router
     from http_endpoints_ops_pending import router as ops_pending_router
     from http_endpoints_ops_workspace import router as ops_workspace_router
+    from http_endpoints_ops_sessions import router as ops_sessions_router
 
 
 # ============================================
@@ -154,6 +156,9 @@ app.include_router(ops_pending_router)
 
 # Ops Workspace router (/ops/workspace/*)
 app.include_router(ops_workspace_router)
+
+# Ops Sessions router (/ops/sessions/*)
+app.include_router(ops_sessions_router)
 
 # ============================================
 # UI Static Files Mount (Phase 2.6 - WP-C)
@@ -282,405 +287,11 @@ def _register_ops_routes(app_instance: FastAPI):
     
     print("  Ops endpoints: ENABLED")
     
-    # Mount sessions endpoints (WP-2.7.2)
-    app_instance.add_api_route("/ops/sessions/list", ops_get_sessions_list, methods=["GET"])
-    app_instance.add_api_route("/ops/sessions/revoke", ops_revoke_session, methods=["POST"])
-    
     # Mount audit endpoint (stub)
     app_instance.add_api_route("/ops/audit", ops_get_audit, methods=["GET"])
 
 
-# ============================================
-# Sessions Ops Endpoints (WP-2.7.2)
-# ============================================
 
-async def ops_get_sessions_list(request: Request):
-    """
-    List all active sessions.
-    
-    Security:
-    - Requires valid client_id (header)
-    - IP binding validated
-    - Read-only operation
-    
-    Returns:
-        200: {"sessions": [{...}, {...}]}
-        400: Missing client_id
-        403: IP not allowed or client_id binding failed
-    """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
-    # Extract & validate client_id
-    client_id, error_resp = extract_and_validate_ops_client(request)
-    if error_resp:
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_get_sessions",
-            path="/ops/sessions/list",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return error_resp
-    
-    # Get active sessions
-    svc = request.app.state.access_service
-    sessions = svc.session_manager.list_active_sessions()
-    
-    # Audit
-    audit_logger.log_with_context(
-        client_id=client_id,
-        action="ops_get_sessions",
-        path="/ops/sessions/list",
-        result="success",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        count=len(sessions)
-    )
-    
-    return JSONResponse({
-        "status": "success",
-        "sessions": sessions
-    })
-
-
-class RevokeSessionRequest(BaseModel):
-    """Request body for /ops/sessions/revoke"""
-    client_id: str
-
-
-async def ops_revoke_session(req: RevokeSessionRequest, request: Request):
-    """
-    Revoke session for a client (idempotent).
-    
-    Security:
-    - Requires valid client_id (header)
-    - IP binding validated
-    - Authorization check (approve_client_ids)
-    - Idempotent (returns false if session doesn't exist)
-    
-    Body:
-        {"client_id": "claude_desktop"}
-    
-    Returns:
-        200: {"status": "ok", "revoked": true/false}
-        400: Missing client_id
-        403: Not authorized
-    """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
-    # Extract & validate client_id (the one performing the action)
-    calling_client_id, error_resp = extract_and_validate_ops_client(request)
-    if error_resp:
-        audit_logger.log_with_context(
-            client_id=calling_client_id or "unknown",
-            action="ops_revoke_session",
-            path="/ops/sessions/revoke",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return error_resp
-    
-    # Authorization check (only approve_client_ids can revoke sessions)
-    config = request.app.state.config
-    ops_config = config.get('http', {}).get('ops', {})
-    approve_client_ids = ops_config.get('approve_client_ids', [])
-    
-    if calling_client_id not in approve_client_ids:
-        audit_logger.log_with_context(
-            client_id=calling_client_id,
-            action="ops_revoke_session",
-            path="/ops/sessions/revoke",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return JSONResponse(
-            {"status": "denied", "error": "Forbidden",
-             "reason": "Client not authorized to revoke sessions"},
-            status_code=403
-        )
-    
-    # Revoke session (idempotent)
-    svc = request.app.state.access_service
-    revoked = svc.session_manager.terminate_session(req.client_id)
-    
-    # Audit
-    audit_logger.log_with_context(
-        client_id=calling_client_id,
-        action="ops_revoke_session",
-        path="/ops/sessions/revoke",
-        result="success" if revoked else "not_found",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        target_client_id=req.client_id,
-        revoked=revoked
-    )
-    
-    return JSONResponse({
-        "status": "ok",
-        "revoked": revoked
-    })
-
-
-# ============================================
-# Session Request Ops Endpoints (WP-2.7.3)
-# ============================================
-
-@app.get("/ops/sessions/requests")
-async def ops_list_session_requests(request: Request):
-    """
-    List pending session requests.
-    
-    Requires:
-    - Client must be in visible_client_ids
-    
-    Returns:
-        200: {"status": "success", "count": N, "requests": [...]}
-        403: Not authorized
-    """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
-    # Extract & validate client_id
-    calling_client_id, error_resp = extract_and_validate_ops_client(request)
-    if error_resp:
-        audit_logger.log_with_context(
-            client_id=calling_client_id or "unknown",
-            action="ops_list_session_requests",
-            path="/ops/sessions/requests",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return error_resp
-    
-    # Get pending requests
-    svc = request.app.state.access_service
-    requests = svc.session_request_store.list_pending()
-    
-    # Audit
-    audit_logger.log_with_context(
-        client_id=calling_client_id,
-        action="ops_list_session_requests",
-        path="/ops/sessions/requests",
-        result="success",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        count=len(requests)
-    )
-    
-    return JSONResponse({
-        "status": "success",
-        "count": len(requests),
-        "requests": [r.to_dict() for r in requests]
-    })
-
-
-@app.post("/ops/sessions/requests/approve")
-async def ops_approve_session_request(req: dict, request: Request):
-    """
-    Approve session request → create active session.
-    
-    Requires:
-    - Client must be in approve_client_ids
-    
-    Body:
-        {"target_client_id": "claude_desktop"}
-    
-    Returns:
-        200: {"status": "ok", "approved": true, "session": {...}}
-        400: Missing target_client_id or invalid request
-        403: Not authorized
-        404: Request not found
-    """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
-    # Extract & validate calling client
-    calling_client_id, error_resp = extract_and_validate_ops_client(request)
-    if error_resp:
-        audit_logger.log_with_context(
-            client_id=calling_client_id or "unknown",
-            action="ops_approve_session_request",
-            path="/ops/sessions/requests/approve",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return error_resp
-    
-    # Authorization check (only approve_client_ids can approve)
-    config = request.app.state.config
-    ops_config = config.get('http', {}).get('ops', {})
-    approve_client_ids = ops_config.get('approve_client_ids', [])
-    
-    if calling_client_id not in approve_client_ids:
-        audit_logger.log_with_context(
-            client_id=calling_client_id,
-            action="ops_approve_session_request",
-            path="/ops/sessions/requests/approve",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return JSONResponse(
-            {"status": "denied", "error": "Forbidden",
-             "reason": "Client not authorized to approve session requests"},
-            status_code=403
-        )
-    
-    # Extract target_client_id from body
-    if isinstance(req, dict):
-        target_client_id = req.get('target_client_id')
-    else:
-        target_client_id = None
-    
-    if not target_client_id:
-        return JSONResponse(
-            {"status": "error", "error": "BadRequest",
-             "message": "Missing 'target_client_id' in request body"},
-            status_code=400
-        )
-    
-    # Approve request (removes from store)
-    svc = request.app.state.access_service
-    session_req = svc.session_request_store.approve(target_client_id)
-    
-    if not session_req:
-        audit_logger.log_with_context(
-            client_id=calling_client_id,
-            action="ops_approve_session_request",
-            path="/ops/sessions/requests/approve",
-            result="not_found",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            target_client_id=target_client_id
-        )
-        return JSONResponse(
-            {"status": "error", "error": "NotFound",
-             "message": f"Session request not found for client: {target_client_id}"},
-            status_code=404
-        )
-    
-    # Create ACTIVE session (WP-2.7: with root_revision)
-    current_revision = svc.session_store.get_current_root_revision()
-    session_id = svc.session_manager.create_session(target_client_id, current_revision)
-    session = svc.session_manager.store.get(target_client_id)
-    
-    # Audit
-    audit_logger.log_with_context(
-        client_id=calling_client_id,
-        action="ops_approve_session_request",
-        path="/ops/sessions/requests/approve",
-        result="success",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        target_client_id=target_client_id,
-        session_id=session_id
-    )
-    
-    return JSONResponse({
-        "status": "ok",
-        "approved": True,
-        "client_id": target_client_id,
-        "session": session.to_dict() if session else None
-    })
-
-
-@app.post("/ops/sessions/requests/deny")
-async def ops_deny_session_request(req: dict, request: Request):
-    """
-    Deny session request → cleanup without creating session.
-    
-    Requires:
-    - Client must be in approve_client_ids
-    
-    Body:
-        {"target_client_id": "claude_desktop"}
-    
-    Returns:
-        200: {"status": "ok", "denied": true}
-        400: Missing target_client_id
-        403: Not authorized
-    """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
-    # Extract & validate calling client
-    calling_client_id, error_resp = extract_and_validate_ops_client(request)
-    if error_resp:
-        audit_logger.log_with_context(
-            client_id=calling_client_id or "unknown",
-            action="ops_deny_session_request",
-            path="/ops/sessions/requests/deny",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return error_resp
-    
-    # Authorization check (only approve_client_ids can deny)
-    config = request.app.state.config
-    ops_config = config.get('http', {}).get('ops', {})
-    approve_client_ids = ops_config.get('approve_client_ids', [])
-    
-    if calling_client_id not in approve_client_ids:
-        audit_logger.log_with_context(
-            client_id=calling_client_id,
-            action="ops_deny_session_request",
-            path="/ops/sessions/requests/deny",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return JSONResponse(
-            {"status": "denied", "error": "Forbidden",
-             "reason": "Client not authorized to deny session requests"},
-            status_code=403
-        )
-    
-    # Extract target_client_id from body
-    if isinstance(req, dict):
-        target_client_id = req.get('target_client_id')
-    else:
-        target_client_id = None
-    
-    if not target_client_id:
-        return JSONResponse(
-            {"status": "error", "error": "BadRequest",
-             "message": "Missing 'target_client_id' in request body"},
-            status_code=400
-        )
-    
-    # Deny request (removes from store)
-    svc = request.app.state.access_service
-    denied = svc.session_request_store.deny(target_client_id)
-    
-    # Audit
-    audit_logger.log_with_context(
-        client_id=calling_client_id,
-        action="ops_deny_session_request",
-        path="/ops/sessions/requests/deny",
-        result="success" if denied else "not_found",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        target_client_id=target_client_id,
-        denied=denied
-    )
-    
-    return JSONResponse({
-        "status": "ok",
-        "denied": denied
-    })
 
 
 # ============================================
@@ -768,15 +379,15 @@ def create_app(config_dir: Path = None) -> FastAPI:
         response.headers["X-Request-ID"] = request.state.request_id
         return response
     
-    # Register endpoints (reuse existing handler functions)
+    # Register endpoints
     new_app.get("/health")(health)
     new_app.get("/config/workspace")(get_workspace)
-    new_app.post("/fs/list")(fs_list)
-    new_app.post("/fs/read_preview")(fs_read_preview)
-    new_app.post("/fs/read_tail")(fs_read_tail)
-    new_app.post("/fs/read_range")(fs_read_range)
-    new_app.post("/fs/write")(fs_write)
-    new_app.post("/fs/append")(fs_append)
+    
+    # Include routers (same as global app)
+    new_app.include_router(fileops_router)
+    new_app.include_router(ops_pending_router)
+    new_app.include_router(ops_workspace_router)
+    new_app.include_router(ops_sessions_router)
     
     # Register Ops routes conditionally (Phase 2.6 - WP-C1)
     _register_ops_routes(new_app)
