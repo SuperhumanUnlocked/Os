@@ -16,16 +16,10 @@ service:
   description: "Central filesystem governance layer for Gepetto OS"
 
 workspace:
-  # Current workspace root (configurable via UI in Phase 2.6)
+  # Current workspace root (absolute path)
+  # Can be changed via UI (/ops/workspace/set endpoint)
   # IMPORTANT: Change this to your actual workspace path
   root: "D:\\ai"
-  
-  # Whitelist for UI workspace selection (Phase 2.6 ready)
-  # Add paths the UI is allowed to switch between
-  allowed_roots:
-    - "D:\\ai"
-    - "D:\\ai\\Gepetto"
-    - "D:\\ai\\spark"
   
   # Note: Relative paths in zones.yaml are resolved against this root
 

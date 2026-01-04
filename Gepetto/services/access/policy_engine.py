@@ -10,15 +10,19 @@
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
-# Status: "Draft"
+# Status: "Active"
 # Summary: >
 #   Evaluates filesystem access requests against zone-based policies.
 #   Performs longest-prefix path matching and combines zone + client policies.
+#   Supports granular actions (list, read_preview, read_tail, read_range).
+# Version: "1.1.0"
 # DocID: "acc1000004e5f6789012345678901234567890ab"
 # Visibility: "Visible"
 # Calls: []
 # DependsOn:
 #   - "pip:pyyaml@6.0.1"
+# Changelog:
+#   - v1.1.0: Added action mapping for granular read operations (list, read_preview, read_tail, read_range)
 # ---
 
 """
@@ -46,6 +50,9 @@ Example:
 
 from typing import Dict, List, Optional
 import os
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class PolicyEngine:
@@ -72,12 +79,34 @@ class PolicyEngine:
         
         Args:
             client_id: Client identifier
-            action: Action type ("read", "write", "append")
+            action: Action type (granular: "list", "read_preview", "read_tail", "read_range", "write", "append")
             path: Relative path from workspace_root
             
         Returns:
             "allow", "deny", or "require_confirmation"
         """
+        # ACTION MAPPING (granular actions -> policy actions)
+        # Maps specific read operations to generic "read" for policy matching
+        action_map = {
+            "read_preview": "read",
+            "read_tail": "read",
+            "read_range": "read",
+            "list": "read",       # list is also data disclosure
+            "read": "read",       # backward compat
+            "write": "write",
+            "append": "append"
+        }
+        
+        policy_action = action_map.get(action)
+        
+        if policy_action is None:
+            # Unknown action -> DENY + LOG
+            logger.warning(
+                f"Unknown action '{action}' for client '{client_id}' on path '{path}'. "
+                f"Denying access. Valid actions: {list(action_map.keys())}"
+            )
+            return "deny"
+        
         # Get client configuration
         client = self.clients.get(client_id)
         if not client:
@@ -93,15 +122,15 @@ class PolicyEngine:
         if not zone:
             return "deny"  # No matching zone
         
-        # Get zone policy for client type
+        # Get zone policy for client type (using MAPPED policy action)
         zone_policies = zone.get('policies', {})
         client_zone_policy = zone_policies.get(client_type, {})
         
-        zone_decision = client_zone_policy.get(action, 'deny')
+        zone_decision = client_zone_policy.get(policy_action, 'deny')
         
-        # Get client confirmation policy
+        # Get client confirmation policy (using MAPPED policy action)
         client_confirmation = client.get('confirmation', {})
-        client_decision = client_confirmation.get(action, 'auto')
+        client_decision = client_confirmation.get(policy_action, 'auto')
         
         # Combine policies (most restrictive wins)
         return self._combine_policies(zone_decision, client_decision)

@@ -38,12 +38,13 @@ from datetime import datetime
 
 
 class SessionData:
-    """Session data structure"""
+    """Session data structure with workspace root revision binding"""
     
     def __init__(
         self,
         session_id: str,
         client_id: str,
+        workspace_root_revision: int,
         started_at: datetime,
         last_activity: datetime,
         expires_at: datetime,
@@ -51,6 +52,7 @@ class SessionData:
     ):
         self.session_id = session_id
         self.client_id = client_id
+        self.workspace_root_revision = workspace_root_revision
         self.started_at = started_at
         self.last_activity = last_activity
         self.expires_at = expires_at
@@ -61,6 +63,7 @@ class SessionData:
         return {
             "session_id": self.session_id,
             "client_id": self.client_id,
+            "workspace_root_revision": self.workspace_root_revision,
             "started_at": self.started_at.isoformat(),
             "last_activity": self.last_activity.isoformat(),
             "expires_at": self.expires_at.isoformat(),

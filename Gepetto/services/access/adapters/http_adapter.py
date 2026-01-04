@@ -47,7 +47,7 @@ Key Design Decisions (from ChatGPT Review):
 - Header-first identity (X-Access-Client-Id primary, body fallback)
 """
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Depends
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
@@ -73,68 +73,38 @@ except ImportError:
     from confirmation_hub import ConfirmationHub
     from audit_logger import AuditLogger
 
-
-# ============================================
-# Decision Mapper (Central HTTP Response Logic)
-# ============================================
-
-def decision_to_http(decision: 'AccessDecision') -> tuple[int, dict]:
-    """
-    Convert AccessDecision to HTTP response.
-    
-    Central mapper - single source of truth for HTTP responses.
-    Ensures type safety and consistent status code mapping.
-    
-    Args:
-        decision: AccessDecision dataclass from check_access()
-    
-    Returns:
-        tuple: (status_code, response_dict)
-    
-    ChatGPT Corrections:
-    - meta encapsulated (not blind update)
-    - session_required → 401 (not 403)
-    - expires_at string-safe
-    """
-    # Base response (safe fields only)
-    response = {
-        "status": decision.status,
-        "client_id": decision.client_id,
-        "action": decision.action,
-        "path": decision.path
-    }
-    
-    # Add optional fields if present
-    if decision.reason:
-        response["reason"] = decision.reason
-    
-    if decision.request_id:
-        response["request_id"] = decision.request_id
-    
-    # Ensure expires_at is string (ISO format)
-    if decision.expires_at:
-        if isinstance(decision.expires_at, str):
-            response["expires_at"] = decision.expires_at
-        else:
-            # Convert datetime to ISO string
-            response["expires_at"] = decision.expires_at.isoformat()
-    
-    # Encapsulate meta (don't leak internals)
-    if decision.meta:
-        response["meta"] = decision.meta
-    
-    # Map status to HTTP code (ChatGPT-corrected)
-    status_code_map = {
-        "allow": 200,
-        "denied": 403,
-        "session_required": 401,  # ← Changed from 403 (proper auth semantics)
-        "pending_confirmation": 202,
-        "error": 500
-    }
-    
-    status_code = status_code_map.get(decision.status, 500)
-    
-    return status_code, response
+# Import dependency injection helpers
+try:
+    from .http_deps import get_access_service, get_config, get_confirmation_hub, get_audit_logger
+    from .http_common import (
+        extract_client_id, 
+        validate_client_id_for_ip, 
+        decision_to_http,
+        normalize_path,
+        extract_and_validate_ops_client,
+        check_ops_visibility,
+        check_ops_authorization
+    )
+    from .http_endpoints_fileops import router as fileops_router
+    from .http_endpoints_ops_pending import router as ops_pending_router
+    from .http_endpoints_ops_workspace import router as ops_workspace_router
+    from .http_endpoints_ops_sessions import router as ops_sessions_router
+except ImportError:
+    # If running as script, deps must be in same directory
+    from http_deps import get_access_service, get_config, get_confirmation_hub, get_audit_logger
+    from http_common import (
+        extract_client_id, 
+        validate_client_id_for_ip, 
+        decision_to_http,
+        normalize_path,
+        extract_and_validate_ops_client,
+        check_ops_visibility,
+        check_ops_authorization
+    )
+    from http_endpoints_fileops import router as fileops_router
+    from http_endpoints_ops_pending import router as ops_pending_router
+    from http_endpoints_ops_workspace import router as ops_workspace_router
+    from http_endpoints_ops_sessions import router as ops_sessions_router
 
 
 # ============================================
@@ -173,6 +143,22 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan
 )
+
+# ============================================
+# Include Routers
+# ============================================
+
+# FileOps router (/fs/*)
+app.include_router(fileops_router)
+
+# Ops Pending router (/ops/pending/*)
+app.include_router(ops_pending_router)
+
+# Ops Workspace router (/ops/workspace/*)
+app.include_router(ops_workspace_router)
+
+# Ops Sessions router (/ops/sessions/*)
+app.include_router(ops_sessions_router)
 
 # ============================================
 # UI Static Files Mount (Phase 2.6 - WP-C)
@@ -248,103 +234,15 @@ async def request_id_middleware(request: Request, call_next):
 
 
 # ============================================
-# Helper: Extract and validate client_id
-# ============================================
-
-def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[Optional[str], Optional[dict]]:
-    """
-    Extract client_id with Header-first, Body-fallback logic.
-    
-    Priority:
-    1. X-Access-Client-Id header (primary)
-    2. body.client_id (fallback)
-    
-    If both present and different: 403 (identity mismatch)
-    
-    Returns: (client_id, error_response)
-    - If valid: (client_id, None)
-    - If error: (None, error_dict)
-    """
-    # Header-first with fallback (tolerant to both header names)
-    # Priority: X-Access-Client-Id (canonical) or X-Client-Id (legacy/UI)
-    header_client_id = (
-        request.headers.get("X-Access-Client-Id")
-        or request.headers.get("X-Client-Id")
-    )
-    
-    # Both present but different = mismatch
-    if header_client_id and body_client_id and header_client_id != body_client_id:
-        return None, {
-            "status": "denied",
-            "reason": f"Identity mismatch: header='{header_client_id}', body='{body_client_id}'"
-        }
-    
-    # Use header if present, else body
-    client_id = header_client_id or body_client_id
-    
-    if not client_id:
-        return None, {
-            "status": "error",
-            "error": "MissingClientId",
-            "message": "client_id required in X-Access-Client-Id header or request body"
-        }
-    
-    return client_id, None
-
-
-def validate_client_id_for_ip(request: Request, client_id: str) -> Optional[dict]:
-    """
-    Layer 2: Validate client_id is allowed for this IP.
-    Returns error response dict if invalid, None if valid.
-    """
-    config = request.app.state.config
-    client_ip = request.state.client_ip
-    
-    ip_binding = config["http"].get("ip_client_binding", {})
-    allowed_clients = ip_binding.get(client_ip, [])
-    
-    if client_id not in allowed_clients:
-        return {
-            "status": "denied",
-            "reason": f"client_id '{client_id}' not allowed for IP {client_ip}"
-        }
-    
-    return None  # Valid
-
-
-# ============================================
-# Models
-# ============================================
-
-class ListRequest(BaseModel):
-    client_id: Optional[str] = None  # Optional, header primary
-    path: str
-
-class ReadRequest(BaseModel):
-    client_id: Optional[str] = None  # Optional, header primary
-    path: str
-    lines: int = 80
-
-class ReadRangeRequest(BaseModel):
-    client_id: Optional[str] = None  # Optional, header primary
-    path: str
-    start: int
-    end: int
-
-class WriteRequest(BaseModel):
-    client_id: Optional[str] = None  # Optional, header primary
-    path: str
-    content: str
-
-
-# ============================================
 # Endpoints: Health & Config
 # ============================================
 
 @app.get("/health")
-async def health(request: Request):
-    """Health check with config sanity info."""
-    config = request.app.state.config
+async def health(
+    request: Request,
+    config: dict = Depends(get_config)
+):
+    """Health check with config sanity info (using Depends)."""
     return {
         "status": "healthy",
         "service": "Gepetto Access Service",
@@ -370,428 +268,15 @@ async def get_workspace(request: Request):
 
 
 # ============================================
-# Endpoints: Read Operations
+# Ops Routes Registration (Phase 2.6)
 # ============================================
-
-@app.post("/fs/list")
-async def fs_list(req: ListRequest, request: Request):
-    """List directory contents."""
-    # Extract client_id (header primary, body fallback)
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id is allowed for this IP
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-    
-    svc = request.app.state.access_service
-    
-    # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "read", req.path)
-    if decision.status != "allow":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    # Get client limits
-    limits = svc.get_client_limits(client_id)
-    
-    # Execute list
-    try:
-        result = svc.file_ops.list_directory(req.path, limits)
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="list",
-            path=req.path,
-            result="success",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id
-        )
-        return {"status": "success", "path": req.path, **result}
-    except PathValidationError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error",
-            "error": "PathValidationError",
-            "message": str(e)
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
-
-
-@app.post("/fs/read_preview")
-async def fs_read_preview(req: ReadRequest, request: Request):
-    """Read first N lines of a file."""
-    # Extract client_id
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id for IP
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-    
-    svc = request.app.state.access_service
-    
-    # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "read", req.path)
-    if decision.status != "allow":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    # Get client limits
-    limits = svc.get_client_limits(client_id)
-    
-    # Execute read
-    try:
-        result = svc.file_ops.read_preview(req.path, req.lines, limits)
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="read_preview",
-            path=req.path,
-            result="success",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            lines_returned=result.lines_returned
-        )
-        return {"status": "success", **result.to_dict()}
-    except PathValidationError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error",
-            "error": "PathValidationError",
-            "message": str(e)
-        })
-    except FileNotFoundError:
-        return JSONResponse(status_code=400, content={
-            "status": "error",
-            "error": "FileNotFoundError",
-            "message": f"File not found: {req.path}"
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
-
-
-@app.post("/fs/read_tail")
-async def fs_read_tail(req: ReadRequest, request: Request):
-    """Read last N lines of a file."""
-    # Extract client_id
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id for IP
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-    
-    svc = request.app.state.access_service
-    
-    # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "read", req.path)
-    if decision.status != "allow":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    limits = svc.get_client_limits(client_id)
-    
-    try:
-        result = svc.file_ops.read_tail(req.path, req.lines, limits)
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="read_tail",
-            path=req.path,
-            result="success",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id
-        )
-        return {"status": "success", **result.to_dict()}
-    except PathValidationError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": "PathValidationError", "message": str(e)
-        })
-    except FileNotFoundError:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": "FileNotFoundError", "message": f"File not found: {req.path}"
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error", "error": type(e).__name__, "message": str(e)
-        })
-
-
-@app.post("/fs/read_range")
-async def fs_read_range(req: ReadRangeRequest, request: Request):
-    """Read specific line range from a file."""
-    # Extract client_id
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id for IP
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-    
-    svc = request.app.state.access_service
-    
-    # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "read", req.path)
-    if decision.status != "allow":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    limits = svc.get_client_limits(client_id)
-    
-    try:
-        result = svc.file_ops.read_range(req.path, req.start, req.end, limits)
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="read_range",
-            path=req.path,
-            result="success",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id
-        )
-        return {"status": "success", **result.to_dict()}
-    except PathValidationError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": "PathValidationError", "message": str(e)
-        })
-    except FileNotFoundError:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": "FileNotFoundError", "message": f"File not found: {req.path}"
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error", "error": type(e).__name__, "message": str(e)
-        })
-
-
-# ============================================
-# Endpoints: Write Operations (ALWAYS PENDING)
-# ============================================
-
-@app.post("/fs/write")
-async def fs_write(req: WriteRequest, request: Request):
-    """
-    Write file - ALWAYS creates pending request.
-    Never executes directly, even for local_remote.
-    """
-    # Extract client_id
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id for IP
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-    
-    svc = request.app.state.access_service
-    
-    # Check access via central gatekeeper (may deny outright for protected zones)
-    decision = svc.check_access(client_id, "write", req.path)
-    if decision.status == "denied":
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="write",
-            path=req.path,
-            result="denied",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            reason=decision.reason or "policy denied"
-        )
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    # Create pending request (always, even if policy says "allow")
-    try:
-        request_id = svc.confirmation_hub.create_request(
-            client_id=client_id,
-            action="write",
-            path=req.path,
-            content=req.content
-        )
-        
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="write",
-            path=req.path,
-            result="pending",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            request_id=request_id
-        )
-        
-        return JSONResponse(status_code=202, content={
-            "status": "pending_confirmation",
-            "request_id": request_id,
-            "message": f"Write requires confirmation. Use: python access_admin.py approve {request_id}"
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
-
-
-@app.post("/fs/append")
-async def fs_append(req: WriteRequest, request: Request):
-    """
-    Append to file - ALWAYS creates pending request.
-    Never executes directly, even for local_remote.
-    """
-    # Extract client_id
-    client_id, error = extract_client_id(request, req.client_id)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id for IP
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-    
-    svc = request.app.state.access_service
-    
-    # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "append", req.path)
-    if decision.status == "denied":
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="append",
-            path=req.path,
-            result="denied",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            reason=decision.reason or "policy denied"
-        )
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    try:
-        request_id = svc.confirmation_hub.create_request(
-            client_id=client_id,
-            action="append",
-            path=req.path,
-            content=req.content
-        )
-        
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="append",
-            path=req.path,
-            result="pending",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            request_id=request_id
-        )
-        
-        return JSONResponse(status_code=202, content={
-            "status": "pending_confirmation",
-            "request_id": request_id,
-            "message": f"Append requires confirmation. Use: python access_admin.py approve {request_id}"
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
-
-
-# ============================================
-# Ops Helpers (Phase 2.6 - WP-C1)
-# ============================================
-
-def _normalize_path(path: str) -> str:
-    """
-    Segment-based canonical path normalization for Ops responses.
-    
-    Rules:
-    - Must be relative (no leading /)
-    - No absolute paths
-    - No drive letters (C:, D:, etc.)
-    - No '..' segments (path traversal)
-    - Forward slashes only (PurePosixPath)
-    
-    Raises:
-        ValueError: If path violates any rule
-    """
-    from pathlib import PurePosixPath
-    
-    # Check for drive letters (Windows absolute)
-    if len(path) >= 2 and path[1] == ':':
-        raise ValueError(f"Drive letters not allowed: {path}")
-    
-    # Check for absolute path
-    if path.startswith('/') or path.startswith('\\'):
-        raise ValueError(f"Absolute paths not allowed: {path}")
-    
-    # Normalize with PurePosixPath (segment-based)
-    try:
-        normalized = PurePosixPath(path)
-    except Exception as e:
-        raise ValueError(f"Invalid path: {path} ({e})")
-    
-    # Check for '..' in segments (traversal)
-    if '..' in normalized.parts:
-        raise ValueError(f"Path traversal not allowed: {path}")
-    
-    # Return as string (forward slashes only)
-    return str(normalized)
-
-
-def _check_approve_permission(
-    approving_client_id: str,
-    requesting_client_id: str,
-    config: dict
-) -> tuple[bool, Optional[str]]:
-    """
-    Two-phase approval gate (Governance Invariant: Actor ≠ Actor).
-    
-    Args:
-        approving_client_id: Client attempting to approve
-        requesting_client_id: Client who created the request
-        config: Service configuration
-    
-    Returns:
-        (allowed, reason_if_denied)
-    """
-    ops_config = config.get('http', {}).get('ops', {})
-    approve_client_ids = ops_config.get('approve_client_ids', [])
-    
-    # Check 1: Is approver authorized?
-    if approving_client_id not in approve_client_ids:
-        return False, f"Client {approving_client_id} not in approve_client_ids"
-    
-    # Check 2: Actor ≠ Actor (Governance Invariant)
-    if approving_client_id == requesting_client_id:
-        return False, "Cannot approve own request (Actor ≠ Actor)"
-    
-    return True, None
-
 
 def _register_ops_routes(app_instance: FastAPI):
     """
     Register Ops routes conditionally (only if enabled).
     
     If ops.enabled is false, routes are NOT mounted (clean 404).
+    Note: /ops/pending/* is now handled by ops_pending_router (included above).
     """
     config = app_instance.state.config
     ops_enabled = config.get('http', {}).get('ops', {}).get('enabled', False)
@@ -802,577 +287,16 @@ def _register_ops_routes(app_instance: FastAPI):
     
     print("  Ops endpoints: ENABLED")
     
-    # Mount stub endpoints (501 Not Implemented)
-    app_instance.add_api_route("/ops/pending", ops_get_pending_list, methods=["GET"])
-    app_instance.add_api_route("/ops/pending/{request_id}", ops_get_pending_detail, methods=["GET"])
-    app_instance.add_api_route("/ops/pending/{request_id}/approve", ops_approve_request, methods=["POST"])
-    app_instance.add_api_route("/ops/pending/{request_id}/reject", ops_reject_request, methods=["POST"])
+    # Mount audit endpoint (stub)
     app_instance.add_api_route("/ops/audit", ops_get_audit, methods=["GET"])
 
 
-# ============================================
-# Ops Endpoints (Stubs for Commit 1)
-# ============================================
 
-async def ops_get_pending_list(request: Request, limit: int = 50):
-    """
-    List pending requests (server-side filtered by visible_client_ids).
-    
-    Returns metadata only (NO payload content).
-    Filters by ops.visible_client_ids to prevent info leakage.
-    
-    Args:
-        limit: Max number of results (default 50, max 100)
-    
-    Returns:
-        200: List of pending requests (may be empty)
-        403: IP not allowed or client_id binding failed
-    """
-    # Extract and validate client_id (uses existing helpers)
-    # Note: For Ops endpoints, client_id is typically in header
-    client_id, error = extract_client_id(request, body_client_id=None)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id for IP
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-    
-    # Get config and hub
-    config = request.app.state.config
-    hub = request.app.state.access_service.confirmation_hub
-    
-    # RELOAD from JSONL (MCP may have created new requests!)
-    hub.reload()
-    
-    # Server-side filtering by visible_client_ids
-    ops_config = config.get('http', {}).get('ops', {})
-    visible_client_ids = ops_config.get('visible_client_ids', [])
-    
-    # Get all pending requests from hub
-    all_requests = hub.get_pending_requests()
-    
-    # Filter by visibility (only show requests from visible clients)
-    filtered_requests = [
-        req for req in all_requests
-        if req.get('client_id') in visible_client_ids
-    ]
-    
-    # Sort by created_at (newest first) and apply limit
-    # Limit to max 100 for safety
-    limit = min(limit, 100)
-    sorted_requests = sorted(
-        filtered_requests,
-        key=lambda r: r.get('created_at', ''),
-        reverse=True
-    )[:limit]
-    
-    # Normalize paths in responses (defense in depth)
-    for req in sorted_requests:
-        try:
-            req['path'] = _normalize_path(req['path'])
-        except ValueError:
-            # If normalization fails, leave as-is (shouldn't happen)
-            pass
-    
-    # Log access (audit trail)
-    request.app.state.access_service.audit_logger.log_with_context(
-        client_id=client_id,
-        action="ops_list_pending",
-        path="/ops/pending",
-        result="success",
-        client_ip=request.state.client_ip,
-        correlation_id=request.state.request_id,
-        count=len(sorted_requests)
-    )
-    
-    return JSONResponse({
-        "status": "success",
-        "count": len(sorted_requests),
-        "pending_requests": sorted_requests
-    })
-
-
-async def ops_get_pending_detail(request: Request, request_id: str):
-    """
-    Get single pending request details (metadata only, NO payload).
-    
-    Security: Returns 404 if request not visible (visible_client_ids).
-    This prevents info leakage about existence of requests.
-    
-    Args:
-        request_id: Pending request ID
-    
-    Returns:
-        200: Request metadata (no payload content)
-        404: Request not found or not visible (no leak)
-        403: IP not allowed or client_id binding failed
-    """
-    # Extract and validate client_id
-    client_id, error = extract_client_id(request, body_client_id=None)
-    if error:
-        status_code = 403 if error["status"] == "denied" else 400
-        return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id for IP
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return JSONResponse(status_code=403, content=error)
-    
-    # Get config and hub
-    config = request.app.state.config
-    hub = request.app.state.access_service.confirmation_hub
-    
-    # Get request from hub (metadata only)
-    pending = hub.get_request(request_id)
-    
-    if not pending:
-        # Not found → 404 (don't reveal existence)
-        return JSONResponse(
-            {"status": "error", "error": "NotFound", "message": "Request not found"},
-            status_code=404
-        )
-    
-    # Visibility check (server-side filtering)
-    ops_config = config.get('http', {}).get('ops', {})
-    visible_client_ids = ops_config.get('visible_client_ids', [])
-    
-    requesting_client_id = pending.get('client_id')
-    if requesting_client_id not in visible_client_ids:
-        # Not visible → 404 (no leak, treat as "not found")
-        return JSONResponse(
-            {"status": "error", "error": "NotFound", "message": "Request not found"},
-            status_code=404
-        )
-    
-    # Normalize path (defense in depth)
-    try:
-        pending['path'] = _normalize_path(pending['path'])
-    except ValueError:
-        # If normalization fails, leave as-is (shouldn't happen)
-        pass
-    
-    # Log access (audit trail)
-    request.app.state.access_service.audit_logger.log_with_context(
-        client_id=client_id,
-        action="ops_get_pending",
-        path=f"/ops/pending/{request_id}",
-        result="success",
-        client_ip=request.state.client_ip,
-        correlation_id=request.state.request_id,
-        request_id=request_id
-    )
-    
-    return JSONResponse({
-        "status": "success",
-        "request": pending
-    })
 
 
 # ============================================
-# Helper Functions for Ops Endpoints
+# Audit Ops Endpoint (Stub)
 # ============================================
-
-def _extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Optional[JSONResponse]]:
-    """
-    Extract client_id for Ops endpoints (Header-only, NO body).
-    Validates IP binding.
-    
-    Args:
-        request: FastAPI request
-    
-    Returns:
-        tuple: (client_id, error_response)
-        - If valid: (client_id, None)
-        - If error: (None, JSONResponse)
-    
-    ChatGPT Correction: Ops endpoints use NO body client_id (security).
-    """
-    # Extract from header only (no body fallback for Ops)
-    # Tolerant to both X-Access-Client-Id (canonical) and X-Client-Id (legacy/UI)
-    client_id = (
-        request.headers.get("X-Access-Client-Id")
-        or request.headers.get("X-Client-Id")
-    )
-    
-    if not client_id:
-        return None, JSONResponse(
-            {"status": "error", "error": "MissingClientId",
-             "message": "X-Access-Client-Id header required"},
-            status_code=400
-        )
-    
-    # Validate IP binding
-    error = validate_client_id_for_ip(request, client_id)
-    if error:
-        return None, JSONResponse(error, status_code=403)
-    
-    return client_id, None
-
-
-def _check_ops_visibility(
-    pending_request: dict,
-    ops_config: dict
-) -> Optional[JSONResponse]:
-    """
-    Check if requesting client is visible (server-side filtering).
-    
-    Args:
-        pending_request: Request metadata from ConfirmationHub
-        ops_config: ops section from service.yaml
-    
-    Returns:
-        None if visible, JSONResponse(404) if not visible (no leak)
-    
-    Security: 404 hides request existence (info protection).
-    """
-    requesting_client_id = pending_request.get('client_id')
-    visible_client_ids = ops_config.get('visible_client_ids', [])
-    
-    if requesting_client_id not in visible_client_ids:
-        # Not visible → 404 (no leak, treat as "not found")
-        return JSONResponse(
-            {"status": "error", "error": "NotFound", "message": "Request not found"},
-            status_code=404
-        )
-    
-    return None  # Visible
-
-
-def _check_ops_authorization(
-    approving_client_id: str,
-    requesting_client_id: str,
-    ops_config: dict
-) -> Optional[JSONResponse]:
-    """
-    Check if approving client is authorized (approve_client_ids).
-    Enforces Actor≠Actor governance invariant.
-    
-    Args:
-        approving_client_id: Client performing approve/reject
-        requesting_client_id: Client who created the request
-        ops_config: ops section from service.yaml
-    
-    Returns:
-        None if authorized, JSONResponse(403) if not authorized
-    
-    Governance Invariant: Requesting client ≠ Approving client
-    """
-    approve_client_ids = ops_config.get('approve_client_ids', [])
-    
-    # Check: in approve list?
-    if approving_client_id not in approve_client_ids:
-        return JSONResponse(
-            {"status": "denied", "error": "Forbidden",
-             "reason": "Client not authorized to approve requests"},
-            status_code=403
-        )
-    
-    # Check: Actor≠Actor (EXPLICIT governance invariant)
-    if approving_client_id == requesting_client_id:
-        return JSONResponse(
-            {"status": "denied", "error": "Forbidden",
-             "reason": "Cannot approve own request (Actor≠Actor invariant)"},
-            status_code=403
-        )
-    
-    return None  # Authorized
-
-
-# ============================================
-# Ops Action Endpoints
-# ============================================
-
-async def ops_approve_request(request: Request, request_id: str):
-    """
-    Approve and execute pending request.
-    
-    Security Layers (correct order - ChatGPT-reviewed):
-    1. IP Allowlist (middleware)
-    2. Extract & validate client_id (IP binding)
-    3. Request existence check
-    4. Visibility check (404 no leak)
-    5. Authorization check (403)
-    6. Actor≠Actor check (403)
-    7. Execute
-    
-    Returns:
-        200: Request approved and executed
-        400: Missing client_id
-        403: Not authorized or Actor≠Actor
-        404: Request not found or not visible (no leak)
-        500: Execution error
-    
-    Audit: Logs ALL outcomes (404, 403, success, error).
-    """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
-    # Layer 2: Extract & validate client_id (Header-only)
-    client_id, error_resp = _extract_and_validate_ops_client(request)
-    if error_resp:
-        # Audit: validation error
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return error_resp
-    
-    # Get config and hub
-    config = request.app.state.config
-    hub = request.app.state.access_service.confirmation_hub
-    
-    # RELOAD before approve (stale data protection!)
-    hub.reload()
-    
-    # Layer 3: Get request from hub
-    pending = hub.get_request(request_id)
-    
-    if not pending:
-        # Not found (or already resolved) → 404
-        # ChatGPT: Already-resolved = 404 (no leak)
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="not_found",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return JSONResponse(
-            {"status": "error", "error": "NotFound", "message": "Request not found"},
-            status_code=404
-        )
-    
-    # Layer 4: Visibility check (server-side filtering)
-    ops_config = config.get('http', {}).get('ops', {})
-    error_resp = _check_ops_visibility(pending, ops_config)
-    if error_resp:
-        # Not visible → 404 (no leak)
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="not_visible",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return error_resp
-    
-    # Layer 5+6: Authorization + Actor≠Actor
-    requesting_client_id = pending.get('client_id')
-    error_resp = _check_ops_authorization(
-        approving_client_id=client_id,
-        requesting_client_id=requesting_client_id,
-        ops_config=ops_config
-    )
-    if error_resp:
-        # Not authorized or Actor≠Actor → 403
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return error_resp
-    
-    # Layer 7: Execute
-    try:
-        # Approve and execute via hub
-        hub.approve_request(request_id)
-        
-        # Audit: success
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="executed",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        
-        return JSONResponse({
-            "status": "executed",
-            "request_id": request_id,
-            "correlation_id": correlation_id,
-            "message": "Request approved and executed"
-        })
-    
-    except Exception as e:
-        # Execution error
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="error",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return JSONResponse(
-            {"status": "error", "error": "ExecutionFailed",
-             "message": str(e)},
-            status_code=500
-        )
-
-
-async def ops_reject_request(request: Request, request_id: str):
-    """
-    Reject and cleanup pending request.
-    
-    Security Layers (identical to approve):
-    1. IP Allowlist (middleware)
-    2. Extract & validate client_id (IP binding)
-    3. Request existence check
-    4. Visibility check (404 no leak)
-    5. Authorization check (403)
-    6. Actor≠Actor check (403)
-    7. Reject
-    
-    Returns:
-        200: Request rejected and removed
-        400: Missing client_id
-        403: Not authorized or Actor≠Actor
-        404: Request not found or not visible (no leak)
-        500: Cleanup error
-    
-    Audit: Logs ALL outcomes (404, 403, success, error).
-    """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
-    # Layer 2: Extract & validate client_id (Header-only)
-    client_id, error_resp = _extract_and_validate_ops_client(request)
-    if error_resp:
-        # Audit: validation error
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return error_resp
-    
-    # Get config and hub
-    config = request.app.state.config
-    hub = request.app.state.access_service.confirmation_hub
-    
-    # RELOAD before reject (stale data protection!)
-    hub.reload()
-    
-    # Layer 3: Get request from hub
-    pending = hub.get_request(request_id)
-    
-    if not pending:
-        # Not found (or already resolved) → 404
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="not_found",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return JSONResponse(
-            {"status": "error", "error": "NotFound", "message": "Request not found"},
-            status_code=404
-        )
-    
-    # Layer 4: Visibility check (server-side filtering)
-    ops_config = config.get('http', {}).get('ops', {})
-    error_resp = _check_ops_visibility(pending, ops_config)
-    if error_resp:
-        # Not visible → 404 (no leak)
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="not_visible",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return error_resp
-    
-    # Layer 5+6: Authorization + Actor≠Actor
-    requesting_client_id = pending.get('client_id')
-    error_resp = _check_ops_authorization(
-        approving_client_id=client_id,
-        requesting_client_id=requesting_client_id,
-        ops_config=ops_config
-    )
-    if error_resp:
-        # Not authorized or Actor≠Actor → 403
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return error_resp
-    
-    # Layer 7: Reject
-    try:
-        # Reject and cleanup via hub
-        hub.reject_request(request_id)
-        
-        # Audit: success
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="rejected",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        
-        return JSONResponse({
-            "status": "rejected",
-            "request_id": request_id,
-            "correlation_id": correlation_id,
-            "message": "Request rejected and removed"
-        })
-    
-    except Exception as e:
-        # Cleanup error
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="error",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return JSONResponse(
-            {"status": "error", "error": "CleanupFailed",
-             "message": str(e)},
-            status_code=500
-        )
-
 
 async def ops_get_audit(
     request: Request,
@@ -1455,15 +379,15 @@ def create_app(config_dir: Path = None) -> FastAPI:
         response.headers["X-Request-ID"] = request.state.request_id
         return response
     
-    # Register endpoints (reuse existing handler functions)
+    # Register endpoints
     new_app.get("/health")(health)
     new_app.get("/config/workspace")(get_workspace)
-    new_app.post("/fs/list")(fs_list)
-    new_app.post("/fs/read_preview")(fs_read_preview)
-    new_app.post("/fs/read_tail")(fs_read_tail)
-    new_app.post("/fs/read_range")(fs_read_range)
-    new_app.post("/fs/write")(fs_write)
-    new_app.post("/fs/append")(fs_append)
+    
+    # Include routers (same as global app)
+    new_app.include_router(fileops_router)
+    new_app.include_router(ops_pending_router)
+    new_app.include_router(ops_workspace_router)
+    new_app.include_router(ops_sessions_router)
     
     # Register Ops routes conditionally (Phase 2.6 - WP-C1)
     _register_ops_routes(new_app)

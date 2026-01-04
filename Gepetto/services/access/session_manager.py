@@ -79,19 +79,28 @@ class SessionManager:
         """
         return client_type == "external"
     
-    def check_session(self, client_id: str) -> Optional[str]:
+    def check_session(self, client_id: str, current_revision: int) -> Optional[str]:
         """
-        Check if client has active session
+        Check if client has active session for current root revision.
         
         Args:
             client_id: Client identifier
+            current_revision: Current workspace root revision
             
         Returns:
-            Session ID if active, None if expired or missing
+            Session ID if valid, None if invalid/expired/wrong-revision
         """
         session = self.store.get(client_id)
         
         if not session:
+            return None
+        
+        # Revision-Check (nicht String-Compare!)
+        if session.workspace_root_revision != current_revision:
+            print(f"[SessionManager] Session invalidated: revision mismatch")
+            print(f"  Session revision: {session.workspace_root_revision}")
+            print(f"  Current revision: {current_revision}")
+            self.terminate_session(client_id)
             return None
         
         # Check if expired
@@ -106,12 +115,13 @@ class SessionManager:
         
         return session.session_id
     
-    def create_session(self, client_id: str) -> str:
+    def create_session(self, client_id: str, root_revision: int) -> str:
         """
-        Create new session for client
+        Create new session bound to current root revision.
         
         Args:
             client_id: Client identifier
+            root_revision: Current workspace root revision
             
         Returns:
             New session ID
@@ -123,6 +133,7 @@ class SessionManager:
         session = SessionData(
             session_id=session_id,
             client_id=client_id,
+            workspace_root_revision=root_revision,
             started_at=now,
             last_activity=now,
             expires_at=expires_at,

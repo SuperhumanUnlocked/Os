@@ -61,7 +61,8 @@ from dataclasses import dataclass
 try:
     from .session_manager import SessionManager
     from .policy_engine import PolicyEngine
-    from .stores.in_memory_store import InMemorySessionStore
+    from .stores.sqlite_session_store import SQLiteSessionStore
+    from .stores.sqlite_session_request_store import SQLiteSessionRequestStore
     from .file_ops import FileOperations, ClientLimits
     from .audit_logger import AuditLogger
     from .write_executor import WriteExecutor
@@ -69,7 +70,8 @@ try:
 except ImportError:
     from session_manager import SessionManager
     from policy_engine import PolicyEngine
-    from stores.in_memory_store import InMemorySessionStore
+    from stores.sqlite_session_store import SQLiteSessionStore
+    from stores.sqlite_session_request_store import SQLiteSessionRequestStore
     from file_ops import FileOperations, ClientLimits
     from audit_logger import AuditLogger
     from write_executor import WriteExecutor
@@ -134,9 +136,28 @@ class AccessService:
         self.workspace_root = Path(self.service_config['workspace']['root'])
         session_timeout = self.service_config['sessions']['timeout_minutes']
         
-        # Initialize components
-        self.session_store = InMemorySessionStore()
+        # Data directory setup (BEFORE component init)
+        # relative to config_dir parent (not code location!)
+        # This makes paths testable - tests can use temp config_dir
+        config_path = Path(config_dir)
+        data_dir = config_path.parent / "data"
+        data_dir.mkdir(exist_ok=True)
+        
+        # Initialize components with SQLite (WP-2.7)
+        db_file = data_dir / "access.db"
+        self.session_store = SQLiteSessionStore(db_file)
+        self.session_request_store = SQLiteSessionRequestStore(db_file)
         self.session_manager = SessionManager(self.session_store, session_timeout)
+        
+        # Startup cleanup (Gemini recommendation)
+        cleaned_exec = self.session_request_store.cleanup_old_executed(hours=24)
+        if cleaned_exec > 0:
+            print(f"[AccessService] Startup: cleaned {cleaned_exec} old executed_requests")
+        
+        cleaned_sessions = self.session_store.cleanup_expired(datetime.now())
+        if cleaned_sessions > 0:
+            print(f"[AccessService] Startup: cleaned {cleaned_sessions} expired sessions")
+        
         self.policy_engine = PolicyEngine(
             self.zones_config['zones'],
             self.clients_config['clients'],
@@ -145,12 +166,6 @@ class AccessService:
         
         # Initialize file operations (ACCESS-2)
         self.file_ops = FileOperations(self.workspace_root)
-        
-        # Data directory: relative to config_dir parent (not code location!)
-        # This makes paths testable - tests can use temp config_dir
-        config_path = Path(config_dir)
-        data_dir = config_path.parent / "data"
-        data_dir.mkdir(exist_ok=True)
         
         # Initialize audit logger (ACCESS-3)
         audit_log_path = config_path.parent / self.service_config['logging']['audit_log_path']
@@ -197,6 +212,256 @@ class AccessService:
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
     
+    def _update_workspace_root_in_config(self, new_root: str) -> None:
+        """
+        Update workspace.root in active service.yaml.
+        
+        INVARIANTS:
+        - Only modifies service.yaml (NOT .example)
+        - Removes 'allowed_roots' if present
+        - Handles empty YAML files (safe_load → None)
+        """
+        config_path = os.path.join(self.config_dir, 'service.yaml')
+        
+        with open(config_path, 'r', encoding='utf-8') as f:
+            config = yaml.safe_load(f) or {}  # Handle None!
+        
+        config.setdefault('workspace', {})
+        config['workspace']['root'] = new_root
+        config['workspace'].pop('allowed_roots', None)  # Cleanup
+        
+        with open(config_path, 'w', encoding='utf-8') as f:
+            yaml.dump(config, f, default_flow_style=False, sort_keys=False)
+    
+    def reload_config(self) -> None:
+        """
+        Reload service.yaml and reinitialize workspace-root-dependent components.
+        
+        MINIMAL RELOAD:
+        - Only service.yaml (NOT zones/clients)
+        - Deterministic component list (no guessing)
+        """
+        # 1. Reload service.yaml only
+        self.service_config = self._load_yaml('service.yaml')
+        
+        # 2. Update workspace root (safely resolve)
+        old_root = self.workspace_root
+        root_str = self.service_config['workspace']['root']
+        
+        try:
+            self.workspace_root = Path(root_str).resolve()
+        except Exception:
+            # Fallback: Use raw path if resolve() fails (UNC edge case)
+            self.workspace_root = Path(root_str)
+        
+        # 3. Reinitialize components (DETERMINISTIC!)
+        self.policy_engine = PolicyEngine(
+            self.zones_config['zones'],
+            self.clients_config['clients'],
+            str(self.workspace_root)
+        )
+        
+        self.file_ops = FileOperations(self.workspace_root)
+        
+        # Optional components (skip if no workspace_root attribute)
+        if hasattr(self.write_executor, 'workspace_root'):
+            self.write_executor.workspace_root = self.workspace_root
+        
+        if hasattr(self.confirmation_hub, 'workspace_root'):
+            self.confirmation_hub.workspace_root = self.workspace_root
+        
+        # 4. Audit log
+        self.audit_logger.log_sync(
+            client_id="system",
+            action="config_reload",
+            path="",
+            result="success",
+            event="config_reloaded",
+            old_root=str(old_root),
+            new_root=str(self.workspace_root)
+        )
+    
+    def apply_workspace_root_change(self, new_root: str) -> Dict[str, Any]:
+        """
+        Apply workspace root change and invalidate all sessions/requests.
+        
+        CRITICAL INVARIANT (WP-2.7):
+        1. Increment root_revision (DB first = master)
+        2. Delete ALL active sessions
+        3. Delete ALL pending session requests
+        4. Update workspace_root (in-memory)
+        5. Persist config (secondary)
+        6. Log audit trail
+        
+        Args:
+            new_root: New workspace root (must be absolute path)
+        
+        Returns:
+            dict with change summary
+        
+        Raises:
+            ValueError: If new_root invalid or not absolute
+            RuntimeError: If critical error during state update
+        """
+        # 1. Validate
+        new_root_path = Path(new_root)
+        if not new_root_path.is_absolute():
+            raise ValueError(f"Root must be absolute path: {new_root}")
+        
+        try:
+            new_root_path = new_root_path.resolve()
+        except Exception as e:
+            raise ValueError(f"Path resolution failed: {e}")
+        
+        if not new_root_path.exists():
+            raise ValueError(f"Root does not exist: {new_root}")
+        
+        if not new_root_path.is_dir():
+            raise ValueError(f"Root is not a directory: {new_root}")
+        
+        old_root = str(self.workspace_root)
+        new_root_resolved = str(new_root_path)
+        new_revision = None
+        sessions_deleted = 0
+        requests_deleted = 0
+        
+        try:
+            # DB operations first (DB is master state)
+            # 2. Increment revision
+            new_revision = self.session_store.increment_root_revision()
+            
+            # 3. Delete ALL sessions
+            sessions_deleted = self.session_store.delete_all_sessions()
+            
+            # 4. Delete ALL session requests
+            requests_deleted = self.session_request_store.delete_all_requests()
+            
+            # 5. Update workspace_root (in-memory)
+            self.workspace_root = new_root_path
+            
+            # 6. Persist config (secondary, best-effort)
+            try:
+                self._update_workspace_root_in_config(new_root_resolved)
+            except Exception as cfg_err:
+                import logging
+                logging.warning(f"Config persist failed (non-critical): {cfg_err}")
+            
+        except Exception as e:
+            # CRITICAL: DB state may be inconsistent with RAM
+            import logging
+            logging.critical(
+                f"CRITICAL ERROR during workspace_root_change: {e}\n"
+                f"  old_root: {old_root}\n"
+                f"  new_root: {new_root_resolved}\n"
+                f"  revision: {new_revision}\n"
+                f"  sessions_deleted: {sessions_deleted}\n"
+                f"  requests_deleted: {requests_deleted}\n"
+                f"  ACTION REQUIRED: Check DB state and restart service!"
+            )
+            raise RuntimeError(
+                f"Critical error during root change: {e}. "
+                f"Service restart required!"
+            ) from e
+        
+        # 7. Audit log (non-critical, best-effort)
+        try:
+            self.audit_logger.log_sync(
+                client_id="admin",
+                action="workspace_root_change",
+                path=new_root_resolved,
+                result="success",
+                event="workspace_root_changed",
+                old_root=old_root,
+                new_root=new_root_resolved,
+                root_revision=new_revision,
+                sessions_revoked=sessions_deleted,
+                requests_cleared=requests_deleted
+            )
+        except Exception as audit_err:
+            import logging
+            logging.warning(f"Audit log failed for root change: {audit_err}")
+        
+        return {
+            "status": "ok",
+            "old_root": old_root,
+            "new_root": new_root_resolved,
+            "root_revision": new_revision,
+            "sessions_revoked": sessions_deleted,
+            "requests_cleared": requests_deleted
+        }
+    
+    def _is_within_workspace(self, requested_path: str) -> Tuple[bool, Optional[Path], str]:
+        """
+        Check if requested path is within workspace root.
+        
+        CRITICAL SECURITY:
+        - Handles path traversal attacks (../../)
+        - Handles symlinks (resolve both paths)
+        - Handles Windows drive letters (C: vs D:)
+        - Handles UNC paths (\\\\server\\share - may have empty drive)
+        
+        Args:
+            requested_path: Path from client (relative or absolute)
+            
+        Returns:
+            (is_valid, resolved_path, error_msg)
+            
+        Examples:
+            >>> _is_within_workspace("workspace/Status.md")
+            (True, Path("D:/ai/workspace/Status.md"), "")
+            
+            >>> _is_within_workspace("../../Windows/System32")
+            (False, Path("C:/Windows/System32"), "path outside workspace root")
+            
+            >>> _is_within_workspace("C:\\\\other")  # Different drive
+            (False, Path("C:/other"), "path on different drive: C: != D:")
+        """
+        try:
+            # 1. Convert to absolute
+            req_path = Path(requested_path)
+            
+            if not req_path.is_absolute():
+                # Relative path: join with workspace root
+                abs_path = (self.workspace_root / req_path).resolve()
+            else:
+                # Absolute path: resolve directly
+                abs_path = req_path.resolve()
+            
+            # 2. Resolve workspace root (handles symlinks in root path)
+            workspace_resolved = self.workspace_root.resolve()
+            
+            # 3. WINDOWS: Check drive letters match
+            # UNC paths may have empty drive - handle gracefully
+            if hasattr(abs_path, 'drive') and hasattr(workspace_resolved, 'drive'):
+                abs_drive = abs_path.drive.lower() if abs_path.drive else ""
+                ws_drive = workspace_resolved.drive.lower() if workspace_resolved.drive else ""
+                
+                # One has drive, other doesn't - DENY
+                if bool(abs_drive) != bool(ws_drive):
+                    return (
+                        False,
+                        abs_path,
+                        f"path drive mismatch: '{abs_drive}' vs '{ws_drive}'"
+                    )
+                
+                # Both have drives but different - DENY
+                if abs_drive and ws_drive and abs_drive != ws_drive:
+                    return (
+                        False,
+                        abs_path,
+                        f"path on different drive: {abs_drive} != {ws_drive}"
+                    )
+            
+            # 4. Boundary check
+            try:
+                abs_path.relative_to(workspace_resolved)
+                return (True, abs_path, "")
+            except ValueError:
+                return (False, abs_path, "path outside workspace root")
+                
+        except Exception as e:
+            return (False, None, f"path resolution failed: {e}")
+    
     # ========================================================================
     # Core Gatekeeper (Step 0 - Central Access Control)
     # ========================================================================
@@ -210,19 +475,97 @@ class AccessService:
         
         Args:
             client_id: Client identifier (e.g., 'claude_desktop', 'spark_llm')
-            action: Action type ('read', 'write', 'append')
+            action: Action type (granular: 'list', 'read_preview', 'read_tail', 'read_range', 'write', 'append')
             path: Relative path from workspace root
         
         Returns:
             AccessDecision with status and metadata
         
         Decision Flow:
+            0. Workspace boundary check (HARD DENY outside root)
+            0.5 File existence + type check (BEFORE session gate!)
             1. Client exists?
-            2. Session gate (external + read only)
-            3. Policy evaluation
-            4. Write operations → always pending_confirmation
+            2. Session gate (external + read_* and list)
+            3. Write/Append → always pending_confirmation (SKIP policy!)
+            4. Policy evaluation (ONLY for reads!)
             5. Read allowed → allow
         """
+        # 0) WORKSPACE BOUNDARY CHECK (before all other checks)
+        is_valid, resolved_path, error_msg = self._is_within_workspace(path)
+        
+        if not is_valid:
+            return AccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type="unknown",  # Don't lookup yet
+                action=action,
+                path=path,
+                reason=f"workspace_boundary_violation: {error_msg}"
+            )
+        
+        # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
+        # Prevents session requests for non-existent paths
+        if action in ("read_preview", "read_tail", "read_range"):
+            if not resolved_path.exists():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="file_not_found"
+                )
+            if not resolved_path.is_file():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="not_a_file"
+                )
+        
+        if action == "list":
+            if not resolved_path.exists():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="path_not_found"
+                )
+            if not resolved_path.is_dir():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="not_a_directory"
+                )
+        
+        # For append: require file exists (append without basis = write)
+        if action == "append":
+            if not resolved_path.exists():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="file_not_found_append_requires_existing_file"
+                )
+            if not resolved_path.is_file():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type="unknown",
+                    action=action,
+                    path=path,
+                    reason="not_a_file"
+                )
+        
         # 1) Check if client exists
         # Support both dict (canonical) and list (legacy) formats
         clients = self.clients_config['clients']
@@ -256,26 +599,48 @@ class AccessService:
         
         client_type = client['type']
         
-        # 2) Session gate (external clients + read operations only)
-        if action == "read" and client_type == "external":
-            session_id = self.session_manager.check_session(client_id)
+        # 2) Session gate (external clients + all read operations AND list)
+        if action in ("read_preview", "read_tail", "read_range", "list", "read") and client_type == "external":
+            current_revision = self.session_store.get_current_root_revision()
+            session_id = self.session_manager.check_session(client_id, current_revision)
             if not session_id:
-                # Create new session (will be pending until admin approves)
-                new_session_id = self.session_manager.create_session(client_id)
+                # Create/update session REQUEST (not active session!)
+                # Session will be created only after admin approval
+                req = self.session_request_store.upsert(
+                    client_id=client_id,
+                    source_ip="unknown",  # TODO: Pass from adapter context
+                    scopes=["read"],
+                    reason="MCP read operation"
+                )
                 return AccessDecision(
                     status="session_required",
                     client_id=client_id,
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="no_active_session",
-                    meta={"session_id": new_session_id}
+                    reason="no_active_session_pending_approval",
+                    meta={
+                        "request_created": True,
+                        "requested_at": req.requested_at.isoformat()
+                    }
                 )
             
             # Refresh session activity
             self.session_manager.refresh_session(client_id)
         
-        # 3) Policy evaluation
+        # 3) Write/Append ALWAYS require confirmation (SKIP policy!)
+        #    Policy will be checked later at approval time
+        if action in ("write", "append"):
+            return AccessDecision(
+                status="pending_confirmation",
+                client_id=client_id,
+                client_type=client_type,
+                action=action,
+                path=path,
+                reason="writes_require_confirmation"
+            )
+        
+        # 4) Policy evaluation (ONLY for read operations!)
         policy_decision = self.policy_engine.evaluate(client_id, action, path)
         
         if policy_decision == "deny":
@@ -286,18 +651,6 @@ class AccessService:
                 action=action,
                 path=path,
                 reason="policy_deny"
-            )
-        
-        # 4) Write/Append operations ALWAYS require confirmation
-        #    (even if policy says 'allow')
-        if action in ("write", "append"):
-            return AccessDecision(
-                status="pending_confirmation",
-                client_id=client_id,
-                client_type=client_type,
-                action=action,
-                path=path,
-                reason="writes_require_confirmation"
             )
         
         # 5) Read operation allowed
@@ -363,11 +716,12 @@ class AccessService:
         
         # Session-Gate: Check if external client requires session for read
         if action == "read" and self.session_manager.requires_session(client_type):
-            session_id = self.session_manager.check_session(client_id)
+            current_revision = self.session_store.get_current_root_revision()
+            session_id = self.session_manager.check_session(client_id, current_revision)
             
             if not session_id:
                 # Create pending session
-                new_session_id = self.session_manager.create_session(client_id)
+                new_session_id = self.session_manager.create_session(client_id, current_revision)
                 self._log_request(client_id, action, path, "session_required", new_session_id)
                 
                 return ("session_required", {

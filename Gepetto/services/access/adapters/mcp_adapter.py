@@ -112,10 +112,8 @@ class MCPAdapter:
         if audit_log_path is not None:
             self.audit_log_path = audit_log_path
         else:
-            self.audit_log_path = (
-                Path(self.access_service.workspace_root) / 
-                "Gepetto/services/access/data/access_log.jsonl"
-            )
+            # Use audit_log_path from AccessService (NOT workspace_root!)
+            self.audit_log_path = Path(self.access_service.audit_log_path)
         
         self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
         
@@ -126,6 +124,25 @@ class MCPAdapter:
     # Step 0 Refactor: Removed _check_session() and _check_policy()
     # All governance now handled by AccessService.check_access()
     # ========================================================================
+    
+    def _session_required_response(self, decision: AccessDecision) -> dict:
+        """
+        Build standardized session_required response.
+        
+        Handles both old (session_id in meta) and new (request flow) patterns.
+        
+        Args:
+            decision: AccessDecision with status="session_required"
+        
+        Returns:
+            MCP response dict with status, session_id, message, and meta
+        """
+        return {
+            "status": "session_required",
+            "session_id": decision.meta.get("session_id") if decision.meta else None,
+            "message": f"Read session required for {self.client_id}",
+            "meta": decision.meta or {}
+        }
     
     def _write_audit_log(self, entry: dict):
         """
@@ -166,8 +183,8 @@ class MCPAdapter:
         """Handle access_list tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "read", path)
+        # Check access via central gatekeeper (granular action!)
+        decision = self.access_service.check_access(self.client_id, "list", path)
         
         # Handle non-success decisions
         if decision.status != "allow":
@@ -185,11 +202,7 @@ class MCPAdapter:
             
             # Format response based on decision
             if decision.status == "session_required":
-                return {
-                    "status": "session_required",
-                    "session_id": decision.meta.get("session_id"),
-                    "message": f"Read session required for {self.client_id}"
-                }
+                return self._session_required_response(decision)
             else:
                 return {
                     "status": decision.status,
@@ -227,8 +240,8 @@ class MCPAdapter:
         """Handle access_read_preview tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "read", path)
+        # Check access via central gatekeeper (granular action!)
+        decision = self.access_service.check_access(self.client_id, "read_preview", path)
         
         # Handle non-success decisions
         if decision.status != "allow":
@@ -245,11 +258,7 @@ class MCPAdapter:
             })
             
             if decision.status == "session_required":
-                return {
-                    "status": "session_required",
-                    "session_id": decision.meta.get("session_id"),
-                    "message": f"Read session required for {self.client_id}"
-                }
+                return self._session_required_response(decision)
             else:
                 return {"status": decision.status, "reason": decision.reason}
         
@@ -302,8 +311,8 @@ class MCPAdapter:
         """Handle access_read_tail tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "read", path)
+        # Check access via central gatekeeper (granular action!)
+        decision = self.access_service.check_access(self.client_id, "read_tail", path)
         
         # Handle non-success decisions
         if decision.status != "allow":
@@ -320,11 +329,7 @@ class MCPAdapter:
             })
             
             if decision.status == "session_required":
-                return {
-                    "status": "session_required",
-                    "session_id": decision.meta.get("session_id"),
-                    "message": f"Read session required for {self.client_id}"
-                }
+                return self._session_required_response(decision)
             else:
                 return {"status": decision.status, "reason": decision.reason}
         
@@ -376,8 +381,8 @@ class MCPAdapter:
         """Handle access_read_range tool call (Step 0 refactored)"""
         start_time = time.time()
         
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "read", path)
+        # Check access via central gatekeeper (granular action!)
+        decision = self.access_service.check_access(self.client_id, "read_range", path)
         
         # Handle non-success decisions
         if decision.status != "allow":
@@ -394,11 +399,7 @@ class MCPAdapter:
             })
             
             if decision.status == "session_required":
-                return {
-                    "status": "session_required",
-                    "session_id": decision.meta.get("session_id"),
-                    "message": f"Read session required for {self.client_id}"
-                }
+                return self._session_required_response(decision)
             else:
                 return {"status": decision.status, "reason": decision.reason}
         
