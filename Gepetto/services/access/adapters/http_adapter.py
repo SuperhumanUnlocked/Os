@@ -87,6 +87,7 @@ try:
     )
     from .http_endpoints_fileops import router as fileops_router
     from .http_endpoints_ops_pending import router as ops_pending_router
+    from .http_endpoints_ops_workspace import router as ops_workspace_router
 except ImportError:
     # If running as script, deps must be in same directory
     from http_deps import get_access_service, get_config, get_confirmation_hub, get_audit_logger
@@ -101,6 +102,7 @@ except ImportError:
     )
     from http_endpoints_fileops import router as fileops_router
     from http_endpoints_ops_pending import router as ops_pending_router
+    from http_endpoints_ops_workspace import router as ops_workspace_router
 
 
 # ============================================
@@ -149,6 +151,9 @@ app.include_router(fileops_router)
 
 # Ops Pending router (/ops/pending/*)
 app.include_router(ops_pending_router)
+
+# Ops Workspace router (/ops/workspace/*)
+app.include_router(ops_workspace_router)
 
 # ============================================
 # UI Static Files Mount (Phase 2.6 - WP-C)
@@ -277,185 +282,12 @@ def _register_ops_routes(app_instance: FastAPI):
     
     print("  Ops endpoints: ENABLED")
     
-    # Mount workspace endpoints (WP-2.7.2)
-    app_instance.add_api_route("/ops/workspace/current", ops_get_workspace_current, methods=["GET"])
-    app_instance.add_api_route("/ops/workspace/set", ops_set_workspace_root, methods=["POST"])
-    
     # Mount sessions endpoints (WP-2.7.2)
     app_instance.add_api_route("/ops/sessions/list", ops_get_sessions_list, methods=["GET"])
     app_instance.add_api_route("/ops/sessions/revoke", ops_revoke_session, methods=["POST"])
     
     # Mount audit endpoint (stub)
     app_instance.add_api_route("/ops/audit", ops_get_audit, methods=["GET"])
-
-
-# ============================================
-# Workspace Ops Endpoints (WP-2.7.2)
-# ============================================
-
-async def ops_get_workspace_current(request: Request):
-    """
-    Get current workspace root.
-    
-    Security:
-    - Requires valid client_id (header)
-    - IP binding validated
-    - Read-only operation
-    
-    Returns:
-        200: {"workspace_root": "D:\\ai"}
-        400: Missing client_id
-        403: IP not allowed or client_id binding failed
-    """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
-    # Extract & validate client_id
-    client_id, error_resp = extract_and_validate_ops_client(request)
-    if error_resp:
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_get_workspace",
-            path="/ops/workspace/current",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return error_resp
-    
-    # Get current workspace root
-    svc = request.app.state.access_service
-    workspace_root = str(svc.workspace_root)
-    
-    # Audit
-    audit_logger.log_with_context(
-        client_id=client_id,
-        action="ops_get_workspace",
-        path="/ops/workspace/current",
-        result="success",
-        client_ip=client_ip,
-        correlation_id=correlation_id
-    )
-    
-    return JSONResponse({
-        "status": "success",
-        "workspace_root": workspace_root
-    })
-
-
-class SetWorkspaceRequest(BaseModel):
-    """Request body for /ops/workspace/set"""
-    workspace_root: str
-
-
-async def ops_set_workspace_root(req: SetWorkspaceRequest, request: Request):
-    """
-    Set new workspace root (hot reload with session revocation).
-    
-    Security:
-    - Requires valid client_id (header)
-    - IP binding validated
-    - Authorization check (approve_client_ids)
-    - Destructive operation (revokes all sessions!)
-    
-    Body:
-        {"workspace_root": "D:\\ai\\Gepetto"}
-    
-    Returns:
-        200: {"status": "ok", "workspace_root": "...", "sessions_revoked": 2}
-        400: Invalid path or missing client_id
-        403: Not authorized
-        500: Operation failed
-    """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
-    # Extract & validate client_id
-    client_id, error_resp = extract_and_validate_ops_client(request)
-    if error_resp:
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_set_workspace",
-            path="/ops/workspace/set",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return error_resp
-    
-    # Authorization check (only approve_client_ids can change workspace)
-    config = request.app.state.config
-    ops_config = config.get('http', {}).get('ops', {})
-    approve_client_ids = ops_config.get('approve_client_ids', [])
-    
-    if client_id not in approve_client_ids:
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_set_workspace",
-            path="/ops/workspace/set",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return JSONResponse(
-            {"status": "denied", "error": "Forbidden",
-             "reason": "Client not authorized to change workspace root"},
-            status_code=403
-        )
-    
-    # Apply workspace root change
-    svc = request.app.state.access_service
-    
-    try:
-        result = svc.apply_workspace_root_change(req.workspace_root)
-        
-        # Audit: success
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_set_workspace",
-            path="/ops/workspace/set",
-            result="success",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            new_root=result['new_root'],
-            sessions_revoked=result['sessions_revoked']
-        )
-        
-        return JSONResponse(result)
-    
-    except ValueError as e:
-        # Validation error (path invalid)
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_set_workspace",
-            path="/ops/workspace/set",
-            result="validation_error",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            error=str(e)
-        )
-        return JSONResponse(
-            {"status": "error", "error": "ValidationError", "message": str(e)},
-            status_code=400
-        )
-    
-    except Exception as e:
-        # Operation failed
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_set_workspace",
-            path="/ops/workspace/set",
-            result="error",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            error=str(e)
-        )
-        return JSONResponse(
-            {"status": "error", "error": type(e).__name__, "message": str(e)},
-            status_code=500
-        )
 
 
 # ============================================
