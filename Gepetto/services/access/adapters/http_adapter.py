@@ -47,7 +47,7 @@ Key Design Decisions (from ChatGPT Review):
 - Header-first identity (X-Access-Client-Id primary, body fallback)
 """
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Depends
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
@@ -72,6 +72,13 @@ except ImportError:
     from policy_engine import PolicyEngine
     from confirmation_hub import ConfirmationHub
     from audit_logger import AuditLogger
+
+# Import dependency injection helpers
+try:
+    from .http_deps import get_access_service, get_config, get_confirmation_hub, get_audit_logger
+except ImportError:
+    # If running as script, deps must be in same directory
+    from http_deps import get_access_service, get_config, get_confirmation_hub, get_audit_logger
 
 
 # ============================================
@@ -342,9 +349,11 @@ class WriteRequest(BaseModel):
 # ============================================
 
 @app.get("/health")
-async def health(request: Request):
-    """Health check with config sanity info."""
-    config = request.app.state.config
+async def health(
+    request: Request,
+    config: dict = Depends(get_config)
+):
+    """Health check with config sanity info (using Depends)."""
     return {
         "status": "healthy",
         "service": "Gepetto Access Service",
