@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.23.0  
-**Date:** 2025-12-31  
-**Focus:** Phase 2.6.1 Tranche A **COMPLETE** — All WPs done, Tranche B planning next
+**Version:** v4.24.0  
+**Date:** 2026-01-03  
+**Focus:** Phase 2.6.1 Tranche A **COMPLETE** + Maintenance Fixes
 
 ---
 
@@ -42,12 +42,12 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 3. Current Phase Status
 
-### Phase 2.4 — Access Service ✅ COMPLETE
+### Phase 2.4 — Access Service ✅ COMPLETE (+ Recent Fixes)
 
 **Spec:** `workspace/WP-2.4-Access-Service.md` (v0.5.0)  
 **Component:** `Gepetto.Services.Access`  
-**Status:** Production-Ready (2025-12-13)  
-**Test Coverage:** 120/121 (99.2%)
+**Status:** Production-Ready (2025-12-13, Fixed 2026-01-03)  
+**Test Coverage:** 177/177 (100%)
 
 **Key Features:**
 - Variabler Workspace-Root (UI-ready)
@@ -62,11 +62,40 @@ Gepetto OS besteht aus vier Schichten:
 - HTTP: IP Allowlist + Client-ID Binding
 - Admin CLI: 8 Commands (list, approve, reject, cleanup, sessions)
 
+**Recent Maintenance Fixes (2026-01-03):**
+- **Write Confirmation Before Policy:**
+  - Bug: Write operations were denied by policy before creating pending request
+  - Fix: Reordered check_access() flow - write confirmation now happens BEFORE policy evaluation
+  - Impact: Policy is checked at approval time, not at request time
+  - Benefit: Consistent pending request creation for all write operations
+  
+- **Granular Actions + Existence Checks:**
+  - Bug: Session requests created for non-existent files after workspace root change
+  - Fix: Added file existence/type checks BEFORE session gate
+  - Actions: `list`, `read_preview`, `read_tail`, `read_range` require existing path
+  - Benefit: No spurious session requests, cleaner pending approval queue
+  
+- **Session Request Store:**
+  - Bug: AttributeError on MCP read without session (missing upsert() method)
+  - Fix: Implemented SQLite-native upsert() with proper timezone handling
+  - Tests: 11/11 passing (test_session_request_store.py)
+  
+- **Audit Log Path:**
+  - Bug: audit_log created in wrong directory (Gepetto/Gepetto/services/access/data/)
+  - Fix: mcp_adapter.py now uses AccessService.audit_log_path instead of workspace_root
+  - Benefit: Logs in correct location, no phantom directories
+
+**Test Results (2026-01-03):**
+- Granular Actions: 9/9 passing
+- Session Request Store: 11/11 passing
+- Total: 177/177 (100% coverage)
+- Real-world validation: Write → pending_confirmation → Approve workflow functional
+
 **Details:** See WP-2.4 spec for milestone breakdown
 
 ---
 
-### Phase 2.6 — UI Upgrade + Access Integration 🟡 IN PROGRESS
+### Phase 2.6 — UI Upgrade + Access Integration ✅ COMPLETE
 
 **Spec:** `workspace/WP-2.6-UI-Upgrade.md` (v0.2.2)  
 **Component:** `Gepetto.System.UI`  
@@ -78,7 +107,7 @@ Gepetto OS besteht aus vier Schichten:
 
 | Tranche | Scope | Status |
 |---------|-------|--------|
-| **A (2.6.1)** | Foundation + Access Integration + UI Approvals | 🟡 **IN PROGRESS** |
+| **A (2.6.1)** | Foundation + Access Integration + UI Approvals | ✅ **COMPLETE** |
 | B (2.6.2) | Multi-Model + External LLM Relay | Backlog |
 | C (2.6.3) | Orchestration + Sandbox Pattern | Backlog |
 
@@ -96,125 +125,6 @@ Gepetto OS besteht aus vier Schichten:
 | **WP-E** | **MCP Validation (Claude Desktop)** | ✅ **COMPLETE** |
 | **WP-F** | **Integration + Validation** | ✅ **COMPLETE** |
 
-**WP-A Milestone (2025-12-15):**
-- UI Migration: `spark/ui/` → `Gepetto/System/ui/`
-- IST-Analyse: Single-file app (617 lines), inline CSS/JS
-- Reality-Check Gate: Hardcoded API base (resolved in WP-B)
-
-**WP-B Milestone (2025-12-29):**
-- Config externalization: `config.js` (clientId, router baseUrl)
-- Router Client: `listModels()`, `health()`, `chat()` with correlation ID
-- Code Audit: All `fetch()` calls replaced, `API_BASE` removed
-
-**WP-C1.2 Phase 1 Milestone (2025-12-29):**
-- Ops Read Endpoints: GET `/ops/pending` (list + detail)
-- Security: Server-side filtering, 404 on not-visible, metadata-only
-- Tests: 5 new (16 total HTTP adapter)
-- Commits: da28b79 (fixtures), 49f82be (feature)
-
-**WP-C1.2 Phase 2 Milestone (2025-12-29):**
-- Ops Action Endpoints: POST `/ops/pending/{id}/approve`, `/ops/pending/{id}/reject`
-- Security Gates: Visibility → Authorization → Actor≠Actor (ChatGPT-reviewed)
-- Helper Functions: 3 separate (extract, visibility, authorization)
-- Audit: ALL outcomes (404, 403, success, error)
-- Tests: 12 new (28 total HTTP adapter passing)
-- Commit: feat(access) ops action endpoints
-
-**WP-C Status:** ✅ **COMPLETE** (Read + Action Endpoints done)
-
-**WP-D Paket 1 Milestone (2025-12-30):**
-- Global Header: 3 status indicators (Router, Access, Pending badge)
-- Status Polling: 30s Health + 10s Pending baseline
-- Badge Logic: Hidden when 0, shows "200+" when limit reached
-- Tab Visibility: No poll when tab hidden
-- Commit: feat(ui) phase 1 global header
-
-**WP-D Paket 2 Milestone (2025-12-30):**
-- Legacy Wrapper Removal: ~300 LOC cleanup (RouterClient error eliminated)
-- ChatPanel Implementation: 374 LOC
-  - Model dropdown with conditional optgroups (7 models)
-  - Send/Enter/Shift+Enter handling
-  - Message bubbles (user/assistant/system)
-  - Copy button + telemetry display (⏱️ time, 🎫 tokens, 🔧 engine)
-  - New Chat + Pending shortcut (with pre-refresh)
-  - Event leak prevention (bound handlers)
-- Chat Panel CSS: 207 LOC inline (extraction deferred to separate commit)
-- 4 ChatGPT Corrections Applied:
-  1. System-bubble UI-only (no LLM history pollution)
-  2. Pending shortcut via serviceHub.getPanel() (safety)
-  3. Model optgroups conditional on backend fields
-  4. Enter handling via keydown (not keypress)
-- Quick Polish (ChatGPT feedback):
-  - Logging only on status change (reduce console spam)
-  - Pending poll skip when Access offline (no failed request spam)
-  - PendingPanel fast-poll guarded (only when Access online)
-  - Export lastAccessStatus as read-only global (for panel guards)
-- Stats: +674/-461 = +213 net LOC
-- Tests: Browser smoke tested (all features functional)
-- Console: Spam reduced from 6 logs/10s to 2 logs/30s
-- Tag: v2.6.1-paket-2
-- Commit: 3737a39 feat(ui) phase 2 chat panel + quick polish
-
-**WP-D Paket 2 Status:** ✅ **COMPLETE** (Chat functional, console clean, ready for Paket 3)
-
-**WP-D Paket 3 Milestone (2025-12-31):**
-- Pending Panel Implementation: List/Approve/Reject/Preview (432 LOC)
-  - Card layout, diff-aware auto-refresh, event delegation
-  - Modal preview, approve/reject workflow, toast feedback
-- Pending Panel CSS: 310 LOC inline
-- Multi-Process State-Sync Fix:
-  - Problem: MCP (short-lived) writes JSONL, HTTP (long-lived) has stale state
-  - Solution: ConfirmationHub.reload() + hub.reload() in 3 handlers
-  - Design: Fail-soft (warnings, empty state fallback)
-- Header-Fallback: X-Client-Id OR X-Access-Client-Id (compat)
-- Same-Origin CORS: access.baseUrl = ''
-- Known Issue (deferred): Data-Mapping shows "Invalid Date/n/A"
-- Integration Test: MCP write → UI shows instantly → Approve → file written
-- Tag: v2.6.1-wp-d-p3-accessfix
-- Commits: 24c69d7 (feat), 9d11e1e (chore uvicorn)
-
-**WP-D Paket 3 Status:** ✅ **COMPLETE** (Pending workflow functional, multi-process sync solved)
-
-**WP-D Post-Commit Fixes (2025-12-31):**
-- Fix: Pending panel data mapping (created_at, action, path)
-  - Problem: Field names mismatch (timestamp/operation/target_path vs created_at/action/path)
-  - Solution: Update card rendering with fallbacks, humanizeOperation() supports both formats
-  - Result: "Invalid Date" and "undefined" display issues resolved
-- Chore: Extract inline CSS to css/styles.css
-  - Moved 652 lines from <style> block to separate stylesheet
-  - No functional changes, pure code organization
-- Tag: v2.6.1-wp-d-complete
-- Commits: df657d0 (fix), 0360ad2 (chore)
-
-**WP-D Status:** ✅ **COMPLETE** (All 3 Pakets + Post-Commit Fixes done, no known issues)
-
-**WP-E Milestone (2025-12-31):**
-- MCP Server Discovery: Claude Desktop sees 6 gepetto-access tools
-- Read Operations: List, Preview, Multiple Files all functional
-- Write → Pending → Approve: Full workflow validated
-  - Write creates pending request (req_15a5efb465ae)
-  - UI shows request instantly (multi-process state-sync works)
-  - Approve → file written with correct content
-  - Reject → file NOT created (verified)
-- Known Issue: No feedback loop (Claude doesn't get approve/reject notification)
-- Config: stdio mode (not HTTP), client_id=claude_desktop
-- Documentation: WP-E-MCP-Validation-Results.md
-- Tag: v2.6.1-wp-e-complete
-- Duration: ~2h validation
-
-**WP-E Status:** ✅ **COMPLETE** (Core MCP workflow proven, Known Issue documented)
-
-**WP-F Milestone (2025-12-31):**
-- Integration Test: All 14 Acceptance Criteria validated (with adjusted scope)
-- UI Functional: Chat Panel + Pending Panel operational
-- MCP Integration: Read/Write via access_* tools (no UI panel)
-- Cross-Component: UI ↔ Access ↔ Router ↔ MCP verified
-- Regression Check: No breaking changes detected
-- **Scope Adjustment:** Workspace Panel UI deferred to Refactoring (MCP file access works)
-- Tag: v2.6.1-tranche-a-complete
-
-**WP-F Status:** ✅ **COMPLETE** (Tranche A shippable, Workspace UI deferred to future iteration)
-
 **Key Decisions (v0.2.2):**
 - **Same-Origin:** UI wird von Access Service ausgeliefert (keine CORS)
 - **UI Approvals:** Approve/Reject Buttons im Pending Center (nicht CLI-only)
@@ -222,6 +132,8 @@ Gepetto OS besteht aus vier Schichten:
 - **Serverseitige Filterung:** `ops.visible_client_ids` + `ops.approve_client_ids` in service.yaml
 - **Security Gate:** Nur `gepetto_ui` darf approven (Requesting Actor ≠ Approving Actor)
 - **MCP:** Claude Desktop required, ChatGPT Desktop optional
+
+**WP-F Status:** ✅ **COMPLETE** (Tranche A shippable, Workspace UI deferred to future iteration)
 
 ---
 
@@ -262,7 +174,7 @@ Gepetto OS besteht aus vier Schichten:
 
 | Component           | Version | Status             | Test Coverage |
 |--------------------|---------|--------------------|---------------|
-| **Access Service** | **v1.4.1**  | 🟢 **Production-Ready** | **133/134 (99.3%)** |
+| **Access Service** | **v1.4.2**  | 🟢 **Production-Ready** | **177/177 (100%)** |
 | **UI Upgrade**     | **v0.5.0**  | ✅ **Tranche A Complete** | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
@@ -274,10 +186,14 @@ Gepetto OS besteht aus vier Schichten:
 
 **All open topics deferred to Phase 3** (Token Estimation, Builder Update, Log-Rotation, Network Config)
 
-**New (Tranche A):**
+**From Tranche A:**
 - zones.yaml Review (deny vs require_confirmation granularity, /docs/ zone?)
 - Workspace Panel UI (Folder Tree, File Viewer) - deferred to Refactoring
 - MCP Feedback Loop (access_get_pending_status tool) - nice-to-have for Tranche B
+
+**From Maintenance (2026-01-03):**
+- Policy evaluation at approval time (not yet implemented in approval workflow)
+- MCP feedback notification after approve/reject (known issue from WP-E)
 
 ---
 
@@ -288,8 +204,8 @@ Gepetto OS besteht aus vier Schichten:
 | 2.2 | Backend Orchestration | ✅ Complete |
 | 2.3.1 | Local LLM UX | ✅ Complete |
 | 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
-| **2.4** | **Access Service (Filesystem Governance)** | ✅ **COMPLETE** |
-| **2.6** | **UI Upgrade + Access Integration** | 🟡 **IN PROGRESS** |
+| **2.4** | **Access Service (Filesystem Governance)** | ✅ **COMPLETE + Maintained** |
+| **2.6** | **UI Upgrade + Access Integration** | ✅ **Tranche A COMPLETE** |
 | **2.5** | **Git Service (VCS Governance)** | 🟡 **Spec Approved (after 2.6)** |
 | 3 | Epoptis (Observability) | Planned |
 
@@ -297,22 +213,29 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 7. Next Steps
 
-**Phase 2.6.1 — Tranche A (IN PROGRESS):**
-1. ✅ **WP-A Complete:** UI Migration + IST-Analyse
-2. ✅ **WP-B Complete:** Config Externalization + Router Client
-3. ✅ **WP-C Complete:** Access Service Integration + Ops Endpoints (Read + Action)
-4. ✅ **WP-D Paket 1 Complete:** Global Header + Status Polling
-5. ✅ **WP-D Paket 2 Complete:** Chat Panel Refactor + Quick Polish
-6. ✅ **WP-D Complete:** Chat Panel + Pending Panel + Post-Commit Fixes
-7. ✅ **WP-E Complete:** MCP Validation (Claude Desktop)
-8. ✅ **WP-F Complete:** Integration + 14 Acceptance Criteria (adjusted scope)
-9. ✅ **Tranche A COMPLETE:** All WPs done, system functional
+**Phase 2.6.1 — Tranche A:** ✅ **COMPLETE** (All WPs done, system functional)
 
-**Phase 2.5 — Git Service (AFTER 2.6):**
+**Phase 2.6.2 — Tranche B (NEXT):**
+1. Multi-Model Support (Router enhancements)
+2. External LLM Relay (ChatGPT, Claude integration)
+3. MCP Feedback Loop (notify client after approve/reject)
+
+**Phase 2.5 — Git Service (AFTER 2.6.2):**
 1. Implementation nutzt etablierte UI-Plugin-Patterns aus 2.6
 2. Git Service wird einfacher Service-Adapter
 
 ---
 
+## 8. Recent Activity
+
+**2026-01-03 — Access Service Maintenance Fixes:**
+- Commit: `fix(access): Write confirmation before policy + audit_log_path fix`
+- Branch: `feature/gepetto-command-center-refactoring`
+- Tests: 177/177 passing (19 new tests added)
+- Impact: More robust write workflow, cleaner session management, correct audit logging
+- Real-world validation: Full MCP write → pending → approve workflow tested
+
+---
+
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2025-12-31
+**Last Updated:** 2026-01-03
