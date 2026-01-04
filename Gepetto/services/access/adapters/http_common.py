@@ -154,3 +154,157 @@ def decision_to_http(decision: 'AccessDecision') -> tuple[int, dict]:
     status_code = status_code_map.get(decision.status, 500)
     
     return status_code, response
+
+
+# ============================================
+# Ops Helpers (Phase 2.6)
+# ============================================
+
+def normalize_path(path: str) -> str:
+    """
+    Segment-based canonical path normalization for Ops responses.
+    
+    Rules:
+    - Must be relative (no leading /)
+    - No absolute paths
+    - No drive letters (C:, D:, etc.)
+    - No '..' segments (path traversal)
+    - Forward slashes only (PurePosixPath)
+    
+    Raises:
+        ValueError: If path violates any rule
+    """
+    from pathlib import PurePosixPath
+    
+    # Check for drive letters (Windows absolute)
+    if len(path) >= 2 and path[1] == ':':
+        raise ValueError(f"Drive letters not allowed: {path}")
+    
+    # Check for absolute path
+    if path.startswith('/') or path.startswith('\\'):
+        raise ValueError(f"Absolute paths not allowed: {path}")
+    
+    # Normalize with PurePosixPath (segment-based)
+    try:
+        normalized = PurePosixPath(path)
+    except Exception as e:
+        raise ValueError(f"Invalid path: {path} ({e})")
+    
+    # Check for '..' in segments (traversal)
+    if '..' in normalized.parts:
+        raise ValueError(f"Path traversal not allowed: {path}")
+    
+    # Return as string (forward slashes only)
+    return str(normalized)
+
+
+def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Optional['JSONResponse']]:
+    """
+    Extract client_id for Ops endpoints (Header-only, NO body).
+    Validates IP binding.
+    
+    Args:
+        request: FastAPI request
+    
+    Returns:
+        tuple: (client_id, error_response)
+        - If valid: (client_id, None)
+        - If error: (None, JSONResponse)
+    
+    ChatGPT Correction: Ops endpoints use NO body client_id (security).
+    """
+    from fastapi.responses import JSONResponse
+    
+    # Extract from header only (no body fallback for Ops)
+    # Tolerant to both X-Access-Client-Id (canonical) and X-Client-Id (legacy/UI)
+    client_id = (
+        request.headers.get("X-Access-Client-Id")
+        or request.headers.get("X-Client-Id")
+    )
+    
+    if not client_id:
+        return None, JSONResponse(
+            {"status": "error", "error": "MissingClientId",
+             "message": "X-Access-Client-Id header required"},
+            status_code=400
+        )
+    
+    # Validate IP binding
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return None, JSONResponse(error, status_code=403)
+    
+    return client_id, None
+
+
+def check_ops_visibility(
+    pending_request: dict,
+    ops_config: dict
+) -> Optional['JSONResponse']:
+    """
+    Check if requesting client is visible (server-side filtering).
+    
+    Args:
+        pending_request: Request metadata from ConfirmationHub
+        ops_config: ops section from service.yaml
+    
+    Returns:
+        None if visible, JSONResponse(404) if not visible (no leak)
+    
+    Security: 404 hides request existence (info protection).
+    """
+    from fastapi.responses import JSONResponse
+    
+    requesting_client_id = pending_request.get('client_id')
+    visible_client_ids = ops_config.get('visible_client_ids', [])
+    
+    if requesting_client_id not in visible_client_ids:
+        # Not visible → 404 (no leak, treat as "not found")
+        return JSONResponse(
+            {"status": "error", "error": "NotFound", "message": "Request not found"},
+            status_code=404
+        )
+    
+    return None  # Visible
+
+
+def check_ops_authorization(
+    approving_client_id: str,
+    requesting_client_id: str,
+    ops_config: dict
+) -> Optional['JSONResponse']:
+    """
+    Check if approving client is authorized (approve_client_ids).
+    Enforces Actor≠Actor governance invariant.
+    
+    Args:
+        approving_client_id: Client performing approve/reject
+        requesting_client_id: Client who created the request
+        ops_config: ops section from service.yaml
+    
+    Returns:
+        None if authorized, JSONResponse(403) if not authorized
+    
+    Governance Invariant: Requesting client ≠ Approving client
+    """
+    from fastapi.responses import JSONResponse
+    
+    approve_client_ids = ops_config.get('approve_client_ids', [])
+    
+    # Check: in approve list?
+    if approving_client_id not in approve_client_ids:
+        return JSONResponse(
+            {"status": "denied", "error": "Forbidden",
+             "reason": "Client not authorized to approve requests"},
+            status_code=403
+        )
+    
+    # Check: Actor≠Actor (EXPLICIT governance invariant)
+    if approving_client_id == requesting_client_id:
+        return JSONResponse(
+            {"status": "denied", "error": "Forbidden",
+             "reason": "Cannot approve own request (Actor≠Actor invariant)"},
+            status_code=403
+        )
+    
+    return None  # Authorized
