@@ -228,6 +228,14 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 8. Recent Activity
 
+**2026-01-04 — HTTP Adapter Modularization:**
+- Commit: `refactor(access): complete HTTP adapter split (Steps 2-6)`
+- Branch: `feature/http-adapter-split` → merged into `feature/gepetto-command-center-refactoring`
+- Impact: http_adapter.py reduced from 1967 → 420 lines (-78%)
+- Router Modules: 4 dedicated routers (fileops, ops_pending, ops_workspace, ops_sessions)
+- Testing: All endpoints operational, zero behavior change
+- Benefit: Improved maintainability, clearer separation of concerns
+
 **2026-01-03 — Access Service Maintenance Fixes:**
 - Commit: `fix(access): Write confirmation before policy + audit_log_path fix`
 - Branch: `feature/gepetto-command-center-refactoring`
@@ -238,4 +246,4 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2026-01-03
+**Last Updated:** 2026-01-04
