@@ -1,4 +1,4 @@
-// Gepetto/system/ui/js/ui/service-hub.js
+// Gepetto/system/ui/js/service-hub.js
 // Minimal panel management hub
 // NO routing, NO event bus, NO state store beyond panels
 
