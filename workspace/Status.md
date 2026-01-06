@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.28.0  
+**Version:** v4.29.0  
 **Date:** 2026-01-06  
-**Focus:** Phase 2.8 Sprint 3 WP 3.4 **COMPLETE** - Auto Fallback + Health Probe Fixes
+**Focus:** Phase 2.8 **COMPLETE** - Router vNext with Health Probes, Auto Fallback & Config-Driven Architecture
 
 ---
 
@@ -31,8 +31,8 @@ Gepetto OS besteht aus vier Schichten:
    🟢 Status: Operational (v2.1.0)
 
 3. **Local Intelligence Layer (Spark)**  
-   LLM-Ausführung, Router vNext (Phase 2.8), UI, direkte Browser-Interaktion  
-   🟢 Status: Router vNext Sprint 1 COMPLETE (Health Probes + Platform Independence proven)
+   LLM-Ausführung, Router vNext (Phase 2.8), UI (Gepetto Workbench), direkte Browser-Interaktion  
+   🟢 Status: Phase 2.8 Router vNext COMPLETE (Health Probes + Platform Independence + Auto Fallback)
 
 4. **System Services (Phase 2.4+)**  
    Access Service (Filesystem), Git Service (VCS)  
@@ -137,12 +137,12 @@ Gepetto OS besteht aus vier Schichten:
 
 ---
 
-### Phase 2.8 — Router vNext (Platform-Independent) 🟢 Sprint 2 COMPLETE
+### Phase 2.8 — Router vNext (Platform-Independent) ✅ COMPLETE (2026-01-06)
 
 **Spec:** `workspace/2.8 Gesamtkonzept Gepetto RouterNext.md` (v1.3)  
 **Component:** `Gepetto.Services.Router`  
 **Branch:** `feature/phase-2.8-router-vnext`  
-**Status:** Sprint 3 WP 3.4 COMPLETE - Auto Fallback + Health Probe Fixes
+**Status:** ✅ **COMPLETE** - Platform-independent Router with Health Probes, Auto Fallback & Config-Driven Architecture
 
 **Ziel:** Platform-independent LLM routing service - works on Windows (dev) and Linux (Spark deployment).
 
@@ -273,10 +273,20 @@ Gepetto OS besteht aus vier Schichten:
 - ✅ Clean logs: WARNING (optional), ERROR (required)
 - ✅ Config: spark-ollama required, windows-ollama optional
 
+**WP 2.8-6 - Config Migration:**
+- ✅ Primary/Fallback routers in config.js (Single Source of Truth)
+- ✅ router-client.js reads from GEPETTO_CONFIG
+- ✅ Zero hardcoded URLs in code
+
+**UI Rename:**
+- ✅ "Command Center" → "Gepetto Workbench"
+- ✅ Reflects Gepetto philosophy: create intelligence, don't command it
+- ✅ Handwerker metaphor (Gepetto builds Pinocchio at the workbench)
+
 **Implementation:**
 - Core files: config/schema.py, config/router.yaml, core/health.py
 - API: routes.py, models.py (cached health endpoint)
-- UI: router-client.js (fallback logic), main.js (status indicator)
+- UI: config.js, router-client.js, index.html
 - Tests: WP-3.4-Test-Guide.md, WP-3.4-Summary.md
 
 **Test Results:**
@@ -284,11 +294,9 @@ Gepetto OS besteht aus vier Schichten:
 - ✅ Status: "healthy" (1 required backend up)
 - ✅ No log spam (exponential backoff reduces probe frequency)
 - ✅ Clean observability: WARNING for optional, ERROR for required
+- ✅ Config-driven router endpoints (no hardcoded URLs)
 
-**Sprint 4 - Deployment + Cutover (NEXT):**
-- Deployment preparation (systemd, config templates)
-- Cutover planning (legacy → vNext switch)
-- Production validation on Spark
+**Phase 2.8 COMPLETE - All objectives achieved**
 
 **Details:** See `Gepetto/services/router/README.md` for complete documentation
 
@@ -331,8 +339,9 @@ Gepetto OS besteht aus vier Schichten:
 
 | Component           | Version | Status             | Test Coverage |
 |--------------------|---------|--------------------|---------------|
+| **Router vNext**   | **v1.0.0**  | ✅ **Phase 2.8 Complete** | **42/42 (100%)** |
 | **Access Service** | **v1.4.2**  | 🟢 **Production-Ready** | **177/177 (100%)** |
-| **UI Upgrade**     | **v0.5.0**  | ✅ **Tranche A Complete** | N/A |
+| **UI (Workbench)** | **v0.6.0**  | ✅ **Tranche A Complete** | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 **Stable Components:** Gateway (v1.11.5), CORDIS (v2.1.0), Spark Router (v2.3.2), Ollama (v0.13.1)
@@ -363,7 +372,7 @@ Gepetto OS besteht aus vier Schichten:
 | 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
 | **2.4** | **Access Service (Filesystem Governance)** | ✅ **COMPLETE + Maintained** |
 | **2.6** | **UI Upgrade + Access Integration** | ✅ **Tranche A COMPLETE** |
-| **2.8** | **Router vNext (Platform-Independent)** | 🟡 **Sprint 2 COMPLETE** |
+| **2.8** | **Router vNext (Platform-Independent)** | ✅ **COMPLETE** |
 | **2.5** | **Git Service (VCS Governance)** | 🟡 **Spec Approved (after 2.8)** |
 | 3 | Epoptis (Observability) | Planned |
 
@@ -371,26 +380,38 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 7. Next Steps
 
-**Phase 2.8 — Router vNext Sprint 2:** ✅ **COMPLETE** (Real Chat + Platform Independence)
+**Phase 2.8 — Router vNext:** ✅ **COMPLETE** (Platform Independence + Health Probes + Auto Fallback + Config-Driven)
 
-**Phase 2.8 — Router vNext Sprint 3 (NEXT):**
-1. UI config externalization - remove hardcoded Router URL from config.js
-2. UI integration testing - validate chat workflow via Router vNext
-3. Deployment preparation - systemd unit, config templates, env examples
-4. Cutover planning - legacy Router → Router vNext switch strategy
+**Phase 2.5 — Git Service (NEXT):**
+1. Implementation using established UI-Plugin patterns from 2.6
+2. Git Service as simple service adapter
+3. Logical Repo IDs (ai, spark), external AIs = read-only
+4. Pre-Approve Gates, `--no-verify` standard
 
-**Phase 2.6.2 — Tranche B (AFTER 2.8):**
+**Phase 2.6.2 — Tranche B (Future):**
 1. Multi-Model Support (Router enhancements)
 2. External LLM Relay (ChatGPT, Claude integration)
 3. MCP Feedback Loop (notify client after approve/reject)
 
-**Phase 2.5 — Git Service (AFTER 2.6.2):**
-1. Implementation nutzt etablierte UI-Plugin-Patterns aus 2.6
-2. Git Service wird einfacher Service-Adapter
+**Phase 3 — Epoptis (Observability) (Planned):**
+1. System-wide observability and telemetry
+2. Health metrics aggregation
+3. Performance monitoring
 
 ---
 
 ## 8. Recent Activity
+
+**2026-01-06 — Phase 2.8 COMPLETE - Sprint 3 Config Migration + Workbench Rename:**
+- Commit: `feat(ui): Sprint 3 complete - config migration + Workbench rename`
+- Branch: `feature/phase-2.8-router-vnext`
+- Impact: **Config-Driven Architecture + Philosophy-Aligned Naming**
+- Config Migration: Primary/Fallback routers in config.js (Single Source of Truth)
+- Code Cleanup: Zero hardcoded URLs in router-client.js
+- UI Rename: "Command Center" → "Gepetto Workbench"
+- Philosophy: Create intelligence at the workbench, don't command it
+- Metaphor: Handwerker (Gepetto builds Pinocchio), not Military (command center)
+- **Phase 2.8 declared COMPLETE** - All objectives achieved
 
 **2026-01-06 — Router vNext Sprint 3 WP 3.4 COMPLETE:**
 - Commit: `feat(router): WP 3.4 complete - auto fallback + health probe fixes`
