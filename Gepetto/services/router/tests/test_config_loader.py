@@ -26,6 +26,7 @@ DependsOn:
 
 import os
 import pytest
+import json
 from pathlib import Path
 from ..config.loader import load_config
 from ..config.schema import RouterConfig
@@ -63,86 +64,157 @@ runtime:
     return str(config_file)
 
 
+@pytest.fixture
+def clean_env(monkeypatch):
+    """Remove all ROUTER_* env vars for clean testing."""
+    for key in list(os.environ.keys()):
+        if key.startswith("ROUTER_"):
+            monkeypatch.delenv(key, raising=False)
+
+
 # ============================================================================
-# Config Precedence Tests
+# CRITICAL TEST 1: Env > YAML > Default Precedence
 # ============================================================================
 
-def test_config_loads_from_yaml(test_config_path):
-    """Test that config loads successfully from YAML file."""
-    # TODO: Implement when load_config is ready
-    pytest.skip("Config loader not yet implemented")
-
-
-def test_env_overrides_yaml_port(test_config_path, monkeypatch):
+def test_env_overrides_yaml_over_defaults(test_config_path, monkeypatch, clean_env):
     """
     Test that ROUTER_RUNTIME_PORT env var overrides YAML value.
     
     This is the CRITICAL precedence test: Env > YAML > Default
+    
+    Setup:
+    - YAML has port: 8000
+    - Env sets ROUTER_RUNTIME_PORT=9999
+    
+    Expected:
+    - config.runtime.port == 9999 (not 8000 from YAML)
     """
-    # TODO: Set ROUTER_RUNTIME_PORT=9999
-    # TODO: Load config from test_config_path
-    # TODO: Assert config.runtime.port == 9999 (not 8000 from YAML)
-    pytest.skip("Config loader not yet implemented")
+    # Set environment override
+    monkeypatch.setenv("ROUTER_RUNTIME_PORT", "9999")
+    
+    # Load config
+    config = load_config(test_config_path)
+    
+    # Assert env value takes precedence
+    assert config.runtime.port == 9999, "Env var must override YAML value"
+    
+    # Assert other YAML values still loaded
+    assert config.runtime.host == "127.0.0.1"
+    assert config.runtime.default_engine == "test-engine"
 
 
-def test_env_json_parse_for_cors_origins(test_config_path, monkeypatch):
+# ============================================================================
+# CRITICAL TEST 2: JSON Parsing for Whitelisted Keys Only
+# ============================================================================
+
+def test_cors_origins_json_parsed_only_when_whitelisted(test_config_path, monkeypatch, clean_env):
     """
     Test that cors_origins env var is parsed as JSON (whitelisted key).
     
     V1 Behavioral Rule: JSON parsing ONLY for whitelisted keys.
+    
+    Setup:
+    - YAML has cors_origins: ["http://127.0.0.1:8100"]
+    - Env sets ROUTER_RUNTIME_CORS_ORIGINS='["http://example.com", "http://test.com"]'
+    
+    Expected:
+    - config.runtime.cors_origins == ["http://example.com", "http://test.com"]
+    - Must be parsed as JSON list, not string
     """
-    # TODO: Set ROUTER_RUNTIME_CORS_ORIGINS='["http://example.com"]'
-    # TODO: Load config
-    # TODO: Assert config.runtime.cors_origins == ["http://example.com"]
-    pytest.skip("Config loader not yet implemented")
+    # Set environment override with JSON
+    origins_json = '["http://example.com", "http://test.com"]'
+    monkeypatch.setenv("ROUTER_RUNTIME_CORS_ORIGINS", origins_json)
+    
+    # Load config
+    config = load_config(test_config_path)
+    
+    # Assert JSON was parsed correctly
+    assert isinstance(config.runtime.cors_origins, list), "cors_origins must be a list"
+    assert len(config.runtime.cors_origins) == 2
+    assert "http://example.com" in config.runtime.cors_origins
+    assert "http://test.com" in config.runtime.cors_origins
 
 
-def test_env_no_json_parse_for_non_whitelisted(test_config_path, monkeypatch):
+def test_non_whitelisted_env_not_json_parsed(test_config_path, monkeypatch, clean_env):
     """
     Test that non-whitelisted env vars are NOT parsed as JSON.
     
-    Example: ROUTER_RUNTIME_HOST should be treated as literal string.
+    Setup:
+    - Env sets ROUTER_RUNTIME_HOST='["invalid", "json"]'
+    
+    Expected:
+    - String is treated as LITERAL (not parsed as JSON)
+    - config.runtime.host == '["invalid", "json"]' (the actual string)
+    
+    This test ensures we DON'T accidentally parse non-whitelisted keys as JSON.
     """
-    # TODO: Set ROUTER_RUNTIME_HOST='["invalid", "json"]'
-    # TODO: Load config should NOT parse this as JSON
-    # TODO: Should treat as literal string or raise validation error
-    pytest.skip("Config loader not yet implemented")
+    # Set host as JSON-like string (should NOT be parsed)
+    json_like_string = '["invalid", "json"]'
+    monkeypatch.setenv("ROUTER_RUNTIME_HOST", json_like_string)
+    
+    # Load config - should treat as literal string
+    config = load_config(test_config_path)
+    
+    # Assert the string was NOT parsed as JSON (it's still the literal string)
+    assert config.runtime.host == json_like_string, "Non-whitelisted keys must NOT be JSON parsed"
+
+
+# ============================================================================
+# Config Loading Tests
+# ============================================================================
+
+def test_config_loads_from_yaml(test_config_path, clean_env):
+    """Test that config loads successfully from YAML file."""
+    config = load_config(test_config_path)
+    
+    # Verify config loaded
+    assert isinstance(config, RouterConfig)
+    
+    # Verify backends
+    assert len(config.backends) == 1
+    assert config.backends[0].id == "test-backend"
+    assert config.backends[0].base_url == "http://127.0.0.1:11434"
+    
+    # Verify engines
+    assert len(config.engines) == 1
+    assert config.engines[0].id == "test-engine"
+    assert config.engines[0].model == "test-model:7b"
+    
+    # Verify runtime
+    assert config.runtime.host == "127.0.0.1"
+    assert config.runtime.port == 8000
+    assert config.runtime.default_engine == "test-engine"
 
 
 # ============================================================================
 # Error Handling Tests
 # ============================================================================
 
-def test_config_raises_on_missing_file():
+def test_config_raises_on_missing_file(clean_env):
     """Test that load_config raises FileNotFoundError for missing file."""
-    # TODO: Call load_config with non-existent path
-    # TODO: Assert FileNotFoundError is raised
-    pytest.skip("Config loader not yet implemented")
+    with pytest.raises(FileNotFoundError):
+        load_config("nonexistent.yaml")
 
 
-def test_config_raises_on_invalid_yaml(tmp_path):
+def test_config_raises_on_invalid_yaml(tmp_path, clean_env):
     """Test that load_config raises error for malformed YAML."""
-    # TODO: Create file with invalid YAML syntax
-    # TODO: Call load_config
-    # TODO: Assert appropriate error is raised
-    pytest.skip("Config loader not yet implemented")
+    # Create file with invalid YAML syntax
+    bad_yaml = tmp_path / "bad.yaml"
+    bad_yaml.write_text("backends: [invalid: yaml: syntax")
+    
+    with pytest.raises(Exception):  # Could be yaml.YAMLError or similar
+        load_config(str(bad_yaml))
 
 
-def test_config_validates_required_fields(tmp_path):
+def test_config_validates_required_fields(tmp_path, clean_env):
     """Test that Pydantic validation catches missing required fields."""
-    # TODO: Create YAML with missing required fields (e.g., no backends)
-    # TODO: Call load_config
-    # TODO: Assert ValidationError is raised
-    pytest.skip("Config loader not yet implemented")
-
-
-# ============================================================================
-# Integration Tests
-# ============================================================================
-
-def test_config_full_load_with_defaults(test_config_path):
-    """Test complete config loading with default values."""
-    # TODO: Load config without env overrides
-    # TODO: Assert all sections are present
-    # TODO: Assert default values are applied where not specified in YAML
-    pytest.skip("Config loader not yet implemented")
+    # Create YAML with missing required fields
+    incomplete_yaml = tmp_path / "incomplete.yaml"
+    incomplete_yaml.write_text("""
+backends: []
+engines: []
+# Missing runtime section entirely
+""")
+    
+    with pytest.raises(Exception):  # Pydantic ValidationError
+        load_config(str(incomplete_yaml))

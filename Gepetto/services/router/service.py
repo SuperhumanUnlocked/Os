@@ -10,8 +10,8 @@ FilePath: "Gepetto/services/router/service.py"
 Layer: "Presentation"
 C4_Level: "Container"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Review"
+Status: "Active"
 Summary: >
   FastAPI application for Router service. Initializes configuration,
   registers routes, configures CORS. Entry point for uvicorn.
@@ -35,6 +35,24 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .api import router
 from .config import load_config
+from pathlib import Path
+
+
+# ============================================================================
+# Global Config (loaded once at startup)
+# ============================================================================
+
+_config = None
+
+
+def get_config():
+    """Get loaded configuration (singleton pattern)."""
+    global _config
+    if _config is None:
+        # Try to load from service directory
+        config_path = Path(__file__).parent / "config" / "router.yaml"
+        _config = load_config(str(config_path))
+    return _config
 
 
 # ============================================================================
@@ -48,22 +66,20 @@ def create_app() -> FastAPI:
     Returns:
         Configured FastAPI app instance
     """
-    # TODO: Load configuration
-    # TODO: Create FastAPI app with metadata
-    # TODO: Configure CORS from config.runtime.cors_origins
-    # TODO: Include API router
-    # TODO: Add startup/shutdown events for health probe
+    # Load configuration
+    config = get_config()
     
+    # Create FastAPI app
     app = FastAPI(
         title="Gepetto Router Service",
         description="Platform-independent LLM routing service",
         version="1.0.0-dev",
     )
     
-    # Placeholder CORS (will be config-driven)
+    # Configure CORS from config
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1:8100"],  # TODO: From config
+        allow_origins=config.runtime.cors_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -75,7 +91,16 @@ def create_app() -> FastAPI:
     @app.get("/")
     async def root():
         """Root endpoint for basic health check."""
-        return {"status": "ok", "service": "gepetto-router", "version": "1.0.0-dev"}
+        return {
+            "status": "ok",
+            "service": "gepetto-router",
+            "version": "1.0.0-dev",
+            "config": {
+                "backends": len(config.backends),
+                "engines": len(config.engines),
+                "default_engine": config.runtime.default_engine,
+            }
+        }
     
     return app
 
@@ -94,11 +119,11 @@ app = create_app()
 if __name__ == "__main__":
     import uvicorn
     
-    # TODO: Load config for host/port
+    config = get_config()
     uvicorn.run(
         "Gepetto.services.router.service:app",
-        host="127.0.0.1",
-        port=8000,
+        host=config.runtime.host,
+        port=config.runtime.port,
         reload=True,
-        log_level="info",
+        log_level=config.runtime.log_level,
     )

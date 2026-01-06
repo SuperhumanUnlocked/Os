@@ -23,7 +23,7 @@ DependsOn:
 ---
 """
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl, ConfigDict
 from typing import List, Dict, Optional
 
 
@@ -103,5 +103,4 @@ class RouterConfig(BaseModel):
     engines: List[EngineConfig] = Field(..., description="Engine configurations")
     runtime: RuntimeConfig = Field(..., description="Runtime configuration")
 
-    class Config:
-        extra = "forbid"  # Reject unknown fields for safety
+    model_config = ConfigDict(extra="forbid")  # Reject unknown fields for safety

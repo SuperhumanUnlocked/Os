@@ -10,8 +10,8 @@ FilePath: "Gepetto/services/router/config/loader.py"
 Layer: "Infrastructure"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Review"
+Status: "Active"
 Summary: >
   Configuration loader with precedence: Env > YAML > Default. Handles
   environment variable overrides with JSON parsing for whitelisted keys.
@@ -34,6 +34,7 @@ from .schema import RouterConfig
 
 
 # Whitelisted keys for JSON parsing from environment variables
+# ONLY these keys get JSON parsing - everything else stays literal string
 JSON_PARSE_WHITELIST = {"cors_origins"}
 
 
@@ -56,12 +57,30 @@ def load_config(config_path: str = "router.yaml") -> RouterConfig:
     Raises:
         FileNotFoundError: If config_path doesn't exist
         ValueError: If configuration is invalid
+        yaml.YAMLError: If YAML syntax is invalid
     """
-    # TODO: Implement YAML loading
-    # TODO: Implement environment variable override with precedence
-    # TODO: Implement JSON parsing for whitelisted keys
-    # TODO: Validate with Pydantic schema
-    raise NotImplementedError("Config loader not yet implemented")
+    # Load YAML file
+    config_file = Path(config_path)
+    if not config_file.exists():
+        raise FileNotFoundError(f"Config file not found: {config_path}")
+    
+    with open(config_file, 'r') as f:
+        try:
+            config_dict = yaml.safe_load(f)
+        except yaml.YAMLError as e:
+            raise ValueError(f"Invalid YAML syntax in {config_path}: {e}")
+    
+    if not isinstance(config_dict, dict):
+        raise ValueError(f"Config file must contain a YAML object, got {type(config_dict)}")
+    
+    # Apply environment variable overrides
+    config_dict = _apply_env_overrides(config_dict)
+    
+    # Validate and return with Pydantic
+    try:
+        return RouterConfig(**config_dict)
+    except Exception as e:
+        raise ValueError(f"Invalid configuration: {e}")
 
 
 def _apply_env_overrides(config_dict: Dict[str, Any]) -> Dict[str, Any]:
@@ -71,13 +90,59 @@ def _apply_env_overrides(config_dict: Dict[str, Any]) -> Dict[str, Any]:
     Scans for ROUTER_* environment variables and applies them with precedence.
     JSON parsing only for keys in JSON_PARSE_WHITELIST.
     
+    Environment variable format: ROUTER_<SECTION>_<KEY>
+    Examples:
+    - ROUTER_RUNTIME_PORT=9999 → runtime.port = 9999
+    - ROUTER_RUNTIME_CORS_ORIGINS='["http://example.com"]' → runtime.cors_origins = ["http://example.com"]
+    
     Args:
         config_dict: Base configuration from YAML
     
     Returns:
         Configuration dict with environment overrides applied
     """
-    # TODO: Implement env override logic
-    # TODO: Handle nested keys (e.g., ROUTER_RUNTIME_PORT -> runtime.port)
-    # TODO: JSON parse only whitelisted keys
-    raise NotImplementedError("Environment override not yet implemented")
+    # Scan environment for ROUTER_* variables
+    for env_key, env_value in os.environ.items():
+        if not env_key.startswith("ROUTER_"):
+            continue
+        
+        # Parse env key: ROUTER_SECTION_KEY → section.key
+        parts = env_key[7:].lower().split("_", 1)  # Remove "ROUTER_" prefix
+        
+        if len(parts) != 2:
+            continue  # Invalid format, skip
+        
+        section, key = parts
+        
+        # Ensure section exists in config
+        if section not in config_dict:
+            config_dict[section] = {}
+        
+        # Determine if we should JSON parse this key
+        if key in JSON_PARSE_WHITELIST:
+            # JSON parse for whitelisted keys
+            try:
+                parsed_value = json.loads(env_value)
+                config_dict[section][key] = parsed_value
+            except json.JSONDecodeError:
+                # If JSON parsing fails, treat as literal string (will likely fail validation)
+                config_dict[section][key] = env_value
+        else:
+            # For non-whitelisted keys, try to infer type
+            # Try int first, then float, then bool, then string
+            try:
+                # Try integer
+                config_dict[section][key] = int(env_value)
+            except ValueError:
+                try:
+                    # Try float
+                    config_dict[section][key] = float(env_value)
+                except ValueError:
+                    # Try boolean
+                    if env_value.lower() in ("true", "false"):
+                        config_dict[section][key] = env_value.lower() == "true"
+                    else:
+                        # Default to string
+                        config_dict[section][key] = env_value
+    
+    return config_dict
