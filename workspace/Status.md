@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.24.0  
-**Date:** 2026-01-03  
-**Focus:** Phase 2.6.1 Tranche A **COMPLETE** + Maintenance Fixes
+**Version:** v4.25.0  
+**Date:** 2026-01-06  
+**Focus:** Phase 2.8 Sprint 0 **COMPLETE** - Router vNext Foundation
 
 ---
 
@@ -31,8 +31,8 @@ Gepetto OS besteht aus vier Schichten:
    🟢 Status: Operational (v2.1.0)
 
 3. **Local Intelligence Layer (Spark)**  
-   LLM-Ausführung, Router, UI, direkte Browser-Interaktion  
-   🟢 Status: Stable (Phase 2.3 COMPLETE, Ollama-only)
+   LLM-Ausführung, Router vNext (Phase 2.8), UI, direkte Browser-Interaktion  
+   🟡 Status: Router vNext Sprint 0 COMPLETE (Foundation ready)
 
 4. **System Services (Phase 2.4+)**  
    Access Service (Filesystem), Git Service (VCS)  
@@ -137,7 +137,61 @@ Gepetto OS besteht aus vier Schichten:
 
 ---
 
-### Phase 2.5 — Git Service ✅ SPEC APPROVED (nach 2.6)
+### Phase 2.8 — Router vNext (Platform-Independent) 🟡 IN PROGRESS
+
+**Spec:** `workspace/2.8 Gesamtkonzept Gepetto RouterNext.md` (v1.3)  
+**Component:** `Gepetto.Services.Router`  
+**Branch:** `feature/phase-2.8-router-vnext`  
+**Status:** Sprint 0 COMPLETE (Foundation ready), Sprint 1 in Planning
+
+**Ziel:** Platform-independent LLM routing service - works on Windows (dev) and Linux (Spark deployment).
+
+**Sprint 0 - Foundation ✅ COMPLETE (2026-01-06)**
+
+**Phase 1 - Skeleton:**
+- ✅ Directory structure with V1.4 headers (19 files)
+- ✅ Config schema defined (Backends, Engines, Runtime)
+- ✅ API contracts defined (/models, /health, /chat)
+- ✅ Test structure established
+- ✅ Default router.yaml created
+
+**Phase 2 - Config + API Functional:**
+- ✅ Config Loader implemented (Env > YAML > Default precedence)
+- ✅ JSON parsing for cors_origins (whitelist only)
+- ✅ API routes with correct response shapes
+- ✅ Service boots without traceback
+- ✅ All tests passing (12/12 = 100%)
+- ✅ Smoke test validated (manual + automated)
+
+**Test Results:**
+- Config Loader: 7/7 tests passing
+- API Contracts: 5/5 tests passing
+- Smoke Test: ✅ PASSED (all 3 endpoints functional)
+
+**V1 Constraints (Non-negotiable):**
+- Non-Streaming Only (stream=false)
+- Runtime-Only (no filesystem access)
+- Config-First (no hardcoded endpoints)
+- Ollama Focus (external LLMs are v2)
+
+**Sprint 1 - Core Services (NEXT):**
+- Engine Selection Logic (request.engine → backend routing)
+- Health Probe System (HTTP probes, 5s timeout, 1 retry)
+- Ollama Adapter (/api/generate calls, non-streaming)
+- Real backend communication (not placeholder)
+
+**Sprint 1 DoD:**
+- [ ] Engine Selection with fallback functional
+- [ ] Health Probes running (real HTTP calls)
+- [ ] Ollama Adapter routes real requests
+- [ ] /api/chat delivers real Ollama responses
+- [ ] All tests green (including integration tests)
+
+**Details:** See `Gepetto/services/router/README.md` for complete documentation
+
+---
+
+### Phase 2.5 — Git Service ✅ SPEC APPROVED (nach 2.8)
 
 **Spec:** `workspace/WP-2.5-Git-Service.md` (v0.3.0)  
 **Component:** `Gepetto.Services.Git`
@@ -206,16 +260,24 @@ Gepetto OS besteht aus vier Schichten:
 | 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
 | **2.4** | **Access Service (Filesystem Governance)** | ✅ **COMPLETE + Maintained** |
 | **2.6** | **UI Upgrade + Access Integration** | ✅ **Tranche A COMPLETE** |
-| **2.5** | **Git Service (VCS Governance)** | 🟡 **Spec Approved (after 2.6)** |
+| **2.8** | **Router vNext (Platform-Independent)** | 🟡 **Sprint 0 COMPLETE** |
+| **2.5** | **Git Service (VCS Governance)** | 🟡 **Spec Approved (after 2.8)** |
 | 3 | Epoptis (Observability) | Planned |
 
 ---
 
 ## 7. Next Steps
 
-**Phase 2.6.1 — Tranche A:** ✅ **COMPLETE** (All WPs done, system functional)
+**Phase 2.8 — Router vNext Sprint 0:** ✅ **COMPLETE** (Foundation ready)
 
-**Phase 2.6.2 — Tranche B (NEXT):**
+**Phase 2.8 — Router vNext Sprint 1 (NEXT):**
+1. Engine Selection Logic (core/engine.py)
+2. Health Probe System (core/health.py)
+3. Ollama Adapter (adapters/ollama.py)
+4. Real backend communication
+5. Integration tests
+
+**Phase 2.6.2 — Tranche B (AFTER 2.8):**
 1. Multi-Model Support (Router enhancements)
 2. External LLM Relay (ChatGPT, Claude integration)
 3. MCP Feedback Loop (notify client after approve/reject)
@@ -227,6 +289,16 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 ## 8. Recent Activity
+
+**2026-01-06 — Router vNext Sprint 0 COMPLETE:**
+- Commit: `feat(router): Sprint 0 Phase 2 COMPLETE - Config + API functional`
+- Branch: `feature/phase-2.8-router-vnext`
+- Tests: 12/12 passed (7 config + 5 API contract tests)
+- Smoke Test: ✅ PASSED (all endpoints functional)
+- Impact: Platform-independent router foundation ready
+- Config: Env > YAML > Default precedence working
+- API: Correct response shapes validated (/models returns OBJECT, not array)
+- Next: Sprint 1 - Core Services (Engine Selection + Health Probes + Ollama Adapter)
 
 **2026-01-04 — HTTP Adapter Modularization:**
 - Commit: `refactor(access): complete HTTP adapter split (Steps 2-6)`
@@ -246,4 +318,4 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2026-01-04
+**Last Updated:** 2026-01-06
