@@ -10,16 +10,19 @@ class RouterClient extends GepettoApiClient {
     super('', clientId);  // Empty baseUrl, will be set after router selection
     
     // NOW we can set instance properties (after super() call)
+    // Read router config from GEPETTO_CONFIG (Single Source of Truth)
+    const routerConfig = window.GEPETTO_CONFIG.services.router;
+    
     this.primaryRouter = {
-      name: 'vNext',
-      baseUrl: 'http://127.0.0.1:8000',
-      contract: 'vnext'
+      name: routerConfig.primary.name,
+      baseUrl: routerConfig.primary.baseUrl,
+      contract: routerConfig.primary.contract
     };
     
     this.fallbackRouter = {
-      name: 'Legacy',
-      baseUrl: 'http://spark-509a.local:8000',
-      contract: 'legacy'
+      name: routerConfig.fallback.name,
+      baseUrl: routerConfig.fallback.baseUrl,
+      contract: routerConfig.fallback.contract
     };
     
     this.activeRouter = null;  // Determined at runtime

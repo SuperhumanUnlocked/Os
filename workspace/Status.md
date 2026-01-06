@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.27.0  
+**Version:** v4.28.0  
 **Date:** 2026-01-06  
-**Focus:** Phase 2.8 Sprint 2 **COMPLETE** - Real Chat via Ollama + Full Router Functional
+**Focus:** Phase 2.8 Sprint 3 WP 3.4 **COMPLETE** - Auto Fallback + Health Probe Fixes
 
 ---
 
@@ -142,7 +142,7 @@ Gepetto OS besteht aus vier Schichten:
 **Spec:** `workspace/2.8 Gesamtkonzept Gepetto RouterNext.md` (v1.3)  
 **Component:** `Gepetto.Services.Router`  
 **Branch:** `feature/phase-2.8-router-vnext`  
-**Status:** Sprint 2 COMPLETE - Real Chat via Ollama + Platform Independence Proven
+**Status:** Sprint 3 WP 3.4 COMPLETE - Auto Fallback + Health Probe Fixes
 
 **Ziel:** Platform-independent LLM routing service - works on Windows (dev) and Linux (Spark deployment).
 
@@ -262,11 +262,33 @@ Gepetto OS besteht aus vier Schichten:
 - [x] ✅ Live smoke test passed
 - [x] ✅ Platform independence validated
 
-**Sprint 3 - UI Integration + Deployment (NEXT):**
-- UI config externalization (remove hardcoded endpoints)
-- UI integration testing (chat via Router vNext)
+**Sprint 3 - UI Integration + Auto Fallback ✅ COMPLETE (2026-01-06)**
+
+**WP 3.4 - Router Automatic Fallback:**
+- ✅ UI fallback logic (network error only)
+- ✅ /api/health cached (<100ms), background refresh
+- ✅ Backend criticality: required vs optional
+- ✅ Exponential backoff: 30s → 600s cap
+- ✅ Status aggregation: required backends only
+- ✅ Clean logs: WARNING (optional), ERROR (required)
+- ✅ Config: spark-ollama required, windows-ollama optional
+
+**Implementation:**
+- Core files: config/schema.py, config/router.yaml, core/health.py
+- API: routes.py, models.py (cached health endpoint)
+- UI: router-client.js (fallback logic), main.js (status indicator)
+- Tests: WP-3.4-Test-Guide.md, WP-3.4-Summary.md
+
+**Test Results:**
+- ✅ UI stays on vNext with windows-ollama down
+- ✅ Status: "healthy" (1 required backend up)
+- ✅ No log spam (exponential backoff reduces probe frequency)
+- ✅ Clean observability: WARNING for optional, ERROR for required
+
+**Sprint 4 - Deployment + Cutover (NEXT):**
 - Deployment preparation (systemd, config templates)
 - Cutover planning (legacy → vNext switch)
+- Production validation on Spark
 
 **Details:** See `Gepetto/services/router/README.md` for complete documentation
 
@@ -370,6 +392,18 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 8. Recent Activity
 
+**2026-01-06 — Router vNext Sprint 3 WP 3.4 COMPLETE:**
+- Commit: `feat(router): WP 3.4 complete - auto fallback + health probe fixes`
+- Branch: `feature/phase-2.8-router-vnext`
+- Impact: **Clean Observability + Correct Fallback Logic**
+- Implementation: UI fallback (network error only), cached health (<100ms), backend criticality
+- Config: spark-ollama required, windows-ollama optional
+- Logs: WARNING for optional backends, ERROR for required backends
+- Behavior: Exponential backoff (30s→600s), status aggregation (required backends only)
+- Test Results: UI stable with windows-ollama down, no log spam, clean health status
+- ChatGPT Design: Complete governance-grade observability without noise
+- Next: Sprint 4 - Deployment + Cutover
+
 **2026-01-06 — Router vNext Sprint 2 COMPLETE:**
 - Commit: `feat(router): Sprint 2 complete - real chat via Ollama`
 - Branch: `feature/phase-2.8-router-vnext`
@@ -380,7 +414,6 @@ Gepetto OS besteht aus vier Schichten:
 - Real Completion: deepseek-coder-v2:16b via LAN with token counting
 - Error Handling: Deterministic health invalidation, full 400/503/504 taxonomy
 - Architecture: Async adapter, non-blocking event loop, proper error propagation
-- Next: Sprint 3 - UI Integration + Deployment
 
 **2026-01-04 — HTTP Adapter Modularization:**
 - Commit: `refactor(access): complete HTTP adapter split (Steps 2-6)`
