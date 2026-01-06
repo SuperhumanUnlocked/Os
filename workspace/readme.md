@@ -1,9 +1,6 @@
 # Workspace Coordination Hub
 
 **Purpose:** Central orientation for Gepetto OS development, document roles, and LLM workflow.
-
-**Current Focus:** Phase 2.3 IN PROGRESS (Local LLM UX & Performance)
-
 ---
 
 ## 1️⃣ Document Hierarchy
@@ -14,44 +11,14 @@
 | -------------------------- | -------------------------------------------- |
 | **Status.md**              | Vision, milestones, current progress         |
 | **Spark_Model_Matrix.md**  | Spark model inventory & VRAM budget          |
-| **LOG.md**                 | Session history (chronological)              |
 | **Header_Template.md**     | V1.4 header standard for all files           |
-| **Phase2.3_TechSpec.md**   | Phase 2.3 spec (UX & Performance) - CURRENT  |
 
-### **Reference (Historical)**
-
-| File                        | Status                                    |
-| --------------------------- | ----------------------------------------- |
-| **WP-2.2-Spec.md**          | Phase 2.2 complete (Backend Orchestration)  |
-| **WP5_Master_Design.md**    | WP-5 complete (External LLMs)             |
-| **WP4_Master_Design.md**    | WP-4 complete (Gateway Governance)        |
-
-### **Backlog (Future Phases)**
-
-| File                        | Purpose                                   |
-| --------------------------- | ----------------------------------------- |
-| **Backlog/Epoptis.md**      | Phase 3: Epoptis observability concept    |
-| **Backlog/CORDIS_Status.md**| CORDIS component status                   |
-
-### **Reports**
-
-| File                                    | Purpose                          |
-| --------------------------------------- | -------------------------------- |
-| **docs/design/Phase2_Completion_Report.md** | Phase 2 completion summary   |
 
 ### **Deployment Docs**
 
 | File                          | Purpose                                   |
 | ----------------------------- | ----------------------------------------- |
 | **spark/docs/sglang-reference.md** | SG-Lang validation (parked)          |
-
-### **Outdated (Rebuild After Phase 2.5)**
-
-| File                     | Status                                        |
-| ------------------------ | --------------------------------------------- |
-| **Architecture.md**      | Conceptual; rebuild after Phase 2.5           |
-| **File_Descriptions.md** | Auto-generated; rebuild with Builder          |
-| **docs/architecture/**   | Auto-generated IST models (not current)       |
 
 ---
 
@@ -138,17 +105,16 @@ curl http://127.0.0.1:8000/api/models | jq .
 
 ## 4️⃣ LLM Start Protocol
 
-**Always load:** `Status.md` via MCP `fs-local:read_text_file`
+**Always load:** `Status.md` via MCP 
 
 **Context Loading:**
 1. Project Knowledge (if available in Claude Project)
-2. MCP `fs-local` for missing files
+2. MCP  for missing files
 3. Large files: use `head`/`tail` parameters
 
 **Token Efficiency:**
 - MCP calls: 6-8k token overhead
 - Avoid re-reading same file
-- LOG.md: `tail:50` only
 - Code: targeted `head/tail`, never full files
 - Never use: `bash_tool`, `curl`, duplicate reads
 
@@ -164,7 +130,7 @@ curl http://127.0.0.1:8000/api/models | jq .
 
 ---
 
-## 6️⃣ Architecture Documentation
+## 6️⃣ Architecture Documentation(OUTDATED...Do NOT READ)
 
 **Manual (Conceptual):**
 - `Architecture.md`: Layers, flows, design rationale
@@ -183,9 +149,8 @@ curl http://127.0.0.1:8000/api/models | jq .
 
 **After Each WP:**
 1. Update Status.md (progress, next WP)
-2. Append to LOG.md (session summary)
-3. Git commit + tag (Claude provides commands, Mirko executes)
-4. Optional: DB snapshot (schema changes)
+2. Git commit + tag (Claude provides commands, Mirko executes)
+3. Optional: DB snapshot (schema changes)
 
 **After Spark Changes:**
 1. Edit files in `D:\ai\spark` (Windows)
@@ -193,7 +158,7 @@ curl http://127.0.0.1:8000/api/models | jq .
 3. SSH to Spark, `git pull origin main`
 4. Restart service, test API
 
-**After Major Phases:**
+**After Major Phases:**(OUTDATED...DO nOT USE)
 - Run Builder (`build_structurizr_map.py`)
 - Update Architecture.md
 - Regenerate File_Descriptions.md
@@ -234,14 +199,6 @@ Phase 2.1 services (Router, UI) run directly on DGX Spark:
 
 ---
 
-## 🔟 Open Topics
-
-**Source of truth:** `Status.md → Open / Deferred Topics`
-
-This readme maintains no separate list.
-
----
-
-**Version:** v2.9 (Phase 2.3 Start)  
-**Last Updated:** 2025-12-09  
+**Version:** v3.0 (Phase 2.7 Start)  
+**Last Updated:** 2026-01-05  
 **Maintainer:** Mirko Kubin
