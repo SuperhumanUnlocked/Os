@@ -103,14 +103,14 @@ def test_chat_defaults_stream_false_and_returns_json(client):
     
     Expected:
     - Both return JSON response (not SSE stream)
-    - Response has 'response' key with completion text
+    - Response has 'content' key with completion text
     - HTTP 200 for valid request
     """
     # Test 1: Implicit stream=false (field omitted)
     response = client.post(
         "/api/chat",
         json={
-            "prompt": "Hello world",
+            "messages": [{"role": "user", "content": "Hello world"}],
             "engine": "test-engine"  # Assuming test-engine exists
         }
     )
@@ -118,8 +118,8 @@ def test_chat_defaults_stream_false_and_returns_json(client):
     # Note: This will fail until implementation is done, but that's expected
     # For now we're defining the contract
     
-    # Assert HTTP 200 or 501 (not implemented yet is okay)
-    assert response.status_code in [200, 501], f"Expected 200 or 501, got {response.status_code}"
+    # Assert HTTP 200 or 400 (engine not found is okay for contract test)
+    assert response.status_code in [200, 400], f"Expected 200 or 400, got {response.status_code}"
     
     if response.status_code == 200:
         data = response.json()
@@ -127,9 +127,9 @@ def test_chat_defaults_stream_false_and_returns_json(client):
         # Assert response is object (dict), not SSE stream
         assert isinstance(data, dict), "Response must be JSON object"
         
-        # Assert 'response' key exists with completion
-        assert "response" in data, "Response must have 'response' key"
-        assert isinstance(data["response"], str), "'response' must be string"
+        # Assert 'content' key exists with completion
+        assert "content" in data, "Response must have 'content' key"
+        assert isinstance(data["content"], str), "'content' must be string"
 
 
 def test_chat_explicit_stream_false_returns_json(client):
@@ -137,19 +137,19 @@ def test_chat_explicit_stream_false_returns_json(client):
     response = client.post(
         "/api/chat",
         json={
-            "prompt": "Test prompt",
+            "messages": [{"role": "user", "content": "Test prompt"}],
             "engine": "test-engine",
             "stream": False  # Explicit
         }
     )
     
     # Same assertions as above
-    assert response.status_code in [200, 501]
+    assert response.status_code in [200, 400]
     
     if response.status_code == 200:
         data = response.json()
         assert isinstance(data, dict)
-        assert "response" in data
+        assert "content" in data
 
 
 def test_chat_rejects_stream_true_in_v1(client):
@@ -163,7 +163,7 @@ def test_chat_rejects_stream_true_in_v1(client):
     response = client.post(
         "/api/chat",
         json={
-            "prompt": "Test prompt",
+            "messages": [{"role": "user", "content": "Test prompt"}],
             "stream": True  # Should be rejected
         }
     )

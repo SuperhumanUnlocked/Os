@@ -22,7 +22,13 @@ DependsOn: []
 ---
 """
 
-from .engine import EngineSelector
+from .engine import EngineSelector, EngineNotFoundError, BackendUnhealthyError
 from .health import HealthProbe, HealthProber
 
-__all__ = ["EngineSelector", "HealthProbe", "HealthProber"]
+__all__ = [
+    "EngineSelector",
+    "EngineNotFoundError",
+    "BackendUnhealthyError",
+    "HealthProbe",
+    "HealthProber"
+]

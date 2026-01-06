@@ -19,30 +19,54 @@ backends:
     timeout_sec: 300
 
 engines:
-  # Worker engines (fast interactive work)
+  # === WORKERS (Coding) ===
   - id: local_worker_small
-    display_name: "Worker 7B"
+    display_name: "Worker – DeepSeek Coder 16B"
     backend: spark-ollama
-    model: "qwen2.5-coder:7b"
-    fallback_engine: windows_worker_small
+    model: "deepseek-coder-v2:16b"
+    fallback_engine: local_worker_heavy
     tags: ["coding", "fast", "worker"]
     role: "worker"
 
-  - id: windows_worker_small
-    display_name: "Worker 7B (Windows)"
-    backend: windows-ollama
-    model: "qwen2.5-coder:7b"
-    tags: ["coding", "fast", "worker"]
+  - id: local_worker_heavy
+    display_name: "Worker Heavy – Qwen3 Coder 30B"
+    backend: spark-ollama
+    model: "qwen3-coder:30b"
+    tags: ["coding", "heavy", "worker"]
     role: "worker"
 
-  # Planner engines (heavy strategic work)
-  - id: local_planner_large
-    display_name: "Planner 70B"
+  # === THINKERS (Reasoning) ===
+  - id: local_thinker
+    display_name: "Thinker – DeepSeek R1 32B"
     backend: spark-ollama
-    model: "qwen2.5:72b-instruct-q4_K_M"
-    fallback_engine: local_worker_small
-    tags: ["planning", "strategic", "planner"]
-    role: "planner"
+    model: "deepseek-r1:32b"
+    fallback_engine: local_thinker_qwen
+    tags: ["reasoning", "thinker"]
+    role: "thinker"
+
+  - id: local_thinker_qwen
+    display_name: "Thinker – Qwen 2.5 32B"
+    backend: spark-ollama
+    model: "qwen2.5:32b"
+    tags: ["reasoning", "thinker", "qwen"]
+    role: "thinker"
+
+  - id: local_thinker_heavy
+    display_name: "Thinker Heavy – DeepSeek R1 70B"
+    backend: spark-ollama
+    model: "deepseek-r1:70b"
+    fallback_engine: local_thinker
+    tags: ["reasoning", "thinker", "heavy"]
+    role: "thinker"
+
+  # === ARCHITECT (Heavy Planning) ===
+  - id: local_architect
+    display_name: "Architect – Qwen 2.5 72B"
+    backend: spark-ollama
+    model: "qwen2.5:72b-instruct"
+    fallback_engine: local_thinker_heavy
+    tags: ["architecture", "planning", "heavy"]
+    role: "architect"
 
 runtime:
   host: "127.0.0.1"

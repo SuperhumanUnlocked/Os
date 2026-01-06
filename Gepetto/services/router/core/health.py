@@ -85,6 +85,34 @@ class HealthProber:
         self._cache: dict[str, HealthProbe] = {}
         logger.info(f"HealthProber initialized (cache_ttl={cache_ttl_s}s, timeout={http_timeout_s}s, backoff={retry_backoff_s}s)")
     
+    def force_unhealthy(self, backend_id: str, reason: str, cooldown_s: int = 30) -> None:
+        """
+        Force backend to unhealthy state with cooldown.
+        
+        Used when chat requests fail (timeout/connection error) to ensure
+        failover works immediately without waiting for cache TTL to expire.
+        
+        Args:
+            backend_id: Backend to mark as unhealthy
+            reason: Reason for marking unhealthy (e.g., 'timeout', 'connection_error')
+            cooldown_s: How long to cache unhealthy state (default: 30s)
+        """
+        # Create unhealthy probe with custom last_check to control cooldown
+        # Subtract (cache_ttl - cooldown) to expire after cooldown_s instead of cache_ttl_s
+        age_adjustment = self.cache_ttl_s - cooldown_s
+        forced_last_check = datetime.now(UTC) - timedelta(seconds=age_adjustment)
+        
+        unhealthy_probe = HealthProbe(
+            healthy=False,
+            latency_ms=None,
+            error=f"Forced unhealthy: {reason}",
+            last_check=forced_last_check,
+            checked_via="health_endpoint"
+        )
+        
+        self._cache[backend_id] = unhealthy_probe
+        logger.warning(f"Forced {backend_id} to unhealthy (reason={reason}, cooldown={cooldown_s}s)")
+    
     async def probe_backend(self, backend_id: str, base_url: str, health_endpoint: str) -> HealthProbe:
         """
         Probe backend health with timeout, retry, and caching.

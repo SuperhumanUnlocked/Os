@@ -73,15 +73,24 @@ class HealthResponse(BaseModel):
 # /api/chat Request/Response
 # ============================================================================
 
+class Message(BaseModel):
+    """Single message in chat conversation (OpenAI-style)."""
+    role: str = Field(..., description="Message role (user/assistant/system)")
+    content: str = Field(..., description="Message content")
+
+
 class ChatRequest(BaseModel):
     """
     Request model for /api/chat endpoint.
     
+    CRITICAL: Uses OpenAI-style messages[] format, NOT prompt string!
+    
     V1 Constraints:
     - stream must be false (non-streaming only)
     - engine is optional (falls back to default_engine)
+    - messages[] is converted to prompt internally by OllamaAdapter
     """
-    prompt: str = Field(..., description="User prompt")
+    messages: List[Message] = Field(..., description="Conversation messages (OpenAI-style)")
     engine: Optional[str] = Field(default=None, description="Engine ID to use")
     stream: bool = Field(default=False, description="Stream responses (v1: must be false)")
     temperature: Optional[float] = Field(default=None, description="Temperature override")
@@ -93,11 +102,11 @@ class ChatResponse(BaseModel):
     Response model for /api/chat endpoint (non-streaming).
     
     UI expects:
-    - response: REQUIRED (completion text)
+    - content: REQUIRED (completion text) - CHANGED from 'response' to match OpenAI
     - model: Optional (model identifier)
     - tokens: Optional (token usage stats)
     """
-    response: str = Field(..., description="Model completion")
+    content: str = Field(..., description="Model completion")
     model: Optional[str] = Field(default=None, description="Model identifier")
     engine: Optional[str] = Field(default=None, description="Engine used")
     tokens: Optional[Dict[str, int]] = Field(default=None, description="Token usage")
