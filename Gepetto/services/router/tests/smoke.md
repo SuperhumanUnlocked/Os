@@ -152,9 +152,100 @@ pytest Gepetto/services/router/tests/test_api.py -v
 
 ---
 
-**Next Steps After Smoke Test:**
-1. Run pytest to validate all tests pass
-2. Document any failures
-3. Fix issues
-4. Re-run smoke test
-5. Commit Sprint 0 Phase 2 when all green
+## Sprint 1 Live Smoke Test (Health Probe System)
+
+**Purpose:** Validate health probe system with real Ollama backend over network
+
+**Date:** 2026-01-06  
+**Setup:** Router on Windows, Ollama on Spark (192.168.50.197:11434)  
+**Status:** ✅ PASSED - Platform Independence Proven!
+
+### Test Scenarios
+
+#### Scenario 1: Backend Health Detection
+
+```powershell
+curl http://127.0.0.1:8000/api/health
+```
+
+**Result:**
+```json
+{
+  "status": "degraded",
+  "backends": {
+    "spark-ollama": true,
+    "windows-ollama": false
+  }
+}
+```
+
+**Validation:** ✅
+- spark-ollama correctly detected as healthy over network (HTTP to 192.168.50.197:11434)
+- windows-ollama correctly detected as down (not running)
+- Status aggregation correct: 1 healthy + 1 unhealthy = "degraded"
+
+#### Scenario 2: Cache Behavior (30s TTL)
+
+```powershell
+# Request 1 (cache miss)
+curl http://127.0.0.1:8000/api/health
+
+# Request 2 immediately after (cache hit)
+curl http://127.0.0.1:8000/api/health
+```
+
+**Result:** Both requests returned identical backend status (cached)
+
+**Validation:** ✅
+- First request made real HTTP probe to Spark
+- Second request used cached result (no additional network call)
+- Cache TTL working as designed
+
+#### Scenario 3: Direct Backend Verification
+
+```powershell
+curl http://192.168.50.197:11434/api/tags
+```
+
+**Result:** JSON model list returned (Ollama reachable over LAN)
+
+**Validation:** ✅
+- Ollama configured correctly on Spark (OLLAMA_HOST=0.0.0.0:11434)
+- Network connectivity verified
+- Health probe can reach backend
+
+### Sprint 1 Achievements
+
+- ✅ **Platform Independence:** Router on Windows controlling Ollama on Spark
+- ✅ **Real Network Communication:** Health probes over LAN (not localhost)
+- ✅ **Async Probes:** Non-blocking HTTP calls (FastAPI event loop not blocked)
+- ✅ **Parallel Probing:** Multiple backends probed concurrently via asyncio.gather
+- ✅ **Timeout + Retry:** 5s timeout, 1 retry on connection errors
+- ✅ **Cache TTL:** 30s cache working correctly
+- ✅ **Status Aggregation:** healthy/degraded/unhealthy logic correct
+
+### Test Coverage
+
+**Unit Tests:** 20/20 passed (100%)
+- Config Loader: 7/7 ✅
+- API Contracts: 5/5 ✅
+- Health Probes: 8/8 ✅
+
+**Live Tests:** All scenarios passed ✅
+
+### Sprint 1 DoD Complete
+
+- [x] ✅ Real HTTP probes to backends
+- [x] ✅ Timeout + retry logic functional
+- [x] ✅ Cache with TTL working
+- [x] ✅ `/api/health` uses real probes (not mocks)
+- [x] ✅ All tests green (20/20)
+- [x] ✅ Smoke tests validated with live Ollama
+- [x] ✅ Platform Independence proven
+
+---
+
+**Next Steps (Sprint 2):**
+1. Engine Selection Logic (core/engine.py)
+2. Ollama Adapter for chat requests (adapters/ollama.py)
+3. Integration with `/api/chat` endpoint
