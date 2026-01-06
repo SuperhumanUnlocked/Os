@@ -44,10 +44,6 @@ from .models import (
 router = APIRouter(prefix="/api", tags=["router"])
 
 
-# TODO: Import config getter when implementing functional endpoints
-# from ..service import get_config
-
-
 # ============================================================================
 # /api/models - Engine List
 # ============================================================================
@@ -70,6 +66,9 @@ async def get_models():
           ]
         }
     """
+    # Lazy import to avoid circular dependency
+    # from ..service import get_config
+    
     # TODO: Load real config and check backend health
     # For now, return minimal valid shape for tests
     
@@ -100,6 +99,11 @@ async def get_health():
     UI polls this every 30s to check service availability.
     Returns overall status plus per-backend health.
     
+    V1 Implementation:
+    - Probes all active backends in parallel (asyncio.gather)
+    - Returns per-backend health status (True/False)
+    - Aggregates overall status (healthy/degraded/unhealthy)
+    
     Returns:
         HealthResponse with status and backend health
         
@@ -109,14 +113,53 @@ async def get_health():
           "backends": {"backend_id": true/false}
         }
     """
-    # TODO: Implement real health checks
-    # For now, return healthy status for tests
+    import asyncio
+    
+    # Lazy import to avoid circular dependency
+    from ..service import get_config, get_health_prober
+    
+    config = get_config()
+    prober = get_health_prober()
+    
+    # Collect active backends (status == "active" is not in current schema, so probe all for now)
+    # TODO: Add status field to BackendConfig in future (v2)
+    active_backends = config.backends
+    
+    if not active_backends:
+        return HealthResponse(status="unhealthy", backends={})
+    
+    # Probe all backends in parallel (don't serialize timeouts)
+    probe_tasks = [
+        prober.probe_backend(
+            backend_id=backend.id,
+            base_url=backend.base_url,
+            health_endpoint=backend.health_endpoint
+        )
+        for backend in active_backends
+    ]
+    
+    probe_results = await asyncio.gather(*probe_tasks)
+    
+    # Build response (simplified True/False for UI)
+    backends_health = {
+        backend.id: probe.healthy
+        for backend, probe in zip(active_backends, probe_results)
+    }
+    
+    # Aggregate status
+    healthy_count = sum(1 for h in backends_health.values() if h)
+    total_count = len(backends_health)
+    
+    if healthy_count == total_count:
+        overall_status = "healthy"
+    elif healthy_count > 0:
+        overall_status = "degraded"
+    else:
+        overall_status = "unhealthy"
     
     return HealthResponse(
-        status="healthy",
-        backends={
-            "test-backend": True
-        }
+        status=overall_status,
+        backends=backends_health
     )
 
 

@@ -69,6 +69,20 @@ class EngineConfig(BaseModel):
     role: Optional[str] = Field(default=None, description="Role descriptor")
 
 
+class HealthConfig(BaseModel):
+    """
+    Health probe configuration.
+    
+    Attributes:
+        cache_ttl_s: Cache TTL in seconds for health results
+        http_timeout_s: HTTP timeout for health probes
+        retry_backoff_s: Backoff delay between retries
+    """
+    cache_ttl_s: int = Field(default=30, description="Cache TTL in seconds")
+    http_timeout_s: int = Field(default=5, description="HTTP timeout for probes")
+    retry_backoff_s: int = Field(default=2, description="Retry backoff delay")
+
+
 class RuntimeConfig(BaseModel):
     """
     Runtime configuration for router service.
@@ -102,5 +116,6 @@ class RouterConfig(BaseModel):
     backends: List[BackendConfig] = Field(..., description="Backend configurations")
     engines: List[EngineConfig] = Field(..., description="Engine configurations")
     runtime: RuntimeConfig = Field(..., description="Runtime configuration")
+    health: HealthConfig = Field(default_factory=HealthConfig, description="Health probe configuration")
 
     model_config = ConfigDict(extra="forbid")  # Reject unknown fields for safety

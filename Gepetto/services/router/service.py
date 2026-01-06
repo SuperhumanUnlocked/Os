@@ -35,14 +35,16 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .api import router
 from .config import load_config
+from .core.health import HealthProber
 from pathlib import Path
 
 
 # ============================================================================
-# Global Config (loaded once at startup)
+# Global Config & Health Prober (loaded once at startup)
 # ============================================================================
 
 _config = None
+_health_prober = None
 
 
 def get_config():
@@ -53,6 +55,19 @@ def get_config():
         config_path = Path(__file__).parent / "config" / "router.yaml"
         _config = load_config(str(config_path))
     return _config
+
+
+def get_health_prober() -> HealthProber:
+    """Get health prober instance (singleton pattern)."""
+    global _health_prober
+    if _health_prober is None:
+        config = get_config()
+        _health_prober = HealthProber(
+            cache_ttl_s=config.health.cache_ttl_s,
+            http_timeout_s=config.health.http_timeout_s,
+            retry_backoff_s=config.health.retry_backoff_s
+        )
+    return _health_prober
 
 
 # ============================================================================

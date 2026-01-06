@@ -1,91 +1,185 @@
 """
 ---
 Header_Standard: "V1.4"
-Title: "Backend Health Probe System"
+Title: "Router Health Probe System"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.HealthProbe"
+Component: "Gepetto.Services.Router.Core.Health"
 FilePath: "Gepetto/services/router/core/health.py"
-Layer: "Infrastructure"
+Layer: "Core"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Draft"
 Summary: >
-  Health probe system for backends. Implements v1 timeout/retry policy:
-  5s timeout, 1 retry after 2s delay. Port-check based, no filesystem access.
-DocID: "67890abcdef1234567890a1b2c3d4e5f6"
+  Health probe system for backends. Performs async HTTP probes with timeout,
+  retry logic (1 retry on timeout/connection errors only), and TTL-based caching.
+  Probes are non-blocking (async) to prevent blocking FastAPI event loop.
+DocID: "e5f67890abcdef1234567890a1b3c4d5"
 Visibility: "Visible"
 Calls:
-  - "Gepetto.Services.Router.ConfigSchema"
+  - "httpx.AsyncClient"
 DependsOn:
-  - "pip:httpx@0.25.0"
+  - "pip:httpx@0.27.0"
 ---
 """
 
-import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timedelta, UTC
+from typing import Literal
 import httpx
-from typing import Dict, Optional
-from datetime import datetime, timedelta
-from ..config.schema import BackendConfig
+import asyncio
+import logging
+
+logger = logging.getLogger(__name__)
 
 
+@dataclass
 class HealthProbe:
     """
-    Backend health probe system.
+    Health probe result for a backend.
     
-    V1 Timeout & Retry Policy:
-    - Health probe timeout: 5s
-    - Health retry: 1 retry after 2s delay
-    - No retry on successful probe
+    Attributes:
+        healthy: True if backend responded with HTTP 200
+        latency_ms: Round-trip latency in milliseconds (None if probe failed)
+        error: Error message if probe failed (None if healthy)
+        last_check: Timestamp when probe was performed
+        checked_via: Method used for health check (always 'health_endpoint' in v1)
+    """
+    healthy: bool
+    latency_ms: int | None
+    error: str | None
+    last_check: datetime
+    checked_via: Literal["health_endpoint", "tags_endpoint", "tcp_connect"]
+
+
+class HealthProber:
+    """
+    Performs health probes on backends with caching.
     
-    Health cache TTL follows backend.health_interval_sec.
+    Probe behavior:
+    - Timeout: Configurable (default 5s)
+    - Retry: 1 retry on timeout/connection errors only
+    - Backoff: Configurable delay between retries (default 2s)
+    - Cache: TTL-based caching to avoid hammering backends
+    - HTTP 200: healthy=True
+    - HTTP 4xx/5xx: healthy=False, NO retry
+    - Timeout/Connection Error: healthy=False, 1 retry
+    
+    All operations are async to prevent blocking FastAPI event loop.
     """
     
-    def __init__(self):
-        """Initialize health probe system."""
-        self._health_cache: Dict[str, tuple[bool, datetime]] = {}
-        self._probe_timeout = 5.0  # seconds
-        self._probe_retry_delay = 2.0  # seconds
-        self._max_retries = 1
-    
-    async def is_healthy(self, backend: BackendConfig) -> bool:
+    def __init__(self, cache_ttl_s: int, http_timeout_s: int, retry_backoff_s: int):
         """
-        Check if backend is healthy (with caching).
+        Initialize health prober.
         
         Args:
-            backend: BackendConfig to check
-        
-        Returns:
-            True if backend is healthy, False otherwise
+            cache_ttl_s: Cache TTL in seconds
+            http_timeout_s: HTTP timeout for probes
+            retry_backoff_s: Backoff delay between retries
         """
-        # TODO: Implement cache check (TTL = backend.health_interval_sec)
-        # TODO: Implement HTTP probe to backend.base_url + backend.health_endpoint
-        # TODO: Implement retry logic (1 retry after 2s)
-        # TODO: Update cache on success/failure
-        raise NotImplementedError("Health probe not yet implemented")
+        self.cache_ttl_s = cache_ttl_s
+        self.http_timeout_s = http_timeout_s
+        self.retry_backoff_s = retry_backoff_s
+        self._cache: dict[str, HealthProbe] = {}
+        logger.info(f"HealthProber initialized (cache_ttl={cache_ttl_s}s, timeout={http_timeout_s}s, backoff={retry_backoff_s}s)")
     
-    async def _probe_backend(self, backend: BackendConfig) -> bool:
+    async def probe_backend(self, backend_id: str, base_url: str, health_endpoint: str) -> HealthProbe:
         """
-        Perform actual HTTP health probe.
+        Probe backend health with timeout, retry, and caching.
         
         Args:
-            backend: BackendConfig to probe
+            backend_id: Unique backend identifier (for cache key)
+            base_url: Backend base URL (e.g., 'http://192.168.50.197:11434')
+            health_endpoint: Health check path (e.g., '/api/tags')
         
         Returns:
-            True if probe successful (HTTP 200), False otherwise
+            HealthProbe with result
         """
-        # TODO: Implement HTTP GET to health_endpoint
-        # TODO: Handle timeout (5s)
-        # TODO: Return True on 200, False on any error
-        raise NotImplementedError("Backend probe not yet implemented")
+        # Check cache
+        if backend_id in self._cache:
+            cached = self._cache[backend_id]
+            age = (datetime.now(UTC) - cached.last_check).total_seconds()
+            if age < self.cache_ttl_s:
+                logger.debug(f"Using cached health for {backend_id} (age={age:.1f}s)")
+                return cached
+        
+        # Perform probe
+        logger.debug(f"Probing {backend_id} at {base_url}{health_endpoint}")
+        result = await self._do_probe(base_url, health_endpoint)
+        
+        # Cache result
+        self._cache[backend_id] = result
+        logger.info(f"Health probe {backend_id}: healthy={result.healthy}, latency={result.latency_ms}ms, error={result.error}")
+        return result
     
-    def invalidate_cache(self, backend_id: str):
-        """Invalidate health cache for specific backend."""
-        if backend_id in self._health_cache:
-            del self._health_cache[backend_id]
-    
-    def clear_cache(self):
-        """Clear entire health cache."""
-        self._health_cache.clear()
+    async def _do_probe(self, base_url: str, health_endpoint: str) -> HealthProbe:
+        """
+        Actual HTTP probe with timeout and retry logic.
+        
+        Retry policy:
+        - Timeout/ConnectionError: 1 retry after backoff
+        - HTTP 4xx/5xx: NO retry (backend responded)
+        
+        Args:
+            base_url: Backend base URL
+            health_endpoint: Health check path
+        
+        Returns:
+            HealthProbe with result
+        """
+        url = f"{base_url}{health_endpoint}"
+        
+        async with httpx.AsyncClient() as client:
+            for attempt in [1, 2]:  # Initial + 1 retry
+                try:
+                    start = datetime.now(UTC)
+                    response = await client.get(url, timeout=self.http_timeout_s)
+                    latency_ms = int((datetime.now(UTC) - start).total_seconds() * 1000)
+                    
+                    if response.status_code == 200:
+                        return HealthProbe(
+                            healthy=True,
+                            latency_ms=latency_ms,
+                            error=None,
+                            last_check=datetime.now(UTC),
+                            checked_via="health_endpoint"
+                        )
+                    else:
+                        # HTTP error (4xx/5xx) → no retry
+                        logger.warning(f"Health probe failed: HTTP {response.status_code}")
+                        return HealthProbe(
+                            healthy=False,
+                            latency_ms=None,
+                            error=f"HTTP {response.status_code}",
+                            last_check=datetime.now(UTC),
+                            checked_via="health_endpoint"
+                        )
+                
+                except (httpx.TimeoutException, httpx.ConnectError) as e:
+                    # Retry only for timeout/connection errors
+                    if attempt == 1:
+                        logger.warning(f"Probe attempt {attempt} failed: {e}, retrying in {self.retry_backoff_s}s")
+                        await asyncio.sleep(self.retry_backoff_s)
+                        continue
+                    else:
+                        # Retry exhausted
+                        error_msg = f"Connection timeout after {self.http_timeout_s}s" if isinstance(e, httpx.TimeoutException) else str(e).lower()
+                        logger.error(f"Health probe failed after retry: {error_msg}")
+                        return HealthProbe(
+                            healthy=False,
+                            latency_ms=None,
+                            error=error_msg,
+                            last_check=datetime.now(UTC),
+                            checked_via="health_endpoint"
+                        )
+        
+        # Should never reach here, but satisfy type checker
+        return HealthProbe(
+            healthy=False,
+            latency_ms=None,
+            error="Unknown error",
+            last_check=datetime.now(UTC),
+            checked_via="health_endpoint"
+        )

@@ -23,6 +23,6 @@ DependsOn: []
 """
 
 from .engine import EngineSelector
-from .health import HealthProbe
+from .health import HealthProbe, HealthProber
 
-__all__ = ["EngineSelector", "HealthProbe"]
+__all__ = ["EngineSelector", "HealthProbe", "HealthProber"]

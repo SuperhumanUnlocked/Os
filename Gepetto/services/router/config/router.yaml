@@ -51,3 +51,8 @@ runtime:
   cors_origins:
     - "http://127.0.0.1:8100"  # Access Service UI
   log_level: "info"
+
+health:
+  cache_ttl_s: 30       # Cache health results for 30 seconds
+  http_timeout_s: 5     # Timeout for health probes
+  retry_backoff_s: 2    # Delay between retries
