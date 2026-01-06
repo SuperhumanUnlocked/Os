@@ -1,0 +1,53 @@
+# Gepetto Router Configuration v1.0
+# Platform-independent routing for local and external LLM engines
+
+backends:
+  # Example: Local Ollama on DGX Spark (ARM64)
+  - id: spark-ollama
+    type: ollama
+    base_url: "http://192.168.50.197:11434"
+    health_endpoint: "/api/tags"
+    health_interval_sec: 30
+    timeout_sec: 300
+
+  # Example: Local Ollama on Windows PC (x86)
+  - id: windows-ollama
+    type: ollama
+    base_url: "http://127.0.0.1:11434"
+    health_endpoint: "/api/tags"
+    health_interval_sec: 30
+    timeout_sec: 300
+
+engines:
+  # Worker engines (fast interactive work)
+  - id: local_worker_small
+    display_name: "Worker 7B"
+    backend: spark-ollama
+    model: "qwen2.5-coder:7b"
+    fallback_engine: windows_worker_small
+    tags: ["coding", "fast", "worker"]
+    role: "worker"
+
+  - id: windows_worker_small
+    display_name: "Worker 7B (Windows)"
+    backend: windows-ollama
+    model: "qwen2.5-coder:7b"
+    tags: ["coding", "fast", "worker"]
+    role: "worker"
+
+  # Planner engines (heavy strategic work)
+  - id: local_planner_large
+    display_name: "Planner 70B"
+    backend: spark-ollama
+    model: "qwen2.5:72b-instruct-q4_K_M"
+    fallback_engine: local_worker_small
+    tags: ["planning", "strategic", "planner"]
+    role: "planner"
+
+runtime:
+  host: "127.0.0.1"
+  port: 8000
+  default_engine: "local_worker_small"
+  cors_origins:
+    - "http://127.0.0.1:8100"  # Access Service UI
+  log_level: "info"

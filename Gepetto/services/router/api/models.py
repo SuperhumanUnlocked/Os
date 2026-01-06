@@ -1,0 +1,123 @@
+"""
+---
+Header_Standard: "V1.4"
+Title: "Router API Models"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.Services.Router.APIModels"
+FilePath: "Gepetto/services/router/api/models.py"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "2 - Draft"
+Status: "Draft"
+Summary: >
+  Pydantic models for Router API requests/responses. Defines /api/models,
+  /api/health, /api/chat schemas with UI compatibility.
+DocID: "0abcdef1234567890a1b2c3d4e5f67890"
+Visibility: "Visible"
+Calls: []
+DependsOn:
+  - "pip:pydantic@2.5.0"
+---
+"""
+
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+
+
+# ============================================================================
+# /api/models Response
+# ============================================================================
+
+class EngineInfo(BaseModel):
+    """
+    Engine information for /api/models response.
+    
+    UI expects:
+    - id: REQUIRED (engine identifier)
+    - display_name: Optional (human-readable name)
+    - available: Optional (for disabled state)
+    - backend: Optional (backend identifier)
+    - model: Optional (model name on backend)
+    - role: Optional (worker/planner)
+    - tags: Optional (for filtering/grouping)
+    """
+    id: str = Field(..., description="Unique engine identifier")
+    display_name: str = Field(..., description="Human-readable name")
+    primary: bool = Field(default=False, description="Primary engine flag for UI")
+    available: bool = Field(default=True, description="Availability status")
+    backend: Optional[str] = Field(default=None, description="Backend identifier")
+    model: Optional[str] = Field(default=None, description="Model name")
+    role: Optional[str] = Field(default=None, description="Role descriptor")
+    tags: List[str] = Field(default_factory=list, description="Tags for filtering")
+
+
+class ModelsResponse(BaseModel):
+    """Response model for /api/models endpoint."""
+    engines: List[EngineInfo] = Field(..., description="List of available engines")
+
+
+# ============================================================================
+# /api/health Response
+# ============================================================================
+
+class HealthResponse(BaseModel):
+    """Response model for /api/health endpoint."""
+    status: str = Field(..., description="Service status (healthy/unhealthy)")
+    backends: Dict[str, bool] = Field(default_factory=dict, description="Backend health status")
+
+
+# ============================================================================
+# /api/chat Request/Response
+# ============================================================================
+
+class ChatRequest(BaseModel):
+    """
+    Request model for /api/chat endpoint.
+    
+    V1 Constraints:
+    - stream must be false (non-streaming only)
+    - engine is optional (falls back to default_engine)
+    """
+    prompt: str = Field(..., description="User prompt")
+    engine: Optional[str] = Field(default=None, description="Engine ID to use")
+    stream: bool = Field(default=False, description="Stream responses (v1: must be false)")
+    temperature: Optional[float] = Field(default=None, description="Temperature override")
+    max_tokens: Optional[int] = Field(default=None, description="Max tokens override")
+
+
+class ChatResponse(BaseModel):
+    """
+    Response model for /api/chat endpoint (non-streaming).
+    
+    UI expects:
+    - response: REQUIRED (completion text)
+    - model: Optional (model identifier)
+    - tokens: Optional (token usage stats)
+    """
+    response: str = Field(..., description="Model completion")
+    model: Optional[str] = Field(default=None, description="Model identifier")
+    engine: Optional[str] = Field(default=None, description="Engine used")
+    tokens: Optional[Dict[str, int]] = Field(default=None, description="Token usage")
+
+
+# ============================================================================
+# Error Response
+# ============================================================================
+
+class ErrorResponse(BaseModel):
+    """
+    Standard error response format.
+    
+    V1 Error Codes:
+    - ENGINE_NOT_FOUND: Requested engine doesn't exist
+    - BACKEND_UNHEALTHY: Backend is unhealthy with no fallback
+    - TIMEOUT: Request exceeded timeout
+    - INVALID_REQUEST: Malformed request
+    """
+    status: str = Field(default="error", description="Status indicator")
+    error: str = Field(..., description="Human-readable error message")
+    code: str = Field(..., description="Machine-readable error code")
+    details: Dict[str, Any] = Field(default_factory=dict, description="Additional context")

@@ -1,0 +1,25 @@
+# Test Configuration for Router Service
+# Used by pytest fixtures, minimal viable config
+
+backends:
+  - id: test-backend
+    type: ollama
+    base_url: "http://127.0.0.1:11434"
+    health_endpoint: "/api/tags"
+    health_interval_sec: 30
+    timeout_sec: 300
+
+engines:
+  - id: test-engine
+    display_name: "Test Engine 7B"
+    backend: test-backend
+    model: "test-model:7b"
+    tags: ["test"]
+
+runtime:
+  host: "127.0.0.1"
+  port: 8000
+  default_engine: "test-engine"
+  cors_origins:
+    - "http://127.0.0.1:8100"
+  log_level: "debug"
