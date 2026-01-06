@@ -1,5 +1,6 @@
 // Gepetto/system/ui/js/main.js
 // Bootstrap - Initialize ServiceHub, register panels, start global status polling
+// Phase 2.8 Sprint 3 - WP 3.4: Router fallback UI indicator
 
 (function() {
   'use strict';
@@ -41,6 +42,46 @@
   // Track last status (for logging only on change)
   let lastRouterStatus = null;
   let lastAccessStatus = null;
+  let lastActiveRouterName = null;
+  
+  /**
+   * Update Router status indicator with active router info
+   * Shows: "vNext 🟢" (primary), "Legacy (Fallback) 🟡" (fallback), "vNext (Pinned)" (manual override)
+   */
+  function updateRouterStatusIndicator(routerClient, isOnline) {
+    const routerText = document.getElementById('router-text');
+    const routerDot = document.getElementById('router-status');
+    
+    if (!isOnline) {
+      routerText.textContent = 'Router';
+      routerDot.className = 'status-dot offline';
+      return;
+    }
+    
+    const activeRouter = routerClient.getActiveRouter();
+    if (activeRouter) {
+      let displayText = activeRouter.name;
+      
+      // Add emoji indicators
+      if (activeRouter.name.includes('vNext') && !activeRouter.name.includes('Pinned')) {
+        displayText += ' 🟢';  // Primary active
+      } else if (activeRouter.name.includes('Legacy') && activeRouter.name.includes('Fallback')) {
+        displayText += ' 🟡';  // Fallback active
+      }
+      
+      routerText.textContent = displayText;
+      
+      // Log router change
+      if (lastActiveRouterName !== activeRouter.name) {
+        console.log(`[GlobalStatus] Active router: ${activeRouter.name} (${activeRouter.contract})`);
+        lastActiveRouterName = activeRouter.name;
+      }
+    } else {
+      routerText.textContent = 'Router';
+    }
+    
+    routerDot.className = 'status-dot online';
+  }
   
   /**
    * Update Router and Access health status (30s interval)
@@ -54,13 +95,22 @@
     
     // Router Health
     try {
-      const routerHealth = await ServiceRegistry.routerHealth();
       const routerClient = new RouterClient();
+      const routerHealth = await ServiceRegistry.routerHealth();
       const modelsData = await routerClient.listModels();
       const availableCount = (modelsData.engines || []).filter(e => e.available).length;
       
-      routerDot.className = 'status-dot online';
-      routerText.textContent = `Router (${availableCount})`;
+      // Update status indicator with active router info
+      updateRouterStatusIndicator(routerClient, true);
+      
+      // Append model count to text
+      const activeRouter = routerClient.getActiveRouter();
+      if (activeRouter) {
+        let currentText = routerText.textContent;
+        routerText.textContent = `${currentText} (${availableCount})`;
+      } else {
+        routerText.textContent = `Router (${availableCount})`;
+      }
       
       // Log only on status change
       if (lastRouterStatus !== 'online') {
@@ -139,6 +189,13 @@
       // No log here - already logged in updateHealthStatus
     }
   }
+  
+  // Register router switch handler (called by RouterClient when failover occurs)
+  window.onRouterSwitch = function(newRouter) {
+    console.warn(`[GlobalStatus] Router switched to: ${newRouter.name}`);
+    lastActiveRouterName = null;  // Force indicator update
+    updateHealthStatus();  // Immediately update UI
+  };
   
   // Start polling intervals
   setInterval(updateHealthStatus, 30000);  // Health: 30s

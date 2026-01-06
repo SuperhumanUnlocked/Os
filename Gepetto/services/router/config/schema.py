@@ -38,6 +38,8 @@ class BackendConfig(BaseModel):
         health_endpoint: Health check path (default: '/api/tags' for Ollama)
         health_interval_sec: Health probe interval in seconds
         timeout_sec: Request timeout in seconds
+        required: Whether this backend is required for healthy status (default: True)
+                  Set to False for optional/future backends to suppress error logs
     """
     id: str = Field(..., description="Unique backend identifier")
     type: str = Field(..., description="Backend type (ollama, openai, anthropic)")
@@ -45,6 +47,7 @@ class BackendConfig(BaseModel):
     health_endpoint: str = Field(default="/api/tags", description="Health check endpoint")
     health_interval_sec: int = Field(default=30, description="Health probe interval")
     timeout_sec: int = Field(default=300, description="Request timeout")
+    required: bool = Field(default=True, description="Required for healthy status (False = optional)")
 
 
 class EngineConfig(BaseModel):
@@ -56,6 +59,10 @@ class EngineConfig(BaseModel):
         display_name: Human-readable name for UI
         backend: Backend ID to route to
         model: Model name on backend (e.g., 'qwen2.5-coder:7b')
+        primary: Whether this is a primary/preferred engine for UI
+        enabled: Whether this engine is enabled (default: True)
+        max_context: Maximum context window size
+        description: Optional description text
         fallback_engine: Optional fallback engine if backend unhealthy
         tags: Optional tags for filtering/grouping
         role: Optional role descriptor (e.g., 'worker', 'planner')
@@ -64,6 +71,10 @@ class EngineConfig(BaseModel):
     display_name: str = Field(..., description="Human-readable name")
     backend: str = Field(..., description="Backend ID to route to")
     model: str = Field(..., description="Model name on backend")
+    primary: bool = Field(default=False, description="Primary/preferred engine flag")
+    enabled: bool = Field(default=True, description="Engine enabled status")
+    max_context: Optional[int] = Field(default=None, description="Max context window")
+    description: Optional[str] = Field(default=None, description="Engine description")
     fallback_engine: Optional[str] = Field(default=None, description="Fallback engine ID")
     tags: List[str] = Field(default_factory=list, description="Tags for filtering")
     role: Optional[str] = Field(default=None, description="Role descriptor")

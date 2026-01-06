@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.26.0  
+**Version:** v4.27.0  
 **Date:** 2026-01-06  
-**Focus:** Phase 2.8 Sprint 1 **COMPLETE** - Health Probe System + Platform Independence Proven
+**Focus:** Phase 2.8 Sprint 2 **COMPLETE** - Real Chat via Ollama + Full Router Functional
 
 ---
 
@@ -137,16 +137,16 @@ Gepetto OS besteht aus vier Schichten:
 
 ---
 
-### Phase 2.8 — Router vNext (Platform-Independent) 🟡 IN PROGRESS
+### Phase 2.8 — Router vNext (Platform-Independent) 🟢 Sprint 2 COMPLETE
 
 **Spec:** `workspace/2.8 Gesamtkonzept Gepetto RouterNext.md` (v1.3)  
 **Component:** `Gepetto.Services.Router`  
 **Branch:** `feature/phase-2.8-router-vnext`  
-**Status:** Sprint 1 COMPLETE (Health Probes functional), Sprint 2 in Planning
+**Status:** Sprint 2 COMPLETE - Real Chat via Ollama + Platform Independence Proven
 
 **Ziel:** Platform-independent LLM routing service - works on Windows (dev) and Linux (Spark deployment).
 
-**Sprint 0 - Foundation ✅ COMPLETE (2026-01-06)**
+**Sprint 0 - Foundation ✅ COMPLETE (2026-01-06)****
 
 **Phase 1 - Skeleton:**
 - ✅ Directory structure with V1.4 headers (19 files)
@@ -213,11 +213,60 @@ Gepetto OS besteht aus vier Schichten:
 - [x] ✅ Smoke tests validated with live Ollama
 - [x] ✅ Platform Independence proven
 
-**Sprint 2 - Engine Selection + Ollama Adapter (NEXT):**
-- Engine Selection Logic (request.engine → backend routing + fallback)
-- Ollama Adapter (/api/generate calls, non-streaming)
-- Integration with /api/chat endpoint
-- Real chat completion functionality
+**Sprint 2 - Engine Selection + Ollama Adapter ✅ COMPLETE (2026-01-06)**
+
+**Implementation:**
+- ✅ Engine selection with health-based failover
+- ✅ Async Ollama adapter with messages[] API
+- ✅ Integration /api/chat with real backend calls
+- ✅ Deterministic health invalidation on failure
+- ✅ Full error taxonomy (400/503/504)
+- ✅ 42/42 tests passing
+- ✅ Smoke-tested with live Spark Ollama
+
+**Platform Independence Proven:**
+- Router on Windows (x86) controlling Ollama on Spark (ARM64)
+- Real completion: deepseek-coder-v2:16b via LAN
+- Token counting functional (prompt + completion tokens)
+- Health-based failover working (backend failure → fallback_engine)
+
+**Technical Details:**
+- Ollama adapter uses /api/chat endpoint with messages[] format
+- Async HTTP calls via httpx (non-blocking)
+- Engine selection: request.engine → backend lookup → failover chain
+- Health invalidation: Backend failure immediately marks as unhealthy
+- Error handling: Timeout (504), Backend Down (503), Invalid Request (400)
+
+**Test Results:**
+- Config Loader: 7/7 ✅
+- API Contracts: 5/5 ✅
+- Health Probes: 8/8 ✅
+- Engine Selection: 10/10 ✅
+- Ollama Adapter: 12/12 ✅
+- Total: 42/42 (100% coverage)
+
+**Live Smoke Test:**
+- ✅ Real chat completion with deepseek-coder-v2:16b
+- ✅ Token counting accurate (prompt/completion/total)
+- ✅ Failover chain functional
+- ✅ Health invalidation on backend failure
+- ✅ Error responses correct (400/503/504)
+
+**Sprint 2 DoD Complete:**
+- [x] ✅ Engine selection logic with fallback chain
+- [x] ✅ Ollama adapter with real /api/chat calls
+- [x] ✅ /api/chat endpoint delivers real completions
+- [x] ✅ Health invalidation on backend failure
+- [x] ✅ All error codes implemented (400/503/504)
+- [x] ✅ All tests green (42/42)
+- [x] ✅ Live smoke test passed
+- [x] ✅ Platform independence validated
+
+**Sprint 3 - UI Integration + Deployment (NEXT):**
+- UI config externalization (remove hardcoded endpoints)
+- UI integration testing (chat via Router vNext)
+- Deployment preparation (systemd, config templates)
+- Cutover planning (legacy → vNext switch)
 
 **Details:** See `Gepetto/services/router/README.md` for complete documentation
 
@@ -292,7 +341,7 @@ Gepetto OS besteht aus vier Schichten:
 | 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
 | **2.4** | **Access Service (Filesystem Governance)** | ✅ **COMPLETE + Maintained** |
 | **2.6** | **UI Upgrade + Access Integration** | ✅ **Tranche A COMPLETE** |
-| **2.8** | **Router vNext (Platform-Independent)** | 🟡 **Sprint 1 COMPLETE** |
+| **2.8** | **Router vNext (Platform-Independent)** | 🟡 **Sprint 2 COMPLETE** |
 | **2.5** | **Git Service (VCS Governance)** | 🟡 **Spec Approved (after 2.8)** |
 | 3 | Epoptis (Observability) | Planned |
 
@@ -300,13 +349,13 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 7. Next Steps
 
-**Phase 2.8 — Router vNext Sprint 1:** ✅ **COMPLETE** (Health Probes + Platform Independence)
+**Phase 2.8 — Router vNext Sprint 2:** ✅ **COMPLETE** (Real Chat + Platform Independence)
 
-**Phase 2.8 — Router vNext Sprint 2 (NEXT):**
-1. Engine Selection Logic (core/engine.py) - request.engine → backend routing + fallback
-2. Ollama Adapter (adapters/ollama.py) - /api/generate calls, non-streaming
-3. Integration with /api/chat endpoint - real completions (not placeholder)
-4. End-to-end chat workflow tests
+**Phase 2.8 — Router vNext Sprint 3 (NEXT):**
+1. UI config externalization - remove hardcoded Router URL from config.js
+2. UI integration testing - validate chat workflow via Router vNext
+3. Deployment preparation - systemd unit, config templates, env examples
+4. Cutover planning - legacy Router → Router vNext switch strategy
 
 **Phase 2.6.2 — Tranche B (AFTER 2.8):**
 1. Multi-Model Support (Router enhancements)
@@ -321,17 +370,17 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 8. Recent Activity
 
-**2026-01-06 — Router vNext Sprint 1 COMPLETE:**
-- Commit: `feat(router): Sprint 1 Health Probe System complete`
+**2026-01-06 — Router vNext Sprint 2 COMPLETE:**
+- Commit: `feat(router): Sprint 2 complete - real chat via Ollama`
 - Branch: `feature/phase-2.8-router-vnext`
-- Tests: 20/20 passed (100% - 7 config + 5 API + 8 health)
-- Smoke Test: ✅ PASSED (live Ollama on Spark via network)
-- Impact: **Platform Independence PROVEN** - Router on Windows controls Spark Ollama
-- Implementation: Async probes, timeout/retry, TTL cache, parallel gathering
-- Network: Health probes work over LAN (192.168.50.197:11434)
-- Python 3.14: datetime.now(UTC) instead of deprecated utcnow()
-- Architecture: Lazy imports prevent circular dependencies
-- Next: Sprint 2 - Engine Selection + Ollama Adapter + Real Chat
+- Tests: 42/42 passed (100% - config + API + health + engine + ollama)
+- Smoke Test: ✅ PASSED (real chat with deepseek-coder-v2:16b via LAN)
+- Impact: **Platform Independence PROVEN** - Router on Windows, Ollama on Spark (ARM64)
+- Implementation: Engine selection, Ollama adapter, health-based failover, error taxonomy
+- Real Completion: deepseek-coder-v2:16b via LAN with token counting
+- Error Handling: Deterministic health invalidation, full 400/503/504 taxonomy
+- Architecture: Async adapter, non-blocking event loop, proper error propagation
+- Next: Sprint 3 - UI Integration + Deployment
 
 **2026-01-04 — HTTP Adapter Modularization:**
 - Commit: `refactor(access): complete HTTP adapter split (Steps 2-6)`

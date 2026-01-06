@@ -2,71 +2,102 @@
 # Platform-independent routing for local and external LLM engines
 
 backends:
-  # Example: Local Ollama on DGX Spark (ARM64)
+  # Local Ollama on DGX Spark (ARM64) - REQUIRED
   - id: spark-ollama
     type: ollama
     base_url: "http://192.168.50.197:11434"
     health_endpoint: "/api/tags"
     health_interval_sec: 30
     timeout_sec: 300
+    required: true  # Required for healthy status
 
-  # Example: Local Ollama on Windows PC (x86)
+  # Local Ollama on Windows PC (x86) - OPTIONAL (not yet installed)
   - id: windows-ollama
     type: ollama
     base_url: "http://127.0.0.1:11434"
     health_endpoint: "/api/tags"
     health_interval_sec: 30
     timeout_sec: 300
+    required: false  # Optional backend, suppresses error logs
 
 engines:
-  # === WORKERS (Coding) ===
+  # === PRIMARY MODELS (Fast/Preferred) ===
+  
+  # Workers (Coding)
   - id: local_worker_small
-    display_name: "Worker – DeepSeek Coder 16B"
+    display_name: "Worker - DeepSeek Coder 16B"
     backend: spark-ollama
     model: "deepseek-coder-v2:16b"
+    primary: true
+    max_context: 16384
+    description: "Fast coding assistant for quick tasks"
     fallback_engine: local_worker_heavy
-    tags: ["coding", "fast", "worker"]
+    tags: ["coding", "worker", "fast"]
     role: "worker"
+    enabled: true
 
   - id: local_worker_heavy
-    display_name: "Worker Heavy – Qwen3 Coder 30B"
+    display_name: "Worker Heavy - Qwen3 Coder 30B"
     backend: spark-ollama
     model: "qwen3-coder:30b"
-    tags: ["coding", "heavy", "worker"]
+    primary: true
+    max_context: 32768
+    description: "Heavy coding assistant for complex refactoring"
+    tags: ["coding", "worker", "heavy"]
     role: "worker"
+    enabled: true
 
-  # === THINKERS (Reasoning) ===
+  # Thinker (Fast variant)
+  - id: local_thinker_qwen
+    display_name: "Thinker - Qwen 2.5 32B"
+    backend: spark-ollama
+    model: "qwen2.5:32b"
+    primary: true
+    max_context: 32768
+    description: "Qwen 2.5 32B - Fast reasoning model"
+    tags: ["reasoning", "thinker", "qwen"]
+    role: "thinker"
+    enabled: true
+
+  # Architect
+  - id: local_architect
+    display_name: "Architect - Qwen 2.5 72B"
+    backend: spark-ollama
+    model: "qwen2.5:72b-instruct"
+    primary: true
+    max_context: 32768
+    description: "Qwen 2.5 72B - Heavy architect/planning tasks"
+    fallback_engine: local_thinker_heavy
+    tags: ["architecture", "reasoning", "heavy", "architect"]
+    role: "architect"
+    enabled: true
+
+  # === OTHER MODELS (Slow/Fallback) ===
+  
+  # Thinker (Slow variants)
   - id: local_thinker
-    display_name: "Thinker – DeepSeek R1 32B"
+    display_name: "Thinker - DeepSeek R1 32B"
     backend: spark-ollama
     model: "deepseek-r1:32b"
+    primary: false
+    max_context: 32768
+    description: "Reasoning model for architecture & design (2.3x slower than Qwen)"
     fallback_engine: local_thinker_qwen
     tags: ["reasoning", "thinker"]
     role: "thinker"
-
-  - id: local_thinker_qwen
-    display_name: "Thinker – Qwen 2.5 32B"
-    backend: spark-ollama
-    model: "qwen2.5:32b"
-    tags: ["reasoning", "thinker", "qwen"]
-    role: "thinker"
+    enabled: true
 
   - id: local_thinker_heavy
-    display_name: "Thinker Heavy – DeepSeek R1 70B"
+    display_name: "Thinker Heavy - DeepSeek R1 70B"
     backend: spark-ollama
     model: "deepseek-r1:70b"
+    primary: false
+    max_context: 32768
+    description: "Heavy reasoning for complex problems (slow, timeout-prone)"
     fallback_engine: local_thinker
     tags: ["reasoning", "thinker", "heavy"]
     role: "thinker"
-
-  # === ARCHITECT (Heavy Planning) ===
-  - id: local_architect
-    display_name: "Architect – Qwen 2.5 72B"
-    backend: spark-ollama
-    model: "qwen2.5:72b-instruct"
-    fallback_engine: local_thinker_heavy
-    tags: ["architecture", "planning", "heavy"]
-    role: "architect"
+    enabled: true
 
 runtime:
   host: "127.0.0.1"

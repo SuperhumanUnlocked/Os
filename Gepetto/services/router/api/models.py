@@ -24,7 +24,7 @@ DependsOn:
 """
 
 from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 
 
 # ============================================================================
@@ -64,9 +64,26 @@ class ModelsResponse(BaseModel):
 # ============================================================================
 
 class HealthResponse(BaseModel):
-    """Response model for /api/health endpoint."""
-    status: str = Field(..., description="Service status (healthy/unhealthy)")
-    backends: Dict[str, bool] = Field(default_factory=dict, description="Backend health status")
+    """
+    Response model for /api/health endpoint.
+    
+    Status values:
+    - "starting": Cold start, backends not yet probed
+    - "healthy": All backends operational
+    - "degraded": Some backends down (but service still usable)
+    - "unhealthy": All backends down
+    
+    Backend health:
+    - True: Backend healthy
+    - False: Backend unhealthy
+    - None: Backend not yet probed (cold start)
+    """
+    status: Literal["starting", "healthy", "degraded", "unhealthy"] = Field(
+        ..., description="Service status"
+    )
+    backends: Dict[str, Optional[bool]] = Field(
+        default_factory=dict, description="Backend health status (True/False/None)"
+    )
 
 
 # ============================================================================

@@ -77,8 +77,8 @@ async def get_models():
         EngineInfo(
             id=engine.id,
             display_name=engine.display_name,
-            primary=False,  # v1 doesn't use primary flag
-            available=True,  # Assume available (health check is separate)
+            primary=engine.primary,  # Now in schema
+            available=engine.enabled,  # Now in schema
             backend=engine.backend,
             model=engine.model,
             role=engine.role,
@@ -99,21 +99,27 @@ async def get_health():
     """
     Get service and backend health status.
     
+    CRITICAL FIX (ChatGPT design):
+    - Returns CACHED results immediately (< 100ms)
+    - Triggers background refresh if cache stale
+    - Never blocks on network I/O
+    
     UI polls this every 30s to check service availability.
     Returns overall status plus per-backend health.
     
-    V1 Implementation:
-    - Probes all active backends in parallel (asyncio.gather)
-    - Returns per-backend health status (True/False)
-    - Aggregates overall status (healthy/degraded/unhealthy)
+    Status Values:
+    - "starting": Cold start, backends not yet probed (healthy=None)
+    - "healthy": All backends up
+    - "degraded": Some backends up, some down
+    - "unhealthy": All backends down
     
     Returns:
         HealthResponse with status and backend health
         
     Response Shape:
         {
-          "status": "healthy|degraded|unhealthy",
-          "backends": {"backend_id": true/false}
+          "status": "starting|healthy|degraded|unhealthy",
+          "backends": {"backend_id": true/false/null}
         }
     """
     import asyncio
@@ -124,40 +130,76 @@ async def get_health():
     config = get_config()
     prober = get_health_prober()
     
-    # Collect active backends (status == "active" is not in current schema, so probe all for now)
-    # TODO: Add status field to BackendConfig in future (v2)
+    # Collect active backends
     active_backends = config.backends
     
     if not active_backends:
         return HealthResponse(status="unhealthy", backends={})
     
-    # Probe all backends in parallel (don't serialize timeouts)
-    probe_tasks = [
-        prober.probe_backend(
-            backend_id=backend.id,
-            base_url=backend.base_url,
-            health_endpoint=backend.health_endpoint
-        )
-        for backend in active_backends
-    ]
+    # Get cached results IMMEDIATELY (no network I/O)
+    backends_health = {}
+    refresh_tasks = []
     
-    probe_results = await asyncio.gather(*probe_tasks)
+    for backend in active_backends:
+        cached_probe = prober.get_cached_health(backend.id)
+        backends_health[backend.id] = cached_probe.healthy
+        
+        # Trigger background refresh if cache stale
+        if prober.is_cache_stale(backend.id):
+            refresh_tasks.append(
+                prober.refresh_backend_health(
+                    backend_id=backend.id,
+                    base_url=backend.base_url,
+                    health_endpoint=backend.health_endpoint,
+                    required=backend.required  # Pass required flag for log level
+                )
+            )
     
-    # Build response (simplified True/False for UI)
-    backends_health = {
-        backend.id: probe.healthy
-        for backend, probe in zip(active_backends, probe_results)
-    }
+    # Fire background refreshes (don't wait for them)
+    if refresh_tasks:
+        # Each refresh_task is already a coroutine, start them individually
+        for task in refresh_tasks:
+            asyncio.create_task(task)
     
-    # Aggregate status
-    healthy_count = sum(1 for h in backends_health.values() if h)
-    total_count = len(backends_health)
+    # Aggregate status (only required backends count for unhealthy)
+    required_backends = [b for b in active_backends if b.required]
+    optional_backends = [b for b in active_backends if not b.required]
     
-    if healthy_count == total_count:
-        overall_status = "healthy"
-    elif healthy_count > 0:
+    required_healthy = sum(1 for b in required_backends if backends_health[b.id] is True)
+    required_unhealthy = sum(1 for b in required_backends if backends_health[b.id] is False)
+    required_unknown = sum(1 for b in required_backends if backends_health[b.id] is None)
+    
+    optional_healthy = sum(1 for b in optional_backends if backends_health[b.id] is True)
+    optional_unhealthy = sum(1 for b in optional_backends if backends_health[b.id] is False)
+    optional_unknown = sum(1 for b in optional_backends if backends_health[b.id] is None)
+    
+    total_required = len(required_backends)
+    total_optional = len(optional_backends)
+    
+    # Status logic (ChatGPT design):
+    # - starting: All required backends not yet probed
+    # - healthy: All required backends healthy (optional backends don't matter)
+    # - degraded: At least one required healthy but some required unhealthy,
+    #             OR all required healthy but some optional unhealthy
+    # - unhealthy: No required backend healthy
+    
+    if total_required == 0:
+        # No required backends defined → degraded (unusual config)
+        overall_status = "degraded"
+    elif required_unknown == total_required:
+        # Cold start: All required backends not yet probed
+        overall_status = "starting"
+    elif required_healthy == total_required:
+        # All required backends healthy
+        if optional_unhealthy > 0 or optional_unknown > 0:
+            overall_status = "degraded"  # Optional backend(s) down
+        else:
+            overall_status = "healthy"
+    elif required_healthy > 0:
+        # At least one required healthy, but not all
         overall_status = "degraded"
     else:
+        # No required backend healthy
         overall_status = "unhealthy"
     
     return HealthResponse(
