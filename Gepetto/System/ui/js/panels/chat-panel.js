@@ -1,12 +1,20 @@
 // Gepetto/system/ui/js/panels/chat-panel.js
 // Chat panel with full LLM interaction (Phase 2)
-// Features: Model dropdown, Send, Copy, Telemetry, Pending shortcut
+// Features: Model dropdown, Send, Copy, Telemetry, Pending shortcut, Persistence
+// Version: 2.9.1-wp3
+
+// ============================================================================
+// Storage Constants
+// ============================================================================
+const CHAT_STORAGE_KEY = 'gepetto.chat.messages';
+const MAX_MESSAGES = 200;
 
 class ChatPanel {
   constructor() {
     this.id = 'chat';
     this.title = 'Chat';
     this.messages = []; // LLM history (user + assistant ONLY, no system)
+    this.selectedEngineId = null; // Persisted model selection
     this.routerClient = new RouterClient();
     
     // Bound event handlers (for clean removal)
@@ -14,68 +22,95 @@ class ChatPanel {
     this.boundKeyHandler = null;
     this.boundNewChatHandler = null;
     this.boundPendingShortcutHandler = null;
+    this.boundModelChangeHandler = null;
   }
+
+  // ==========================================================================
+  // Lifecycle Methods
+  // ==========================================================================
 
   /**
    * Initialize panel (called once on registration)
+   * Loads state from localStorage, NO DOM rendering here
    */
   init() {
-    console.log('[ChatPanel] Initialized');
+    this.loadMessages();
   }
 
   /**
    * Activate panel (called when panel becomes visible)
-   * Attaches event listeners and loads models
+   * Attaches event listeners, loads models, renders from state
    */
   activate() {
-    console.log('[ChatPanel] Activated');
-    
     // Attach event listeners with bound functions
     this.boundSendHandler = this.handleSend.bind(this);
     this.boundKeyHandler = this.handleKeydown.bind(this);
     this.boundNewChatHandler = this.handleNewChat.bind(this);
     this.boundPendingShortcutHandler = this.handlePendingShortcut.bind(this);
+    this.boundModelChangeHandler = this.handleModelChange.bind(this);
     
-    document.getElementById('chat-send').addEventListener('click', this.boundSendHandler);
-    document.getElementById('chat-input').addEventListener('keydown', this.boundKeyHandler);
-    document.getElementById('chat-new-chat').addEventListener('click', this.boundNewChatHandler);
-    document.getElementById('chat-pending-shortcut').addEventListener('click', this.boundPendingShortcutHandler);
+    const sendBtn = document.getElementById('chat-send');
+    const input = document.getElementById('chat-input');
+    const newChatBtn = document.getElementById('chat-new-chat');
+    const pendingBtn = document.getElementById('chat-pending-shortcut');
+    const selector = document.getElementById('chat-model-selector');
     
-    // Load models
-    this.loadModels();
+    if (sendBtn) sendBtn.addEventListener('click', this.boundSendHandler);
+    if (input) input.addEventListener('keydown', this.boundKeyHandler);
+    if (newChatBtn) newChatBtn.addEventListener('click', this.boundNewChatHandler);
+    if (pendingBtn) pendingBtn.addEventListener('click', this.boundPendingShortcutHandler);
+    if (selector) selector.addEventListener('change', this.boundModelChangeHandler);
+    
+    // Load models, then restore selection
+    this.loadModels().then(() => {
+      this.restoreModelSelection();
+    });
+    
+    // Render chat from persisted state (single render point!)
+    this.renderFromState();
   }
 
   /**
    * Deactivate panel (called when switching away)
    * Removes event listeners to prevent leaks
+   * Note: "Thinking..." bubble is ephemeral and will disappear on tab switch
+   *       This is intentional - Send button stays disabled during request
    */
   deactivate() {
-    console.log('[ChatPanel] Deactivated');
+    const sendBtn = document.getElementById('chat-send');
+    const input = document.getElementById('chat-input');
+    const newChatBtn = document.getElementById('chat-new-chat');
+    const pendingBtn = document.getElementById('chat-pending-shortcut');
+    const selector = document.getElementById('chat-model-selector');
     
-    // Remove event listeners (SAME bound functions!)
-    if (this.boundSendHandler) {
-      document.getElementById('chat-send').removeEventListener('click', this.boundSendHandler);
+    if (this.boundSendHandler && sendBtn) {
+      sendBtn.removeEventListener('click', this.boundSendHandler);
       this.boundSendHandler = null;
     }
     
-    if (this.boundKeyHandler) {
-      document.getElementById('chat-input').removeEventListener('keydown', this.boundKeyHandler);
+    if (this.boundKeyHandler && input) {
+      input.removeEventListener('keydown', this.boundKeyHandler);
       this.boundKeyHandler = null;
     }
     
-    if (this.boundNewChatHandler) {
-      document.getElementById('chat-new-chat').removeEventListener('click', this.boundNewChatHandler);
+    if (this.boundNewChatHandler && newChatBtn) {
+      newChatBtn.removeEventListener('click', this.boundNewChatHandler);
       this.boundNewChatHandler = null;
     }
     
-    if (this.boundPendingShortcutHandler) {
-      document.getElementById('chat-pending-shortcut').removeEventListener('click', this.boundPendingShortcutHandler);
+    if (this.boundPendingShortcutHandler && pendingBtn) {
+      pendingBtn.removeEventListener('click', this.boundPendingShortcutHandler);
       this.boundPendingShortcutHandler = null;
+    }
+    
+    if (this.boundModelChangeHandler && selector) {
+      selector.removeEventListener('change', this.boundModelChangeHandler);
+      this.boundModelChangeHandler = null;
     }
   }
 
   /**
-   * Render panel content
+   * Render panel content (HTML template)
    * @returns {string} HTML content
    */
   render() {
@@ -106,12 +141,157 @@ class ChatPanel {
     `;
   }
 
+  // ==========================================================================
+  // Persistence Methods
+  // ==========================================================================
+
+  /**
+   * Load messages from localStorage (state only, NO DOM rendering)
+   */
+  loadMessages() {
+    try {
+      const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+      if (!raw) return;
+      
+      const data = JSON.parse(raw);
+      this.messages = data.messages || [];
+      this.selectedEngineId = data.selectedEngineId || null;
+      
+      // Message cap: keep newest
+      if (this.messages.length > MAX_MESSAGES) {
+        this.messages = this.messages.slice(-MAX_MESSAGES);
+      }
+    } catch (e) {
+      console.warn('[ChatPanel] Failed to load messages:', e);
+      localStorage.removeItem(CHAT_STORAGE_KEY);
+      this.messages = [];
+      this.selectedEngineId = null;
+    }
+  }
+
+  /**
+   * Save messages to localStorage
+   * @param {boolean} isRetry - Internal flag for quota retry (max 1)
+   */
+  saveMessages(isRetry = false) {
+    try {
+      // Message cap before saving (keep newest)
+      if (this.messages.length > MAX_MESSAGES) {
+        this.messages = this.messages.slice(-MAX_MESSAGES);
+      }
+      
+      const data = {
+        messages: this.messages,
+        selectedEngineId: this.selectedEngineId,
+        timestamp: Date.now()
+      };
+      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(data));
+    } catch (e) {
+      if (e.name === 'QuotaExceededError' && !isRetry) {
+        // 1 Retry: trim oldest 20 messages (keep newest)
+        console.warn('[ChatPanel] Storage quota exceeded, trimming messages');
+        this.messages = this.messages.slice(-Math.max(0, MAX_MESSAGES - 20));
+        this.saveMessages(true);
+      } else {
+        // Retry failed or other error: clear and warn
+        console.warn('[ChatPanel] Storage failed, clearing:', e);
+        localStorage.removeItem(CHAT_STORAGE_KEY);
+      }
+    }
+  }
+
+  /**
+   * Render chat UI from this.messages state
+   * Single point for initial DOM rendering (prevents double-render)
+   */
+  renderFromState() {
+    const messagesContainer = document.getElementById('chat-messages');
+    
+    // Null guard: DOM might not exist yet
+    if (!messagesContainer) {
+      console.warn('[ChatPanel] Messages container not found, skipping render');
+      return;
+    }
+    
+    // Clear DOM
+    messagesContainer.innerHTML = '';
+    
+    if (this.messages.length === 0) {
+      messagesContainer.innerHTML = `
+        <div class="empty-state">
+          <p>Select a model and start chatting</p>
+        </div>
+      `;
+      return;
+    }
+    
+    // Render all messages from state (appendMessage is pure, no side effects)
+    this.messages.forEach(msg => {
+      this.appendMessage(msg.role, msg.content);
+    });
+  }
+
+  /**
+   * Restore model selection from persisted state
+   * Includes existence check with fallback to first available
+   */
+  restoreModelSelection() {
+    const selector = document.getElementById('chat-model-selector');
+    
+    // Null guard: selector might not exist
+    if (!selector) return;
+    
+    const options = Array.from(selector.options);
+    
+    // Guard: no options loaded yet
+    if (options.length === 0 || (options.length === 1 && !options[0].value)) {
+      return;
+    }
+    
+    // No persisted selection
+    if (!this.selectedEngineId) {
+      // Set state to current selector value
+      this.selectedEngineId = selector.value;
+      return;
+    }
+    
+    // Check if persisted model still exists
+    const exists = options.some(opt => opt.value === this.selectedEngineId && !opt.disabled);
+    
+    if (exists) {
+      selector.value = this.selectedEngineId;
+    } else {
+      // Fallback: first available (non-disabled) model
+      const firstAvailable = options.find(opt => opt.value && !opt.disabled);
+      if (firstAvailable) {
+        selector.value = firstAvailable.value;
+        this.selectedEngineId = firstAvailable.value;
+      }
+    }
+  }
+
+  /**
+   * Handle model selector change - update state
+   */
+  handleModelChange() {
+    const selector = document.getElementById('chat-model-selector');
+    if (selector) {
+      this.selectedEngineId = selector.value;
+      // Save immediately so model selection persists
+      this.saveMessages();
+    }
+  }
+
+  // ==========================================================================
+  // Model Loading
+  // ==========================================================================
+
   /**
    * Load models from Router and populate dropdown
-   * ChatGPT Correction #3: Conditional optgroups only if backend provides 'available' field
    */
   async loadModels() {
     const selector = document.getElementById('chat-model-selector');
+    if (!selector) return;
     
     try {
       const data = await this.routerClient.listModels();
@@ -173,37 +353,44 @@ class ChatPanel {
           selector.appendChild(opt);
         });
       }
-      
-      console.log(`[ChatPanel] Loaded ${engines.length} models`);
     } catch (e) {
       selector.innerHTML = '<option value="">Failed to load models</option>';
-      console.error('[ChatPanel] Failed to load models:', e);
+      console.warn('[ChatPanel] Failed to load models:', e);
     }
   }
 
+  // ==========================================================================
+  // Event Handlers
+  // ==========================================================================
+
   /**
    * Handle Send button click
+   * Flow: push -> append -> save (consistent order)
    */
   async handleSend() {
     const input = document.getElementById('chat-input');
     const sendBtn = document.getElementById('chat-send');
     const selector = document.getElementById('chat-model-selector');
     
+    if (!input || !sendBtn || !selector) return;
+    
     const message = input.value.trim();
     const modelId = selector.value;
     
     if (!message || !modelId) return;
     
-    // Disable input
+    // Disable input (UX: shows request is in progress)
     input.disabled = true;
     sendBtn.disabled = true;
     
-    // Add user message
+    // USER MESSAGE: push -> append -> save
     this.messages.push({ role: 'user', content: message });
     this.appendMessage('user', message);
+    this.saveMessages();
+    
     input.value = '';
     
-    // Show loading
+    // Show loading (ephemeral - not persisted, disappears on tab switch)
     this.appendMessage('assistant', 'Thinking...', { isLoading: true });
     
     try {
@@ -213,18 +400,18 @@ class ChatPanel {
       // Remove loading
       this.removeLoadingMessage();
       
-      // Add assistant response
+      // ASSISTANT MESSAGE: push -> append -> save
       this.messages.push({ role: 'assistant', content: data.content });
       this.appendMessage('assistant', data.content, { 
         telemetry: this.formatTelemetry(data) 
       });
+      this.saveMessages();
       
     } catch (e) {
       // Remove loading
       this.removeLoadingMessage();
       
-      // ChatGPT Correction #1: System-Bubble OHNE LLM History
-      // Show error bubble but DON'T push to this.messages
+      // System-Bubble WITHOUT pushing to this.messages (not persisted)
       this.appendMessage('system', `Connection error: ${e.message}`, { isError: true });
     } finally {
       // Re-enable input
@@ -236,7 +423,6 @@ class ChatPanel {
 
   /**
    * Handle keydown in textarea
-   * ChatGPT Correction #4: Use 'keydown' (not 'keypress')
    */
   handleKeydown(event) {
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -247,32 +433,33 @@ class ChatPanel {
 
   /**
    * Handle New Chat button
-   * Clears history and UI
+   * Clears state, storage, and UI
    */
   handleNewChat() {
     this.messages = [];
+    this.selectedEngineId = null;
+    localStorage.removeItem(CHAT_STORAGE_KEY);
+    
     const messagesContainer = document.getElementById('chat-messages');
-    messagesContainer.innerHTML = `
-      <div class="empty-state">
-        <p>Select a model and start chatting</p>
-      </div>
-    `;
-    console.log('[ChatPanel] New chat started');
+    if (messagesContainer) {
+      messagesContainer.innerHTML = `
+        <div class="empty-state">
+          <p>Select a model and start chatting</p>
+        </div>
+      `;
+    }
   }
 
   /**
    * Handle Pending Shortcut button
-   * ChatGPT Correction #2: Use serviceHub.getPanel() for safety
-   * Mini-Extra: Pre-refresh before switching
    */
   async handlePendingShortcut() {
     const pendingPanel = window.serviceHub.getPanel('pending');
     if (!pendingPanel) {
-      console.log('[ChatPanel] Pending panel not yet available');
       return;
     }
     
-    // Pre-refresh badge (nice UX touch)
+    // Pre-refresh badge
     if (window.updatePendingBadge) {
       await window.updatePendingBadge();
     }
@@ -280,14 +467,21 @@ class ChatPanel {
     window.serviceHub.switchToPanel('pending');
   }
 
+  // ==========================================================================
+  // UI Rendering (Pure - no side effects on this.messages)
+  // ==========================================================================
+
   /**
    * Append message bubble to chat
+   * PURE: Does NOT modify this.messages
    * @param {string} role - 'user' | 'assistant' | 'system'
    * @param {string} content - Message text
    * @param {object} options - { telemetry, isError, isLoading }
    */
   appendMessage(role, content, options = {}) {
     const messagesContainer = document.getElementById('chat-messages');
+    if (!messagesContainer) return;
+    
     const emptyState = messagesContainer.querySelector('.empty-state');
     if (emptyState) emptyState.remove();
     
@@ -351,6 +545,10 @@ class ChatPanel {
     const loading = document.getElementById('loading-message');
     if (loading) loading.remove();
   }
+
+  // ==========================================================================
+  // Utility Methods
+  // ==========================================================================
 
   /**
    * Format telemetry for display
