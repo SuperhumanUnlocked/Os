@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.29.0  
-**Date:** 2026-01-06  
-**Focus:** Phase 2.8 **COMPLETE** - Router vNext with Health Probes, Auto Fallback & Config-Driven Architecture
+**Version:** v4.30.0  
+**Date:** 2026-01-23  
+**Focus:** Phase 2.9 **IN PROGRESS** - UI-Separation and Unified Launcher
 
 ---
 
@@ -302,7 +302,45 @@ Gepetto OS besteht aus vier Schichten:
 
 ---
 
-### Phase 2.5 — Git Service ✅ SPEC APPROVED (nach 2.8)
+### Phase 2.9 — UI-Separation and Unified Launcher 🟡 IN PROGRESS
+
+**Spec:** `workspace/2.9_UI-Separation_and_Unified_Launcher.md` (v0.3.0)  
+**Status:** Approved for Implementation (6-Augen Review Complete)  
+**Estimated Effort:** 5-6 hours
+
+**Ziel:** UI vom Access Service entkoppeln, Single Entry-Point via Reverse Proxy (Caddy).
+
+**Kernentscheidungen (6-Augen Review 2026-01-23):**
+- **Architektur:** Caddy als lokaler Reverse Proxy (Port 8080)
+- **URL-Schema:** `/access/*`, `/router/*`, `/fallback/*` (kein `/api/` Prefix am Edge)
+- **Launcher:** Python (`start.py`) statt PowerShell
+- **Fallback:** Spark auch über Caddy (same-origin, kein CORS)
+
+**Work Packages:**
+
+| WP | Scope | Status |
+|----|-------|--------|
+| WP-1 | Caddy Setup (Binary + Caddyfile) | 🔲 Pending |
+| WP-2 | Access Cleanup (UI-Mount entfernen) | 🔲 Pending |
+| WP-3 | UI Config (baseUrl auf relative Pfade) | 🔲 Pending |
+| WP-4 | Python Launcher (start.py) | 🔲 Pending |
+| WP-5 | Integration Test | 🔲 Pending |
+| WP-6 | Dokumentation | 🔲 Pending |
+
+**Resultierende Architektur:**
+```
+:8080 (Caddy)
+├── /access/*   → Access Service (8100)
+├── /router/*   → Router Service (8000)
+├── /fallback/* → Spark (8000)
+└── /*          → UI Static Files
+```
+
+**Details:** See spec for full technical specification and ADRs.
+
+---
+
+### Phase 2.5 — Git Service ✅ SPEC APPROVED (nach 2.9)
 
 **Spec:** `workspace/WP-2.5-Git-Service.md` (v0.3.0)  
 **Component:** `Gepetto.Services.Git`
@@ -373,16 +411,24 @@ Gepetto OS besteht aus vier Schichten:
 | **2.4** | **Access Service (Filesystem Governance)** | ✅ **COMPLETE + Maintained** |
 | **2.6** | **UI Upgrade + Access Integration** | ✅ **Tranche A COMPLETE** |
 | **2.8** | **Router vNext (Platform-Independent)** | ✅ **COMPLETE** |
-| **2.5** | **Git Service (VCS Governance)** | 🟡 **Spec Approved (after 2.8)** |
+| **2.9** | **UI-Separation + Unified Launcher** | 🟡 **IN PROGRESS** |
+| **2.5** | **Git Service (VCS Governance)** | 🟡 **Spec Approved (after 2.9)** |
 | 3 | Epoptis (Observability) | Planned |
 
 ---
 
 ## 7. Next Steps
 
-**Phase 2.8 — Router vNext:** ✅ **COMPLETE** (Platform Independence + Health Probes + Auto Fallback + Config-Driven)
+**Phase 2.9 — UI-Separation + Unified Launcher:** 🟡 **IN PROGRESS**
 
-**Phase 2.5 — Git Service (NEXT):**
+1. **WP-1:** Caddy Setup (download binary, create Caddyfile, document version/SHA256)
+2. **WP-2:** Access Service Cleanup (remove UI mount, verify /health endpoint)
+3. **WP-3:** UI Config Migration (baseUrl → /access, /router, /fallback)
+4. **WP-4:** Python Launcher (start.py with healthchecks + cleanup)
+5. **WP-5:** Integration Test (all flows, browser console check for CORS errors)
+6. **WP-6:** Documentation (README, Status.md update)
+
+**Phase 2.5 — Git Service (after 2.9):**
 1. Implementation using established UI-Plugin patterns from 2.6
 2. Git Service as simple service adapter
 3. Logical Repo IDs (ai, spark), external AIs = read-only
@@ -401,6 +447,19 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 ## 8. Recent Activity
+
+**2026-01-23 — Phase 2.9 Konzept APPROVED (6-Augen Review):**
+- Spec: `workspace/2.9_UI-Separation_and_Unified_Launcher.md` (v0.3.0)
+- Review: Claude Opus 4.5 + ChatGPT + Gemini
+- Impact: **UI-Separation + Single Entry-Point Architecture**
+- Entscheidungen:
+  - Caddy als lokaler Reverse Proxy (Port 8080)
+  - URL-Schema: `/access/*`, `/router/*`, `/fallback/*` (kein `/api/` am Edge)
+  - Python Launcher statt PowerShell (Plattformunabhängigkeit)
+  - Spark-Fallback auch über Caddy (vollständig same-origin)
+- Routen-Analyse: Access = rooted (`/fs/*`, `/ops/*`), Router = namespaced (`/api/*`)
+- Aufwand: 5-6 Stunden (6 Work Packages)
+- Status: Ready for WP-1 (Caddy Setup)
 
 **2026-01-06 — Phase 2.8 COMPLETE - Sprint 3 Config Migration + Workbench Rename:**
 - Commit: `feat(ui): Sprint 3 complete - config migration + Workbench rename`
@@ -454,4 +513,4 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2026-01-06
+**Last Updated:** 2026-01-23
