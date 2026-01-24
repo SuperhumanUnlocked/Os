@@ -25,11 +25,12 @@ workspace:
 
 http:
   # HTTP interface for Spark LLMs (Phase 2.4 - ACCESS-4)
-  # SECURITY: Only enable when needed for specific deployment
-  enabled: false  # ← SAFE DEFAULT: disabled
+  # Phase 2.9: Enabled for UI integration via Caddy reverse proxy
+  enabled: true  # Required for Caddy integration
   
   # SECURITY: Use 127.0.0.1 for localhost-only, 0.0.0.0 for network access
-  host: "127.0.0.1"  # ← SAFE DEFAULT: localhost only
+  # Phase 2.9: Bind to 0.0.0.0 to accept Caddy proxy connections
+  host: "0.0.0.0"  # Accept connections via Caddy proxy
   
   port: 8100
   
@@ -37,7 +38,8 @@ http:
   # IMPORTANT: Exact string match only, no CIDR in v1
   # PRODUCTION: Add your Spark/UI host IPs here
   allowed_ips:
-    - "127.0.0.1"        # Localhost (always safe)
+    - "127.0.0.1"        # Localhost IPv4 (always safe)
+    - "::1"              # Localhost IPv6 (required for Caddy proxy)
     # - "192.168.x.x"    # ← Add your network IPs here
   
   # IP → Client-ID Binding (Layer 2 Security)
@@ -49,15 +51,19 @@ http:
       - "spark_llm"        # For local testing
       - "gepetto_router"
       - "gepetto_ui"       # For UI approvals
+    "::1":
+      - "gepetto_ui"       # UI via Caddy proxy
+      - "claude_desktop"   # MCP via Caddy (if needed)
+      - "chatgpt_desktop"  # MCP via Caddy (if needed)
     # "192.168.x.x":       # ← Add your Spark IP binding here
     #   - "spark_llm"
     #   - "gepetto_router"
   
   # Operations Endpoints (Phase 2.6 - WP-C1)
   # Management API for pending requests and audit logs
-  # SECURITY: Disabled by default
+  # Phase 2.9: Enabled for UI integration via Caddy
   ops:
-    enabled: false  # ← SAFE DEFAULT: disabled
+    enabled: true  # Enabled for UI Ops panel
     
     # Clients whose pending requests are visible in /ops/pending
     # UI will only see requests from these clients

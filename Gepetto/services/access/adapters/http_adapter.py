@@ -48,8 +48,7 @@ Key Design Decisions (from ChatGPT Review):
 """
 
 from fastapi import FastAPI, Request, Depends
-from fastapi.responses import JSONResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 import uvicorn
 import uuid
@@ -159,35 +158,6 @@ app.include_router(ops_workspace_router)
 
 # Ops Sessions router (/ops/sessions/*)
 app.include_router(ops_sessions_router)
-
-# ============================================
-# UI Static Files Mount (Phase 2.6 - WP-C)
-# ============================================
-
-# Resolve UI directory robustly (ChatGPT-approved pattern)
-# From: Gepetto/services/access/adapters/http_adapter.py
-# To:   Gepetto/System/ui
-ui_dir = Path(__file__).resolve()
-repo_root = ui_dir.parents[3]  # adapters/ -> access/ -> services/ -> Gepetto/
-ui_path = repo_root / "System" / "ui"
-
-# Fail loud if UI path doesn't exist (ChatGPT: no silent failures!)
-if not ui_path.exists():
-    raise RuntimeError(
-        f"UI path not found: {ui_path}\n"
-        f"Expected structure: Gepetto/System/ui\n"
-        f"Resolved from: {ui_dir}"
-    )
-
-print(f"  UI mount: {ui_path}")
-app.mount("/ui", StaticFiles(directory=str(ui_path), html=True), name="ui")
-
-# Root redirect (convenience - optional but nice)
-@app.get("/")
-async def root_redirect():
-    """Redirect root to UI (convenience)."""
-    return RedirectResponse(url="/ui/")
-
 
 # ============================================
 # Middleware
