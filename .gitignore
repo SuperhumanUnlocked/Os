@@ -92,6 +92,7 @@ package-lock.json
 # Tools (3rd party binaries)
 # ============================================
 tools/structurizr-cli/
+Gepetto/tools/caddy/caddy.exe
 
 # ============================================
 # Secrets (NEVER commit!)
