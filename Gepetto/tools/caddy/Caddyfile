@@ -1,0 +1,42 @@
+# Gepetto Local Edge - v1.0
+# Single Entry-Point for UI + Services
+#
+# URL Schema:
+#   /access/*   → Access Service (Filesystem Governance)
+#   /router/*   → Router Service (LLM Routing)
+#   /fallback/* → Spark Fallback (LLM Routing)
+#   /*          → UI Static Files
+#
+# CRITICAL: Handler order matters! API handlers MUST come before file_server.
+
+:8080 {
+	log {
+		output stdout
+		format console
+	}
+
+	# Access Service (Filesystem Governance)
+	# Example: /access/fs/list → 127.0.0.1:8100/fs/list
+	handle_path /access/* {
+		reverse_proxy 127.0.0.1:8100
+	}
+
+	# Router Service (LLM Routing)
+	# Example: /router/api/models → 127.0.0.1:8000/api/models
+	handle_path /router/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# Router Fallback (Spark)
+	# Example: /fallback/api/chat → spark-509a.local:8000/api/chat
+	handle_path /fallback/* {
+		reverse_proxy spark-509a.local:8000
+	}
+
+	# UI Static Files (Fallback Handler - MUST BE LAST!)
+	# Serves any request not matched by above handlers
+	handle {
+		root * D:\ai\Gepetto\System\ui
+		file_server
+	}
+}
