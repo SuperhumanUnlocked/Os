@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.33.0  
+**Version:** v4.35.0  
 **Date:** 2026-01-24  
-**Focus:** Phase 2.9.1 🟡 **IN PROGRESS** - UI Refactoring & Governance Consolidation
+**Focus:** Phase 2.9.1 ✅ **COMPLETE** - UI Refactoring & Governance Consolidation
 
 ---
 
@@ -31,8 +31,8 @@ Gepetto OS besteht aus vier Schichten:
    🟢 Status: Operational (v2.1.0)
 
 3. **Local Intelligence Layer (Spark)**  
-   LLM-Ausführung, Router vNext (Phase 2.8), UI (Gepetto Workbench), direkte Browser-Interaktion  
-   🟢 Status: Phase 2.8 Router vNext COMPLETE (Health Probes + Platform Independence + Auto Fallback)
+   LLM-Ausführung, Router, UI (Gepetto Workbench), direkte Browser-Interaktion  
+   🟢 Status: Phase 2.9.1 COMPLETE (Consolidated UI, Chat Persistence)
 
 4. **System Services (Phase 2.4+)**  
    Access Service (Filesystem), Git Service (VCS)  
@@ -42,12 +42,12 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 3. Current Phase Status
 
-### Phase 2.9.1 — UI Refactoring & Governance Consolidation 🟡 IN PROGRESS
+### Phase 2.9.1 — UI Refactoring & Governance Consolidation ✅ COMPLETE
 
 **Spec:** `workspace/2.9.1_UI_Refactoring_Governance_Consolidation.md` (v1.0.0)  
 **Component:** `Gepetto.System.UI`  
-**Branch:** `feature/phase-2.9.1-ui-refactoring`  
-**Status:** Konzept APPROVED, Implementation pending
+**Branch:** `feature/phase-2.9.1-ui-refactoring` → merged to master  
+**Tag:** `v2.9.1`
 
 **Ziel:** Konsolidierung der Gepetto Workbench UI - Redundanz eliminieren, Kontrolle bündeln, Arbeitsverlust verhindern.
 
@@ -55,29 +55,26 @@ Gepetto OS besteht aus vier Schichten:
 - **Tab-Name:** "Ops" → "Governance" (drückt Entscheidungsautorität aus)
 - **Systemeingriffe:** Alle Approvals & Zugriffseingriffe NUR in Governance
 - **Chat-Persistenz:** Single Chat in localStorage (überlebt Tab-Wechsel + Browser-Restart)
-- **Legacy Router:** Komplett entfernen (kein Fallback mehr nötig)
-- **Pending Tab:** Eliminieren (alles in Governance konsolidiert)
-- **Streaming:** Nicht in dieser Phase
+- **Legacy Router:** Komplett entfernt (kein Fallback mehr nötig)
+- **Pending Tab:** Eliminiert (alles in Governance konsolidiert)
 
 **Work Packages:**
 
 | WP | Scope | Status |
 |----|-------|--------|
-| WP-1 | Router Vereinfachung + Naming ("vNext" → "Router") | 🔲 Pending |
-| WP-2 | Governance Tab Konsolidierung (Pending + Ops merged) | 🔲 Pending |
-| WP-3 | Chat Persistenz (localStorage) | 🔲 Pending |
-| WP-4 | Cleanup (Pending-Button, tote Referenzen) | 🔲 Pending |
+| WP-1 | Router Vereinfachung + Naming ("vNext" → "Router") | ✅ **COMPLETE** |
+| WP-2 | Governance Tab Konsolidierung (Pending + Ops merged) | ✅ **COMPLETE** |
+| WP-3 | Chat Persistenz (localStorage) | ✅ **COMPLETE** |
+| WP-4 | Cleanup (Pending-Button, tote Referenzen) | ✅ **COMPLETE** |
 
-**Architektur-Änderung:**
+**Finale Architektur:**
 ```
-Vorher: [Chat] [Pending] [Ops]     + Legacy Fallback
-Nachher: [Chat] [Governance]        + Single Router
+Tabs: [Chat] [Governance]
+Router: Single Router (kein Fallback)
+Chat: localStorage Persistenz (200 msg cap)
+Badge: Click → Governance Tab
+Gelöscht: pending-panel.js, ops-panel.js, Pending-Button
 ```
-
-**Invarianten:**
-- Ändere nichts am Scope sobald WP-1 startet
-- Governance ist der einzige Ort für Systemeingriffe
-- Rendering darf Persistenz nicht verändern
 
 ---
 
@@ -93,7 +90,7 @@ Nachher: [Chat] [Governance]        + Single Router
 **Achievements:**
 - ✅ Caddy v2.10.2 as reverse proxy (Port 8080)
 - ✅ Access Service UI-decoupled (backend-only)
-- ✅ UI same-origin routing (`/access/*`, `/router/*`, `/fallback/*`)
+- ✅ UI same-origin routing (`/access/*`, `/router/*`)
 - ✅ PowerShell Launcher (Desktop-Icon ready)
 - ✅ IPv6 localhost support
 
@@ -102,7 +99,6 @@ Nachher: [Chat] [Governance]        + Single Router
 :8080 (Caddy)
 ├── /access/*   → Access Service (8100)
 ├── /router/*   → Router Service (8000)
-├── /fallback/* → Spark (8000)
 └── /*          → UI Static Files
 ```
 
@@ -154,14 +150,14 @@ Nachher: [Chat] [Governance]        + Single Router
 
 ---
 
-### Phase 2.5 — Git Service ✅ SPEC APPROVED (nach 2.9.1)
+### Phase 2.5 — Git Service 🟡 NEXT
 
 **Spec:** `workspace/WP-2.5-Git-Service.md` (v0.3.0)  
 **Component:** `Gepetto.Services.Git`
 
 **Essence:** Logical Repo IDs (ai, spark), externe KIs = read-only, Pre-Approve Gates, `--no-verify` Standard
 
-**Implementation:** Nach Phase 2.9.1
+**Implementation:** Ready to start
 
 ---
 
@@ -169,9 +165,9 @@ Nachher: [Chat] [Governance]        + Single Router
 
 | Component           | Version | Status             | Test Coverage |
 |--------------------|---------|--------------------|---------------|
-| **Router vNext**   | **v1.0.0**  | ✅ **Phase 2.8 Complete** | **42/42 (100%)** |
-| **Access Service** | **v1.4.2**  | 🟢 **Production-Ready** | **177/177 (100%)** |
-| **UI (Workbench)** | **v0.6.0**  | 🟡 **Phase 2.9.1 In Progress** | N/A |
+| **Router**         | v1.1.0  | ✅ Simplified | 42/42 (100%) |
+| **Access Service** | v1.4.2  | 🟢 Production-Ready | 177/177 (100%) |
+| **UI (Workbench)** | **v0.8.0**  | ✅ **Phase 2.9.1 Complete** | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 **Stable Components:** Gateway (v1.11.5), CORDIS (v2.1.0), Ollama (v0.13.1)
@@ -198,57 +194,62 @@ Nachher: [Chat] [Governance]        + Single Router
 | 2.4 | Access Service (Filesystem Governance) | ✅ Complete |
 | 2.6 | UI Upgrade + Access Integration | ✅ Tranche A Complete |
 | 2.8 | Router vNext (Platform-Independent) | ✅ Complete |
-| 2.9 | UI-Separation + Unified Launcher | ✅ **COMPLETE** |
-| **2.9.1** | **UI Refactoring & Governance Consolidation** | 🟡 **IN PROGRESS** |
-| 2.5 | Git Service (VCS Governance) | 🟡 Spec Approved (after 2.9.1) |
+| 2.9 | UI-Separation + Unified Launcher | ✅ Complete |
+| **2.9.1** | **UI Refactoring & Governance Consolidation** | ✅ **COMPLETE** |
+| **2.5** | **Git Service (VCS Governance)** | 🟡 **NEXT** |
 | 3 | Epoptis (Observability) | Planned |
 
 ---
 
 ## 7. Next Steps
 
-**Phase 2.9.1 — UI Refactoring & Governance Consolidation:**
-
-1. **WP-1:** Router Vereinfachung
-   - Legacy Fallback entfernen
-   - "vNext" → "Router" umbenennen
-   - Caddy `/fallback/*` Route entfernen
-
-2. **WP-2:** Governance Tab Konsolidierung
-   - Pending Tab eliminieren
-   - OPS → Governance umbenennen
-   - Session + Write Requests vereinen
-   - Visuelle Priorisierung: Pending → Sessions → Workspace
-
-3. **WP-3:** Chat Persistenz
-   - localStorage für Chat-Verlauf
-   - Überlebt Tab-Wechsel + Browser-Restart
-   - "New Chat" löscht Verlauf
-
-4. **WP-4:** Cleanup
-   - "➤ Pending" Button entfernen
-   - Tote Referenzen aufräumen
+**Phase 2.5 — Git Service Implementation:**
+- Logical Repo IDs (ai, spark)
+- Externe KIs = read-only
+- Pre-Approve Gates
+- `--no-verify` Standard
 
 **Danach:**
-- Phase 2.5: Git Service Implementation
 - Phase 3: Epoptis (Observability)
 
 ---
 
 ## 8. Recent Activity
 
-**2026-01-24 — Phase 2.9.1 Konzept APPROVED (6-Augen Review):**
-- Spec: `workspace/2.9.1_UI_Refactoring_Governance_Consolidation.md` (v1.0.0)
-- Review: Claude Opus 4.5 + ChatGPT (6-Eyes)
-- Impact: **UI Consolidation + Governance-Zentralisierung**
-- Entscheidungen:
-  - "Ops" → "Governance" (Entscheidungsautorität)
-  - Pending Tab eliminieren (alles in Governance)
-  - Chat-Persistenz via localStorage
-  - Legacy Router komplett entfernen
-  - Streaming NICHT in dieser Phase
-- Invarianten festgezurrt: Scope-Freeze ab WP-1 Start
-- Branch: `feature/phase-2.9.1-ui-refactoring`
+**2026-01-24 — Phase 2.9.1 COMPLETE:**
+- **WP-3: Chat Persistenz**
+  - localStorage mit `gepetto.chat.messages` Key
+  - loadMessages()/saveMessages() mit QuotaExceeded handling
+  - renderFromState() für Tab-Wechsel (single render point)
+  - restoreModelSelection() mit existence check + fallback
+  - Message cap: 200 messages max
+  - Tag: `v2.9.1-wp3`
+
+- **WP-4: Cleanup**
+  - "➤ Pending" Button aus Chat entfernt
+  - handlePendingShortcut() gelöscht
+  - Badge Click öffnet Governance Tab
+  - console.log entfernt (nur console.warn bei Fehlern)
+  - Tag: `v2.9.1-wp4`
+
+- **Phase Tag:** `v2.9.1`
+- **Resultat:** UI vollständig konsolidiert, Chat persistent
+
+**2026-01-24 — Phase 2.9.1 WP-1 + WP-2 COMPLETE:**
+- **WP-1: Router Vereinfachung**
+  - config.js: Fallback-Block entfernt
+  - router-client.js: Fallback-Logik entfernt, robuste Defaults
+  - main.js: "vNext" → "Router", onRouterSwitch entfernt
+  - Caddyfile: /fallback/* Route entfernt
+  - Tag: `v2.9.1-wp1`
+
+- **WP-2: Governance Tab Konsolidierung**
+  - governance-panel.js: Vereint Pending + Ops Funktionalität
+  - Unified Pending: WRITE + SESSION mit Type-Badges
+  - Polling: 2s Pending, 30s Sessions
+  - pending-panel.js: GELÖSCHT
+  - ops-panel.js: GELÖSCHT
+  - Tag: `v2.9.1-wp2`
 
 **2026-01-24 — Phase 2.9 COMPLETE:**
 - All 6 Work Packages shipped
