@@ -1,7 +1,7 @@
 // Gepetto/system/ui/js/panels/chat-panel.js
 // Chat panel with full LLM interaction (Phase 2)
-// Features: Model dropdown, Send, Copy, Telemetry, Pending shortcut, Persistence
-// Version: 2.9.1-wp3
+// Features: Model dropdown, Send, Copy, Telemetry, Persistence
+// Version: 2.9.1-wp4
 
 // ============================================================================
 // Storage Constants
@@ -21,7 +21,6 @@ class ChatPanel {
     this.boundSendHandler = null;
     this.boundKeyHandler = null;
     this.boundNewChatHandler = null;
-    this.boundPendingShortcutHandler = null;
     this.boundModelChangeHandler = null;
   }
 
@@ -46,19 +45,16 @@ class ChatPanel {
     this.boundSendHandler = this.handleSend.bind(this);
     this.boundKeyHandler = this.handleKeydown.bind(this);
     this.boundNewChatHandler = this.handleNewChat.bind(this);
-    this.boundPendingShortcutHandler = this.handlePendingShortcut.bind(this);
     this.boundModelChangeHandler = this.handleModelChange.bind(this);
     
     const sendBtn = document.getElementById('chat-send');
     const input = document.getElementById('chat-input');
     const newChatBtn = document.getElementById('chat-new-chat');
-    const pendingBtn = document.getElementById('chat-pending-shortcut');
     const selector = document.getElementById('chat-model-selector');
     
     if (sendBtn) sendBtn.addEventListener('click', this.boundSendHandler);
     if (input) input.addEventListener('keydown', this.boundKeyHandler);
     if (newChatBtn) newChatBtn.addEventListener('click', this.boundNewChatHandler);
-    if (pendingBtn) pendingBtn.addEventListener('click', this.boundPendingShortcutHandler);
     if (selector) selector.addEventListener('change', this.boundModelChangeHandler);
     
     // Load models, then restore selection
@@ -80,7 +76,6 @@ class ChatPanel {
     const sendBtn = document.getElementById('chat-send');
     const input = document.getElementById('chat-input');
     const newChatBtn = document.getElementById('chat-new-chat');
-    const pendingBtn = document.getElementById('chat-pending-shortcut');
     const selector = document.getElementById('chat-model-selector');
     
     if (this.boundSendHandler && sendBtn) {
@@ -96,11 +91,6 @@ class ChatPanel {
     if (this.boundNewChatHandler && newChatBtn) {
       newChatBtn.removeEventListener('click', this.boundNewChatHandler);
       this.boundNewChatHandler = null;
-    }
-    
-    if (this.boundPendingShortcutHandler && pendingBtn) {
-      pendingBtn.removeEventListener('click', this.boundPendingShortcutHandler);
-      this.boundPendingShortcutHandler = null;
     }
     
     if (this.boundModelChangeHandler && selector) {
@@ -122,7 +112,6 @@ class ChatPanel {
             <option value="">Loading models...</option>
           </select>
           <button id="chat-new-chat" class="header-btn">New Chat</button>
-          <button id="chat-pending-shortcut" class="header-btn">➤ Pending</button>
         </div>
         
         <!-- Messages Area -->
@@ -448,23 +437,6 @@ class ChatPanel {
         </div>
       `;
     }
-  }
-
-  /**
-   * Handle Pending Shortcut button
-   */
-  async handlePendingShortcut() {
-    const pendingPanel = window.serviceHub.getPanel('pending');
-    if (!pendingPanel) {
-      return;
-    }
-    
-    // Pre-refresh badge
-    if (window.updatePendingBadge) {
-      await window.updatePendingBadge();
-    }
-    
-    window.serviceHub.switchToPanel('pending');
   }
 
   // ==========================================================================

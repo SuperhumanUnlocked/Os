@@ -1,6 +1,6 @@
 // Gepetto/system/ui/js/main.js
 // Bootstrap - Initialize ServiceHub, register panels, start global status polling
-// Phase 2.9.1 WP-2: Consolidated to Chat + Governance (Pending/Ops removed)
+// Phase 2.9.1 WP-4: Cleanup - Badge click opens Governance
 
 (function() {
   'use strict';
@@ -11,7 +11,7 @@
     return;
   }
   
-  console.log('[Gepetto UI] Config loaded:', window.GEPETTO_CONFIG);
+
   
   // Initialize ServiceHub
   const hub = new ServiceHub();
@@ -30,7 +30,7 @@
   // Expose for debugging
   window.serviceHub = hub;
   
-  console.log('[Gepetto UI] ServiceHub initialized with 2 panels (Chat, Governance)');
+
   
   // === Global Status Polling ===
   
@@ -59,18 +59,12 @@
       routerDot.className = 'status-dot online';
       routerText.textContent = `Router (${availableCount})`;
       
-      if (lastRouterStatus !== 'online') {
-        console.log('[GlobalStatus] Router ONLINE - ' + availableCount + ' models');
-        lastRouterStatus = 'online';
-      }
+      lastRouterStatus = 'online';
     } catch (e) {
       routerDot.className = 'status-dot offline';
       routerText.textContent = 'Router';
       
-      if (lastRouterStatus !== 'offline') {
-        console.log('[GlobalStatus] Router OFFLINE:', e.message);
-        lastRouterStatus = 'offline';
-      }
+      lastRouterStatus = 'offline';
     }
     
     // Access Health
@@ -78,17 +72,11 @@
       await ServiceRegistry.accessHealth();
       accessDot.className = 'status-dot online';
       
-      if (lastAccessStatus !== 'online') {
-        console.log('[GlobalStatus] Access ONLINE');
-        lastAccessStatus = 'online';
-      }
+      lastAccessStatus = 'online';
     } catch (e) {
       accessDot.className = 'status-dot offline';
       
-      if (lastAccessStatus !== 'offline') {
-        console.log('[GlobalStatus] Access OFFLINE:', e.message);
-        lastAccessStatus = 'offline';
-      }
+      lastAccessStatus = 'offline';
     }
   }
   
@@ -136,10 +124,19 @@
   // Export for panel access
   window.updatePendingBadge = updatePendingBadge;
   
+  // Badge click opens Governance tab
+  const pendingBadge = document.getElementById('pending-badge');
+  if (pendingBadge) {
+    pendingBadge.style.cursor = 'pointer';
+    pendingBadge.onclick = () => {
+      window.serviceHub.switchToPanel('governance');
+    };
+  }
+  
   Object.defineProperty(window, 'lastAccessStatus', {
     get: () => lastAccessStatus
   });
   
-  console.log('[GlobalStatus] Polling started: Health 30s, Pending 10s');
+
   
 })();
