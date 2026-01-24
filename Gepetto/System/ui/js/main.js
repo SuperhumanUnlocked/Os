@@ -1,6 +1,6 @@
 // Gepetto/system/ui/js/main.js
 // Bootstrap - Initialize ServiceHub, register panels, start global status polling
-// Phase 2.9.1 WP-1: Simplified router (no fallback)
+// Phase 2.9.1 WP-2: Consolidated to Chat + Governance (Pending/Ops removed)
 
 (function() {
   'use strict';
@@ -17,14 +17,12 @@
   const hub = new ServiceHub();
   hub.init('service-tabs', 'service-content');
   
-  // Register panels
+  // Register panels (WP-2: Only Chat + Governance)
   const chatPanel = new ChatPanel();
-  const pendingPanel = new PendingPanel();
-  const opsPanel = new OpsPanel();
+  const governancePanel = new GovernancePanel();
   
   hub.registerPanel(chatPanel);
-  hub.registerPanel(pendingPanel);
-  hub.registerPanel(opsPanel);
+  hub.registerPanel(governancePanel);
   
   // Default to Chat panel
   hub.switchToPanel('chat');
@@ -32,7 +30,7 @@
   // Expose for debugging
   window.serviceHub = hub;
   
-  console.log('[Gepetto UI] ServiceHub initialized with 3 panels');
+  console.log('[Gepetto UI] ServiceHub initialized with 2 panels (Chat, Governance)');
   
   // === Global Status Polling ===
   
@@ -45,8 +43,6 @@
   
   /**
    * Update Router and Access health status (30s interval)
-   * Updates global header status dots and text
-   * Logs only on status CHANGE to reduce console spam
    */
   async function updateHealthStatus() {
     const routerDot = document.getElementById('router-status');
@@ -63,7 +59,6 @@
       routerDot.className = 'status-dot online';
       routerText.textContent = `Router (${availableCount})`;
       
-      // Log only on status change
       if (lastRouterStatus !== 'online') {
         console.log('[GlobalStatus] Router ONLINE - ' + availableCount + ' models');
         lastRouterStatus = 'online';
@@ -72,7 +67,6 @@
       routerDot.className = 'status-dot offline';
       routerText.textContent = 'Router';
       
-      // Log only on status change
       if (lastRouterStatus !== 'offline') {
         console.log('[GlobalStatus] Router OFFLINE:', e.message);
         lastRouterStatus = 'offline';
@@ -84,7 +78,6 @@
       await ServiceRegistry.accessHealth();
       accessDot.className = 'status-dot online';
       
-      // Log only on status change
       if (lastAccessStatus !== 'online') {
         console.log('[GlobalStatus] Access ONLINE');
         lastAccessStatus = 'online';
@@ -92,7 +85,6 @@
     } catch (e) {
       accessDot.className = 'status-dot offline';
       
-      // Log only on status change
       if (lastAccessStatus !== 'offline') {
         console.log('[GlobalStatus] Access OFFLINE:', e.message);
         lastAccessStatus = 'offline';
@@ -102,18 +94,14 @@
   
   /**
    * Update Pending badge count (10s interval, only when tab visible)
-   * Badge hidden when count=0, shows "200+" when limit reached
-   * Skips poll if Access offline (reduces failed request spam)
    */
   async function updatePendingBadge() {
-    // Don't poll if tab not visible (save bandwidth)
     if (document.visibilityState !== 'visible') {
       return;
     }
     
     const badge = document.getElementById('pending-badge');
     
-    // GUARD: Skip poll if Access offline (avoid failed request spam)
     if (lastAccessStatus !== 'online') {
       badge.style.display = 'none';
       return;
@@ -138,17 +126,16 @@
   }
   
   // Start polling intervals
-  setInterval(updateHealthStatus, 30000);  // Health: 30s
-  setInterval(updatePendingBadge, 10000);  // Pending: 10s baseline
+  setInterval(updateHealthStatus, 30000);
+  setInterval(updatePendingBadge, 10000);
   
-  // Initial calls (don't wait for first interval)
+  // Initial calls
   updateHealthStatus();
   updatePendingBadge();
   
-  // Export updatePendingBadge for panel access (PendingPanel fast-poll)
+  // Export for panel access
   window.updatePendingBadge = updatePendingBadge;
   
-  // Export lastAccessStatus for PendingPanel guard (check Access online)
   Object.defineProperty(window, 'lastAccessStatus', {
     get: () => lastAccessStatus
   });

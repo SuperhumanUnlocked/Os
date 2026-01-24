@@ -772,3 +772,236 @@
     .btn-revoke:hover {
       background: #c9302c;
     }
+
+    /* ==================== GOVERNANCE PANEL (WP-2) ==================== */
+
+    .governance-content {
+      padding: 20px;
+    }
+
+    .governance-section {
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+
+    .governance-section h3 {
+      margin-top: 0;
+      margin-bottom: 15px;
+      color: #00d4ff;
+    }
+
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 15px;
+    }
+
+    .section-header h3 {
+      margin: 0;
+    }
+
+    /* Request Cards */
+    .request-card {
+      background: #1a1a2e;
+      border: 1px solid #444;
+      border-radius: 10px;
+      padding: 15px;
+      margin-bottom: 12px;
+      transition: all 0.2s;
+    }
+
+    .request-card:hover {
+      border-color: #00d4ff;
+      box-shadow: 0 2px 8px rgba(0, 212, 255, 0.2);
+    }
+
+    .request-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+
+    .request-client {
+      background: #333366;
+      color: #00d4ff;
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+
+    .request-time {
+      margin-left: auto;
+      font-size: 0.8rem;
+      color: #888;
+    }
+
+    .request-summary {
+      font-family: 'Courier New', monospace;
+      font-size: 0.85rem;
+      color: #aaa;
+      margin-bottom: 12px;
+      word-break: break-all;
+    }
+
+    .request-actions {
+      display: flex;
+      gap: 10px;
+    }
+
+    .request-actions button {
+      padding: 8px 15px;
+      border: 1px solid #444;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    /* Type Badges */
+    .request-type {
+      padding: 3px 10px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .request-type.write {
+      background: #5a3d2d;
+      color: #ffa502;
+    }
+
+    .request-type.session {
+      background: #2d5a3d;
+      color: #7bed9f;
+    }
+
+    .request-type.unknown {
+      background: #3d3d3d;
+      color: #888888;
+    }
+
+    /* Governance Tables */
+    .governance-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+    }
+
+    .governance-table th,
+    .governance-table td {
+      padding: 10px;
+      text-align: left;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .governance-table th {
+      font-weight: bold;
+      color: #888;
+    }
+
+    .governance-table code {
+      font-size: 0.85em;
+      padding: 2px 6px;
+      border-radius: 3px;
+      background: rgba(0, 0, 0, 0.3);
+    }
+
+    /* Workspace Section */
+    .workspace-field {
+      margin-bottom: 15px;
+    }
+
+    .workspace-field label {
+      display: block;
+      font-weight: bold;
+      margin-bottom: 5px;
+      color: #aaa;
+    }
+
+    .workspace-field code {
+      display: block;
+      padding: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 4px;
+      font-family: 'Consolas', monospace;
+      background: rgba(0, 0, 0, 0.3);
+    }
+
+    .workspace-field input {
+      width: 400px;
+      padding: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      border-radius: 4px;
+      font-family: 'Consolas', monospace;
+      background: rgba(0, 0, 0, 0.3);
+      color: inherit;
+      margin-right: 10px;
+    }
+
+    .workspace-warning {
+      opacity: 0.8;
+      font-size: 0.9em;
+      margin: 10px 0;
+      color: #facc15;
+    }
+
+    /* Utility Classes */
+    .empty-text {
+      text-align: center;
+      color: #666;
+      padding: 40px 20px;
+      font-style: italic;
+    }
+
+    .loading-text {
+      text-align: center;
+      color: #888;
+      padding: 40px 20px;
+    }
+
+    .error-text {
+      color: #f87171;
+      font-weight: bold;
+    }
+
+    .success-text {
+      color: #4ade80;
+      font-weight: bold;
+    }
+
+    .info-text {
+      color: #888;
+    }
+
+    .governance-error {
+      color: #f87171;
+      text-align: center;
+      padding: 40px;
+    }
+
+    .btn-approve {
+      background: #2d4a2d;
+      color: #4ade80;
+      border-color: #4ade80;
+    }
+
+    .btn-approve:hover {
+      background: #3d5a3d;
+    }
+
+    .btn-deny {
+      background: #4a2d2d;
+      color: #f87171;
+      border-color: #f87171;
+    }
+
+    .btn-deny:hover {
+      background: #5a3d3d;
+    }
