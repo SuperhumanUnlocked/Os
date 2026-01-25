@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.35.0  
-**Date:** 2026-01-24  
-**Focus:** Phase 2.9.1 ✅ **COMPLETE** - UI Refactoring & Governance Consolidation
+**Version:** v4.36.0  
+**Date:** 2026-01-25  
+**Focus:** Phase 2.9.2.1 🔵 **ACTIVE** - Core Runtime Control Plane
 
 ---
 
@@ -32,7 +32,7 @@ Gepetto OS besteht aus vier Schichten:
 
 3. **Local Intelligence Layer (Spark)**  
    LLM-Ausführung, Router, UI (Gepetto Workbench), direkte Browser-Interaktion  
-   🟢 Status: Phase 2.9.1 COMPLETE (Consolidated UI, Chat Persistence)
+   🔵 Status: Phase 2.9.2 IN PROGRESS (Multi-Runtime Support)
 
 4. **System Services (Phase 2.4+)**  
    Access Service (Filesystem), Git Service (VCS)  
@@ -41,6 +41,115 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 ## 3. Current Phase Status
+
+### Phase 2.9.2 — Router + UI Upgrade for Multiple Runtimes 🔵 IN PROGRESS
+
+**Spec:** Chat-basiert (Claude Opus 4.5, 2026-01-25)  
+**Component:** `Gepetto.Services.Router`, `Gepetto.System.UI`  
+**Branch:** TBD (`feature/phase-2.9.2.1-runtime-control`)
+
+**Ziel:** Router unterstützt Ollama (always-on) + Heavy Slot (vLLM oder TensorRT, exklusiv). UI bietet zwei persistente Chats mit Segment-Switch.
+
+**Architektur-Entscheidung:** TensorRT Cold Start 86-221s erfordert asynchronen Lifecycle mit expliziten States (STARTING/CHECKING/WARMING/READY), Backoff-basiertem Health Polling und Progress-Anzeige.
+
+**Split-Rationale (6-Eyes Review 2026-01-25):**
+Komplexitätsreduktion durch Trennung nach Veränderungsachsen:
+- 2.9.2.1: nur Backend (testbar mit curl)
+- 2.9.2.2: nur UI (gegen stabiles Backend)
+- 2.9.2.3: nur Policies/Polish (Erweiterungen)
+
+---
+
+### Sub-Package 2.9.2.1 — Core Runtime Control Plane 🔵 ACTIVE
+
+**Ziel:** Heavy Slot läuft stabil steuerbar via API. Kein UI nötig - testbar mit curl.
+
+**In Scope:**
+- `runtimes.yaml` Loader mit Path-Expansion (%USERPROFILE%, ~)
+- `SSHRunner` mit strict host key checking, safe argument quoting
+- `RuntimeManager` mit State Machine + Operation Lock
+- Health Polling mit konfigurierbarem Backoff
+- Warmup über OpenAI-kompatiblen Endpoint
+- Start/Stop via Scripts auf Spark
+- API: `/api/heavy/*` (profiles, status, load, stop, chat)
+- API: `/api/ollama/*` (curated models, chat - Regression)
+
+**Out of Scope → 2.9.2.2:**
+- UI Segment Switch
+- UI Panels (Ollama, Heavy)
+- Status Polling im Browser
+
+**Out of Scope → 2.9.2.3:**
+- Memory Policy (ollama_pause)
+- PAUSING/RESUMING States
+- models_mode: hybrid
+- suggestions[] im Status
+- per-profile health override
+
+**State Machine:**
+```
+STOPPED → STARTING → CHECKING → WARMING → READY
+                                            ↓
+STOPPED ← STOPPING ←────────────────────────┘
+    ↑
+  ERROR ← (any failure)
+```
+
+**Definition of Done:**
+- [ ] `curl /api/heavy/profiles` zeigt alle 8 Profiles
+- [ ] `curl -X POST /api/heavy/load` → 202, State wechselt bis READY
+- [ ] `curl /api/heavy/status` zeigt activity + health_checks
+- [ ] `curl -X POST /api/heavy/chat` bei READY → Response
+- [ ] `curl -X POST /api/heavy/chat` bei !READY → 503
+- [ ] `curl -X POST /api/heavy/stop` → 200 (idempotent)
+- [ ] Parallel Load → 409 (Operation Lock)
+- [ ] `/api/ollama/*` funktioniert unverändert (Regression)
+
+---
+
+### Sub-Package 2.9.2.2 — UI Layer ⏳ BLOCKED BY 2.9.2.1
+
+**Ziel:** Zwei persistente Chats (Ollama / Heavy) mit Segment-Switch.
+
+**In Scope:**
+- Segment Switch (Ollama / Heavy Toggle)
+- Zwei Storage Keys für Chat-History
+- BaseChatPanel (gemeinsame Logik)
+- OllamaChatPanel (Model-Dropdown, curated)
+- HeavyChatPanel (Profile-Dropdown, Status, Load/Stop)
+- Status Polling (2s Intervall)
+- Input Lock bei state ≠ READY
+- System Messages bei State-Wechseln
+- API Clients (OllamaClient, HeavyClient)
+
+**Definition of Done:**
+- [ ] Segment Switch togglet zwischen Ollama und Heavy
+- [ ] Chat-History bleibt bei Toggle erhalten
+- [ ] Heavy: Status-Lamp + Activity aus API
+- [ ] Heavy: Input disabled wenn state ≠ READY
+- [ ] Heavy: Load/Stop/Retry Buttons funktional
+
+---
+
+### Sub-Package 2.9.2.3 — Policies & Polish ⏳ BLOCKED BY 2.9.2.2
+
+**Ziel:** Memory Policy, Hybrid Models, Error Suggestions.
+
+**In Scope:**
+- `memory_policy: ollama_pause` (VRAM-Management)
+- PAUSING / RESUMING States
+- `models_mode: hybrid` (curated + discovered)
+- UI: Collapsible Discovered-Sektion
+- `suggestions[]` bei bekannten Fehlermustern
+- per-profile `health` Override
+- Whitelist-Enforcement
+
+**Definition of Done:**
+- [ ] Große Ollama Models werden vor Heavy Load pausiert
+- [ ] hybrid Mode zeigt curated + discovered
+- [ ] suggestions bei OOM, Connection, Permission Fehlern
+
+---
 
 ### Phase 2.9.1 — UI Refactoring & Governance Consolidation ✅ COMPLETE
 
@@ -51,21 +160,7 @@ Gepetto OS besteht aus vier Schichten:
 
 **Ziel:** Konsolidierung der Gepetto Workbench UI - Redundanz eliminieren, Kontrolle bündeln, Arbeitsverlust verhindern.
 
-**Kernentscheidungen (6-Augen Review 2026-01-24):**
-- **Tab-Name:** "Ops" → "Governance" (drückt Entscheidungsautorität aus)
-- **Systemeingriffe:** Alle Approvals & Zugriffseingriffe NUR in Governance
-- **Chat-Persistenz:** Single Chat in localStorage (überlebt Tab-Wechsel + Browser-Restart)
-- **Legacy Router:** Komplett entfernt (kein Fallback mehr nötig)
-- **Pending Tab:** Eliminiert (alles in Governance konsolidiert)
-
-**Work Packages:**
-
-| WP | Scope | Status |
-|----|-------|--------|
-| WP-1 | Router Vereinfachung + Naming ("vNext" → "Router") | ✅ **COMPLETE** |
-| WP-2 | Governance Tab Konsolidierung (Pending + Ops merged) | ✅ **COMPLETE** |
-| WP-3 | Chat Persistenz (localStorage) | ✅ **COMPLETE** |
-| WP-4 | Cleanup (Pending-Button, tote Referenzen) | ✅ **COMPLETE** |
+**Work Packages:** All 4 WPs COMPLETE
 
 **Finale Architektur:**
 ```
@@ -73,7 +168,6 @@ Tabs: [Chat] [Governance]
 Router: Single Router (kein Fallback)
 Chat: localStorage Persistenz (200 msg cap)
 Badge: Click → Governance Tab
-Gelöscht: pending-panel.js, ops-panel.js, Pending-Button
 ```
 
 ---
@@ -81,18 +175,7 @@ Gelöscht: pending-panel.js, ops-panel.js, Pending-Button
 ### Phase 2.9 — UI-Separation and Unified Launcher ✅ COMPLETE (2026-01-24)
 
 **Spec:** `workspace/2.9_UI-Separation_and_Unified_Launcher.md` (v0.3.0)  
-**Component:** `Gepetto.System.UI`  
-**Branch:** `feature/phase-2.9-ui-separation` → merged to master  
 **Tag:** `v2.9.0`
-
-**Ziel:** UI vom Access Service entkoppeln, Single Entry-Point via Reverse Proxy (Caddy).
-
-**Achievements:**
-- ✅ Caddy v2.10.2 as reverse proxy (Port 8080)
-- ✅ Access Service UI-decoupled (backend-only)
-- ✅ UI same-origin routing (`/access/*`, `/router/*`)
-- ✅ PowerShell Launcher (Desktop-Icon ready)
-- ✅ IPv6 localhost support
 
 **Resultierende Architektur:**
 ```
@@ -104,60 +187,26 @@ Gelöscht: pending-panel.js, ops-panel.js, Pending-Button
 
 ---
 
-### Phase 2.4 — Access Service ✅ COMPLETE (+ Recent Fixes)
+### Phase 2.4 — Access Service ✅ COMPLETE
 
 **Spec:** `workspace/WP-2.4-Access-Service.md` (v0.5.0)  
-**Component:** `Gepetto.Services.Access`  
-**Status:** Production-Ready (2025-12-13, Fixed 2026-01-03)  
+**Status:** Production-Ready  
 **Test Coverage:** 177/177 (100%)
 
-**Key Features:**
-- Variabler Workspace-Root (UI-ready)
-- Drei Client-Typen: `external`, `local_remote`, `admin`
-- Session-basierte Lesebestätigung für externe KIs
-- Schreibbestätigung für alle Clients (IMMER pending via MCP!)
-- IP-Whitelist für Spark-Zugriff
-- Governance-Grade Integrity (payload_hash + target_pre_hash)
-
-**Details:** See WP-2.4 spec for milestone breakdown
-
 ---
 
-### Phase 2.8 — Router vNext (Platform-Independent) ✅ COMPLETE (2026-01-06)
+### Phase 2.8 — Router vNext ✅ COMPLETE
 
 **Spec:** `workspace/2.8 Gesamtkonzept Gepetto RouterNext.md` (v1.3)  
-**Component:** `Gepetto.Services.Router`  
-**Tag:** `v2.8.0`
-
-**Key Results:**
-- ✅ Platform-independent Router (Windows dev, Linux prod)
-- ✅ Health Probes with TTL caching
-- ✅ Engine Selection with failover chain
-- ✅ Async Ollama Adapter
-- ✅ 42/42 tests passing (100%)
-
-**Details:** See `Gepetto/services/router/README.md`
+**Tag:** `v2.8.0`  
+**Test Coverage:** 42/42 (100%)
 
 ---
 
-### Phase 2.6 — UI Upgrade + Access Integration ✅ COMPLETE
-
-**Spec:** `workspace/WP-2.6-UI-Upgrade.md` (v0.2.2)  
-**Component:** `Gepetto.System.UI`  
-**Status:** Tranche A COMPLETE
-
-**Details:** See WP-2.6 spec for tranche breakdown
-
----
-
-### Phase 2.5 — Git Service 🟡 NEXT
+### Phase 2.5 — Git Service 🟡 DEFERRED
 
 **Spec:** `workspace/WP-2.5-Git-Service.md` (v0.3.0)  
-**Component:** `Gepetto.Services.Git`
-
-**Essence:** Logical Repo IDs (ai, spark), externe KIs = read-only, Pre-Approve Gates, `--no-verify` Standard
-
-**Implementation:** Ready to start
+**Status:** Spec Approved, deferred until after 2.9.2
 
 ---
 
@@ -165,9 +214,9 @@ Gelöscht: pending-panel.js, ops-panel.js, Pending-Button
 
 | Component           | Version | Status             | Test Coverage |
 |--------------------|---------|--------------------|---------------|
-| **Router**         | v1.1.0  | ✅ Simplified | 42/42 (100%) |
+| **Router**         | v1.1.0  | 🔵 2.9.2 Upgrade | 42/42 (100%) |
 | **Access Service** | v1.4.2  | 🟢 Production-Ready | 177/177 (100%) |
-| **UI (Workbench)** | **v0.8.0**  | ✅ **Phase 2.9.1 Complete** | N/A |
+| **UI (Workbench)** | v0.8.0  | 🔵 2.9.2 Upgrade | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 **Stable Components:** Gateway (v1.11.5), CORDIS (v2.1.0), Ollama (v0.13.1)
@@ -180,7 +229,7 @@ Gelöscht: pending-panel.js, ops-panel.js, Pending-Button
 
 **From Tranche A:**
 - zones.yaml Review (deny vs require_confirmation granularity)
-- MCP Feedback Loop (access_get_pending_status tool) - nice-to-have for Tranche B
+- MCP Feedback Loop (access_get_pending_status tool) - nice-to-have
 
 ---
 
@@ -190,80 +239,75 @@ Gelöscht: pending-panel.js, ops-panel.js, Pending-Button
 |-------|-------|--------|
 | 2.2 | Backend Orchestration | ✅ Complete |
 | 2.3.1 | Local LLM UX | ✅ Complete |
-| 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable) |
+| 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable alone) |
 | 2.4 | Access Service (Filesystem Governance) | ✅ Complete |
 | 2.6 | UI Upgrade + Access Integration | ✅ Tranche A Complete |
 | 2.8 | Router vNext (Platform-Independent) | ✅ Complete |
 | 2.9 | UI-Separation + Unified Launcher | ✅ Complete |
-| **2.9.1** | **UI Refactoring & Governance Consolidation** | ✅ **COMPLETE** |
-| **2.5** | **Git Service (VCS Governance)** | 🟡 **NEXT** |
+| 2.9.1 | UI Refactoring & Governance Consolidation | ✅ Complete |
+| **2.9.2.1** | **Core Runtime Control Plane** | 🔵 **ACTIVE** |
+| 2.9.2.2 | UI Layer (Segment Switch, Panels) | ⏳ Blocked |
+| 2.9.2.3 | Policies & Polish | ⏳ Blocked |
+| 2.5 | Git Service (VCS Governance) | 🟡 Deferred |
 | 3 | Epoptis (Observability) | Planned |
 
 ---
 
 ## 7. Next Steps
 
-**Phase 2.5 — Git Service Implementation:**
-- Logical Repo IDs (ai, spark)
-- Externe KIs = read-only
-- Pre-Approve Gates
-- `--no-verify` Standard
+**Phase 2.9.2.1 — Core Runtime Control Plane:**
+
+1. **Preconditions prüfen:**
+   - SSH Key Auth: `ssh gepetto@192.168.50.197`
+   - Scripts Dir: `/opt/gepetto/profiles/`
+   - HF Token auf Spark
+   - 1x vLLM + 1x TRT manuell testen
+
+2. **Implementation:**
+   - ConfigLoader (runtimes.yaml, Pydantic Models)
+   - SSHRunner (asyncssh, host key, quoting)
+   - RuntimeManager (State Machine, Lock, Health, Warmup)
+   - API Endpoints (/api/heavy/*, /api/ollama/*)
+
+3. **Validation:**
+   - Alle DoD-Punkte mit curl verifizieren
+   - vLLM Profile bis READY
+   - TensorRT Profile bis READY
 
 **Danach:**
-- Phase 3: Epoptis (Observability)
+- 2.9.2.2: UI Layer
+- 2.9.2.3: Policies & Polish
+- 2.5: Git Service
 
 ---
 
 ## 8. Recent Activity
 
+**2026-01-25 — Phase 2.9.2 Planning:**
+- **6-Eyes Review:** ChatGPT + Claude + Mirko
+- **Gesamtkonzept v1.2.0** erstellt (Heavy Slot, State Machine, SSH, Health Backoff)
+- **Split Decision:** 3 Sub-Pakete nach Veränderungsachsen
+  - 2.9.2.1: Backend only (testbar mit curl)
+  - 2.9.2.2: UI only (gegen stabiles Backend)
+  - 2.9.2.3: Policies only (Erweiterungen)
+- **Rationale:** Komplexitätsreduktion, parallele Entwicklung möglich
+- **Detailspezifikationen:** Alle 3 Pakete vollständig dokumentiert
+
 **2026-01-24 — Phase 2.9.1 COMPLETE:**
-- **WP-3: Chat Persistenz**
-  - localStorage mit `gepetto.chat.messages` Key
-  - loadMessages()/saveMessages() mit QuotaExceeded handling
-  - renderFromState() für Tab-Wechsel (single render point)
-  - restoreModelSelection() mit existence check + fallback
-  - Message cap: 200 messages max
-  - Tag: `v2.9.1-wp3`
-
-- **WP-4: Cleanup**
-  - "➤ Pending" Button aus Chat entfernt
-  - handlePendingShortcut() gelöscht
-  - Badge Click öffnet Governance Tab
-  - console.log entfernt (nur console.warn bei Fehlern)
-  - Tag: `v2.9.1-wp4`
-
-- **Phase Tag:** `v2.9.1`
-- **Resultat:** UI vollständig konsolidiert, Chat persistent
-
-**2026-01-24 — Phase 2.9.1 WP-1 + WP-2 COMPLETE:**
-- **WP-1: Router Vereinfachung**
-  - config.js: Fallback-Block entfernt
-  - router-client.js: Fallback-Logik entfernt, robuste Defaults
-  - main.js: "vNext" → "Router", onRouterSwitch entfernt
-  - Caddyfile: /fallback/* Route entfernt
-  - Tag: `v2.9.1-wp1`
-
-- **WP-2: Governance Tab Konsolidierung**
-  - governance-panel.js: Vereint Pending + Ops Funktionalität
-  - Unified Pending: WRITE + SESSION mit Type-Badges
-  - Polling: 2s Pending, 30s Sessions
-  - pending-panel.js: GELÖSCHT
-  - ops-panel.js: GELÖSCHT
-  - Tag: `v2.9.1-wp2`
+- All 4 Work Packages shipped
+- Tag: `v2.9.1`
+- UI vollständig konsolidiert, Chat persistent
 
 **2026-01-24 — Phase 2.9 COMPLETE:**
 - All 6 Work Packages shipped
 - Tag: `v2.9.0`
-- Branch merged to master
 - Caddy Single Entry-Point operational
-- PowerShell Launcher functional
 
 **2026-01-06 — Phase 2.8 COMPLETE:**
 - Router vNext fully operational
 - 42/42 tests passing
-- Platform Independence proven
 
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2026-01-24
+**Last Updated:** 2026-01-25
