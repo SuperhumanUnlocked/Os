@@ -257,17 +257,19 @@ Badge: Click → Governance Tab
 
 **Phase 2.9.2.1 — Core Runtime Control Plane:**
 
-1. **Preconditions prüfen:**
-   - SSH Key Auth: `ssh gepetto@192.168.50.197`
-   - Scripts Dir: `/opt/gepetto/profiles/`
-   - HF Token auf Spark
-   - 1x vLLM + 1x TRT manuell testen
+1. **Preconditions:** ✅ COMPLETE
+   - SSH Key Auth (`id_ed25519_gepetto`)
+   - Scripts Dir `/opt/gepetto/profiles/` erstellt
+   - HF Token auf Spark vorhanden
+   - vLLM Start/Stop Scripts getestet
 
-2. **Implementation:**
-   - ConfigLoader (runtimes.yaml, Pydantic Models)
-   - SSHRunner (asyncssh, host key, quoting)
-   - RuntimeManager (State Machine, Lock, Health, Warmup)
-   - API Endpoints (/api/heavy/*, /api/ollama/*)
+2. **Implementation:** 🔵 IN PROGRESS
+   - `core/models.py` - Pydantic Models
+   - `config/runtimes.yaml` - Config File
+   - `core/config_loader.py` - Loader + Path-Expansion
+   - `core/ssh_runner.py` - SSH Execution
+   - `core/runtime_manager.py` - State Machine
+   - `api/heavy.py`, `api/ollama.py`, `api/health.py`
 
 3. **Validation:**
    - Alle DoD-Punkte mit curl verifizieren
@@ -283,15 +285,25 @@ Badge: Click → Governance Tab
 
 ## 8. Recent Activity
 
+**2026-01-25 — Phase 2.9.2.1 Spark Scripts READY:**
+- **Git Branches:** `D:\ai` auf `feature/phase-2.9.2-multi-runtime`, `D:\ai\spark` auf `main`
+- **Spark Scripts erstellt:**
+  - `vllm_qwen32b_start.sh` ✅ getestet (NVFP4, ~83GB VRAM bei util=0.70)
+  - `vllm_stop.sh` ✅ getestet (idempotent)
+  - `install_profiles.sh` ✅ Bug gefixt (count++ → count+=1)
+- **Preconditions verifiziert:** SSH, Ollama, HF Token, Scripts Dir
+- **Handoff-Prompt:** `workspace/Handoff_Phase_2.9.2.1.md`
+- **Nächster Schritt:** Router Core Implementation (models.py → service.py)
+
 **2026-01-25 — Phase 2.9.2 Planning:**
 - **6-Eyes Review:** ChatGPT + Claude + Mirko
 - **Gesamtkonzept v1.2.0** erstellt (Heavy Slot, State Machine, SSH, Health Backoff)
+- **Spec v1.1.0:** ChatGPT Review Feedback eingearbeitet (Task Registry, Cancel Support)
 - **Split Decision:** 3 Sub-Pakete nach Veränderungsachsen
   - 2.9.2.1: Backend only (testbar mit curl)
   - 2.9.2.2: UI only (gegen stabiles Backend)
   - 2.9.2.3: Policies only (Erweiterungen)
 - **Rationale:** Komplexitätsreduktion, parallele Entwicklung möglich
-- **Detailspezifikationen:** Alle 3 Pakete vollständig dokumentiert
 
 **2026-01-24 — Phase 2.9.1 COMPLETE:**
 - All 4 Work Packages shipped
