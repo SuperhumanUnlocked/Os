@@ -96,12 +96,12 @@ STOPPED ← STOPPING ←──────────────────�
 ```
 
 **Definition of Done:**
-- [ ] `curl /api/heavy/profiles` zeigt alle 8 Profiles
-- [ ] `curl -X POST /api/heavy/load` → 202, State wechselt bis READY
-- [ ] `curl /api/heavy/status` zeigt activity + health_checks
+- [x] `curl /api/heavy/profiles` zeigt alle 8 Profiles
+- [x] `curl -X POST /api/heavy/load` → 202, State wechselt bis READY
+- [x] `curl /api/heavy/status` zeigt activity + health_checks
 - [ ] `curl -X POST /api/heavy/chat` bei READY → Response
 - [ ] `curl -X POST /api/heavy/chat` bei !READY → 503
-- [ ] `curl -X POST /api/heavy/stop` → 200 (idempotent)
+- [x] `curl -X POST /api/heavy/stop` → 200 (idempotent)
 - [ ] Parallel Load → 409 (Operation Lock)
 - [ ] `/api/ollama/*` funktioniert unverändert (Regression)
 
@@ -284,6 +284,14 @@ Badge: Click → Governance Tab
 ---
 
 ## 8. Recent Activity
+
+**2026-01-25 — Phase 2.9.2.1 Core Runtime FUNCTIONAL:**
+- **SSH Fix:** Expliziter Key-Pfad mit `-i` und `IdentitiesOnly=yes` in `ssh_runner.py`
+- **Health Check Fix:** Timeout 180s → 300s, gestaffeltes Backoff [1,1,2,2,3,3,5,5,5,5,10,10...]
+- **Logging Fix:** `logging.basicConfig()` in `service.py` für uvicorn Sichtbarkeit
+- **Verifiziert:** vLLM Qwen 32B NVFP4 erreicht READY nach 24 Health Check Attempts (~4 Min)
+- **Branch:** `feature/phase-2.9.2-multi-runtime`
+- **Offene Punkte:** Start-Script Idempotenz, Logging-Dämpfung (jeder 10. Versuch), Chat-Endpoint Test
 
 **2026-01-25 — Phase 2.9.2.1 Spark Scripts READY:**
 - **Git Branches:** `D:\ai` auf `feature/phase-2.9.2-multi-runtime`, `D:\ai\spark` auf `main`
