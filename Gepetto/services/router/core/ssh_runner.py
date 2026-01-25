@@ -112,6 +112,7 @@ class SSHRunner:
         self,
         host: str,
         user: str,
+        key_path: str,
         port: int = 22,
         timeout_sec: int = 30,
         scripts_dir: str = "/opt/gepetto/profiles",
@@ -123,11 +124,18 @@ class SSHRunner:
         Args:
             host: Remote hostname or IP
             user: SSH username
+            key_path: Path to SSH private key (required, supports ~ and %USERPROFILE%)
             port: SSH port (default: 22)
             timeout_sec: Command timeout in seconds
             scripts_dir: Directory for scripts on remote host
             ssh_executable: Path to SSH executable (default: "ssh" from PATH)
+        
+        Raises:
+            SSHKeyNotFoundError: If key_path does not exist
         """
+        import os
+        from pathlib import Path
+        
         self.host = host
         self.user = user
         self.port = port
@@ -135,9 +143,18 @@ class SSHRunner:
         self.scripts_dir = scripts_dir
         self.ssh_executable = ssh_executable
         
-        logger.debug(
+        # Expand and validate key path
+        expanded_key = os.path.expandvars(os.path.expanduser(key_path))
+        self.key_path = Path(expanded_key).resolve()
+        
+        if not self.key_path.exists():
+            raise SSHKeyNotFoundError(f"SSH key not found: {self.key_path}")
+        if not self.key_path.is_file():
+            raise SSHKeyNotFoundError(f"SSH key is not a file: {self.key_path}")
+        
+        logger.info(
             f"SSHRunner initialized: {self.user}@{self.host}:{self.port}, "
-            f"scripts_dir={self.scripts_dir}"
+            f"key={self.key_path}, scripts_dir={self.scripts_dir}"
         )
     
     def _build_ssh_command(self, remote_command: str) -> list[str]:
@@ -152,6 +169,8 @@ class SSHRunner:
         """
         cmd = [
             self.ssh_executable,
+            "-i", str(self.key_path),        # Explicit key (no guessing)
+            "-o", "IdentitiesOnly=yes",      # Only use specified key
             "-o", "BatchMode=yes",           # No interactive prompts
             "-o", "ConnectTimeout=10",       # Connection timeout
             "-o", "StrictHostKeyChecking=accept-new",  # Accept new hosts, reject changed
@@ -293,18 +312,19 @@ def create_ssh_runner_from_config(config: "RuntimesConfig") -> SSHRunner:
     """
     Create SSHRunner from RuntimesConfig.
     
-    Note: key_path and known_hosts_path from config are ignored because
-    we rely on the system SSH client's config and agent.
-    
     Args:
         config: Loaded RuntimesConfig instance
     
     Returns:
         Configured SSHRunner
+    
+    Raises:
+        SSHKeyNotFoundError: If configured key_path does not exist
     """
     return SSHRunner(
         host=config.spark.host,
         user=config.spark.ssh.user,
+        key_path=config.spark.ssh.key_path,
         port=config.spark.ssh.port,
         timeout_sec=config.spark.ssh.timeout_sec,
         scripts_dir=config.spark.scripts_dir

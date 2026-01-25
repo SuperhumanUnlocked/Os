@@ -360,6 +360,7 @@ class RuntimeManager:
         
         self._health_max = len(backoff)
         self._health_attempted = 0
+        last_error = None
         
         start_time = asyncio.get_event_loop().time()
         
@@ -387,22 +388,30 @@ class RuntimeManager:
             await asyncio.sleep(wait_sec)
             
             # Try health check
+            logger.info(
+                f"[Health] Attempt {i+1}/{len(backoff)} "
+                f"URL={profile.health_url} timeout=5s"
+            )
             try:
-                async with httpx.AsyncClient(timeout=5.0) as client:
+                async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
                     response = await client.get(profile.health_url)
                     if response.status_code == 200:
                         logger.info(f"Health check passed after {i+1} attempts")
                         return True
                     else:
-                        logger.debug(f"Health check {i+1}: HTTP {response.status_code}")
+                        last_error = f"HTTP {response.status_code}"
+                        logger.info(f"Health check {i+1}: HTTP {response.status_code}")
             except httpx.TimeoutException:
-                logger.debug(f"Health check {i+1}: timeout")
-            except httpx.ConnectError:
-                logger.debug(f"Health check {i+1}: connection refused")
+                last_error = "timeout"
+                logger.info(f"Health check {i+1}: timeout")
+            except httpx.ConnectError as e:
+                last_error = f"ConnectError: {e}"
+                logger.info(f"Health check {i+1}: ConnectError: {e}")
             except Exception as e:
-                logger.debug(f"Health check {i+1}: {type(e).__name__}")
+                last_error = f"{type(e).__name__}: {e}"
+                logger.warning(f"[Health] Attempt {i+1} failed: {last_error}")
         
-        logger.warning(f"Health check failed after {len(backoff)} attempts")
+        logger.warning(f"Health check failed after {len(backoff)} attempts. Last error: {last_error}")
         return False
     
     # =========================================================================
@@ -432,7 +441,7 @@ class RuntimeManager:
                 response = await client.post(
                     f"{profile.endpoint}/v1/chat/completions",
                     json={
-                        "model": profile.id,
+                        "model": profile.model_name,
                         "messages": [
                             {"role": "user", "content": warmup_config.prompt}
                         ],

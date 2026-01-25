@@ -15,11 +15,13 @@ Status: "Active"
 Summary: >
   FastAPI application for Router service. Initializes configuration,
   registers routes, configures CORS. Entry point for uvicorn.
+  Phase 2.9.2.1: Added Heavy Slot and Ollama API routes with RuntimeManager.
 DocID: "bcdef1234567890a1b2c3d4e5f67890ab"
 Visibility: "Visible"
 Calls:
   - "Gepetto.Services.Router.Config"
   - "Gepetto.Services.Router.API"
+  - "Gepetto.Services.Router.Core.RuntimeManager"
 DependsOn:
   - "pip:fastapi@0.104.1"
   - "pip:uvicorn@0.24.0"
@@ -31,30 +33,55 @@ Dependencies: FastAPI, uvicorn, pydantic, pyyaml, httpx
 Environment: Optional ROUTER_* env vars override router.yaml config
 """
 
+import logging
+from contextlib import asynccontextmanager
+from typing import Optional
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from .api import router
-from .config import load_config
-from .core.health import HealthProber
 from pathlib import Path
 
+# Configure logging for all Gepetto modules (runs on import)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s]: %(message)s",
+    datefmt="%H:%M:%S"
+)
+
+from .api import router, heavy_router, ollama_router, set_runtime_manager, set_ollama_config
+from .config import load_config, load_runtimes, RuntimesConfig
+from .core.health import HealthProber
+from .core.ssh_runner import create_ssh_runner_from_config
+from .core.runtime_manager import RuntimeManager
+
+logger = logging.getLogger(__name__)
+
 
 # ============================================================================
-# Global Config & Health Prober (loaded once at startup)
+# Global State (loaded once at startup)
 # ============================================================================
 
-_config = None
+_config = None                              # Legacy router.yaml config
+_runtimes_config: Optional[RuntimesConfig] = None  # New runtimes.yaml config
 _health_prober = None
+_runtime_manager: Optional[RuntimeManager] = None
 
 
 def get_config():
     """Get loaded configuration (singleton pattern)."""
     global _config
     if _config is None:
-        # Try to load from service directory
         config_path = Path(__file__).parent / "config" / "router.yaml"
         _config = load_config(str(config_path))
     return _config
+
+
+def get_runtimes_config() -> RuntimesConfig:
+    """Get runtimes configuration (singleton pattern)."""
+    global _runtimes_config
+    if _runtimes_config is None:
+        _runtimes_config = load_runtimes()
+    return _runtimes_config
 
 
 def get_health_prober() -> HealthProber:
@@ -70,6 +97,63 @@ def get_health_prober() -> HealthProber:
     return _health_prober
 
 
+def get_runtime_manager() -> Optional[RuntimeManager]:
+    """Get RuntimeManager instance (may be None before startup)."""
+    return _runtime_manager
+
+
+# ============================================================================
+# Lifespan (Startup/Shutdown)
+# ============================================================================
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Application lifespan handler.
+    
+    Startup:
+    - Initialize RuntimeManager with SSHRunner
+    - Inject dependencies into API modules
+    
+    Shutdown:
+    - Stop any running Heavy profile
+    - Cleanup resources
+    """
+    global _runtime_manager
+    
+    # === STARTUP ===
+    logger.info("Router service starting...")
+    
+    # Load runtimes config
+    runtimes_config = get_runtimes_config()
+    logger.info(f"Loaded runtimes config: {len(runtimes_config.runtimes.heavy.profiles)} Heavy profiles")
+    
+    # Create SSHRunner and RuntimeManager
+    ssh = create_ssh_runner_from_config(runtimes_config)
+    _runtime_manager = RuntimeManager(runtimes_config, ssh)
+    
+    # Inject into API modules
+    set_runtime_manager(_runtime_manager)
+    set_ollama_config(runtimes_config)
+    
+    logger.info("Router service ready")
+    
+    yield
+    
+    # === SHUTDOWN ===
+    logger.info("Router service shutting down...")
+    
+    # Stop any running Heavy profile
+    if _runtime_manager is not None:
+        try:
+            await _runtime_manager.stop(cancel=True)
+            logger.info("Heavy profile stopped")
+        except Exception as e:
+            logger.warning(f"Error stopping Heavy profile: {e}")
+    
+    logger.info("Router service stopped")
+
+
 # ============================================================================
 # Application Initialization
 # ============================================================================
@@ -81,14 +165,15 @@ def create_app() -> FastAPI:
     Returns:
         Configured FastAPI app instance
     """
-    # Load configuration
+    # Load legacy configuration
     config = get_config()
     
-    # Create FastAPI app
+    # Create FastAPI app with lifespan
     app = FastAPI(
         title="Gepetto Router Service",
-        description="Platform-independent LLM routing service",
-        version="1.0.0-dev",
+        description="Platform-independent LLM routing service with Heavy Slot support",
+        version="2.9.2.1-dev",
+        lifespan=lifespan,
     )
     
     # Configure CORS from config
@@ -101,19 +186,30 @@ def create_app() -> FastAPI:
     )
     
     # Include API routes
-    app.include_router(router)
+    app.include_router(router)          # Legacy /api/* routes
+    app.include_router(heavy_router)    # /api/heavy/* routes
+    app.include_router(ollama_router)   # /api/ollama/* routes
     
     @app.get("/")
     async def root():
         """Root endpoint for basic health check."""
+        runtimes = get_runtimes_config()
+        manager = get_runtime_manager()
+        heavy_status = manager.get_status() if manager else {"state": "UNINITIALIZED"}
+        
         return {
             "status": "ok",
             "service": "gepetto-router",
-            "version": "1.0.0-dev",
+            "version": "2.9.2.1-dev",
             "config": {
                 "backends": len(config.backends),
                 "engines": len(config.engines),
                 "default_engine": config.runtime.default_engine,
+            },
+            "runtimes": {
+                "ollama_models": len(runtimes.runtimes.ollama.models),
+                "heavy_profiles": len(runtimes.runtimes.heavy.profiles),
+                "heavy_state": heavy_status["state"],
             }
         }
     
@@ -133,6 +229,12 @@ app = create_app()
 
 if __name__ == "__main__":
     import uvicorn
+    
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s]: %(message)s",
+        datefmt="%H:%M:%S"
+    )
     
     config = get_config()
     uvicorn.run(

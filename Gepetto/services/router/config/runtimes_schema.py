@@ -126,6 +126,7 @@ class ProfileConfig(BaseModel):
     id: str = Field(..., description="Unique profile identifier")
     runtime: Literal["vllm", "tensorrt"] = Field(..., description="Runtime type")
     display: str = Field(..., description="Display name for UI")
+    model_name: str = Field(..., description="Actual model name for API calls")
     endpoint: str = Field(..., description="API endpoint when running")
     health_url: str = Field(..., description="Health check URL")
     container_name: str = Field(..., description="Docker container name")
