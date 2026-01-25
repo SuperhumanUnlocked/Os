@@ -68,9 +68,11 @@ runtimes:
     type: exclusive_slot
     
     # Default health check settings
+    # Backoff: schnell am Anfang (Container-Start erkennen), entspannt später (Model-Load)
+    # Total polling ~4 Minuten, Hard Timeout 5 Minuten
     health_defaults:
-      backoff_sec: [1, 1, 2, 3, 5, 8, 10, 10, 10, 10, 10, 10]  # ~70s total
-      timeout_sec: 300  # hard timeout for entire health check phase
+      backoff_sec: [1, 1, 2, 2, 3, 3, 5, 5, 5, 5, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]
+      timeout_sec: 300  # 5 Minuten hard timeout
     
     # =========================================================================
     # PROFILES
@@ -80,6 +82,7 @@ runtimes:
       - id: "vllm-qwen32b-nvfp4"
         runtime: vllm
         display: "vLLM | Qwen 32B | NVFP4"
+        model_name: "nvidia/Qwen3-32B-FP4"
         endpoint: "http://192.168.50.197:8001"
         health_url: "http://192.168.50.197:8001/v1/models"
         container_name: "vllm_qwen32b"
@@ -98,6 +101,7 @@ runtimes:
       - id: "vllm-gptoss120b"
         runtime: vllm
         display: "vLLM | GPT-OSS 120B | MXFP4"
+        model_name: "openai/gpt-oss-120b"
         endpoint: "http://192.168.50.197:8001"
         health_url: "http://192.168.50.197:8001/v1/models"
         container_name: "vllm_gptoss120b"
@@ -116,6 +120,7 @@ runtimes:
       - id: "vllm-phi4-fp4"
         runtime: vllm
         display: "vLLM | Phi-4 | FP4"
+        model_name: "microsoft/phi-4"
         endpoint: "http://192.168.50.197:8001"
         health_url: "http://192.168.50.197:8001/v1/models"
         container_name: "vllm_phi4"
@@ -134,6 +139,7 @@ runtimes:
       - id: "vllm-llama70b-fp4"
         runtime: vllm
         display: "vLLM | Llama 70B | FP4"
+        model_name: "meta-llama/Llama-3.1-70B"
         endpoint: "http://192.168.50.197:8001"
         health_url: "http://192.168.50.197:8001/v1/models"
         container_name: "vllm_llama70b"
@@ -153,6 +159,7 @@ runtimes:
       - id: "trt-qwen30b-moe-fp4"
         runtime: tensorrt
         display: "TRT | Qwen3 30B MoE | FP4"
+        model_name: "qwen3-30b-moe"
         endpoint: "http://192.168.50.197:8002"
         health_url: "http://192.168.50.197:8002/v1/models"
         container_name: "trt_qwen30b"
@@ -171,6 +178,7 @@ runtimes:
       - id: "trt-qwen32b-fp4"
         runtime: tensorrt
         display: "TRT | Qwen3 32B | FP4"
+        model_name: "qwen3-32b"
         endpoint: "http://192.168.50.197:8002"
         health_url: "http://192.168.50.197:8002/v1/models"
         container_name: "trt_qwen32b"
@@ -189,6 +197,7 @@ runtimes:
       - id: "trt-phi4-fp4"
         runtime: tensorrt
         display: "TRT | Phi-4 | FP4"
+        model_name: "phi-4"
         endpoint: "http://192.168.50.197:8002"
         health_url: "http://192.168.50.197:8002/v1/models"
         container_name: "trt_phi4"
@@ -207,6 +216,7 @@ runtimes:
       - id: "trt-llama70b-fp4"
         runtime: tensorrt
         display: "TRT | Llama 70B | FP4"
+        model_name: "llama-70b"
         endpoint: "http://192.168.50.197:8002"
         health_url: "http://192.168.50.197:8002/v1/models"
         container_name: "trt_llama70b"
