@@ -1,0 +1,276 @@
+"""
+---
+Header_Standard: "V1.4"
+Title: "Heavy Slot API Endpoints"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.Services.Router.API.Heavy"
+FilePath: "Gepetto/services/router/api/heavy.py"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "2 - Draft"
+Status: "Active"
+Summary: >
+  FastAPI routes for Heavy Slot runtime control. Provides endpoints for
+  profile listing, status, load/stop operations, and chat proxy.
+DocID: "api-heavy-2925-001"
+Visibility: "Visible"
+Calls:
+  - "Gepetto.Services.Router.Core.RuntimeManager"
+DependsOn:
+  - "pip:fastapi@0.104.1"
+  - "pip:httpx@0.25.0"
+---
+
+Purpose: Heavy Slot API for Phase 2.9.2.1
+"""
+
+import asyncio
+import logging
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException
+import httpx
+
+from ..config.runtimes_schema import (
+    HeavyProfileResponse,
+    HeavyProfilesResponse,
+    HeavyStatusResponse,
+    HeavyLoadRequest,
+    HeavyLoadResponse,
+    HeavyStopResponse,
+    HeavyChatRequest,
+    HeavyChatResponse,
+    HeavyState,
+)
+from ..core.runtime_manager import RuntimeManager
+
+logger = logging.getLogger(__name__)
+
+# Router instance - will be configured with RuntimeManager via set_runtime_manager()
+router = APIRouter(prefix="/api/heavy", tags=["heavy"])
+
+# RuntimeManager reference (set via dependency injection at startup)
+_runtime_manager: Optional[RuntimeManager] = None
+
+
+def set_runtime_manager(manager: RuntimeManager) -> None:
+    """
+    Inject RuntimeManager instance.
+    
+    Called from service.py during startup.
+    """
+    global _runtime_manager
+    _runtime_manager = manager
+    logger.info("RuntimeManager injected into Heavy API")
+
+
+def _get_manager() -> RuntimeManager:
+    """Get RuntimeManager or raise 503 if not initialized."""
+    if _runtime_manager is None:
+        raise HTTPException(
+            status_code=503,
+            detail="RuntimeManager not initialized"
+        )
+    return _runtime_manager
+
+
+# =============================================================================
+# GET /api/heavy/profiles
+# =============================================================================
+
+@router.get("/profiles", response_model=HeavyProfilesResponse)
+async def get_profiles():
+    """
+    List all available Heavy profiles.
+    
+    Returns list of profiles with id, runtime, display name, and capabilities.
+    """
+    manager = _get_manager()
+    
+    profiles = []
+    for p in manager.get_profiles():
+        profiles.append(HeavyProfileResponse(
+            id=p.id,
+            runtime=p.runtime,
+            display=p.display,
+            capabilities={
+                "openai_chat": p.capabilities.openai_chat,
+                "openai_models": p.capabilities.openai_models,
+                "tools": p.capabilities.tools,
+                "json_mode": p.capabilities.json_mode
+            }
+        ))
+    
+    return HeavyProfilesResponse(profiles=profiles)
+
+
+# =============================================================================
+# GET /api/heavy/status
+# =============================================================================
+
+@router.get("/status", response_model=HeavyStatusResponse)
+async def get_status():
+    """
+    Get current Heavy Slot status.
+    
+    Returns state, active profile, timing, and health check progress.
+    """
+    manager = _get_manager()
+    status = manager.get_status()
+    
+    return HeavyStatusResponse(**status)
+
+
+# =============================================================================
+# POST /api/heavy/load
+# =============================================================================
+
+@router.post("/load", status_code=202, response_model=HeavyLoadResponse)
+async def load_profile(request: HeavyLoadRequest):
+    """
+    Load a Heavy profile.
+    
+    Returns 202 Accepted immediately. Poll /status for progress.
+    
+    Errors:
+    - 400: Profile not found
+    - 409: Another operation in progress
+    """
+    manager = _get_manager()
+    
+    # Validate and check availability
+    try:
+        can_load = manager.try_begin_load(request.profile_id)
+    except ValueError as e:
+        # Profile not found
+        raise HTTPException(status_code=400, detail=str(e))
+    
+    if not can_load:
+        # Operation in progress
+        raise HTTPException(
+            status_code=409,
+            detail="Another operation in progress"
+        )
+    
+    # Create and register background task
+    task = asyncio.create_task(manager.load_profile(request.profile_id))
+    manager.set_active_task(task)
+    
+    logger.info(f"Load initiated for profile: {request.profile_id}")
+    
+    return HeavyLoadResponse(
+        ok=True,
+        message=f"Loading profile {request.profile_id}..."
+    )
+
+
+# =============================================================================
+# POST /api/heavy/stop
+# =============================================================================
+
+@router.post("/stop", response_model=HeavyStopResponse)
+async def stop_profile():
+    """
+    Stop current Heavy profile.
+    
+    If load is in progress, cancels it first.
+    Always returns 200 (idempotent).
+    """
+    manager = _get_manager()
+    
+    result = await manager.stop(cancel=True)
+    
+    logger.info(f"Stop completed: was_running={result['was_running']}, was_cancelled={result['was_cancelled']}")
+    
+    return HeavyStopResponse(**result)
+
+
+# =============================================================================
+# POST /api/heavy/chat
+# =============================================================================
+
+@router.post("/chat", response_model=HeavyChatResponse)
+async def chat(request: HeavyChatRequest):
+    """
+    Chat with Heavy runtime.
+    
+    Errors:
+    - 503: Heavy runtime not ready (not in READY state)
+    - 502: Upstream error (non-200 response)
+    - 504: Upstream timeout
+    """
+    manager = _get_manager()
+    
+    # Check if ready
+    profile = manager.get_active_profile()
+    
+    if not profile:
+        status = manager.get_status()
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "Heavy runtime not ready",
+                "state": status["state"],
+                "activity": status["activity"]
+            }
+        )
+    
+    # Proxy to upstream
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.post(
+                f"{profile.endpoint}/v1/chat/completions",
+                json={
+                    "model": profile.model_name,
+                    "messages": request.messages,
+                    "temperature": request.temperature,
+                    "max_tokens": request.max_tokens
+                }
+            )
+        
+        if response.status_code != 200:
+            logger.warning(f"Upstream returned {response.status_code}: {response.text[:200]}")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Upstream error: HTTP {response.status_code}"
+            )
+        
+        data = response.json()
+        
+        # Extract response
+        if not data.get("choices") or len(data["choices"]) == 0:
+            raise HTTPException(
+                status_code=502,
+                detail="Upstream returned empty choices"
+            )
+        
+        choice = data["choices"][0]
+        content = choice.get("message", {}).get("content", "")
+        
+        return HeavyChatResponse(
+            content=content,
+            model=data.get("model", profile.id),
+            tokens={
+                "prompt": data.get("usage", {}).get("prompt_tokens", 0),
+                "completion": data.get("usage", {}).get("completion_tokens", 0),
+                "total": data.get("usage", {}).get("total_tokens", 0)
+            }
+        )
+    
+    except httpx.TimeoutException:
+        logger.warning("Upstream timeout")
+        raise HTTPException(status_code=504, detail="Upstream timeout")
+    
+    except httpx.ConnectError as e:
+        logger.warning(f"Upstream connection error: {e}")
+        raise HTTPException(status_code=502, detail="Upstream connection failed")
+    
+    except HTTPException:
+        raise
+    
+    except Exception as e:
+        logger.exception("Unexpected error in chat")
+        raise HTTPException(status_code=502, detail=f"Upstream error: {type(e).__name__}")

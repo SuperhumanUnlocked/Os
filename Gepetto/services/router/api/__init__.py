@@ -25,5 +25,20 @@ DependsOn:
 
 from .routes import router
 from .models import ChatRequest, ChatResponse, ModelsResponse, HealthResponse
+from .heavy import router as heavy_router, set_runtime_manager
+from .ollama import router as ollama_router, set_config as set_ollama_config
 
-__all__ = ["router", "ChatRequest", "ChatResponse", "ModelsResponse", "HealthResponse"]
+__all__ = [
+    # Legacy router
+    "router",
+    "ChatRequest",
+    "ChatResponse",
+    "ModelsResponse",
+    "HealthResponse",
+    # Heavy API (2.9.2.1)
+    "heavy_router",
+    "set_runtime_manager",
+    # Ollama API (2.9.2.1)
+    "ollama_router",
+    "set_ollama_config",
+]
