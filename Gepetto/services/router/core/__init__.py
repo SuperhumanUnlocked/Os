@@ -24,11 +24,33 @@ DependsOn: []
 
 from .engine import EngineSelector, EngineNotFoundError, BackendUnhealthyError
 from .health import HealthProbe, HealthProber
+from .ssh_runner import (
+    SSHRunner,
+    SSHResult,
+    SSHError,
+    SSHConnectionError,
+    SSHTimeoutError,
+    SSHHostKeyError,
+    create_ssh_runner_from_config,
+)
+from .runtime_manager import RuntimeManager
 
 __all__ = [
+    # Engine selection (legacy)
     "EngineSelector",
     "EngineNotFoundError",
     "BackendUnhealthyError",
+    # Health probing (legacy)
     "HealthProbe",
-    "HealthProber"
+    "HealthProber",
+    # SSH execution (2.9.2.1)
+    "SSHRunner",
+    "SSHResult",
+    "SSHError",
+    "SSHConnectionError",
+    "SSHTimeoutError",
+    "SSHHostKeyError",
+    "create_ssh_runner_from_config",
+    # Runtime management (2.9.2.1)
+    "RuntimeManager",
 ]

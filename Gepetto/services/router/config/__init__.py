@@ -26,5 +26,30 @@ DependsOn:
 
 from .schema import RouterConfig
 from .loader import load_config
+from .runtimes_schema import (
+    RuntimesConfig,
+    HeavyState,
+    SparkConfig,
+    SSHConfig,
+    OllamaConfig,
+    HeavyConfig,
+    ProfileConfig,
+)
+from .runtimes_loader import load_runtimes, get_runtimes_config, ConfigurationError
 
-__all__ = ["RouterConfig", "load_config"]
+__all__ = [
+    # Legacy (router.yaml)
+    "RouterConfig",
+    "load_config",
+    # New (runtimes.yaml)
+    "RuntimesConfig",
+    "HeavyState",
+    "SparkConfig",
+    "SSHConfig",
+    "OllamaConfig",
+    "HeavyConfig",
+    "ProfileConfig",
+    "load_runtimes",
+    "get_runtimes_config",
+    "ConfigurationError",
+]

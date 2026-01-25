@@ -1,0 +1,223 @@
+# =============================================================================
+# Gepetto Router - Runtimes Configuration
+# =============================================================================
+# Phase 2.9.2.1: Multi-Runtime Support
+# 
+# This file configures:
+# - Spark SSH connection for script execution
+# - Ollama runtime (always-on, curated models)
+# - Heavy Slot runtime (exclusive, vLLM/TensorRT profiles)
+#
+# Path variables supported: %USERPROFILE%, ~
+# =============================================================================
+
+version: 1
+
+# =============================================================================
+# SPARK CONNECTION
+# =============================================================================
+spark:
+  host: "192.168.50.197"
+  ssh:
+    user: "gepetto"
+    port: 22
+    timeout_sec: 30
+    
+    # Windows-compatible paths (supports %USERPROFILE% and ~)
+    key_path: "%USERPROFILE%/.ssh/id_ed25519_gepetto"
+    known_hosts_path: "%USERPROFILE%/.ssh/known_hosts"
+    
+    # Security: MUST stay true (no known_hosts=None!)
+    strict_host_key_checking: true
+  
+  # Directory for start/stop scripts on Spark
+  scripts_dir: "/opt/gepetto/profiles"
+
+# =============================================================================
+# RUNTIMES
+# =============================================================================
+runtimes:
+
+  # ===========================================================================
+  # OLLAMA RUNTIME (always-on)
+  # ===========================================================================
+  ollama:
+    type: always_on
+    endpoint: "http://192.168.50.197:11434"
+    health_url: "http://192.168.50.197:11434/api/tags"
+    
+    # Curated models (2.9.2.1: no hybrid mode yet)
+    models:
+      - id: "qwen2.5:32b"
+        display: "Qwen 2.5 32B"
+      - id: "qwen2.5:72b-instruct"
+        display: "Qwen 2.5 72B"
+      - id: "deepseek-coder-v2:16b"
+        display: "DeepSeek Coder 16B"
+      - id: "qwen3-coder:30b"
+        display: "Qwen3 Coder 30B"
+      - id: "deepseek-r1:32b"
+        display: "DeepSeek R1 32B"
+      - id: "deepseek-r1:70b"
+        display: "DeepSeek R1 70B"
+
+  # ===========================================================================
+  # HEAVY RUNTIME (exclusive slot)
+  # ===========================================================================
+  heavy:
+    type: exclusive_slot
+    
+    # Default health check settings
+    health_defaults:
+      backoff_sec: [1, 1, 2, 3, 5, 8, 10, 10, 10, 10, 10, 10]  # ~70s total
+      timeout_sec: 300  # hard timeout for entire health check phase
+    
+    # =========================================================================
+    # PROFILES
+    # =========================================================================
+    profiles:
+      # === vLLM Profiles (Port 8001) ===
+      - id: "vllm-qwen32b-nvfp4"
+        runtime: vllm
+        display: "vLLM | Qwen 32B | NVFP4"
+        endpoint: "http://192.168.50.197:8001"
+        health_url: "http://192.168.50.197:8001/v1/models"
+        container_name: "vllm_qwen32b"
+        start_script: "vllm_qwen32b_start.sh"
+        stop_script: "vllm_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: true
+          json_mode: true
+
+      - id: "vllm-gptoss120b"
+        runtime: vllm
+        display: "vLLM | GPT-OSS 120B | MXFP4"
+        endpoint: "http://192.168.50.197:8001"
+        health_url: "http://192.168.50.197:8001/v1/models"
+        container_name: "vllm_gptoss120b"
+        start_script: "vllm_gptoss120b_start.sh"
+        stop_script: "vllm_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: false
+          json_mode: false
+
+      - id: "vllm-phi4-fp4"
+        runtime: vllm
+        display: "vLLM | Phi-4 | FP4"
+        endpoint: "http://192.168.50.197:8001"
+        health_url: "http://192.168.50.197:8001/v1/models"
+        container_name: "vllm_phi4"
+        start_script: "vllm_phi4_start.sh"
+        stop_script: "vllm_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: true
+          json_mode: true
+
+      - id: "vllm-llama70b-fp4"
+        runtime: vllm
+        display: "vLLM | Llama 70B | FP4"
+        endpoint: "http://192.168.50.197:8001"
+        health_url: "http://192.168.50.197:8001/v1/models"
+        container_name: "vllm_llama70b"
+        start_script: "vllm_llama70b_start.sh"
+        stop_script: "vllm_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: false
+          json_mode: false
+
+      # === TensorRT Profiles (Port 8002) ===
+      - id: "trt-qwen30b-moe-fp4"
+        runtime: tensorrt
+        display: "TRT | Qwen3 30B MoE | FP4"
+        endpoint: "http://192.168.50.197:8002"
+        health_url: "http://192.168.50.197:8002/v1/models"
+        container_name: "trt_qwen30b"
+        start_script: "trt_qwen30b_start.sh"
+        stop_script: "trt_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: false
+          json_mode: false
+
+      - id: "trt-qwen32b-fp4"
+        runtime: tensorrt
+        display: "TRT | Qwen3 32B | FP4"
+        endpoint: "http://192.168.50.197:8002"
+        health_url: "http://192.168.50.197:8002/v1/models"
+        container_name: "trt_qwen32b"
+        start_script: "trt_qwen32b_start.sh"
+        stop_script: "trt_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: false
+          json_mode: false
+
+      - id: "trt-phi4-fp4"
+        runtime: tensorrt
+        display: "TRT | Phi-4 | FP4"
+        endpoint: "http://192.168.50.197:8002"
+        health_url: "http://192.168.50.197:8002/v1/models"
+        container_name: "trt_phi4"
+        start_script: "trt_phi4_start.sh"
+        stop_script: "trt_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: false
+          json_mode: false
+
+      - id: "trt-llama70b-fp4"
+        runtime: tensorrt
+        display: "TRT | Llama 70B | FP4"
+        endpoint: "http://192.168.50.197:8002"
+        health_url: "http://192.168.50.197:8002/v1/models"
+        container_name: "trt_llama70b"
+        start_script: "trt_llama70b_start.sh"
+        stop_script: "trt_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: false
+          json_mode: false

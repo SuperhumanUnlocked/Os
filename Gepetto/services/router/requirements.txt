@@ -13,6 +13,9 @@ pyyaml==6.0.1
 # HTTP Client (for backend probes)
 httpx==0.25.0
 
+# SSH Client (for Spark script execution)
+asyncssh==2.14.2
+
 # Testing
 pytest==7.4.0
 pytest-asyncio==0.21.0
