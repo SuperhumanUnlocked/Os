@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.36.0  
-**Date:** 2026-01-25  
-**Focus:** Phase 2.9.2.1 🔵 **ACTIVE** - Core Runtime Control Plane
+**Version:** v4.37.0  
+**Date:** 2026-01-26  
+**Focus:** Phase 2.9.2.2 🔵 **NEXT** - UI Layer
 
 ---
 
@@ -60,9 +60,12 @@ Komplexitätsreduktion durch Trennung nach Veränderungsachsen:
 
 ---
 
-### Sub-Package 2.9.2.1 — Core Runtime Control Plane 🔵 ACTIVE
+### Sub-Package 2.9.2.1 — Core Runtime Control Plane ✅ COMPLETE
 
 **Ziel:** Heavy Slot läuft stabil steuerbar via API. Kein UI nötig - testbar mit curl.
+
+**Abgeschlossen:** 2026-01-26  
+**Branch:** `feature/phase-2.9.2-multi-runtime`
 
 **In Scope:**
 - `runtimes.yaml` Loader mit Path-Expansion (%USERPROFILE%, ~)
@@ -99,15 +102,15 @@ STOPPED ← STOPPING ←──────────────────�
 - [x] `curl /api/heavy/profiles` zeigt alle 8 Profiles
 - [x] `curl -X POST /api/heavy/load` → 202, State wechselt bis READY
 - [x] `curl /api/heavy/status` zeigt activity + health_checks
-- [ ] `curl -X POST /api/heavy/chat` bei READY → Response
-- [ ] `curl -X POST /api/heavy/chat` bei !READY → 503
+- [x] `curl -X POST /api/heavy/chat` bei READY → Response
+- [x] `curl -X POST /api/heavy/chat` bei !READY → 503
 - [x] `curl -X POST /api/heavy/stop` → 200 (idempotent)
-- [ ] Parallel Load → 409 (Operation Lock)
-- [ ] `/api/ollama/*` funktioniert unverändert (Regression)
+- [x] Parallel Load → 409 (Operation Lock)
+- [x] `/api/ollama/*` funktioniert unverändert (Regression)
 
 ---
 
-### Sub-Package 2.9.2.2 — UI Layer ⏳ BLOCKED BY 2.9.2.1
+### Sub-Package 2.9.2.2 — UI Layer 🔵 READY TO START
 
 **Ziel:** Zwei persistente Chats (Ollama / Heavy) mit Segment-Switch.
 
@@ -245,9 +248,9 @@ Badge: Click → Governance Tab
 | 2.8 | Router vNext (Platform-Independent) | ✅ Complete |
 | 2.9 | UI-Separation + Unified Launcher | ✅ Complete |
 | 2.9.1 | UI Refactoring & Governance Consolidation | ✅ Complete |
-| **2.9.2.1** | **Core Runtime Control Plane** | 🔵 **ACTIVE** |
-| 2.9.2.2 | UI Layer (Segment Switch, Panels) | ⏳ Blocked |
-| 2.9.2.3 | Policies & Polish | ⏳ Blocked |
+| 2.9.2.1 | Core Runtime Control Plane | ✅ Complete |
+| **2.9.2.2** | **UI Layer (Segment Switch, Panels)** | 🔵 **READY** |
+| 2.9.2.3 | Policies & Polish | ⏳ Blocked by 2.9.2.2 |
 | 2.5 | Git Service (VCS Governance) | 🟡 Deferred |
 | 3 | Epoptis (Observability) | Planned |
 
@@ -255,35 +258,46 @@ Badge: Click → Governance Tab
 
 ## 7. Next Steps
 
-**Phase 2.9.2.1 — Core Runtime Control Plane:**
+**Phase 2.9.2.2 — UI Layer:**
 
 1. **Preconditions:** ✅ COMPLETE
-   - SSH Key Auth (`id_ed25519_gepetto`)
-   - Scripts Dir `/opt/gepetto/profiles/` erstellt
-   - HF Token auf Spark vorhanden
-   - vLLM Start/Stop Scripts getestet
+   - Backend API stabil (2.9.2.1 abgeschlossen)
+   - Alle Endpoints getestet mit curl
+   - vLLM Qwen 32B erreicht READY in ~4 Min
 
-2. **Implementation:** 🔵 IN PROGRESS
-   - `core/models.py` - Pydantic Models
-   - `config/runtimes.yaml` - Config File
-   - `core/config_loader.py` - Loader + Path-Expansion
-   - `core/ssh_runner.py` - SSH Execution
-   - `core/runtime_manager.py` - State Machine
-   - `api/heavy.py`, `api/ollama.py`, `api/health.py`
-
-3. **Validation:**
-   - Alle DoD-Punkte mit curl verifizieren
-   - vLLM Profile bis READY
-   - TensorRT Profile bis READY
+2. **Implementation:** ⏳ READY TO START
+   - Segment Switch (Ollama / Heavy Toggle)
+   - BaseChatPanel (gemeinsame Logik)
+   - OllamaChatPanel + HeavyChatPanel
+   - Status Polling (2s Intervall)
+   - API Clients (OllamaClient, HeavyClient)
 
 **Danach:**
-- 2.9.2.2: UI Layer
 - 2.9.2.3: Policies & Polish
 - 2.5: Git Service
 
 ---
 
 ## 8. Recent Activity
+
+**2026-01-26 — Phase 2.9.2.1 COMPLETE:**
+- **DoD:** Alle 8 Kriterien erfüllt und getestet
+- **Fixes:**
+  - SSH Key Auth: Expliziter `-i` Pfad + `IdentitiesOnly=yes`
+  - Health Check Timeout: 300s → 600s (10 Min für vLLM Cold Start)
+  - Logging: `logging.basicConfig()` in `service.py`
+- **Metriken:**
+  - vLLM Qwen 32B Cold Start: ~4 Min (24 Health Check Attempts)
+  - Health Check Config: 48 Attempts, 10 Min Hard Timeout
+- **Getestete Endpoints:**
+  - `/api/heavy/profiles` → 8 Profiles
+  - `/api/heavy/load` → 202, State Machine bis READY
+  - `/api/heavy/status` → activity, health_checks
+  - `/api/heavy/chat` → 200 bei READY, 503 bei !READY
+  - `/api/heavy/stop` → idempotent (2x = 200, 200)
+  - Parallel Load → 409 Conflict
+  - `/api/ollama/*` → Regression OK
+- **Branch:** `feature/phase-2.9.2-multi-runtime`
 
 **2026-01-25 — Phase 2.9.2.1 Core Runtime FUNCTIONAL:**
 - **SSH Fix:** Expliziter Key-Pfad mit `-i` und `IdentitiesOnly=yes` in `ssh_runner.py`
@@ -330,4 +344,4 @@ Badge: Click → Governance Tab
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2026-01-25
+**Last Updated:** 2026-01-26
