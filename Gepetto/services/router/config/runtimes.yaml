@@ -69,10 +69,10 @@ runtimes:
     
     # Default health check settings
     # Backoff: schnell am Anfang (Container-Start erkennen), entspannt später (Model-Load)
-    # Total polling ~4 Minuten, Hard Timeout 5 Minuten
+    # Total polling ~8 Minuten, Hard Timeout 10 Minuten
     health_defaults:
-      backoff_sec: [1, 1, 2, 2, 3, 3, 5, 5, 5, 5, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]
-      timeout_sec: 300  # 5 Minuten hard timeout
+      backoff_sec: [1, 1, 2, 2, 3, 3, 5, 5, 5, 5, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]
+      timeout_sec: 600  # 10 Minuten hard timeout für große Modelle (vLLM Cold Start)
     
     # =========================================================================
     # PROFILES
