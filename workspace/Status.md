@@ -1,6 +1,6 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.37.0  
+**Version:** v4.39.0  
 **Date:** 2026-01-26  
 **Focus:** Phase 2.9.2.2 🔵 **NEXT** - UI Layer
 
@@ -46,7 +46,7 @@ Gepetto OS besteht aus vier Schichten:
 
 **Spec:** Chat-basiert (Claude Opus 4.5, 2026-01-25)  
 **Component:** `Gepetto.Services.Router`, `Gepetto.System.UI`  
-**Branch:** TBD (`feature/phase-2.9.2.1-runtime-control`)
+**Branch:** `feature/phase-2.9.2-multi-runtime`
 
 **Ziel:** Router unterstützt Ollama (always-on) + Heavy Slot (vLLM oder TensorRT, exklusiv). UI bietet zwei persistente Chats mit Segment-Switch.
 
@@ -88,6 +88,7 @@ Komplexitätsreduktion durch Trennung nach Veränderungsachsen:
 - models_mode: hybrid
 - suggestions[] im Status
 - per-profile health override
+- LLM Model Optimization (siehe Deferred)
 
 **State Machine:**
 ```
@@ -99,7 +100,7 @@ STOPPED ← STOPPING ←──────────────────�
 ```
 
 **Definition of Done:**
-- [x] `curl /api/heavy/profiles` zeigt alle 8 Profiles
+- [x] `curl /api/heavy/profiles` zeigt alle 11 Profiles (7 vLLM + 4 TRT)
 - [x] `curl -X POST /api/heavy/load` → 202, State wechselt bis READY
 - [x] `curl /api/heavy/status` zeigt activity + health_checks
 - [x] `curl -X POST /api/heavy/chat` bei READY → Response
@@ -107,6 +108,8 @@ STOPPED ← STOPPING ←──────────────────�
 - [x] `curl -X POST /api/heavy/stop` → 200 (idempotent)
 - [x] Parallel Load → 409 (Operation Lock)
 - [x] `/api/ollama/*` funktioniert unverändert (Regression)
+- [x] vLLM Profile (qwen8b) lädt und chattet ✅
+- [x] TensorRT Profile (qwen30b-moe) lädt und chattet ✅
 
 ---
 
@@ -146,6 +149,7 @@ STOPPED ← STOPPING ←──────────────────�
 - `suggestions[]` bei bekannten Fehlermustern
 - per-profile `health` Override
 - Whitelist-Enforcement
+- LLM Model Optimization (siehe Deferred)
 
 **Definition of Done:**
 - [ ] Große Ollama Models werden vor Heavy Load pausiert
@@ -217,7 +221,7 @@ Badge: Click → Governance Tab
 
 | Component           | Version | Status             | Test Coverage |
 |--------------------|---------|--------------------|---------------|
-| **Router**         | v1.1.0  | 🔵 2.9.2 Upgrade | 42/42 (100%) |
+| **Router**         | v1.2.0  | 🔵 2.9.2 Upgrade | 42/42 (100%) |
 | **Access Service** | v1.4.2  | 🟢 Production-Ready | 177/177 (100%) |
 | **UI (Workbench)** | v0.8.0  | 🔵 2.9.2 Upgrade | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
@@ -236,7 +240,58 @@ Badge: Click → Governance Tab
 
 ---
 
-## 6. Roadmap
+## 6. Deferred: LLM Model Optimization 🟡
+
+**Target:** Phase 2.9.2.3 oder später  
+**Rationale:** Grundfunktionalität (Load/Chat/Stop) verifiziert, Feintuning für VRAM und Performance ist sekundär.
+
+### Kritische Parameter für TensorRT-LLM
+
+| Parameter | Wirkung | Empfehlung |
+|-----------|---------|------------|
+| `--max_batch_size` | KV-Cache skaliert mit Batch × SeqLen | **1-2** für interaktiv, 8-16 für Throughput |
+| `--max_seq_len` | Kontextlänge, KV-Cache Multiplikator | **4096** Worker, **8192** Thinker |
+| `--free_gpu_memory_fraction` | Anteil VRAM für KV-Cache | **0.15-0.20** (nicht 0.9!) |
+| `--host` | Bind Address | **0.0.0.0** für Netzwerkzugriff |
+
+### YAML Config (TensorRT)
+
+```yaml
+kv_cache_config:
+  dtype: "auto"
+  free_gpu_memory_fraction: 0.15  # Muss mit CLI übereinstimmen!
+cuda_graph_config:
+  enable_padding: true
+# disable_overlap_scheduler: true  # Nur bei Stabilitätsproblemen
+```
+
+### Rollenbasierte Profile
+
+| Rolle | Batch | SeqLen | MemFraction | Ziel |
+|-------|-------|--------|-------------|------|
+| Worker Fast | 1 | 4096 | 0.15 | Low Latency |
+| Thinker | 1 | 8192 | 0.20 | Mehr Kontext |
+| Architect | 1 | 4096 | 0.15 | Stabilität |
+
+### Bekannte VRAM-Werte (mit optimierten Parametern)
+
+| Profil | Erwartet | Gemessen |
+|--------|----------|----------|
+| trt-qwen30b-moe-fp4 | ~41.5 GB | ~27 GB ✅ |
+| trt-phi4-fp4 | ~23.6 GB | TBD |
+| trt-qwen32b-fp4 | ~31.7 GB | TBD |
+| trt-llama70b-fp4 | ~50.9 GB | TBD |
+
+### Offene Optimierungen
+
+- [ ] vLLM Scripts mit gleichen Parametern anpassen
+- [ ] VRAM-Messung aller 11 Profile
+- [ ] Throughput vs Latency Profile-Varianten
+- [ ] Chunked Prefill für lange Kontexte testen
+
+---
+
+## 7. Roadmap
 
 | Phase | Focus | Status |
 |-------|-------|--------|
@@ -250,20 +305,20 @@ Badge: Click → Governance Tab
 | 2.9.1 | UI Refactoring & Governance Consolidation | ✅ Complete |
 | 2.9.2.1 | Core Runtime Control Plane | ✅ Complete |
 | **2.9.2.2** | **UI Layer (Segment Switch, Panels)** | 🔵 **READY** |
-| 2.9.2.3 | Policies & Polish | ⏳ Blocked by 2.9.2.2 |
+| 2.9.2.3 | Policies & Polish + LLM Optimization | ⏳ Blocked by 2.9.2.2 |
 | 2.5 | Git Service (VCS Governance) | 🟡 Deferred |
 | 3 | Epoptis (Observability) | Planned |
 
 ---
 
-## 7. Next Steps
+## 8. Next Steps
 
 **Phase 2.9.2.2 — UI Layer:**
 
 1. **Preconditions:** ✅ COMPLETE
    - Backend API stabil (2.9.2.1 abgeschlossen)
    - Alle Endpoints getestet mit curl
-   - vLLM Qwen 32B erreicht READY in ~4 Min
+   - vLLM (qwen8b) und TensorRT (qwen30b-moe) verifiziert
 
 2. **Implementation:** ⏳ READY TO START
    - Segment Switch (Ollama / Heavy Toggle)
@@ -273,12 +328,42 @@ Badge: Click → Governance Tab
    - API Clients (OllamaClient, HeavyClient)
 
 **Danach:**
-- 2.9.2.3: Policies & Polish
+- 2.9.2.3: Policies & Polish + LLM Optimization
 - 2.5: Git Service
 
 ---
 
-## 8. Recent Activity
+## 9. Recent Activity
+
+**2026-01-26 — SSH Key Fix & Final Verification:**
+- **Root Cause gefunden:** SSH-Timeouts im Router weil `id_ed25519_gepetto` Key nicht in Spark's `~/.ssh/authorized_keys` war
+- **Symptom:** Manuelle SSH-Tests funktionierten (NVIDIA ssh_config bot `nvsync.key` als Fallback), aber Router mit `IdentitiesOnly=yes` scheiterte
+- **Fix:** Public Key zu authorized_keys hinzugefügt:
+  ```bash
+  echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEOvbKMIwFPuOuA4+jotPRMzydw5IBy0kalvYgbjlc6P contact@superhumanunlocked.com" >> ~/.ssh/authorized_keys
+  ```
+- **Verifiziert:**
+  - TRT qwen30b-moe: Load → READY → Chat ✅
+  - Shutdown Handler: Router Ctrl+C → Container gestoppt ✅
+  - `docker ps | grep trt` nach Shutdown: leer ✅
+- **Lesson Learned:** Bei SSH-Problemen immer Fingerprints vergleichen, nicht auf Fallback-Keys vertrauen
+
+**2026-01-26 — Phase 2.9.2.1 Scripts & Testing COMPLETE:**
+- **Profile-Erweiterung:** 8 → 11 Profile (7 vLLM + 4 TRT)
+- **vLLM Scripts korrigiert:**
+  - Modellnamen auf NVIDIA HF Handles (`nvidia/Qwen3-8B-FP4`, etc.)
+  - 3 neue Scripts: qwen8b, llama8b, gptoss20b
+- **TensorRT Scripts korrigiert:**
+  - `--host 0.0.0.0` für Netzwerkzugriff (war nur localhost!)
+  - Rollenbasierte Parameter (batch=1, seq=4096/8192, mem=0.15/0.20)
+  - YAML Config ohne `disable_overlap_scheduler`
+- **VRAM-Fix:** 72 GB → 27 GB durch korrekte Parameter
+- **Verifiziert:**
+  - vLLM qwen8b: Load → READY → Chat ✅
+  - TensorRT qwen30b-moe: Load → READY → Chat ✅
+- **Commits:**
+  - `D:\ai\spark` (main): Scripts + `--host 0.0.0.0` + Parameter-Fix
+  - `D:\ai\Gepetto` (feature/phase-2.9.2-multi-runtime): runtimes.yaml mit 11 Profilen
 
 **2026-01-26 — Phase 2.9.2.1 COMPLETE:**
 - **DoD:** Alle 8 Kriterien erfüllt und getestet
@@ -290,7 +375,7 @@ Badge: Click → Governance Tab
   - vLLM Qwen 32B Cold Start: ~4 Min (24 Health Check Attempts)
   - Health Check Config: 48 Attempts, 10 Min Hard Timeout
 - **Getestete Endpoints:**
-  - `/api/heavy/profiles` → 8 Profiles
+  - `/api/heavy/profiles` → 11 Profiles
   - `/api/heavy/load` → 202, State Machine bis READY
   - `/api/heavy/status` → activity, health_checks
   - `/api/heavy/chat` → 200 bei READY, 503 bei !READY
@@ -305,27 +390,12 @@ Badge: Click → Governance Tab
 - **Logging Fix:** `logging.basicConfig()` in `service.py` für uvicorn Sichtbarkeit
 - **Verifiziert:** vLLM Qwen 32B NVFP4 erreicht READY nach 24 Health Check Attempts (~4 Min)
 - **Branch:** `feature/phase-2.9.2-multi-runtime`
-- **Offene Punkte:** Start-Script Idempotenz, Logging-Dämpfung (jeder 10. Versuch), Chat-Endpoint Test
-
-**2026-01-25 — Phase 2.9.2.1 Spark Scripts READY:**
-- **Git Branches:** `D:\ai` auf `feature/phase-2.9.2-multi-runtime`, `D:\ai\spark` auf `main`
-- **Spark Scripts erstellt:**
-  - `vllm_qwen32b_start.sh` ✅ getestet (NVFP4, ~83GB VRAM bei util=0.70)
-  - `vllm_stop.sh` ✅ getestet (idempotent)
-  - `install_profiles.sh` ✅ Bug gefixt (count++ → count+=1)
-- **Preconditions verifiziert:** SSH, Ollama, HF Token, Scripts Dir
-- **Handoff-Prompt:** `workspace/Handoff_Phase_2.9.2.1.md`
-- **Nächster Schritt:** Router Core Implementation (models.py → service.py)
 
 **2026-01-25 — Phase 2.9.2 Planning:**
 - **6-Eyes Review:** ChatGPT + Claude + Mirko
 - **Gesamtkonzept v1.2.0** erstellt (Heavy Slot, State Machine, SSH, Health Backoff)
 - **Spec v1.1.0:** ChatGPT Review Feedback eingearbeitet (Task Registry, Cancel Support)
 - **Split Decision:** 3 Sub-Pakete nach Veränderungsachsen
-  - 2.9.2.1: Backend only (testbar mit curl)
-  - 2.9.2.2: UI only (gegen stabiles Backend)
-  - 2.9.2.3: Policies only (Erweiterungen)
-- **Rationale:** Komplexitätsreduktion, parallele Entwicklung möglich
 
 **2026-01-24 — Phase 2.9.1 COMPLETE:**
 - All 4 Work Packages shipped
