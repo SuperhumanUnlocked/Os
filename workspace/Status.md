@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.39.0  
+**Version:** v4.40.0  
 **Date:** 2026-01-26  
-**Focus:** Phase 2.9.2.2 🔵 **NEXT** - UI Layer
+**Focus:** Phase 2.9.2.3 🔵 **NEXT** - Policies & Polish
 
 ---
 
@@ -77,28 +77,6 @@ Komplexitätsreduktion durch Trennung nach Veränderungsachsen:
 - API: `/api/heavy/*` (profiles, status, load, stop, chat)
 - API: `/api/ollama/*` (curated models, chat - Regression)
 
-**Out of Scope → 2.9.2.2:**
-- UI Segment Switch
-- UI Panels (Ollama, Heavy)
-- Status Polling im Browser
-
-**Out of Scope → 2.9.2.3:**
-- Memory Policy (ollama_pause)
-- PAUSING/RESUMING States
-- models_mode: hybrid
-- suggestions[] im Status
-- per-profile health override
-- LLM Model Optimization (siehe Deferred)
-
-**State Machine:**
-```
-STOPPED → STARTING → CHECKING → WARMING → READY
-                                            ↓
-STOPPED ← STOPPING ←────────────────────────┘
-    ↑
-  ERROR ← (any failure)
-```
-
 **Definition of Done:**
 - [x] `curl /api/heavy/profiles` zeigt alle 11 Profiles (7 vLLM + 4 TRT)
 - [x] `curl -X POST /api/heavy/load` → 202, State wechselt bis READY
@@ -113,31 +91,53 @@ STOPPED ← STOPPING ←──────────────────�
 
 ---
 
-### Sub-Package 2.9.2.2 — UI Layer 🔵 READY TO START
+### Sub-Package 2.9.2.2 — UI Layer ✅ COMPLETE
 
 **Ziel:** Zwei persistente Chats (Ollama / Heavy) mit Segment-Switch.
 
+**Abgeschlossen:** 2026-01-26  
+**Branch:** `feature/phase-2.9.2-multi-runtime`
+
+**Architektur-Entscheidung (6-Eyes Review):** Option B+ gewählt:
+- ChatPanel bleibt ServiceHub Entry-Point (Lifecycle Owner)
+- View-Logik in separate Dateien extrahiert (ChatOllamaView, ChatHeavyView)
+- Kein ES-Module Umbau, kein BaseClass-Drama
+- Max ~300-400 Zeilen pro Datei für Claude-Kontextfreundlichkeit
+
 **In Scope:**
 - Segment Switch (Ollama / Heavy Toggle)
-- Zwei Storage Keys für Chat-History
-- BaseChatPanel (gemeinsame Logik)
-- OllamaChatPanel (Model-Dropdown, curated)
-- HeavyChatPanel (Profile-Dropdown, Status, Load/Stop)
-- Status Polling (2s Intervall)
+- Zwei Storage Keys für Chat-History (`gepetto.chat.ollama`, `gepetto.chat.heavy`)
+- ChatOllamaView (Model-Dropdown, curated)
+- ChatHeavyView (Profile-Dropdown, Status, Load/Stop)
+- Status Polling (2s Intervall, nur bei Heavy aktiv)
 - Input Lock bei state ≠ READY
-- System Messages bei State-Wechseln
-- API Clients (OllamaClient, HeavyClient)
+- System Messages bei State-Wechseln (ephemeral, nicht persistiert)
+- HeavyClient für `/api/heavy/*` Endpoints
+- RouterClient erweitert um `/api/ollama/*`
+- One-time Migration von Legacy Storage Key
+
+**Neue/Geänderte Dateien:**
+- `js/services/heavy-client.js` (NEU, 85 Zeilen)
+- `js/services/router-client.js` (ERWEITERT, +30 Zeilen)
+- `js/panels/chat-ollama-view.js` (NEU, 295 Zeilen)
+- `js/panels/chat-heavy-view.js` (NEU, 430 Zeilen)
+- `js/panels/chat-panel.js` (REFACTOR, 320 Zeilen)
+- `index.html` (Load-Order Update)
+- `css/styles.css` (ERWEITERT, +128 Zeilen)
 
 **Definition of Done:**
-- [ ] Segment Switch togglet zwischen Ollama und Heavy
-- [ ] Chat-History bleibt bei Toggle erhalten
-- [ ] Heavy: Status-Lamp + Activity aus API
-- [ ] Heavy: Input disabled wenn state ≠ READY
-- [ ] Heavy: Load/Stop/Retry Buttons funktional
+- [x] Segment Switch togglet zwischen Ollama und Heavy
+- [x] Chat-History bleibt bei Toggle erhalten
+- [x] Heavy: Status-Lamp + Activity aus API
+- [x] Heavy: Input disabled wenn state ≠ READY
+- [x] Heavy: Load/Stop/Retry Buttons funktional
+- [x] Ollama: Model-Dropdown zeigt curated Models
+- [x] Ollama: Chat funktioniert (Regression)
+- [x] Status Polling pausiert wenn Ollama aktiv
 
 ---
 
-### Sub-Package 2.9.2.3 — Policies & Polish ⏳ BLOCKED BY 2.9.2.2
+### Sub-Package 2.9.2.3 — Policies & Polish 🔵 READY TO START
 
 **Ziel:** Memory Policy, Hybrid Models, Error Suggestions.
 
@@ -223,7 +223,7 @@ Badge: Click → Governance Tab
 |--------------------|---------|--------------------|---------------|
 | **Router**         | v1.2.0  | 🔵 2.9.2 Upgrade | 42/42 (100%) |
 | **Access Service** | v1.4.2  | 🟢 Production-Ready | 177/177 (100%) |
-| **UI (Workbench)** | v0.8.0  | 🔵 2.9.2 Upgrade | N/A |
+| **UI (Workbench)** | v0.9.0  | 🔵 2.9.2 Upgrade | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 **Stable Components:** Gateway (v1.11.5), CORDIS (v2.1.0), Ollama (v0.13.1)
@@ -304,8 +304,8 @@ cuda_graph_config:
 | 2.9 | UI-Separation + Unified Launcher | ✅ Complete |
 | 2.9.1 | UI Refactoring & Governance Consolidation | ✅ Complete |
 | 2.9.2.1 | Core Runtime Control Plane | ✅ Complete |
-| **2.9.2.2** | **UI Layer (Segment Switch, Panels)** | 🔵 **READY** |
-| 2.9.2.3 | Policies & Polish + LLM Optimization | ⏳ Blocked by 2.9.2.2 |
+| 2.9.2.2 | UI Layer (Segment Switch, Panels) | ✅ Complete |
+| **2.9.2.3** | **Policies & Polish + LLM Optimization** | 🔵 **READY** |
 | 2.5 | Git Service (VCS Governance) | 🟡 Deferred |
 | 3 | Epoptis (Observability) | Planned |
 
@@ -313,103 +313,64 @@ cuda_graph_config:
 
 ## 8. Next Steps
 
-**Phase 2.9.2.2 — UI Layer:**
+**Phase 2.9.2.3 — Policies & Polish:**
 
 1. **Preconditions:** ✅ COMPLETE
-   - Backend API stabil (2.9.2.1 abgeschlossen)
-   - Alle Endpoints getestet mit curl
-   - vLLM (qwen8b) und TensorRT (qwen30b-moe) verifiziert
+   - Backend API stabil (2.9.2.1)
+   - UI Segment Switch funktional (2.9.2.2)
+   - Alle Profile via UI testbar
 
 2. **Implementation:** ⏳ READY TO START
-   - Segment Switch (Ollama / Heavy Toggle)
-   - BaseChatPanel (gemeinsame Logik)
-   - OllamaChatPanel + HeavyChatPanel
-   - Status Polling (2s Intervall)
-   - API Clients (OllamaClient, HeavyClient)
+   - Memory Policy (`ollama_pause`)
+   - PAUSING / RESUMING States
+   - Hybrid Models Mode
+   - Error Suggestions
 
 **Danach:**
-- 2.9.2.3: Policies & Polish + LLM Optimization
+- Backlog Review (Mirko's Change-Liste)
 - 2.5: Git Service
 
 ---
 
 ## 9. Recent Activity
 
+**2026-01-26 — Phase 2.9.2.2 UI Layer COMPLETE:**
+- **Architektur:** Option B+ (ChatPanel als Orchestrator + Views)
+- **Entscheidung:** Kein ES-Module Umbau, Views als globale Klassen
+- **Neue Dateien:**
+  - `heavy-client.js` (API Client für Heavy Endpoints)
+  - `chat-ollama-view.js` (Ollama View, extrahiert)
+  - `chat-heavy-view.js` (Heavy View, neu)
+- **Refactored:** `chat-panel.js` (Orchestrator mit Segment State)
+- **Extended:** `router-client.js` (+Ollama Endpoints), `styles.css` (+Segment Switch)
+- **Features verifiziert:**
+  - Segment Switch togglet korrekt
+  - Chat-History persistent pro Segment
+  - Heavy: Status Polling, Load/Stop, Input Lock
+  - Migration von Legacy Storage Key
+- **Branch:** `feature/phase-2.9.2-multi-runtime`
+
 **2026-01-26 — SSH Key Fix & Final Verification:**
 - **Root Cause gefunden:** SSH-Timeouts im Router weil `id_ed25519_gepetto` Key nicht in Spark's `~/.ssh/authorized_keys` war
 - **Symptom:** Manuelle SSH-Tests funktionierten (NVIDIA ssh_config bot `nvsync.key` als Fallback), aber Router mit `IdentitiesOnly=yes` scheiterte
-- **Fix:** Public Key zu authorized_keys hinzugefügt:
-  ```bash
-  echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEOvbKMIwFPuOuA4+jotPRMzydw5IBy0kalvYgbjlc6P contact@superhumanunlocked.com" >> ~/.ssh/authorized_keys
-  ```
+- **Fix:** Public Key zu authorized_keys hinzugefügt
 - **Verifiziert:**
   - TRT qwen30b-moe: Load → READY → Chat ✅
   - Shutdown Handler: Router Ctrl+C → Container gestoppt ✅
-  - `docker ps | grep trt` nach Shutdown: leer ✅
-- **Lesson Learned:** Bei SSH-Problemen immer Fingerprints vergleichen, nicht auf Fallback-Keys vertrauen
 
 **2026-01-26 — Phase 2.9.2.1 Scripts & Testing COMPLETE:**
 - **Profile-Erweiterung:** 8 → 11 Profile (7 vLLM + 4 TRT)
-- **vLLM Scripts korrigiert:**
-  - Modellnamen auf NVIDIA HF Handles (`nvidia/Qwen3-8B-FP4`, etc.)
-  - 3 neue Scripts: qwen8b, llama8b, gptoss20b
-- **TensorRT Scripts korrigiert:**
-  - `--host 0.0.0.0` für Netzwerkzugriff (war nur localhost!)
-  - Rollenbasierte Parameter (batch=1, seq=4096/8192, mem=0.15/0.20)
-  - YAML Config ohne `disable_overlap_scheduler`
+- **vLLM Scripts korrigiert:** Modellnamen auf NVIDIA HF Handles
+- **TensorRT Scripts korrigiert:** `--host 0.0.0.0`, rollenbasierte Parameter
 - **VRAM-Fix:** 72 GB → 27 GB durch korrekte Parameter
-- **Verifiziert:**
-  - vLLM qwen8b: Load → READY → Chat ✅
-  - TensorRT qwen30b-moe: Load → READY → Chat ✅
-- **Commits:**
-  - `D:\ai\spark` (main): Scripts + `--host 0.0.0.0` + Parameter-Fix
-  - `D:\ai\Gepetto` (feature/phase-2.9.2-multi-runtime): runtimes.yaml mit 11 Profilen
-
-**2026-01-26 — Phase 2.9.2.1 COMPLETE:**
-- **DoD:** Alle 8 Kriterien erfüllt und getestet
-- **Fixes:**
-  - SSH Key Auth: Expliziter `-i` Pfad + `IdentitiesOnly=yes`
-  - Health Check Timeout: 300s → 600s (10 Min für vLLM Cold Start)
-  - Logging: `logging.basicConfig()` in `service.py`
-- **Metriken:**
-  - vLLM Qwen 32B Cold Start: ~4 Min (24 Health Check Attempts)
-  - Health Check Config: 48 Attempts, 10 Min Hard Timeout
-- **Getestete Endpoints:**
-  - `/api/heavy/profiles` → 11 Profiles
-  - `/api/heavy/load` → 202, State Machine bis READY
-  - `/api/heavy/status` → activity, health_checks
-  - `/api/heavy/chat` → 200 bei READY, 503 bei !READY
-  - `/api/heavy/stop` → idempotent (2x = 200, 200)
-  - Parallel Load → 409 Conflict
-  - `/api/ollama/*` → Regression OK
-- **Branch:** `feature/phase-2.9.2-multi-runtime`
-
-**2026-01-25 — Phase 2.9.2.1 Core Runtime FUNCTIONAL:**
-- **SSH Fix:** Expliziter Key-Pfad mit `-i` und `IdentitiesOnly=yes` in `ssh_runner.py`
-- **Health Check Fix:** Timeout 180s → 300s, gestaffeltes Backoff [1,1,2,2,3,3,5,5,5,5,10,10...]
-- **Logging Fix:** `logging.basicConfig()` in `service.py` für uvicorn Sichtbarkeit
-- **Verifiziert:** vLLM Qwen 32B NVFP4 erreicht READY nach 24 Health Check Attempts (~4 Min)
-- **Branch:** `feature/phase-2.9.2-multi-runtime`
+- **Verifiziert:** vLLM qwen8b ✅, TensorRT qwen30b-moe ✅
 
 **2026-01-25 — Phase 2.9.2 Planning:**
 - **6-Eyes Review:** ChatGPT + Claude + Mirko
-- **Gesamtkonzept v1.2.0** erstellt (Heavy Slot, State Machine, SSH, Health Backoff)
-- **Spec v1.1.0:** ChatGPT Review Feedback eingearbeitet (Task Registry, Cancel Support)
 - **Split Decision:** 3 Sub-Pakete nach Veränderungsachsen
 
 **2026-01-24 — Phase 2.9.1 COMPLETE:**
-- All 4 Work Packages shipped
-- Tag: `v2.9.1`
-- UI vollständig konsolidiert, Chat persistent
-
-**2026-01-24 — Phase 2.9 COMPLETE:**
-- All 6 Work Packages shipped
-- Tag: `v2.9.0`
-- Caddy Single Entry-Point operational
-
-**2026-01-06 — Phase 2.8 COMPLETE:**
-- Router vNext fully operational
-- 42/42 tests passing
+- All 4 Work Packages shipped, Tag: `v2.9.1`
 
 ---
 
