@@ -33,15 +33,30 @@
   </div>
 
   <!-- Scripts (STRICT order) -->
-  <!-- Phase 2.9.1 WP-2: Consolidated to Chat + Governance -->
+  <!-- Phase 2.9.2.2: B+ Architecture with Views -->
+  
+  <!-- 1. Config (MUST be first) -->
   <script src="config.js"></script>
+  
+  <!-- 2. Base Services -->
   <script src="js/services/api-client.js"></script>
   <script src="js/services/router-client.js"></script>
+  <script src="js/services/heavy-client.js"></script>
   <script src="js/services/access-client.js"></script>
   <script src="js/services/service-registry.js"></script>
+  
+  <!-- 3. Service Hub -->
   <script src="js/service-hub.js"></script>
+  
+  <!-- 4. Views (before Panels that use them) -->
+  <script src="js/panels/chat-ollama-view.js"></script>
+  <script src="js/panels/chat-heavy-view.js"></script>
+  
+  <!-- 5. Panels -->
   <script src="js/panels/chat-panel.js"></script>
   <script src="js/panels/governance-panel.js"></script>
+  
+  <!-- 6. Bootstrap (MUST be last) -->
   <script src="js/main.js"></script>
 </body>
 </html>

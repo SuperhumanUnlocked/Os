@@ -1,6 +1,7 @@
 // Gepetto/system/ui/js/services/router-client.js
 // Router API client
 // Phase 2.9.1 WP-1: Simplified (no fallback, single router)
+// Phase 2.9.2.2: Added Ollama endpoints for segment support
 
 class RouterClient extends GepettoApiClient {
   constructor() {
@@ -75,6 +76,38 @@ class RouterClient extends GepettoApiClient {
       throw new Error(error.detail || 'Unknown error');
     }
 
+    return await response.json();
+  }
+
+  // ==========================================================================
+  // Ollama Endpoints (Phase 2.9.2.2)
+  // ==========================================================================
+
+  /**
+   * List curated Ollama models
+   * @returns {Promise<object>} { models: [{id, display_name, ...}] }
+   */
+  async getOllamaModels() {
+    const response = await this.request('GET', '/api/ollama/models');
+    if (!response.ok) {
+      throw new Error('Failed to load Ollama models');
+    }
+    return await response.json();
+  }
+
+  /**
+   * Send chat to Ollama with full message history
+   * @param {object} request - { model, messages: [{role, content}], temperature, max_tokens }
+   * @returns {Promise<object>} { content, tokens, timing, engine_used }
+   */
+  async ollamaChat(request) {
+    const response = await this.request('POST', '/api/ollama/chat', request);
+    
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || data.error || 'Ollama chat failed');
+    }
+    
     return await response.json();
   }
 }

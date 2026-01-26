@@ -1,0 +1,432 @@
+// Gepetto/system/ui/js/panels/chat-ollama-view.js
+// Ollama segment view for ChatPanel
+// Phase 2.9.2.2: UI Layer
+// Version: 1.0.0
+//
+// GUARDRAILS:
+// - No document.querySelector in constructor (only in activate after render)
+// - Event handlers bound once, stored for removal
+// - Does NOT manage storage (ChatPanel does)
+// - Gets state/messages from parent panel
+
+class ChatOllamaView {
+  /**
+   * @param {ChatPanel} panel - Parent panel for state access and callbacks
+   */
+  constructor(panel) {
+    this.panel = panel;
+    this.routerClient = new RouterClient();
+    
+    // Bound handlers (for clean removal)
+    this.boundSendHandler = null;
+    this.boundKeyHandler = null;
+    this.boundModelChangeHandler = null;
+    
+    // Models cache
+    this.models = [];
+    
+    // Loading state (local, not persisted)
+    this.isLoading = false;
+  }
+
+  // ==========================================================================
+  // Lifecycle
+  // ==========================================================================
+
+  /**
+   * Initialize view (called once)
+   * NO DOM access here - state only
+   */
+  init() {
+    // Nothing to do - state comes from panel
+  }
+
+  /**
+   * Activate view (called when segment becomes visible)
+   * DOM is ready at this point
+   */
+  activate() {
+    // Bind handlers
+    this.boundSendHandler = this.handleSend.bind(this);
+    this.boundKeyHandler = this.handleKeydown.bind(this);
+    this.boundModelChangeHandler = this.handleModelChange.bind(this);
+    
+    const sendBtn = document.getElementById('ollama-send');
+    const input = document.getElementById('ollama-input');
+    const selector = document.getElementById('ollama-model-selector');
+    
+    if (sendBtn) sendBtn.addEventListener('click', this.boundSendHandler);
+    if (input) input.addEventListener('keydown', this.boundKeyHandler);
+    if (selector) selector.addEventListener('change', this.boundModelChangeHandler);
+    
+    // Load models, then restore selection
+    this.loadModels().then(() => {
+      this.restoreModelSelection();
+    });
+    
+    // Render messages from state
+    this.renderMessages();
+  }
+
+  /**
+   * Deactivate view (called when switching away)
+   * Remove all event listeners
+   */
+  deactivate() {
+    const sendBtn = document.getElementById('ollama-send');
+    const input = document.getElementById('ollama-input');
+    const selector = document.getElementById('ollama-model-selector');
+    
+    if (this.boundSendHandler && sendBtn) {
+      sendBtn.removeEventListener('click', this.boundSendHandler);
+    }
+    if (this.boundKeyHandler && input) {
+      input.removeEventListener('keydown', this.boundKeyHandler);
+    }
+    if (this.boundModelChangeHandler && selector) {
+      selector.removeEventListener('change', this.boundModelChangeHandler);
+    }
+    
+    this.boundSendHandler = null;
+    this.boundKeyHandler = null;
+    this.boundModelChangeHandler = null;
+  }
+
+  // ==========================================================================
+  // Rendering
+  // ==========================================================================
+
+  /**
+   * Render view HTML (called by ChatPanel)
+   * @returns {string} HTML content
+   */
+  render() {
+    return `
+      <div id="ollama-view" class="chat-view">
+        <!-- Header -->
+        <div class="chat-header">
+          <select id="ollama-model-selector" class="model-selector">
+            <option value="">Loading models...</option>
+          </select>
+          <button id="ollama-new-chat" class="header-btn" onclick="window.serviceHub.getPanel('chat').clearOllamaChat()">New Chat</button>
+        </div>
+        
+        <!-- Messages -->
+        <div id="ollama-messages" class="chat-messages">
+          <div class="empty-state">
+            <p>Select a model and start chatting</p>
+          </div>
+        </div>
+        
+        <!-- Input -->
+        <div class="chat-input-area">
+          <textarea id="ollama-input" class="chat-input" placeholder="Message... (Enter to send, Shift+Enter for new line)" rows="3"></textarea>
+          <button id="ollama-send" class="send-btn">Send</button>
+        </div>
+      </div>
+    `;
+  }
+
+  /**
+   * Render messages from panel state
+   */
+  renderMessages() {
+    const container = document.getElementById('ollama-messages');
+    if (!container) return;
+    
+    const state = this.panel.getOllamaState();
+    const messages = state.messages || [];
+    
+    container.innerHTML = '';
+    
+    if (messages.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <p>Select a model and start chatting</p>
+        </div>
+      `;
+      return;
+    }
+    
+    messages.forEach(msg => {
+      this.appendMessageBubble(msg.role, msg.content, { telemetry: msg.telemetry });
+    });
+  }
+
+  /**
+   * Append message bubble to DOM (pure rendering, no state change)
+   * @param {string} role - 'user' | 'assistant' | 'system'
+   * @param {string} content - Message text
+   * @param {object} options - { telemetry, isLoading }
+   */
+  appendMessageBubble(role, content, options = {}) {
+    const container = document.getElementById('ollama-messages');
+    if (!container) return;
+    
+    // Remove empty state
+    const emptyState = container.querySelector('.empty-state');
+    if (emptyState) emptyState.remove();
+    
+    const div = document.createElement('div');
+    div.className = `message ${role}`;
+    
+    if (options.isLoading) {
+      div.id = 'ollama-loading-message';
+      div.innerHTML = `
+        <div class="loading">
+          <div class="spinner"></div>
+          <span>Thinking...</span>
+        </div>
+      `;
+    } else {
+      const timestamp = new Date().toLocaleTimeString();
+      const icon = role === 'user' ? '👤' : role === 'system' ? '⚠️' : '🐝';
+      const label = role === 'user' ? 'You' : role === 'system' ? 'System' : 'Gepetto';
+      
+      let html = `
+        <div class="message-header">
+          <span>${icon} ${label}</span>
+          <span>${timestamp}</span>
+        </div>
+        <div class="message-content">${this.escapeHtml(content)}</div>
+      `;
+      
+      // Telemetry for assistant
+      if (options.telemetry && role === 'assistant') {
+        const t = options.telemetry;
+        html += `
+          <div class="telemetry">
+            <span>⏱️ ${t.time}</span>
+            <span>🎫 ${t.tokens}</span>
+            <span>🔧 ${t.engine}</span>
+            <button class="copy-btn" data-copy-target="true">Copy</button>
+          </div>
+        `;
+      } else if (role === 'assistant') {
+        html += `
+          <div class="telemetry">
+            <button class="copy-btn" data-copy-target="true">Copy</button>
+          </div>
+        `;
+      }
+      
+      div.innerHTML = html;
+      
+      // Bind copy button (event delegation would be cleaner but this works)
+      const copyBtn = div.querySelector('.copy-btn');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', () => {
+          const contentEl = div.querySelector('.message-content');
+          if (contentEl) {
+            navigator.clipboard.writeText(contentEl.textContent).then(() => {
+              copyBtn.textContent = 'Copied!';
+              setTimeout(() => copyBtn.textContent = 'Copy', 1500);
+            });
+          }
+        });
+      }
+    }
+    
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+  }
+
+  /**
+   * Remove loading message
+   */
+  removeLoadingMessage() {
+    const loading = document.getElementById('ollama-loading-message');
+    if (loading) loading.remove();
+  }
+
+  /**
+   * Show system message (ephemeral, not persisted)
+   * @param {string} content - Message text
+   */
+  showSystemMessage(content) {
+    this.appendMessageBubble('system', content);
+  }
+
+  // ==========================================================================
+  // Models
+  // ==========================================================================
+
+  /**
+   * Load models from Router API
+   */
+  async loadModels() {
+    const selector = document.getElementById('ollama-model-selector');
+    if (!selector) return;
+    
+    try {
+      const data = await this.routerClient.getOllamaModels();
+      this.models = data.models || [];
+      
+      selector.innerHTML = '';
+      
+      if (this.models.length === 0) {
+        selector.innerHTML = '<option value="">No models available</option>';
+        return;
+      }
+      
+      this.models.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.display_name || m.id;
+        selector.appendChild(opt);
+      });
+    } catch (e) {
+      selector.innerHTML = '<option value="">Failed to load models</option>';
+      console.warn('[OllamaView] Failed to load models:', e);
+    }
+  }
+
+  /**
+   * Restore model selection from state
+   */
+  restoreModelSelection() {
+    const selector = document.getElementById('ollama-model-selector');
+    if (!selector) return;
+    
+    const state = this.panel.getOllamaState();
+    const savedModel = state.model;
+    
+    if (savedModel) {
+      const exists = Array.from(selector.options).some(opt => opt.value === savedModel);
+      if (exists) {
+        selector.value = savedModel;
+        return;
+      }
+    }
+    
+    // Fallback: first available
+    if (selector.options.length > 0 && selector.options[0].value) {
+      selector.value = selector.options[0].value;
+      this.panel.setOllamaModel(selector.value);
+    }
+  }
+
+  // ==========================================================================
+  // Event Handlers
+  // ==========================================================================
+
+  /**
+   * Handle model selector change
+   */
+  handleModelChange() {
+    const selector = document.getElementById('ollama-model-selector');
+    if (selector && selector.value) {
+      this.panel.setOllamaModel(selector.value);
+    }
+  }
+
+  /**
+   * Handle Enter key in textarea
+   */
+  handleKeydown(event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      this.handleSend();
+    }
+  }
+
+  /**
+   * Handle Send button click
+   */
+  async handleSend() {
+    const input = document.getElementById('ollama-input');
+    const sendBtn = document.getElementById('ollama-send');
+    const selector = document.getElementById('ollama-model-selector');
+    
+    if (!input || !sendBtn || !selector) return;
+    
+    const message = input.value.trim();
+    const modelId = selector.value;
+    
+    if (!message || !modelId) return;
+    if (this.isLoading) return;
+    
+    // Disable input
+    this.isLoading = true;
+    input.disabled = true;
+    sendBtn.disabled = true;
+    
+    // Add user message to state + DOM
+    this.panel.addOllamaMessage('user', message);
+    this.appendMessageBubble('user', message);
+    
+    input.value = '';
+    
+    // Show loading
+    this.appendMessageBubble('assistant', 'Thinking...', { isLoading: true });
+    
+    try {
+      const state = this.panel.getOllamaState();
+      const response = await this.routerClient.ollamaChat({
+        model: modelId,
+        messages: state.messages.map(m => ({ role: m.role, content: m.content })),
+        temperature: 0.7,
+        max_tokens: 2048
+      });
+      
+      this.removeLoadingMessage();
+      
+      // Format telemetry
+      const telemetry = this.formatTelemetry(response);
+      
+      // Add assistant message to state + DOM
+      this.panel.addOllamaMessage('assistant', response.content, telemetry);
+      this.appendMessageBubble('assistant', response.content, { telemetry });
+      
+    } catch (e) {
+      this.removeLoadingMessage();
+      this.showSystemMessage(`Error: ${e.message}`);
+    } finally {
+      this.isLoading = false;
+      input.disabled = false;
+      sendBtn.disabled = false;
+      input.focus();
+    }
+  }
+
+  // ==========================================================================
+  // Utilities
+  // ==========================================================================
+
+  /**
+   * Format telemetry for display
+   * @param {object} data - Response with timing/tokens
+   * @returns {object} { time, tokens, engine }
+   */
+  formatTelemetry(data) {
+    let timeStr = '—';
+    if (data.timing?.latency_ms) {
+      const secs = (data.timing.latency_ms / 1000).toFixed(1);
+      timeStr = `${secs}s`;
+      if (data.timing.first_token_ms) {
+        const firstSecs = (data.timing.first_token_ms / 1000).toFixed(1);
+        timeStr += ` (first: ${firstSecs}s)`;
+      }
+    }
+    
+    let tokenStr = '—';
+    if (data.tokens?.total_tokens) {
+      tokenStr = `${data.tokens.total_tokens} tokens`;
+    }
+    
+    const engineId = data.engine_used || data.engine || '—';
+    
+    return { time: timeStr, tokens: tokenStr, engine: engineId };
+  }
+
+  /**
+   * Escape HTML to prevent XSS
+   * @param {string} text - Raw text
+   * @returns {string} Escaped HTML
+   */
+  escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+  }
+}

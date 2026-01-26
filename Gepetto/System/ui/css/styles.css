@@ -1005,3 +1005,129 @@
     .btn-deny:hover {
       background: #5a3d3d;
     }
+
+    /* =========================================================================
+       Phase 2.9.2.2: Segment Switch + Heavy Status
+       ========================================================================= */
+
+    /* Segment Switch */
+    .segment-switch {
+      display: flex;
+      gap: 4px;
+      padding: 8px 12px;
+      background: #1e1e2e;
+      border-radius: 8px;
+      margin-bottom: 12px;
+    }
+
+    .segment-btn {
+      flex: 1;
+      padding: 10px 16px;
+      border: 1px solid #3a3a4a;
+      background: transparent;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 500;
+      font-size: 14px;
+      color: #aaa;
+      transition: all 0.2s ease;
+    }
+
+    .segment-btn:hover {
+      background: #2a2a3a;
+      color: #ccc;
+    }
+
+    .segment-btn.active {
+      background: #3a3a5a;
+      color: #fff;
+      border-color: #5a5a7a;
+    }
+
+    /* View Container */
+    .view-container {
+      display: none;
+    }
+
+    .view-container[style*="block"] {
+      display: block;
+    }
+
+    /* Status Bar (Heavy) */
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      background: #1a1a2a;
+      border-radius: 6px;
+      margin-bottom: 12px;
+      border: 1px solid #2a2a3a;
+    }
+
+    .status-lamp {
+      font-size: 14px;
+      line-height: 1;
+    }
+
+    .status-text {
+      font-size: 13px;
+      color: #aaa;
+    }
+
+    /* Heavy Actions (Load/Stop buttons) */
+    .heavy-actions {
+      display: flex;
+      gap: 8px;
+      margin-left: auto;
+    }
+
+    .action-btn {
+      padding: 6px 14px;
+      border: 1px solid #3a3a4a;
+      border-radius: 4px;
+      background: #2a2a3a;
+      color: #ccc;
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .action-btn:hover:not(:disabled) {
+      background: #3a3a4a;
+      color: #fff;
+    }
+
+    .action-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .action-btn.primary {
+      background: #2d4a3d;
+      color: #4ade80;
+      border-color: #3d5a4d;
+    }
+
+    .action-btn.primary:hover:not(:disabled) {
+      background: #3d5a4d;
+    }
+
+    /* Chat View */
+    .chat-view {
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - 220px);
+      min-height: 400px;
+    }
+
+    /* System Messages (ephemeral) */
+    .message.system {
+      background: #1a2a3a;
+      border-left: 3px solid #60a5fa;
+      margin: 8px 0;
+    }
+
+    .message.system .message-header span:first-child {
+      color: #60a5fa;
+    }
