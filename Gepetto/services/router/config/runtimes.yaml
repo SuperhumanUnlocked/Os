@@ -75,13 +75,55 @@ runtimes:
       timeout_sec: 600  # 10 Minuten hard timeout für große Modelle (vLLM Cold Start)
     
     # =========================================================================
-    # PROFILES
+    # PROFILES (7 vLLM + 4 TensorRT = 11 total)
     # =========================================================================
     profiles:
+    
       # === vLLM Profiles (Port 8001) ===
-      - id: "vllm-qwen32b-nvfp4"
+      
+      # --- Fast Workers (8B) ---
+      - id: "vllm-qwen8b-fp4"
         runtime: vllm
-        display: "vLLM | Qwen 32B | NVFP4"
+        display: "vLLM | Qwen3 8B | FP4"
+        model_name: "nvidia/Qwen3-8B-FP4"
+        endpoint: "http://192.168.50.197:8001"
+        health_url: "http://192.168.50.197:8001/v1/models"
+        container_name: "vllm_qwen8b"
+        start_script: "vllm_qwen8b_start.sh"
+        stop_script: "vllm_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: true
+          json_mode: true
+
+      - id: "vllm-llama8b-fp4"
+        runtime: vllm
+        display: "vLLM | Llama 8B | FP4"
+        model_name: "nvidia/Llama-3.1-8B-Instruct-FP4"
+        endpoint: "http://192.168.50.197:8001"
+        health_url: "http://192.168.50.197:8001/v1/models"
+        container_name: "vllm_llama8b"
+        start_script: "vllm_llama8b_start.sh"
+        stop_script: "vllm_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: true
+          json_mode: true
+
+      # --- Heavy Worker (32B) ---
+      - id: "vllm-qwen32b-fp4"
+        runtime: vllm
+        display: "vLLM | Qwen3 32B | FP4"
         model_name: "nvidia/Qwen3-32B-FP4"
         endpoint: "http://192.168.50.197:8001"
         health_url: "http://192.168.50.197:8001/v1/models"
@@ -98,29 +140,11 @@ runtimes:
           tools: true
           json_mode: true
 
-      - id: "vllm-gptoss120b"
-        runtime: vllm
-        display: "vLLM | GPT-OSS 120B | MXFP4"
-        model_name: "openai/gpt-oss-120b"
-        endpoint: "http://192.168.50.197:8001"
-        health_url: "http://192.168.50.197:8001/v1/models"
-        container_name: "vllm_gptoss120b"
-        start_script: "vllm_gptoss120b_start.sh"
-        stop_script: "vllm_stop.sh"
-        warmup:
-          prompt: "Hi"
-          max_tokens: 8
-          timeout_sec: 30
-        capabilities:
-          openai_chat: true
-          openai_models: true
-          tools: false
-          json_mode: false
-
+      # --- Thinkers (Reasoning) ---
       - id: "vllm-phi4-fp4"
         runtime: vllm
-        display: "vLLM | Phi-4 | FP4"
-        model_name: "microsoft/phi-4"
+        display: "vLLM | Phi-4 Reasoning | FP4"
+        model_name: "nvidia/Phi-4-reasoning-plus-FP4"
         endpoint: "http://192.168.50.197:8001"
         health_url: "http://192.168.50.197:8001/v1/models"
         container_name: "vllm_phi4"
@@ -136,10 +160,30 @@ runtimes:
           tools: true
           json_mode: true
 
+      - id: "vllm-gptoss20b"
+        runtime: vllm
+        display: "vLLM | GPT-OSS 20B | MXFP4"
+        model_name: "openai/gpt-oss-20b"
+        endpoint: "http://192.168.50.197:8001"
+        health_url: "http://192.168.50.197:8001/v1/models"
+        container_name: "vllm_gptoss20b"
+        start_script: "vllm_gptoss20b_start.sh"
+        stop_script: "vllm_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: false
+          json_mode: false
+
+      # --- Architects (70B+) ---
       - id: "vllm-llama70b-fp4"
         runtime: vllm
         display: "vLLM | Llama 70B | FP4"
-        model_name: "meta-llama/Llama-3.1-70B"
+        model_name: "nvidia/Llama-3.3-70B-Instruct-FP4"
         endpoint: "http://192.168.50.197:8001"
         health_url: "http://192.168.50.197:8001/v1/models"
         container_name: "vllm_llama70b"
@@ -155,11 +199,32 @@ runtimes:
           tools: false
           json_mode: false
 
+      - id: "vllm-gptoss120b"
+        runtime: vllm
+        display: "vLLM | GPT-OSS 120B | MXFP4"
+        model_name: "openai/gpt-oss-120b"
+        endpoint: "http://192.168.50.197:8001"
+        health_url: "http://192.168.50.197:8001/v1/models"
+        container_name: "vllm_gptoss120b"
+        start_script: "vllm_gptoss120b_start.sh"
+        stop_script: "vllm_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 60  # Longer warmup for 120B
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: false
+          json_mode: false
+
       # === TensorRT Profiles (Port 8002) ===
+      
+      # --- MoE Worker (nur TRT!) ---
       - id: "trt-qwen30b-moe-fp4"
         runtime: tensorrt
         display: "TRT | Qwen3 30B MoE | FP4"
-        model_name: "qwen3-30b-moe"
+        model_name: "nvidia/Qwen3-30B-A3B-FP4"
         endpoint: "http://192.168.50.197:8002"
         health_url: "http://192.168.50.197:8002/v1/models"
         container_name: "trt_qwen30b"
@@ -175,10 +240,11 @@ runtimes:
           tools: false
           json_mode: false
 
+      # --- Heavy Worker ---
       - id: "trt-qwen32b-fp4"
         runtime: tensorrt
         display: "TRT | Qwen3 32B | FP4"
-        model_name: "qwen3-32b"
+        model_name: "nvidia/Qwen3-32B-FP4"
         endpoint: "http://192.168.50.197:8002"
         health_url: "http://192.168.50.197:8002/v1/models"
         container_name: "trt_qwen32b"
@@ -194,10 +260,11 @@ runtimes:
           tools: false
           json_mode: false
 
+      # --- Thinker ---
       - id: "trt-phi4-fp4"
         runtime: tensorrt
-        display: "TRT | Phi-4 | FP4"
-        model_name: "phi-4"
+        display: "TRT | Phi-4 Reasoning | FP4"
+        model_name: "nvidia/Phi-4-reasoning-plus-FP4"
         endpoint: "http://192.168.50.197:8002"
         health_url: "http://192.168.50.197:8002/v1/models"
         container_name: "trt_phi4"
@@ -213,10 +280,11 @@ runtimes:
           tools: false
           json_mode: false
 
+      # --- Architect ---
       - id: "trt-llama70b-fp4"
         runtime: tensorrt
         display: "TRT | Llama 70B | FP4"
-        model_name: "llama-70b"
+        model_name: "nvidia/Llama-3.3-70B-Instruct-FP4"
         endpoint: "http://192.168.50.197:8002"
         health_url: "http://192.168.50.197:8002/v1/models"
         container_name: "trt_llama70b"
