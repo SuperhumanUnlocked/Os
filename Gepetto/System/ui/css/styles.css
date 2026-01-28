@@ -1220,3 +1220,41 @@
     .message.system .message-header span:first-child {
       color: #60a5fa;
     }
+
+    /* Think Block (Phase 2.9.3.1 U6) */
+    /* Collapsible reasoning block for models with <think> output */
+    .think-block {
+      margin: 8px 0;
+      background: #1a1a2a;
+      border: 1px solid #2a2a3a;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+
+    .think-block summary {
+      padding: 6px 10px;
+      cursor: pointer;
+      color: #888;
+      user-select: none;
+    }
+
+    .think-block summary:hover {
+      color: #aaa;
+      background: #222233;
+    }
+
+    .think-block[open] summary {
+      border-bottom: 1px solid #2a2a3a;
+    }
+
+    .think-content {
+      padding: 10px;
+      max-height: 200px;
+      overflow-y: auto;
+      color: #999;
+      font-family: 'Consolas', 'Monaco', monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }

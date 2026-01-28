@@ -3,7 +3,8 @@
 // Phase 2.9.3.1: U3 - Renamed Heavy to Spark Runtimes
 // Phase 2.9.3.1: U5 - System Messages separate container
 // Phase 2.9.3.1: U7 - Selector disabled when runtime active
-// Version: 1.3.0
+// Phase 2.9.3.1: U6 - Think-Block collapsible
+// Version: 1.4.0
 //
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
@@ -346,13 +347,28 @@ class ChatHeavyView {
       const icon = role === 'user' ? '👤' : role === 'system' ? '⚠️' : '🐝';
       const label = role === 'user' ? 'You' : role === 'system' ? 'System' : 'Gepetto';
       
+      // U6: Extract think block (works on raw content before escaping)
+      const { think, rest } = this.extractThinkBlock(content);
+      
       let html = `
         <div class="message-header">
           <span>${icon} ${label}</span>
           <span>${timestamp}</span>
         </div>
-        <div class="message-content">${this.escapeHtml(content)}</div>
       `;
+      
+      // Render collapsible think block if present
+      if (think) {
+        html += `
+          <details class="think-block">
+            <summary>💭 Thinking</summary>
+            <div class="think-content">${this.escapeHtml(think)}</div>
+          </details>
+        `;
+      }
+      
+      // Render main content
+      html += `<div class="message-content">${this.escapeHtml(rest)}</div>`;
       
       // Telemetry for assistant, Copy button for user and assistant
       if (options.telemetry && role === 'assistant') {
@@ -375,17 +391,15 @@ class ChatHeavyView {
       
       div.innerHTML = html;
       
-      // Bind copy button
+      // Bind copy button - copies full original content (think + answer)
       const copyBtn = div.querySelector('.copy-btn');
       if (copyBtn) {
         copyBtn.addEventListener('click', () => {
-          const contentEl = div.querySelector('.message-content');
-          if (contentEl) {
-            navigator.clipboard.writeText(contentEl.textContent).then(() => {
-              copyBtn.textContent = 'Copied!';
-              setTimeout(() => copyBtn.textContent = 'Copy', 1500);
-            });
-          }
+          // Copy original content, not just visible part
+          navigator.clipboard.writeText(content).then(() => {
+            copyBtn.textContent = 'Copied!';
+            setTimeout(() => copyBtn.textContent = 'Copy', 1500);
+          });
         });
       }
     }
@@ -733,6 +747,34 @@ class ChatHeavyView {
     const engineId = data.engine_used || data.engine || data.profile || '—';
     
     return { time: timeStr, tokens: tokenStr, engine: engineId };
+  }
+
+  /**
+   * Extract think block from content (raw or escaped)
+   * @param {string} content - Message content
+   * @returns {{think: string|null, rest: string}} Think content and remaining text
+   */
+  extractThinkBlock(content) {
+    // Try raw format first: <think>...</think>
+    let match = content.match(/<think>([\s\S]*?)<\/think>/);
+    if (match) {
+      return {
+        think: match[1].trim(),
+        rest: content.replace(/<think>[\s\S]*?<\/think>/, '').trim()
+      };
+    }
+    
+    // Try escaped format: &lt;think&gt;...&lt;/think&gt;
+    match = content.match(/&lt;think&gt;([\s\S]*?)&lt;\/think&gt;/);
+    if (match) {
+      return {
+        think: match[1].trim(),
+        rest: content.replace(/&lt;think&gt;[\s\S]*?&lt;\/think&gt;/, '').trim()
+      };
+    }
+    
+    // No think block found
+    return { think: null, rest: content };
   }
 
   /**
