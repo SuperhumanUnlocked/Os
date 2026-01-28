@@ -1,7 +1,9 @@
 // Gepetto/system/ui/js/panels/chat-ollama-view.js
 // Ollama segment view for ChatPanel
 // Phase 2.9.2.2: UI Layer
-// Version: 1.0.0
+// Phase 2.9.3.1: U4 - Copy button for user messages
+// Phase 2.9.3.1: U5 - System Messages separate container
+// Version: 1.1.0
 //
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
@@ -110,6 +112,9 @@ class ChatOllamaView {
           </select>
           <button id="ollama-new-chat" class="header-btn" onclick="window.serviceHub.getPanel('chat').clearOllamaChat()">New Chat</button>
         </div>
+        
+        <!-- System Messages (ephemeral, max 5, FIFO) -->
+        <div id="ollama-system-messages" class="system-messages-container"></div>
         
         <!-- Messages -->
         <div id="ollama-messages" class="chat-messages">
@@ -241,10 +246,37 @@ class ChatOllamaView {
 
   /**
    * Show system message (ephemeral, not persisted)
+   * Renders in separate container above chat, max 5 (FIFO)
    * @param {string} content - Message text
    */
   showSystemMessage(content) {
-    this.appendMessageBubble('system', content);
+    const container = document.getElementById('ollama-system-messages');
+    if (!container) return;
+    
+    // Create message element
+    const div = document.createElement('div');
+    div.className = 'system-message';
+    
+    const timestamp = new Date().toLocaleTimeString();
+    div.innerHTML = `
+      <span class="system-message-content">${this.escapeHtml(content)}</span>
+      <span class="system-message-time">${timestamp}</span>
+      <button class="system-message-dismiss" title="Dismiss">✕</button>
+    `;
+    
+    // Bind dismiss button
+    const dismissBtn = div.querySelector('.system-message-dismiss');
+    if (dismissBtn) {
+      dismissBtn.addEventListener('click', () => div.remove());
+    }
+    
+    // Append
+    container.appendChild(div);
+    
+    // FIFO: Max 5 messages
+    while (container.children.length > 5) {
+      container.removeChild(container.firstChild);
+    }
   }
 
   // ==========================================================================

@@ -1,7 +1,8 @@
 // Gepetto/system/ui/js/panels/chat-heavy-view.js
 // Spark Runtimes segment view for ChatPanel (vLLM, TensorRT-LLM)
 // Phase 2.9.3.1: U3 - Renamed Heavy to Spark Runtimes
-// Version: 1.1.0
+// Phase 2.9.3.1: U5 - System Messages separate container
+// Version: 1.2.0
 //
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
@@ -220,6 +221,9 @@ class ChatHeavyView {
           <span id="heavy-status-text" class="status-text">Checking status...</span>
         </div>
         
+        <!-- System Messages (ephemeral, max 5, FIFO) -->
+        <div id="heavy-system-messages" class="system-messages-container"></div>
+        
         <!-- Messages -->
         <div id="heavy-messages" class="chat-messages">
           <div class="empty-state">
@@ -399,10 +403,37 @@ class ChatHeavyView {
 
   /**
    * Show system message (ephemeral, not persisted)
+   * Renders in separate container above chat, max 5 (FIFO)
    * @param {string} content - Message text
    */
   showSystemMessage(content) {
-    this.appendMessageBubble('system', content);
+    const container = document.getElementById('heavy-system-messages');
+    if (!container) return;
+    
+    // Create message element
+    const div = document.createElement('div');
+    div.className = 'system-message';
+    
+    const timestamp = new Date().toLocaleTimeString();
+    div.innerHTML = `
+      <span class="system-message-content">${this.escapeHtml(content)}</span>
+      <span class="system-message-time">${timestamp}</span>
+      <button class="system-message-dismiss" title="Dismiss">✕</button>
+    `;
+    
+    // Bind dismiss button
+    const dismissBtn = div.querySelector('.system-message-dismiss');
+    if (dismissBtn) {
+      dismissBtn.addEventListener('click', () => div.remove());
+    }
+    
+    // Append
+    container.appendChild(div);
+    
+    // FIFO: Max 5 messages
+    while (container.children.length > 5) {
+      container.removeChild(container.firstChild);
+    }
   }
 
   /**
