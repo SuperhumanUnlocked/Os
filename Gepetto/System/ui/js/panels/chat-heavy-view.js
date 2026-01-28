@@ -2,7 +2,8 @@
 // Spark Runtimes segment view for ChatPanel (vLLM, TensorRT-LLM)
 // Phase 2.9.3.1: U3 - Renamed Heavy to Spark Runtimes
 // Phase 2.9.3.1: U5 - System Messages separate container
-// Version: 1.2.0
+// Phase 2.9.3.1: U7 - Selector disabled when runtime active
+// Version: 1.3.0
 //
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
@@ -499,6 +500,7 @@ class ChatHeavyView {
   updateButtons() {
     const loadBtn = document.getElementById('heavy-load-btn');
     const stopBtn = document.getElementById('heavy-stop-btn');
+    const selector = document.getElementById('heavy-profile-selector');
     
     const state = this.lastStatus?.state || 'STOPPED';
     
@@ -508,7 +510,14 @@ class ChatHeavyView {
     }
     
     if (stopBtn) {
+      // Stop enabled even at ERROR (for recovery after SSH/IP issues)
       stopBtn.disabled = ['STOPPED', 'STOPPING'].includes(state);
+    }
+    
+    // U7: Selector only enabled when STOPPED or ERROR
+    // Prevents confusion: can't change profile while runtime is active
+    if (selector) {
+      selector.disabled = !['STOPPED', 'ERROR'].includes(state);
     }
   }
 
