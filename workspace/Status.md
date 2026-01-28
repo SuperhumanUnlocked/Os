@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.40.0  
-**Date:** 2026-01-26  
-**Focus:** Phase 2.9.2.3 🔵 **NEXT** - Policies & Polish
+**Version:** v4.41.0  
+**Date:** 2026-01-28  
+**Focus:** Phase 2.9.3.1 🔵 **IN PROGRESS** - UI Polish
 
 ---
 
@@ -137,24 +137,49 @@ Komplexitätsreduktion durch Trennung nach Veränderungsachsen:
 
 ---
 
-### Sub-Package 2.9.2.3 — Policies & Polish 🔵 READY TO START
+### Sub-Package 2.9.2.3 — Policies & Polish ⏸️ DEFERRED
 
-**Ziel:** Memory Policy, Hybrid Models, Error Suggestions.
+**Status:** Abgebrochen zugunsten von 2.9.3.1 (UI Polish zuerst)
 
-**In Scope:**
+**Ursprünglicher Scope (verschoben):**
 - `memory_policy: ollama_pause` (VRAM-Management)
 - PAUSING / RESUMING States
 - `models_mode: hybrid` (curated + discovered)
-- UI: Collapsible Discovered-Sektion
 - `suggestions[]` bei bekannten Fehlermustern
-- per-profile `health` Override
-- Whitelist-Enforcement
-- LLM Model Optimization (siehe Deferred)
 
-**Definition of Done:**
-- [ ] Große Ollama Models werden vor Heavy Load pausiert
-- [ ] hybrid Mode zeigt curated + discovered
-- [ ] suggestions bei OOM, Connection, Permission Fehlern
+---
+
+### Phase 2.9.3.1 — UI Polish 🔵 IN PROGRESS
+
+**Ziel:** Schnelle UI-Verbesserungen ohne Backend-Änderungen. Rein kosmetisch und UX-relevant.
+
+**Spec:** WP-2.9.3.1 (ChatGPT Review, 2026-01-28)  
+**Branch:** `feature/phase-2.9.3-polish`
+
+**Scope:**
+- Startdatei: Windows Terminal Panes (mit Fallback)
+- UI: Visuelle Konsistenz, fehlende Features nachrüsten
+- Keine neuen APIs, keine Persistenz-Änderungen
+
+**Completed Tasks:**
+- [x] S1: Windows Terminal Panes + Fallback
+- [x] U1: Favicon 404 behoben
+- [x] U2: Button-Farben (.action-approve/.action-deny)
+- [x] U3: Heavy → "Spark Runtimes" Naming
+- [x] U4: Copy-Button für User-Messages
+
+**Remaining Tasks:**
+- [ ] U5: System Messages separat + löschbar (🟡)
+- [ ] U6: Think-Block collapsible (🟡)
+- [ ] U7: Model-Selector einfrieren wenn READY (🟢)
+- [ ] U8: Modellwechsel → Warnung + New Chat (🟡)
+- [ ] U9: Statusleuchten in Panels (🟡)
+
+**Non-Goals (explizit verboten):**
+- Keine neuen Router-Endpunkte
+- Keine neuen API-Response-Felder
+- Keine neuen Storage Keys oder Message-Typen
+- Keine Backend-Änderungen auf Spark
 
 ---
 
@@ -305,7 +330,8 @@ cuda_graph_config:
 | 2.9.1 | UI Refactoring & Governance Consolidation | ✅ Complete |
 | 2.9.2.1 | Core Runtime Control Plane | ✅ Complete |
 | 2.9.2.2 | UI Layer (Segment Switch, Panels) | ✅ Complete |
-| **2.9.2.3** | **Policies & Polish + LLM Optimization** | 🔵 **READY** |
+| 2.9.2.3 | Policies & Polish | ⏸️ Deferred |
+| **2.9.3.1** | **UI Polish (Start Script, UX)** | 🔵 **IN PROGRESS** |
 | 2.5 | Git Service (VCS Governance) | 🟡 Deferred |
 | 3 | Epoptis (Observability) | Planned |
 
@@ -313,26 +339,31 @@ cuda_graph_config:
 
 ## 8. Next Steps
 
-**Phase 2.9.2.3 — Policies & Polish:**
+**Phase 2.9.3.1 — UI Polish (IN PROGRESS):**
 
-1. **Preconditions:** ✅ COMPLETE
-   - Backend API stabil (2.9.2.1)
-   - UI Segment Switch funktional (2.9.2.2)
-   - Alle Profile via UI testbar
-
-2. **Implementation:** ⏳ READY TO START
-   - Memory Policy (`ollama_pause`)
-   - PAUSING / RESUMING States
-   - Hybrid Models Mode
-   - Error Suggestions
+1. **Completed:** S1, U1, U2, U3, U4 ✅
+2. **Next:** U5 (System Messages separat + löschbar)
+3. **Remaining:** U6, U7, U8, U9
 
 **Danach:**
-- Backlog Review (Mirko's Change-Liste)
+- 2.9.2.3: Policies & Polish (Memory Policy, Hybrid Models)
+- Backlog Review
 - 2.5: Git Service
 
 ---
 
 ## 9. Recent Activity
+
+**2026-01-28 — Phase 2.9.3.1 UI Polish IN PROGRESS:**
+- **Entscheidung:** 2.9.2.3 zurückgestellt, UI Polish priorisiert
+- **Branch:** `feature/phase-2.9.3-polish`
+- **Completed:**
+  - S1: Windows Terminal Panes mit Legacy-Fallback
+  - U1: Favicon 404 behoben
+  - U2: Semantische Button-Farben (.action-approve/.action-deny)
+  - U3: "Heavy" → "Spark Runtimes" Naming (Segment, Status, Tooltips)
+  - U4: Copy-Button für User-Messages in beiden Views
+- **Remaining:** U5-U9 (System Messages, Think-Block, Selector Lock, etc.)
 
 **2026-01-26 — Phase 2.9.2.2 UI Layer COMPLETE:**
 - **Architektur:** Option B+ (ChatPanel als Orchestrator + Views)
