@@ -191,7 +191,7 @@ class ChatOllamaView {
         <div class="message-content">${this.escapeHtml(content)}</div>
       `;
       
-      // Telemetry for assistant
+      // Telemetry for assistant, Copy button for user and assistant
       if (options.telemetry && role === 'assistant') {
         const t = options.telemetry;
         html += `
@@ -202,7 +202,7 @@ class ChatOllamaView {
             <button class="copy-btn" data-copy-target="true">Copy</button>
           </div>
         `;
-      } else if (role === 'assistant') {
+      } else if (role === 'assistant' || role === 'user') {
         html += `
           <div class="telemetry">
             <button class="copy-btn" data-copy-target="true">Copy</button>
