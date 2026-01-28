@@ -53,11 +53,9 @@
     try {
       const routerClient = new RouterClient();
       await routerClient.health();
-      const modelsData = await routerClient.listModels();
-      const availableCount = (modelsData.engines || []).filter(e => e.available).length;
       
       routerDot.className = 'status-dot online';
-      routerText.textContent = `Router (${availableCount})`;
+      routerText.textContent = 'Router';
       
       lastRouterStatus = 'online';
     } catch (e) {
