@@ -1113,6 +1113,27 @@
       background: #3d5a4d;
     }
 
+    /* Semantic Action Colors (Phase 2.9.3.1 U2) */
+    .action-approve {
+      background: #2d4a2d !important;
+      color: #4ade80 !important;
+      border-color: #4ade80 !important;
+    }
+
+    .action-approve:hover:not(:disabled) {
+      background: #3d5a3d !important;
+    }
+
+    .action-deny {
+      background: #4a2d2d !important;
+      color: #f87171 !important;
+      border-color: #f87171 !important;
+    }
+
+    .action-deny:hover:not(:disabled) {
+      background: #5a3d3d !important;
+    }
+
     /* Chat View */
     .chat-view {
       display: flex;

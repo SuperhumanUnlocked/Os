@@ -208,8 +208,8 @@ class ChatHeavyView {
             <option value="">Loading profiles...</option>
           </select>
           <div class="heavy-actions">
-            <button id="heavy-load-btn" class="action-btn primary">Load</button>
-            <button id="heavy-stop-btn" class="action-btn">Stop</button>
+            <button id="heavy-load-btn" class="action-btn action-approve">Load</button>
+            <button id="heavy-stop-btn" class="action-btn action-deny">Stop</button>
           </div>
           <button id="heavy-new-chat" class="header-btn" onclick="window.serviceHub.getPanel('chat').clearHeavyChat()">New Chat</button>
         </div>
