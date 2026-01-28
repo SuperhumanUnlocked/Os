@@ -1195,6 +1195,21 @@
       color: #f87171;
     }
 
+    .system-messages-clear {
+      align-self: flex-end;
+      background: none;
+      border: none;
+      color: #666;
+      font-size: 11px;
+      cursor: pointer;
+      padding: 2px 0;
+      text-decoration: underline;
+    }
+
+    .system-messages-clear:hover {
+      color: #888;
+    }
+
     /* Legacy: System Messages in chat flow (deprecated, kept for compatibility) */
     .message.system {
       background: #1a2a3a;

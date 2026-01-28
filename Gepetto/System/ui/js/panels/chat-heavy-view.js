@@ -424,15 +424,51 @@ class ChatHeavyView {
     // Bind dismiss button
     const dismissBtn = div.querySelector('.system-message-dismiss');
     if (dismissBtn) {
-      dismissBtn.addEventListener('click', () => div.remove());
+      dismissBtn.addEventListener('click', () => {
+        div.remove();
+        this.updateClearAllButton('heavy-system-messages');
+      });
     }
     
     // Append
     container.appendChild(div);
     
     // FIFO: Max 5 messages
-    while (container.children.length > 5) {
-      container.removeChild(container.firstChild);
+    while (container.querySelectorAll('.system-message').length > 5) {
+      const first = container.querySelector('.system-message');
+      if (first) first.remove();
+    }
+    
+    // Update "Clear all" visibility
+    this.updateClearAllButton('heavy-system-messages');
+  }
+
+  /**
+   * Update "Clear all" button visibility (show only when ≥2 messages)
+   * @param {string} containerId - Container element ID
+   */
+  updateClearAllButton(containerId) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    
+    const messageCount = container.querySelectorAll('.system-message').length;
+    let clearBtn = container.querySelector('.system-messages-clear');
+    
+    if (messageCount >= 2) {
+      // Add button if not exists
+      if (!clearBtn) {
+        clearBtn = document.createElement('button');
+        clearBtn.className = 'system-messages-clear';
+        clearBtn.textContent = 'Clear all';
+        clearBtn.addEventListener('click', () => {
+          container.querySelectorAll('.system-message').forEach(el => el.remove());
+          clearBtn.remove();
+        });
+        container.appendChild(clearBtn);
+      }
+    } else {
+      // Remove button if exists
+      if (clearBtn) clearBtn.remove();
     }
   }
 
