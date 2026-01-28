@@ -1,7 +1,7 @@
 // Gepetto/system/ui/js/panels/chat-heavy-view.js
-// Heavy segment view for ChatPanel
-// Phase 2.9.2.2: UI Layer
-// Version: 1.0.0
+// Spark Runtimes segment view for ChatPanel (vLLM, TensorRT-LLM)
+// Phase 2.9.3.1: U3 - Renamed Heavy to Spark Runtimes
+// Version: 1.1.0
 //
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
@@ -179,9 +179,9 @@ class ChatHeavyView {
       'STARTING': '🔄 Loading profile...',
       'CHECKING': '🔍 Container started, checking health...',
       'WARMING': '🔥 Health OK, warming up model...',
-      'READY': '✅ Heavy runtime READY',
+      'READY': '✅ Spark runtime READY',
       'STOPPING': '⏹️ Stopping runtime...',
-      'STOPPED': '⚪ Heavy runtime stopped',
+      'STOPPED': '⚪ Spark runtime stopped',
       'ERROR': `❌ Error: ${newStatus.last_error || 'Unknown error'}`
     };
     
@@ -215,7 +215,7 @@ class ChatHeavyView {
         </div>
         
         <!-- Status Bar -->
-        <div id="heavy-status-bar" class="status-bar">
+        <div id="heavy-status-bar" class="status-bar" title="vLLM, TensorRT-LLM on DGX Spark">
           <span id="heavy-status-lamp" class="status-lamp">⚪</span>
           <span id="heavy-status-text" class="status-text">Checking status...</span>
         </div>
@@ -579,7 +579,7 @@ class ChatHeavyView {
     
     // Double-check state
     if (this.lastStatus?.state !== 'READY') {
-      this.showSystemMessage('⚠️ Heavy runtime not ready');
+      this.showSystemMessage('⚠️ Spark runtime not ready');
       return;
     }
     
@@ -618,7 +618,7 @@ class ChatHeavyView {
       this.removeLoadingMessage();
       
       if (e.status === 503) {
-        this.showSystemMessage('⚠️ Heavy runtime not ready. Load a profile first.');
+        this.showSystemMessage('⚠️ Spark runtime not ready. Load a profile first.');
       } else {
         this.showSystemMessage(`❌ Error: ${e.message}`);
       }
