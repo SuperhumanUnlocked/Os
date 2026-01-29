@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.41.0  
-**Date:** 2026-01-28  
-**Focus:** Phase 2.9.3.1 🔵 **IN PROGRESS** - UI Polish
+**Version:** v4.43.0  
+**Date:** 2026-01-29  
+**Focus:** Phase 2.9.4 🟡 **PLANNING** - RuntimeLaunch Control Plane
 
 ---
 
@@ -32,7 +32,7 @@ Gepetto OS besteht aus vier Schichten:
 
 3. **Local Intelligence Layer (Spark)**  
    LLM-Ausführung, Router, UI (Gepetto Workbench), direkte Browser-Interaktion  
-   🔵 Status: Phase 2.9.2 IN PROGRESS (Multi-Runtime Support)
+   🟢 Status: Phase 2.9.3 COMPLETE, 2.9.4 Planning
 
 4. **System Services (Phase 2.4+)**  
    Access Service (Filesystem), Git Service (VCS)  
@@ -149,11 +149,12 @@ Komplexitätsreduktion durch Trennung nach Veränderungsachsen:
 
 ---
 
-### Phase 2.9.3.1 — UI Polish 🔵 IN PROGRESS
+### Phase 2.9.3.1 — UI Polish ✅ COMPLETE
 
 **Ziel:** Schnelle UI-Verbesserungen ohne Backend-Änderungen. Rein kosmetisch und UX-relevant.
 
-**Spec:** WP-2.9.3.1 (ChatGPT Review, 2026-01-28)  
+**Abgeschlossen:** 2026-01-28  
+**Spec:** WP-2.9.3.1 (ChatGPT Review)  
 **Branch:** `feature/phase-2.9.3-polish`
 
 **Scope:**
@@ -167,19 +168,19 @@ Komplexitätsreduktion durch Trennung nach Veränderungsachsen:
 - [x] U2: Button-Farben (.action-approve/.action-deny)
 - [x] U3: Heavy → "Spark Runtimes" Naming
 - [x] U4: Copy-Button für User-Messages
+- [x] U5: System Messages separat + löschbar (mit "Clear all")
+- [x] U6: Think-Block collapsible (native `<details>`)
+- [x] U7: Model-Selector einfrieren wenn READY
+- [x] U8: — (obsolet durch U7)
+- [x] U9: Router-Label bereinigt (irreführende Modellzahl entfernt)
 
-**Remaining Tasks:**
-- [ ] U5: System Messages separat + löschbar (🟡)
-- [ ] U6: Think-Block collapsible (🟡)
-- [ ] U7: Model-Selector einfrieren wenn READY (🟢)
-- [ ] U8: Modellwechsel → Warnung + New Chat (🟡)
-- [ ] U9: Statusleuchten in Panels (🟡)
-
-**Non-Goals (explizit verboten):**
-- Keine neuen Router-Endpunkte
-- Keine neuen API-Response-Felder
-- Keine neuen Storage Keys oder Message-Typen
-- Keine Backend-Änderungen auf Spark
+**Geänderte Dateien:**
+- `Start_Gepetto_Workbench.ps1` (Windows Terminal Panes)
+- `index.html` (Favicon)
+- `css/styles.css` (Button-Farben, System Messages, Think-Block)
+- `js/panels/chat-heavy-view.js` (U3-U7)
+- `js/panels/chat-ollama-view.js` (U4-U6)
+- `js/main.js` (U9)
 
 ---
 
@@ -246,9 +247,9 @@ Badge: Click → Governance Tab
 
 | Component           | Version | Status             | Test Coverage |
 |--------------------|---------|--------------------|---------------|
-| **Router**         | v1.2.0  | 🔵 2.9.2 Upgrade | 42/42 (100%) |
+| **Router**         | v1.2.0  | 🟢 Stable | 42/42 (100%) |
 | **Access Service** | v1.4.2  | 🟢 Production-Ready | 177/177 (100%) |
-| **UI (Workbench)** | v0.9.0  | 🔵 2.9.2 Upgrade | N/A |
+| **UI (Workbench)** | v0.10.0 | 🟢 2.9.3.1 Complete | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 **Stable Components:** Gateway (v1.11.5), CORDIS (v2.1.0), Ollama (v0.13.1)
@@ -331,30 +332,66 @@ cuda_graph_config:
 | 2.9.2.1 | Core Runtime Control Plane | ✅ Complete |
 | 2.9.2.2 | UI Layer (Segment Switch, Panels) | ✅ Complete |
 | 2.9.2.3 | Policies & Polish | ⏸️ Deferred |
-| **2.9.3.1** | **UI Polish (Start Script, UX)** | 🔵 **IN PROGRESS** |
-| 2.5 | Git Service (VCS Governance) | 🟡 Deferred |
+| 2.9.3 | UI Polish (Start Script, UX) | ✅ Complete |
+| **2.9.4** | **RuntimeLaunch Control Plane** | 🟡 **PLANNING** |
+| 2.9.5 | Git Service (VCS Governance) | 🟡 Deferred |
 | 3 | Epoptis (Observability) | Planned |
 
 ---
 
 ## 8. Next Steps
 
-**Phase 2.9.3.1 — UI Polish (IN PROGRESS):**
+**WP-2.9.4 — RuntimeLaunch Control Plane: 🟡 PLANNING**
 
-1. **Completed:** S1, U1, U2, U3, U4 ✅
-2. **Next:** U5 (System Messages separat + löschbar)
-3. **Remaining:** U6, U7, U8, U9
+**Konzept:** Neuer Tab "RuntimeLaunch" als Operations Control Plane für alle Runtimes (Ollama, vLLM, TensorRT).
 
-**Danach:**
-- 2.9.2.3: Policies & Polish (Memory Policy, Hybrid Models)
-- Backlog Review
-- 2.5: Git Service
+**Spec:** `workspace/2.9.4 RuntimeLaunchControlPlane Konzept.md` (v0.2.0)
+
+**Architektur-Prinzip:** Chat ist Conversation. RuntimeLaunch ist Operations.
+
+**Phasen:**
+- Phase A: UI Shell (keine Backend-Änderungen)
+- Phase B: Mechanics (Backend-Integration)
+- Parallel: R10 SSH-Stabilität, Hotfix U10 Token-Messung
+
+**Immediate Tasks:**
+1. [ ] Hotfix U10: Token-Messung Regression fixen
+2. [ ] Ist-Analyse: Tab/Panel-Struktur analysieren
+3. [ ] Phase A Start: Nach Ist-Analyse
 
 ---
 
 ## 9. Recent Activity
 
-**2026-01-28 — Phase 2.9.3.1 UI Polish IN PROGRESS:**
+**2026-01-29 — WP-2.9.4 RuntimeLaunch Planning:**
+- **6-Eyes Review:** ChatGPT + Claude + Mirko
+- **Architektur-Shift:** Von "14 Bugs fixen" zu "sauberes Fundament bauen"
+- **Konzept V0:** RuntimeLaunch Tab als Operations Control Plane
+- **Prinzipien:**
+  - Additiv: Altes UI bleibt komplett unverändert
+  - Schema-driven: `runtime_specs.v0.json` als Single Source of Truth
+  - Parameter-Erklärungen als Teil des Produkts
+- **Phasen:** A (UI Shell) → B (Mechanics) + Parallel Track (R10 SSH)
+- **Spec:** `workspace/2.9.4 RuntimeLaunchControlPlane Konzept.md`
+- **Deferred:** U13 Rollenzuordnung → Phase 3
+- **Hotfix geplant:** U10 Token-Messung vor Phase A
+
+**2026-01-28 — Phase 2.9.3.1 UI Polish COMPLETE:**
+- **Branch:** `feature/phase-2.9.3-polish`
+- **Alle Tasks abgeschlossen:**
+  - S1: Windows Terminal Panes mit Legacy-Fallback
+  - U1: Favicon 404 behoben
+  - U2: Semantische Button-Farben (.action-approve/.action-deny)
+  - U3: "Heavy" → "Spark Runtimes" Naming
+  - U4: Copy-Button für User-Messages
+  - U5: System Messages in separatem Container (max 5, FIFO, "Clear all")
+  - U6: Think-Block collapsible (native `<details>`, raw+escaped Detection)
+  - U7: Profile-Selector disabled wenn Runtime aktiv
+  - U8: Obsolet (durch U7 gelöst)
+  - U9: Router-Label bereinigt (irreführende Modellzahl entfernt)
+- **Guardrails eingehalten:** Keine Backend-Änderungen, keine neuen APIs
+
+**2026-01-28 — Phase 2.9.3.1 UI Polish gestartet:**
 - **Entscheidung:** 2.9.2.3 zurückgestellt, UI Polish priorisiert
 - **Branch:** `feature/phase-2.9.3-polish`
 - **Completed:**
@@ -406,4 +443,4 @@ cuda_graph_config:
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2026-01-26
+**Last Updated:** 2026-01-29
