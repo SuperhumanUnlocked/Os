@@ -1113,6 +1113,27 @@
       background: #3d5a4d;
     }
 
+    /* Semantic Action Colors (Phase 2.9.3.1 U2) */
+    .action-approve {
+      background: #2d4a2d !important;
+      color: #4ade80 !important;
+      border-color: #4ade80 !important;
+    }
+
+    .action-approve:hover:not(:disabled) {
+      background: #3d5a3d !important;
+    }
+
+    .action-deny {
+      background: #4a2d2d !important;
+      color: #f87171 !important;
+      border-color: #f87171 !important;
+    }
+
+    .action-deny:hover:not(:disabled) {
+      background: #5a3d3d !important;
+    }
+
     /* Chat View */
     .chat-view {
       display: flex;
@@ -1121,7 +1142,75 @@
       min-height: 400px;
     }
 
-    /* System Messages (ephemeral) */
+    /* System Messages Container (Phase 2.9.3.1 U5) */
+    /* Separate container above chat, max 5 messages, FIFO */
+    .system-messages-container {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 8px;
+      max-height: 150px;
+      overflow-y: auto;
+    }
+
+    .system-messages-container:empty {
+      display: none;
+    }
+
+    .system-message {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      background: #1a2a3a;
+      border-left: 3px solid #60a5fa;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+
+    .system-message-content {
+      flex: 1;
+      color: #ccc;
+    }
+
+    .system-message-time {
+      color: #666;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .system-message-dismiss {
+      background: none;
+      border: none;
+      color: #666;
+      font-size: 14px;
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: 3px;
+      line-height: 1;
+    }
+
+    .system-message-dismiss:hover {
+      background: #2a3a4a;
+      color: #f87171;
+    }
+
+    .system-messages-clear {
+      align-self: flex-end;
+      background: none;
+      border: none;
+      color: #666;
+      font-size: 11px;
+      cursor: pointer;
+      padding: 2px 0;
+      text-decoration: underline;
+    }
+
+    .system-messages-clear:hover {
+      color: #888;
+    }
+
+    /* Legacy: System Messages in chat flow (deprecated, kept for compatibility) */
     .message.system {
       background: #1a2a3a;
       border-left: 3px solid #60a5fa;
@@ -1130,4 +1219,42 @@
 
     .message.system .message-header span:first-child {
       color: #60a5fa;
+    }
+
+    /* Think Block (Phase 2.9.3.1 U6) */
+    /* Collapsible reasoning block for models with <think> output */
+    .think-block {
+      margin: 8px 0;
+      background: #1a1a2a;
+      border: 1px solid #2a2a3a;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+
+    .think-block summary {
+      padding: 6px 10px;
+      cursor: pointer;
+      color: #888;
+      user-select: none;
+    }
+
+    .think-block summary:hover {
+      color: #aaa;
+      background: #222233;
+    }
+
+    .think-block[open] summary {
+      border-bottom: 1px solid #2a2a3a;
+    }
+
+    .think-content {
+      padding: 10px;
+      max-height: 200px;
+      overflow-y: auto;
+      color: #999;
+      font-family: 'Consolas', 'Monaco', monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
     }

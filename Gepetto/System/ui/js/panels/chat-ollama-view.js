@@ -1,7 +1,10 @@
 // Gepetto/system/ui/js/panels/chat-ollama-view.js
 // Ollama segment view for ChatPanel
 // Phase 2.9.2.2: UI Layer
-// Version: 1.0.0
+// Phase 2.9.3.1: U4 - Copy button for user messages
+// Phase 2.9.3.1: U5 - System Messages separate container
+// Phase 2.9.3.1: U6 - Think-Block collapsible
+// Version: 1.2.0
 //
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
@@ -111,6 +114,9 @@ class ChatOllamaView {
           <button id="ollama-new-chat" class="header-btn" onclick="window.serviceHub.getPanel('chat').clearOllamaChat()">New Chat</button>
         </div>
         
+        <!-- System Messages (ephemeral, max 5, FIFO) -->
+        <div id="ollama-system-messages" class="system-messages-container"></div>
+        
         <!-- Messages -->
         <div id="ollama-messages" class="chat-messages">
           <div class="empty-state">
@@ -183,15 +189,30 @@ class ChatOllamaView {
       const icon = role === 'user' ? '👤' : role === 'system' ? '⚠️' : '🐝';
       const label = role === 'user' ? 'You' : role === 'system' ? 'System' : 'Gepetto';
       
+      // U6: Extract think block (works on raw content before escaping)
+      const { think, rest } = this.extractThinkBlock(content);
+      
       let html = `
         <div class="message-header">
           <span>${icon} ${label}</span>
           <span>${timestamp}</span>
         </div>
-        <div class="message-content">${this.escapeHtml(content)}</div>
       `;
       
-      // Telemetry for assistant
+      // Render collapsible think block if present
+      if (think) {
+        html += `
+          <details class="think-block">
+            <summary>💭 Thinking</summary>
+            <div class="think-content">${this.escapeHtml(think)}</div>
+          </details>
+        `;
+      }
+      
+      // Render main content
+      html += `<div class="message-content">${this.escapeHtml(rest)}</div>`;
+      
+      // Telemetry for assistant, Copy button for user and assistant
       if (options.telemetry && role === 'assistant') {
         const t = options.telemetry;
         html += `
@@ -202,7 +223,7 @@ class ChatOllamaView {
             <button class="copy-btn" data-copy-target="true">Copy</button>
           </div>
         `;
-      } else if (role === 'assistant') {
+      } else if (role === 'assistant' || role === 'user') {
         html += `
           <div class="telemetry">
             <button class="copy-btn" data-copy-target="true">Copy</button>
@@ -212,17 +233,15 @@ class ChatOllamaView {
       
       div.innerHTML = html;
       
-      // Bind copy button (event delegation would be cleaner but this works)
+      // Bind copy button - copies full original content (think + answer)
       const copyBtn = div.querySelector('.copy-btn');
       if (copyBtn) {
         copyBtn.addEventListener('click', () => {
-          const contentEl = div.querySelector('.message-content');
-          if (contentEl) {
-            navigator.clipboard.writeText(contentEl.textContent).then(() => {
-              copyBtn.textContent = 'Copied!';
-              setTimeout(() => copyBtn.textContent = 'Copy', 1500);
-            });
-          }
+          // Copy original content, not just visible part
+          navigator.clipboard.writeText(content).then(() => {
+            copyBtn.textContent = 'Copied!';
+            setTimeout(() => copyBtn.textContent = 'Copy', 1500);
+          });
         });
       }
     }
@@ -241,10 +260,73 @@ class ChatOllamaView {
 
   /**
    * Show system message (ephemeral, not persisted)
+   * Renders in separate container above chat, max 5 (FIFO)
    * @param {string} content - Message text
    */
   showSystemMessage(content) {
-    this.appendMessageBubble('system', content);
+    const container = document.getElementById('ollama-system-messages');
+    if (!container) return;
+    
+    // Create message element
+    const div = document.createElement('div');
+    div.className = 'system-message';
+    
+    const timestamp = new Date().toLocaleTimeString();
+    div.innerHTML = `
+      <span class="system-message-content">${this.escapeHtml(content)}</span>
+      <span class="system-message-time">${timestamp}</span>
+      <button class="system-message-dismiss" title="Dismiss">✕</button>
+    `;
+    
+    // Bind dismiss button
+    const dismissBtn = div.querySelector('.system-message-dismiss');
+    if (dismissBtn) {
+      dismissBtn.addEventListener('click', () => {
+        div.remove();
+        this.updateClearAllButton('ollama-system-messages');
+      });
+    }
+    
+    // Append
+    container.appendChild(div);
+    
+    // FIFO: Max 5 messages
+    while (container.querySelectorAll('.system-message').length > 5) {
+      const first = container.querySelector('.system-message');
+      if (first) first.remove();
+    }
+    
+    // Update "Clear all" visibility
+    this.updateClearAllButton('ollama-system-messages');
+  }
+
+  /**
+   * Update "Clear all" button visibility (show only when ≥2 messages)
+   * @param {string} containerId - Container element ID
+   */
+  updateClearAllButton(containerId) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    
+    const messageCount = container.querySelectorAll('.system-message').length;
+    let clearBtn = container.querySelector('.system-messages-clear');
+    
+    if (messageCount >= 2) {
+      // Add button if not exists
+      if (!clearBtn) {
+        clearBtn = document.createElement('button');
+        clearBtn.className = 'system-messages-clear';
+        clearBtn.textContent = 'Clear all';
+        clearBtn.addEventListener('click', () => {
+          container.querySelectorAll('.system-message').forEach(el => el.remove());
+          clearBtn.remove();
+        });
+        container.appendChild(clearBtn);
+      }
+    } else {
+      // Remove button if exists
+      if (clearBtn) clearBtn.remove();
+    }
   }
 
   // ==========================================================================
@@ -417,6 +499,34 @@ class ChatOllamaView {
     const engineId = data.engine_used || data.engine || '—';
     
     return { time: timeStr, tokens: tokenStr, engine: engineId };
+  }
+
+  /**
+   * Extract think block from content (raw or escaped)
+   * @param {string} content - Message content
+   * @returns {{think: string|null, rest: string}} Think content and remaining text
+   */
+  extractThinkBlock(content) {
+    // Try raw format first: <think>...</think>
+    let match = content.match(/<think>([\s\S]*?)<\/think>/);
+    if (match) {
+      return {
+        think: match[1].trim(),
+        rest: content.replace(/<think>[\s\S]*?<\/think>/, '').trim()
+      };
+    }
+    
+    // Try escaped format: &lt;think&gt;...&lt;/think&gt;
+    match = content.match(/&lt;think&gt;([\s\S]*?)&lt;\/think&gt;/);
+    if (match) {
+      return {
+        think: match[1].trim(),
+        rest: content.replace(/&lt;think&gt;[\s\S]*?&lt;\/think&gt;/, '').trim()
+      };
+    }
+    
+    // No think block found
+    return { think: null, rest: content };
   }
 
   /**

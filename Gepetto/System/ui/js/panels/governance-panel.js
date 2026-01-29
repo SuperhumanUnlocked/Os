@@ -309,8 +309,8 @@ class GovernancePanel {
         <div class="request-summary">${this.escapeHtml(item.summary)}</div>
         <div class="request-actions">
           ${previewBtn}
-          <button class="approve-btn" data-id="${item.id}" data-type="${type}">Approve</button>
-          <button class="reject-btn" data-id="${item.id}" data-type="${type}">Reject</button>
+          <button class="approve-btn action-approve" data-id="${item.id}" data-type="${type}">Approve</button>
+          <button class="reject-btn action-deny" data-id="${item.id}" data-type="${type}">Reject</button>
         </div>
       </div>
     `;
@@ -397,8 +397,8 @@ class GovernancePanel {
         </div>
         <pre class="preview-content">${this.escapeHtml(content)}</pre>
         <div class="preview-modal-actions">
-          <button class="preview-approve-btn" data-id="${requestId}">Approve</button>
-          <button class="preview-reject-btn" data-id="${requestId}">Reject</button>
+          <button class="preview-approve-btn action-approve" data-id="${requestId}">Approve</button>
+          <button class="preview-reject-btn action-deny" data-id="${requestId}">Reject</button>
         </div>
       </div>
     `;
@@ -461,7 +461,7 @@ class GovernancePanel {
             <td>${this.formatDate(session.started_at)}</td>
             <td>${this.formatDate(session.expires_at)}</td>
             <td>
-              <button class="btn-revoke" data-client-id="${this.escapeHtml(session.client_id)}">Revoke</button>
+              <button class="btn-revoke action-deny" data-client-id="${this.escapeHtml(session.client_id)}">Revoke</button>
             </td>
           </tr>
         `;

@@ -1,7 +1,7 @@
 // Gepetto/system/ui/js/panels/chat-panel.js
-// Chat panel orchestrator with Segment Switch (Ollama / Heavy)
-// Phase 2.9.2.2: UI Layer - Option B+
-// Version: 2.9.2
+// Chat panel orchestrator with Segment Switch (Ollama / Spark Runtimes)
+// Phase 2.9.3.1: U3 - Renamed Heavy to Spark Runtimes
+// Version: 2.9.3
 //
 // ARCHITECTURE:
 // - ChatPanel is ServiceHub entry point (lifecycle owner)
@@ -124,7 +124,7 @@ class ChatPanel {
           <button class="segment-btn ${this.activeSegment === 'ollama' ? 'active' : ''}" 
                   data-segment="ollama">Ollama</button>
           <button class="segment-btn ${this.activeSegment === 'heavy' ? 'active' : ''}" 
-                  data-segment="heavy">Heavy</button>
+                  data-segment="heavy" title="vLLM, TensorRT-LLM on DGX Spark">Spark Runtimes</button>
         </div>
         
         <!-- View Containers -->

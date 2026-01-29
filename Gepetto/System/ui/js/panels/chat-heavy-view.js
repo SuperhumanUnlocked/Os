@@ -1,7 +1,10 @@
 // Gepetto/system/ui/js/panels/chat-heavy-view.js
-// Heavy segment view for ChatPanel
-// Phase 2.9.2.2: UI Layer
-// Version: 1.0.0
+// Spark Runtimes segment view for ChatPanel (vLLM, TensorRT-LLM)
+// Phase 2.9.3.1: U3 - Renamed Heavy to Spark Runtimes
+// Phase 2.9.3.1: U5 - System Messages separate container
+// Phase 2.9.3.1: U7 - Selector disabled when runtime active
+// Phase 2.9.3.1: U6 - Think-Block collapsible
+// Version: 1.4.0
 //
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
@@ -179,9 +182,9 @@ class ChatHeavyView {
       'STARTING': '🔄 Loading profile...',
       'CHECKING': '🔍 Container started, checking health...',
       'WARMING': '🔥 Health OK, warming up model...',
-      'READY': '✅ Heavy runtime READY',
+      'READY': '✅ Spark runtime READY',
       'STOPPING': '⏹️ Stopping runtime...',
-      'STOPPED': '⚪ Heavy runtime stopped',
+      'STOPPED': '⚪ Spark runtime stopped',
       'ERROR': `❌ Error: ${newStatus.last_error || 'Unknown error'}`
     };
     
@@ -208,17 +211,20 @@ class ChatHeavyView {
             <option value="">Loading profiles...</option>
           </select>
           <div class="heavy-actions">
-            <button id="heavy-load-btn" class="action-btn primary">Load</button>
-            <button id="heavy-stop-btn" class="action-btn">Stop</button>
+            <button id="heavy-load-btn" class="action-btn action-approve">Load</button>
+            <button id="heavy-stop-btn" class="action-btn action-deny">Stop</button>
           </div>
           <button id="heavy-new-chat" class="header-btn" onclick="window.serviceHub.getPanel('chat').clearHeavyChat()">New Chat</button>
         </div>
         
         <!-- Status Bar -->
-        <div id="heavy-status-bar" class="status-bar">
+        <div id="heavy-status-bar" class="status-bar" title="vLLM, TensorRT-LLM on DGX Spark">
           <span id="heavy-status-lamp" class="status-lamp">⚪</span>
           <span id="heavy-status-text" class="status-text">Checking status...</span>
         </div>
+        
+        <!-- System Messages (ephemeral, max 5, FIFO) -->
+        <div id="heavy-system-messages" class="system-messages-container"></div>
         
         <!-- Messages -->
         <div id="heavy-messages" class="chat-messages">
@@ -341,15 +347,30 @@ class ChatHeavyView {
       const icon = role === 'user' ? '👤' : role === 'system' ? '⚠️' : '🐝';
       const label = role === 'user' ? 'You' : role === 'system' ? 'System' : 'Gepetto';
       
+      // U6: Extract think block (works on raw content before escaping)
+      const { think, rest } = this.extractThinkBlock(content);
+      
       let html = `
         <div class="message-header">
           <span>${icon} ${label}</span>
           <span>${timestamp}</span>
         </div>
-        <div class="message-content">${this.escapeHtml(content)}</div>
       `;
       
-      // Telemetry for assistant
+      // Render collapsible think block if present
+      if (think) {
+        html += `
+          <details class="think-block">
+            <summary>💭 Thinking</summary>
+            <div class="think-content">${this.escapeHtml(think)}</div>
+          </details>
+        `;
+      }
+      
+      // Render main content
+      html += `<div class="message-content">${this.escapeHtml(rest)}</div>`;
+      
+      // Telemetry for assistant, Copy button for user and assistant
       if (options.telemetry && role === 'assistant') {
         const t = options.telemetry;
         html += `
@@ -360,7 +381,7 @@ class ChatHeavyView {
             <button class="copy-btn" data-copy-target="true">Copy</button>
           </div>
         `;
-      } else if (role === 'assistant') {
+      } else if (role === 'assistant' || role === 'user') {
         html += `
           <div class="telemetry">
             <button class="copy-btn" data-copy-target="true">Copy</button>
@@ -370,17 +391,15 @@ class ChatHeavyView {
       
       div.innerHTML = html;
       
-      // Bind copy button
+      // Bind copy button - copies full original content (think + answer)
       const copyBtn = div.querySelector('.copy-btn');
       if (copyBtn) {
         copyBtn.addEventListener('click', () => {
-          const contentEl = div.querySelector('.message-content');
-          if (contentEl) {
-            navigator.clipboard.writeText(contentEl.textContent).then(() => {
-              copyBtn.textContent = 'Copied!';
-              setTimeout(() => copyBtn.textContent = 'Copy', 1500);
-            });
-          }
+          // Copy original content, not just visible part
+          navigator.clipboard.writeText(content).then(() => {
+            copyBtn.textContent = 'Copied!';
+            setTimeout(() => copyBtn.textContent = 'Copy', 1500);
+          });
         });
       }
     }
@@ -399,10 +418,73 @@ class ChatHeavyView {
 
   /**
    * Show system message (ephemeral, not persisted)
+   * Renders in separate container above chat, max 5 (FIFO)
    * @param {string} content - Message text
    */
   showSystemMessage(content) {
-    this.appendMessageBubble('system', content);
+    const container = document.getElementById('heavy-system-messages');
+    if (!container) return;
+    
+    // Create message element
+    const div = document.createElement('div');
+    div.className = 'system-message';
+    
+    const timestamp = new Date().toLocaleTimeString();
+    div.innerHTML = `
+      <span class="system-message-content">${this.escapeHtml(content)}</span>
+      <span class="system-message-time">${timestamp}</span>
+      <button class="system-message-dismiss" title="Dismiss">✕</button>
+    `;
+    
+    // Bind dismiss button
+    const dismissBtn = div.querySelector('.system-message-dismiss');
+    if (dismissBtn) {
+      dismissBtn.addEventListener('click', () => {
+        div.remove();
+        this.updateClearAllButton('heavy-system-messages');
+      });
+    }
+    
+    // Append
+    container.appendChild(div);
+    
+    // FIFO: Max 5 messages
+    while (container.querySelectorAll('.system-message').length > 5) {
+      const first = container.querySelector('.system-message');
+      if (first) first.remove();
+    }
+    
+    // Update "Clear all" visibility
+    this.updateClearAllButton('heavy-system-messages');
+  }
+
+  /**
+   * Update "Clear all" button visibility (show only when ≥2 messages)
+   * @param {string} containerId - Container element ID
+   */
+  updateClearAllButton(containerId) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    
+    const messageCount = container.querySelectorAll('.system-message').length;
+    let clearBtn = container.querySelector('.system-messages-clear');
+    
+    if (messageCount >= 2) {
+      // Add button if not exists
+      if (!clearBtn) {
+        clearBtn = document.createElement('button');
+        clearBtn.className = 'system-messages-clear';
+        clearBtn.textContent = 'Clear all';
+        clearBtn.addEventListener('click', () => {
+          container.querySelectorAll('.system-message').forEach(el => el.remove());
+          clearBtn.remove();
+        });
+        container.appendChild(clearBtn);
+      }
+    } else {
+      // Remove button if exists
+      if (clearBtn) clearBtn.remove();
+    }
   }
 
   /**
@@ -432,6 +514,7 @@ class ChatHeavyView {
   updateButtons() {
     const loadBtn = document.getElementById('heavy-load-btn');
     const stopBtn = document.getElementById('heavy-stop-btn');
+    const selector = document.getElementById('heavy-profile-selector');
     
     const state = this.lastStatus?.state || 'STOPPED';
     
@@ -441,7 +524,14 @@ class ChatHeavyView {
     }
     
     if (stopBtn) {
+      // Stop enabled even at ERROR (for recovery after SSH/IP issues)
       stopBtn.disabled = ['STOPPED', 'STOPPING'].includes(state);
+    }
+    
+    // U7: Selector only enabled when STOPPED or ERROR
+    // Prevents confusion: can't change profile while runtime is active
+    if (selector) {
+      selector.disabled = !['STOPPED', 'ERROR'].includes(state);
     }
   }
 
@@ -579,7 +669,7 @@ class ChatHeavyView {
     
     // Double-check state
     if (this.lastStatus?.state !== 'READY') {
-      this.showSystemMessage('⚠️ Heavy runtime not ready');
+      this.showSystemMessage('⚠️ Spark runtime not ready');
       return;
     }
     
@@ -618,7 +708,7 @@ class ChatHeavyView {
       this.removeLoadingMessage();
       
       if (e.status === 503) {
-        this.showSystemMessage('⚠️ Heavy runtime not ready. Load a profile first.');
+        this.showSystemMessage('⚠️ Spark runtime not ready. Load a profile first.');
       } else {
         this.showSystemMessage(`❌ Error: ${e.message}`);
       }
@@ -657,6 +747,34 @@ class ChatHeavyView {
     const engineId = data.engine_used || data.engine || data.profile || '—';
     
     return { time: timeStr, tokens: tokenStr, engine: engineId };
+  }
+
+  /**
+   * Extract think block from content (raw or escaped)
+   * @param {string} content - Message content
+   * @returns {{think: string|null, rest: string}} Think content and remaining text
+   */
+  extractThinkBlock(content) {
+    // Try raw format first: <think>...</think>
+    let match = content.match(/<think>([\s\S]*?)<\/think>/);
+    if (match) {
+      return {
+        think: match[1].trim(),
+        rest: content.replace(/<think>[\s\S]*?<\/think>/, '').trim()
+      };
+    }
+    
+    // Try escaped format: &lt;think&gt;...&lt;/think&gt;
+    match = content.match(/&lt;think&gt;([\s\S]*?)&lt;\/think&gt;/);
+    if (match) {
+      return {
+        think: match[1].trim(),
+        rest: content.replace(/&lt;think&gt;[\s\S]*?&lt;\/think&gt;/, '').trim()
+      };
+    }
+    
+    // No think block found
+    return { think: null, rest: content };
   }
 
   /**
