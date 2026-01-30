@@ -17,12 +17,14 @@
   const hub = new ServiceHub();
   hub.init('service-tabs', 'service-content');
   
-  // Register panels (WP-2: Only Chat + Governance)
+  // Register panels (WP-2: Chat + Governance, WP-2.9.4: RuntimeLaunch)
   const chatPanel = new ChatPanel();
   const governancePanel = new GovernancePanel();
+  const runtimeLaunchPanel = new RuntimeLaunchPanel();
   
   hub.registerPanel(chatPanel);
   hub.registerPanel(governancePanel);
+  hub.registerPanel(runtimeLaunchPanel);
   
   // Default to Chat panel
   hub.switchToPanel('chat');

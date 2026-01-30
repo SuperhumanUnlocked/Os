@@ -1258,3 +1258,262 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
+
+    /* ============================================
+       RuntimeLaunch Panel (Phase 2.9.4)
+       ============================================ */
+
+    .runtime-launch-content {
+      padding: 1rem;
+    }
+
+    .runtime-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .runtime-card {
+      background: #1e1e2e;
+      border: 1px solid #333;
+      border-radius: 8px;
+      padding: 1rem;
+    }
+
+    .runtime-header {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.5rem;
+    }
+
+    .runtime-lamp {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .lamp-off { background: #666; }
+    .lamp-ready { background: #4caf50; }
+    .lamp-starting { background: #ff9800; animation: lamp-pulse 1s infinite; }
+    .lamp-error { background: #f44336; }
+
+    @keyframes lamp-pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+
+    .runtime-name {
+      font-weight: 600;
+      flex-grow: 1;
+    }
+
+    .runtime-buttons {
+      display: flex;
+      gap: 0.5rem;
+    }
+
+    .runtime-buttons button {
+      padding: 4px 12px;
+      border-radius: 4px;
+      border: 1px solid #444;
+      background: #2a2a3a;
+      color: #ccc;
+      cursor: pointer;
+    }
+
+    .runtime-buttons button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .runtime-profile {
+      font-size: 0.9rem;
+      color: #888;
+      margin-bottom: 1rem;
+    }
+
+    .profile-value {
+      font-family: 'Consolas', 'Monaco', monospace;
+    }
+
+    /* KV Cache Mode (vLLM/TRT) */
+    .kv-cache-mode {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+      padding: 0.5rem;
+      background: rgba(100, 149, 237, 0.1);
+      border-radius: 4px;
+    }
+
+    .kv-cache-mode label {
+      font-weight: 500;
+    }
+
+    .kv-cache-mode select {
+      padding: 0.25rem 0.5rem;
+      border-radius: 4px;
+      border: 1px solid #444;
+      background: #2a2a3a;
+      color: #ccc;
+    }
+
+    .kv-cache-mode select:disabled {
+      opacity: 0.7;
+      cursor: not-allowed;
+    }
+
+    /* Ollama Info Box */
+    .ollama-info {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+      padding: 0.75rem;
+      background: rgba(100, 149, 237, 0.1);
+      border-radius: 4px;
+      border-left: 3px solid #6495ed;
+    }
+
+    .ollama-info .info-icon {
+      font-size: 1.1rem;
+    }
+
+    .ollama-info .info-text {
+      font-size: 0.9rem;
+      color: #aaa;
+    }
+
+    /* Effective Launch Block */
+    .effective-launch {
+      margin-top: 1rem;
+      border: 1px solid #333;
+      border-radius: 4px;
+    }
+
+    .effective-launch summary {
+      cursor: pointer;
+      padding: 0.5rem 0.75rem;
+      background: rgba(50, 50, 50, 0.3);
+      font-weight: 500;
+      font-size: 0.9rem;
+    }
+
+    .effective-launch summary:hover {
+      background: rgba(60, 60, 60, 0.4);
+    }
+
+    .effective-launch-content {
+      padding: 0.75rem;
+      background: rgba(0, 0, 0, 0.2);
+      font-family: 'Consolas', 'Monaco', monospace;
+      font-size: 0.85rem;
+    }
+
+    .el-row {
+      margin: 0.25rem 0;
+    }
+
+    .el-label {
+      color: #888;
+      margin-right: 0.5rem;
+    }
+
+    .el-section {
+      margin-top: 0.75rem;
+      margin-bottom: 0.25rem;
+    }
+
+    .el-flag {
+      margin-left: 1rem;
+      margin-top: 0.125rem;
+    }
+
+    .el-flag code {
+      color: #e0e0e0;
+    }
+
+    .el-note {
+      margin-left: 1rem;
+      font-style: italic;
+      color: #888;
+    }
+
+    .no-template {
+      color: #888;
+      font-style: italic;
+    }
+
+    /* Parameter Groups */
+    .param-group {
+      margin-bottom: 0.5rem;
+    }
+
+    .param-group summary {
+      cursor: pointer;
+      font-weight: 500;
+      padding: 0.25rem 0;
+    }
+
+    .param-list {
+      padding-left: 1rem;
+    }
+
+    .param-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin: 0.5rem 0;
+    }
+
+    .param-row label {
+      flex: 1;
+      min-width: 150px;
+    }
+
+    .param-row input[type="number"] {
+      width: 80px;
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid #444;
+      background: #2a2a3a;
+      color: #ccc;
+    }
+
+    .param-row input:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .param-info {
+      cursor: help;
+      color: #888;
+    }
+
+    /* Tooltip */
+    .param-tooltip {
+      position: fixed;
+      background: #333;
+      color: #fff;
+      padding: 0.75rem;
+      border-radius: 4px;
+      max-width: 300px;
+      font-size: 0.85rem;
+      z-index: 1000;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+    }
+
+    .param-tooltip p {
+      margin: 0.25rem 0;
+    }
+
+    .runtime-footer {
+      margin-top: 1rem;
+      padding-top: 0.5rem;
+      border-top: 1px dashed #444;
+      font-size: 0.85rem;
+      color: #888;
+    }

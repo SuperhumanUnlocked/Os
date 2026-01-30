@@ -1,0 +1,230 @@
+{
+  "version": "0.3.0",
+  "kv_cache_modes": [
+    {
+      "id": "auto",
+      "label": "Auto",
+      "description": "Balanced default for most use cases",
+      "risk": "low"
+    },
+    {
+      "id": "memory_saver",
+      "label": "Memory Saver",
+      "description": "For 70B+ models or tight VRAM",
+      "risk": "low"
+    },
+    {
+      "id": "max_context",
+      "label": "Max Context",
+      "description": "For RAG, long documents (16k+)",
+      "risk": "medium",
+      "warning": "Increased VRAM usage, longer load time"
+    },
+    {
+      "id": "safe",
+      "label": "Safe",
+      "description": "Stability over performance",
+      "risk": "low"
+    }
+  ],
+  "runtime_templates": {
+    "ollama_native": {
+      "runtime": "ollama",
+      "executable": "ollama serve",
+      "environment": [
+        "OLLAMA_HOST=0.0.0.0:11434",
+        "OLLAMA_KEEP_ALIVE=30m",
+        "OLLAMA_FLASH_ATTENTION=1"
+      ],
+      "docker_flags": [],
+      "notes": [
+        "Native install, no container",
+        "Memory managed internally"
+      ]
+    },
+    "vllm_nvidia_playbook": {
+      "runtime": "vllm",
+      "executable": "vllm serve",
+      "cli_flags": [
+        "--quantization modelopt",
+        "--trust-remote-code"
+      ],
+      "docker_flags": [
+        "--gpus all",
+        "--ipc=host",
+        "--ulimit memlock=-1",
+        "--ulimit stack=67108864",
+        "--network host"
+      ],
+      "notes": [
+        "NVFP4 enabled via modelopt",
+        "Template enforced, not user-editable"
+      ]
+    },
+    "tensorrt_nvidia_playbook": {
+      "runtime": "tensorrt",
+      "executable": "trtllm-serve serve",
+      "cli_flags": [
+        "--trust_remote_code",
+        "--max_batch_size 64"
+      ],
+      "docker_flags": [
+        "--gpus all",
+        "--ipc=host",
+        "--ulimit memlock=-1",
+        "--ulimit stack=67108864",
+        "--network host"
+      ],
+      "config_file": "extra-llm-api-config.yml",
+      "notes": [
+        "PyTorch backend",
+        "KV cache config via YAML"
+      ]
+    }
+  },
+  "runtimes": [
+    {
+      "id": "ollama",
+      "label": "Ollama",
+      "description": "Always-on local inference",
+      "has_kv_mode": false,
+      "template": "ollama_native",
+      "info_text": "Ollama manages memory internally. No configuration needed.",
+      "groups": []
+    },
+    {
+      "id": "vllm",
+      "label": "vLLM",
+      "description": "High-throughput inference server",
+      "has_kv_mode": true,
+      "template": "vllm_nvidia_playbook",
+      "default_mode": "auto",
+      "groups": [
+        {
+          "id": "low_level",
+          "label": "Low-Level Parameters (managed by Mode)",
+          "collapsed": true,
+          "managed_by_mode": true,
+          "params": [
+            {
+              "id": "gpu_memory_utilization",
+              "label": "GPU Memory Utilization",
+              "type": "number",
+              "default": 0.7,
+              "min": 0.1,
+              "max": 0.95,
+              "step": 0.05,
+              "read_only": true,
+              "tooltip": {
+                "what": "Fraction of GPU memory for model + KV cache.",
+                "tradeoff": "Higher = more cache capacity, OOM risk.",
+                "when": "Controlled by KV Cache Mode."
+              }
+            },
+            {
+              "id": "kv_cache_dtype",
+              "label": "KV Cache Dtype",
+              "type": "select",
+              "options": ["auto", "fp8", "fp16"],
+              "default": "auto",
+              "read_only": true,
+              "tooltip": {
+                "what": "Data type for KV cache storage.",
+                "tradeoff": "fp8 = less memory, fp16 = more precision.",
+                "when": "Controlled by KV Cache Mode."
+              }
+            },
+            {
+              "id": "max_model_len",
+              "label": "Max Model Length",
+              "type": "number",
+              "default": 4096,
+              "min": 512,
+              "max": 32768,
+              "step": 512,
+              "read_only": true,
+              "tooltip": {
+                "what": "Maximum input+output token length.",
+                "tradeoff": "Higher = more memory per request.",
+                "when": "Controlled by KV Cache Mode."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tensorrt",
+      "label": "TensorRT-LLM",
+      "description": "NVIDIA optimized inference",
+      "has_kv_mode": true,
+      "template": "tensorrt_nvidia_playbook",
+      "default_mode": "auto",
+      "groups": [
+        {
+          "id": "low_level",
+          "label": "Low-Level Parameters (managed by Mode)",
+          "collapsed": true,
+          "managed_by_mode": true,
+          "params": [
+            {
+              "id": "free_gpu_memory_fraction",
+              "label": "KV Cache Memory Fraction",
+              "type": "number",
+              "default": 0.9,
+              "min": 0.05,
+              "max": 0.95,
+              "step": 0.05,
+              "read_only": true,
+              "tooltip": {
+                "what": "GPU memory reserved for KV cache.",
+                "tradeoff": "Higher = more cache, model may not fit.",
+                "when": "Controlled by KV Cache Mode."
+              }
+            },
+            {
+              "id": "kv_cache_dtype",
+              "label": "KV Cache Dtype",
+              "type": "select",
+              "options": ["auto", "fp8", "fp16"],
+              "default": "auto",
+              "read_only": true,
+              "tooltip": {
+                "what": "Data type for KV cache storage.",
+                "tradeoff": "fp8 = less memory, fp16 = more precision.",
+                "when": "Controlled by KV Cache Mode."
+              }
+            },
+            {
+              "id": "max_seq_len",
+              "label": "Max Sequence Length",
+              "type": "number",
+              "default": 4096,
+              "min": 512,
+              "max": 16384,
+              "step": 512,
+              "read_only": true,
+              "tooltip": {
+                "what": "Maximum context length.",
+                "tradeoff": "Scales KV cache memory.",
+                "when": "Controlled by KV Cache Mode."
+              }
+            },
+            {
+              "id": "disable_overlap_scheduler",
+              "label": "Disable Overlap Scheduler",
+              "type": "checkbox",
+              "default": false,
+              "read_only": true,
+              "tooltip": {
+                "what": "Disables parallel decode/prefill.",
+                "tradeoff": "Slower but more stable.",
+                "when": "Enabled in Safe mode."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
