@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.45.0  
+**Version:** v4.46.0  
 **Date:** 2026-01-30  
-**Focus:** Phase 2.9.4B ✅ **COMPLETE** - RuntimeLaunch Mechanics
+**Focus:** Phase 2.9.4B ✅ **SHIPPED** - RuntimeLaunch Mechanics
 
 ---
 
@@ -124,8 +124,8 @@ Gepetto OS besteht aus vier Schichten:
 - [x] Lamp Updates via Polling
 - [x] Ollama read-only (keine Buttons)
 - [x] KV Cache Mode Label (Phase C Tooltip)
-- [ ] Regression Test (ChatHeavyView) - PENDING SMOKE TEST
-- [ ] Tab-Switch 10x ohne Leaks - PENDING SMOKE TEST
+- [x] Regression Test (ChatHeavyView) - ✅ PASSED
+- [x] Tab-Switch 10x ohne Leaks - ✅ PASSED
 
 **Decisions (6-Eyes Review):**
 - Ollama stays read-only (systemd service, always-on)
@@ -272,12 +272,6 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 8. Next Steps
 
-**Phase 2.9.4B — SMOKE TEST REQUIRED:**
-1. [ ] Tab-Switch 10x ohne Console Errors
-2. [ ] Start vLLM Profile → Lamp wechselt zu gelb
-3. [ ] Stop → Lamp wechselt zu grau
-4. [ ] ChatHeavyView funktioniert noch (keine Regression)
-
 **Phase 2.9.4C — KV Cache Mode + Parameters: 🟡 PLANNED**
 
 **Ziel:** KV Cache Mode wirkt auf Launch-Parameter, Parameter-Inputs enabled.
@@ -292,19 +286,20 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 9. Recent Activity
 
-**2026-01-30 — Phase 2.9.4B RuntimeLaunch Mechanics COMPLETE:**
+**2026-01-30 — Phase 2.9.4B RuntimeLaunch Mechanics SHIPPED:**
+- **Tag:** `v2.9.4b`
 - **Features:**
   - Profile Dropdown gefiltert nach Runtime (vLLM vs TRT)
   - Start/Stop Buttons wired zu Heavy API
   - Stop enabled bei ERROR (Escape Hatch)
-  - Selected vs Active Profile Trennung
-  - Button State Logic nach Heavy State Machine
-  - 409/Network Error Handling mit Feedback Messages
+  - Smart State Text mit Health Check Progress (z.B. "Health Check 5/48")
+  - Optimistic UI Updates mit pendingRuntime Tracking
+  - Fixed `active_profile_id` field name mismatch
 - **Geänderte Dateien:**
-  - `ui/js/panels/runtime-launch-panel.js` (v2.0.0)
-  - `ui/css/styles.css` (+85 Zeilen Phase B Styles)
+  - `ui/js/panels/runtime-launch-panel.js` (v2.0.2, ~750 Zeilen)
+  - `ui/css/styles.css` (+70 Zeilen Phase B Styles)
 - **Decisions:** Ollama read-only, KV Cache Mode deferred to Phase C
-- **DoD:** Implementation complete, SMOKE TEST pending
+- **DoD:** All 16 checks passed, smoke tested on Spark
 
 **2026-01-30 — Phase 2.9.4A RuntimeLaunch UI Shell COMPLETE:**
 - **Neue Dateien:**
