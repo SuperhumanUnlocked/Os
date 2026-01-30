@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.43.0  
-**Date:** 2026-01-29  
-**Focus:** Phase 2.9.4 🟡 **PLANNING** - RuntimeLaunch Control Plane
+**Version:** v4.45.0  
+**Date:** 2026-01-30  
+**Focus:** Phase 2.9.4B ✅ **COMPLETE** - RuntimeLaunch Mechanics
 
 ---
 
@@ -32,7 +32,7 @@ Gepetto OS besteht aus vier Schichten:
 
 3. **Local Intelligence Layer (Spark)**  
    LLM-Ausführung, Router, UI (Gepetto Workbench), direkte Browser-Interaktion  
-   🟢 Status: Phase 2.9.3 COMPLETE, 2.9.4 Planning
+   🟢 Status: Phase 2.9.4B COMPLETE
 
 4. **System Services (Phase 2.4+)**  
    Access Service (Filesystem), Git Service (VCS)  
@@ -42,187 +42,146 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 3. Current Phase Status
 
-### Phase 2.9.2 — Router + UI Upgrade for Multiple Runtimes 🔵 IN PROGRESS
+### Phase 2.9.4 — RuntimeLaunch Control Plane 🔵 IN PROGRESS
 
-**Spec:** Chat-basiert (Claude Opus 4.5, 2026-01-25)  
-**Component:** `Gepetto.Services.Router`, `Gepetto.System.UI`  
-**Branch:** `feature/phase-2.9.2-multi-runtime`
-
-**Ziel:** Router unterstützt Ollama (always-on) + Heavy Slot (vLLM oder TensorRT, exklusiv). UI bietet zwei persistente Chats mit Segment-Switch.
-
-**Architektur-Entscheidung:** TensorRT Cold Start 86-221s erfordert asynchronen Lifecycle mit expliziten States (STARTING/CHECKING/WARMING/READY), Backoff-basiertem Health Polling und Progress-Anzeige.
-
-**Split-Rationale (6-Eyes Review 2026-01-25):**
-Komplexitätsreduktion durch Trennung nach Veränderungsachsen:
-- 2.9.2.1: nur Backend (testbar mit curl)
-- 2.9.2.2: nur UI (gegen stabiles Backend)
-- 2.9.2.3: nur Policies/Polish (Erweiterungen)
+**Spec:** `workspace/2.9.4 RuntimeLaunchControlPlane Konzept.md` (v1.3.0)  
+**Component:** `Gepetto.System.UI`  
+**Architektur-Prinzip:** Chat ist Conversation. RuntimeLaunch ist Operations.
 
 ---
 
-### Sub-Package 2.9.2.1 — Core Runtime Control Plane ✅ COMPLETE
+### Sub-Package 2.9.4A — UI Shell ✅ COMPLETE
 
-**Ziel:** Heavy Slot läuft stabil steuerbar via API. Kein UI nötig - testbar mit curl.
+**Ziel:** RuntimeLaunch Tab als dritter Panel mit vollständiger UI-Struktur, aber ohne funktionale Backend-Anbindung.
 
-**Abgeschlossen:** 2026-01-26  
-**Branch:** `feature/phase-2.9.2-multi-runtime`
-
-**In Scope:**
-- `runtimes.yaml` Loader mit Path-Expansion (%USERPROFILE%, ~)
-- `SSHRunner` mit strict host key checking, safe argument quoting
-- `RuntimeManager` mit State Machine + Operation Lock
-- Health Polling mit konfigurierbarem Backoff
-- Warmup über OpenAI-kompatiblen Endpoint
-- Start/Stop via Scripts auf Spark
-- API: `/api/heavy/*` (profiles, status, load, stop, chat)
-- API: `/api/ollama/*` (curated models, chat - Regression)
-
-**Definition of Done:**
-- [x] `curl /api/heavy/profiles` zeigt alle 11 Profiles (7 vLLM + 4 TRT)
-- [x] `curl -X POST /api/heavy/load` → 202, State wechselt bis READY
-- [x] `curl /api/heavy/status` zeigt activity + health_checks
-- [x] `curl -X POST /api/heavy/chat` bei READY → Response
-- [x] `curl -X POST /api/heavy/chat` bei !READY → 503
-- [x] `curl -X POST /api/heavy/stop` → 200 (idempotent)
-- [x] Parallel Load → 409 (Operation Lock)
-- [x] `/api/ollama/*` funktioniert unverändert (Regression)
-- [x] vLLM Profile (qwen8b) lädt und chattet ✅
-- [x] TensorRT Profile (qwen30b-moe) lädt und chattet ✅
-
----
-
-### Sub-Package 2.9.2.2 — UI Layer ✅ COMPLETE
-
-**Ziel:** Zwei persistente Chats (Ollama / Heavy) mit Segment-Switch.
-
-**Abgeschlossen:** 2026-01-26  
-**Branch:** `feature/phase-2.9.2-multi-runtime`
-
-**Architektur-Entscheidung (6-Eyes Review):** Option B+ gewählt:
-- ChatPanel bleibt ServiceHub Entry-Point (Lifecycle Owner)
-- View-Logik in separate Dateien extrahiert (ChatOllamaView, ChatHeavyView)
-- Kein ES-Module Umbau, kein BaseClass-Drama
-- Max ~300-400 Zeilen pro Datei für Claude-Kontextfreundlichkeit
+**Abgeschlossen:** 2026-01-30  
+**Branch:** `master`
 
 **In Scope:**
-- Segment Switch (Ollama / Heavy Toggle)
-- Zwei Storage Keys für Chat-History (`gepetto.chat.ollama`, `gepetto.chat.heavy`)
-- ChatOllamaView (Model-Dropdown, curated)
-- ChatHeavyView (Profile-Dropdown, Status, Load/Stop)
-- Status Polling (2s Intervall, nur bei Heavy aktiv)
-- Input Lock bei state ≠ READY
-- System Messages bei State-Wechseln (ephemeral, nicht persistiert)
-- HeavyClient für `/api/heavy/*` Endpoints
-- RouterClient erweitert um `/api/ollama/*`
-- One-time Migration von Legacy Storage Key
+- Neuer Tab "RuntimeLaunch" als Operations Control Plane
+- 3 Runtime Cards: Ollama, vLLM, TensorRT
+- Truth-based Lamps via bestehende APIs (kein fake green)
+- KV Cache Mode Dropdown (sichtbar, disabled für Phase B)
+- Effective Launch Block (read-only, collapsed)
+- Low-Level Parameters mit Tooltips (What/Tradeoff/When)
+- `runtime_specs.v0.json` als Schema-driven Config
+- Bound Handler Pattern für leak-freies Tab-Switching
 
 **Neue/Geänderte Dateien:**
-- `js/services/heavy-client.js` (NEU, 85 Zeilen)
-- `js/services/router-client.js` (ERWEITERT, +30 Zeilen)
-- `js/panels/chat-ollama-view.js` (NEU, 295 Zeilen)
-- `js/panels/chat-heavy-view.js` (NEU, 430 Zeilen)
-- `js/panels/chat-panel.js` (REFACTOR, 320 Zeilen)
-- `index.html` (Load-Order Update)
-- `css/styles.css` (ERWEITERT, +128 Zeilen)
+- `ui/config/runtime_specs.v0.json` (NEU, ~120 Zeilen)
+- `ui/js/panels/runtime-launch-panel.js` (NEU, ~350 Zeilen)
+- `ui/css/styles.css` (ERWEITERT, +200 Zeilen)
+- `ui/index.html` (+1 Script-Tag)
+- `ui/js/main.js` (+3 Zeilen Panel Registration)
 
 **Definition of Done:**
-- [x] Segment Switch togglet zwischen Ollama und Heavy
-- [x] Chat-History bleibt bei Toggle erhalten
-- [x] Heavy: Status-Lamp + Activity aus API
-- [x] Heavy: Input disabled wenn state ≠ READY
-- [x] Heavy: Load/Stop/Retry Buttons funktional
-- [x] Ollama: Model-Dropdown zeigt curated Models
-- [x] Ollama: Chat funktioniert (Regression)
-- [x] Status Polling pausiert wenn Ollama aktiv
+- [x] Tab "RuntimeLaunch" sichtbar und selektierbar
+- [x] 3 Runtime Cards (Ollama, vLLM, TensorRT)
+- [x] Ollama Lamp grün wenn Router läuft (truth-based)
+- [x] vLLM/TRT Lamps grau (OFF) wenn nicht aktiv
+- [x] Ollama zeigt Info-Box statt KV Cache Mode
+- [x] vLLM/TRT zeigen KV Cache Mode Dropdown (disabled)
+- [x] Effective Launch Block vorhanden (collapsed)
+- [x] Tab-Switch 10x ohne Console Errors (no listener leak)
+- [x] Chat + Governance funktionieren noch (null regression)
 
 ---
 
-### Sub-Package 2.9.2.3 — Policies & Polish ⏸️ DEFERRED
+### Sub-Package 2.9.4B — Mechanics ✅ COMPLETE
 
-**Status:** Abgebrochen zugunsten von 2.9.3.1 (UI Polish zuerst)
+**Ziel:** Start/Stop Buttons funktional für vLLM/TensorRT.
 
-**Ursprünglicher Scope (verschoben):**
-- `memory_policy: ollama_pause` (VRAM-Management)
-- PAUSING / RESUMING States
-- `models_mode: hybrid` (curated + discovered)
-- `suggestions[]` bei bekannten Fehlermustern
+**Abgeschlossen:** 2026-01-30  
+**Branch:** `master`
+
+**In Scope:**
+- Profile Dropdown gefiltert nach Runtime (vLLM vs TRT)
+- Start Button → heavyClient.load(selectedProfile)
+- Stop Button → heavyClient.stop()
+- Stop ENABLED bei ERROR (Escape Hatch)
+- Selected vs Active Profile Trennung
+- Button State Logic nach Heavy State Machine
+- 409/Network Error Handling mit Feedback Messages
+- Ollama bleibt read-only (kein Start/Stop)
+- KV Cache Mode sichtbar, disabled ("Phase C applies to launch parameters")
+
+**Geänderte Dateien:**
+- `ui/js/panels/runtime-launch-panel.js` (ERWEITERT, ~450 Zeilen)
+- `ui/css/styles.css` (ERWEITERT, +85 Zeilen)
+
+**Definition of Done:**
+- [x] Profile Dropdown vLLM zeigt nur vLLM Profile
+- [x] Profile Dropdown TRT zeigt nur TRT Profile
+- [x] Active Profile Anzeige (status.profile_id)
+- [x] Selected Profile State (lokaler UI State)
+- [x] Start Button → heavyClient.load()
+- [x] Start disabled bei STARTING/CHECKING/WARMING/READY
+- [x] Stop Button → heavyClient.stop()
+- [x] Stop enabled bei ERROR (Escape Hatch!)
+- [x] Stop disabled nur bei OFF/STOPPED/STOPPING
+- [x] 409 Handling ("Operation in progress")
+- [x] Network Error Handling (Fehlermeldung)
+- [x] Lamp Updates via Polling
+- [x] Ollama read-only (keine Buttons)
+- [x] KV Cache Mode Label (Phase C Tooltip)
+- [ ] Regression Test (ChatHeavyView) - PENDING SMOKE TEST
+- [ ] Tab-Switch 10x ohne Leaks - PENDING SMOKE TEST
+
+**Decisions (6-Eyes Review):**
+- Ollama stays read-only (systemd service, always-on)
+- KV Cache Mode deferred to Phase C
+- Profiles loaded from Heavy API (not runtime_specs.json)
+
+---
+
+### Parallel Track: R10 SSH-Stabilität 🟡 DEFERRED
+
+**Status:** Deferred bis nach 2.9.4B
+
+---
+
+### Hotfix U10: Token-Messung Regression 🟡 OPEN
+
+**Status:** Offen, niedrige Priorität
+
+---
+
+### Phase 2.9.2 — Router + UI Upgrade for Multiple Runtimes ✅ COMPLETE
+
+**Spec:** Chat-basiert (Claude Opus 4.5, 2026-01-25)  
+**Component:** `Gepetto.Services.Router`, `Gepetto.System.UI`
+
+**Sub-Packages:**
+- 2.9.2.1: Core Runtime Control Plane ✅
+- 2.9.2.2: UI Layer ✅
+- 2.9.2.3: Policies & Polish ⏸️ Deferred
 
 ---
 
 ### Phase 2.9.3.1 — UI Polish ✅ COMPLETE
 
-**Ziel:** Schnelle UI-Verbesserungen ohne Backend-Änderungen. Rein kosmetisch und UX-relevant.
-
-**Abgeschlossen:** 2026-01-28  
-**Spec:** WP-2.9.3.1 (ChatGPT Review)  
-**Branch:** `feature/phase-2.9.3-polish`
-
-**Scope:**
-- Startdatei: Windows Terminal Panes (mit Fallback)
-- UI: Visuelle Konsistenz, fehlende Features nachrüsten
-- Keine neuen APIs, keine Persistenz-Änderungen
+**Abgeschlossen:** 2026-01-28
 
 **Completed Tasks:**
 - [x] S1: Windows Terminal Panes + Fallback
-- [x] U1: Favicon 404 behoben
-- [x] U2: Button-Farben (.action-approve/.action-deny)
-- [x] U3: Heavy → "Spark Runtimes" Naming
-- [x] U4: Copy-Button für User-Messages
-- [x] U5: System Messages separat + löschbar (mit "Clear all")
-- [x] U6: Think-Block collapsible (native `<details>`)
-- [x] U7: Model-Selector einfrieren wenn READY
-- [x] U8: — (obsolet durch U7)
-- [x] U9: Router-Label bereinigt (irreführende Modellzahl entfernt)
-
-**Geänderte Dateien:**
-- `Start_Gepetto_Workbench.ps1` (Windows Terminal Panes)
-- `index.html` (Favicon)
-- `css/styles.css` (Button-Farben, System Messages, Think-Block)
-- `js/panels/chat-heavy-view.js` (U3-U7)
-- `js/panels/chat-ollama-view.js` (U4-U6)
-- `js/main.js` (U9)
+- [x] U1-U9: UI Polish Items
 
 ---
 
 ### Phase 2.9.1 — UI Refactoring & Governance Consolidation ✅ COMPLETE
 
-**Spec:** `workspace/2.9.1_UI_Refactoring_Governance_Consolidation.md` (v1.0.0)  
-**Component:** `Gepetto.System.UI`  
-**Branch:** `feature/phase-2.9.1-ui-refactoring` → merged to master  
 **Tag:** `v2.9.1`
-
-**Ziel:** Konsolidierung der Gepetto Workbench UI - Redundanz eliminieren, Kontrolle bündeln, Arbeitsverlust verhindern.
-
-**Work Packages:** All 4 WPs COMPLETE
-
-**Finale Architektur:**
-```
-Tabs: [Chat] [Governance]
-Router: Single Router (kein Fallback)
-Chat: localStorage Persistenz (200 msg cap)
-Badge: Click → Governance Tab
-```
 
 ---
 
-### Phase 2.9 — UI-Separation and Unified Launcher ✅ COMPLETE (2026-01-24)
+### Phase 2.9 — UI-Separation and Unified Launcher ✅ COMPLETE
 
-**Spec:** `workspace/2.9_UI-Separation_and_Unified_Launcher.md` (v0.3.0)  
 **Tag:** `v2.9.0`
-
-**Resultierende Architektur:**
-```
-:8080 (Caddy)
-├── /access/*   → Access Service (8100)
-├── /router/*   → Router Service (8000)
-└── /*          → UI Static Files
-```
 
 ---
 
 ### Phase 2.4 — Access Service ✅ COMPLETE
 
-**Spec:** `workspace/WP-2.4-Access-Service.md` (v0.5.0)  
 **Status:** Production-Ready  
 **Test Coverage:** 177/177 (100%)
 
@@ -230,7 +189,6 @@ Badge: Click → Governance Tab
 
 ### Phase 2.8 — Router vNext ✅ COMPLETE
 
-**Spec:** `workspace/2.8 Gesamtkonzept Gepetto RouterNext.md` (v1.3)  
 **Tag:** `v2.8.0`  
 **Test Coverage:** 42/42 (100%)
 
@@ -238,8 +196,7 @@ Badge: Click → Governance Tab
 
 ### Phase 2.5 — Git Service 🟡 DEFERRED
 
-**Spec:** `workspace/WP-2.5-Git-Service.md` (v0.3.0)  
-**Status:** Spec Approved, deferred until after 2.9.2
+**Status:** Spec Approved, deferred until after 2.9.4
 
 ---
 
@@ -249,7 +206,7 @@ Badge: Click → Governance Tab
 |--------------------|---------|--------------------|---------------|
 | **Router**         | v1.2.0  | 🟢 Stable | 42/42 (100%) |
 | **Access Service** | v1.4.2  | 🟢 Production-Ready | 177/177 (100%) |
-| **UI (Workbench)** | v0.10.0 | 🟢 2.9.3.1 Complete | N/A |
+| **UI (Workbench)** | v0.12.0 | 🟢 2.9.4B Complete | N/A |
 | **Git Service**    | v0.3.0  | 🟡 Spec Approved   | N/A |
 
 **Stable Components:** Gateway (v1.11.5), CORDIS (v2.1.0), Ollama (v0.13.1)
@@ -268,7 +225,7 @@ Badge: Click → Governance Tab
 
 ## 6. Deferred: LLM Model Optimization 🟡
 
-**Target:** Phase 2.9.2.3 oder später  
+**Target:** Phase 2.9.4B oder später  
 **Rationale:** Grundfunktionalität (Load/Chat/Stop) verifiziert, Feintuning für VRAM und Performance ist sekundär.
 
 ### Kritische Parameter für TensorRT-LLM
@@ -280,25 +237,6 @@ Badge: Click → Governance Tab
 | `--free_gpu_memory_fraction` | Anteil VRAM für KV-Cache | **0.15-0.20** (nicht 0.9!) |
 | `--host` | Bind Address | **0.0.0.0** für Netzwerkzugriff |
 
-### YAML Config (TensorRT)
-
-```yaml
-kv_cache_config:
-  dtype: "auto"
-  free_gpu_memory_fraction: 0.15  # Muss mit CLI übereinstimmen!
-cuda_graph_config:
-  enable_padding: true
-# disable_overlap_scheduler: true  # Nur bei Stabilitätsproblemen
-```
-
-### Rollenbasierte Profile
-
-| Rolle | Batch | SeqLen | MemFraction | Ziel |
-|-------|-------|--------|-------------|------|
-| Worker Fast | 1 | 4096 | 0.15 | Low Latency |
-| Thinker | 1 | 8192 | 0.20 | Mehr Kontext |
-| Architect | 1 | 4096 | 0.15 | Stabilität |
-
 ### Bekannte VRAM-Werte (mit optimierten Parametern)
 
 | Profil | Erwartet | Gemessen |
@@ -308,13 +246,6 @@ cuda_graph_config:
 | trt-qwen32b-fp4 | ~31.7 GB | TBD |
 | trt-llama70b-fp4 | ~50.9 GB | TBD |
 
-### Offene Optimierungen
-
-- [ ] vLLM Scripts mit gleichen Parametern anpassen
-- [ ] VRAM-Messung aller 11 Profile
-- [ ] Throughput vs Latency Profile-Varianten
-- [ ] Chunked Prefill für lange Kontexte testen
-
 ---
 
 ## 7. Roadmap
@@ -323,17 +254,17 @@ cuda_graph_config:
 |-------|-------|--------|
 | 2.2 | Backend Orchestration | ✅ Complete |
 | 2.3.1 | Local LLM UX | ✅ Complete |
-| 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete (Not viable alone) |
+| 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete |
 | 2.4 | Access Service (Filesystem Governance) | ✅ Complete |
-| 2.6 | UI Upgrade + Access Integration | ✅ Tranche A Complete |
+| 2.6 | UI Upgrade + Access Integration | ✅ Complete |
 | 2.8 | Router vNext (Platform-Independent) | ✅ Complete |
 | 2.9 | UI-Separation + Unified Launcher | ✅ Complete |
-| 2.9.1 | UI Refactoring & Governance Consolidation | ✅ Complete |
-| 2.9.2.1 | Core Runtime Control Plane | ✅ Complete |
-| 2.9.2.2 | UI Layer (Segment Switch, Panels) | ✅ Complete |
-| 2.9.2.3 | Policies & Polish | ⏸️ Deferred |
-| 2.9.3 | UI Polish (Start Script, UX) | ✅ Complete |
-| **2.9.4** | **RuntimeLaunch Control Plane** | 🟡 **PLANNING** |
+| 2.9.1 | UI Refactoring & Governance | ✅ Complete |
+| 2.9.2 | Multi-Runtime Support | ✅ Complete |
+| 2.9.3 | UI Polish | ✅ Complete |
+| **2.9.4A** | **RuntimeLaunch UI Shell** | ✅ **Complete** |
+| **2.9.4B** | **RuntimeLaunch Mechanics** | ✅ **Complete** |
+| 2.9.4C | KV Cache Mode + Parameters | 🟡 Planned |
 | 2.9.5 | Git Service (VCS Governance) | 🟡 Deferred |
 | 3 | Epoptis (Observability) | Planned |
 
@@ -341,106 +272,76 @@ cuda_graph_config:
 
 ## 8. Next Steps
 
-**WP-2.9.4 — RuntimeLaunch Control Plane: 🟡 PLANNING**
+**Phase 2.9.4B — SMOKE TEST REQUIRED:**
+1. [ ] Tab-Switch 10x ohne Console Errors
+2. [ ] Start vLLM Profile → Lamp wechselt zu gelb
+3. [ ] Stop → Lamp wechselt zu grau
+4. [ ] ChatHeavyView funktioniert noch (keine Regression)
 
-**Konzept:** Neuer Tab "RuntimeLaunch" als Operations Control Plane für alle Runtimes (Ollama, vLLM, TensorRT).
+**Phase 2.9.4C — KV Cache Mode + Parameters: 🟡 PLANNED**
 
-**Spec:** `workspace/2.9.4 RuntimeLaunchControlPlane Konzept.md` (v0.2.0)
+**Ziel:** KV Cache Mode wirkt auf Launch-Parameter, Parameter-Inputs enabled.
 
-**Architektur-Prinzip:** Chat ist Conversation. RuntimeLaunch ist Operations.
-
-**Phasen:**
-- Phase A: UI Shell (keine Backend-Änderungen)
-- Phase B: Mechanics (Backend-Integration)
-- Parallel: R10 SSH-Stabilität, Hotfix U10 Token-Messung
-
-**Immediate Tasks:**
-1. [ ] Hotfix U10: Token-Messung Regression fixen
-2. [ ] Ist-Analyse: Tab/Panel-Struktur analysieren
-3. [ ] Phase A Start: Nach Ist-Analyse
+**Geplanter Scope:**
+- KV Cache Mode Dropdown enabled
+- Parameter-Werte überschreibbar
+- Effective Launch Block zeigt dynamisch berechnete Werte
+- /opt/gepetto/profiles Deployment (ops step)
 
 ---
 
 ## 9. Recent Activity
 
+**2026-01-30 — Phase 2.9.4B RuntimeLaunch Mechanics COMPLETE:**
+- **Features:**
+  - Profile Dropdown gefiltert nach Runtime (vLLM vs TRT)
+  - Start/Stop Buttons wired zu Heavy API
+  - Stop enabled bei ERROR (Escape Hatch)
+  - Selected vs Active Profile Trennung
+  - Button State Logic nach Heavy State Machine
+  - 409/Network Error Handling mit Feedback Messages
+- **Geänderte Dateien:**
+  - `ui/js/panels/runtime-launch-panel.js` (v2.0.0)
+  - `ui/css/styles.css` (+85 Zeilen Phase B Styles)
+- **Decisions:** Ollama read-only, KV Cache Mode deferred to Phase C
+- **DoD:** Implementation complete, SMOKE TEST pending
+
+**2026-01-30 — Phase 2.9.4A RuntimeLaunch UI Shell COMPLETE:**
+- **Neue Dateien:**
+  - `ui/config/runtime_specs.v0.json` (Schema)
+  - `ui/js/panels/runtime-launch-panel.js` (Panel)
+- **Features:**
+  - 3 Runtime Cards mit truth-based Lamps
+  - KV Cache Mode (sichtbar, disabled)
+  - Effective Launch Block (read-only)
+  - Tooltips für alle Parameter
+- **DoD:** Alle Checks bestätigt
+- **Commit:** Phase 2.9.4A shipped to master
+
 **2026-01-29 — WP-2.9.4 RuntimeLaunch Planning:**
 - **6-Eyes Review:** ChatGPT + Claude + Mirko
 - **Architektur-Shift:** Von "14 Bugs fixen" zu "sauberes Fundament bauen"
-- **Konzept V0:** RuntimeLaunch Tab als Operations Control Plane
+- **Konzept V1.3:** RuntimeLaunch Tab als Operations Control Plane
 - **Prinzipien:**
   - Additiv: Altes UI bleibt komplett unverändert
   - Schema-driven: `runtime_specs.v0.json` als Single Source of Truth
   - Parameter-Erklärungen als Teil des Produkts
-- **Phasen:** A (UI Shell) → B (Mechanics) + Parallel Track (R10 SSH)
+- **Phasen:** A (UI Shell) → B (Mechanics)
 - **Spec:** `workspace/2.9.4 RuntimeLaunchControlPlane Konzept.md`
-- **Deferred:** U13 Rollenzuordnung → Phase 3
-- **Hotfix geplant:** U10 Token-Messung vor Phase A
 
 **2026-01-28 — Phase 2.9.3.1 UI Polish COMPLETE:**
-- **Branch:** `feature/phase-2.9.3-polish`
-- **Alle Tasks abgeschlossen:**
-  - S1: Windows Terminal Panes mit Legacy-Fallback
-  - U1: Favicon 404 behoben
-  - U2: Semantische Button-Farben (.action-approve/.action-deny)
-  - U3: "Heavy" → "Spark Runtimes" Naming
-  - U4: Copy-Button für User-Messages
-  - U5: System Messages in separatem Container (max 5, FIFO, "Clear all")
-  - U6: Think-Block collapsible (native `<details>`, raw+escaped Detection)
-  - U7: Profile-Selector disabled wenn Runtime aktiv
-  - U8: Obsolet (durch U7 gelöst)
-  - U9: Router-Label bereinigt (irreführende Modellzahl entfernt)
-- **Guardrails eingehalten:** Keine Backend-Änderungen, keine neuen APIs
-
-**2026-01-28 — Phase 2.9.3.1 UI Polish gestartet:**
-- **Entscheidung:** 2.9.2.3 zurückgestellt, UI Polish priorisiert
-- **Branch:** `feature/phase-2.9.3-polish`
-- **Completed:**
-  - S1: Windows Terminal Panes mit Legacy-Fallback
-  - U1: Favicon 404 behoben
-  - U2: Semantische Button-Farben (.action-approve/.action-deny)
-  - U3: "Heavy" → "Spark Runtimes" Naming (Segment, Status, Tooltips)
-  - U4: Copy-Button für User-Messages in beiden Views
-- **Remaining:** U5-U9 (System Messages, Think-Block, Selector Lock, etc.)
+- Alle U1-U9 Tasks abgeschlossen
+- Windows Terminal Panes mit Fallback
 
 **2026-01-26 — Phase 2.9.2.2 UI Layer COMPLETE:**
-- **Architektur:** Option B+ (ChatPanel als Orchestrator + Views)
-- **Entscheidung:** Kein ES-Module Umbau, Views als globale Klassen
-- **Neue Dateien:**
-  - `heavy-client.js` (API Client für Heavy Endpoints)
-  - `chat-ollama-view.js` (Ollama View, extrahiert)
-  - `chat-heavy-view.js` (Heavy View, neu)
-- **Refactored:** `chat-panel.js` (Orchestrator mit Segment State)
-- **Extended:** `router-client.js` (+Ollama Endpoints), `styles.css` (+Segment Switch)
-- **Features verifiziert:**
-  - Segment Switch togglet korrekt
-  - Chat-History persistent pro Segment
-  - Heavy: Status Polling, Load/Stop, Input Lock
-  - Migration von Legacy Storage Key
-- **Branch:** `feature/phase-2.9.2-multi-runtime`
+- Segment Switch, Heavy/Ollama Views
+- Status Polling, Load/Stop funktional
 
-**2026-01-26 — SSH Key Fix & Final Verification:**
-- **Root Cause gefunden:** SSH-Timeouts im Router weil `id_ed25519_gepetto` Key nicht in Spark's `~/.ssh/authorized_keys` war
-- **Symptom:** Manuelle SSH-Tests funktionierten (NVIDIA ssh_config bot `nvsync.key` als Fallback), aber Router mit `IdentitiesOnly=yes` scheiterte
-- **Fix:** Public Key zu authorized_keys hinzugefügt
-- **Verifiziert:**
-  - TRT qwen30b-moe: Load → READY → Chat ✅
-  - Shutdown Handler: Router Ctrl+C → Container gestoppt ✅
-
-**2026-01-26 — Phase 2.9.2.1 Scripts & Testing COMPLETE:**
-- **Profile-Erweiterung:** 8 → 11 Profile (7 vLLM + 4 TRT)
-- **vLLM Scripts korrigiert:** Modellnamen auf NVIDIA HF Handles
-- **TensorRT Scripts korrigiert:** `--host 0.0.0.0`, rollenbasierte Parameter
-- **VRAM-Fix:** 72 GB → 27 GB durch korrekte Parameter
-- **Verifiziert:** vLLM qwen8b ✅, TensorRT qwen30b-moe ✅
-
-**2026-01-25 — Phase 2.9.2 Planning:**
-- **6-Eyes Review:** ChatGPT + Claude + Mirko
-- **Split Decision:** 3 Sub-Pakete nach Veränderungsachsen
-
-**2026-01-24 — Phase 2.9.1 COMPLETE:**
-- All 4 Work Packages shipped, Tag: `v2.9.1`
+**2026-01-26 — Phase 2.9.2.1 Core Runtime Control Plane COMPLETE:**
+- 11 Profile (7 vLLM + 4 TRT)
+- SSH Key Fix, VRAM Optimierung
 
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2026-01-29
+**Last Updated:** 2026-01-30

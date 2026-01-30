@@ -1510,10 +1510,106 @@
       margin: 0.25rem 0;
     }
 
-    .runtime-footer {
-      margin-top: 1rem;
-      padding-top: 0.5rem;
-      border-top: 1px dashed #444;
+    /* State Display (Phase B) */
+    .runtime-state-display {
       font-size: 0.85rem;
+      color: #999;
+      margin-bottom: 0.75rem;
+    }
+
+    .runtime-state-display .state-text {
+      font-weight: 500;
+    }
+
+    /* Profile Selector (Phase B) */
+    .profile-selector {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+      padding: 0.5rem 0;
+      border-bottom: 1px solid #333;
+    }
+
+    .profile-selector label {
+      font-weight: 500;
       color: #888;
+    }
+
+    .profile-selector select {
+      flex: 1;
+      padding: 6px 10px;
+      border-radius: 4px;
+      border: 1px solid #444;
+      background: #2a2a3a;
+      color: #ccc;
+      font-size: 0.9rem;
+    }
+
+    .profile-selector select:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    /* Runtime Feedback Messages (Phase B) */
+    .runtime-feedback {
+      padding: 0.5rem 0.75rem;
+      margin: 0.5rem 0;
+      border-radius: 4px;
+      font-size: 0.85rem;
+      animation: fadeIn 0.2s ease;
+    }
+
+    .feedback-info {
+      background: rgba(100, 149, 237, 0.15);
+      border-left: 3px solid #6495ed;
+      color: #a0c4ff;
+    }
+
+    .feedback-warning {
+      background: rgba(255, 193, 7, 0.15);
+      border-left: 3px solid #ffc107;
+      color: #ffe066;
+    }
+
+    .feedback-error {
+      background: rgba(220, 53, 69, 0.15);
+      border-left: 3px solid #dc3545;
+      color: #ff8888;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(-5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Lamp Stopping State (Phase B) */
+    .runtime-lamp.lamp-stopping {
+      background: radial-gradient(circle, #ffd700 20%, #cc9900 60%, transparent 70%);
+      box-shadow: 0 0 8px #ffd700;
+      animation: pulse 1s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+
+    /* Button Improvements (Phase B) */
+    .runtime-buttons .btn-start:not(:disabled) {
+      background: #28a745;
+      color: white;
+    }
+
+    .runtime-buttons .btn-start:not(:disabled):hover {
+      background: #218838;
+    }
+
+    .runtime-buttons .btn-stop:not(:disabled) {
+      background: #dc3545;
+      color: white;
+    }
+
+    .runtime-buttons .btn-stop:not(:disabled):hover {
+      background: #c82333;
     }
