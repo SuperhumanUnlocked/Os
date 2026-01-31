@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.46.0  
-**Date:** 2026-01-30  
-**Focus:** Phase 2.9.4B ✅ **SHIPPED** - RuntimeLaunch Mechanics
+**Version:** v4.49.0  
+**Date:** 2026-01-31  
+**Focus:** Phase 2.9.4C2 ✅ **VALIDATED** - Budget-Sweep widerlegt Inversion, direktes Mapping bestätigt
 
 ---
 
@@ -47,6 +47,51 @@ Gepetto OS besteht aus vier Schichten:
 **Spec:** `workspace/2.9.4 RuntimeLaunchControlPlane Konzept.md` (v1.3.0)  
 **Component:** `Gepetto.System.UI`  
 **Architektur-Prinzip:** Chat ist Conversation. RuntimeLaunch ist Operations.
+
+---
+
+### Sub-Package 2.9.4C — Runtime Parameterization 🔵 IN PROGRESS
+
+**Ziel:** Parameter-Validation, Requirement-Enforcement, KV Cache Modes
+
+**Sub-Phasen:**
+
+| Phase | Status | Beschreibung |
+|-------|--------|--------------|
+| **C0** | ✅ COMPLETE | Konzeptdokument (v0.2) - 6-Eyes Approved |
+| **C1** | ✅ COMPLETE | Ground Truth + Profile Testing (11/12 Pass) |
+| **C2** | ✅ VALIDATED | Profile Spec Design (v0.2) - Budget-Sweep bestätigt |
+| **C3** | ⬜ PLANNED | Implementierung |
+
+**C1 Test-Ergebnisse (2026-01-31):**
+
+| Runtime | Profile | Status | Notizen |
+|---------|---------|--------|--------|
+| vLLM | vllm_qwen8b | ✅ | 84 GB VRAM |
+| vLLM | vllm_llama8b | ✅ | 82 GB VRAM |
+| vLLM | vllm_phi4 | ❌ | **DEAKTIVIERT** - Garbage Output (FP8 inkompatibel) |
+| vLLM | vllm_gptoss20b | ✅ | 85 GB VRAM, Tiktoken OK |
+| vLLM | vllm_qwen32b | ✅ | 84 GB VRAM |
+| vLLM | vllm_llama70b | ✅ | 103 GB VRAM, Fix: `modelopt_fp4` |
+| vLLM | vllm_gptoss120b | ✅ | 110 GB VRAM |
+| TRT | trt_phi4 | ✅ | 29 GB VRAM - **Phi-4 nur hier!** |
+| TRT | trt_qwen30b | ✅ | 28 GB VRAM (MoE) |
+| TRT | trt_qwen32b | ✅ | 27 GB VRAM |
+| TRT | trt_llama70b | ✅ | 45 GB VRAM |
+| TRT | trt_gptoss120b | ✅ | 66 GB VRAM, Fix: `TIKTOKEN_RS_CACHE_DIR` |
+
+**Kritische Erkenntnisse:**
+1. **vllm_phi4 inkompatibel** - NVFP4 ohne FP8 Scaling Factors → nur TRT
+2. **Llama-70B braucht `modelopt_fp4`** (nicht `modelopt`)
+3. **TRT nutzt `TIKTOKEN_RS_CACHE_DIR`** (Rust), nicht Python-Variable
+4. **KEINE INVERSION** - vLLM und TRT haben gleiche Semantik (Budget-Sweep verifiziert)
+5. **vLLM allokiert aggressiver** - Bei gleichem Budget 7-32% mehr VRAM als TRT
+
+**Dokumentation:**
+- `workspace/2.9.4C RuntimeParameterization Konzept.md` (C0)
+- `workspace/2.9.4C1 Profile Ground Truth.md` (C1)
+- `workspace/2.9.4C2 Profile Spec Design.md` (C2)
+- `spark/docs/profile_test_matrix.md` (Test Evidence)
 
 ---
 
@@ -286,6 +331,26 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 9. Recent Activity
 
+**2026-01-31 — Phase 2.9.4C2 Budget-Sweep VALIDATED:**
+- **Inversions-Annahme widerlegt** - vLLM und TRT haben GLEICHE Semantik
+- **Budget-Sweep Ergebnisse (Qwen3-32B-FP4):**
+  - Budget 0.50: vLLM 60GB, TRT 56GB (+7%)
+  - Budget 0.70: vLLM 83GB, TRT 70GB (+19%)
+  - Budget 0.90: vLLM 109GB, TRT 83GB (+32%)
+- **Direktes Mapping bestätigt:** `kv_cache_budget` → beide Runtimes ohne Transformation
+- **C2 korrigiert:** v0.2 mit Runtime-spezifischen Constraints
+- **Test Evidence:** `spark/docs/profile_test_matrix.md` (v0.6)
+- **Nächster Schritt:** C3 Implementierung (minimaler Runner)
+
+**2026-01-31 — Phase 2.9.4C1 Profile Ground Truth COMPLETE:**
+- **Alle 12 Profile getestet** - 11/12 funktionieren
+- **vllm_phi4 DEAKTIVIERT** - NVFP4 Modell inkompatibel mit vLLM (Garbage Output)
+- **Fixes dokumentiert:**
+  - vllm_llama70b: `--quantization modelopt_fp4` (nicht `modelopt`)
+  - trt_gptoss120b: `TIKTOKEN_RS_CACHE_DIR` (nicht `TIKTOKEN_CACHE_DIR`)
+- **VRAM-Vergleich:** TRT allokiert dynamisch vs vLLM pre-allokiert
+- **Test Evidence:** `spark/docs/profile_test_matrix.md` (v0.5)
+
 **2026-01-30 — Phase 2.9.4B RuntimeLaunch Mechanics SHIPPED:**
 - **Tag:** `v2.9.4b`
 - **Features:**
@@ -339,4 +404,4 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2026-01-30
+**Last Updated:** 2026-01-31
