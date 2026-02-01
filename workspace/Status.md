@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.49.0  
-**Date:** 2026-01-31  
-**Focus:** Phase 2.9.4C2 ✅ **VALIDATED** - Budget-Sweep widerlegt Inversion, direktes Mapping bestätigt
+**Version:** v4.50.0  
+**Date:** 2026-02-01  
+**Focus:** Phase 2.9.4C2 ✅ **COMPLETE** - Profile Spec Design v0.3 finalisiert
 
 ---
 
@@ -60,7 +60,7 @@ Gepetto OS besteht aus vier Schichten:
 |-------|--------|--------------|
 | **C0** | ✅ COMPLETE | Konzeptdokument (v0.2) - 6-Eyes Approved |
 | **C1** | ✅ COMPLETE | Ground Truth + Profile Testing (11/12 Pass) |
-| **C2** | ✅ VALIDATED | Profile Spec Design (v0.2) - Budget-Sweep bestätigt |
+| **C2** | ✅ COMPLETE | Profile Spec Design (v0.3) - ChatGPT Review eingearbeitet |
 | **C3** | ⬜ PLANNED | Implementierung |
 
 **C1 Test-Ergebnisse (2026-01-31):**
@@ -331,6 +331,16 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 9. Recent Activity
 
+**2026-02-01 — Phase 2.9.4C2 Profile Spec Design COMPLETE:**
+- **Version:** v0.3 (ChatGPT Review eingearbeitet)
+- **Änderungen:**
+  - Intent-based Mode Framing (Modes express intent, not absolutes)
+  - effective_range UI-Validierung (nie gegen base_range allein validieren)
+  - Falscher Inversions-Kommentar in trt_qwen32b entfernt
+  - DoD finalisiert mit Pending-Liste für C3
+  - Scope Clarification hinzugefügt
+- **Nächster Schritt:** C3 Implementierung (minimaler Runner)
+
 **2026-01-31 — Phase 2.9.4C2 Budget-Sweep VALIDATED:**
 - **Inversions-Annahme widerlegt** - vLLM und TRT haben GLEICHE Semantik
 - **Budget-Sweep Ergebnisse (Qwen3-32B-FP4):**
@@ -404,4 +414,4 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2026-01-31
+**Last Updated:** 2026-02-01
