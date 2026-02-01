@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.50.0  
+**Version:** v4.51.0  
 **Date:** 2026-02-01  
-**Focus:** Phase 2.9.4C2 ✅ **COMPLETE** - Profile Spec Design v0.3 finalisiert
+**Focus:** Phase 2.9.4C3 🔵 **IN PROGRESS** - Spark-Agent Implementation
 
 ---
 
@@ -61,7 +61,7 @@ Gepetto OS besteht aus vier Schichten:
 | **C0** | ✅ COMPLETE | Konzeptdokument (v0.2) - 6-Eyes Approved |
 | **C1** | ✅ COMPLETE | Ground Truth + Profile Testing (11/12 Pass) |
 | **C2** | ✅ COMPLETE | Profile Spec Design (v0.3) - ChatGPT Review eingearbeitet |
-| **C3** | ⬜ PLANNED | Implementierung |
+| **C3** | 🔵 IN PROGRESS | Spark-Agent Implementation (v0.3 Konzept ready) |
 
 **C1 Test-Ergebnisse (2026-01-31):**
 
@@ -91,6 +91,7 @@ Gepetto OS besteht aus vier Schichten:
 - `workspace/2.9.4C RuntimeParameterization Konzept.md` (C0)
 - `workspace/2.9.4C1 Profile Ground Truth.md` (C1)
 - `workspace/2.9.4C2 Profile Spec Design.md` (C2)
+- `workspace/2.9.4C3 Implementation Concept.md` (C3) ← NEU
 - `spark/docs/profile_test_matrix.md` (Test Evidence)
 
 ---
@@ -330,6 +331,15 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 ## 9. Recent Activity
+
+**2026-02-01 — Phase 2.9.4C3 Implementation Concept READY:**
+- **Konzept:** v0.3 (Claude Discovery + ChatGPT Corrections)
+- **Architektur-Entscheidung:** Spark-Agent (alter Router umfunktioniert)
+- **Pfad-Referenz:** Alle relevanten Dateipfade dokumentiert
+- **API Design:** POST /resolve mit strukturierten Warnings
+- **Exec-Semantik:** script + argv (nicht docker run)
+- **HTTP-Strategie:** 200/404/422/500 (nicht alles 200)
+- **Nächster Schritt:** C3-1 Implementation (Spark-Agent Skeleton)
 
 **2026-02-01 — Phase 2.9.4C2 Profile Spec Design COMPLETE:**
 - **Version:** v0.3 (ChatGPT Review eingearbeitet)
