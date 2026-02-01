@@ -73,6 +73,11 @@ class SparkConfig(BaseModel):
     host: str = Field(..., description="Spark hostname or IP")
     ssh: SSHConfig = Field(..., description="SSH settings")
     scripts_dir: str = Field(default="/opt/gepetto/profiles", description="Scripts directory on Spark")
+    agent_port: int = Field(default=8000, description="Spark-Agent port for C3 resolve")
+    
+    def get_agent_url(self) -> str:
+        """Build Spark-Agent URL from host and port."""
+        return f"http://{self.host}:{self.agent_port}"
 
 
 # ============================================================================
@@ -177,6 +182,7 @@ class HeavyStatusResponse(BaseModel):
     last_error: Optional[str] = Field(None, description="Last error message (truncated)")
     activity: Optional[str] = Field(None, description="Current activity description")
     health_checks: Optional[dict] = Field(None, description="Health check progress")
+    warnings: list[dict] = Field(default_factory=list, description="Warnings from last resolve (C3-2)")
 
 
 class HeavyProfileResponse(BaseModel):
@@ -195,6 +201,8 @@ class HeavyProfilesResponse(BaseModel):
 class HeavyLoadRequest(BaseModel):
     """Request model for POST /api/heavy/load."""
     profile_id: str = Field(..., description="Profile ID to load")
+    mode: str = Field(default="auto", description="Launch mode: auto, memory_saver, max_context, safe")
+    overrides: dict = Field(default_factory=dict, description="Parameter overrides (e.g., kv_cache_budget)")
 
 
 class HeavyLoadResponse(BaseModel):

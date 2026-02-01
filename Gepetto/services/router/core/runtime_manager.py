@@ -28,6 +28,7 @@ Purpose: Heavy Slot lifecycle management for Phase 2.9.2.1
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -41,6 +42,26 @@ from ..config.runtimes_schema import (
 from .ssh_runner import SSHRunner, SSHError
 
 logger = logging.getLogger(__name__)
+
+
+# ============================================================================
+# Agent Resolve Result (C3-2)
+# ============================================================================
+
+@dataclass
+class AgentResolveResult:
+    """
+    Normalized result from Spark-Agent /resolve call.
+    
+    States:
+    - ok=True, payload={...} → Agent answered, check payload["validated"]
+    - ok=False, agent_down=True → Network/timeout error
+    - ok=False, error="..." → HTTP error (404, 500, etc.)
+    """
+    ok: bool
+    agent_down: bool = False
+    payload: dict | None = None
+    error: str | None = None
 
 
 class RuntimeManager:
@@ -97,6 +118,9 @@ class RuntimeManager:
         self._operation_lock = asyncio.Lock()
         self._active_task: Optional[asyncio.Task] = None
         self._cancel_requested = False
+        
+        # C3-2: Warnings from last resolve
+        self._warnings: list[dict] = []
         
         logger.info("RuntimeManager initialized")
     
@@ -155,7 +179,8 @@ class RuntimeManager:
             "health_checks": {
                 "attempted": self._health_attempted,
                 "max": self._health_max
-            } if self._health_max > 0 else None
+            } if self._health_max > 0 else None,
+            "warnings": self._warnings  # C3-2: Include warnings from last resolve
         }
     
     def get_active_profile(self) -> Optional[ProfileConfig]:
@@ -183,6 +208,70 @@ class RuntimeManager:
     def get_profiles(self) -> list[ProfileConfig]:
         """Return all configured profiles."""
         return self.config.runtimes.heavy.profiles
+    
+    # =========================================================================
+    # C3-2: Spark-Agent Integration
+    # =========================================================================
+    
+    async def resolve_via_agent(
+        self,
+        profile_id: str,
+        mode: str,
+        overrides: dict
+    ) -> AgentResolveResult:
+        """
+        Call Spark-Agent /resolve endpoint.
+        
+        Returns normalized AgentResolveResult:
+        - ok=True, payload=response → Agent answered, check payload["validated"]
+        - ok=False, agent_down=True → Network/timeout error
+        - ok=False, error="..." → HTTP error (404, 500, etc.)
+        
+        Args:
+            profile_id: Profile to resolve
+            mode: Launch mode (auto, memory_saver, max_context, safe)
+            overrides: Parameter overrides (e.g., {"kv_cache_budget": 0.85})
+        
+        Returns:
+            AgentResolveResult with normalized state
+        """
+        agent_url = self.config.spark.get_agent_url()
+        
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                response = await client.post(
+                    f"{agent_url}/resolve",
+                    json={
+                        "profile_id": profile_id,
+                        "mode": mode,
+                        "overrides": overrides
+                    }
+                )
+                
+                if response.status_code == 404:
+                    return AgentResolveResult(
+                        ok=False,
+                        error=f"Profile not found: {profile_id}"
+                    )
+                
+                if response.status_code >= 400:
+                    return AgentResolveResult(
+                        ok=False,
+                        error=f"Agent error: HTTP {response.status_code}"
+                    )
+                
+                return AgentResolveResult(
+                    ok=True,
+                    payload=response.json()
+                )
+                
+        except httpx.RequestError as e:
+            logger.warning(f"Agent unreachable: {e}")
+            return AgentResolveResult(
+                ok=False,
+                agent_down=True,
+                error=f"Agent unreachable: {e}"
+            )
     
     # =========================================================================
     # Concurrency Control
@@ -234,20 +323,32 @@ class RuntimeManager:
     # Load Profile
     # =========================================================================
     
-    async def load_profile(self, profile_id: str) -> None:
+    async def load_profile(
+        self,
+        profile_id: str,
+        mode: str = "auto",
+        overrides: dict = None
+    ) -> None:
         """
-        Load a Heavy profile.
+        Load a Heavy profile with C3 parameter resolution.
         
         Lifecycle:
-        1. Stop current profile if different
-        2. Preflight check (script exists)
-        3. Run start script
-        4. Health poll with backoff
-        5. Warmup request
-        6. Set READY
+        1. Resolve via Spark-Agent (validate, clamp, expand)
+        2. Stop current profile if different
+        3. Preflight check (script exists)
+        4. Run start script with resolved argv
+        5. Health poll with backoff
+        6. Warmup request
+        7. Set READY
+        
+        Fallback Rules (Agent unreachable):
+        - With overrides: ABORT (overrides cannot be applied)
+        - Without overrides: Legacy start with safe defaults
         
         Args:
             profile_id: ID of profile to load
+            mode: Launch mode (auto, memory_saver, max_context, safe)
+            overrides: Parameter overrides (e.g., {"kv_cache_budget": 0.85})
         
         Note:
             Call try_begin_load() first to ensure exclusivity.
@@ -257,8 +358,44 @@ class RuntimeManager:
             self._set_error(f"Profile not found: {profile_id}")
             return
         
+        overrides = overrides or {}
+        self._warnings = []  # Clear warnings from previous resolve
+        
         async with self._operation_lock:
             try:
+                # === C3-2: Resolve via Spark-Agent ===
+                result = await self.resolve_via_agent(profile_id, mode, overrides)
+                
+                # Fallback Rules
+                if result.agent_down:
+                    if overrides:
+                        # Overrides + Agent down → ABORT
+                        self._set_error("Agent unreachable. Overrides cannot be applied.")
+                        return
+                    else:
+                        # No overrides + Agent down → Legacy start with warning
+                        logger.warning("Agent unreachable. Starting with safe defaults.")
+                        self._warnings.append({
+                            "code": "AGENT_DEGRADED",
+                            "message": "Agent unreachable. Started with safe defaults."
+                        })
+                        # Continue with legacy start (no argv)
+                        exec_config = None
+                elif not result.ok:
+                    self._set_error(result.error)
+                    return
+                else:
+                    # Agent responded - check validation
+                    payload = result.payload
+                    if not payload["validated"]:
+                        error_msg = payload["errors"][0]["message"] if payload.get("errors") else "Validation failed"
+                        self._set_error(error_msg)
+                        return
+                    
+                    # Store warnings for UI
+                    self._warnings = payload.get("warnings", [])
+                    exec_config = payload["effective_launch"]["exec"]
+                
                 # Stop current if different
                 if self._active_profile and self._active_profile.id != profile_id:
                     logger.info(f"Stopping current profile {self._active_profile.id}")
@@ -273,11 +410,18 @@ class RuntimeManager:
                 # === STARTING ===
                 self._set_state(HeavyState.STARTING, "Checking script...")
                 
+                # Determine script name and argv
+                if exec_config:
+                    script_name = exec_config["script_name"]
+                    argv = exec_config.get("argv", [])
+                else:
+                    # Legacy fallback - use profile's start_script
+                    script_name = profile.start_script
+                    argv = []
+                
                 # Preflight: script exists
-                if not await self.ssh.script_exists(profile.start_script):
-                    self._set_error(
-                        f"Script not found: {profile.start_script}"
-                    )
+                if not await self.ssh.script_exists(script_name):
+                    self._set_error(f"Script not found: {script_name}")
                     return
                 
                 # Check cancel
@@ -286,14 +430,17 @@ class RuntimeManager:
                     self._set_state(HeavyState.STOPPED)
                     return
                 
-                # Run start script
+                # Run start script with resolved argv
                 self._set_state(HeavyState.STARTING, "Starting container...")
-                logger.info(f"Starting profile {profile_id}")
+                if argv:
+                    logger.info(f"Starting profile {profile_id} with argv={argv}")
+                else:
+                    logger.info(f"Starting profile {profile_id} (legacy, no argv)")
                 
-                result = await self.ssh.execute_script(profile.start_script)
+                ssh_result = await self.ssh.execute_script(script_name, argv if argv else None)
                 
-                if not result.success:
-                    self._set_error(f"Start script failed: {result.stderr[:200]}")
+                if not ssh_result.success:
+                    self._set_error(f"Start script failed: {ssh_result.stderr[:200]}")
                     return
                 
                 self._active_profile = profile

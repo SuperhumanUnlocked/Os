@@ -156,7 +156,13 @@ async def load_profile(request: HeavyLoadRequest):
         )
     
     # Create and register background task
-    task = asyncio.create_task(manager.load_profile(request.profile_id))
+    task = asyncio.create_task(
+        manager.load_profile(
+            profile_id=request.profile_id,
+            mode=request.mode,
+            overrides=request.overrides
+        )
+    )
     manager.set_active_task(task)
     
     logger.info(f"Load initiated for profile: {request.profile_id}")
@@ -186,6 +192,63 @@ async def stop_profile():
     logger.info(f"Stop completed: was_running={result['was_running']}, was_cancelled={result['was_cancelled']}")
     
     return HeavyStopResponse(**result)
+
+
+# =============================================================================
+# POST /api/heavy/resolve-preview (C3-2)
+# =============================================================================
+
+@router.post("/resolve-preview")
+async def resolve_preview(request: HeavyLoadRequest):
+    """
+    Preview parameter resolution without starting.
+    
+    Calls Spark-Agent /resolve and returns the result directly.
+    No side effects - use this for UI preview updates.
+    
+    Response structure (from Agent):
+    - validated: bool - true if parameters are valid
+    - errors: list - validation errors if any
+    - warnings: list - clamping warnings (e.g., CLAMPED)
+    - effective_launch: preview + exec blocks
+    
+    If Agent is unreachable:
+    - validated: false
+    - agent_down: true
+    - error: connection error message
+    
+    UI should show "degraded" state when agent_down=true.
+    """
+    manager = _get_manager()
+    
+    result = await manager.resolve_via_agent(
+        profile_id=request.profile_id,
+        mode=request.mode,
+        overrides=request.overrides
+    )
+    
+    # Normalize response for UI
+    if result.ok:
+        # Agent responded - return payload directly
+        return result.payload
+    elif result.agent_down:
+        # Agent unreachable - return normalized degraded response
+        return {
+            "validated": False,
+            "agent_down": True,
+            "errors": [{"code": "AGENT_DOWN", "message": result.error}],
+            "warnings": [],
+            "effective_launch": None
+        }
+    else:
+        # Agent error (404, 500, etc.)
+        return {
+            "validated": False,
+            "agent_down": False,
+            "errors": [{"code": "AGENT_ERROR", "message": result.error}],
+            "warnings": [],
+            "effective_launch": None
+        }
 
 
 # =============================================================================
