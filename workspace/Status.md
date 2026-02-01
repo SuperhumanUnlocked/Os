@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.52.0  
+**Version:** v4.53.0  
 **Date:** 2026-02-01  
-**Focus:** Phase 2.9.4C3-1 ✅ **COMPLETE** - Spark-Agent Skeleton
+**Focus:** Phase 2.9.4C3-2 ✅ **COMPLETE** - Backend Validation Pipeline
 
 ---
 
@@ -62,7 +62,9 @@ Gepetto OS besteht aus vier Schichten:
 | **C1** | ✅ COMPLETE | Ground Truth + Profile Testing (11/12 Pass) |
 | **C2** | ✅ COMPLETE | Profile Spec Design (v0.3) - ChatGPT Review eingearbeitet |
 | **C3-1** | ✅ COMPLETE | Spark-Agent Skeleton + /resolve (v0.5) |
-| **C3-2** | 🔵 NEXT | Windows Integration + Shell Args |
+| **C3-1.1** | ✅ COMPLETE | Alias support + script_name |
+| **C3-2** | ✅ COMPLETE | Windows Integration + Shell Args (Backend) |
+| **C3-3** | 🔵 NEXT | UI Override Controls + More Profiles |
 
 **C1 Test-Ergebnisse (2026-01-31):**
 
@@ -332,6 +334,24 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 ## 9. Recent Activity
+
+**2026-02-01 — Phase 2.9.4C3-2 Backend Validation Pipeline COMPLETE:**
+- **Tag:** `c3-2-windows-integration`
+- **Scope:** Backend supports mode/overrides; UI controls not enabled yet (C3-3)
+- **Implementiert:**
+  - RuntimeManager: `resolve_via_agent()` + `AgentResolveResult` dataclass
+  - RuntimeManager: `load_profile()` mit Agent-Integration + Fallback Rules
+  - Heavy API: `/resolve-preview` Endpoint
+  - Shell-Script: `vllm_qwen32b_start.sh` mit argv (ABI v1)
+  - Alias-Support im Agent-Loader (Option D)
+- **End-to-End Test:**
+  - UI Start → Router → Agent /resolve → SSH → Shell (argv) → Docker ✅
+  - Container logs: `gpu_memory_utilization: 0.7, max_model_len: 4096, kv_cache_dtype: fp8`
+  - /resolve-preview mit Override 0.90 → Clamp zu 0.85 + Warning CLAMPED ✅
+- **Guardrails erfüllt:**
+  - A: ABI stabil (abi_version + argv_order in jeder Response)
+  - B: Warnings sichtbar (CLAMPED, AGENT_DEGRADED)
+- **Nächster Schritt:** C3-3 UI Override Controls
 
 **2026-02-01 — Phase 2.9.4C3-1 Spark-Agent Skeleton COMPLETE:**
 - **Tag:** `c3-1-spark-agent`
