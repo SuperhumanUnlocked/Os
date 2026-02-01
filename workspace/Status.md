@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.51.0  
+**Version:** v4.52.0  
 **Date:** 2026-02-01  
-**Focus:** Phase 2.9.4C3 🔵 **IN PROGRESS** - Spark-Agent Implementation
+**Focus:** Phase 2.9.4C3-1 ✅ **COMPLETE** - Spark-Agent Skeleton
 
 ---
 
@@ -61,7 +61,8 @@ Gepetto OS besteht aus vier Schichten:
 | **C0** | ✅ COMPLETE | Konzeptdokument (v0.2) - 6-Eyes Approved |
 | **C1** | ✅ COMPLETE | Ground Truth + Profile Testing (11/12 Pass) |
 | **C2** | ✅ COMPLETE | Profile Spec Design (v0.3) - ChatGPT Review eingearbeitet |
-| **C3** | 🔵 IN PROGRESS | Spark-Agent Implementation (v0.3 Konzept ready) |
+| **C3-1** | ✅ COMPLETE | Spark-Agent Skeleton + /resolve (v0.5) |
+| **C3-2** | 🔵 NEXT | Windows Integration + Shell Args |
 
 **C1 Test-Ergebnisse (2026-01-31):**
 
@@ -331,6 +332,27 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 ## 9. Recent Activity
+
+**2026-02-01 — Phase 2.9.4C3-1 Spark-Agent Skeleton COMPLETE:**
+- **Tag:** `c3-1-spark-agent`
+- **Konzept:** v0.5 (Implementation Details dokumentiert)
+- **Architektur:**
+  - Neues `agent/` Verzeichnis (alter Router bleibt Fallback)
+  - Shared venv (`/home/gepetto/gepetto-spark/venv`)
+  - Port 8000, systemd Service `spark-agent.service`
+- **Implementiert (9 Dateien, ~380 Zeilen):**
+  - `app/main.py` — FastAPI App + GET /health
+  - `app/api/resolve.py` — POST /resolve Endpoint
+  - `app/core/resolver.py` — C3 Pipeline (validate, clamp, expand)
+  - `app/core/spec_loader.py` — YAML pro Request (kein Cache)
+  - `app/core/models.py` — Pydantic Models
+  - `specs/vllm_qwen32b.yaml` — Erster Spec mit Constraints
+- **Test-Ergebnisse:**
+  - Default 0.70 → argv `["0.70", "4096", "fp8"]` ✅
+  - Override 0.90 → Clamp zu 0.85 + Warning CLAMPED ✅
+  - 404 bei unbekanntem profile_id ✅
+- **DoD:** Alle 8 Kriterien erfüllt
+- **Nächster Schritt:** C3-2 Windows Integration (ChatGPT Design-Note)
 
 **2026-02-01 — Phase 2.9.4C3 Implementation Concept READY:**
 - **Konzept:** v0.3 (Claude Discovery + ChatGPT Corrections)
