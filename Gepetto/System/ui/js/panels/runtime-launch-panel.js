@@ -43,6 +43,8 @@ class RuntimeLaunchPanel {
     
     // C3-3b: Track previous states for ERROR transition detection
     this._previousStates = { vllm: null, tensorrt: null };
+    // C3-3b: Poll-based retry for dropdown refresh after ERROR
+    this._errorRefreshRetries = { vllm: 0, tensorrt: 0 };
     
     // C3-3: Override state per runtime (vLLM only for now)
     // These map to the 3 tuning knobs in Low-Level Parameters
@@ -1037,23 +1039,36 @@ class RuntimeLaunchPanel {
       this.pendingRuntime = null;
     }
     
-    // C3-3b: Detect ERROR transition → auto-refresh dropdown
+    // C3-3b: Poll-based retry for dropdown refresh after ERROR
     for (const rt of ['vllm', 'tensorrt']) {
       const newState = this.runtimeStates[rt]?.state;
       const prevState = this._previousStates[rt];
       
-      if (newState === 'ERROR' && prevState && prevState !== 'ERROR') {
-        console.log(`[RuntimeLaunchPanel] ERROR transition for ${rt}, refreshing dropdown`);
-        const prevAllowed = this._snapshotAllowed(rt);
-        setTimeout(() => {
-          this.executeResolvePreview(rt).then(() => {
-            const newAllowed = this._snapshotAllowed(rt);
-            if (JSON.stringify(prevAllowed) === JSON.stringify(newAllowed)) {
-              setTimeout(() => this.executeResolvePreview(rt), 1500);
-            }
-          });
-        }, 600);
+      // Transition TO error → arm retries (also covers null -> ERROR)
+      if (newState === 'ERROR' && prevState !== 'ERROR') {
+        console.log(`[RuntimeLaunchPanel] ERROR transition for ${rt}, arming dropdown refresh (3 retries)`);
+        this._errorRefreshRetries[rt] = 3;
       }
+      
+      // Tick retries while in ERROR
+      if (newState === 'ERROR' && this._errorRefreshRetries[rt] > 0) {
+        const overState = this.overrideState[rt];
+        if (!overState?.resolving) {
+          console.log(`[RuntimeLaunchPanel] Dropdown refresh for ${rt} (${this._errorRefreshRetries[rt]} retries left)`);
+          try {
+            await this.executeResolvePreview(rt);
+          } catch (e) {
+            console.warn(`[RuntimeLaunchPanel] resolvePreview failed for ${rt} (non-fatal):`, e);
+          }
+          this._errorRefreshRetries[rt]--;
+        }
+      }
+      
+      // Reset retries if no longer in ERROR
+      if (newState !== 'ERROR') {
+        this._errorRefreshRetries[rt] = 0;
+      }
+      
       this._previousStates[rt] = newState;
     }
     
@@ -1139,21 +1154,6 @@ class RuntimeLaunchPanel {
       case 'ERROR': return 'lamp-error';
       default: return 'lamp-off';
     }
-  }
-
-  // === C3-3b: Snapshot helper for dropdown comparison ===
-  
-  _snapshotAllowed(runtimeId) {
-    const state = this.overrideState[runtimeId];
-    const uiSchema = state?.lastResolved?.ui_schema || state?.cachedUiSchema;
-    if (!uiSchema?.constraints) return null;
-    const snap = {};
-    for (const [key, c] of Object.entries(uiSchema.constraints)) {
-      if (c.type === 'values' || c.type === 'enum') {
-        snap[key] = [...(c.allowed || [])];
-      }
-    }
-    return snap;
   }
 
   // === Tooltips ===
