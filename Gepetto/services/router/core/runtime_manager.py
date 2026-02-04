@@ -518,7 +518,6 @@ class RuntimeManager:
                     return
 
                 if health_result == "CONTAINER_EXITED":
-                    self._active_profile = None  # Container dead — no Stop needed
                     self._set_error("Container exited during startup (alive-guard)")
                     self._report_failure_to_agent(
                         profile_id=profile_id,
