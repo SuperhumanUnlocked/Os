@@ -355,12 +355,19 @@ class RuntimeLaunchPanel {
           data-param-id="${param.id}"
           ${isVllm ? '' : 'disabled'}>`;
         break;
-      case 'select':
-        const opts = (param.options || []).map(o => 
-          `<option value="${o}" ${o === displayValue ? 'selected' : ''}>${o}</option>`
+      case 'select': {
+        // C3-3: Dynamic options from agent ui_schema, fallback to static JSON
+        const uiSch = this.overrideState[runtimeId]?.lastResolved?.ui_schema
+          || this.overrideState[runtimeId]?.cachedUiSchema;
+        const schemaCon = uiSch?.constraints?.[overrideKey];
+        const dynOptions = schemaCon?.allowed || param.options || [];
+        
+        const opts = dynOptions.map(o => 
+          `<option value="${o}" ${String(o) === String(displayValue) ? 'selected' : ''}>${o}</option>`
         ).join('');
         control = `<select id="${inputId}" data-param-id="${param.id}" ${isVllm ? '' : 'disabled'}>${opts}</select>`;
         break;
+      }
       case 'checkbox':
         control = `<input type="checkbox" id="${inputId}" 
           ${displayValue ? 'checked' : ''} 
@@ -742,6 +749,11 @@ class RuntimeLaunchPanel {
       const result = await this.heavyClient.resolvePreview(profileId, state.mode, overrides);
       state.lastResolved = result;
       
+      // C3-3: Cache ui_schema separately for degraded fallback
+      if (result.ui_schema) {
+        state.cachedUiSchema = result.ui_schema;
+      }
+      
       console.log(`[RuntimeLaunchPanel] Resolve result:`, result);
       this.updateResolvedUI(runtimeId);
       
@@ -797,6 +809,29 @@ class RuntimeLaunchPanel {
             input.value = resolvedValue;
           }
         }
+      }
+    }
+    
+    // C3-3: Rebuild dropdown options from ui_schema (single source of truth)
+    const uiSchema = state?.lastResolved?.ui_schema;
+    if (uiSchema) {
+      const dropdownMappings = [
+        { inputId: `${runtimeId}-gpu_memory_utilization`, key: 'kv_cache_budget' },
+        { inputId: `${runtimeId}-kv_cache_dtype`, key: 'kv_cache_dtype' },
+        { inputId: `${runtimeId}-max_model_len`, key: 'max_context' }
+      ];
+      
+      for (const mapping of dropdownMappings) {
+        const input = document.getElementById(mapping.inputId);
+        if (!input || input.tagName !== 'SELECT') continue;
+        
+        const constraint = uiSchema.constraints?.[mapping.key];
+        if (!constraint?.allowed) continue;
+        
+        const currentVal = state?.[mapping.key] ?? resolved?.[mapping.key] ?? input.value;
+        input.innerHTML = constraint.allowed.map(o =>
+          `<option value="${o}" ${String(o) === String(currentVal) ? 'selected' : ''}>${o}</option>`
+        ).join('');
       }
     }
     

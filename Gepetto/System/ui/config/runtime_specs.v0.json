@@ -121,11 +121,11 @@
               "id": "kv_cache_dtype",
               "label": "KV Cache Dtype",
               "type": "select",
-              "options": ["auto", "fp8", "fp16"],
+              "options": ["auto", "bfloat16", "fp8"],
               "default": "auto",
               "tooltip": {
                 "what": "Data type for KV cache storage.",
-                "tradeoff": "fp8 = less memory, fp16 = more precision.",
+                "tradeoff": "fp8 = less memory, bfloat16 = more precision.",
                 "when": "Maps to vLLM --kv-cache-dtype"
               }
             },
