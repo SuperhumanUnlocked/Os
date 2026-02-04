@@ -24,10 +24,13 @@ DependsOn:
 ---
 
 Purpose: Heavy Slot lifecycle management for Phase 2.9.2.1
+Change (C3-3b): Fire-and-forget failure reporting to Spark-Agent Capability Store.
+Change (C3-3b): Alive-Guard — SSH container liveness check in health poll.
 """
 
 import asyncio
 import logging
+import shlex
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -274,6 +277,57 @@ class RuntimeManager:
             )
     
     # =========================================================================
+    # Failure Reporting (C3-3b)
+    # =========================================================================
+
+    async def _post_failure_report(self, payload: dict) -> None:
+        """Async HTTP POST to Agent /report-failure. Called as fire-and-forget task."""
+        agent_url = self.config.spark.get_agent_url()
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(f"{agent_url}/report-failure", json=payload)
+                logger.info(
+                    "Failure reported to agent: profile=%s reason=%s http=%d",
+                    payload.get("profile_id"),
+                    payload.get("reason"),
+                    resp.status_code,
+                )
+        except Exception as e:
+            logger.warning("Failed to report failure to agent (non-fatal): %s", e)
+
+    def _report_failure_to_agent(
+        self,
+        *,
+        profile_id: str,
+        container_name: str,
+        reason: str,
+        effective_argv: list[str] | None,
+    ) -> None:
+        """
+        Best-effort failure report to Spark-Agent.
+
+        Fire-and-forget: schedules async task, never raises, never blocks.
+        Agent will inspect container, classify failure, and update Capability Store.
+
+        Args:
+            profile_id: Which profile failed
+            container_name: Docker container name (for docker inspect/logs)
+            reason: SCRIPT_FAILED | HEALTH_TIMEOUT | WARMUP_FAILED
+            effective_argv: Positional argv from last /resolve (may be empty for legacy)
+        """
+        payload = {
+            "profile_id": profile_id,
+            "container_name": container_name,
+            "reason": reason,
+            "effective_argv": effective_argv or [],
+        }
+        try:
+            asyncio.create_task(self._post_failure_report(payload))
+        except Exception as e:
+            # Ultra-defensive: event loop issues should not break failure path
+            logger.warning("Could not schedule failure report task (non-fatal): %s", e)
+
+    # =========================================================================
     # Concurrency Control
     # =========================================================================
     
@@ -441,20 +495,42 @@ class RuntimeManager:
                 
                 if not ssh_result.success:
                     self._set_error(f"Start script failed: {ssh_result.stderr[:200]}")
+                    self._report_failure_to_agent(
+                        profile_id=profile_id,
+                        container_name=profile.container_name,
+                        reason="SCRIPT_FAILED",
+                        effective_argv=argv,
+                    )
                     return
                 
                 self._active_profile = profile
                 
                 # === CHECKING ===
-                healthy = await self._health_poll(profile)
-                
-                if self._cancel_requested:
+                health_result = await self._health_poll(profile)
+
+                if health_result == "CANCELLED":
                     logger.info("Load cancelled during health check")
                     await self._stop_internal()
                     return
-                
-                if not healthy:
+
+                if health_result == "CONTAINER_EXITED":
+                    self._set_error("Container exited during startup (alive-guard)")
+                    self._report_failure_to_agent(
+                        profile_id=profile_id,
+                        container_name=profile.container_name,
+                        reason="CONTAINER_EXITED_EARLY",
+                        effective_argv=argv,
+                    )
+                    return
+
+                if health_result != "READY":
                     self._set_error("Health check timeout - endpoint never became ready")
+                    self._report_failure_to_agent(
+                        profile_id=profile_id,
+                        container_name=profile.container_name,
+                        reason="HEALTH_TIMEOUT",
+                        effective_argv=argv,
+                    )
                     return
                 
                 # === WARMING ===
@@ -468,6 +544,12 @@ class RuntimeManager:
                 
                 if not warmup_ok:
                     self._set_error("Warmup failed - model not responding correctly")
+                    self._report_failure_to_agent(
+                        profile_id=profile_id,
+                        container_name=profile.container_name,
+                        reason="WARMUP_FAILED",
+                        effective_argv=argv,
+                    )
                     return
                 
                 # === READY ===
@@ -486,54 +568,90 @@ class RuntimeManager:
     # =========================================================================
     # Health Polling
     # =========================================================================
-    
-    async def _health_poll(self, profile: ProfileConfig) -> bool:
+
+    async def _is_container_running(self, container_name: str) -> bool | None:
+        """
+        Check via SSH whether a Docker container is still running on Spark.
+
+        Used by Alive-Guard to detect early container exits during health polling.
+        Conservative: returns None on any SSH/parse error (caller keeps polling).
+
+        Returns:
+            True  — container running (coldstart OK, keep waiting)
+            False — container exited or removed (crash, abort immediately)
+            None  — inspect failed (SSH error, keep polling)
+        """
+        cmd = f"docker inspect --format '{{{{.State.Running}}}}' {shlex.quote(container_name)}"
+        try:
+            result = await self.ssh.execute(cmd)
+            if result.success:
+                val = result.stdout.strip().lower()
+                if val == "true":
+                    return True
+                if val == "false":
+                    return False
+                logger.debug("Alive-Guard: unexpected inspect output: %s", val)
+                return None
+            else:
+                if "No such object" in result.stderr or "No such container" in result.stderr:
+                    return False  # container removed = dead
+                logger.debug("Alive-Guard: inspect failed: %s", result.stderr[:100])
+                return None
+        except Exception as e:
+            logger.debug("Alive-Guard: SSH check failed (non-fatal): %s", e)
+            return None
+
+    async def _health_poll(self, profile: ProfileConfig) -> str:
         """
         Poll health endpoint with backoff intervals.
-        
+
         Checks _cancel_requested between attempts.
-        
+        Alive-Guard: checks container liveness after each failed HTTP poll.
+
         Args:
             profile: Profile to check
-        
+
         Returns:
-            True if healthy, False on timeout or cancel
+            "READY" — health check passed
+            "TIMEOUT" — all checks exhausted
+            "CANCELLED" — cancel flag set
+            "CONTAINER_EXITED" — container died during startup
         """
         self._set_state(HeavyState.CHECKING, "Starting health checks...")
-        
+
         health_config = self.config.runtimes.heavy.health_defaults
         backoff = health_config.backoff_sec
         timeout = health_config.timeout_sec
-        
+
         self._health_max = len(backoff)
         self._health_attempted = 0
         last_error = None
-        
+
         start_time = asyncio.get_event_loop().time()
-        
+
         for i, wait_sec in enumerate(backoff):
             # Check cancel flag
             if self._cancel_requested:
                 logger.info("Health poll cancelled")
-                return False
-            
+                return "CANCELLED"
+
             self._health_attempted = i + 1
-            
+
             # Calculate remaining time
             elapsed = asyncio.get_event_loop().time() - start_time
             remaining = max(0, int(timeout - elapsed))
-            
+
             # Update activity
             self._activity = f"Health check {i+1}/{len(backoff)} (~{remaining}s remaining)"
-            
+
             # Check hard timeout
             if elapsed >= timeout:
                 logger.warning(f"Health check hard timeout after {elapsed:.0f}s")
-                return False
-            
+                return "TIMEOUT"
+
             # Wait before check
             await asyncio.sleep(wait_sec)
-            
+
             # Try health check
             logger.info(
                 f"[Health] Attempt {i+1}/{len(backoff)} "
@@ -544,7 +662,7 @@ class RuntimeManager:
                     response = await client.get(profile.health_url)
                     if response.status_code == 200:
                         logger.info(f"Health check passed after {i+1} attempts")
-                        return True
+                        return "READY"
                     else:
                         last_error = f"HTTP {response.status_code}"
                         logger.info(f"Health check {i+1}: HTTP {response.status_code}")
@@ -557,10 +675,21 @@ class RuntimeManager:
             except Exception as e:
                 last_error = f"{type(e).__name__}: {e}"
                 logger.warning(f"[Health] Attempt {i+1} failed: {last_error}")
-        
+
+            # --- Alive-Guard: don't poll a dead container ---
+            alive = await self._is_container_running(profile.container_name)
+            if alive is False:
+                logger.warning(
+                    "Alive-Guard: container %s exited during startup",
+                    profile.container_name,
+                )
+                return "CONTAINER_EXITED"
+            # alive is True → coldstart, keep waiting
+            # alive is None → SSH failed, keep waiting (conservative)
+
         logger.warning(f"Health check failed after {len(backoff)} attempts. Last error: {last_error}")
-        return False
-    
+        return "TIMEOUT"
+
     # =========================================================================
     # Warmup
     # =========================================================================

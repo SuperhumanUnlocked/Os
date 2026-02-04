@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.54.0  
-**Date:** 2026-02-02  
-**Focus:** Phase 2.9.4C3-3 🔵 **IN PROGRESS** - UI Override Controls
+**Version:** v4.55.0  
+**Date:** 2026-02-04  
+**Focus:** Phase 2.9.4C3-3b 🔵 **PLANNED** - Capability Reality Layer
 
 ---
 
@@ -64,7 +64,8 @@ Gepetto OS besteht aus vier Schichten:
 | **C3-1** | ✅ COMPLETE | Spark-Agent Skeleton + /resolve (v0.5) |
 | **C3-1.1** | ✅ COMPLETE | Alias support + script_name |
 | **C3-2** | ✅ VERIFIED | Windows Integration + Shell Args (E2E 2026-02-02) |
-| **C3-3** | 🔵 IN PROGRESS | UI Override Controls + More Profiles |
+| **C3-3** | ✅ COMPLETE | UI Override Controls (dynamic dropdowns from agent ui_schema) |
+| **C3-3b** | 🔵 PLANNED | Capability Reality Layer (Failure Store + Auto-Classification) |
 
 **C1 Test-Ergebnisse (2026-01-31):**
 
@@ -254,7 +255,8 @@ Gepetto OS besteht aus vier Schichten:
 
 | **2.9.4A** | **RuntimeLaunch UI Shell** | ✅ **Complete** |
 | **2.9.4B** | **RuntimeLaunch Mechanics** | ✅ **Complete** |
-| 2.9.4C | KV Cache Mode + Parameters | 🟡 Planned |
+| 2.9.4C3-3 | UI Override Controls | ✅ Complete |
+| 2.9.4C3-3b | Capability Reality Layer | 🔵 Planned |
 | 2.9.5 | Git Service (VCS Governance) | 🟡 Deferred |
 | 3 | Epoptis (Observability) | Planned |
 
@@ -262,15 +264,17 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 8. Next Steps
 
-**Phase 2.9.4C — KV Cache Mode + Parameters: 🟡 PLANNED**
+**Phase 2.9.4C3-3b — Capability Reality Layer: 🔵 PLANNED**
 
-**Ziel:** KV Cache Mode wirkt auf Launch-Parameter, Parameter-Inputs enabled.
+**Ziel:** Automatische Failure-Erkennung und Blocking für bekannte Container-Inkompatibilitäten.
 
 **Geplanter Scope:**
-- KV Cache Mode Dropdown enabled
-- Parameter-Werte überschreibbar
-- Effective Launch Block zeigt dynamisch berechnete Werte
-- /opt/gepetto/profiles Deployment (ops step)
+- Capability Store (JSON, digest-keyed) auf Spark
+- Agent: `/report-failure` Endpoint + docker inspect/logs + Signature Classification
+- Resolver Step 6b: Store consulten → HARD block / SOFT warn
+- Router: best-effort Failure-Reporting an Agent bei Health-Timeout, Script-Failure, Warmup-Failure
+- Shell-Scripts: `--rm` entfernen, Run Manifest schreiben
+- Keine UI-Änderung nötig (Error-Handling existiert)
 
 ---
 
@@ -293,6 +297,29 @@ Gepetto OS besteht aus vier Schichten:
   - A: ABI stabil (abi_version + argv_order in jeder Response)
   - B: Warnings sichtbar (CLAMPED, AGENT_DEGRADED)
 - **Nächster Schritt:** C3-3 UI Override Controls
+
+**2026-02-04 — Phase 2.9.4C3-3 UI Override Controls COMMITTED:**
+- **Branch:** `feature/wp-2.9.4-runtime-launch`
+- **Scope:** Dynamic override dropdowns from Agent ui_schema
+- **Implementiert:**
+  - Select-Dropdowns nutzen `ui_schema.constraints.allowed` vom Agent (statt statischem JSON)
+  - `cachedUiSchema` für Degraded-Fallback
+  - Dropdown-Rebuild nach jedem `/resolve-preview` Call
+  - Fix: `kv_cache_dtype` Options fp16 → bfloat16 (matches vLLM reality)
+- **Problem entdeckt:** `kv_cache_dtype=bfloat16` aus `--help` ist syntaktisch valid, crasht aber NVFP4 Container ("No valid attention backend")
+- **Erkenntnis:** Lücke zwischen "CLI akzeptiert Parameter" und "Container läuft damit" → C3-3b Capability Reality Layer
+- **Nächster Schritt:** C3-3b Konzept (3-Parteien-Review: ChatGPT + Claude + Mirko)
+
+**2026-02-04 — C3-3b Capability Reality Layer KONZEPT:**
+- **3-Parteien-Konsens:** Automatische Failure-Klassifikation, kein manuelles JSON
+- **Architektur:** Option B — Router meldet Failure, Agent klassifiziert (hat Docker-Zugriff)
+- **Capability Store:** `/home/gepetto/.cache/gepetto/capabilities/capability_store.json`, digest-keyed
+- **4 Signaturen:** NO_ATTENTION_BACKEND (HARD), OOM_KILLED (SOFT), INVALID_FLAG_OR_VALUE (HARD), UNKNOWN_CRASH (SOFT)
+- **Showstopper identifiziert:** `--rm` Flag in Shell-Scripts muss entfernt werden (Agent kann toten Container sonst nicht inspizieren)
+- **Run Manifest:** Script schreibt `/tmp/gepetto_run_<container>.json` vor docker run (alle effektiven Params inkl. hardcoded)
+- **SoT neu definiert:** Spec = syntaktische Constraints, Store = empirische Constraints pro Runtime Digest
+- **Übergabe-Prompt erstellt:** Vollständige Facts Discovery (11 Dateien analysiert), Injektionspunkte dokumentiert, DoD mit 10 Kriterien
+- **Nächster Schritt:** Implementation C3-3b
 
 **2026-02-02 — Phase 2.9.4C3-2 E2E VERIFIED:**
 - **Tag:** `c3-2-verified`
@@ -406,4 +433,4 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2026-02-02
+**Last Updated:** 2026-02-04
