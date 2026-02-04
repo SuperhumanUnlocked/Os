@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.55.0  
+**Version:** v4.56.0  
 **Date:** 2026-02-04  
-**Focus:** Phase 2.9.4C3-3b 🔵 **PLANNED** - Capability Reality Layer
+**Focus:** Phase 2.9.4C3-3b ✅ **VERIFIED** - Capability Reality Layer
 
 ---
 
@@ -65,7 +65,7 @@ Gepetto OS besteht aus vier Schichten:
 | **C3-1.1** | ✅ COMPLETE | Alias support + script_name |
 | **C3-2** | ✅ VERIFIED | Windows Integration + Shell Args (E2E 2026-02-02) |
 | **C3-3** | ✅ COMPLETE | UI Override Controls (dynamic dropdowns from agent ui_schema) |
-| **C3-3b** | 🔵 PLANNED | Capability Reality Layer (Failure Store + Auto-Classification) |
+| **C3-3b** | ✅ VERIFIED | Capability Reality Layer (Failure Store + Auto-Classification) |
 
 **C1 Test-Ergebnisse (2026-01-31):**
 
@@ -279,6 +279,18 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 ## 9. Recent Activity
+
+**2026-02-04 — Phase 2.9.4C3-3b Capability Reality Layer VERIFIED:**
+- **Fixes implementiert:**
+  - Head+Tail Log-Capture (80+120 Zeilen statt 200 Tail-only)
+  - Slim Evidence (error_line, matched_pattern, classified_from — kein 8 KB Log-Müll)
+  - UNKNOWN_CRASH nicht in Store (nur Agent-Log, treibt keine Entscheidungen)
+  - Severity-Guard (SOFT überschreibt nie HARD)
+  - Needle-Erweiterung für fp8 checkpoint errors
+- **Ergebnis:** Store 5.4 KB für 3 Einträge (vorher 31 KB Müll bei 3 Einträgen)
+- **UI:** Geblockte kv_cache_dtype Werte (bfloat16, fp8_e5m2, fp8_inc) verschwinden automatisch aus Dropdown
+- **Dateien:** docker_inspector.py, classifier.py, failure.py, capability_store.py
+- **Nächster Schritt:** Phase 2.9.5 oder weitere Profile testen
 
 **2026-02-01 — Phase 2.9.4C3-2 Backend Validation Pipeline COMPLETE:**
 - **Tag:** `c3-2-windows-integration`
