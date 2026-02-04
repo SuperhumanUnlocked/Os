@@ -1786,3 +1786,37 @@
     .effective-launch.resolved summary::after {
       content: none;
     }
+
+/* ==========================================================================
+   Phase 2.9.6: ChatHeavyView Cleanup - Combined Status Bar
+   ========================================================================== */
+
+/* Status Bar with Action Button (single row layout) */
+.status-bar-with-action {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+}
+
+.status-bar-with-action .status-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.status-bar-with-action .header-btn {
+  flex-shrink: 0;
+  margin-left: 1rem;
+}
+
+/* Clickable Status Text (navigates to RuntimeLaunch) */
+.status-text.clickable {
+  cursor: pointer;
+  text-decoration: underline;
+  color: var(--link-color, #4a9eff);
+}
+
+.status-text.clickable:hover {
+  opacity: 0.8;
+}

@@ -1,10 +1,8 @@
 // Gepetto/system/ui/js/panels/chat-heavy-view.js
 // Spark Runtimes segment view for ChatPanel (vLLM, TensorRT-LLM)
-// Phase 2.9.3.1: U3 - Renamed Heavy to Spark Runtimes
-// Phase 2.9.3.1: U5 - System Messages separate container
-// Phase 2.9.3.1: U7 - Selector disabled when runtime active
-// Phase 2.9.3.1: U6 - Think-Block collapsible
-// Version: 1.4.0
+// Phase 2.9.6: Cleanup - Removed duplicate Operations controls
+//              RuntimeLaunch is now Single Source of Truth for Start/Stop/Profile
+// Version: 2.0.0
 //
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
@@ -12,6 +10,7 @@
 // - Polling: clearInterval + null on deactivate (safe stop)
 // - System messages ephemeral (not persisted)
 // - Input locked when state !== READY
+// - Status text clickable to navigate to RuntimeLaunch (except when READY)
 
 class ChatHeavyView {
   /**
@@ -24,12 +23,7 @@ class ChatHeavyView {
     // Bound handlers (for clean removal)
     this.boundSendHandler = null;
     this.boundKeyHandler = null;
-    this.boundProfileChangeHandler = null;
-    this.boundLoadHandler = null;
-    this.boundStopHandler = null;
-    
-    // Profiles cache
-    this.profiles = [];
+    this.boundStatusClickHandler = null;
     
     // Status polling
     this.pollInterval = null;
@@ -59,26 +53,15 @@ class ChatHeavyView {
     // Bind handlers
     this.boundSendHandler = this.handleSend.bind(this);
     this.boundKeyHandler = this.handleKeydown.bind(this);
-    this.boundProfileChangeHandler = this.handleProfileChange.bind(this);
-    this.boundLoadHandler = this.handleLoad.bind(this);
-    this.boundStopHandler = this.handleStop.bind(this);
+    this.boundStatusClickHandler = this.handleStatusClick.bind(this);
     
     const sendBtn = document.getElementById('heavy-send');
     const input = document.getElementById('heavy-input');
-    const selector = document.getElementById('heavy-profile-selector');
-    const loadBtn = document.getElementById('heavy-load-btn');
-    const stopBtn = document.getElementById('heavy-stop-btn');
+    const statusText = document.getElementById('heavy-status-text');
     
     if (sendBtn) sendBtn.addEventListener('click', this.boundSendHandler);
     if (input) input.addEventListener('keydown', this.boundKeyHandler);
-    if (selector) selector.addEventListener('change', this.boundProfileChangeHandler);
-    if (loadBtn) loadBtn.addEventListener('click', this.boundLoadHandler);
-    if (stopBtn) stopBtn.addEventListener('click', this.boundStopHandler);
-    
-    // Load profiles, then restore selection
-    this.loadProfiles().then(() => {
-      this.restoreProfileSelection();
-    });
+    if (statusText) statusText.addEventListener('click', this.boundStatusClickHandler);
     
     // Render messages from state
     this.renderMessages();
@@ -98,9 +81,7 @@ class ChatHeavyView {
     // Remove listeners
     const sendBtn = document.getElementById('heavy-send');
     const input = document.getElementById('heavy-input');
-    const selector = document.getElementById('heavy-profile-selector');
-    const loadBtn = document.getElementById('heavy-load-btn');
-    const stopBtn = document.getElementById('heavy-stop-btn');
+    const statusText = document.getElementById('heavy-status-text');
     
     if (this.boundSendHandler && sendBtn) {
       sendBtn.removeEventListener('click', this.boundSendHandler);
@@ -108,21 +89,13 @@ class ChatHeavyView {
     if (this.boundKeyHandler && input) {
       input.removeEventListener('keydown', this.boundKeyHandler);
     }
-    if (this.boundProfileChangeHandler && selector) {
-      selector.removeEventListener('change', this.boundProfileChangeHandler);
-    }
-    if (this.boundLoadHandler && loadBtn) {
-      loadBtn.removeEventListener('click', this.boundLoadHandler);
-    }
-    if (this.boundStopHandler && stopBtn) {
-      stopBtn.removeEventListener('click', this.boundStopHandler);
+    if (this.boundStatusClickHandler && statusText) {
+      statusText.removeEventListener('click', this.boundStatusClickHandler);
     }
     
     this.boundSendHandler = null;
     this.boundKeyHandler = null;
-    this.boundProfileChangeHandler = null;
-    this.boundLoadHandler = null;
-    this.boundStopHandler = null;
+    this.boundStatusClickHandler = null;
   }
 
   // ==========================================================================
@@ -162,8 +135,6 @@ class ChatHeavyView {
       this.handleStatusChange(this.lastStatus, newStatus);
       this.lastStatus = newStatus;
       this.renderStatus();
-      this.updateInputState();
-      this.updateButtons();
     } catch (e) {
       // Silent fail on poll - don't spam console
       // Status indicator will show last known state
@@ -205,22 +176,13 @@ class ChatHeavyView {
   render() {
     return `
       <div id="heavy-view" class="chat-view">
-        <!-- Header -->
-        <div class="chat-header">
-          <select id="heavy-profile-selector" class="model-selector">
-            <option value="">Loading profiles...</option>
-          </select>
-          <div class="heavy-actions">
-            <button id="heavy-load-btn" class="action-btn action-approve">Load</button>
-            <button id="heavy-stop-btn" class="action-btn action-deny">Stop</button>
+        <!-- Combined Status Bar + New Chat (single row) -->
+        <div id="heavy-status-bar" class="status-bar status-bar-with-action" title="vLLM, TensorRT-LLM on DGX Spark">
+          <div class="status-bar-left">
+            <span id="heavy-status-lamp" class="status-lamp">⚪</span>
+            <span id="heavy-status-text" class="status-text">No runtime active. Start in RuntimeLaunch.</span>
           </div>
           <button id="heavy-new-chat" class="header-btn" onclick="window.serviceHub.getPanel('chat').clearHeavyChat()">New Chat</button>
-        </div>
-        
-        <!-- Status Bar -->
-        <div id="heavy-status-bar" class="status-bar" title="vLLM, TensorRT-LLM on DGX Spark">
-          <span id="heavy-status-lamp" class="status-lamp">⚪</span>
-          <span id="heavy-status-text" class="status-text">Checking status...</span>
         </div>
         
         <!-- System Messages (ephemeral, max 5, FIFO) -->
@@ -229,13 +191,13 @@ class ChatHeavyView {
         <!-- Messages -->
         <div id="heavy-messages" class="chat-messages">
           <div class="empty-state">
-            <p>Select a profile and load to start</p>
+            <p>Start a runtime in RuntimeLaunch to begin chatting</p>
           </div>
         </div>
         
         <!-- Input -->
         <div class="chat-input-area">
-          <textarea id="heavy-input" class="chat-input" placeholder="Message... (Enter to send, Shift+Enter for new line)" rows="3" disabled></textarea>
+          <textarea id="heavy-input" class="chat-input" placeholder="Start a runtime first..." rows="3" disabled></textarea>
           <button id="heavy-send" class="send-btn" disabled>Send</button>
         </div>
       </div>
@@ -243,52 +205,80 @@ class ChatHeavyView {
   }
 
   /**
-   * Render status indicator
+   * Render status indicator + gate input based on READY state
+   * Status text is clickable to navigate to RuntimeLaunch (except when READY)
    */
   renderStatus() {
     const lamp = document.getElementById('heavy-status-lamp');
     const text = document.getElementById('heavy-status-text');
+    const sendBtn = document.getElementById('heavy-send');
+    const input = document.getElementById('heavy-input');
     if (!lamp || !text) return;
     
     const state = this.lastStatus?.state || 'STOPPED';
-    const activity = this.lastStatus?.activity;
+    const activeProfile = this.lastStatus?.active_profile_id || this.lastStatus?.profile_id;
     const healthChecks = this.lastStatus?.health_checks;
     
     // Lamp icons
     const lamps = {
-      'STOPPED':  '⚪',
-      'STARTING': '🟡',
-      'CHECKING': '🟡',
-      'WARMING':  '🟡',
-      'READY':    '🟢',
-      'STOPPING': '🟡',
-      'ERROR':    '🔴'
+      'STOPPED': '⚪', 'OFF': '⚪',
+      'STARTING': '🟡', 'CHECKING': '🟡', 'WARMING': '🟡', 'STOPPING': '🟡',
+      'READY': '🟢',
+      'ERROR': '🔴'
     };
     lamp.textContent = lamps[state] || '⚪';
     
-    // Status text
-    let statusText = activity;
+    // Status text + clickable state
+    let statusText = '';
+    let isClickable = true;
     
-    // Override with health check progress if available
-    if (healthChecks && state === 'CHECKING') {
-      statusText = `Health check ${healthChecks.attempted}/${healthChecks.max}`;
-    }
-    
-    // Fallback to default text
-    if (!statusText) {
-      const defaults = {
-        'STOPPED':  'Select a profile',
-        'STARTING': 'Starting...',
-        'CHECKING': 'Health check...',
-        'WARMING':  'Warming up...',
-        'READY':    'Ready',
-        'STOPPING': 'Stopping...',
-        'ERROR':    this.lastStatus?.last_error || 'Error'
-      };
-      statusText = defaults[state] || '';
+    switch (state) {
+      case 'STOPPED':
+      case 'OFF':
+        statusText = 'No runtime active. Start in RuntimeLaunch.';
+        break;
+      case 'STARTING':
+        statusText = 'Starting… see RuntimeLaunch.';
+        break;
+      case 'CHECKING':
+        statusText = healthChecks
+          ? `Health check ${healthChecks.attempted}/${healthChecks.max}… see RuntimeLaunch.`
+          : 'Health check… see RuntimeLaunch.';
+        break;
+      case 'WARMING':
+        statusText = 'Warming up… see RuntimeLaunch.';
+        break;
+      case 'READY':
+        statusText = `Ready: ${activeProfile || 'unknown'}`;
+        isClickable = false;
+        break;
+      case 'STOPPING':
+        statusText = 'Stopping… see RuntimeLaunch.';
+        break;
+      case 'ERROR':
+        statusText = 'Error. Check RuntimeLaunch.';
+        break;
+      default:
+        statusText = 'No runtime active. Start in RuntimeLaunch.';
+        break;
     }
     
     text.textContent = statusText;
+    text.classList.toggle('clickable', isClickable);
+    
+    // IMPORTANT: Gate chat input based on READY state
+    const isReady = (state === 'READY');
+    const canSend = isReady && !this.isLoading;
+    
+    if (input) {
+      input.disabled = !canSend;
+      input.placeholder = isReady 
+        ? 'Message... (Enter to send, Shift+Enter for new line)'
+        : 'Start a runtime first...';
+    }
+    if (sendBtn) {
+      sendBtn.disabled = !canSend;
+    }
   }
 
   /**
@@ -306,7 +296,7 @@ class ChatHeavyView {
     if (messages.length === 0) {
       container.innerHTML = `
         <div class="empty-state">
-          <p>Select a profile and load to start</p>
+          <p>Start a runtime in RuntimeLaunch to begin chatting</p>
         </div>
       `;
       return;
@@ -347,7 +337,7 @@ class ChatHeavyView {
       const icon = role === 'user' ? '👤' : role === 'system' ? '⚠️' : '🐝';
       const label = role === 'user' ? 'You' : role === 'system' ? 'System' : 'Gepetto';
       
-      // U6: Extract think block (works on raw content before escaping)
+      // Extract think block (works on raw content before escaping)
       const { think, rest } = this.extractThinkBlock(content);
       
       let html = `
@@ -487,160 +477,17 @@ class ChatHeavyView {
     }
   }
 
-  /**
-   * Update input state based on runtime status
-   */
-  updateInputState() {
-    const input = document.getElementById('heavy-input');
-    const sendBtn = document.getElementById('heavy-send');
-    
-    const isReady = this.lastStatus?.state === 'READY';
-    const canSend = isReady && !this.isLoading;
-    
-    if (input) {
-      input.disabled = !canSend;
-      input.placeholder = isReady 
-        ? 'Message... (Enter to send, Shift+Enter for new line)'
-        : 'Load a profile to enable chat...';
-    }
-    if (sendBtn) {
-      sendBtn.disabled = !canSend;
-    }
-  }
-
-  /**
-   * Update button states based on runtime status
-   */
-  updateButtons() {
-    const loadBtn = document.getElementById('heavy-load-btn');
-    const stopBtn = document.getElementById('heavy-stop-btn');
-    const selector = document.getElementById('heavy-profile-selector');
-    
-    const state = this.lastStatus?.state || 'STOPPED';
-    
-    if (loadBtn) {
-      loadBtn.disabled = !['STOPPED', 'ERROR'].includes(state);
-      loadBtn.textContent = state === 'ERROR' ? 'Retry' : 'Load';
-    }
-    
-    if (stopBtn) {
-      // Stop enabled even at ERROR (for recovery after SSH/IP issues)
-      stopBtn.disabled = ['STOPPED', 'STOPPING'].includes(state);
-    }
-    
-    // U7: Selector only enabled when STOPPED or ERROR
-    // Prevents confusion: can't change profile while runtime is active
-    if (selector) {
-      selector.disabled = !['STOPPED', 'ERROR'].includes(state);
-    }
-  }
-
-  // ==========================================================================
-  // Profiles
-  // ==========================================================================
-
-  /**
-   * Load profiles from API
-   */
-  async loadProfiles() {
-    const selector = document.getElementById('heavy-profile-selector');
-    if (!selector) return;
-    
-    try {
-      const data = await this.heavyClient.getProfiles();
-      this.profiles = data.profiles || [];
-      
-      selector.innerHTML = '';
-      
-      if (this.profiles.length === 0) {
-        selector.innerHTML = '<option value="">No profiles available</option>';
-        return;
-      }
-      
-      this.profiles.forEach(p => {
-        const opt = document.createElement('option');
-        opt.value = p.id;
-        opt.textContent = p.display || p.id;
-        selector.appendChild(opt);
-      });
-    } catch (e) {
-      selector.innerHTML = '<option value="">Failed to load profiles</option>';
-      console.warn('[HeavyView] Failed to load profiles:', e);
-    }
-  }
-
-  /**
-   * Restore profile selection from state
-   */
-  restoreProfileSelection() {
-    const selector = document.getElementById('heavy-profile-selector');
-    if (!selector) return;
-    
-    const state = this.panel.getHeavyState();
-    const savedProfile = state.profile;
-    
-    if (savedProfile) {
-      const exists = Array.from(selector.options).some(opt => opt.value === savedProfile);
-      if (exists) {
-        selector.value = savedProfile;
-        return;
-      }
-    }
-    
-    // Fallback: first available
-    if (selector.options.length > 0 && selector.options[0].value) {
-      selector.value = selector.options[0].value;
-      this.panel.setHeavyProfile(selector.value);
-    }
-  }
-
   // ==========================================================================
   // Event Handlers
   // ==========================================================================
 
   /**
-   * Handle profile selector change
+   * Handle click on status text - navigate to RuntimeLaunch if clickable
    */
-  handleProfileChange() {
-    const selector = document.getElementById('heavy-profile-selector');
-    if (selector && selector.value) {
-      this.panel.setHeavyProfile(selector.value);
-    }
-  }
-
-  /**
-   * Handle Load button click
-   */
-  async handleLoad() {
-    const selector = document.getElementById('heavy-profile-selector');
-    const profileId = selector?.value;
-    
-    if (!profileId) {
-      this.showSystemMessage('Please select a profile first');
-      return;
-    }
-    
-    try {
-      await this.heavyClient.load(profileId);
-      // Status polling will handle UI updates
-    } catch (e) {
-      if (e.status === 409) {
-        this.showSystemMessage('⚠️ Another operation in progress');
-      } else {
-        this.showSystemMessage(`❌ Load failed: ${e.message}`);
-      }
-    }
-  }
-
-  /**
-   * Handle Stop button click
-   */
-  async handleStop() {
-    try {
-      await this.heavyClient.stop();
-      // Status polling will handle UI updates
-    } catch (e) {
-      this.showSystemMessage(`❌ Stop failed: ${e.message}`);
+  handleStatusClick() {
+    const text = document.getElementById('heavy-status-text');
+    if (text && text.classList.contains('clickable')) {
+      window.serviceHub.switchToPanel('runtime-launch');
     }
   }
 
@@ -669,7 +516,7 @@ class ChatHeavyView {
     
     // Double-check state
     if (this.lastStatus?.state !== 'READY') {
-      this.showSystemMessage('⚠️ Spark runtime not ready');
+      this.showSystemMessage('⚠️ Spark runtime not ready. Start one in RuntimeLaunch.');
       return;
     }
     
@@ -708,13 +555,13 @@ class ChatHeavyView {
       this.removeLoadingMessage();
       
       if (e.status === 503) {
-        this.showSystemMessage('⚠️ Spark runtime not ready. Load a profile first.');
+        this.showSystemMessage('⚠️ Spark runtime not ready. Start one in RuntimeLaunch.');
       } else {
         this.showSystemMessage(`❌ Error: ${e.message}`);
       }
     } finally {
       this.isLoading = false;
-      this.updateInputState();  // Re-evaluate based on current status
+      this.renderStatus();  // Re-evaluate input state based on current status
       input.focus();
     }
   }
