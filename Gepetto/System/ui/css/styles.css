@@ -1613,3 +1613,176 @@
     .runtime-buttons .btn-stop:not(:disabled):hover {
       background: #c82333;
     }
+
+    /* ========================================
+       Phase 2.9.4C3-3: Override Controls
+       ======================================== */
+
+    /* Warnings Container */
+    .warnings-container {
+      margin: 10px 0;
+    }
+
+    .warning-item {
+      padding: 8px 12px;
+      border-radius: 4px;
+      margin-bottom: 6px;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .warning-clamped {
+      background: rgba(255, 193, 7, 0.15);
+      border-left: 3px solid #ffc107;
+      color: #ffe066;
+    }
+
+    .warning-agent_degraded {
+      background: rgba(220, 53, 69, 0.15);
+      border-left: 3px solid #dc3545;
+      color: #ff8888;
+    }
+
+    .warning-info {
+      background: rgba(96, 165, 250, 0.1);
+      border-left: 3px solid #60a5fa;
+      color: #a0c4ff;
+    }
+
+    /* Effective Launch Dynamic (C3-3) */
+    .effective-launch.resolved summary {
+      color: #4ade80;
+    }
+
+    .effective-launch.resolved summary::after {
+      content: ' ✓';
+    }
+
+    .preview-placeholder {
+      color: #6c757d;
+      font-style: italic;
+      padding: 8px 0;
+    }
+
+    .el-key {
+      color: #adb5bd;
+      min-width: 130px;
+      display: inline-block;
+    }
+
+    .el-row strong {
+      color: #4ade80;
+    }
+
+    /* KV Mode Dropdown Enabled State (C3-3) */
+    .kv-cache-mode select:not(:disabled) {
+      background: rgba(0, 0, 0, 0.3);
+      border-color: rgba(255, 255, 255, 0.15);
+      color: #e9ecef;
+      cursor: pointer;
+    }
+
+    .kv-cache-mode select:not(:disabled):hover {
+      border-color: #60a5fa;
+    }
+
+    .kv-cache-mode select:not(:disabled):focus {
+      outline: none;
+      border-color: #60a5fa;
+      box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.2);
+    }
+
+    /* Resolving State Indicator (on param-group) */
+    .param-group.resolving {
+      position: relative;
+    }
+
+    .param-group.resolving::after {
+      content: '';
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      width: 14px;
+      height: 14px;
+      border: 2px solid #60a5fa;
+      border-top-color: transparent;
+      border-radius: 50%;
+      animation: param-spin 0.8s linear infinite;
+    }
+
+    @keyframes param-spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Low-Level Inputs Enabled State (C3-3) */
+    .param-row input:not(:disabled),
+    .param-row select:not(:disabled) {
+      background: rgba(0, 0, 0, 0.3);
+      border-color: rgba(255, 255, 255, 0.2);
+      color: #e9ecef;
+      cursor: text;
+    }
+
+    .param-row input:not(:disabled):focus,
+    .param-row select:not(:disabled):focus {
+      outline: none;
+      border-color: #60a5fa;
+      box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.2);
+    }
+
+    .param-row select:not(:disabled) {
+      cursor: pointer;
+    }
+
+    /* C3-3a: Effective Launch Badges and Diff */
+    .el-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      margin-left: 8px;
+    }
+
+    .el-badge-ok {
+      background: rgba(74, 222, 128, 0.2);
+      color: #4ade80;
+      border: 1px solid rgba(74, 222, 128, 0.3);
+    }
+
+    .el-badge-degraded {
+      background: rgba(251, 191, 36, 0.2);
+      color: #fbbf24;
+      border: 1px solid rgba(251, 191, 36, 0.3);
+    }
+
+    .el-default {
+      color: #6c757d;
+      font-size: 12px;
+      font-style: italic;
+      margin-left: 6px;
+    }
+
+    .el-clamped {
+      background: rgba(251, 191, 36, 0.08);
+      border-radius: 3px;
+      padding: 2px 4px;
+      margin: 2px 0;
+    }
+
+    .el-clamped .el-requested {
+      color: #fbbf24;
+      text-decoration: line-through;
+      opacity: 0.8;
+    }
+
+    .el-clamped strong {
+      color: #4ade80;
+    }
+
+    /* Remove old ::after checkmark since we use badges now */
+    .effective-launch.resolved summary::after {
+      content: none;
+    }

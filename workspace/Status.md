@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.53.0  
-**Date:** 2026-02-01  
-**Focus:** Phase 2.9.4C3-2 ✅ **COMPLETE** - Backend Validation Pipeline
+**Version:** v4.54.0  
+**Date:** 2026-02-02  
+**Focus:** Phase 2.9.4C3-3 🔵 **IN PROGRESS** - UI Override Controls
 
 ---
 
@@ -63,8 +63,8 @@ Gepetto OS besteht aus vier Schichten:
 | **C2** | ✅ COMPLETE | Profile Spec Design (v0.3) - ChatGPT Review eingearbeitet |
 | **C3-1** | ✅ COMPLETE | Spark-Agent Skeleton + /resolve (v0.5) |
 | **C3-1.1** | ✅ COMPLETE | Alias support + script_name |
-| **C3-2** | ✅ COMPLETE | Windows Integration + Shell Args (Backend) |
-| **C3-3** | 🔵 NEXT | UI Override Controls + More Profiles |
+| **C3-2** | ✅ VERIFIED | Windows Integration + Shell Args (E2E 2026-02-02) |
+| **C3-3** | 🔵 IN PROGRESS | UI Override Controls + More Profiles |
 
 **C1 Test-Ergebnisse (2026-01-31):**
 
@@ -195,53 +195,6 @@ Gepetto OS besteht aus vier Schichten:
 
 ---
 
-### Phase 2.9.2 — Router + UI Upgrade for Multiple Runtimes ✅ COMPLETE
-
-**Spec:** Chat-basiert (Claude Opus 4.5, 2026-01-25)  
-**Component:** `Gepetto.Services.Router`, `Gepetto.System.UI`
-
-**Sub-Packages:**
-- 2.9.2.1: Core Runtime Control Plane ✅
-- 2.9.2.2: UI Layer ✅
-- 2.9.2.3: Policies & Polish ⏸️ Deferred
-
----
-
-### Phase 2.9.3.1 — UI Polish ✅ COMPLETE
-
-**Abgeschlossen:** 2026-01-28
-
-**Completed Tasks:**
-- [x] S1: Windows Terminal Panes + Fallback
-- [x] U1-U9: UI Polish Items
-
----
-
-### Phase 2.9.1 — UI Refactoring & Governance Consolidation ✅ COMPLETE
-
-**Tag:** `v2.9.1`
-
----
-
-### Phase 2.9 — UI-Separation and Unified Launcher ✅ COMPLETE
-
-**Tag:** `v2.9.0`
-
----
-
-### Phase 2.4 — Access Service ✅ COMPLETE
-
-**Status:** Production-Ready  
-**Test Coverage:** 177/177 (100%)
-
----
-
-### Phase 2.8 — Router vNext ✅ COMPLETE
-
-**Tag:** `v2.8.0`  
-**Test Coverage:** 42/42 (100%)
-
----
 
 ### Phase 2.5 — Git Service 🟡 DEFERRED
 
@@ -299,18 +252,6 @@ Gepetto OS besteht aus vier Schichten:
 
 ## 7. Roadmap
 
-| Phase | Focus | Status |
-|-------|-------|--------|
-| 2.2 | Backend Orchestration | ✅ Complete |
-| 2.3.1 | Local LLM UX | ✅ Complete |
-| 2.3.2 | Backend Experiment (TensorRT-LLM) | ✅ Complete |
-| 2.4 | Access Service (Filesystem Governance) | ✅ Complete |
-| 2.6 | UI Upgrade + Access Integration | ✅ Complete |
-| 2.8 | Router vNext (Platform-Independent) | ✅ Complete |
-| 2.9 | UI-Separation + Unified Launcher | ✅ Complete |
-| 2.9.1 | UI Refactoring & Governance | ✅ Complete |
-| 2.9.2 | Multi-Runtime Support | ✅ Complete |
-| 2.9.3 | UI Polish | ✅ Complete |
 | **2.9.4A** | **RuntimeLaunch UI Shell** | ✅ **Complete** |
 | **2.9.4B** | **RuntimeLaunch Mechanics** | ✅ **Complete** |
 | 2.9.4C | KV Cache Mode + Parameters | 🟡 Planned |
@@ -352,6 +293,16 @@ Gepetto OS besteht aus vier Schichten:
   - A: ABI stabil (abi_version + argv_order in jeder Response)
   - B: Warnings sichtbar (CLAMPED, AGENT_DEGRADED)
 - **Nächster Schritt:** C3-3 UI Override Controls
+
+**2026-02-02 — Phase 2.9.4C3-2 E2E VERIFIED:**
+- **Tag:** `c3-2-verified`
+- **Scope:** Full argv chain verified after IP fix
+- **Test-Ergebnisse:**
+  - Override 0.80 → Docker: `gpu_memory_utilization': 0.8` ✅
+  - No Override → Docker: `gpu_memory_utilization': 0.7` ✅
+  - `/resolve-preview` mit Override → Warning HIGH_VALUE ✅
+- **Root Cause:** IP-Problem hatte Agent-Erreichbarkeit blockiert, Fallback griff
+- **Nächster Schritt:** C3-3 UI Override Controls (Mode Dropdown, Budget Input, Warnings)
 
 **2026-02-01 — Phase 2.9.4C3-1 Spark-Agent Skeleton COMPLETE:**
 - **Tag:** `c3-1-spark-agent`
@@ -451,19 +402,8 @@ Gepetto OS besteht aus vier Schichten:
 - **Phasen:** A (UI Shell) → B (Mechanics)
 - **Spec:** `workspace/2.9.4 RuntimeLaunchControlPlane Konzept.md`
 
-**2026-01-28 — Phase 2.9.3.1 UI Polish COMPLETE:**
-- Alle U1-U9 Tasks abgeschlossen
-- Windows Terminal Panes mit Fallback
-
-**2026-01-26 — Phase 2.9.2.2 UI Layer COMPLETE:**
-- Segment Switch, Heavy/Ollama Views
-- Status Polling, Load/Stop funktional
-
-**2026-01-26 — Phase 2.9.2.1 Core Runtime Control Plane COMPLETE:**
-- 11 Profile (7 vLLM + 4 TRT)
-- SSH Key Fix, VRAM Optimierung
 
 ---
 
 **Maintainer:** Mirko Kubin  
-**Last Updated:** 2026-02-01
+**Last Updated:** 2026-02-02

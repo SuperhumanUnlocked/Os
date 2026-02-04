@@ -163,7 +163,9 @@ git push origin main
 ```bash
 ssh gepetto@spark-509a
 cd ~/gepetto-spark
+git stash
 git pull origin main
+git stash pop
 ```
 
 **Schritt 4: Service neu starten**

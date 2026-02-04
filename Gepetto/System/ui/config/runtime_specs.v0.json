@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.6.0",
   "kv_cache_modes": [
     {
       "id": "auto",
@@ -102,23 +102,19 @@
       "groups": [
         {
           "id": "low_level",
-          "label": "Low-Level Parameters (managed by Mode)",
-          "collapsed": true,
-          "managed_by_mode": true,
+          "label": "Low-Level Parameters",
+          "collapsed": false,
           "params": [
             {
               "id": "gpu_memory_utilization",
-              "label": "GPU Memory Utilization",
-              "type": "number",
-              "default": 0.7,
-              "min": 0.1,
-              "max": 0.95,
-              "step": 0.05,
-              "read_only": true,
+              "label": "KV Cache Budget",
+              "type": "select",
+              "options": [0.50, 0.60, 0.70, 0.80, 0.85],
+              "default": 0.70,
               "tooltip": {
                 "what": "Fraction of GPU memory for model + KV cache.",
-                "tradeoff": "Higher = more cache capacity, OOM risk.",
-                "when": "Controlled by KV Cache Mode."
+                "tradeoff": "Higher = more context capacity, but OOM risk. Values above spec max will be clamped.",
+                "when": "Maps to vLLM --gpu-memory-utilization"
               }
             },
             {
@@ -127,26 +123,22 @@
               "type": "select",
               "options": ["auto", "fp8", "fp16"],
               "default": "auto",
-              "read_only": true,
               "tooltip": {
                 "what": "Data type for KV cache storage.",
                 "tradeoff": "fp8 = less memory, fp16 = more precision.",
-                "when": "Controlled by KV Cache Mode."
+                "when": "Maps to vLLM --kv-cache-dtype"
               }
             },
             {
               "id": "max_model_len",
-              "label": "Max Model Length",
-              "type": "number",
+              "label": "Max Context",
+              "type": "select",
+              "options": [2048, 4096, 8192, 16384],
               "default": 4096,
-              "min": 512,
-              "max": 32768,
-              "step": 512,
-              "read_only": true,
               "tooltip": {
                 "what": "Maximum input+output token length.",
-                "tradeoff": "Higher = more memory per request.",
-                "when": "Controlled by KV Cache Mode."
+                "tradeoff": "Higher = more memory per request. Discrete values only.",
+                "when": "Maps to vLLM --max-model-len"
               }
             }
           ]

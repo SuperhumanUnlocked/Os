@@ -1,7 +1,8 @@
 // Gepetto/system/ui/js/services/heavy-client.js
 // Heavy Runtime API client for /api/heavy/* endpoints
 // Phase 2.9.2.2: UI Layer
-// Version: 1.0.0
+// Phase 2.9.4C3-3: Override Controls (resolvePreview, extended load)
+// Version: 1.1.0
 
 class HeavyClient extends GepettoApiClient {
   constructor() {
@@ -37,15 +38,47 @@ class HeavyClient extends GepettoApiClient {
   }
 
   /**
+   * Preview resolved launch parameters (C3-3)
+   * Calls Agent /resolve via Router passthrough. Display only - Start uses server truth.
+   * @param {string} profileId - e.g. "vllm-qwen32b-fp4"
+   * @param {string} mode - "auto"|"safe"|"max_context"|"memory_saver"
+   * @param {object} overrides - { kv_cache_budget: 0.85 }
+   * @returns {Promise<object>} { validated, warnings[], effective_launch, agent_down? }
+   */
+  async resolvePreview(profileId, mode = 'auto', overrides = {}) {
+    const response = await this.request('POST', '/api/heavy/resolve-preview', {
+      profile_id: profileId,
+      mode: mode,
+      overrides: overrides
+    });
+    
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      // Agent down is a valid state, not an exception
+      if (data.agent_down) {
+        return { validated: false, agent_down: true, warnings: [], effective_launch: null };
+      }
+      throw new Error(data.detail || 'Resolve preview failed');
+    }
+    
+    return await response.json();
+  }
+
+  /**
    * Load a Heavy profile (async, returns immediately)
+   * C3-3: Extended with optional mode and overrides - server resolves internally
    * @param {string} profileId - Profile ID to load
+   * @param {string|null} mode - Optional: "auto"|"safe"|"max_context"|"memory_saver"
+   * @param {object|null} overrides - Optional: { kv_cache_budget: 0.85 }
    * @returns {Promise<object>} { status: "accepted", profile_id }
    * @throws {Error} 409 if operation in progress
    */
-  async load(profileId) {
-    const response = await this.request('POST', '/api/heavy/load', {
-      profile_id: profileId
-    });
+  async load(profileId, mode = null, overrides = null) {
+    const body = { profile_id: profileId };
+    if (mode) body.mode = mode;
+    if (overrides && Object.keys(overrides).length > 0) body.overrides = overrides;
+    
+    const response = await this.request('POST', '/api/heavy/load', body);
     
     if (response.status === 409) {
       const error = new Error('Another operation in progress');
@@ -55,7 +88,7 @@ class HeavyClient extends GepettoApiClient {
     
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || 'Load failed');
+      throw new Error(data.detail || data.error || 'Load failed');
     }
     
     return await response.json();
