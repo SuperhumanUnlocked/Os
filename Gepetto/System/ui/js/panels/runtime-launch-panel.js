@@ -41,6 +41,9 @@ class RuntimeLaunchPanel {
       tensorrt: { state: 'OFF', profile: null, healthChecks: null }
     };
     
+    // C3-3b: Track previous states for ERROR transition detection
+    this._previousStates = { vllm: null, tensorrt: null };
+    
     // C3-3: Override state per runtime (vLLM only for now)
     // These map to the 3 tuning knobs in Low-Level Parameters
     this.overrideState = {
@@ -1010,7 +1013,8 @@ class RuntimeLaunchPanel {
         this.runtimeStates[runtime] = {
           state: state,
           profile: profileId || '(loading...)',
-          healthChecks: status.health_checks || null
+          healthChecks: status.health_checks || null,
+          last_error: status.last_error || null
         };
         
         const other = runtime === 'tensorrt' ? 'vllm' : 'tensorrt';
@@ -1031,6 +1035,26 @@ class RuntimeLaunchPanel {
       this.runtimeStates.vllm = { state: 'OFF', profile: null, healthChecks: null };
       this.runtimeStates.tensorrt = { state: 'OFF', profile: null, healthChecks: null };
       this.pendingRuntime = null;
+    }
+    
+    // C3-3b: Detect ERROR transition → auto-refresh dropdown
+    for (const rt of ['vllm', 'tensorrt']) {
+      const newState = this.runtimeStates[rt]?.state;
+      const prevState = this._previousStates[rt];
+      
+      if (newState === 'ERROR' && prevState && prevState !== 'ERROR') {
+        console.log(`[RuntimeLaunchPanel] ERROR transition for ${rt}, refreshing dropdown`);
+        const prevAllowed = this._snapshotAllowed(rt);
+        setTimeout(() => {
+          this.executeResolvePreview(rt).then(() => {
+            const newAllowed = this._snapshotAllowed(rt);
+            if (JSON.stringify(prevAllowed) === JSON.stringify(newAllowed)) {
+              setTimeout(() => this.executeResolvePreview(rt), 1500);
+            }
+          });
+        }, 600);
+      }
+      this._previousStates[rt] = newState;
     }
     
     this.updateUI();
@@ -1077,7 +1101,9 @@ class RuntimeLaunchPanel {
       case 'WARMING': return 'Warming up...';
       case 'READY': return 'Ready';
       case 'STOPPING': return 'Stopping...';
-      case 'ERROR': return 'Error';
+      case 'ERROR': return state.last_error
+        ? (state.last_error.length > 80 ? state.last_error.substring(0, 77) + '…' : state.last_error)
+        : 'Error';
       default: return state.state || 'Unknown';
     }
   }
@@ -1113,6 +1139,21 @@ class RuntimeLaunchPanel {
       case 'ERROR': return 'lamp-error';
       default: return 'lamp-off';
     }
+  }
+
+  // === C3-3b: Snapshot helper for dropdown comparison ===
+  
+  _snapshotAllowed(runtimeId) {
+    const state = this.overrideState[runtimeId];
+    const uiSchema = state?.lastResolved?.ui_schema || state?.cachedUiSchema;
+    if (!uiSchema?.constraints) return null;
+    const snap = {};
+    for (const [key, c] of Object.entries(uiSchema.constraints)) {
+      if (c.type === 'values' || c.type === 'enum') {
+        snap[key] = [...(c.allowed || [])];
+      }
+    }
+    return snap;
   }
 
   // === Tooltips ===

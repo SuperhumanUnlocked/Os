@@ -450,10 +450,14 @@ class RuntimeManager:
                     self._warnings = payload.get("warnings", [])
                     exec_config = payload["effective_launch"]["exec"]
                 
-                # Stop current if different
-                if self._active_profile and self._active_profile.id != profile_id:
-                    logger.info(f"Stopping current profile {self._active_profile.id}")
-                    await self._stop_internal()
+                # Auto-cleanup from ERROR or stop different active profile
+                if self._active_profile:
+                    if self._state == HeavyState.ERROR:
+                        logger.info("Auto-cleanup from ERROR state before new load")
+                        await self._stop_internal()
+                    elif self._active_profile.id != profile_id:
+                        logger.info(f"Stopping current profile {self._active_profile.id}")
+                        await self._stop_internal()
                 
                 # Check cancel
                 if self._cancel_requested:
@@ -514,6 +518,7 @@ class RuntimeManager:
                     return
 
                 if health_result == "CONTAINER_EXITED":
+                    self._active_profile = None  # Container dead — no Stop needed
                     self._set_error("Container exited during startup (alive-guard)")
                     self._report_failure_to_agent(
                         profile_id=profile_id,
