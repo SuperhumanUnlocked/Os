@@ -730,9 +730,14 @@ class RuntimeManager:
                     # Verify we got an actual response
                     if data.get("choices") and len(data["choices"]) > 0:
                         choice = data["choices"][0]
-                        if choice.get("message", {}).get("content"):
+                        msg = choice.get("message", {})
+                        # Warmup is a vital sign, not a quality check.
+                        # Reasoning models may produce reasoning_content
+                        # without any visible content — that's a live model.
+                        if msg.get("content") or msg.get("reasoning_content"):
                             logger.info("Warmup successful")
                             return True
+                        logger.debug(f"Warmup response keys: {list(msg.keys())}")
                 
                 logger.warning(f"Warmup failed: HTTP {response.status_code}")
                 return False
