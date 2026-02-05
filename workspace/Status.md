@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.56.0  
-**Date:** 2026-02-04  
-**Focus:** Phase 2.9.4C3-3b ✅ **VERIFIED** - Capability Reality Layer
+**Version:** v4.57.0  
+**Date:** 2026-02-05  
+**Focus:** Phase 2.9.4E ✅ **COMPLETE** - vLLM Container Upgrade + Script Harmonization
 
 ---
 
@@ -279,6 +279,17 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 ## 9. Recent Activity
+
+**2026-02-05 — Phase 2.9.4E vLLM Container Upgrade + Script Harmonization COMPLETE:**
+- **Tag:** `v2.9.4e`
+- **Image-Upgrade:** Alle 7 vLLM-Scripts von `25.12.post1-py3` auf `26.01-py3` (vLLM 0.13.0)
+- **Script-Harmonisierung:** Alle 6 Legacy-Scripts auf C3-3b Master-Pattern (argv, Run Manifest, kein `--rm`)
+- **Agent-Specs:** 7 Specs erstellt/aktualisiert unter `spark/agent/specs/`
+- **Smoke Tests:** 6/7 Profile funktionieren (Phi-4 bleibt Garbage → TRT-only, bekannt)
+- **Entdeckt:** Router-Warmup-Bug mit Reasoning-Modellen (GPT-OSS 20B/120B) — `max_tokens` zu niedrig, `content: null` wird als Failure klassifiziert. Model selbst funktioniert. Separater Fix.
+- **Capability Store:** Neuer Image-Digest = frischer Slate (alte Einträge matchen nicht mehr)
+- **Dateien:** 7 Shell-Scripts (profiles/), 7 YAML-Specs (agent/specs/)
+- **Nächster Schritt:** Router-Warmup für Reasoning-Modelle fixen, oder Phase 2.9.5
 
 **2026-02-04 — Phase 2.9.4C3-3b Capability Reality Layer VERIFIED:**
 - **Fixes implementiert:**
