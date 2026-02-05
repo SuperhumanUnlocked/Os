@@ -1338,34 +1338,6 @@
       font-family: 'Consolas', 'Monaco', monospace;
     }
 
-    /* KV Cache Mode (vLLM/TRT) */
-    .kv-cache-mode {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      margin-bottom: 1rem;
-      padding: 0.5rem;
-      background: rgba(100, 149, 237, 0.1);
-      border-radius: 4px;
-    }
-
-    .kv-cache-mode label {
-      font-weight: 500;
-    }
-
-    .kv-cache-mode select {
-      padding: 0.25rem 0.5rem;
-      border-radius: 4px;
-      border: 1px solid #444;
-      background: #2a2a3a;
-      color: #ccc;
-    }
-
-    .kv-cache-mode select:disabled {
-      opacity: 0.7;
-      cursor: not-allowed;
-    }
-
     /* Ollama Info Box */
     .ollama-info {
       display: flex;
@@ -1676,24 +1648,6 @@
       color: #4ade80;
     }
 
-    /* KV Mode Dropdown Enabled State (C3-3) */
-    .kv-cache-mode select:not(:disabled) {
-      background: rgba(0, 0, 0, 0.3);
-      border-color: rgba(255, 255, 255, 0.15);
-      color: #e9ecef;
-      cursor: pointer;
-    }
-
-    .kv-cache-mode select:not(:disabled):hover {
-      border-color: #60a5fa;
-    }
-
-    .kv-cache-mode select:not(:disabled):focus {
-      outline: none;
-      border-color: #60a5fa;
-      box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.2);
-    }
-
     /* Resolving State Indicator (on param-group) */
     .param-group.resolving {
       position: relative;
@@ -1819,4 +1773,41 @@
 
 .status-text.clickable:hover {
   opacity: 0.8;
+}
+
+/* ============================================
+   Phase 2.9.5: Effective Launch 3-Block Layout
+   ============================================ */
+
+.el-block {
+  margin-bottom: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #333;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.15);
+}
+
+.el-block:last-child {
+  margin-bottom: 0;
+}
+
+.el-block-header {
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: #adb5bd;
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid #333;
+}
+
+.el-source {
+  font-weight: 400;
+  font-size: 0.8rem;
+  color: #6c757d;
+  font-style: italic;
+}
+
+.el-subsection {
+  margin-top: 0.5rem;
+  margin-bottom: 0.125rem;
 }

@@ -41,14 +41,12 @@ class HeavyClient extends GepettoApiClient {
    * Preview resolved launch parameters (C3-3)
    * Calls Agent /resolve via Router passthrough. Display only - Start uses server truth.
    * @param {string} profileId - e.g. "vllm-qwen32b-fp4"
-   * @param {string} mode - "auto"|"safe"|"max_context"|"memory_saver"
    * @param {object} overrides - { kv_cache_budget: 0.85 }
    * @returns {Promise<object>} { validated, warnings[], effective_launch, agent_down? }
    */
-  async resolvePreview(profileId, mode = 'auto', overrides = {}) {
+  async resolvePreview(profileId, overrides = {}) {
     const response = await this.request('POST', '/api/heavy/resolve-preview', {
       profile_id: profileId,
-      mode: mode,
       overrides: overrides
     });
     
@@ -66,16 +64,14 @@ class HeavyClient extends GepettoApiClient {
 
   /**
    * Load a Heavy profile (async, returns immediately)
-   * C3-3: Extended with optional mode and overrides - server resolves internally
+   * C3-3: Extended with optional overrides - server resolves internally
    * @param {string} profileId - Profile ID to load
-   * @param {string|null} mode - Optional: "auto"|"safe"|"max_context"|"memory_saver"
    * @param {object|null} overrides - Optional: { kv_cache_budget: 0.85 }
    * @returns {Promise<object>} { status: "accepted", profile_id }
    * @throws {Error} 409 if operation in progress
    */
-  async load(profileId, mode = null, overrides = null) {
+  async load(profileId, overrides = null) {
     const body = { profile_id: profileId };
-    if (mode) body.mode = mode;
     if (overrides && Object.keys(overrides).length > 0) body.overrides = overrides;
     
     const response = await this.request('POST', '/api/heavy/load', body);

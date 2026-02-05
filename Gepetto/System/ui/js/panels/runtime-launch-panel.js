@@ -2,17 +2,18 @@
 // RuntimeLaunch Control Plane - Operations dashboard for all runtimes
 // Phase 2.9.4A: UI Shell
 // Phase 2.9.4B: Start/Stop Mechanics (vLLM, TensorRT only)
-// Phase 2.9.4C3-3: Override Controls (Mode, Low-Level Parameters, Live Preview)
+// Phase 2.9.4C3-3: Override Controls (Low-Level Parameters, Live Preview)
+// Phase 2.9.5: UI-Entrümpelung — Mode removed, Effective Launch 3-Block
 //
 // Design Philosophy:
 // - Ollama is intentionally treated as a zero-tuning runtime (read-only)
 // - RuntimeLaunch exposes lifecycle control and observability
 // - Advanced configuration is reserved for operator runtimes (vLLM, TensorRT-LLM)
 // - Preview is display only; Start always uses server truth (no cached resolved)
-// - Mode sets defaults, Low-Level Parameters are the 3 tuning knobs
+// - Low-Level Parameters are the 3 tuning knobs (defaults from Agent spec)
 // - UI uses canonical names: kv_cache_budget, max_context, kv_cache_dtype
 //
-// Version: 2.5.0 - C3-3a: Budget dropdown, unified debounce, two-check Effective Launch
+// Version: 3.0.0 - Phase 2.9.5: Mode removed, Effective Launch 3-Block
 
 class RuntimeLaunchPanel {
   constructor() {
@@ -50,8 +51,7 @@ class RuntimeLaunchPanel {
     // These map to the 3 tuning knobs in Low-Level Parameters
     this.overrideState = {
       vllm: {
-        mode: 'auto',
-        // The 3 tuning knobs (null = use mode default)
+        // The 3 tuning knobs (null = use spec default)
         kv_cache_budget: null,      // maps to gpu_memory_utilization in UI
         kv_cache_dtype: null,       // maps to kv_cache_dtype
         max_context: null,          // maps to max_model_len
@@ -79,7 +79,6 @@ class RuntimeLaunchPanel {
     this.boundProfileChangeHandlers = {};
     
     // C3-3: Override handlers
-    this.boundModeChangeHandler = null;
     this.boundLowLevelHandlers = {};  // { paramId: handler }
   }
 
@@ -132,7 +131,7 @@ class RuntimeLaunchPanel {
       console.log('[RuntimeLaunchPanel] Specs loaded:', this.specs.version);
     } catch (e) {
       console.error('[RuntimeLaunchPanel] Failed to load specs:', e);
-      this.specs = { version: 'error', runtimes: [], kv_cache_modes: [], runtime_templates: {} };
+      this.specs = { version: 'error', runtimes: [], runtime_templates: {} };
     }
   }
 
@@ -179,10 +178,8 @@ class RuntimeLaunchPanel {
     const lampClass = this.getLampClass(state.state);
     const isOllama = runtime.id === 'ollama';
     
-    // KV Cache Mode: nur für vLLM/TRT
-    const kvModeSection = runtime.has_kv_mode 
-      ? this.renderKvCacheMode(runtime)
-      : this.renderOllamaInfo(runtime);
+    // Ollama gets info box, vLLM/TRT get nothing here (Low-Level Params below)
+    const infoSection = isOllama ? this.renderOllamaInfo(runtime) : '';
     
     // Profile dropdown: nur für vLLM/TRT
     const profileSection = !isOllama ? this.renderProfileDropdown(runtime.id) : '';
@@ -212,7 +209,7 @@ class RuntimeLaunchPanel {
         <div class="runtime-state-display">
           <span class="state-text"></span>
         </div>
-        ${kvModeSection}
+        ${infoSection}
         <div class="runtime-params">
           ${groups}
           ${warningsSection}
@@ -264,41 +261,6 @@ class RuntimeLaunchPanel {
       <div class="runtime-buttons">
         <button id="btn-start-${runtimeId}" class="btn-start" ${startDisabled ? 'disabled' : ''}>Start</button>
         <button id="btn-stop-${runtimeId}" class="btn-stop" ${stopDisabled ? 'disabled' : ''}>Stop</button>
-      </div>
-    `;
-  }
-
-  // === KV Cache Mode (Quick Preset) ===
-  
-  renderKvCacheMode(runtime) {
-    const modes = this.specs.kv_cache_modes || [];
-    const overrideState = this.overrideState[runtime.id];
-    const currentMode = overrideState?.mode || runtime.default_mode || 'auto';
-    
-    // C3-3: Enable for vLLM only
-    const isEnabled = runtime.id === 'vllm';
-    const disabledAttr = isEnabled ? '' : 'disabled title="Coming in future phase"';
-    
-    const options = modes.map(m => {
-      const selected = m.id === currentMode ? 'selected' : '';
-      const warning = m.warning ? ' ⚠️' : '';
-      return `<option value="${m.id}" ${selected}>${this.escapeHtml(m.label)}${warning}</option>`;
-    }).join('');
-    
-    const activeMode = modes.find(m => m.id === currentMode);
-    const modeTooltip = activeMode ? encodeURIComponent(JSON.stringify({
-      what: activeMode.description,
-      tradeoff: `Risk: ${activeMode.risk}`,
-      when: activeMode.warning || 'Sets defaults for Low-Level Parameters below.'
-    })) : '';
-    
-    return `
-      <div class="kv-cache-mode">
-        <label>KV Cache Mode:</label>
-        <select id="kv-mode-${runtime.id}" ${disabledAttr}>
-          ${options}
-        </select>
-        <span class="param-info" data-tooltip="${modeTooltip}">ⓘ</span>
       </div>
     `;
   }
@@ -442,8 +404,10 @@ class RuntimeLaunchPanel {
     return `<div class="warnings-container" id="warnings-${runtimeId}">${warnings}</div>`;
   }
 
-  // === Effective Launch (Resolved + ALL CLI Flags) ===
-  // C3-3a: Two checks - Preview ✓ (validated) and Running ✓ (READY)
+  // === Effective Launch (3-Block Layout, Phase 2.9.5) ===
+  // Block 1: Resolved by Agent (validated parameters)
+  // Block 2: Fixed CLI Flags (from runtime_specs.v0.json template)
+  // Block 3: Container context (Docker flags, env, volumes from template)
   
   renderEffectiveLaunch(runtime) {
     const state = this.overrideState[runtime.id];
@@ -466,100 +430,98 @@ class RuntimeLaunchPanel {
       ? '<span class="el-badge el-badge-ok">✓ Running</span>' 
       : '';
     
-    // C3-3a: If we have resolved data, show requested vs effective + all flags
+    // === Block 1: Resolved by Agent ===
+    let block1 = '';
     if (preview && preview.effective) {
       const requested = preview.requested || {};
       const effective = preview.effective;
       
-      // Build parameter rows with diff highlighting
       const paramRows = this.renderParamDiff('kv_cache_budget', requested, effective)
         + this.renderParamDiff('max_context', requested, effective)
         + this.renderParamDiff('kv_cache_dtype', requested, effective);
       
-      // All CLI flags from resolved response
       const resolvedFlagsHtml = (preview.flags_human || []).map(f => 
         `<div class="el-flag"><code>${this.escapeHtml(f)}</code></div>`
       ).join('');
       
-      // Notes from agent
       const notesHtml = (preview.notes || []).map(n =>
         `<div class="el-note">${this.escapeHtml(n)}</div>`
       ).join('');
       
-      // Fixed flags from template
-      let templateFlagsHtml = '';
-      if (template?.docker_flags?.length) {
-        templateFlagsHtml += `<div class="el-section"><span class="el-label">Docker Flags:</span></div>`;
-        template.docker_flags.forEach(flag => {
-          templateFlagsHtml += `<div class="el-flag"><code>${this.escapeHtml(flag)}</code></div>`;
+      block1 = `
+        <div class="el-block">
+          <div class="el-block-header">Resolved by Agent</div>
+          ${paramRows}
+          ${resolvedFlagsHtml || ''}
+          ${notesHtml}
+        </div>
+      `;
+    } else {
+      block1 = `
+        <div class="el-block">
+          <div class="el-block-header">Resolved by Agent</div>
+          <p class="preview-placeholder">Select profile and adjust parameters for preview</p>
+        </div>
+      `;
+    }
+    
+    // === Block 2: Fixed CLI Flags (from template) ===
+    let block2 = '';
+    if (template?.cli_flags?.length) {
+      const flagsHtml = template.cli_flags.map(f =>
+        `<div class="el-flag"><code>${this.escapeHtml(f)}</code></div>`
+      ).join('');
+      
+      block2 = `
+        <div class="el-block">
+          <div class="el-block-header">Fixed CLI Flags <span class="el-source">(from runtime_specs.v0.json)</span></div>
+          ${flagsHtml}
+        </div>
+      `;
+    }
+    
+    // === Block 3: Container context (from template) ===
+    let block3 = '';
+    const hasDockerContent = template?.docker_flags?.length || template?.docker_env?.length || template?.docker_volumes?.length;
+    if (hasDockerContent) {
+      let dockerSections = '';
+      
+      if (template.docker_flags?.length) {
+        dockerSections += `<div class="el-subsection"><span class="el-label">Docker Flags:</span></div>`;
+        template.docker_flags.forEach(f => {
+          dockerSections += `<div class="el-flag"><code>${this.escapeHtml(f)}</code></div>`;
         });
       }
       
-      return `
-        <details class="effective-launch resolved" open>
-          <summary>Effective Launch ${previewBadge} ${runningBadge}</summary>
-          <div class="effective-launch-content">
-            <div class="el-section"><span class="el-label">Resolved Parameters:</span></div>
-            ${paramRows}
-            <div class="el-section"><span class="el-label">CLI Flags:</span></div>
-            ${resolvedFlagsHtml || '<div class="el-note">No variable flags</div>'}
-            ${notesHtml ? `<div class="el-section"><span class="el-label">Notes:</span></div>${notesHtml}` : ''}
-            ${templateFlagsHtml}
-          </div>
-        </details>
+      if (template.docker_env?.length) {
+        dockerSections += `<div class="el-subsection"><span class="el-label">Environment:</span></div>`;
+        template.docker_env.forEach(e => {
+          dockerSections += `<div class="el-flag"><code>${this.escapeHtml(e)}</code></div>`;
+        });
+      }
+      
+      if (template.docker_volumes?.length) {
+        dockerSections += `<div class="el-subsection"><span class="el-label">Volumes:</span></div>`;
+        template.docker_volumes.forEach(v => {
+          dockerSections += `<div class="el-flag"><code>${this.escapeHtml(v)}</code></div>`;
+        });
+      }
+      
+      block3 = `
+        <div class="el-block">
+          <div class="el-block-header">Container context <span class="el-source">(from runtime_specs.v0.json)</span></div>
+          ${dockerSections}
+        </div>
       `;
-    }
-    
-    // No resolved data: show template info (collapsed)
-    if (!template) {
-      return `
-        <details class="effective-launch">
-          <summary>Effective Launch ${runningBadge}</summary>
-          <div class="effective-launch-content">
-            <p class="preview-placeholder">Preview not computed - select profile and adjust parameters</p>
-          </div>
-        </details>
-      `;
-    }
-    
-    // Static template fallback
-    const sections = [];
-    sections.push(`<div class="el-row"><span class="el-label">Runtime:</span> ${this.escapeHtml(runtime.label)}</div>`);
-    sections.push(`<div class="el-row"><span class="el-label">Executable:</span> <code>${this.escapeHtml(template.executable)}</code></div>`);
-    
-    if (template.environment?.length) {
-      sections.push(`<div class="el-section"><span class="el-label">Environment:</span></div>`);
-      template.environment.forEach(env => {
-        sections.push(`<div class="el-flag"><code>${this.escapeHtml(env)}</code></div>`);
-      });
-    }
-    
-    if (template.cli_flags?.length) {
-      sections.push(`<div class="el-section"><span class="el-label">CLI Flags (template):</span></div>`);
-      template.cli_flags.forEach(flag => {
-        sections.push(`<div class="el-flag"><code>${this.escapeHtml(flag)}</code></div>`);
-      });
-    }
-    
-    if (template.docker_flags?.length) {
-      sections.push(`<div class="el-section"><span class="el-label">Docker Flags:</span></div>`);
-      template.docker_flags.forEach(flag => {
-        sections.push(`<div class="el-flag"><code>${this.escapeHtml(flag)}</code></div>`);
-      });
-    }
-    
-    if (template.notes?.length) {
-      sections.push(`<div class="el-section"><span class="el-label">Notes:</span></div>`);
-      template.notes.forEach(note => {
-        sections.push(`<div class="el-note">${this.escapeHtml(note)}</div>`);
-      });
     }
     
     return `
-      <details class="effective-launch">
-        <summary>Effective Launch (template) ${runningBadge}</summary>
+      <details class="effective-launch${previewOk ? ' resolved' : ''}" open>
+        <summary>Effective Launch ${previewBadge} ${runningBadge}</summary>
         <div class="effective-launch-content">
-          ${sections.join('\n          ')}
+          ${block1}
+          ${block2}
+          ${block3}
         </div>
       </details>
     `;
@@ -570,7 +532,7 @@ class RuntimeLaunchPanel {
     const reqVal = requested[key];
     const effVal = effective[key];
     
-    // No request means mode default was used
+    // No request means spec default was used
     if (reqVal === undefined || reqVal === null) {
       return `<div class="el-row"><span class="el-key">${key}:</span> <strong>${effVal}</strong> <span class="el-default">(default)</span></div>`;
     }
@@ -638,13 +600,6 @@ class RuntimeLaunchPanel {
   // === C3-3: Override Handlers ===
   
   attachOverrideHandlers() {
-    // Mode dropdown (vLLM only)
-    const modeSelect = document.getElementById('kv-mode-vllm');
-    if (modeSelect) {
-      this.boundModeChangeHandler = (e) => this.handleModeChange('vllm', e.target.value);
-      modeSelect.addEventListener('change', this.boundModeChangeHandler);
-    }
-    
     // Low-Level Parameter inputs (vLLM only)
     const paramIds = ['gpu_memory_utilization', 'kv_cache_dtype', 'max_model_len'];
     for (const paramId of paramIds) {
@@ -661,11 +616,6 @@ class RuntimeLaunchPanel {
   }
   
   removeOverrideHandlers() {
-    const modeSelect = document.getElementById('kv-mode-vllm');
-    if (modeSelect && this.boundModeChangeHandler) {
-      modeSelect.removeEventListener('change', this.boundModeChangeHandler);
-    }
-    
     const paramIds = ['gpu_memory_utilization', 'kv_cache_dtype', 'max_model_len'];
     for (const paramId of paramIds) {
       const input = document.getElementById(`vllm-${paramId}`);
@@ -675,15 +625,7 @@ class RuntimeLaunchPanel {
       }
     }
     
-    this.boundModeChangeHandler = null;
     this.boundLowLevelHandlers = {};
-  }
-  
-  handleModeChange(runtimeId, mode) {
-    console.log(`[RuntimeLaunchPanel] Mode changed for ${runtimeId}:`, mode);
-    this.overrideState[runtimeId].mode = mode;
-    // Unified debounce (300ms) for all changes
-    this.triggerResolvePreview(runtimeId, 300);
   }
   
   handleLowLevelChange(runtimeId, paramId, target) {
@@ -749,9 +691,9 @@ class RuntimeLaunchPanel {
     try {
       const overrides = this.getApiOverrides(runtimeId);
       
-      console.log(`[RuntimeLaunchPanel] Resolve preview: profile=${profileId}, mode=${state.mode}, overrides=`, overrides);
+      console.log(`[RuntimeLaunchPanel] Resolve preview: profile=${profileId}, overrides=`, overrides);
       
-      const result = await this.heavyClient.resolvePreview(profileId, state.mode, overrides);
+      const result = await this.heavyClient.resolvePreview(profileId, overrides);
       state.lastResolved = result;
       
       // C3-3: Cache ui_schema separately for degraded fallback
@@ -876,7 +818,6 @@ class RuntimeLaunchPanel {
       return;
     }
     
-    const mode = state?.mode || 'auto';
     const overrides = this.getApiOverrides(runtimeId);
     const hasOverrides = Object.keys(overrides).length > 0;
     
@@ -886,14 +827,14 @@ class RuntimeLaunchPanel {
       return;
     }
     
-    console.log(`[RuntimeLaunchPanel] Starting ${runtimeId}:`, profileId, 'mode:', mode, 'overrides:', overrides);
+    console.log(`[RuntimeLaunchPanel] Starting ${runtimeId}:`, profileId, 'overrides:', overrides);
     
     try {
       this.pendingRuntime = runtimeId;
       this.runtimeStates[runtimeId] = { state: 'STARTING', profile: profileId };
       this.updateUI();
       
-      await this.heavyClient.load(profileId, mode, hasOverrides ? overrides : null);
+      await this.heavyClient.load(profileId, hasOverrides ? overrides : null);
       
       if (state?.lastResolved?.agent_down) {
         this.showFeedback(runtimeId, 'info', 'Started with safe defaults (agent unavailable)');
