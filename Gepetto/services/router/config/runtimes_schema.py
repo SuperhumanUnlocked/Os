@@ -201,7 +201,6 @@ class HeavyProfilesResponse(BaseModel):
 class HeavyLoadRequest(BaseModel):
     """Request model for POST /api/heavy/load."""
     profile_id: str = Field(..., description="Profile ID to load")
-    mode: str = Field(default="auto", description="Launch mode: auto, memory_saver, max_context, safe")
     overrides: dict = Field(default_factory=dict, description="Parameter overrides (e.g., kv_cache_budget)")
 
 

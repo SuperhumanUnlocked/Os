@@ -219,7 +219,6 @@ class RuntimeManager:
     async def resolve_via_agent(
         self,
         profile_id: str,
-        mode: str,
         overrides: dict
     ) -> AgentResolveResult:
         """
@@ -232,7 +231,6 @@ class RuntimeManager:
         
         Args:
             profile_id: Profile to resolve
-            mode: Launch mode (auto, memory_saver, max_context, safe)
             overrides: Parameter overrides (e.g., {"kv_cache_budget": 0.85})
         
         Returns:
@@ -246,7 +244,6 @@ class RuntimeManager:
                     f"{agent_url}/resolve",
                     json={
                         "profile_id": profile_id,
-                        "mode": mode,
                         "overrides": overrides
                     }
                 )
@@ -380,7 +377,6 @@ class RuntimeManager:
     async def load_profile(
         self,
         profile_id: str,
-        mode: str = "auto",
         overrides: dict = None
     ) -> None:
         """
@@ -401,7 +397,6 @@ class RuntimeManager:
         
         Args:
             profile_id: ID of profile to load
-            mode: Launch mode (auto, memory_saver, max_context, safe)
             overrides: Parameter overrides (e.g., {"kv_cache_budget": 0.85})
         
         Note:
@@ -418,7 +413,7 @@ class RuntimeManager:
         async with self._operation_lock:
             try:
                 # === C3-2: Resolve via Spark-Agent ===
-                result = await self.resolve_via_agent(profile_id, mode, overrides)
+                result = await self.resolve_via_agent(profile_id, overrides)
                 
                 # Fallback Rules
                 if result.agent_down:

@@ -1,32 +1,5 @@
 {
-  "version": "0.6.0",
-  "kv_cache_modes": [
-    {
-      "id": "auto",
-      "label": "Auto",
-      "description": "Balanced default for most use cases",
-      "risk": "low"
-    },
-    {
-      "id": "memory_saver",
-      "label": "Memory Saver",
-      "description": "For 70B+ models or tight VRAM",
-      "risk": "low"
-    },
-    {
-      "id": "max_context",
-      "label": "Max Context",
-      "description": "For RAG, long documents (16k+)",
-      "risk": "medium",
-      "warning": "Increased VRAM usage, longer load time"
-    },
-    {
-      "id": "safe",
-      "label": "Safe",
-      "description": "Stability over performance",
-      "risk": "low"
-    }
-  ],
+  "version": "0.8.0",
   "runtime_templates": {
     "ollama_native": {
       "runtime": "ollama",
@@ -47,7 +20,9 @@
       "executable": "vllm serve",
       "cli_flags": [
         "--quantization modelopt",
-        "--trust-remote-code"
+        "--dtype bfloat16",
+        "--trust-remote-code",
+        "--host 0.0.0.0"
       ],
       "docker_flags": [
         "--gpus all",
@@ -56,9 +31,16 @@
         "--ulimit stack=67108864",
         "--network host"
       ],
+      "docker_env": [
+        "HF_TOKEN=${HF_TOKEN}"
+      ],
+      "docker_volumes": [
+        "/home/gepetto/trtllm/hf-cache:/root/.cache/huggingface"
+      ],
       "notes": [
         "NVFP4 enabled via modelopt",
-        "Template enforced, not user-editable"
+        "Port varies per profile (see Agent response)",
+        "Fixed flags must match profile scripts in spark/profiles/"
       ]
     },
     "tensorrt_nvidia_playbook": {
@@ -87,7 +69,6 @@
       "id": "ollama",
       "label": "Ollama",
       "description": "Always-on local inference",
-      "has_kv_mode": false,
       "template": "ollama_native",
       "info_text": "Ollama manages memory internally. No configuration needed.",
       "groups": []
@@ -96,9 +77,7 @@
       "id": "vllm",
       "label": "vLLM",
       "description": "High-throughput inference server",
-      "has_kv_mode": true,
       "template": "vllm_nvidia_playbook",
-      "default_mode": "auto",
       "groups": [
         {
           "id": "low_level",
@@ -149,15 +128,12 @@
       "id": "tensorrt",
       "label": "TensorRT-LLM",
       "description": "NVIDIA optimized inference",
-      "has_kv_mode": true,
       "template": "tensorrt_nvidia_playbook",
-      "default_mode": "auto",
       "groups": [
         {
           "id": "low_level",
-          "label": "Low-Level Parameters (managed by Mode)",
+          "label": "Low-Level Parameters",
           "collapsed": true,
-          "managed_by_mode": true,
           "params": [
             {
               "id": "free_gpu_memory_fraction",
@@ -171,7 +147,7 @@
               "tooltip": {
                 "what": "GPU memory reserved for KV cache.",
                 "tradeoff": "Higher = more cache, model may not fit.",
-                "when": "Controlled by KV Cache Mode."
+                "when": "Maps to TRT --free_gpu_memory_fraction"
               }
             },
             {
@@ -184,7 +160,7 @@
               "tooltip": {
                 "what": "Data type for KV cache storage.",
                 "tradeoff": "fp8 = less memory, fp16 = more precision.",
-                "when": "Controlled by KV Cache Mode."
+                "when": "Maps to TRT kv_cache config"
               }
             },
             {
@@ -199,7 +175,7 @@
               "tooltip": {
                 "what": "Maximum context length.",
                 "tradeoff": "Scales KV cache memory.",
-                "when": "Controlled by KV Cache Mode."
+                "when": "Maps to TRT --max_seq_len"
               }
             },
             {
@@ -211,7 +187,7 @@
               "tooltip": {
                 "what": "Disables parallel decode/prefill.",
                 "tradeoff": "Slower but more stable.",
-                "when": "Enabled in Safe mode."
+                "when": "Maps to TRT --disable_overlap_scheduler"
               }
             }
           ]

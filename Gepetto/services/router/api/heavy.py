@@ -159,7 +159,6 @@ async def load_profile(request: HeavyLoadRequest):
     task = asyncio.create_task(
         manager.load_profile(
             profile_id=request.profile_id,
-            mode=request.mode,
             overrides=request.overrides
         )
     )
@@ -223,7 +222,6 @@ async def resolve_preview(request: HeavyLoadRequest):
     
     result = await manager.resolve_via_agent(
         profile_id=request.profile_id,
-        mode=request.mode,
         overrides=request.overrides
     )
     
