@@ -275,9 +275,19 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** Post-2.9.4G — Planning next phase  
-**Status:** 🟢 Between phases  
-**Objective:** Decide next priority (2.9.4H image testing or 2.9.5 Git Service)
+**Current Phase:** 2.9.6 — Refactoring Phase 2  
+**Status:** 🟡 Concepts approved, implementation pending  
+**Objective:** Structural refactoring across all three repos — no feature changes, no behavior changes
+
+### Phase 2.9.6 Sub-Phases
+
+| Sub-Phase | Concept | Scope | Status |
+|-----------|---------|-------|--------|
+| 2.9.6.1 | `workspace/2.9.6.1_UI_Refactoring.md` | JS comment cleanup, CSS split, JS split | ⬜ Next |
+| 2.9.6.2 | `workspace/2.9.6.2_Router_Refactoring.md` | Comment cleanup, runtime_manager.py split | ⬜ Waiting |
+| 2.9.6.3 | `workspace/2.9.6.3_Spark_Cleanup.md` | Dead file audit, legacy removal | ⬜ Waiting |
+
+Execution order: numerisch (2.9.6.1 → 2.9.6.2 → 2.9.6.3). All sub-phases are independent.
 
 ### Last Completed
 
@@ -290,10 +300,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ### Blockers
 
 None currently.
-
-### Next Actions
-
-- TBD — next phase not yet decided
 
 ### Deferred / Backlog
 
