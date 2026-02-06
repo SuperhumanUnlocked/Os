@@ -381,6 +381,7 @@ async def chat(request: HeavyChatRequest):
     
     # 2.9.4G: Context truncation
     effective_max_seq = manager.get_effective_max_seq_len() or profile.max_seq_len
+    logger.debug(f"Truncation budget: effective_max_seq={effective_max_seq}, max_tokens={request.max_tokens}")
     truncated_messages, dropped_count = _truncate_messages(
         messages=request.messages,
         max_seq_len=effective_max_seq,

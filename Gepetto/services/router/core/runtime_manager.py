@@ -462,10 +462,13 @@ class RuntimeManager:
                     exec_config = payload["effective_launch"]["exec"]
                     
                     # 2.9.4G: Cache effective max_seq_len from resolve result
-                    eff_params = payload.get("effective_launch", {}).get("preview", {}).get("effective_params", {})
-                    if "max_seq_len" in eff_params:
-                        self._effective_max_seq_len = eff_params["max_seq_len"]
+                    # Agent returns canonical key "max_context" under preview.effective
+                    eff_params = payload.get("effective_launch", {}).get("preview", {}).get("effective", {})
+                    if "max_context" in eff_params:
+                        self._effective_max_seq_len = int(eff_params["max_context"])
                         logger.info(f"Cached effective max_seq_len={self._effective_max_seq_len} from agent resolve")
+                    else:
+                        logger.warning(f"No max_context in agent resolve — falling back to YAML default")
                 
                 # Auto-cleanup from ERROR or stop different active profile
                 if self._active_profile:
