@@ -1002,6 +1002,17 @@ class RuntimeLaunchPanel {
           last_error: status.last_error || null
         };
         
+        // 2.9.4G: Sync dropdown selection to active profile after refresh
+        if (profileId && this.selectedProfiles[runtime] !== profileId) {
+          console.log(`[RuntimeLaunchPanel] Syncing dropdown: ${runtime} → ${profileId}`);
+          this.selectedProfiles[runtime] = profileId;
+          const selector = document.getElementById(`profile-select-${runtime}`);
+          if (selector) selector.value = profileId;
+          if (this.overrideState[runtime]) {
+            this.executeResolvePreview(runtime);
+          }
+        }
+        
         const other = runtime === 'tensorrt' ? 'vllm' : 'tensorrt';
         if (this.runtimeStates[other].state !== 'OFF') {
           this.runtimeStates[other] = { state: 'OFF', profile: null, healthChecks: null };
