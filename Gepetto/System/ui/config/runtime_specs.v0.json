@@ -137,13 +137,13 @@
           "params": [
             {
               "id": "free_gpu_memory_fraction",
-              "label": "KV Cache Memory Fraction",
+              "label": "KV Cache Budget",
               "type": "select",
-              "options": [0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50],
+              "options": [0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.60, 0.70, 0.80, 0.85, 0.90],
               "default": 0.15,
               "tooltip": {
-                "what": "GPU memory reserved for KV cache.",
-                "tradeoff": "Higher = more cache, but OOM risk. Max 0.50 for TRT.",
+                "what": "Fraction of free GPU memory for KV cache (after model load).",
+                "tradeoff": "Higher = more context capacity, but OOM risk. Agent will clamp if too high for profile.",
                 "when": "Maps to TRT --free_gpu_memory_fraction"
               }
             },
@@ -162,15 +162,13 @@
             },
             {
               "id": "max_seq_len",
-              "label": "Max Sequence Length",
-              "type": "number",
+              "label": "Max Context",
+              "type": "select",
+              "options": [2048, 4096, 8192, 16384],
               "default": 4096,
-              "min": 512,
-              "max": 16384,
-              "step": 512,
               "tooltip": {
-                "what": "Maximum context length.",
-                "tradeoff": "Scales KV cache memory.",
+                "what": "Maximum input+output token length.",
+                "tradeoff": "Higher = more memory per request. Scales KV cache.",
                 "when": "Maps to TRT --max_seq_len"
               }
             },
