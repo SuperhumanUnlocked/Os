@@ -156,15 +156,7 @@ Topic B
 
 ## 11. Handoff Information
 
-{In case of chat interruption — everything a new Claude session needs to continue.}
-
-### Repos & Paths
-
-| Repo | Path | Remote | Branch |
-|------|------|--------|--------|
-| Spark Deployment | `D:\ai\spark` | `gepetto-spark` | `main` |
-| Windows Dev | `D:\ai\Gepetto` | own repo | `master` |
-| Architecture | `D:\ai` | `origin/master` | `master` |
+**General orientation:** See `workspace/Master.md` (Repos, Git Workflow, Golden Paths)
 
 ### Key Files for This Concept
 
@@ -177,31 +169,4 @@ Topic B
 - `{path}` — {why relevant}
 
 **Context:**
-- Status: `D:\ai\workspace\Status.md`
 - This Concept: `D:\ai\workspace/{concept filename}.md`
-
-### Git Workflow
-
-```powershell
-# Windows: Gepetto Repo
-cd D:\ai\Gepetto && git add <files> && git commit -m "message" && git push origin master
-
-# Windows: Spark Repo
-cd D:\ai\spark && git add <files> && git commit --no-verify -m "message" && git push origin main
-
-# Spark: Pull + Deploy
-cd ~/gepetto-spark && git pull origin main
-
-# Spark: Install profiles (if profile scripts changed)
-bash profiles/install_profiles.sh
-```
-
-### Verification After Deploy
-
-```bash
-# Check container image
-docker inspect --format '{{.Config.Image}}' {container_name}
-
-# Check run manifest
-cat /tmp/gepetto_run_{container_name}.json | python3 -m json.tool
-```

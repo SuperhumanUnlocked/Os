@@ -80,7 +80,7 @@ During execution, AI may fix syntax and mechanical errors independently. **Any c
 
 - Format: `type(scope): description` (Conventional Commits)
 - Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`
-- Spark commits: `--no-verify` (manual governance replaces hooks)
+- All commits: `--no-verify` (manual governance replaces pre-commit hooks)
 - Tags: Semantic versioning per phase (e.g., `v2.9.4f`)
 
 ### Refactor Rule
