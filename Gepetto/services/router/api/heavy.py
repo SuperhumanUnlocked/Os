@@ -49,6 +49,106 @@ from ..core.runtime_manager import RuntimeManager
 
 logger = logging.getLogger(__name__)
 
+
+# =============================================================================
+# Context Truncation (2.9.4G)
+# =============================================================================
+
+# Safety margin in tokens — reserved for framing overhead, special tokens, etc.
+_TRUNCATION_SAFETY_MARGIN = 256
+
+
+def _estimate_tokens(content) -> int:
+    """
+    Conservative token estimate: ~4 chars per token.
+    
+    Handles None, empty strings, non-string content (tool messages, dicts).
+    """
+    return len(str(content or "")) // 4
+
+
+def _truncate_messages(
+    messages: list[dict],
+    max_seq_len: int,
+    max_tokens: int,
+) -> tuple[list[dict], int]:
+    """
+    Truncate message history to fit within context window.
+    
+    Algorithm:
+    1. System message (role="system") is ALWAYS kept
+    2. Last message (current user input) is ALWAYS kept
+    3. Remaining messages are added from newest to oldest until budget exhausted
+    4. Dropped messages are counted for UI warning
+    
+    Args:
+        messages: Full chat history
+        max_seq_len: Effective context window size in tokens
+        max_tokens: Completion reserve (tokens reserved for generation)
+    
+    Returns:
+        (truncated_messages, dropped_count)
+    """
+    if not messages:
+        return messages, 0
+    
+    budget = max_seq_len - max_tokens - _TRUNCATION_SAFETY_MARGIN
+    if budget <= 0:
+        # Degenerate case: just keep last message
+        return [messages[-1]], max(0, len(messages) - 1)
+    
+    # Separate system message, last message, and middle messages
+    system_msgs = []
+    middle_msgs = []
+    last_msg = messages[-1] if messages else None
+    
+    for i, msg in enumerate(messages):
+        if i == len(messages) - 1:
+            continue  # last message handled separately
+        if msg.get("role") == "system":
+            system_msgs.append(msg)
+        else:
+            middle_msgs.append(msg)
+    
+    # Calculate mandatory token costs
+    used = 0
+    for msg in system_msgs:
+        used += _estimate_tokens(msg.get("content"))
+    if last_msg:
+        used += _estimate_tokens(last_msg.get("content"))
+    
+    # If mandatory messages already exceed budget, return them anyway
+    # (the LLM will likely error, but at least we tried)
+    if used >= budget:
+        result = system_msgs + ([last_msg] if last_msg else [])
+        return result, len(middle_msgs)
+    
+    # Fill from newest to oldest
+    remaining_budget = budget - used
+    kept_middle = []
+    
+    for msg in reversed(middle_msgs):
+        cost = _estimate_tokens(msg.get("content"))
+        if cost <= remaining_budget:
+            kept_middle.append(msg)
+            remaining_budget -= cost
+        else:
+            break  # Stop at first message that doesn't fit
+    
+    # Reverse to restore chronological order
+    kept_middle.reverse()
+    
+    dropped = len(middle_msgs) - len(kept_middle)
+    result = system_msgs + kept_middle + ([last_msg] if last_msg else [])
+    
+    if dropped > 0:
+        logger.info(
+            f"Context truncation: {len(messages)} → {len(result)} messages "
+            f"({dropped} dropped, budget={budget} tokens)"
+        )
+    
+    return result, dropped
+
 # Router instance - will be configured with RuntimeManager via set_runtime_manager()
 router = APIRouter(prefix="/api/heavy", tags=["heavy"])
 
@@ -279,6 +379,14 @@ async def chat(request: HeavyChatRequest):
             }
         )
     
+    # 2.9.4G: Context truncation
+    effective_max_seq = manager.get_effective_max_seq_len() or profile.max_seq_len
+    truncated_messages, dropped_count = _truncate_messages(
+        messages=request.messages,
+        max_seq_len=effective_max_seq,
+        max_tokens=request.max_tokens,
+    )
+    
     # Proxy to upstream
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
@@ -286,7 +394,7 @@ async def chat(request: HeavyChatRequest):
                 f"{profile.endpoint}/v1/chat/completions",
                 json={
                     "model": profile.model_name,
-                    "messages": request.messages,
+                    "messages": truncated_messages,
                     "temperature": request.temperature,
                     "max_tokens": request.max_tokens
                 }
@@ -318,7 +426,9 @@ async def chat(request: HeavyChatRequest):
                 "prompt": data.get("usage", {}).get("prompt_tokens", 0),
                 "completion": data.get("usage", {}).get("completion_tokens", 0),
                 "total": data.get("usage", {}).get("total_tokens", 0)
-            }
+            },
+            context_trimmed=dropped_count > 0,
+            messages_dropped=dropped_count,
         )
     
     except httpx.TimeoutException:

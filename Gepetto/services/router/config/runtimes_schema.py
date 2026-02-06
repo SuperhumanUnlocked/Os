@@ -137,6 +137,7 @@ class ProfileConfig(BaseModel):
     container_name: str = Field(..., description="Docker container name")
     start_script: str = Field(..., description="Start script filename")
     stop_script: str = Field(..., description="Stop script filename")
+    max_seq_len: int = Field(default=8192, description="Max sequence length (context window) for truncation budget")
     warmup: WarmupConfig = Field(default_factory=WarmupConfig, description="Warmup settings")
     capabilities: CapabilitiesConfig = Field(default_factory=CapabilitiesConfig, description="Capability flags")
 
@@ -229,3 +230,5 @@ class HeavyChatResponse(BaseModel):
     content: str
     model: str
     tokens: dict
+    context_trimmed: bool = Field(default=False, description="True if messages were dropped to fit context window")
+    messages_dropped: int = Field(default=0, description="Number of messages dropped by truncation")

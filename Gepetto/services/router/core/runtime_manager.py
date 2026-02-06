@@ -125,6 +125,9 @@ class RuntimeManager:
         # C3-2: Warnings from last resolve
         self._warnings: list[dict] = []
         
+        # 2.9.4G: Effective max_seq_len (override-aware, cached after load)
+        self._effective_max_seq_len: Optional[int] = None
+        
         logger.info("RuntimeManager initialized")
     
     # =========================================================================
@@ -211,6 +214,19 @@ class RuntimeManager:
     def get_profiles(self) -> list[ProfileConfig]:
         """Return all configured profiles."""
         return self.config.runtimes.heavy.profiles
+    
+    def get_effective_max_seq_len(self) -> Optional[int]:
+        """
+        Return effective max_seq_len for truncation budget.
+        
+        Priority: Override from last agent resolve > YAML profile default.
+        Returns None if no profile is active.
+        
+        Added in 2.9.4G for context truncation.
+        """
+        if not self._active_profile:
+            return None
+        return self._effective_max_seq_len or self._active_profile.max_seq_len
     
     # =========================================================================
     # C3-2: Spark-Agent Integration
@@ -444,6 +460,12 @@ class RuntimeManager:
                     # Store warnings for UI
                     self._warnings = payload.get("warnings", [])
                     exec_config = payload["effective_launch"]["exec"]
+                    
+                    # 2.9.4G: Cache effective max_seq_len from resolve result
+                    eff_params = payload.get("effective_launch", {}).get("preview", {}).get("effective_params", {})
+                    if "max_seq_len" in eff_params:
+                        self._effective_max_seq_len = eff_params["max_seq_len"]
+                        logger.info(f"Cached effective max_seq_len={self._effective_max_seq_len} from agent resolve")
                 
                 # Auto-cleanup from ERROR or stop different active profile
                 if self._active_profile:
@@ -825,6 +847,7 @@ class RuntimeManager:
         self._cancel_requested = False
         self._health_attempted = 0
         self._health_max = 0
+        self._effective_max_seq_len = None  # 2.9.4G: Clear on stop
         self._set_state(HeavyState.STOPPED)
 
 

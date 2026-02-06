@@ -91,6 +91,7 @@ runtimes:
         container_name: "vllm_qwen8b"
         start_script: "vllm_qwen8b_start.sh"
         stop_script: "vllm_stop.sh"
+        max_seq_len: 16384
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -110,6 +111,7 @@ runtimes:
         container_name: "vllm_llama8b"
         start_script: "vllm_llama8b_start.sh"
         stop_script: "vllm_stop.sh"
+        max_seq_len: 16384
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -130,6 +132,7 @@ runtimes:
         container_name: "vllm_qwen32b"
         start_script: "vllm_qwen32b_start.sh"
         stop_script: "vllm_stop.sh"
+        max_seq_len: 8192
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -150,6 +153,7 @@ runtimes:
         container_name: "vllm_phi4"
         start_script: "vllm_phi4_start.sh"
         stop_script: "vllm_stop.sh"
+        max_seq_len: 16384
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -169,6 +173,7 @@ runtimes:
         container_name: "vllm_gptoss20b"
         start_script: "vllm_gptoss20b_start.sh"
         stop_script: "vllm_stop.sh"
+        max_seq_len: 8192
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -189,6 +194,7 @@ runtimes:
         container_name: "vllm_llama70b"
         start_script: "vllm_llama70b_start.sh"
         stop_script: "vllm_stop.sh"
+        max_seq_len: 8192
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -208,6 +214,7 @@ runtimes:
         container_name: "vllm_gptoss120b"
         start_script: "vllm_gptoss120b_start.sh"
         stop_script: "vllm_stop.sh"
+        max_seq_len: 8192
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -230,6 +237,7 @@ runtimes:
         container_name: "trt_qwen30b"
         start_script: "trt_qwen30b_start.sh"
         stop_script: "trt_stop.sh"
+        max_seq_len: 8192
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -250,6 +258,7 @@ runtimes:
         container_name: "trt_qwen32b"
         start_script: "trt_qwen32b_start.sh"
         stop_script: "trt_stop.sh"
+        max_seq_len: 8192
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -270,6 +279,7 @@ runtimes:
         container_name: "trt_phi4"
         start_script: "trt_phi4_start.sh"
         stop_script: "trt_stop.sh"
+        max_seq_len: 16384
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -290,6 +300,7 @@ runtimes:
         container_name: "trt_llama70b"
         start_script: "trt_llama70b_start.sh"
         stop_script: "trt_stop.sh"
+        max_seq_len: 8192
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -310,6 +321,7 @@ runtimes:
         container_name: "trt_gptoss120b"
         start_script: "trt_gptoss120b_start.sh"
         stop_script: "trt_stop.sh"
+        max_seq_len: 8192
         warmup:
           prompt: "Hi"
           max_tokens: 16
@@ -330,6 +342,7 @@ runtimes:
         container_name: "trt_llama4scout"
         start_script: "trt_llama4scout_start.sh"
         stop_script: "trt_stop.sh"
+        max_seq_len: 8192
         warmup:
           prompt: "Hi"
           max_tokens: 16
