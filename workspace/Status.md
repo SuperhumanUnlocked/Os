@@ -1,8 +1,8 @@
 # Gepetto OS — Status Overview
 
-**Version:** v4.57.0  
-**Date:** 2026-02-05  
-**Focus:** Phase 2.9.4E ✅ **COMPLETE** - vLLM Container Upgrade + Script Harmonization
+**Version:** v4.58.0  
+**Date:** 2026-02-06  
+**Focus:** Phase 2.9.4F ✅ **COMPLETE** - TensorRT Script Harmonization
 
 ---
 
@@ -279,6 +279,20 @@ Gepetto OS besteht aus vier Schichten:
 ---
 
 ## 9. Recent Activity
+
+**2026-02-06 — Phase 2.9.4F TensorRT Script Harmonization COMPLETE:**
+- **Tag:** `v2.9.4f`
+- **Script-Harmonisierung:** Alle 6 TRT-Scripts auf C3-3b Master-Pattern (argv, Run Manifest, kein `--rm`, Drift Guard)
+- **Agent-Specs:** 6 TRT Specs erstellt unter `spark/agent/specs/trt_*.yaml`
+- **Agent-Fix:** Generic argv builder + runtime normalization (trt→tensorrt)
+- **runtimes.yaml:** +2 Profile (trt-gptoss120b war fehlend, trt-llama4scout neu)
+- **runtime_specs.v0.json:** TRT-Defaults korrigiert (free_gpu_memory_fraction 0.9→0.15, max_batch_size 64→1)
+- **Warmup-Fix:** `reasoning_content: ""` (leerer String) wird als Success gewertet (betraf GPT-OSS 120B, Scout)
+- **max_context:** Default von 4096→8192 für alle TRT-Profile außer Phi-4 (hatte schon 8192)
+- **Smoke Tests:** 6/6 starten, 5/6 chatten (Llama 70B: Chat-Historie > 4096 bei altem Default)
+- **Neues Profil:** trt_llama4scout (Llama-4 Scout 17B×16E MoE, ~71 GB VRAM)
+- **Offener Punkt:** Context Truncation für lange Chat-Historien (eigenes WP)
+- **Dateien:** 6 Shell-Scripts, 6 YAML-Specs, resolver.py, runtime_manager.py, runtimes.yaml, runtime_specs.v0.json
 
 **2026-02-05 — Phase 2.9.4E vLLM Container Upgrade + Script Harmonization COMPLETE:**
 - **Tag:** `v2.9.4e`
