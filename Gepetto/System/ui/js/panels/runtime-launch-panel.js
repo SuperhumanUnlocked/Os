@@ -3,6 +3,7 @@
 // Phase 2.9.4A: UI Shell
 // Phase 2.9.4B: Start/Stop Mechanics (vLLM, TensorRT only)
 // Phase 2.9.4C3-3: Override Controls (Low-Level Parameters, Live Preview)
+// Phase 2.9.4G: TRT Override Enablement — overrideState.tensorrt, TRT handlers
 // Phase 2.9.5: UI-Entrümpelung — Mode removed, Effective Launch 3-Block
 //
 // Design Philosophy:
@@ -13,7 +14,7 @@
 // - Low-Level Parameters are the 3 tuning knobs (defaults from Agent spec)
 // - UI uses canonical names: kv_cache_budget, max_context, kv_cache_dtype
 //
-// Version: 3.0.0 - Phase 2.9.5: Mode removed, Effective Launch 3-Block
+// Version: 3.1.0 - Phase 2.9.4G: TRT Override Enablement
 
 class RuntimeLaunchPanel {
   constructor() {
@@ -47,14 +48,23 @@ class RuntimeLaunchPanel {
     // C3-3b: Poll-based retry for dropdown refresh after ERROR
     this._errorRefreshRetries = { vllm: 0, tensorrt: 0 };
     
-    // C3-3: Override state per runtime (vLLM only for now)
-    // These map to the 3 tuning knobs in Low-Level Parameters
+    // C3-3: Override state per runtime (vLLM + TensorRT)
+    // These map to the tuning knobs in Low-Level Parameters
     this.overrideState = {
       vllm: {
         // The 3 tuning knobs (null = use spec default)
         kv_cache_budget: null,      // maps to gpu_memory_utilization in UI
         kv_cache_dtype: null,       // maps to kv_cache_dtype
         max_context: null,          // maps to max_model_len
+        // Preview state
+        lastResolved: null,
+        resolving: false
+      },
+      tensorrt: {
+        // TRT tuning knobs (null = use spec default)
+        kv_cache_budget: null,      // maps to free_gpu_memory_fraction in UI
+        max_context: null,          // maps to max_seq_len
+        batch_size: null,           // maps to max_batch_size (TRT-only)
         // Preview state
         lastResolved: null,
         resolving: false
@@ -101,9 +111,11 @@ class RuntimeLaunchPanel {
     this.attachOverrideHandlers();
     this.startPolling();
     
-    // C3-3: Trigger initial preview for vLLM if profile selected
-    if (this.selectedProfiles.vllm) {
-      this.executeResolvePreview('vllm');
+    // C3-3/2.9.4G: Trigger initial preview for runtimes with profiles selected
+    for (const rt of ['vllm', 'tensorrt']) {
+      if (this.selectedProfiles[rt]) {
+        this.executeResolvePreview(rt);
+      }
     }
   }
 
@@ -296,8 +308,9 @@ class RuntimeLaunchPanel {
   renderParam(param, runtimeId) {
     const inputId = `${runtimeId}-${param.id}`;
     
-    // C3-3: Enable for vLLM, get current value from overrideState or resolved or default
-    const isVllm = runtimeId === 'vllm';
+    // C3-3/2.9.4G: Enable for runtimes with overrideState (vLLM + TRT)
+    const hasOverrides = !!this.overrideState[runtimeId];
+    const isEditable = hasOverrides && !param.read_only;
     const overrideState = this.overrideState[runtimeId];
     
     // Map param.id to override state key
@@ -320,7 +333,7 @@ class RuntimeLaunchPanel {
           max="${param.max || ''}" 
           step="${param.step || 1}"
           data-param-id="${param.id}"
-          ${isVllm ? '' : 'disabled'}>`;
+          ${isEditable ? '' : 'disabled'}>`;
         break;
       case 'select': {
         // C3-3: Dynamic options from agent ui_schema, fallback to static JSON
@@ -332,14 +345,14 @@ class RuntimeLaunchPanel {
         const opts = dynOptions.map(o => 
           `<option value="${o}" ${String(o) === String(displayValue) ? 'selected' : ''}>${o}</option>`
         ).join('');
-        control = `<select id="${inputId}" data-param-id="${param.id}" ${isVllm ? '' : 'disabled'}>${opts}</select>`;
+        control = `<select id="${inputId}" data-param-id="${param.id}" ${isEditable ? '' : 'disabled'}>${opts}</select>`;
         break;
       }
       case 'checkbox':
         control = `<input type="checkbox" id="${inputId}" 
           ${displayValue ? 'checked' : ''} 
           data-param-id="${param.id}"
-          ${isVllm ? '' : 'disabled'}>`;
+          ${isEditable ? '' : 'disabled'}>`;
         break;
       default:
         control = `<span>${displayValue}</span>`;
@@ -361,22 +374,33 @@ class RuntimeLaunchPanel {
   // Map UI param IDs to internal override keys
   getOverrideKey(paramId) {
     const mapping = {
+      // vLLM param IDs
       'gpu_memory_utilization': 'kv_cache_budget',
       'kv_cache_dtype': 'kv_cache_dtype',
-      'max_model_len': 'max_context'
+      'max_model_len': 'max_context',
+      // TRT param IDs
+      'free_gpu_memory_fraction': 'kv_cache_budget',
+      'max_seq_len': 'max_context',
+      'max_batch_size': 'batch_size'
     };
     return mapping[paramId] || paramId;
   }
 
-  // Reverse mapping for API
+  // Reverse mapping for API (runtime-specific keys)
   getApiOverrides(runtimeId) {
     const state = this.overrideState[runtimeId];
     if (!state) return {};
     
     const overrides = {};
+    // Shared overrides
     if (state.kv_cache_budget !== null) overrides.kv_cache_budget = state.kv_cache_budget;
-    if (state.kv_cache_dtype !== null) overrides.kv_cache_dtype = state.kv_cache_dtype;
     if (state.max_context !== null) overrides.max_context = state.max_context;
+    // Runtime-specific overrides
+    if (runtimeId === 'vllm') {
+      if (state.kv_cache_dtype !== null) overrides.kv_cache_dtype = state.kv_cache_dtype;
+    } else if (runtimeId === 'tensorrt') {
+      if (state.batch_size !== null) overrides.batch_size = state.batch_size;
+    }
     return overrides;
   }
 
@@ -436,9 +460,11 @@ class RuntimeLaunchPanel {
       const requested = preview.requested || {};
       const effective = preview.effective;
       
-      const paramRows = this.renderParamDiff('kv_cache_budget', requested, effective)
-        + this.renderParamDiff('max_context', requested, effective)
-        + this.renderParamDiff('kv_cache_dtype', requested, effective);
+      // Runtime-specific param display
+      const paramKeys = runtime.id === 'tensorrt'
+        ? ['kv_cache_budget', 'max_context', 'batch_size']
+        : ['kv_cache_budget', 'max_context', 'kv_cache_dtype'];
+      const paramRows = paramKeys.map(k => this.renderParamDiff(k, requested, effective)).join('');
       
       const resolvedFlagsHtml = (preview.flags_human || []).map(f => 
         `<div class="el-flag"><code>${this.escapeHtml(f)}</code></div>`
@@ -600,28 +626,34 @@ class RuntimeLaunchPanel {
   // === C3-3: Override Handlers ===
   
   attachOverrideHandlers() {
-    // Low-Level Parameter inputs (vLLM only)
-    const paramIds = ['gpu_memory_utilization', 'kv_cache_dtype', 'max_model_len'];
-    for (const paramId of paramIds) {
-      const input = document.getElementById(`vllm-${paramId}`);
-      if (input) {
-        const handler = (e) => this.handleLowLevelChange('vllm', paramId, e.target);
-        this.boundLowLevelHandlers[paramId] = handler;
-        
-        // Use 'input' for number/text, 'change' for select
-        const eventType = input.tagName === 'SELECT' ? 'change' : 'input';
-        input.addEventListener(eventType, handler);
+    // Low-Level Parameter inputs per runtime
+    const runtimeParams = {
+      vllm: ['gpu_memory_utilization', 'kv_cache_dtype', 'max_model_len'],
+      tensorrt: ['free_gpu_memory_fraction', 'max_seq_len', 'max_batch_size']
+    };
+    
+    for (const [rt, paramIds] of Object.entries(runtimeParams)) {
+      for (const paramId of paramIds) {
+        const input = document.getElementById(`${rt}-${paramId}`);
+        if (input && !input.disabled) {
+          const handlerKey = `${rt}-${paramId}`;
+          const handler = (e) => this.handleLowLevelChange(rt, paramId, e.target);
+          this.boundLowLevelHandlers[handlerKey] = handler;
+          
+          // Use 'input' for number/text, 'change' for select
+          const eventType = input.tagName === 'SELECT' ? 'change' : 'input';
+          input.addEventListener(eventType, handler);
+        }
       }
     }
   }
   
   removeOverrideHandlers() {
-    const paramIds = ['gpu_memory_utilization', 'kv_cache_dtype', 'max_model_len'];
-    for (const paramId of paramIds) {
-      const input = document.getElementById(`vllm-${paramId}`);
-      if (input && this.boundLowLevelHandlers[paramId]) {
+    for (const [handlerKey, handler] of Object.entries(this.boundLowLevelHandlers)) {
+      const input = document.getElementById(handlerKey);
+      if (input && handler) {
         const eventType = input.tagName === 'SELECT' ? 'change' : 'input';
-        input.removeEventListener(eventType, this.boundLowLevelHandlers[paramId]);
+        input.removeEventListener(eventType, handler);
       }
     }
     
@@ -638,8 +670,8 @@ class RuntimeLaunchPanel {
       value = target.checked;
     } else {
       value = target.value || null;
-      // C3-3a: Parse numeric select values (budget and max_context are numeric dropdowns)
-      if ((overrideKey === 'max_context' || overrideKey === 'kv_cache_budget') && value !== null) {
+      // C3-3a/2.9.4G: Parse numeric select values
+      if (['max_context', 'kv_cache_budget', 'batch_size'].includes(overrideKey) && value !== null) {
         value = parseFloat(value);
       }
     }
@@ -656,8 +688,8 @@ class RuntimeLaunchPanel {
     this.selectedProfiles[runtimeId] = newValue;
     console.log(`[RuntimeLaunchPanel] Profile selected for ${runtimeId}:`, newValue);
     
-    if (runtimeId === 'vllm') {
-      this.overrideState.vllm.lastResolved = null;
+    if (this.overrideState[runtimeId]) {
+      this.overrideState[runtimeId].lastResolved = null;
       this.executeResolvePreview(runtimeId);
     }
   }
@@ -732,7 +764,12 @@ class RuntimeLaunchPanel {
     
     // Update input fields with resolved values (only if no user override)
     if (resolved) {
-      const paramMappings = [
+      // Runtime-specific param mappings (UI param ID → canonical override key)
+      const paramMappings = runtimeId === 'tensorrt' ? [
+        { inputId: `${runtimeId}-free_gpu_memory_fraction`, key: 'kv_cache_budget' },
+        { inputId: `${runtimeId}-max_seq_len`, key: 'max_context' },
+        { inputId: `${runtimeId}-max_batch_size`, key: 'batch_size' }
+      ] : [
         { inputId: `${runtimeId}-gpu_memory_utilization`, key: 'kv_cache_budget' },
         { inputId: `${runtimeId}-kv_cache_dtype`, key: 'kv_cache_dtype' },
         { inputId: `${runtimeId}-max_model_len`, key: 'max_context' }
@@ -759,10 +796,15 @@ class RuntimeLaunchPanel {
       }
     }
     
-    // C3-3: Rebuild dropdown options from ui_schema (single source of truth)
+    // C3-3/2.9.4G: Rebuild dropdown options from ui_schema (single source of truth)
     const uiSchema = state?.lastResolved?.ui_schema;
     if (uiSchema) {
-      const dropdownMappings = [
+      // Reuse runtime-aware mappings for dropdown rebuild
+      const dropdownMappings = runtimeId === 'tensorrt' ? [
+        { inputId: `${runtimeId}-free_gpu_memory_fraction`, key: 'kv_cache_budget' },
+        { inputId: `${runtimeId}-max_seq_len`, key: 'max_context' },
+        { inputId: `${runtimeId}-max_batch_size`, key: 'batch_size' }
+      ] : [
         { inputId: `${runtimeId}-gpu_memory_utilization`, key: 'kv_cache_budget' },
         { inputId: `${runtimeId}-kv_cache_dtype`, key: 'kv_cache_dtype' },
         { inputId: `${runtimeId}-max_model_len`, key: 'max_context' }

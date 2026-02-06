@@ -1,5 +1,5 @@
 {
-  "version": "0.8.0",
+  "version": "0.9.0",
   "runtime_templates": {
     "ollama_native": {
       "runtime": "ollama",
@@ -141,7 +141,6 @@
               "type": "select",
               "options": [0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50],
               "default": 0.15,
-              "read_only": true,
               "tooltip": {
                 "what": "GPU memory reserved for KV cache.",
                 "tradeoff": "Higher = more cache, but OOM risk. Max 0.50 for TRT.",
@@ -169,7 +168,6 @@
               "min": 512,
               "max": 16384,
               "step": 512,
-              "read_only": true,
               "tooltip": {
                 "what": "Maximum context length.",
                 "tradeoff": "Scales KV cache memory.",
@@ -182,7 +180,6 @@
               "type": "select",
               "options": [1, 2, 4],
               "default": 1,
-              "read_only": true,
               "tooltip": {
                 "what": "Maximum concurrent sequences in one batch.",
                 "tradeoff": "Higher = more throughput but KV cache scales with batch × seq_len.",
