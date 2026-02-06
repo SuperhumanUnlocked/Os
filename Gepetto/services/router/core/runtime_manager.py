@@ -732,12 +732,19 @@ class RuntimeManager:
                         choice = data["choices"][0]
                         msg = choice.get("message", {})
                         # Warmup is a vital sign, not a quality check.
-                        # Reasoning models may produce reasoning_content
-                        # without any visible content — that's a live model.
-                        if msg.get("content") or msg.get("reasoning_content"):
-                            logger.info("Warmup successful")
+                        # Reasoning models may return reasoning_content: ""
+                        # (empty string, NOT None) — that's still a live model.
+                        # Use 'is not None' instead of truthy check because
+                        # "" is falsy in Python but means "model responded".
+                        has_content = msg.get("content") is not None
+                        has_reasoning = msg.get("reasoning_content") is not None
+                        if has_content or has_reasoning:
+                            logger.info("Warmup successful (content=%s, reasoning=%s)",
+                                        type(msg.get("content")).__name__,
+                                        type(msg.get("reasoning_content")).__name__)
                             return True
                         logger.debug(f"Warmup response keys: {list(msg.keys())}")
+                        logger.debug(f"Warmup message values: content={msg.get('content')!r}, reasoning={msg.get('reasoning_content')!r}")
                 
                 logger.warning(f"Warmup failed: HTTP {response.status_code}")
                 return False
