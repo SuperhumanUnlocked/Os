@@ -2,7 +2,8 @@
 // Spark Runtimes segment view for ChatPanel (vLLM, TensorRT-LLM)
 // Phase 2.9.6: Cleanup - Removed duplicate Operations controls
 //              RuntimeLaunch is now Single Source of Truth for Start/Stop/Profile
-// Version: 2.0.0
+// Phase 2.9.4G: Context trimmed warning display
+// Version: 2.1.0
 //
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
@@ -543,6 +544,12 @@ class ChatHeavyView {
       });
       
       this.removeLoadingMessage();
+      
+      // 2.9.4G: Show warning if context was trimmed by router
+      if (response.context_trimmed) {
+        const dropped = response.messages_dropped || '?';
+        this.showSystemMessage(`⚠️ Context trimmed — ${dropped} message${dropped !== 1 ? 's' : ''} dropped to fit model limit`);
+      }
       
       // Format telemetry
       const telemetry = this.formatTelemetry(response);
