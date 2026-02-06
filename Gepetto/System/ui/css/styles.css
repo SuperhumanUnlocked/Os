@@ -1673,8 +1673,8 @@
     /* Low-Level Inputs Enabled State (C3-3) */
     .param-row input:not(:disabled),
     .param-row select:not(:disabled) {
-      background: rgba(0, 0, 0, 0.3);
-      border-color: rgba(255, 255, 255, 0.2);
+      background: #2a2a3a;
+      border-color: #555;
       color: #e9ecef;
       cursor: text;
     }
@@ -1688,6 +1688,15 @@
 
     .param-row select:not(:disabled) {
       cursor: pointer;
+    }
+
+    .param-row select:disabled,
+    .param-row input:disabled {
+      background: rgba(0, 0, 0, 0.2);
+      color: #666;
+      opacity: 0.5;
+      cursor: not-allowed;
+      border-color: #333;
     }
 
     /* C3-3a: Effective Launch Badges and Diff */
