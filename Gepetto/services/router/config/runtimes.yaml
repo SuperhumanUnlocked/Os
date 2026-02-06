@@ -299,3 +299,43 @@ runtimes:
           openai_models: true
           tools: false
           json_mode: false
+
+      # --- Thinker Heavy (Reasoning, Tiktoken) ---
+      - id: "trt-gptoss120b"
+        runtime: tensorrt
+        display: "TRT | GPT-OSS 120B | MXFP4"
+        model_name: "openai/gpt-oss-120b"
+        endpoint: "http://spark:8002"
+        health_url: "http://spark:8002/v1/models"
+        container_name: "trt_gptoss120b"
+        start_script: "trt_gptoss120b_start.sh"
+        stop_script: "trt_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 16
+          timeout_sec: 60
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: false
+          json_mode: false
+
+      # --- Worker MoE (Scout, 17Bx16E, ~71 GB VRAM) ---
+      - id: "trt-llama4scout-fp4"
+        runtime: tensorrt
+        display: "TRT | Llama-4 Scout 17B MoE | FP4"
+        model_name: "nvidia/Llama-4-Scout-17B-16E-Instruct-FP4"
+        endpoint: "http://spark:8002"
+        health_url: "http://spark:8002/v1/models"
+        container_name: "trt_llama4scout"
+        start_script: "trt_llama4scout_start.sh"
+        stop_script: "trt_stop.sh"
+        warmup:
+          prompt: "Hi"
+          max_tokens: 16
+          timeout_sec: 60
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: false
+          json_mode: false

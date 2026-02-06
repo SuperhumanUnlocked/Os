@@ -48,7 +48,7 @@
       "executable": "trtllm-serve serve",
       "cli_flags": [
         "--trust_remote_code",
-        "--max_batch_size 64"
+        "--max_batch_size 1"
       ],
       "docker_flags": [
         "--gpus all",
@@ -138,15 +138,13 @@
             {
               "id": "free_gpu_memory_fraction",
               "label": "KV Cache Memory Fraction",
-              "type": "number",
-              "default": 0.9,
-              "min": 0.05,
-              "max": 0.95,
-              "step": 0.05,
+              "type": "select",
+              "options": [0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50],
+              "default": 0.15,
               "read_only": true,
               "tooltip": {
                 "what": "GPU memory reserved for KV cache.",
-                "tradeoff": "Higher = more cache, model may not fit.",
+                "tradeoff": "Higher = more cache, but OOM risk. Max 0.50 for TRT.",
                 "when": "Maps to TRT --free_gpu_memory_fraction"
               }
             },
@@ -154,12 +152,12 @@
               "id": "kv_cache_dtype",
               "label": "KV Cache Dtype",
               "type": "select",
-              "options": ["auto", "fp8", "fp16"],
+              "options": ["auto"],
               "default": "auto",
               "read_only": true,
               "tooltip": {
                 "what": "Data type for KV cache storage.",
-                "tradeoff": "fp8 = less memory, fp16 = more precision.",
+                "tradeoff": "TRT always uses auto. No override available.",
                 "when": "Maps to TRT kv_cache config"
               }
             },
@@ -179,15 +177,16 @@
               }
             },
             {
-              "id": "disable_overlap_scheduler",
-              "label": "Disable Overlap Scheduler",
-              "type": "checkbox",
-              "default": false,
+              "id": "max_batch_size",
+              "label": "Max Batch Size",
+              "type": "select",
+              "options": [1, 2, 4],
+              "default": 1,
               "read_only": true,
               "tooltip": {
-                "what": "Disables parallel decode/prefill.",
-                "tradeoff": "Slower but more stable.",
-                "when": "Maps to TRT --disable_overlap_scheduler"
+                "what": "Maximum concurrent sequences in one batch.",
+                "tradeoff": "Higher = more throughput but KV cache scales with batch × seq_len.",
+                "when": "Maps to TRT --max_batch_size"
               }
             }
           ]
