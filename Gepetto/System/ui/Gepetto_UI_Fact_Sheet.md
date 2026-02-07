@@ -1,9 +1,9 @@
-# Gepetto Workbench UI - Fact Sheet
+# Gepetto Workbench UI — Fact Sheet
 
 **Component:** Gepetto.System.UI  
-**Fact Sheet Version:** v1.0.0  
-**Describes Code Version:** Phase 2.8 (Production)  
-**Last Updated:** 2025-01-24  
+**Fact Sheet Version:** v2.0.0  
+**Describes Code Version:** Phase 2.9.6.1 (Post-Refactoring)  
+**Last Updated:** 2026-02-07  
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -11,58 +11,160 @@
 
 ## File Inventory
 
-| File | Lines | Purpose | Dependencies |
-|------|-------|---------|--------------|
-| `index.html` | 47 | Main HTML container, script loader | All JS files (strict order) |
-| `config.js` | 35 | Runtime config, localStorage overrides | None (MUST load first) |
-| `css/styles.css` | ~600 | Single CSS file, dark theme | None |
-| `js/main.js` | 250 | Bootstrap, global status polling | ServiceHub, all clients, all panels |
-| `js/service-hub.js` | 145 | Panel registry, tab switching | None (base layer) |
-| `js/services/api-client.js` | 75 | Base HTTP client, correlation IDs | None (base layer) |
-| `js/services/router-client.js` | 320 | Router API + auto-failover | GepettoApiClient |
-| `js/services/access-client.js` | 220 | Access API (pending, ops, fs) | GepettoApiClient, ServiceRegistry |
-| `js/services/service-registry.js` | 50 | Config facade, health checks | RouterClient, AccessClient |
-| `js/panels/chat-panel.js` | 370 | LLM chat UI, model selector | RouterClient |
-| `js/panels/pending-panel.js` | 520 | Pending approvals, preview modal | AccessClient |
-| `js/panels/ops-panel.js` | 450 | Workspace/session management | AccessClient |
+### JavaScript
 
-**Total:** 12 files, ~2900 lines
+| File | Size | ~Lines | Purpose |
+|------|------|--------|---------|
+| `config.js` | 0.5 KB | ~20 | Runtime config (`GEPETTO_CONFIG`). MUST load first |
+| `js/services/api-client.js` | ~3 KB | ~75 | Base HTTP client, correlation IDs |
+| `js/services/router-client.js` | ~13 KB | ~320 | Router API (health, models, chat, runtime ops) |
+| `js/services/access-client.js` | ~9 KB | ~220 | Access API (pending, sessions, workspace, fs) |
+| `js/services/heavy-client.js` | ~5 KB | ~120 | Spark heavy-inference API (chat, status) |
+| `js/services/service-registry.js` | ~2 KB | ~50 | Config facade, health checks |
+| `js/service-hub.js` | ~6 KB | ~145 | Panel registry, tab switching, lifecycle |
+| `js/panels/chat-ollama-view.js` | 16.6 KB | ~400 | Ollama segment: model select, chat, telemetry |
+| `js/panels/chat-heavy-view.js` | 20.1 KB | ~480 | Spark segment: status polling, input gating, chat |
+| `js/panels/chat-panel.js` | 15.3 KB | ~350 | Chat orchestrator: segment switch, storage |
+| `js/panels/governance-panel.js` | 19.2 KB | ~450 | Unified governance: pending, sessions, workspace |
+| `js/panels/runtime-launch-renderer.js` | 12.4 KB | ~300 | Pure HTML generators for RuntimeLaunch cards |
+| `js/panels/runtime-launch-overrides.js` | 9.4 KB | ~250 | Override state, resolve preview, UI handlers |
+| `js/panels/runtime-launch-panel.js` | 18.0 KB | ~400 | RuntimeLaunch orchestrator: lifecycle, polling, state |
+| `js/main.js` | ~5 KB | ~130 | Bootstrap, global health + badge polling |
+
+### CSS (split from single `styles.css` in 2.9.6.1)
+
+| File | Size | ~Lines | Scope |
+|------|------|--------|-------|
+| `css/base.css` | 4.8 KB | ~150 | Globals, reset, header, tabs, typography, shared utilities |
+| `css/chat.css` | 7.0 KB | ~250 | Chat panel: messages, input, segments, think-blocks, telemetry |
+| `css/runtime-launch.css` | 8.7 KB | ~250 | Runtime cards, lamps, params, overrides, effective launch |
+| `css/governance.css` | 9.5 KB | ~280 | Pending cards, preview modal, sessions table, workspace |
+
+### Other
+
+| File | Purpose |
+|------|---------|
+| `index.html` | Main HTML, `<link>` + `<script>` loader (strict order) |
+| `config/runtime_specs.v0.json` | UI-side runtime specs (groups, params, templates) |
+| `Gepetto.ico` | Favicon |
+
+**Total:** 20 files, ~4200 lines
 
 ---
 
-## Components
+## Script Load Order (CRITICAL)
+
+```html
+<!-- 1. Config (MUST be first) -->
+<script src="config.js"></script>
+
+<!-- 2. Base Services -->
+<script src="js/services/api-client.js"></script>
+<script src="js/services/router-client.js"></script>
+<script src="js/services/heavy-client.js"></script>
+<script src="js/services/access-client.js"></script>
+<script src="js/services/service-registry.js"></script>
+
+<!-- 3. Service Hub -->
+<script src="js/service-hub.js"></script>
+
+<!-- 4. Views (before Panels that use them) -->
+<script src="js/panels/chat-ollama-view.js"></script>
+<script src="js/panels/chat-heavy-view.js"></script>
+
+<!-- 5. Panels (renderer → overrides → panel) -->
+<script src="js/panels/chat-panel.js"></script>
+<script src="js/panels/governance-panel.js"></script>
+<script src="js/panels/runtime-launch-renderer.js"></script>
+<script src="js/panels/runtime-launch-overrides.js"></script>
+<script src="js/panels/runtime-launch-panel.js"></script>
+
+<!-- 6. Bootstrap (MUST be last) -->
+<script src="js/main.js"></script>
+```
+
+**No ES Modules.** All files use `<script>` tags and global scope. RuntimeLaunch uses prototype mixin pattern (renderer + overrides mixed into panel).
+
+---
+
+## Architecture
 
 ### Panel Components
 
-| Panel | DOM Container | Tab Title | Purpose | API Endpoints |
-|-------|--------------|-----------|---------|---------------|
-| ChatPanel | `#chat-panel` | Chat | LLM interaction, model selector | `/api/models`, `/api/chat` |
-| PendingPanel | `#pending-panel` | Pending | Approve/reject pending writes | `/ops/pending`, `/fs/read_preview` |
-| OpsPanel | `#ops-panel` | Ops | Workspace/session management | `/ops/workspace/*`, `/ops/sessions/*` |
+| Panel | ID | Tab Title | Views/Mixins | API Clients |
+|-------|----|-----------|--------------|-------------|
+| ChatPanel | `chat` | Chat | ChatOllamaView, ChatHeavyView | RouterClient, HeavyClient |
+| GovernancePanel | `governance` | Governance | — (self-contained) | AccessClient |
+| RuntimeLaunchPanel | `runtime-launch` | RuntimeLaunch | RuntimeLaunchRenderer (mixin), RuntimeLaunchOverrides (mixin) | RouterClient |
+
+### Panel Lifecycle
+
+```
+ServiceHub.registerPanel(panel)
+  → panel.init()              // once, no DOM access
+  
+ServiceHub.switchToPanel(id)
+  → currentPanel.deactivate() // remove listeners, stop polling
+  → panel.render()            // return HTML string
+  → DOM insert
+  → panel.activate()          // bind listeners, start polling, load data
+```
+
+### Chat Panel — Segment Architecture
+
+```
+ChatPanel (orchestrator, owns storage)
+  ├── ChatOllamaView  → Ollama models via Router API
+  └── ChatHeavyView   → Spark runtimes via Heavy API
+```
+
+Segments switch via tab buttons. Each view has own `activate()`/`deactivate()`. Storage separated: `gepetto.chat.ollama.*` vs `gepetto.chat.heavy.*`.
+
+### RuntimeLaunch — Mixin Architecture
+
+```
+RuntimeLaunchPanel (orchestrator, owns state)
+  ├── RuntimeLaunchRenderer (prototype mixin — pure HTML generators)
+  └── RuntimeLaunchOverrides (prototype mixin — override state + resolve)
+```
+
+Renderer and Overrides are plain objects mixed into the panel prototype at construction. No cross-dependencies between mixins — only the panel owns state.
 
 ### Service Clients
 
-| Client | Purpose | Base URL | Key Methods |
-|--------|---------|----------|-------------|
-| RouterClient | Router API + failover | `/router` or `/fallback` | `chat()`, `listModels()`, `selectRouter()` |
-| AccessClient | Access Service API | `/access` | `listPending()`, `approvePending()`, `setWorkspaceRoot()` |
-| ServiceRegistry | Config facade | N/A (static) | `routerHealth()`, `accessHealth()` |
+| Client | Base URL | Key Methods |
+|--------|----------|-------------|
+| RouterClient | `/router` | `health()`, `getOllamaModels()`, `ollamaChat()`, `getRuntimeSpecs()`, `getProfiles()`, `getRuntimeStatus()`, `startRuntime()`, `stopRuntime()`, `resolvePreview()` |
+| HeavyClient | `/router` | `getStatus()`, `chat()` |
+| AccessClient | `/access` | `listPending()`, `approvePending()`, `rejectPending()`, `getSessionsList()`, `revokeSession()`, `getSessionRequests()`, `approveSessionRequest()`, `denySessionRequest()`, `getWorkspaceCurrent()`, `setWorkspaceRoot()`, `readPreview()` |
 
-### Global State
+---
 
-| Variable | Scope | Purpose | Location |
-|----------|-------|---------|----------|
-| `window.GEPETTO_CONFIG` | Global | Service URLs, client ID | `config.js` |
-| `window.serviceHub` | Global | ServiceHub instance (debugging) | `main.js` |
-| `window.lastAccessStatus` | Global | Access health ("online"/"offline") | `main.js` |
-| `window.updatePendingBadge` | Global | Badge refresh function | `main.js` |
-| `window.onRouterSwitch` | Global | Router failover callback | `main.js` |
+## Global State
+
+| Variable | Type | Purpose | Set By |
+|----------|------|---------|--------|
+| `window.GEPETTO_CONFIG` | Object | Service URLs, client ID | `config.js` |
+| `window.serviceHub` | ServiceHub | Panel management (debug access) | `main.js` |
+| `window.lastAccessStatus` | Getter | `"online"` / `"offline"` | `main.js` (defineProperty) |
+| `window.updatePendingBadge` | Function | Badge refresh (called by GovernancePanel) | `main.js` |
+
+---
+
+## Polling Intervals
+
+| Interval | Target | Condition | Location |
+|----------|--------|-----------|----------|
+| 30s | Router + Access health | Always | `main.js` |
+| 10s | Pending badge count | Tab visible + Access online | `main.js` |
+| 3s | RuntimeLaunch state | Panel active | `runtime-launch-panel.js` |
+| 2s | Governance pending | Panel active + Access online + tab visible | `governance-panel.js` |
+| 30s | Governance sessions | Panel active | `governance-panel.js` |
+| 2s | Heavy chat status | View active | `chat-heavy-view.js` |
 
 ---
 
 ## DOM Structure
-
-### Layout Hierarchy
 
 ```
 .container
@@ -72,275 +174,132 @@
       .status-item > #router-status, #router-text
       .status-item > #access-status
       #pending-badge
-  #service-tabs (panel tabs, dynamically rendered)
-  #service-content (active panel content)
+  #service-tabs (panel tabs)
+  #service-content (active panel)
 ```
 
 ### Key DOM IDs
 
-| ID | Element | Purpose | Panel |
-|----|---------|---------|-------|
-| `#router-status` | span.status-dot | Router health indicator | Global Header |
-| `#router-text` | span | Router name + model count | Global Header |
-| `#access-status` | span.status-dot | Access health indicator | Global Header |
-| `#pending-badge` | div | Pending count badge | Global Header |
-| `#service-tabs` | div | Panel tab container | ServiceHub |
-| `#service-content` | div | Active panel container | ServiceHub |
-| `#chat-panel` | div | Chat panel root | ChatPanel |
-| `#chat-model-selector` | select | Model dropdown | ChatPanel |
-| `#chat-input` | textarea | User prompt input | ChatPanel |
-| `#chat-send` | button | Send button | ChatPanel |
-| `#chat-messages` | div | Message history container | ChatPanel |
-| `#pending-panel` | div | Pending panel root | PendingPanel |
-| `#pending-list` | div | Pending requests container | PendingPanel |
-| `#ops-panel-container` | div | Ops panel root | OpsPanel |
-
-### CSS Classes
-
-| Class | Purpose | Usage |
-|-------|---------|-------|
-| `.status-dot` | Service status indicator | `.online`, `.offline`, `.loading` |
-| `.service-tab` | Panel tab button | `.active` for selected tab |
-| `.message` | Chat message bubble | `.user`, `.assistant`, `.system` |
-| `.pending-card` | Pending request card | Each pending item |
-| `.preview-modal` | Full-screen preview overlay | Modal for file preview |
-| `.toast` | Notification toast | `.toast-success`, `.toast-error` |
+| ID | Panel | Purpose |
+|----|-------|---------|
+| `#router-status` | Global | Router health dot |
+| `#access-status` | Global | Access health dot |
+| `#pending-badge` | Global | Pending count (clickable → Governance) |
+| `#ollama-model-selector` | Chat/Ollama | Model dropdown |
+| `#ollama-input`, `#ollama-send` | Chat/Ollama | Chat input + send |
+| `#heavy-status-bar`, `#heavy-status-text` | Chat/Heavy | Status indicator (clickable → RuntimeLaunch) |
+| `#heavy-input`, `#heavy-send` | Chat/Heavy | Chat input + send (gated by READY state) |
+| `#governance-pending-list` | Governance | Pending request cards |
+| `#governance-sessions-container` | Governance | Sessions table |
+| `#governance-new-root` | Governance | Workspace root input |
+| `#runtime-launch-container` | RuntimeLaunch | Runtime cards container |
+| `#profile-select-{runtimeId}` | RuntimeLaunch | Profile dropdown per runtime |
+| `#btn-start-{runtimeId}` | RuntimeLaunch | Start button per runtime |
+| `#btn-stop-{runtimeId}` | RuntimeLaunch | Stop button per runtime |
 
 ---
 
-## State Management
+## API Endpoints
 
-### Global Variables (main.js)
+### Router Endpoints (via `/router`)
 
-```javascript
-let lastRouterStatus = null;       // "online" | "offline"
-let lastAccessStatus = null;       // "online" | "offline" (exported to window)
-let lastActiveRouterName = null;   // "vNext" | "Legacy (Fallback)"
-const globalAccessClient = new AccessClient();  // Shared instance
+| Method | Endpoint | Purpose | Used By |
+|--------|----------|---------|---------|
+| GET | `/api/health` | Health check | main.js, RouterClient |
+| GET | `/api/models` | Ollama model list | ChatOllamaView |
+| POST | `/api/chat` | Ollama chat (messages array) | ChatOllamaView |
+| GET | `/api/runtime-specs` | UI specs (groups, params, templates) | RuntimeLaunchPanel |
+| GET | `/api/profiles` | Available profiles per runtime | RuntimeLaunchPanel |
+| GET | `/api/runtime-status` | All runtime states | RuntimeLaunchPanel |
+| POST | `/api/runtime/start` | Start runtime with profile + overrides | RuntimeLaunchPanel |
+| POST | `/api/runtime/stop` | Stop runtime | RuntimeLaunchPanel |
+| POST | `/api/runtime/resolve-preview` | Preview effective launch params | RuntimeLaunchOverrides |
+| GET | `/api/heavy/status` | Spark runtime status | ChatHeavyView |
+| POST | `/api/heavy/chat` | Heavy inference chat | ChatHeavyView |
+
+### Access Endpoints (via `/access`)
+
+| Method | Endpoint | Purpose | Used By |
+|--------|----------|---------|---------|
+| GET | `/health` | Health check | main.js |
+| GET | `/ops/pending?limit=N` | Pending requests list | GovernancePanel, main.js (badge) |
+| POST | `/ops/pending/:id/approve` | Approve write request | GovernancePanel |
+| POST | `/ops/pending/:id/reject` | Reject write request | GovernancePanel |
+| POST | `/fs/read_preview` | File preview (path + lines) | GovernancePanel |
+| GET | `/ops/workspace/current` | Current workspace root | GovernancePanel |
+| POST | `/ops/workspace/set` | Set workspace root | GovernancePanel |
+| GET | `/ops/sessions/list` | Active sessions | GovernancePanel |
+| POST | `/ops/sessions/revoke` | Revoke session | GovernancePanel |
+| GET | `/ops/sessions/requests` | Pending session requests | GovernancePanel |
+| POST | `/ops/sessions/requests/approve` | Approve session | GovernancePanel |
+| POST | `/ops/sessions/requests/deny` | Deny session | GovernancePanel |
+
+**Headers (All Requests):** `X-Client-Id: gepetto_ui`, `X-Correlation-Id: <uuid>`, `Content-Type: application/json`
+
+---
+
+## RuntimeLaunch State Machine
+
+```
+OFF → STARTING → CHECKING → WARMING → READY
+                                        ↓
+READY → STOPPING → STOPPED → OFF
+                     ↓
+              ERROR (any state)
 ```
 
-### Panel State (Instance Variables)
-
-**ChatPanel:**
-- `this.messages = []` - LLM history (user + assistant only)
-- `this.routerClient` - RouterClient instance
-
-**PendingPanel:**
-- `this.pendingRequests = []` - Cached pending list
-- `this.lastRequestIdsKey = null` - Diff tracking (prevents flicker)
-- `this.fastPollTimer` - 2s poll interval (active panel only)
-
-**OpsPanel:**
-- `this.refreshTimer` - 30s poll interval (active panel only)
-
-### localStorage
-
-| Key | Type | Purpose | Set By |
-|-----|------|---------|--------|
-| `gepetto.router.baseUrl` | String | Override router URL | Manual (user) |
-| `gepetto.router.contract` | String | Override contract ("vnext"/"legacy") | Manual (user) |
-
-### Polling Intervals
-
-| Interval | Target | Condition | Location |
-|----------|--------|-----------|----------|
-| 30s | Router/Access health | Always (global) | `main.js` |
-| 10s | Pending badge count | Tab visible | `main.js` |
-| 2s | Pending list refresh | PendingPanel active + Access online | `pending-panel.js` |
-| 30s | Active sessions + requests | OpsPanel active + Access online | `ops-panel.js` |
-
----
-
-## Event Bindings
-
-### Global Listeners (main.js)
-
-```javascript
-setInterval(updateHealthStatus, 30000);     // Health status
-setInterval(updatePendingBadge, 10000);     // Pending badge
-window.onRouterSwitch = function(newRouter) {...}  // Router failover
-```
-
-### ChatPanel Listeners
-
-| Element | Event | Handler | Action |
-|---------|-------|---------|--------|
-| `#chat-send` | click | `handleSend()` | Send message to LLM |
-| `#chat-input` | keydown | `handleKeydown()` | Enter=send, Shift+Enter=newline |
-| `#chat-new-chat` | click | `handleNewChat()` | Clear history |
-| `#chat-pending-shortcut` | click | `handlePendingShortcut()` | Switch to Pending panel |
-
-### PendingPanel Listeners
-
-| Element | Event | Handler | Action |
-|---------|-------|---------|--------|
-| `#pending-refresh` | click | `handleRefresh()` | Manual list refresh |
-| `#pending-list` | click | `handleListClick()` | Event delegation (approve/reject/preview) |
-
-**Event Delegation Pattern:**
-- Single listener on `#pending-list` container
-- Check `e.target.classList` for button type
-- Extract `data-request-id` / `data-target-path`
-
-### OpsPanel Listeners
-
-| Element | Event | Handler | Action |
-|---------|-------|---------|--------|
-| `#ops-set-root-btn` | click | `handleSetRoot()` | Set workspace root |
-| `#ops-sessions-container` | click | `handleSessionsClick()` | Revoke session (delegation) |
-| `#ops-session-requests-container` | click | `handleSessionRequestsClick()` | Approve/deny session (delegation) |
-
----
-
-## API Calls
-
-### Router Endpoints
-
-| Method | Endpoint | Body | Response | Used By |
-|--------|----------|------|----------|---------|
-| GET | `/api/health` | — | `{status: "healthy"\|"degraded"}` | Health check, router selection |
-| GET | `/api/models` | — | `{engines: [...]}` | Model dropdown |
-| POST | `/api/chat` | `{engine, messages\|message, stream}` | `{content, tokens, timing}` | Chat send |
-
-**Contract Switching:**
-- vNext: `{engine, messages: [{role, content}]}`
-- Legacy: `{engine, message: "..."}` 
-
-### Access Endpoints
-
-| Method | Endpoint | Body | Response | Used By |
-|--------|----------|------|----------|---------|
-| GET | `/health` | — | `{status: "healthy"}` | Health check |
-| GET | `/ops/pending?limit=N` | — | `{pending_requests: [...]}` | Pending list |
-| GET | `/ops/pending/:id` | — | `{request: {...}}` | Single pending (unused) |
-| POST | `/ops/pending/:id/approve` | — | `{status: "executed"}` | Approve button |
-| POST | `/ops/pending/:id/reject` | — | `{status: "rejected"}` | Reject button |
-| POST | `/fs/read_preview` | `{path, lines}` | `{content, lines_returned}` | Preview modal |
-| GET | `/ops/workspace/current` | — | `{workspace_root}` | Ops panel load |
-| POST | `/ops/workspace/set` | `{workspace_root}` | `{new_root, sessions_revoked}` | Set root button |
-| GET | `/ops/sessions/list` | — | `{sessions: [...]}` | Sessions table |
-| POST | `/ops/sessions/revoke` | `{client_id}` | `{status: "ok", revoked}` | Revoke button |
-| GET | `/ops/sessions/requests` | — | `{requests: [...]}` | Session requests table |
-| POST | `/ops/sessions/requests/approve` | `{target_client_id}` | `{status: "ok"}` | Approve session |
-| POST | `/ops/sessions/requests/deny` | `{target_client_id}` | `{status: "ok"}` | Deny session |
-
-**Headers (All Requests):**
-- `X-Client-Id: gepetto_ui`
-- `X-Correlation-Id: <uuid>`
-- `Content-Type: application/json`
-
----
-
-## Key Concepts
-
-- **ServiceHub:** Panel registry, tab renderer, activation lifecycle
-- **Panel Lifecycle:** `init()` once → `activate()`/`deactivate()` on switch → `render()` DOM
-- **Router Failover:** Primary (vNext) → Fallback (Legacy) on network error, health probe with 10s timeout
-- **Diff-Aware Rendering:** PendingPanel only re-renders if `lastRequestIdsKey` changed (prevents flicker)
-- **Event Delegation:** Single listener on container, check `e.target` for button type
-- **Bound Handlers:** Store `this.boundHandler = this.handler.bind(this)` to enable leak-free removal
-- **Polling Guards:** Check `window.lastAccessStatus === 'online'` before starting polls
-- **Correlation ID:** UUID v4 for request tracking across services
-
----
-
-## Gotchas
-
-### Architecture
-
-- **Script Load Order CRITICAL:** `config.js` MUST load first, then services before panels, then `main.js` last
-- **Panel Lifecycle Leaks:** Forgetting `deactivate()` listener removal causes memory leaks on tab switch
-- **RouterClient Singleton Issue:** Each panel creates NEW RouterClient instance, router selection runs multiple times (not cached)
-- **No State Persistence:** Page reload clears all chat history, no IndexedDB or localStorage for messages
-
-### Router Failover
-
-- **Health Probe Accepts "degraded":** Router is "up" if HTTP 200, even if `status: "unhealthy"` (ChatGPT design fix)
-- **Manual Override Persists:** `localStorage.setItem("gepetto.router.baseUrl")` requires manual `localStorage.clear()` to reset
-- **Failover During Chat:** If primary fails mid-chat, request retries on fallback with rebuilt payload (contract switch)
-
-### Pending Panel
-
-- **Fast Poll Spam:** 2s interval WITHOUT Access online guard causes console spam before ChatGPT fix
-- **Diff Flicker:** Without `lastRequestIdsKey` check, 2s poll causes full DOM rebuild every cycle
-- **Preview Button Logic:** Only enabled for `action === 'write'` AND `path` exists (ChatGPT fix)
-- **Toast on Poll Error:** Original code showed toast every 2s on Access offline (removed in ChatGPT fix)
-
-### Ops Panel
-
-- **Event Delegation Required:** Table rows rendered dynamically, direct listener on button fails
-- **escapeHtml null crash:** `div.textContent = null` crashes, needs `String(text)` wrapper (fixed)
-- **formatDate Invalid Dates:** Backend might return invalid ISO strings, needs defensive try-catch
-
-### CSS
-
-- **No CSS Variables:** Colors/sizes hardcoded, no `:root { --primary: ... }` pattern
-- **No Responsive Design:** `max-width: 900px` fixed, no `@media` queries
-- **No Dark/Light Toggle:** Dark theme only, no user preference
-- **Inline onclick:** Copy button uses `onclick="..."` instead of event listener (XSS risk)
-
-### General
-
-- **No Error Boundary:** Uncaught exceptions crash entire UI, no React-style error boundaries
-- **No Loading States:** Buttons disable on click, but no spinner or "Loading..." text
-- **No Offline Detection:** `navigator.onLine` not used, relies on failed fetch to detect offline
-- **Hardcoded Limits:** `limit=200` for pending list, `lines=50` for preview (not configurable)
+| State | Lamp | Input Gated | Buttons |
+|-------|------|-------------|---------|
+| OFF / STOPPED | ⚪ Grey | Yes | Start enabled, Stop disabled |
+| STARTING / CHECKING / WARMING | 🟡 Yellow pulse | Yes | Both disabled |
+| READY | 🟢 Green | No | Start disabled, Stop enabled |
+| STOPPING | 🟡 Yellow pulse | Yes | Both disabled |
+| ERROR | 🔴 Red | Yes | Start enabled, Stop disabled |
 
 ---
 
 ## Invariants
 
-- Script load order MUST be: config → api-client → router-client → access-client → service-registry → service-hub → panels → main
+- Script load order MUST follow the sequence in `index.html` — config → services → hub → views → panels → main
 - Panel MUST implement: `id`, `title`, `init()`, `activate()`, `deactivate()`, `render()`
 - Bound handlers MUST be stored in instance variables for leak-free removal in `deactivate()`
-- localStorage override MUST NOT be used in production (debug only)
-- Polling intervals MUST check `window.lastAccessStatus === 'online'` before starting (Access-dependent polls)
+- Polling MUST stop in `deactivate()` (`clearInterval` + set to `null`)
+- RuntimeLaunch mixins MUST NOT cross-reference each other — only the panel owns state
+- Chat views MUST NOT access storage directly — ChatPanel owns persistence
+- Heavy chat input MUST be gated by `state === 'READY'`
 - Toast MUST only show on user actions, NOT on background poll errors
-- Event delegation MUST check `e.target` before accessing `dataset` (prevents null errors)
-- RouterClient contract payload MUST match active router's contract ("vnext" vs "legacy")
+- `escapeHtml()` MUST be called on all user/API data before innerHTML insertion
 
 ---
 
-## Test/Smoke
+## Smoke Test
 
-### Manual Testing Checklist
-
-**Health Status:**
-1. Open UI → Verify Router/Access dots are green within 5s
-2. Stop Access Service → Verify Access dot turns red within 30s
-3. Stop Router vNext → Verify Router text shows "Legacy (Fallback) 🟡"
-
-**Chat Panel:**
-1. Select model → Type message → Click Send → Verify LLM response appears
-2. Press Enter in textarea → Verify message sends (Shift+Enter → new line)
-3. Click "New Chat" → Verify message history clears
-4. Click "➤ Pending" → Verify switch to Pending panel
-
-**Pending Panel:**
-1. Trigger pending write from Claude → Verify card appears within 2s
-2. Click Preview → Verify modal shows file content
-3. Click Approve in modal → Verify toast "Request approved ✓"
-4. Click Reject → Verify toast "Request rejected"
-5. Switch to Chat panel → Verify fast-poll stops (check console)
-
-**Ops Panel:**
-1. View current workspace root → Verify matches actual workspace
-2. Enter new root → Click "Set Root" → Confirm dialog → Verify sessions revoked
-3. View active sessions → Click Revoke → Verify session disappears
-4. View pending session requests → Click Approve → Verify session appears in active table
-
-**Browser Console:**
-```javascript
-// Debug helpers
-window.serviceHub.switchToPanel('chat');
-window.updatePendingBadge();
-window.lastAccessStatus;  // "online" | "offline"
-localStorage.setItem("gepetto.router.baseUrl", "/fallback");
-location.reload();
+```powershell
+cd D:\ai\Gepetto
+.\Start_Gepetto_Workbench.ps1
 ```
 
-**URL Access:**
-- UI: `http://localhost:8080` (via Caddy)
-- Router Primary: `http://localhost:8080/router/api/health`
-- Router Fallback: `http://localhost:8080/fallback/api/health`
-- Access: `http://localhost:8080/access/health`
+| # | Test | Expected |
+|---|------|----------|
+| 1 | Open Workbench | All panels load, zero console errors |
+| 2 | Chat (Ollama) | Send message, receive response with telemetry |
+| 3 | Chat (Spark) | Status display, input locked when not READY |
+| 4 | RuntimeLaunch | 3 runtime cards render (Ollama, vLLM, TRT) |
+| 5 | Profile select + Override | Preview resolves, EffectiveLaunch updates |
+| 6 | Start/Stop vLLM | Full lifecycle, lamp transitions |
+| 7 | Governance | Pending requests, sessions table |
+| 8 | Tooltips | Hover ⓘ shows tooltip, hides on leave |
+| 9 | CSS visual check | No layout breaks across all panels |
+| 10 | Pending badge | Shows count, click opens Governance |
+
+---
+
+## Gotchas
+
+- **No ES Modules:** Global scope, `<script>` tags. Mixin pattern for RuntimeLaunch split
+- **No CSS Variables:** Colors hardcoded, no `:root` custom properties
+- **No Responsive Design:** Fixed `max-width`, no `@media` queries
+- **No State Persistence for Heavy:** Spark chat clears on reload (Ollama chat persisted via localStorage)
+- **RouterClient Singleton Issue:** Each panel creates new instance (not cached)
+- **Heavy Status Click:** Status text navigates to RuntimeLaunch panel (except when READY)
+- **Context Trimming:** Heavy chat shows system message when context window trimmed by backend
