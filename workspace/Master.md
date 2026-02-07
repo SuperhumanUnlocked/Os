@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.1.0  
-**Date:** 2026-02-06  
+**Version:** v1.3.0  
+**Date:** 2026-02-07  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -206,7 +206,7 @@ git push origin master   # or feature branch
 | Gateway | v1.11.5 | Stable | Windows | ❌ (future) |
 | CORDIS | v2.1.0 | Stable | Windows | ❌ (future) |
 | Access Service | v1.4.2 | Production-Ready (177/177 tests) | Windows | ✅ |
-| Router vNext | v1.2.0 | Stable (42/42 tests) | Windows | ✅ |
+| Router vNext | v1.2.0 | Stable (37/37 tests) | Windows | ✅ |
 | UI (Workbench) | v0.12.0 | Active | Windows | — (is the Workbench) |
 | Spark Agent | v0.5.0 | Active | Spark | ✅ (serves Router vNext) |
 | Ollama | v0.13.1 | Stable | Spark | ✅ |
@@ -276,7 +276,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 2.9.6 — Refactoring Phase 2  
-**Status:** 🟡 Concepts approved, implementation pending  
+**Status:** 🟡 2.9.6.4 pending  
 **Objective:** Structural refactoring across all three repos — no feature changes, no behavior changes
 
 ### Phase 2.9.6 Sub-Phases
@@ -284,15 +284,18 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | Sub-Phase | Concept | Scope | Status |
 |-----------|---------|-------|--------|
 | 2.9.6.1 | `workspace/2.9.6.1_UI_Refactoring.md` | JS comment cleanup, CSS split, JS split | ✅ Done |
-| 2.9.6.2 | `workspace/2.9.6.2_Router_Refactoring.md` | Comment cleanup, runtime_manager.py split | ⬜ Next |
-| 2.9.6.3 | `workspace/2.9.6.3_Spark_Cleanup.md` | Dead file audit, legacy removal | ⬜ Waiting |
+| 2.9.6.2 | `workspace/2.9.6.2_Router_Refactoring.md` | Comment cleanup, obsolete tests removed, Fact Sheet added, README removed. Split deferred (735 lines, under 1000-line threshold). | ✅ Done |
+| 2.9.6.3 | `workspace/2.9.6.3_Spark_Cleanup.md` | Dead file audit, legacy removal, docs consolidation | ✅ Done |
+| 2.9.6.4 | TBD | Agent code quality: V1.4 headers, comment cleanup, line count check | ⬜ Next |
 
-Execution order: numerisch (2.9.6.1 → 2.9.6.2 → 2.9.6.3). All sub-phases are independent.
+Execution order: numerisch (2.9.6.1 → 2.9.6.2 → 2.9.6.3 → 2.9.6.4). All sub-phases are independent.
 
 ### Last Completed
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.9.6.3 | `v2.9.6.3` | 2026-02-07 | Spark Cleanup: legacy router + UI removed, 13 stale docs deleted, model matrices consolidated to docs/, README removed. ~3,600 lines removed. |
+| 2.9.6.2 | `v2.9.6.2` | 2026-02-07 | Router Refactoring: comment cleanup, test_api.py removed (37 tests), FACT_SHEET.md added, README.md removed. Split deferred. |
 | 2.9.6.1 | `v2.9.6.1` | 2026-02-07 | UI Refactoring: comment cleanup, CSS split, JS split, V1.4 headers |
 | 2.9.4G | — | 2026-02-06 | TRT UI Parity + Context Truncation |
 | 2.9.4F | `v2.9.4f` | 2026-02-06 | TRT Script Harmonization (6 scripts, 6 specs) |
