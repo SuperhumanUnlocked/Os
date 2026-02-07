@@ -410,7 +410,14 @@ class ChatOllamaView {
   handleModelChange() {
     const selector = document.getElementById('ollama-model-selector');
     if (selector && selector.value) {
+      const state = this.panel.getOllamaState();
+      const previousModel = state.model;
+
       this.panel.setOllamaModel(selector.value);
+
+      if (previousModel && previousModel !== selector.value) {
+        this.panel.clearOllamaChat();
+      }
     }
   }
 
