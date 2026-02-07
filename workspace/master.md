@@ -284,12 +284,12 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | # | WP | Concept File | Scope | Status |
 |---|-----|-------------|-------|--------|
-| 1 | 2.9.7.2 | `2.9.7.2_Chat_TokenParsing.md` | Token/timing parsing fix | ⬜ Pending |
-| 2 | 2.9.7.1 | `2.9.7.1_Chat_ClearOnSwitch.md` | Clear chat on model/profile switch | ⬜ Pending |
+| 1 | 2.9.7.2 | `2.9.7.2_Chat_TokenParsing.md` | Token/timing parsing fix | ✅ Done |
+| 2 | 2.9.7.1 | `2.9.7.1_Chat_ClearOnSwitch.md` | Clear chat on model/profile switch | ✅ Done |
 | 3 | 2.9.7.3 | `2.9.7.3_RTL_CollapsibleCards.md` | Collapsible cards (`<details>/<summary>`) | ⬜ Pending |
 | 4 | 2.9.7.4 | `2.9.7.4_RTL_PersistSettings.md` | Persist settings + last success | ⬜ Pending |
 
-Execution order: 2 → 1 → 3 → 4. Feature branch: `feature/2.9.7-ui-upgrade`. One commit per WP.
+Execution order: 2 → 1 → 3 → 4. Direct to `master`, one commit per WP.
 
 ### Previous Phase: 2.9.6 — Refactoring Phase 2 ✅
 
