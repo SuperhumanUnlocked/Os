@@ -22,8 +22,6 @@ DependsOn:
   - "system:ssh"
 ---
 
-Purpose: SSH execution for Phase 2.9.2.1 Heavy Slot script management
-
 Note: Uses OpenSSH subprocess instead of asyncssh to leverage existing
       SSH config, agent, and key infrastructure on Windows.
 """

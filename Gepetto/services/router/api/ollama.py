@@ -23,7 +23,6 @@ DependsOn:
   - "pip:httpx@0.25.0"
 ---
 
-Purpose: Ollama API for Phase 2.9.2.1 (Regression)
 """
 
 import logging

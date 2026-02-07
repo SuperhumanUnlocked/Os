@@ -15,7 +15,7 @@ Status: "Active"
 Summary: >
   FastAPI application for Router service. Initializes configuration,
   registers routes, configures CORS. Entry point for uvicorn.
-  Phase 2.9.2.1: Added Heavy Slot and Ollama API routes with RuntimeManager.
+  Initializes Heavy Slot, Ollama API routes, and RuntimeManager.
 DocID: "bcdef1234567890a1b2c3d4e5f67890ab"
 Visibility: "Visible"
 Calls:
@@ -27,7 +27,6 @@ DependsOn:
   - "pip:uvicorn@0.24.0"
 ---
 
-Purpose: Platform-independent LLM router service
 Run: python -m uvicorn Gepetto.services.router.service:app --host 127.0.0.1 --port 8000
 Dependencies: FastAPI, uvicorn, pydantic, pyyaml, httpx
 Environment: Optional ROUTER_* env vars override router.yaml config

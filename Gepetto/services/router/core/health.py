@@ -17,8 +17,8 @@ Summary: >
   retry logic (1 retry on timeout/connection errors only), and TTL-based caching.
   Probes are non-blocking (async) to prevent blocking FastAPI event loop.
   
-  CRITICAL FIX (ChatGPT design): /api/health returns cached results immediately,
-  background refresh if stale. Prevents slow /api/health responses blocking UI.
+  /api/health returns cached results immediately, background refresh if stale.
+  Prevents slow /api/health responses blocking UI.
 DocID: "e5f67890abcdef1234567890a1b3c4d5"
 Visibility: "Visible"
 Calls:
@@ -61,7 +61,7 @@ class HealthProber:
     """
     Performs health probes on backends with caching and background refresh.
     
-    CRITICAL DESIGN (ChatGPT fix):
+    Design:
     - get_cached_health(): Returns cached results IMMEDIATELY (< 100ms)
     - Background refresh: Triggered when cache stale (> cache_ttl)
     - Cold start: Returns healthy=None for backends not yet probed
@@ -99,8 +99,8 @@ class HealthProber:
         """
         Get cached health result immediately (< 100ms).
         
-        CRITICAL: This method NEVER blocks on network I/O.
-        Returns cached result or "not probed yet" probe.
+        Returns cached result immediately (no network I/O).
+        Returns "not probed yet" probe on cold start.
         
         Args:
             backend_id: Backend to check

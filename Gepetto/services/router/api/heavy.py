@@ -24,7 +24,6 @@ DependsOn:
   - "pip:httpx@0.25.0"
 ---
 
-Purpose: Heavy Slot API for Phase 2.9.2.1
 """
 
 import asyncio
@@ -51,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 
 # =============================================================================
-# Context Truncation (2.9.4G)
+# Context Truncation
 # =============================================================================
 
 # Safety margin in tokens — reserved for framing overhead, special tokens, etc.
@@ -294,7 +293,7 @@ async def stop_profile():
 
 
 # =============================================================================
-# POST /api/heavy/resolve-preview (C3-2)
+# POST /api/heavy/resolve-preview
 # =============================================================================
 
 @router.post("/resolve-preview")
@@ -379,7 +378,7 @@ async def chat(request: HeavyChatRequest):
             }
         )
     
-    # 2.9.4G: Context truncation
+    # Context truncation
     effective_max_seq = manager.get_effective_max_seq_len() or profile.max_seq_len
     logger.debug(f"Truncation budget: effective_max_seq={effective_max_seq}, max_tokens={request.max_tokens}")
     truncated_messages, dropped_count = _truncate_messages(

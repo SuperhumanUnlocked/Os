@@ -23,9 +23,6 @@ DependsOn:
   - "pip:httpx@0.25.0"
 ---
 
-Purpose: Heavy Slot lifecycle management for Phase 2.9.2.1
-Change (C3-3b): Fire-and-forget failure reporting to Spark-Agent Capability Store.
-Change (C3-3b): Alive-Guard — SSH container liveness check in health poll.
 """
 
 import asyncio
@@ -48,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 
 # ============================================================================
-# Agent Resolve Result (C3-2)
+# Agent Resolve Result
 # ============================================================================
 
 @dataclass
@@ -122,10 +119,8 @@ class RuntimeManager:
         self._active_task: Optional[asyncio.Task] = None
         self._cancel_requested = False
         
-        # C3-2: Warnings from last resolve
         self._warnings: list[dict] = []
         
-        # 2.9.4G: Effective max_seq_len (override-aware, cached after load)
         self._effective_max_seq_len: Optional[int] = None
         
         logger.info("RuntimeManager initialized")
@@ -186,7 +181,7 @@ class RuntimeManager:
                 "attempted": self._health_attempted,
                 "max": self._health_max
             } if self._health_max > 0 else None,
-            "warnings": self._warnings  # C3-2: Include warnings from last resolve
+            "warnings": self._warnings
         }
     
     def get_active_profile(self) -> Optional[ProfileConfig]:
@@ -221,15 +216,13 @@ class RuntimeManager:
         
         Priority: Override from last agent resolve > YAML profile default.
         Returns None if no profile is active.
-        
-        Added in 2.9.4G for context truncation.
         """
         if not self._active_profile:
             return None
         return self._effective_max_seq_len or self._active_profile.max_seq_len
     
     # =========================================================================
-    # C3-2: Spark-Agent Integration
+    # Spark-Agent Integration
     # =========================================================================
     
     async def resolve_via_agent(
@@ -290,7 +283,7 @@ class RuntimeManager:
             )
     
     # =========================================================================
-    # Failure Reporting (C3-3b)
+    # Failure Reporting
     # =========================================================================
 
     async def _post_failure_report(self, payload: dict) -> None:
@@ -428,7 +421,7 @@ class RuntimeManager:
         
         async with self._operation_lock:
             try:
-                # === C3-2: Resolve via Spark-Agent ===
+                # Resolve via Spark-Agent
                 result = await self.resolve_via_agent(profile_id, overrides)
                 
                 # Fallback Rules
@@ -461,14 +454,13 @@ class RuntimeManager:
                     self._warnings = payload.get("warnings", [])
                     exec_config = payload["effective_launch"]["exec"]
                     
-                    # 2.9.4G: Cache effective max_seq_len from resolve result
-                    # Agent returns canonical key "max_context" under preview.effective
+                    # Cache effective max_seq_len from resolve result
                     eff_params = payload.get("effective_launch", {}).get("preview", {}).get("effective", {})
                     if "max_context" in eff_params:
                         self._effective_max_seq_len = int(eff_params["max_context"])
                         logger.info(f"Cached effective max_seq_len={self._effective_max_seq_len} from agent resolve")
                     else:
-                        logger.warning(f"No max_context in agent resolve — falling back to YAML default")
+                        logger.warning("No max_context in agent resolve — falling back to YAML default")
                 
                 # Auto-cleanup from ERROR or stop different active profile
                 if self._active_profile:
@@ -850,7 +842,7 @@ class RuntimeManager:
         self._cancel_requested = False
         self._health_attempted = 0
         self._health_max = 0
-        self._effective_max_seq_len = None  # 2.9.4G: Clear on stop
+        self._effective_max_seq_len = None
         self._set_state(HeavyState.STOPPED)
 
 

@@ -35,10 +35,10 @@ __all__ = [
     "ChatResponse",
     "ModelsResponse",
     "HealthResponse",
-    # Heavy API (2.9.2.1)
+    # Heavy API
     "heavy_router",
     "set_runtime_manager",
-    # Ollama API (2.9.2.1)
+    # Ollama API
     "ollama_router",
     "set_ollama_config",
 ]

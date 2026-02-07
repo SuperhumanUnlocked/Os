@@ -36,14 +36,14 @@ from .ssh_runner import (
 from .runtime_manager import RuntimeManager
 
 __all__ = [
-    # Engine selection (legacy)
+    # Engine selection
     "EngineSelector",
     "EngineNotFoundError",
     "BackendUnhealthyError",
-    # Health probing (legacy)
+    # Health probing
     "HealthProbe",
     "HealthProber",
-    # SSH execution (2.9.2.1)
+    # SSH execution
     "SSHRunner",
     "SSHResult",
     "SSHError",
@@ -51,6 +51,6 @@ __all__ = [
     "SSHTimeoutError",
     "SSHHostKeyError",
     "create_ssh_runner_from_config",
-    # Runtime management (2.9.2.1)
+    # Runtime management
     "RuntimeManager",
 ]

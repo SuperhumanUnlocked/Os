@@ -99,10 +99,9 @@ async def get_health():
     """
     Get service and backend health status.
     
-    CRITICAL FIX (ChatGPT design):
-    - Returns CACHED results immediately (< 100ms)
-    - Triggers background refresh if cache stale
-    - Never blocks on network I/O
+    Returns CACHED results immediately (< 100ms).
+    Triggers background refresh if cache stale.
+    Never blocks on network I/O.
     
     UI polls this every 30s to check service availability.
     Returns overall status plus per-backend health.
@@ -176,7 +175,7 @@ async def get_health():
     total_required = len(required_backends)
     total_optional = len(optional_backends)
     
-    # Status logic (ChatGPT design):
+    # Status logic:
     # - starting: All required backends not yet probed
     # - healthy: All required backends healthy (optional backends don't matter)
     # - degraded: At least one required healthy but some required unhealthy,
