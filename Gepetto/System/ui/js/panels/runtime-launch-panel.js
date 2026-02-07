@@ -1,6 +1,26 @@
-// Gepetto/System/ui/js/panels/runtime-launch-panel.js
-// RuntimeLaunch Control Plane - Core orchestrator for all runtimes
-//
+/*
+---
+Header_Standard: "V1.4"
+Title: "RuntimeLaunch Control Plane"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.UI.RuntimeLaunchPanel"
+FilePath: "Gepetto/System/ui/js/panels/runtime-launch-panel.js"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: "Core orchestrator for RuntimeLaunch panel. Manages lifecycle, polling, state, tooltips. Mixes in Renderer and Overrides via prototype."
+DocID: "a1b2c3d4e5f6789001020304050607a1"
+Visibility: "Visible"
+Calls:
+  - "Gepetto.UI.RuntimeLaunchRenderer"
+  - "Gepetto.UI.RuntimeLaunchOverrides"
+DependsOn: []
+---
+*/
 // Design Philosophy:
 // - Ollama = zero-tuning (read-only), vLLM/TRT = operator runtimes with overrides
 // - Preview is display only; Start always uses server truth (no cached resolved)

@@ -1,6 +1,24 @@
-// Gepetto/system/ui/js/panels/chat-heavy-view.js
-// Spark Runtimes segment view for ChatPanel (vLLM, TensorRT-LLM)
-//
+/*
+---
+Header_Standard: "V1.4"
+Title: "Chat Heavy View"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.UI.ChatHeavyView"
+FilePath: "Gepetto/System/ui/js/panels/chat-heavy-view.js"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: "Spark Runtimes segment view for ChatPanel. Manages vLLM/TRT chat, status polling, input gating, system messages."
+DocID: "d4e5f6a7b8c9012304050607080910d4"
+Visibility: "Visible"
+Calls: []
+DependsOn: []
+---
+*/
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
 // - Event handlers bound once, stored for removal
@@ -194,7 +212,7 @@ class ChatHeavyView {
         
         <!-- Input -->
         <div class="chat-input-area">
-          <textarea id="heavy-input" class="chat-input" placeholder="Start a runtime first..." rows="3" disabled></textarea>
+          <textarea id="heavy-input" class="chat-input" placeholder="Start a runtime first..." rows="3" disabled aria-label="Chat message input"></textarea>
           <button id="heavy-send" class="send-btn" disabled>Send</button>
         </div>
       </div>

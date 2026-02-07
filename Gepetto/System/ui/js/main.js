@@ -1,5 +1,28 @@
-// Gepetto/system/ui/js/main.js
-// Bootstrap - Initialize ServiceHub, register panels, start global status polling
+/*
+---
+Header_Standard: "V1.4"
+Title: "Gepetto UI Bootstrap"
+DocType: "Code"
+CodeType: "Script"
+System: "Gepetto"
+Component: "Gepetto.UI.Main"
+FilePath: "Gepetto/System/ui/js/main.js"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: "Entry point. Initializes ServiceHub, registers all panels, starts global health and badge polling."
+DocID: "b8c9d0e1f2a3456708091011121314b8"
+Visibility: "Visible"
+Calls:
+  - "Gepetto.UI.ServiceHub"
+  - "Gepetto.UI.ChatPanel"
+  - "Gepetto.UI.GovernancePanel"
+  - "Gepetto.UI.RuntimeLaunchPanel"
+DependsOn: []
+---
+*/
 
 (function() {
   'use strict';

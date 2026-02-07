@@ -1,5 +1,24 @@
-// Gepetto/system/ui/js/service-hub.js
-// Minimal panel management hub
+/*
+---
+Header_Standard: "V1.4"
+Title: "Service Hub"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.UI.ServiceHub"
+FilePath: "Gepetto/System/ui/js/service-hub.js"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: "Minimal panel management hub. Handles panel registration, tab rendering, panel switching lifecycle."
+DocID: "c9d0e1f2a3b4567809101112131415c9"
+Visibility: "Visible"
+Calls: []
+DependsOn: []
+---
+*/
 // NO routing, NO event bus, NO state store beyond panels
 
 class ServiceHub {

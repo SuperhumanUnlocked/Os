@@ -1,5 +1,24 @@
-/* Gepetto/System/ui/css/runtime-launch.css */
-/* RuntimeLaunch panel: cards, params, lamps, overrides, effective launch */
+/*
+---
+Header_Standard: "V1.4"
+Title: "RuntimeLaunch Styles"
+DocType: "Code"
+CodeType: "Module"
+System: "Gepetto"
+Component: "Gepetto.UI.RuntimeLaunchStyles"
+FilePath: "Gepetto/System/ui/css/runtime-launch.css"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: "Styles for RuntimeLaunch panel: runtime cards, lamps, params, overrides, effective launch, warnings, tooltips."
+DocID: "f2a3b4c5d6e7890112131415161718f2"
+Visibility: "Visible"
+Calls: []
+DependsOn: []
+---
+*/
 
 /* Layout */
 .runtime-launch-content {

@@ -1,6 +1,26 @@
-// Gepetto/system/ui/js/panels/chat-panel.js
-// Chat panel orchestrator with Segment Switch (Ollama / Spark Runtimes)
-//
+/*
+---
+Header_Standard: "V1.4"
+Title: "Chat Panel"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.UI.ChatPanel"
+FilePath: "Gepetto/System/ui/js/panels/chat-panel.js"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: "Chat panel orchestrator with segment switch. Owns storage, delegates rendering to OllamaView and HeavyView."
+DocID: "a7b8c9d0e1f2345607080910111213a7"
+Visibility: "Visible"
+Calls:
+  - "Gepetto.UI.ChatOllamaView"
+  - "Gepetto.UI.ChatHeavyView"
+DependsOn: []
+---
+*/
 // ARCHITECTURE:
 // - ChatPanel is ServiceHub entry point (lifecycle owner)
 // - Delegates rendering to ChatOllamaView and ChatHeavyView

@@ -1,6 +1,24 @@
-// Gepetto/system/ui/js/panels/chat-ollama-view.js
-// Ollama segment view for ChatPanel
-//
+/*
+---
+Header_Standard: "V1.4"
+Title: "Chat Ollama View"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.UI.ChatOllamaView"
+FilePath: "Gepetto/System/ui/js/panels/chat-ollama-view.js"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: "Ollama segment view for ChatPanel. Manages model selection, message rendering, send/receive via RouterClient."
+DocID: "f6a7b8c9d0e1234506070809101112f6"
+Visibility: "Visible"
+Calls: []
+DependsOn: []
+---
+*/
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
 // - Event handlers bound once, stored for removal
@@ -103,7 +121,7 @@ class ChatOllamaView {
       <div id="ollama-view" class="chat-view">
         <!-- Header -->
         <div class="chat-header">
-          <select id="ollama-model-selector" class="model-selector">
+          <select id="ollama-model-selector" class="model-selector" aria-label="Select Ollama model">
             <option value="">Loading models...</option>
           </select>
           <button id="ollama-new-chat" class="header-btn" onclick="window.serviceHub.getPanel('chat').clearOllamaChat()">New Chat</button>
@@ -121,7 +139,7 @@ class ChatOllamaView {
         
         <!-- Input -->
         <div class="chat-input-area">
-          <textarea id="ollama-input" class="chat-input" placeholder="Message... (Enter to send, Shift+Enter for new line)" rows="3"></textarea>
+          <textarea id="ollama-input" class="chat-input" placeholder="Message... (Enter to send, Shift+Enter for new line)" rows="3" aria-label="Chat message input"></textarea>
           <button id="ollama-send" class="send-btn">Send</button>
         </div>
       </div>

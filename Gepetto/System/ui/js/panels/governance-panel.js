@@ -1,5 +1,24 @@
-// Gepetto/system/ui/js/panels/governance-panel.js
-// Governance panel - Unified control center for approvals, sessions, workspace
+/*
+---
+Header_Standard: "V1.4"
+Title: "Governance Panel"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.UI.GovernancePanel"
+FilePath: "Gepetto/System/ui/js/panels/governance-panel.js"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: "Unified governance control center. Manages pending request approvals, active sessions, workspace root configuration."
+DocID: "e5f6a7b8c9d0123405060708091011e5"
+Visibility: "Visible"
+Calls: []
+DependsOn: []
+---
+*/
 
 class GovernancePanel {
   constructor() {
@@ -164,11 +183,11 @@ class GovernancePanel {
           <h3>Workspace Root</h3>
           <div id="governance-workspace-container">
             <div class="workspace-field">
-              <label>Current Root:</label>
+              <span class="field-label">Current Root:</span>
               <code id="governance-current-root">${this.escapeHtml(currentRoot)}</code>
             </div>
             <div class="workspace-field">
-              <label>New Root:</label>
+              <label for="governance-new-root">New Root:</label>
               <input type="text" id="governance-new-root" placeholder="D:\\ai\\Gepetto" />
               <button id="governance-set-root-btn" class="btn-primary">Set Root</button>
             </div>

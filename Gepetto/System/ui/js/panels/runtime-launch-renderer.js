@@ -1,6 +1,24 @@
-// Gepetto/System/ui/js/panels/runtime-launch-renderer.js
-// Render methods for RuntimeLaunchPanel (mixed into prototype)
-//
+/*
+---
+Header_Standard: "V1.4"
+Title: "RuntimeLaunch Renderer"
+DocType: "Code"
+CodeType: "Module"
+System: "Gepetto"
+Component: "Gepetto.UI.RuntimeLaunchRenderer"
+FilePath: "Gepetto/System/ui/js/panels/runtime-launch-renderer.js"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: "Pure render methods for RuntimeLaunch cards, params, dropdowns, effective launch. Mixed into RuntimeLaunchPanel prototype."
+DocID: "b2c3d4e5f6a7890102030405060708b2"
+Visibility: "Visible"
+Calls: []
+DependsOn: []
+---
+*/
 // GUARDRAILS: No state mutation here. All render methods are pure HTML generators.
 // Access panel state via `this` (bound to RuntimeLaunchPanel instance at runtime).
 
