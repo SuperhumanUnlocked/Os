@@ -276,7 +276,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 2.9.6 — Refactoring Phase 2  
-**Status:** 🟡 2.9.6.4 pending  
+**Status:** ✅ Complete  
 **Objective:** Structural refactoring across all three repos — no feature changes, no behavior changes
 
 ### Phase 2.9.6 Sub-Phases
@@ -286,7 +286,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | 2.9.6.1 | `workspace/2.9.6.1_UI_Refactoring.md` | JS comment cleanup, CSS split, JS split | ✅ Done |
 | 2.9.6.2 | `workspace/2.9.6.2_Router_Refactoring.md` | Comment cleanup, obsolete tests removed, Fact Sheet added, README removed. Split deferred (735 lines, under 1000-line threshold). | ✅ Done |
 | 2.9.6.3 | `workspace/2.9.6.3_Spark_Cleanup.md` | Dead file audit, legacy removal, docs consolidation | ✅ Done |
-| 2.9.6.4 | TBD | Agent code quality: V1.4 headers, comment cleanup, line count check | ⬜ Next |
+| 2.9.6.4 | `workspace/2.9.6.4_Agent_CodeQuality.md` | V1.4 headers (5 files), phase tags (4 files) | ✅ Done |
 
 Execution order: numerisch (2.9.6.1 → 2.9.6.2 → 2.9.6.3 → 2.9.6.4). All sub-phases are independent.
 
@@ -294,6 +294,7 @@ Execution order: numerisch (2.9.6.1 → 2.9.6.2 → 2.9.6.3 → 2.9.6.4). All su
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.9.6.4 | `v2.9.6.4` | 2026-02-07 | Agent Code Quality: V1.4 headers added to 5 files, phase tags updated in 4 files. All 9 agent source files standardized. |
 | 2.9.6.3 | `v2.9.6.3` | 2026-02-07 | Spark Cleanup: legacy router + UI removed, 13 stale docs deleted, model matrices consolidated to docs/, README removed. ~3,600 lines removed. |
 | 2.9.6.2 | `v2.9.6.2` | 2026-02-07 | Router Refactoring: comment cleanup, test_api.py removed (37 tests), FACT_SHEET.md added, README.md removed. Split deferred. |
 | 2.9.6.1 | `v2.9.6.1` | 2026-02-07 | UI Refactoring: comment cleanup, CSS split, JS split, V1.4 headers |
