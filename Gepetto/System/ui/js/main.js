@@ -1,6 +1,5 @@
 // Gepetto/system/ui/js/main.js
 // Bootstrap - Initialize ServiceHub, register panels, start global status polling
-// Phase 2.9.1 WP-4: Cleanup - Badge click opens Governance
 
 (function() {
   'use strict';

@@ -1,6 +1,5 @@
 // Gepetto/system/ui/js/panels/governance-panel.js
 // Governance panel - Unified control center for approvals, sessions, workspace
-// Phase 2.9.1 WP-2: Consolidates Pending + Ops panels
 
 class GovernancePanel {
   constructor() {

@@ -1,20 +1,10 @@
 // Gepetto/System/ui/js/panels/runtime-launch-panel.js
 // RuntimeLaunch Control Plane - Operations dashboard for all runtimes
-// Phase 2.9.4A: UI Shell
-// Phase 2.9.4B: Start/Stop Mechanics (vLLM, TensorRT only)
-// Phase 2.9.4C3-3: Override Controls (Low-Level Parameters, Live Preview)
-// Phase 2.9.4G: TRT Override Enablement — overrideState.tensorrt, TRT handlers
-// Phase 2.9.5: UI-Entrümpelung — Mode removed, Effective Launch 3-Block
 //
 // Design Philosophy:
-// - Ollama is intentionally treated as a zero-tuning runtime (read-only)
-// - RuntimeLaunch exposes lifecycle control and observability
-// - Advanced configuration is reserved for operator runtimes (vLLM, TensorRT-LLM)
+// - Ollama = zero-tuning (read-only), vLLM/TRT = operator runtimes with overrides
 // - Preview is display only; Start always uses server truth (no cached resolved)
-// - Low-Level Parameters are the 3 tuning knobs (defaults from Agent spec)
 // - UI uses canonical names: kv_cache_budget, max_context, kv_cache_dtype
-//
-// Version: 3.1.0 - Phase 2.9.4G: TRT Override Enablement
 
 class RuntimeLaunchPanel {
   constructor() {
@@ -43,16 +33,14 @@ class RuntimeLaunchPanel {
       tensorrt: { state: 'OFF', profile: null, healthChecks: null }
     };
     
-    // C3-3b: Track previous states for ERROR transition detection
+    // Track previous states for ERROR transition detection
     this._previousStates = { vllm: null, tensorrt: null };
-    // C3-3b: Poll-based retry for dropdown refresh after ERROR
+    // Poll-based retry for dropdown refresh after ERROR
     this._errorRefreshRetries = { vllm: 0, tensorrt: 0 };
     
-    // C3-3: Override state per runtime (vLLM + TensorRT)
-    // These map to the tuning knobs in Low-Level Parameters
+    // Override state per runtime — maps to Low-Level Parameter tuning knobs
     this.overrideState = {
       vllm: {
-        // The 3 tuning knobs (null = use spec default)
         kv_cache_budget: null,      // maps to gpu_memory_utilization in UI
         kv_cache_dtype: null,       // maps to kv_cache_dtype
         max_context: null,          // maps to max_model_len
@@ -61,7 +49,6 @@ class RuntimeLaunchPanel {
         resolving: false
       },
       tensorrt: {
-        // TRT tuning knobs (null = use spec default)
         kv_cache_budget: null,      // maps to free_gpu_memory_fraction in UI
         max_context: null,          // maps to max_seq_len
         batch_size: null,           // maps to max_batch_size (TRT-only)
@@ -74,7 +61,6 @@ class RuntimeLaunchPanel {
     // Polling
     this.pollTimer = null;
     
-    // C3-3: Debounce timer for resolve preview
     this.resolveDebounceTimer = null;
     
     // Clients (reuse existing)
@@ -88,8 +74,7 @@ class RuntimeLaunchPanel {
     this.boundStopHandlers = {};
     this.boundProfileChangeHandlers = {};
     
-    // C3-3: Override handlers
-    this.boundLowLevelHandlers = {};  // { paramId: handler }
+    this.boundLowLevelHandlers = {};
   }
 
   init() {
@@ -111,7 +96,7 @@ class RuntimeLaunchPanel {
     this.attachOverrideHandlers();
     this.startPolling();
     
-    // C3-3/2.9.4G: Trigger initial preview for runtimes with profiles selected
+    // Trigger initial preview for runtimes with profiles selected
     for (const rt of ['vllm', 'tensorrt']) {
       if (this.selectedProfiles[rt]) {
         this.executeResolvePreview(rt);
@@ -308,7 +293,6 @@ class RuntimeLaunchPanel {
   renderParam(param, runtimeId) {
     const inputId = `${runtimeId}-${param.id}`;
     
-    // C3-3/2.9.4G: Enable for runtimes with overrideState (vLLM + TRT)
     const hasOverrides = !!this.overrideState[runtimeId];
     const isEditable = hasOverrides && !param.read_only;
     const overrideState = this.overrideState[runtimeId];
@@ -336,7 +320,7 @@ class RuntimeLaunchPanel {
           ${isEditable ? '' : 'disabled'}>`;
         break;
       case 'select': {
-        // C3-3: Dynamic options from agent ui_schema, fallback to static JSON
+        // Dynamic options from agent ui_schema, fallback to static JSON
         const uiSch = this.overrideState[runtimeId]?.lastResolved?.ui_schema
           || this.overrideState[runtimeId]?.cachedUiSchema;
         const schemaCon = uiSch?.constraints?.[overrideKey];
@@ -428,10 +412,7 @@ class RuntimeLaunchPanel {
     return `<div class="warnings-container" id="warnings-${runtimeId}">${warnings}</div>`;
   }
 
-  // === Effective Launch (3-Block Layout, Phase 2.9.5) ===
-  // Block 1: Resolved by Agent (validated parameters)
-  // Block 2: Fixed CLI Flags (from runtime_specs.v0.json template)
-  // Block 3: Container context (Docker flags, env, volumes from template)
+  // === Effective Launch (3-Block Layout) ===
   
   renderEffectiveLaunch(runtime) {
     const state = this.overrideState[runtime.id];
@@ -553,7 +534,6 @@ class RuntimeLaunchPanel {
     `;
   }
   
-  // C3-3a: Render parameter row with diff highlighting if requested != effective
   renderParamDiff(key, requested, effective) {
     const reqVal = requested[key];
     const effVal = effective[key];
@@ -623,7 +603,7 @@ class RuntimeLaunchPanel {
     this.boundProfileChangeHandlers = {};
   }
 
-  // === C3-3: Override Handlers ===
+  // === Override Handlers ===
   
   attachOverrideHandlers() {
     // Low-Level Parameter inputs per runtime
@@ -670,7 +650,7 @@ class RuntimeLaunchPanel {
       value = target.checked;
     } else {
       value = target.value || null;
-      // C3-3a/2.9.4G: Parse numeric select values
+      // Parse numeric select values
       if (['max_context', 'kv_cache_budget', 'batch_size'].includes(overrideKey) && value !== null) {
         value = parseFloat(value);
       }
@@ -728,7 +708,6 @@ class RuntimeLaunchPanel {
       const result = await this.heavyClient.resolvePreview(profileId, overrides);
       state.lastResolved = result;
       
-      // C3-3: Cache ui_schema separately for degraded fallback
       if (result.ui_schema) {
         state.cachedUiSchema = result.ui_schema;
       }
@@ -764,7 +743,6 @@ class RuntimeLaunchPanel {
     
     // Update input fields with resolved values (only if no user override)
     if (resolved) {
-      // Runtime-specific param mappings (UI param ID → canonical override key)
       const paramMappings = runtimeId === 'tensorrt' ? [
         { inputId: `${runtimeId}-free_gpu_memory_fraction`, key: 'kv_cache_budget' },
         { inputId: `${runtimeId}-max_seq_len`, key: 'max_context' },
@@ -796,10 +774,9 @@ class RuntimeLaunchPanel {
       }
     }
     
-    // C3-3/2.9.4G: Rebuild dropdown options from ui_schema (single source of truth)
+    // Rebuild dropdown options from ui_schema (single source of truth)
     const uiSchema = state?.lastResolved?.ui_schema;
     if (uiSchema) {
-      // Reuse runtime-aware mappings for dropdown rebuild
       const dropdownMappings = runtimeId === 'tensorrt' ? [
         { inputId: `${runtimeId}-free_gpu_memory_fraction`, key: 'kv_cache_budget' },
         { inputId: `${runtimeId}-max_seq_len`, key: 'max_context' },
@@ -1002,7 +979,7 @@ class RuntimeLaunchPanel {
           last_error: status.last_error || null
         };
         
-        // 2.9.4G: Sync dropdown selection to active profile after refresh
+        // Sync dropdown selection to active profile after refresh
         if (profileId && this.selectedProfiles[runtime] !== profileId) {
           console.log(`[RuntimeLaunchPanel] Syncing dropdown: ${runtime} → ${profileId}`);
           this.selectedProfiles[runtime] = profileId;
@@ -1033,7 +1010,7 @@ class RuntimeLaunchPanel {
       this.pendingRuntime = null;
     }
     
-    // C3-3b: Poll-based retry for dropdown refresh after ERROR
+    // Poll-based retry for dropdown refresh after ERROR
     for (const rt of ['vllm', 'tensorrt']) {
       const newState = this.runtimeStates[rt]?.state;
       const prevState = this._previousStates[rt];

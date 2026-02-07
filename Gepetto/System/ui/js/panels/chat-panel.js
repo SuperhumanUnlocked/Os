@@ -1,13 +1,10 @@
 // Gepetto/system/ui/js/panels/chat-panel.js
 // Chat panel orchestrator with Segment Switch (Ollama / Spark Runtimes)
-// Phase 2.9.3.1: U3 - Renamed Heavy to Spark Runtimes
-// Version: 2.9.3
 //
 // ARCHITECTURE:
 // - ChatPanel is ServiceHub entry point (lifecycle owner)
 // - Delegates rendering to ChatOllamaView and ChatHeavyView
 // - Manages storage (separate keys per segment, 200 msg cap each)
-// - One-time migration from legacy storage key
 //
 // GUARDRAILS:
 // - Views don't access storage directly

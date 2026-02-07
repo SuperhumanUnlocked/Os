@@ -1,10 +1,5 @@
 // Gepetto/system/ui/js/panels/chat-ollama-view.js
 // Ollama segment view for ChatPanel
-// Phase 2.9.2.2: UI Layer
-// Phase 2.9.3.1: U4 - Copy button for user messages
-// Phase 2.9.3.1: U5 - System Messages separate container
-// Phase 2.9.3.1: U6 - Think-Block collapsible
-// Version: 1.2.0
 //
 // GUARDRAILS:
 // - No document.querySelector in constructor (only in activate after render)
@@ -189,7 +184,6 @@ class ChatOllamaView {
       const icon = role === 'user' ? '👤' : role === 'system' ? '⚠️' : '🐝';
       const label = role === 'user' ? 'You' : role === 'system' ? 'System' : 'Gepetto';
       
-      // U6: Extract think block (works on raw content before escaping)
       const { think, rest } = this.extractThinkBlock(content);
       
       let html = `
