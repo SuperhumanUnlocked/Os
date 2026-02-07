@@ -231,7 +231,7 @@ class ChatOllamaView {
           <div class="telemetry">
             <span>⏱️ ${t.time}</span>
             <span>🎫 ${t.tokens}</span>
-            <span>🔧 ${t.engine}</span>
+            <span>🧠 ${t.model || t.engine || '—'}</span>
             <button class="copy-btn" data-copy-target="true">Copy</button>
           </div>
         `;
@@ -490,27 +490,36 @@ class ChatOllamaView {
   /**
    * Format telemetry for display
    * @param {object} data - Response with timing/tokens
-   * @returns {object} { time, tokens, engine }
+   * @returns {object} { time, tokens, model }
    */
   formatTelemetry(data) {
+    // --- Timing ---
     let timeStr = '—';
     if (data.timing?.latency_ms) {
       const secs = (data.timing.latency_ms / 1000).toFixed(1);
       timeStr = `${secs}s`;
       if (data.timing.first_token_ms) {
-        const firstSecs = (data.timing.first_token_ms / 1000).toFixed(1);
-        timeStr += ` (first: ${firstSecs}s)`;
+        timeStr += ` (ttft: ${(data.timing.first_token_ms / 1000).toFixed(1)}s)`;
       }
     }
-    
+
+    // --- Tokens (tolerant: total_tokens || total) ---
     let tokenStr = '—';
-    if (data.tokens?.total_tokens) {
-      tokenStr = `${data.tokens.total_tokens} tokens`;
+    const total = data.tokens?.total_tokens ?? data.tokens?.total ?? null;
+    if (total !== null && total > 0) {
+      const prompt = data.tokens?.prompt_tokens ?? data.tokens?.prompt ?? null;
+      const completion = data.tokens?.completion_tokens ?? data.tokens?.completion ?? null;
+      if (prompt !== null && completion !== null) {
+        tokenStr = `${total} (${prompt}+${completion})`;
+      } else {
+        tokenStr = `${total} tokens`;
+      }
     }
-    
-    const engineId = data.engine_used || data.engine || '—';
-    
-    return { time: timeStr, tokens: tokenStr, engine: engineId };
+
+    // --- Model ---
+    const modelId = data.engine_used || data.engine || data.model || '—';
+
+    return { time: timeStr, tokens: tokenStr, model: modelId };
   }
 
   /**
