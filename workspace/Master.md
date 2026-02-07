@@ -283,8 +283,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | Sub-Phase | Concept | Scope | Status |
 |-----------|---------|-------|--------|
-| 2.9.6.1 | `workspace/2.9.6.1_UI_Refactoring.md` | JS comment cleanup, CSS split, JS split | ⬜ Next |
-| 2.9.6.2 | `workspace/2.9.6.2_Router_Refactoring.md` | Comment cleanup, runtime_manager.py split | ⬜ Waiting |
+| 2.9.6.1 | `workspace/2.9.6.1_UI_Refactoring.md` | JS comment cleanup, CSS split, JS split | ✅ Done |
+| 2.9.6.2 | `workspace/2.9.6.2_Router_Refactoring.md` | Comment cleanup, runtime_manager.py split | ⬜ Next |
 | 2.9.6.3 | `workspace/2.9.6.3_Spark_Cleanup.md` | Dead file audit, legacy removal | ⬜ Waiting |
 
 Execution order: numerisch (2.9.6.1 → 2.9.6.2 → 2.9.6.3). All sub-phases are independent.
@@ -293,6 +293,7 @@ Execution order: numerisch (2.9.6.1 → 2.9.6.2 → 2.9.6.3). All sub-phases are
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.9.6.1 | `v2.9.6.1` | 2026-02-07 | UI Refactoring: comment cleanup, CSS split, JS split, V1.4 headers |
 | 2.9.4G | — | 2026-02-06 | TRT UI Parity + Context Truncation |
 | 2.9.4F | `v2.9.4f` | 2026-02-06 | TRT Script Harmonization (6 scripts, 6 specs) |
 | 2.9.4E | `v2.9.4e` | 2026-02-05 | vLLM Container Upgrade + Script Harmonization |
