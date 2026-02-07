@@ -275,20 +275,30 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 2.9.6 — Refactoring Phase 2  
-**Status:** ✅ Complete  
-**Objective:** Structural refactoring across all three repos — no feature changes, no behavior changes
+**Current Phase:** 2.9.7 — UI Upgrade  
+**Status:** 🔄 Concept approved, ready for implementation  
+**Concept:** `workspace/2.9.7_UI_Upgrade.md` (v2.1.0, master) + per-WP files  
+**Objective:** UI-only improvements — chat UX, telemetry display, RuntimeLauncher collapsible cards + settings persistence. Zero backend changes.
 
-### Phase 2.9.6 Sub-Phases
+### Phase 2.9.7 Work Packages
 
-| Sub-Phase | Concept | Scope | Status |
-|-----------|---------|-------|--------|
-| 2.9.6.1 | `workspace/2.9.6.1_UI_Refactoring.md` | JS comment cleanup, CSS split, JS split | ✅ Done |
-| 2.9.6.2 | `workspace/2.9.6.2_Router_Refactoring.md` | Comment cleanup, obsolete tests removed, Fact Sheet added, README removed. Split deferred (735 lines, under 1000-line threshold). | ✅ Done |
-| 2.9.6.3 | `workspace/2.9.6.3_Spark_Cleanup.md` | Dead file audit, legacy removal, docs consolidation | ✅ Done |
-| 2.9.6.4 | `workspace/2.9.6.4_Agent_CodeQuality.md` | V1.4 headers (5 files), phase tags (4 files) | ✅ Done |
+| # | WP | Concept File | Scope | Status |
+|---|-----|-------------|-------|--------|
+| 1 | 2.9.7.2 | `2.9.7.2_Chat_TokenParsing.md` | Token/timing parsing fix | ⬜ Pending |
+| 2 | 2.9.7.1 | `2.9.7.1_Chat_ClearOnSwitch.md` | Clear chat on model/profile switch | ⬜ Pending |
+| 3 | 2.9.7.3 | `2.9.7.3_RTL_CollapsibleCards.md` | Collapsible cards (`<details>/<summary>`) | ⬜ Pending |
+| 4 | 2.9.7.4 | `2.9.7.4_RTL_PersistSettings.md` | Persist settings + last success | ⬜ Pending |
 
-Execution order: numerisch (2.9.6.1 → 2.9.6.2 → 2.9.6.3 → 2.9.6.4). All sub-phases are independent.
+Execution order: 2 → 1 → 3 → 4. Feature branch: `feature/2.9.7-ui-upgrade`. One commit per WP.
+
+### Previous Phase: 2.9.6 — Refactoring Phase 2 ✅
+
+| Sub-Phase | Scope | Status |
+|-----------|-------|--------|
+| 2.9.6.1 | UI: JS comment cleanup, CSS split, JS split | ✅ Done |
+| 2.9.6.2 | Router: Comment cleanup, obsolete tests, Fact Sheet | ✅ Done |
+| 2.9.6.3 | Spark: Dead file audit, legacy removal, docs consolidation | ✅ Done |
+| 2.9.6.4 | Agent: V1.4 headers (5 files), phase tags (4 files) | ✅ Done |
 
 ### Last Completed
 
