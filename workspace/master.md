@@ -286,7 +286,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 |---|-----|-------------|-------|--------|
 | 1 | 2.9.7.2 | `2.9.7.2_Chat_TokenParsing.md` | Token/timing parsing fix | ✅ Done |
 | 2 | 2.9.7.1 | `2.9.7.1_Chat_ClearOnSwitch.md` | Clear chat on model/profile switch | ✅ Done |
-| 3 | 2.9.7.3 | `2.9.7.3_RTL_CollapsibleCards.md` | Collapsible cards (`<details>/<summary>`) | ⬜ Pending |
+| 3 | 2.9.7.3 | `2.9.7.3_RTL_CollapsibleCards.md` | Collapsible cards (`<details>/<summary>`) | ✅ Done |
 | 4 | 2.9.7.4 | `2.9.7.4_RTL_PersistSettings.md` | Persist settings + last success | ⬜ Pending |
 
 Execution order: 2 → 1 → 3 → 4. Direct to `master`, one commit per WP.
