@@ -102,6 +102,7 @@ class RuntimeLaunchPanel {
     this.renderContent();
     this.attachTooltipHandlers();
     this.attachButtonHandlers();
+    this.attachCollapseHandlers();
     this.attachOverrideHandlers();
     this.startPolling();
 
@@ -117,6 +118,7 @@ class RuntimeLaunchPanel {
     this.stopPolling();
     this.removeTooltipHandlers();
     this.removeButtonHandlers();
+    this.removeCollapseHandlers();
     this.removeOverrideHandlers();
 
     if (this.resolveDebounceTimer) {
@@ -166,13 +168,13 @@ class RuntimeLaunchPanel {
     for (const rt of ['vllm', 'tensorrt']) {
       const startBtn = document.getElementById(`btn-start-${rt}`);
       if (startBtn) {
-        this.boundStartHandlers[rt] = () => this.handleStart(rt);
+        this.boundStartHandlers[rt] = (e) => { e.preventDefault(); e.stopPropagation(); this.handleStart(rt); };
         startBtn.addEventListener('click', this.boundStartHandlers[rt]);
       }
 
       const stopBtn = document.getElementById(`btn-stop-${rt}`);
       if (stopBtn) {
-        this.boundStopHandlers[rt] = () => this.handleStop(rt);
+        this.boundStopHandlers[rt] = (e) => { e.preventDefault(); e.stopPropagation(); this.handleStop(rt); };
         stopBtn.addEventListener('click', this.boundStopHandlers[rt]);
       }
 
@@ -291,6 +293,13 @@ class RuntimeLaunchPanel {
     const card = document.querySelector(`.runtime-card[data-runtime="${runtimeId}"]`);
     if (!card) return;
 
+    // Auto-open collapsed card so user sees feedback
+    const details = card.querySelector('.runtime-card-details');
+    if (details && !details.open) {
+      details.open = true;
+      localStorage.setItem(`gepetto.rtl.collapsed.${runtimeId}`, 'open');
+    }
+
     const existing = card.querySelector('.runtime-feedback');
     if (existing) existing.remove();
 
@@ -298,13 +307,13 @@ class RuntimeLaunchPanel {
     feedback.className = `runtime-feedback feedback-${type}`;
     feedback.textContent = message;
 
+    const cardBody = card.querySelector('.runtime-card-body');
     const profileSelector = card.querySelector('.profile-selector');
-    const header = card.querySelector('.runtime-header');
 
     if (profileSelector) {
       profileSelector.insertAdjacentElement('afterend', feedback);
-    } else if (header) {
-      header.insertAdjacentElement('afterend', feedback);
+    } else if (cardBody) {
+      cardBody.prepend(feedback);
     } else {
       card.prepend(feedback);
     }
@@ -454,8 +463,11 @@ class RuntimeLaunchPanel {
       const card = document.querySelector(`.runtime-card[data-runtime="${runtimeId}"]`);
       if (!card) continue;
 
-      const stateText = card.querySelector('.state-text');
-      if (stateText) stateText.textContent = this.getSmartStateText(state);
+      const text = this.getSmartStateText(state);
+      const bodyText = card.querySelector('.state-text');
+      const inlineText = card.querySelector('.state-text-inline');
+      if (bodyText) bodyText.textContent = text;
+      if (inlineText) inlineText.textContent = text;
     }
   }
 
@@ -509,6 +521,30 @@ class RuntimeLaunchPanel {
       case 'ERROR': return 'lamp-error';
       default: return 'lamp-off';
     }
+  }
+
+  // === Collapse Handlers ===
+
+  attachCollapseHandlers() {
+    this.boundCollapseHandlers = {};
+    for (const rt of ['ollama', 'vllm', 'tensorrt']) {
+      const details = document.getElementById(`rtl-details-${rt}`);
+      if (details) {
+        const handler = () => {
+          localStorage.setItem(`gepetto.rtl.collapsed.${rt}`, details.open ? 'open' : 'closed');
+        };
+        details.addEventListener('toggle', handler);
+        this.boundCollapseHandlers[rt] = handler;
+      }
+    }
+  }
+
+  removeCollapseHandlers() {
+    for (const [rt, handler] of Object.entries(this.boundCollapseHandlers || {})) {
+      const details = document.getElementById(`rtl-details-${rt}`);
+      if (details && handler) details.removeEventListener('toggle', handler);
+    }
+    this.boundCollapseHandlers = {};
   }
 
   // === Tooltips ===

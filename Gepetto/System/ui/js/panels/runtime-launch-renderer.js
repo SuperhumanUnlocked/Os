@@ -50,26 +50,34 @@ const RuntimeLaunchRenderer = {
     const groups = (runtime.groups || []).map(g => this.renderParamGroup(g, runtime.id)).join('');
     const warningsSection = this.renderWarnings(runtime.id);
 
+    const savedCollapse = localStorage.getItem(`gepetto.rtl.collapsed.${runtime.id}`);
+    const isOpen = savedCollapse !== 'closed';
+
     return `
       <div class="runtime-card" data-runtime="${runtime.id}">
-        <div class="runtime-header">
-          <span class="runtime-lamp ${lampClass}"></span>
-          <span class="runtime-name">${this.escapeHtml(runtime.label)}</span>
-          ${buttonsSection}
-        </div>
-        ${profileSection}
-        <div class="runtime-profile">
-          Active Profile: <span class="profile-value">${state.profile || 'n/a'}</span>
-        </div>
-        <div class="runtime-state-display">
-          <span class="state-text"></span>
-        </div>
-        ${infoSection}
-        <div class="runtime-params">
-          ${groups}
-          ${warningsSection}
-        </div>
-        ${this.renderEffectiveLaunch(runtime)}
+        <details class="runtime-card-details" id="rtl-details-${runtime.id}" ${isOpen ? 'open' : ''}>
+          <summary class="runtime-header">
+            <span class="runtime-lamp ${lampClass}"></span>
+            <span class="runtime-name">${this.escapeHtml(runtime.label)}</span>
+            <span class="state-text-inline"></span>
+            ${buttonsSection}
+          </summary>
+          <div class="runtime-card-body">
+            ${profileSection}
+            <div class="runtime-profile">
+              Active Profile: <span class="profile-value">${state.profile || 'n/a'}</span>
+            </div>
+            <div class="runtime-state-display">
+              <span class="state-text"></span>
+            </div>
+            ${infoSection}
+            <div class="runtime-params">
+              ${groups}
+              ${warningsSection}
+            </div>
+            ${this.renderEffectiveLaunch(runtime)}
+          </div>
+        </details>
       </div>
     `;
   },

@@ -39,6 +39,43 @@ DependsOn: []
   padding: 1rem;
 }
 
+/* Collapsible Card Details */
+.runtime-card-details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.runtime-card-details > summary::-webkit-details-marker {
+  display: none;
+}
+.runtime-card-details > summary.runtime-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0;
+  padding: 0.25rem 0;
+  user-select: none;
+}
+.runtime-card-details[open] > summary.runtime-header {
+  margin-bottom: 0.5rem;
+}
+.runtime-card-details > summary.runtime-header::before {
+  content: '▶';
+  font-size: 1.05rem;
+  color: inherit;
+  transition: transform 0.15s ease;
+  margin-right: 0.25rem;
+}
+.runtime-card-details[open] > summary.runtime-header::before {
+  transform: rotate(90deg);
+}
+.state-text-inline {
+  font-size: 0.8rem;
+  color: #888;
+  margin-left: auto;
+  margin-right: 0.5rem;
+  font-weight: 500;
+}
+
 .runtime-header {
   display: flex;
   align-items: center;
