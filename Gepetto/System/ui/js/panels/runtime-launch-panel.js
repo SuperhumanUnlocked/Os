@@ -79,6 +79,8 @@ class RuntimeLaunchPanel {
     this.routerClient = new RouterClient();
 
     // Bound handlers for leak-free removal
+    this.lastSavedReadyProfile = { vllm: null, tensorrt: null };
+
     this.boundHandleTooltip = null;
     this.boundHideTooltip = null;
     this.boundStartHandlers = {};
@@ -97,6 +99,7 @@ class RuntimeLaunchPanel {
 
   async activate() {
     console.log('[RuntimeLaunchPanel] Activated');
+    this.restorePersistedState();
     await this.loadSpecs();
     await this.loadProfiles();
     this.renderContent();
@@ -127,6 +130,32 @@ class RuntimeLaunchPanel {
     }
   }
 
+  // === Persisted State ===
+
+  restorePersistedState() {
+    for (const rt of ['vllm', 'tensorrt']) {
+      const savedProfile = localStorage.getItem(`gepetto.rtl.selected.${rt}`);
+      if (savedProfile) this.selectedProfiles[rt] = savedProfile;
+
+      try {
+        const savedOverrides = localStorage.getItem(`gepetto.rtl.overrides.${rt}`);
+        if (savedOverrides) {
+          const parsed = JSON.parse(savedOverrides);
+          const state = this.overrideState[rt];
+          const keys = rt === 'vllm'
+            ? ['kv_cache_budget', 'kv_cache_dtype', 'max_context']
+            : ['kv_cache_budget', 'max_context', 'batch_size'];
+          for (const k of keys) {
+            if (parsed[k] !== undefined) state[k] = parsed[k];
+          }
+        }
+      } catch (e) {
+        console.warn(`[RuntimeLaunchPanel] Failed to restore overrides for ${rt}:`, e);
+        localStorage.removeItem(`gepetto.rtl.overrides.${rt}`);
+      }
+    }
+  }
+
   // === Data Loading ===
 
   async loadSpecs() {
@@ -147,14 +176,30 @@ class RuntimeLaunchPanel {
       this.profiles = data.profiles || [];
       console.log('[RuntimeLaunchPanel] Profiles loaded:', this.profiles.length);
 
-      const vllmProfiles = this.profiles.filter(p => p.runtime === 'vllm');
-      const trtProfiles = this.profiles.filter(p => p.runtime === 'tensorrt');
+      for (const rt of ['vllm', 'tensorrt']) {
+        const rtProfiles = this.profiles.filter(p => p.runtime === rt);
+        if (rtProfiles.length === 0) continue;
+        const profileIds = rtProfiles.map(p => p.id);
 
-      if (vllmProfiles.length > 0 && !this.selectedProfiles.vllm) {
-        this.selectedProfiles.vllm = vllmProfiles[0].id;
-      }
-      if (trtProfiles.length > 0 && !this.selectedProfiles.tensorrt) {
-        this.selectedProfiles.tensorrt = trtProfiles[0].id;
+        // Priority: persisted selection (from restorePersistedState) > lastSuccess > first
+        if (this.selectedProfiles[rt] && profileIds.includes(this.selectedProfiles[rt])) continue;
+
+        try {
+          const lastSuccess = localStorage.getItem(`gepetto.rtl.lastSuccess.${rt}`);
+          if (lastSuccess) {
+            const parsed = JSON.parse(lastSuccess);
+            if (parsed.profileId && profileIds.includes(parsed.profileId)) {
+              this.selectedProfiles[rt] = parsed.profileId;
+              if (!localStorage.getItem(`gepetto.rtl.overrides.${rt}`) && parsed.overrides) {
+                const state = this.overrideState[rt];
+                Object.entries(parsed.overrides).forEach(([k, v]) => { if (k in state) state[k] = v; });
+              }
+              continue;
+            }
+          }
+        } catch (e) { /* corrupted → ignore */ }
+
+        this.selectedProfiles[rt] = rtProfiles[0].id;
       }
     } catch (e) {
       console.warn('[RuntimeLaunchPanel] Failed to load profiles:', e);
@@ -389,6 +434,20 @@ class RuntimeLaunchPanel {
           this.runtimeStates[other] = { state: 'OFF', profile: null, healthChecks: null };
         }
 
+        // Save lastSuccess on READY transition (once per profile)
+        if (state === 'READY' && profileId) {
+          if (this.lastSavedReadyProfile[runtime] !== profileId) {
+            const overrides = this.getApiOverrides(runtime);
+            localStorage.setItem(`gepetto.rtl.lastSuccess.${runtime}`, JSON.stringify({
+              profileId, overrides: Object.keys(overrides).length > 0 ? overrides : null, timestamp: Date.now()
+            }));
+            this.lastSavedReadyProfile[runtime] = profileId;
+          }
+        }
+        if (state !== 'READY') {
+          this.lastSavedReadyProfile[runtime] = null;
+        }
+
         if (['READY', 'ERROR', 'STOPPED', 'OFF'].includes(state)) {
           this.pendingRuntime = null;
         }
@@ -528,21 +587,41 @@ class RuntimeLaunchPanel {
   attachCollapseHandlers() {
     this.boundCollapseHandlers = {};
     for (const rt of ['ollama', 'vllm', 'tensorrt']) {
+      // Outer card details
       const details = document.getElementById(`rtl-details-${rt}`);
       if (details) {
         const handler = () => {
           localStorage.setItem(`gepetto.rtl.collapsed.${rt}`, details.open ? 'open' : 'closed');
         };
         details.addEventListener('toggle', handler);
-        this.boundCollapseHandlers[rt] = handler;
+        this.boundCollapseHandlers[`card-${rt}`] = { el: details, handler };
+      }
+
+      // Inner: param-group
+      const paramGroup = document.getElementById(`param-group-${rt}`);
+      if (paramGroup) {
+        const pgHandler = () => {
+          localStorage.setItem(`gepetto.rtl.paramgroup.${rt}`, paramGroup.open ? 'open' : 'closed');
+        };
+        paramGroup.addEventListener('toggle', pgHandler);
+        this.boundCollapseHandlers[`pg-${rt}`] = { el: paramGroup, handler: pgHandler };
+      }
+
+      // Inner: effective-launch
+      const effectiveLaunch = document.getElementById(`effective-launch-${rt}`);
+      if (effectiveLaunch) {
+        const elHandler = () => {
+          localStorage.setItem(`gepetto.rtl.effectivelaunch.${rt}`, effectiveLaunch.open ? 'open' : 'closed');
+        };
+        effectiveLaunch.addEventListener('toggle', elHandler);
+        this.boundCollapseHandlers[`el-${rt}`] = { el: effectiveLaunch, handler: elHandler };
       }
     }
   }
 
   removeCollapseHandlers() {
-    for (const [rt, handler] of Object.entries(this.boundCollapseHandlers || {})) {
-      const details = document.getElementById(`rtl-details-${rt}`);
-      if (details && handler) details.removeEventListener('toggle', handler);
+    for (const [key, entry] of Object.entries(this.boundCollapseHandlers || {})) {
+      if (entry.el && entry.handler) entry.el.removeEventListener('toggle', entry.handler);
     }
     this.boundCollapseHandlers = {};
   }

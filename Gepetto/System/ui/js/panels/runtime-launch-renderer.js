@@ -55,12 +55,12 @@ const RuntimeLaunchRenderer = {
 
     return `
       <div class="runtime-card" data-runtime="${runtime.id}">
+        ${buttonsSection}
         <details class="runtime-card-details" id="rtl-details-${runtime.id}" ${isOpen ? 'open' : ''}>
           <summary class="runtime-header">
             <span class="runtime-lamp ${lampClass}"></span>
             <span class="runtime-name">${this.escapeHtml(runtime.label)}</span>
             <span class="state-text-inline"></span>
-            ${buttonsSection}
           </summary>
           <div class="runtime-card-body">
             ${profileSection}
@@ -138,8 +138,11 @@ const RuntimeLaunchRenderer = {
     const params = group.params.map(p => this.renderParam(p, runtimeId)).join('');
     const resolvingClass = this.overrideState[runtimeId]?.resolving ? 'resolving' : '';
 
+    const savedParamGroup = localStorage.getItem(`gepetto.rtl.paramgroup.${runtimeId}`);
+    const paramGroupOpen = savedParamGroup !== null ? savedParamGroup !== 'closed' : !group.collapsed;
+
     return `
-      <details class="param-group ${resolvingClass}" id="param-group-${runtimeId}" ${group.collapsed ? '' : 'open'}>
+      <details class="param-group ${resolvingClass}" id="param-group-${runtimeId}" ${paramGroupOpen ? 'open' : ''}>
         <summary>${this.escapeHtml(group.label)}</summary>
         <div class="param-list">
           ${params}
@@ -336,8 +339,11 @@ const RuntimeLaunchRenderer = {
       `;
     }
 
+    const savedEL = localStorage.getItem(`gepetto.rtl.effectivelaunch.${runtime.id}`);
+    const elOpen = savedEL !== null ? savedEL !== 'closed' : true;
+
     return `
-      <details class="effective-launch${previewOk ? ' resolved' : ''}" open>
+      <details class="effective-launch${previewOk ? ' resolved' : ''}" id="effective-launch-${runtime.id}" ${elOpen ? 'open' : ''}>
         <summary>Effective Launch ${previewBadge} ${runningBadge}</summary>
         <div class="effective-launch-content">
           ${block1}

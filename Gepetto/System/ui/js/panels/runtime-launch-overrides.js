@@ -106,6 +106,7 @@ const RuntimeLaunchOverrides = {
 
     console.log(`[RuntimeLaunchPanel] Low-level param changed: ${paramId} (${overrideKey}) =`, value);
     this.overrideState[runtimeId][overrideKey] = value;
+    this.persistOverrides(runtimeId);
     this.triggerResolvePreview(runtimeId, 300);
   },
 
@@ -113,6 +114,7 @@ const RuntimeLaunchOverrides = {
     const newValue = event.target.value;
     const previousValue = this.selectedProfiles[runtimeId];
     this.selectedProfiles[runtimeId] = newValue;
+    localStorage.setItem(`gepetto.rtl.selected.${runtimeId}`, newValue);
     console.log(`[RuntimeLaunchPanel] Profile selected for ${runtimeId}:`, newValue);
 
     // Clear heavy chat on profile switch
@@ -127,6 +129,24 @@ const RuntimeLaunchOverrides = {
     if (this.overrideState[runtimeId]) {
       this.overrideState[runtimeId].lastResolved = null;
       this.executeResolvePreview(runtimeId);
+    }
+  },
+
+  // === Persistence ===
+
+  persistOverrides(runtimeId) {
+    const state = this.overrideState[runtimeId];
+    const toSave = {};
+    const keys = runtimeId === 'vllm'
+      ? ['kv_cache_budget', 'kv_cache_dtype', 'max_context']
+      : ['kv_cache_budget', 'max_context', 'batch_size'];
+    for (const k of keys) {
+      if (state[k] !== null && state[k] !== undefined) toSave[k] = state[k];
+    }
+    if (Object.keys(toSave).length > 0) {
+      localStorage.setItem(`gepetto.rtl.overrides.${runtimeId}`, JSON.stringify(toSave));
+    } else {
+      localStorage.removeItem(`gepetto.rtl.overrides.${runtimeId}`);
     }
   },
 
@@ -276,11 +296,30 @@ const RuntimeLaunchOverrides = {
       }
     }
 
-    // Update effective launch
+    // Update effective launch (preserve open/closed state + re-bind handler)
     const existingEffective = card.querySelector('.effective-launch');
     const newEffectiveHtml = this.renderEffectiveLaunch(runtime);
     if (existingEffective) {
+      // Preserve current open state before DOM replacement
+      const wasOpen = existingEffective.open;
       existingEffective.outerHTML = newEffectiveHtml;
+
+      // Re-attach toggle handler on new element
+      const newEl = document.getElementById(`effective-launch-${runtimeId}`);
+      if (newEl) {
+        newEl.open = wasOpen;
+        // Remove old handler entry, bind fresh
+        const handlerKey = `el-${runtimeId}`;
+        if (this.boundCollapseHandlers?.[handlerKey]) {
+          delete this.boundCollapseHandlers[handlerKey];
+        }
+        const elHandler = () => {
+          localStorage.setItem(`gepetto.rtl.effectivelaunch.${runtimeId}`, newEl.open ? 'open' : 'closed');
+        };
+        newEl.addEventListener('toggle', elHandler);
+        if (!this.boundCollapseHandlers) this.boundCollapseHandlers = {};
+        this.boundCollapseHandlers[handlerKey] = { el: newEl, handler: elHandler };
+      }
     }
   }
 };

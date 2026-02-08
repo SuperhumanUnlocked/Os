@@ -276,7 +276,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 2.9.7 — UI Upgrade  
-**Status:** 🔄 Concept approved, ready for implementation  
+**Status:** ✅ Complete  
 **Concept:** `workspace/2.9.7_UI_Upgrade.md` (v2.1.0, master) + per-WP files  
 **Objective:** UI-only improvements — chat UX, telemetry display, RuntimeLauncher collapsible cards + settings persistence. Zero backend changes.
 
@@ -287,7 +287,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | 1 | 2.9.7.2 | `2.9.7.2_Chat_TokenParsing.md` | Token/timing parsing fix | ✅ Done |
 | 2 | 2.9.7.1 | `2.9.7.1_Chat_ClearOnSwitch.md` | Clear chat on model/profile switch | ✅ Done |
 | 3 | 2.9.7.3 | `2.9.7.3_RTL_CollapsibleCards.md` | Collapsible cards (`<details>/<summary>`) | ✅ Done |
-| 4 | 2.9.7.4 | `2.9.7.4_RTL_PersistSettings.md` | Persist settings + last success | ⬜ Pending |
+| 4 | 2.9.7.4 | `2.9.7.4_RTL_PersistSettings.md` | Persist settings + last success | ✅ Done |
 
 Execution order: 2 → 1 → 3 → 4. Direct to `master`, one commit per WP.
 
@@ -304,6 +304,7 @@ Execution order: 2 → 1 → 3 → 4. Direct to `master`, one commit per WP.
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.9.7.4 | — | 2026-02-07 | RTL Persist Settings: inner details state persistence (param groups + effective launch), a11y fix (buttons out of summary), toggle handlers for all collapse states. Phase 2.9.7 complete. |
 | 2.9.6.4 | `v2.9.6.4` | 2026-02-07 | Agent Code Quality: V1.4 headers added to 5 files, phase tags updated in 4 files. All 9 agent source files standardized. |
 | 2.9.6.3 | `v2.9.6.3` | 2026-02-07 | Spark Cleanup: legacy router + UI removed, 13 stale docs deleted, model matrices consolidated to docs/, README removed. ~3,600 lines removed. |
 | 2.9.6.2 | `v2.9.6.2` | 2026-02-07 | Router Refactoring: comment cleanup, test_api.py removed (37 tests), FACT_SHEET.md added, README.md removed. Split deferred. |
