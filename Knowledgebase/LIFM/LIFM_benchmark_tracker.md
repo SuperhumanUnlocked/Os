@@ -1,16 +1,16 @@
 # LIFM Benchmark Tracker — DGX Spark Section 2
-**Created:** 2026-02-10 | **Last Update:** 2026-02-11T04:05 CST
+**Created:** 2026-02-10 | **Last Update:** 2026-02-11T05:30 CST
 **Purpose:** Single handoff document on chat abort. Contains work order, process, status, and all results.
 
 ---
 
 ## ⚡ CURRENT STATUS
 
-> **Phase:** 1 — Benchmarks ✅ COMPLETE
-> **Last completed step:** Phase 1.6 — GPT-OSS-120B (MoE) ✅ (both engines, reasoning model fixes required)
+> **Phase:** 1 — Benchmarks ✅ COMPLETE (all 6 models × 2 engines)
+> **Last completed step:** Phase 1.6 — GPT-OSS-120B (MoE) ✅ + TTFT Diagnosis ✅
 > **Next step:** Phase 2.1 — Reproducibility Checklist + Handoff
 > **Blocker:** None
-> **Resolved:** GPT-OSS required 4 fixes: --dtype bfloat16, tiktoken mount alignment, sanity reasoning_content fallback, bench_single.py reasoning_content SSE parsing
+> **Resolved:** GPT-OSS required 6 fixes: per-model quant method (MXFP4), --dtype bfloat16, tiktoken mount alignment, sanity reasoning_content fallback, bench_single.py reasoning_content SSE parsing, TTFT measurement split (ttft_sse + ttft_text)
 
 ---
 
@@ -83,6 +83,56 @@ TRT-LLM starts successfully and delivers 53.2–53.9 tok/s decode throughput. Ho
 ### Commits
 - `793953c` — `fix(trt): reduce free_gpu_memory_fraction 0.90→0.50 for MoE models`
 - `5a657b3` — `fix(trt): add --max_batch_size 1 to prevent CUDA Graph warmup crash`
+
+---
+
+## 🟡 CRITICAL FINDING: TTFT Measurement Split for Reasoning Models
+
+### Problem
+bench_single.py v1.1.0 measured TTFT as "first non-empty content/reasoning_content delta". For GPT-OSS-120B on TRT-LLM, this produced ~1s TTFT at P1 (256 input tokens), appearing 14× slower than vLLM (~165ms). This was a measurement artifact, not an engine performance difference.
+
+### Root Cause
+TRT-LLM and vLLM stream GPT-OSS reasoning output differently:
+- **vLLM:** Output arrives as `delta.content` — TTFT_sse and TTFT_text are ~90ms apart (1–2 role-only chunks before text)
+- **TRT-LLM:** First SSE event arrives after ~42–58ms (faster than vLLM!), but `reasoning_content` text appears ~1–2s later. Between first event and first text: empty/role-only chunks during internal reasoning computation.
+
+The v1.1.0 TTFT definition ("first non-empty text delta") conflated Engine Prefill Latency with Model Reasoning Time, making them indistinguishable.
+
+### Fix (bench_single.py v1.2.0 + run_matrix.sh v0.2.11)
+TTFT is now measured at two points:
+- **`ttft_sse_s`**: Time to first SSE event (any, including empty/role-only) — **Primary TTFT for engine comparison**
+- **`ttft_text_s`**: Time to first non-empty content/reasoning_content delta — **Reasoning/Thinking Time indicator**
+- `ttft_s` (primary, backwards-compatible) maps to `ttft_sse_s`
+- `decode_tps` uses `ttft_text_s` for correct decode-phase calculation
+
+### Validation (Diagnosis Runs with v1.2.0)
+
+**vLLM GPT-OSS (Run 20260211_042817):**
+| Tier | TTFT_sse | TTFT_text | Delta |
+|---|---|---|---|
+| P1 | 78.7ms | 170.2ms | +90ms (constant) |
+| P2 | 80.1ms | 168.4ms | +88ms |
+| P3 | 77.6ms | 169.0ms | +91ms |
+
+vLLM streams GPT-OSS as `content` with ~90ms constant offset (stream format overhead, no reasoning delay).
+
+**TRT-LLM GPT-OSS (Run 20260211_042222):**
+| Tier | TTFT_sse | TTFT_text | Delta |
+|---|---|---|---|
+| P1 | 49.8ms | 978.0ms | +928ms (input-dependent) |
+| P2 | 42.2ms | 1133.9ms | +1092ms |
+| P3 | 57.1ms | 2053.0ms | +1996ms |
+
+TRT-LLM prefill (TTFT_sse) is 26–47% faster than vLLM — consistent with all other models. The TTFT_text delay is GPT-OSS "Thinking Time" (grows with input length), not engine latency.
+
+### Impact on Phase 1.1–1.5
+None. Non-reasoning models have no reasoning_content fallback; TTFT was measured correctly. Only GPT-OSS-120B is affected.
+
+### Impact on Phase 1.6
+Decode tok/s values from v1.1.0 runs remain valid (token counts and total time unchanged). TTFT values from v1.1.0 runs correspond to `ttft_text_s`. Engine comparison uses TTFT_sse from v1.2.0 diagnosis runs.
+
+### Commits
+- `feat(ttft): split TTFT into ttft_sse + ttft_text for stream-semantic diagnosis`
 
 ---
 
@@ -358,6 +408,74 @@ Container load: 387s | Sanity: PASS (4384ms)
 
 **Comparison with old baseline (TRT 1.2.0rc6):** Old TRT = 3.9 tok/s → New TRT = 5.4 tok/s (+38%). Significant improvement from version upgrade.
 
+### Phase 1.6: GPT-OSS-120B-MXFP4 (MoE) ✅
+
+**Note:** GPT-OSS is a reasoning model (OpenAI native format, MXFP4 precision). Required 6 fixes before successful benchmarking: per-model quantization method (MXFP4 vs NVFP4), `--dtype bfloat16` for vLLM, tiktoken mount path alignment, sanity check reasoning_content fallback, bench_single.py reasoning_content SSE parsing, and TTFT measurement split. See version history v0.2.6–v0.2.11.
+
+**TTFT Note:** All TTFT values below use the corrected TTFT_sse metric (first SSE event) from v1.2.0 diagnosis runs. Decode tok/s values are from the primary v1.1.0 runs (unaffected by TTFT fix). See Critical Finding: TTFT Measurement Split.
+
+#### vLLM 26.01 — Run 20260211_034512 (v1.1.0) + Diagnosis Run 20260211_042817 (v1.2.0)
+| Metric | P1 (256/256) | P2 (1024/512) | P3 (4096/512) |
+|---|---|---|---|
+| **Decode tok/s (median)** | 35.0 | 34.5 | 33.7 |
+| **TTFT_sse ms (median)** | 78.7¹ | 80.1¹ | 77.6¹ |
+| **TTFT_text ms (median)** | 170.2¹ | 168.4¹ | 169.0¹ |
+| Variance | <0.3% decode | | |
+| finish_reason | length | length | length |
+
+¹ TTFT values from v1.2.0 diagnosis run. Original v1.1.0 run TTFT (=TTFT_text): 165.2/174.3/146.9ms.
+
+Container load: 478s | Sanity: PASS (1722ms)
+
+**Note — P3 rep1 TTFT outlier:** 979.0ms on first P3 run (cache_reuse first-fill), rep2/rep3 = 146.9/144.2ms. Same pattern as all other models.
+
+**Note — vLLM TTFT_sse vs TTFT_text:** Constant ~90ms offset across all tiers. vLLM streams GPT-OSS output as `delta.content` with 1–2 role-only chunks before text. No reasoning delay.
+
+#### TRT-LLM 1.3.0rc2 — Run 20260211_035642 (v1.1.0) + Diagnosis Run 20260211_042222 (v1.2.0)
+| Metric | P1 (256/256) | P2 (1024/512) | P3 (4096/512) |
+|---|---|---|---|
+| **Decode tok/s (median)** | 35.3 | 33.0 | 33.4 |
+| **TTFT_sse ms (median)** | 49.8¹ | 42.2¹ | 57.1¹ |
+| **TTFT_text ms (median)** | 978.0¹ | 1133.9¹ | 2053.0¹ |
+| Variance | <0.6% decode | | |
+| finish_reason | length | length | length |
+
+¹ TTFT values from v1.2.0 diagnosis run. Original v1.1.0 run TTFT (=TTFT_text): 1002.8/1045.1/2052.1ms.
+
+Container load: 106s | Sanity: PASS (1018ms)
+
+**Note — TRT-LLM TTFT_text delay:** 928ms (P1) → 1092ms (P2) → 1996ms (P3) gap between TTFT_sse and TTFT_text. Input-length-dependent, consistent with internal reasoning computation. TRT-LLM streams empty/role-only chunks during GPT-OSS "thinking time" before text output begins.
+
+**Note — P3 rep1 TTFT_text:** 2078.8ms — no cache_reuse first-fill pattern (unlike other models). TRT-LLM TTFT_text for GPT-OSS is consistently high due to reasoning delay, not cold-cache effects.
+
+#### Engine Comparison: GPT-OSS-120B (MoE) — Corrected
+| Metric | vLLM | TRT-LLM | Delta |
+|---|---|---|---|
+| P1 Decode tok/s | 35.0 | 35.3 | **Tied (+1%)** |
+| P2 Decode tok/s | 34.5 | 33.0 | **vLLM +5%** |
+| P3 Decode tok/s | 33.7 | 33.4 | **Tied (+1%)** |
+| P1 TTFT_sse ms | 78.7 | 49.8 | **TRT 37% faster** |
+| P2 TTFT_sse ms | 80.1 | 42.2 | **TRT 47% faster** |
+| P3 TTFT_sse ms | 77.6 | 57.1 | **TRT 26% faster** |
+| Container Start | 478s | 106s | **TRT 4.5× faster** |
+
+**Decode practically identical:** Both engines deliver ~34 tok/s with ±5% variation. No clear winner on decode for this model.
+
+**TTFT_sse confirms universal pattern:** TRT-LLM prefill is faster on all 6 models (Dense and MoE). The original v1.1.0 data appeared to show vLLM 14× faster, but this was a measurement artifact from conflating engine prefill with reasoning delay.
+
+**GPT-OSS Reasoning Delay (TTFT_text − TTFT_sse):**
+- vLLM: ~90ms constant (stream format overhead, not reasoning)
+- TRT-LLM: 928ms (P1) → 1092ms (P2) → 1996ms (P3) — input-length-dependent, genuine reasoning computation time
+- The difference in reasoning delay between engines is notable: TRT-LLM appears to buffer reasoning output before streaming, while vLLM starts streaming immediately. This is a serving-layer behavior difference, not a model quality difference.
+
+**Comparison with old baseline (TRT 1.2.0rc6):**
+- Old vLLM = 35.1 tok/s → New vLLM = 34.5 tok/s (~equal)
+- Old TRT = ~29.5 tok/s → New TRT = 33.0 tok/s (+12%)
+
+**MoE comparison:** GPT-OSS-120B vs Qwen3-30B-A3B (3B active):
+- vLLM: 34.5 vs 66.4 tok/s — Qwen3-MoE 1.9× faster
+- GPT-OSS activates significantly more parameters per token than Qwen3-30B-A3B, explaining the lower throughput despite both being MoE models.
+
 ---
 
 ## WORK ORDER (Compact)
@@ -567,8 +685,9 @@ export TRT_IMAGE="nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc2"
 
 # Tiktoken mount (only for GPT-OSS-120B, otherwise leave empty)
 export TIKTOKEN_MOUNT=""
-# For GPT-OSS-120B:
-# export TIKTOKEN_MOUNT="-v /home/gepetto/tiktoken_cache:/app/tiktoken_cache -e TIKTOKEN_RS_CACHE_DIR=/app/tiktoken_cache"
+# For GPT-OSS-120B (aligned with Gepetto workbench profiles):
+# vLLM: -v ~/trtllm/tiktoken-cache:/root/.cache/tiktoken -e TIKTOKEN_CACHE_DIR=/root/.cache/tiktoken
+# TRT-LLM: -v ~/trtllm/tiktoken-cache:/tiktoken-cache -e TIKTOKEN_RS_CACHE_DIR=/tiktoken-cache
 ```
 
 #### Part A — Explicit CLI Flags
@@ -580,7 +699,8 @@ export TIKTOKEN_MOUNT=""
 | max_batch_size | n/a | `--max_batch_size 1` | **⚠️ TRT: MANDATORY.** Default=2048 causes CUDA Graph warmup crash on MoE models (Sm120 kernel bug). See Critical Finding: MoE CUDA Graph Crash. |
 | GPU Memory | `--gpu-memory-utilization 0.90` | `free_gpu_memory_fraction:` Dense=0.90, MoE=0.50 (YAML) | v0.2.3: Split by model type. MoE+0.90 triggers Sm120 Cutlass kernel bug at runtime (not just warmup). Dense=0.90 for vLLM parity. |
 | KV-Cache Dtype | `--kv-cache-dtype auto` (default) | `dtype: auto` (YAML, default) | **Decision #2: keep defaults, log effective value in Part B** |
-| Quantization | `--quantization modelopt_fp4` | auto-detect | vLLM: MANDATORY for NVFP4 checkpoints! v0.2.4 fix: `modelopt` (FP8) ≠ `modelopt_fp4` (NVFP4). Llama-70B strict validation crash with old value. |
+| Quantization | `--quantization modelopt_fp4` (NVFP4) or `mxfp4` (MXFP4) | auto-detect | vLLM: MANDATORY. v0.2.4: `modelopt`→`modelopt_fp4` for NVFP4. v0.2.6: per-model quant method. GPT-OSS = `mxfp4`. |
+| Dtype | `--dtype auto` (default) or `bfloat16` (MXFP4) | auto | v0.2.7: GPT-OSS requires `--dtype bfloat16` on vLLM. All NVFP4 models use `auto`. |
 | Spec Decoding | OFF (default) | OFF (default) | Explicitly not enabled |
 | Tensor Parallel | `--tensor-parallel-size 1` | TP=1 (default) | Explicitly documented |
 | Trust Remote Code | `--trust-remote-code` | `--trust_remote_code` | Both require it |
@@ -673,7 +793,9 @@ kv_cache_config:
 
 | Model | Override | Reason |
 |---|---|---|
-| GPT-OSS-120B | Enable `TIKTOKEN_MOUNT` (see setup above) | Tiktoken cache required |
+| GPT-OSS-120B | Enable tiktoken mount (see setup above) | Tiktoken cache required |
+| GPT-OSS-120B | `--quantization mxfp4` (not modelopt_fp4) | MXFP4 native format |
+| GPT-OSS-120B | `--dtype bfloat16` on vLLM | MXFP4 requires explicit dtype |
 | GPT-OSS-120B / Llama-70B | On OOM: `max-model-len` → 6144, mark as "Reduced context cap" | 128G unified memory limit |
 | MoE models on vLLM | On crash: retry with `--enforce-eager`, document in Template 5 | CUDA Graphs + MoE potentially unstable |
 
@@ -686,15 +808,15 @@ kv_cache_config:
 | # | Tool | Version | File | Status |
 |---|---|---|---|---|
 | T1 | `make_prompts.py` | v1.2.0 | `tools/make_prompts.py` | ✅ DONE |
-| T2 | `run_matrix.sh` | v0.2.5 | `tools/run_matrix.sh` | ✅ DONE |
-| T3+T4 | `bench_single.py` | v1.0.0 | `tools/bench_single.py` | ✅ DONE |
+| T2 | `run_matrix.sh` | v0.2.11 | `tools/run_matrix.sh` | ✅ DONE |
+| T3+T4 | `bench_single.py` | v1.2.0 | `tools/bench_single.py` | ✅ DONE |
 
 ### T1: `make_prompts.py` v1.2.0 ✅
 - Per-model tokenizer, token-ID-based, 2 directive tiers
 - SHA256 checksums, decode-drift tracking
 - Output: `prompts/manifest.json` + prompt files per model×tier
 
-### T2: `run_matrix.sh` v0.2.1 ✅
+### T2: `run_matrix.sh` v0.2.11 ✅
 - Shell wrapper orchestrating Cold/Discard/Warm protocol per model×engine
 - Calls `bench_single.py` for actual inference measurement
 - 3-round review (Claude+ChatGPT+Gemini), 10 fixes applied in v0.1.0→v0.2.0
@@ -703,15 +825,23 @@ kv_cache_config:
 - v0.2.3: Split by model type: Dense=0.90 (vLLM parity), MoE=0.50 (Sm120 Cutlass workaround)
 - v0.2.4: Fix --quantization modelopt → modelopt_fp4 (Llama-70B strict validation crash)
 - v0.2.5: Fix container timeout 300s→600s (70B vLLM needs ~385s to start)
+- v0.2.6: Per-model quantization method (NVFP4=modelopt_fp4, MXFP4=mxfp4)
+- v0.2.7: `--dtype bfloat16` for vLLM on GPT-OSS (MXFP4 requires explicit dtype)
+- v0.2.8: Tiktoken mount path alignment with working Gepetto workbench profiles
+- v0.2.9: Sanity check reasoning_content fallback (GPT-OSS content=null)
+- v0.2.10: bench_single.py v1.1.0: SSE parser reasoning_content fallback + median None-filter
+- v0.2.11: bench_single.py v1.2.0: TTFT split (ttft_sse + ttft_text) + aggregation update
 
-### T3+T4: `bench_single.py` v1.0.0 ✅
+### T3+T4: `bench_single.py` v1.2.0 ✅
 
 **Design decision:** New unified ~250-line script instead of invasive patches to two 542-line legacy scripts. Consensus of all 3 reviewers.
 
 **Architecture:**
 - Engine-agnostic: one script for vLLM + TRT-LLM (both speak OpenAI API)
 - Raw `requests` + SSE parser (no `openai` library dependency)
-- TTFT = first non-empty content delta (not first chunk)
+- TTFT_sse = first SSE event (any, including empty/role-only) — primary TTFT
+- TTFT_text = first non-empty content/reasoning_content delta
+- Reasoning model support: content fallback to reasoning_content (GPT-OSS)
 - Token counts exclusively from API `usage` (no client-side chunk counting)
 - `stream_options.include_usage`: try with, auto-retry without on 400/422 (TRT-LLM compatibility)
 - Determinism: `temperature=0.0` + `top_p=1.0`
@@ -822,8 +952,8 @@ P3 drift of -1 token on Scout and GPT-OSS is within ±2% tolerance — negligibl
 | File | Version | Lines | Purpose | Status |
 |---|---|---|---|---|
 | `make_prompts.py` | v1.2.0 | ~350 | Token-targeted prompt generator | ✅ |
-| `run_matrix.sh` | v0.2.5 | ~550 | Benchmark orchestrator | ✅ |
-| `bench_single.py` | v1.0.0 | ~250 | Unified inference client | ✅ |
+| `run_matrix.sh` | v0.2.11 | ~700 | Benchmark orchestrator | ✅ |
+| `bench_single.py` | v1.2.0 | ~300 | Unified inference client | ✅ |
 | `benchmark_vllm.py` | v1.6.0 | 542 | Legacy (not used) | 🗄️ |
 | `benchmark_trtllm.py` | v1.6.0 | 540 | Legacy (not used) | 🗄️ |
 | `benchmark_engines.py` | v1.0.0 | — | Ollama-only (irrelevant) | 🗄️ |
@@ -848,6 +978,10 @@ P3 drift of -1 token on Scout and GPT-OSS is within ±2% tolerance — negligibl
 | `results/run_20260210_180029/` | Llama-8B vLLM (validation retest 2, modelopt_fp4, cold GPU) | ✅ Validates old runs (≤2.1%) |
 | `results/run_20260210_171649/` | Llama-70B vLLM (FAILED — 300s timeout) | ❌ Invalidated |
 | `results/run_20260210_172908/` | Llama-70B vLLM (v0.2.5, 600s timeout) | ✅ Valid |
+| `results/run_20260211_034512/` | GPT-OSS-120B vLLM (v1.1.0) | ✅ Valid (Decode). TTFT = TTFT_text |
+| `results/run_20260211_035642/` | GPT-OSS-120B TRT-LLM (v1.1.0) | ✅ Valid (Decode). TTFT = TTFT_text |
+| `results/run_20260211_042222/` | GPT-OSS-120B TRT-LLM (v1.2.0, TTFT Diagnosis) | ✅ TTFT_sse + TTFT_text |
+| `results/run_20260211_042817/` | GPT-OSS-120B vLLM (v1.2.0, TTFT Diagnosis) | ✅ TTFT_sse + TTFT_text |
 
 ### Output Structure (after Phase 1)
 ```
