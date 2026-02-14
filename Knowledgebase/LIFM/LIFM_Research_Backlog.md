@@ -3,8 +3,8 @@
 >
 > **Format:** Grouped by target section. Each item: What, Status, Source(s), Origin.
 
-Last updated: 2026-02-09
-Origin: Section 1 (Conceptual Primitives) Research, Steps 4–5
+Last updated: 2026-02-11
+Origin: Section 1 Research (2026-02-09) + Section 2 Benchmark Tracker findings (2026-02-10/11)
 
 ---
 
@@ -65,6 +65,47 @@ Origin: Section 1 (Conceptual Primitives) Research, Steps 4–5
 | Item | Finding | Source(s) | Notes |
 |---|---|---|---|
 | **RLM-Qwen3-8B** | Real. Recursive LM with Python REPL context management. | arXiv [2512.24601], primeintellect.ai/blog/rlm | Interesting for tool-use / agentic patterns. 🔭 Future Horizon in Section 1, full treatment here or 11A. |
+
+---
+
+## Section 3A.4 — KV Cache
+
+| Item | Finding | Source(s) | Notes |
+|---|---|---|---|
+| **Cache-Reuse First-Fill TTFT Spike** | First P3 run (4096 input tokens) consistently shows 5–15× higher TTFT than median across all 6 models and both engines. Pattern: rep1 = 300–2700ms, rep2/rep3 = 38–260ms. Caused by KV-cache first-fill / cache-reuse initialization. Disappears on subsequent runs. | LIFM Benchmark Tracker (Measured, 2026-02-10/11) | Concrete evidence for KV-cache warmup cost. Affects TTFT measurement methodology. |
+
+---
+
+## Section 6 — Runtime Layer
+
+| Item | Finding | Source(s) | Notes |
+|---|---|---|---|
+| **Engine-Architecture Inversion on Sm120** | TRT-LLM wins Dense decode by 9–20%. vLLM wins MoE decode by 11–23% (Qwen3-30B-A3B). Scout MoE: tied/slight TRT advantage. Root cause: 14/34 CutlassFusedMoE tactics fail on Sm120 for FP4 MoE. Fewer experts (Scout=16) → less exposure to bug → smaller gap. | LIFM Benchmark Tracker (Measured, 2026-02-10/11) | Central finding for engine selection guidance. |
+| **TRT-LLM Autotuner Sm120 Kernel Bugs** | 14 failed profiling tactics for `trtllm::fused_moe::gemm2` on Sm120. `free_gpu_memory_fraction` also affects Sm120 kernel selection: MoE + 0.90 crashes at runtime, MoE + 0.50 works. | LIFM Benchmark Tracker (Measured, 2026-02-10) | Version-specific (TRT 1.3.0rc2). Re-check on next TRT release. |
+| **`max_seq_len` vs `max_num_tokens` (TRT-LLM)** | NOT equivalent. `max_num_tokens` = per-iteration batch token budget. `max_seq_len` = context window. Without explicit `max_seq_len`, TRT infers from model config (up to 131K) → 85.5 GiB KV-cache on 8B model → 44% throughput loss. | LIFM Benchmark Tracker (Measured, 2026-02-10) | Critical config trap. Also referenced in Section 2 Common Traps and Section 7A. |
+| **Container Start Times** | vLLM: 30s (8B) to 478s (120B). TRT-LLM: 76s (8B) to 207s (70B). vLLM scales steeply with model size; TRT is more stable. 70B on vLLM needs >385s → default 300s timeout fails. | LIFM Benchmark Tracker (Measured, 2026-02-10/11) | Relevant for 6.1 overview and 7A.5 container config. |
+| **`free_gpu_memory_fraction` Not Performance-Neutral** | 0.90 vs 0.50 = ~2% decode throughput difference at batch=1 on Dense (Qwen3-32B). Likely KV-cache layout planning effect with larger pool. | LIFM Benchmark Tracker (Measured, 2026-02-10) | Subtle but measurable. |
+| **TRT-LLM Prefill Universally Faster** | TRT-LLM TTFT_sse is 6–47% faster than vLLM across all 6 models (Dense and MoE). Confirmed after TTFT measurement fix (v1.2.0). | LIFM Benchmark Tracker (Measured, 2026-02-10/11) | Important nuance: TRT wins prefill even when it loses decode (MoE). |
+
+---
+
+## Section 7A — Pre-flight / Launch Config
+
+| Item | Finding | Source(s) | Notes |
+|---|---|---|---|
+| **`max_seq_len` MANDATORY for TRT-LLM** | Without it: model infers native context → massive KV-cache over-allocation. 8B model: 131K context → 85.5 GiB KV-cache → 44% throughput loss. Fix: `--max_seq_len 8192` (or actual working context). | LIFM Benchmark Tracker (Measured, 2026-02-10) | Top priority for 7A.2. |
+| **`max_batch_size 1` for TRT-LLM MoE on Sm120** | Default 2048 → CUDA Graph warmup crash (`cudaErrorIllegalInstruction`) on MoE models. Sm120 Cutlass kernel bug at certain batch sizes (observed: batch_size=28). | LIFM Benchmark Tracker (Measured, 2026-02-10) | 7A.1 or engine-specific config. |
+| **Container Timeout 600s for Large Models** | vLLM 70B: ~385s startup (load + compile + CUDA Graph warmup). Default 300s timeout fails. 120B: 478s. | LIFM Benchmark Tracker (Measured, 2026-02-10/11) | 7A.5 container/environment config. |
+| **Dense vs MoE `free_gpu_memory_fraction` Split** | Dense: 0.90 works (vLLM parity). MoE: 0.50 required (Sm120 workaround). MoE + 0.90 crashes at runtime, not just warmup. | LIFM Benchmark Tracker (Measured, 2026-02-10) | TRT-LLM specific. Version-dependent (1.3.0rc2). |
+
+---
+
+## Section 8 — API & Interface
+
+| Item | Finding | Source(s) | Notes |
+|---|---|---|---|
+| **Reasoning Model Streaming Semantics Differ by Engine** | vLLM streams GPT-OSS output as `delta.content`. TRT-LLM streams as `delta.reasoning_content` with empty/role-only chunks during thinking. TTFT measurement must differentiate TTFT_sse (first event) from TTFT_text (first content). | LIFM Benchmark Tracker (Measured, 2026-02-11) | 8.4 Streaming. Also affects 8.1 API standards (response format not standardized for reasoning models). |
+| **`stream_options.include_usage` Rejected by TRT-LLM** | TRT-LLM sometimes returns 400/422 when `stream_options: {include_usage: true}` is sent. Client needs fallback (retry without). | LIFM Benchmark Tracker (Measured, 2026-02-11) | 8.1 API compatibility. OpenAI-compatible ≠ identical. |
 
 ---
 

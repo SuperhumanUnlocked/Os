@@ -127,9 +127,9 @@ Content is developed across Claude (primary author, integration, structure), Cha
 ### File Organization
 
 #### Notion Mirror
-> Lokale `.md`-Dateien sind der Master – Notion wird bei stabilem Stand synchronisiert.
+> Local `.md` files are the master – Notion is synchronized once content is stable.
 >
-> Notion-Hauptseite: https://www.notion.so/302826dce90a81bbaf42f687bf759b39
+> Notion main page: https://www.notion.so/302826dce90a81bbaf42f687bf759b39
 
 - This Master Structure = standalone navigation & process hub
 - `LIFM_Research_Brief_Template.md` = standardized template for all research briefs (Step 3), including evidence requirements, scope filters, quality checklist, and lessons learned
@@ -150,23 +150,6 @@ Content is developed across Claude (primary author, integration, structure), Cha
 
 ---
 
-## Design Decisions
-
-| Decision | Rationale | Version |
-|----------|-----------|---------|
-| Tool-Use-Tuned stays 🔴 | Model selection happens now; choosing without Tool-Use capability = technical debt for upcoming milestone | v0.4 |
-| Agent-Optimized stays 🔴 | Same logic – agent workflows on roadmap, non-agent model = costly mistake | v0.4 |
-| Pre-flight vs. Behavior Knobs (Section 7) | Prevents tweaking temperature to fix a VRAM crash | v0.4 |
-| Section 3A file split (3A.1 + 3A.2) | "First understand what the model IS, then how it CONSUMES memory" | v0.5 |
-| Section 3D reorder | Causal flow: Levels → Training Origin → Hardware Path → Formats → Speed → Stability | v0.8 |
-| Mechanism Over Snapshot rule | Factual status claims have extremely short shelf life in AI; mechanisms age slowly | v0.8 |
-| Research-first workflow | AI systems default to stale training data; mandatory research phase before writing | v1.0 |
-| System Layer (11A/11B) added | Orchestration + Memory are not optional extras – without them, local LLM = stateless chat demo | v1.0 |
-| Governance as cross-cut, not layer | Section 9 already owns governance; adding a Meta-Logic layer would create dual ownership | v1.0 |
-| Renumbering from 0-based to 1-based | 0.0/0 numbering was confusing; clean sequential numbering starting at 1 | v1.0 |
-
----
-
 ## Open Questions
 
 - [ ] Primary use cases for Gepetto → needed for Part III (Decision Matrix) weighting
@@ -182,8 +165,8 @@ Content is developed across Claude (primary author, integration, structure), Cha
 | # | Daily Driver | Why It Matters Daily | Section |
 |---|-------------|---------------------|---------|
 | 1 | VRAM vs. Model Size vs. Quantization | "Can I even run this?" | 2.1, 2.2, 3D.1, 3D.4 |
-| 2 | Dense vs. MoE Trade-offs | Predictability vs. efficiency | 3A.1 |
-| 3 | Context Length vs. KV Cache vs. VRAM | "Why did it just crash at turn 15?" | 3A.3, 3A.4, 7A.2 |
+| 2 | Dense vs. MoE Trade-offs | Predictability vs. efficiency | 3A.1.1 |
+| 3 | Context Length vs. KV Cache vs. VRAM | "Why did it just crash at turn 15?" | 3A.2.1, 3A.2.2, 7A.2 |
 | 4 | Training Profile (Instruct/Reasoning/Tool-Use) | "Why does it refuse / ramble / fail to call tools?" | 3B.1–3B.4 |
 | 5 | Quantization Impact on Intelligence | "Did I save VRAM or lobotomize my model?" | 3D.1 |
 | 6 | Engine Choice & Format Compatibility | "Why won't it load / why is it slow?" | 6.1, 6.2 |
@@ -233,17 +216,24 @@ Content is developed across Claude (primary author, integration, structure), Cha
 
 #### Axis A: Architecture – "How It Computes"
 
-- 3A.1 🔴 Dense vs. MoE – The Fundamental Split
-  - 3A.1a 🔴 Dense Architecture (all parameters active per token)
-  - 3A.1b 🔴 Mixture of Experts – Sparse Activation, Router Mechanics
-- 3A.2 🔴 Attention Variants (MHA, GQA, MQA, MLA) – Quality vs. Efficiency vs. Memory
-- 3A.3 🔴 Context Window Design (Trained Length vs. Extended Length)
-- 3A.4 🔴 KV Cache – The Hidden Memory Consumer
-- 3A.5 🔴 Long-Context Extensions (RoPE Scaling, YaRN, ALiBi)
-- 3A.6 🟡 Hybrid Architectures (Dense Attention + MoE FFN, emerging variants)
-- 3A.7 🟡 Speculative Decoding Compatibility
-- 3A.8 ⚪ Tokenizer Design (BPE, SentencePiece, tiktoken) – Efficiency & Language Bias
-- 3A.9 ⚪ MoE Deep Variants (Top-1 vs. Top-2, Hierarchical, Conditional)
+##### 3A.1 — "What It IS and What It Weighs"
+→ `LIFM_Part_I_Section_3A1_Compute_Architecture.md`
+
+- 3A.1.1 🔴 Dense vs. MoE – The Fundamental Split
+  - 3A.1.1a 🔴 Dense Architecture (all parameters active per token)
+  - 3A.1.1b 🔴 Mixture of Experts – Sparse Activation, Router Mechanics
+  - 3A.1.1c ⚪ MoE Deep Variants (Top-1 vs. Top-2, Granularity, Shared Experts)
+- 3A.1.2 🔴 Attention Variants (MHA, GQA, MQA, MLA) – Quality vs. Efficiency vs. Memory
+- 3A.1.3 🟡 Hybrid Architectures (Dense Attention + MoE FFN, emerging variants)
+- 3A.1.4 🟡 Speculative Decoding Compatibility
+- 3A.1.5 ⚪ Tokenizer Design (BPE, SentencePiece, tiktoken) – Efficiency & Language Bias
+
+##### 3A.2 — "What It Costs to Run"
+→ `LIFM_Part_I_Section_3A2_Context_and_Runtime_Memory.md`
+
+- 3A.2.1 🔴 Context Window Design (Trained Length vs. Extended Length)
+- 3A.2.2 🔴 KV Cache – The Hidden Memory Consumer
+- 3A.2.3 🔴 Long-Context Extensions (RoPE Scaling, YaRN, ALiBi)
 
 #### Axis B: Training Paradigm – "How It Was Shaped"
 
@@ -470,5 +460,6 @@ Human           → Success           (did it HELP?)
 ---
 
 *Document: LIFM Master Structure v1.0*
-*Completed: Section 1 (v0.2), Section 2 (v0.2), 3A.1 (v0.2), 3A.2 (v0.2), 3B (v0.2), 3C (v0.2), 3D (v0.2) – previously numbered as 0, 1A1, 1A2, 1B, 1C, 1D*
-*Status: Section 1 complete (v0.2, 2026-02-09) – next: Retrofit existing sections via verification briefs*
+*Completed: Section 1 (v0.2), Section 2 (v0.8), Section 3A.1 (v0.9), Section 3A.2 (v0.9.1), 3B (v1.0), 3C (v0.2), 3D (v0.2)*
+*Files: 3A.1 → `LIFM_Part_I_Section_3A1_Compute_Architecture.md` ("What It IS and What It Weighs"), 3A.2 → `LIFM_Part_I_Section_3A2_Context_and_Runtime_Memory.md` ("What It Costs to Run"), 3B → `LIFM_Part_I_Section_3B_Training_Paradigm.md` ("How the Model Was Shaped")*
+*Status: Section 3B retrofitted (2026-02-13) – next: Retrofit 3C, 3D via verification briefs*
