@@ -130,6 +130,11 @@ Content is developed across Claude (primary author, integration, structure), Cha
 > Local `.md` files are the master – Notion is synchronized once content is stable.
 >
 > Notion main page: https://www.notion.so/302826dce90a81bbaf42f687bf759b39
+>
+> **Known Notion API Limitations:**
+> - **Tables:** Each `<tr>` must be on its own line. If multiple `<tr>` elements share a line, Notion appends cells as additional columns instead of new rows (result: double columns, half rows). Verified in Section 2 and 3B.
+> - **Mermaid:** Notion does not render Mermaid diagrams natively. Include as code blocks or omit from Notion version; local `.md` remains the complete source.
+> - **Filenames ending in `.md`:** Notion auto-links any text ending in `.md` (e.g., `Paradigm.md` becomes a hyperlink). Cosmetic only, no content loss.
 
 - This Master Structure = standalone navigation & process hub
 - `LIFM_Research_Brief_Template.md` = standardized template for all research briefs (Step 3), including evidence requirements, scope filters, quality checklist, and lessons learned
