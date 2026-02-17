@@ -204,6 +204,78 @@ Distillation — training a smaller "student" model to replicate the behavior of
 
 **Cascade distillation** creates a chain of progressively smaller students, each distilled from the previous one. Used for Ministral 3 **(A – From source: arXiv 2601.08584)**, this pattern targets high intelligence-per-parameter ratios for edge deployment.
 
+#### What Gets Lost in Distillation
+
+Distillation is not lossless. A smaller student cannot hold everything the teacher knows — but the losses are not uniform. Different capabilities degrade at different rates, through different mechanisms, and for different reasons. Understanding this degradation pattern is essential for operators choosing between a full model and its distilled variant.
+
+**Two distinct degradation axes:** Distillation compresses two fundamentally different things: the teacher's *reasoning methodology* (how it solves problems) and the teacher's *factual knowledge* (what it knows about the world). These degrade through different mechanisms.
+
+Reasoning methodology is a *pattern* — a syntactic structure of premise, constraint evaluation, and step-by-step deduction. It requires relatively few parameters to encode because the student is learning a process, not storing data. Factual knowledge is *content* — specific dates, names, relationships, rare facts — and its retention is bound by the student's raw parameter count, which determines how much information the weight space can hold.
+
+**Evidence from the R1 distillation chain:** The DeepSeek-R1 Technical Report provides benchmark data across five student sizes distilled from the same 671B teacher using the same ~800K reasoning traces. **(A – From source: arXiv 2501.12948)**
+
+| Student | Params | AIME 2024 | MATH-500 | GPQA Diamond | LiveCodeBench |
+|---------|--------|-----------|----------|--------------|---------------|
+| R1-Distill-Qwen-1.5B | 1.5B | 28.9 | 83.9 | 33.8 | 16.9 |
+| R1-Distill-Qwen-7B | 7B | 55.5 | 92.8 | 49.1 | 37.6 |
+| R1-Distill-Qwen-14B | 14B | 69.7 | 93.9 | 59.1 | 53.1 |
+| R1-Distill-Qwen-32B | 32B | 72.6 | 94.3 | 62.1 | 57.2 |
+| R1-Distill-Llama-70B | 70B | 70.0 | 94.5 | 65.2 | 57.5 |
+
+*Note: The R1 paper does not report factual-QA benchmarks (MMLU, TriviaQA, ARC) for the distilled models — only reasoning and code metrics.*
+
+Math reasoning (MATH-500) is remarkably resilient: even the 1.5B student retains 83.9% accuracy. Complex multi-step reasoning (AIME) and code generation (LiveCodeBench) show much steeper drops at smaller sizes. The pattern is clear: the *methodology* of reasoning transfers well, but the *depth and complexity* of reasoning chains that the student can sustain degrades with size.
+
+**Evidence from Ministral-3 cascade distillation:** The Ministral-3 paper reports both factual-QA and reasoning benchmarks across a distillation chain, allowing direct comparison of the two axes. **(A – From source: arXiv 2601.08584)**
+
+| Benchmark | Teacher (24B) | 14B Student | 8B Student | 3B Student |
+|-----------|---------------|-------------|------------|------------|
+| MMLU (factual) | 81.0 | 79.4 | 76.1 | 70.7 |
+| TriviaQA (factual) | 79.3 | 74.9 | 68.1 | 59.2 |
+| MATH (reasoning) | 55.8 | 67.6 | 62.6 | 60.1 |
+| MBPP (code) | 71.6 | 71.6 | 70.0 | 63.0 |
+
+Factual recall (TriviaQA) shows a steep, monotonic drop: −25% from teacher to smallest student. Strikingly, MATH *improves* from teacher to 14B student (55.8 → 67.6) — the distilled student can outperform its teacher on reasoning tasks where the teacher's knowledge was learned from a stronger upstream source. This confirms that reasoning methodology transfers efficiently and can even sharpen during distillation, while factual knowledge degrades proportionally to parameter reduction.
+
+**Capability degradation summary:**
+
+| Capability | Degradation Rate | Confidence | Mechanism |
+|-----------|-----------------|------------|----------|
+| Instruction robustness, format compliance | Slowest | High | Structural pattern, few parameters needed |
+| Structured output / schema adherence | Slowest | High | Syntactic rules transfer efficiently |
+| Style / verbosity calibration | Slowest | High | Teacher's persona transfers with high fidelity |
+| Mathematical reasoning (simple) | Slow | High | Methodology transfers well |
+| Code generation (single-step) | Slow | High | Syntax patterns are compact |
+| Mathematical reasoning (complex, multi-step) | Moderate | High | Longer chains exceed smaller models' sustained capacity |
+| Factual recall (common knowledge) | Moderate | Medium | Depends on overlap with pretraining data |
+| Factual recall (rare/specialized) | Fast | Medium | Storage-bound — parameter count is the limit |
+| Long-context retrieval | Fast | Medium | Memory and attention capacity scale with size |
+| Tool-use reliability (multi-step agentic) | Fast | Low | Limited direct data; complex orchestration degrades with size **(C)** |
+| Safety behavior retention | Variable | Low | Little direct evidence for distillation-specific safety loss; depends on whether teacher's safety training was included in distillation data **(C)** |
+
+**Recipe quality can override size.** Phi-4-Mini-Reasoning (3.8B) outperforms R1-Distill-Qwen-7B and R1-Distill-Llama-8B on MATH-500, despite being half their size. **(A – From source: arXiv 2504.21233)** The quality of the teacher, the curation of training traces, and the distillation methodology matter at least as much as student size. A well-distilled small model can beat a poorly-distilled larger one.
+
+**Same traces, no simplification.** Current practice uses the same teacher-generated training data across all student sizes. The R1 distillation line uses ~800K teacher reasoning traces for students ranging from 1.5B to 70B parameters. **(A – From source: arXiv 2501.12948)** Ministral-3 uses full-complexity teacher outputs with a prune-then-distill approach rather than simpler data. **(A – From source: arXiv 2601.08584)** Adaptation happens through architecture and training schedule, not through dataset simplification.
+
+**Distillation is not quantization.** Both reduce a model's footprint, but through fundamentally different mechanisms with different failure patterns:
+
+| | Distillation | Quantization |
+|---|---|---|
+| What changes | New model trained on teacher signal | Same model, reduced numeric precision |
+| Failure pattern | Systematic capability tradeoffs — reasoning depth and factual recall degrade predictably with size | Uniform signal noise — slight generalized degradation across all capabilities |
+| Knowledge base | Fundamentally smaller — cannot store what it never learned | Preserved — the knowledge exists, just represented less precisely |
+| Reversibility | Irreversible — a different model | Reversible — reload at higher precision |
+
+→ Cross-reference: 3D.1 for quantization signal decay mechanics.
+
+> **⚠️ Cross-Family Template Hazard in Distilled Models**
+>
+> When a model is distilled across architecture families — for example, DeepSeek-R1's reasoning behavior into a Llama 3 architecture (R1-Distill-Llama-70B) — the resulting model inherits the *student's* tokenizer and base chat format but the *teacher's* behavioral patterns, including reasoning markers like `<think>` tags.
+>
+> The operator must use the **student model's published template configuration**, not the vanilla base template. For R1-Distill-Llama-70B, this means using the Llama 3.3 chat syntax with DeepSeek's `<think>` tags injected. Using the native Llama 3 Instruct template without `<think>` support causes the model to skip its reasoning phase entirely — it will attempt zero-shot answers to complex problems, producing dramatically worse results.
+>
+> **Practical rule:** When deploying any cross-family distillate, check the model card for template instructions. If the model card specifies a custom template or `<think>` tag handling, follow it exactly. If it doesn't specify, test with and without reasoning tags before deploying. → Cross-reference: 7B.2 for template matching rules.
+
 ### 3B.2.3 — Preference Optimization (DPO and Variants)
 
 **What it does:** After SFT, the model is trained on pairs of (preferred response, rejected response). The training objective adjusts the model to increase the probability of preferred responses and decrease the probability of rejected ones — without requiring a separate reward model or RL loop.
@@ -345,6 +417,14 @@ This is not just "writing out loud." Reasoning-tuned models are specifically tra
 **The fundamental trade-off:** Reasoning training optimizes accuracy, not throughput. Every improvement in answer quality comes at the cost of more tokens, more latency, and more context pressure. There is no "free thinking."
 
 **What Test-Time Compute means (and what it doesn't):** The concept of Test-Time Compute (TTC) scaling — more inference steps increase success probability — is central to reasoning-tuned models. But TTC is NOT the same as longer CoT (which is just output length), beam search (a sampling strategy applied at decoding time), or speculative decoding (a runtime optimization for generation speed, → 3A.1.4). TTC specifically means that the model was trained to materially improve its answers when allowed more thinking steps. The training creates a genuine relationship between compute budget and answer quality, not just more words.
+
+> **📌 How RLVR Actually Learns: Not All Tokens Are Equal**
+>
+> RLVR gains are not distributed uniformly across reasoning chains. In experiments on Qwen3-8B/14B/32B, only ~20% of Chain-of-Thought tokens were high-entropy "forking tokens" — critical decision points where the model chooses between reasoning trajectories. The remaining ~80% were low-entropy linguistic connectors ("therefore," "next," "we know that") that carry little learning signal. When GRPO policy updates were restricted to high-entropy tokens only, Qwen3-32B gained +7.71 on AIME'24 and +11.04 on AIME'25 vs. full-gradient RLVR. Training on only the bottom 80% low-entropy tokens produced marked decline in reasoning performance. **(A – NeurIPS 2025, arXiv 2506.01939)**
+>
+> The mechanism: RLVR's reward signal is sparse and correctness-linked. Distributing gradient updates uniformly across all tokens dilutes that signal into linguistic scaffolding that carries no decision information. Concentrating updates at decision-boundary tokens — where trajectory choice actually occurs — preserves reward signal density.
+>
+> This is a training insight, not an operator action item — but it explains why reasoning models change behavior at pivotal logical steps rather than uniformly across all tokens.
 
 ### 3B.3.2 — Taxonomy of Reasoning Training (Updated)
 

@@ -8,6 +8,14 @@ Origin: Section 1 Research (2026-02-09) + Section 2 Benchmark Tracker findings (
 
 ---
 
+## Section 1 — Conceptual Primitives
+
+| Item | Finding | Source(s) | Notes |
+|---|---|---|---|
+| **RB-3B-002: Reward Mechanics for 1.5** | Causal chain: reward signal → policy update → behavior change. Three-paradigm comparison: RLHF (scalar from learned reward model), RLVR (binary from programmatic verifier), DPO (implicit from preference pairs — no RL loop). On-policy vs. off-policy distinction (exploration vs. static). What a reward model is (auxiliary NN, trained on preference data, outputs scalar score). Reward hacking (proxy judge vulnerability). Reward vs. loss function conceptual difference (reward = what behaviors we want; loss = how we nudge weights). Clarify separation of three concepts: signal source vs. objective function vs. optimization loop. High-entropy token targeting as mechanism insight (→ links to 3B.3.1 context box, arXiv 2506.01939). | 3B Revision Script (full data in Change 4 spec); arXiv 2506.01939 (high-entropy tokens); arXiv 2501.12948 (R1 GRPO); Rafailov et al. 2023 (DPO) | Target: Section 1.5 (Training at a Glance). Consolidates reward/RL mechanics at conceptual primitive level. |
+
+---
+
 ## Section 3A — Architecture
 
 | Item | Finding | Source(s) | Notes |
