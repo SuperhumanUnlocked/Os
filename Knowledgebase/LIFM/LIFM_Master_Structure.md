@@ -172,7 +172,7 @@ Content is developed across Claude (primary author, integration, structure), Cha
 | 1 | VRAM vs. Model Size vs. Quantization | "Can I even run this?" | 2.1, 2.2, 3D.1, 3D.4 |
 | 2 | Dense vs. MoE Trade-offs | Predictability vs. efficiency | 3A.1.1 |
 | 3 | Context Length vs. KV Cache vs. VRAM | "Why did it just crash at turn 15?" | 3A.2.1, 3A.2.2, 7A.2 |
-| 4 | Training Profile (Instruct/Reasoning/Tool-Use) | "Why does it refuse / ramble / fail to call tools?" | 3B.1–3B.4 |
+| 4 | Training Profile (Instruct/Reasoning/Tool-Use) | "Why does it refuse / ramble / fail to call tools?" | 3B.1.1–3B.2.2 |
 | 5 | Quantization Impact on Intelligence | "Did I save VRAM or lobotomize my model?" | 3D.1 |
 | 6 | Engine Choice & Format Compatibility | "Why won't it load / why is it slow?" | 6.1, 6.2 |
 | 7 | Orchestration & Workflow Design | "How do I chain tools, steps, and models into a working system?" | 11A.1, 11A.2 |
@@ -244,20 +244,24 @@ Content is developed across Claude (primary author, integration, structure), Cha
 
 ##### 3B.1 — "Signal Sources & Optimization"
 
-- 3B.1 🔴 Base vs. Instruct – The Fundamental Behavioral Split
-  - 3B.1a 🟡 Light-Instruct vs. Hard-Instruct (Alignment Spectrum)
-  - 3B.1b 🟡 Chat-Instruct vs. Coding-Instruct (Optimization Target)
-- 3B.2 🔴 The Post-Training Pipeline (SFT, DPO, RLHF, RLVR)
+- 3B.1.1 🔴 Base vs. Instruct – The Fundamental Behavioral Split
+  - 3B.1.1a 🟡 Light-Instruct vs. Hard-Instruct (Alignment Spectrum)
+  - 3B.1.1b 🟡 Chat-Instruct vs. Coding-Instruct (Optimization Target)
+- 3B.1.2 🔴 The Post-Training Pipeline (SFT, DPO, RLHF, RLVR)
+- 3B.1.3 🔴 SFT / Distillation
+- 3B.1.4 🔴 Preference Optimization (DPO and Variants)
+- 3B.1.5 🔴 RL from Preferences (RLHF / RLAIF)
+- 3B.1.6 🔴 RLVR – Reinforcement Learning with Verifiable Rewards
 
 ##### 3B.2 — "Profiles, Capabilities & Deployment"
 
-- 3B.3 🔴 Reasoning-Tuned (Chain-of-Thought, Scratchpads, Logic Training)
-- 3B.4 🔴 Tool-Use-Tuned (Function Calling, JSON Output, Tool Signatures)
-- 3B.6 🟡 Combined Training Profiles (Real models stack multiple paradigms)
+- 3B.2.1 🔴 Reasoning-Tuned Models
+- 3B.2.2 🔴 Tool-Use-Tuned (Capability Layer)
+- 3B.2.3 🟡 Combined Training Profiles
 
 ##### 3B.3 — "Safety, Anti-Alignment & Policy Manipulation"
 
-- 3B.5 ⚪ Safety / Policy-Tuned (Refusal logic, alignment constraints)
+- 3B.3.1 ⚪ Safety / Policy-Tuned (Refusal Logic, Alignment Constraints)
 
 #### Axis C: Specialization – "What It Was Trained On"
 
@@ -473,6 +477,6 @@ Human           → Success           (did it HELP?)
 ---
 
 *Document: LIFM Master Structure v1.0*
-*Completed: Section 1 (v0.2), Section 2 (v0.8), Section 3A.1 (v0.9), Section 3A.2 (v0.9.1), 3B.1–3B.3 (v1.0.2), 3C (v0.2), 3D (v0.2)*
+*Completed: Section 1 (v0.2), Section 2 (v0.8), Section 3A.1 (v0.9), Section 3A.2 (v0.9.1), 3B.1–3B.3 (v1.1), 3C (v0.2), 3D (v0.2)*
 *Files: 3A.1 → `LIFM_Part_I_Section_3A1_Compute_Architecture.md` ("What It IS and What It Weighs"), 3A.2 → `LIFM_Part_I_Section_3A2_Context_and_Runtime_Memory.md` ("What It Costs to Run"), 3B.1 → `LIFM_Part_I_Section_3B1_Training_Methods.md` ("Signal Sources & Optimization"), 3B.2 → `LIFM_Part_I_Section_3B2_Behavioral_Profiles.md` ("Profiles, Capabilities & Deployment"), 3B.3 → `LIFM_Part_I_Section_3B3_Safety_and_Anti_Alignment.md` ("Safety & Anti-Alignment")*
 *Status: Section 3B retrofitted (2026-02-13) – next: Retrofit 3C, 3D via verification briefs*

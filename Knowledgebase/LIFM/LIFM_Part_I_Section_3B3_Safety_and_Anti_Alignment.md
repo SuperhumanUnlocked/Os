@@ -1,4 +1,4 @@
-# LIFM Part I – Section 3B.3: Safety & Anti-Alignment
+# LIFM Part I – 3B.3: Safety & Anti-Alignment
 ## "Safety, Anti-Alignment & Policy Manipulation"
 
 > **3B Series — Training Paradigm: "How the Model Was Shaped"**
@@ -7,22 +7,21 @@
 
 > **Last verified:** 2026-02-18
 > **Verification scope:** Safety removal mechanisms (abliteration, fine-tuning, GRP-Obliteration), uncensored model ecosystem, quantization-safety interaction, RLVR abliteration evidence gap
-> **Version:** v1.0.2
+> **Version:** v1.1
 >
 > **Changelog:**
-> - v1.0.2 – Split from single file into 3B series (Training Methods / Behavioral Profiles / Safety & Anti-Alignment). Consolidation pass: ~490 words removed, zero content deletion.
-> - v1.0.1 – GSPO→GRPO correction: Qwen3 TR §4 documents GRPO as its RL algorithm, not GSPO. Corrected in 3B.2.4, 3B.3.2, 3B.6 reference table, and operator decision matrix. GSPO/SAPO retained as documented research contributions with corrected attribution.
+> - v1.1 – Renumbered from monolithic 3B to 3B.1/3B.2/3B.3 file schema. Section numbers now match file names. No content changes.
 > - v1.0 – Full rewrite from 1B v0.2. New 4-paradigm taxonomy (SFT / Preference / RL / RLVR). RLVR as prominent subsection. Reasoning taxonomy updated to 3 categories (Distill / RL-only / Hybrid). Tool-use reframed as capability layer. All model examples replaced (Feb 2026). Synthetic data integrated as structural shift. Test-time compute scaling added. Reviews: ChatGPT (structural sharpening, operator hooks, verification flags), Gemini (RLVR placement, redundancy fixes, prompt-template trap).
 
 ---
 
-## 3B.5 ⚪ Safety / Policy-Tuned (Refusal Logic, Alignment Constraints)
+## 3B.3.1 ⚪ Safety / Policy-Tuned (Refusal Logic, Alignment Constraints)
 
 > **Scope:** Where safety behavior lives mechanically, how it gets removed, and what that means for operators running local models. This section covers safety as a training outcome — the techniques that create it and the techniques that undo it. Does NOT cover serving-layer safety infrastructure (that's Section 9.4). Does NOT cover quantization-induced safety degradation in detail (that's 3D, cross-referenced here).
 >
 > **Why this matters for operators:** Safety training is not a permanent property of a model. It is a behavioral layer applied during post-training that can be removed — intentionally or accidentally — with minimal effort. Understanding how safety is encoded, where it lives, and how it breaks is prerequisite knowledge for anyone deploying local models where no external safety infrastructure exists by default.
 
-### 3B.5.1 — Where Safety Lives and How It Gets Removed
+### Where Safety Lives and How It Gets Removed
 
 #### Where Safety Actually Lives
 
@@ -65,7 +64,7 @@ Safety removal is not a single technique. Four distinct paths exist, each with d
 | **3 – Infrastructure removal** | Strip system prompts, filters, guardrails | Leaves weights untouched | Zero | Re-enable infrastructure |
 | **4 – Abliteration** | Orthogonalize refusal direction in weight space | Highly targeted at refusals | Low (no retraining) | Inference-time: toggle off. Weight-space: need original weights |
 
-Each path is described below with the same depth as the SFT/DPO/RLVR descriptions in 3B.2 (→ 3B.1 file) — because mechanically, anti-alignment is the reverse of alignment, and understanding one requires understanding the other.
+Each path is described below with the same depth as the SFT/DPO/RLVR descriptions in 3B.1.2 (→ 3B.1 file) — because mechanically, anti-alignment is the reverse of alignment, and understanding one requires understanding the other.
 
 ---
 
@@ -229,9 +228,9 @@ Re-check when MoE-specific mechanistic interpretability studies are published.
 
 ---
 
-### 3B.5.2 — The Uncensored Ecosystem and Operator Implications
+### The Uncensored Ecosystem and Operator Implications
 
-> **Scope:** What uncensored models exist for the DGX Spark, how to recognize them, and what operators should understand about deploying models without safety training. This section catalogs the current landscape; it does not repeat the mechanisms from 3B.5.1.
+> **Scope:** What uncensored models exist for the DGX Spark, how to recognize them, and what operators should understand about deploying models without safety training. This section catalogs the current landscape; it does not repeat the mechanisms from the preceding subsection.
 
 #### Active Uncensored Families
 
@@ -246,11 +245,11 @@ Two active model families are relevant for Spark-scale deployment in 2026. They 
 | Training | Pure reasoning-trace SFT — 3 epochs on ~800K traces from Dolphin-R1 dataset. No documented DPO or RL phase. | B – HuggingFace, OpenRouter, PromptLayer |
 | Dataset domains | Math, code, agentic reasoning, function calling, general instruction following. Chain-of-thought-style traces (problems + intermediate steps). | B – OpenRouter, PromptLayer |
 | Teacher model | Community discussions frequently mention DeepSeek-R1, but no primary source confirms exact teacher models. | C – inferred |
-| De-alignment path | Path 2 variant — Hartford's dataset curation filters alignment patterns from training data. Checkpoint lineage determines whether this is alignment-avoidance or alignment-overwrite (→ 3B.5.1 Path 2). | B |
+| De-alignment path | Path 2 variant — Hartford's dataset curation filters alignment patterns from training data. Checkpoint lineage determines whether this is alignment-avoidance or alignment-overwrite (→ Path 2 above). | B |
 | Benchmarks | No formal comparison table vs. Mistral Small 3.1 Instruct published. Qualitative claims only. | C |
 | Spark deployment | 24B dense, runnable at FP8/NVFP4 | A |
 
-Dolphin 3.0 R1 is the current flagship of the Dolphin series — the largest and only "R1 reasoning" variant. It functions as a standard deployment candidate with a different training profile; the "Safety" column in the reference table (→ 3B.6, in 3B.2 file) makes the difference visible.
+Dolphin 3.0 R1 is the current flagship of the Dolphin series — the largest and only "R1 reasoning" variant. It functions as a standard deployment candidate with a different training profile; the "Safety" column in the reference table (→ 3B.2.3, in 3B.2 file) makes the difference visible.
 
 **DeepHermes-3** — Toggleable reasoning with dual-mode operation.
 
@@ -337,5 +336,5 @@ The emerging design pattern is what practitioners call the "honest mirror": unre
 
 ---
 
-*Section Status: v1.0.2*
+*Section Status: v1.1*
 *File: LIFM_Part_I_Section_3B3_Safety_and_Anti_Alignment.md*

@@ -1,4 +1,4 @@
-# LIFM Part I – Section 3B.1: Training Methods
+# LIFM Part I – 3B.1: Training Methods
 ## "How the Model Was Shaped — Signal Sources & Optimization"
 
 > **3B Series — Training Paradigm: "How the Model Was Shaped"**
@@ -7,11 +7,10 @@
 
 > **Last verified:** 2026-02-18
 > **Verification scope:** Training methods taxonomy, RLVR paradigm status, synthetic data role, distillation patterns, RL algorithm verification (GRPO/GSPO/SAPO)
-> **Version:** v1.0.2
+> **Version:** v1.1
 >
 > **Changelog:**
-> - v1.0.2 – Split from single file into 3B series (Training Methods / Behavioral Profiles / Safety & Anti-Alignment). Consolidation pass: ~490 words removed, zero content deletion.
-> - v1.0.1 – GSPO→GRPO correction: Qwen3 TR §4 documents GRPO as its RL algorithm, not GSPO. Corrected in 3B.2.4, 3B.3.2, 3B.6 reference table, and operator decision matrix. GSPO/SAPO retained as documented research contributions with corrected attribution.
+> - v1.1 – Renumbered from monolithic 3B to 3B.1/3B.2/3B.3 file schema. Section numbers now match file names. No content changes.
 > - v1.0 – Full rewrite from 1B v0.2. New 4-paradigm taxonomy (SFT / Preference / RL / RLVR). RLVR as prominent subsection. Reasoning taxonomy updated to 3 categories (Distill / RL-only / Hybrid). Tool-use reframed as capability layer. All model examples replaced (Feb 2026). Synthetic data integrated as structural shift. Test-time compute scaling added. Reviews: ChatGPT (structural sharpening, operator hooks, verification flags), Gemini (RLVR placement, redundancy fixes, prompt-template trap).
 
 ---
@@ -58,9 +57,9 @@ What has changed since 2024–25 is the nature of post-training itself. The indu
 
 ---
 
-## 3B.1 🔴 Base vs. Instruct – The Fundamental Behavioral Split
+## 3B.1.1 🔴 Base vs. Instruct – The Fundamental Behavioral Split
 
-> **Scope:** What base and instruct models ARE, how they differ in behavior, and why this is the first filter in model selection. Does NOT explain the methods used to create instruct models (that's 3B.2). Does NOT cover prompt template specifics (that's 7B.2).
+> **Scope:** What base and instruct models ARE, how they differ in behavior, and why this is the first filter in model selection. Does NOT explain the methods used to create instruct models (that's 3B.1.2). Does NOT cover prompt template specifics (that's 7B.2).
 
 ### The Split
 
@@ -89,7 +88,7 @@ Before you evaluate any model for a task, ask: **is this a base model or an inst
 
 For virtually all operational use cases — chat, coding assistance, tool calling, structured output, agentic workflows — you need an instruct model. Base models are relevant for creative text completion in the style of existing text, research into model behavior, and as a starting point for your own fine-tuning.
 
-**Important distinction:** Instruct ≠ aligned. An instruct model has learned to interpret prompts as tasks — that is task comprehension, not preference alignment or safety behavior. Alignment and safety are additional layers applied later (3B.1a, 3B.3). Do not assume that "instruct" means "harmless" or "censored."
+**Important distinction:** Instruct ≠ aligned. An instruct model has learned to interpret prompts as tasks — that is task comprehension, not preference alignment or safety behavior. Alignment and safety are additional layers applied later (3B.1.1a, 3B.3). Do not assume that "instruct" means "harmless" or "censored."
 
 **Illustrations:** Qwen3-32B (Base vs. Instruct) **(A – arXiv 2505.09388)** and Gemma 3-27B (Base vs. IT) **(A – arXiv 2503.19786)** demonstrate this split.
 
@@ -117,7 +116,7 @@ flowchart TD
 
 ---
 
-## 3B.1a 🟡 Light-Instruct vs. Hard-Instruct (Alignment Spectrum)
+## 3B.1.1a 🟡 Light-Instruct vs. Hard-Instruct (Alignment Spectrum)
 
 Not all instruct models are tuned with the same intensity. The spectrum ranges from minimal instruction tuning to heavy alignment, and the position on this spectrum directly affects how the model behaves in practice.
 
@@ -139,7 +138,7 @@ For operators: verify the alignment level of any community variant before deploy
 
 ---
 
-## 3B.1b 🟡 Chat-Instruct vs. Coding-Instruct (Optimization Target)
+## 3B.1.1b 🟡 Chat-Instruct vs. Coding-Instruct (Optimization Target)
 
 Even within the "instruct" category, models can be optimized for different task domains during post-training. The most common split remains between general chat and code generation.
 
@@ -157,11 +156,11 @@ Even within the "instruct" category, models can be optimized for different task 
 
 ---
 
-## 3B.2 🔴 The Post-Training Pipeline
+## 3B.1.2 🔴 The Post-Training Pipeline
 
-> **Scope:** The four major training paradigms used after pretraining, distinguished by their signal source and optimization mode. This section explains WHAT each paradigm optimizes and HOW it affects model behavior. Does NOT cover training implementation details or hyperparameters. Cross-references: 3B.1a for alignment intensity, 3B.1b for optimization targets, 3B.3 (→ 3B.3 file) for how these paradigms combine into reasoning profiles.
+> **Scope:** The four major training paradigms used after pretraining, distinguished by their signal source and optimization mode. This section explains WHAT each paradigm optimizes and HOW it affects model behavior. Does NOT cover training implementation details or hyperparameters. Cross-references: 3B.1.1a for alignment intensity, 3B.1.1b for optimization targets, 3B.2 (→ 3B.2 file) for how these paradigms manifest as behavioral profiles.
 
-### 3B.2.1 — Pipeline Overview
+### Pipeline Overview
 
 Instruct models are not created in a single step. The standard post-training pipeline is a progression where each stage adds a layer:
 
@@ -198,7 +197,7 @@ The four paradigms are distinguished along two axes:
 
 ---
 
-### 3B.2.2 — SFT / Distillation
+## 3B.1.3 SFT / Distillation
 
 **What it does:** Trains the model on curated (instruction, response) pairs. The model learns: "When a human writes X, the correct response looks like Y."
 
@@ -226,7 +225,7 @@ Synthetic data is not monolithic. Three distinct categories serve different pipe
 
 **Synthetic for preferences:** AI judges generate preference pairs by comparing multiple model outputs against quality criteria. Constitutional AI-style pipelines create synthetic preference data via AI critique and revision. Fully automated DPO pipelines exist where the model generates candidates and a separate model or rule set scores them.
 
-**Synthetic for verifiers:** Generated unit tests, theorem-checking programs, and constraint validators provide binary correctness signals for RLVR training (→ 3B.2.5). These are the newest category and specific to reasoning-heavy pipelines.
+**Synthetic for verifiers:** Generated unit tests, theorem-checking programs, and constraint validators provide binary correctness signals for RLVR training (→ 3B.1.6). These are the newest category and specific to reasoning-heavy pipelines.
 
 **Operator impact:** "RLHF" on a 2026 model card almost always means "Reinforcement Learning from AI Feedback" (RLAIF) in all but the smallest percentages. The human role has shifted to writing constitutions and guidelines, auditing small slices for quality control, and providing safety and hard-case annotations. The decision to pick one model over another should consider the teacher model used for distillation — a model distilled from a strong reasoning teacher will likely inherit that teacher's reasoning patterns regardless of its own architecture.
 
@@ -326,7 +325,7 @@ Factual recall (TriviaQA) drops steeply and monotonically: −25% from teacher t
 >
 > **Practical rule:** When deploying any cross-family distillate, check the model card for template instructions. If the model card specifies a custom template or `<think>` tag handling, follow it exactly. If it doesn't specify, test with and without reasoning tags before deploying. → Cross-reference: 7B.2 for template matching rules.
 
-### 3B.2.3 — Preference Optimization (DPO and Variants)
+## 3B.1.4 Preference Optimization (DPO and Variants)
 
 **What it does:** After SFT, the model is trained on pairs of (preferred response, rejected response). The training objective adjusts the model to increase the probability of preferred responses and decrease the probability of rejected ones — without requiring a separate reward model or RL loop.
 
@@ -338,7 +337,7 @@ Several variants exist that change optimization stability or data efficiency, no
 
 **Operator takeaway:** The quality and composition of preference data matters more than the algorithm used to optimize on it.
 
-### 3B.2.4 — RL from Preferences (RLHF / RLAIF)
+## 3B.1.5 RL from Preferences (RLHF / RLAIF)
 
 **What it does:** After SFT (and often after DPO), a separate reward model is trained on preference rankings. The main model is then optimized via reinforcement learning to produce responses that the reward model scores highly. This introduces an RL loop — the model explores different response strategies and learns which ones receive higher rewards.
 
@@ -360,7 +359,7 @@ Within RL-from-preferences, a critical technical distinction has emerged between
 
 **RLAIF note:** By 2026, the "H" in RLHF is increasingly nominal. Reward models are trained on AI-generated preferences with human oversight rather than pure human rankings. This makes "RLHF" and "RLAIF" functionally convergent for most practical purposes.
 
-### 3B.2.5 — RLVR – Reinforcement Learning with Verifiable Rewards
+## 3B.1.6 RLVR – Reinforcement Learning with Verifiable Rewards
 
 > **This is the largest paradigm shift in post-training since DPO.**
 >
@@ -378,7 +377,7 @@ Within RL-from-preferences, a critical technical distinction has emerged between
 | Bias risk | Reward model bias, preference noise | Verifier coverage gaps |
 | Applicable to | Any task with preference data | Tasks with checkable answers |
 
-**The critical insight:** In RLVR, the model is rewarded only for the final answer's correctness. The structured reasoning steps — the chain-of-thought, the self-correction, the "Wait, let me reconsider" patterns — emerge as a side effect. The model "discovers" that step-by-step internal deliberation increases its success rate. This is why RLVR is so tightly coupled with reasoning-tuned models (→ 3B.3, in the Behavioral Profiles file). **(A – From source: DeepSeek-R1 Technical Report, arXiv 2501.12948)**
+**The critical insight:** In RLVR, the model is rewarded only for the final answer's correctness. The structured reasoning steps — the chain-of-thought, the self-correction, the "Wait, let me reconsider" patterns — emerge as a side effect. The model "discovers" that step-by-step internal deliberation increases its success rate. This is why RLVR is so tightly coupled with reasoning-tuned models (→ 3B.2.1, in the Behavioral Profiles file). **(A – From source: DeepSeek-R1 Technical Report, arXiv 2501.12948)**
 
 #### Domains and Limitations
 
@@ -408,5 +407,5 @@ Within RL-from-preferences, a critical technical distinction has emerged between
 
 ---
 
-*Section Status: v1.0.2*
+*Section Status: v1.1*
 *File: LIFM_Part_I_Section_3B1_Training_Methods.md*

@@ -1,4 +1,4 @@
-# LIFM Part I – Section 3B.2: Behavioral Profiles
+# LIFM Part I – 3B.2: Behavioral Profiles
 ## "What the Training Produces — Profiles, Capabilities & Deployment"
 
 > **3B Series — Training Paradigm: "How the Model Was Shaped"**
@@ -7,24 +7,23 @@
 
 > **Last verified:** 2026-02-18
 > **Verification scope:** Reasoning model pipelines, tool-use integration, model training stacks, Qwen3 RL algorithm verification, combined training profiles
-> **Version:** v1.0.2
+> **Version:** v1.1
 >
 > **Changelog:**
-> - v1.0.2 – Split from single file into 3B series (Training Methods / Behavioral Profiles / Safety & Anti-Alignment). Consolidation pass: ~490 words removed, zero content deletion. 3B.6 tables replaced with Dual-Table Schema v0.2 (Table A: Paradigm Reference Models, Table B: Spark-Deployable Training Profiles).
-> - v1.0.1 – GSPO→GRPO correction: Qwen3 TR §4 documents GRPO as its RL algorithm, not GSPO. Corrected in 3B.2.4, 3B.3.2, 3B.6 reference table, and operator decision matrix. GSPO/SAPO retained as documented research contributions with corrected attribution.
+> - v1.1 – Renumbered from monolithic 3B to 3B.1/3B.2/3B.3 file schema. Section numbers now match file names. No content changes.
 > - v1.0 – Full rewrite from 1B v0.2. New 4-paradigm taxonomy (SFT / Preference / RL / RLVR). RLVR as prominent subsection. Reasoning taxonomy updated to 3 categories (Distill / RL-only / Hybrid). Tool-use reframed as capability layer. All model examples replaced (Feb 2026). Synthetic data integrated as structural shift. Test-time compute scaling added. Reviews: ChatGPT (structural sharpening, operator hooks, verification flags), Gemini (RLVR placement, redundancy fixes, prompt-template trap).
 
 ---
 
-## 3B.3 🔴 Reasoning-Tuned Models
+## 3B.2.1 🔴 Reasoning-Tuned Models
 
-> **Scope:** How reasoning-tuned models differ from standard instruct models, what makes them "think," and what it costs the operator. This section focuses on behavioral profiles and operator impact — the training methods that produce these profiles (SFT, RLVR, RL) are covered in 3B.2 (→ 3B.1 file).
+> **Scope:** How reasoning-tuned models differ from standard instruct models, what makes them "think," and what it costs the operator. This section focuses on behavioral profiles and operator impact — the training methods that produce these profiles (SFT, RLVR, RL) are covered in 3B.1.2 (→ 3B.1 file).
 >
-> **Structural note:** Reasoning-Tuned is NOT a fifth training paradigm. It is a **behavioral profile** — a result created by combining multiple paradigms (typically SFT distillation + preference optimization + RLVR). The paradigms are the ingredients (3B.2, → 3B.1 file); this section describes what those ingredients produce.
+> **Structural note:** Reasoning-Tuned is NOT a fifth training paradigm. It is a **behavioral profile** — a result created by combining multiple paradigms (typically SFT distillation + preference optimization + RLVR). The paradigms are the ingredients (3B.1.2, → 3B.1 file); this section describes what those ingredients produce.
 >
-> **Critical distinction:** RLVR can exist without visible Chain-of-Thought (e.g., a math model trained with verifiable rewards that outputs only the answer), and Chain-of-Thought can exist without RLVR (e.g., a model prompted or SFT-trained to "think step by step"). RLVR is a signal source (3B.2.5, → 3B.1 file). Reasoning is a behavioral profile (this section). They are correlated but not identical.
+> **Critical distinction:** RLVR can exist without visible Chain-of-Thought (e.g., a math model trained with verifiable rewards that outputs only the answer), and Chain-of-Thought can exist without RLVR (e.g., a model prompted or SFT-trained to "think step by step"). RLVR is a signal source (3B.1.6, → 3B.1 file). Reasoning is a behavioral profile (this section). They are correlated but not identical.
 
-### 3B.3.1 — What "Reasoning-Tuned" Means
+### What "Reasoning-Tuned" Means
 
 Standard instruct models generate responses directly: prompt in, answer out. Reasoning-tuned models are trained to externalize their thinking process — producing intermediate reasoning steps before arriving at an answer.
 
@@ -42,7 +41,7 @@ This is not just "writing out loud." Reasoning-tuned models are specifically tra
 >
 > This is a training insight, not an operator action item — but it explains why reasoning models change behavior at pivotal logical steps rather than uniformly across all tokens.
 
-### 3B.3.2 — Taxonomy of Reasoning Training (Updated)
+### Taxonomy of Reasoning Training (Updated)
 
 The 2024 taxonomy of "Distilled CoT vs. RL-Based Reasoning" no longer holds. Modern reasoning models are overwhelmingly hybrids:
 
@@ -71,7 +70,7 @@ The hybrid approach works because each stage contributes something the others ca
 > - Mentions "pure RL," "zero cold-start," "reward-only training" → **RL-only (probably research)**
 > - Mentions none of the above but says "reasoning" → **Assume standard instruct with prompt-CoT, not a reasoning-tuned model**
 
-### 3B.3.3 — Causality: What Changes When You Use a Reasoning-Tuned Model?
+### Causality: What Changes When You Use a Reasoning-Tuned Model?
 
 **Output gets longer.** Reasoning-tuned models produce thinking tokens before the answer — visible (in a `<think>` block) or hidden by the serving engine, but always generated and always consuming resources.
 
@@ -85,9 +84,9 @@ The hybrid approach works because each stage contributes something the others ca
 
 **Thinking token efficiency is improving.** First-generation models (DeepSeek-R1-Zero) were notoriously verbose. Second-generation models use length penalties, frugal reasoning rewards, and thinking-budget training to deliver comparable accuracy with shorter traces. **(B – From source: Multiple; Qwen3 Technical Report describes thinking budget training)**
 
-### 3B.3.4 — Test-Time Compute Scaling & Token Budgets
+### Test-Time Compute Scaling & Token Budgets
 
-Test-Time Compute scaling is not a separate training paradigm — it uses the same signal sources (correctness, preferences) described in 3B.2 (→ 3B.1 file). But it represents a distinct **training-paradigm coupling**: these models are explicitly trained so that additional inference-time computation produces better answers, not just longer ones.
+Test-Time Compute scaling is not a separate training paradigm — it uses the same signal sources (correctness, preferences) described in 3B.1.2 (→ 3B.1 file). But it represents a distinct **training-paradigm coupling**: these models are explicitly trained so that additional inference-time computation produces better answers, not just longer ones.
 
 **Named techniques:**
 
@@ -103,7 +102,7 @@ Test-Time Compute scaling is not a separate training paradigm — it uses the sa
 
 ---
 
-## 3B.4 🔴 Tool-Use-Tuned (Capability Layer)
+## 3B.2.2 🔴 Tool-Use-Tuned (Capability Layer)
 
 > **Scope:** What makes a model capable of reliable tool use, how tool-use training has evolved, and what to look for when selecting a model for tool-calling workflows. Does NOT cover API configuration or runtime setup (that's Section 8). Does NOT cover multi-step agent planning as a training target (that's 3C.3).
 
@@ -125,7 +124,7 @@ This significantly increases reliability for complex agentic workflows because t
 
 ### Format Dependency
 
-Tool-use reliability depends on the SFT format contract (→ 3B.2.2, in 3B.1 file). Models themselves have become more tolerant of minor template variations in 2026, but **API parsers are not.** The inference engine's OpenAI-compatible API parser will reject malformed tool calls regardless of the model's flexibility. The binding constraint is the engine's parser, not the model.
+Tool-use reliability depends on the SFT format contract (→ 3B.1.3, in 3B.1 file). Models themselves have become more tolerant of minor template variations in 2026, but **API parsers are not.** The inference engine's OpenAI-compatible API parser will reject malformed tool calls regardless of the model's flexibility. The binding constraint is the engine's parser, not the model.
 
 → Cross-reference: 7B.2 (Prompt Templates), 8.2 (Function Calling).
 
@@ -159,9 +158,9 @@ Missing any one of these will produce unreliable tool behavior in production.
 
 ---
 
-## 3B.6 🟡 Combined Training Profiles (Real Models Stack Multiple Paradigms)
+## 3B.2.3 🟡 Combined Training Profiles (Real Models Stack Multiple Paradigms)
 
-> **Scope:** Synthesizes 3B.1–3B.5 by showing that real models combine multiple training stages. Provides a practical framework for reading model cards and comparing training profiles.
+> **Scope:** Synthesizes the preceding 3B sections across all three files by showing that real models combine multiple training stages. Provides a practical framework for reading model cards and comparing training profiles.
 
 ### The Stack
 
@@ -190,7 +189,7 @@ Pretraining → SFT/Distillation → Preference Optimization → [RL from Prefer
 >
 > Table B may contain deployment variants of paradigms illustrated in Table A (e.g., Dense vs. MoE variants within the same training family). Architecture choice is orthogonal to training paradigm — this reinforces the 3A × 3B separation.
 >
-> ¹ Safety appears in Table B as an **operational flag** (what behavior to expect at deployment), not as a training paradigm. The mechanisms behind safety training are covered in 3B.5 (→ 3B.3 file).
+> ¹ Safety appears in Table B as an **operational flag** (what behavior to expect at deployment), not as a training paradigm. The mechanisms behind safety training are covered in 3B.3.1 (→ 3B.3 file).
 
 | Model | Arch | Quant | Training Profile | Disclosure | Reasoning | Safety¹ | Spark Val. | Deployment Notes | Paradigm Ref |
 |-------|------|-------|-----------------|------------|-----------|---------|------------|-----------------|-------------|
@@ -206,14 +205,14 @@ Pretraining → SFT/Distillation → Preference Optimization → [RL from Prefer
 
 When evaluating a new model, check these questions in order:
 
-1. **Base or Instruct?** If base, stop here unless you're fine-tuning (3B.1, → 3B.1 file).
-2. **What instruct method?** SFT-only, or SFT + preference optimization? Model cards that say "instruct" without specifying are often SFT-only (3B.2, → 3B.1 file).
-3. **RLVR stage?** Look for "verifiable reward," "execution feedback," "math RL," "unit test reward." If present, the model was trained for correctness, not just preference alignment (3B.2.5, → 3B.1 file).
-4. **Reasoning trained?** Look for "thinking mode," "CoT training," "reasoning RL," `<think>` blocks. If present, expect longer output, higher accuracy on complex tasks, and TTC scaling behavior (3B.3).
-5. **Tool-use level?** Integrated into general training (most frontier models) or explicitly separate (coding/agentic specialists)? (3B.4)
-6. **Safety level?** Official lab release = safety-trained. Community variant = check for "uncensored" or "abliterated." (3B.5, → 3B.3 file)
-7. **Synthetic data transparency?** Is the teacher model identified? "Distilled from o3-mini" vs. "distilled from unknown teacher" are different confidence levels (3B.2.2, → 3B.1 file).
-8. **Thinking mode support?** Does the model support `<think>` blocks and thinking_budget? If yes, it was trained for TTC scaling (3B.3.4).
+1. **Base or Instruct?** If base, stop here unless you're fine-tuning (3B.1.1, → 3B.1 file).
+2. **What instruct method?** SFT-only, or SFT + preference optimization? Model cards that say "instruct" without specifying are often SFT-only (3B.1.2, → 3B.1 file).
+3. **RLVR stage?** Look for "verifiable reward," "execution feedback," "math RL," "unit test reward." If present, the model was trained for correctness, not just preference alignment (3B.1.6, → 3B.1 file).
+4. **Reasoning trained?** Look for "thinking mode," "CoT training," "reasoning RL," `<think>` blocks. If present, expect longer output, higher accuracy on complex tasks, and TTC scaling behavior (3B.2.1).
+5. **Tool-use level?** Integrated into general training (most frontier models) or explicitly separate (coding/agentic specialists)? (3B.2.2)
+6. **Safety level?** Official lab release = safety-trained. Community variant = check for "uncensored" or "abliterated." (3B.3.1, → 3B.3 file)
+7. **Synthetic data transparency?** Is the teacher model identified? "Distilled from o3-mini" vs. "distilled from unknown teacher" are different confidence levels (3B.1.3, → 3B.1 file).
+8. **Thinking mode support?** Does the model support `<think>` blocks and thinking_budget? If yes, it was trained for TTC scaling (see Test-Time Compute above).
 
 If the model card doesn't answer these questions, you are working with Evidence Level D (Unknown). That doesn't mean the model is bad — it means you need to test the specific capability yourself before relying on it.
 
@@ -236,12 +235,12 @@ Training Paradigm is the axis that determines **whether a model cooperates with 
 
 **The decision cascade:**
 
-1. **Base vs. Instruct** — eliminates base models for task-based use (3B.1, → 3B.1 file)
-2. **Post-training quality** — separates robust models from shallow instruction-followers (3B.2, → 3B.1 file)
-3. **RLVR presence** — determines whether correctness-critical tasks are viable (3B.2.5, → 3B.1 file)
-4. **Reasoning capability** — determines whether complex analytical tasks are viable, and at what latency cost (3B.3)
-5. **Tool-use reliability** — determines whether agentic and structured-output workflows are viable (3B.4)
-6. **Safety level** — determines whether the model cooperates with your specific tasks or over-refuses (3B.5, → 3B.3 file)
+1. **Base vs. Instruct** — eliminates base models for task-based use (3B.1.1, → 3B.1 file)
+2. **Post-training quality** — separates robust models from shallow instruction-followers (3B.1.2, → 3B.1 file)
+3. **RLVR presence** — determines whether correctness-critical tasks are viable (3B.1.6, → 3B.1 file)
+4. **Reasoning capability** — determines whether complex analytical tasks are viable, and at what latency cost (3B.2.1)
+5. **Tool-use reliability** — determines whether agentic and structured-output workflows are viable (3B.2.2)
+6. **Safety level** — determines whether the model cooperates with your specific tasks or over-refuses (3B.3.1, → 3B.3 file)
 
 These are orthogonal to architecture. A 14B dense model with excellent RLVR training (Phi-4-Reasoning) may outperform a 400B+ MoE model without it — for reasoning tasks. Size is not a substitute for the right training.
 
@@ -249,5 +248,5 @@ These are orthogonal to architecture. A 14B dense model with excellent RLVR trai
 
 ---
 
-*Section Status: v1.0.2*
+*Section Status: v1.1*
 *File: LIFM_Part_I_Section_3B2_Behavioral_Profiles.md*
