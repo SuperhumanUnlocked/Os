@@ -245,9 +245,9 @@ Content is developed across Claude (primary author, integration, structure), Cha
 ##### 3B.1 — "Signal Sources & Optimization"
 
 - 3B.1 🔴 Base vs. Instruct – The Fundamental Behavioral Split
+  - 3B.1a 🟡 Light-Instruct vs. Hard-Instruct (Alignment Spectrum)
+  - 3B.1b 🟡 Chat-Instruct vs. Coding-Instruct (Optimization Target)
 - 3B.2 🔴 The Post-Training Pipeline (SFT, DPO, RLHF, RLVR)
-  - 3B.2a 🟡 Light-Instruct vs. Hard-Instruct (Alignment Spectrum)
-  - 3B.2b 🟡 Chat-Instruct vs. Coding-Instruct (Optimization Target)
 
 ##### 3B.2 — "Profiles, Capabilities & Deployment"
 

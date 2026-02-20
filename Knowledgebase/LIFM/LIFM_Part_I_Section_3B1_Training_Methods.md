@@ -89,7 +89,7 @@ Before you evaluate any model for a task, ask: **is this a base model or an inst
 
 For virtually all operational use cases — chat, coding assistance, tool calling, structured output, agentic workflows — you need an instruct model. Base models are relevant for creative text completion in the style of existing text, research into model behavior, and as a starting point for your own fine-tuning.
 
-**Important distinction:** Instruct ≠ aligned. An instruct model has learned to interpret prompts as tasks — that is task comprehension, not preference alignment or safety behavior. Alignment and safety are additional layers applied later (3B.2a, 3B.3). Do not assume that "instruct" means "harmless" or "censored."
+**Important distinction:** Instruct ≠ aligned. An instruct model has learned to interpret prompts as tasks — that is task comprehension, not preference alignment or safety behavior. Alignment and safety are additional layers applied later (3B.1a, 3B.3). Do not assume that "instruct" means "harmless" or "censored."
 
 **Illustrations:** Qwen3-32B (Base vs. Instruct) **(A – arXiv 2505.09388)** and Gemma 3-27B (Base vs. IT) **(A – arXiv 2503.19786)** demonstrate this split.
 
@@ -117,9 +117,49 @@ flowchart TD
 
 ---
 
+## 3B.1a 🟡 Light-Instruct vs. Hard-Instruct (Alignment Spectrum)
+
+Not all instruct models are tuned with the same intensity. The spectrum ranges from minimal instruction tuning to heavy alignment, and the position on this spectrum directly affects how the model behaves in practice.
+
+**Light-Instruct:** Minimal SFT, little or no preference optimization. The model follows instructions but has few guardrails. It rarely refuses requests and has a more "raw" personality. Many community fine-tunes sit at this end.
+
+**Hard-Instruct:** Intensive SFT + preference optimization + safety training. Strong refusal behavior, controlled output format, predictable but sometimes overly cautious responses. Official instruct releases from major labs typically sit here.
+
+| Factor | Light-Instruct | Hard-Instruct |
+|--------|---------------|---------------|
+| Refusal rate | Low | Higher (including false positives) |
+| Format consistency | Variable | High |
+| Creative flexibility | Higher | More constrained |
+| Edge case safety | Lower | Higher |
+| Suitability for agentic/tool workflows | Risky (unpredictable) | Better (reliable format compliance) |
+
+**Alignment drift in open weights:** The open-weight ecosystem shows a systematic trend toward reduced alignment. Community fine-tunes routinely strip safety layers, and research has shown that narrow, misaligned fine-tunes can induce broad misalignment with surprisingly small modifications. **(B – From source: OpenAI emergent misalignment research)** → See 3B.3 (Safety & Anti-Alignment file) for removal mechanisms and operator implications.
+
+For operators: verify the alignment level of any community variant before deploying it. "Based on Qwen3-32B-Instruct" does not mean it retained Qwen3's alignment profile.
+
+---
+
+## 3B.1b 🟡 Chat-Instruct vs. Coding-Instruct (Optimization Target)
+
+Even within the "instruct" category, models can be optimized for different task domains during post-training. The most common split remains between general chat and code generation.
+
+**Chat-Instruct:** Optimized for natural language conversation, multi-turn dialogue, broad task coverage. SFT and RL data emphasize helpfulness across diverse topics.
+
+**Coding-Instruct:** Additional SFT and RL on code-specific data — code completion, debugging, explanation, generation. May include agentic RL in large-scale simulated development environments for multi-step programming workflows.
+
+**Illustration:** Qwen3-32B Instruct vs. Qwen3-Coder-32B — same architecture, different post-training. Qwen3-Coder adds code-centric SFT + RL with agentic training for tool use, aimed at multi-step programming workflows. **(B – From source: InfoQ, Qwen3-Coder release; qwen3.org)**
+
+**Causality: What happens if you use a Coding-Instruct model for general chat?** Responses tend to be shorter and more technical. Less conversational scaffolding. Can struggle with nuanced, open-ended tasks requiring extended natural language reasoning. May default to code-style formatting even when plain text is appropriate.
+
+**Practical decision:** If more than half your tasks involve code, a Coding-Instruct variant is likely worth the trade-off. For mixed workloads, a Chat-Instruct model (which still handles code, just less specialized) is usually safer. For dedicated coding pipelines alongside a general assistant, consider running both.
+
+**Scope boundary:** This subsection explains that the post-training PROCESS can target different objectives. Section 3C (Specialization) explains what TRAINING DATA domains shaped the model's knowledge. A "Coder" model is both coding-instruct-tuned (method, here) and code-specialized (data domain, 3C). Cross-reference, don't duplicate.
+
+---
+
 ## 3B.2 🔴 The Post-Training Pipeline
 
-> **Scope:** The four major training paradigms used after pretraining, distinguished by their signal source and optimization mode. This section explains WHAT each paradigm optimizes and HOW it affects model behavior. Does NOT cover training implementation details or hyperparameters. Cross-references: 3B.2a for alignment intensity, 3B.2b for optimization targets, 3B.3 (→ 3B.2 file) for how these paradigms combine into reasoning profiles.
+> **Scope:** The four major training paradigms used after pretraining, distinguished by their signal source and optimization mode. This section explains WHAT each paradigm optimizes and HOW it affects model behavior. Does NOT cover training implementation details or hyperparameters. Cross-references: 3B.1a for alignment intensity, 3B.1b for optimization targets, 3B.3 (→ 3B.3 file) for how these paradigms combine into reasoning profiles.
 
 ### 3B.2.1 — Pipeline Overview
 
@@ -155,6 +195,8 @@ The four paradigms are distinguished along two axes:
 | **RLVR** | Verifiable outcomes (tests, proofs, constraints) | RL policy optimization | Correctness, structured reasoning, logic density |
 
 **Signal Source** determines what the model learns from. **Optimization Mode** separates the DPO family (direct preference optimization, no RL loop) from RLHF and RLVR (both RL policy optimization, different signals). Algorithm names — GRPO, GSPO, SimPO, ORPO — are implementation variants affecting training stability, not the fundamental behavioral profile.
+
+---
 
 ### 3B.2.2 — SFT / Distillation
 
@@ -363,46 +405,6 @@ Within RL-from-preferences, a critical technical distinction has emerged between
 | "RLVR is just RLHF without humans" | No. The signal source is fundamentally different: programmatic correctness vs. subjective preference. This produces different behavioral profiles — more logic-dense, less style-polished. |
 | "RLVR works for everything" | Only where programmatic verification is possible. General chat, creative writing, and open-ended advice have no verifier. These tasks still require preference-based methods. |
 | "RLVR replaces RLHF" | No. Most frontier models use both: RLVR for reasoning/code tasks, RLHF/DPO for general helpfulness and safety. They are complementary, not substitutes. |
-
----
-
-## 3B.2a 🟡 Light-Instruct vs. Hard-Instruct (Alignment Spectrum)
-
-Not all instruct models are tuned with the same intensity. The spectrum ranges from minimal instruction tuning to heavy alignment, and the position on this spectrum directly affects how the model behaves in practice.
-
-**Light-Instruct:** Minimal SFT, little or no preference optimization. The model follows instructions but has few guardrails. It rarely refuses requests and has a more "raw" personality. Many community fine-tunes sit at this end.
-
-**Hard-Instruct:** Intensive SFT + preference optimization + safety training. Strong refusal behavior, controlled output format, predictable but sometimes overly cautious responses. Official instruct releases from major labs typically sit here.
-
-| Factor | Light-Instruct | Hard-Instruct |
-|--------|---------------|---------------|
-| Refusal rate | Low | Higher (including false positives) |
-| Format consistency | Variable | High |
-| Creative flexibility | Higher | More constrained |
-| Edge case safety | Lower | Higher |
-| Suitability for agentic/tool workflows | Risky (unpredictable) | Better (reliable format compliance) |
-
-**Alignment drift in open weights:** The open-weight ecosystem shows a systematic trend toward reduced alignment. Community fine-tunes routinely strip safety layers, and research has shown that narrow, misaligned fine-tunes can induce broad misalignment with surprisingly small modifications. **(B – From source: OpenAI emergent misalignment research)** → See 3B.3 (Safety & Anti-Alignment file) for removal mechanisms and operator implications.
-
-For operators: verify the alignment level of any community variant before deploying it. "Based on Qwen3-32B-Instruct" does not mean it retained Qwen3's alignment profile.
-
----
-
-## 3B.2b 🟡 Chat-Instruct vs. Coding-Instruct (Optimization Target)
-
-Even within the "instruct" category, models can be optimized for different task domains during post-training. The most common split remains between general chat and code generation.
-
-**Chat-Instruct:** Optimized for natural language conversation, multi-turn dialogue, broad task coverage. SFT and RL data emphasize helpfulness across diverse topics.
-
-**Coding-Instruct:** Additional SFT and RL on code-specific data — code completion, debugging, explanation, generation. May include agentic RL in large-scale simulated development environments for multi-step programming workflows.
-
-**Illustration:** Qwen3-32B Instruct vs. Qwen3-Coder-32B — same architecture, different post-training. Qwen3-Coder adds code-centric SFT + RL with agentic training for tool use, aimed at multi-step programming workflows. **(B – From source: InfoQ, Qwen3-Coder release; qwen3.org)**
-
-**Causality: What happens if you use a Coding-Instruct model for general chat?** Responses tend to be shorter and more technical. Less conversational scaffolding. Can struggle with nuanced, open-ended tasks requiring extended natural language reasoning. May default to code-style formatting even when plain text is appropriate.
-
-**Practical decision:** If more than half your tasks involve code, a Coding-Instruct variant is likely worth the trade-off. For mixed workloads, a Chat-Instruct model (which still handles code, just less specialized) is usually safer. For dedicated coding pipelines alongside a general assistant, consider running both.
-
-**Scope boundary:** This subsection explains that the post-training PROCESS can target different objectives. Section 3C (Specialization) explains what TRAINING DATA domains shaped the model's knowledge. A "Coder" model is both coding-instruct-tuned (method, here) and code-specialized (data domain, 3C). Cross-reference, don't duplicate.
 
 ---
 
