@@ -355,7 +355,7 @@ The instruct model is further refined to align its behavior with human preferenc
 
 A newer paradigm gaining traction specifically for math and code: rather than relying on human preference judgments, the model is rewarded based on **objectively verifiable outcomes** – does the code run correctly? Does the math proof check out? This removes the subjectivity of human evaluation for domains where correctness is mechanically verifiable.
 
-> → Full mechanism treatment: Section 3B.3 (Reasoning-Tuned)
+> → Full mechanism treatment: Section 3B.2.1 (Reasoning-Tuned) → 3B.2 file
 
 ### Context vs. Cutoff: Two Different "Memory" Limits
 

@@ -12,7 +12,7 @@ Origin: Section 1 Research (2026-02-09) + Section 2 Benchmark Tracker findings (
 
 | Item | Finding | Source(s) | Notes |
 |---|---|---|---|
-| **RB-3B-002: Reward Mechanics for 1.5** | Causal chain: reward signal → policy update → behavior change. Three-paradigm comparison: RLHF (scalar from learned reward model), RLVR (binary from programmatic verifier), DPO (implicit from preference pairs — no RL loop). On-policy vs. off-policy distinction (exploration vs. static). What a reward model is (auxiliary NN, trained on preference data, outputs scalar score). Reward hacking (proxy judge vulnerability). Reward vs. loss function conceptual difference (reward = what behaviors we want; loss = how we nudge weights). Clarify separation of three concepts: signal source vs. objective function vs. optimization loop. High-entropy token targeting as mechanism insight (→ links to 3B.3.1 context box, arXiv 2506.01939). | 3B Revision Script (full data in Change 4 spec); arXiv 2506.01939 (high-entropy tokens); arXiv 2501.12948 (R1 GRPO); Rafailov et al. 2023 (DPO) | Target: Section 1.5 (Training at a Glance). Consolidates reward/RL mechanics at conceptual primitive level. |
+| **RB-3B-002: Reward Mechanics for 1.5** | Causal chain: reward signal → policy update → behavior change. Three-paradigm comparison: RLHF (scalar from learned reward model), RLVR (binary from programmatic verifier), DPO (implicit from preference pairs — no RL loop). On-policy vs. off-policy distinction (exploration vs. static). What a reward model is (auxiliary NN, trained on preference data, outputs scalar score). Reward hacking (proxy judge vulnerability). Reward vs. loss function conceptual difference (reward = what behaviors we want; loss = how we nudge weights). Clarify separation of three concepts: signal source vs. objective function vs. optimization loop. High-entropy token targeting as mechanism insight (→ links to 3B.2.1 context box, arXiv 2506.01939). | 3B Revision Script (full data in Change 4 spec); arXiv 2506.01939 (high-entropy tokens); arXiv 2501.12948 (R1 GRPO); Rafailov et al. 2023 (DPO) | Target: Section 1.5 (Training at a Glance). Consolidates reward/RL mechanics at conceptual primitive level. |
 
 ---
 
@@ -35,8 +35,8 @@ Origin: Section 1 Research (2026-02-09) + Section 2 Benchmark Tracker findings (
 |---|---|---|---|
 | **Cascade Distillation** | Real. Training method used for Ministral 3. | arXiv [2601.08584] | Distillation technique for small models. |
 | **GSPO** | Real. Qwen team. Sequence-level importance ratios for alignment. | arXiv [2507.18071] | Too deep for Section 1 → redirect here. |
-| **SAPO** | Real. RLVR algorithm variant. | arXiv [2511.20347] | → 3B.2 (Alignment methods). |
-| **LUSPO** | Real. RLVR algorithm variant. | arXiv [2602.05261] | → 3B.2 (Alignment methods). |
+| **SAPO** | Real. RLVR algorithm variant. | arXiv [2511.20347] | → 3B.1 file (Training Methods). |
+| **LUSPO** | Real. RLVR algorithm variant. | arXiv [2602.05261] | → 3B.1 file (Training Methods). |
 | **RLVR (Reinforcement Learning with Verifiable Rewards)** | Real paradigm. Growing adoption for math/code. Phi-4-Mini-Reasoning (3.8B, RLVR-trained) as concrete example. | Multiple sources (Raschka, arXiv), arXiv [2504.21233] | 1 line in Section 1.5, full treatment here. |
 | **Llama 4 Co-Distillation** | Maverick co-distilled from Behemoth (teacher) using novel dynamic loss weighting. | Meta Model Card, HuggingFace Blog "Welcome Llama 4" | New distillation technique. |
 | **MetaP** | Llama 4 hyperparameter tuning methodology, likely inspired by MuP. | HuggingFace Blog "Welcome Llama 4" | Training optimization. |

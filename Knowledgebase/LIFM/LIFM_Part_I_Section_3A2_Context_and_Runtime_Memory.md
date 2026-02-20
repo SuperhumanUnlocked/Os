@@ -602,4 +602,4 @@ These are independent of training paradigm *(→ 3B)*, specialization *(→ 3C)*
 *Section Status: v0.9.4*
 *Reference Platform: NVIDIA DGX Spark*
 *Preceded by: LIFM_Part_I_Section_3A1_Compute_Architecture.md ("What It IS and What It Weighs")*
-*Continues in: LIFM_Part_I_Section_3B_Training_Paradigm.md*
+*Continues in: Section 3B (Training Paradigm) → LIFM_Part_I_Section_3B1_Training_Methods.md*
