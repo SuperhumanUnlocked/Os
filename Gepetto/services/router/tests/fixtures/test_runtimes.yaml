@@ -1,0 +1,52 @@
+# Test Configuration for Runtimes Loader
+# Minimal viable config for ENV Bridge tests (Phase 2.10.5)
+# Contains: Spark SSH, 1 Ollama model, 2 Heavy profiles (vLLM + TRT)
+
+version: 1
+
+spark:
+  host: "127.0.0.1"
+  ssh:
+    user: "testuser"
+    port: 22
+    timeout_sec: 10
+    key_path: "%USERPROFILE%/.ssh/id_ed25519_test"
+    known_hosts_path: "%USERPROFILE%/.ssh/known_hosts"
+    strict_host_key_checking: true
+  scripts_dir: "/opt/gepetto/profiles"
+
+runtimes:
+  ollama:
+    type: always_on
+    endpoint: "http://127.0.0.1:11434"
+    health_url: "http://127.0.0.1:11434/api/tags"
+    models:
+      - id: "test-model:7b"
+        display: "Test Model 7B"
+
+  heavy:
+    type: exclusive_slot
+    health_defaults:
+      backoff_sec: [1, 2, 5]
+      timeout_sec: 60
+    profiles:
+      - id: "vllm-test-8b"
+        runtime: vllm
+        display: "vLLM | Test 8B"
+        model_name: "test/model-8b"
+        endpoint: "http://127.0.0.1:8001"
+        health_url: "http://127.0.0.1:8001/v1/models"
+        container_name: "vllm_test"
+        start_script: "vllm_test_start.sh"
+        stop_script: "vllm_stop.sh"
+        max_seq_len: 8192
+      - id: "trt-test-70b"
+        runtime: tensorrt
+        display: "TRT | Test 70B"
+        model_name: "test/model-70b"
+        endpoint: "http://127.0.0.1:8002"
+        health_url: "http://127.0.0.1:8002/v1/models"
+        container_name: "trt_test"
+        start_script: "trt_test_start.sh"
+        stop_script: "trt_stop.sh"
+        max_seq_len: 8192

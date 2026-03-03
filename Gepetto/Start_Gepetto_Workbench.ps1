@@ -117,6 +117,10 @@ $env:GEPETTO_UI_ROOT     = $Config.paths.ui_root
 # Export Spark endpoint for Router (if configured beyond default)
 $env:GEPETTO_SPARK_ENDPOINT = $Config.spark.endpoint
 
+# Extract host from Spark endpoint for Router ENV Bridge (Decision #17)
+$SparkUri = [System.Uri]$Config.spark.endpoint
+$env:GEPETTO_SPARK_HOST = $SparkUri.Host
+
 # ============================================================================
 # Startup Log
 # ============================================================================
@@ -141,6 +145,7 @@ Write-StartupLog "Router:        ${RouterHost}:${RouterPort}"
 Write-StartupLog "Caddy:         ${CaddyHost}:${CaddyPort}"
 Write-StartupLog "UI Root:       $($Config.paths.ui_root)"
 Write-StartupLog "Spark:         $($Config.spark.endpoint)"
+Write-StartupLog "Spark Host:    $($SparkUri.Host)"
 Write-StartupLog "Workspace:     $($Config.workspace_root)"
 Write-StartupLog "Python:        $VenvPython"
 
