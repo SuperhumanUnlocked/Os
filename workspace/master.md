@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.3.1  
+**Version:** v1.4.0  
 **Date:** 2026-03-03  
 **Maintainer:** Mirko Kubin
 
@@ -205,7 +205,7 @@ git push origin master   # or feature branch
 |-----------|---------|--------|----------|------------------------|
 | Gateway | v1.11.5 | Stable | Windows | ❌ (future) |
 | CORDIS | v2.1.0 | Stable | Windows | ❌ (future) |
-| Access Service | v1.4.3 | Production-Ready (161/161 tests, excl. MCP dep) | Windows | ✅ |
+| Access Service | v1.4.3 | Production-Ready (165/165 tests, excl. MCP dep) | Windows | ✅ |
 | Router vNext | v1.2.0 | Stable (47/47 tests) | Windows | ✅ |
 | UI (Workbench) | v0.12.0 | Active | Windows | — (is the Workbench) |
 | Spark Agent | v0.5.0 | Active | Spark | ✅ (serves Router vNext) |
@@ -218,14 +218,17 @@ git push origin master   # or feature branch
 | Access Service | Windows | 8100 | `/health` |
 | Router vNext | Windows | 8000 | `/api/health` |
 | Caddy Proxy | Windows | 8080 | routes `/access/*`, `/router/*`, UI at `/` |
-| Spark Agent | Spark (192.168.50.197) | 8000 | `/health` |
+| Spark Agent | Spark (192.168.50.151) | 8000 | `/health` |
 | Ollama | Spark | 11434 | `/api/tags` |
 
 ### Request Flow
 
 ```
-UI → Caddy(8080) → Router vNext(8000) → Spark Agent(8000) → Ollama(11434)
+UI → Caddy(8080) → Router vNext(8000) → Ollama(spark:11434)                               # Ollama (always-on): direct, no Agent
+UI → Caddy(8080) → Router vNext(8000) → Spark Agent(spark:8000) → Container(spark:8001/8002)  # Heavy (vLLM/TRT)
 ```
+
+**Note:** Spark Agent is NOT an Ollama proxy. It only handles `/resolve` for Heavy profile validation.
 
 ### Runtime Configuration
 
@@ -276,10 +279,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 2.10 — Portability  
-**Status:** 🔄 Execution In Progress  
-**Branch:** `feature/2.10-portability`  
-**Concept:** `workspace/Phase_2.10_Portability_Concept.md` (v1.1.0)  
-**Objective:** Make Gepetto Workbench portable — runnable from any root path without hardcoded paths. Zero feature work. Preparation for laptop migration in Phase 2.11.
+**Status:** ✅ Complete — merged to master, tagged `v2.10.0`  
+**Concept:** `workspace/Phase_2.10_Portability_Concept.md` (v1.7.1)
 
 ### Phase 2.10 Work Packages
 
@@ -289,12 +290,10 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | 1 | 2.10.1 | Config Layer (runtime.json, loader, ENV overrides, 30 tests) | ✅ Done |
 | 2 | 2.10.2 | Access Service portability (service.yaml, venv cleanup, test fixes) | ✅ Done |
 | 3 | 2.10.3 | Router vNext portability (safe defaults, imports, docs) | ✅ Done |
-| 4 | 2.10.4 | Caddy portability (Caddyfile ENV variables) | ✅ Done |
+| 4 | 2.10.4 | Caddy portability (Caddyfile ENV variables, spaces fix) | ✅ Done |
 | 5 | 2.10.5 | Start/Setup scripts, Router ENV Bridge, requirements.txt | ✅ Done |
 | 6 | 2.10.6 | UI cosmetic (placeholder text) | ✅ Done |
-| 7 | 2.10.7 | Validation (smoke tests, rename tests) | 🔄 In Progress |
-
-Execution order: Branch → 1 → 2/3/4 → 5 → 6 → 7 → Merge + Tag `v2.10.0`.
+| 7 | 2.10.7 | Validation (smoke tests, rename tests, spaces test) | ✅ Done |
 
 ### Previous Phase: 2.9.7 — UI Upgrade ✅
 
@@ -309,26 +308,28 @@ Execution order: Branch → 1 → 2/3/4 → 5 → 6 → 7 → Merge + Tag `v2.10
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
-| 2.10.6 | — | 2026-03-03 | UI cosmetic: governance-panel.js placeholder de-hardcoded. |
-| 2.10.5 D8-D10 | — | 2026-03-03 | Router ENV Bridge: GEPETTO_SPARK_HOST override in loader.py + runtimes_loader.py + start.ps1 export. 47/47 tests. |
-| 2.10.4 | — | 2026-03-03 | Caddy portability: Caddyfile ENV variables, README updated. caddy validate passes. |
-| 2.10.3 | — | 2026-03-03 | Router vNext portability: safe defaults (Spark→localhost), import standardization, FACT_SHEET (37/37 pass). |
-| 2.10.2 | — | 2026-03-03 | Access Service portability: ENV override, templates, test fixes (161/161 pass). |
+| 2.10 | `v2.10.0` | 2026-03-03 | Portability complete. Rename + Spaces tests passed. 30+165+47 tests green. |
 | 2.9.7.4 | — | 2026-02-07 | RTL Persist Settings. Phase 2.9.7 complete. |
 | 2.9.6.4 | `v2.9.6.4` | 2026-02-07 | Agent Code Quality: V1.4 headers + phase tags. |
 | 2.9.6.3 | `v2.9.6.3` | 2026-02-07 | Spark Cleanup: ~3,600 lines removed. |
 | 2.9.6.2 | `v2.9.6.2` | 2026-02-07 | Router Refactoring: comment cleanup, FACT_SHEET.md. |
 | 2.9.6.1 | `v2.9.6.1` | 2026-02-07 | UI Refactoring: CSS split, JS split, V1.4 headers. |
 
+### Next Phase: 2.11 — Migration + Git Restructure
+
+**Prerequisite:** Phase 2.10 ✅  
+**Objective:** Actual laptop migration, Git repo restructure, directory layout changes, folder naming freedom.
+
 ### Blockers
 
-None currently.
+None.
 
 ### Deferred / Backlog
 
 | Item | Priority | Note |
 |------|----------|------|
-| Phase 2.11 Migration + Git Restructure | High | Depends on 2.10 completion |
+| Bug: `apply_workspace_root_change()` stale component refs | High | Fix before 2.11. `file_ops`, `policy_engine`, `write_executor`, `confirmation_hub` not updated on workspace root change. Fix: call `reload_config()` at end of method. ~5 lines. WP-2.7 origin. |
+| Bug: Access Service workspace from `service.yaml` not Config Layer | High | Fix before 2.11. Startup shows hardcoded workspace instead of resolved value from `runtime.json`. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
 | Phase 3 Epoptis (Observability) | — | Future |
 | Gateway + CORDIS Workbench Integration | — | Future |
