@@ -315,10 +315,16 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | 2.9.6.2 | `v2.9.6.2` | 2026-02-07 | Router Refactoring: comment cleanup, FACT_SHEET.md. |
 | 2.9.6.1 | `v2.9.6.1` | 2026-02-07 | UI Refactoring: CSS split, JS split, V1.4 headers. |
 
-### Next Phase: 2.11 — Migration + Git Restructure
+### Next Phase: 2.10b — Access Service Bug Fixes
 
 **Prerequisite:** Phase 2.10 ✅  
-**Objective:** Actual laptop migration, Git repo restructure, directory layout changes, folder naming freedom.
+**Objective:** Fix two pre-existing bugs before laptop migration. No new features.
+**Concept:** `workspace/Phase_2.10b_Concept.md` (v0.1.0) — Triangle Review approved 2026-03-03
+
+| WP | Scope | Status |
+|----|-------|--------|
+| 2.10b.1 | Bug 1: `apply_workspace_root_change()` stale refs + behavioral test | ⬜ Pending |
+| 2.10b.2 | Bug 2: Export `GEPETTO_WORKSPACE_ROOT` (resolved, non-empty) in start script | ⬜ Pending |
 
 ### Blockers
 
@@ -328,8 +334,7 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
-| Bug: `apply_workspace_root_change()` stale component refs | High | Fix before 2.11. `file_ops`, `policy_engine`, `write_executor`, `confirmation_hub` not updated on workspace root change. Fix: call `reload_config()` at end of method. ~5 lines. WP-2.7 origin. |
-| Bug: Access Service workspace from `service.yaml` not Config Layer | High | Fix before 2.11. Startup shows hardcoded workspace instead of resolved value from `runtime.json`. |
+| Phase 2.11 Migration + Git Restructure | High | Depends on 2.10b completion |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
 | Phase 3 Epoptis (Observability) | — | Future |
 | Gateway + CORDIS Workbench Integration | — | Future |
