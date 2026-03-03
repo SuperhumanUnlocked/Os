@@ -1,0 +1,544 @@
+# Phase 2.10 — Gepetto Portability
+
+**Version:** v1.0.0 (Final — Triangle Review Complete)  
+**Date:** 2026-03-02  
+**Author:** Claude Opus (Concept + Consolidation), Sonnet (IST Analysis), ChatGPT + Gemini (Review)  
+**Status:** Ready for Execution  
+**Concept Template:** per DevelopmentconceptMaster.md
+
+---
+
+## 1. Context & Trigger
+
+Migration from current development PC to ASUS ProArt P16 is planned. Before the actual move, Gepetto Workbench must be made **portable by design** — eliminating all hardcoded environment assumptions so it can run from any root path **given the same relative directory layout**.
+
+**Trigger:** Planned hardware migration (new laptop).  
+**This phase (2.10):** Portability preparation only. No actual migration. No repo restructure.  
+**Next phase (2.11):** Git restructure + directory layout changes + actual migration to laptop.
+
+---
+
+## 2. Scope
+
+### In Scope (Active Components Only)
+
+| Component | Status | Portability (IST) | Key Issues |
+|-----------|--------|-------------------|------------|
+| Access Service | v1.4.2, 177 tests | 🟢 Code portabel, Config nicht | `service.yaml` hardcoded paths/IPs, eigenes venv |
+| Router vNext | v1.2.0, 37 tests | 🟢 Code portabel, Start nicht | PYTHONPATH/uvicorn-Start, gemischte Test-Imports |
+| UI (Workbench) | v0.12.0 | 🟢 Bereits portabel | Nur Placeholder-Text kosmetisch |
+| Caddy Proxy | — | 🔴 Caddyfile hardcoded | Absoluter UI-Root-Pfad, hardcoded Ports/IPs |
+| Start_Gepetto_Workbench.ps1 | — | 🟡 Weitgehend portabel | Ports hardcoded, PYTHONPATH-Annahme |
+| Python venv (Root) | Python 3.14 (current) | — | requirements.lock outdated, Access-eigenes venv obsolete |
+
+### Out of Scope
+
+| Item | Reason |
+|------|--------|
+| Gateway | Not integrated in Workbench, not current |
+| CORDIS | Not integrated in Workbench |
+| Epoptis | Future phase |
+| Spark-side components | Separate hardware, separate repo, unchanged |
+| New features | Portability only, zero feature work |
+| Git repo restructure | Phase 2.11 |
+| Actual laptop migration | Phase 2.11 |
+| Profile system (home/vpn/lab) | Phase 2.11 (YAGNI for portability) |
+
+---
+
+## 3. Repository Layout (Unchanged in 2.10)
+
+**Repo 1 (Architecture):** One Git repository containing both `workspace/` and `Gepetto/`.
+
+```
+<REPO_ROOT>\                    ← Today: D:\ai\, tomorrow: any path
+├── workspace\                  ← master.md, concepts, specs
+├── Gepetto\                    ← ★ BundleRoot: all runnable components
+│   ├── config\                 ← NEW: central runtime config (this phase)
+│   ├── var\                    ← NEW: logs, runtime data (this phase)
+│   ├── services\access\
+│   ├── services\router\
+│   ├── System\ui\
+│   ├── tools\caddy\
+│   ├── venv\                   ← gitignored, bootstrapped (single venv)
+│   ├── setup.ps1               ← NEW (this phase)
+│   └── start.ps1               ← NEW (replaces Start_Gepetto_Workbench.ps1)
+└── ...
+```
+
+**Repo 2 (Spark):** Separate Git repository. Unchanged in this phase.
+
+**Key distinction:**
+- **RepoRoot** = root of Repo 1 (today `D:\ai\`). Relevant for Git operations.
+- **BundleRoot** = `<RepoRoot>\Gepetto\`. Relevant for runtime. All config paths are relative to BundleRoot.
+
+BundleRoot has no runtime dependency on anything outside `Gepetto\`.
+
+---
+
+## 4. Portability Contract (Hard Rules)
+
+1. **No absolute paths in code.** Never. Not even "just for now."
+2. **Machine-specific values live exclusively in config or ENV.** Ports, IPs, paths, hostnames.
+3. **BundleRoot is auto-detected via marker file.** ENV (`GEPETTO_ROOT`) may override, never required.
+4. **All runtime paths are relative to BundleRoot.**
+5. **venv is never copied.** Always bootstrapped via `setup.ps1`.
+6. **Logs go to `var/log/`** relative to BundleRoot (or configured).
+7. **No silent downloads or magic install steps at startup.** Setup is setup, start is start.
+8. **All services must be health-checkable** via HTTP endpoint.
+9. **No feature work in this phase.** Only de-hardcoding + portability.
+10. **Every change tested against Definition of Running.**
+11. **Windows-first, no OS-specific traps.** Use `Join-Path`, no string concatenation with `\`. No drive letter assumptions.
+12. **Directory layout unchanged in 2.10.** Git boundaries and relative directory structure stay as-is.
+
+---
+
+## 5. Design Decisions
+
+### 5.1 BundleRoot Resolution
+
+BundleRoot is identified by a **marker file**: `config\runtime.json`.
+
+```
+BundleRoot =
+  1. ENV("GEPETTO_ROOT") if set and contains marker
+  2. else: $PSScriptRoot (script's own directory)
+  3. Validate: BundleRoot\config\runtime.json must exist
+  4. If not found: fail fast with clear error message
+```
+
+### 5.2 Configuration Architecture
+
+**Principle:** JSON for runtime config (stdlib `json` module, zero new dependencies). Existing service-level YAML configs remain.
+
+#### Central Config (NEW)
+
+```
+Gepetto\config\
+├── runtime.json                # Defaults (committed to git)
+├── runtime.local.json          # Local overrides (gitignored)
+└── runtime.local.template.json # Template for setup.ps1
+```
+
+#### Config Merge Order
+
+```
+config\runtime.json (defaults, committed)
+  → config\runtime.local.json (local overrides, gitignored, optional)
+    → ENV overrides (highest priority)
+```
+
+#### Minimal Config Keys (runtime.json v0.1)
+
+```json
+{
+  "paths": {
+    "logs_dir": "var/log",
+    "data_dir": "var/data",
+    "caddy_bin": "tools/caddy/caddy.exe",
+    "python_bin": "venv/Scripts/python.exe",
+    "caddyfile": "tools/caddy/Caddyfile",
+    "ui_root": "System/ui"
+  },
+  "services": {
+    "access": { "host": "127.0.0.1", "port": 8100 },
+    "router": { "host": "127.0.0.1", "port": 8000 },
+    "caddy":  { "host": "127.0.0.1", "port": 8080 }
+  },
+  "spark": {
+    "endpoint": "http://192.168.50.197:8000",
+    "timeout_ms": 5000
+  },
+  "workspace_root": "",
+  "ui": {
+    "open_browser": true
+  }
+}
+```
+
+**Notes:**
+- All paths relative to BundleRoot, using **forward slashes** (OS-neutral). Scripts normalize to platform paths via `Join-Path` or `pathlib`.
+- `workspace_root`: Configurable workspace for Access Service (today `D:\ai` in service.yaml). Empty = BundleRoot parent (auto-detect).
+- Spark connectivity is **optional and non-fatal**.
+- `ui_root` is stored relative. `start.ps1` computes the absolute path and exports it as `GEPETTO_UI_ROOT` for Caddy.
+
+#### ENV Overrides
+
+| ENV Variable | Maps to | Purpose |
+|-------------|---------|---------|
+| `GEPETTO_ROOT` | BundleRoot | Override auto-detect |
+| `GEPETTO_ACCESS_PORT` | services.access.port | Port override |
+| `GEPETTO_ROUTER_PORT` | services.router.port | Port override |
+| `GEPETTO_CADDY_PORT` | services.caddy.port | Port override |
+| `GEPETTO_SPARK_ENDPOINT` | spark.endpoint | Full Spark URL |
+| `GEPETTO_WORKSPACE_ROOT` | workspace_root | Access Service workspace |
+| `GEPETTO_UI_ROOT` | Computed by start.ps1 | Absolute path: `Join-Path(BundleRoot, paths.ui_root)`, exported for Caddy |
+
+### 5.3 PYTHONPATH Strategy (Critical — from IST Analysis)
+
+**Finding:** Router and Access productive code uses only relative imports. The `Gepetto.` package prefix appears only in the uvicorn start command, CLI `__main__` blocks, and some tests.
+
+**Decision: Option A — PYTHONPATH = BundleRoot**
+
+Change the start command from:
+```
+PYTHONPATH=D:\ai  uvicorn Gepetto.services.router.service:app
+```
+to:
+```
+PYTHONPATH=<BundleRoot>  uvicorn Gepetto.services.router.service:app
+```
+
+**Why Option A:** This is the minimal change. The folder must still be named `Gepetto` (which it is and remains in 2.10). The PYTHONPATH simply points to BundleRoot's parent instead of a hardcoded `D:\ai`. This works for both Router and Access.
+
+**Why not Option B (direct start without PYTHONPATH):** Would require restructuring the uvicorn command and potentially the `__init__.py` package chain. More invasive, better suited for Phase 2.11.
+
+**Implication:** The folder name `Gepetto` is a soft constraint in Phase 2.10. Phase 2.11 (Git restructure) can address this if needed.
+
+### 5.4 Caddyfile Strategy
+
+Use **Caddy native environment variables**. The `start.ps1` exports values before starting Caddy.
+
+Current Caddyfile (hardcoded):
+```
+:8080
+root * D:\ai\Gepetto\System\ui
+reverse_proxy 127.0.0.1:8100
+reverse_proxy 127.0.0.1:8000
+```
+
+Target Caddyfile (portable):
+```
+:{$GEPETTO_CADDY_PORT}
+root * {$GEPETTO_UI_ROOT}
+reverse_proxy {$GEPETTO_ACCESS_HOST}:{$GEPETTO_ACCESS_PORT}
+reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PORT}
+```
+
+### 5.5 Bootstrap vs. Start
+
+**setup.ps1** (run once per machine):
+- Validates BundleRoot (marker file check)
+- Checks Python >= 3.12 (current environment uses 3.14; minimum set lower for portability)
+- Creates single root venv, installs from `requirements.txt`
+- Copies `runtime.local.template.json` → `runtime.local.json` if not exists
+- Creates `var\log\` directory
+- Validates Caddy binary exists
+- Port sanity check
+- Writes `var\log\setup.log`
+
+**start.ps1** (replaces `Start_Gepetto_Workbench.ps1`):
+- Resolves BundleRoot
+- Loads merged config (runtime.json → runtime.local.json → ENV)
+- Computes and exports ENV variables for Caddy
+- Sets PYTHONPATH = BundleRoot parent (computed, not hardcoded)
+- Starts Access Service → Router vNext → Caddy
+- Waits for health checks (Spark = optional, non-fatal warning)
+- Optionally opens browser
+- Writes `var\log\startup.log` with resolved config
+
+### 5.6 Spark Connectivity
+
+Non-fatal. If Spark is unreachable, Gepetto logs a warning and continues. The Workbench remains functional for local operations.
+
+---
+
+## 6. IST Analysis — Consolidated Hardcoding Inventory
+
+### 6.1 Critical (must fix for portability)
+
+| # | File | Value | Category | Fix in WP |
+|---|------|-------|----------|-----------|
+| 1 | `tools/caddy/Caddyfile` | `root * D:\ai\Gepetto\System\ui` | absolute path | 2.10.4 |
+| 2 | `tools/caddy/Caddyfile` | `127.0.0.1:8100`, `127.0.0.1:8000` | hardcoded IP+Port | 2.10.4 |
+| 3 | `tools/caddy/Caddyfile` | `:8080` | hardcoded Port | 2.10.4 |
+| 4 | `services/access/config/service.yaml` | `workspace.root: D:\ai` | absolute path | 2.10.2 |
+| 5 | `Start_Gepetto_Workbench.ps1` | `$PythonPathParent = Split-Path -Parent $Root` | PYTHONPATH assumption | 2.10.5 |
+| 6 | `Start_Gepetto_Workbench.ps1` | Ports 8100, 8000, 8080 (4+ locations) | hardcoded Ports | 2.10.5 |
+
+### 6.2 High (should fix)
+
+| # | File | Value | Category | Fix in WP |
+|---|------|-------|----------|-----------|
+| 7 | `services/access/config/service.yaml` | `192.168.50.197` (allowed_ips, ip_client_binding) | hardcoded Spark-IP | 2.10.2 |
+| 8 | `services/access/start_http_adapter.ps1` | `Set-Location "D:\ai\Gepetto\services\access"` | absolute path | 2.10.2 |
+| 9 | `services/access/config/claude_desktop_mcp.json` | `D:/ai/Gepetto/services/access/adapters/mcp_adapter.py` | absolute path | 2.10.2 (document as machine-specific, exclude from portability validation) |
+| 10 | Router tests (3 files) | `from Gepetto.services.router.*` mixed imports | PYTHONPATH dependency | 2.10.3 |
+| 11 | `services/access/venv/` | Obsolete separate venv | structural | 2.10.2 |
+| 12 | `requirements.lock` | Outdated (2025-10-30, 11 packages) | stale artifact | 2.10.5 |
+
+### 6.3 Low / Cosmetic
+
+| # | File | Value | Category | Fix in WP |
+|---|------|-------|----------|-----------|
+| 13 | `System/ui/js/panels/governance-panel.js` | `placeholder="D:\\ai\\Gepetto"` | cosmetic | 2.10.6 |
+| 14 | `services/access/file_ops.py` | `Path("D:/ai")` in `__main__` block | dead code | 2.10.2 |
+| 15 | Various docstrings | `D:/ai/workspace/...` examples | documentation | optional |
+| 16 | `services/router/FACT_SHEET.md` | `$env:PYTHONPATH = "D:\ai"` | documentation | 2.10.3 |
+| 17 | Router CLI `__main__` blocks (3 files) | `Gepetto.` prefix imports | dev convenience | 2.10.3 |
+
+### 6.4 Already Portable (no action needed)
+
+| Component | Detail |
+|-----------|--------|
+| Access Service Python code | All `Path(__file__)` based config resolution |
+| Router vNext Python code | All relative imports in production code |
+| UI JS/HTML/CSS | All relative API paths via `config.js` → Caddy |
+| Access data paths | `data/`, `pending_payloads/` relative to config dir |
+| Router config loading | `Path(__file__).parent` based |
+| Access config injection | `config_dir` parameter, testable |
+| Router ENV overrides | `ROUTER_<SECTION>_<KEY>` pattern exists |
+| Access ENV overrides | `ACCESS_CLIENT_ID` pattern exists |
+
+---
+
+## 7. Confirmed Health Endpoints
+
+| Service | Direct Endpoint | Via Caddy | Response |
+|---------|----------------|-----------|----------|
+| Access Service | `GET http://<host>:8100/health` | `GET http://<host>:8080/access/health` | `{"status": "healthy", "service": "Gepetto Access Service", ...}` |
+| Router vNext | `GET http://<host>:8000/api/health` | `GET http://<host>:8080/router/api/health` | `{"status": "healthy\|degraded\|...", "backends": {...}}` |
+| Router Root | `GET http://<host>:8000/` | `GET http://<host>:8080/router/` | `{"status": "ok", "service": "gepetto-router"}` |
+| UI | — | `GET http://<host>:8080/` | HTML page loads |
+
+---
+
+## 8. Work Packages (Refined)
+
+### Pre-Execution: Git Branch
+
+Before any work begins:
+
+```powershell
+cd D:\ai
+git checkout -b feature/2.10-portability
+```
+
+- All WPs commit to `feature/2.10-portability`
+- One commit per WP (Conventional Commits: `feat(portability): ...`)
+- Merge to `master` only after WP 2.10.7 (Validation) passes
+- Tag: `v2.10.0` after merge
+
+### Execution Order & Dependencies
+
+```
+Branch ──→ 2.10.1 (Config Layer) ──→ 2.10.2 (Access) ──→ 2.10.3 (Router) ──→ 2.10.4 (Caddy)
+                                 ──→ 2.10.5 (Scripts) ──→ 2.10.6 (UI) ──→ 2.10.7 (Validation) ──→ Merge
+```
+
+2.10.1 is prerequisite for all. 2.10.2–2.10.4 can be done in any order after 2.10.1. 2.10.5 depends on 2.10.1. 2.10.6 is independent. 2.10.7 is last. Merge to master after all validation passes.
+
+---
+
+### WP 2.10.1 — Config Layer
+
+**Scope:** Central configuration infrastructure.
+
+| Deliverable | Detail |
+|-------------|--------|
+| `config/runtime.json` | Default config (committed) |
+| `config/runtime.local.template.json` | Template for local overrides |
+| `config/runtime.local.json` | Gitignored |
+| Config loader module | Python: load JSON, merge local, apply ENV overrides |
+| `.gitignore` update | Add `runtime.local.json`, `var/` |
+
+**Acceptance criteria:**
+- Config loader returns merged dict
+- ENV overrides work for all defined variables
+- BundleRoot resolution works via marker file
+- Unit tests for loader
+
+---
+
+### WP 2.10.2 — Access Service Portability
+
+**Scope:** Remove hardcoded values, integrate config layer, cleanup.
+
+| Deliverable | Detail |
+|-------------|--------|
+| `config/service.yaml` | `workspace.root` from central config or ENV |
+| `config/service.yaml` | Spark-IP (`192.168.50.197`) from central config or ENV |
+| `start_http_adapter.ps1` | Fix `Set-Location` to use `$PSScriptRoot`, or deprecate |
+| `config/claude_desktop_mcp.json` | Document as machine-specific (not auto-portable) |
+| `file_ops.py` | Remove hardcoded path from `__main__` block |
+| `services/access/venv/` | Remove obsolete venv, add to `.gitignore` |
+| `requirements.txt` (Access) | Verify/update, note: Root venv is source of truth |
+
+**Acceptance criteria:**
+- Access Service starts with workspace.root from central config
+- 177 tests pass
+- No absolute paths remain in Access code/config (except documented exceptions)
+- Obsolete venv removed
+
+---
+
+### WP 2.10.3 — Router vNext Portability
+
+**Scope:** Integrate config layer, fix test imports, update docs.
+
+| Deliverable | Detail |
+|-------------|--------|
+| PYTHONPATH strategy | Confirm Option A works (PYTHONPATH = BundleRoot parent) |
+| `config/router.yaml` | Spark/Ollama endpoints from central config or existing ENV overrides |
+| Test imports | Standardize: all tests use relative imports or consistent pattern |
+| `__main__` blocks | Update `Gepetto.` prefix to work with new PYTHONPATH |
+| `FACT_SHEET.md` | Update hardcoded `D:\ai` references |
+
+**Acceptance criteria:**
+- Router starts with PYTHONPATH = BundleRoot parent (not hardcoded `D:\ai`)
+- 37 tests pass
+- No `D:\ai` references remain in Router code/config/docs
+
+---
+
+### WP 2.10.4 — Caddy Portability
+
+**Scope:** Caddyfile uses environment variables.
+
+| Deliverable | Detail |
+|-------------|--------|
+| `Caddyfile` | Replace all hardcoded values with `{$ENV_VAR}` syntax |
+| Documentation | Document required ENV variables for Caddy |
+
+**Target Caddyfile:**
+```
+:{$GEPETTO_CADDY_PORT}
+root * {$GEPETTO_UI_ROOT}
+handle_path /access/* { reverse_proxy {$GEPETTO_ACCESS_HOST}:{$GEPETTO_ACCESS_PORT} }
+handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PORT} }
+```
+
+**Acceptance criteria:**
+- Caddy starts with ENV variables exported by start.ps1
+- UI loads, proxy routes work
+- No hardcoded paths/IPs/ports in Caddyfile
+
+---
+
+### WP 2.10.5 — Start/Setup Scripts
+
+**Scope:** New bootstrap and launcher scripts.
+
+| Deliverable | Detail |
+|-------------|--------|
+| `setup.ps1` | Bootstrap: venv creation, dependency install, config template, validation |
+| `start.ps1` | Launcher: config load, ENV export, service start, health check, monitoring |
+| `requirements.txt` | Curated top-level dependencies with pinned versions (not raw `pip freeze`). Only direct dependencies: `fastapi`, `uvicorn`, `pyyaml`, `pydantic`, `httpx`, `pytest`, etc. |
+| Old scripts | Deprecate `Start_Gepetto_Workbench.ps1`, `start.ps1` (old), `start_system.ps1`, `start_gepetto_launcher.bat` |
+| Config loader enhancement | Add `print_resolved_config()` function (redacts secrets) for reuse in startup.log and debugging |
+
+**Acceptance criteria:**
+- `setup.ps1` creates working venv from scratch
+- `start.ps1` starts all services, passes health checks
+- Ports, IPs, paths all from config (not hardcoded)
+- PYTHONPATH computed dynamically
+- `var\log\startup.log` shows resolved config
+
+---
+
+### WP 2.10.6 — UI Cosmetic
+
+**Scope:** Minimal — UI is already portable.
+
+| Deliverable | Detail |
+|-------------|--------|
+| `governance-panel.js` | Replace `placeholder="D:\\ai\\Gepetto"` with generic text |
+
+**Acceptance criteria:**
+- No `D:\ai` references in UI code
+
+---
+
+### WP 2.10.7 — Validation (Rename Tests)
+
+**Scope:** Prove portability works.
+
+| Deliverable | Detail |
+|-------------|--------|
+| `smoke_test.ps1` | Automated smoke test script reading config |
+| Rename Test execution | Test matrix (see Section 9) |
+| Test documentation | Results documented |
+
+**Acceptance criteria:**
+- All rename tests pass (see Section 9)
+- All unit/integration tests pass from renamed paths
+- `var\log\startup.log` shows correct BundleRoot for each path
+
+---
+
+## 9. Validation Strategy (Rename Tests)
+
+### Test Matrix
+
+| Test | Path | Validates |
+|------|------|-----------|
+| Baseline | `D:\ai\Gepetto\` | Nothing broke during implementation |
+| Rename | `D:\ai_test\Gepetto\` | No hardcoded `D:\ai` references |
+| Spaces in path | `D:\AI Lab\Gepetto\` | Proper path quoting/escaping |
+| Different drive | `E:\gepetto_test\Gepetto\` (if available) | No drive letter assumptions |
+
+### Procedure (per test)
+
+1. Copy repo to test path
+2. Run `setup.ps1` (creates fresh venv)
+3. Run `start.ps1`
+4. Execute `smoke_test.ps1` (all health endpoints)
+5. Run unit/integration tests (177 Access + 37 Router)
+6. All pass → test green
+
+### Definition of Running
+
+| Check | Endpoint | Expected |
+|-------|----------|----------|
+| Access direct | `GET http://127.0.0.1:8100/health` | 200, `"status": "healthy"` |
+| Router direct | `GET http://127.0.0.1:8000/api/health` | 200, `"status": "healthy"` |
+| UI via Caddy | `GET http://127.0.0.1:8080/` | HTML loads |
+| Access via Caddy | `GET http://127.0.0.1:8080/access/health` | 200 |
+| Router via Caddy | `GET http://127.0.0.1:8080/router/api/health` | 200 |
+
+---
+
+## 10. Phase Boundary
+
+| Phase | Scope | Deliverable |
+|-------|-------|-------------|
+| **2.10 (this)** | Portability | Gepetto runs from any path on current PC (same relative layout, folder named `Gepetto`) |
+| **2.11 (next)** | Migration + Git Restructure | Repo boundaries, layout changes, folder naming freedom, profile system, laptop move |
+
+---
+
+## 11. Risks & Mitigations
+
+| Risk | Impact | Mitigation |
+|------|--------|------------|
+| Hidden hardcoded paths missed | Breaks on rename test | Systematic IST analysis done; multi-path rename tests |
+| PYTHONPATH = BundleRoot parent fails | Router won't start | Test in WP 2.10.3 before proceeding |
+| Config layer adds complexity | Debugging harder | Minimal config, log resolved values at startup |
+| Scope creep into Git restructure | Delays | Hard phase boundary (rule 12) |
+| Port collision or stale processes | Startup fails | start.ps1 checks ports, prints owning PID |
+| Spark offline blocks startup | Laptop unusable without Spark | Spark = non-fatal warning |
+| Paths with spaces break scripts | Fails on some machines | Spaces-in-path rename test |
+| Dual venv confusion | Wrong packages at runtime | Consolidate to single Root venv in WP 2.10.2 |
+| 4 | Python 3.14 availability | New machine may not have 3.14 | Minimum set to 3.12+; 3.14 documented as current |
+| 5 | Raw pip freeze creates non-portable requirements | OS-specific sub-deps | Curated top-level deps only in requirements.txt |
+
+---
+
+## 12. Answered Review Questions
+
+| # | Question | Decision | Rationale |
+|---|----------|----------|-----------|
+| 1 | Config merge order? | Base → Local → ENV (no profiles) | YAGNI. Profiles deferred to 2.11. |
+| 2 | Caddy download in setup? | Manual / checked-in binary | Contract rule 7. |
+| 3 | requirements.txt? | One central file in BundleRoot | Single Root venv confirmed by IST. |
+| 4 | Phase numbering? | 2.10 confirmed | Follows 2.9.7. |
+| 5 | Caddyfile strategy? | Caddy native ENV variables | No custom templating. |
+| 6 | Rename test sufficient? | Yes + spaces + drive letter | Comprehensive path validation. |
+| 7 | PYTHONPATH strategy? | Option A: PYTHONPATH = BundleRoot parent | Minimal change; folder name constraint accepted for 2.10. |
+| 8 | Single or dual venv? | Single Root venv | Access-eigenes venv is obsolete (IST confirmed). |
+
+---
+
+## 13. Next Step
+
+**Mirko approves concept → Execution begins with WP 2.10.1 (Config Layer).**

@@ -275,43 +275,45 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 2.9.7 — UI Upgrade  
-**Status:** ✅ Complete  
-**Concept:** `workspace/2.9.7_UI_Upgrade.md` (v2.1.0, master) + per-WP files  
-**Objective:** UI-only improvements — chat UX, telemetry display, RuntimeLauncher collapsible cards + settings persistence. Zero backend changes.
+**Current Phase:** 2.10 — Portability  
+**Status:** 🔄 Concept Complete — Execution Pending  
+**Branch:** `feature/2.10-portability` (to be created)  
+**Concept:** `workspace/Phase_2.10_Portability_Concept.md` (v1.0.0)  
+**Objective:** Make Gepetto Workbench portable — runnable from any root path without hardcoded paths. Zero feature work. Preparation for laptop migration in Phase 2.11.
 
-### Phase 2.9.7 Work Packages
+### Phase 2.10 Work Packages
 
-| # | WP | Concept File | Scope | Status |
-|---|-----|-------------|-------|--------|
-| 1 | 2.9.7.2 | `2.9.7.2_Chat_TokenParsing.md` | Token/timing parsing fix | ✅ Done |
-| 2 | 2.9.7.1 | `2.9.7.1_Chat_ClearOnSwitch.md` | Clear chat on model/profile switch | ✅ Done |
-| 3 | 2.9.7.3 | `2.9.7.3_RTL_CollapsibleCards.md` | Collapsible cards (`<details>/<summary>`) | ✅ Done |
-| 4 | 2.9.7.4 | `2.9.7.4_RTL_PersistSettings.md` | Persist settings + last success | ✅ Done |
+| # | WP | Scope | Status |
+|---|-----|-------|--------|
+| 0 | Pre-Exec | Git branch `feature/2.10-portability` | ⬜ Pending |
+| 1 | 2.10.1 | Config Layer (runtime.json, loader, ENV overrides) | ⬜ Pending |
+| 2 | 2.10.2 | Access Service portability (service.yaml, venv cleanup) | ⬜ Pending |
+| 3 | 2.10.3 | Router vNext portability (PYTHONPATH, test imports) | ⬜ Pending |
+| 4 | 2.10.4 | Caddy portability (Caddyfile ENV variables) | ⬜ Pending |
+| 5 | 2.10.5 | Start/Setup scripts (setup.ps1, start.ps1, requirements.txt) | ⬜ Pending |
+| 6 | 2.10.6 | UI cosmetic (placeholder text) | ⬜ Pending |
+| 7 | 2.10.7 | Validation (smoke tests, rename tests) | ⬜ Pending |
 
-Execution order: 2 → 1 → 3 → 4. Direct to `master`, one commit per WP.
+Execution order: Branch → 1 → 2/3/4 → 5 → 6 → 7 → Merge + Tag `v2.10.0`.
 
-### Previous Phase: 2.9.6 — Refactoring Phase 2 ✅
+### Previous Phase: 2.9.7 — UI Upgrade ✅
 
-| Sub-Phase | Scope | Status |
-|-----------|-------|--------|
-| 2.9.6.1 | UI: JS comment cleanup, CSS split, JS split | ✅ Done |
-| 2.9.6.2 | Router: Comment cleanup, obsolete tests, Fact Sheet | ✅ Done |
-| 2.9.6.3 | Spark: Dead file audit, legacy removal, docs consolidation | ✅ Done |
-| 2.9.6.4 | Agent: V1.4 headers (5 files), phase tags (4 files) | ✅ Done |
+| # | WP | Scope | Status |
+|---|-----|-------|--------|
+| 1 | 2.9.7.2 | Token/timing parsing fix | ✅ Done |
+| 2 | 2.9.7.1 | Clear chat on model/profile switch | ✅ Done |
+| 3 | 2.9.7.3 | Collapsible cards | ✅ Done |
+| 4 | 2.9.7.4 | Persist settings + last success | ✅ Done |
 
 ### Last Completed
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
-| 2.9.7.4 | — | 2026-02-07 | RTL Persist Settings: inner details state persistence (param groups + effective launch), a11y fix (buttons out of summary), toggle handlers for all collapse states. Phase 2.9.7 complete. |
-| 2.9.6.4 | `v2.9.6.4` | 2026-02-07 | Agent Code Quality: V1.4 headers added to 5 files, phase tags updated in 4 files. All 9 agent source files standardized. |
-| 2.9.6.3 | `v2.9.6.3` | 2026-02-07 | Spark Cleanup: legacy router + UI removed, 13 stale docs deleted, model matrices consolidated to docs/, README removed. ~3,600 lines removed. |
-| 2.9.6.2 | `v2.9.6.2` | 2026-02-07 | Router Refactoring: comment cleanup, test_api.py removed (37 tests), FACT_SHEET.md added, README.md removed. Split deferred. |
-| 2.9.6.1 | `v2.9.6.1` | 2026-02-07 | UI Refactoring: comment cleanup, CSS split, JS split, V1.4 headers |
-| 2.9.4G | — | 2026-02-06 | TRT UI Parity + Context Truncation |
-| 2.9.4F | `v2.9.4f` | 2026-02-06 | TRT Script Harmonization (6 scripts, 6 specs) |
-| 2.9.4E | `v2.9.4e` | 2026-02-05 | vLLM Container Upgrade + Script Harmonization |
+| 2.9.7.4 | — | 2026-02-07 | RTL Persist Settings. Phase 2.9.7 complete. |
+| 2.9.6.4 | `v2.9.6.4` | 2026-02-07 | Agent Code Quality: V1.4 headers + phase tags. |
+| 2.9.6.3 | `v2.9.6.3` | 2026-02-07 | Spark Cleanup: ~3,600 lines removed. |
+| 2.9.6.2 | `v2.9.6.2` | 2026-02-07 | Router Refactoring: comment cleanup, FACT_SHEET.md. |
+| 2.9.6.1 | `v2.9.6.1` | 2026-02-07 | UI Refactoring: CSS split, JS split, V1.4 headers. |
 
 ### Blockers
 
@@ -321,6 +323,7 @@ None currently.
 
 | Item | Priority | Note |
 |------|----------|------|
+| Phase 2.11 Migration + Git Restructure | High | Depends on 2.10 completion |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
 | Phase 3 Epoptis (Observability) | — | Future |
 | Gateway + CORDIS Workbench Integration | — | Future |
