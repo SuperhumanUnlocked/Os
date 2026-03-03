@@ -1,0 +1,23 @@
+{
+  "paths": {
+    "logs_dir": "var/log",
+    "data_dir": "var/data",
+    "caddy_bin": "tools/caddy/caddy.exe",
+    "python_bin": "venv/Scripts/python.exe",
+    "caddyfile": "tools/caddy/Caddyfile",
+    "ui_root": "System/ui"
+  },
+  "services": {
+    "access": { "host": "127.0.0.1", "port": 8100 },
+    "router": { "host": "127.0.0.1", "port": 8000 },
+    "caddy":  { "host": "127.0.0.1", "port": 8080 }
+  },
+  "spark": {
+    "endpoint": "http://192.168.50.197:8000",
+    "timeout_ms": 5000
+  },
+  "workspace_root": "",
+  "ui": {
+    "open_browser": true
+  }
+}
