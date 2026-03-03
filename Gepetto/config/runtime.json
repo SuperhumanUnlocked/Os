@@ -13,7 +13,7 @@
     "caddy":  { "host": "127.0.0.1", "port": 8080 }
   },
   "spark": {
-    "endpoint": "http://192.168.50.197:8000",
+    "endpoint": "http://192.168.50.151:8000",
     "timeout_ms": 5000
   },
   "workspace_root": "",
