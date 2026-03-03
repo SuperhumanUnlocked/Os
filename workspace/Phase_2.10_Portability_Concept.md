@@ -1,9 +1,9 @@
 # Phase 2.10 — Gepetto Portability
 
-**Version:** v1.0.0 (Final — Triangle Review Complete)  
-**Date:** 2026-03-02  
-**Author:** Claude Opus (Concept + Consolidation), Sonnet (IST Analysis), ChatGPT + Gemini (Review)  
-**Status:** Ready for Execution  
+**Version:** v1.1.0 (Updated after WP 2.10.1 implementation)
+**Date:** 2026-03-02
+**Author:** Claude Opus (Concept + Consolidation), Sonnet (IST Analysis), ChatGPT + Gemini (Review)
+**Status:** WP 2.10.1 Complete — Execution Continues
 **Concept Template:** per DevelopmentconceptMaster.md
 
 ---
@@ -12,8 +12,8 @@
 
 Migration from current development PC to ASUS ProArt P16 is planned. Before the actual move, Gepetto Workbench must be made **portable by design** — eliminating all hardcoded environment assumptions so it can run from any root path **given the same relative directory layout**.
 
-**Trigger:** Planned hardware migration (new laptop).  
-**This phase (2.10):** Portability preparation only. No actual migration. No repo restructure.  
+**Trigger:** Planned hardware migration (new laptop).
+**This phase (2.10):** Portability preparation only. No actual migration. No repo restructure.
 **Next phase (2.11):** Git restructure + directory layout changes + actual migration to laptop.
 
 ---
@@ -160,19 +160,30 @@ config\runtime.json (defaults, committed)
 - All paths relative to BundleRoot, using **forward slashes** (OS-neutral). Scripts normalize to platform paths via `Join-Path` or `pathlib`.
 - `workspace_root`: Configurable workspace for Access Service (today `D:\ai` in service.yaml). Empty = BundleRoot parent (auto-detect).
 - Spark connectivity is **optional and non-fatal**.
-- `ui_root` is stored relative. `start.ps1` computes the absolute path and exports it as `GEPETTO_UI_ROOT` for Caddy.
+- `ui_root` is stored relative. The Loader normalizes it to absolute. `start.ps1` exports the resolved value as `GEPETTO_UI_ROOT` for Caddy.
 
 #### ENV Overrides
 
 | ENV Variable | Maps to | Purpose |
-|-------------|---------|---------|
+|---|---|---|
 | `GEPETTO_ROOT` | BundleRoot | Override auto-detect |
+| `GEPETTO_ACCESS_HOST` | services.access.host | Host override |
 | `GEPETTO_ACCESS_PORT` | services.access.port | Port override |
+| `GEPETTO_ROUTER_HOST` | services.router.host | Host override |
 | `GEPETTO_ROUTER_PORT` | services.router.port | Port override |
+| `GEPETTO_CADDY_HOST` | services.caddy.host | Host override |
 | `GEPETTO_CADDY_PORT` | services.caddy.port | Port override |
 | `GEPETTO_SPARK_ENDPOINT` | spark.endpoint | Full Spark URL |
 | `GEPETTO_WORKSPACE_ROOT` | workspace_root | Access Service workspace |
-| `GEPETTO_UI_ROOT` | Computed by start.ps1 | Absolute path: `Join-Path(BundleRoot, paths.ui_root)`, exported for Caddy |
+| `GEPETTO_UI_ROOT` | paths.ui_root | **Must be absolute path** (fail-fast if relative). `start.ps1` exports for Caddy |
+
+#### Implementation Notes (from WP 2.10.1)
+
+- **`GEPETTO_UI_ROOT` resolved by Loader:** The Loader normalizes `paths.ui_root` to an absolute OS path. `start.ps1` only exports the value as ENV for Caddy — no `Join-Path` computation needed.
+- **`GEPETTO_UI_ROOT` absolute-only constraint:** ENV override enforces absolute paths; relative values cause immediate fail-fast with clear error message (Triangle Review decision).
+- **`workspace_root` default resolution:** If empty or missing, the Loader sets it to BundleRoot parent (e.g. `Gepetto/` → parent dir). Access Service always receives a valid workspace path.
+- **Host overrides:** `*_HOST` ENV vars added for all three services to support binding to `0.0.0.0` or other interfaces.
+- **Backslash tolerance:** Path normalization accepts both forward and backslashes in config files, normalizing to OS-native format.
 
 ### 5.3 PYTHONPATH Strategy (Critical — from IST Analysis)
 
@@ -230,7 +241,7 @@ reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PORT}
 **start.ps1** (replaces `Start_Gepetto_Workbench.ps1`):
 - Resolves BundleRoot
 - Loads merged config (runtime.json → runtime.local.json → ENV)
-- Computes and exports ENV variables for Caddy
+- Exports resolved config values as ENV variables for Caddy (reads from Loader output, no computation)
 - Sets PYTHONPATH = BundleRoot parent (computed, not hardcoded)
 - Starts Access Service → Router vNext → Caddy
 - Waits for health checks (Spark = optional, non-fatal warning)
@@ -330,23 +341,30 @@ Branch ──→ 2.10.1 (Config Layer) ──→ 2.10.2 (Access) ──→ 2.10.
 
 ---
 
-### WP 2.10.1 — Config Layer
+### WP 2.10.1 — Config Layer ✅
+
+**Status:** Complete (30/30 tests passing)
 
 **Scope:** Central configuration infrastructure.
 
-| Deliverable | Detail |
-|-------------|--------|
-| `config/runtime.json` | Default config (committed) |
-| `config/runtime.local.template.json` | Template for local overrides |
-| `config/runtime.local.json` | Gitignored |
-| Config loader module | Python: load JSON, merge local, apply ENV overrides |
-| `.gitignore` update | Add `runtime.local.json`, `var/` |
+| Deliverable | Detail | Status |
+|-------------|--------|--------|
+| `config/runtime.json` | Default config (committed) | ✅ |
+| `config/runtime.local.template.json` | Template for local overrides | ✅ |
+| `config/runtime.local.json` | Gitignored | ✅ |
+| `config/loader.py` | Python: load JSON, merge local, apply ENV overrides, BundleRoot resolution, path normalization | ✅ |
+| `config/__init__.py` | Package init | ✅ |
+| `config/tests/test_loader.py` | 30 unit tests | ✅ |
+| `.gitignore` update | Added `runtime.local.json`, `var/` | ✅ |
 
-**Acceptance criteria:**
-- Config loader returns merged dict
-- ENV overrides work for all defined variables
-- BundleRoot resolution works via marker file
-- Unit tests for loader
+**Acceptance criteria — all met:**
+- Config loader returns merged dict ✅
+- ENV overrides work for all defined variables (ports, hosts, spark, workspace, ui_root) ✅
+- BundleRoot resolution works via marker file ✅
+- `workspace_root` defaults to BundleRoot parent when empty ✅
+- `GEPETTO_UI_ROOT` enforces absolute-only with fail-fast ✅
+- Path normalization handles both forward and backslashes ✅
+- 30 unit tests passing ✅
 
 ---
 
@@ -425,7 +443,6 @@ handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PO
 | `start.ps1` | Launcher: config load, ENV export, service start, health check, monitoring |
 | `requirements.txt` | Curated top-level dependencies with pinned versions (not raw `pip freeze`). Only direct dependencies: `fastapi`, `uvicorn`, `pyyaml`, `pydantic`, `httpx`, `pytest`, etc. |
 | Old scripts | Deprecate `Start_Gepetto_Workbench.ps1`, `start.ps1` (old), `start_system.ps1`, `start_gepetto_launcher.bat` |
-| Config loader enhancement | Add `print_resolved_config()` function (redacts secrets) for reuse in startup.log and debugging |
 
 **Acceptance criteria:**
 - `setup.ps1` creates working venv from scratch
@@ -519,8 +536,8 @@ handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PO
 | Spark offline blocks startup | Laptop unusable without Spark | Spark = non-fatal warning |
 | Paths with spaces break scripts | Fails on some machines | Spaces-in-path rename test |
 | Dual venv confusion | Wrong packages at runtime | Consolidate to single Root venv in WP 2.10.2 |
-| 4 | Python 3.14 availability | New machine may not have 3.14 | Minimum set to 3.12+; 3.14 documented as current |
-| 5 | Raw pip freeze creates non-portable requirements | OS-specific sub-deps | Curated top-level deps only in requirements.txt |
+| Python 3.14 availability | New machine may not have 3.14 | Minimum set to 3.12+; 3.14 documented as current |
+| Raw pip freeze creates non-portable requirements | OS-specific sub-deps | Curated top-level deps only in requirements.txt |
 
 ---
 
@@ -536,9 +553,11 @@ handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PO
 | 6 | Rename test sufficient? | Yes + spaces + drive letter | Comprehensive path validation. |
 | 7 | PYTHONPATH strategy? | Option A: PYTHONPATH = BundleRoot parent | Minimal change; folder name constraint accepted for 2.10. |
 | 8 | Single or dual venv? | Single Root venv | Access-eigenes venv is obsolete (IST confirmed). |
+| 9 | Where is GEPETTO_UI_ROOT resolved? | Loader normalizes, start.ps1 exports | Triangle Review: Loader is source of truth, absolute-only ENV override. |
+| 10 | workspace_root default? | Loader sets to BundleRoot parent if empty | Ensures Access Service always has valid workspace. |
 
 ---
 
 ## 13. Next Step
 
-**Mirko approves concept → Execution begins with WP 2.10.1 (Config Layer).**
+**WP 2.10.1 complete → Continue with WP 2.10.2 (Access Service Portability).**
