@@ -290,9 +290,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | 2 | 2.10.2 | Access Service portability (service.yaml, venv cleanup, test fixes) | ✅ Done |
 | 3 | 2.10.3 | Router vNext portability (safe defaults, imports, docs) | ✅ Done |
 | 4 | 2.10.4 | Caddy portability (Caddyfile ENV variables) | ✅ Done |
-| 5 | 2.10.5 | Start/Setup scripts, Router ENV Bridge, requirements.txt | 🔄 In Progress (D8-D10 done, D1-D7 done) |
-| 6 | 2.10.6 | UI cosmetic (placeholder text) | ⬜ Pending |
-| 7 | 2.10.7 | Validation (smoke tests, rename tests) | ⬜ Pending |
+| 5 | 2.10.5 | Start/Setup scripts, Router ENV Bridge, requirements.txt | ✅ Done |
+| 6 | 2.10.6 | UI cosmetic (placeholder text) | ✅ Done |
+| 7 | 2.10.7 | Validation (smoke tests, rename tests) | 🔄 In Progress |
 
 Execution order: Branch → 1 → 2/3/4 → 5 → 6 → 7 → Merge + Tag `v2.10.0`.
 
@@ -309,6 +309,7 @@ Execution order: Branch → 1 → 2/3/4 → 5 → 6 → 7 → Merge + Tag `v2.10
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.10.6 | — | 2026-03-03 | UI cosmetic: governance-panel.js placeholder de-hardcoded. |
 | 2.10.5 D8-D10 | — | 2026-03-03 | Router ENV Bridge: GEPETTO_SPARK_HOST override in loader.py + runtimes_loader.py + start.ps1 export. 47/47 tests. |
 | 2.10.4 | — | 2026-03-03 | Caddy portability: Caddyfile ENV variables, README updated. caddy validate passes. |
 | 2.10.3 | — | 2026-03-03 | Router vNext portability: safe defaults (Spark→localhost), import standardization, FACT_SHEET (37/37 pass). |
