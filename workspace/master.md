@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.3.0  
-**Date:** 2026-02-07  
+**Version:** v1.3.1  
+**Date:** 2026-03-03  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -206,7 +206,7 @@ git push origin master   # or feature branch
 | Gateway | v1.11.5 | Stable | Windows | ❌ (future) |
 | CORDIS | v2.1.0 | Stable | Windows | ❌ (future) |
 | Access Service | v1.4.3 | Production-Ready (161/161 tests, excl. MCP dep) | Windows | ✅ |
-| Router vNext | v1.2.0 | Stable (37/37 tests) | Windows | ✅ |
+| Router vNext | v1.2.0 | Stable (47/47 tests) | Windows | ✅ |
 | UI (Workbench) | v0.12.0 | Active | Windows | — (is the Workbench) |
 | Spark Agent | v0.5.0 | Active | Spark | ✅ (serves Router vNext) |
 | Ollama | v0.13.1 | Stable | Spark | ✅ |
@@ -290,7 +290,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | 2 | 2.10.2 | Access Service portability (service.yaml, venv cleanup, test fixes) | ✅ Done |
 | 3 | 2.10.3 | Router vNext portability (safe defaults, imports, docs) | ✅ Done |
 | 4 | 2.10.4 | Caddy portability (Caddyfile ENV variables) | ✅ Done |
-| 5 | 2.10.5 | Start/Setup scripts (setup.ps1, start.ps1, requirements.txt) | ⬜ Pending |
+| 5 | 2.10.5 | Start/Setup scripts, Router ENV Bridge, requirements.txt | 🔄 In Progress (D8-D10 done, D1-D7 done) |
 | 6 | 2.10.6 | UI cosmetic (placeholder text) | ⬜ Pending |
 | 7 | 2.10.7 | Validation (smoke tests, rename tests) | ⬜ Pending |
 
@@ -309,6 +309,7 @@ Execution order: Branch → 1 → 2/3/4 → 5 → 6 → 7 → Merge + Tag `v2.10
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.10.5 D8-D10 | — | 2026-03-03 | Router ENV Bridge: GEPETTO_SPARK_HOST override in loader.py + runtimes_loader.py + start.ps1 export. 47/47 tests. |
 | 2.10.4 | — | 2026-03-03 | Caddy portability: Caddyfile ENV variables, README updated. caddy validate passes. |
 | 2.10.3 | — | 2026-03-03 | Router vNext portability: safe defaults (Spark→localhost), import standardization, FACT_SHEET (37/37 pass). |
 | 2.10.2 | — | 2026-03-03 | Access Service portability: ENV override, templates, test fixes (161/161 pass). |
