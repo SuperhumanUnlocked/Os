@@ -28,8 +28,8 @@ import os
 import pytest
 import json
 from pathlib import Path
-from ..config.loader import load_config
-from ..config.schema import RouterConfig
+from Gepetto.services.router.config.loader import load_config
+from Gepetto.services.router.config.schema import RouterConfig
 
 
 # ============================================================================
