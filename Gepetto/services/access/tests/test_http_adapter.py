@@ -276,10 +276,10 @@ class TestHTTPAdapter:
             json={"client_id": "spark_llm", "path": "../../../etc/passwd", "lines": 10}
         )
         
-        assert response.status_code == 400
+        # Path traversal is caught by workspace boundary check → denied (403)
+        assert response.status_code == 403
         data = response.json()
-        assert data["status"] == "error"
-        assert "PathValidationError" in data.get("error", "")
+        assert data["status"] == "denied"
     
     def test_list_directory(self):
         """Test directory listing"""
@@ -488,7 +488,7 @@ zones:
         append: allow
         """
         (config_dir / "zones.yaml").write_text(zones_content)
-        (config_dir / "clients.yaml").write_text("clients: []")
+        (config_dir / "clients.yaml").write_text("clients:\n  gepetto_ui:\n    type: local_remote\n")
         
         app = create_app(config_dir)
         
@@ -608,8 +608,11 @@ clients:
         app = create_app(config_dir)
         client = TestClient(app)
         
+        # Create test file for append (append requires existing file)
+        (tmp_path / "test2.txt").write_text("Existing content\n")
+        
         # Create some pending requests
-        # Request 1: from claude_desktop (visible)
+        # Request 1: from claude_desktop (visible) — write
         response1 = client.post(
             "/fs/write",
             headers={"X-Access-Client-Id": "claude_desktop"},
@@ -618,7 +621,7 @@ clients:
         assert response1.status_code == 202
         request_id_1 = response1.json()["request_id"]
         
-        # Request 2: from gepetto_ui (visible)
+        # Request 2: from gepetto_ui (visible) — append (file must exist)
         response2 = client.post(
             "/fs/append",
             headers={"X-Access-Client-Id": "gepetto_ui"},
@@ -885,19 +888,22 @@ clients:
     app = create_app(config_dir)
     client = TestClient(app)
     
+    # Create test file for append (append requires existing file)
+    (workspace / "pending_append.txt").write_text("Existing content\n")
+
     # Create 2 pending requests
     request_ids = []
-    
+
     # Request 1: Write from claude_desktop
     response1 = client.post(
         "/fs/write",
         headers={"X-Access-Client-Id": "claude_desktop"},
         json={"path": "pending_write.txt", "content": "Test write content"}
-    )
+        )
     assert response1.status_code == 202
     request_ids.append(response1.json()["request_id"])
-    
-    # Request 2: Append from claude_desktop
+
+    # Request 2: Append from claude_desktop (file must exist)
     response2 = client.post(
         "/fs/append",
         headers={"X-Access-Client-Id": "claude_desktop"},

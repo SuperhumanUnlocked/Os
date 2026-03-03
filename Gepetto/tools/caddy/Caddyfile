@@ -1,37 +1,42 @@
-# Gepetto Local Edge - v1.1
-# Single Entry-Point for UI + Services
+# ------------------------------------------------------------------
+# DocType:   Caddyfile
+# Component: Gepetto.Caddy
+# Phase:     2.10.4
+# Purpose:   Reverse proxy + static file server for Gepetto Workbench
+# Contract:  All values from ENV variables (no hardcoded paths/ports/IPs)
+# Supplier:  start.ps1 (WP 2.10.5) exports ENV from runtime.json
+# Notes:     GEPETTO_UI_ROOT must be an absolute path.
+#            For manual testing, export all GEPETTO_* vars before starting.
+# ------------------------------------------------------------------
 #
 # URL Schema:
 #   /access/*   → Access Service (Filesystem Governance)
 #   /router/*   → Router Service (LLM Routing)
 #   /*          → UI Static Files
 #
-# Phase 2.9.1: Fallback route removed (single router)
-#
 # CRITICAL: Handler order matters! API handlers MUST come before file_server.
 
-:8080 {
+:{$GEPETTO_CADDY_PORT} {
 	log {
 		output stdout
 		format console
 	}
 
 	# Access Service (Filesystem Governance)
-	# Example: /access/fs/list → 127.0.0.1:8100/fs/list
+	# Example: /access/fs/list → ACCESS_HOST:ACCESS_PORT/fs/list
 	handle_path /access/* {
-		reverse_proxy 127.0.0.1:8100
+		reverse_proxy {$GEPETTO_ACCESS_HOST}:{$GEPETTO_ACCESS_PORT}
 	}
 
 	# Router Service (LLM Routing)
-	# Example: /router/api/models → 127.0.0.1:8000/api/models
+	# Example: /router/api/models → ROUTER_HOST:ROUTER_PORT/api/models
 	handle_path /router/* {
-		reverse_proxy 127.0.0.1:8000
+		reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PORT}
 	}
 
 	# UI Static Files (Fallback Handler - MUST BE LAST!)
-	# Serves any request not matched by above handlers
 	handle {
-		root * D:\ai\Gepetto\System\ui
+		root * "{$GEPETTO_UI_ROOT}"
 		file_server
 	}
 }

@@ -99,6 +99,12 @@ Gepetto/tools/caddy/caddy.exe
 # ============================================
 .env
 .env.local
+
+# ============================================
+# Gepetto Portability (Phase 2.10)
+# ============================================
+Gepetto/config/runtime.local.json
+Gepetto/var/
 *.key
 *_secret.*
 *_token.*

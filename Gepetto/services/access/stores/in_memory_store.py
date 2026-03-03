@@ -208,6 +208,7 @@ class InMemorySessionStore(SessionStore):
                 self._sessions[client_id] = SessionData(
                     session_id=session_data['session_id'],
                     client_id=session_data['client_id'],
+                    workspace_root_revision=session_data.get('workspace_root_revision', 0),
                     started_at=started_at,
                     last_activity=last_activity,
                     expires_at=expires_at,

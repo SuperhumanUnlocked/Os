@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.3.0  
-**Date:** 2026-02-07  
+**Version:** v1.3.1  
+**Date:** 2026-03-03  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -205,8 +205,8 @@ git push origin master   # or feature branch
 |-----------|---------|--------|----------|------------------------|
 | Gateway | v1.11.5 | Stable | Windows | ❌ (future) |
 | CORDIS | v2.1.0 | Stable | Windows | ❌ (future) |
-| Access Service | v1.4.2 | Production-Ready (177/177 tests) | Windows | ✅ |
-| Router vNext | v1.2.0 | Stable (37/37 tests) | Windows | ✅ |
+| Access Service | v1.4.3 | Production-Ready (161/161 tests, excl. MCP dep) | Windows | ✅ |
+| Router vNext | v1.2.0 | Stable (47/47 tests) | Windows | ✅ |
 | UI (Workbench) | v0.12.0 | Active | Windows | — (is the Workbench) |
 | Spark Agent | v0.5.0 | Active | Spark | ✅ (serves Router vNext) |
 | Ollama | v0.13.1 | Stable | Spark | ✅ |
@@ -276,23 +276,23 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 2.10 — Portability  
-**Status:** 🔄 Concept Complete — Execution Pending  
-**Branch:** `feature/2.10-portability` (to be created)  
-**Concept:** `workspace/Phase_2.10_Portability_Concept.md` (v1.0.0)  
+**Status:** 🔄 Execution In Progress  
+**Branch:** `feature/2.10-portability`  
+**Concept:** `workspace/Phase_2.10_Portability_Concept.md` (v1.1.0)  
 **Objective:** Make Gepetto Workbench portable — runnable from any root path without hardcoded paths. Zero feature work. Preparation for laptop migration in Phase 2.11.
 
 ### Phase 2.10 Work Packages
 
 | # | WP | Scope | Status |
 |---|-----|-------|--------|
-| 0 | Pre-Exec | Git branch `feature/2.10-portability` | ⬜ Pending |
-| 1 | 2.10.1 | Config Layer (runtime.json, loader, ENV overrides) | ⬜ Pending |
-| 2 | 2.10.2 | Access Service portability (service.yaml, venv cleanup) | ⬜ Pending |
-| 3 | 2.10.3 | Router vNext portability (PYTHONPATH, test imports) | ⬜ Pending |
-| 4 | 2.10.4 | Caddy portability (Caddyfile ENV variables) | ⬜ Pending |
-| 5 | 2.10.5 | Start/Setup scripts (setup.ps1, start.ps1, requirements.txt) | ⬜ Pending |
-| 6 | 2.10.6 | UI cosmetic (placeholder text) | ⬜ Pending |
-| 7 | 2.10.7 | Validation (smoke tests, rename tests) | ⬜ Pending |
+| 0 | Pre-Exec | Git branch `feature/2.10-portability` | ✅ Done |
+| 1 | 2.10.1 | Config Layer (runtime.json, loader, ENV overrides, 30 tests) | ✅ Done |
+| 2 | 2.10.2 | Access Service portability (service.yaml, venv cleanup, test fixes) | ✅ Done |
+| 3 | 2.10.3 | Router vNext portability (safe defaults, imports, docs) | ✅ Done |
+| 4 | 2.10.4 | Caddy portability (Caddyfile ENV variables) | ✅ Done |
+| 5 | 2.10.5 | Start/Setup scripts, Router ENV Bridge, requirements.txt | ✅ Done |
+| 6 | 2.10.6 | UI cosmetic (placeholder text) | ✅ Done |
+| 7 | 2.10.7 | Validation (smoke tests, rename tests) | 🔄 In Progress |
 
 Execution order: Branch → 1 → 2/3/4 → 5 → 6 → 7 → Merge + Tag `v2.10.0`.
 
@@ -309,6 +309,11 @@ Execution order: Branch → 1 → 2/3/4 → 5 → 6 → 7 → Merge + Tag `v2.10
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.10.6 | — | 2026-03-03 | UI cosmetic: governance-panel.js placeholder de-hardcoded. |
+| 2.10.5 D8-D10 | — | 2026-03-03 | Router ENV Bridge: GEPETTO_SPARK_HOST override in loader.py + runtimes_loader.py + start.ps1 export. 47/47 tests. |
+| 2.10.4 | — | 2026-03-03 | Caddy portability: Caddyfile ENV variables, README updated. caddy validate passes. |
+| 2.10.3 | — | 2026-03-03 | Router vNext portability: safe defaults (Spark→localhost), import standardization, FACT_SHEET (37/37 pass). |
+| 2.10.2 | — | 2026-03-03 | Access Service portability: ENV override, templates, test fixes (161/161 pass). |
 | 2.9.7.4 | — | 2026-02-07 | RTL Persist Settings. Phase 2.9.7 complete. |
 | 2.9.6.4 | `v2.9.6.4` | 2026-02-07 | Agent Code Quality: V1.4 headers + phase tags. |
 | 2.9.6.3 | `v2.9.6.3` | 2026-02-07 | Spark Cleanup: ~3,600 lines removed. |

@@ -220,7 +220,8 @@ def test_external_read_with_session_allowed(temp_config_dir):
     
     # Manually approve session (in real system: admin CLI)
     # Session is already created by handle_request, just verify it exists
-    retrieved_session = service.session_manager.check_session("claude_desktop")
+    current_rev = service.session_store.get_current_root_revision()
+    retrieved_session = service.session_manager.check_session("claude_desktop", current_rev)
     assert retrieved_session == session_id
     
     # Second request uses active session
@@ -239,7 +240,8 @@ def test_external_write_always_denied_for_status(temp_config_dir):
     service = AccessService(temp_config_dir)
     
     # Create session
-    service.session_manager.create_session("claude_desktop")
+    current_rev = service.session_store.get_current_root_revision()
+    service.session_manager.create_session("claude_desktop", current_rev)
     
     # Try write
     decision, metadata = service.handle_request(
@@ -257,7 +259,8 @@ def test_external_write_requires_confirmation_for_workspace(temp_config_dir):
     service = AccessService(temp_config_dir)
     
     # Create session
-    service.session_manager.create_session("claude_desktop")
+    current_rev = service.session_store.get_current_root_revision()
+    service.session_manager.create_session("claude_desktop", current_rev)
     
     # Try write
     decision, metadata = service.handle_request(
@@ -351,7 +354,8 @@ def test_session_refresh_on_read(temp_config_dir):
     service = AccessService(temp_config_dir)
     
     # Create session
-    service.session_manager.create_session("claude_desktop")
+    current_rev = service.session_store.get_current_root_revision()
+    service.session_manager.create_session("claude_desktop", current_rev)
     
     # Get initial session
     session_before = service.session_store.get("claude_desktop")
@@ -382,8 +386,9 @@ def test_get_active_sessions(temp_config_dir):
     service = AccessService(temp_config_dir)
     
     # Create sessions
-    service.session_manager.create_session("claude_desktop")
-    service.session_manager.create_session("chatgpt_desktop")  # This will fail (client not in config)
+    current_rev = service.session_store.get_current_root_revision()
+    service.session_manager.create_session("claude_desktop", current_rev)
+    service.session_manager.create_session("chatgpt_desktop", current_rev)  # Client not in config but session still created
     
     # List sessions
     sessions = service.get_active_sessions()

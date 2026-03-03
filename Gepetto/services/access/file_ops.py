@@ -539,37 +539,3 @@ class FileOperations:
             "bytes_written": len(content.encode('utf-8'))
         }
 
-
-if __name__ == "__main__":
-    # Quick smoke test
-    import sys
-    
-    workspace = Path("D:/ai")
-    file_ops = FileOperations(workspace)
-    
-    # Test path validation
-    try:
-        abs_path, rel_path = resolve_and_validate_path(workspace, "workspace/Status.md")
-        print(f"✓ Valid path: {rel_path}")
-    except PathValidationError as e:
-        print(f"✗ Path validation failed: {e}")
-        sys.exit(1)
-    
-    # Test escape prevention
-    try:
-        resolve_and_validate_path(workspace, "../etc/passwd")
-        print("✗ Escape prevention failed!")
-        sys.exit(1)
-    except PathValidationError:
-        print("✓ Escape prevention works")
-    
-    # Test read_preview
-    try:
-        limits = ClientLimits(max_lines=10, max_bytes=1000, allow_full_file=False)
-        result = file_ops.read_preview("workspace/Status.md", lines=5, limits=limits)
-        print(f"✓ Read preview: {result.lines_returned} lines")
-    except Exception as e:
-        print(f"✗ Read preview failed: {e}")
-        sys.exit(1)
-    
-    print("\n✅ file_ops.py smoke test passed!")

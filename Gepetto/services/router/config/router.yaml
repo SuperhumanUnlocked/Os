@@ -5,7 +5,7 @@ backends:
   # Local Ollama on DGX Spark (ARM64) - REQUIRED
   - id: spark-ollama
     type: ollama
-    base_url: "http://192.168.50.197:11434"
+    base_url: "http://127.0.0.1:11434"
     health_endpoint: "/api/tags"
     health_interval_sec: 30
     timeout_sec: 300

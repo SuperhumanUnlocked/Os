@@ -17,7 +17,7 @@ version: 1
 # SPARK CONNECTION
 # =============================================================================
 spark:
-  host: "spark"
+  host: "127.0.0.1"
   ssh:
     user: "gepetto"
     port: 22
@@ -43,8 +43,8 @@ runtimes:
   # ===========================================================================
   ollama:
     type: always_on
-    endpoint: "http://spark:11434"
-    health_url: "http://spark:11434/api/tags"
+    endpoint: "http://127.0.0.1:11434"
+    health_url: "http://127.0.0.1:11434/api/tags"
     
     # Curated models (2.9.2.1: no hybrid mode yet)
     models:
@@ -86,8 +86,8 @@ runtimes:
         runtime: vllm
         display: "vLLM | Qwen3 8B | FP4"
         model_name: "nvidia/Qwen3-8B-FP4"
-        endpoint: "http://spark:8001"
-        health_url: "http://spark:8001/v1/models"
+        endpoint: "http://127.0.0.1:8001"
+        health_url: "http://127.0.0.1:8001/v1/models"
         container_name: "vllm_qwen8b"
         start_script: "vllm_qwen8b_start.sh"
         stop_script: "vllm_stop.sh"
@@ -106,8 +106,8 @@ runtimes:
         runtime: vllm
         display: "vLLM | Llama 8B | FP4"
         model_name: "nvidia/Llama-3.1-8B-Instruct-FP4"
-        endpoint: "http://spark:8001"
-        health_url: "http://spark:8001/v1/models"
+        endpoint: "http://127.0.0.1:8001"
+        health_url: "http://127.0.0.1:8001/v1/models"
         container_name: "vllm_llama8b"
         start_script: "vllm_llama8b_start.sh"
         stop_script: "vllm_stop.sh"
@@ -127,8 +127,8 @@ runtimes:
         runtime: vllm
         display: "vLLM | Qwen3 32B | FP4"
         model_name: "nvidia/Qwen3-32B-FP4"
-        endpoint: "http://spark:8001"
-        health_url: "http://spark:8001/v1/models"
+        endpoint: "http://127.0.0.1:8001"
+        health_url: "http://127.0.0.1:8001/v1/models"
         container_name: "vllm_qwen32b"
         start_script: "vllm_qwen32b_start.sh"
         stop_script: "vllm_stop.sh"
@@ -148,8 +148,8 @@ runtimes:
         runtime: vllm
         display: "vLLM | Phi-4 Reasoning | FP4"
         model_name: "nvidia/Phi-4-reasoning-plus-FP4"
-        endpoint: "http://spark:8001"
-        health_url: "http://spark:8001/v1/models"
+        endpoint: "http://127.0.0.1:8001"
+        health_url: "http://127.0.0.1:8001/v1/models"
         container_name: "vllm_phi4"
         start_script: "vllm_phi4_start.sh"
         stop_script: "vllm_stop.sh"
@@ -168,8 +168,8 @@ runtimes:
         runtime: vllm
         display: "vLLM | GPT-OSS 20B | MXFP4"
         model_name: "openai/gpt-oss-20b"
-        endpoint: "http://spark:8001"
-        health_url: "http://spark:8001/v1/models"
+        endpoint: "http://127.0.0.1:8001"
+        health_url: "http://127.0.0.1:8001/v1/models"
         container_name: "vllm_gptoss20b"
         start_script: "vllm_gptoss20b_start.sh"
         stop_script: "vllm_stop.sh"
@@ -189,8 +189,8 @@ runtimes:
         runtime: vllm
         display: "vLLM | Llama 70B | FP4"
         model_name: "nvidia/Llama-3.3-70B-Instruct-FP4"
-        endpoint: "http://spark:8001"
-        health_url: "http://spark:8001/v1/models"
+        endpoint: "http://127.0.0.1:8001"
+        health_url: "http://127.0.0.1:8001/v1/models"
         container_name: "vllm_llama70b"
         start_script: "vllm_llama70b_start.sh"
         stop_script: "vllm_stop.sh"
@@ -209,8 +209,8 @@ runtimes:
         runtime: vllm
         display: "vLLM | GPT-OSS 120B | MXFP4"
         model_name: "openai/gpt-oss-120b"
-        endpoint: "http://spark:8001"
-        health_url: "http://spark:8001/v1/models"
+        endpoint: "http://127.0.0.1:8001"
+        health_url: "http://127.0.0.1:8001/v1/models"
         container_name: "vllm_gptoss120b"
         start_script: "vllm_gptoss120b_start.sh"
         stop_script: "vllm_stop.sh"
@@ -232,8 +232,8 @@ runtimes:
         runtime: tensorrt
         display: "TRT | Qwen3 30B MoE | FP4"
         model_name: "nvidia/Qwen3-30B-A3B-FP4"
-        endpoint: "http://spark:8002"
-        health_url: "http://spark:8002/v1/models"
+        endpoint: "http://127.0.0.1:8002"
+        health_url: "http://127.0.0.1:8002/v1/models"
         container_name: "trt_qwen30b"
         start_script: "trt_qwen30b_start.sh"
         stop_script: "trt_stop.sh"
@@ -253,8 +253,8 @@ runtimes:
         runtime: tensorrt
         display: "TRT | Qwen3 32B | FP4"
         model_name: "nvidia/Qwen3-32B-FP4"
-        endpoint: "http://spark:8002"
-        health_url: "http://spark:8002/v1/models"
+        endpoint: "http://127.0.0.1:8002"
+        health_url: "http://127.0.0.1:8002/v1/models"
         container_name: "trt_qwen32b"
         start_script: "trt_qwen32b_start.sh"
         stop_script: "trt_stop.sh"
@@ -274,8 +274,8 @@ runtimes:
         runtime: tensorrt
         display: "TRT | Phi-4 Reasoning | FP4"
         model_name: "nvidia/Phi-4-reasoning-plus-FP4"
-        endpoint: "http://spark:8002"
-        health_url: "http://spark:8002/v1/models"
+        endpoint: "http://127.0.0.1:8002"
+        health_url: "http://127.0.0.1:8002/v1/models"
         container_name: "trt_phi4"
         start_script: "trt_phi4_start.sh"
         stop_script: "trt_stop.sh"
@@ -295,8 +295,8 @@ runtimes:
         runtime: tensorrt
         display: "TRT | Llama 70B | FP4"
         model_name: "nvidia/Llama-3.3-70B-Instruct-FP4"
-        endpoint: "http://spark:8002"
-        health_url: "http://spark:8002/v1/models"
+        endpoint: "http://127.0.0.1:8002"
+        health_url: "http://127.0.0.1:8002/v1/models"
         container_name: "trt_llama70b"
         start_script: "trt_llama70b_start.sh"
         stop_script: "trt_stop.sh"
@@ -316,8 +316,8 @@ runtimes:
         runtime: tensorrt
         display: "TRT | GPT-OSS 120B | MXFP4"
         model_name: "openai/gpt-oss-120b"
-        endpoint: "http://spark:8002"
-        health_url: "http://spark:8002/v1/models"
+        endpoint: "http://127.0.0.1:8002"
+        health_url: "http://127.0.0.1:8002/v1/models"
         container_name: "trt_gptoss120b"
         start_script: "trt_gptoss120b_start.sh"
         stop_script: "trt_stop.sh"
@@ -337,8 +337,8 @@ runtimes:
         runtime: tensorrt
         display: "TRT | Llama-4 Scout 17B MoE | FP4"
         model_name: "nvidia/Llama-4-Scout-17B-16E-Instruct-FP4"
-        endpoint: "http://spark:8002"
-        health_url: "http://spark:8002/v1/models"
+        endpoint: "http://127.0.0.1:8002"
+        health_url: "http://127.0.0.1:8002/v1/models"
         container_name: "trt_llama4scout"
         start_script: "trt_llama4scout_start.sh"
         stop_script: "trt_stop.sh"

@@ -28,8 +28,8 @@ import os
 import pytest
 import json
 from pathlib import Path
-from ..config.loader import load_config
-from ..config.schema import RouterConfig
+from Gepetto.services.router.config.loader import load_config
+from Gepetto.services.router.config.schema import RouterConfig
 
 
 # ============================================================================
@@ -218,3 +218,96 @@ engines: []
     
     with pytest.raises(Exception):  # Pydantic ValidationError
         load_config(str(incomplete_yaml))
+
+
+# ============================================================================
+# GEPETTO_SPARK_HOST ENV Bridge Tests (Phase 2.10.5, Decision #17)
+# ============================================================================
+
+@pytest.fixture
+def spark_config_path(tmp_path):
+    """Create temporary router.yaml with spark-ollama and windows-ollama backends."""
+    config_content = """
+backends:
+  - id: spark-ollama
+    type: ollama
+    base_url: "http://127.0.0.1:11434"
+    health_endpoint: "/api/tags"
+    required: true
+
+  - id: windows-ollama
+    type: ollama
+    base_url: "http://127.0.0.1:11434"
+    health_endpoint: "/api/tags"
+    required: false
+
+engines:
+  - id: test-engine
+    display_name: "Test Engine"
+    backend: spark-ollama
+    model: "test-model:7b"
+
+runtime:
+  host: "127.0.0.1"
+  port: 8000
+  default_engine: "test-engine"
+  cors_origins: ["http://127.0.0.1:8100"]
+  log_level: "info"
+"""
+    config_file = tmp_path / "router.yaml"
+    config_file.write_text(config_content)
+    return str(config_file)
+
+
+@pytest.fixture
+def clean_spark_env(monkeypatch):
+    """Remove GEPETTO_SPARK_HOST for clean testing."""
+    monkeypatch.delenv("GEPETTO_SPARK_HOST", raising=False)
+
+
+def test_spark_host_not_set_no_override(spark_config_path, clean_env, clean_spark_env):
+    """
+    Without GEPETTO_SPARK_HOST, spark-ollama base_url stays at YAML default.
+    """
+    config = load_config(spark_config_path)
+    
+    spark_backend = [b for b in config.backends if b.id == "spark-ollama"][0]
+    assert spark_backend.base_url == "http://127.0.0.1:11434"
+
+
+def test_spark_host_overrides_spark_backend(spark_config_path, monkeypatch, clean_env):
+    """
+    GEPETTO_SPARK_HOST overrides spark-ollama base_url host.
+    Port and scheme preserved.
+    """
+    monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.197")
+    
+    config = load_config(spark_config_path)
+    
+    spark_backend = [b for b in config.backends if b.id == "spark-ollama"][0]
+    assert spark_backend.base_url == "http://192.168.50.197:11434"
+
+
+def test_spark_host_ignores_non_spark_backend(spark_config_path, monkeypatch, clean_env):
+    """
+    GEPETTO_SPARK_HOST must NOT affect windows-ollama (explicit ID match).
+    """
+    monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.197")
+    
+    config = load_config(spark_config_path)
+    
+    windows_backend = [b for b in config.backends if b.id == "windows-ollama"][0]
+    assert windows_backend.base_url == "http://127.0.0.1:11434"
+
+
+def test_spark_host_preserves_port(spark_config_path, monkeypatch, clean_env):
+    """
+    Port from YAML must survive host override.
+    """
+    monkeypatch.setenv("GEPETTO_SPARK_HOST", "10.0.0.1")
+    
+    config = load_config(spark_config_path)
+    
+    spark_backend = [b for b in config.backends if b.id == "spark-ollama"][0]
+    assert ":11434" in spark_backend.base_url
+    assert spark_backend.base_url == "http://10.0.0.1:11434"

@@ -113,8 +113,9 @@ def test_workspace_root_change_flow():
     service = create_test_service()
     
     # Create session
-    session_id = service.session_manager.create_session("test_client")
-    assert service.session_manager.check_session("test_client") == session_id
+    current_rev = service.session_store.get_current_root_revision()
+    session_id = service.session_manager.create_session("test_client", current_rev)
+    assert service.session_manager.check_session("test_client", current_rev) == session_id
     
     # Change root
     new_root = create_temp_workspace()
@@ -122,12 +123,13 @@ def test_workspace_root_change_flow():
     
     # Verify
     assert result['status'] == 'ok'
-    assert Path(result['workspace_root']) == new_root
+    assert Path(result['new_root']) == new_root
     assert result['sessions_revoked'] == 1
     assert service.workspace_root == new_root
     
-    # Session revoked
-    assert service.session_manager.check_session("test_client") is None
+    # Session revoked (revision changed, so old revision returns None)
+    new_rev = service.session_store.get_current_root_revision()
+    assert service.session_manager.check_session("test_client", new_rev) is None
 
 
 def test_workspace_root_validation_errors():

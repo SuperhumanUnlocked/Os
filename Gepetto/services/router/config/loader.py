@@ -30,12 +30,16 @@ import json
 import yaml
 from pathlib import Path
 from typing import Any, Dict
+from urllib.parse import urlsplit, urlunsplit
 from .schema import RouterConfig
 
 
 # Whitelisted keys for JSON parsing from environment variables
 # ONLY these keys get JSON parsing - everything else stays literal string
 JSON_PARSE_WHITELIST = {"cors_origins"}
+
+# Explicit backend ID for Spark host override (no heuristic matching)
+SPARK_BACKEND_ID = "spark-ollama"
 
 
 def load_config(config_path: str = "router.yaml") -> RouterConfig:
@@ -75,6 +79,9 @@ def load_config(config_path: str = "router.yaml") -> RouterConfig:
     
     # Apply environment variable overrides
     config_dict = _apply_env_overrides(config_dict)
+    
+    # Apply Spark host override from central Config Layer
+    config_dict = _apply_spark_host_override(config_dict)
     
     # Validate and return with Pydantic
     try:
@@ -145,4 +152,54 @@ def _apply_env_overrides(config_dict: Dict[str, Any]) -> Dict[str, Any]:
                         # Default to string
                         config_dict[section][key] = env_value
     
+    return config_dict
+
+
+def _replace_url_host(url: str, new_host: str) -> str:
+    """
+    Replace host in URL, preserving scheme, port, and path.
+    
+    Args:
+        url: Original URL (e.g., 'http://127.0.0.1:11434')
+        new_host: New hostname or IP (e.g., '192.168.50.197')
+    
+    Returns:
+        URL with replaced host (e.g., 'http://192.168.50.197:11434')
+    """
+    parsed = urlsplit(url)
+    new_netloc = f"{new_host}:{parsed.port}" if parsed.port else new_host
+    return urlunsplit(parsed._replace(netloc=new_netloc))
+
+
+def _apply_spark_host_override(config_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Override Spark backend base_url host via GEPETTO_SPARK_HOST.
+    
+    Part of the ENV Bridge (Phase 2.10.5, Triangle Review Decision #17).
+    The central Config Layer (runtime.local.json) is the Single Source of Truth
+    for machine-specific values. start.ps1 extracts the Spark host and exports
+    it as GEPETTO_SPARK_HOST. This function applies it to the Router config.
+    
+    Only affects the backend with id == SPARK_BACKEND_ID (explicit match,
+    no heuristic). Preserves scheme, port, and path from YAML.
+    
+    If GEPETTO_SPARK_HOST is not set, config_dict is returned unchanged
+    (safe default / degraded mode).
+    
+    Args:
+        config_dict: Configuration dict after YAML load + ENV overrides
+    
+    Returns:
+        Configuration dict with Spark backend URL updated (or unchanged)
+    """
+    spark_host = os.environ.get("GEPETTO_SPARK_HOST")
+    if not spark_host:
+        return config_dict
+
+    for backend in config_dict.get("backends", []):
+        if backend.get("id") == SPARK_BACKEND_ID:
+            original = backend["base_url"]
+            backend["base_url"] = _replace_url_host(original, spark_host)
+            break  # Explicit ID match — at most one hit
+
     return config_dict

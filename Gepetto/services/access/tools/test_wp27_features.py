@@ -98,11 +98,11 @@ def test_1_session_creation_with_revision():
         service = AccessService()
         db_file = Path(service.config_dir).parent / "data" / "access.db"
         
-        # Get current revision
+        # Get current revision (may be > 0 on live DB)
         current_revision = service.session_store.get_current_root_revision()
         print_info(f"Current root_revision: {current_revision}")
-        assert current_revision == 0, "Expected initial revision to be 0"
-        print_success("Initial revision is 0")
+        assert isinstance(current_revision, int) and current_revision >= 0, "Expected revision to be a non-negative integer"
+        print_success(f"Current revision is {current_revision}")
         
         # Create session
         client_id = "test_client_1"
@@ -124,13 +124,12 @@ def test_1_session_creation_with_revision():
         check_db_state(db_file, "session creation")
         
         print_success("TEST 1 PASSED")
-        return True
         
     except Exception as e:
         print_error(f"TEST 1 FAILED: {e}")
         import traceback
         traceback.print_exc()
-        return False
+        raise
 
 
 def test_2_root_change_invalidation():
@@ -197,13 +196,12 @@ def test_2_root_change_invalidation():
         service.apply_workspace_root_change(old_root)
         
         print_success("TEST 2 PASSED")
-        return True
         
     except Exception as e:
         print_error(f"TEST 2 FAILED: {e}")
         import traceback
         traceback.print_exc()
-        return False
+        raise
 
 
 def test_3_revision_mismatch_detection():
@@ -243,13 +241,12 @@ def test_3_revision_mismatch_detection():
         check_db_state(db_file, "revision mismatch")
         
         print_success("TEST 3 PASSED")
-        return True
         
     except Exception as e:
         print_error(f"TEST 3 FAILED: {e}")
         import traceback
         traceback.print_exc()
-        return False
+        raise
 
 
 def test_4_cleanup_operations():
@@ -299,13 +296,12 @@ def test_4_cleanup_operations():
         check_db_state(db_file, "cleanup")
         
         print_success("TEST 4 PASSED")
-        return True
         
     except Exception as e:
         print_error(f"TEST 4 FAILED: {e}")
         import traceback
         traceback.print_exc()
-        return False
+        raise
 
 
 def main():

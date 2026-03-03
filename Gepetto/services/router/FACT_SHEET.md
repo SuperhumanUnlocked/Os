@@ -191,23 +191,26 @@ STOPPED ← STOPPING ←──────────────────�
 ## Start
 
 ```powershell
-# Via Workbench (recommended)
-cd D:\ai\Gepetto
-.\Start_Gepetto_Workbench.ps1
+# Via Workbench (recommended — start.ps1 handles PYTHONPATH automatically, see WP 2.10.5)
+cd <RepoRoot>\Gepetto
+.\Gepetto_Start.ps1
 
 # Standalone (development)
-cd D:\ai\Gepetto
-$env:PYTHONPATH = "D:\ai"
+cd <RepoRoot>\Gepetto
+$env:PYTHONPATH = "<RepoRoot>"
 .\venv\Scripts\python.exe -m uvicorn Gepetto.services.router.service:app --host 127.0.0.1 --port 8000
 ```
+
+> **Note:** Spark backends are optional. Without Spark connectivity, Router runs in degraded mode
+> (backends show unhealthy). Remote Spark is activated via ENV overrides or `runtime.local.json`.
 
 ---
 
 ## Test
 
 ```powershell
-cd D:\ai\Gepetto
-$env:PYTHONPATH = "D:\ai"
+cd <RepoRoot>\Gepetto
+$env:PYTHONPATH = "<RepoRoot>"
 .\venv\Scripts\python.exe -m pytest services\router\tests\ -v
 ```
 
