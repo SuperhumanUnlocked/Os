@@ -14,7 +14,7 @@
     Skip automatic browser launch
 
 .PARAMETER Transcript
-    Enable session logging to .gepetto\logs\
+    Enable session logging to var\log\
 
 .PARAMETER Legacy
     Force legacy mode (separate windows) even if Windows Terminal is available
@@ -28,10 +28,12 @@
     # Force separate windows mode
 
 .NOTES
-    Version: 1.1.0
-    Phase: 2.9.3.1 (S1)
+    Version: 2.0.0
+    Phase: 2.10.5 (Portability)
     Author: Claude (Implementation), ChatGPT (Review)
-    Change: Windows Terminal panes support with automatic fallback
+    Change: Config Layer integration, ports/hosts from runtime config,
+            ENV exports for Caddy, startup.log with resolved config.
+            Original 1.1.0: Windows Terminal panes with automatic fallback
 #>
 
 param(
@@ -40,14 +42,107 @@ param(
     [switch]$Legacy
 )
 
-# Configuration - Dynamic Paths
+# ============================================================================
+# BundleRoot & Config Layer
+# ============================================================================
+
 $Root = $PSScriptRoot
+$MarkerFile = Join-Path (Join-Path $Root "config") "runtime.json"
+
+if (-not (Test-Path $MarkerFile)) {
+    Write-Host "[FATAL] Marker file not found: $MarkerFile" -ForegroundColor Red
+    Write-Host "        Start_Gepetto_Workbench.ps1 must be in BundleRoot." -ForegroundColor Red
+    exit 1
+}
+
+# Load merged config via Python loader (runtime.json + local + ENV)
+$VenvPython = Join-Path (Join-Path (Join-Path $Root "venv") "Scripts") "python.exe"
+if (-not (Test-Path $VenvPython)) {
+    Write-Host "[FATAL] Python venv not found: $VenvPython" -ForegroundColor Red
+    Write-Host "        Run setup.ps1 first." -ForegroundColor Red
+    exit 1
+}
+
+$LoaderScript = Join-Path (Join-Path $Root "config") "loader.py"
+$ConfigJson = & $VenvPython -c @"
+import json, sys
+sys.path.insert(0, r'$Root')
+from config.loader import load_config
+cfg = load_config()
+print(json.dumps(cfg))
+"@ 2>&1
+
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "[FATAL] Config loader failed:" -ForegroundColor Red
+    Write-Host $ConfigJson -ForegroundColor Red
+    exit 1
+}
+
+try {
+    $Config = $ConfigJson | ConvertFrom-Json
+} catch {
+    Write-Host "[FATAL] Failed to parse config JSON:" -ForegroundColor Red
+    Write-Host $ConfigJson -ForegroundColor Red
+    exit 1
+}
+
+# ============================================================================
+# Derived Values from Config
+# ============================================================================
+
+$AccessHost  = $Config.services.access.host
+$AccessPort  = $Config.services.access.port
+$RouterHost  = $Config.services.router.host
+$RouterPort  = $Config.services.router.port
+$CaddyHost   = $Config.services.caddy.host
+$CaddyPort   = $Config.services.caddy.port
+
 $ServicesDir = Join-Path $Root "services"
-$CaddyExe = Join-Path $Root "tools\caddy\caddy.exe"
-$Caddyfile = Join-Path $Root "tools\caddy\Caddyfile"
-$CaddyDir = Split-Path $CaddyExe
-$VenvPython = Join-Path $Root "venv\Scripts\python.exe"
-$PythonPathParent = Split-Path -Parent $Root
+$CaddyExe    = $Config.paths.caddy_bin
+$Caddyfile   = $Config.paths.caddyfile
+$CaddyDir    = Split-Path $CaddyExe
+$PythonPathParent = Split-Path -Parent $Root  # RepoRoot for PYTHONPATH
+
+# ============================================================================
+# Export ENV for Caddy (reads {$GEPETTO_*} from environment)
+# ============================================================================
+
+$env:GEPETTO_ACCESS_HOST = $AccessHost
+$env:GEPETTO_ACCESS_PORT = $AccessPort
+$env:GEPETTO_ROUTER_HOST = $RouterHost
+$env:GEPETTO_ROUTER_PORT = $RouterPort
+$env:GEPETTO_CADDY_PORT  = $CaddyPort
+$env:GEPETTO_UI_ROOT     = $Config.paths.ui_root
+
+# Export Spark endpoint for Router (if configured beyond default)
+$env:GEPETTO_SPARK_ENDPOINT = $Config.spark.endpoint
+
+# ============================================================================
+# Startup Log
+# ============================================================================
+
+$StartupLogDir = $Config.paths.logs_dir
+if (-not (Test-Path $StartupLogDir)) {
+    New-Item -ItemType Directory -Force -Path $StartupLogDir | Out-Null
+}
+$StartupLog = Join-Path $StartupLogDir "startup.log"
+
+function Write-StartupLog($msg) {
+    $ts = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+    "$ts  $msg" | Out-File -FilePath $StartupLog -Append -Encoding UTF8
+}
+
+# Write resolved config to startup log
+Write-StartupLog "=== Gepetto Workbench starting ==="
+Write-StartupLog "BundleRoot:    $Root"
+Write-StartupLog "RepoRoot:      $PythonPathParent"
+Write-StartupLog "Access:        ${AccessHost}:${AccessPort}"
+Write-StartupLog "Router:        ${RouterHost}:${RouterPort}"
+Write-StartupLog "Caddy:         ${CaddyHost}:${CaddyPort}"
+Write-StartupLog "UI Root:       $($Config.paths.ui_root)"
+Write-StartupLog "Spark:         $($Config.spark.endpoint)"
+Write-StartupLog "Workspace:     $($Config.workspace_root)"
+Write-StartupLog "Python:        $VenvPython"
 
 # Mode detection
 $script:useWindowsTerminal = $false
@@ -131,9 +226,9 @@ function Test-AllPortsAvailable {
     Write-Host "`n[*] Checking port availability..." -ForegroundColor Cyan
     
     $ports = @(
-        @{Port=8100; Service="Access Service"},
-        @{Port=8000; Service="Router Service"},
-        @{Port=8080; Service="Caddy Proxy"}
+        @{Port=$AccessPort; Service="Access Service"},
+        @{Port=$RouterPort; Service="Router Service"},
+        @{Port=$CaddyPort;  Service="Caddy Proxy"}
     )
     
     $blocked = @()
@@ -250,7 +345,7 @@ function Start-ServicesLegacy {
     Start-GepettoProcessLegacy `
         -Name "Router Service" `
         -FilePath $VenvPython `
-        -ArgumentList @("-m", "uvicorn", "Gepetto.services.router.service:app", "--host", "127.0.0.1", "--port", "8000") `
+        -ArgumentList @("-m", "uvicorn", "Gepetto.services.router.service:app", "--host", $RouterHost, "--port", $RouterPort) `
         -WorkingDirectory $Root | Out-Null
     
     Start-GepettoProcessLegacy `
@@ -347,7 +442,7 @@ function Start-ServicesWindowsTerminal {
     $routerScript = New-ServiceScript `
         -Name "Router Service" `
         -FilePath $VenvPython `
-        -ArgumentList @("-m", "uvicorn", "Gepetto.services.router.service:app", "--host", "127.0.0.1", "--port", "8000") `
+        -ArgumentList @("-m", "uvicorn", "Gepetto.services.router.service:app", "--host", $RouterHost, "--port", $RouterPort) `
         -WorkingDirectory $Root
     
     $caddyScript = New-ServiceScript `
@@ -381,9 +476,9 @@ function Stop-ServicesWindowsTerminal {
     
     # Kill processes by port (we don't have direct PIDs in WT mode)
     $ports = @(
-        @{Port=8100; Name="Access Service (python)"},
-        @{Port=8000; Name="Router Service (python)"},
-        @{Port=8080; Name="Caddy Proxy"}
+        @{Port=$AccessPort; Name="Access Service (python)"},
+        @{Port=$RouterPort; Name="Router Service (python)"},
+        @{Port=$CaddyPort;  Name="Caddy Proxy"}
     )
     
     foreach ($portInfo in $ports) {
@@ -414,7 +509,7 @@ function Stop-ServicesWindowsTerminal {
 
 function Test-ServicesRunningWindowsTerminal {
     # In WT mode, we check if ports are still listening
-    $ports = @(8100, 8000, 8080)
+    $ports = @($AccessPort, $RouterPort, $CaddyPort)
     
     foreach ($port in $ports) {
         if (-not (Test-PortInUse $port)) {
@@ -435,13 +530,13 @@ Write-Host "========================================" -ForegroundColor Cyan
 
 # Optional transcript logging
 if ($Transcript) {
-    $logDir = Join-Path $Root ".gepetto\logs"
-    if (-not (Test-Path $logDir)) {
-        New-Item -ItemType Directory -Path $logDir | Out-Null
+    $transcriptDir = $Config.paths.logs_dir
+    if (-not (Test-Path $transcriptDir)) {
+        New-Item -ItemType Directory -Path $transcriptDir -Force | Out-Null
     }
     
     $timestamp = Get-Date -Format "yyyy-MM-dd_HHmmss"
-    $transcriptPath = Join-Path $logDir "start-gepetto_$timestamp.log"
+    $transcriptPath = Join-Path $transcriptDir "start-gepetto_$timestamp.log"
     Start-Transcript -Path $transcriptPath
     Write-Host "[*] Logging to: $transcriptPath" -ForegroundColor Gray
 }
@@ -461,21 +556,21 @@ try {
     # Phase 3: Health Checks (same for both modes)
     Write-Host "`n[*] Running health checks (backends)..." -ForegroundColor Cyan
     
-    if (-not (Test-ServiceHealth "Access Service" "http://127.0.0.1:8100/health")) {
+    if (-not (Test-ServiceHealth "Access Service" "http://${AccessHost}:${AccessPort}/health")) {
         throw "Access Service failed to start"
     }
     
-    if (-not (Test-ServiceHealth "Router Service" "http://127.0.0.1:8000/api/health")) {
+    if (-not (Test-ServiceHealth "Router Service" "http://${RouterHost}:${RouterPort}/api/health")) {
         throw "Router Service failed to start"
     }
     
     Write-Host "`n[*] Running health checks (proxy)..." -ForegroundColor Cyan
     
-    if (-not (Test-ServiceHealth "Caddy -> Access" "http://127.0.0.1:8080/access/health")) {
+    if (-not (Test-ServiceHealth "Caddy -> Access" "http://${CaddyHost}:${CaddyPort}/access/health")) {
         throw "Caddy proxy routing to Access failed"
     }
     
-    if (-not (Test-ServiceHealth "Caddy -> Router" "http://127.0.0.1:8080/router/api/health")) {
+    if (-not (Test-ServiceHealth "Caddy -> Router" "http://${CaddyHost}:${CaddyPort}/router/api/health")) {
         throw "Caddy proxy routing to Router failed"
     }
     
@@ -489,11 +584,11 @@ try {
     } else {
         Write-Host "`n   Mode: Legacy (separate windows)" -ForegroundColor Gray
     }
-    Write-Host "   UI: http://localhost:8080/" -ForegroundColor White
+    Write-Host "   UI: http://${CaddyHost}:${CaddyPort}/" -ForegroundColor White
     
     if (-not $NoBrowser) {
         Write-Host "`n[*] Opening Gepetto Workbench in browser..." -ForegroundColor Cyan
-        Start-Process "http://localhost:8080/"
+        Start-Process "http://${CaddyHost}:${CaddyPort}/"
     }
     
     Write-Host "`nPress Ctrl+C to stop all services" -ForegroundColor Gray
