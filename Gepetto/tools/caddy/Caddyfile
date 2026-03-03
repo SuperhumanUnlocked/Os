@@ -36,7 +36,7 @@
 
 	# UI Static Files (Fallback Handler - MUST BE LAST!)
 	handle {
-		root * {$GEPETTO_UI_ROOT}
+		root * "{$GEPETTO_UI_ROOT}"
 		file_server
 	}
 }
