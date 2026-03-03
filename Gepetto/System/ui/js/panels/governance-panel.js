@@ -188,7 +188,7 @@ class GovernancePanel {
             </div>
             <div class="workspace-field">
               <label for="governance-new-root">New Root:</label>
-              <input type="text" id="governance-new-root" placeholder="D:\\ai\\Gepetto" />
+              <input type="text" id="governance-new-root" placeholder="e.g. C:\\Projects\\Gepetto" />
               <button id="governance-set-root-btn" class="btn-primary">Set Root</button>
             </div>
             <p class="workspace-warning">⚠️ Changing workspace root revokes all active sessions</p>
