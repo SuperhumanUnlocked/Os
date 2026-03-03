@@ -4,7 +4,7 @@
 $ErrorActionPreference = "Stop"
 
 # Change to service directory
-Set-Location "D:\ai\Gepetto\services\access"
+Set-Location "$PSScriptRoot"
 
 Write-Host "Starting Access Service HTTP Adapter..." -ForegroundColor Cyan
 Write-Host "Working Directory: $(Get-Location)" -ForegroundColor Gray

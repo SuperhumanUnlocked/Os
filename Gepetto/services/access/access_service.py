@@ -132,8 +132,18 @@ class AccessService:
         self.clients_config = self._load_yaml('clients.yaml')
         self.zones_config = self._load_yaml('zones.yaml')
         
-        # Extract settings
-        self.workspace_root = Path(self.service_config['workspace']['root'])
+        # Extract workspace root: ENV override > service.yaml (Phase 2.10 portability)
+        workspace_root_str = (
+            os.environ.get('GEPETTO_WORKSPACE_ROOT')
+            or self.service_config.get('workspace', {}).get('root', '')
+        )
+        if not workspace_root_str:
+            raise ValueError(
+                "workspace.root not configured. "
+                "Create config/service.yaml from service.yaml.template "
+                "or set GEPETTO_WORKSPACE_ROOT environment variable."
+            )
+        self.workspace_root = Path(workspace_root_str)
         session_timeout = self.service_config['sessions']['timeout_minutes']
         
         # Data directory setup (BEFORE component init)

@@ -1,0 +1,84 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Access Service Configuration Template"
+# DocType: "Config"
+# System: "Gepetto"
+# Component: "Gepetto.Services.Access.Config"
+# FilePath: "Gepetto/services/access/config/service.yaml.template"
+# Owner: "Mirko Kubin"
+# Status: "Active"
+# Summary: >
+#   Portable configuration template for Access Service.
+#   Copy to service.yaml and adjust for your environment.
+#   service.yaml is gitignored (machine-specific).
+# Phase: "2.10"
+# ---
+#
+# USAGE:
+#   1. Copy this file to service.yaml in the same directory
+#   2. Set workspace.root OR use GEPETTO_WORKSPACE_ROOT env var
+#   3. Add Spark IP to allowed_ips if remote access is needed
+#
+# SECURITY NOTE:
+#   Default allowed_ips = localhost only. This is intentional.
+#   Add remote IPs (e.g. 192.168.50.197 for Spark) only if needed.
+
+service:
+  name: Gepetto Access Service
+  version: 1.0.0
+  description: Central filesystem governance layer for Gepetto OS
+
+workspace:
+  root: ""  # Set via GEPETTO_WORKSPACE_ROOT env var (preferred) or absolute path here
+
+http:
+  enabled: true
+  host: 0.0.0.0
+  port: 8100
+  allowed_ips:
+    - 127.0.0.1
+    - "::1"
+    # Add Spark IP here if needed, e.g.:
+    # - 192.168.50.197
+  ip_client_binding:
+    "127.0.0.1":
+      - spark_llm
+      - gepetto_router
+      - gepetto_ui
+    "::1":
+      - gepetto_ui
+      - claude_desktop
+      - chatgpt_desktop
+    # Add Spark IP binding here if needed, e.g.:
+    # "192.168.50.197":
+    #   - spark_llm
+    #   - gepetto_router
+
+ops:
+  enabled: true
+  visible_client_ids:
+    - gepetto_ui
+    - claude_desktop
+    - chatgpt_desktop
+  approve_client_ids:
+    - gepetto_ui
+
+mcp:
+  enabled: false
+
+sessions:
+  timeout_minutes: 240
+  cleanup_interval_minutes: 60
+
+confirmations:
+  default_timeout_minutes: 60
+
+logging:
+  audit_log_path: data/access_log.jsonl
+  level: INFO
+  audit:
+    store_absolute_paths: false
+  rotation:
+    enabled: false
+    max_size_mb: 100
+    max_files: 5
