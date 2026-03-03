@@ -355,11 +355,13 @@ def create_app(config_dir: Path = None) -> FastAPI:
     
     # Include routers (same as global app)
     new_app.include_router(fileops_router)
-    new_app.include_router(ops_pending_router)
-    new_app.include_router(ops_workspace_router)
-    new_app.include_router(ops_sessions_router)
     
     # Register Ops routes conditionally (Phase 2.6 - WP-C1)
+    ops_enabled = new_app.state.config.get('http', {}).get('ops', {}).get('enabled', False)
+    if ops_enabled:
+        new_app.include_router(ops_pending_router)
+        new_app.include_router(ops_workspace_router)
+        new_app.include_router(ops_sessions_router)
     _register_ops_routes(new_app)
     
     return new_app

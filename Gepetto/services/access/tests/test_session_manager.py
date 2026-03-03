@@ -69,7 +69,7 @@ def test_requires_session_local():
 
 def test_create_session(session_manager):
     """Session creation returns valid session ID"""
-    session_id = session_manager.create_session("claude_desktop")
+    session_id = session_manager.create_session("claude_desktop", root_revision=1)
     
     assert session_id is not None
     assert session_id.startswith("sess_")
@@ -79,17 +79,17 @@ def test_create_session(session_manager):
 def test_check_session_active(session_manager):
     """Active session check returns session ID"""
     # Create session
-    session_id = session_manager.create_session("claude_desktop")
+    session_id = session_manager.create_session("claude_desktop", root_revision=1)
     
     # Check session
-    retrieved_id = session_manager.check_session("claude_desktop")
+    retrieved_id = session_manager.check_session("claude_desktop", current_revision=1)
     
     assert retrieved_id == session_id
 
 
 def test_check_session_missing(session_manager):
     """Check session for non-existent client returns None"""
-    result = session_manager.check_session("unknown_client")
+    result = session_manager.check_session("unknown_client", current_revision=1)
     
     assert result is None
 
@@ -98,7 +98,7 @@ def test_session_timeout(session_manager):
     """Expired session returns None on check"""
     # Create session with 1 second timeout
     short_manager = SessionManager(InMemorySessionStore(), timeout_minutes=0.01)
-    session_id = short_manager.create_session("claude_desktop")
+    session_id = short_manager.create_session("claude_desktop", root_revision=1)
     
     # Manually expire the session
     session = short_manager.store.get("claude_desktop")
@@ -106,7 +106,7 @@ def test_session_timeout(session_manager):
     short_manager.store.set("claude_desktop", session)
     
     # Check session (should return None)
-    result = short_manager.check_session("claude_desktop")
+    result = short_manager.check_session("claude_desktop", current_revision=1)
     
     assert result is None
 
@@ -114,7 +114,7 @@ def test_session_timeout(session_manager):
 def test_refresh_session(session_manager):
     """Session refresh updates activity timestamp"""
     # Create session
-    session_manager.create_session("claude_desktop")
+    session_manager.create_session("claude_desktop", root_revision=1)
     
     # Get initial session
     session_before = session_manager.store.get("claude_desktop")
@@ -147,7 +147,7 @@ def test_refresh_session_missing(session_manager):
 def test_terminate_session(session_manager):
     """Session termination removes session"""
     # Create session
-    session_manager.create_session("claude_desktop")
+    session_manager.create_session("claude_desktop", root_revision=1)
     
     # Terminate
     result = session_manager.terminate_session("claude_desktop")
@@ -155,7 +155,7 @@ def test_terminate_session(session_manager):
     assert result == True
     
     # Check session is gone
-    retrieved = session_manager.check_session("claude_desktop")
+    retrieved = session_manager.check_session("claude_desktop", current_revision=1)
     assert retrieved is None
 
 
@@ -169,8 +169,8 @@ def test_terminate_session_missing(session_manager):
 def test_list_active_sessions(session_manager):
     """List active sessions returns all active sessions"""
     # Create multiple sessions
-    session_manager.create_session("claude_desktop")
-    session_manager.create_session("chatgpt_desktop")
+    session_manager.create_session("claude_desktop", root_revision=1)
+    session_manager.create_session("chatgpt_desktop", root_revision=1)
     
     # List sessions
     sessions = session_manager.list_active_sessions()
@@ -189,7 +189,7 @@ def test_cleanup_expired_sessions():
     manager = SessionManager(store, timeout_minutes=0.01)
     
     # Create session
-    manager.create_session("claude_desktop")
+    manager.create_session("claude_desktop", root_revision=1)
     
     # Manually expire
     session = store.get("claude_desktop")
