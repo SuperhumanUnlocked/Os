@@ -276,17 +276,17 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 2.10 — Portability  
-**Status:** 🔄 Concept Complete — Execution Pending  
-**Branch:** `feature/2.10-portability` (to be created)  
-**Concept:** `workspace/Phase_2.10_Portability_Concept.md` (v1.0.0)  
+**Status:** 🔄 Execution In Progress  
+**Branch:** `feature/2.10-portability`  
+**Concept:** `workspace/Phase_2.10_Portability_Concept.md` (v1.1.0)  
 **Objective:** Make Gepetto Workbench portable — runnable from any root path without hardcoded paths. Zero feature work. Preparation for laptop migration in Phase 2.11.
 
 ### Phase 2.10 Work Packages
 
 | # | WP | Scope | Status |
 |---|-----|-------|--------|
-| 0 | Pre-Exec | Git branch `feature/2.10-portability` | ⬜ Pending |
-| 1 | 2.10.1 | Config Layer (runtime.json, loader, ENV overrides) | ⬜ Pending |
+| 0 | Pre-Exec | Git branch `feature/2.10-portability` | ✅ Done |
+| 1 | 2.10.1 | Config Layer (runtime.json, loader, ENV overrides, 30 tests) | ✅ Done |
 | 2 | 2.10.2 | Access Service portability (service.yaml, venv cleanup) | ⬜ Pending |
 | 3 | 2.10.3 | Router vNext portability (PYTHONPATH, test imports) | ⬜ Pending |
 | 4 | 2.10.4 | Caddy portability (Caddyfile ENV variables) | ⬜ Pending |
