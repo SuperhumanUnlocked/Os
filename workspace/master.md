@@ -288,7 +288,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | 0 | Pre-Exec | Git branch `feature/2.10-portability` | ✅ Done |
 | 1 | 2.10.1 | Config Layer (runtime.json, loader, ENV overrides, 30 tests) | ✅ Done |
 | 2 | 2.10.2 | Access Service portability (service.yaml, venv cleanup, test fixes) | ✅ Done |
-| 3 | 2.10.3 | Router vNext portability (PYTHONPATH, test imports) | ⬜ Pending |
+| 3 | 2.10.3 | Router vNext portability (safe defaults, imports, docs) | ✅ Done |
 | 4 | 2.10.4 | Caddy portability (Caddyfile ENV variables) | ⬜ Pending |
 | 5 | 2.10.5 | Start/Setup scripts (setup.ps1, start.ps1, requirements.txt) | ⬜ Pending |
 | 6 | 2.10.6 | UI cosmetic (placeholder text) | ⬜ Pending |
@@ -309,6 +309,7 @@ Execution order: Branch → 1 → 2/3/4 → 5 → 6 → 7 → Merge + Tag `v2.10
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.10.3 | — | 2026-03-03 | Router vNext portability: safe defaults (Spark→localhost), import standardization, FACT_SHEET (37/37 pass). |
 | 2.10.2 | — | 2026-03-03 | Access Service portability: ENV override, templates, test fixes (161/161 pass). |
 | 2.9.7.4 | — | 2026-02-07 | RTL Persist Settings. Phase 2.9.7 complete. |
 | 2.9.6.4 | `v2.9.6.4` | 2026-02-07 | Agent Code Quality: V1.4 headers + phase tags. |
