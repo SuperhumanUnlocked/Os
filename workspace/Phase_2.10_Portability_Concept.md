@@ -1,9 +1,9 @@
 # Phase 2.10 — Gepetto Portability
 
-**Version:** v1.7.0 (WP 2.10.5 scope extension: Router ENV Bridge for Spark address injection)
+**Version:** v1.7.1 (WP 2.10.5 D8-D10 complete)
 **Date:** 2026-03-03
 **Author:** Claude Opus (Concept + Consolidation), Sonnet (IST Analysis), ChatGPT + Gemini (Review)
-**Status:** WP 2.10.1–2.10.4 Complete — WP 2.10.5 Ready for Execution
+**Status:** WP 2.10.1–2.10.5 Complete — WP 2.10.6 Next
 **Concept Template:** per DevelopmentconceptMaster.md
 
 ---
@@ -641,5 +641,5 @@ Deliverables 8–10 add the "ENV Bridge" for Spark address injection into the Ro
 
 ## 13. Next Step
 
-**WP 2.10.5 in progress (Deliverables 1–7 done, 8–10 pending).**
-Remaining: Router ENV Bridge (8–9) + start.ps1 SPARK_HOST export (10) → Smoke Test → WP 2.10.6 → WP 2.10.7.
+**WP 2.10.5 complete (all Deliverables 1–10 done, 47/47 Router tests green).**
+Next: WP 2.10.6 (UI cosmetic) → WP 2.10.7 (Validation/Rename Tests) → Merge + Tag `v2.10.0`.
