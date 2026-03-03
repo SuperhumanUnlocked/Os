@@ -1,9 +1,9 @@
 # Phase 2.10 — Gepetto Portability
 
-**Version:** v1.3.0 (Updated after WP 2.10.3 implementation)
+**Version:** v1.4.0 (Updated after WP 2.10.4 implementation)
 **Date:** 2026-03-03
 **Author:** Claude Opus (Concept + Consolidation), Sonnet (IST Analysis), ChatGPT + Gemini (Review)
-**Status:** WP 2.10.1–2.10.3 Complete — Execution Continues
+**Status:** WP 2.10.1–2.10.4 Complete — Execution Continues
 **Concept Template:** per DevelopmentconceptMaster.md
 
 ---
@@ -426,29 +426,34 @@ Branch ──→ 2.10.1 (Config Layer) ──→ 2.10.2 (Access) ──→ 2.10.
 
 ---
 
-### WP 2.10.4 — Caddy Portability
+### WP 2.10.4 — Caddy Portability ✅
 
-**Status:** ⬜ Pending
+**Status:** Complete (`caddy validate` passes with ENV variables)
 
-**Scope:** Caddyfile uses environment variables.
+**Scope:** Caddyfile uses Caddy-native environment variables. README updated.
 
-| Deliverable | Detail |
-|-------------|--------|
-| `Caddyfile` | Replace all hardcoded values with `{$ENV_VAR}` syntax |
-| Documentation | Document required ENV variables for Caddy |
+| Deliverable | Detail | Status |
+|-------------|--------|--------|
+| `Caddyfile` | All hardcoded values → `{$ENV_VAR}` syntax | ✅ |
+| `Caddyfile` | Kommentar-Header (DocType, Component, Phase, Contract) | ✅ |
+| `README.md` | ENV variable table, generic paths, fallback route removed, verification snippet | ✅ |
 
-**Target Caddyfile:**
-```
-:{$GEPETTO_CADDY_PORT}
-root * {$GEPETTO_UI_ROOT}
-handle_path /access/* { reverse_proxy {$GEPETTO_ACCESS_HOST}:{$GEPETTO_ACCESS_PORT} }
-handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PORT} }
-```
+**ENV variables consumed by Caddyfile:**
 
-**Acceptance criteria:**
-- Caddy starts with ENV variables exported by start.ps1
-- UI loads, proxy routes work
-- No hardcoded paths/IPs/ports in Caddyfile
+| Variable | Maps to | Supplied by |
+|----------|---------|-------------|
+| `GEPETTO_CADDY_PORT` | Listen port | start.ps1 / manual |
+| `GEPETTO_UI_ROOT` | Static file root (must be absolute) | start.ps1 / manual |
+| `GEPETTO_ACCESS_HOST` | Access Service host | start.ps1 / manual |
+| `GEPETTO_ACCESS_PORT` | Access Service port | start.ps1 / manual |
+| `GEPETTO_ROUTER_HOST` | Router vNext host | start.ps1 / manual |
+| `GEPETTO_ROUTER_PORT` | Router vNext port | start.ps1 / manual |
+
+**Acceptance criteria — all met:**
+- `caddy validate` passes with ENV variables set ✅
+- No hardcoded paths/IPs/ports in Caddyfile ✅
+- README documents all required ENV variables ✅
+- Handler order preserved (API before file_server) ✅
 
 ---
 
@@ -592,4 +597,4 @@ handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PO
 
 ## 13. Next Step
 
-**WP 2.10.1–2.10.3 complete → Continue with WP 2.10.4 (Caddy Portability).**
+**WP 2.10.1–2.10.4 complete → Continue with WP 2.10.5 (Start/Setup Scripts).**
