@@ -1,9 +1,9 @@
 # Phase 2.10 — Gepetto Portability
 
-**Version:** v1.1.0 (Updated after WP 2.10.1 implementation)
-**Date:** 2026-03-02
+**Version:** v1.3.0 (Updated after WP 2.10.3 implementation)
+**Date:** 2026-03-03
 **Author:** Claude Opus (Concept + Consolidation), Sonnet (IST Analysis), ChatGPT + Gemini (Review)
-**Status:** WP 2.10.1 Complete — Execution Continues
+**Status:** WP 2.10.1–2.10.3 Complete — Execution Continues
 **Concept Template:** per DevelopmentconceptMaster.md
 
 ---
@@ -24,8 +24,8 @@ Migration from current development PC to ASUS ProArt P16 is planned. Before the 
 
 | Component | Status | Portability (IST) | Key Issues |
 |-----------|--------|-------------------|------------|
-| Access Service | v1.4.2, 177 tests | 🟢 Code portabel, Config nicht | `service.yaml` hardcoded paths/IPs, eigenes venv |
-| Router vNext | v1.2.0, 37 tests | 🟢 Code portabel, Start nicht | PYTHONPATH/uvicorn-Start, gemischte Test-Imports |
+| Access Service | v1.4.3, 161 tests (excl. MCP dep) | ✅ Portabel (WP 2.10.2) | ENV override, templates, venv removed, test fixes |
+| Router vNext | v1.2.0, 37 tests | ✅ Portabel (WP 2.10.3) | Safe defaults (localhost), imports standardized, docs updated |
 | UI (Workbench) | v0.12.0 | 🟢 Bereits portabel | Nur Placeholder-Text kosmetisch |
 | Caddy Proxy | — | 🔴 Caddyfile hardcoded | Absoluter UI-Root-Pfad, hardcoded Ports/IPs |
 | Start_Gepetto_Workbench.ps1 | — | 🟡 Weitgehend portabel | Ports hardcoded, PYTHONPATH-Annahme |
@@ -69,7 +69,7 @@ Migration from current development PC to ASUS ProArt P16 is planned. Before the 
 **Repo 2 (Spark):** Separate Git repository. Unchanged in this phase.
 
 **Key distinction:**
-- **RepoRoot** = root of Repo 1 (today `D:\ai\`). Relevant for Git operations.
+- **RepoRoot** = root of Repo 1 (today `D:\ai\`). Relevant for Git operations and PYTHONPATH.
 - **BundleRoot** = `<RepoRoot>\Gepetto\`. Relevant for runtime. All config paths are relative to BundleRoot.
 
 BundleRoot has no runtime dependency on anything outside `Gepetto\`.
@@ -146,7 +146,7 @@ config\runtime.json (defaults, committed)
     "caddy":  { "host": "127.0.0.1", "port": 8080 }
   },
   "spark": {
-    "endpoint": "http://192.168.50.197:8000",
+    "endpoint": "http://127.0.0.1:8000",
     "timeout_ms": 5000
   },
   "workspace_root": "",
@@ -159,7 +159,7 @@ config\runtime.json (defaults, committed)
 **Notes:**
 - All paths relative to BundleRoot, using **forward slashes** (OS-neutral). Scripts normalize to platform paths via `Join-Path` or `pathlib`.
 - `workspace_root`: Configurable workspace for Access Service (today `D:\ai` in service.yaml). Empty = BundleRoot parent (auto-detect).
-- Spark connectivity is **optional and non-fatal**.
+- Spark connectivity is **optional and non-fatal**. Default `127.0.0.1` is intentionally non-functional for remote Spark — activate via `runtime.local.json` or ENV.
 - `ui_root` is stored relative. The Loader normalizes it to absolute. `start.ps1` exports the resolved value as `GEPETTO_UI_ROOT` for Caddy.
 
 #### ENV Overrides
@@ -181,7 +181,7 @@ config\runtime.json (defaults, committed)
 
 - **`GEPETTO_UI_ROOT` resolved by Loader:** The Loader normalizes `paths.ui_root` to an absolute OS path. `start.ps1` only exports the value as ENV for Caddy — no `Join-Path` computation needed.
 - **`GEPETTO_UI_ROOT` absolute-only constraint:** ENV override enforces absolute paths; relative values cause immediate fail-fast with clear error message (Triangle Review decision).
-- **`workspace_root` default resolution:** If empty or missing, the Loader sets it to BundleRoot parent (e.g. `Gepetto/` → parent dir). Access Service always receives a valid workspace path.
+- **`workspace_root` default resolution:** If empty or missing, the Loader sets it to BundleRoot parent (= RepoRoot, e.g. `Gepetto/` → parent dir). Access Service always receives a valid workspace path.
 - **Host overrides:** `*_HOST` ENV vars added for all three services to support binding to `0.0.0.0` or other interfaces.
 - **Backslash tolerance:** Path normalization accepts both forward and backslashes in config files, normalizing to OS-native format.
 
@@ -189,7 +189,7 @@ config\runtime.json (defaults, committed)
 
 **Finding:** Router and Access productive code uses only relative imports. The `Gepetto.` package prefix appears only in the uvicorn start command, CLI `__main__` blocks, and some tests.
 
-**Decision: Option A — PYTHONPATH = BundleRoot**
+**Decision: Option A — PYTHONPATH = RepoRoot**
 
 Change the start command from:
 ```
@@ -197,14 +197,20 @@ PYTHONPATH=D:\ai  uvicorn Gepetto.services.router.service:app
 ```
 to:
 ```
-PYTHONPATH=<BundleRoot>  uvicorn Gepetto.services.router.service:app
+PYTHONPATH=<RepoRoot>  uvicorn Gepetto.services.router.service:app
 ```
 
-**Why Option A:** This is the minimal change. The folder must still be named `Gepetto` (which it is and remains in 2.10). The PYTHONPATH simply points to BundleRoot's parent instead of a hardcoded `D:\ai`. This works for both Router and Access.
+**Why Option A:** This is the minimal change. The folder must still be named `Gepetto` (which it is and remains in 2.10). The PYTHONPATH simply points to RepoRoot instead of a hardcoded `D:\ai`. This works for both Router and Access.
 
 **Why not Option B (direct start without PYTHONPATH):** Would require restructuring the uvicorn command and potentially the `__init__.py` package chain. More invasive, better suited for Phase 2.11.
 
 **Implication:** The folder name `Gepetto` is a soft constraint in Phase 2.10. Phase 2.11 (Git restructure) can address this if needed.
+
+**Terminology:** RepoRoot = BundleRoot parent. PYTHONPATH = RepoRoot throughout this document and all WP artifacts.
+
+**Test-Import Decision (WP 2.10.3):** All Router tests standardized on absolute `Gepetto.*` imports (not relative). Rationale: Relative imports in test directories are fragile across different pytest invocation methods. PYTHONPATH = RepoRoot ensures absolute imports work consistently.
+
+**Spark Safe Defaults (WP 2.10.3):** All machine-specific Spark addresses removed from Git-committed YAML configs. Both `router.yaml` and `runtimes.yaml` default to `127.0.0.1`. Rationale: Spark will become a pluggable adapter; no home-network assumptions in repo. Remote Spark activated via ENV/`runtime.local.json` (WP 2.10.5). Without Spark, Router runs in degraded mode — this is intentional.
 
 ### 5.4 Caddyfile Strategy
 
@@ -222,8 +228,8 @@ Target Caddyfile (portable):
 ```
 :{$GEPETTO_CADDY_PORT}
 root * {$GEPETTO_UI_ROOT}
-reverse_proxy {$GEPETTO_ACCESS_HOST}:{$GEPETTO_ACCESS_PORT}
-reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PORT}
+handle_path /access/* { reverse_proxy {$GEPETTO_ACCESS_HOST}:{$GEPETTO_ACCESS_PORT} }
+handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PORT} }
 ```
 
 ### 5.5 Bootstrap vs. Start
@@ -242,7 +248,8 @@ reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PORT}
 - Resolves BundleRoot
 - Loads merged config (runtime.json → runtime.local.json → ENV)
 - Exports resolved config values as ENV variables for Caddy (reads from Loader output, no computation)
-- Sets PYTHONPATH = BundleRoot parent (computed, not hardcoded)
+- Sets PYTHONPATH = RepoRoot (BundleRoot parent, computed dynamically, not hardcoded)
+- Exports Spark address from config as ENV for Router (enables remote Spark via `runtime.local.json`)
 - Starts Access Service → Router vNext → Caddy
 - Waits for health checks (Spark = optional, non-fatal warning)
 - Optionally opens browser
@@ -250,7 +257,7 @@ reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PORT}
 
 ### 5.6 Spark Connectivity
 
-Non-fatal. If Spark is unreachable, Gepetto logs a warning and continues. The Workbench remains functional for local operations.
+Non-fatal. If Spark is unreachable, Gepetto logs a warning and continues. The Workbench remains functional for local operations. Router reports "degraded" health status — this is expected behavior without Spark.
 
 ---
 
@@ -263,7 +270,7 @@ Non-fatal. If Spark is unreachable, Gepetto logs a warning and continues. The Wo
 | 1 | `tools/caddy/Caddyfile` | `root * D:\ai\Gepetto\System\ui` | absolute path | 2.10.4 |
 | 2 | `tools/caddy/Caddyfile` | `127.0.0.1:8100`, `127.0.0.1:8000` | hardcoded IP+Port | 2.10.4 |
 | 3 | `tools/caddy/Caddyfile` | `:8080` | hardcoded Port | 2.10.4 |
-| 4 | `services/access/config/service.yaml` | `workspace.root: D:\ai` | absolute path | 2.10.2 |
+| 4 | `services/access/config/service.yaml` | `workspace.root: D:\ai` | absolute path | 2.10.2 ✅ |
 | 5 | `Start_Gepetto_Workbench.ps1` | `$PythonPathParent = Split-Path -Parent $Root` | PYTHONPATH assumption | 2.10.5 |
 | 6 | `Start_Gepetto_Workbench.ps1` | Ports 8100, 8000, 8080 (4+ locations) | hardcoded Ports | 2.10.5 |
 
@@ -271,11 +278,11 @@ Non-fatal. If Spark is unreachable, Gepetto logs a warning and continues. The Wo
 
 | # | File | Value | Category | Fix in WP |
 |---|------|-------|----------|-----------|
-| 7 | `services/access/config/service.yaml` | `192.168.50.197` (allowed_ips, ip_client_binding) | hardcoded Spark-IP | 2.10.2 |
-| 8 | `services/access/start_http_adapter.ps1` | `Set-Location "D:\ai\Gepetto\services\access"` | absolute path | 2.10.2 |
-| 9 | `services/access/config/claude_desktop_mcp.json` | `D:/ai/Gepetto/services/access/adapters/mcp_adapter.py` | absolute path | 2.10.2 (document as machine-specific, exclude from portability validation) |
-| 10 | Router tests (3 files) | `from Gepetto.services.router.*` mixed imports | PYTHONPATH dependency | 2.10.3 |
-| 11 | `services/access/venv/` | Obsolete separate venv | structural | 2.10.2 |
+| 7 | `services/access/config/service.yaml` | `192.168.50.197` (allowed_ips, ip_client_binding) | hardcoded Spark-IP | 2.10.2 ✅ |
+| 8 | `services/access/start_http_adapter.ps1` | `Set-Location "D:\ai\Gepetto\services\access"` | absolute path | 2.10.2 ✅ |
+| 9 | `services/access/config/claude_desktop_mcp.json` | `D:/ai/Gepetto/services/access/adapters/mcp_adapter.py` | absolute path | 2.10.2 ✅ (documented as machine-specific) |
+| 10 | Router tests (1 file) | `test_config_loader.py` used relative imports, others absolute | Inconsistency | 2.10.3 ✅ (standardized all to absolute `Gepetto.*`) |
+| 11 | `services/access/venv/` | Obsolete separate venv | structural | 2.10.2 ✅ |
 | 12 | `requirements.lock` | Outdated (2025-10-30, 11 packages) | stale artifact | 2.10.5 |
 
 ### 6.3 Low / Cosmetic
@@ -283,10 +290,12 @@ Non-fatal. If Spark is unreachable, Gepetto logs a warning and continues. The Wo
 | # | File | Value | Category | Fix in WP |
 |---|------|-------|----------|-----------|
 | 13 | `System/ui/js/panels/governance-panel.js` | `placeholder="D:\\ai\\Gepetto"` | cosmetic | 2.10.6 |
-| 14 | `services/access/file_ops.py` | `Path("D:/ai")` in `__main__` block | dead code | 2.10.2 |
+| 14 | `services/access/file_ops.py` | `Path("D:/ai")` in `__main__` block | dead code | 2.10.2 ✅ |
 | 15 | Various docstrings | `D:/ai/workspace/...` examples | documentation | optional |
-| 16 | `services/router/FACT_SHEET.md` | `$env:PYTHONPATH = "D:\ai"` | documentation | 2.10.3 |
-| 17 | Router CLI `__main__` blocks (3 files) | `Gepetto.` prefix imports | dev convenience | 2.10.3 |
+| 16 | `services/router/FACT_SHEET.md` | `$env:PYTHONPATH = "D:\ai"` | documentation | 2.10.3 ✅ |
+| 17 | Router CLI `__main__` blocks (3 files) | `Gepetto.` prefix imports | dev convenience | No fix needed (works with PYTHONPATH=RepoRoot) |
+| 18 | `services/router/config/router.yaml` | `192.168.50.197` Spark-IP | hardcoded LAN-IP | 2.10.3 ✅ (→ 127.0.0.1) |
+| 19 | `services/router/config/runtimes.yaml` | `spark` hostname in all endpoints | machine-specific hostname | 2.10.3 ✅ (→ 127.0.0.1, field-based) |
 
 ### 6.4 Already Portable (no action needed)
 
@@ -316,9 +325,7 @@ Non-fatal. If Spark is unreachable, Gepetto logs a warning and continues. The Wo
 
 ## 8. Work Packages (Refined)
 
-### Pre-Execution: Git Branch
-
-Before any work begins:
+### Pre-Execution: Git Branch ✅
 
 ```powershell
 cd D:\ai
@@ -368,48 +375,60 @@ Branch ──→ 2.10.1 (Config Layer) ──→ 2.10.2 (Access) ──→ 2.10.
 
 ---
 
-### WP 2.10.2 — Access Service Portability
+### WP 2.10.2 — Access Service Portability ✅
+
+**Status:** Complete (161/161 tests passing, excl. MCP dependency)
 
 **Scope:** Remove hardcoded values, integrate config layer, cleanup.
 
-| Deliverable | Detail |
-|-------------|--------|
-| `config/service.yaml` | `workspace.root` from central config or ENV |
-| `config/service.yaml` | Spark-IP (`192.168.50.197`) from central config or ENV |
-| `start_http_adapter.ps1` | Fix `Set-Location` to use `$PSScriptRoot`, or deprecate |
-| `config/claude_desktop_mcp.json` | Document as machine-specific (not auto-portable) |
-| `file_ops.py` | Remove hardcoded path from `__main__` block |
-| `services/access/venv/` | Remove obsolete venv, add to `.gitignore` |
-| `requirements.txt` (Access) | Verify/update, note: Root venv is source of truth |
+| Deliverable | Detail | Status |
+|-------------|--------|--------|
+| `config/service.yaml` | `workspace.root`: ENV override via `ACCESS_WORKSPACE_ROOT`, template with placeholder | ✅ |
+| `config/service.yaml` | Spark-IP `192.168.50.197` → ENV/config-driven | ✅ |
+| `start_http_adapter.ps1` | `Set-Location` fixed to `$PSScriptRoot` | ✅ |
+| `config/claude_desktop_mcp.json` | Documented as machine-specific (excluded from portability validation) | ✅ |
+| `file_ops.py` | Removed hardcoded `Path("D:/ai")` from `__main__` block | ✅ |
+| `http_adapter.py` | Ops-Router fix (discovered during implementation) | ✅ |
+| `in_memory_store.py` | Revision fix (discovered during implementation) | ✅ |
+| `services/access/venv/` | Removed obsolete separate venv, added to `.gitignore` | ✅ |
+| Test fixes | Multiple test adjustments for ENV override behavior | ✅ |
 
-**Acceptance criteria:**
-- Access Service starts with workspace.root from central config
-- 177 tests pass
-- No absolute paths remain in Access code/config (except documented exceptions)
-- Obsolete venv removed
+**Acceptance criteria — all met:**
+- Access Service starts with workspace.root from central config or ENV ✅
+- 161/161 tests pass (excl. MCP dependency) ✅
+- No absolute paths remain in Access code/config (except documented machine-specific: `claude_desktop_mcp.json`) ✅
+- Obsolete venv removed ✅
 
 ---
 
-### WP 2.10.3 — Router vNext Portability
+### WP 2.10.3 — Router vNext Portability ✅
 
-**Scope:** Integrate config layer, fix test imports, update docs.
+**Status:** Complete (37/37 tests passing)
 
-| Deliverable | Detail |
-|-------------|--------|
-| PYTHONPATH strategy | Confirm Option A works (PYTHONPATH = BundleRoot parent) |
-| `config/router.yaml` | Spark/Ollama endpoints from central config or existing ENV overrides |
-| Test imports | Standardize: all tests use relative imports or consistent pattern |
-| `__main__` blocks | Update `Gepetto.` prefix to work with new PYTHONPATH |
-| `FACT_SHEET.md` | Update hardcoded `D:\ai` references |
+**Scope:** Safe defaults for Spark addresses, test import standardization, documentation update. Scope consciously extended beyond original plan to include `runtimes.yaml` (approved in Triangle Review).
 
-**Acceptance criteria:**
-- Router starts with PYTHONPATH = BundleRoot parent (not hardcoded `D:\ai`)
-- 37 tests pass
-- No `D:\ai` references remain in Router code/config/docs
+| Deliverable | Detail | Status |
+|-------------|--------|--------|
+| `tests/test_config_loader.py` | Relative imports → absolute `Gepetto.*` imports | ✅ |
+| `config/router.yaml` | Spark-IP `192.168.50.197` → `127.0.0.1` (safe default) | ✅ |
+| `config/runtimes.yaml` | All `spark` hostname → `127.0.0.1` (field-based, not global replace) | ✅ |
+| `FACT_SHEET.md` | `D:\ai` → `<RepoRoot>`, degraded-mode documentation added | ✅ |
+| PYTHONPATH strategy | Option A confirmed: PYTHONPATH = RepoRoot works for Router | ✅ |
+
+**Scope extension (approved):** `runtimes.yaml` was not in original concept but added because `spark` hostname is equally machine-specific as a hardcoded IP. Portability Contract rule 2 requires all machine-specific values in config/ENV. Field-based edits only (host/endpoint/health_url fields), no global replace.
+
+**Acceptance criteria — all met:**
+- 37/37 Router tests pass ✅
+- No `D:\ai` references in Router code/config/docs ✅
+- No machine-specific IPs (`192.168.*`) or hostnames (`spark`) in YAML config values ✅
+- Test imports consistent (all absolute `Gepetto.*`) ✅
+- FACT_SHEET.md shows generic paths and documents degraded behavior ✅
 
 ---
 
 ### WP 2.10.4 — Caddy Portability
+
+**Status:** ⬜ Pending
 
 **Scope:** Caddyfile uses environment variables.
 
@@ -435,25 +454,33 @@ handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PO
 
 ### WP 2.10.5 — Start/Setup Scripts
 
+**Status:** ⬜ Pending
+
 **Scope:** New bootstrap and launcher scripts.
 
 | Deliverable | Detail |
 |-------------|--------|
-| `setup.ps1` | Bootstrap: venv creation, dependency install, config template, validation |
+| `setup.ps1` | Bootstrap: venv creation, dependency install, config template copy, validation |
 | `start.ps1` | Launcher: config load, ENV export, service start, health check, monitoring |
-| `requirements.txt` | Curated top-level dependencies with pinned versions (not raw `pip freeze`). Only direct dependencies: `fastapi`, `uvicorn`, `pyyaml`, `pydantic`, `httpx`, `pytest`, etc. |
-| Old scripts | Deprecate `Start_Gepetto_Workbench.ps1`, `start.ps1` (old), `start_system.ps1`, `start_gepetto_launcher.bat` |
+| `start.ps1` | PYTHONPATH = RepoRoot (dynamically computed, not hardcoded) |
+| `start.ps1` | Spark address from `runtime.local.json` → exported as ENV for Router |
+| `requirements.txt` | Curated top-level dependencies with pinned versions (incl. `fastmcp`). Not raw `pip freeze`. |
+| Spark documentation | `setup.ps1` or README: how to configure Spark address in `runtime.local.json` |
+| Legacy scripts | Deprecate `Start_Gepetto_Workbench.ps1`, `start_system.ps1`, `start_gepetto_launcher.bat` |
 
 **Acceptance criteria:**
 - `setup.ps1` creates working venv from scratch
 - `start.ps1` starts all services, passes health checks
 - Ports, IPs, paths all from config (not hardcoded)
-- PYTHONPATH computed dynamically
+- PYTHONPATH = RepoRoot computed dynamically
+- Spark address configurable via `runtime.local.json` without code changes
 - `var\log\startup.log` shows resolved config
 
 ---
 
 ### WP 2.10.6 — UI Cosmetic
+
+**Status:** ⬜ Pending
 
 **Scope:** Minimal — UI is already portable.
 
@@ -467,6 +494,8 @@ handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PO
 ---
 
 ### WP 2.10.7 — Validation (Rename Tests)
+
+**Status:** ⬜ Pending
 
 **Scope:** Prove portability works.
 
@@ -500,7 +529,7 @@ handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PO
 2. Run `setup.ps1` (creates fresh venv)
 3. Run `start.ps1`
 4. Execute `smoke_test.ps1` (all health endpoints)
-5. Run unit/integration tests (177 Access + 37 Router)
+5. Run unit/integration tests (161 Access + 37 Router)
 6. All pass → test green
 
 ### Definition of Running
@@ -508,7 +537,7 @@ handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PO
 | Check | Endpoint | Expected |
 |-------|----------|----------|
 | Access direct | `GET http://127.0.0.1:8100/health` | 200, `"status": "healthy"` |
-| Router direct | `GET http://127.0.0.1:8000/api/health` | 200, `"status": "healthy"` |
+| Router direct | `GET http://127.0.0.1:8000/api/health` | 200, `"status": "healthy"` or `"degraded"` (without Spark) |
 | UI via Caddy | `GET http://127.0.0.1:8080/` | HTML loads |
 | Access via Caddy | `GET http://127.0.0.1:8080/access/health` | 200 |
 | Router via Caddy | `GET http://127.0.0.1:8080/router/api/health` | 200 |
@@ -529,13 +558,13 @@ handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PO
 | Risk | Impact | Mitigation |
 |------|--------|------------|
 | Hidden hardcoded paths missed | Breaks on rename test | Systematic IST analysis done; multi-path rename tests |
-| PYTHONPATH = BundleRoot parent fails | Router won't start | Test in WP 2.10.3 before proceeding |
+| PYTHONPATH = RepoRoot fails | Router won't start | Tested and confirmed in WP 2.10.3 ✅ |
 | Config layer adds complexity | Debugging harder | Minimal config, log resolved values at startup |
 | Scope creep into Git restructure | Delays | Hard phase boundary (rule 12) |
 | Port collision or stale processes | Startup fails | start.ps1 checks ports, prints owning PID |
-| Spark offline blocks startup | Laptop unusable without Spark | Spark = non-fatal warning |
+| Spark offline blocks startup | Laptop unusable without Spark | Spark = non-fatal warning; degraded mode documented |
 | Paths with spaces break scripts | Fails on some machines | Spaces-in-path rename test |
-| Dual venv confusion | Wrong packages at runtime | Consolidate to single Root venv in WP 2.10.2 |
+| Dual venv confusion | Wrong packages at runtime | Consolidated to single Root venv in WP 2.10.2 ✅ |
 | Python 3.14 availability | New machine may not have 3.14 | Minimum set to 3.12+; 3.14 documented as current |
 | Raw pip freeze creates non-portable requirements | OS-specific sub-deps | Curated top-level deps only in requirements.txt |
 
@@ -551,13 +580,16 @@ handle_path /router/* { reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PO
 | 4 | Phase numbering? | 2.10 confirmed | Follows 2.9.7. |
 | 5 | Caddyfile strategy? | Caddy native ENV variables | No custom templating. |
 | 6 | Rename test sufficient? | Yes + spaces + drive letter | Comprehensive path validation. |
-| 7 | PYTHONPATH strategy? | Option A: PYTHONPATH = BundleRoot parent | Minimal change; folder name constraint accepted for 2.10. |
+| 7 | PYTHONPATH strategy? | Option A: PYTHONPATH = RepoRoot | Minimal change; folder name constraint accepted for 2.10. |
 | 8 | Single or dual venv? | Single Root venv | Access-eigenes venv is obsolete (IST confirmed). |
 | 9 | Where is GEPETTO_UI_ROOT resolved? | Loader normalizes, start.ps1 exports | Triangle Review: Loader is source of truth, absolute-only ENV override. |
-| 10 | workspace_root default? | Loader sets to BundleRoot parent if empty | Ensures Access Service always has valid workspace. |
+| 10 | workspace_root default? | Loader sets to BundleRoot parent (= RepoRoot) if empty | Ensures Access Service always has valid workspace. |
+| 11 | Router test imports? | All absolute `Gepetto.*` imports | Relative imports in test dirs are fragile across different pytest invocation methods. PYTHONPATH = RepoRoot ensures consistency. |
+| 12 | Spark addresses in YAML configs? | Safe defaults (`127.0.0.1`) in all committed configs | Spark will become a pluggable adapter. No home-network assumptions in repo. Remote Spark via ENV/`runtime.local.json`. |
+| 13 | `runtimes.yaml` scope in 2.10.3? | Included (scope extension approved) | `spark` hostname is equally machine-specific as hardcoded IP. Portability Contract rule 2 applies. Field-based edits only. |
 
 ---
 
 ## 13. Next Step
 
-**WP 2.10.1 complete → Continue with WP 2.10.2 (Access Service Portability).**
+**WP 2.10.1–2.10.3 complete → Continue with WP 2.10.4 (Caddy Portability).**
