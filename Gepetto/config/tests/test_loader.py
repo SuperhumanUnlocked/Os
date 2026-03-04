@@ -248,9 +248,9 @@ class TestLoadConfig:
         assert config["services"]["access"]["port"] == 8100
 
     def test_workspace_root_default(self, bundle_root, clean_env):
-        """Empty workspace_root defaults to BundleRoot parent."""
+        """Empty workspace_root stays empty (services decide). Bug 2.10b fix."""
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config["workspace_root"] == str(bundle_root.resolve().parent)
+        assert config["workspace_root"] == ""
 
     def test_workspace_root_explicit(self, bundle_root, clean_env):
         """Explicit workspace_root is preserved."""
