@@ -308,6 +308,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.10d | — | 2026-03-04 | MCP Adapter JIT hot-reload (Truth-Split fix). Triangle Review: Claude, ChatGPT, Gemini. |
 | 2.10c | — | 2026-03-04 | Access Service stabilization (gepetto_ui client, action mapping, reload_config, legacy endpoint removal). |
 | 2.10b | — | 2026-03-04 | Access Service bug fixes (stale refs, ENV export). Phase 2.10b complete. |
 | 2.10 | `v2.10.0` | 2026-03-03 | Portability complete. Rename + Spaces tests passed. 30+165+47 tests green. |
@@ -317,7 +318,19 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | 2.9.6.2 | `v2.9.6.2` | 2026-02-07 | Router Refactoring: comment cleanup, FACT_SHEET.md. |
 | 2.9.6.1 | `v2.9.6.1` | 2026-02-07 | UI Refactoring: CSS split, JS split, V1.4 headers. |
 
-### Current Phase: 2.10c — Access Service Stabilization ✅
+### Current Phase: 2.10d — MCP Adapter Hot-Reload ✅
+
+**Prerequisite:** Phase 2.10c ✅
+**Objective:** Fix MCP Adapter workspace root isolation (Truth-Split: HTTP Adapter had correct root, MCP Adapter was stale).
+**Concept:** `workspace/Phase_2.10d_MCP_Adapter_HotReload_Concept.md` (v0.1.0) — Triangle Review approved 2026-03-04 (Claude, ChatGPT, Gemini)
+
+| WP | Scope | Status |
+|----|-------|--------|
+| 2.10d.1 | JIT mtime+size freshness check in MCP Adapter (`_ensure_config_freshness()`) | ✅ Done |
+| 2.10d.2 | 4 new tests (reload, no-op, fail-open, handler enforcement) + pre-existing test fixes | ✅ Done |
+| 2.10d.3 | Live smoke test: Root wechsel via Governance Panel → MCP Adapter sieht neuen Root sofort | ✅ Done |
+
+### Previous Phase: 2.10c — Access Service Stabilization ✅
 
 **Prerequisite:** Phase 2.10 ✅, Phase 2.10b ✅  
 **Objective:** Fix critical runtime bugs (UI client missing, action mapping, stale refs in reload). No new features.
@@ -348,7 +361,8 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
-| Phase 2.11 Migration + Git Restructure | High | Depends on 2.10c completion |
+| Phase 2.11 Migration + Git Restructure | High | Depends on 2.10d completion |
+| MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss, 2. Host nötig, oder Writes konsistenten State brauchen. Spec in 2.10d Concept Abschnitt 6. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
 | Phase 3 Epoptis (Observability) | — | Future |
 | Gateway + CORDIS Workbench Integration | — | Future |
