@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.5.1  
+**Version:** v1.6.0  
 **Date:** 2026-03-04  
 **Maintainer:** Mirko Kubin
 
@@ -124,6 +124,14 @@ During execution, AI may fix syntax and mechanical errors independently. **Any c
 | `D:\ai\spark\agent\` | Spark Agent (resolver, specs) |
 | `D:\ai\spark\agent\specs\` | YAML specs per profile |
 
+### Golden Path: Setup (First Run / New Machine)
+
+```powershell
+cd D:\ai\Gepetto
+pwsh -ExecutionPolicy Bypass -File .\setup.ps1               # Bootstrap: checks tools, auto-installs via winget, creates venv
+pwsh -ExecutionPolicy Bypass -File .\setup.ps1 -CheckUpdates  # Also check for newer versions of installed tools
+```
+
 ### Golden Path: Start Gepetto (Windows)
 
 ```powershell
@@ -205,7 +213,7 @@ git push origin master   # or feature branch
 |-----------|---------|--------|----------|------------------------|
 | Gateway | v1.11.5 | Stable | Windows | ❌ (future) |
 | CORDIS | v2.1.0 | Stable | Windows | ❌ (future) |
-| Access Service | v1.4.3 | Production-Ready (165/165 tests, excl. MCP dep) | Windows | ✅ |
+| Access Service | v1.4.3 | Production-Ready (182 tests, excl. MCP dep) | Windows | ✅ |
 | Router vNext | v1.2.0 | Stable (47/47 tests) | Windows | ✅ |
 | UI (Workbench) | v0.12.0 | Active | Windows | — (is the Workbench) |
 | Spark Agent | v0.5.0 | Active | Spark | ✅ (serves Router vNext) |
@@ -235,7 +243,8 @@ UI → Caddy(8080) → Router vNext(8000) → Spark Agent(spark:8000) → Contai
 Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `spark/agent/specs/`. Profile details change frequently with container/runtime updates.
 
 **Source of Truth for profiles:** `spark/agent/specs/*.yaml` + `spark/profiles/*.sh`  
-**Source of Truth for runtime capabilities:** Capability Store (`~/.cache/gepetto/capabilities/capability_store.json`)
+**Source of Truth for runtime capabilities:** Capability Store (`~/.cache/gepetto/capabilities/capability_store.json`)  
+**Source of Truth for runtime dependencies:** `Gepetto/requirements.txt` (main). Service-level requirements files are reference only.
 
 | Runtime | Current Container Image | Profiles |
 |---------|------------------------|----------|
@@ -278,15 +287,28 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 2.10 — Portability  
-**Status:** ✅ Complete — merged to master, tagged `v2.10.0`  
-**Concept:** `workspace/Phase_2.10_Portability_Concept.md` (v1.7.1)
+**Current Phase:** 2.11 — Hardware Migration  
+**Status:** 🔧 In Progress — WP 2.11.1 complete, WP 2.11.2 next  
+**Concept:** `workspace/Phase_2.11_Migration_Concept.md` (v0.4.0)  
+**Setup Fragment:** `workspace/Phase_2.11.1_Setup_Modernization_Concept.md` (v0.2.0)
 
-### Phase 2.10 Work Packages
+### Phase 2.11 Work Packages
 
 | # | WP | Scope | Status |
 |---|-----|-------|--------|
-| 0 | Pre-Exec | Git branch `feature/2.10-portability` | ✅ Done |
+| 1 | 2.11.1 | Setup Enhancement: `pydantic-settings` added, `asyncssh` removed, `setup.ps1` modernized (winget auto-install, pre-flight checks, `-CheckUpdates`, three-tier summary), test fix | ✅ Done |
+| 2 | 2.11.2 | Pre-Migration Cleanup: move concepts to Finished, remove `spark/` from `.gitignore`, push | ⬜ Next |
+| 3 | 2.11.3 | Physical Copy + System Config (ASUS: Robocopy, SSH keys, Defender, Long Paths) | ⬜ Pending (ASUS ready gate) |
+| 4 | 2.11.4 | Post-Migration Adjustments (venv rebuild, Claude Desktop MCP paths, Git config, tests) | ⬜ Pending |
+| 5 | 2.11.5 | Documentation & Tag (`master.md` paths update, `v2.11.0` tag) | ⬜ Pending |
+
+### Previous Phase: 2.10 — Portability ✅
+
+**Status:** Complete — merged to master, tagged `v2.10.0`  
+**Concept:** `workspace/Phase_2.10_Portability_Concept.md` (v1.7.1)
+
+| # | WP | Scope | Status |
+|---|-----|-------|--------|
 | 1 | 2.10.1 | Config Layer (runtime.json, loader, ENV overrides, 30 tests) | ✅ Done |
 | 2 | 2.10.2 | Access Service portability (service.yaml, venv cleanup, test fixes) | ✅ Done |
 | 3 | 2.10.3 | Router vNext portability (safe defaults, imports, docs) | ✅ Done |
@@ -295,63 +317,17 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | 6 | 2.10.6 | UI cosmetic (placeholder text) | ✅ Done |
 | 7 | 2.10.7 | Validation (smoke tests, rename tests, spaces test) | ✅ Done |
 
-### Previous Phase: 2.9.7 — UI Upgrade ✅
-
-| # | WP | Scope | Status |
-|---|-----|-------|--------|
-| 1 | 2.9.7.2 | Token/timing parsing fix | ✅ Done |
-| 2 | 2.9.7.1 | Clear chat on model/profile switch | ✅ Done |
-| 3 | 2.9.7.3 | Collapsible cards | ✅ Done |
-| 4 | 2.9.7.4 | Persist settings + last success | ✅ Done |
+Sub-phases: 2.10b (Access bug fixes) ✅, 2.10c (Access stabilization) ✅, 2.10d (MCP hot-reload) ✅
 
 ### Last Completed
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.11.1 | — | 2026-03-04 | Setup modernization: winget auto-install, pre-flight checks, `-CheckUpdates`, dependency cleanup. Triangle Review: Claude, ChatGPT, Gemini. |
 | 2.10d | — | 2026-03-04 | MCP Adapter JIT hot-reload (Truth-Split fix). Triangle Review: Claude, ChatGPT, Gemini. |
 | 2.10c | — | 2026-03-04 | Access Service stabilization (gepetto_ui client, action mapping, reload_config, legacy endpoint removal). |
-| 2.10b | — | 2026-03-04 | Access Service bug fixes (stale refs, ENV export). Phase 2.10b complete. |
+| 2.10b | — | 2026-03-04 | Access Service bug fixes (stale refs, ENV export). |
 | 2.10 | `v2.10.0` | 2026-03-03 | Portability complete. Rename + Spaces tests passed. 30+165+47 tests green. |
-| 2.9.7.4 | — | 2026-02-07 | RTL Persist Settings. Phase 2.9.7 complete. |
-| 2.9.6.4 | `v2.9.6.4` | 2026-02-07 | Agent Code Quality: V1.4 headers + phase tags. |
-| 2.9.6.3 | `v2.9.6.3` | 2026-02-07 | Spark Cleanup: ~3,600 lines removed. |
-| 2.9.6.2 | `v2.9.6.2` | 2026-02-07 | Router Refactoring: comment cleanup, FACT_SHEET.md. |
-| 2.9.6.1 | `v2.9.6.1` | 2026-02-07 | UI Refactoring: CSS split, JS split, V1.4 headers. |
-
-### Current Phase: 2.10d — MCP Adapter Hot-Reload ✅
-
-**Prerequisite:** Phase 2.10c ✅
-**Objective:** Fix MCP Adapter workspace root isolation (Truth-Split: HTTP Adapter had correct root, MCP Adapter was stale).
-**Concept:** `workspace/Phase_2.10d_MCP_Adapter_HotReload_Concept.md` (v0.1.0) — Triangle Review approved 2026-03-04 (Claude, ChatGPT, Gemini)
-
-| WP | Scope | Status |
-|----|-------|--------|
-| 2.10d.1 | JIT mtime+size freshness check in MCP Adapter (`_ensure_config_freshness()`) | ✅ Done |
-| 2.10d.2 | 4 new tests (reload, no-op, fail-open, handler enforcement) + pre-existing test fixes | ✅ Done |
-| 2.10d.3 | Live smoke test: Root wechsel via Governance Panel → MCP Adapter sieht neuen Root sofort | ✅ Done |
-
-### Previous Phase: 2.10c — Access Service Stabilization ✅
-
-**Prerequisite:** Phase 2.10 ✅, Phase 2.10b ✅  
-**Objective:** Fix critical runtime bugs (UI client missing, action mapping, stale refs in reload). No new features.
-**Concept:** `workspace/Phase_2.10c_Access_Stabilization_Concept.md` (v0.3.1) — Triangle Review approved 2026-03-04
-
-| WP | Scope | Status |
-|----|-------|--------|
-| 2.10c.1 | Add `gepetto_ui` admin client to `clients.yaml` + smoke proof | ✅ Done |
-| 2.10c.2 | Fix FileOps action mapping (`"read"` → granular actions) | ✅ Done |
-| 2.10c.3 | Fix `reload_config()`: full YAML reload + fresh components + InMemoryStore B8 fix | ✅ Done |
-| 2.10c.4 | Remove legacy `/config/workspace` endpoint + test | ✅ Done |
-| 2.10c.5 | Update Fact Sheet to v1.5.0 | ✅ Done |
-
-### Previous Phase: 2.10b — Access Service Bug Fixes ✅
-
-**Concept:** `workspace/Phase_2.10b_Concept.md` (v0.1.0) — Triangle Review approved 2026-03-03
-
-| WP | Scope | Status |
-|----|-------|--------|
-| 2.10b.1 | Bug 1: `apply_workspace_root_change()` stale refs + behavioral test | ✅ Done |
-| 2.10b.2 | Bug 2: Export `GEPETTO_WORKSPACE_ROOT` (resolved, non-empty) in start script | ✅ Done |
 
 ### Blockers
 
@@ -361,7 +337,6 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
-| Phase 2.11 Migration + Git Restructure | High | Depends on 2.10d completion |
 | MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss, 2. Host nötig, oder Writes konsistenten State brauchen. Spec in 2.10d Concept Abschnitt 6. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
 | Phase 3 Epoptis (Observability) | — | Future |
