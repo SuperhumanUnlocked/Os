@@ -118,7 +118,7 @@ async def fs_list(
         return JSONResponse(status_code=403, content=error)
     
     # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "read", req.path)
+    decision = svc.check_access(client_id, "list", req.path)
     if decision.status != "allow":
         status_code, response = decision_to_http(decision)
         return JSONResponse(status_code=status_code, content=response)
@@ -171,7 +171,7 @@ async def fs_read_preview(
         return JSONResponse(status_code=403, content=error)
     
     # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "read", req.path)
+    decision = svc.check_access(client_id, "read_preview", req.path)
     if decision.status != "allow":
         status_code, response = decision_to_http(decision)
         return JSONResponse(status_code=status_code, content=response)
@@ -231,7 +231,7 @@ async def fs_read_tail(
         return JSONResponse(status_code=403, content=error)
     
     # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "read", req.path)
+    decision = svc.check_access(client_id, "read_tail", req.path)
     if decision.status != "allow":
         status_code, response = decision_to_http(decision)
         return JSONResponse(status_code=status_code, content=response)
@@ -282,7 +282,7 @@ async def fs_read_range(
         return JSONResponse(status_code=403, content=error)
     
     # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "read", req.path)
+    decision = svc.check_access(client_id, "read_range", req.path)
     if decision.status != "allow":
         status_code, response = decision_to_http(decision)
         return JSONResponse(status_code=status_code, content=response)
