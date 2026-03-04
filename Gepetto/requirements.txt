@@ -25,6 +25,7 @@ httpx>=0.27,<1.0
 
 # === Runtime: Data Validation ===
 pydantic>=2.0,<3.0
+pydantic-settings>=2.1,<3.0
 
 # === Runtime: YAML Config Parsing ===
 pyyaml>=6.0,<7.0
