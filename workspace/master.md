@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.4.0  
-**Date:** 2026-03-03  
+**Version:** v1.5.0  
+**Date:** 2026-03-04  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -308,6 +308,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.10b | — | 2026-03-04 | Access Service bug fixes (stale refs, ENV export). Phase 2.10b complete. |
 | 2.10 | `v2.10.0` | 2026-03-03 | Portability complete. Rename + Spaces tests passed. 30+165+47 tests green. |
 | 2.9.7.4 | — | 2026-02-07 | RTL Persist Settings. Phase 2.9.7 complete. |
 | 2.9.6.4 | `v2.9.6.4` | 2026-02-07 | Agent Code Quality: V1.4 headers + phase tags. |
@@ -315,16 +316,28 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | 2.9.6.2 | `v2.9.6.2` | 2026-02-07 | Router Refactoring: comment cleanup, FACT_SHEET.md. |
 | 2.9.6.1 | `v2.9.6.1` | 2026-02-07 | UI Refactoring: CSS split, JS split, V1.4 headers. |
 
-### Next Phase: 2.10b — Access Service Bug Fixes
+### Current Phase: 2.10c — Access Service Stabilization
 
-**Prerequisite:** Phase 2.10 ✅  
-**Objective:** Fix two pre-existing bugs before laptop migration. No new features.
+**Prerequisite:** Phase 2.10 ✅, Phase 2.10b ✅  
+**Objective:** Fix critical runtime bugs (UI client missing, action mapping, stale refs in reload). No new features.
+**Concept:** `workspace/Phase_2.10c_Access_Stabilization_Concept.md` (v0.3.0) — Triangle Review approved 2026-03-04
+
+| WP | Scope | Status |
+|----|-------|--------|
+| 2.10c.1 | Add `gepetto_ui` admin client to `clients.yaml` + smoke proof | ⬜ Pending |
+| 2.10c.2 | Fix FileOps action mapping (`"read"` → granular actions) | ⬜ Pending |
+| 2.10c.3 | Fix `reload_config()`: full YAML reload + fresh components | ⬜ Pending |
+| 2.10c.4 | Remove legacy `/config/workspace` endpoint | ⬜ Pending |
+| 2.10c.5 | Update Fact Sheet to v1.5.0 | ⬜ Pending |
+
+### Previous Phase: 2.10b — Access Service Bug Fixes ✅
+
 **Concept:** `workspace/Phase_2.10b_Concept.md` (v0.1.0) — Triangle Review approved 2026-03-03
 
 | WP | Scope | Status |
 |----|-------|--------|
-| 2.10b.1 | Bug 1: `apply_workspace_root_change()` stale refs + behavioral test | ⬜ Pending |
-| 2.10b.2 | Bug 2: Export `GEPETTO_WORKSPACE_ROOT` (resolved, non-empty) in start script | ⬜ Pending |
+| 2.10b.1 | Bug 1: `apply_workspace_root_change()` stale refs + behavioral test | ✅ Done |
+| 2.10b.2 | Bug 2: Export `GEPETTO_WORKSPACE_ROOT` (resolved, non-empty) in start script | ✅ Done |
 
 ### Blockers
 
@@ -334,7 +347,7 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
-| Phase 2.11 Migration + Git Restructure | High | Depends on 2.10b completion |
+| Phase 2.11 Migration + Git Restructure | High | Depends on 2.10c completion |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
 | Phase 3 Epoptis (Observability) | — | Future |
 | Gateway + CORDIS Workbench Integration | — | Future |
