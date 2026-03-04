@@ -114,7 +114,12 @@ $env:GEPETTO_ROUTER_HOST      = $RouterHost
 $env:GEPETTO_ROUTER_PORT      = $RouterPort
 $env:GEPETTO_CADDY_PORT       = $CaddyPort
 $env:GEPETTO_UI_ROOT          = $Config.paths.ui_root
-$env:GEPETTO_WORKSPACE_ROOT   = $Config.workspace_root
+if (-not [string]::IsNullOrWhiteSpace($Config.workspace_root)) {
+    $env:GEPETTO_WORKSPACE_ROOT = $Config.workspace_root
+} else {
+    # Empty means "unset — let Access Service decide via service.yaml" (Bug 2.10b fix)
+    Remove-Item Env:\GEPETTO_WORKSPACE_ROOT -ErrorAction SilentlyContinue
+}
 
 # Export Spark endpoint for Router (if configured beyond default)
 $env:GEPETTO_SPARK_ENDPOINT = $Config.spark.endpoint
@@ -148,7 +153,8 @@ Write-StartupLog "Caddy:         ${CaddyHost}:${CaddyPort}"
 Write-StartupLog "UI Root:       $($Config.paths.ui_root)"
 Write-StartupLog "Spark:         $($Config.spark.endpoint)"
 Write-StartupLog "Spark Host:    $($SparkUri.Host)"
-Write-StartupLog "Workspace:     $($Config.workspace_root)"
+$resolvedWorkspace = if ($env:GEPETTO_WORKSPACE_ROOT) { $env:GEPETTO_WORKSPACE_ROOT } else { "(from service.yaml)" }
+Write-StartupLog "Workspace:     $resolvedWorkspace"
 Write-StartupLog "Python:        $VenvPython"
 
 # Mode detection

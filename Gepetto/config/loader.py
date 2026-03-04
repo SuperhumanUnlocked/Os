@@ -232,10 +232,12 @@ def load_config(
                         f"(expected {cast_type.__name__})."
                     )
 
-    # 4. Resolve workspace_root default (empty -> BundleRoot parent)
-    ws = config.get("workspace_root", "")
-    if not ws:
-        config["workspace_root"] = str(bundle_root.parent)
+    # 4. workspace_root: only default if key is entirely missing.
+    #    Empty string ("") means "unset — let services decide" and must NOT be overridden.
+    #    Defaulting to bundle_root.parent here caused Bug 2.10b: loader silently set
+    #    D:\ai as workspace, overriding Access service.yaml via ENV export in startscript.
+    if "workspace_root" not in config:
+        config["workspace_root"] = ""
 
     # 5. Add BundleRoot to config
     config["_bundle_root"] = str(bundle_root)
