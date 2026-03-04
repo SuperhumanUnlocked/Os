@@ -1,6 +1,6 @@
 # Phase 2.10c — Access Service Stabilization Concept
 
-**Version:** v0.3.0  
+**Version:** v0.3.1  
 **Date:** 2026-03-04  
 **Author:** Claude (IST-Analysis + Implementation) + Mirko (Direction)  
 **Reviewers:** ChatGPT (Review 1 + 2), Gemini (Review 1)  
@@ -87,6 +87,7 @@ Verified by inspection of `confirmation_hub.py`: no other references to FileOper
 | B5 | `reload_config()` doesn't reload `clients.yaml`/`zones.yaml` | Low | Architectural |
 | B6 | Legacy `/config/workspace` endpoint still registered | Low | Hygiene |
 | B7 | Fact Sheet outdated | Low | Documentation |
+| B8 | `InMemorySessionStore` default path is relative → creates stray `data/` dir at CWD | Low | Portability |
 
 ---
 
@@ -98,6 +99,7 @@ Verified by inspection of `confirmation_hub.py`: no other references to FileOper
 | `services/access/adapters/http_endpoints_fileops.py` | 2.10c.2 | Change `"read"` → granular actions in `check_access()` calls |
 | `services/access/access_service.py` | 2.10c.3 | Fix `reload_config()`: re-instantiate WriteExecutor, ENV-first, reload all YAMLs |
 | `services/access/adapters/http_adapter.py` | 2.10c.4 | Remove legacy `GET /config/workspace` route + `get_workspace()` function |
+| `services/access/stores/in_memory_store.py` | 2.10c.3 | Fix default path: relative → explicit `None` (require caller to provide path) |
 | `services/access/access-service-factsheet.md` | 2.10c.5 | Full update to current state |
 
 ---
@@ -231,6 +233,17 @@ AccessService.confirmation_hub
   .workspace_root                → new_root                     ✅ re-wired
 AccessService.policy_engine      → PolicyEngine(fresh configs)  ✅ fresh
 ```
+
+**B8 Fix — `InMemorySessionStore` default path:**
+
+The `InMemorySessionStore` (legacy, only used in `test_session_manager.py`) has a relative default path `Path("data/active_sessions.json")` that creates a stray `data/` directory at whatever CWD the process runs from. Fix: change default to `None`. Without a `store_file`, the store operates purely in-memory (correct behavior for unit tests — no filesystem side effects). No `.gitignore` entry — a stray `data/` directory reappearing serves as a canary for regressions.
+
+Changes in `in_memory_store.py`:
+- `__init__`: Default `store_file=None` (no implicit path creation)
+- All file I/O methods (`_load_from_file`, `_save_to_file_locked`, `get`, `set`, `delete`, `list_active`, `cleanup_expired`): guard with `if self.store_file:` checks
+- Without `store_file`: pure in-memory dict, no disk persistence
+
+Test impact: `test_session_manager.py` creates `InMemorySessionStore()` without arguments → now purely in-memory. Tests are actually **better** isolated (no filesystem side effects).
 
 **ConfirmationHub NOT re-instantiated:** Preserves in-flight queue state (`pending_queue.jsonl`, loaded requests). Only root-dependent attributes are re-wired. Verified by inspection: no other FileOperations or workspace path references in `confirmation_hub.py` beyond `write_executor` and `workspace_root`.
 
