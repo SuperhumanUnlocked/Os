@@ -63,17 +63,18 @@ class InMemorySessionStore(SessionStore):
         Initialize session storage with optional file persistence.
         
         Args:
-            store_file: Path to JSON file for persistence (default: data/active_sessions.json)
+            store_file: Path to JSON file for persistence.
+                        If None, operates purely in-memory (no disk I/O).
         """
         self._sessions: dict[str, SessionData] = {}
         self._lock = threading.Lock()
-        self.store_file = store_file or Path("data/active_sessions.json")
+        self.store_file = store_file
         
-        # Ensure parent directory exists
-        self.store_file.parent.mkdir(parents=True, exist_ok=True)
-        
-        # Load existing sessions from file
-        self._load_from_file()
+        if self.store_file:
+            # Ensure parent directory exists
+            self.store_file.parent.mkdir(parents=True, exist_ok=True)
+            # Load existing sessions from file
+            self._load_from_file()
     
     def get(self, client_id: str) -> Optional[SessionData]:
         """
@@ -89,7 +90,8 @@ class InMemorySessionStore(SessionStore):
         """
         with self._lock:
             # Reload from file (multi-process sync)
-            self._load_from_file_locked()
+            if self.store_file:
+                self._load_from_file_locked()
             return self._sessions.get(client_id)
     
     def set(self, client_id: str, session: SessionData) -> None:
@@ -104,7 +106,8 @@ class InMemorySessionStore(SessionStore):
         """
         with self._lock:
             self._sessions[client_id] = session
-            self._save_to_file_locked()
+            if self.store_file:
+                self._save_to_file_locked()
     
     def delete(self, client_id: str) -> None:
         """
@@ -118,7 +121,8 @@ class InMemorySessionStore(SessionStore):
         with self._lock:
             if client_id in self._sessions:
                 del self._sessions[client_id]
-                self._save_to_file_locked()
+                if self.store_file:
+                    self._save_to_file_locked()
     
     def list_active(self) -> List[SessionData]:
         """
@@ -131,7 +135,8 @@ class InMemorySessionStore(SessionStore):
         """
         with self._lock:
             # Reload from file (multi-process sync)
-            self._load_from_file_locked()
+            if self.store_file:
+                self._load_from_file_locked()
             return [
                 session for session in self._sessions.values()
                 if session.status == "active"
@@ -159,7 +164,7 @@ class InMemorySessionStore(SessionStore):
                 self._sessions[client_id].status = "expired"
                 del self._sessions[client_id]
             
-            if expired_clients:
+            if expired_clients and self.store_file:
                 self._save_to_file_locked()
             
             return len(expired_clients)

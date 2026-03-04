@@ -245,18 +245,26 @@ class AccessService:
     
     def reload_config(self) -> None:
         """
-        Reload service.yaml and reinitialize workspace-root-dependent components.
+        Reload ALL config files and reinitialize workspace-root-dependent components.
         
-        MINIMAL RELOAD:
-        - Only service.yaml (NOT zones/clients)
-        - Deterministic component list (no guessing)
+        FULL RELOAD (Phase 2.10c.3):
+        - Reloads service.yaml, clients.yaml, zones.yaml
+        - ENV-first root resolution (consistent with __init__)
+        - Re-instantiates WriteExecutor (no stale file_ops references)
+        - Re-wires ConfirmationHub (preserves in-flight queue state)
         """
-        # 1. Reload service.yaml only
+        # 1. Reload ALL config files (not just service.yaml)
         self.service_config = self._load_yaml('service.yaml')
+        self.clients_config = self._load_yaml('clients.yaml')
+        self.zones_config = self._load_yaml('zones.yaml')
         
-        # 2. Update workspace root (safely resolve)
         old_root = self.workspace_root
-        root_str = self.service_config['workspace']['root']
+        
+        # 2. ENV-first root resolution (consistent with __init__)
+        root_str = (
+            os.environ.get('GEPETTO_WORKSPACE_ROOT')
+            or self.service_config.get('workspace', {}).get('root', '')
+        )
         
         try:
             self.workspace_root = Path(root_str).resolve()
@@ -264,7 +272,7 @@ class AccessService:
             # Fallback: Use raw path if resolve() fails (UNC edge case)
             self.workspace_root = Path(root_str)
         
-        # 3. Reinitialize components (DETERMINISTIC!)
+        # 3. Re-instantiate all file-I/O components (no stale references)
         self.policy_engine = PolicyEngine(
             self.zones_config['zones'],
             self.clients_config['clients'],
@@ -273,12 +281,15 @@ class AccessService:
         
         self.file_ops = FileOperations(self.workspace_root)
         
-        # Optional components (skip if no workspace_root attribute)
-        if hasattr(self.write_executor, 'workspace_root'):
-            self.write_executor.workspace_root = self.workspace_root
+        self.write_executor = WriteExecutor(
+            workspace_root=self.workspace_root,
+            file_ops=self.file_ops,
+            audit_logger=self.audit_logger
+        )
         
-        if hasattr(self.confirmation_hub, 'workspace_root'):
-            self.confirmation_hub.workspace_root = self.workspace_root
+        # Re-wire ConfirmationHub (NOT re-instantiated: preserves queue state)
+        self.confirmation_hub.workspace_root = self.workspace_root
+        self.confirmation_hub.write_executor = self.write_executor
         
         # 4. Audit log
         self.audit_logger.log_sync(
