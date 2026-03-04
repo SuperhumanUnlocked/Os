@@ -292,15 +292,6 @@ class TestHTTPAdapter:
         data = response.json()
         assert data["status"] == "success"
     
-    def test_workspace_endpoint(self):
-        """Test /config/workspace endpoint"""
-        response = self.client.get("/config/workspace")
-        
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "success"
-        assert "workspace_root" in data
-        assert "allowed_roots" not in data  # Security: not exposed
 
 
 class TestOpsEndpointsStubs:

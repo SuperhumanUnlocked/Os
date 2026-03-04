@@ -223,19 +223,6 @@ async def health(
     }
 
 
-@app.get("/config/workspace")
-async def get_workspace(request: Request):
-    """
-    Return current workspace root.
-    NOTE: Does NOT expose allowed_roots (security).
-    """
-    config = request.app.state.config
-    return {
-        "status": "success",
-        "workspace_root": config["workspace"]["root"]
-        # allowed_roots intentionally NOT exposed
-    }
-
 
 # ============================================
 # Ops Routes Registration (Phase 2.6)
@@ -351,8 +338,6 @@ def create_app(config_dir: Path = None) -> FastAPI:
     
     # Register endpoints
     new_app.get("/health")(health)
-    new_app.get("/config/workspace")(get_workspace)
-    
     # Include routers (same as global app)
     new_app.include_router(fileops_router)
     
