@@ -94,6 +94,10 @@ class MCPAdapter:
         config_path = Path(__file__).parent.parent / "config"
         self.access_service = AccessService(config_path)
         
+        # JIT config freshness tracking (Phase 2.10d)
+        self._config_yaml_path = config_path / "service.yaml"
+        self._last_config_sig = self._get_config_signature()
+        
         # Get client configuration
         self.client_config = self.access_service.config.clients.get(client_id)
         if not self.client_config:
@@ -119,6 +123,58 @@ class MCPAdapter:
         
         # Check if we should store absolute paths in audit
         self.audit_store_absolute = self.access_service.config.raw.get("logging", {}).get("audit", {}).get("store_absolute_paths", False)
+    
+    # ========================================================================
+    # JIT Config Freshness (Phase 2.10d)
+    # ========================================================================
+    
+    def _get_config_signature(self) -> tuple:
+        """
+        Get (mtime, size) signature of service.yaml.
+        
+        Uses tuple for robustness against Windows FS mtime resolution edge cases.
+        """
+        try:
+            st = self._config_yaml_path.stat()
+            return (st.st_mtime, st.st_size)
+        except FileNotFoundError:
+            return (0.0, 0)
+    
+    def _ensure_config_freshness(self):
+        """
+        JIT freshness check — called before every tool execution.
+        
+        Synchronous, thread-safe (runs in same execution flow as tool).
+        os.stat() is cheap and OS-cached on local FS; overhead negligible
+        compared to file ops.
+        
+        Fail-open: on reload error, keeps old config and logs warning.
+        """
+        current_sig = self._get_config_signature()
+        if current_sig != self._last_config_sig:
+            old_root = str(self.access_service.workspace_root)
+            
+            try:
+                # Reload config + rebuild all components
+                self.access_service.reload_config()
+                
+                # Refresh ALL cached references.
+                # MCPAdapter caches exactly: file_ops, client_limits, client_config.
+                # No other AccessService refs are held locally.
+                self.file_ops = self.access_service.file_ops
+                self.client_limits = self.access_service.get_client_limits(self.client_id)
+                self.client_config = self.access_service.config.clients.get(self.client_id)
+                
+                self._last_config_sig = current_sig
+                
+                new_root = str(self.access_service.workspace_root)
+                if old_root != new_root:
+                    print(f"MCP Adapter: workspace root changed {old_root} → {new_root}",
+                          file=sys.stderr, flush=True)
+            except Exception as e:
+                # Fail-open: keep old config, log warning, continue serving
+                print(f"MCP Adapter: reload_config failed, keeping old config: {e}",
+                      file=sys.stderr, flush=True)
     
     # ========================================================================
     # Step 0 Refactor: Removed _check_session() and _check_policy()
@@ -181,6 +237,7 @@ class MCPAdapter:
     
     def handle_list(self, path: str) -> dict:
         """Handle access_list tool call (Step 0 refactored)"""
+        self._ensure_config_freshness()
         start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
@@ -238,6 +295,7 @@ class MCPAdapter:
     
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_preview tool call (Step 0 refactored)"""
+        self._ensure_config_freshness()
         start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
@@ -309,6 +367,7 @@ class MCPAdapter:
     
     def handle_read_tail(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_tail tool call (Step 0 refactored)"""
+        self._ensure_config_freshness()
         start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
@@ -379,6 +438,7 @@ class MCPAdapter:
     
     def handle_read_range(self, path: str, start: int, end: int) -> dict:
         """Handle access_read_range tool call (Step 0 refactored)"""
+        self._ensure_config_freshness()
         start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
@@ -468,6 +528,7 @@ class MCPAdapter:
         Returns:
             {"status": "pending_confirmation"/"denied", ...}
         """
+        self._ensure_config_freshness()
         start_time = time.time()
         
         # Check access via central gatekeeper
@@ -566,6 +627,7 @@ class MCPAdapter:
         Returns:
             {"status": "pending_confirmation"/"denied", ...}
         """
+        self._ensure_config_freshness()
         start_time = time.time()
         
         # Check access via central gatekeeper
