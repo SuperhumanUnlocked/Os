@@ -356,6 +356,12 @@ class AccessService:
                 import logging
                 logging.warning(f"Config persist failed (non-critical): {cfg_err}")
             
+            # 7. Update ENV so reload_config() reads the new root (not the startup ENV override)
+            os.environ['GEPETTO_WORKSPACE_ROOT'] = new_root_resolved
+            
+            # 8. Reload config → reinitializes file_ops, policy_engine, write_executor, confirmation_hub
+            self.reload_config()
+            
         except Exception as e:
             # CRITICAL: DB state may be inconsistent with RAM
             import logging
@@ -373,7 +379,8 @@ class AccessService:
                 f"Service restart required!"
             ) from e
         
-        # 7. Audit log (non-critical, best-effort)
+        # 9. Audit log for the root change itself (non-critical, best-effort)
+        #    (reload_config() already logs a separate 'config_reload' event)
         try:
             self.audit_logger.log_sync(
                 client_id="admin",

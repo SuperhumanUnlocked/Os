@@ -28,10 +28,11 @@
     # Force separate windows mode
 
 .NOTES
-    Version: 2.0.0
-    Phase: 2.10.5 (Portability)
+    Version: 2.1.0
+    Phase: 2.10b.2 (Bug Fix)
     Author: Claude (Implementation), ChatGPT (Review)
-    Change: Config Layer integration, ports/hosts from runtime config,
+    Change: 2.1.0: Export GEPETTO_WORKSPACE_ROOT for Access Service.
+            2.0.0: Config Layer integration, ports/hosts from runtime config,
             ENV exports for Caddy, startup.log with resolved config.
             Original 1.1.0: Windows Terminal panes with automatic fallback
 #>
@@ -107,12 +108,13 @@ $PythonPathParent = Split-Path -Parent $Root  # RepoRoot for PYTHONPATH
 # Export ENV for Caddy (reads {$GEPETTO_*} from environment)
 # ============================================================================
 
-$env:GEPETTO_ACCESS_HOST = $AccessHost
-$env:GEPETTO_ACCESS_PORT = $AccessPort
-$env:GEPETTO_ROUTER_HOST = $RouterHost
-$env:GEPETTO_ROUTER_PORT = $RouterPort
-$env:GEPETTO_CADDY_PORT  = $CaddyPort
-$env:GEPETTO_UI_ROOT     = $Config.paths.ui_root
+$env:GEPETTO_ACCESS_HOST      = $AccessHost
+$env:GEPETTO_ACCESS_PORT      = $AccessPort
+$env:GEPETTO_ROUTER_HOST      = $RouterHost
+$env:GEPETTO_ROUTER_PORT      = $RouterPort
+$env:GEPETTO_CADDY_PORT       = $CaddyPort
+$env:GEPETTO_UI_ROOT          = $Config.paths.ui_root
+$env:GEPETTO_WORKSPACE_ROOT   = $Config.workspace_root
 
 # Export Spark endpoint for Router (if configured beyond default)
 $env:GEPETTO_SPARK_ENDPOINT = $Config.spark.endpoint

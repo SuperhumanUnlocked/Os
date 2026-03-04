@@ -213,6 +213,59 @@ def test_hot_reload_updates_boundary_check():
     assert resolved == new_file
 
 
+def test_component_roots_updated_after_workspace_change():
+    """
+    Bug 2.10b.1: After apply_workspace_root_change(), all sub-components
+    must reflect the new root (not the old one from init).
+
+    Behavioral test (no mocks): Creates real dirs, changes root, asserts
+    that check_access() uses the NEW boundary for file operations.
+    The bug was: file_ops/policy_engine/write_executor/confirmation_hub
+    kept their old workspace_root because reload_config() was never called.
+    """
+    service = create_test_service()
+    old_root = service.workspace_root
+
+    # Create a file in old root (proves old root was valid)
+    old_file = old_root / "secret.md"
+    old_file.write_text("# Secret")
+
+    # Change to new root
+    new_root = create_temp_workspace()
+    new_file = new_root / "public.md"
+    new_file.write_text("# Public")
+
+    service.apply_workspace_root_change(str(new_root))
+
+    # 1. Sub-component workspace_root attributes must reflect new root
+    new_root_resolved = new_root.resolve()
+    assert service.file_ops.workspace_root.resolve() == new_root_resolved, \
+        f"file_ops still has old root: {service.file_ops.workspace_root}"
+    assert Path(service.policy_engine.workspace_root).resolve() == new_root_resolved, \
+        f"policy_engine still has old root: {service.policy_engine.workspace_root}"
+    assert service.write_executor.workspace_root.resolve() == new_root_resolved, \
+        f"write_executor still has old root: {service.write_executor.workspace_root}"
+    assert service.confirmation_hub.workspace_root.resolve() == new_root_resolved, \
+        f"confirmation_hub still has old root: {service.confirmation_hub.workspace_root}"
+
+    # 2. ENV must reflect new root (so a subsequent reload won't revert)
+    assert os.environ.get('GEPETTO_WORKSPACE_ROOT') == str(new_root_resolved), \
+        "GEPETTO_WORKSPACE_ROOT ENV not updated after root change"
+
+    # 3. Behavioral: check_access() on OLD path must be DENIED
+    # (Uses absolute path → boundary check catches it)
+    decision_old = service.check_access("test_client", "read_preview", str(old_file))
+    assert decision_old.status == "denied", \
+        f"Old path still accessible after root change: {decision_old.reason}"
+    assert "workspace_boundary" in decision_old.reason
+
+    # 4. Behavioral: check_access() on NEW path must be ALLOWED
+    # (local_remote client, read → no session required, policy allows)
+    decision_new = service.check_access("test_client", "read_preview", str(new_file))
+    assert decision_new.status == "allow", \
+        f"New path not accessible after root change: {decision_new.reason}"
+
+
 # =============================================================================
 # Run Tests
 # =============================================================================
