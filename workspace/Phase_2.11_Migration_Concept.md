@@ -1,6 +1,6 @@
 # Phase 2.11 — Hardware Migration: Concept
 
-**Version:** v0.4.0 (setup.ps1 fragment integration)
+**Version:** v0.5.0 (move .gitignore change to post-migration)
 **Date:** 2026-03-04
 **Author:** Claude + Mirko
 **Review 1:** ChatGPT — ✅ reviewed 2026-03-04
@@ -315,8 +315,9 @@ Key Robocopy flags:
 
 | File | Repo | Change | Est. Lines |
 |------|------|--------|------------|
-| `.gitignore` | Main | Remove `spark/` entry | ~1 |
-| `workspace/Finished/Phase_2.10c_*` | Main | Commit moved files | ~0 |
+| `workspace/Finished/Phase_2.10c_*` | Main | Commit moved files (already done) | ~0 |
+
+**Note:** `.gitignore` `spark/` removal moved to WP 2.11.4 — removing it on the old machine would cause Git to see the nested Spark repo as untracked files.
 
 ### 5.3 WP 2.11.3 — Physical Copy + System Config (new machine)
 
@@ -326,6 +327,7 @@ No file changes — Robocopy + SSH copy + Windows system configuration.
 
 | File | Repo | Change | Est. Lines |
 |------|------|--------|------------|
+| `.gitignore` | Main | Remove `spark/` entry (moved from WP 2.11.2 — sibling layout makes it unnecessary) | ~1 |
 | `Gepetto/venv/` | Main | Recreate via `setup.ps1` | — |
 | `Gepetto/config/runtime.local.json` | Main | Verify (should auto-resolve) | ~0 |
 | `Gepetto/services/access/config/claude_desktop_mcp.json` | Main | Regenerate from template | ~5 |
@@ -406,9 +408,9 @@ WP 2.11.5 — Documentation & Tag
 | 3 | 2.11.1 | Rewrite `setup.ps1` per `Phase_2.11.1_Setup_Modernization_Concept.md` (winget auto-install, pre-flight checks, three-tier summary) | `feat(setup): modernize setup.ps1 with auto-install and pre-flight checks` |
 | 4 | 2.11.1 | Update `master.md` Golden Path with first-run command | `docs(master): add setup.ps1 first-run Golden Path` |
 | 5 | 2.11.1 | Test modernized `setup.ps1` + run all test suites on old machine | — |
-| 6 | 2.11.2 | Commit moved concept docs | `docs(workspace): move 2.10c/2.10d concepts to Finished` |
-| 7 | 2.11.2 | Remove `spark/` from `.gitignore` | `chore(gitignore): remove spark/ (sibling layout)` |
-| 8 | 2.11.2 | Push both repos to remote | — |
+| 6 | 2.11.2 | Commit moved concept docs (already done: `2c7ea27`) | — |
+| 7 | 2.11.2 | Push both repos to remote | — |
+| — | — | **Note:** `.gitignore` `spark/` removal moved to WP 2.11.4 Step 22b (old machine would see Spark as untracked)** | — |
 | — | — | **GATE: ASUS system ready (PowerShell 7 installed minimum)** | — |
 | 9 | 2.11.3 | ASUS: Run `pwsh -ExecutionPolicy Bypass -File .\setup.ps1` (auto-installs Python, Node.js, Git; checks SSH, Long Paths) | — |
 | 10 | 2.11.3 | ASUS: Enable Long Paths if setup.ps1 flagged it (Admin registry, reboot if needed) | — |
@@ -427,6 +429,7 @@ WP 2.11.5 — Documentation & Tag
 | 22 | 2.11.4 | Update `%APPDATA%\Claude\claude_desktop_config.json`: | — |
 |    |        | — `fs-local` args: `D:\\ai` → `D:\\Lab` | |
 |    |        | — `gepetto-access` args: `D:/ai/Gepetto/...` → `D:/Lab/Gepetto/...` | |
+| 22b | 2.11.4 | Remove `spark/` from `.gitignore` (no longer needed — Spark is sibling) | `chore(gitignore): remove spark/ (sibling layout)` |
 | 23 | 2.11.4 | Run all test suites (Config 30 + Access 165 + Router 47) | — |
 | 24 | 2.11.4 | Start Workbench (expect + allow Firewall popups) | — |
 | 25 | 2.11.4 | Smoke tests (health endpoints, UI, Spark connection) | — |
