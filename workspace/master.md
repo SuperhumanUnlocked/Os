@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.6.0  
-**Date:** 2026-03-04  
+**Version:** v1.7.0  
+**Date:** 2026-03-08  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -104,30 +104,30 @@ During execution, AI may fix syntax and mechanical errors independently. **Any c
 
 | Repo | Local Path | Remote | Branch | Content |
 |------|-----------|--------|--------|---------|
-| Architecture | `D:\ai` | `origin/master` | `master` | Design docs, specs, workspace/ |
-| Gepetto (Windows Dev) | `D:\ai\Gepetto` | own repo | `master` | Access Service, Router vNext, Caddy, UI, Gateway |
-| Spark (Deployment) | `D:\ai\spark` | `gepetto-spark` | `main` | Agent, Ollama configs, shell scripts, profiles |
+| Architecture | `D:\Lab` | `origin/master` | `master` | Design docs, specs, workspace/ |
+| Gepetto (Windows Dev) | `D:\Lab\Gepetto` | own repo | `master` | Access Service, Router vNext, Caddy, UI, Gateway |
+| Spark (Deployment) | `D:\Lab\Spark` | `gepetto-spark` | `main` | Agent, Ollama configs, shell scripts, profiles |
 
-**Note:** `D:\ai\spark` is gitignored from the Architecture repo.
+**Note:** Spark is a sibling repo (`D:\Lab\Spark`), not a subfolder.
 
 ### Key Directories
 
 | Path | Purpose |
 |------|---------|
-| `D:\ai\workspace\` | Master.md, concepts, specs |
-| `D:\ai\Gepetto\services\access\` | Access Service source |
-| `D:\ai\Gepetto\services\router\` | Router vNext source |
-| `D:\ai\Gepetto\System\ui\` | Workbench UI (HTML/JS/CSS) |
-| `D:\ai\Gepetto\System\gateway\` | Gateway (complete, not yet integrated into Workbench) |
-| `D:\ai\Gepetto\tools\caddy\` | Caddy proxy + Caddyfile |
-| `D:\ai\spark\profiles\` | Shell scripts per runtime profile |
-| `D:\ai\spark\agent\` | Spark Agent (resolver, specs) |
-| `D:\ai\spark\agent\specs\` | YAML specs per profile |
+| `D:\Lab\workspace\` | Master.md, concepts, specs |
+| `D:\Lab\Gepetto\services\access\` | Access Service source |
+| `D:\Lab\Gepetto\services\router\` | Router vNext source |
+| `D:\Lab\Gepetto\System\ui\` | Workbench UI (HTML/JS/CSS) |
+| `D:\Lab\Gepetto\System\gateway\` | Gateway (complete, not yet integrated into Workbench) |
+| `D:\Lab\Gepetto\tools\caddy\` | Caddy proxy + Caddyfile |
+| `D:\Lab\Spark\profiles\` | Shell scripts per runtime profile |
+| `D:\Lab\Spark\agent\` | Spark Agent (resolver, specs) |
+| `D:\Lab\Spark\agent\specs\` | YAML specs per profile |
 
 ### Golden Path: Setup (First Run / New Machine)
 
 ```powershell
-cd D:\ai\Gepetto
+cd D:\Lab\Gepetto
 pwsh -ExecutionPolicy Bypass -File .\setup.ps1               # Bootstrap: checks tools, auto-installs via winget, creates venv
 pwsh -ExecutionPolicy Bypass -File .\setup.ps1 -CheckUpdates  # Also check for newer versions of installed tools
 ```
@@ -136,7 +136,9 @@ pwsh -ExecutionPolicy Bypass -File .\setup.ps1 -CheckUpdates  # Also check for n
 
 ```powershell
 # Recommended: Desktop shortcut → Start_Gepetto_Workbench.ps1
-cd D:\ai\Gepetto
+# Shortcut Target: powershell.exe -ExecutionPolicy Bypass -File "D:\Lab\Gepetto\Start_Gepetto_Workbench.ps1"
+# Shortcut Start in: D:\Lab\Gepetto
+cd D:\Lab\Gepetto
 .\Start_Gepetto_Workbench.ps1             # Starts Access(8100) + Router(8000) + Caddy(8080), opens browser
 .\Start_Gepetto_Workbench.ps1 -NoBrowser  # Headless
 ```
@@ -145,16 +147,16 @@ cd D:\ai\Gepetto
 
 ```powershell
 # Terminal 1: Access Service (Port 8100)
-cd D:\ai\Gepetto\services
+cd D:\Lab\Gepetto\services
 ..\venv\Scripts\python.exe -m access.adapters.http_adapter
 
 # Terminal 2: Router vNext (Port 8000)
-cd D:\ai\Gepetto
-$env:PYTHONPATH = "D:\ai"
+cd D:\Lab\Gepetto
+$env:PYTHONPATH = "D:\Lab"
 .\venv\Scripts\python.exe -m uvicorn Gepetto.services.router.service:app --host 127.0.0.1 --port 8000
 
 # Terminal 3: Caddy Proxy (Port 8080)
-cd D:\ai\Gepetto\tools\caddy
+cd D:\Lab\Gepetto\tools\caddy
 .\caddy.exe run --config Caddyfile
 ```
 
@@ -171,7 +173,7 @@ curl http://127.0.0.1:8080/router/api/health
 
 ```powershell
 # Step 1: Windows — commit & push
-cd D:\ai\spark
+cd D:\Lab\Spark
 git add <files>
 git commit --no-verify -m "description"
 git push origin main
@@ -197,7 +199,7 @@ curl http://127.0.0.1:8000/api/models | jq .
 ### Golden Path: Gepetto Repo (Windows Dev)
 
 ```powershell
-cd D:\ai\Gepetto
+cd D:\Lab\Gepetto
 git add <files>
 git commit -m "type(scope): description"
 git push origin master   # or feature branch
@@ -242,7 +244,7 @@ UI → Caddy(8080) → Router vNext(8000) → Spark Agent(spark:8000) → Contai
 
 Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `spark/agent/specs/`. Profile details change frequently with container/runtime updates.
 
-**Source of Truth for profiles:** `spark/agent/specs/*.yaml` + `spark/profiles/*.sh`  
+**Source of Truth for profiles:** `Spark/agent/specs/*.yaml` + `Spark/profiles/*.sh`  
 **Source of Truth for runtime capabilities:** Capability Store (`~/.cache/gepetto/capabilities/capability_store.json`)  
 **Source of Truth for runtime dependencies:** `Gepetto/requirements.txt` (main). Service-level requirements files are reference only.
 
@@ -288,19 +290,20 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 2.11 — Hardware Migration  
-**Status:** 🔧 In Progress — WP 2.11.1 complete, WP 2.11.2 next  
-**Concept:** `workspace/Phase_2.11_Migration_Concept.md` (v0.4.0)  
-**Setup Fragment:** `workspace/Phase_2.11.1_Setup_Modernization_Concept.md` (v0.2.0)
+**Status:** ✅ Complete — All WPs done, tagging `v2.11.0`  
+**Concept:** `workspace/Phase_2.11_Migration_Concept.md` (v0.5.0)  
+**Setup Fragment:** `workspace/Phase_2.11.1_Setup_Modernization_Concept.md` (v0.2.0)  
+**Machine:** ASUS ProArt P16 (replaced DESKTOP-ODE6QQN)
 
 ### Phase 2.11 Work Packages
 
 | # | WP | Scope | Status |
 |---|-----|-------|--------|
-| 1 | 2.11.1 | Setup Enhancement: `pydantic-settings` added, `asyncssh` removed, `setup.ps1` modernized (winget auto-install, pre-flight checks, `-CheckUpdates`, three-tier summary), test fix | ✅ Done |
-| 2 | 2.11.2 | Pre-Migration Cleanup: move concepts to Finished, remove `spark/` from `.gitignore`, push | ⬜ Next |
-| 3 | 2.11.3 | Physical Copy + System Config (ASUS: Robocopy, SSH keys, Defender, Long Paths) | ⬜ Pending (ASUS ready gate) |
-| 4 | 2.11.4 | Post-Migration Adjustments (venv rebuild, Claude Desktop MCP paths, Git config, tests) | ⬜ Pending |
-| 5 | 2.11.5 | Documentation & Tag (`master.md` paths update, `v2.11.0` tag) | ⬜ Pending |
+| 1 | 2.11.1 | Setup Enhancement: `pydantic-settings` added, `asyncssh` removed, `setup.ps1` modernized | ✅ Done |
+| 2 | 2.11.2 | Pre-Migration Cleanup: move concepts to Finished, push repos | ✅ Done |
+| 3 | 2.11.3 | Physical Copy + System Config (Robocopy, SSH keys, Defender, Long Paths) | ✅ Done |
+| 4 | 2.11.4 | Post-Migration Adjustments (venv, Git config, SSH key_path optional, tests, smoke) | ✅ Done |
+| 5 | 2.11.5 | Documentation & Tag (`master.md` paths update, `v2.11.0` tag) | ✅ Done |
 
 ### Previous Phase: 2.10 — Portability ✅
 
@@ -323,6 +326,7 @@ Sub-phases: 2.10b (Access bug fixes) ✅, 2.10c (Access stabilization) ✅, 2.10
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.11 | `v2.11.0` | 2026-03-08 | HW Migration complete. ASUS ProArt P16. Paths `D:\ai` → `D:\Lab`, Spark sibling layout, SSH key_path optional (Triangle Review), all tests green, Workbench + Spark smoke passed. |
 | 2.11.1 | — | 2026-03-04 | Setup modernization: winget auto-install, pre-flight checks, `-CheckUpdates`, dependency cleanup. Triangle Review: Claude, ChatGPT, Gemini. |
 | 2.10d | — | 2026-03-04 | MCP Adapter JIT hot-reload (Truth-Split fix). Triangle Review: Claude, ChatGPT, Gemini. |
 | 2.10c | — | 2026-03-04 | Access Service stabilization (gepetto_ui client, action mapping, reload_config, legacy endpoint removal). |
