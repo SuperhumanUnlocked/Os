@@ -141,7 +141,7 @@ check_test_deps.ps1
 Gepetto/]
 
 # Spark deployment (separate sibling repo at D:\Lab\Spark)
-# spark/ entry removed in WP 2.11.4 — no longer a subfolder
+Spark/
 Gepetto/services/access/data/*.jsonll
 Gepetto/services/access/config/*mcp*.jsonl
 Gepetto/services/access/SMOKE_TEST*.md
