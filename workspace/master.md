@@ -70,9 +70,9 @@ During execution, AI may fix syntax and mechanical errors independently. **Any c
 
 | Repo | Branch Policy | Merge Trigger |
 |------|--------------|---------------|
-| Architecture (`D:\ai`) | `feature/*` → `master` | WP complete + tests pass |
-| Gepetto (`D:\ai\Gepetto`) | `feature/*` → `master` | Phase complete + smoke tests |
-| Spark (`D:\ai\spark`) | Direct to `main` (config), `feature/*` (major) | Deploy + verify |
+| Architecture (`D:\Lab`) | `feature/*` → `master` | WP complete + tests pass |
+| Gepetto (`D:\Lab\Gepetto`) | `feature/*` → `master` | Phase complete + smoke tests |
+| Spark (`D:\Lab\Spark`) | Direct to `main` (config), `feature/*` (major) | Deploy + verify |
 
 **Branch Rule:** Complex sub-projects MUST open a feature branch. If multiple repos are affected, open a branch in each affected repo.
 
