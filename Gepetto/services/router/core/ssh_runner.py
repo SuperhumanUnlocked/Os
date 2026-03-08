@@ -110,7 +110,7 @@ class SSHRunner:
         self,
         host: str,
         user: str,
-        key_path: str,
+        key_path: Optional[str] = None,
         port: int = 22,
         timeout_sec: int = 30,
         scripts_dir: str = "/opt/gepetto/profiles",
@@ -122,14 +122,16 @@ class SSHRunner:
         Args:
             host: Remote hostname or IP
             user: SSH username
-            key_path: Path to SSH private key (required, supports ~ and %USERPROFILE%)
+            key_path: Path to SSH private key (supports ~ and %USERPROFILE%).
+                      If None or empty, SSH uses default key discovery
+                      (~/.ssh/config, agent, default key names).
             port: SSH port (default: 22)
             timeout_sec: Command timeout in seconds
             scripts_dir: Directory for scripts on remote host
             ssh_executable: Path to SSH executable (default: "ssh" from PATH)
         
         Raises:
-            SSHKeyNotFoundError: If key_path does not exist
+            SSHKeyNotFoundError: If key_path is set but does not exist
         """
         import os
         from pathlib import Path
@@ -141,18 +143,22 @@ class SSHRunner:
         self.scripts_dir = scripts_dir
         self.ssh_executable = ssh_executable
         
-        # Expand and validate key path
-        expanded_key = os.path.expandvars(os.path.expanduser(key_path))
-        self.key_path = Path(expanded_key).resolve()
+        # Expand and validate key path (only if explicitly provided)
+        if key_path and key_path.strip():
+            expanded_key = os.path.expandvars(os.path.expanduser(key_path))
+            self.key_path = Path(expanded_key).resolve()
+            
+            if not self.key_path.exists():
+                raise SSHKeyNotFoundError(f"SSH key not found: {self.key_path}")
+            if not self.key_path.is_file():
+                raise SSHKeyNotFoundError(f"SSH key is not a file: {self.key_path}")
+        else:
+            self.key_path = None
         
-        if not self.key_path.exists():
-            raise SSHKeyNotFoundError(f"SSH key not found: {self.key_path}")
-        if not self.key_path.is_file():
-            raise SSHKeyNotFoundError(f"SSH key is not a file: {self.key_path}")
-        
+        key_info = f"key={self.key_path}" if self.key_path else "key=<ssh-default>"
         logger.info(
             f"SSHRunner initialized: {self.user}@{self.host}:{self.port}, "
-            f"key={self.key_path}, scripts_dir={self.scripts_dir}"
+            f"{key_info}, scripts_dir={self.scripts_dir}"
         )
     
     def _build_ssh_command(self, remote_command: str) -> list[str]:
@@ -165,10 +171,14 @@ class SSHRunner:
         Returns:
             List of command arguments for subprocess
         """
-        cmd = [
-            self.ssh_executable,
-            "-i", str(self.key_path),        # Explicit key (no guessing)
-            "-o", "IdentitiesOnly=yes",      # Only use specified key
+        cmd = [self.ssh_executable]
+        
+        # Explicit key only if configured; otherwise SSH default discovery
+        if self.key_path:
+            cmd += ["-i", str(self.key_path)]
+            cmd += ["-o", "IdentitiesOnly=yes"]  # Only use specified key
+        
+        cmd += [
             "-o", "BatchMode=yes",           # No interactive prompts
             "-o", "ConnectTimeout=10",       # Connection timeout
             "-o", "StrictHostKeyChecking=accept-new",  # Accept new hosts, reject changed

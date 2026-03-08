@@ -84,9 +84,9 @@ def _expand_paths_in_config(config_dict: dict) -> dict:
     """
     if "spark" in config_dict and "ssh" in config_dict["spark"]:
         ssh = config_dict["spark"]["ssh"]
-        if "key_path" in ssh:
+        if "key_path" in ssh and ssh["key_path"]:
             ssh["key_path"] = expand_path(ssh["key_path"])
-        if "known_hosts_path" in ssh:
+        if "known_hosts_path" in ssh and ssh["known_hosts_path"]:
             ssh["known_hosts_path"] = expand_path(ssh["known_hosts_path"])
     return config_dict
 

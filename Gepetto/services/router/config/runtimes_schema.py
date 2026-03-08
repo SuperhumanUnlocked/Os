@@ -63,7 +63,7 @@ class SSHConfig(BaseModel):
     user: str = Field(..., description="SSH username")
     port: int = Field(default=22, description="SSH port")
     timeout_sec: int = Field(default=30, description="Connection timeout")
-    key_path: str = Field(..., description="Path to SSH private key (supports %USERPROFILE%, ~)")
+    key_path: Optional[str] = Field(default=None, description="Path to SSH private key (supports %USERPROFILE%, ~). If None/empty, SSH uses default key discovery.")
     known_hosts_path: str = Field(..., description="Path to known_hosts file")
     strict_host_key_checking: bool = Field(default=True, description="Verify host keys")
 
