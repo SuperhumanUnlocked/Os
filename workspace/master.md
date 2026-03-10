@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.7.0  
-**Date:** 2026-03-08  
+**Version:** v1.8.0  
+**Date:** 2026-03-10  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -28,6 +28,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 **Gepetto OS** is a distributed AI ecosystem running on NVIDIA DGX Spark (ARM64, 128GB unified memory) with Windows development coordination.
 
 **Components:** Worker Bees (local LLM instances), Queens (cloud AIs: ChatGPT, Claude), CORDIS (knowledge base), Gateway (auth/governance), Access Service (filesystem governance), Router vNext (LLM routing), UI (Gepetto Workbench).
+
+**Target Architecture:** See `workspace/Target_Architecture.md` (v1.0) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
 
 **Goal:** Autonomous, self-improving, locally anchored intelligences with controlled access to external models.
 
@@ -231,6 +233,11 @@ git push origin master   # or feature branch
 | Spark Agent | Spark (192.168.50.151) | 8000 | `/health` |
 | Ollama | Spark | 11434 | `/api/tags` |
 
+### Target Architecture Reference
+
+**Document:** `workspace/Target_Architecture.md` (v1.0)  
+**Rule:** Read Target Architecture ONLY at final concept validation (Quality Gate). Do NOT read during concept development — focus on functionality first, validate structure last. This saves tokens and keeps development focused.
+
 ### Request Flow
 
 ```
@@ -341,7 +348,7 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
+| Phase 2.20 Target Architecture Implementation | High | Gateway + CORDIS + WorkerBee integration per Target Architecture v1.0. Concept pending. |
 | MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss, 2. Host nötig, oder Writes konsistenten State brauchen. Spec in 2.10d Concept Abschnitt 6. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
 | Phase 3 Epoptis (Observability) | — | Future |
-| Gateway + CORDIS Workbench Integration | — | Future |
