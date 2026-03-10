@@ -306,15 +306,19 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 Reorganize the active Workbench (Access Service, Router, UI, Caddy, Config) into the Target Architecture directory structure. No new services, no new ports, no new APIs.
 
+**Concept:** `workspace/Phase_2.20_Structural_Realignment.md` (v0.6.0)
+**Branch:** `feature/2.20-target-structure` off `master`
+**Key decisions closed:** `file_service` (underscore, not hyphen), integration tests → `tests/integration/`, shared HTTP modules stay in `EC/file_service/adapters/`
+
 | # | WP | Scope | Status |
 |---|-----|-------|--------|
-| 1 | 2.20.1 | Create directory skeleton (`ec/`, `nervous/`, `_legacy/`) | ⬜ Pending |
+| 1 | 2.20.1 | Create directory skeleton (`EC/`, `M2/`, `MK/`, `_legacy/`, `tests/integration/`) | ⬜ Pending |
 | 2 | 2.20.2 | Move legacy modules to `_legacy/` | ⬜ Pending |
-| 3 | 2.20.3 | Move UI → `ec/s3_ui/` | ⬜ Pending |
-| 4 | 2.20.4 | Move Caddy → `ec/s4_proxy/`, update scripts | ⬜ Pending |
-| 5 | 2.20.5 | Move Router → `ec/s2_router/`, fix imports | ⬜ Pending |
+| 3 | 2.20.3 | Move UI → `EC/ui/` | ⬜ Pending |
+| 4 | 2.20.4 | Move Caddy → `EC/caddy/`, update scripts | ⬜ Pending |
+| 5 | 2.20.5 | Move Router → `EC/router/`, fix imports | ⬜ Pending |
 | 6 | 2.20.6 | Create MK, move policy configs | ⬜ Pending |
-| 7 | 2.20.7 | Decompose Access → `ec/s1_fileservice/` + `nervous/m2/` | ⬜ Pending |
+| 7 | 2.20.7 | Decompose Access → `EC/file_service/` + `M2/` | ⬜ Pending |
 | 8 | 2.20.8 | Fix imports, scripts, configs | ⬜ Pending |
 | 9 | 2.20.9 | Full test suite + smoke + MCP | ⬜ Pending |
 | 10 | 2.20.10 | Update docs, tag `v2.20.0` | ⬜ Pending |

@@ -1,10 +1,10 @@
 # Phase 2.20 — Structural Realignment to Target Architecture
 
-**Version:** v0.5.0
+**Version:** v0.6.0
 **Date:** 2026-03-10
 **Author:** Claude (Concept) + ChatGPT (Architecture Review) + Gemini (Architecture Review)
 **Review 1:** ChatGPT — ✅ incorporated
-**Review 2:** Mirko — pending
+**Review 2:** Mirko — ✅ incorporated (v0.6.0: Q4, Q7 closed, integration test path fixed)
 **Implementation:** Claude (code) + Mirko (commits)
 **Testing:** Mirko (production testing)
 **Architecture Reference:** `D:\Lab\workspace\Target_Architecture.md` v1.0 (APPROVED)
@@ -120,14 +120,14 @@ Gepetto/
 │   └── README.md
 │
 ├── EC/                                 # Tier 2 — The Executive Hand
-│   ├── file-service/                   # S1 — File I/O (extracted from access/)
+│   ├── file_service/                   # S1 — File I/O (extracted from access/)
 │   │   ├── file_ops.py
 │   │   ├── write_executor.py
 │   │   ├── adapters/
 │   │   │   ├── http_adapter.py         # Main FastAPI app (one port, imports M2 routes)
 │   │   │   ├── http_endpoints_fileops.py
-│   │   │   ├── http_common.py
-│   │   │   ├── http_deps.py
+│   │   │   ├── http_common.py          # Shared — hosted by app layer (Decision #8)
+│   │   │   ├── http_deps.py            # Shared — hosted by app layer (Decision #8)
 │   │   │   └── mcp_adapter.py
 │   │   ├── config/
 │   │   │   └── claude_desktop_mcp.json
@@ -154,6 +154,9 @@ Gepetto/
 │       ├── Caddyfile
 │       └── caddy.exe
 │
+├── tests/                              # Cross-domain test location
+│   └── integration/                    # Tests spanning S1+M2 and other domains
+│
 ├── _legacy/                            # Parked legacy — NOT a Python package
 │   ├── gateway/                        #   No __init__.py
 │   ├── cordis/                         #   pytest-excluded
@@ -167,7 +170,11 @@ Gepetto/
 └── __init__.py
 ```
 
-**Naming rule (from Target Architecture §3):** Main modules keep their proper name casing (M2, MK, EC). All subdirectories below are lowercase. No intermediate grouping directories (`nervous/`, `ec/` wrapper removed).
+**Naming rules:**
+- Main modules keep their proper name casing (M2, MK, EC).
+- All subdirectories below are lowercase.
+- No intermediate grouping directories (`nervous/`, `ec/` wrapper removed).
+- **`file_service` uses underscore** (Decision #9): Python package name = directory name. No hyphen, no alias layer. Python/package clarity over visual purity.
 
 ### 3.2 Approach
 
@@ -186,45 +193,47 @@ The existing code continues to work. We don't redesign M² as a service, we don'
 | # | Decision | Rationale |
 |---|----------|-----------|
 | 1 | Flat top-level domains: `M2/`, `MK/`, `EC/` | Per Target Architecture §3. No intermediate `nervous/` or `ec/` wrapper. Domains are first-class. |
-| 2 | EC services use lowercase: `file-service/`, `router/`, `ui/`, `caddy/` | Per Target Architecture §3 naming rule. |
+| 2 | EC services use lowercase: `file_service/`, `router/`, `ui/`, `caddy/` | Per Target Architecture §3 naming rule. |
 | 3 | Config stays at `Gepetto/config/` | **Documented exception.** Config is cross-cutting — serves all domains. Architecturally S6/EC, but moving it would create ugly import paths everywhere for no functional gain. |
 | 4 | `_legacy/` under `Gepetto/` | Same repo, same Git history, same commits. No `__init__.py`, no Python package. Pytest-excluded. Underscore prefix sorts it visually last. Deleted entirely after Phase 2.22. |
 | 5 | `M2/` with four subsystem subdirectories | Matches Target Architecture §2a (Identity, Flow, Policy, Boundary). Physical structure ready for future M² service. |
-| 6 | One FastAPI app, one port (8100) | No service split in 2.20. HTTP adapter stays in EC/file-service, imports M2 routes. Same external surface. |
-| 7 | `access_service.py` decomposition strategy | **Open decision point.** Whether this becomes a thin Composition Root delegating to S1+M², or gets split into separate service modules, will be decided during implementation when the code has been analyzed. Both options remain valid. |
-| 8 | `_legacy/` has no `__init__.py` | Prevents accidental imports, pytest discovery, and any coupling to active code. |
-| 9 | `file-service/` uses hyphen (not underscore) | Per Target Architecture §3. Note: Python imports cannot use hyphens — package name must use underscore (`file_service`) or an `__init__.py` alias. Resolve during implementation. |
+| 6 | One FastAPI app, one port (8100) | No service split in 2.20. HTTP adapter stays in EC/file_service, imports M2 routes. Same external surface. |
+| 7 | `access_service.py` decomposition strategy | **Open decision point.** Default bias: thin Composition Root. Whether this becomes a thin Composition Root delegating to S1+M², or gets split into separate service modules, will be decided during WP 7 implementation when the code has been analyzed. |
+| 8 | `http_common.py` and `http_deps.py` stay in `EC/file_service/adapters/` | Shared HTTP infrastructure, hosted by the app layer. No separate shared location needed in 2.20. |
+| 9 | **`file_service` uses underscore** (not hyphen) | ✅ **CLOSED.** Target Architecture says `file-service/` but Python cannot import hyphens. Directory name = Python package name = `file_service`. No alias, no workaround. Python/package clarity over visual purity. |
+| 10 | `_legacy/` has no `__init__.py` | Prevents accidental imports, pytest discovery, and any coupling to active code. |
+| 11 | **Integration tests go to `Gepetto/tests/integration/`** | ✅ **CLOSED.** Cross-domain tests (spanning S1+M2) must not live under a single domain directory. Top-level `tests/integration/` is the architecturally honest location. |
 
 ---
 
 ## 4. Review Questions
 
-| # | Topic | Question |
-|---|-------|----------|
-| 1 | `access_service.py` | Composition Root vs. full split — deferred to implementation. Any constraints Mirko wants to set now? |
-| 2 | HTTP adapter shared modules | `http_common.py` and `http_deps.py` serve both S1 and M² endpoints. Keep in EC/file-service (since it hosts the app) or create shared location? |
-| 3 | `service.yaml` | Does this need splitting (service config → EC/file-service, policy parts → MK) or does the whole file move to one place? |
-| 4 | Integration tests | Tests like `test_integration.py`, `test_http_integration.py` span S1+M². Separate `tests/integration/` directory or keep with EC/file-service? |
-| 5 | `.env.local` and `runtime.local.json` | These reference paths. Need audit — which values change? |
-| 6 | Fact sheets | Update existing fact sheets to reflect new paths, or create new ones per domain? |
-| 7 | Hyphen vs underscore | Target Architecture says `file-service/` but Python can't import hyphens. Use `file_service/` as package name? Or keep hyphen for dir and handle import aliasing? |
+| # | Topic | Question | Status |
+|---|-------|----------|--------|
+| 1 | `access_service.py` | Composition Root vs. full split — deferred to WP 7 implementation. Default bias: thin Composition Root. | ⏳ Open (WP 7) |
+| 2 | HTTP adapter shared modules | Keep in EC/file_service (since it hosts the app) or create shared location? | ✅ Closed: stay in EC/file_service/adapters/ (Decision #8) |
+| 3 | `service.yaml` | Does this need splitting (service config → EC/file_service, policy parts → MK) or does the whole file move to one place? Analyze line-by-line during WP 7. | ⏳ Open (WP 7) |
+| 4 | Integration tests | Tests like `test_integration.py`, `test_http_integration.py` span S1+M². Where do they go? | ✅ Closed: `Gepetto/tests/integration/` (Decision #11) |
+| 5 | `.env.local` and `runtime.local.json` | These reference paths. Need audit — which values change? | ⏳ Open (WP 8) |
+| 6 | Fact sheets | Update existing fact sheets to reflect new paths, or create new ones per domain? | ⏳ Open (WP 10) |
+| 7 | Hyphen vs underscore | Target Architecture says `file-service/` but Python can't import hyphens. Use `file_service/` as package name? | ✅ Closed: `file_service` everywhere (Decision #9) |
 
 ---
 
 ## 5. Affected Files — Move Map
 
-### 5.1 Access Service → EC/file-service + M2 + MK
+### 5.1 Access Service → EC/file_service + M2 + MK
 
 | Current Path | Target Path | Domain |
 |-------------|-------------|--------|
-| `services/access/file_ops.py` | `EC/file-service/file_ops.py` | S1 |
-| `services/access/write_executor.py` | `EC/file-service/write_executor.py` | S1 |
-| `services/access/adapters/http_adapter.py` | `EC/file-service/adapters/http_adapter.py` | S1 (main app) |
-| `services/access/adapters/http_endpoints_fileops.py` | `EC/file-service/adapters/http_endpoints_fileops.py` | S1 |
-| `services/access/adapters/http_common.py` | `EC/file-service/adapters/http_common.py` | S1 (shared — see Q2) |
-| `services/access/adapters/http_deps.py` | `EC/file-service/adapters/http_deps.py` | S1 (shared — see Q2) |
-| `services/access/adapters/mcp_adapter.py` | `EC/file-service/adapters/mcp_adapter.py` | S1 |
-| `services/access/config/claude_desktop_mcp.*` | `EC/file-service/config/` | S1 |
+| `services/access/file_ops.py` | `EC/file_service/file_ops.py` | S1 |
+| `services/access/write_executor.py` | `EC/file_service/write_executor.py` | S1 |
+| `services/access/adapters/http_adapter.py` | `EC/file_service/adapters/http_adapter.py` | S1 (main app) |
+| `services/access/adapters/http_endpoints_fileops.py` | `EC/file_service/adapters/http_endpoints_fileops.py` | S1 |
+| `services/access/adapters/http_common.py` | `EC/file_service/adapters/http_common.py` | S1 (shared — Decision #8) |
+| `services/access/adapters/http_deps.py` | `EC/file_service/adapters/http_deps.py` | S1 (shared — Decision #8) |
+| `services/access/adapters/mcp_adapter.py` | `EC/file_service/adapters/mcp_adapter.py` | S1 |
+| `services/access/config/claude_desktop_mcp.*` | `EC/file_service/config/` | S1 |
 | `services/access/access_service.py` | **Decision deferred** (see §3.3 #7) | S1 + M2 |
 | `services/access/session_manager.py` | `M2/identity/session_manager.py` | M² |
 | `services/access/stores/*` | `M2/identity/stores/*` | M² |
@@ -276,10 +285,10 @@ Update Start script paths.
 
 | Current Test | Target Path | Domain |
 |-------------|-------------|--------|
-| `access/tests/test_file_ops.py` | `EC/file-service/tests/` | S1 |
-| `access/tests/test_write_executor.py` | `EC/file-service/tests/` | S1 |
-| `access/tests/test_http_adapter.py` | `EC/file-service/tests/` | S1 |
-| `access/tests/test_mcp_adapter.py` | `EC/file-service/tests/` | S1 |
+| `access/tests/test_file_ops.py` | `EC/file_service/tests/` | S1 |
+| `access/tests/test_write_executor.py` | `EC/file_service/tests/` | S1 |
+| `access/tests/test_http_adapter.py` | `EC/file_service/tests/` | S1 |
+| `access/tests/test_mcp_adapter.py` | `EC/file_service/tests/` | S1 |
 | `access/tests/test_session_manager.py` | `M2/identity/tests/` | M² |
 | `access/tests/test_session_request_store.py` | `M2/identity/tests/` | M² |
 | `access/tests/test_policy_engine.py` | `M2/policy/tests/` | M² |
@@ -288,9 +297,9 @@ Update Start script paths.
 | `access/tests/test_root_enforcement.py` | `M2/boundary/tests/` | M² |
 | `access/tests/test_workspace_management.py` | `M2/boundary/tests/` | M² |
 | `access/tests/test_admin_cli.py` | `M2/tests/` | M² |
-| `access/tests/test_access_gate.py` | TBD — integration test | Cross-domain |
-| `access/tests/test_http_integration.py` | TBD — integration test (see Q4) | Cross-domain |
-| `access/tests/test_integration.py` | TBD — integration test (see Q4) | Cross-domain |
+| `access/tests/test_access_gate.py` | `tests/integration/` | Cross-domain |
+| `access/tests/test_http_integration.py` | `tests/integration/` | Cross-domain |
+| `access/tests/test_integration.py` | `tests/integration/` | Cross-domain |
 | `router/tests/*` | `EC/router/tests/*` | S2 |
 | `config/tests/*` | `config/tests/*` | S6 (stays) |
 
@@ -301,13 +310,13 @@ Update Start script paths.
 ### Sequenced to Minimize Breakage
 
 ```
-Step 1:  Create directory skeleton (EC/, M2/, MK/, _legacy/)
+Step 1:  Create directory skeleton (EC/, M2/, MK/, _legacy/, tests/integration/)
 Step 2:  Move legacy modules to _legacy/ (zero risk — not active)
 Step 3:  Move UI → EC/ui/ (static files, lowest import risk)
 Step 4:  Move Caddy → EC/caddy/, update Start script
 Step 5:  Move Router → EC/router/, fix imports
 Step 6:  Create MK structure, move policy configs
-Step 7:  Split Access Service → EC/file-service/ + M2/ + fix imports
+Step 7:  Split Access Service → EC/file_service/ + M2/ + fix imports
          (THE HARD STEP — access_service.py strategy decided here)
 Step 8:  Fix all remaining imports, update scripts, update Caddyfile
 Step 9:  Run all tests, smoke test, MCP test
@@ -319,14 +328,13 @@ Step 11: Tag v2.20.0
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| Access Service decomposition breaks orchestration | Service doesn't start | Feature branch. Decide Composition Root vs. Split when code is analyzed. |
+| Access Service decomposition breaks orchestration | Service doesn't start | Feature branch. Default: thin Composition Root. Decide when code is analyzed. |
 | Import path changes break 182 Access tests | Tests red | Batch fix with search-replace. Run pytest after each module move. |
 | MCP adapter path changes break Claude Desktop | Claude loses file access | Update `claude_desktop_mcp.json`. Test immediately after move. |
 | Start script path changes | Workbench doesn't start | Update `Start_Gepetto_Workbench.ps1`. Smoke test after. |
 | Caddy route changes | UI/API unreachable | Update Caddyfile. Health check after move. |
 | Python package resolution | Import errors | Ensure all `__init__.py` files in EC/, M2/, subdirs. Test imports explicitly. |
 | Path references in YAML/JSON configs | Silent failures | Audit `.env.local`, `runtime.local.json`, `service.yaml`, Caddyfile before final test. |
-| Hyphen in `file-service/` breaks Python imports | Cannot `from Gepetto.EC.file-service` | Resolve: use `file_service` as Python package name or alias. See Q7. |
 
 ### Fallback
 
@@ -347,7 +355,7 @@ If the Access Service decomposition (Step 7) proves too risky mid-flight:
 | 4 | Move Caddy → `EC/caddy/`, update scripts | `refactor(proxy): move to EC/caddy` | Low |
 | 5 | Move Router → `EC/router/`, fix imports | `refactor(router): move to EC/router` | Medium |
 | 6 | Create MK, move policy configs | `refactor(mk): establish MK with policy configs` | Low |
-| 7 | Decompose Access → EC/file-service + M2, move files, fix imports | `refactor(access): decompose into EC/file-service + M2` | **High** |
+| 7 | Decompose Access → EC/file_service + M2, move files, fix imports | `refactor(access): decompose into EC/file_service + M2` | **High** |
 | 8 | Fix remaining imports, scripts, configs | `fix(imports): update all paths for target structure` | Medium |
 | 9 | Full test suite + smoke + MCP | — (verification, no commit) | — |
 | 10 | Update docs, fact sheets, master.md | `docs(structure): update for target architecture realignment` | Low |
@@ -365,12 +373,13 @@ If the Access Service decomposition (Step 7) proves too risky mid-flight:
 | 2 | M2 tests pass | All governance tests green | ⬜ |
 | 3 | S2 tests pass | 47/47 | ⬜ |
 | 4 | S6 tests pass | 30/30 | ⬜ |
-| 5 | `Start_Gepetto_Workbench.ps1` | Access(8100) + Router(8000) + Caddy(8080) start | ⬜ |
-| 6 | Health endpoints | 8100, 8000, 8080 all return 200 | ⬜ |
-| 7 | UI loads | `http://127.0.0.1:8080/` renders Workbench | ⬜ |
-| 8 | MCP: `access_list` | Claude Desktop gets file list | ⬜ |
-| 9 | MCP: read/write cycle | Read + write + approve works | ⬜ |
-| 10 | `smoke_test.ps1` | All checks pass | ⬜ |
+| 5 | Integration tests pass | All cross-domain tests green | ⬜ |
+| 6 | `Start_Gepetto_Workbench.ps1` | Access(8100) + Router(8000) + Caddy(8080) start | ⬜ |
+| 7 | Health endpoints | 8100, 8000, 8080 all return 200 | ⬜ |
+| 8 | UI loads | `http://127.0.0.1:8080/` renders Workbench | ⬜ |
+| 9 | MCP: `access_list` | Claude Desktop gets file list | ⬜ |
+| 10 | MCP: read/write cycle | Read + write + approve works | ⬜ |
+| 11 | `smoke_test.ps1` | All checks pass | ⬜ |
 
 ### §16 Quality Gate
 
@@ -390,7 +399,7 @@ If the Access Service decomposition (Step 7) proves too risky mid-flight:
 **This Concept:** `D:\Lab\workspace\Phase_2.20_Structural_Realignment.md`
 **Master:** `D:\Lab\workspace\master.md`
 
-**The critical file:** `services/access/access_service.py` — the central orchestrator. Read before attempting WP 7. Decomposition strategy (Composition Root vs. Split) decided during implementation.
+**The critical file:** `services/access/access_service.py` — the central orchestrator. Read before attempting WP 7. Decomposition strategy (Composition Root vs. Split) decided during implementation. Default bias: thin Composition Root.
 
 **Import pattern after move:**
 ```python
@@ -400,7 +409,7 @@ from Gepetto.services.access.policy_engine import PolicyEngine
 from Gepetto.config.loader import load_config
 
 # After
-from Gepetto.EC.file_service.file_ops import FileOps  # Note: package name TBD (see Q7)
+from Gepetto.EC.file_service.file_ops import FileOps
 from Gepetto.M2.policy.policy_engine import PolicyEngine
 from Gepetto.config.loader import load_config  # unchanged — S6 stays
 ```
@@ -421,7 +430,7 @@ from Gepetto.config.loader import load_config  # unchanged — S6 stays
 | 1 | `System/` empty after moves | `Gepetto/System/` | Remove empty dir |
 | 2 | `services/` empty after moves | `Gepetto/services/` | Remove empty dir |
 | 3 | `tools/` empty after Caddy move | `Gepetto/tools/` | Remove empty dir |
-| 4 | `tests/` empty after legacy move | `Gepetto/tests/` | Remove if empty |
+| 4 | `tests/` repurposed | `Gepetto/tests/` | Now hosts `integration/` |
 | 5 | `SMOKE_TEST_*.md` in access/ | Various | Evaluate: move or delete |
 | 6 | `ACCESS_README.md`, `ACCESS-4-IMPLEMENTATION-SUMMARY.md` | `services/access/` | Archive relevant, delete rest |
 
@@ -436,5 +445,8 @@ from Gepetto.config.loader import load_config  # unchanged — S6 stays
 | 3 | 2026-03-10 | `_legacy/` for old modules, not deletion | Keeps code for Phase 2.21 analysis. Deleted after 2.22. |
 | 4 | 2026-03-10 | Feature branch for entire restructuring | Allows rollback if something breaks. |
 | 5 | 2026-03-10 | Config stays at `Gepetto/config/` | Cross-cutting. Moving creates ugly imports for no gain. Documented exception. |
-| 6 | 2026-03-10 | `access_service.py` strategy deferred to implementation | Need code analysis before deciding Composition Root vs. Split. |
+| 6 | 2026-03-10 | `access_service.py` strategy deferred to implementation | Need code analysis before deciding Composition Root vs. Split. Default bias: thin Composition Root. |
 | 7 | 2026-03-10 | Flat top-level domains per Target Architecture §3 | No `nervous/` or `ec/` wrapper directories. `M2/`, `MK/`, `EC/` directly on top-level. |
+| 8 | 2026-03-10 | `http_common.py` and `http_deps.py` stay in `EC/file_service/adapters/` | Shared HTTP infra, hosted by app layer. No separate shared location needed. |
+| 9 | 2026-03-10 | `file_service` with underscore (not hyphen) | Python cannot import hyphens. Directory = package name. No alias layer. |
+| 10 | 2026-03-10 | Integration tests → `Gepetto/tests/integration/` | Cross-domain tests must not live under a single domain directory. |
