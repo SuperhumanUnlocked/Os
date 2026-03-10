@@ -237,7 +237,7 @@ if __name__ == "__main__":
     
     config = get_config()
     uvicorn.run(
-        "Gepetto.services.router.service:app",
+        "Gepetto.EC.router.service:app",
         host=config.runtime.host,
         port=config.runtime.port,
         reload=True,
