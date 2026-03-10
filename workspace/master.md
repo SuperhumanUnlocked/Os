@@ -312,13 +312,13 @@ Reorganize the active Workbench (Access Service, Router, UI, Caddy, Config) into
 
 | # | WP | Scope | Status |
 |---|-----|-------|--------|
-| 1 | 2.20.1 | Create directory skeleton (`EC/`, `M2/`, `MK/`, `_legacy/`, `tests/integration/`) | ⬜ Pending |
-| 2 | 2.20.2 | Move legacy modules to `_legacy/` | ⬜ Pending |
-| 3 | 2.20.3 | Move UI → `EC/ui/` | ⬜ Pending |
-| 4 | 2.20.4 | Move Caddy → `EC/caddy/`, update scripts | ⬜ Pending |
-| 5 | 2.20.5 | Move Router → `EC/router/`, fix imports | ⬜ Pending |
-| 6 | 2.20.6 | Create MK, move policy configs | ⬜ Pending |
-| 7 | 2.20.7 | Decompose Access → `EC/file_service/` + `M2/` | ⬜ Pending |
+| 1 | 2.20.1 | Create directory skeleton (`EC/`, `M2/`, `MK/`, `_legacy/`, `tests/integration/`) | ✅ Done |
+| 2 | 2.20.2 | Move legacy modules to `_legacy/` | ✅ Done |
+| 3 | 2.20.3 | Move UI → `EC/ui/` | ✅ Done |
+| 4 | 2.20.4 | Move Caddy → `EC/caddy/`, update scripts | ✅ Done |
+| 5 | 2.20.5 | Move Router → `EC/router/`, fix imports | ✅ Done |
+| 6 | 2.20.6 | Create MK, move policy configs (absorbed into WP7) | ⬜ Pending |
+| 7 | 2.20.7 | Decompose Access → `EC/file_service/` + `M2/` + `MK/policies/` | ⬜ Pending |
 | 8 | 2.20.8 | Fix imports, scripts, configs | ⬜ Pending |
 | 9 | 2.20.9 | Full test suite + smoke + MCP | ⬜ Pending |
 | 10 | 2.20.10 | Update docs, tag `v2.20.0` | ⬜ Pending |
