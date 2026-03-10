@@ -358,7 +358,7 @@ function Start-ServicesLegacy {
     Start-GepettoProcessLegacy `
         -Name "Router Service" `
         -FilePath $VenvPython `
-        -ArgumentList @("-m", "uvicorn", "Gepetto.services.router.service:app", "--host", $RouterHost, "--port", $RouterPort) `
+        -ArgumentList @("-m", "uvicorn", "Gepetto.EC.router.service:app", "--host", $RouterHost, "--port", $RouterPort) `
         -WorkingDirectory $Root | Out-Null
     
     Start-GepettoProcessLegacy `
@@ -455,7 +455,7 @@ function Start-ServicesWindowsTerminal {
     $routerScript = New-ServiceScript `
         -Name "Router Service" `
         -FilePath $VenvPython `
-        -ArgumentList @("-m", "uvicorn", "Gepetto.services.router.service:app", "--host", $RouterHost, "--port", $RouterPort) `
+        -ArgumentList @("-m", "uvicorn", "Gepetto.EC.router.service:app", "--host", $RouterHost, "--port", $RouterPort) `
         -WorkingDirectory $Root
     
     $caddyScript = New-ServiceScript `
