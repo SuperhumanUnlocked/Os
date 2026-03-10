@@ -28,14 +28,14 @@ EC       — executes                 (The Hand)
 
 ## 2. Tier 1 — Nervous System (Intelligence Layers)
 
-| # | Domain | Core Question | Primary Responsibility |
-|---|--------|---------------|------------------------|
-| N1 | **CORDIS** | "Is this knowledge true?" | Epistemic truth, evidence, knowledge lifecycle |
-| N2 | **M²** | "Who may do what right now?" | Flow orchestration + policy enforcement |
-| N3 | **MK** | "What should we do?" | Governance authority, ethics, immunity, stewardship |
-| N4 | **E³** | "How do we do it best?" | Operative self-improvement, service evolution |
-| N5 | **Epoptis** | "What is happening?" | Observation, telemetry, traceability |
-| N6 | **Kalliope** | "How do we relate and speak across difference?" | Relational intelligence, social memory, diplomatic voice |
+| # | Domain | Full Name | Core Question | Primary Responsibility |
+|---|--------|-----------|---------------|------------------------|
+| N1 | **CORDIS** | COherent Relational Dialectical Integrated System | "Is this knowledge true?" | Epistemic truth, evidence, knowledge lifecycle |
+| N2 | **M²** | Mesítēs Membrane | "Who may do what right now?" | Flow orchestration + policy enforcement |
+| N3 | **MK** | Ὁ Μελισσοκόμος — Melissokómos | "What should we do?" | Governance authority, ethics, immunity, stewardship |
+| N4 | **E³** | Energo Eudaimonia Engine | "How do we do it best?" | Operative self-improvement, service evolution |
+| N5 | **Epoptis** | Ὁ Ἐπόπτης — Epóptis — The Observer | "What is happening?" | Observation, telemetry, traceability |
+| N6 | **Kalliope** | Καλλιόπη — Kalliopē | "How do we relate and speak across difference?" | Relational intelligence, social memory, diplomatic voice |
 
 ### §2a — M² Internal Structure
 
@@ -117,9 +117,31 @@ E³ does not own EC. E³ works *on* EC — like a trainer works on an athlete:
 
 ---
 
-## 3. Tier 2 — EC (Ergon Cheir) — The Executive Hand
+## 3. Tier 2 — EC (Ἔργον Χείρ — Ergon Cheir) — The Executive Hand
 
 **EC is the operative execution layer.** All Tier-2 services live under EC as the executing body of Gepetto.
+
+### Target Directory Structure
+
+```
+Gepetto/
+├── CORDIS/          # N1 — Epistemics
+├── M2/              # N2 — Orchestration & Enforcement
+├── MK/              # N3 — Governance & Stewardship
+├── E3/              # N4 — Operative Improvement
+├── Epoptis/         # N5 — Observation
+├── Kalliope/        # N6 — Relational Intelligence
+├── EC/              # Tier 2 — The Executive Hand
+│   ├── file-service/
+│   ├── router/
+│   ├── ui/
+│   ├── workerbee/
+│   ├── crawler/
+│   └── caddy/
+└── config/          # Shared infrastructure substrate
+```
+
+**Naming rule:** Main modules keep their proper name casing (CORDIS, M2, MK, E3, Epoptis, Kalliope, EC). All subdirectories below are lowercase. No intermediate grouping directories.
 
 | # | Service | Primary Responsibility | Domain Affinity |
 |---|---------|----------------------|-----------------|
