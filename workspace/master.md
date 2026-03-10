@@ -298,7 +298,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Current Phase:** 2.20 — Structural Realignment to Target Architecture  
 **Status:** 📋 Concept approved, implementation pending  
-**Concept:** `workspace/Phase_2.20_Structural_Realignment.md` (v0.4.0)  
+**Concept:** `workspace/Phase_2.20_Structural_Realignment.md` (v0.5.0)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16
 
