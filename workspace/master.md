@@ -296,49 +296,52 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 2.11 — Hardware Migration  
-**Status:** ✅ Complete — All WPs done, tagging `v2.11.0`  
-**Concept:** `workspace/Phase_2.11_Migration_Concept.md` (v0.5.0)  
-**Setup Fragment:** `workspace/Phase_2.11.1_Setup_Modernization_Concept.md` (v0.2.0)  
-**Machine:** ASUS ProArt P16 (replaced DESKTOP-ODE6QQN)
+**Current Phase:** 2.20 — Structural Realignment to Target Architecture  
+**Status:** 📋 Concept approved, implementation pending  
+**Concept:** `workspace/Phase_2.20_Structural_Realignment.md` (v0.4.0)  
+**Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
+**Machine:** ASUS ProArt P16
 
-### Phase 2.11 Work Packages
+### Phase 2.20 — Structural Realignment
+
+Reorganize the active Workbench (Access Service, Router, UI, Caddy, Config) into the Target Architecture directory structure. No new services, no new ports, no new APIs.
 
 | # | WP | Scope | Status |
 |---|-----|-------|--------|
-| 1 | 2.11.1 | Setup Enhancement: `pydantic-settings` added, `asyncssh` removed, `setup.ps1` modernized | ✅ Done |
-| 2 | 2.11.2 | Pre-Migration Cleanup: move concepts to Finished, push repos | ✅ Done |
-| 3 | 2.11.3 | Physical Copy + System Config (Robocopy, SSH keys, Defender, Long Paths) | ✅ Done |
-| 4 | 2.11.4 | Post-Migration Adjustments (venv, Git config, SSH key_path optional, tests, smoke) | ✅ Done |
-| 5 | 2.11.5 | Documentation & Tag (`master.md` paths update, `v2.11.0` tag) | ✅ Done |
+| 1 | 2.20.1 | Create directory skeleton (`ec/`, `nervous/`, `_legacy/`) | ⬜ Pending |
+| 2 | 2.20.2 | Move legacy modules to `_legacy/` | ⬜ Pending |
+| 3 | 2.20.3 | Move UI → `ec/s3_ui/` | ⬜ Pending |
+| 4 | 2.20.4 | Move Caddy → `ec/s4_proxy/`, update scripts | ⬜ Pending |
+| 5 | 2.20.5 | Move Router → `ec/s2_router/`, fix imports | ⬜ Pending |
+| 6 | 2.20.6 | Create MK, move policy configs | ⬜ Pending |
+| 7 | 2.20.7 | Decompose Access → `ec/s1_fileservice/` + `nervous/m2/` | ⬜ Pending |
+| 8 | 2.20.8 | Fix imports, scripts, configs | ⬜ Pending |
+| 9 | 2.20.9 | Full test suite + smoke + MCP | ⬜ Pending |
+| 10 | 2.20.10 | Update docs, tag `v2.20.0` | ⬜ Pending |
+
+### Upcoming: Phase 2.21 — Legacy Substance Check
+
+**Status:** 📋 Draft concept ready  
+**Concept:** `workspace/Phase_2.21_Legacy_Substance_Check_Draft.md` (v0.1.0)
+
+Analyze each legacy module (Gateway, WorkerBee, CORDIS) and decide: Dump or Recycle.
+
+### Previous Phase: 2.11 — Hardware Migration ✅
+
+**Status:** Complete — tagged `v2.11.0`  
+**Concept:** `workspace/Phase_2.11_Migration_Concept.md` (v0.5.0)
 
 ### Previous Phase: 2.10 — Portability ✅
 
-**Status:** Complete — merged to master, tagged `v2.10.0`  
+**Status:** Complete — tagged `v2.10.0`  
 **Concept:** `workspace/Phase_2.10_Portability_Concept.md` (v1.7.1)
-
-| # | WP | Scope | Status |
-|---|-----|-------|--------|
-| 1 | 2.10.1 | Config Layer (runtime.json, loader, ENV overrides, 30 tests) | ✅ Done |
-| 2 | 2.10.2 | Access Service portability (service.yaml, venv cleanup, test fixes) | ✅ Done |
-| 3 | 2.10.3 | Router vNext portability (safe defaults, imports, docs) | ✅ Done |
-| 4 | 2.10.4 | Caddy portability (Caddyfile ENV variables, spaces fix) | ✅ Done |
-| 5 | 2.10.5 | Start/Setup scripts, Router ENV Bridge, requirements.txt | ✅ Done |
-| 6 | 2.10.6 | UI cosmetic (placeholder text) | ✅ Done |
-| 7 | 2.10.7 | Validation (smoke tests, rename tests, spaces test) | ✅ Done |
-
-Sub-phases: 2.10b (Access bug fixes) ✅, 2.10c (Access stabilization) ✅, 2.10d (MCP hot-reload) ✅
 
 ### Last Completed
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
-| 2.11 | `v2.11.0` | 2026-03-08 | HW Migration complete. ASUS ProArt P16. Paths `D:\ai` → `D:\Lab`, Spark sibling layout, SSH key_path optional (Triangle Review), all tests green, Workbench + Spark smoke passed. |
-| 2.11.1 | — | 2026-03-04 | Setup modernization: winget auto-install, pre-flight checks, `-CheckUpdates`, dependency cleanup. Triangle Review: Claude, ChatGPT, Gemini. |
-| 2.10d | — | 2026-03-04 | MCP Adapter JIT hot-reload (Truth-Split fix). Triangle Review: Claude, ChatGPT, Gemini. |
-| 2.10c | — | 2026-03-04 | Access Service stabilization (gepetto_ui client, action mapping, reload_config, legacy endpoint removal). |
-| 2.10b | — | 2026-03-04 | Access Service bug fixes (stale refs, ENV export). |
-| 2.10 | `v2.10.0` | 2026-03-03 | Portability complete. Rename + Spaces tests passed. 30+165+47 tests green. |
+| 2.11 | `v2.11.0` | 2026-03-08 | HW Migration complete. ASUS ProArt P16. All tests green. |
+| 2.10 | `v2.10.0` | 2026-03-03 | Portability complete. Config Layer, ENV-first. 30+165+47 tests green. |
 
 ### Blockers
 
@@ -348,7 +351,9 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
-| Phase 2.20 Target Architecture Implementation | High | Gateway + CORDIS + WorkerBee integration per Target Architecture v1.0. Concept pending. |
-| MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss, 2. Host nötig, oder Writes konsistenten State brauchen. Spec in 2.10d Concept Abschnitt 6. |
+| Phase 2.22 Dump or Recycle Execution | High | Follows 2.21. Integrate recycled legacy material or archive dumped code. |
+| M² Service Extraction | Medium | Extract M² from internal modules to own service. After 2.20 realignment. |
+| MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss, 2. Host nötig, oder Writes konsistenten State brauchen. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
-| Phase 3 Epoptis (Observability) | — | Future |
+| Phase 3 Epoptis (Observability) | — | Future. Unified audit sink (replaces fragmented logging). |
+| N1 CORDIS Rebuild | — | Future. Epistemic domain, built from scratch per Target Architecture. |
