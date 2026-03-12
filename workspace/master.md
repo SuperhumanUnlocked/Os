@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.10.2  
+**Version:** v1.10.3  
 **Date:** 2026-03-12  
 **Maintainer:** Mirko Kubin
 
@@ -238,7 +238,7 @@ git push origin master   # or feature branch
 |-----------|---------|--------|----------|------------------------|
 | Gateway | v1.11.5 | Legacy (`_legacy/`) | Windows | ❌ (archived) |
 | CORDIS | v2.1.0 | Legacy (`_legacy/`) | Windows | ❌ (archived) |
-| Access Service (EC/file_service) | v1.5.0 | Production-Ready (236 tests) | Windows | ✅ |
+| Access Service (EC/file_service) | v1.6.0 | Production-Ready (276 tests) | Windows | ✅ |
 | Router vNext (EC/router) | v1.2.0 | Stable (47/47 tests) | Windows | ✅ |
 | UI (EC/ui) | v0.12.0 | Active | Windows | — (is the Workbench) |
 | M2 Governance | v1.0.0 | Production-Ready (82 tests) | Windows | ✅ (internal) |
@@ -319,12 +319,12 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 2.20 — Structural Realignment to Target Architecture  
-**Status:** ✅ Complete — pending tag `v2.20.0`  
-**Concept:** `Workspace/Phase_2.20_Structural_Realignment.md` (v0.6.0)  
+**Current Phase:** 2.20b — MCP Toolset Erweiterung  
+**Status:** 🔧 Tranche 1 complete, Tranche 2 pending decision  
+**Concept:** `Workspace/Phase_2.20b_MCP_Toolset_Concept.md` (v1.0.0, APPROVED)  
 **Architecture:** `Workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `feature/2.20-target-structure` → merge to `master` after tag
+**Branch:** `feature/2.20-target-structure`
 
 ### Phase 2.20 — Structural Realignment
 
@@ -361,25 +361,39 @@ Reorganized the active Workbench stack into the Target Architecture directory st
 | B4: Token-Optimierung Docstrings | ✅ Done | 6 docstrings ~500→~100 tokens. MCP_Tool_Rules.md created. |
 | B5: Tool Visibility Bug | ✅ Resolved | CD caching issue. Hard restart fixed it. All 6 tools visible. |
 
-**Current WPs (Tranche 1):**
+**Tranche 1 (complete):**
 
-| # | WP | Tool | Complexity | Status |
-|---|-----|------|------------|--------|
-| 1 | WP-0a | ToolAnnotations | Easy | 📋 Next |
-| 2 | WP-0b | Test-Reorganisation (conftest + split) | Medium | 📋 Queued |
-| 3 | WP-1 | `access_list` size field | Easy | 📋 Queued |
-| 4 | WP-2 | `access_tree` | Easy | 📋 Queued |
-| 5 | WP-3 | `access_read_multi` | Easy | 📋 Queued |
-| 6 | WP-4 | `access_search_content` | Medium | 📋 Queued |
+| # | WP | Tool | Tests | Status |
+|---|-----|------|-------|--------|
+| 1 | WP-0a | ToolAnnotations on all tools | 0 | ✅ Done |
+| 2 | WP-0b | Test-Reorganisation (conftest + split) | 0 (migration) | ✅ Done |
+| 3 | WP-1 | `access_list` size field | +2 | ✅ Done |
+| 4 | WP-2 | `access_tree` | +9 | ✅ Done |
+| 5 | WP-3 | `access_read_multi` | +6 | ✅ Done |
+| 6 | WP-4 | `access_search_content` | +10 | ✅ Done |
 
-**Tranche 2 (decide after Tranche 1):**
+**Tranche 2 (pending decision):**
 
 | # | WP | Tool | Complexity |
 |---|-----|------|------------|
 | 7 | WP-5 | `access_edit` | Complex |
 | 8 | WP-6 | `access_delete` | Medium |
 
-**Test Results:** 249 passed, 0 xfail (Config 30 + EC 137 + M2 82)
+**MCP Tools (9 total after Tranche 1):**
+
+| # | Tool | Type | ToolAnnotations |
+|---|------|------|----------------|
+| 1 | `access_list` | Read | readOnly=true |
+| 2 | `access_read_preview` | Read | readOnly=true |
+| 3 | `access_read_tail` | Read | readOnly=true |
+| 4 | `access_read_range` | Read | readOnly=true |
+| 5 | `access_tree` | Read | readOnly=true |
+| 6 | `access_read_multi` | Read | readOnly=true |
+| 7 | `access_search_content` | Read | readOnly=true |
+| 8 | `access_write` | Write | destructive=true |
+| 9 | `access_append` | Write | destructive=false |
+
+**Test Results:** 276 passed, 0 xfail (Config 30 + EC 164 + M2 82)
 
 ### Upcoming: Phase 2.21 — Legacy Substance Check
 
@@ -405,8 +419,8 @@ None.
 | Item | Priority | Note |
 |------|----------|------|
 | Phase 2.22 Dump or Recycle Execution | High | Follows 2.21. Integrate recycled legacy material or archive dumped code. |
-| MCP Adapter ToolAnnotations | Medium | WP-0a in Phase 2.20b. Pending FastMCP 2.14.0 support check. |
-| MCP Toolset Gap Analysis vs fs-local | ✅ Done | Concept approved: `Workspace/Phase_2.20b_MCP_Toolset_Concept.md` |
+| MCP Adapter ToolAnnotations | ✅ Done | WP-0a. FastMCP 2.14.0 supports `annotations` parameter natively. |
+| MCP Toolset Gap Analysis vs fs-local | ✅ Done | Concept approved. Tranche 1 implemented (9 tools, 276 tests). |
 | Claude Desktop Tool Visibility | ✅ Resolved | CD caching issue. Hard restart fixed. All 6 tools visible. |
 | M² Service Extraction | Medium | Extract M² from internal modules to own service. After 2.20 realignment. |
 | MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss, 2. Host nötig, oder Writes konsistenten State brauchen. |
