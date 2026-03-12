@@ -60,6 +60,7 @@ from datetime import datetime, timezone
 
 # FastMCP
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 
 # Same-domain imports: EC/file_service
 from ..access_service import AccessService, AccessDecision
@@ -897,22 +898,22 @@ def main():
     # Read Tools
     # ============================================================================
     
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def access_list(path: str) -> dict:
         """List directory contents for a relative workspace path."""
         return adapter.handle_list(path)
     
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def access_read_preview(path: str, lines: int = 80) -> dict:
         """Read the first N lines of a file for a quick preview. Path is relative."""
         return adapter.handle_read_preview(path, lines)
     
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def access_read_tail(path: str, lines: int = 80) -> dict:
         """Read the last N lines of a file. Useful for logs and recent entries."""
         return adapter.handle_read_tail(path, lines)
     
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def access_read_range(path: str, start: int, end: int) -> dict:
         """Read a line range from a file. Lines are 1-based and inclusive."""
         return adapter.handle_read_range(path, start, end)
@@ -921,12 +922,12 @@ def main():
     # Write Tools (ACCESS-3)
     # ============================================================================
     
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
     def access_write(path: str, content: str) -> dict:
         """Overwrite a file completely. Requires human approval before execution."""
         return adapter.handle_write(path, content)
     
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
     def access_append(path: str, content: str) -> dict:
         """Append content to an existing file. Requires human approval before execution."""
         return adapter.handle_append(path, content)
