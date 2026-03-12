@@ -507,6 +507,105 @@ class FileOperations:
             "bytes_written": len(content.encode('utf-8'))
         }
     
+    def directory_tree(
+        self,
+        path: str,
+        max_depth: int = 3,
+        max_entries: int = 1000,
+        exclude_patterns: Optional[List[str]] = None,
+    ) -> dict:
+        """
+        Build recursive directory tree.
+        
+        Args:
+            path: Relative path to root directory
+            max_depth: Maximum recursion depth (0 = root only)
+            max_entries: Hard limit on total entries returned
+            exclude_patterns: Directory names to skip
+        
+        Returns:
+            dict with tree structure, entry count, truncated flag
+        
+        Raises:
+            PathValidationError: Path escapes workspace
+            FileNotFoundError: Path doesn't exist
+            NotADirectoryError: Path is not a directory
+        """
+        if exclude_patterns is None:
+            exclude_patterns = ["__pycache__", ".git", "node_modules", "venv"]
+        
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        if not abs_path.exists():
+            raise FileNotFoundError(f"Path not found: {rel_path}")
+        
+        if not abs_path.is_dir():
+            raise NotADirectoryError(f"Not a directory: {rel_path}")
+        
+        entry_count = [0]  # mutable counter for nested closure
+        truncated = [False]
+        
+        def walk(dir_path: Path, current_depth: int) -> list:
+            if truncated[0]:
+                return []
+            
+            try:
+                items = sorted(dir_path.iterdir())
+            except PermissionError:
+                return []
+            
+            result = []
+            for item in items:
+                if truncated[0]:
+                    break
+                
+                if entry_count[0] >= max_entries:
+                    truncated[0] = True
+                    break
+                
+                # Skip excluded directories
+                if item.is_dir() and item.name in exclude_patterns:
+                    continue
+                
+                entry_count[0] += 1
+                item_rel = str(item.relative_to(self.workspace_root)).replace("\\", "/")
+                
+                if item.is_dir():
+                    node = {
+                        "name": item.name,
+                        "path": item_rel,
+                        "type": "directory",
+                    }
+                    if current_depth < max_depth:
+                        node["children"] = walk(item, current_depth + 1)
+                    result.append(node)
+                else:
+                    try:
+                        size = item.stat().st_size
+                    except OSError:
+                        size = None
+                    result.append({
+                        "name": item.name,
+                        "path": item_rel,
+                        "type": "file",
+                        "size": size,
+                    })
+            
+            return result
+        
+        tree = walk(abs_path, 0)
+        
+        return {
+            "path": rel_path,
+            "tree": tree,
+            "entry_count": entry_count[0],
+            "truncated": truncated[0],
+            "max_depth": max_depth,
+            "max_entries": max_entries,
+        }
+    
     def append_file(self, path: str, content: str) -> dict:
         """
         Append content to file.

@@ -637,6 +637,62 @@ class MCPAdapter:
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
+    def handle_tree(self, path: str = ".", max_depth: int = 3,
+                     exclude_patterns: list[str] = None) -> dict:
+        """Handle access_tree tool call"""
+        self._ensure_config_freshness()
+        start_time = time.time()
+        
+        decision = self.access_service.check_access(self.client_id, "tree", path)
+        
+        if decision.status == "session_required":
+            decision = self._poll_for_session(decision, "tree", path)
+        
+        if decision.status != "allow":
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_tree",
+                "action": "read",
+                "path": path,
+                "result": decision.status,
+                "reason": decision.reason,
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            
+            if decision.status == "session_required":
+                return self._session_required_response(decision)
+            else:
+                return {"status": decision.status, "reason": decision.reason}
+        
+        try:
+            result = self.file_ops.directory_tree(
+                path,
+                max_depth=max_depth,
+                exclude_patterns=exclude_patterns,
+            )
+            
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_tree",
+                "action": "read",
+                "path": result["path"],
+                "result": "success",
+                "entry_count": result["entry_count"],
+                "truncated": result["truncated"],
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            
+            return {"status": "success", **result}
+        
+        except PathValidationError as e:
+            return {"status": "denied", "reason": str(e)}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+    
     # ============================================================================
     # Write Operations (ACCESS-3)
     # ============================================================================
@@ -917,6 +973,15 @@ def main():
     def access_read_range(path: str, start: int, end: int) -> dict:
         """Read a line range from a file. Lines are 1-based and inclusive."""
         return adapter.handle_read_range(path, start, end)
+    
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    def access_tree(
+        path: str = ".",
+        max_depth: int = 3,
+        exclude_patterns: list[str] = ["__pycache__", ".git", "node_modules", "venv"],
+    ) -> dict:
+        """Recursive directory tree. Set max_depth to limit traversal."""
+        return adapter.handle_tree(path, max_depth, exclude_patterns)
     
     # ============================================================================
     # Write Tools (ACCESS-3)

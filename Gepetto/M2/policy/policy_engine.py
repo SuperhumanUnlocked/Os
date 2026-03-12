@@ -92,6 +92,7 @@ class PolicyEngine:
             "read_tail": "read",
             "read_range": "read",
             "list": "read",       # list is also data disclosure
+            "tree": "read",       # recursive directory listing
             "read": "read",       # backward compat
             "write": "write",
             "append": "append"
