@@ -637,6 +637,69 @@ class MCPAdapter:
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
+    def handle_search_content(self, query: str, path: str = ".",
+                              file_pattern: str = "*", max_results: int = 20,
+                              context_lines: int = 2) -> dict:
+        """Handle access_search_content tool call"""
+        self._ensure_config_freshness()
+        start_time = time.time()
+        
+        decision = self.access_service.check_access(
+            self.client_id, "search_content", path
+        )
+        
+        if decision.status == "session_required":
+            decision = self._poll_for_session(decision, "search_content", path)
+        
+        if decision.status != "allow":
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_search_content",
+                "action": "read",
+                "path": path,
+                "result": decision.status,
+                "reason": decision.reason,
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            
+            if decision.status == "session_required":
+                return self._session_required_response(decision)
+            else:
+                return {"status": decision.status, "reason": decision.reason}
+        
+        try:
+            result = self.file_ops.search_content(
+                query=query,
+                path=path,
+                file_pattern=file_pattern,
+                max_results=max_results,
+                context_lines=context_lines,
+            )
+            
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_search_content",
+                "action": "read",
+                "path": result["path"],
+                "result": "success",
+                "query": query,
+                "match_count": result["match_count"],
+                "files_searched": result["files_searched"],
+                "truncated": result["truncated"],
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            
+            return {"status": "success", **result}
+        
+        except PathValidationError as e:
+            return {"status": "denied", "reason": str(e)}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+    
     def handle_read_multi(self, paths: list[str], lines: int = 80) -> dict:
         """Handle access_read_multi tool call"""
         self._ensure_config_freshness()
@@ -1029,6 +1092,19 @@ def main():
     def access_read_range(path: str, start: int, end: int) -> dict:
         """Read a line range from a file. Lines are 1-based and inclusive."""
         return adapter.handle_read_range(path, start, end)
+    
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    def access_search_content(
+        query: str,
+        path: str = ".",
+        file_pattern: str = "*",
+        max_results: int = 20,
+        context_lines: int = 2,
+    ) -> dict:
+        """Search for text within files (grep-like). Skips binary files."""
+        return adapter.handle_search_content(
+            query, path, file_pattern, max_results, context_lines
+        )
     
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def access_read_multi(

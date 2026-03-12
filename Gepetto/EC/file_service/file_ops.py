@@ -507,6 +507,141 @@ class FileOperations:
             "bytes_written": len(content.encode('utf-8'))
         }
     
+    def _is_binary(self, file_path: Path, sample_size: int = 1024) -> bool:
+        """Check if file is binary by looking for null bytes in first sample_size bytes."""
+        try:
+            with file_path.open('rb') as f:
+                chunk = f.read(sample_size)
+            return b'\x00' in chunk
+        except (OSError, PermissionError):
+            return True  # Treat unreadable files as binary
+    
+    def search_content(
+        self,
+        query: str,
+        path: str = ".",
+        file_pattern: str = "*",
+        max_results: int = 20,
+        context_lines: int = 2,
+        max_file_size_bytes: int = 1_048_576,
+    ) -> dict:
+        """
+        Search for text within files (grep-like).
+        
+        Args:
+            query: Text to search for (case-insensitive)
+            path: Relative directory to search in
+            file_pattern: Glob pattern for filenames (e.g. "*.py")
+            max_results: Hard limit on matches returned
+            context_lines: Lines of context before/after match
+            max_file_size_bytes: Skip files larger than this
+        
+        Returns:
+            dict with matches list, count, and truncated flag
+        
+        Raises:
+            PathValidationError: Path escapes workspace
+            FileNotFoundError: Path doesn't exist
+            NotADirectoryError: Path is not a directory
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        if not abs_path.exists():
+            raise FileNotFoundError(f"Path not found: {rel_path}")
+        
+        if not abs_path.is_dir():
+            raise NotADirectoryError(f"Not a directory: {rel_path}")
+        
+        query_lower = query.lower()
+        matches = []
+        files_searched = 0
+        files_skipped = 0
+        truncated = False
+        
+        # Walk directory tree
+        for dirpath, dirnames, filenames in os.walk(abs_path):
+            # Skip common non-content directories
+            dirnames[:] = [
+                d for d in dirnames
+                if d not in ("__pycache__", ".git", "node_modules", "venv")
+            ]
+            
+            for filename in sorted(filenames):
+                if truncated:
+                    break
+                
+                # Apply file pattern filter
+                file_path = Path(dirpath) / filename
+                if file_pattern != "*" and not file_path.match(file_pattern):
+                    continue
+                
+                # Skip large files
+                try:
+                    if file_path.stat().st_size > max_file_size_bytes:
+                        files_skipped += 1
+                        continue
+                except OSError:
+                    files_skipped += 1
+                    continue
+                
+                # Skip binary files
+                if self._is_binary(file_path):
+                    files_skipped += 1
+                    continue
+                
+                files_searched += 1
+                
+                # Search file content
+                try:
+                    with file_path.open('r', encoding='utf-8', errors='replace') as f:
+                        lines = f.readlines()
+                except (OSError, PermissionError):
+                    files_skipped += 1
+                    continue
+                
+                for line_idx, line in enumerate(lines):
+                    if len(matches) >= max_results:
+                        truncated = True
+                        break
+                    
+                    if query_lower in line.lower():
+                        # Gather context
+                        ctx_start = max(0, line_idx - context_lines)
+                        ctx_end = min(len(lines), line_idx + context_lines + 1)
+                        
+                        file_rel = str(
+                            file_path.relative_to(self.workspace_root)
+                        ).replace("\\", "/")
+                        
+                        matches.append({
+                            "path": file_rel,
+                            "line_number": line_idx + 1,  # 1-based
+                            "line_content": line.rstrip("\n\r"),
+                            "context_before": [
+                                l.rstrip("\n\r")
+                                for l in lines[ctx_start:line_idx]
+                            ],
+                            "context_after": [
+                                l.rstrip("\n\r")
+                                for l in lines[line_idx + 1:ctx_end]
+                            ],
+                        })
+            
+            if truncated:
+                break
+        
+        return {
+            "path": rel_path,
+            "query": query,
+            "matches": matches,
+            "match_count": len(matches),
+            "files_searched": files_searched,
+            "files_skipped": files_skipped,
+            "truncated": truncated,
+        }
+    
     def directory_tree(
         self,
         path: str,

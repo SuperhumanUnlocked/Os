@@ -93,6 +93,7 @@ class PolicyEngine:
             "read_range": "read",
             "list": "read",       # list is also data disclosure
             "tree": "read",       # recursive directory listing
+            "search_content": "read",  # grep-like content search
             "read": "read",       # backward compat
             "write": "write",
             "append": "append"
