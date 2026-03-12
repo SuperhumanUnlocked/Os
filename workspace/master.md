@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.9.0  
+**Version:** v1.10.0  
 **Date:** 2026-03-12  
 **Maintainer:** Mirko Kubin
 
@@ -335,12 +335,17 @@ Reorganized the active Workbench stack into the Target Architecture directory st
 **Test Results:** 236 passed, 1 xfail (Config 30 + EC 124 + M2 82)  
 **Smoke Test:** 6/6 scenarios passed (write, boundary, session, root change, MCP)
 
-### Upcoming: Phase 2.20b — Backlog Items
+### Phase 2.20b — Backlog Items
 
-| Item | Priority | Note |
-|------|----------|------|
-| MCP Adapter Approval Polling | Nice-to-have | Adapter waits up to 60s for session/write approval instead of returning immediately |
-| pytest-asyncio Upgrade | Low | 0.26.0 → newer, fixes 217 Python 3.14 DeprecationWarnings |
+**Status:** ✅ B1+B2 Implementation complete, pending merge
+
+| Item | Status | Note |
+|------|--------|------|
+| B2: pytest-asyncio Upgrade | ✅ Done | 0.26.0 → 1.3.0, 217 DeprecationWarnings eliminated |
+| B1: MCP Adapter Approval Polling | ✅ Done | Session 3s/30s, Write 5s/45s. 10 new tests (T1-T10). Live verified: 9s poll → allow |
+
+**Test Results:** 246 passed, 1 xfail (Config 30 + EC 134 + M2 82)
+**Live Smoke:** Session polling verified via MCP logs (9s poll → session approved → file returned)
 
 ### Upcoming: Phase 2.21 — Legacy Substance Check
 
@@ -366,6 +371,9 @@ None.
 | Item | Priority | Note |
 |------|----------|------|
 | Phase 2.22 Dump or Recycle Execution | High | Follows 2.21. Integrate recycled legacy material or archive dumped code. |
+| MCP Adapter Token Optimization | Medium | Audit tool docstrings for token efficiency; compare toolset vs fs-local (gap analysis) |
+| xfail: Zone Deny vs Write Flow | Low | test_access_write_denied_zone — writes skip policy (always pending_confirmation), zone deny not evaluated before pending |
+| Claude Desktop Tool Visibility | Low | CD shows only subset of 6 registered tools. Server delivers all 6 correctly. CD-side bug, not Gepetto. |
 | M² Service Extraction | Medium | Extract M² from internal modules to own service. After 2.20 realignment. |
 | MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss, 2. Host nötig, oder Writes konsistenten State brauchen. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
