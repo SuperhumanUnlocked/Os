@@ -284,6 +284,7 @@ Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Spark/agent/s
 | New phase/feature | Concept Master | `Workspace/DevelopmentconceptMaster.md` |
 | Component documentation | Fact Sheet | `Workspace/FACT_SHEET_TEMPLATE.md` |
 | Code/config files | V1.4 Header | `Workspace/Header_Template.md` |
+| MCP tool functions | MCP Tool Rules | `Workspace/MCP_Tool_Rules.md` |
 
 ### Concept Master (Summary)
 
@@ -371,9 +372,9 @@ None.
 | Item | Priority | Note |
 |------|----------|------|
 | Phase 2.22 Dump or Recycle Execution | High | Follows 2.21. Integrate recycled legacy material or archive dumped code. |
-| MCP Adapter Token Optimization | Medium | Audit tool docstrings for token efficiency; compare toolset vs fs-local (gap analysis) |
-| xfail: Zone Deny vs Write Flow | Low | test_access_write_denied_zone — writes skip policy (always pending_confirmation), zone deny not evaluated before pending |
-| Claude Desktop Tool Visibility | Low | CD shows only subset of 6 registered tools. Server delivers all 6 correctly. CD-side bug, not Gepetto. |
+| MCP Adapter ToolAnnotations | Medium | Add readOnlyHint/destructiveHint/idempotentHint to @mcp.tool() decorators (pending FastMCP 2.x support check) |
+| MCP Toolset Gap Analysis vs fs-local | Medium | Missing tools: edit_file, read_multiple, search_files, get_file_info, directory_tree, move_file, create_directory |
+| Claude Desktop Tool Visibility | Low | CD shows only subset of 6 registered tools. Server delivers all 6 correctly. CD-side bug, not Gepetto. Research confirms: no known description-parsing bugs; likely caching/restart issue. |
 | M² Service Extraction | Medium | Extract M² from internal modules to own service. After 2.20 realignment. |
 | MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss, 2. Host nötig, oder Writes konsistenten State brauchen. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
