@@ -14,7 +14,7 @@ import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 import httpx
 
-from Gepetto.services.router.adapters.ollama import (
+from Gepetto.EC.router.adapters.ollama import (
     OllamaAdapter,
     messages_to_prompt,
 )

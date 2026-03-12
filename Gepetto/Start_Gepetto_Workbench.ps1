@@ -98,7 +98,7 @@ $RouterPort  = $Config.services.router.port
 $CaddyHost   = $Config.services.caddy.host
 $CaddyPort   = $Config.services.caddy.port
 
-$ServicesDir = Join-Path $Root "services"
+# $ServicesDir removed (Phase 2.20 — services/ no longer exists)
 $CaddyExe    = $Config.paths.caddy_bin
 $Caddyfile   = $Config.paths.caddyfile
 $CaddyDir    = Split-Path $CaddyExe
@@ -187,9 +187,7 @@ function Test-Prerequisites {
     
     $missing = @()
     
-    if (-not (Test-Path $ServicesDir)) {
-        $missing += "Services directory: $ServicesDir"
-    }
+    # Services directory check removed (Phase 2.20 — Access Service now starts from BundleRoot)
     if (-not (Test-Path $CaddyExe)) {
         $missing += "Caddy executable: $CaddyExe"
     }
@@ -352,8 +350,8 @@ function Start-ServicesLegacy {
     Start-GepettoProcessLegacy `
         -Name "Access Service" `
         -FilePath $VenvPython `
-        -ArgumentList @("-m", "access.adapters.http_adapter") `
-        -WorkingDirectory $ServicesDir | Out-Null
+        -ArgumentList @("-m", "Gepetto.EC.file_service.adapters.http_adapter") `
+        -WorkingDirectory $Root | Out-Null
     
     Start-GepettoProcessLegacy `
         -Name "Router Service" `
@@ -449,8 +447,8 @@ function Start-ServicesWindowsTerminal {
     $accessScript = New-ServiceScript `
         -Name "Access Service" `
         -FilePath $VenvPython `
-        -ArgumentList @("-m", "access.adapters.http_adapter") `
-        -WorkingDirectory $ServicesDir
+        -ArgumentList @("-m", "Gepetto.EC.file_service.adapters.http_adapter") `
+        -WorkingDirectory $Root
     
     $routerScript = New-ServiceScript `
         -Name "Router Service" `

@@ -15,12 +15,12 @@ from unittest.mock import MagicMock, AsyncMock
 from dataclasses import dataclass
 from datetime import datetime, UTC
 
-from Gepetto.services.router.core.engine import (
+from Gepetto.EC.router.core.engine import (
     EngineSelector,
     EngineNotFoundError,
     BackendUnhealthyError,
 )
-from Gepetto.services.router.core.health import HealthProbe
+from Gepetto.EC.router.core.health import HealthProbe
 
 
 # ============================================================================

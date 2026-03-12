@@ -1,0 +1,541 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Access Service File Operations"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "Gepetto"
+# Component: "Gepetto.EC.FileService.FileOps"
+# FilePath: "Gepetto/EC/file_service/file_ops.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Transport-neutral file operations with limit enforcement and path validation.
+#   Shared by MCP and HTTP adapters for consistent behavior.
+# Version: "0.1.0"
+# DocID: "f1e2d3c4b5a6978890abcdef12345678"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn:
+#   - "pip:pyyaml@6.0.1"
+# ---
+
+"""
+Access Service File Operations
+
+Provides transport-neutral file operations with:
+- Path validation and escape prevention
+- Limit enforcement (max_lines, max_bytes)
+- UTF-8 safe truncation
+- Metadata tracking
+
+Used by both MCP and HTTP adapters for consistent behavior.
+"""
+
+from dataclasses import dataclass, asdict
+from pathlib import Path
+from typing import Optional, List
+import os
+
+
+@dataclass
+class ClientLimits:
+    """
+    Client limits from clients.yaml
+    
+    Single source of truth for file operation constraints.
+    """
+    max_lines: int        # 0 = unlimited
+    max_bytes: int        # 0 = unlimited
+    allow_full_file: bool
+
+
+@dataclass
+class FileOpResult:
+    """
+    Transport-neutral file operation result
+    
+    Adapters format this into MCP/HTTP responses.
+    """
+    content: str
+    lines_returned: int
+    total_lines: int
+    truncated: bool
+    truncation_marker: Optional[str] = None
+    
+    def to_dict(self) -> dict:
+        """Convert to dict for adapter formatting"""
+        return asdict(self)
+
+
+class PathValidationError(Exception):
+    """Raised when path validation fails"""
+    pass
+
+
+def resolve_and_validate_path(
+    workspace_root: Path, 
+    requested_path: str
+) -> tuple[Path, str]:
+    """
+    Resolve and validate that path stays inside workspace_root.
+    
+    CRITICAL SECURITY: Prevents path traversal attacks.
+    
+    Args:
+        workspace_root: Absolute path to workspace
+        requested_path: User-supplied relative path
+    
+    Returns:
+        (absolute_path, canonical_relative_path)
+    
+    Raises:
+        PathValidationError: If path escapes workspace
+    
+    Examples:
+        >>> resolve_and_validate_path(Path("D:/ai"), "workspace/Status.md")
+        (Path("D:/ai/workspace/Status.md"), "workspace/Status.md")
+        
+        >>> resolve_and_validate_path(Path("D:/ai"), "../etc/passwd")
+        PathValidationError: Path escapes workspace
+    """
+    workspace_resolved = workspace_root.resolve()
+    
+    # Construct full path and resolve (follows symlinks, normalizes ..)
+    full_path = (workspace_root / requested_path).resolve()
+    
+    # Check if inside workspace
+    try:
+        relative = full_path.relative_to(workspace_resolved)
+    except ValueError:
+        raise PathValidationError(
+            f"Path escapes workspace: {requested_path}"
+        )
+    
+    # Return absolute path and canonical relative (with forward slashes)
+    canonical_relative = str(relative).replace("\\", "/")
+    
+    return full_path, canonical_relative
+
+
+def truncate_to_bytes_safe(content: str, max_bytes: int) -> tuple[str, bool]:
+    """
+    Truncate content to max_bytes without breaking UTF-8 encoding.
+    
+    Strategy: Slice to max_bytes, then decode with 'ignore' to skip 
+    partial UTF-8 sequences at the end.
+    
+    Args:
+        content: String to truncate
+        max_bytes: Maximum bytes (UTF-8 encoded)
+    
+    Returns:
+        (truncated_content, was_truncated)
+    
+    Examples:
+        >>> truncate_to_bytes_safe("Hello", 100)
+        ("Hello", False)
+        
+        >>> truncate_to_bytes_safe("Hello" * 100, 50)
+        ("HelloHelloHelloHelloHelloHelloHelloHelloHelloHel", True)
+    """
+    encoded = content.encode('utf-8')
+    
+    if len(encoded) <= max_bytes:
+        return content, False
+    
+    # Slice to max_bytes
+    truncated_bytes = encoded[:max_bytes]
+    
+    # Decode, ignoring partial UTF-8 sequences at the end
+    decoded = truncated_bytes.decode('utf-8', errors='ignore')
+    
+    return decoded, True
+
+
+class FileOperations:
+    """
+    Transport-neutral file operations with limit enforcement.
+    
+    All methods return FileOpResult for consistent adapter formatting.
+    """
+    
+    def __init__(self, workspace_root: Path):
+        """
+        Initialize with workspace root.
+        
+        Args:
+            workspace_root: Absolute path to workspace
+        """
+        self.workspace_root = workspace_root.resolve()
+    
+    def validate_and_resolve_path(self, path: str) -> Path:
+        """
+        Validate and resolve path (wrapper for standalone function).
+        
+        Args:
+            path: Relative path to validate
+        
+        Returns:
+            Absolute resolved path
+        
+        Raises:
+            PathValidationError: If path escapes workspace
+        """
+        abs_path, _ = resolve_and_validate_path(self.workspace_root, path)
+        return abs_path
+    
+    def list_directory(
+        self, 
+        path: str,
+        limits: ClientLimits
+    ) -> dict:
+        """
+        List directory contents.
+        
+        Args:
+            path: Relative path to directory
+            limits: Client limits (for future filtering)
+        
+        Returns:
+            dict with 'files' and 'directories' lists
+        
+        Raises:
+            PathValidationError: Path escapes workspace
+            FileNotFoundError: Path doesn't exist
+            NotADirectoryError: Path is not a directory
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        if not abs_path.exists():
+            raise FileNotFoundError(f"Path not found: {rel_path}")
+        
+        if not abs_path.is_dir():
+            raise NotADirectoryError(f"Not a directory: {rel_path}")
+        
+        files = []
+        directories = []
+        
+        for item in sorted(abs_path.iterdir()):
+            item_rel = str(item.relative_to(self.workspace_root)).replace("\\", "/")
+            
+            if item.is_dir():
+                directories.append({
+                    "name": item.name,
+                    "path": item_rel,
+                    "type": "directory"
+                })
+            else:
+                files.append({
+                    "name": item.name,
+                    "path": item_rel,
+                    "type": "file",
+                    "size": item.stat().st_size
+                })
+        
+        return {
+            "path": rel_path,
+            "files": files,
+            "directories": directories,
+            "total_items": len(files) + len(directories)
+        }
+    
+    def read_preview(
+        self, 
+        path: str, 
+        lines: int,
+        limits: ClientLimits
+    ) -> FileOpResult:
+        """
+        Read first N lines from file with limit enforcement.
+        
+        Args:
+            path: Relative path to file
+            lines: Requested number of lines
+            limits: Client limits
+        
+        Returns:
+            FileOpResult with content and metadata
+        
+        Raises:
+            PathValidationError: Path escapes workspace
+            FileNotFoundError: File doesn't exist
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        if not abs_path.exists():
+            raise FileNotFoundError(f"File not found: {rel_path}")
+        
+        if not abs_path.is_file():
+            raise ValueError(f"Not a file: {rel_path}")
+        
+        # Apply limit: requested lines vs client max_lines
+        if limits.max_lines > 0:
+            effective_lines = min(lines, limits.max_lines)
+        else:
+            effective_lines = lines
+        
+        # Read file
+        with open(abs_path, 'r', encoding='utf-8') as f:
+            all_lines = f.readlines()
+        
+        total_lines = len(all_lines)
+        
+        # Take requested lines
+        selected_lines = all_lines[:effective_lines]
+        content = ''.join(selected_lines)
+        
+        # Apply byte limit
+        truncated_by_bytes = False
+        if limits.max_bytes > 0 and len(content.encode('utf-8')) > limits.max_bytes:
+            content, truncated_by_bytes = truncate_to_bytes_safe(
+                content, limits.max_bytes
+            )
+        
+        # Determine if truncated
+        truncated = (len(selected_lines) < total_lines) or truncated_by_bytes
+        
+        # Generate truncation marker
+        truncation_marker = None
+        if truncated:
+            remaining = total_lines - len(selected_lines)
+            if remaining > 0:
+                truncation_marker = f"[... {remaining} more lines, use access_read_range for continuation]"
+            else:
+                truncation_marker = "[... truncated to byte limit]"
+        
+        return FileOpResult(
+            content=content,
+            lines_returned=len(selected_lines),
+            total_lines=total_lines,
+            truncated=truncated,
+            truncation_marker=truncation_marker
+        )
+    
+    def read_tail(
+        self, 
+        path: str, 
+        lines: int,
+        limits: ClientLimits
+    ) -> FileOpResult:
+        """
+        Read last N lines from file with limit enforcement.
+        
+        Args:
+            path: Relative path to file
+            lines: Requested number of lines
+            limits: Client limits
+        
+        Returns:
+            FileOpResult with content and metadata
+        
+        Raises:
+            PathValidationError: Path escapes workspace
+            FileNotFoundError: File doesn't exist
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        if not abs_path.exists():
+            raise FileNotFoundError(f"File not found: {rel_path}")
+        
+        if not abs_path.is_file():
+            raise ValueError(f"Not a file: {rel_path}")
+        
+        # Apply limit
+        if limits.max_lines > 0:
+            effective_lines = min(lines, limits.max_lines)
+        else:
+            effective_lines = lines
+        
+        # Read file
+        with open(abs_path, 'r', encoding='utf-8') as f:
+            all_lines = f.readlines()
+        
+        total_lines = len(all_lines)
+        
+        # Take last N lines
+        selected_lines = all_lines[-effective_lines:] if effective_lines > 0 else all_lines
+        content = ''.join(selected_lines)
+        
+        # Apply byte limit
+        truncated_by_bytes = False
+        if limits.max_bytes > 0 and len(content.encode('utf-8')) > limits.max_bytes:
+            content, truncated_by_bytes = truncate_to_bytes_safe(
+                content, limits.max_bytes
+            )
+        
+        # Determine if truncated
+        truncated = (len(selected_lines) < total_lines) or truncated_by_bytes
+        
+        # Generate truncation marker
+        truncation_marker = None
+        if truncated:
+            skipped = total_lines - len(selected_lines)
+            if skipped > 0:
+                truncation_marker = f"[... {skipped} lines before this, use access_read_range for full content]"
+            else:
+                truncation_marker = "[... truncated to byte limit]"
+        
+        return FileOpResult(
+            content=content,
+            lines_returned=len(selected_lines),
+            total_lines=total_lines,
+            truncated=truncated,
+            truncation_marker=truncation_marker
+        )
+    
+    def read_range(
+        self, 
+        path: str, 
+        start: int, 
+        end: int,
+        limits: ClientLimits
+    ) -> FileOpResult:
+        """
+        Read line range from file with limit enforcement.
+        
+        Line numbers are 1-based (like text editors).
+        
+        Args:
+            path: Relative path to file
+            start: Start line (1-based, inclusive)
+            end: End line (1-based, inclusive)
+            limits: Client limits
+        
+        Returns:
+            FileOpResult with content and metadata
+        
+        Raises:
+            PathValidationError: Path escapes workspace
+            FileNotFoundError: File doesn't exist
+            ValueError: Invalid line range
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        if not abs_path.exists():
+            raise FileNotFoundError(f"File not found: {rel_path}")
+        
+        if not abs_path.is_file():
+            raise ValueError(f"Not a file: {rel_path}")
+        
+        if start < 1 or end < start:
+            raise ValueError(f"Invalid line range: {start}-{end}")
+        
+        # Read file
+        with open(abs_path, 'r', encoding='utf-8') as f:
+            all_lines = f.readlines()
+        
+        total_lines = len(all_lines)
+        
+        # Convert to 0-based indexing
+        start_idx = start - 1
+        end_idx = min(end, total_lines)
+        
+        # Apply line limit
+        requested_lines = end_idx - start_idx
+        if limits.max_lines > 0:
+            effective_lines = min(requested_lines, limits.max_lines)
+            end_idx = start_idx + effective_lines
+        
+        # Extract lines
+        selected_lines = all_lines[start_idx:end_idx]
+        content = ''.join(selected_lines)
+        
+        # Apply byte limit
+        truncated_by_bytes = False
+        if limits.max_bytes > 0 and len(content.encode('utf-8')) > limits.max_bytes:
+            content, truncated_by_bytes = truncate_to_bytes_safe(
+                content, limits.max_bytes
+            )
+        
+        # Determine if truncated
+        truncated = (end_idx < end) or truncated_by_bytes
+        
+        # Generate truncation marker
+        truncation_marker = None
+        if truncated:
+            if end_idx < end:
+                truncation_marker = f"[... truncated at line {end_idx}, requested up to {end}]"
+            else:
+                truncation_marker = "[... truncated to byte limit]"
+        
+        return FileOpResult(
+            content=content,
+            lines_returned=len(selected_lines),
+            total_lines=total_lines,
+            truncated=truncated,
+            truncation_marker=truncation_marker
+        )
+    
+    def write_file(self, path: str, content: str) -> dict:
+        """
+        Write content to file (overwrite).
+        
+        Args:
+            path: Relative path to file
+            content: Content to write
+        
+        Returns:
+            dict with status and metadata
+        
+        Raises:
+            PathValidationError: Path escapes workspace
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        # Ensure parent directory exists
+        abs_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Write file
+        abs_path.write_text(content, encoding='utf-8')
+        
+        return {
+            "status": "success",
+            "path": rel_path,
+            "bytes_written": len(content.encode('utf-8'))
+        }
+    
+    def append_file(self, path: str, content: str) -> dict:
+        """
+        Append content to file.
+        
+        Args:
+            path: Relative path to file
+            content: Content to append
+        
+        Returns:
+            dict with status and metadata
+        
+        Raises:
+            PathValidationError: Path escapes workspace
+            FileNotFoundError: File doesn't exist
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        if not abs_path.exists():
+            raise FileNotFoundError(f"Cannot append to non-existent file: {rel_path}")
+        
+        # Append to file
+        with abs_path.open('a', encoding='utf-8') as f:
+            f.write(content)
+        
+        return {
+            "status": "success",
+            "path": rel_path,
+            "bytes_written": len(content.encode('utf-8'))
+        }
+

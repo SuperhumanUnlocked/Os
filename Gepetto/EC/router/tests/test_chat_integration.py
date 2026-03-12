@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 
-from Gepetto.services.router.service import app
+from Gepetto.EC.router.service import app
 
 
 client = TestClient(app)
@@ -38,7 +38,7 @@ async def test_chat_success_with_explicit_engine():
     4. API returns formatted response
     """
     # Mock HealthProber to return healthy
-    from Gepetto.services.router.core.health import HealthProbe
+    from Gepetto.EC.router.core.health import HealthProbe
     from datetime import datetime, UTC
     
     healthy_probe = HealthProbe(
@@ -50,7 +50,7 @@ async def test_chat_success_with_explicit_engine():
     )
     
     # Mock Ollama backend response
-    with patch("Gepetto.services.router.service.get_health_prober") as mock_get_prober:
+    with patch("Gepetto.EC.router.service.get_health_prober") as mock_get_prober:
         mock_prober = AsyncMock()
         mock_prober.probe_backend.return_value = healthy_probe
         mock_get_prober.return_value = mock_prober
@@ -101,7 +101,7 @@ async def test_chat_success_with_explicit_engine():
 async def test_chat_uses_default_engine_when_not_specified():
     """POST /api/chat without engine → uses default_engine from config."""
     # Mock HealthProber to return healthy
-    from Gepetto.services.router.core.health import HealthProbe
+    from Gepetto.EC.router.core.health import HealthProbe
     from datetime import datetime, UTC
     
     healthy_probe = HealthProbe(
@@ -112,7 +112,7 @@ async def test_chat_uses_default_engine_when_not_specified():
         checked_via="health_endpoint"
     )
     
-    with patch("Gepetto.services.router.service.get_health_prober") as mock_get_prober:
+    with patch("Gepetto.EC.router.service.get_health_prober") as mock_get_prober:
         mock_prober = AsyncMock()
         mock_prober.probe_backend.return_value = healthy_probe
         mock_get_prober.return_value = mock_prober
@@ -195,11 +195,11 @@ async def test_chat_backend_unhealthy_returns_503():
     This test requires mocking HealthProber to return unhealthy for all backends.
     """
     # Mock health prober to return unhealthy
-    with patch("Gepetto.services.router.service.get_health_prober") as mock_get_prober:
+    with patch("Gepetto.EC.router.service.get_health_prober") as mock_get_prober:
         mock_prober = AsyncMock()
         
         # Create unhealthy probe
-        from Gepetto.services.router.core.health import HealthProbe
+        from Gepetto.EC.router.core.health import HealthProbe
         from datetime import datetime, UTC
         
         unhealthy_probe = HealthProbe(
@@ -238,7 +238,7 @@ async def test_chat_model_not_found_returns_400():
     This is different from ENGINE_NOT_FOUND (config issue) vs MODEL_NOT_FOUND (Ollama issue).
     """
     # Mock HealthProber to return healthy (so we get to Ollama call)
-    from Gepetto.services.router.core.health import HealthProbe
+    from Gepetto.EC.router.core.health import HealthProbe
     from datetime import datetime, UTC
     
     healthy_probe = HealthProbe(
@@ -249,7 +249,7 @@ async def test_chat_model_not_found_returns_400():
         checked_via="health_endpoint"
     )
     
-    with patch("Gepetto.services.router.service.get_health_prober") as mock_get_prober:
+    with patch("Gepetto.EC.router.service.get_health_prober") as mock_get_prober:
         mock_prober = AsyncMock()
         mock_prober.probe_backend.return_value = healthy_probe
         mock_get_prober.return_value = mock_prober

@@ -31,7 +31,7 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from datetime import datetime, timedelta, UTC
 import httpx
 
-from Gepetto.services.router.core.health import HealthProber, HealthProbe
+from Gepetto.EC.router.core.health import HealthProber, HealthProbe
 
 
 @pytest.mark.asyncio

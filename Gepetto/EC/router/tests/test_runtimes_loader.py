@@ -27,7 +27,7 @@ DependsOn:
 import os
 import pytest
 from pathlib import Path
-from Gepetto.services.router.config.runtimes_loader import load_runtimes
+from Gepetto.EC.router.config.runtimes_loader import load_runtimes
 
 
 # ============================================================================
