@@ -17,7 +17,7 @@
 # DocID: "acc1000003e5f6789012345678901234567890ab"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.Services.Access.SessionStore"
+#   - "Gepetto.M2.Identity.Stores.SessionStore"
 # DependsOn: []
 # ---
 
