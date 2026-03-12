@@ -899,60 +899,22 @@ def main():
     
     @mcp.tool()
     def access_list(path: str) -> dict:
-        """
-        List directory contents.
-        
-        Args:
-            path: Relative path to directory (e.g., "workspace" or "Gepetto/services")
-        
-        Returns:
-            Dictionary with 'files' and 'directories' lists
-        """
+        """List directory contents for a relative workspace path."""
         return adapter.handle_list(path)
     
     @mcp.tool()
     def access_read_preview(path: str, lines: int = 80) -> dict:
-        """
-        Read first N lines from a file.
-        
-        Args:
-            path: Relative path to file (e.g., "workspace/Status.md")
-            lines: Number of lines to read (default: 80)
-        
-        Returns:
-            Dictionary with 'content' and metadata
-        """
+        """Read the first N lines of a file for a quick preview. Path is relative."""
         return adapter.handle_read_preview(path, lines)
     
     @mcp.tool()
     def access_read_tail(path: str, lines: int = 80) -> dict:
-        """
-        Read last N lines from a file.
-        
-        Args:
-            path: Relative path to file (e.g., "workspace/LOG.md")
-            lines: Number of lines to read (default: 80)
-        
-        Returns:
-            Dictionary with 'content' and metadata
-        """
+        """Read the last N lines of a file. Useful for logs and recent entries."""
         return adapter.handle_read_tail(path, lines)
     
     @mcp.tool()
     def access_read_range(path: str, start: int, end: int) -> dict:
-        """
-        Read a specific line range from a file.
-        
-        Line numbers are 1-based (like text editors).
-        
-        Args:
-            path: Relative path to file
-            start: Start line number (1-based, inclusive)
-            end: End line number (1-based, inclusive)
-        
-        Returns:
-            Dictionary with 'content' and metadata
-        """
+        """Read a line range from a file. Lines are 1-based and inclusive."""
         return adapter.handle_read_range(path, start, end)
     
     # ============================================================================
@@ -961,53 +923,12 @@ def main():
     
     @mcp.tool()
     def access_write(path: str, content: str) -> dict:
-        """
-        Overwrite a file completely (requires confirmation).
-        
-        SECURITY:
-        - ALWAYS creates pending request
-        - NEVER executes directly (even for admin via MCP!)
-        - Approval only via local CLI: access_admin.py
-        
-        Args:
-            path: Relative path to file (e.g., "workspace/test.md")
-            content: New file content
-        
-        Returns:
-            {
-                "status": "pending_confirmation" | "denied",
-                "request_id": "req_...",  (only if pending)
-                "message": "...",
-                "expires_in_minutes": 60
-            }
-        
-        Integrity:
-            - target_pre_hash is set if file exists
-            - Prevents race conditions on approval
-        """
+        """Overwrite a file completely. Requires human approval before execution."""
         return adapter.handle_write(path, content)
     
     @mcp.tool()
     def access_append(path: str, content: str) -> dict:
-        """
-        Append content to a file (requires confirmation).
-        
-        SECURITY:
-        - ALWAYS creates pending request
-        - NEVER executes directly (even for admin via MCP!)
-        - Approval only via local CLI: access_admin.py
-        
-        Args:
-            path: Relative path to file (e.g., "workspace/LOG.md")
-            content: Content to append
-        
-        Returns:
-            Like access_write
-        
-        Integrity:
-            - target_pre_hash is ALWAYS set (append MUST know basis!)
-            - Append to non-existent file → denied
-        """
+        """Append content to an existing file. Requires human approval before execution."""
         return adapter.handle_append(path, content)
     
     # Run server
