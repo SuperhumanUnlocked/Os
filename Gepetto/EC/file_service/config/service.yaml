@@ -3,7 +3,7 @@ service:
   version: 1.0.0
   description: Central filesystem governance layer for Gepetto OS
 workspace:
-  root: D:\ai\Gepetto
+  root: D:\Lab
 http:
   enabled: true
   host: 0.0.0.0
