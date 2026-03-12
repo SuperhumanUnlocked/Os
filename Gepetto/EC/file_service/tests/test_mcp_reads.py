@@ -1,0 +1,75 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "MCP Adapter Read Tests"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.FileService.Tests"
+# FilePath: "Gepetto/EC/file_service/tests/test_mcp_reads.py"
+# Layer: "Presentation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Read tool happy-path tests: list, read_preview, read_tail, read_range.
+#   Response format, line limits.
+# Version: "0.1.0"
+# DocID: "f6a7b8c9d0e1234567890123456789f0"
+# Visibility: "Visible"
+# DependsOn:
+#   - "pip:pytest@7.4.3"
+# ---
+
+from .conftest import create_session
+
+
+class TestMCPReads:
+    """Read tool happy-path and format tests."""
+
+    def test_handle_list_with_session(self, mcp_adapter):
+        """List with active session should work"""
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_list(".")
+
+        assert result['status'] == 'success'
+        assert 'files' in result
+        assert 'directories' in result
+
+    def test_handle_read_preview_with_session(self, mcp_adapter):
+        """Read with active session should work"""
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_read_preview("test.txt", lines=5)
+
+        assert result['status'] == 'success'
+        assert 'content' in result
+        assert 'Line 1' in result['content']
+
+    def test_limit_enforcement(self, mcp_adapter):
+        """Limits should be enforced for external clients"""
+        create_session(mcp_adapter)
+
+        # Client has max_lines=10
+        result = mcp_adapter.handle_read_preview("test.txt", lines=100)
+
+        assert result['status'] == 'success'
+        assert result['lines_returned'] <= 10
+
+    def test_response_format(self, mcp_adapter):
+        """Response should follow spec format"""
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_read_preview("test.txt", lines=2)
+
+        # Check required fields
+        assert 'status' in result
+        assert 'path' in result
+        assert 'content' in result
+        assert 'lines_returned' in result
+        assert 'total_lines' in result
+        assert 'truncated' in result
+
+        # Path should be relative (no absolute paths for external)
+        assert not result['path'].startswith('D:')
+        assert not result['path'].startswith('C:')
