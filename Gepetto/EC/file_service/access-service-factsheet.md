@@ -1,9 +1,9 @@
 # Access Service - Fact Sheet
 
-**Component:** Gepetto.Services.Access  
-**Fact Sheet Version:** v1.5.0  
-**Describes Code Version:** v1.4.3 (Phase 2.10c)  
-**Last Updated:** 2026-03-04  
+**Component:** Gepetto.EC.FileService  
+**Fact Sheet Version:** v1.6.0  
+**Describes Code Version:** v1.5.0 (Phase 2.20)  
+**Last Updated:** 2026-03-12  
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -59,27 +59,28 @@
 
 ### Admin CLI
 ```bash
-python access_admin.py list                         # List pending write requests
-python access_admin.py show <request_id>            # Show request details
-python access_admin.py approve <request_id>         # Execute write/append
-python access_admin.py reject <request_id>          # Reject request
-python access_admin.py sessions                     # List active sessions
-python access_admin.py sessions-requests            # List pending session requests
-python access_admin.py approve-session <client_id>  # Approve session request
-python access_admin.py cleanup                      # Cleanup expired requests
+cd D:\Lab\Gepetto
+.\venv\Scripts\python.exe M2/admin.py list                         # List pending write requests
+.\venv\Scripts\python.exe M2/admin.py show <request_id>            # Show request details
+.\venv\Scripts\python.exe M2/admin.py approve <request_id>         # Execute write/append
+.\venv\Scripts\python.exe M2/admin.py reject <request_id>          # Reject request
+.\venv\Scripts\python.exe M2/admin.py sessions                     # List active sessions
+.\venv\Scripts\python.exe M2/admin.py sessions-requests            # List pending session requests
+.\venv\Scripts\python.exe M2/admin.py approve-session <client_id>  # Approve session request
+.\venv\Scripts\python.exe M2/admin.py cleanup                      # Cleanup expired requests
 ```
 
 ---
 
 ## State
 
-**DB:** SQLite `data/access.db` (ACID, multi-process safe)  
+**DB:** SQLite `EC/file_service/data/access.db` (ACID, multi-process safe)  
 **Sessions:** SQLite-backed (active sessions + workspace root revision)  
 **Session Requests:** SQLite-backed (pending approval requests from external clients)  
-**Pending Writes:** `data/pending_queue.jsonl` (JSONL event log) + SQLite-backed request metadata  
-**Pending Payloads:** `data/pending_payloads/req_*.txt` (temp files, cleaned on success)  
-**Audit Log:** `data/access_log.jsonl` (JSONL, append-only)  
-**Config:** `config/*.yaml` (service, clients, zones)
+**Pending Writes:** `EC/file_service/data/pending_queue.jsonl` (JSONL event log) + SQLite-backed request metadata  
+**Pending Payloads:** `EC/file_service/data/pending_payloads/req_*.txt` (temp files, cleaned on success)  
+**Audit Log:** `EC/file_service/data/access_log.jsonl` (JSONL, append-only)  
+**Config:** `EC/file_service/config/service.yaml` (runtime), `MK/policies/clients.yaml`, `MK/policies/zones.yaml`
 
 **SQLite Tables:**
 - `sessions`: client_id, session_id, workspace_root_revision, status, expires_at
@@ -90,7 +91,7 @@ python access_admin.py cleanup                      # Cleanup expired requests
 
 ## Config
 
-### Clients (`clients.yaml`)
+### Clients (`MK/policies/clients.yaml`)
 
 | Client | Type | Session | Limits | Write | Append |
 |--------|------|---------|--------|-------|--------|
@@ -101,9 +102,7 @@ python access_admin.py cleanup                      # Cleanup expired requests
 | `gepetto_ui` | `admin` | No | Unlimited | require | require |
 | `access_admin` | `admin` | No | Unlimited | auto | auto |
 
-**`gepetto_ui` security model:** `type: admin` grants session-free access and admin zone policies. `write: require` / `append: require` provides defense-in-depth (UI has no write functionality today). Access restricted to localhost via `ip_client_binding` (127.0.0.1, ::1).
-
-### Service Config (`service.yaml`)
+### Service Config (`EC/file_service/config/service.yaml`)
 
 | Key | Purpose |
 |-----|---------|
@@ -121,6 +120,7 @@ python access_admin.py cleanup                      # Cleanup expired requests
 | ENV Variable | Overrides | Purpose |
 |--------------|-----------|---------|
 | `GEPETTO_WORKSPACE_ROOT` | `service.yaml → workspace.root` | Portability (Phase 2.10) |
+| `GEPETTO_POLICIES_DIR` | `MK/policies/ auto-resolve` | Deployment portability (Phase 2.20) |
 
 ---
 
@@ -162,32 +162,13 @@ Full reload of all config files with fresh component instances:
 4. Re-wires ConfirmationHub (preserves in-flight queue state)
 5. Audit log entry for config_reloaded
 
-**Post-reload reference chain:**
-```
-AccessService.file_ops       → FileOperations(new_root)     ✅ fresh
-AccessService.write_executor → WriteExecutor(new file_ops)  ✅ fresh
-AccessService.confirmation_hub.write_executor → same fresh  ✅ re-wired
-AccessService.confirmation_hub.workspace_root → new_root    ✅ re-wired
-AccessService.policy_engine  → PolicyEngine(fresh configs)  ✅ fresh
-```
-
 ---
 
 ## Dependencies
 
-**Runtime:** Python 3.13+, FastAPI 0.104.1+, FastMCP 2.14.0+, PyYAML 6.0.1+  
+**Runtime:** Python 3.14+, FastAPI 0.104.1+, FastMCP 2.14.0+, PyYAML 6.0.1+  
 **Requires:** None (standalone service)  
 **Used By:** Claude Desktop (MCP), ChatGPT Desktop (MCP), Spark LLMs (HTTP), Gepetto UI (HTTP), Admin CLI
-
----
-
-## Client Types
-
-| Type | Session | Output Limits | Write Approval | Example |
-|------|---------|---------------|----------------|---------|
-| `external` | YES (4h TTL) | Configurable | ALWAYS pending | claude_desktop, chatgpt_desktop |
-| `local_remote` | NO | Configurable/Unlimited | ALWAYS pending | spark_llm, gepetto_router |
-| `admin` | NO | Unlimited | Configurable per client | gepetto_ui (require), access_admin (auto) |
 
 ---
 
@@ -215,25 +196,19 @@ AccessService.policy_engine  → PolicyEngine(fresh configs)  ✅ fresh
 - **All writes require confirmation** → Even `admin` via MCP (security: external channel = always pending)
 - **Write policy check deferred** → check_access() skips policy for write/append
 - **Existence checks BEFORE session gate** → Read non-existent file = denied (no session request)
-- **FileOps pass granular actions** → `list`, `read_preview`, `read_tail`, `read_range` (not generic `read`)
 - **Workspace root change invalidates ALL sessions** → Root revision increments, all sessions cleared
 - **IP whitelist strict** → HTTP requests from unlisted IPs = 403
 - **Append requires existing file** → Append to non-existent file = denied
-- **`/config/workspace` removed** → Use `/ops/workspace/current` instead
-- **InMemorySessionStore** → Default `store_file=None` = pure in-memory (no stray `data/` dirs)
-- **MCP tests (9)** → Pre-existing failures due to API mismatch; not blocking
+- **MCP uses module invocation** → `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH=D:\Lab`
 
 ---
 
 ## Test/Smoke
 
-```bash
-# Unit tests (169 passing, 9 pre-existing MCP failures)
-cd D:\ai\Gepetto\services
-..\venv\Scripts\python.exe -m pytest access\tests\ -v
-
-# Config validation
-python access_service.py --test-config
+```powershell
+# Unit tests (236 passing, 1 xfail)
+cd D:\Lab
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 -v
 
 # HTTP smoke tests
 curl.exe -s http://127.0.0.1:8100/health | python -m json.tool
@@ -243,73 +218,69 @@ curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Client-Id: gepetto
 
 ---
 
-## Directory Structure
+## Directory Structure (Phase 2.20)
 
 ```
-Gepetto/services/access/
-├── access_service.py          # Core + Gatekeeper (check_access, reload_config)
-├── session_manager.py         # Session lifecycle
-├── policy_engine.py           # Zone matching + policy eval + action mapping
-├── confirmation_hub.py        # Pending queue (JSONL + reload)
-├── write_executor.py          # Write execution
-├── file_ops.py                # File operations + limits
-├── audit_logger.py            # JSONL audit trail
-├── access_admin.py            # CLI admin tool
-├── adapters/
-│   ├── mcp_adapter.py                 # MCP stdio (FastMCP)
-│   ├── http_adapter.py                # FastAPI (port 8100)
-│   ├── http_common.py                 # Shared HTTP helpers
-│   ├── http_deps.py                   # FastAPI dependency injection
-│   ├── http_endpoints_fileops.py      # /fs/* endpoints
-│   ├── http_endpoints_ops_pending.py  # /ops/pending/* endpoints
-│   ├── http_endpoints_ops_workspace.py # /ops/workspace/* endpoints
-│   └── http_endpoints_ops_sessions.py # /ops/sessions/* endpoints
-├── stores/
-│   ├── session_store.py                   # Abstract interface
-│   ├── in_memory_store.py                 # In-memory (store_file=None default)
-│   ├── sqlite_session_store.py            # SQLite (sessions + root_revision)
-│   └── sqlite_session_request_store.py    # SQLite (session requests)
-├── config/
-│   ├── service.yaml           # Service config (workspace.root, ENV-overridable)
-│   ├── service.yaml.template  # Template for new installs
-│   ├── clients.yaml           # Client definitions (incl. gepetto_ui admin)
-│   └── zones.yaml             # Zone policies
-├── data/
-│   ├── access.db              # SQLite database
-│   ├── access_log.jsonl       # Audit trail
-│   ├── pending_queue.jsonl    # Pending write events
-│   └── pending_payloads/      # Temp payload files
-└── tests/                     # 178 tests (169 passing, 9 pre-existing MCP)
+Gepetto/
+├── EC/file_service/                    # S1: File Operations
+│   ├── access_service.py              # Core + Gatekeeper (check_access, reload_config)
+│   ├── file_ops.py                    # File operations + limits
+│   ├── write_executor.py             # Write execution
+│   ├── adapters/
+│   │   ├── mcp_adapter.py            # MCP stdio (FastMCP)
+│   │   ├── http_adapter.py           # FastAPI (port 8100)
+│   │   ├── http_common.py            # Shared HTTP helpers
+│   │   ├── http_deps.py              # FastAPI dependency injection
+│   │   ├── http_endpoints_fileops.py  # /fs/* endpoints
+│   │   ├── http_endpoints_ops_pending.py   # /ops/pending/*
+│   │   ├── http_endpoints_ops_workspace.py # /ops/workspace/*
+│   │   └── http_endpoints_ops_sessions.py  # /ops/sessions/*
+│   ├── config/
+│   │   ├── service.yaml               # Runtime config (gitignored)
+│   │   ├── service.yaml.template      # Template for new installs
+│   │   └── claude_desktop_mcp.json.template
+│   ├── data/                          # Runtime (gitignored)
+│   │   ├── access.db
+│   │   ├── access_log.jsonl
+│   │   ├── pending_queue.jsonl
+│   │   └── pending_payloads/
+│   └── tests/                         # 124 tests
+├── M2/                                # Governance
+│   ├── identity/                      # SessionManager + Stores
+│   ├── policy/                        # PolicyEngine
+│   ├── flow/                          # ConfirmationHub
+│   ├── boundary/                      # Workspace root enforcement
+│   ├── audit_logger.py
+│   ├── admin.py                       # Admin CLI
+│   └── tests/                         # 82 tests
+└── MK/policies/                       # Policy configs
+    ├── clients.yaml
+    └── zones.yaml
 ```
 
 ---
 
 ## Recent Changes
 
+### Phase 2.20 — Structural Realignment (2026-03-12)
+
+Decomposed `services/access/` into Target Architecture structure:
+- `EC/file_service/`: Core file ops, adapters, write executor
+- `M2/`: Governance (sessions, policy, confirmation, audit)
+- `MK/policies/`: Policy YAMLs (clients, zones)
+- Added `policies_dir` DI parameter to AccessService (test seam)
+- MCP adapter: module invocation with PYTHONPATH
+- 236 tests passing, live smoke test 6/6
+
 ### Phase 2.10c — Access Service Stabilization (2026-03-04)
 
-| WP | Change | Impact |
-|----|--------|--------|
-| 2.10c.1 | Added `gepetto_ui` as `admin` client to `clients.yaml` | UI operations no longer fail with `unknown_client` |
-| 2.10c.2 | FileOps endpoints pass granular actions (`list`, `read_preview`, etc.) instead of generic `read` | Step 0.5 existence checks now execute correctly |
-| 2.10c.3 | `reload_config()` reloads all YAMLs, ENV-first, fresh WriteExecutor | No stale references after workspace root change |
-| 2.10c.3 | `InMemorySessionStore` default `store_file=None` | No stray `data/` directories at CWD |
-| 2.10c.4 | Removed legacy `/config/workspace` endpoint | Use `/ops/workspace/current` instead |
-| 2.10c.5 | Fact Sheet updated to v1.5.0 | Current documentation |
-
-### Phase 2.10b — Bug Fixes (2026-03-04)
-
-| WP | Change |
-|----|--------|
-| 2.10b.1 | Fixed `apply_workspace_root_change()` stale refs + behavioral test |
-| 2.10b.2 | Export `GEPETTO_WORKSPACE_ROOT` (resolved, non-empty) in start script |
-
-### Phase 2.10 — Portability (2026-03-03)
-
-Config Layer, ENV-first portability, BundleRoot resolution via marker file. Tagged `v2.10.0`.
+- Added `gepetto_ui` as `admin` client
+- FileOps endpoints pass granular actions
+- `reload_config()` full reload with fresh components
+- Removed legacy `/config/workspace` endpoint
 
 ---
 
 **Maintainer:** Mirko Kubin  
 **Contributors:** ChatGPT (Triangle Review), Claude (Implementation), Gemini (Review)  
-**Last Review:** 2026-03-04
+**Last Review:** 2026-03-12
