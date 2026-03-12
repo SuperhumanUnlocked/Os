@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.10.1  
+**Version:** v1.10.2  
 **Date:** 2026-03-12  
 **Maintainer:** Mirko Kubin
 
@@ -346,17 +346,40 @@ Reorganized the active Workbench stack into the Target Architecture directory st
 **Test Results:** 236 passed, 1 xfail (Config 30 + EC 124 + M2 82)  
 **Smoke Test:** 6/6 scenarios passed (write, boundary, session, root change, MCP)
 
-### Phase 2.20b — Backlog Items
+### Phase 2.20b — MCP Toolset Erweiterung
 
-**Status:** ✅ B1+B2 Implementation complete, pending merge
+**Status:** 🔧 In Progress — Concept approved, implementation starting
+**Concept:** `Workspace/Phase_2.20b_MCP_Toolset_Concept.md` (v1.0.0, APPROVED)
+
+**Completed (previous sessions):**
 
 | Item | Status | Note |
 |------|--------|------|
 | B2: pytest-asyncio Upgrade | ✅ Done | 0.26.0 → 1.3.0, 217 DeprecationWarnings eliminated |
-| B1: MCP Adapter Approval Polling | ✅ Done | Session 3s/30s, Write 5s/45s. 10 new tests (T1-T10). Live verified: 9s poll → allow |
+| B1: MCP Adapter Approval Polling | ✅ Done | Session 3s/30s, Write 5s/45s. 10 new tests (T1-T10). Live verified |
+| B3: xfail Zone Deny Fix | ✅ Done | check_access evaluates policy before pending_confirmation |
+| B4: Token-Optimierung Docstrings | ✅ Done | 6 docstrings ~500→~100 tokens. MCP_Tool_Rules.md created. |
+| B5: Tool Visibility Bug | ✅ Resolved | CD caching issue. Hard restart fixed it. All 6 tools visible. |
 
-**Test Results:** 246 passed, 1 xfail (Config 30 + EC 134 + M2 82)
-**Live Smoke:** Session polling verified via MCP logs (9s poll → session approved → file returned)
+**Current WPs (Tranche 1):**
+
+| # | WP | Tool | Complexity | Status |
+|---|-----|------|------------|--------|
+| 1 | WP-0a | ToolAnnotations | Easy | 📋 Next |
+| 2 | WP-0b | Test-Reorganisation (conftest + split) | Medium | 📋 Queued |
+| 3 | WP-1 | `access_list` size field | Easy | 📋 Queued |
+| 4 | WP-2 | `access_tree` | Easy | 📋 Queued |
+| 5 | WP-3 | `access_read_multi` | Easy | 📋 Queued |
+| 6 | WP-4 | `access_search_content` | Medium | 📋 Queued |
+
+**Tranche 2 (decide after Tranche 1):**
+
+| # | WP | Tool | Complexity |
+|---|-----|------|------------|
+| 7 | WP-5 | `access_edit` | Complex |
+| 8 | WP-6 | `access_delete` | Medium |
+
+**Test Results:** 249 passed, 0 xfail (Config 30 + EC 137 + M2 82)
 
 ### Upcoming: Phase 2.21 — Legacy Substance Check
 
@@ -382,9 +405,9 @@ None.
 | Item | Priority | Note |
 |------|----------|------|
 | Phase 2.22 Dump or Recycle Execution | High | Follows 2.21. Integrate recycled legacy material or archive dumped code. |
-| MCP Adapter ToolAnnotations | Medium | Add readOnlyHint/destructiveHint/idempotentHint to @mcp.tool() decorators (pending FastMCP 2.x support check) |
-| MCP Toolset Gap Analysis vs fs-local | Medium | Missing tools: edit_file, read_multiple, search_files, get_file_info, directory_tree, move_file, create_directory |
-| Claude Desktop Tool Visibility | Low | CD shows only subset of 6 registered tools. Server delivers all 6 correctly. CD-side bug, not Gepetto. Research confirms: no known description-parsing bugs; likely caching/restart issue. |
+| MCP Adapter ToolAnnotations | Medium | WP-0a in Phase 2.20b. Pending FastMCP 2.14.0 support check. |
+| MCP Toolset Gap Analysis vs fs-local | ✅ Done | Concept approved: `Workspace/Phase_2.20b_MCP_Toolset_Concept.md` |
+| Claude Desktop Tool Visibility | ✅ Resolved | CD caching issue. Hard restart fixed. All 6 tools visible. |
 | M² Service Extraction | Medium | Extract M² from internal modules to own service. After 2.20 realignment. |
 | MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss, 2. Host nötig, oder Writes konsistenten State brauchen. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
