@@ -188,7 +188,8 @@ class TestMCPAdapter:
         assert self.adapter.client_type == 'external'
         assert isinstance(self.adapter.client_limits, ClientLimits)
     
-    def test_session_enforcement_list_no_session(self):
+    @patch('time.sleep')  # B1: prevent real polling delay
+    def test_session_enforcement_list_no_session(self, mock_sleep):
         """External client without session gets session_required via handle_list"""
         result = self.adapter.handle_list(".")
         
@@ -212,7 +213,8 @@ class TestMCPAdapter:
         assert 'content' in result
         assert 'Line 1' in result['content']
     
-    def test_handle_list_no_session(self):
+    @patch('time.sleep')  # B1: prevent real polling delay
+    def test_handle_list_no_session(self, mock_sleep):
         """List without session should return session_required"""
         result = self.adapter.handle_list(".")
         
@@ -230,7 +232,8 @@ class TestMCPAdapter:
         assert 'files' in result
         assert 'directories' in result
     
-    def test_handle_read_preview_no_session(self):
+    @patch('time.sleep')  # B1: prevent real polling delay
+    def test_handle_read_preview_no_session(self, mock_sleep):
         """Read without session should return session_required"""
         result = self.adapter.handle_read_preview("test.txt", lines=5)
         
@@ -316,7 +319,8 @@ class TestMCPAdapter:
     # ACCESS-3: Write-Tool Tests
     # ============================================================================
     
-    def test_access_write_external_client_pending(self):
+    @patch('time.sleep')  # B1: prevent real polling delay
+    def test_access_write_external_client_pending(self, mock_sleep):
         """Test that access_write with external client creates pending request"""
         result = self.adapter.handle_write("test_write.txt", "New Content")
         
@@ -332,7 +336,8 @@ class TestMCPAdapter:
         assert last_entry['action'] == 'write'
         assert last_entry['result'] == 'pending'
     
-    def test_access_write_admin_client_also_pending(self):
+    @patch('time.sleep')  # B1: prevent real polling delay
+    def test_access_write_admin_client_also_pending(self, mock_sleep):
         """Test that even admin via MCP gets pending (no direct execution!)"""
         # NOTE: This is CRITICAL security - even admin via MCP must go through confirmation
         
@@ -393,7 +398,8 @@ class TestMCPAdapter:
         assert result['status'] == 'denied'
         assert 'policy_deny' in result['reason'].lower() or 'denied' in result['reason'].lower()
     
-    def test_access_append_external_client_pending(self):
+    @patch('time.sleep')  # B1: prevent real polling delay
+    def test_access_append_external_client_pending(self, mock_sleep):
         """Test that access_append with external client creates pending request"""
         # Create target file first
         target_file = self.workspace / "append_test.txt"
@@ -425,7 +431,8 @@ class TestMCPAdapter:
         assert last_entry['action'] == 'append'
         assert last_entry['result'] == 'denied'
     
-    def test_target_pre_hash_calculated_for_write(self):
+    @patch('time.sleep')  # B1: prevent real polling delay
+    def test_target_pre_hash_calculated_for_write(self, mock_sleep):
         """Test that target_pre_hash is calculated when file exists for write"""
         # Create existing target file
         target_file = self.workspace / "existing.txt"
@@ -540,6 +547,253 @@ class TestMCPAdapter:
                 f"{method_name} does not call _ensure_config_freshness()! "
                 f"All handlers must check config freshness before execution."
             )
+
+
+    # ============================================================================
+    # B1: Approval Polling Tests (Phase 2.20b)
+    # ============================================================================
+    
+    @patch('time.sleep')
+    def test_session_poll_approved(self, mock_sleep):
+        """T1: Session approved within polling timeout returns file content"""
+        from Gepetto.EC.file_service.access_service import AccessDecision
+        
+        self._create_session()  # will be found on 3rd check_access call
+        
+        # First call (real): session_required. Then mock to simulate approval.
+        call_count = [0]
+        original_check = self.adapter.access_service.check_access
+        
+        def mock_check_access(client_id, action, path):
+            call_count[0] += 1
+            if call_count[0] <= 2:
+                return AccessDecision(
+                    status="session_required",
+                    client_id=client_id,
+                    client_type="external",
+                    action=action,
+                    path=path,
+                    reason="no_active_session",
+                    meta={"request_created": True}
+                )
+            return original_check(client_id, action, path)
+        
+        self.adapter.access_service.check_access = mock_check_access
+        
+        result = self.adapter.handle_read_preview("test.txt")
+        
+        assert result['status'] == 'success'
+        assert 'content' in result
+        assert mock_sleep.call_count >= 1
+        mock_sleep.assert_called_with(3)  # SESSION_POLL_INTERVAL
+    
+    @patch('time.sleep')
+    def test_session_poll_timeout(self, mock_sleep):
+        """T2: Session not approved within timeout returns session_required"""
+        from Gepetto.EC.file_service.access_service import AccessDecision
+        
+        # Always return session_required
+        self.adapter.access_service.check_access = Mock(
+            return_value=AccessDecision(
+                status="session_required",
+                client_id="claude_desktop",
+                client_type="external",
+                action="read_preview",
+                path="test.txt",
+                reason="no_active_session",
+                meta={"request_created": True}
+            )
+        )
+        
+        result = self.adapter.handle_read_preview("test.txt")
+        
+        assert result['status'] == 'session_required'
+        # Should have polled SESSION_POLL_MAX / SESSION_POLL_INTERVAL times
+        expected_polls = self.adapter.SESSION_POLL_MAX // self.adapter.SESSION_POLL_INTERVAL
+        assert mock_sleep.call_count == expected_polls
+    
+    @patch('time.sleep')
+    def test_session_poll_denied_during_poll(self, mock_sleep):
+        """T3: Session check returns denied during poll (not infinite loop)"""
+        from Gepetto.EC.file_service.access_service import AccessDecision
+        
+        call_count = [0]
+        
+        def mock_check_access(client_id, action, path):
+            call_count[0] += 1
+            if call_count[0] <= 1:
+                return AccessDecision(
+                    status="session_required",
+                    client_id=client_id,
+                    client_type="external",
+                    action=action,
+                    path=path,
+                    reason="no_active_session",
+                    meta={"request_created": True}
+                )
+            return AccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type="external",
+                action=action,
+                path=path,
+                reason="policy_deny"
+            )
+        
+        self.adapter.access_service.check_access = mock_check_access
+        
+        result = self.adapter.handle_read_preview("test.txt")
+        
+        assert result['status'] == 'denied'
+        assert mock_sleep.call_count == 1  # Resolved on first poll
+    
+    @patch('time.sleep')
+    def test_write_poll_approved(self, mock_sleep):
+        """T4: Write approved during polling returns executed"""
+        # Let the real create_request happen, then mock the poll
+        poll_count = [0]
+        original_reload = self.adapter.confirmation_hub.reload
+        original_get = self.adapter.confirmation_hub.get_request
+        
+        def mock_reload():
+            original_reload()
+        
+        def mock_get_request(request_id):
+            poll_count[0] += 1
+            if poll_count[0] >= 2:
+                return None  # Cleaned up after execution
+            return {"status": "pending", "request_id": request_id}
+        
+        self.adapter.confirmation_hub.reload = mock_reload
+        self.adapter.confirmation_hub.get_request = mock_get_request
+        
+        result = self.adapter.handle_write("test_poll.txt", "Content")
+        
+        assert result['status'] == 'executed'
+        assert 'request_id' in result
+        assert mock_sleep.call_count >= 1
+        mock_sleep.assert_called_with(5)  # WRITE_POLL_INTERVAL
+    
+    @patch('time.sleep')
+    def test_write_poll_rejected(self, mock_sleep):
+        """T5: Write rejected during polling returns rejected with reason"""
+        poll_count = [0]
+        
+        def mock_get_request(request_id):
+            poll_count[0] += 1
+            if poll_count[0] >= 2:
+                return {
+                    "status": "rejected",
+                    "request_id": request_id,
+                    "reason": "manually_rejected"
+                }
+            return {"status": "pending", "request_id": request_id}
+        
+        self.adapter.confirmation_hub.reload = Mock()
+        self.adapter.confirmation_hub.get_request = mock_get_request
+        
+        result = self.adapter.handle_write("test_reject.txt", "Content")
+        
+        assert result['status'] == 'rejected'
+        assert result['reason'] == 'manually_rejected'
+    
+    @patch('time.sleep')
+    def test_write_poll_timeout(self, mock_sleep):
+        """T6: Write not approved within timeout returns pending_confirmation"""
+        self.adapter.confirmation_hub.reload = Mock()
+        self.adapter.confirmation_hub.get_request = Mock(
+            return_value={"status": "pending"}
+        )
+        
+        result = self.adapter.handle_write("test_timeout.txt", "Content")
+        
+        assert result['status'] == 'pending_confirmation'
+        assert 'request_id' in result
+        expected_polls = self.adapter.WRITE_POLL_MAX // self.adapter.WRITE_POLL_INTERVAL
+        assert mock_sleep.call_count == expected_polls
+    
+    @patch('time.sleep')
+    def test_write_poll_expired(self, mock_sleep):
+        """T7: Write request expired during polling returns expired"""
+        poll_count = [0]
+        
+        def mock_get_request(request_id):
+            poll_count[0] += 1
+            if poll_count[0] >= 2:
+                return {"status": "expired", "request_id": request_id}
+            return {"status": "pending", "request_id": request_id}
+        
+        self.adapter.confirmation_hub.reload = Mock()
+        self.adapter.confirmation_hub.get_request = mock_get_request
+        
+        result = self.adapter.handle_write("test_expired.txt", "Content")
+        
+        assert result['status'] == 'expired'
+    
+    @patch('time.sleep')
+    def test_no_polling_on_denied(self, mock_sleep):
+        """T8: Denied read does NOT trigger polling (DR-1)"""
+        from Gepetto.EC.file_service.access_service import AccessDecision
+        
+        self.adapter.access_service.check_access = Mock(
+            return_value=AccessDecision(
+                status="denied",
+                client_id="claude_desktop",
+                client_type="external",
+                action="read_preview",
+                path="test.txt",
+                reason="policy_deny"
+            )
+        )
+        
+        result = self.adapter.handle_read_preview("test.txt")
+        
+        assert result['status'] == 'denied'
+        mock_sleep.assert_not_called()  # No polling for terminal errors
+    
+    @patch('time.sleep')
+    def test_append_poll_approved(self, mock_sleep):
+        """T9: Append approved during polling returns executed"""
+        # Create target file (append requires existing file)
+        (self.workspace / "append_poll.txt").write_text("Original", encoding='utf-8')
+        
+        poll_count = [0]
+        
+        def mock_get_request(request_id):
+            poll_count[0] += 1
+            if poll_count[0] >= 2:
+                return None  # Cleaned up after execution
+            return {"status": "pending", "request_id": request_id}
+        
+        self.adapter.confirmation_hub.reload = Mock()
+        self.adapter.confirmation_hub.get_request = mock_get_request
+        
+        result = self.adapter.handle_append("append_poll.txt", "\nAppended")
+        
+        assert result['status'] == 'executed'
+        assert mock_sleep.call_count >= 1
+        mock_sleep.assert_called_with(5)  # WRITE_POLL_INTERVAL
+    
+    @patch('time.sleep')
+    def test_write_poll_execution_failed(self, mock_sleep):
+        """T10: Write execution_failed during polling returns terminal state"""
+        poll_count = [0]
+        
+        def mock_get_request(request_id):
+            poll_count[0] += 1
+            if poll_count[0] >= 2:
+                return {
+                    "status": "execution_failed",
+                    "request_id": request_id
+                }
+            return {"status": "pending", "request_id": request_id}
+        
+        self.adapter.confirmation_hub.reload = Mock()
+        self.adapter.confirmation_hub.get_request = mock_get_request
+        
+        result = self.adapter.handle_write("test_fail.txt", "Content")
+        
+        assert result['status'] == 'execution_failed'
 
 
 if __name__ == "__main__":

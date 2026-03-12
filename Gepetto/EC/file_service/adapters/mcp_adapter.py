@@ -76,6 +76,14 @@ class MCPAdapter:
     Coordinates between FastMCP and Access Service components.
     """
     
+    # B1: Polling configuration (Phase 2.20b)
+    # Session polling: binary approval, fast turnaround expected
+    SESSION_POLL_INTERVAL = 3   # seconds between polls
+    SESSION_POLL_MAX = 30       # max wait time
+    # Write polling: human review, stay under ~60s client timeout
+    WRITE_POLL_INTERVAL = 5     # seconds between polls
+    WRITE_POLL_MAX = 45         # max wait time
+    
     def __init__(self, client_id: str, audit_log_path: Optional[Path] = None):
         """
         Initialize MCP Adapter.
@@ -228,6 +236,114 @@ class MCPAdapter:
         return f"sha256:{sha256.hexdigest()}"
     
     # ============================================================================
+    # B1: Approval Polling (Phase 2.20b)
+    # DR-1: ONLY for session_required and pending_confirmation
+    # DR-3: Read-only polling, no side effects, no create_request()
+    # DR-7: Observe-only — never changes approval mechanism
+    # ============================================================================
+    
+    def _poll_for_session(self, initial_decision, action: str, path: str):
+        """
+        Poll for session approval after session_required.
+        
+        Re-calls check_access() every SESSION_POLL_INTERVAL seconds.
+        Returns as soon as status changes from session_required,
+        or returns initial_decision on timeout.
+        
+        Args:
+            initial_decision: The session_required AccessDecision
+            action: Original action (read_preview, list, etc.)
+            path: Original path
+        
+        Returns:
+            AccessDecision — allow if approved, original if timeout
+        """
+        elapsed = 0
+        while elapsed < self.SESSION_POLL_MAX:
+            time.sleep(self.SESSION_POLL_INTERVAL)
+            elapsed += self.SESSION_POLL_INTERVAL
+            
+            decision = self.access_service.check_access(
+                self.client_id, action, path
+            )
+            
+            if decision.status != "session_required":
+                print(f"MCP Adapter: session poll resolved -> {decision.status} "
+                      f"after {elapsed}s", file=sys.stderr, flush=True)
+                return decision
+        
+        print(f"MCP Adapter: session poll timeout after {elapsed}s",
+              file=sys.stderr, flush=True)
+        return initial_decision
+    
+    def _poll_for_write_approval(self, request_id: str):
+        """
+        Poll for write/append request approval or rejection.
+        
+        Calls confirmation_hub.reload() + get_request() every
+        WRITE_POLL_INTERVAL seconds. Returns result dict if resolved,
+        None if timeout (caller returns pending_confirmation).
+        
+        Args:
+            request_id: The pending request ID
+        
+        Returns:
+            dict with status if resolved, None on timeout
+        """
+        elapsed = 0
+        while elapsed < self.WRITE_POLL_MAX:
+            time.sleep(self.WRITE_POLL_INTERVAL)
+            elapsed += self.WRITE_POLL_INTERVAL
+            
+            self.confirmation_hub.reload()
+            request = self.confirmation_hub.get_request(request_id)
+            
+            if request is None:
+                # NOTE: Current implementation assumption —
+                # ConfirmationHub cleans up requests only after
+                # successful execution. If cleanup behavior changes,
+                # this inference must be revisited.
+                print(f"MCP Adapter: write poll -> executed (request gone) "
+                      f"after {elapsed}s", file=sys.stderr, flush=True)
+                return {
+                    "status": "executed",
+                    "request_id": request_id,
+                    "message": "Write operation was approved and executed."
+                }
+            
+            if request["status"] == "executed":
+                print(f"MCP Adapter: write poll -> executed after {elapsed}s",
+                      file=sys.stderr, flush=True)
+                return {
+                    "status": "executed",
+                    "request_id": request_id,
+                    "message": "Write approved and executed."
+                }
+            
+            if request["status"] == "rejected":
+                reason = request.get("reason", "Request rejected")
+                print(f"MCP Adapter: write poll -> rejected ({reason}) "
+                      f"after {elapsed}s", file=sys.stderr, flush=True)
+                return {
+                    "status": "rejected",
+                    "request_id": request_id,
+                    "reason": reason
+                }
+            
+            if request["status"] not in ("pending",):
+                # Any other terminal state (expired, execution_failed)
+                print(f"MCP Adapter: write poll -> {request['status']} "
+                      f"after {elapsed}s", file=sys.stderr, flush=True)
+                return {
+                    "status": request["status"],
+                    "request_id": request_id
+                }
+        
+        print(f"MCP Adapter: write poll timeout after {elapsed}s",
+              file=sys.stderr, flush=True)
+        return None
+    
+    # ============================================================================
     # Read Operations (ACCESS-2)
     # ============================================================================
     
@@ -238,6 +354,10 @@ class MCPAdapter:
         
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "list", path)
+        
+        # B1: Poll for session approval if needed (DR-1: ONLY session_required)
+        if decision.status == "session_required":
+            decision = self._poll_for_session(decision, "list", path)
         
         # Handle non-success decisions
         if decision.status != "allow":
@@ -296,6 +416,10 @@ class MCPAdapter:
         
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "read_preview", path)
+        
+        # B1: Poll for session approval if needed (DR-1: ONLY session_required)
+        if decision.status == "session_required":
+            decision = self._poll_for_session(decision, "read_preview", path)
         
         # Handle non-success decisions
         if decision.status != "allow":
@@ -369,6 +493,10 @@ class MCPAdapter:
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "read_tail", path)
         
+        # B1: Poll for session approval if needed (DR-1: ONLY session_required)
+        if decision.status == "session_required":
+            decision = self._poll_for_session(decision, "read_tail", path)
+        
         # Handle non-success decisions
         if decision.status != "allow":
             self._write_audit_log({
@@ -439,6 +567,10 @@ class MCPAdapter:
         
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "read_range", path)
+        
+        # B1: Poll for session approval if needed (DR-1: ONLY session_required)
+        if decision.status == "session_required":
+            decision = self._poll_for_session(decision, "read_range", path)
         
         # Handle non-success decisions
         if decision.status != "allow":
@@ -598,6 +730,12 @@ class MCPAdapter:
             "duration_ms": int((time.time() - start_time) * 1000)
         })
         
+        # B1: Poll for write approval (DR-1: ONLY pending_confirmation)
+        poll_result = self._poll_for_write_approval(request_id)
+        if poll_result is not None:
+            return poll_result
+        
+        # Timeout: return pending as before (backward compatible)
         return {
             "status": "pending_confirmation",
             "request_id": request_id,
@@ -712,6 +850,12 @@ class MCPAdapter:
             "duration_ms": int((time.time() - start_time) * 1000)
         })
         
+        # B1: Poll for write approval (DR-1: ONLY pending_confirmation)
+        poll_result = self._poll_for_write_approval(request_id)
+        if poll_result is not None:
+            return poll_result
+        
+        # Timeout: return pending as before (backward compatible)
         return {
             "status": "pending_confirmation",
             "request_id": request_id,
