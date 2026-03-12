@@ -73,3 +73,27 @@ class TestMCPReads:
         # Path should be relative (no absolute paths for external)
         assert not result['path'].startswith('D:')
         assert not result['path'].startswith('C:')
+
+    def test_list_files_include_size(self, mcp_adapter, temp_workspace):
+        """access_list must return size field for each file entry"""
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_list(".")
+
+        assert result['status'] == 'success'
+        # test.txt was created by fixture
+        file_entries = [f for f in result['files'] if f['name'] == 'test.txt']
+        assert len(file_entries) == 1
+        assert 'size' in file_entries[0]
+        assert isinstance(file_entries[0]['size'], int)
+        assert file_entries[0]['size'] > 0
+
+    def test_list_directories_no_size(self, mcp_adapter):
+        """access_list directory entries should not have a size field"""
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_list(".")
+
+        assert result['status'] == 'success'
+        for d in result['directories']:
+            assert 'size' not in d
