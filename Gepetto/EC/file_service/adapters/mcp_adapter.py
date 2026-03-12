@@ -637,6 +637,62 @@ class MCPAdapter:
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
+    def handle_read_multi(self, paths: list[str], lines: int = 80) -> dict:
+        """Handle access_read_multi tool call"""
+        self._ensure_config_freshness()
+        start_time = time.time()
+        
+        results = []
+        for p in paths:
+            # Per-file governance check
+            decision = self.access_service.check_access(
+                self.client_id, "read_preview", p
+            )
+            
+            if decision.status == "session_required":
+                decision = self._poll_for_session(decision, "read_preview", p)
+            
+            if decision.status != "allow":
+                results.append({
+                    "path": p,
+                    "status": decision.status,
+                    "reason": decision.reason,
+                })
+                continue
+            
+            try:
+                result = self.file_ops.read_preview(p, lines, self.client_limits)
+                results.append({
+                    "path": p,
+                    "status": "success",
+                    "content": result.content,
+                    "lines_returned": result.lines_returned,
+                    "total_lines": result.total_lines,
+                    "truncated": result.truncated,
+                })
+            except PathValidationError as e:
+                results.append({"path": p, "status": "denied", "reason": str(e)})
+            except Exception as e:
+                results.append({"path": p, "status": "error", "reason": str(e)})
+        
+        self._write_audit_log({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "client_id": self.client_id,
+            "client_type": self.client_type,
+            "tool": "access_read_multi",
+            "action": "read",
+            "paths_requested": len(paths),
+            "paths_success": sum(1 for r in results if r["status"] == "success"),
+            "duration_ms": int((time.time() - start_time) * 1000)
+        })
+        
+        return {
+            "status": "success",
+            "results": results,
+            "total_requested": len(paths),
+            "total_success": sum(1 for r in results if r["status"] == "success"),
+        }
+    
     def handle_tree(self, path: str = ".", max_depth: int = 3,
                      exclude_patterns: list[str] = None) -> dict:
         """Handle access_tree tool call"""
@@ -973,6 +1029,14 @@ def main():
     def access_read_range(path: str, start: int, end: int) -> dict:
         """Read a line range from a file. Lines are 1-based and inclusive."""
         return adapter.handle_read_range(path, start, end)
+    
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    def access_read_multi(
+        paths: list[str],
+        lines: int = 80,
+    ) -> dict:
+        """Read first N lines of multiple files. Returns partial results on per-file errors."""
+        return adapter.handle_read_multi(paths, lines)
     
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def access_tree(
