@@ -142,17 +142,10 @@ Gepetto/]
 
 # Spark deployment (separate sibling repo at D:\Lab\Spark)
 Spark/
-Gepetto/services/access/data/*.jsonll
-Gepetto/services/access/config/*mcp*.jsonl
-Gepetto/services/access/SMOKE_TEST*.md
-
-# Access Service runtime config (deployment-specific)
-Gepetto/services/access/config/service.yaml
-Gepetto/services/access/data/
-
-# Access runtime/test artifacts
-Gepetto/services/access/data/*.jsonll
-Gepetto/services/access/data/pending_payloads/
+# Access Service / File Service (Phase 2.20: EC/file_service)
+Gepetto/EC/file_service/data/
+Gepetto/EC/file_service/config/service.yaml
+Gepetto/EC/file_service/config/claude_desktop_mcp.json
 
 Knowledgebase/Medien/
 ~$*

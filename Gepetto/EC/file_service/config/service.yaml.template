@@ -3,8 +3,8 @@
 # Title: "Access Service Configuration Template"
 # DocType: "Config"
 # System: "Gepetto"
-# Component: "Gepetto.Services.Access.Config"
-# FilePath: "Gepetto/services/access/config/service.yaml.template"
+# Component: "Gepetto.EC.FileService.Config"
+# FilePath: "Gepetto/EC/file_service/config/service.yaml.template"
 # Owner: "Mirko Kubin"
 # Status: "Active"
 # Summary: >

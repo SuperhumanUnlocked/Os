@@ -19,7 +19,7 @@ workspace:
   # Current workspace root (absolute path)
   # Can be changed via UI (/ops/workspace/set endpoint)
   # IMPORTANT: Change this to your actual workspace path
-  root: "D:\\ai"
+  root: "D:\\Lab"  # ← Change to your workspace path
   
   # Note: Relative paths in zones.yaml are resolved against this root
 
