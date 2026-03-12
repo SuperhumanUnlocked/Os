@@ -294,22 +294,20 @@ def test_unknown_action_denied(access_service):
     assert decision.status == "denied", "Unknown action should be denied"
 
 
-def test_write_always_pending_confirmation_skip_policy(access_service):
-    """Bonus: write ALWAYS creates pending request (SKIP policy check)"""
+def test_write_denied_zone_returns_denied(access_service):
+    """Write in denied zone must be rejected by policy (never reach pending)"""
     
-    # Call check_access with write on EXISTING file
-    # Even if policy says "deny", should return pending_confirmation!
+    # zones.yaml has write: deny for external clients
+    # Policy must be evaluated BEFORE pending_confirmation
     decision = access_service.check_access(
         client_id="test_external",
         action="write",
         path="test_file.txt"
     )
     
-    # Assertions
-    assert decision.status == "pending_confirmation", "Write should ALWAYS be pending_confirmation"
-    assert decision.reason == "writes_require_confirmation"
-    # Policy was SKIPPED - not checked for write operations in check_access!
-    # Policy will be checked later at approval time
+    # Assertions: denied by policy, NOT pending_confirmation
+    assert decision.status == "denied", "Write in denied zone must be denied"
+    assert decision.reason == "policy_deny"
 
 
 if __name__ == "__main__":

@@ -355,9 +355,9 @@ class TestMCPAdapter:
         assert result['status'] == 'pending_confirmation'
         assert 'request_id' in result
     
-    @pytest.mark.xfail(reason="Pre-existing: zone deny vs check_access mapping needs investigation (not Phase 2.10d scope)")
-    def test_access_write_denied_zone(self):
-        """Test that write to denied zone is rejected"""
+    @patch('time.sleep')  # B1: prevent real polling delay
+    def test_access_write_denied_zone(self, mock_sleep):
+        """Write to denied zone must be rejected by policy (never reach pending)"""
         # Add a denied zone to config
         zones_config = {
             'zones': [
@@ -382,21 +382,83 @@ class TestMCPAdapter:
             ]
         }
         
-        with open(self.config_dir / 'zones.yaml', 'w') as f:
+        with open(self.policies_dir / 'zones.yaml', 'w') as f:
             import yaml
             yaml.dump(zones_config, f)
         
         # Reinitialize adapter with updated config
         audit_file = self.workspace / "data" / "denied_access_log.jsonl"
-        with patch('adapters.mcp_adapter.Path') as mock_path:
-            mock_path.return_value.parent.parent = self.workspace
-            adapter = MCPAdapter('claude_desktop', audit_log_path=audit_file)
+        env_patch = {'GEPETTO_POLICIES_DIR': str(self.policies_dir)}
+        with patch.dict('os.environ', env_patch):
+            with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
+                mock_path.return_value.parent.parent = self.workspace
+                adapter = MCPAdapter('claude_desktop', audit_log_path=audit_file)
         
         result = adapter.handle_write("secrets/password.txt", "Secret Content")
         
-        # Should be denied by policy
+        # Should be denied by policy — must NEVER reach pending_confirmation
         assert result['status'] == 'denied'
-        assert 'policy_deny' in result['reason'].lower() or 'denied' in result['reason'].lower()
+        assert 'policy_deny' in result.get('reason', '').lower() or 'denied' in result.get('reason', '').lower()
+    
+    @patch('time.sleep')  # B1: prevent real polling delay
+    def test_access_write_allowed_zone_still_pending(self, mock_sleep):
+        """Write in allowed zone must still go through pending_confirmation"""
+        # Default zone already allows writes (require_confirmation)
+        result = self.adapter.handle_write("test_allowed.txt", "Content")
+        
+        # Should be pending, NOT direct execution
+        assert result['status'] == 'pending_confirmation'
+        assert 'request_id' in result
+    
+    @patch('time.sleep')  # B1: prevent real polling delay
+    def test_access_append_denied_zone(self, mock_sleep):
+        """Append to denied zone must be rejected by policy"""
+        # Create target file
+        secrets_dir = self.workspace / "secrets"
+        secrets_dir.mkdir(exist_ok=True)
+        (secrets_dir / "log.txt").write_text("existing content", encoding='utf-8')
+        
+        # Add denied zone
+        zones_config = {
+            'zones': [
+                {
+                    'name': 'denied_zone',
+                    'path_prefix': 'secrets/',
+                    'priority': 100,
+                    'policies': {
+                        'external': {'read': 'deny', 'write': 'deny', 'append': 'deny'},
+                        'local_remote': {'read': 'deny', 'write': 'deny', 'append': 'deny'}
+                    }
+                },
+                {
+                    'name': 'default',
+                    'path_prefix': '',
+                    'priority': 0,
+                    'policies': {
+                        'external': {'read': 'allow', 'write': 'require_confirmation', 'append': 'require_confirmation'},
+                        'local_remote': {'read': 'allow', 'write': 'require_confirmation'}
+                    }
+                }
+            ]
+        }
+        
+        with open(self.policies_dir / 'zones.yaml', 'w') as f:
+            import yaml
+            yaml.dump(zones_config, f)
+        
+        # Reinitialize adapter with denied zone
+        audit_file = self.workspace / "data" / "denied_append_log.jsonl"
+        env_patch = {'GEPETTO_POLICIES_DIR': str(self.policies_dir)}
+        with patch.dict('os.environ', env_patch):
+            with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
+                mock_path.return_value.parent.parent = self.workspace
+                adapter = MCPAdapter('claude_desktop', audit_log_path=audit_file)
+        
+        result = adapter.handle_append("secrets/log.txt", "\nappended")
+        
+        # Should be denied by policy — must NEVER reach pending_confirmation
+        assert result['status'] == 'denied'
+        assert 'policy_deny' in result.get('reason', '').lower() or 'denied' in result.get('reason', '').lower()
     
     @patch('time.sleep')  # B1: prevent real polling delay
     def test_access_append_external_client_pending(self, mock_sleep):
