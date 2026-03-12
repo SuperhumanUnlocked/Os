@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.10.0  
+**Version:** v1.10.1  
 **Date:** 2026-03-12  
 **Maintainer:** Mirko Kubin
 
@@ -61,6 +61,16 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 **⚠️ Escalation Rule (non-negotiable):**  
 During execution, AI may fix syntax and mechanical errors independently. **Any conceptual change — scope, architecture, design decisions — requires escalation back to the Review phase.** No silent re-design. No implicit scope shifts.
+
+**Research Policy:**
+
+| What | Who | Rule |
+|------|-----|------|
+| Web research (best practices, specs, alternatives) | Perplexity, Gemini | Claude drafts a research brief, Mirko sends it |
+| Implementation (code, tests, IST analysis) | Claude | Claude's token budget is reserved for operational work |
+| Claude web_search / web_fetch | **Forbidden for research tasks** | Only allowed for quick factual lookups during implementation (e.g., checking a PyPI version) |
+
+Claude NEVER uses web_search/web_fetch for exploratory research, competitive analysis, or best-practice surveys. These burn tokens that are needed for code work.
 
 **Rules:**
 - One chat = one module
