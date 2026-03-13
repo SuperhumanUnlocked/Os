@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.10.7  
+**Version:** v1.10.8  
 **Date:** 2026-03-13  
 **Maintainer:** Mirko Kubin
 
@@ -320,11 +320,11 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 2.20b — MCP Toolset Erweiterung  
-**Status:** ✅ Tranche 2 complete (WP-5 + WP-6 done)  
+**Status:** ✅ Complete — merged to master, tagged `v2.20b.2`  
 **Concept:** `Workspace/Phase_2.20b_MCP_Toolset_Concept.md` (v1.0.0, APPROVED)  
 **Architecture:** `Workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `feature/2.20-target-structure`
+**Branch:** `master` (merged from `feature/2.20-target-structure`)
 
 ### Phase 2.20 — Structural Realignment
 
@@ -414,6 +414,7 @@ Analyze each legacy module (Gateway, WorkerBee, CORDIS) and decide: Dump or Recy
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.20b | `v2.20b.2` | 2026-03-13 | MCP Toolset complete. 11 tools, 307 tests, 19/19 smoke. access_edit + access_delete. |
 | 2.20 | `v2.20.0` | 2026-03-12 | Structural Realignment. EC/M2/MK structure. 236 tests. Smoke 6/6. |
 | 2.11 | `v2.11.0` | 2026-03-08 | HW Migration complete. ASUS ProArt P16. All tests green. |
 | 2.10 | `v2.10.0` | 2026-03-03 | Portability complete. Config Layer, ENV-first. 30+165+47 tests green. |
