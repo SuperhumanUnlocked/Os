@@ -40,6 +40,8 @@ Read Tools:
 Write Tools (ACCESS-3):
 - access_write: Overwrite file (requires confirmation)
 - access_append: Append to file (requires confirmation)
+- access_edit: Search-and-replace edits (requires confirmation)
+- access_delete: Delete file (requires confirmation)
 
 Security:
 - Session-based read approval for external clients
@@ -1243,6 +1245,120 @@ class MCPAdapter:
                 "edits_applied": result["edits_applied"],
                 "expires_in_minutes": self.confirmation_hub.timeout_minutes
             }
+    
+    def handle_delete(self, path: str) -> dict:
+        """
+        Handle access_delete tool call.
+        
+        CRITICAL SECURITY:
+        - ALWAYS creates pending request
+        - NEVER executes directly (even for admin!)
+        - target_pre_hash ALWAYS set (delete must know basis!)
+        - content=None (no payload for delete)
+        
+        Args:
+            path: Relative path to file
+        
+        Returns:
+            {"status": "pending_confirmation"/"denied"/"error", ...}
+        """
+        self._ensure_config_freshness()
+        start_time = time.time()
+        
+        # Check access via central gatekeeper
+        decision = self.access_service.check_access(self.client_id, "delete", path)
+        
+        # Handle policy denial or file-not-found (from check_access)
+        if decision.status == "denied":
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_delete",
+                "action": "delete",
+                "path": path,
+                "result": "denied",
+                "reason": decision.reason,
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            return {"status": "denied", "reason": decision.reason}
+        
+        # Validate file exists and is deletable
+        try:
+            meta = self.file_ops.delete_file(path)
+        except FileNotFoundError:
+            return {
+                "status": "error", "error": "file_not_found",
+                "message": f"File not found: {path}"
+            }
+        except IsADirectoryError:
+            return {
+                "status": "error", "error": "directory_not_supported",
+                "message": f"Cannot delete directories: {path}"
+            }
+        except PathValidationError as e:
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_delete",
+                "action": "delete",
+                "path": path,
+                "result": "denied",
+                "reason": f"path_validation_failed: {e}",
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            return {
+                "status": "denied",
+                "reason": f"Invalid path: {e}",
+                "path": path
+            }
+        except Exception as e:
+            return {
+                "status": "error", "error": "validation_failed",
+                "message": str(e)
+            }
+        
+        # Calculate target_pre_hash (always, for delete)
+        target_pre_hash = self._calculate_file_hash(meta["abs_path"])
+        
+        # Create pending request (content=None for delete)
+        request_id = self.confirmation_hub.create_request(
+            client_id=self.client_id,
+            action="delete",
+            path=path,
+            content=None,
+            target_pre_hash=target_pre_hash
+        )
+        
+        # Audit (SYNC!)
+        self._write_audit_log({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "client_id": self.client_id,
+            "client_type": self.client_type,
+            "tool": "access_delete",
+            "action": "delete",
+            "path": path,
+            "result": "pending",
+            "request_id": request_id,
+            "file_size": meta["size"],
+            "duration_ms": int((time.time() - start_time) * 1000)
+        })
+        
+        # B1: Poll for write approval
+        poll_result = self._poll_for_write_approval(request_id)
+        if poll_result is not None:
+            return poll_result
+        
+        # Timeout: return pending
+        return {
+            "status": "pending_confirmation",
+            "request_id": request_id,
+            "message": f"Delete of {path} requires confirmation. Use access_admin to approve.",
+            "path": path,
+            "target_pre_hash": target_pre_hash,
+            "expires_in_minutes": self.confirmation_hub.timeout_minutes
+        }
 
 
 def main():
@@ -1349,6 +1465,11 @@ def main():
     ) -> dict:
         """Apply search-and-replace edits. Set dry_run=True to preview changes without writing."""
         return adapter.handle_edit(path, edits, dry_run)
+    
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
+    def access_delete(path: str) -> dict:
+        """Delete a file. Requires human approval. Directories not supported."""
+        return adapter.handle_delete(path)
     
     # Run server
     mcp.run()

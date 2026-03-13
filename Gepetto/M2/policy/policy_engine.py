@@ -97,7 +97,8 @@ class PolicyEngine:
             "read": "read",       # backward compat
             "write": "write",
             "append": "append",
-            "edit": "write"
+            "edit": "write",
+            "delete": "write"
         }
         
         policy_action = action_map.get(action)

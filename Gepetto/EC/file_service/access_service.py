@@ -587,8 +587,8 @@ class AccessService:
                     reason="not_a_directory"
                 )
         
-        # For edit/append: require file exists
-        if action in ("edit", "append"):
+        # For edit/append/delete: require file exists
+        if action in ("edit", "append", "delete"):
             if not resolved_path.exists():
                 return AccessDecision(
                     status="denied",
@@ -683,8 +683,8 @@ class AccessService:
                 reason="policy_deny"
             )
         
-        # 4) Write/Append/Edit → pending_confirmation (only if policy does not deny)
-        if action in ("write", "append", "edit"):
+        # 4) Write/Append/Edit/Delete → pending_confirmation (only if policy does not deny)
+        if action in ("write", "append", "edit", "delete"):
             return AccessDecision(
                 status="pending_confirmation",
                 client_id=client_id,

@@ -892,6 +892,39 @@ class FileOperations:
             "edits_applied": len(edits),
         }
     
+    def delete_file(self, path: str) -> dict:
+        """
+        Validate path and return metadata for deletion. Does NOT delete.
+        
+        The actual deletion is performed by WriteExecutor after approval.
+        
+        Args:
+            path: Workspace-relative path
+        
+        Returns:
+            {"path": rel_path, "abs_path": Path, "size": int}
+        
+        Raises:
+            FileNotFoundError: If file does not exist
+            IsADirectoryError: If path is a directory
+            PathValidationError: If path is outside workspace
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        if not abs_path.exists():
+            raise FileNotFoundError(f"File not found: {rel_path}")
+        
+        if abs_path.is_dir():
+            raise IsADirectoryError(f"Cannot delete directory: {rel_path}")
+        
+        return {
+            "path": str(rel_path),
+            "abs_path": abs_path,   # internal use only, not in tool response
+            "size": abs_path.stat().st_size
+        }
+    
     @staticmethod
     def _generate_diff(path: str, original: str, modified: str) -> str:
         """Generate unified diff between original and modified content."""
