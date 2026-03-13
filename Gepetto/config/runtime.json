@@ -2,10 +2,10 @@
   "paths": {
     "logs_dir": "var/log",
     "data_dir": "var/data",
-    "caddy_bin": "tools/caddy/caddy.exe",
+    "caddy_bin": "EC/caddy/caddy.exe",
     "python_bin": "venv/Scripts/python.exe",
-    "caddyfile": "tools/caddy/Caddyfile",
-    "ui_root": "System/ui"
+    "caddyfile": "EC/caddy/Caddyfile",
+    "ui_root": "EC/ui"
   },
   "services": {
     "access": { "host": "127.0.0.1", "port": 8100 },

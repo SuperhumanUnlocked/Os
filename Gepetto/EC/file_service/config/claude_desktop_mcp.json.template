@@ -1,0 +1,15 @@
+{
+  "_comment": "Machine-specific config. Copy to claude_desktop_mcp.json and adjust paths. claude_desktop_mcp.json is gitignored.",
+  "mcpServers": {
+    "gepetto-access": {
+      "command": "<ABSOLUTE_PATH_TO_GEPETTO>/venv/Scripts/python.exe",
+      "args": [
+        "-m", "Gepetto.EC.file_service.adapters.mcp_adapter"
+      ],
+      "env": {
+        "ACCESS_CLIENT_ID": "claude_desktop",
+        "PYTHONPATH": "<ABSOLUTE_PATH_TO_REPO_ROOT>"
+      }
+    }
+  }
+}
