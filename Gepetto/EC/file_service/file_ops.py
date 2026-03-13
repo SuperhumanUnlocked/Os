@@ -37,6 +37,7 @@ Used by both MCP and HTTP adapters for consistent behavior.
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Optional, List
+import difflib
 import os
 
 
@@ -73,6 +74,24 @@ class FileOpResult:
 class PathValidationError(Exception):
     """Raised when path validation fails"""
     pass
+
+
+@dataclass
+class EditOperation:
+    """Single search-and-replace edit operation."""
+    old_text: str
+    new_text: str
+
+
+class EditValidationError(Exception):
+    """Raised when edit validation fails (not found, multiple matches, etc.).
+    
+    Attributes:
+        details: List of per-edit error dicts for the adapter to format.
+    """
+    def __init__(self, message: str, details: list):
+        super().__init__(message)
+        self.details = details
 
 
 def resolve_and_validate_path(
@@ -772,4 +791,114 @@ class FileOperations:
             "path": rel_path,
             "bytes_written": len(content.encode('utf-8'))
         }
+    
+    # Max file size for edit operations (1MB, consistent with search_content)
+    EDIT_MAX_FILE_SIZE = 1_048_576
+    
+    def edit_file(
+        self,
+        path: str,
+        edits: list[EditOperation],
+    ) -> dict:
+        """
+        Apply search-and-replace edits to a file. Pure logic — does NOT write to disk.
+        
+        Validates all edits atomically before applying any. Returns the modified
+        content and a unified diff for the caller (adapter) to decide on next steps.
+        
+        Args:
+            path: Relative path to file
+            edits: List of EditOperation (old_text → new_text)
+        
+        Returns:
+            dict with keys: path, content_after, diff, edits_applied
+        
+        Raises:
+            PathValidationError: Path escapes workspace
+            FileNotFoundError: File doesn't exist
+            ValueError: File is not a regular file, is binary, exceeds size limit,
+                        or edits list is empty
+            EditValidationError: One or more edits failed validation (not found,
+                                 multiple matches). Contains per-edit details.
+        """
+        # 0) Input guard
+        if not edits:
+            raise ValueError("edits list must not be empty")
+        
+        # 1) Path validation
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+        
+        # 2) File existence
+        if not abs_path.exists():
+            raise FileNotFoundError(f"File not found: {rel_path}")
+        
+        if not abs_path.is_file():
+            raise ValueError(f"Not a file: {rel_path}")
+        
+        # 3) Binary check
+        if self._is_binary(abs_path):
+            raise ValueError(f"Cannot edit binary file: {rel_path}")
+        
+        # 4) Size guard
+        file_size = abs_path.stat().st_size
+        if file_size > self.EDIT_MAX_FILE_SIZE:
+            raise ValueError(
+                f"File too large for edit: {file_size} bytes "
+                f"(limit {self.EDIT_MAX_FILE_SIZE} bytes): {rel_path}"
+            )
+        
+        # 5) Read content
+        original = abs_path.read_text(encoding='utf-8')
+        
+        # 6) Validation pass — check ALL edits before applying any
+        errors = []
+        for i, edit in enumerate(edits):
+            count = original.count(edit.old_text)
+            if count == 0:
+                errors.append({
+                    "index": i,
+                    "old_text_preview": edit.old_text[:80],
+                    "error": "not_found",
+                    "matches_found": 0,
+                })
+            elif count > 1:
+                errors.append({
+                    "index": i,
+                    "old_text_preview": edit.old_text[:80],
+                    "error": "multiple_matches",
+                    "matches_found": count,
+                })
+        
+        if errors:
+            raise EditValidationError(
+                f"Edit validation failed: {len(errors)} error(s) in {len(edits)} edit(s)",
+                details=errors,
+            )
+        
+        # 7) Apply edits sequentially (all validated, each old_text is unique)
+        content = original
+        for edit in edits:
+            content = content.replace(edit.old_text, edit.new_text, 1)
+        
+        # 8) Generate diff
+        diff = self._generate_diff(rel_path, original, content)
+        
+        return {
+            "path": rel_path,
+            "content_after": content,
+            "diff": diff,
+            "edits_applied": len(edits),
+        }
+    
+    @staticmethod
+    def _generate_diff(path: str, original: str, modified: str) -> str:
+        """Generate unified diff between original and modified content."""
+        return "".join(difflib.unified_diff(
+            original.splitlines(keepends=True),
+            modified.splitlines(keepends=True),
+            fromfile=f"a/{path}",
+            tofile=f"b/{path}",
+        ))
 
