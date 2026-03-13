@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.10.4  
+**Version:** v1.10.5  
 **Date:** 2026-03-12  
 **Maintainer:** Mirko Kubin
 
@@ -238,7 +238,7 @@ git push origin master   # or feature branch
 |-----------|---------|--------|----------|------------------------|
 | Gateway | v1.11.5 | Legacy (`_legacy/`) | Windows | ❌ (archived) |
 | CORDIS | v2.1.0 | Legacy (`_legacy/`) | Windows | ❌ (archived) |
-| Access Service (EC/file_service) | v1.6.0 | Production-Ready (276 tests) | Windows | ✅ |
+| Access Service (EC/file_service) | v1.7.0 | Production-Ready (294 tests) | Windows | ✅ |
 | Router vNext (EC/router) | v1.2.0 | Stable (47/47 tests) | Windows | ✅ |
 | UI (EC/ui) | v0.12.0 | Active | Windows | — (is the Workbench) |
 | M2 Governance | v1.0.0 | Production-Ready (82 tests) | Windows | ✅ (internal) |
@@ -376,12 +376,12 @@ Reorganized the active Workbench stack into the Target Architecture directory st
 
 | # | WP | Tool | Complexity | Status |
 |---|-----|------|------------|--------|
-| 7 | WP-5 | `access_edit` | Complex | 📋 Next (3 commits: 5a/5b/5c) |
+| 7 | WP-5 | `access_edit` | Complex | ✅ Done (16 tests, 3 commits) |
 | 8 | WP-6 | `access_delete` | Medium | ⛔ Blocked (live-test + content=None gate) |
 
 **Tranche 2 Plan:** `Workspace/Phase_2.20b_Tranche2_WP5_WP6_Plan.md` (v1.1, ChatGPT ✅ Gemini ✅)
 
-**MCP Tools (9 total after Tranche 1):**
+**MCP Tools (10 total after WP-5):**
 
 | # | Tool | Type | ToolAnnotations |
 |---|------|------|----------------|
@@ -394,8 +394,9 @@ Reorganized the active Workbench stack into the Target Architecture directory st
 | 7 | `access_search_content` | Read | readOnly=true |
 | 8 | `access_write` | Write | destructive=true |
 | 9 | `access_append` | Write | destructive=false |
+| 10 | `access_edit` | Write | destructive=true |
 
-**Test Results:** 276 passed, 0 xfail (Config 30 + EC 164 + M2 82)
+**Test Results:** 294 passed, 0 xfail (Config 30 + EC 182 + M2 82)
 
 ### Upcoming: Phase 2.21 — Legacy Substance Check
 
