@@ -596,7 +596,7 @@ class AccessService:
                     client_type="unknown",
                     action=action,
                     path=path,
-                    reason="file_not_found_append_requires_existing_file"
+                    reason="file_not_found"
                 )
             if not resolved_path.is_file():
                 return AccessDecision(
