@@ -96,7 +96,8 @@ class PolicyEngine:
             "search_content": "read",  # grep-like content search
             "read": "read",       # backward compat
             "write": "write",
-            "append": "append"
+            "append": "append",
+            "edit": "write"
         }
         
         policy_action = action_map.get(action)

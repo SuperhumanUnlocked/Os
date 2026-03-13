@@ -64,7 +64,7 @@ from mcp.types import ToolAnnotations
 
 # Same-domain imports: EC/file_service
 from ..access_service import AccessService, AccessDecision
-from ..file_ops import FileOperations, ClientLimits, PathValidationError
+from ..file_ops import FileOperations, ClientLimits, PathValidationError, EditOperation, EditValidationError
 
 # Cross-domain imports: M2 components
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
@@ -1039,6 +1039,210 @@ class MCPAdapter:
             "path": path,
             "expires_in_minutes": self.confirmation_hub.timeout_minutes
         }
+    
+    # ============================================================================
+    # Edit Operations (WP-5)
+    # ============================================================================
+    
+    def handle_edit(self, path: str, edits: list[dict], dry_run: bool = False) -> dict:
+        """
+        Handle access_edit tool call.
+        
+        Two flows:
+          dry_run=True  → read_preview governance, returns preview + diff
+          dry_run=False → edit governance (write policy), pending_confirmation
+        
+        Validation errors are returned BEFORE creating any pending request.
+        """
+        self._ensure_config_freshness()
+        start_time = time.time()
+        
+        # --- Input validation (adapter boundary) ---
+        if not isinstance(edits, list) or len(edits) == 0:
+            return {"status": "error", "message": "edits must be a non-empty list"}
+        
+        operations = []
+        for i, edit in enumerate(edits):
+            if not isinstance(edit, dict):
+                return {"status": "error", "message": f"Edit {i}: must be an object"}
+            if "old_text" not in edit or "new_text" not in edit:
+                return {"status": "error", "message": f"Edit {i}: missing old_text or new_text"}
+            if not isinstance(edit["old_text"], str) or not isinstance(edit["new_text"], str):
+                return {"status": "error", "message": f"Edit {i}: old_text and new_text must be strings"}
+            operations.append(EditOperation(edit["old_text"], edit["new_text"]))
+        
+        # --- Governance ---
+        if dry_run:
+            # Dry-run: use read_preview access path (session gate, no pending)
+            # Pragmatic governance reuse for Phase 2.20b
+            decision = self.access_service.check_access(
+                self.client_id, "read_preview", path
+            )
+            
+            if decision.status == "session_required":
+                decision = self._poll_for_session(decision, "read_preview", path)
+            
+            if decision.status != "allow":
+                self._write_audit_log({
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "client_id": self.client_id,
+                    "client_type": self.client_type,
+                    "tool": "access_edit",
+                    "action": "read",
+                    "path": path,
+                    "dry_run": True,
+                    "result": decision.status,
+                    "reason": decision.reason,
+                    "duration_ms": int((time.time() - start_time) * 1000)
+                })
+                if decision.status == "session_required":
+                    return self._session_required_response(decision)
+                return {"status": decision.status, "reason": decision.reason}
+            
+            # Execute edit (pure logic, no disk write)
+            try:
+                result = self.file_ops.edit_file(path, operations)
+            except EditValidationError as e:
+                self._write_audit_log({
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "client_id": self.client_id,
+                    "client_type": self.client_type,
+                    "tool": "access_edit",
+                    "action": "read",
+                    "path": path,
+                    "dry_run": True,
+                    "result": "validation_error",
+                    "duration_ms": int((time.time() - start_time) * 1000)
+                })
+                return {
+                    "status": "error",
+                    "error": "edit_validation_failed",
+                    "message": str(e),
+                    "details": e.details,
+                }
+            except PathValidationError as e:
+                return {"status": "denied", "reason": str(e)}
+            except (FileNotFoundError, ValueError) as e:
+                return {"status": "error", "message": str(e)}
+            except Exception as e:
+                return {"status": "error", "message": str(e)}
+            
+            # Success: return preview
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_edit",
+                "action": "read",
+                "path": result["path"],
+                "dry_run": True,
+                "result": "success",
+                "edits_applied": result["edits_applied"],
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            
+            return {
+                "status": "success",
+                "dry_run": True,
+                "path": result["path"],
+                "diff": result["diff"],
+                "edits_preview": result["edits_applied"],
+            }
+        
+        else:
+            # Write flow: edit governance → validate → pending_confirmation
+            decision = self.access_service.check_access(
+                self.client_id, "edit", path
+            )
+            
+            if decision.status == "denied":
+                self._write_audit_log({
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "client_id": self.client_id,
+                    "client_type": self.client_type,
+                    "tool": "access_edit",
+                    "action": "edit",
+                    "path": path,
+                    "dry_run": False,
+                    "result": "denied",
+                    "reason": decision.reason,
+                    "duration_ms": int((time.time() - start_time) * 1000)
+                })
+                return {"status": "denied", "reason": decision.reason}
+            
+            # Validate + compute content_after BEFORE creating pending request
+            try:
+                result = self.file_ops.edit_file(path, operations)
+            except EditValidationError as e:
+                self._write_audit_log({
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "client_id": self.client_id,
+                    "client_type": self.client_type,
+                    "tool": "access_edit",
+                    "action": "edit",
+                    "path": path,
+                    "dry_run": False,
+                    "result": "validation_error",
+                    "duration_ms": int((time.time() - start_time) * 1000)
+                })
+                return {
+                    "status": "error",
+                    "error": "edit_validation_failed",
+                    "message": str(e),
+                    "details": e.details,
+                }
+            except PathValidationError as e:
+                return {"status": "denied", "reason": str(e)}
+            except (FileNotFoundError, ValueError) as e:
+                return {"status": "error", "message": str(e)}
+            except Exception as e:
+                return {"status": "error", "message": str(e)}
+            
+            # Calculate target_pre_hash
+            try:
+                target_path = self.file_ops.validate_and_resolve_path(path)
+                target_pre_hash = self._calculate_file_hash(target_path)
+            except PathValidationError as e:
+                return {"status": "denied", "reason": str(e)}
+            
+            # Create pending request with computed content_after
+            request_id = self.confirmation_hub.create_request(
+                client_id=self.client_id,
+                action="write",  # WriteExecutor knows "write" = overwrite with content
+                path=path,
+                content=result["content_after"],
+                target_pre_hash=target_pre_hash
+            )
+            
+            # Audit
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_edit",
+                "action": "edit",
+                "path": path,
+                "dry_run": False,
+                "result": "pending",
+                "request_id": request_id,
+                "edits_applied": result["edits_applied"],
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            
+            # Poll for approval
+            poll_result = self._poll_for_write_approval(request_id)
+            if poll_result is not None:
+                return poll_result
+            
+            return {
+                "status": "pending_confirmation",
+                "request_id": request_id,
+                "message": f"Edit to {path} requires confirmation. Use access_admin to approve.",
+                "path": path,
+                "diff": result["diff"],
+                "edits_applied": result["edits_applied"],
+                "expires_in_minutes": self.confirmation_hub.timeout_minutes
+            }
 
 
 def main():
@@ -1136,6 +1340,15 @@ def main():
     def access_append(path: str, content: str) -> dict:
         """Append content to an existing file. Requires human approval before execution."""
         return adapter.handle_append(path, content)
+    
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
+    def access_edit(
+        path: str,
+        edits: list[dict],
+        dry_run: bool = False,
+    ) -> dict:
+        """Apply search-and-replace edits. Set dry_run=True to preview changes without writing."""
+        return adapter.handle_edit(path, edits, dry_run)
     
     # Run server
     mcp.run()

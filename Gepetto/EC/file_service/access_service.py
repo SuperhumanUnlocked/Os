@@ -517,7 +517,7 @@ class AccessService:
         
         Args:
             client_id: Client identifier (e.g., 'claude_desktop', 'spark_llm')
-            action: Action type (granular: 'list', 'read_preview', 'read_tail', 'read_range', 'write', 'append')
+            action: Action type (granular: 'list', 'read_preview', 'read_tail', 'read_range', 'write', 'append', 'edit')
             path: Relative path from workspace root
         
         Returns:
@@ -529,7 +529,7 @@ class AccessService:
             1. Client exists?
             2. Session gate (external + read_* and list)
             3. Policy evaluation (ALL actions; deny is terminal)
-            4. Write/Append → pending_confirmation (only if policy does not deny)
+            4. Write/Append/Edit → pending_confirmation (only if policy does not deny)
             5. Read allowed → allow
         """
         # 0) WORKSPACE BOUNDARY CHECK (before all other checks)
@@ -587,8 +587,8 @@ class AccessService:
                     reason="not_a_directory"
                 )
         
-        # For append: require file exists (append without basis = write)
-        if action == "append":
+        # For edit/append: require file exists
+        if action in ("edit", "append"):
             if not resolved_path.exists():
                 return AccessDecision(
                     status="denied",
@@ -683,8 +683,8 @@ class AccessService:
                 reason="policy_deny"
             )
         
-        # 4) Write/Append → pending_confirmation (only if policy does not deny)
-        if action in ("write", "append"):
+        # 4) Write/Append/Edit → pending_confirmation (only if policy does not deny)
+        if action in ("write", "append", "edit"):
             return AccessDecision(
                 status="pending_confirmation",
                 client_id=client_id,
