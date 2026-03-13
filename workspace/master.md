@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.10.3  
+**Version:** v1.10.4  
 **Date:** 2026-03-12  
 **Maintainer:** Mirko Kubin
 
@@ -372,12 +372,14 @@ Reorganized the active Workbench stack into the Target Architecture directory st
 | 5 | WP-3 | `access_read_multi` | +6 | ✅ Done |
 | 6 | WP-4 | `access_search_content` | +10 | ✅ Done |
 
-**Tranche 2 (pending decision):**
+**Tranche 2 (WP-5 approved, WP-6 blocked on prerequisites):**
 
-| # | WP | Tool | Complexity |
-|---|-----|------|------------|
-| 7 | WP-5 | `access_edit` | Complex |
-| 8 | WP-6 | `access_delete` | Medium |
+| # | WP | Tool | Complexity | Status |
+|---|-----|------|------------|--------|
+| 7 | WP-5 | `access_edit` | Complex | 📋 Next (3 commits: 5a/5b/5c) |
+| 8 | WP-6 | `access_delete` | Medium | ⛔ Blocked (live-test + content=None gate) |
+
+**Tranche 2 Plan:** `Workspace/Phase_2.20b_Tranche2_WP5_WP6_Plan.md` (v1.1, ChatGPT ✅ Gemini ✅)
 
 **MCP Tools (9 total after Tranche 1):**
 
