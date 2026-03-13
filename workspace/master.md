@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.10.5  
-**Date:** 2026-03-12  
+**Version:** v1.10.7  
+**Date:** 2026-03-13  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -320,7 +320,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 2.20b — MCP Toolset Erweiterung  
-**Status:** 🔧 Tranche 1 complete, Tranche 2 pending decision  
+**Status:** ✅ Tranche 2 complete (WP-5 + WP-6 done)  
 **Concept:** `Workspace/Phase_2.20b_MCP_Toolset_Concept.md` (v1.0.0, APPROVED)  
 **Architecture:** `Workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
@@ -377,11 +377,11 @@ Reorganized the active Workbench stack into the Target Architecture directory st
 | # | WP | Tool | Complexity | Status |
 |---|-----|------|------------|--------|
 | 7 | WP-5 | `access_edit` | Complex | ✅ Done (16 tests, 3 commits) |
-| 8 | WP-6 | `access_delete` | Medium | ⛔ Blocked (live-test + content=None gate) |
+| 8 | WP-6 | `access_delete` | Medium | ✅ Done (8 tests, 4 commits: 6a refactor, 6b feat, 6c tests, fix) |
 
 **Tranche 2 Plan:** `Workspace/Phase_2.20b_Tranche2_WP5_WP6_Plan.md` (v1.1, ChatGPT ✅ Gemini ✅)
 
-**MCP Tools (10 total after WP-5):**
+**MCP Tools (11 total after WP-6):**
 
 | # | Tool | Type | ToolAnnotations |
 |---|------|------|----------------|
@@ -395,8 +395,13 @@ Reorganized the active Workbench stack into the Target Architecture directory st
 | 8 | `access_write` | Write | destructive=true |
 | 9 | `access_append` | Write | destructive=false |
 | 10 | `access_edit` | Write | destructive=true |
+| 11 | `access_delete` | Write | destructive=true |
 
-**Test Results:** 294 passed, 0 xfail (Config 30 + EC 182 + M2 82)
+**Live-Test Gate:** ✅ 19/19 smoke tests passed (all 11 tools). `Workspace/Smoke_Test_MCP_Tools.md` v1.2  
+**WP-6 Implementation:** content=None infrastructure (WP-6a), access_delete tool (WP-6b), tests (WP-6c), reason-fix.  
+**WP-6 Concept:** `Workspace/WP6_access_delete_Concept.md` v2.0 (Triangle Review: ChatGPT ✅ Gemini ✅)  
+
+**Test Results:** 307 passed, 0 xfail (Config 30 + EC 195 + M2 82)
 
 ### Upcoming: Phase 2.21 — Legacy Substance Check
 
@@ -424,7 +429,7 @@ None.
 | Phase 2.22 Dump or Recycle Execution | High | Follows 2.21. Integrate recycled legacy material or archive dumped code. |
 | MCP Adapter ToolAnnotations | ✅ Done | WP-0a. FastMCP 2.14.0 supports `annotations` parameter natively. |
 | MCP Toolset Gap Analysis vs fs-local | ✅ Done | Concept approved. Tranche 1 implemented (9 tools, 276 tests). |
-| Claude Desktop Tool Visibility | ✅ Resolved | CD caching issue. Hard restart fixed. All 6 tools visible. |
+| Claude Desktop Tool Visibility | ✅ Resolved | CD caching issue. Hard restart fixed. All 11 tools visible. |
 | M² Service Extraction | Medium | Extract M² from internal modules to own service. After 2.20 realignment. |
 | MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss, 2. Host nötig, oder Writes konsistenten State brauchen. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
