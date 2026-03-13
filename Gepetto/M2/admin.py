@@ -98,12 +98,17 @@ def cmd_show(service: AccessService, args):
     print(f"  Expires:    {created['expires_at']}")
     print(f"  Status:     {request['status']}")
     print()
-    print(f"Content Preview (first 200 chars):")
-    print("---")
-    print(created['preview'])
-    print("---")
+    if created['preview'] is not None:
+        print(f"Content Preview (first 200 chars):")
+        print("---")
+        print(created['preview'])
+        print("---")
+    else:
+        print(f"Action: {created['action']} (no content payload)")
+        print(f"Target Hash: {created.get('target_pre_hash', 'N/A')}")
     print()
-    print(f"Payload Hash:   {created['payload_hash']}")
+    if created['payload_hash'] is not None:
+        print(f"Payload Hash:   {created['payload_hash']}")
     print(f"Target Hash:    {created.get('target_pre_hash', 'None')}")
     print(f"Payload Size:   {created['payload_bytes']} bytes")
     print()
@@ -126,6 +131,10 @@ def cmd_show_payload(service: AccessService, args):
     
     request = hub.state[request_id]
     created = request["created_event"]
+    
+    if created["payload_file"] is None:
+        print(f"No payload file (action: {created['action']})")
+        return
     
     payload_file = Path(created["payload_file"])
     if not payload_file.is_absolute():
@@ -159,7 +168,11 @@ def cmd_show_context(service: AccessService, args):
     created = request["created_event"]
     
     if created['action'] != 'append':
-        print(f"Error: show-context only valid for append requests")
+        print(f"Error: show-context only valid for append requests (got: {created['action']})")
+        sys.exit(1)
+    
+    if created["payload_file"] is None:
+        print(f"Error: No payload file for this request")
         sys.exit(1)
     
     # Read target tail

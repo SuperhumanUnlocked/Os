@@ -62,28 +62,28 @@ class WriteExecutor:
     
     def execute(self, request: Dict) -> Dict:
         """
-        Execute approved write/append operation.
+        Execute approved write/append/delete operation.
         
         Args:
             request: Created event dict with:
-                - action: "write" or "append"
+                - action: "write", "append", "edit", or "delete"
                 - path: Target path (workspace-relative)
-                - payload_file: Temp file with content
+                - payload_file: Temp file with content (None for delete)
                 - payload_hash: Expected hash (already verified by Hub)
                 - target_pre_hash: Optional expected target hash (already verified by Hub)
         
         Returns:
             {
                 "status": "success" | "error",
-                "bytes_written": int (on success),
+                "bytes_written": int (on success, write/append/edit),
+                "bytes_deleted": int (on success, delete),
                 "error": str (on error)
             }
         
         Process:
             1. Validate and resolve path (via file_ops - CRITICAL!)
-            2. Read content from payload_file
-            3. Execute file_ops.write_file() or append_file()
-            4. Return result
+            2. DELETE: remove target, return bytes_deleted
+            3. WRITE/APPEND/EDIT: require payload, read content, execute
         
         Note:
             Payload and target hash verification happen in ConfirmationHub.
@@ -91,18 +91,38 @@ class WriteExecutor:
         """
         action = request["action"]
         path = request["path"]
-        payload_file = Path(request["payload_file"])
-        
-        # Make payload_file absolute if relative
-        if not payload_file.is_absolute():
-            payload_file = self.workspace_root.parent / payload_file
         
         try:
             # Validate path (CRITICAL - prevents path traversal!)
-            # This call will raise ValueError if path is invalid/outside workspace
             target_path = self.file_ops.validate_and_resolve_path(path)
             
-            # Read content from payload
+            # DELETE: no payload involved, just remove target
+            if action == "delete":
+                if not target_path.exists():
+                    return {"status": "error", "error": f"File no longer exists: {path}"}
+                if not target_path.is_file():
+                    return {"status": "error", "error": f"Not a file: {path}"}
+                
+                file_size = target_path.stat().st_size
+                target_path.unlink()
+                
+                return {
+                    "status": "success",
+                    "action": "delete",
+                    "bytes_deleted": file_size
+                }
+            
+            # WRITE/APPEND/EDIT: require payload file (R4 defensive assertion)
+            if request.get("payload_file") is None:
+                return {
+                    "status": "error",
+                    "error": f"Action '{action}' requires payload but payload_file is None"
+                }
+            
+            payload_file = Path(request["payload_file"])
+            if not payload_file.is_absolute():
+                payload_file = self.workspace_root.parent / payload_file
+            
             content = payload_file.read_text(encoding='utf-8')
             
             # Execute operation

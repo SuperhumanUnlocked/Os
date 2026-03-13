@@ -272,9 +272,9 @@ def test_unknown_action_type(write_executor, temp_dir):
     payload_file = temp_dir["payload_dir"] / "req_unknown.txt"
     payload_file.write_text("Test Content", encoding='utf-8')
     
-    # Create request with unknown action
+    # Create request with truly unknown action
     request = {
-        "action": "delete",  # Not supported
+        "action": "rename",  # Not supported
         "path": "test.txt",
         "payload_file": str(payload_file),
         "payload_hash": "sha256:abc123"
@@ -286,3 +286,45 @@ def test_unknown_action_type(write_executor, temp_dir):
     # Verify error
     assert result["status"] == "error"
     assert "Unknown action" in result["error"]
+
+
+# ============================================================================
+# WP-6a: Delete Branch + Defensive Assertion Tests
+# ============================================================================
+
+def test_execute_delete_removes_file(write_executor, temp_dir):
+    """WP-6a: execute with action=delete removes file and returns bytes_deleted"""
+    # Create target file
+    target_file = temp_dir["workspace_root"] / "to_delete.txt"
+    target_file.write_text("delete me", encoding='utf-8')
+    file_size = target_file.stat().st_size
+    
+    request = {
+        "action": "delete",
+        "path": "to_delete.txt",
+        "payload_file": None,
+        "payload_hash": None
+    }
+    
+    result = write_executor.execute(request)
+    
+    assert result["status"] == "success"
+    assert result["action"] == "delete"
+    assert result["bytes_deleted"] == file_size
+    assert not target_file.exists()
+
+
+def test_execute_write_with_payload_none_hard_error(write_executor, temp_dir):
+    """WP-6a R4: write action with payload_file=None returns hard error"""
+    request = {
+        "action": "write",
+        "path": "test.txt",
+        "payload_file": None,
+        "payload_hash": None
+    }
+    
+    result = write_executor.execute(request)
+    
+    assert result["status"] == "error"
+    assert "requires payload" in result["error"]
+    assert "payload_file is None" in result["error"]

@@ -106,16 +106,16 @@ class ConfirmationHub:
                       client_id: str,
                       action: str,
                       path: str,
-                      content: str,
+                      content: Optional[str],
                       target_pre_hash: Optional[str] = None) -> str:
         """
         Create a pending write/append request.
         
         Args:
             client_id: Client requesting the operation
-            action: "write" or "append"
+            action: "write", "append", "edit", or "delete"
             path: Target path (workspace-relative)
-            content: Payload content
+            content: Payload content (None for delete)
             target_pre_hash: Optional hash of current target file
         
         Returns:
@@ -132,15 +132,20 @@ class ConfirmationHub:
         import uuid
         request_id = f"req_{uuid.uuid4().hex[:12]}"
         
-        # Store payload in temp file
-        payload_file = self.payload_dir / f"{request_id}.txt"
-        payload_file.write_text(content, encoding='utf-8')
-        
-        # Calculate payload hash
-        payload_hash = self._calculate_hash(payload_file)
-        
-        # Generate preview
-        preview = content[:200] if len(content) > 200 else content
+        # Store payload in temp file (only if content provided)
+        if content is not None:
+            payload_file = self.payload_dir / f"{request_id}.txt"
+            payload_file.write_text(content, encoding='utf-8')
+            payload_hash = self._calculate_hash(payload_file)
+            preview = content[:200] if len(content) > 200 else content
+            payload_bytes = len(content.encode('utf-8'))
+            payload_file_rel = str(payload_file.relative_to(self.workspace_root.parent))
+        else:
+            payload_file = None
+            payload_hash = None
+            preview = None
+            payload_bytes = 0
+            payload_file_rel = None
         
         # Calculate expiry
         now = datetime.now(timezone.utc)
@@ -154,9 +159,9 @@ class ConfirmationHub:
             "client_id": client_id,
             "action": action,
             "path": path,
-            "payload_file": str(payload_file.relative_to(self.workspace_root.parent)),
+            "payload_file": payload_file_rel,
             "payload_hash": payload_hash,
-            "payload_bytes": len(content.encode('utf-8')),
+            "payload_bytes": payload_bytes,
             "preview": preview,
             "target_pre_hash": target_pre_hash,
             "expires_at": expires_at.isoformat()
@@ -274,27 +279,28 @@ class ConfirmationHub:
         
         created = request["created_event"]
         
-        # Verify payload integrity
-        payload_file = Path(created["payload_file"])
-        if not payload_file.is_absolute():
-            payload_file = self.workspace_root.parent / payload_file
-        
-        expected_hash = created["payload_hash"]
-        
-        if not self._verify_hash(payload_file, expected_hash):
-            # Payload modified → reject
-            self._write_event({
-                "event": "rejected",
-                "request_id": request_id,
-                "timestamp": self._now().isoformat(),
-                "reason": "payload_modified",
-                "rejected_by": "system"
-            })
-            self.state[request_id]["status"] = "rejected"
-            self.state[request_id]["reason"] = "payload_modified"
-            self._cleanup_payload(request_id)
+        # Verify payload integrity (skip for payload-less actions like delete)
+        if created["payload_file"] is not None:
+            payload_file = Path(created["payload_file"])
+            if not payload_file.is_absolute():
+                payload_file = self.workspace_root.parent / payload_file
             
-            return {"status": "error", "reason": "Payload hash mismatch (file modified)"}
+            expected_hash = created["payload_hash"]
+            
+            if not self._verify_hash(payload_file, expected_hash):
+                # Payload modified → reject
+                self._write_event({
+                    "event": "rejected",
+                    "request_id": request_id,
+                    "timestamp": self._now().isoformat(),
+                    "reason": "payload_modified",
+                    "rejected_by": "system"
+                })
+                self.state[request_id]["status"] = "rejected"
+                self.state[request_id]["reason"] = "payload_modified"
+                self._cleanup_payload(request_id)
+                
+                return {"status": "error", "reason": "Payload hash mismatch (file modified)"}
         
         # Optional: Verify target integrity
         target_pre_hash = created.get("target_pre_hash")
@@ -635,6 +641,10 @@ class ConfirmationHub:
             return
         
         created = self.state[request_id]["created_event"]
+        
+        if created["payload_file"] is None:
+            return  # No payload to clean (e.g., delete action)
+        
         payload_file = Path(created["payload_file"])
         
         if not payload_file.is_absolute():

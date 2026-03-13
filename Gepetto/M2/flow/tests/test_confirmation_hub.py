@@ -556,3 +556,84 @@ def test_jsonl_append_only_no_edits(confirmation_hub, temp_dir):
     first_event = json.loads(events[0])
     assert first_event["event"] == "created"
     assert first_event["request_id"] == request_id
+
+
+# ============================================================================
+# WP-6a: content=None Infrastructure Tests
+# ============================================================================
+
+def test_create_request_content_none_no_payload_file(confirmation_hub, temp_dir):
+    """WP-6a: create_request with content=None creates no payload file on disk"""
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="delete",
+        path="doomed.txt",
+        content=None,
+        target_pre_hash="sha256:abc123"
+    )
+    
+    # No payload file should exist
+    payload_files = list(temp_dir["payload_dir"].iterdir())
+    assert len(payload_files) == 0
+    
+    # Event should have None fields
+    created = confirmation_hub.state[request_id]["created_event"]
+    assert created["payload_file"] is None
+    assert created["payload_hash"] is None
+    assert created["preview"] is None
+    assert created["payload_bytes"] == 0
+    assert created["action"] == "delete"
+    assert created["target_pre_hash"] == "sha256:abc123"
+    
+    # JSONL should still have the event
+    events = temp_dir["queue_file"].read_text(encoding='utf-8').strip().split('\n')
+    assert len(events) == 1
+    event = json.loads(events[0])
+    assert event["payload_file"] is None
+
+
+def test_create_request_with_content_still_works(confirmation_hub, temp_dir):
+    """WP-6a: create_request with content still creates payload (regression guard)"""
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="write",
+        path="test.txt",
+        content="Hello World"
+    )
+    
+    # Payload file should exist
+    payload_files = list(temp_dir["payload_dir"].iterdir())
+    assert len(payload_files) == 1
+    
+    # Event should have populated fields
+    created = confirmation_hub.state[request_id]["created_event"]
+    assert created["payload_file"] is not None
+    assert created["payload_hash"] is not None
+    assert created["preview"] == "Hello World"
+    assert created["payload_bytes"] == len("Hello World".encode('utf-8'))
+
+
+def test_approve_request_content_none_skips_payload_hash(confirmation_hub, temp_dir):
+    """WP-6a: approve_request for content=None skips payload hash verification"""
+    # Create a test file in workspace for target_pre_hash validation
+    target_file = temp_dir["workspace_root"] / "doomed.txt"
+    target_file.write_text("delete me", encoding='utf-8')
+    
+    # Mock executor to return delete success
+    confirmation_hub.write_executor.execute = Mock(
+        return_value={"status": "success", "action": "delete", "bytes_deleted": 9}
+    )
+    
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="delete",
+        path="doomed.txt",
+        content=None
+    )
+    
+    # Approve — should NOT crash on payload hash check
+    result = confirmation_hub.approve_request(request_id)
+    
+    assert result["status"] == "success"
+    assert result["result"]["bytes_deleted"] == 9
+    assert confirmation_hub.state[request_id]["status"] == "executed"
