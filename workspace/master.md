@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.11.0  
+**Version:** v1.12.0  
 **Date:** 2026-03-14  
 **Maintainer:** Mirko Kubin
 
@@ -319,38 +319,63 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 2.21 — Legacy Substance Check  
-**Status:** 🔧 Concept approved, ready for execution  
-**Concept:** `Workspace/Phase_2.21_Legacy_Substance_Check_Dump_or_Recycle.md` (v1.0.0, Triangle Review: ChatGPT ✅ Gemini ✅)  
+**Current Phase:** 2.22 — Dump or Recycle Execution (pending start)  
+**Status:** 📋 Phase 2.21 complete. Phase 2.22 ready.  
+**Concept:** `Workspace/Phase_2.21_Legacy_Substance_Check_Dump_or_Recycle.md` (v3.0.0 FINAL)  
 **Architecture:** `Workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
 **Branch:** `master`
 
-### Phase 2.21 — Legacy Substance Check
+### Phase 2.21 — Legacy Substance Check (COMPLETE)
 
-Top-down, architecture-driven analysis of legacy modules. Goal: Dump or Recycle decision per module.  
-**Approach:** M² gaps from Target Architecture §2a define the search criteria. Default posture: Recycle (concept) is the norm, Recycle (code) requires passing a 5-point Hard Reuse Gate.
+Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code reuse across 40+ modules.**
 
-**Strategic context:** Near-term goal is local LLMs as Worker Bees (S5) on Spark. Post-2.21/2.22 sequence: Interface Contract → M² Enrichment → S5 Build.
-
-| # | WP | Scope | Status |
+| # | WP | Scope | Result |
 |---|-----|-------|--------|
-| 1 | 2.21.1 | Gateway verification & assessment (M² recycling candidates) | 📋 Ready |
-| 2 | 2.21.2 | WorkerBee pattern extraction (S5 orchestration DNA) | 📋 Ready |
-| 3 | 2.21.3 | Legacy "CORDIS" assessment (proto-Epoptis seed) | 📋 Ready |
-| 4 | 2.21.4 | Decision summary + pattern documentation + Phase 2.22 input | 📋 Ready |
+| 1 | 2.21.1 | Gateway (15 modules) | 0 code, 4 deferred concept patterns, 9 dump |
+| 2 | 2.21.2 | WorkerBee (7 modules) | 0 code, 2 anti-patterns for S5, all dump |
+| 3 | 2.21.3 | Legacy CORDIS (25+ files) | 0 code, 1 schema concept (Epoptis seed), all else dump |
+| 4 | 2.21.4 | Decision summary | `Legacy_Patterns.md` v1.0.0 created |
 
-**Key insight:** Legacy "CORDIS" is misleadingly named — it is a system self-knowledge store (workspace scanner, trust logger, component graph), mapping to Epoptis (N5), not future CORDIS (N1).
+**Key findings:**
+- All legacy code is evolutionary dead weight. New implementation is more efficient than adaptation.
+- M² is largely sufficient for near-term Worker Bee path (sessions, approvals, file policies). Only potential gap: rate limiting.
+- WorkerBee’s linear pipeline and probabilistic scoring are **anti-patterns** for S5 (needs cyclic agentic loop + deterministic validation).
+- Legacy "CORDIS" = proto-Epoptis (system self-inventory), not proto-CORDIS (knowledge base). Schema pattern preserved.
+- Worker Bees need **curated bootstrap knowledge** (architecture, policies, templates) as pre-loaded context — not just dynamic file access.
+
+**Deliverables:** `Legacy_Patterns.md` (4 deferred patterns, 2 anti-patterns, 1 Epoptis seed schema, 1 quality standard)
+
+### Phase 2.22 — Dump or Recycle Execution (NEXT)
+
+Lightweight archival phase. No code integration.
+
+| Action | Scope |
+|--------|-------|
+| Archive | `_legacy/gateway/`, `_legacy/workerbee/`, `_legacy/cordis/` |
+| Already done | `Legacy_Patterns.md` created in 2.21 |
+| Update | This document |
+| Tag | `v2.21.0` |
+
+### Post-2.22 Strategic Sequence
+
+1. **Worker execution contract** (HTTP API / Function Calling) — must define curated knowledge bootstrapping
+2. **Curated knowledge base for workers** (architecture, policies, conventions, templates, fact sheets)
+3. **M² enrichment** only as far as worker contract requires (likely: rate limiting only)
+4. **S5 orchestration** (cyclic agentic loop, not linear pipeline)
+5. Later: Epoptis for component graphs / telemetry
+6. Later: Budget/Redaction/HMAC when external API providers arrive
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
-**Test baseline:** 307 passed, 0 xfail (Config 30 + EC 195 + M2 82)
+**Test baseline:** 308 passed, 0 xfail (Config 30 + EC 195 + M2 82 + 1 bugfix)
 
 ### Last Completed
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
-| 2.20b | `v2.20b.2` | 2026-03-13 | MCP Toolset complete. 11 tools, 307 tests, 19/19 smoke. |
+| 2.21 | — | 2026-03-14 | Legacy Substance Check complete. 0 code reuse, 40+ modules assessed, `Legacy_Patterns.md` created. |
+| 2.20b | `v2.20b.2` | 2026-03-13 | MCP Toolset complete. 11 tools, 308 tests, 19/19 smoke. |
 | 2.20 | `v2.20.0` | 2026-03-12 | Structural Realignment. EC/M2/MK structure. 236 tests. |
 | 2.11 | `v2.11.0` | 2026-03-08 | HW Migration complete. ASUS ProArt P16. |
 | 2.10 | `v2.10.0` | 2026-03-03 | Portability complete. Config Layer, ENV-first. |
@@ -363,10 +388,12 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
-| Phase 2.22 Dump or Recycle Execution | High | Follows 2.21. Integrate recycled material or archive dumped code. |
-| Worker Execution Contract (HTTP API / Function Calling) | High | Post-2.22. Define minimal callable interface for local LLM workers. |
-| M² Service Extraction | Medium | Extract M² from internal modules to own service. Scope depends on 2.21 findings. |
+| Phase 2.22 Dump or Recycle Execution | **High → NEXT** | Lightweight: archive `_legacy/`, tag. No code integration. |
+| Worker Execution Contract | High | Post-2.22. HTTP API / Function Calling + curated knowledge bootstrapping. |
+| Curated Knowledge Base for Workers | High | Architecture, policies, templates as pre-loaded context. Design: DB, curated docs, or hybrid. |
+| M² Rate Limiting | Medium | Only near-term M² gap (if workers can flood requests). |
 | MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting. |
-| Phase 3 Epoptis (Observability) | Medium | Unified audit sink. Legacy "CORDIS" seed material assessed in 2.21. |
+| Phase 3 Epoptis (Observability) | Medium | Schema seed from 2.21. Component graphs, telemetry, audit sink. |
 | N1 CORDIS Rebuild | Low | Future. Dialectical knowledge base for external knowledge. |
+| M² Budget/Redaction/HMAC | Low | Deferred until external API providers arrive. Patterns in `Legacy_Patterns.md`. |

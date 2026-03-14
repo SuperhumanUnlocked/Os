@@ -1,14 +1,21 @@
 # Phase 2.21 — Legacy Substance Check: Dump or Recycle
 
-**Version:** v1.0.0
-**Date:** 2026-03-14
-**Author:** Claude (concept)
-**Review 1:** ChatGPT — ✅ Approved (v0.2.0: approve with revisions → v1.0.0: approved)
-**Review 2:** Gemini — ✅ Approved
-**Review 3:** Mirko — pending
-**Note:** This concept intentionally uses an analysis-phase structure. Implementation-order, testing checklists, and handoff artifacts belong to Phase 2.22, which is the execution phase. This deviates from `DevelopmentconceptMaster.md` by design.
-**Architecture Reference:** `D:\Lab\Workspace\Target_Architecture.md` v1.0 (APPROVED)
-**Predecessor:** Phase 2.20b complete (`v2.20b.2`, 307 tests, 11 MCP tools)
+**Version:** v3.0.0 (FINAL)  
+**Date:** 2026-03-14  
+**Author:** Claude (concept)  
+**Review 1:** ChatGPT — ✅ Approved (v0.2.0 → v1.0.0)  
+**Review 2:** Gemini — ✅ Approved  
+**Review 3:** Mirko — ✅ Approved with strategic corrections (Budget/Trust/Tests recalibration)  
+**Architecture Reference:** `D:\Lab\Workspace\Target_Architecture.md` v1.0 (APPROVED)  
+**Predecessor:** Phase 2.20b complete (`v2.20b.2`, 308 tests, 11 MCP tools)
+
+**v2.0.0 changes:** Integrated WP 2.21.1 findings. Recalibrated M² gap urgency based on Mirko's critical review + Triangle Review round 2. Budget/Trust Levels/Tests reassessed against actual near-term needs.
+
+**v2.1.0 changes:** Integrated WP 2.21.2 findings. WorkerBee: all Dump, 2 anti-patterns.
+
+**v2.2.0 changes:** Integrated WP 2.21.3 findings. Legacy "CORDIS": proto-Epoptis confirmed, 1 schema concept, all else Dump.
+
+**v3.0.0 changes (FINAL):** WP 2.21.4 complete. `Legacy_Patterns.md` created. All 4 WPs done. Phase 2.21 complete.
 
 ---
 
@@ -24,24 +31,26 @@ The Gepetto Workbench is operational: Access Service (S1), Router (S2), UI (S3),
 
 1. **Clean codebase** — Legacy dead weight must be resolved before adding complexity
 2. **Callable interface surface** — Local LLMs need a stable HTTP API / Function Calling contract to interact with EC services (particularly S1/File Service)
-3. **M² maturity** — Auth, budget control, and policy enforcement to govern LLM operations safely
+3. **M² sufficiency check** — Verify current M² governance is adequate for the near-term worker path *(recalibrated: current M² is largely sufficient — see §3a)*
 4. **Worker Bee orchestration (S5)** — Task contract and state management for local LLMs
 5. **System self-knowledge (Epoptis)** — LLMs need context about the codebase they operate on
 
 ### Why Legacy Cleanup First
 
-The legacy modules — especially Gateway — **appear to contain** governance logic that may map to M² gaps. Building M² capabilities from scratch while ignoring potentially tested implementations in `_legacy/gateway/` would be wasteful. Phase 2.21 exists to **verify whether this apparent value survives code inspection, runtime compatibility, and dependency analysis**.
+The legacy modules — especially Gateway — **appeared to contain** governance logic that might map to M² gaps. Phase 2.21 exists to verify whether this apparent value survives code inspection, runtime compatibility, and dependency analysis. **WP 2.21.1 result: it does not survive at the code level. Gateway value is concept-only.**
 
 ### Post-2.21/2.22 Strategic Sequence
 
-After legacy cleanup, the next priority is **not automatically deep M² enrichment**. The real bottleneck for local LLM productivity is likely the **interface contract** — can a Worker Bee reliably call the right tools with stable semantics?
+After legacy cleanup, the next priority is **not deep M² enrichment**. The real bottleneck for local LLM productivity is the **interface contract** — can a Worker Bee reliably call the right tools with stable semantics?
 
 Recommended sequence after 2.22:
 1. **Define minimal worker execution contract** (HTTP API surface for LLM Function Calling)
 2. **Enrich M² exactly as far as that contract requires** (not further)
 3. **Build S5 orchestration** around that contract
 
-This prevents overbuilding governance before the worker path is operationally real.
+**Key insight from WP 2.21.1:** Current M² (sessions, write approvals, file-access policies, output limits) is **largely sufficient** for the near-term Worker Bee path on Spark. The gaps identified against Target Architecture are real but **not urgent** — they become relevant with external API integration, autonomous multi-step workers, or network-facing services. See §3a for details.
+
+**Key insight from Mirko (post-2.21.3):** Local LLMs have permanent read permission and need the **best available, up-to-date system knowledge** — architecture, policies, conventions, templates, fact sheets. This is not "grep a file at runtime" but **curated bootstrap context** comparable to Claude’s session prompts today. The worker execution contract must define this knowledge bootstrapping as a first-class requirement.
 
 ---
 
@@ -84,189 +93,225 @@ A module qualifies for code-level recycling **only if ALL five conditions are me
 
 ---
 
-## 3. Gap Analysis: M² (Current vs. Target)
+## 3. Gap Analysis: M² (Current vs. Target) — with Urgency
 
 ### M² Target Architecture (§2a) — Four Subsystems
 
-| Subsystem | Target Responsibility | Current M² Status | Gap |
-|-----------|----------------------|-------------------|-----|
-| **Identity & Trust** | Auth mechanics, TL tracking, session lifecycle | ✅ `session_manager.py`, session stores (in-memory + SQLite) | No HMAC auth, no replay protection, no nonce management, no Trust Level tracking per client |
-| **Flow Control** | Request routing, approval queue orchestration, **decision-context assembly** (Three Intelligences synthesis) | ✅ `confirmation_hub.py`, pending write queue, approval polling | No trust-based routing decisions (local vs. external), no escalation logic, no decision-context assembly for MK |
-| **Policy Enforcement** | Budget, model allowlist, redaction, **rate limiting / concurrency control** (executes MK rules) | ⚠️ `policy_engine.py` — file access policies only (zones, clients, actions) | No token budget management, no redaction, no model allowlist, no rate limiting for LLM worker requests |
-| **Boundary Gating** | Workspace boundary checks, Adaptive Membrane | ✅ `boundary/` — workspace root enforcement | Minimal gap for current scope |
+| Subsystem | Target Responsibility | Current M² Status | Gap | Urgency |
+|-----------|----------------------|-------------------|-----|---------|
+| **Identity & Trust** | Auth mechanics, TL tracking, session lifecycle | ✅ `session_manager.py`, session stores, 3 client types | No HMAC, no replay protection, no numeric trust levels | **LOW** — localhost trust model sufficient for near-term Spark workers. 3 client types sufficient. |
+| **Flow Control** | Request routing, approval queue orchestration, decision-context assembly | ✅ `confirmation_hub.py`, pending write queue, approval polling | No trust-based routing, no escalation, no decision-context assembly | **LOW** — Mirko approves manually, no routing divergence yet |
+| **Policy Enforcement** | Budget, model allowlist, redaction, rate limiting (executes MK rules) | ⚠️ `policy_engine.py` — file access only (zones, clients, actions) | No token budgets, no redaction, no model allowlist, no rate limiting | **LOW** for budgets/redaction (no external APIs). **MEDIUM** for rate limiting if workers can flood. |
+| **Boundary Gating** | Workspace boundary checks, Adaptive Membrane | ✅ `boundary/` — workspace root enforcement | Minimal | **NONE** |
 
-### What Gateway *Appears* to Have for These Gaps
+### What Worker Bees on Spark Actually Need from M²
 
-**⚠️ Caveat:** The following is based on file names, sizes, Fact Sheet descriptions, and pre-analysis from earlier Triangle Review. These are **candidate modules that may map to M² gaps**. Phase 2.21 WP 2.21.1 exists to verify whether this apparent mapping survives code inspection, runtime compatibility, and dependency analysis.
-
-| M² Gap | Gateway Candidate | Size | Preliminary Signal | To Verify |
-|--------|-------------------|------|-------------------|-----------|
-| HMAC Auth | `auth/hmac.py` | 1.4 KB | Timing-safe HMAC-SHA256 (per Fact Sheet) | Tests pass? Extractable? Dependencies? |
-| Replay Protection | `auth/replay.py` | 2.3 KB | Nonce + 10min TTL (per Fact Sheet) | Tests pass? Clean invariant? |
-| IP Allowlist | `auth/allowlist.py` | 2.4 KB | IP + API key validation | Tests pass? Modern patterns? |
-| Token Budget | `policy/budget.py` | 13.9 KB | Reserve-Confirm-Rollback (unique pattern) | Tests pass? Extractable from monolith? Edge case handling? |
-| Redaction | `policy/redaction.py` | 7.4 KB | PII/secret masking (unique capability) | Tests pass? Config-driven? |
-| Trust-based Routing | `policy/router.py` | 5.0 KB | Local vs. external by trust level | Tests pass? Coupling to server.py? |
-| Policy Schemas | `policy/schema.py` | 12.3 KB | Pydantic models for trust policies | Compatible with current M² models? |
-| Policy Hot-Reload | `policy/policy_ref.py` + `config/hot_reload.py` | 17.3 KB | 5s file watcher pattern | Overlap with Access Service JIT? |
-| Decision-Context Assembly | `api/server.py` (within monolith) | 42.9 KB | May contain request assembly patterns | Likely too entangled; concept extraction only |
-| External LLM Clients | `adapters/chatgpt_client.py`, `claude_client.py` | 25.7 KB | OpenAI/Anthropic API clients | API compatibility? Relevant for M² interceptor? |
-| Security Gateway | `security_gateway.py` | 10.9 KB | Unknown content | Must inspect — could be valuable or dead |
-| Trust Policy Config | `config/trust_policy.json` | 0.6 KB | MK asset candidate | Content review |
-| Redaction Patterns | `config/redaction_patterns.json` | 1.3 KB | MK asset candidate | Content review |
-
-### MK Asset Check
-
-| Current MK | Gateway Candidate | Action |
-|------------|-------------------|--------|
-| `clients.yaml` (File Service clients) | `trust_policy.json` (trust levels, budgets, model allowlist) | Merge into MK — different policy domains, both MK-owned |
-| `zones.yaml` (File Service zones) | `redaction_patterns.json` (PII patterns) | Merge into MK — redaction rules are MK-defined, M²-enforced |
-| — | `worker_policy.yaml` (WorkerBee config) | Evaluate — tight coupling to Gateway |
+| Capability | Already Exists? | Source |
+|------------|----------------|--------|
+| File access governance (read/write policies) | ✅ | PolicyEngine + zones/clients |
+| Write approval workflow | ✅ | ConfirmationHub |
+| Session management | ✅ | SessionManager |
+| Output limits per client | ✅ | clients.yaml (max_lines/max_bytes) |
+| Request rate limiting | ❌ **Only near-term gap** | Not yet — simple max-requests/min/client would suffice |
+| Token budgets | ❌ Not needed yet | No external API costs for local LLMs |
+| Redaction | ❌ Not needed yet | Local models, no data exfiltration vector |
+| Crypto auth (HMAC/nonces) | ❌ Not needed yet | Localhost trust model |
+| Numeric trust levels (1–5) | ❌ Not needed | 3 client types (external/local_remote/admin) sufficient |
 
 ---
 
-## 4. Gap Analysis: S5 Worker Bees
+## 3a. WP 2.21.1 Results — Gateway Verification (COMPLETE)
 
-### Near-Term Need
+**Full report:** `Workspace/WP_2.21.1_Gateway_Analysis_Report.md` (v2.0.0)
 
-Local LLMs on Spark need to operate as Worker Bees: receive tasks, access files, report results. The Target Architecture (§3) defines S5 as "Local RAG (intent → CORDIS → score → respond/escalate)", E³-near.
+### Key Finding
 
-### Assessment Focus
+**0 out of 15 Gateway modules pass the Hard Reuse Gate.** Gateway is a pattern mine, not a code mine.
 
-The legacy WorkerBee is a **synchronous library imported by Gateway** — architecturally inverted from the target S5 (which would be an HTTP-based orchestrator assigning work to LLMs). The *code* is almost certainly not reusable. But the *patterns* may contain **decision logic, state abstractions, and handoff semantics** that reduce design risk for future S5.
+**Global blocker:** All Gateway tests depend on `Gepetto.System.gateway.*` — import paths broken since Phase 2.20. Gate #1 (tests pass) cannot be satisfied in the current environment.
 
-The assessment must explicitly separate:
+### Decision Table
 
-| Dimension | Question |
-|-----------|----------|
-| **Code recyclability** | Can any module be extracted and reused? (Likely: no) |
-| **State-machine recyclability** | Is the RETRIEVE→SCORE→DECIDE→RESPOND pattern well-defined enough to adopt for S5? |
-| **Service-boundary recyclability** | Does the WorkerBee define clean input/output contracts that inform S5 API design? |
-| **Policy-interface implications** | How did the WorkerBee interact with Gateway governance? What does S5 need from M²? |
+| Module | Verdict | Concept Value | Urgency |
+|--------|---------|---------------|---------|
+| policy/budget.py | Recycle (concept) | HIGH (algorithm) | Deferred — no external APIs |
+| policy/redaction.py | Recycle (concept) | MEDIUM-HIGH | Deferred — no data exfiltration vector |
+| auth/replay.py | Recycle (concept) | MEDIUM | Deferred — localhost trust |
+| policy/schema.py | Recycle (concept) | MEDIUM | Deferred — MK configs not yet expanding |
+| config/redaction_patterns.json | Recycle (concept) | MEDIUM | Deferred — no redaction needed |
+| auth/hmac.py | Recycle (concept) | LOW | Deferred — localhost trust |
+| auth/allowlist.py | Dump | — | Superseded by clients.yaml |
+| policy/router.py | Dump | — | 3 client types sufficient |
+| security_gateway.py | Dump | — | Obsolete CLI prototype |
+| chatgpt_client.py + claude_client.py | Dump | — | APIs change too frequently |
+| trust_policy.json | Dump | — | Superseded by clients.yaml |
+| policy/__init__.py, helpers.py, policy_ref.py | Dump | — | Gateway plumbing |
+| api/server.py | Dump | — | Monolith, coupling analysis only |
 
-### What WorkerBee Has
+### Deferred Patterns (→ Legacy_Patterns.md in WP 2.21.4)
 
-| S5 Pattern Need | WorkerBee Module | Assessment Focus |
-|-----------------|-----------------|------------------|
-| Task State Machine | `core.py` (9 KB) | RETRIEVE→SCORE→DECIDE→RESPOND — which S5 behaviors are already conceptually solved here? |
-| Data Models | `types.py` (12 KB) | Input/output contracts — do they inform S5 API design? |
-| Intent Classification | `intents.py` (3.6 KB) | Keyword-based — too simple for LLM workers, but intent taxonomy may be useful |
-| Confidence Scoring | `score.py` (4 KB) | 0.8*relevance + 0.2*freshness — scoring concept for response quality gating |
-| Prompt Building | `generate.py` (3.9 KB) | RAG-lite prompt templates — patterns for LLM task prompting |
-| Ollama Client | `adapters/ollama_client.py` (5.3 KB) | Fallback chain pattern — check overlap with Router vNext |
-| CORDIS Client | `adapters/cordis_client.py` (5.3 KB) | CORDIS-coupled — likely dump |
+All patterns marked as **deferred governance patterns for future phases**, with explicit triggers:
 
-**Key deliverable from WP 2.21.2:** A specific list of **which S5 behaviors are already conceptually solved in WorkerBee, independent of its old embedding model**.
+| Pattern | Trigger for Implementation |
+|---------|---------------------------|
+| Reserve-Confirm-Rollback (budget) | External API providers, autonomous workers, cost accounting |
+| Field-Selective Redaction | External LLM API integration |
+| Nonce Cache + TTL/LRU | Network-facing M² services |
+| Immutable Policy Snapshot | MK config expansion beyond clients.yaml/zones.yaml |
+
+### Legacy Tests
+
+No reuse value as executable code. **Scan test names/assertions for edge cases** before writing new tests for any reimplemented pattern. Do not repair or migrate.
+
+### MK Config Expansion: Not Needed Yet
+
+| Potential MK Asset | When Needed |
+|-------------------|-------------|
+| Token budget config | External API integration |
+| Redaction patterns | External API integration |
+| Numeric trust levels | Worker execution path divergence |
+| Rate limit config | **Potentially near-term** (if worker flooding risk) |
 
 ---
 
-## 5. Legacy "CORDIS" — Actually Proto-Epoptis
+## 4. S5 Worker Bees — WorkerBee Assessment (COMPLETE)
 
-### Naming Clarification
+**Full report:** `Workspace/WP_2.21.2_WorkerBee_Pattern_Report.md` (v1.1.0)
 
-The legacy module called "CORDIS" is **misleadingly named**. Despite the name, it is NOT a dialectical knowledge base for external knowledge (which is what CORDIS/N1 will be in the Target Architecture). Instead, it is a **system self-knowledge store** — a proto-Epoptis:
+### Key Finding
 
-- **`tools/ingest_gepetto.py`** (543 LOC) — scans the Gepetto workspace, extracts code snippets, upserts into DB → **system self-inventory**
-- **`tools/file_scanner.py`**, `snippet_extractor.py`, `header_parser.py` — workspace scanning and code analysis tools
-- **`src/trust_log_writer.py`** — writes trust/audit logs (request_id, client_id, trust_level) → **audit trail = Epoptis**
-- **Schema** — `nodes` table with `system`, `component`, `kind` columns → designed for **internal Gepetto components**, not external knowledge
-- **`adapters/provenance.py`** — provenance tracking → system traceability
-- **`data/*.db`** — SQLite databases containing ingested Gepetto system data
+**0 code reuse, 0 concept patterns, 2 anti-patterns, all 7 modules Dump.**
 
-### Why This Matters for the Near-Term Goal
+The WorkerBee is a synchronous RAG pipeline imported by Gateway — architecturally inverted from S5. Its two central design choices are **anti-patterns for the target architecture:**
 
-Legacy "CORDIS" assessment is **high-value** because it may reduce future Epoptis design risk and **directly improve later worker grounding**. Local LLMs working on the codebase need system self-knowledge — what exists, what changed, what called what, where provenance came from. That is Epoptis-adjacent value that touches worker effectiveness directly.
+| Anti-Pattern | Legacy Approach | Why Wrong for S5 | S5 Direction |
+|-------------|----------------|-------------------|-------------|
+| **Linear Pipeline** | RETRIEVE → SCORE → DECIDE → RESPOND (single-pass) | S5 needs cyclic agentic loop (ReAct: Observe → Think → Act → Evaluate → Loop). Workers must iteratively call tools, not process a fixed sequence. | Cyclic loop with arbitrary tool invocation, multi-step checkpointing |
+| **Probabilistic Scoring** | Weighted formula (0.8*relevance + 0.2*freshness) → confidence → escalation | Autonomous code workers produce deterministic output. Linter errors and test results are binary. Confidence scores create false ambiguity. | Deterministic tool validation (pass/fail from linters, test runners, schema validators) |
 
-This is not scope creep into Epoptis design. It is acknowledging that the Epoptis seed material has **direct relevance to the LLM worker goal**, not merely archaeological interest.
+### What S5 Actually Needs (beyond WorkerBee)
+
+| Capability | WorkerBee Has | S5 Needs |
+|------------|--------------|----------|
+| Task model | Single query → single answer | Multi-step task with checkpoints |
+| Execution model | Linear pipeline (single-pass) | Cyclic agentic loop (ReAct-style) |
+| Tool interaction | CORDIS search + Ollama generate | File Service + Router LLM + linters + test runners |
+| Quality assessment | Probabilistic confidence | Deterministic tool validation (pass/fail) |
+| State management | In-memory, single request | Persistent task state, resumable |
+| Escalation | Stub strings | Actual routing to external LLMs or human |
+| Interface | Python function call | HTTP API (Function Calling / tool use) |
+
+### M² Sufficiency for S5
+
+Current M² is sufficient for the near-term governed worker path (file access, identity, approval). Not sufficient for escalation-heavy or autonomous external-call scenarios.
+
+### Other Findings
+
+- **Ollama client:** Dump — superseded by Router vNext `adapters/ollama.py`
+- **types.py:** Dump — but strict validation discipline (frozen Pydantic, extra='forbid') worth preserving as quality standard
+- **intents.py:** Dump — keyword-based, too primitive
+- **generate.py:** Dump — RAG templates obsolete for tool-calling S5
+- **Legacy trust_level (1–5):** Historical behavior, not a near-term design commitment
+
+---
+
+## 5. Legacy "CORDIS" — Proto-Epoptis Assessment (COMPLETE)
+
+**Full report:** `Workspace/WP_2.21.3_Legacy_CORDIS_Assessment.md` (v1.0.0)
+
+### Key Finding
+
+**Naming confirmed: proto-Epoptis (N5), not proto-CORDIS (N1).** 0 code reuse, 1 concept pattern (schema), everything else Dump.
+
+The module is a **workspace ingestion pipeline** that scans Gepetto source files, extracts snippets, and indexes them in SQLite/FTS5. This maps to system self-knowledge (Epoptis), not dialectical knowledge (CORDIS).
+
+### Schema Concept (the one real asset)
+
+`schema_v2_1.sql` defines: `nodes` (components) → `sources` (evidence with file_path, sha1, excerpt) → `edges` (relationships) + FTS5 with trigger-based sync. This is the right skeleton for an Epoptis system-knowledge store — but redesigned for event-based observation rather than file-based ingestion.
+
+### What Doesn’t Transfer
+
+| Component | Verdict | Reason |
+|-----------|---------|--------|
+| `tools/ingest_gepetto.py` (18 KB) | Dump | Coupled, path-hardcoded. Access Service MCP tools provide better workspace traversal. |
+| `tools/file_scanner.py` + `snippet_extractor.py` | Dump | Ingestion-specific. Access Service supersedes scanning. |
+| `src/trust_log_writer.py` | Dump | Superseded by M² `audit_logger.py` |
+| `adapters/provenance.py` | Dump | URL normalization for web crawling. Irrelevant. |
+| `src/knowledge_node.py` | Dump | Old v1 schema, domain-specific (philosophy). |
+| `crawler/holofeeling_crawler.py` | Dump | Domain-specific web scraper. Zero relevance. |
+| `data/*.db` (~1.3 MB) | Dump | Stale historical data from old ingestion runs. |
+| `api/` | Dump | Dead endpoints for dead service. |
+
+### Strategic Reality
+
+A pre-computed static Epoptis database is **not on the near-term roadmap**. However, Worker Bees **do** need system self-knowledge — they get it **dynamically at runtime** via MCP tools (`access_tree`, `access_search_content`) rather than from a pre-built index. A dedicated Epoptis store becomes relevant when workers need deeper architectural understanding (component graphs, dependency tracking, historical telemetry).
+
+### Genuine Gap (deferred)
+
+The active system has **no system self-knowledge store**: no component inventory, no graph of who-calls-what, no full-text search over system metadata. Legacy "CORDIS" was an attempt to fill this gap. When Epoptis gets designed, the schema pattern (nodes → sources → FTS5) is the seed.
 
 ---
 
 ## 6. Work Packages
 
-### WP 2.21.1 — Gateway Verification & Assessment
+### WP 2.21.1 — Gateway Verification & Assessment — ✅ COMPLETE
 
-**Goal:** Verify or invalidate the pre-assessment. Answer: Which Gateway modules pass the Hard Reuse Gate (§2a) for M² integration? Which provide concepts only?
+**Result:** 0 code reuse, 6 concept recycle (all deferred), 9 dump.  
+**Report:** `Workspace/WP_2.21.1_Gateway_Analysis_Report.md` v2.0.0  
+**Key findings integrated into §3a above.**
 
-**Method:**
-1. **Viability check:** Do tests pass? Python version compatible with current venv?
-2. **Per high-value candidate:** Read code, assess against Hard Reuse Gate (5 conditions)
-3. **Coupling analysis:** Can modules be extracted from the `server.py` monolith? What implicit dependencies exist?
-4. **Domain mapping:** Confirm each candidate maps to exactly one M² subsystem
-5. **Produce per-module verdict:** Recycle (code), Recycle (concept), or Dump — with rationale
+### WP 2.21.2 — WorkerBee Pattern Extraction — ✅ COMPLETE
 
-**Priority order for analysis:**
-1. `policy/budget.py` — unique Budget pattern (Reserve-Confirm-Rollback), highest potential value
-2. `policy/redaction.py` — unique PII masking capability
-3. `auth/hmac.py`, `auth/replay.py`, `auth/allowlist.py` — security invariants
-4. `policy/router.py` — trust-based routing
-5. `policy/schema.py` — policy data models
-6. `config/trust_policy.json`, `config/redaction_patterns.json` — MK assets
-7. `security_gateway.py` — unknown, needs inspection
-8. `adapters/chatgpt_client.py`, `adapters/claude_client.py` — external LLM integration
-9. `api/server.py` — coupling analysis only, not reuse candidate
+**Result:** 0 code reuse, 0 concept patterns, 2 anti-patterns for S5, all 7 modules Dump.  
+**Report:** `Workspace/WP_2.21.2_WorkerBee_Pattern_Report.md` v1.1.0  
+**Key findings integrated into §4 above.**
 
-**Deliverable:** Gateway Analysis Report with per-module verdicts and Hard Reuse Gate results
+### WP 2.21.3 — Legacy "CORDIS" Assessment (Proto-Epoptis) — ✅ COMPLETE
 
-**Exit criteria:** WP is complete when each candidate has: test status, dependency verdict, target subsystem mapping, reuse verdict (with Hard Reuse Gate result), and rationale documented.
+**Result:** 0 code reuse, 1 concept pattern (schema design, deferred), everything else Dump.  
+**Report:** `Workspace/WP_2.21.3_Legacy_CORDIS_Assessment.md` v1.0.0  
+**Key findings integrated into §5 above.**
 
-### WP 2.21.2 — WorkerBee Pattern Extraction
+### WP 2.21.4 — Decision Summary & Pattern Documentation — ✅ COMPLETE
 
-**Goal:** Extract S5-relevant decision patterns, state-machine abstractions, and handoff semantics from the WorkerBee — independent of its obsolete embedding model.
-
-**Method:**
-1. Read `core.py` — map the state machine, identify which S5 behaviors are conceptually solved
-2. Read `types.py` — assess input/output contracts for S5 API design relevance
-3. Read `score.py`, `generate.py` — extract scoring concept and prompt patterns
-4. Check `ollama_client.py` — compare fallback chain with Router vNext (overlap?)
-5. Assess policy interface — how did WorkerBee get its config from Gateway? What does S5 need from M²?
-
-**Deliverable:** WorkerBee Pattern Report — specifically: "Which S5 behaviors are already conceptually solved, and what is the recommended S5 state model based on WorkerBee DNA?"
-
-**Exit criteria:** WP is complete when all four dimensions (code, state-machine, service-boundary, policy-interface) have a documented assessment with verdict.
-
-### WP 2.21.3 — Legacy "CORDIS" Assessment (Proto-Epoptis)
-
-**Goal:** Evaluate legacy "CORDIS" as **Epoptis (N5) seed material** with direct worker relevance, not as N1 reference.
-
-**Method:**
-1. Assess `schema_v2_1.sql` — is the nodes/sources schema reusable as an Epoptis system knowledge store?
-2. Evaluate `tools/ingest_gepetto.py` (543 LOC) + `file_scanner.py` + `snippet_extractor.py` — are these viable for Epoptis system self-inventory?
-3. Evaluate `src/trust_log_writer.py` — audit log pattern for Epoptis
-4. Check `adapters/provenance.py` — provenance tracking for Epoptis traceability
-5. Check data files (`data/*.db`) — any valuable system knowledge content?
-6. `crawler/holofeeling_crawler.py` — likely domain-specific dump, verify
-
-**Deliverable:** Legacy "CORDIS" verdict — with Epoptis seed assessment and worker-relevance evaluation
-
-**Exit criteria:** WP is complete when schema, ingestion tools, audit patterns, and data files each have a reuse verdict with Epoptis-relevance rationale.
-
-### WP 2.21.4 — Decision Summary & Pattern Documentation
-
-**Goal:** Consolidate all findings into actionable input for Phase 2.22.
-
-**Deliverables:**
-1. **Decision Table** — Per module: Dump, Recycle (code), Recycle (concept) — with Hard Reuse Gate results where applicable
-2. **Recycle Inventory** — Exact file paths and functions as **proposed integration targets**. Strictly zero refactoring — pointers only. No target-path decisions are final until Phase 2.22 concept approval.
-3. **Pattern Documentation** (`Workspace/Legacy_Patterns.md`) — Reusable concepts from dumped code, especially: Budget Reserve-Confirm-Rollback, Redaction flow, WorkerBee state machine, Epoptis self-knowledge schema
-4. **Phase 2.22 Input** — What gets integrated where, in what order
-5. **Post-2.22 Recommendation** — Recommended strategic sequence (interface contract → M² enrichment → S5), based on findings
+**Deliverables produced:**
+1. ✅ **Decision Table** — Consolidated in §3a (Gateway), §4 (WorkerBee), §5 (CORDIS)
+2. ✅ **`Workspace/Legacy_Patterns.md`** v1.0.0 — 4 deferred patterns, 2 anti-patterns, 1 Epoptis seed, 1 quality standard
+3. ✅ **Phase 2.22 Input** — See §7a below
+4. ✅ **Post-2.22 Recommendation** — See §7b below
 
 ---
 
-## 7. Target Architecture Milestone After 2.21 + 2.22
+## 7a. Phase 2.22 Input — What Gets Done
 
-After completing the Legacy Substance Check (2.21) and the subsequent integration/cleanup (2.22), the target state is:
+| Action | Scope |
+|--------|-------|
+| **Archive** | Entire `_legacy/gateway/`, `_legacy/workerbee/`, `_legacy/cordis/` — no code extraction |
+| **Document** | `Legacy_Patterns.md` ✅ already created (4 deferred patterns, 2 anti-patterns, 1 Epoptis seed) |
+| **Update master.md** | Phase 2.21 complete, legacy classified, test baseline unchanged (308) |
+| **Tag** | `v2.21.0` after Phase 2.22 archival |
 
-| Component | State |
-|-----------|-------|
-| **M²** | Targeted gaps clarified; recyclable Gateway material identified where proven by Hard Reuse Gate |
-| **MK** | Policy assets identified and prepared for migration where validated |
-| **Epoptis seed** | Reusable self-knowledge patterns isolated from legacy "CORDIS" |
-| **S5 placeholder** | Reusable orchestration patterns documented (state machine, scoring, handoff semantics) |
-| **`_legacy/`** | Fully classified — extraction/archive plan defined for Phase 2.22 |
-| **Codebase** | Legacy debt resolved at decision level — clean execution follows in 2.22 |
+**Phase 2.22 is lightweight:** Archive + tag. No code integration. No refactoring. No new tests.
 
-This positions the system for the **next major milestone:** defining the minimal worker execution contract (HTTP API / Function Calling interface for local LLMs), then enriching M² exactly as far as that contract requires.
+## 7b. Post-2.22 Strategic Sequence
+
+1. **Define minimal worker execution contract** (HTTP API / Function Calling for S5) — **must include:** which curated knowledge a Worker Bee receives at bootstrap (architecture, policies, conventions, templates, fact sheets)
+2. **Build curated knowledge base for workers** — local LLMs have permanent read permission and need the best available, up-to-date system knowledge. This is not "dynamically grep a file" — it is structured, pre-loaded context (comparable to session prompts for Claude today). Design question: dedicated DB, curated document set loaded into context, or hybrid.
+3. **Enrich M² only as far as that contract requires** (likely: rate limiting only)
+4. **Build S5 orchestration** (cyclic agentic loop, not linear pipeline)
+5. **Later:** Epoptis for component graphs / historical telemetry / runtime observation
+6. **Later:** Budget/Redaction/HMAC when external API providers arrive
+
+## 7c. Target Architecture Milestone After 2.21 + 2.22
+
+| Component | Expected State |
+|-----------|---------------|
+| **M²** | Gaps clarified and urgency-calibrated. No code integration from Gateway. Current M² sufficient for near-term. |
+| **MK** | No new policy assets needed yet. Rate limit config is only potential near-term addition. |
+| **Epoptis seed** | Schema concept documented (deferred). No code reuse. Epoptis not on near-term roadmap. |
+| **S5 placeholder** | No reusable patterns. Two anti-patterns documented. S5 design is new territory. |
+| **`_legacy/`** | Fully classified — archive plan defined for Phase 2.22 |
+| **Codebase** | Legacy debt resolved at decision level — Phase 2.22 = archive + document patterns |
 
 ---
 
@@ -274,52 +319,51 @@ This positions the system for the **next major milestone:** defining the minimal
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| Gateway code is too tightly coupled to extract modules | Recycle (code) downgrades to Recycle (concept) | **Default posture is Recycle (concept)**. Code-level reuse is the exception requiring Hard Reuse Gate proof. Expect ~80% concept-only. |
-| Gateway `server.py` (42KB monolith) tempts refactoring | Scope creep | Explicitly out of scope — coupling analysis only, don't refactor |
-| Budget Reserve-Confirm-Rollback is excellent but entangled | Lose unique pattern | Even if code fails Hard Reuse Gate, document the math, flow, and edge case handling thoroughly |
-| WorkerBee assessment reveals hidden complexity | Time sink | Time-boxed to 1 WP. Focus on four dimensions: code, state-machine, service-boundary, policy-interface |
-| "Recycle" verdicts create premature integration pressure | Rushing into 2.22 | 2.21 produces decisions only. 2.22 is a separate phase with its own concept. |
-| Overbuilding M² governance before worker path is real | Ornamental bureaucracy | Post-2.22 sequence explicitly prioritizes interface contract before deep M² |
+| Gateway code too tightly coupled | Recycle (code) → Recycle (concept) | **Confirmed by WP 2.21.1.** Default posture held. |
+| Budget pattern tempts premature implementation | Overbuilding governance | **Explicitly deferred.** Pattern documented, not built. |
+| "Recycle" verdicts create integration pressure | Rushing into 2.22 | 2.21 produces decisions only. All patterns marked "deferred" with triggers. |
+| Overbuilding M² before worker path is real | Ornamental bureaucracy | **Confirmed risk.** Post-2.22 sequence prioritizes interface contract. Current M² largely sufficient. |
+| Legacy tests tempt repair/migration | Sunk-cost trap | **Tests are scan-for-edge-cases only.** Do not repair or migrate. |
 
 ---
 
 ## 9. Out of Scope
 
 - **No code integration** — that's Phase 2.22
-- **No M² API design** — that's a future concept (post-2.22, driven by worker execution contract)
-- **No Epoptis design** — future phase (but seed material assessed with worker relevance in mind)
+- **No M² API design** — future (post-2.22, driven by worker execution contract)
+- **No Epoptis design** — future (seed material assessed with worker relevance)
 - **No S5 implementation** — patterns documented, build is future
 - **No Gateway refactoring** — analyze, don't fix
-- **No interface contract design** — acknowledged as post-2.22 priority, not 2.21 scope
+- **No interface contract design** — post-2.22 priority
+- **No budget/trust level/redaction implementation** — deferred until operational triggers
 
 ---
 
-## 10. Triangle Review Incorporated
+## 10. Triangle Review Log
 
-### ChatGPT Review — Key Revisions Applied
+### Round 1 (Concept v1.0.0)
 
-| # | Feedback | Action Taken |
-|---|----------|--------------|
-| 1 | Downgrade confidence language about Gateway candidates | §3 now uses "appears to have", "candidate modules", "to verify" throughout |
-| 2 | Strengthen reuse gate for Recycle (code) | §2a Hard Reuse Gate added: 5 mandatory conditions, fail any → downgrade to concept |
-| 3 | Elevate WorkerBee assessment | §4 now separates four dimensions (code, state-machine, service-boundary, policy-interface). WP 2.21.2 deliverable is specific S5 behavior list |
-| 4 | Interface contract may outrank deep M² | §1 post-2.21/2.22 sequence explicitly states interface contract first |
-| 5 | Legacy CORDIS as Epoptis seed with worker relevance | §5 frames assessment as "high-value for worker grounding", not side archaeology |
-| 6 | M² gap: decision-context assembly (Three Intelligences) | §3 Flow Control gap now includes decision-context assembly for MK |
+| Reviewer | Feedback | Action |
+|----------|----------|--------|
+| ChatGPT | Downgrade confidence language, Hard Reuse Gate, elevate WorkerBee, interface contract priority | Applied in v1.0.0 |
+| Gemini | Rate limiting, default Recycle (concept), HTTP API priority, Reserve-Confirm-Rollback is gold | Applied in v1.0.0 |
 
-### Gemini Review — Key Additions Applied
+### Round 2 (WP 2.21.1 Report v1.2.0)
 
-| # | Feedback | Action Taken |
-|---|----------|--------------|
-| 1 | Add rate limiting / concurrency to M² gaps | §3 Policy Enforcement gap now includes rate limiting for LLM worker requests |
-| 2 | Assume Recycle (concept) as default for Gateway (80%) | §2 Default Posture section added. §8 risk table reflects this. |
-| 3 | Prioritize HTTP API / Function Calling | §1 post-2.21/2.22 sequence includes this explicitly |
-| 4 | Reserve-Confirm-Rollback is gold | §8 risk mitigation: document thoroughly even if code fails Hard Reuse Gate |
+| Reviewer | Feedback | Action |
+|----------|----------|--------|
+| ChatGPT | FAIL→BLOCKED, soften adapt<rewrite, Evidence Limits section, router.py dump note | Applied in report v1.2.0 |
+| Gemini | Approved without changes | — |
 
-### Disagreement Resolution: WorkerBee Depth
+### Round 3 (Mirko's strategic challenge)
 
-ChatGPT recommended "slightly deeper than quick scan." Gemini recommended "keep time-boxed."
-**Resolution:** Time-boxed to 1 WP, but with structured four-dimension assessment instead of superficial skim. This satisfies both: focused depth without unbounded exploration.
+| Question | Consensus | Action |
+|----------|-----------|--------|
+| Budgets needed now? | **No.** Deferred governance pattern. Current approvals + session limits sufficient. | §3 recalibrated, all budget references marked "deferred" |
+| Trust levels 1–5? | **No.** 3 client types sufficient. Numeric levels are over-engineering for current maturity. | §3 gap table updated with urgency, trust levels removed as near-term need |
+| Old tests reusable? | **No as code.** Yes as edge-case source to scan before writing new tests. | §3a legacy test handling clarified |
+
+All three reviewers (ChatGPT, Gemini, Claude) confirmed Mirko's position.
 
 ---
 
@@ -342,49 +386,61 @@ M2/
 ```
 MK/
 └── policies/
-    ├── clients.yaml   # File Service client definitions
-    └── zones.yaml     # File Service zone policies
+    ├── clients.yaml   # 6 clients with types, limits, confirmation policies
+    └── zones.yaml     # 11 zones with per-client-type policies
 ```
 
-### Gateway Legacy State (v1.11.5, `_legacy/gateway/`)
+### Gateway Legacy State (v1.11.5, `_legacy/gateway/`) — ASSESSED
 
 ```
 _legacy/gateway/           # ~200 KB source, ~230 KB tests
-├── auth/                  # HMAC, replay, allowlist (6 KB total)
-├── policy/                # Budget, redaction, router, schema, policy_ref (56 KB total)
-├── config/                # trust_policy, redaction_patterns, worker_policy, hot_reload
-├── adapters/              # ChatGPT, Claude, WorkerBee, audit clients (42 KB total)
-├── observability/         # Audit, health, metrics, JSONL sink (29 KB total)
-├── api/server.py          # Main app monolith (43 KB)
-├── security_gateway.py    # Unknown (11 KB)
-├── tests/                 # 21 test files
-└── FACT_SHEET.md          # Documentation (18 KB)
+├── auth/                  # HMAC, replay, allowlist — concept only, deferred
+├── policy/                # Budget, redaction, router, schema — concept only, deferred
+├── config/                # trust_policy (dump), redaction_patterns (concept, deferred)
+├── adapters/              # ChatGPT, Claude clients — dump
+├── observability/         # Audit, health, metrics — not assessed (not in scope)
+├── api/server.py          # Monolith — dump
+├── security_gateway.py    # Obsolete CLI — dump
+├── tests/                 # Scan for edge cases only, do not repair
+└── FACT_SHEET.md          # Historical reference
 ```
 
-### WorkerBee Legacy State (v1.0.0, `_legacy/workerbee/`)
+### WorkerBee Legacy State (v1.0.0, `_legacy/workerbee/`) — ASSESSED: ALL DUMP
 
 ```
-_legacy/workerbee/         # ~43 KB source
-├── core.py                # State machine (9 KB)
-├── types.py               # Pydantic models (12 KB)
-├── intents.py             # Intent classification (3.6 KB)
-├── score.py               # Confidence scoring (4 KB)
-├── generate.py            # Prompt builder (3.9 KB)
-├── adapters/              # CORDIS + Ollama clients (10.6 KB)
-└── Workerbee_factsheet.md # Documentation (16 KB)
+_legacy/workerbee/         # ~43 KB source — ALL DUMP
+├── core.py                # Anti-pattern: linear pipeline (not cyclic agentic loop)
+├── types.py               # CORDIS-centric models (validation discipline noted)
+├── intents.py             # Keyword-based, too primitive
+├── score.py               # Anti-pattern: probabilistic scoring (not deterministic validation)
+├── generate.py            # RAG templates, obsolete for tool-calling
+├── adapters/              # Ollama superseded by Router vNext, CORDIS doesn't exist
+└── Workerbee_factsheet.md # Historical reference
 ```
 
-### Legacy "CORDIS" State (v2.1.0, `_legacy/cordis/`) — Actually Proto-Epoptis
+### Legacy "CORDIS" State (v2.1.0, `_legacy/cordis/`) — ASSESSED: ALL DUMP (1 schema concept)
 
 ```
-_legacy/cordis/            # ~100 KB source, ~1.3 MB data
-├── src/                   # DB layer, knowledge nodes, trust log writer, config
-├── api/                   # HTTP API, search v2
-├── adapters/              # Provenance, relevance, summarizer, crawler, persister
-├── tools/                 # Ingestion (543 LOC), file scanner, snippet extractor, reporting
-├── planner/               # Query orchestrator (10.5 KB)
-├── crawler/               # Holofeeling crawler (domain-specific)
-├── data/                  # SQLite DBs + snapshots + sources (~1.3 MB)
-├── schema_v2_1.sql        # DB schema (6 KB)
-└── tests/                 # 7 test files
+_legacy/cordis/            # ~100 KB source, ~1.3 MB data — ALL DUMP except schema concept
+├── schema_v2_1.sql        # Concept: nodes→sources→FTS5 pattern (Epoptis seed, deferred)
+├── src/                   # trust_log superseded by M² audit_logger; knowledge_node is old v1
+├── tools/                 # Ingestion pipeline — coupled, path-hardcoded, Access Service supersedes
+├── api/                   # Dead endpoints
+├── adapters/              # URL normalization (web crawling), irrelevant
+├── crawler/               # Holofeeling-specific, zero relevance
+├── data/                  # Stale historical data (~1.3 MB)
+└── tests/                 # Scan for FTS5 trigger edge cases only
 ```
+
+---
+
+## Document History
+
+| Version | Date | Summary |
+|---------|------|---------|
+| v0.1–v0.2 | 2026-03-14 | Initial concept through Triangle Review round 1 |
+| v1.0.0 | 2026-03-14 | Approved by ChatGPT + Gemini. Ready for execution. |
+| v2.0.0 | 2026-03-14 | WP 2.21.1 findings integrated. Urgency recalibrated (Mirko + Triangle round 2+3). Budget/Trust/Tests reassessed. §3a added. §3 updated with urgency column. §7 adjusted. |
+| v2.1.0 | 2026-03-14 | WP 2.21.2 findings integrated. WorkerBee: all Dump, 2 anti-patterns. §4 replaced. |
+| v2.2.0 | 2026-03-14 | WP 2.21.3 findings integrated. Legacy CORDIS: proto-Epoptis confirmed, 1 schema concept (deferred), all else Dump. |
+| v3.0.0 | 2026-03-14 | **FINAL.** WP 2.21.4 complete. `Legacy_Patterns.md` created. Phase 2.22 input defined. All 4 WPs done. Phase 2.21 complete. |
