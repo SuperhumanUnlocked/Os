@@ -27,7 +27,7 @@ Tests:
 - Policy evaluation for different client types
 - Client confirmation override
 - Default zone fallback
-- Path normalization
+- Path normalization (backslashes and case)
 """
 
 import pytest
@@ -155,6 +155,23 @@ def test_zone_matching_default(policy_engine):
     
     assert zone is not None
     assert zone['name'] == "default"
+
+
+def test_zone_matching_case_insensitive(policy_engine):
+    """Zone matching is case-insensitive (Windows filesystem compatibility)"""
+    # Uppercase "Workspace" should match zone with lowercase "workspace" prefix
+    zone = policy_engine.get_zone_for_path("Workspace/master.md")
+    assert zone is not None
+    assert zone['name'] == "workspace_general"
+
+    # Mixed case should also match
+    zone = policy_engine.get_zone_for_path("WORKSPACE/Status.md")
+    assert zone is not None
+    assert zone['name'] == "status_file"
+
+    # Verify policy evaluation works with case mismatch
+    decision = policy_engine.evaluate("claude_desktop", "write", "Workspace/master.md")
+    assert decision == "require_confirmation"
 
 
 def test_external_read_allow(policy_engine):

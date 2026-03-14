@@ -15,13 +15,14 @@
 #   Evaluates filesystem access requests against zone-based policies.
 #   Performs longest-prefix path matching and combines zone + client policies.
 #   Supports granular actions (list, read_preview, read_tail, read_range).
-# Version: "1.1.0"
+# Version: "1.1.1"
 # DocID: "acc1000004e5f6789012345678901234567890ab"
 # Visibility: "Visible"
 # Calls: []
 # DependsOn:
 #   - "pip:pyyaml@6.0.1"
 # Changelog:
+#   - v1.1.1: Case-insensitive zone matching for Windows filesystem compatibility
 #   - v1.1.0: Added action mapping for granular read operations (list, read_preview, read_tail, read_range)
 # ---
 
@@ -30,7 +31,7 @@ Policy Engine for Access Service
 
 Purpose: Evaluates (client_id, action, path) → allow/deny/require_confirmation
 Dependencies: zones.yaml, clients.yaml for policy definitions
-Matching: Longest prefix match with priority tie-breaking
+Matching: Longest prefix match with priority tie-breaking (case-insensitive)
 Error Handling: Returns "deny" on errors, logs issues
 
 Policy Resolution:
@@ -141,7 +142,8 @@ class PolicyEngine:
     
     def _match_zone(self, path: str) -> Optional[Dict]:
         """
-        Match path against zones (longest prefix, highest priority)
+        Match path against zones (longest prefix, highest priority).
+        Case-insensitive matching for Windows filesystem compatibility.
         
         Args:
             path: Normalized relative path
@@ -149,6 +151,7 @@ class PolicyEngine:
         Returns:
             Matching zone dict or None
         """
+        path_lower = path.lower()
         for zone in self.zones:
             prefix = zone['path_prefix'].replace('\\', '/').strip('/')
             
@@ -156,8 +159,9 @@ class PolicyEngine:
             if not prefix:
                 return zone
             
-            # Check if path starts with prefix
-            if path == prefix or path.startswith(prefix + '/'):
+            # Case-insensitive check (Windows paths are case-insensitive)
+            prefix_lower = prefix.lower()
+            if path_lower == prefix_lower or path_lower.startswith(prefix_lower + '/'):
                 return zone
         
         return None
