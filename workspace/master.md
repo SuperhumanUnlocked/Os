@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.12.0  
+**Version:** v1.13.0  
 **Date:** 2026-03-14  
 **Maintainer:** Mirko Kubin
 
@@ -134,7 +134,7 @@ Claude NEVER uses web_search/web_fetch for exploratory research, competitive ana
 | `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub |
 | `D:\Lab\Gepetto\MK\policies\` | Policy configs (clients.yaml, zones.yaml) |
 | `D:\Lab\Gepetto\config\` | Config Layer (runtime.json, loader.py) |
-| `D:\Lab\Gepetto\_legacy\` | Archived legacy modules (Gateway, CORDIS, WorkerBee) |
+| `D:\Lab\Z_Archiv\` | Archived legacy code + old root files (gitignored) |
 | `D:\Lab\Spark\profiles\` | Shell scripts per runtime profile |
 | `D:\Lab\Spark\agent\` | Spark Agent (resolver, specs) |
 | `D:\Lab\Spark\agent\specs\` | YAML specs per profile |
@@ -236,8 +236,8 @@ git push origin master   # or feature branch
 
 | Component | Version | Status | Location | Integrated in Workbench |
 |-----------|---------|--------|----------|------------------------|
-| Gateway | v1.11.5 | Legacy (`_legacy/`) | Windows | ❌ (archived) |
-| CORDIS (legacy) | v2.1.0 | Legacy (`_legacy/`) — actually proto-Epoptis | Windows | ❌ (archived) |
+| Gateway | v1.11.5 | Archived (`Z_Archiv/`) — patterns in `Legacy_Patterns.md` | — | ❌ (removed) |
+| CORDIS (legacy) | v2.1.0 | Archived (`Z_Archiv/`) — proto-Epoptis, schema seed preserved | — | ❌ (removed) |
 | Access Service (EC/file_service) | v1.7.0 | Production-Ready (195 tests) | Windows | ✅ |
 | Router vNext (EC/router) | v1.2.0 | Stable (47/47 tests) | Windows | ✅ |
 | UI (EC/ui) | v0.12.0 | Active | Windows | — (is the Workbench) |
@@ -319,9 +319,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 2.22 — Dump or Recycle Execution (pending start)  
-**Status:** 📋 Phase 2.21 complete. Phase 2.22 ready.  
-**Concept:** `Workspace/Phase_2.21_Legacy_Substance_Check_Dump_or_Recycle.md` (v3.0.0 FINAL)  
+**Current Phase:** Post-2.22 — Ready for Worker Execution Contract  
+**Status:** ✅ Phase 2.21 + 2.22 complete. Legacy archived. Codebase clean.  
+**Concept (last):** `workspace/Phase_2.21_Legacy_Substance_Check_Dump_or_Recycle.md` (v3.0.0 FINAL)  
 **Architecture:** `Workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
 **Branch:** `master`
@@ -346,18 +346,18 @@ Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code r
 
 **Deliverables:** `Legacy_Patterns.md` (4 deferred patterns, 2 anti-patterns, 1 Epoptis seed schema, 1 quality standard)
 
-### Phase 2.22 — Dump or Recycle Execution (NEXT)
+### Phase 2.22 — Dump or Recycle Execution (COMPLETE)
 
-Lightweight archival phase. No code integration.
+| Action | Status |
+|--------|--------|
+| Archive `_legacy/` to `Z_Archiv/` | ✅ Done |
+| Archive root legacy files (.env.gateway.*, smoke_test.ps1, etc.) | ✅ Done |
+| Archive old dirs (docs/, tools/, tests/) to `Z_Archiv/` | ✅ Done |
+| `Legacy_Patterns.md` created | ✅ Done (in 2.21) |
+| master.md updated | ✅ This version |
+| Tag | `v2.21.0` (pending) |
 
-| Action | Scope |
-|--------|-------|
-| Archive | `_legacy/gateway/`, `_legacy/workerbee/`, `_legacy/cordis/` |
-| Already done | `Legacy_Patterns.md` created in 2.21 |
-| Update | This document |
-| Tag | `v2.21.0` |
-
-### Post-2.22 Strategic Sequence
+### Next Strategic Sequence
 
 1. **Worker execution contract** (HTTP API / Function Calling) — must define curated knowledge bootstrapping
 2. **Curated knowledge base for workers** (architecture, policies, conventions, templates, fact sheets)
@@ -374,6 +374,7 @@ Lightweight archival phase. No code integration.
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 2.22 | — | 2026-03-14 | Legacy archived to Z_Archiv/. Root cleaned. Codebase legacy-free. |
 | 2.21 | — | 2026-03-14 | Legacy Substance Check complete. 0 code reuse, 40+ modules assessed, `Legacy_Patterns.md` created. |
 | 2.20b | `v2.20b.2` | 2026-03-13 | MCP Toolset complete. 11 tools, 308 tests, 19/19 smoke. |
 | 2.20 | `v2.20.0` | 2026-03-12 | Structural Realignment. EC/M2/MK structure. 236 tests. |
@@ -388,7 +389,7 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
-| Phase 2.22 Dump or Recycle Execution | **High → NEXT** | Lightweight: archive `_legacy/`, tag. No code integration. |
+| ~~Phase 2.22~~ | ~~Done~~ | ✅ Legacy archived, root cleaned. |
 | Worker Execution Contract | High | Post-2.22. HTTP API / Function Calling + curated knowledge bootstrapping. |
 | Curated Knowledge Base for Workers | High | Architecture, policies, templates as pre-loaded context. Design: DB, curated docs, or hybrid. |
 | M² Rate Limiting | Medium | Only near-term M² gap (if workers can flood requests). |
