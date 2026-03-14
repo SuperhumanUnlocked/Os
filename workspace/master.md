@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.10.8  
-**Date:** 2026-03-13  
+**Version:** v1.11.0  
+**Date:** 2026-03-14  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -237,8 +237,8 @@ git push origin master   # or feature branch
 | Component | Version | Status | Location | Integrated in Workbench |
 |-----------|---------|--------|----------|------------------------|
 | Gateway | v1.11.5 | Legacy (`_legacy/`) | Windows | ❌ (archived) |
-| CORDIS | v2.1.0 | Legacy (`_legacy/`) | Windows | ❌ (archived) |
-| Access Service (EC/file_service) | v1.7.0 | Production-Ready (294 tests) | Windows | ✅ |
+| CORDIS (legacy) | v2.1.0 | Legacy (`_legacy/`) — actually proto-Epoptis | Windows | ❌ (archived) |
+| Access Service (EC/file_service) | v1.7.0 | Production-Ready (195 tests) | Windows | ✅ |
 | Router vNext (EC/router) | v1.2.0 | Stable (47/47 tests) | Windows | ✅ |
 | UI (EC/ui) | v0.12.0 | Active | Windows | — (is the Workbench) |
 | M2 Governance | v1.0.0 | Production-Ready (82 tests) | Windows | ✅ (internal) |
@@ -319,105 +319,41 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 2.20b — MCP Toolset Erweiterung  
-**Status:** ✅ Complete — merged to master, tagged `v2.20b.2`  
-**Concept:** `Workspace/Phase_2.20b_MCP_Toolset_Concept.md` (v1.0.0, APPROVED)  
+**Current Phase:** 2.21 — Legacy Substance Check  
+**Status:** 🔧 Concept approved, ready for execution  
+**Concept:** `Workspace/Phase_2.21_Legacy_Substance_Check_Dump_or_Recycle.md` (v1.0.0, Triangle Review: ChatGPT ✅ Gemini ✅)  
 **Architecture:** `Workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master` (merged from `feature/2.20-target-structure`)
+**Branch:** `master`
 
-### Phase 2.20 — Structural Realignment
+### Phase 2.21 — Legacy Substance Check
 
-Reorganized the active Workbench stack into the Target Architecture directory structure. No new services, no new ports, no new APIs. Pure move + import fix + test fix.
+Top-down, architecture-driven analysis of legacy modules. Goal: Dump or Recycle decision per module.  
+**Approach:** M² gaps from Target Architecture §2a define the search criteria. Default posture: Recycle (concept) is the norm, Recycle (code) requires passing a 5-point Hard Reuse Gate.
+
+**Strategic context:** Near-term goal is local LLMs as Worker Bees (S5) on Spark. Post-2.21/2.22 sequence: Interface Contract → M² Enrichment → S5 Build.
 
 | # | WP | Scope | Status |
 |---|-----|-------|--------|
-| 1 | 2.20.1 | Create directory skeleton (`EC/`, `M2/`, `MK/`, `_legacy/`, `tests/`) | ✅ Done |
-| 2 | 2.20.2 | Move legacy modules to `_legacy/` | ✅ Done |
-| 3 | 2.20.3 | Move UI → `EC/ui/` | ✅ Done |
-| 4 | 2.20.4 | Move Caddy → `EC/caddy/` | ✅ Done |
-| 5 | 2.20.5 | Move Router → `EC/router/`, fix imports | ✅ Done |
-| 6 | 2.20.6 | MK policy configs (absorbed into WP7) | ✅ Done |
-| 7 | 2.20.7 | Decompose Access → `EC/file_service/` + `M2/` + `MK/policies/` | ✅ Done |
-| 8 | 2.20.8 | Fix imports, scripts, MCP config, ENV leak | ✅ Done |
-| 9 | 2.20.9 | Full test suite (236 pass, 1 xfail) + live smoke (6/6) + MCP | ✅ Done |
-| 10 | 2.20.10 | Update docs, tag `v2.20.0` | ✅ Done |
+| 1 | 2.21.1 | Gateway verification & assessment (M² recycling candidates) | 📋 Ready |
+| 2 | 2.21.2 | WorkerBee pattern extraction (S5 orchestration DNA) | 📋 Ready |
+| 3 | 2.21.3 | Legacy "CORDIS" assessment (proto-Epoptis seed) | 📋 Ready |
+| 4 | 2.21.4 | Decision summary + pattern documentation + Phase 2.22 input | 📋 Ready |
 
-**Test Results:** 236 passed, 1 xfail (Config 30 + EC 124 + M2 82)  
-**Smoke Test:** 6/6 scenarios passed (write, boundary, session, root change, MCP)
+**Key insight:** Legacy "CORDIS" is misleadingly named — it is a system self-knowledge store (workspace scanner, trust logger, component graph), mapping to Epoptis (N5), not future CORDIS (N1).
 
-### Phase 2.20b — MCP Toolset Erweiterung
+**MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
-**Status:** 🔧 In Progress — Concept approved, implementation starting
-**Concept:** `Workspace/Phase_2.20b_MCP_Toolset_Concept.md` (v1.0.0, APPROVED)
-
-**Completed (previous sessions):**
-
-| Item | Status | Note |
-|------|--------|------|
-| B2: pytest-asyncio Upgrade | ✅ Done | 0.26.0 → 1.3.0, 217 DeprecationWarnings eliminated |
-| B1: MCP Adapter Approval Polling | ✅ Done | Session 3s/30s, Write 5s/45s. 10 new tests (T1-T10). Live verified |
-| B3: xfail Zone Deny Fix | ✅ Done | check_access evaluates policy before pending_confirmation |
-| B4: Token-Optimierung Docstrings | ✅ Done | 6 docstrings ~500→~100 tokens. MCP_Tool_Rules.md created. |
-| B5: Tool Visibility Bug | ✅ Resolved | CD caching issue. Hard restart fixed it. All 6 tools visible. |
-
-**Tranche 1 (complete):**
-
-| # | WP | Tool | Tests | Status |
-|---|-----|------|-------|--------|
-| 1 | WP-0a | ToolAnnotations on all tools | 0 | ✅ Done |
-| 2 | WP-0b | Test-Reorganisation (conftest + split) | 0 (migration) | ✅ Done |
-| 3 | WP-1 | `access_list` size field | +2 | ✅ Done |
-| 4 | WP-2 | `access_tree` | +9 | ✅ Done |
-| 5 | WP-3 | `access_read_multi` | +6 | ✅ Done |
-| 6 | WP-4 | `access_search_content` | +10 | ✅ Done |
-
-**Tranche 2 (WP-5 approved, WP-6 blocked on prerequisites):**
-
-| # | WP | Tool | Complexity | Status |
-|---|-----|------|------------|--------|
-| 7 | WP-5 | `access_edit` | Complex | ✅ Done (16 tests, 3 commits) |
-| 8 | WP-6 | `access_delete` | Medium | ✅ Done (8 tests, 4 commits: 6a refactor, 6b feat, 6c tests, fix) |
-
-**Tranche 2 Plan:** `Workspace/Phase_2.20b_Tranche2_WP5_WP6_Plan.md` (v1.1, ChatGPT ✅ Gemini ✅)
-
-**MCP Tools (11 total after WP-6):**
-
-| # | Tool | Type | ToolAnnotations |
-|---|------|------|----------------|
-| 1 | `access_list` | Read | readOnly=true |
-| 2 | `access_read_preview` | Read | readOnly=true |
-| 3 | `access_read_tail` | Read | readOnly=true |
-| 4 | `access_read_range` | Read | readOnly=true |
-| 5 | `access_tree` | Read | readOnly=true |
-| 6 | `access_read_multi` | Read | readOnly=true |
-| 7 | `access_search_content` | Read | readOnly=true |
-| 8 | `access_write` | Write | destructive=true |
-| 9 | `access_append` | Write | destructive=false |
-| 10 | `access_edit` | Write | destructive=true |
-| 11 | `access_delete` | Write | destructive=true |
-
-**Live-Test Gate:** ✅ 19/19 smoke tests passed (all 11 tools). `Workspace/Smoke_Test_MCP_Tools.md` v1.2  
-**WP-6 Implementation:** content=None infrastructure (WP-6a), access_delete tool (WP-6b), tests (WP-6c), reason-fix.  
-**WP-6 Concept:** `Workspace/WP6_access_delete_Concept.md` v2.0 (Triangle Review: ChatGPT ✅ Gemini ✅)  
-
-**Test Results:** 307 passed, 0 xfail (Config 30 + EC 195 + M2 82)
-
-### Upcoming: Phase 2.21 — Legacy Substance Check
-
-**Status:** 📋 Draft concept ready  
-**Concept:** `Workspace/Phase_2.21_Legacy_Substance_Check_Draft.md` (v0.1.0)
-
-Analyze each legacy module (Gateway, WorkerBee, CORDIS) and decide: Dump or Recycle.
+**Test baseline:** 307 passed, 0 xfail (Config 30 + EC 195 + M2 82)
 
 ### Last Completed
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
-| 2.20b | `v2.20b.2` | 2026-03-13 | MCP Toolset complete. 11 tools, 307 tests, 19/19 smoke. access_edit + access_delete. |
-| 2.20 | `v2.20.0` | 2026-03-12 | Structural Realignment. EC/M2/MK structure. 236 tests. Smoke 6/6. |
-| 2.11 | `v2.11.0` | 2026-03-08 | HW Migration complete. ASUS ProArt P16. All tests green. |
-| 2.10 | `v2.10.0` | 2026-03-03 | Portability complete. Config Layer, ENV-first. 30+165+47 tests green. |
+| 2.20b | `v2.20b.2` | 2026-03-13 | MCP Toolset complete. 11 tools, 307 tests, 19/19 smoke. |
+| 2.20 | `v2.20.0` | 2026-03-12 | Structural Realignment. EC/M2/MK structure. 236 tests. |
+| 2.11 | `v2.11.0` | 2026-03-08 | HW Migration complete. ASUS ProArt P16. |
+| 2.10 | `v2.10.0` | 2026-03-03 | Portability complete. Config Layer, ENV-first. |
 
 ### Blockers
 
@@ -427,12 +363,10 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
-| Phase 2.22 Dump or Recycle Execution | High | Follows 2.21. Integrate recycled legacy material or archive dumped code. |
-| MCP Adapter ToolAnnotations | ✅ Done | WP-0a. FastMCP 2.14.0 supports `annotations` parameter natively. |
-| MCP Toolset Gap Analysis vs fs-local | ✅ Done | Concept approved. Tranche 1 implemented (9 tools, 276 tests). |
-| Claude Desktop Tool Visibility | ✅ Resolved | CD caching issue. Hard restart fixed. All 11 tools visible. |
-| M² Service Extraction | Medium | Extract M² from internal modules to own service. After 2.20 realignment. |
-| MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss, 2. Host nötig, oder Writes konsistenten State brauchen. |
-| Phase 2.9.5 Git Service | Medium | Spec approved, waiting |
-| Phase 3 Epoptis (Observability) | — | Future. Unified audit sink (replaces fragmented logging). |
-| N1 CORDIS Rebuild | — | Future. Epistemic domain, built from scratch per Target Architecture. |
+| Phase 2.22 Dump or Recycle Execution | High | Follows 2.21. Integrate recycled material or archive dumped code. |
+| Worker Execution Contract (HTTP API / Function Calling) | High | Post-2.22. Define minimal callable interface for local LLM workers. |
+| M² Service Extraction | Medium | Extract M² from internal modules to own service. Scope depends on 2.21 findings. |
+| MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss. |
+| Phase 2.9.5 Git Service | Medium | Spec approved, waiting. |
+| Phase 3 Epoptis (Observability) | Medium | Unified audit sink. Legacy "CORDIS" seed material assessed in 2.21. |
+| N1 CORDIS Rebuild | Low | Future. Dialectical knowledge base for external knowledge. |
