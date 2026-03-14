@@ -1,1 +1,0 @@
-# CORDIS Tests Package
