@@ -1,9 +1,0 @@
-# GepettoOS Architecture Maps
-
-- `planned.dsl`   → manual blueprint (WP1–WP4)
-- `observed.dsl`  → auto-derived from HEADER.v1 (WP3)
-- `drift.md`      → plan vs reality scoreboard
-
-Update the plan when intent changes.
-Update headers when code changes.
-CI keeps both honest.
