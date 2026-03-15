@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.13.0  
-**Date:** 2026-03-14  
+**Version:** v1.14.0  
+**Date:** 2026-03-15  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -277,11 +277,12 @@ Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Spark/agent/s
 **Source of Truth for runtime capabilities:** Capability Store (`~/.cache/gepetto/capabilities/capability_store.json`)  
 **Source of Truth for runtime dependencies:** `Gepetto/requirements.txt` (main). Service-level requirements files are reference only.
 
-| Runtime | Current Container Image | Profiles |
-|---------|------------------------|----------|
-| vLLM | `vllm:26.01-py3` (vLLM 0.13.0) | 7 profiles (6 active, phi4 disabled) |
-| TensorRT | `release:1.3.0rc2` | 6 profiles |
-| Ollama | System service (always-on) | 6 engines (16B–72B) |
+| Runtime | Current Container Image | Profiles | Notes |
+|---------|------------------------|----------|-------|
+| vLLM | `vllm:26.02-py3` (vLLM 0.15.1) | 7 profiles (6 active, phi4 garbage on vLLM) | Updated 2026-03-15 (WP 3.0a) |
+| TensorRT | `release:1.3.0rc7` | 5 profiles on rc7, 1 pinned to `1.3.0rc2` | Llama-4 Scout pinned (MoE deadlock on rc7/SM121) |
+| SGLang | `sglang:26.02-py3` | No profiles yet (Backlog) | Container downloaded, Spark Playbook confirmed support |
+| Ollama | System service (always-on) | 6 engines (16B–72B) | Unchanged |
 
 ---
 
@@ -374,6 +375,7 @@ Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code r
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 3.0a | — | 2026-03-15 | Spark System Updates: vLLM 26.02, TRT 1.3.0rc7 (Scout pinned rc2), 4 new models, SGLang 26.02 downloaded. Known issues: Phi-4 vLLM garbage (KV-Cache bug), Scout MoE deadlock on rc7. Ops Guide v1.3. |
 | 2.22 | — | 2026-03-14 | Legacy archived to Z_Archiv/. Root cleaned. Codebase legacy-free. |
 | 2.21 | — | 2026-03-14 | Legacy Substance Check complete. 0 code reuse, 40+ modules assessed, `Legacy_Patterns.md` created. |
 | 2.20b | `v2.20b.2` | 2026-03-13 | MCP Toolset complete. 11 tools, 308 tests, 19/19 smoke. |
@@ -389,7 +391,14 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
+| ~~Phase 3.0a~~ | ~~Done~~ | ✅ Spark System Updates complete. |
 | ~~Phase 2.22~~ | ~~Done~~ | ✅ Legacy archived, root cleaned. |
+| Spark: New model profiles | Medium | Create profiles for Qwen3-14B, Phi-4-multimodal, Nemotron-Nano-30B, Nemotron-Super-120B |
+| Spark: SGLang runtime integration | Medium | Container ready, Playbook confirmed. Create profiles + Agent support. |
+| Spark: NVIDIA Bugreport Scout+rc7 | Low | MoE deadlock on SM121. Document for NVIDIA Developer Forum. |
+| Spark: NVIDIA Bugreport Phi-4 vLLM | Low | Missing fp8 KV-Cache Scaling Factors in NVFP4 checkpoint. |
+| Spark: Consolidate model caches | Low | Two cache dirs (~/.cache/huggingface + ~/trtllm/hf-cache). Unify. |
+| Spark: Clean old containers | Low | vLLM 26.01, TRT 1.3.0rc2 — after full validation. |
 | Worker Execution Contract | High | Post-2.22. HTTP API / Function Calling + curated knowledge bootstrapping. |
 | Curated Knowledge Base for Workers | High | Architecture, policies, templates as pre-loaded context. Design: DB, curated docs, or hybrid. |
 | M² Rate Limiting | Medium | Only near-term M² gap (if workers can flood requests). |
