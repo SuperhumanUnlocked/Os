@@ -320,6 +320,186 @@ async def fs_read_range(
         })
 
 
+@router.post("/access_tree")
+async def access_tree(
+    req: TreeRequest,
+    request: Request,
+    svc = Depends(get_access_service)
+):
+    """Recursive directory tree with depth limit."""
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+    
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+    
+    decision = svc.check_access(client_id, "tree", req.path)
+    if decision.status != "allow":
+        status_code, response = decision_to_http(decision)
+        return JSONResponse(status_code=status_code, content=response)
+    
+    try:
+        result = svc.file_ops.directory_tree(
+            req.path,
+            max_depth=req.max_depth,
+            exclude_patterns=req.exclude_patterns
+        )
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="tree",
+            path=req.path,
+            result="success",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id,
+            entry_count=result["entry_count"]
+        )
+        return {"status": "success", **result}
+    except PathValidationError as e:
+        return JSONResponse(status_code=400, content={
+            "status": "error", "error": "PathValidationError", "message": str(e)
+        })
+    except (FileNotFoundError, NotADirectoryError) as e:
+        return JSONResponse(status_code=400, content={
+            "status": "error", "error": type(e).__name__, "message": str(e)
+        })
+    except Exception as e:
+        return JSONResponse(status_code=500, content={
+            "status": "error", "error": type(e).__name__, "message": str(e)
+        })
+
+
+@router.post("/access_search_content")
+async def access_search_content(
+    req: SearchContentRequest,
+    request: Request,
+    svc = Depends(get_access_service)
+):
+    """Search for text within files (grep-like)."""
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+    
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+    
+    decision = svc.check_access(client_id, "search_content", req.path)
+    if decision.status != "allow":
+        status_code, response = decision_to_http(decision)
+        return JSONResponse(status_code=status_code, content=response)
+    
+    try:
+        result = svc.file_ops.search_content(
+            query=req.query,
+            path=req.path,
+            file_pattern=req.file_pattern,
+            max_results=req.max_results,
+            context_lines=req.context_lines
+        )
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="search_content",
+            path=req.path,
+            result="success",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id,
+            match_count=result["match_count"]
+        )
+        return {"status": "success", **result}
+    except PathValidationError as e:
+        return JSONResponse(status_code=400, content={
+            "status": "error", "error": "PathValidationError", "message": str(e)
+        })
+    except (FileNotFoundError, NotADirectoryError) as e:
+        return JSONResponse(status_code=400, content={
+            "status": "error", "error": type(e).__name__, "message": str(e)
+        })
+    except Exception as e:
+        return JSONResponse(status_code=500, content={
+            "status": "error", "error": type(e).__name__, "message": str(e)
+        })
+
+
+@router.post("/access_read_multi")
+async def access_read_multi(
+    req: ReadMultiRequest,
+    request: Request,
+    svc = Depends(get_access_service)
+):
+    """Read first N lines of multiple files. Per-file governance check."""
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+    
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+    
+    limits = svc.get_client_limits(client_id)
+    results = []
+    
+    for p in req.paths:
+        # Governance check PER FILE
+        decision = svc.check_access(client_id, "read_preview", p)
+        if decision.status != "allow":
+            results.append({
+                "path": p,
+                "status": decision.status,
+                "reason": decision.reason
+            })
+            continue
+        
+        try:
+            result = svc.file_ops.read_preview(p, req.lines, limits)
+            results.append({
+                "path": p,
+                "status": "success",
+                "content": result.content,
+                "lines_returned": result.lines_returned,
+                "total_lines": result.total_lines,
+                "truncated": result.truncated
+            })
+        except PathValidationError as e:
+            results.append({"path": p, "status": "denied", "reason": str(e)})
+        except FileNotFoundError:
+            results.append({
+                "path": p, "status": "error",
+                "error": "FileNotFoundError",
+                "message": f"File not found: {p}"
+            })
+        except Exception as e:
+            results.append({
+                "path": p, "status": "error",
+                "error": type(e).__name__,
+                "message": str(e)
+            })
+    
+    total_success = sum(1 for r in results if r["status"] == "success")
+    
+    svc.audit_logger.log_with_context(
+        client_id=client_id,
+        action="read_multi",
+        path="(multi)",
+        result="success",
+        client_ip=request.state.client_ip,
+        correlation_id=request.state.request_id,
+        paths_requested=len(req.paths),
+        paths_success=total_success
+    )
+    
+    return {
+        "status": "success",
+        "results": results,
+        "total_requested": len(req.paths),
+        "total_success": total_success
+    }
+
+
 # ============================================
 # Write Endpoints (ALWAYS PENDING)
 # ============================================

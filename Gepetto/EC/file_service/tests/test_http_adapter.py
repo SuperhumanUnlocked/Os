@@ -298,6 +298,83 @@ class TestHTTPAdapter:
     
 
 
+    def test_access_tree_returns_tree(self):
+        """Test that access_tree returns directory tree."""
+        response = self.client.post(
+            "/access_tree",
+            json={"client_id": "spark_llm", "path": "."}
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "success"
+        assert "tree" in data
+        assert "entry_count" in data
+
+    def test_access_search_content_finds_text(self):
+        """Test that access_search_content finds text in files."""
+        response = self.client.post(
+            "/access_search_content",
+            json={"client_id": "spark_llm", "query": "Line 1", "path": "."}
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["match_count"] >= 1
+
+    def test_access_read_multi_returns_results(self):
+        """Test that access_read_multi returns multiple file contents."""
+        response = self.client.post(
+            "/access_read_multi",
+            json={"client_id": "spark_llm", "paths": ["test.txt"], "lines": 10}
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "success"
+        assert len(data["results"]) == 1
+        assert data["results"][0]["status"] == "success"
+        assert data["total_success"] == 1
+
+    def test_access_read_multi_partial_failure(self):
+        """Test that read_multi returns partial results on per-file errors."""
+        response = self.client.post(
+            "/access_read_multi",
+            json={
+                "client_id": "spark_llm",
+                "paths": ["test.txt", "nonexistent.txt"],
+                "lines": 10
+            }
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["total_requested"] == 2
+        assert data["total_success"] == 1
+
+    def test_access_tree_wrong_client_rejected(self):
+        """Test that access_tree rejects unknown client."""
+        response = self.client.post(
+            "/access_tree",
+            json={"client_id": "unknown_client", "path": "."}
+        )
+        assert response.status_code == 403
+
+    def test_access_search_content_path_traversal_blocked(self):
+        """Test that search_content blocks path traversal."""
+        response = self.client.post(
+            "/access_search_content",
+            json={"client_id": "spark_llm", "query": "test", "path": "../../etc"}
+        )
+        assert response.status_code in [400, 403]
+
+    def test_access_tree_constraint_max_depth(self):
+        """Test that max_depth constraint is enforced by Pydantic."""
+        response = self.client.post(
+            "/access_tree",
+            json={"client_id": "spark_llm", "path": ".", "max_depth": 99}
+        )
+        assert response.status_code == 422  # Pydantic validation
+
+
 class TestOpsEndpointsStubs:
     """
     Smoke tests for Ops endpoints (Phase 2.6 - WP-C1).
