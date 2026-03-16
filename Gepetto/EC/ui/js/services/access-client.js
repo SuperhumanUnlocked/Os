@@ -71,7 +71,7 @@ class AccessClient extends GepettoApiClient {
    */
   async readPreview(path, lines = 50) {
     // Body: ONLY path and lines (client_id comes from header via api-client.js)
-    const response = await this.request('POST', '/fs/read_preview', {
+    const response = await this.request('POST', '/access_read_preview', {
       path,
       lines
     });

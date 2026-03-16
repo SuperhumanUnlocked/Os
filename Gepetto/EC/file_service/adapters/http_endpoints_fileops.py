@@ -11,9 +11,9 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   FileOps HTTP endpoints (/fs/*) for Access Service.
-#   Read operations (list, read_preview, read_tail, read_range)
-#   and write operations (write, append - always pending).
+#   FileOps HTTP endpoints (/access_*) for Access Service.
+#   Read operations (access_list, access_read_preview, access_read_tail, access_read_range)
+#   and write operations (access_write, access_append - always pending).
 # Version: "1.0.0"
 # DocID: "e5f6a789012345678901abcdef123456"
 # Visibility: "Visible"
@@ -24,9 +24,9 @@
 """
 FileOps HTTP Endpoints Router
 
-Handles all /fs/* endpoints:
-- Read operations: list, read_preview, read_tail, read_range
-- Write operations: write, append (ALWAYS pending confirmation)
+Handles all /access_* endpoints:
+- Read operations: access_list, access_read_preview, access_read_tail, access_read_range
+- Write operations: access_write, access_append (ALWAYS pending confirmation)
 
 Extracted from http_adapter.py as part of modularization effort.
 All endpoints use Depends for dependency injection.
@@ -35,7 +35,7 @@ All endpoints use Depends for dependency injection.
 from fastapi import APIRouter, Request, Depends
 from fastapi.responses import JSONResponse
 from typing import Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # Local adapter imports
 from .http_common import (
@@ -51,7 +51,7 @@ from ..file_ops import PathValidationError
 # Router Setup
 # ============================================
 
-router = APIRouter(prefix="/fs")
+router = APIRouter()
 
 
 # ============================================
@@ -79,11 +79,33 @@ class WriteRequest(BaseModel):
     content: str
 
 
+class TreeRequest(BaseModel):
+    client_id: Optional[str] = None
+    path: str = "."
+    max_depth: int = Field(default=3, ge=0, le=10)
+    exclude_patterns: list[str] = ["__pycache__", ".git", "node_modules", "venv"]
+
+
+class SearchContentRequest(BaseModel):
+    client_id: Optional[str] = None
+    query: str = Field(..., min_length=1)
+    path: str = "."
+    file_pattern: str = "*"
+    max_results: int = Field(default=20, ge=1, le=100)
+    context_lines: int = Field(default=2, ge=0, le=10)
+
+
+class ReadMultiRequest(BaseModel):
+    client_id: Optional[str] = None
+    paths: list[str] = Field(..., min_length=1, max_length=50)
+    lines: int = Field(default=80, ge=1, le=500)
+
+
 # ============================================
 # Read Endpoints
 # ============================================
 
-@router.post("/list")
+@router.post("/access_list")
 async def fs_list(
     req: ListRequest,
     request: Request,
@@ -136,7 +158,7 @@ async def fs_list(
         })
 
 
-@router.post("/read_preview")
+@router.post("/access_read_preview")
 async def fs_read_preview(
     req: ReadRequest,
     request: Request,
@@ -196,7 +218,7 @@ async def fs_read_preview(
         })
 
 
-@router.post("/read_tail")
+@router.post("/access_read_tail")
 async def fs_read_tail(
     req: ReadRequest,
     request: Request,
@@ -247,7 +269,7 @@ async def fs_read_tail(
         })
 
 
-@router.post("/read_range")
+@router.post("/access_read_range")
 async def fs_read_range(
     req: ReadRangeRequest,
     request: Request,
@@ -302,7 +324,7 @@ async def fs_read_range(
 # Write Endpoints (ALWAYS PENDING)
 # ============================================
 
-@router.post("/write")
+@router.post("/access_write")
 async def fs_write(
     req: WriteRequest,
     request: Request,
@@ -370,7 +392,7 @@ async def fs_write(
         })
 
 
-@router.post("/append")
+@router.post("/access_append")
 async def fs_append(
     req: WriteRequest,
     request: Request,

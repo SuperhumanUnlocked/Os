@@ -199,7 +199,7 @@ class TestHTTPAdapter:
     def test_read_preview_returns_content(self):
         """Test that read_preview returns file content for local_remote"""
         response = self.client.post(
-            "/fs/read_preview",
+            "/access_read_preview",
             json={"client_id": "spark_llm", "path": "test.txt", "lines": 10}
         )
         
@@ -217,7 +217,7 @@ class TestHTTPAdapter:
         target_path = "http_write_test.txt"
         
         response = self.client.post(
-            "/fs/write",
+            "/access_write",
             json={
                 "client_id": "spark_llm",
                 "path": target_path,
@@ -239,7 +239,7 @@ class TestHTTPAdapter:
     def test_wrong_client_id_for_ip_returns_403(self):
         """Test that client_id not in ip_client_binding is rejected"""
         response = self.client.post(
-            "/fs/read_preview",
+            "/access_read_preview",
             json={"client_id": "unknown_client", "path": "test.txt", "lines": 10}
         )
         
@@ -251,7 +251,7 @@ class TestHTTPAdapter:
     def test_client_id_mismatch_returns_403(self):
         """Test that mismatched header and body client_id is rejected"""
         response = self.client.post(
-            "/fs/read_preview",
+            "/access_read_preview",
             headers={"X-Access-Client-Id": "spark_llm"},
             json={"client_id": "gepetto_router", "path": "test.txt", "lines": 10}
         )
@@ -264,7 +264,7 @@ class TestHTTPAdapter:
     def test_header_only_client_id_works(self):
         """Test that X-Access-Client-Id header alone is sufficient"""
         response = self.client.post(
-            "/fs/read_preview",
+            "/access_read_preview",
             headers={"X-Access-Client-Id": "spark_llm"},
             json={"path": "test.txt", "lines": 10}
         )
@@ -276,7 +276,7 @@ class TestHTTPAdapter:
     def test_path_traversal_returns_400(self):
         """Test that path traversal attempts are blocked"""
         response = self.client.post(
-            "/fs/read_preview",
+            "/access_read_preview",
             json={"client_id": "spark_llm", "path": "../../../etc/passwd", "lines": 10}
         )
         
@@ -288,7 +288,7 @@ class TestHTTPAdapter:
     def test_list_directory(self):
         """Test directory listing"""
         response = self.client.post(
-            "/fs/list",
+            "/access_list",
             json={"client_id": "spark_llm", "path": ""}
         )
         
@@ -610,7 +610,7 @@ clients:
         # Create some pending requests
         # Request 1: from claude_desktop (visible) — write
         response1 = client.post(
-            "/fs/write",
+            "/access_write",
             headers={"X-Access-Client-Id": "claude_desktop"},
             json={"path": "test1.txt", "content": "Test content 1"}
         )
@@ -619,7 +619,7 @@ clients:
         
         # Request 2: from gepetto_ui (visible) — append (file must exist)
         response2 = client.post(
-            "/fs/append",
+            "/access_append",
             headers={"X-Access-Client-Id": "gepetto_ui"},
             json={"path": "test2.txt", "content": "Test content 2"}
         )
@@ -775,7 +775,7 @@ zones:
         
         # Create pending from hidden_client
         response_hidden = client.post(
-            "/fs/write",
+            "/access_write",
             headers={"X-Access-Client-Id": "hidden_client"},
             json={"path": "hidden.txt", "content": "Hidden content"}
         )
@@ -893,7 +893,7 @@ clients:
 
     # Request 1: Write from claude_desktop
     response1 = client.post(
-        "/fs/write",
+        "/access_write",
         headers={"X-Access-Client-Id": "claude_desktop"},
         json={"path": "pending_write.txt", "content": "Test write content"}
         )
@@ -902,7 +902,7 @@ clients:
 
     # Request 2: Append from claude_desktop (file must exist)
     response2 = client.post(
-        "/fs/append",
+        "/access_append",
         headers={"X-Access-Client-Id": "claude_desktop"},
         json={"path": "pending_append.txt", "content": "Test append content"}
     )
@@ -980,7 +980,7 @@ class TestOpsActionEndpoints:
         
         # Create pending from hidden_client
         response_hidden = client.post(
-            "/fs/write",
+            "/access_write",
             headers={"X-Access-Client-Id": "hidden_client"},
             json={"path": "hidden.txt", "content": "Hidden content"}
         )
@@ -1008,7 +1008,7 @@ class TestOpsActionEndpoints:
         
         # Create request from gepetto_ui
         response_create = client.post(
-            "/fs/write",
+            "/access_write",
             headers={"X-Access-Client-Id": "gepetto_ui"},
             json={"path": "self.txt", "content": "Self-created"}
         )
@@ -1118,7 +1118,7 @@ class TestOpsActionEndpoints:
         
         # Create pending from hidden_client
         response_hidden = client.post(
-            "/fs/write",
+            "/access_write",
             headers={"X-Access-Client-Id": "hidden_client"},
             json={"path": "hidden.txt", "content": "Hidden content"}
         )
@@ -1146,7 +1146,7 @@ class TestOpsActionEndpoints:
         
         # Create request from gepetto_ui
         response_create = client.post(
-            "/fs/write",
+            "/access_write",
             headers={"X-Access-Client-Id": "gepetto_ui"},
             json={"path": "self.txt", "content": "Self-created"}
         )

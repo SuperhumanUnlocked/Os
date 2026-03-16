@@ -125,7 +125,7 @@ app = FastAPI(
 # Include Routers
 # ============================================
 
-# FileOps router (/fs/*)
+# FileOps router (/access_*)
 app.include_router(fileops_router)
 
 # Ops Pending router (/ops/pending/*)
