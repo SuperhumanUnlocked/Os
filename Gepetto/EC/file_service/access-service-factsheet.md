@@ -23,15 +23,18 @@
 
 ### HTTP Endpoints (Spark LLMs + UI)
 
-#### Filesystem Operations (`/fs/*`)
+#### Filesystem Operations (`/access_*`)
 | Endpoint | Method | Request | Response | Auth |
 |----------|--------|---------|----------|------|
-| `/fs/list` | POST | `{path}` + Header | `{files, directories}` | IP+ClientID |
-| `/fs/read_preview` | POST | `{path, lines}` + Header | `{content, truncated}` | IP+ClientID |
-| `/fs/read_tail` | POST | `{path, lines}` + Header | `{content, truncated}` | IP+ClientID |
-| `/fs/read_range` | POST | `{path, start, end}` + Header | `{content}` | IP+ClientID |
-| `/fs/write` | POST | `{path, content}` + Header | `{request_id}` | IP+ClientID |
-| `/fs/append` | POST | `{path, content}` + Header | `{request_id}` | IP+ClientID |
+| `/access_list` | POST | `{path}` + Header | `{files, directories}` | IP+ClientID |
+| `/access_read_preview` | POST | `{path, lines}` + Header | `{content, truncated}` | IP+ClientID |
+| `/access_read_tail` | POST | `{path, lines}` + Header | `{content, truncated}` | IP+ClientID |
+| `/access_read_range` | POST | `{path, start, end}` + Header | `{content}` | IP+ClientID |
+| `/access_tree` | POST | `{path, max_depth, exclude_patterns}` + Header | `{tree, entry_count}` | IP+ClientID |
+| `/access_search_content` | POST | `{query, path, file_pattern, max_results, context_lines}` + Header | `{matches, match_count}` | IP+ClientID |
+| `/access_read_multi` | POST | `{paths, lines}` + Header | `{results[], total_success}` | IP+ClientID |
+| `/access_write` | POST | `{path, content}` + Header | `{request_id}` | IP+ClientID |
+| `/access_append` | POST | `{path, content}` + Header | `{request_id}` | IP+ClientID |
 
 **Header:** `X-Access-Client-Id: <client_id>` OR `X-Client-Id: <client_id>` (fallback)
 
@@ -213,7 +216,7 @@ cd D:\Lab
 # HTTP smoke tests
 curl.exe -s http://127.0.0.1:8100/health | python -m json.tool
 curl.exe -s -H "X-Client-Id: gepetto_ui" http://127.0.0.1:8100/ops/workspace/current | python -m json.tool
-curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Client-Id: gepetto_ui" -d '{"path": "workspace"}' http://127.0.0.1:8100/fs/list | python -m json.tool
+curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Access-Client-Id: gepetto_ui" -d '{"path": "workspace"}' http://127.0.0.1:8100/access_list | python -m json.tool
 ```
 
 ---
