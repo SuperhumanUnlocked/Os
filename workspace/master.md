@@ -320,8 +320,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** Post-2.22 — Ready for Worker Execution Contract  
-**Status:** ✅ Phase 2.21 + 2.22 complete. Legacy archived. Codebase clean.  
+**Current Phase:** 3.0c complete — HTTP Adapter aligned with MCP tool names  
+**Status:** ✅ Phase 3.0c complete. HTTP endpoints renamed + 3 new read endpoints.  
 **Concept (last):** `workspace/Phase_2.21_Legacy_Substance_Check_Dump_or_Recycle.md` (v3.0.0 FINAL)  
 **Architecture:** `Workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
@@ -369,12 +369,15 @@ Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code r
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
-**Test baseline:** 308 passed, 0 xfail (Config 30 + EC 195 + M2 82 + 1 bugfix)
+**HTTP Endpoints (9 total):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
+
+**Test baseline:** 315 passed, 0 xfail (Config 30 + EC 202 + M2 82 + 1 bugfix)
 
 ### Last Completed
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 3.0c | — | 2026-03-16 | HTTP Adapter Upgrade: renamed /fs/* → /access_* (MCP parity), added /access_tree, /access_search_content, /access_read_multi. 315 tests. |
 | 3.0a | — | 2026-03-15 | Spark System Updates: vLLM 26.02, TRT 1.3.0rc7 (Scout pinned rc2), 4 new models, SGLang 26.02 downloaded. Known issues: Phi-4 vLLM garbage (KV-Cache bug), Scout MoE deadlock on rc7. Ops Guide v1.3. |
 | 2.22 | — | 2026-03-14 | Legacy archived to Z_Archiv/. Root cleaned. Codebase legacy-free. |
 | 2.21 | — | 2026-03-14 | Legacy Substance Check complete. 0 code reuse, 40+ modules assessed, `Legacy_Patterns.md` created. |
