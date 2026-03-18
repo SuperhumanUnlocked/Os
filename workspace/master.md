@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.15.0  
-**Date:** 2026-03-17  
+**Version:** v1.16.0  
+**Date:** 2026-03-18  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -320,9 +320,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 3.0b complete — Spike Gate passed, Worker direction decided  
-**Status:** ✅ Phase 3.0b Spike Gate APPROVED. FC works. A-lite (Orchestrator first) confirmed.  
-**Concept (last):** `workspace/Phase_2.21_Legacy_Substance_Check_Dump_or_Recycle.md` (v3.0.0 FINAL)  
+**Current Phase:** 3.1 — Worker Execution Contract  
+**Status:** ✅ WP 3.1 Concept APPROVED (Triangle Review: ChatGPT, Gemini, Mirko). Ready for WP 3.2 (Bootstrap Knowledge) then WP 3.3 (Implementation).  
+**Concept (last):** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.5 FINAL)  
 **Architecture:** `Workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
 **Branch:** `master`
@@ -378,10 +378,10 @@ Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code r
 
 ### Next Strategic Sequence
 
-1. **WP 3.1: Worker Execution Contract** — formal API design based on Spike findings (tool schema, multi-turn loop, parser registry, truncation strategy, context budget)
-2. **S5 Worker Bee (EC/workerbee)** — cyclic agentic loop, uses Worker Contract
-3. **Curated knowledge base for workers** (architecture, policies, templates as pre-loaded context)
-4. **M² enrichment** only as far as worker contract requires (rate limiting, tool-level governance)
+1. ~~WP 3.1: Worker Execution Contract~~ — ✅ DONE. Concept v0.5 approved.
+2. **WP 3.2: Bootstrap Knowledge (Worker Packs)** — content for 3 injection slots (system prompt, tool descriptions, pre-task context)
+3. **WP 3.3: S5 Worker Bee Implementation (`EC/S5workerbee/`)** — cyclic agentic loop based on WP 3.1 contract
+4. **M² enrichment** only as far as worker contract requires (governance bundle API, tool permissions)
 5. Later: Epoptis for component graphs / telemetry
 6. Later: Budget/Redaction/HMAC when external API providers arrive
 
@@ -395,6 +395,7 @@ Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code r
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 3.1 | — | 2026-03-18 | Worker Execution Contract concept v0.5 APPROVED. 4 sub-contracts (tool schema, loop, profiles, governance). Governance/Execution profile split. 9 RQs. Triangle Review complete. |
 | 3.0b | — | 2026-03-17 | Spike Gate APPROVED. 15 model/runtime combinations tested. vLLM + Qwen3 = proven FC path. Qwen3-8B-FP4 recommended Worker. Direction: A-lite (Orchestrator first). Full report: `Spike/SPIKE_REPORT.md`. |
 | 3.0c | — | 2026-03-16 | HTTP Adapter Upgrade: renamed /fs/* → /access_* (MCP parity), added /access_tree, /access_search_content, /access_read_multi. 315 tests. |
 | 3.0a | — | 2026-03-15 | Spark System Updates: vLLM 26.02, TRT 1.3.0rc7 (Scout pinned rc2), 4 new models, SGLang 26.02 downloaded. Known issues: Phi-4 vLLM garbage (KV-Cache bug), Scout MoE deadlock on rc7. Ops Guide v1.3. |
@@ -421,7 +422,9 @@ None.
 | Spark: NVIDIA Bugreport Phi-4 vLLM | Low | Missing fp8 KV-Cache Scaling Factors in NVFP4 checkpoint. |
 | Spark: Consolidate model caches | Low | Two cache dirs (~/.cache/huggingface + ~/trtllm/hf-cache). Unify. |
 | Spark: Clean old containers | Low | vLLM 26.01, TRT 1.3.0rc2 — after full validation. |
-| **WP 3.1: Worker Execution Contract** | **High — NEXT** | Based on Spike 3.0b findings. Tool schema, loop structure, parser registry, truncation, context budget. |
+| ~~WP 3.1: Worker Execution Contract~~ | ~~Done~~ | ✅ Concept v0.5 approved. Tool schema, loop, profiles (governance+execution split), safety limits, error taxonomy, bootstrap slots. |
+| **WP 3.2: Bootstrap Knowledge (Worker Packs)** | **High — NEXT** | Define content for 3 injection slots: system prompt, tool descriptions, pre-task context. |
+| **WP 3.3: Worker Implementation** | **High** | Build S5 Worker Bee (`EC/S5workerbee/`) based on WP 3.1 contract. |
 | Curated Knowledge Base for Workers | High | Architecture, policies, templates as pre-loaded context. Design: DB, curated docs, or hybrid. |
 | M² Rate Limiting | Medium | Only near-term M² gap (if workers can flood requests). |
 | MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss. |
