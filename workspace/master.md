@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.16.0  
+**Version:** v1.17.0  
 **Date:** 2026-03-18  
 **Maintainer:** Mirko Kubin
 
@@ -30,6 +30,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 **Components:** Worker Bees (local LLM instances), Queens (cloud AIs: ChatGPT, Claude), CORDIS (knowledge base), Gateway (auth/governance), Access Service (filesystem governance), Router vNext (LLM routing), UI (Gepetto Workbench).
 
 **Target Architecture:** See `Workspace/Target_Architecture.md` (v1.0) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
+
+**Phase 3 Strategic Plan:** See `Workspace/Phase3_Strategic_Plan.md` (v1.1.0) for the consolidated planning document covering knowledge architecture, spike results, workpackage plan, architectural decisions, and runtime landscape. This is the master reference for Phase 3 work.
 
 **Goal:** Autonomous, self-improving, locally anchored intelligences with controlled access to external models.
 
@@ -293,6 +295,7 @@ Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Spark/agent/s
 | Situation | Template | Location |
 |-----------|----------|----------|
 | New phase/feature | Concept Master | `Workspace/DevelopmentconceptMaster.md` |
+| Phase 3 planning context | Strategic Plan | `Workspace/Phase3_Strategic_Plan.md` |
 | Component documentation | Fact Sheet | `Workspace/FACT_SHEET_TEMPLATE.md` |
 | Code/config files | V1.4 Header | `Workspace/Header_Template.md` |
 | MCP tool functions | MCP Tool Rules | `Workspace/MCP_Tool_Rules.md` |
