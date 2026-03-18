@@ -1,6 +1,6 @@
 # Phase 3 — Nervous System & Worker Capability: Strategic Plan
 
-**Version:** v1.1.0  
+**Version:** v1.2.0  
 **Date:** 2026-03-18  
 **Author:** Claude (consolidation), Mirko (decisions), ChatGPT + Gemini (reviews)  
 **Status:** ACTIVE — Living document, updated as phases complete  
@@ -169,6 +169,9 @@ MK defines SOLL (invariants, policies, conventions)
 | **Curated knowledge NOT labeled as Epoptis** | Epoptis = IST facts; curated context = delivery layer | ChatGPT Review |
 | **MK Normative Store identified as target** | Formal migration when workers need it, not before | Triangle Review |
 | **Rate Limiting (M²) vs. Circuit Breaker (S5)** | M² protects the system (req/min); S5 protects the LLM from itself (stagnation/loops) | Gemini Review |
+| **AD-3.2: Unified Execution Entry Point (M²)** | All execution requests flow through M² `/execute`. Thin structural routing (capabilities + runtime status + device topology) to S5 or S2. No semantic analysis. Strategically justified by multi-device roadmap (Spark + ASUS P16 + hybrid). | WP 3.1 v0.6 Triangle Review |
+| **AD-3.3: Tool Result Processing Pipeline** | Tool results pass through contractually defined pipeline. Phase 1 = truncation. Compression = reserved. Audit metadata (`processing_stage`, `original_chars`, `delivered_chars`, `trace_ref`) mandatory from Phase 1. | WP 3.1 v0.6 Triangle Review |
+| **AD-3.4: Context Budget Contract** | Governance `context_limit` MUST be ≤ runtime `--max-model-len`. Preflight verifies. Mismatch = `preflight_failed`. | WP 3.1 v0.6 Triangle Review |
 
 ### 7.2 Open Design Questions (for WP 3.1)
 
@@ -268,5 +271,6 @@ These principles emerged from the ChatGPT post-review of the WP 3.1 concept and 
 
 | Version | Date | Summary |
 |---------|------|---------|
+| v1.2.0 | 2026-03-18 | WP 3.1 v0.6 revision: Added AD-3.2 (M² Unified Execution Entry Point), AD-3.3 (Tool Result Processing Pipeline), AD-3.4 (Context Budget Contract) to §7.1. Triangle Review: Claude + ChatGPT + Gemini approved. |
 | v1.1.0 | 2026-03-18 | Post-review update: Added WP 3.0c, §7.3 Operational Principles (per-turn telemetry, pattern-aware stagnation, context pressure, schema versioning, preflight tool verification, governance refresh trigger), truncation strategy in §5.3, Circuit Breaker/Rate Limiting distinction in §7.1. |
 | v1.0.0 | 2026-03-18 | Initial consolidation from Phase 3 Planning Chat. |

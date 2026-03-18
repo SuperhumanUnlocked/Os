@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.17.0  
+**Version:** v1.18.0  
 **Date:** 2026-03-18  
 **Maintainer:** Mirko Kubin
 
@@ -31,7 +31,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 **Target Architecture:** See `Workspace/Target_Architecture.md` (v1.0) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
 
-**Phase 3 Strategic Plan:** See `Workspace/Phase3_Strategic_Plan.md` (v1.1.0) for the consolidated planning document covering knowledge architecture, spike results, workpackage plan, architectural decisions, and runtime landscape. This is the master reference for Phase 3 work.
+**Phase 3 Strategic Plan:** See `Workspace/Phase3_Strategic_Plan.md` (v1.2.0) for the consolidated planning document covering knowledge architecture, spike results, workpackage plan, architectural decisions, and runtime landscape. This is the master reference for Phase 3 work.
 
 **Goal:** Autonomous, self-improving, locally anchored intelligences with controlled access to external models.
 
@@ -267,9 +267,12 @@ git push origin master   # or feature branch
 ```
 UI → Caddy(8080) → Router vNext(8000) → Ollama(spark:11434)                               # Ollama (always-on): direct, no Agent
 UI → Caddy(8080) → Router vNext(8000) → Spark Agent(spark:8000) → Container(spark:8001/8002)  # Heavy (vLLM/TRT)
+UI → Caddy(8080) → M² /execute → S5 WorkerBee → vLLM(spark:8001) + S1 Tools               # Worker (Phase 3, AD-3.2)
+UI → Caddy(8080) → M² /execute → S2 Router (chat-only fallback)                              # Chat via M² (AD-3.2)
 ```
 
 **Note:** Spark Agent is NOT an Ollama proxy. It only handles `/resolve` for Heavy profile validation.
+**Note:** M² `/execute` is a thin structural router (AD-3.2). See `WP_3.1_Worker_Execution_Contract.md` v0.6.
 
 ### Runtime Configuration
 
@@ -324,8 +327,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 3.1 — Worker Execution Contract  
-**Status:** ✅ WP 3.1 Concept APPROVED (Triangle Review: ChatGPT, Gemini, Mirko). Ready for WP 3.2 (Bootstrap Knowledge) then WP 3.3 (Implementation).  
-**Concept (last):** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.5 FINAL)  
+**Status:** ✅ WP 3.1 Concept v0.6 REVISED (Triangle Review: Claude, ChatGPT, Gemini). AD-3.2 (M² Execution Routing), AD-3.3 (Processing Pipeline), AD-3.4 (Context Budget Contract). Ready for WP 3.3 (Implementation).  
+**Concept (last):** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6 REVISED)  
 **Architecture:** `Workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
 **Branch:** `master`
@@ -381,7 +384,7 @@ Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code r
 
 ### Next Strategic Sequence
 
-1. ~~WP 3.1: Worker Execution Contract~~ — ✅ DONE. Concept v0.5 approved.
+1. ~~WP 3.1: Worker Execution Contract~~ — ✅ DONE. Concept v0.6 revised + approved (AD-3.2, AD-3.3, AD-3.4).
 2. **WP 3.3: S5 Worker Bee Implementation (`EC/S5workerbee/`)** — cyclic agentic loop based on WP 3.1 contract. Dummy bootstrap strings.
 3. **WP 3.2: Bootstrap Knowledge (Worker Packs)** — content for 3 injection slots. Curate after Worker exists (avoid YAGNI).
 4. **M² enrichment** only as far as worker contract requires (governance bundle API, tool permissions)
@@ -398,7 +401,7 @@ Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code r
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
-| 3.1 | — | 2026-03-18 | Worker Execution Contract concept v0.5 APPROVED. 4 sub-contracts (tool schema, loop, profiles, governance). Governance/Execution profile split. 9 RQs. Triangle Review complete. |
+| 3.1 | — | 2026-03-18 | Worker Execution Contract concept v0.6 REVISED. 4 sub-contracts + 3 ADs (AD-3.2 M² Execution Routing, AD-3.3 Processing Pipeline, AD-3.4 Context Budget). 10 RQs. Unified conversation flow. Multi-device forward-compatible. Triangle Review: Claude + ChatGPT + Gemini. |
 | 3.0b | — | 2026-03-17 | Spike Gate APPROVED. 15 model/runtime combinations tested. vLLM + Qwen3 = proven FC path. Qwen3-8B-FP4 recommended Worker. Direction: A-lite (Orchestrator first). Full report: `Spike/SPIKE_REPORT.md`. |
 | 3.0c | — | 2026-03-16 | HTTP Adapter Upgrade: renamed /fs/* → /access_* (MCP parity), added /access_tree, /access_search_content, /access_read_multi. 315 tests. |
 | 3.0a | — | 2026-03-15 | Spark System Updates: vLLM 26.02, TRT 1.3.0rc7 (Scout pinned rc2), 4 new models, SGLang 26.02 downloaded. Known issues: Phi-4 vLLM garbage (KV-Cache bug), Scout MoE deadlock on rc7. Ops Guide v1.3. |
@@ -425,8 +428,8 @@ None.
 | Spark: NVIDIA Bugreport Phi-4 vLLM | Low | Missing fp8 KV-Cache Scaling Factors in NVFP4 checkpoint. |
 | Spark: Consolidate model caches | Low | Two cache dirs (~/.cache/huggingface + ~/trtllm/hf-cache). Unify. |
 | Spark: Clean old containers | Low | vLLM 26.01, TRT 1.3.0rc2 — after full validation. |
-| ~~WP 3.1: Worker Execution Contract~~ | ~~Done~~ | ✅ Concept v0.5 approved. Tool schema, loop, profiles (governance+execution split), safety limits, error taxonomy, bootstrap slots. |
-| **WP 3.3: Worker Implementation** | **High — NEXT** | Build S5 Worker Bee (`EC/S5workerbee/`) based on WP 3.1 contract. Dummy bootstrap strings. Real telemetry data for RQ-9. |
+| ~~WP 3.1: Worker Execution Contract~~ | ~~Done~~ | ✅ Concept v0.6 revised. 4 sub-contracts + AD-3.2 (M² Execution Routing), AD-3.3 (Processing Pipeline), AD-3.4 (Context Budget). Unified conversation flow. Multi-device forward-compatible. |
+| **WP 3.3: Worker Implementation** | **High — NEXT** | Build S5 Worker Bee (`EC/S5workerbee/`) + M² `/execute` routing based on WP 3.1 v0.6 contract. Incl. processing pipeline fields, context budget preflight, worker discovery API. Dummy bootstrap strings. Real telemetry data for RQ-9. |
 | **WP 3.2: Bootstrap Knowledge (Worker Packs)** | **High** | Define content for 3 injection slots. Follows WP 3.3 (needs running Worker as consumer). |
 | Curated Knowledge Base for Workers | High | Architecture, policies, templates as pre-loaded context. Design: DB, curated docs, or hybrid. |
 | M² Rate Limiting | Medium | Only near-term M² gap (if workers can flood requests). |
