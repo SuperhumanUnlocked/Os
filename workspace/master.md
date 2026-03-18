@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.14.0  
-**Date:** 2026-03-15  
+**Version:** v1.15.0  
+**Date:** 2026-03-17  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -238,7 +238,7 @@ git push origin master   # or feature branch
 |-----------|---------|--------|----------|------------------------|
 | Gateway | v1.11.5 | Archived (`Z_Archiv/`) — patterns in `Legacy_Patterns.md` | — | ❌ (removed) |
 | CORDIS (legacy) | v2.1.0 | Archived (`Z_Archiv/`) — proto-Epoptis, schema seed preserved | — | ❌ (removed) |
-| Access Service (EC/file_service) | v1.7.0 | Production-Ready (195 tests) | Windows | ✅ |
+| Access Service (EC/file_service) | v1.8.0 | Production-Ready (315 tests) | Windows | ✅ |
 | Router vNext (EC/router) | v1.2.0 | Stable (47/47 tests) | Windows | ✅ |
 | UI (EC/ui) | v0.12.0 | Active | Windows | — (is the Workbench) |
 | M2 Governance | v1.0.0 | Production-Ready (82 tests) | Windows | ✅ (internal) |
@@ -320,8 +320,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 3.0c complete — HTTP Adapter aligned with MCP tool names  
-**Status:** ✅ Phase 3.0c complete. HTTP endpoints renamed + 3 new read endpoints.  
+**Current Phase:** 3.0b complete — Spike Gate passed, Worker direction decided  
+**Status:** ✅ Phase 3.0b Spike Gate APPROVED. FC works. A-lite (Orchestrator first) confirmed.  
 **Concept (last):** `workspace/Phase_2.21_Legacy_Substance_Check_Dump_or_Recycle.md` (v3.0.0 FINAL)  
 **Architecture:** `Workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
@@ -358,12 +358,30 @@ Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code r
 | master.md updated | ✅ This version |
 | Tag | `v2.21.0` (pending) |
 
+### Spike 3.0b Results (APPROVED)
+
+15 model/runtime/parser combinations evaluated. Gate Viability passed.
+
+| Rank | Model | Runtime | Parser | Tests | Speed | VRAM |
+|------|-------|---------|--------|-------|-------|------|
+| 🥇 | Qwen3-8B-FP4 (NVFP4) | vLLM | hermes | 5/5 | ~35 t/s | ~10 GB |
+| 🥈 | Qwen3-8B-FP8 | vLLM | hermes | 5/5 | ~23 t/s | ~10 GB |
+| 🥉 | Qwen3-14B-NVFP4 | vLLM | hermes | 5/5 | ~15 t/s | ~15-20 GB |
+| 4 | Nemotron-3-Nano-30B | vLLM | qwen3_coder | 4/5 | ~42 t/s | ~28 GB |
+| 5 | Qwen3-32B-FP4 | vLLM | hermes | 5/5 | ~10 t/s | ~84 GB |
+
+**Key findings:** vLLM is the only runtime with native FC parsing. Qwen3 family is dominant. NVFP4 on Blackwell: 52% faster than FP8. TRT-LLM lacks native FC (needs adapter). Parser must match model explicitly (no auto-detect).
+
+**Direction:** A-lite (Orchestrator first) — FC works with minimal prompt; remaining problems are loop orchestration, parser/runtime normalization, context control, failure recovery.
+
+**Full report:** `D:\Lab\Spike\SPIKE_REPORT.md` (v1.1, APPROVED by ChatGPT + Gemini)
+
 ### Next Strategic Sequence
 
-1. **Worker execution contract** (HTTP API / Function Calling) — must define curated knowledge bootstrapping
-2. **Curated knowledge base for workers** (architecture, policies, conventions, templates, fact sheets)
-3. **M² enrichment** only as far as worker contract requires (likely: rate limiting only)
-4. **S5 orchestration** (cyclic agentic loop, not linear pipeline)
+1. **WP 3.1: Worker Execution Contract** — formal API design based on Spike findings (tool schema, multi-turn loop, parser registry, truncation strategy, context budget)
+2. **S5 Worker Bee (EC/workerbee)** — cyclic agentic loop, uses Worker Contract
+3. **Curated knowledge base for workers** (architecture, policies, templates as pre-loaded context)
+4. **M² enrichment** only as far as worker contract requires (rate limiting, tool-level governance)
 5. Later: Epoptis for component graphs / telemetry
 6. Later: Budget/Redaction/HMAC when external API providers arrive
 
@@ -377,6 +395,7 @@ Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code r
 
 | Phase | Tag | Date | Summary |
 |-------|-----|------|---------|
+| 3.0b | — | 2026-03-17 | Spike Gate APPROVED. 15 model/runtime combinations tested. vLLM + Qwen3 = proven FC path. Qwen3-8B-FP4 recommended Worker. Direction: A-lite (Orchestrator first). Full report: `Spike/SPIKE_REPORT.md`. |
 | 3.0c | — | 2026-03-16 | HTTP Adapter Upgrade: renamed /fs/* → /access_* (MCP parity), added /access_tree, /access_search_content, /access_read_multi. 315 tests. |
 | 3.0a | — | 2026-03-15 | Spark System Updates: vLLM 26.02, TRT 1.3.0rc7 (Scout pinned rc2), 4 new models, SGLang 26.02 downloaded. Known issues: Phi-4 vLLM garbage (KV-Cache bug), Scout MoE deadlock on rc7. Ops Guide v1.3. |
 | 2.22 | — | 2026-03-14 | Legacy archived to Z_Archiv/. Root cleaned. Codebase legacy-free. |
@@ -396,13 +415,13 @@ None.
 |------|----------|------|
 | ~~Phase 3.0a~~ | ~~Done~~ | ✅ Spark System Updates complete. |
 | ~~Phase 2.22~~ | ~~Done~~ | ✅ Legacy archived, root cleaned. |
-| Spark: New model profiles | Medium | Create profiles for Qwen3-14B, Phi-4-multimodal, Nemotron-Nano-30B, Nemotron-Super-120B |
-| Spark: SGLang runtime integration | Medium | Container ready, Playbook confirmed. Create profiles + Agent support. |
+| Spark: New model profiles (FC-tested) | Medium | Qwen3-14B-NVFP4 (5/5), Qwen3-8B-FP4 (5/5), Nemotron-Nano-30B (4/5) — need production profiles with FC flags |
+| Spark: SGLang runtime integration | Medium | Container ready, Playbook confirmed. Create profiles + Agent support. Test FC with Phi-4. |
 | Spark: NVIDIA Bugreport Scout+rc7 | Low | MoE deadlock on SM121. Document for NVIDIA Developer Forum. |
 | Spark: NVIDIA Bugreport Phi-4 vLLM | Low | Missing fp8 KV-Cache Scaling Factors in NVFP4 checkpoint. |
 | Spark: Consolidate model caches | Low | Two cache dirs (~/.cache/huggingface + ~/trtllm/hf-cache). Unify. |
 | Spark: Clean old containers | Low | vLLM 26.01, TRT 1.3.0rc2 — after full validation. |
-| Worker Execution Contract | High | Post-2.22. HTTP API / Function Calling + curated knowledge bootstrapping. |
+| **WP 3.1: Worker Execution Contract** | **High — NEXT** | Based on Spike 3.0b findings. Tool schema, loop structure, parser registry, truncation, context budget. |
 | Curated Knowledge Base for Workers | High | Architecture, policies, templates as pre-loaded context. Design: DB, curated docs, or hybrid. |
 | M² Rate Limiting | Medium | Only near-term M² gap (if workers can flood requests). |
 | MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss. |
