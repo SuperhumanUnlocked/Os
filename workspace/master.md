@@ -382,8 +382,8 @@ Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code r
 ### Next Strategic Sequence
 
 1. ~~WP 3.1: Worker Execution Contract~~ — ✅ DONE. Concept v0.5 approved.
-2. **WP 3.2: Bootstrap Knowledge (Worker Packs)** — content for 3 injection slots (system prompt, tool descriptions, pre-task context)
-3. **WP 3.3: S5 Worker Bee Implementation (`EC/S5workerbee/`)** — cyclic agentic loop based on WP 3.1 contract
+2. **WP 3.3: S5 Worker Bee Implementation (`EC/S5workerbee/`)** — cyclic agentic loop based on WP 3.1 contract. Dummy bootstrap strings.
+3. **WP 3.2: Bootstrap Knowledge (Worker Packs)** — content for 3 injection slots. Curate after Worker exists (avoid YAGNI).
 4. **M² enrichment** only as far as worker contract requires (governance bundle API, tool permissions)
 5. Later: Epoptis for component graphs / telemetry
 6. Later: Budget/Redaction/HMAC when external API providers arrive
@@ -426,8 +426,8 @@ None.
 | Spark: Consolidate model caches | Low | Two cache dirs (~/.cache/huggingface + ~/trtllm/hf-cache). Unify. |
 | Spark: Clean old containers | Low | vLLM 26.01, TRT 1.3.0rc2 — after full validation. |
 | ~~WP 3.1: Worker Execution Contract~~ | ~~Done~~ | ✅ Concept v0.5 approved. Tool schema, loop, profiles (governance+execution split), safety limits, error taxonomy, bootstrap slots. |
-| **WP 3.2: Bootstrap Knowledge (Worker Packs)** | **High — NEXT** | Define content for 3 injection slots: system prompt, tool descriptions, pre-task context. |
-| **WP 3.3: Worker Implementation** | **High** | Build S5 Worker Bee (`EC/S5workerbee/`) based on WP 3.1 contract. |
+| **WP 3.3: Worker Implementation** | **High — NEXT** | Build S5 Worker Bee (`EC/S5workerbee/`) based on WP 3.1 contract. Dummy bootstrap strings. Real telemetry data for RQ-9. |
+| **WP 3.2: Bootstrap Knowledge (Worker Packs)** | **High** | Define content for 3 injection slots. Follows WP 3.3 (needs running Worker as consumer). |
 | Curated Knowledge Base for Workers | High | Architecture, policies, templates as pre-loaded context. Design: DB, curated docs, or hybrid. |
 | M² Rate Limiting | Medium | Only near-term M² gap (if workers can flood requests). |
 | MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss. |
