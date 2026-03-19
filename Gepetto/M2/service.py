@@ -70,6 +70,9 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from .flow.execution_router import decide_route, forward_to_s5, forward_to_s2
+from .policy.governance_bundle import assemble_governance_bundle
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [%(name)s]: %(message)s",
@@ -203,8 +206,61 @@ async def health():
     }
 
 
-# /execute and /api/worker/models will be added in Steps 11-13.
-# This scaffold provides the startup lifecycle and MK policy loading.
+@app.post("/execute")
+async def execute(req: ExecuteRequest):
+    """
+    Unified execution entry point (AD-3.2).
+
+    Thin structural router: 3 lookups + 1 forward.
+    Worker unavailable = explicit error, no silent S2 fallback (AD-3.7).
+    """
+    import uuid as _uuid
+    correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
+
+    logger.info(
+        "POST /execute — profile=%s corr=%s msg=%s",
+        req.model_profile, correlation_id, req.message[:80],
+    )
+
+    decision = decide_route(
+        profile_key=req.model_profile,
+        worker_models=app.state.worker_models,
+        worker_policy=app.state.worker_policy,
+        s5_base_url=app.state.s5_base_url,
+    )
+
+    if decision.target == "s5":
+        result = forward_to_s5(
+            s5_base_url=app.state.s5_base_url,
+            task=req.message,
+            profile_key=req.model_profile,
+            correlation_id=correlation_id,
+            bundle=decision.bundle,
+        )
+        return JSONResponse(content=result)
+
+    elif decision.target == "s2":
+        result = forward_to_s2(
+            s2_base_url=app.state.s2_base_url,
+            message=req.message,
+            model_profile=req.model_profile,
+            correlation_id=correlation_id,
+        )
+        return JSONResponse(content=result)
+
+    else:
+        logger.warning("Execution routing failed: %s", decision.reason)
+        return JSONResponse(
+            status_code=503 if "unavailable" in decision.reason else 400,
+            content={
+                "error": "execution_routing_failed",
+                "reason": decision.reason,
+                "correlation_id": correlation_id,
+            },
+        )
+
+
+# /api/worker/models will be added in Step 13.
 
 
 # ============================================================================
