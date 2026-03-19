@@ -1,0 +1,61 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Worker Policy"
+# DocType: "Config"
+# System: "Gepetto"
+# Component: "Gepetto.MK.Policies.WorkerPolicy"
+# FilePath: "Gepetto/MK/policies/worker_policy.yaml"
+# Layer: "Governance"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Draft"
+# Summary: >
+#   MK-owned worker policy. Defines safety limits, stagnation thresholds,
+#   and tool permissions for worker execution. S5 reads these values
+#   via governance bundle from M2. MK approval needed for changes.
+# DocID: "mk-workerpolicy-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+# ============================================================================
+# Worker Policy (MK-owned)
+#
+# These are resource-control limits (VRAM, GPU time, system stability),
+# NOT monetary billing limits. S5 executes, MK owns thresholds.
+#
+# Changes require MK approval (Mirko). S5 reads via governance bundle.
+# ============================================================================
+
+worker_policy:
+
+  # --- Safety Limits ---
+  # >15 turns = probably wrong task or model
+  safety_limits:
+    max_turns: 15
+    max_single_tool_result_chars: 12000
+
+  # --- Stagnation Detection Thresholds ---
+  # S5 executes detection, MK owns the thresholds
+  stagnation_detection:
+    max_identical_calls: 3
+    max_consecutive_errors: 3
+    max_empty_turns: 2
+
+  # --- Tool Permissions per Client ---
+  # Phase 1: Read-only. Write access deferred to WP 3.3b.
+  tool_permissions:
+    spark_llm:
+      allowed_tools:
+        - access_list
+        - access_read_preview
+        - access_read_tail
+        - access_read_range
+        - access_tree
+        - access_search_content
+        - access_read_multi
+      denied_tools:
+        - access_write
+        - access_append

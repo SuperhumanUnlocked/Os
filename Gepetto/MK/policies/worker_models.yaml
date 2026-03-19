@@ -1,0 +1,103 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Worker Models (Governance Profiles)"
+# DocType: "Config"
+# System: "Gepetto"
+# Component: "Gepetto.MK.Policies.WorkerModels"
+# FilePath: "Gepetto/MK/policies/worker_models.yaml"
+# Layer: "Governance"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Draft"
+# Summary: >
+#   MK-owned governance profiles for worker-capable models. Defines
+#   allowed models, capabilities, context limits, and status. M2 serves
+#   these via API. capabilities field used by M2 for execution path
+#   routing (AD-3.2). MK approval needed to add/change models.
+# DocID: "mk-workermodels-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+# ============================================================================
+# Worker Models — Governance Profiles (MK-owned)
+#
+# Defines WHAT each model is allowed to do (capabilities, limits, status).
+# The HOW (parser, flags, quirks) is in S5 execution profiles.
+# Linked by profile key.
+#
+# capabilities field is mandatory — M2 uses it for deterministic
+# execution path routing (AD-3.2):
+#   [chat, worker] → route to S5
+#   [chat]         → route to S2
+#
+# context_limit MUST be ≤ runtime --max-model-len (AD-3.4).
+# S5 preflight verifies this at task init.
+#
+# Status values:
+#   recommended  — default choice, spike-proven
+#   supported    — works, not default
+#   experimental — testing, may break
+#   paused       — known issues, do not use
+#
+# MK approval needed to add/change models.
+# ============================================================================
+
+worker_models:
+
+  # --- Spike Champion: 5/5 tests, ~35 t/s, ~10 GB ---
+  qwen3_8b_fp4:
+    display_name: "Qwen3-8B-FP4 (NVFP4) — Worker Default"
+    runtime: vllm
+    model_id: "nvidia/Qwen3-8B-FP4"
+    status: recommended
+    capabilities: [chat, worker]
+    context_limit: 32768
+    max_tokens: 2048
+    temperature: 0
+
+  # --- Spike #2: 5/5 tests, ~23 t/s, ~10 GB ---
+  qwen3_8b_fp8:
+    display_name: "Qwen3-8B-FP8"
+    runtime: vllm
+    model_id: "nvidia/Qwen3-8B-FP8"
+    status: supported
+    capabilities: [chat, worker]
+    context_limit: 32768
+    max_tokens: 2048
+    temperature: 0
+
+  # --- Spike #3: 5/5 tests, ~15 t/s, ~15-20 GB ---
+  qwen3_14b_nvfp4:
+    display_name: "Qwen3-14B-NVFP4"
+    runtime: vllm
+    model_id: "nvidia/Qwen3-14B-NVFP4"
+    status: supported
+    capabilities: [chat, worker]
+    context_limit: 32768
+    max_tokens: 2048
+    temperature: 0
+
+  # --- Spike #4: 4/5 tests, ~42 t/s, ~28 GB ---
+  nemotron_nano_30b:
+    display_name: "Nemotron-3-Nano-30B"
+    runtime: vllm
+    model_id: "nvidia/Nemotron-3-Nano-30B"
+    status: experimental
+    capabilities: [chat, worker]
+    context_limit: 16384
+    max_tokens: 2048
+    temperature: 0
+
+  # --- Ollama: FC quality insufficient for worker (2/5 in Spike) ---
+  qwen2_5_32b_ollama:
+    display_name: "Qwen2.5-32B (Ollama)"
+    runtime: ollama
+    model_id: "qwen2.5:32b"
+    status: supported
+    capabilities: [chat]
+    context_limit: 32768
+    max_tokens: 2048
+    temperature: 0.7
