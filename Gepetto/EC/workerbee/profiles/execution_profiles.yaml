@@ -1,0 +1,99 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "S5 Execution Profiles"
+# DocType: "Config"
+# System: "Gepetto"
+# Component: "Gepetto.EC.WorkerBee.Profiles"
+# FilePath: "Gepetto/EC/workerbee/profiles/execution_profiles.yaml"
+# Layer: "Execution"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Draft"
+# Summary: >
+#   S5-owned execution profiles. Technical details of HOW to talk to
+#   each LLM: parser, flags, quirks. Linked to MK governance profiles
+#   by profile key. No MK approval needed for execution tuning.
+# DocID: "wb-profiles-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+# ============================================================================
+# Execution Profiles (S5-owned)
+#
+# These define HOW to talk to each model (parser, flags, quirks).
+# The WHAT (permissions, limits, capabilities) comes from MK governance
+# profiles served by M2.
+#
+# Profile key must match the governance profile key in worker_models.yaml.
+# Missing match → profile_not_found at preflight.
+# ============================================================================
+
+execution_profiles:
+
+  qwen3_8b_fp4:
+    parser: hermes
+    reasoning_parser: null
+    chat_template: null
+    fc_capability: native
+    quantization: modelopt
+    dtype: bfloat16
+    kv_cache_dtype: fp8
+    vllm_flags:
+      - "--enable-auto-tool-choice"
+      - "--tool-call-parser hermes"
+      - "--gpu-memory-utilization 0.80"
+      - "--max-model-len 32768"
+    quirks:
+      - "think_block_active: consumes tokens from max_tokens budget"
+
+  qwen3_8b_fp8:
+    parser: hermes
+    reasoning_parser: null
+    chat_template: null
+    fc_capability: native
+    quantization: fp8
+    dtype: bfloat16
+    kv_cache_dtype: fp8
+    vllm_flags:
+      - "--enable-auto-tool-choice"
+      - "--tool-call-parser hermes"
+      - "--gpu-memory-utilization 0.80"
+      - "--max-model-len 32768"
+    quirks:
+      - "think_block_active: consumes tokens from max_tokens budget"
+
+  qwen3_14b_nvfp4:
+    parser: hermes
+    reasoning_parser: null
+    chat_template: null
+    fc_capability: native
+    quantization: modelopt
+    dtype: bfloat16
+    kv_cache_dtype: fp8
+    vllm_flags:
+      - "--enable-auto-tool-choice"
+      - "--tool-call-parser hermes"
+      - "--gpu-memory-utilization 0.85"
+      - "--max-model-len 32768"
+    quirks:
+      - "think_block_active: consumes tokens from max_tokens budget"
+
+  nemotron_nano_30b:
+    parser: qwen3_coder
+    reasoning_parser: null
+    chat_template: null
+    fc_capability: native
+    quantization: modelopt
+    dtype: bfloat16
+    kv_cache_dtype: fp8
+    vllm_flags:
+      - "--enable-auto-tool-choice"
+      - "--tool-call-parser qwen3_coder"
+      - "--gpu-memory-utilization 0.90"
+      - "--max-model-len 16384"
+    quirks:
+      - "nano_v3_reasoning_plugin: requires reasoning plugin for correct FC"
+      - "high_vram: ~28GB, limits concurrent use"
