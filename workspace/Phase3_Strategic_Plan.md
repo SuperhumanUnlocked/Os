@@ -77,7 +77,7 @@ Two strands, treated separately. **Strand 1 (System Inventory):** File scanner, 
 
 | WP | Title | Content | Status |
 |----|-------|---------|--------|
-| **3.3** | **S5 Worker Bee + M² Execution Routing** | Full implementation: S5 HTTP service (Port 8300), M² HTTP service (Port 8200), `/execute` routing, governance bundle, worker discovery, MK policies, Caddy integration. 5 sub-WPs, 191 new tests. See `WP_3.3_WorkerBee_Implementation.md` v0.3. | 🔄 Steps 1–16 done, smoke test pending |
+| **3.3** | **S5 Worker Bee + M² Execution Routing** | Full implementation: S5 HTTP service (Port 8300), M² HTTP service (Port 8200), `/execute` routing, governance bundle, worker discovery, MK policies, Caddy integration. 19 commits, 191 new tests, v3.3.0. See `WP_3.3_WorkerBee_Implementation.md` v0.3. | ✅ COMPLETE |
 
 ### Planned — Next
 

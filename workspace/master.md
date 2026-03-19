@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.19.0  
+**Version:** v1.20.0  
 **Date:** 2026-03-19  
 **Maintainer:** Mirko Kubin
 
@@ -157,11 +157,11 @@ pwsh -ExecutionPolicy Bypass -File .\setup.ps1 -CheckUpdates  # Also check for n
 # Shortcut Target: powershell.exe -ExecutionPolicy Bypass -File "D:\Lab\Gepetto\Start_Gepetto_Workbench.ps1"
 # Shortcut Start in: D:\Lab\Gepetto
 cd D:\Lab\Gepetto
-.\Start_Gepetto_Workbench.ps1             # Starts Access(8100) + Router(8000) + Caddy(8080), opens browser
+.\Start_Gepetto_Workbench.ps1             # Starts Access(8100) + Router(8000) + S5(8300) + M²(8200) + Caddy(8080), opens browser
 .\Start_Gepetto_Workbench.ps1 -NoBrowser  # Headless
 ```
 
-### Golden Path: Individual Services (Debug/Development — 3 Terminals)
+### Golden Path: Individual Services (Debug/Development — 5 Terminals)
 
 ```powershell
 # Terminal 1: Access Service (Port 8100)
@@ -174,7 +174,17 @@ cd D:\Lab\Gepetto
 $env:PYTHONPATH = "D:\Lab"
 .\venv\Scripts\python.exe -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000
 
-# Terminal 3: Caddy Proxy (Port 8080)
+# Terminal 3: S5 Worker Bee (Port 8300)
+cd D:\Lab\Gepetto
+$env:PYTHONPATH = "D:\Lab"
+.\venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter
+
+# Terminal 4: M² Service (Port 8200)
+cd D:\Lab\Gepetto
+$env:PYTHONPATH = "D:\Lab"
+.\venv\Scripts\python.exe -m Gepetto.M2.service
+
+# Terminal 5: Caddy Proxy (Port 8080)
 cd D:\Lab\Gepetto\EC\caddy
 .\caddy.exe run --config Caddyfile
 ```
@@ -184,8 +194,11 @@ cd D:\Lab\Gepetto\EC\caddy
 ```powershell
 curl http://127.0.0.1:8100/health            # Access Service direct
 curl http://127.0.0.1:8000/api/health        # Router vNext direct
+curl http://127.0.0.1:8300/health            # S5 Worker Bee direct
+curl http://127.0.0.1:8200/health            # M² Service direct
 curl http://127.0.0.1:8080/access/health     # Via Caddy (e2e)
 curl http://127.0.0.1:8080/router/api/health # Via Caddy (e2e)
+curl http://127.0.0.1:8080/m2/health         # Via Caddy (e2e)
 ```
 
 ### Golden Path: Run Tests
@@ -242,8 +255,8 @@ git push origin master   # or feature branch
 | Access Service (EC/file_service) | v1.8.0 | Production-Ready (315 tests) | Windows |
 | Router vNext (EC/router) | v1.2.0 | Stable (47 tests) | Windows |
 | UI (EC/ui) | v0.12.0 | Active | Windows |
-| M2 Governance | v1.0.0 | Production-Ready (82+41 tests), HTTP service active (WP 3.3) | Windows |
-| S5 Worker Bee (EC/workerbee) | v0.1.0-dev | Building (WP 3.3) — 191 tests | Windows |
+| M2 Governance | v1.0.0 | Production-Ready (82+41 tests), HTTP service (Port 8200) | Windows |
+| S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready (191 tests), HTTP service (Port 8300) | Windows |
 | Spark Agent | v0.5.0 | Active | Spark |
 | Ollama | v0.13.1 | Stable | Spark |
 
@@ -253,8 +266,8 @@ git push origin master   # or feature branch
 |---------|------|------|----------------|
 | Access Service (S1) | Windows | 8100 | `/health` |
 | Router vNext (S2) | Windows | 8000 | `/api/health` |
-| M² Service | Windows | 8200 | `/health` — WP 3.3 (building) |
-| S5 Worker | Windows | 8300 | `/health` — WP 3.3 (building) |
+| M² Service | Windows | 8200 | `/health` |
+| S5 Worker | Windows | 8300 | `/health` |
 | Caddy Proxy (S4) | Windows | 8080 | routes `/access/*`, `/router/*`, `/m2/*`, UI at `/` |
 | Spark Agent | Spark (192.168.50.151) | 8000 | `/health` |
 | Ollama | Spark | 11434 | `/api/tags` |
@@ -329,12 +342,13 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 3.3 — S5 Worker Bee Implementation  
-**Status:** 🔄 Steps 1–16 done (Scaffold, Data Contracts, Worker Internals, S5 HTTP, MK Policies, M² Service, Infrastructure). Smoke test pending.  
+**Status:** ✅ COMPLETE. 19 commits, 191 new tests, 506 total green. Smoke test passed (E2E: M2→S5→vLLM Qwen3-8B-FP4→S1, 3 turns, 2 tool calls, final_answer).  
+**Tag:** `v3.3.0`  
 **Concept:** `workspace/WP_3.3_WorkerBee_Implementation.md` (v0.3)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, APPROVED)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `feature/wp-3.3-workerbee` (both repos)
+**Branch:** `feature/wp-3.3-workerbee` (tagged v3.3.0, merge pending)
 
 ### WP 3.3 — What's Being Built
 
@@ -346,15 +360,15 @@ S5 Worker Bee (`EC/workerbee/`, Port 8300) + M² HTTP Service (Port 8200). Two n
 | 3.3.2 | Worker Internals (stagnation, profiles, preflight, loop) | ✅ 76 tests |
 | 3.3.3 | S5 HTTP Service (FastAPI, Port 8300) | ✅ 11 tests |
 | 3.3.4 | MK Policies + M² Service (Port 8200, /execute, discovery, audit) | ✅ 41 tests |
-| 3.3.5 | Infrastructure + Integration (Caddy, start script, config, E2E tests) | 🔄 20 integ tests, smoke pending |
+| 3.3.5 | Infrastructure + Integration (Caddy, start script, config, E2E tests) | ✅ 20 integ tests, smoke passed |
 
 **Key decisions (AD-3.5 through AD-3.9):** M² and S5 are separate HTTP services (physical boundary). M² passes governance bundle inline to S5 (no callback). Worker unavailable = explicit error (no silent S2 fallback). M² thin router MUST NOT list enforced. M² starts without S5 (degraded mode).
 
 ### Next Strategic Sequence
 
 1. ~~WP 3.1: Worker Execution Contract~~ — ✅ DONE
-2. **WP 3.3: S5 Worker Bee + M² Execution Routing** — 🔄 ACTIVE
-3. WP 3.2: Bootstrap Knowledge (Worker Packs) — after 3.3
+2. ~~WP 3.3: S5 Worker Bee + M² Execution Routing~~ — ✅ DONE (v3.3.0)
+3. **WP 3.2: Bootstrap Knowledge (Worker Packs)** — NEXT
 4. WP 3.3a: UI Integration for Workers — after 3.3
 5. WP 3.3b: Worker Write Access — after 3.3a
 6. WP 3.4: Epoptis v0.1 (System Inventory) — after 3.3 experience
@@ -363,12 +377,13 @@ S5 Worker Bee (`EC/workerbee/`, Port 8300) + M² HTTP Service (Port 8200). Two n
 
 **HTTP Endpoints (9 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
 
-**Test baseline:** 315 + 191 WP-3.3 = 506 total (Config 30 + EC 202+191 + M2 82+41 + 1 bugfix). Full suite pending smoke test.
+**Test baseline:** 506 passed (Config 30 + EC 393 + M2 82+41). WP 3.3 added 191 new tests.
 
 ### Last Completed
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| 3.3 | 2026-03-19 | S5 Worker Bee + M² Service. 19 commits, 191 tests, v3.3.0. E2E smoke passed (Qwen3-8B-FP4). |
 | 3.1 | 2026-03-18 | Worker Execution Contract v0.6. 4 sub-contracts + AD-3.2, AD-3.3, AD-3.4. Triangle Review approved. |
 | 3.0b | 2026-03-17 | Spike Gate APPROVED. vLLM + Qwen3 proven. Direction: A-lite. |
 | 3.0c | 2026-03-16 | HTTP Adapter Upgrade. S1 expanded for S5. 315 tests. |
@@ -383,7 +398,7 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
-| Spark: New model profiles (FC-tested) | Medium | Qwen3-14B-NVFP4, Qwen3-8B-FP4, Nemotron-Nano-30B — need production profiles |
+| Spark: Worker-ready profiles (FC-flags) | High | Existing vllm_qwen8b_start.sh lacks `--enable-auto-tool-choice --tool-call-parser hermes`. Needed for production worker execution. |
 | Spark: SGLang runtime integration | Medium | Container ready. Create profiles + Agent support. |
 | Spark: NVIDIA Bugreport Scout+rc7 | Low | MoE deadlock on SM121. |
 | Spark: NVIDIA Bugreport Phi-4 vLLM | Low | Missing fp8 KV-Cache Scaling Factors. |
