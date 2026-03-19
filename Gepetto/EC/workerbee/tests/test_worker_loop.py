@@ -1,0 +1,466 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "S5 Worker Loop Tests"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.WorkerBee.Tests.WorkerLoop"
+# FilePath: "Gepetto/EC/workerbee/tests/test_worker_loop.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Draft"
+# Summary: >
+#   Unit tests for the worker loop: termination conditions, abort rules,
+#   think block extraction, context estimation, tool execution with mocked
+#   LLM and S1 services. Tests run offline (no real network calls).
+# DocID: "wb-test-workerloop-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.EC.WorkerBee.WorkerLoop"
+# DependsOn:
+#   - "pip:pytest@8.0.0"
+# ---
+
+"""
+Tests for WP 3.1 §3.3 — Worker Loop
+
+Testing checklist coverage:
+  #15  Safety abort → final_answer=null
+  + all termination conditions, think block extraction, context estimation,
+    tool execution, stagnation integration, preflight integration
+"""
+
+import json
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from Gepetto.EC.workerbee.execution_profiles import ExecutionProfile
+from Gepetto.EC.workerbee.preflight import PreflightCheck, PreflightResult
+from Gepetto.EC.workerbee.result_envelope import (
+    BootstrapSlots,
+    GovernanceBundle,
+    Limits,
+    Permissions,
+    ProfileInfo,
+    Termination,
+    WorkerTaskRequest,
+)
+from Gepetto.EC.workerbee.worker_loop import (
+    estimate_tokens,
+    extract_think_block,
+    run_worker_task,
+)
+
+
+# ============================================================================
+# Helpers
+# ============================================================================
+
+_EXEC_PROFILE = ExecutionProfile(
+    profile_key="qwen3_8b_fp4",
+    parser="hermes",
+    fc_capability="native",
+    vllm_flags=["--max-model-len 32768"],
+)
+
+
+def _bundle(max_turns: int = 15) -> GovernanceBundle:
+    return GovernanceBundle(
+        profile=ProfileInfo(
+            display_name="Qwen3-8B-FP4",
+            runtime="vllm",
+            model_id="nvidia/Qwen3-8B-FP4",
+            capabilities=["chat", "worker"],
+            context_limit=32768,
+            max_tokens=2048,
+            temperature=0,
+        ),
+        permissions=Permissions(
+            allowed_tools=["access_list", "access_tree"],
+            denied_tools=["access_write"],
+        ),
+        limits=Limits(max_turns=max_turns, max_single_tool_result_chars=12000),
+    )
+
+
+def _request(max_turns: int = 15) -> WorkerTaskRequest:
+    return WorkerTaskRequest(
+        task="Read M2 and explain",
+        model_profile="qwen3_8b_fp4",
+        governance_bundle=_bundle(max_turns),
+        correlation_id="corr-test",
+    )
+
+
+def _preflight_pass() -> PreflightResult:
+    return PreflightResult(
+        passed=True,
+        checks=[PreflightCheck("s1_health", True, "ok")],
+        execution_profile=_EXEC_PROFILE,
+    )
+
+
+def _preflight_fail(detail: str = "vLLM down") -> PreflightResult:
+    return PreflightResult(
+        passed=False,
+        checks=[PreflightCheck("vllm_health", False, detail)],
+    )
+
+
+def _llm_tool_call_response(tool_name: str, args: dict, tc_id: str = "tc_1") -> dict:
+    """Simulate a vLLM response with a tool call."""
+    return {
+        "choices": [{
+            "message": {
+                "content": "",
+                "tool_calls": [{
+                    "id": tc_id,
+                    "function": {
+                        "name": tool_name,
+                        "arguments": json.dumps(args),
+                    },
+                }],
+            },
+            "finish_reason": "tool_calls",
+        }],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+        "_wall_clock_ms": 500,
+    }
+
+
+def _llm_stop_response(content: str) -> dict:
+    """Simulate a vLLM response with finish_reason=stop."""
+    return {
+        "choices": [{
+            "message": {"content": content, "tool_calls": []},
+            "finish_reason": "stop",
+        }],
+        "usage": {"prompt_tokens": 200, "completion_tokens": 50},
+        "_wall_clock_ms": 800,
+    }
+
+
+def _llm_length_response() -> dict:
+    """Simulate finish_reason=length."""
+    return {
+        "choices": [{
+            "message": {"content": "partial...", "tool_calls": []},
+            "finish_reason": "length",
+        }],
+        "usage": {},
+        "_wall_clock_ms": 300,
+    }
+
+
+def _llm_error_response() -> dict:
+    return {"error": True, "message": "HTTP 503", "wall_clock_ms": 100}
+
+
+def _s1_success_response() -> MagicMock:
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.text = json.dumps({"status": "success", "data": "file listing..."})
+    return resp
+
+
+# ============================================================================
+# Think Block Extraction
+# ============================================================================
+
+
+class TestThinkBlockExtraction:
+
+    def test_no_think_block(self):
+        think, remaining = extract_think_block("Hello world")
+        assert think is None
+        assert remaining == "Hello world"
+
+    def test_with_think_block(self):
+        content = "<think>reasoning here</think>The answer is 42."
+        think, remaining = extract_think_block(content)
+        assert think == "reasoning here"
+        assert remaining == "The answer is 42."
+
+    def test_empty_content(self):
+        think, remaining = extract_think_block("")
+        assert think is None
+
+    def test_none_content(self):
+        think, remaining = extract_think_block(None)
+        assert think is None
+
+    def test_only_think_block(self):
+        think, remaining = extract_think_block("<think>just thinking</think>")
+        assert think == "just thinking"
+        assert remaining is None
+
+
+# ============================================================================
+# Context Estimation
+# ============================================================================
+
+
+class TestContextEstimation:
+
+    def test_empty_messages(self):
+        assert estimate_tokens([]) == 0
+
+    def test_basic_estimate(self):
+        msgs = [{"role": "user", "content": "x" * 400}]
+        tokens = estimate_tokens(msgs)
+        assert 80 < tokens < 150  # rough range
+
+
+# ============================================================================
+# Termination: Final Answer (stop)
+# ============================================================================
+
+
+class TestFinalAnswer:
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_immediate_stop(self, mock_llm, mock_preflight):
+        """LLM responds with stop on first turn → final_answer."""
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.return_value = _llm_stop_response("The M2 architecture is modular.")
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.final_answer == "The M2 architecture is modular."
+        assert result.total_turns == 1
+        assert result.total_tool_calls == 0
+        assert result.error is None
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    def test_tool_then_stop(self, mock_httpx, mock_llm, mock_preflight):
+        """LLM calls tool, then stops → final_answer with tool_call_log."""
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_list", {"path": "M2/"}),
+            _llm_stop_response("M2 has policy, flow, identity."),
+        ]
+        mock_httpx.return_value = _s1_success_response()
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.final_answer == "M2 has policy, flow, identity."
+        assert result.total_turns == 2
+        assert result.total_tool_calls == 1
+        assert len(result.tool_call_log) == 1
+        assert result.tool_call_log[0]["tool_name"] == "access_list"
+
+
+# ============================================================================
+# Termination: Preflight Failed
+# ============================================================================
+
+
+class TestPreflightFailed:
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_preflight_fails(self, mock_preflight):
+        mock_preflight.return_value = _preflight_fail("vLLM not reachable")
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        assert result.termination == "preflight_failed"
+        assert result.final_answer is None
+        assert result.total_turns == 0
+        assert "vLLM not reachable" in result.error
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_context_budget_mismatch(self, mock_preflight):
+        mock_preflight.return_value = PreflightResult(
+            passed=False,
+            checks=[PreflightCheck(
+                "context_budget", False,
+                "context_budget_mismatch: governance=32768 > runtime=16384"
+            )],
+        )
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        assert result.termination == "context_budget_mismatch"
+        assert result.final_answer is None
+
+
+# ============================================================================
+# Termination: Max Turns
+# ============================================================================
+
+
+class TestMaxTurns:
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    def test_max_turns_exhausted(self, mock_httpx, mock_llm, mock_preflight):
+        """Loop runs max_turns times without stop → max_turns."""
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.return_value = _llm_tool_call_response("access_list", {"path": "."})
+        mock_httpx.return_value = _s1_success_response()
+
+        # Use max_turns=2 to keep test fast
+        result = run_worker_task(_request(max_turns=2), "http://s1", "http://vllm")
+
+        assert result.termination == "max_turns"
+        assert result.final_answer is None
+        assert result.total_turns == 2
+        assert "2/2 turns exhausted" in result.error
+
+
+# ============================================================================
+# Termination: LLM Error
+# ============================================================================
+
+
+class TestLLMError:
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_llm_error_after_retry(self, mock_llm, mock_preflight):
+        """LLM fails twice (1 retry) → llm_error."""
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.return_value = _llm_error_response()
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        assert result.termination == "llm_error"
+        assert result.final_answer is None
+        assert "503" in result.error
+
+
+# ============================================================================
+# Termination: finish_reason=length
+# ============================================================================
+
+
+class TestFinishLength:
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_length_abort(self, mock_llm, mock_preflight):
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.return_value = _llm_length_response()
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        assert result.termination == "finish_length"
+        assert result.final_answer is None
+
+
+# ============================================================================
+# Termination: Stagnation
+# ============================================================================
+
+
+class TestStagnation:
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    def test_identical_calls_stagnation(self, mock_httpx, mock_llm, mock_preflight):
+        """3x identical tool call → stagnation abort."""
+        mock_preflight.return_value = _preflight_pass()
+        # Same tool call 3x
+        mock_llm.return_value = _llm_tool_call_response("access_list", {"path": "M2/"})
+        mock_httpx.return_value = _s1_success_response()
+
+        result = run_worker_task(_request(max_turns=10), "http://s1", "http://vllm")
+
+        assert result.termination == "stagnation"
+        assert result.final_answer is None
+        assert "identical" in result.error
+
+
+# ============================================================================
+# Think Blocks in Result
+# ============================================================================
+
+
+class TestThinkBlocksInResult:
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_think_block_metadata(self, mock_llm, mock_preflight):
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.return_value = {
+            "choices": [{
+                "message": {
+                    "content": "<think>deep thoughts</think>The answer.",
+                    "tool_calls": [],
+                },
+                "finish_reason": "stop",
+            }],
+            "usage": {},
+            "_wall_clock_ms": 500,
+        }
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.final_answer == "The answer."
+        assert result.think_block_count == 1
+        assert result.think_block_chars_total == len("deep thoughts")
+        assert result.think_blocks is None  # debug_think_blocks=False
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_think_blocks_debug_mode(self, mock_llm, mock_preflight):
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.return_value = {
+            "choices": [{
+                "message": {
+                    "content": "<think>debug content</think>Answer.",
+                    "tool_calls": [],
+                },
+                "finish_reason": "stop",
+            }],
+            "usage": {},
+            "_wall_clock_ms": 500,
+        }
+
+        result = run_worker_task(
+            _request(), "http://s1", "http://vllm", debug_think_blocks=True
+        )
+
+        assert result.think_blocks is not None
+        assert "debug content" in result.think_blocks[0]
+
+
+# ============================================================================
+# #15 Safety abort → final_answer=null
+# ============================================================================
+
+
+class TestSafetyAbortContract:
+    """All non-normal terminations have final_answer=None."""
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_preflight_null_answer(self, mock_pf):
+        mock_pf.return_value = _preflight_fail()
+        r = run_worker_task(_request(), "http://s1", "http://vllm")
+        assert r.final_answer is None
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_llm_error_null_answer(self, mock_llm, mock_pf):
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.return_value = _llm_error_response()
+        r = run_worker_task(_request(), "http://s1", "http://vllm")
+        assert r.final_answer is None
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_length_null_answer(self, mock_llm, mock_pf):
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.return_value = _llm_length_response()
+        r = run_worker_task(_request(), "http://s1", "http://vllm")
+        assert r.final_answer is None

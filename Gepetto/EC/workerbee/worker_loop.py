@@ -1,0 +1,531 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "S5 Worker Loop"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "Gepetto"
+# Component: "Gepetto.EC.WorkerBee.WorkerLoop"
+# FilePath: "Gepetto/EC/workerbee/worker_loop.py"
+# Layer: "Execution"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Draft"
+# Summary: >
+#   Core multi-turn agentic loop. Receives task + governance bundle,
+#   runs preflight, calls LLM in a loop, executes tools via S1 HTTP,
+#   processes results through AD-3.3 pipeline, checks stagnation,
+#   returns WorkerResult. S5 speaks outbound to S1 (tools) and vLLM
+#   (LLM calls). Does NOT call back to M2 during execution.
+# DocID: "wb-workerloop-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.EC.WorkerBee.ToolSchema"
+#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
+#   - "Gepetto.EC.WorkerBee.Stagnation"
+#   - "Gepetto.EC.WorkerBee.Preflight"
+#   - "Gepetto.EC.WorkerBee.ExecutionProfiles"
+#   - "Gepetto.EC.FileService.HttpAdapter"
+# DependsOn:
+#   - "pip:httpx@0.27.0"
+# ---
+
+"""
+Worker Loop (WP 3.1 §3.3)
+
+Core multi-turn agentic cycle:
+  RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE
+
+Design:
+  - Messages array grows per turn (~4 chars/token heuristic)
+  - Tool results processed through AD-3.3 pipeline (Phase 1 = truncation)
+  - Governance fields (client_id) injected at tool execution, never in LLM
+  - Think blocks extracted and tracked (metadata always, content debug-only)
+  - All termination paths produce a WorkerResult
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+import uuid
+from typing import Any
+
+import httpx
+
+from .execution_profiles import ExecutionProfile
+from .preflight import run_preflight
+from .result_envelope import (
+    GovernanceBundle,
+    Termination,
+    ToolErrorType,
+    WorkerResult,
+    WorkerTaskRequest,
+    make_error_envelope,
+    make_success_envelope,
+    make_worker_result,
+)
+from .stagnation import StagnationTracker
+from .tool_schema import (
+    ALL_TOOL_NAMES,
+    CANONICAL_TOOLS,
+    format_openai_tools,
+    get_http_endpoint,
+)
+
+logger = logging.getLogger(__name__)
+
+# Timeouts
+LLM_REQUEST_TIMEOUT = 120  # seconds — LLM calls can be slow
+TOOL_REQUEST_TIMEOUT = 15  # seconds — S1 calls are fast
+ACCESS_CLIENT_ID = "spark_llm"
+
+
+# ============================================================================
+# Think Block Extraction
+# ============================================================================
+
+
+def extract_think_block(content: str | None) -> tuple[str | None, str | None]:
+    """
+    Separate <think>...</think> from remaining content.
+    Returns (think_content, remaining_content).
+    """
+    if not content:
+        return None, content
+    match = re.search(r"<think>(.*?)</think>", content, re.DOTALL)
+    if match:
+        think = match.group(1).strip()
+        remaining = content[:match.start()] + content[match.end():]
+        remaining = remaining.strip() or None
+        return think, remaining
+    return None, content
+
+
+# ============================================================================
+# Context Estimation
+# ============================================================================
+
+
+def estimate_tokens(messages: list[dict]) -> int:
+    """Rough token estimate: ~4 chars per token (Phase 1 heuristic)."""
+    total_chars = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
+    return total_chars // 4
+
+
+# ============================================================================
+# Tool Execution
+# ============================================================================
+
+
+def execute_tool_call(
+    tool_name: str,
+    arguments: dict,
+    s1_base_url: str,
+    trace_ref: str,
+    max_result_chars: int,
+) -> dict[str, Any]:
+    """
+    Execute a tool call against S1 Access Service.
+
+    Returns a dict suitable for the LLM messages array (tool result content)
+    and a log entry dict for the tool_call_log.
+    """
+    endpoint, method = get_http_endpoint(tool_name)
+
+    # Unknown tool
+    if endpoint is None:
+        envelope = make_error_envelope(
+            trace_ref=trace_ref,
+            error_type=ToolErrorType.UNKNOWN_TOOL.value,
+            message=f"Tool '{tool_name}' not found. Available: {ALL_TOOL_NAMES}",
+            retryable=False,
+        )
+        return _envelope_to_result(envelope)
+
+    url = f"{s1_base_url}{endpoint}"
+    headers = {"X-Access-Client-Id": ACCESS_CLIENT_ID}
+
+    # Inject governance client_id into request body
+    body = {**arguments, "client_id": ACCESS_CLIENT_ID}
+
+    try:
+        resp = httpx.post(url, json=body, headers=headers, timeout=TOOL_REQUEST_TIMEOUT)
+        if resp.status_code == 200:
+            raw_str = resp.text
+            original_chars = len(raw_str)
+            truncated = original_chars > max_result_chars
+            envelope = make_success_envelope(
+                trace_ref=trace_ref,
+                data=raw_str,
+                original_chars=original_chars,
+                truncated=truncated,
+                max_chars=max_result_chars,
+            )
+            return _envelope_to_result(envelope)
+        else:
+            envelope = make_error_envelope(
+                trace_ref=trace_ref,
+                error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                message=f"HTTP {resp.status_code}: {resp.text[:500]}",
+                retryable=resp.status_code >= 500,
+            )
+            return _envelope_to_result(envelope)
+    except httpx.TimeoutException:
+        envelope = make_error_envelope(
+            trace_ref=trace_ref,
+            error_type=ToolErrorType.TOOL_TIMEOUT.value,
+            message=f"Tool call timed out after {TOOL_REQUEST_TIMEOUT}s",
+            retryable=True,
+        )
+        return _envelope_to_result(envelope)
+    except Exception as e:
+        envelope = make_error_envelope(
+            trace_ref=trace_ref,
+            error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+            message=str(e)[:500],
+            retryable=False,
+        )
+        return _envelope_to_result(envelope)
+
+
+def _envelope_to_result(envelope) -> dict[str, Any]:
+    """Convert a ToolResultEnvelope to a dict for serialization."""
+    d: dict[str, Any] = {"status": envelope.status, "trace_ref": envelope.trace_ref}
+    if envelope.status == "success":
+        d["data"] = envelope.data
+        d["processing_stage"] = envelope.processing_stage
+        d["original_chars"] = envelope.original_chars
+        d["delivered_chars"] = envelope.delivered_chars
+    if envelope.error_type:
+        d["error_type"] = envelope.error_type
+    if envelope.message:
+        d["message"] = envelope.message
+    if envelope.retryable is not None:
+        d["retryable"] = envelope.retryable
+    return d
+
+
+# ============================================================================
+# LLM Call
+# ============================================================================
+
+
+def call_llm(
+    messages: list[dict],
+    tools: list[dict],
+    vllm_base_url: str,
+    model_id: str,
+    temperature: float,
+    max_tokens: int,
+) -> dict[str, Any]:
+    """
+    Call the LLM via OpenAI-compatible chat/completions.
+    Returns the raw API response dict, or an error dict with 'error': True.
+    """
+    url = f"{vllm_base_url}/chat/completions"
+    payload = {
+        "model": model_id,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "messages": messages,
+        "tools": tools,
+        "tool_choice": "auto",
+    }
+
+    start = time.time()
+    try:
+        resp = httpx.post(url, json=payload, timeout=LLM_REQUEST_TIMEOUT)
+        elapsed_ms = int((time.time() - start) * 1000)
+        if resp.status_code != 200:
+            return {
+                "error": True,
+                "message": f"HTTP {resp.status_code}: {resp.text[:500]}",
+                "wall_clock_ms": elapsed_ms,
+            }
+        data = resp.json()
+        data["_wall_clock_ms"] = elapsed_ms
+        return data
+    except httpx.TimeoutException:
+        return {
+            "error": True,
+            "message": f"LLM timeout after {LLM_REQUEST_TIMEOUT}s",
+            "wall_clock_ms": int((time.time() - start) * 1000),
+        }
+    except Exception as e:
+        return {
+            "error": True,
+            "message": str(e)[:500],
+            "wall_clock_ms": int((time.time() - start) * 1000),
+        }
+
+
+# ============================================================================
+# Core Worker Loop
+# ============================================================================
+
+
+def run_worker_task(
+    request: WorkerTaskRequest,
+    s1_base_url: str,
+    vllm_base_url: str,
+    execution_profiles: dict[str, ExecutionProfile] | None = None,
+    debug_think_blocks: bool = False,
+) -> WorkerResult:
+    """
+    Execute a worker task end-to-end.
+
+    Args:
+        request: Task request with governance bundle (from M2).
+        s1_base_url: S1 Access Service base URL.
+        vllm_base_url: vLLM OpenAI-compat base URL.
+        execution_profiles: Pre-loaded profiles. None = load from YAML.
+        debug_think_blocks: If True, include think block content in result.
+
+    Returns:
+        WorkerResult — always, even on error. Never raises.
+    """
+    task_id = f"task-{uuid.uuid4().hex[:12]}"
+    start_time = time.time()
+    bundle = request.governance_bundle
+
+    # --- Preflight ---
+    preflight_result = run_preflight(
+        bundle=bundle,
+        s1_base_url=s1_base_url,
+        vllm_base_url=vllm_base_url,
+        execution_profiles=execution_profiles,
+    )
+    if not preflight_result.passed:
+        logger.warning("Preflight failed: %s", preflight_result.failure_summary)
+        # Determine specific termination
+        term = Termination.PREFLIGHT_FAILED
+        for c in preflight_result.failed_checks:
+            if "context_budget_mismatch" in c.detail:
+                term = Termination.CONTEXT_BUDGET_MISMATCH
+                break
+        return make_worker_result(
+            request=request, task_id=task_id, termination=term,
+            total_turns=0, total_tool_calls=0, start_time=start_time,
+            messages_tokens=0, tool_call_log=[],
+            error=preflight_result.failure_summary,
+        )
+
+    # --- Setup ---
+    allowed = bundle.permissions.allowed_tools
+    tools = format_openai_tools(tool_names=allowed)
+    max_result_chars = bundle.limits.max_single_tool_result_chars
+    max_turns = bundle.limits.max_turns
+
+    stagnation = StagnationTracker()  # Uses contract defaults
+
+    # Build initial messages
+    messages: list[dict] = [
+        {"role": "system", "content": request.bootstrap.system_prompt},
+    ]
+    # Pre-task context (WP 3.2 slot)
+    task_content = request.task
+    if request.bootstrap.pre_task_context:
+        task_content = f"{request.bootstrap.pre_task_context}\n\n{request.task}"
+    messages.append({"role": "user", "content": task_content})
+
+    # Tracking
+    tool_call_log: list[dict[str, Any]] = []
+    total_tool_calls = 0
+    think_block_count = 0
+    think_block_chars_total = 0
+    think_blocks_debug: list[str] = []
+    llm_retry_count = 0
+
+    # --- Loop ---
+    for turn in range(1, max_turns + 1):
+        msgs_tokens = estimate_tokens(messages)
+        logger.info("Turn %d (≈%d tokens) — calling LLM", turn, msgs_tokens)
+
+        # Call LLM
+        llm_response = call_llm(
+            messages=messages,
+            tools=tools,
+            vllm_base_url=vllm_base_url,
+            model_id=bundle.profile.model_id,
+            temperature=bundle.profile.temperature,
+            max_tokens=bundle.profile.max_tokens,
+        )
+
+        # LLM error
+        if llm_response.get("error"):
+            if llm_retry_count < 1:
+                llm_retry_count += 1
+                logger.warning("LLM error (retry %d): %s", llm_retry_count, llm_response.get("message"))
+                continue
+            return make_worker_result(
+                request=request, task_id=task_id, termination=Termination.LLM_ERROR,
+                total_turns=turn, total_tool_calls=total_tool_calls,
+                start_time=start_time, messages_tokens=msgs_tokens,
+                tool_call_log=tool_call_log,
+                think_block_count=think_block_count,
+                think_block_chars_total=think_block_chars_total,
+                error=llm_response.get("message", "unknown LLM error"),
+                think_blocks=think_blocks_debug if debug_think_blocks else None,
+            )
+
+        # Parse response
+        choice = llm_response.get("choices", [{}])[0]
+        message = choice.get("message", {})
+        finish_reason = choice.get("finish_reason", "")
+        tool_calls = message.get("tool_calls", [])
+        content = message.get("content", "") or ""
+
+        # Think block extraction
+        think_content, remaining_content = extract_think_block(content)
+        if think_content:
+            think_block_count += 1
+            think_block_chars_total += len(think_content)
+            if debug_think_blocks:
+                think_blocks_debug.append(think_content)
+
+        # Reset LLM retry counter on any successful response
+        llm_retry_count = 0
+
+        # --- Case 1: Tool calls ---
+        if finish_reason == "tool_calls" and tool_calls:
+            messages.append(message)
+
+            for tc in tool_calls:
+                fn = tc.get("function", {})
+                tc_id = tc.get("id", f"tc_{turn}_{total_tool_calls}")
+                tool_name = fn.get("name", "unknown")
+                args_raw = fn.get("arguments", "{}")
+                trace_ref = f"toolcall-{total_tool_calls:04d}"
+
+                # Parse arguments
+                try:
+                    args = json.loads(args_raw)
+                except json.JSONDecodeError:
+                    args = None
+
+                if args is None:
+                    result_dict = _envelope_to_result(make_error_envelope(
+                        trace_ref=trace_ref,
+                        error_type=ToolErrorType.INVALID_JSON.value,
+                        message=f"Invalid JSON arguments: {args_raw[:200]}",
+                        retryable=False,
+                    ))
+                    was_error = True
+                else:
+                    result_dict = execute_tool_call(
+                        tool_name=tool_name,
+                        arguments=args,
+                        s1_base_url=s1_base_url,
+                        trace_ref=trace_ref,
+                        max_result_chars=max_result_chars,
+                    )
+                    was_error = result_dict.get("status") == "error"
+
+                # Add tool response to messages
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc_id,
+                    "content": json.dumps(result_dict, ensure_ascii=False),
+                })
+
+                total_tool_calls += 1
+
+                # Log
+                tool_call_log.append({
+                    "turn": turn,
+                    "trace_ref": trace_ref,
+                    "tool_name": tool_name,
+                    "arguments": args,
+                    "status": result_dict.get("status"),
+                    "processing_stage": result_dict.get("processing_stage"),
+                    "original_chars": result_dict.get("original_chars"),
+                    "delivered_chars": result_dict.get("delivered_chars"),
+                    "was_error": was_error,
+                })
+
+                # Stagnation tracking
+                stagnation.record_tool_call(tool_name, args, was_error)
+
+            # Check stagnation after all tool calls in this turn
+            stag = stagnation.check()
+            if stag is not None:
+                logger.warning("Stagnation: %s", stag.detail)
+                return make_worker_result(
+                    request=request, task_id=task_id,
+                    termination=Termination.STAGNATION,
+                    total_turns=turn, total_tool_calls=total_tool_calls,
+                    start_time=start_time,
+                    messages_tokens=estimate_tokens(messages),
+                    tool_call_log=tool_call_log,
+                    think_block_count=think_block_count,
+                    think_block_chars_total=think_block_chars_total,
+                    error=stag.detail,
+                    think_blocks=think_blocks_debug if debug_think_blocks else None,
+                )
+
+        # --- Case 2: Final answer (stop) ---
+        elif finish_reason == "stop":
+            final_answer = remaining_content or content
+            return make_worker_result(
+                request=request, task_id=task_id,
+                termination=Termination.FINAL_ANSWER,
+                total_turns=turn, total_tool_calls=total_tool_calls,
+                start_time=start_time,
+                messages_tokens=estimate_tokens(messages),
+                tool_call_log=tool_call_log,
+                think_block_count=think_block_count,
+                think_block_chars_total=think_block_chars_total,
+                final_answer=final_answer,
+                think_blocks=think_blocks_debug if debug_think_blocks else None,
+            )
+
+        # --- Case 3: Length (max_tokens exhausted) ---
+        elif finish_reason == "length":
+            return make_worker_result(
+                request=request, task_id=task_id,
+                termination=Termination.FINISH_LENGTH,
+                total_turns=turn, total_tool_calls=total_tool_calls,
+                start_time=start_time,
+                messages_tokens=estimate_tokens(messages),
+                tool_call_log=tool_call_log,
+                think_block_count=think_block_count,
+                think_block_chars_total=think_block_chars_total,
+                error="finish_reason=length (max_tokens exhausted or think-block overflow)",
+                think_blocks=think_blocks_debug if debug_think_blocks else None,
+            )
+
+        # --- Case 4: Empty turn (no tool calls, no stop) ---
+        else:
+            stagnation.record_empty_turn()
+            stag = stagnation.check()
+            if stag is not None:
+                return make_worker_result(
+                    request=request, task_id=task_id,
+                    termination=Termination.STAGNATION,
+                    total_turns=turn, total_tool_calls=total_tool_calls,
+                    start_time=start_time,
+                    messages_tokens=estimate_tokens(messages),
+                    tool_call_log=tool_call_log,
+                    think_block_count=think_block_count,
+                    think_block_chars_total=think_block_chars_total,
+                    error=stag.detail,
+                    think_blocks=think_blocks_debug if debug_think_blocks else None,
+                )
+            # Append whatever the LLM said and continue
+            if content:
+                messages.append({"role": "assistant", "content": content})
+
+    # --- Max turns exhausted ---
+    return make_worker_result(
+        request=request, task_id=task_id, termination=Termination.MAX_TURNS,
+        total_turns=max_turns, total_tool_calls=total_tool_calls,
+        start_time=start_time, messages_tokens=estimate_tokens(messages),
+        tool_call_log=tool_call_log,
+        think_block_count=think_block_count,
+        think_block_chars_total=think_block_chars_total,
+        error=f"{max_turns}/{max_turns} turns exhausted",
+        think_blocks=think_blocks_debug if debug_think_blocks else None,
+    )
