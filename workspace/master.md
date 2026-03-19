@@ -242,8 +242,8 @@ git push origin master   # or feature branch
 | Access Service (EC/file_service) | v1.8.0 | Production-Ready (315 tests) | Windows |
 | Router vNext (EC/router) | v1.2.0 | Stable (47 tests) | Windows |
 | UI (EC/ui) | v0.12.0 | Active | Windows |
-| M2 Governance | v1.0.0 | Production-Ready (82 tests), HTTP service building (WP 3.3) | Windows |
-| S5 Worker Bee (EC/workerbee) | — | Building (WP 3.3) | Windows |
+| M2 Governance | v1.0.0 | Production-Ready (82+41 tests), HTTP service active (WP 3.3) | Windows |
+| S5 Worker Bee (EC/workerbee) | v0.1.0-dev | Building (WP 3.3) — 191 tests | Windows |
 | Spark Agent | v0.5.0 | Active | Spark |
 | Ollama | v0.13.1 | Stable | Spark |
 
@@ -329,7 +329,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 3.3 — S5 Worker Bee Implementation  
-**Status:** 🔄 Concept v0.3 approved (Triangle Review: Claude, ChatGPT, Gemini). Implementation starting.  
+**Status:** 🔄 Steps 1–16 done (Scaffold, Data Contracts, Worker Internals, S5 HTTP, MK Policies, M² Service, Infrastructure). Smoke test pending.  
 **Concept:** `workspace/WP_3.3_WorkerBee_Implementation.md` (v0.3)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, APPROVED)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
@@ -342,11 +342,11 @@ S5 Worker Bee (`EC/workerbee/`, Port 8300) + M² HTTP Service (Port 8200). Two n
 
 | Sub-WP | Scope | Status |
 |--------|-------|--------|
-| 3.3.1 | Scaffold + Data Contracts (tool schema, result envelope, errors) | ⬜ |
-| 3.3.2 | Worker Internals (stagnation, profiles, preflight, loop) | ⬜ |
-| 3.3.3 | S5 HTTP Service (FastAPI, Port 8300) | ⬜ |
-| 3.3.4 | MK Policies + M² Service (Port 8200, /execute, discovery, audit) | ⬜ |
-| 3.3.5 | Infrastructure + Integration (Caddy, start script, config, E2E tests) | ⬜ |
+| 3.3.1 | Scaffold + Data Contracts (tool schema, result envelope, errors) | ✅ 43 tests |
+| 3.3.2 | Worker Internals (stagnation, profiles, preflight, loop) | ✅ 76 tests |
+| 3.3.3 | S5 HTTP Service (FastAPI, Port 8300) | ✅ 11 tests |
+| 3.3.4 | MK Policies + M² Service (Port 8200, /execute, discovery, audit) | ✅ 41 tests |
+| 3.3.5 | Infrastructure + Integration (Caddy, start script, config, E2E tests) | 🔄 20 integ tests, smoke pending |
 
 **Key decisions (AD-3.5 through AD-3.9):** M² and S5 are separate HTTP services (physical boundary). M² passes governance bundle inline to S5 (no callback). Worker unavailable = explicit error (no silent S2 fallback). M² thin router MUST NOT list enforced. M² starts without S5 (degraded mode).
 
@@ -363,7 +363,7 @@ S5 Worker Bee (`EC/workerbee/`, Port 8300) + M² HTTP Service (Port 8200). Two n
 
 **HTTP Endpoints (9 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
 
-**Test baseline:** 315 passed, 0 xfail (Config 30 + EC 202 + M2 82 + 1 bugfix)
+**Test baseline:** 315 + 191 WP-3.3 = 506 total (Config 30 + EC 202+191 + M2 82+41 + 1 bugfix). Full suite pending smoke test.
 
 ### Last Completed
 

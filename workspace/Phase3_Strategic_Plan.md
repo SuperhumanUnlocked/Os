@@ -77,7 +77,7 @@ Two strands, treated separately. **Strand 1 (System Inventory):** File scanner, 
 
 | WP | Title | Content | Status |
 |----|-------|---------|--------|
-| **3.3** | **S5 Worker Bee + M² Execution Routing** | Full implementation: S5 HTTP service (Port 8300), M² HTTP service (Port 8200), `/execute` routing, governance bundle, worker discovery, MK policies, Caddy integration. 5 sub-WPs, ~2400 lines. See `WP_3.3_WorkerBee_Implementation.md` v0.3. | 🔄 Concept approved, implementation starting |
+| **3.3** | **S5 Worker Bee + M² Execution Routing** | Full implementation: S5 HTTP service (Port 8300), M² HTTP service (Port 8200), `/execute` routing, governance bundle, worker discovery, MK policies, Caddy integration. 5 sub-WPs, 191 new tests. See `WP_3.3_WorkerBee_Implementation.md` v0.3. | 🔄 Steps 1–16 done, smoke test pending |
 
 ### Planned — Next
 
@@ -155,8 +155,8 @@ Per-turn telemetry, pattern-aware stagnation, context pressure visibility, tool 
 |---------|------|--------|
 | S1 Access Service | 8100 | Production (315 tests) |
 | S2 Router | 8000 | Stable (47 tests) |
-| **M² Service** | **8200** | **WP 3.3 — NEW** |
-| **S5 Worker** | **8300** | **WP 3.3 — NEW** |
+| **M² Service** | **8200** | **WP 3.3 — implemented** |
+| **S5 Worker** | **8300** | **WP 3.3 — implemented** |
 | Caddy Proxy | 8080 | Stable |
 
 ### Known Issues
