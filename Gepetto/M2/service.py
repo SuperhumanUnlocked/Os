@@ -1,0 +1,220 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "M2 HTTP Service"
+# DocType: "Code"
+# CodeType: "Service"
+# System: "Gepetto"
+# Component: "Gepetto.M2.Service"
+# FilePath: "Gepetto/M2/service.py"
+# Layer: "Orchestration"
+# C4_Level: "Container"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Draft"
+# Summary: >
+#   M2 HTTP service. Port 8200. Unified execution entry point (AD-3.2).
+#   Thin structural router: /execute routes to S5 (worker) or S2 (chat).
+#   Also serves worker discovery (/api/worker/models) and health.
+#   M2 is sole entry point for worker execution — S5 not Caddy-exposed.
+#   Coexists with existing library usage by S1 (file_service imports M2).
+# DocID: "m2-service-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.M2.Flow.ExecutionRouter"
+#   - "Gepetto.M2.Policy.GovernanceBundle"
+#   - "Gepetto.M2.Policy.WorkerPolicy"
+# DependsOn:
+#   - "pip:fastapi@0.104.1"
+#   - "pip:uvicorn@0.24.0"
+#   - "pip:pyyaml@6.0.1"
+#   - "pip:httpx@0.27.0"
+# ---
+
+"""
+M2 HTTP Service (WP 3.3, AD-3.2, AD-3.5)
+
+Port 8200 | Unified Execution Entry Point
+
+Endpoints:
+  POST /execute           — Route to S5 (worker) or S2 (chat)
+  GET  /api/worker/models — Worker discovery (capabilities + status)
+  GET  /health            — Health check
+
+Design:
+  - M2 and S5 are separate HTTP services (AD-3.5)
+  - M2 passes governance bundle inline to S5 (AD-3.6)
+  - M2 MUST NOT: parse tasks, inspect tool history, preflight, loop state,
+    import EC.workerbee (AD-3.8)
+  - M2 starts without S5 and reports degraded capability (AD-3.9)
+  - M2 /execute = 3 lookups + 1 forward (thin router)
+
+Start:
+  python -m Gepetto.M2.service
+
+Coexistence:
+  M2 gains this HTTP surface IN ADDITION TO the existing library interface.
+  S1 (file_service) continues to import PolicyEngine as Python library.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+import yaml
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s]: %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger(__name__)
+
+
+# ============================================================================
+# Configuration
+# ============================================================================
+
+DEFAULT_PORT = 8200
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_S5_URL = "http://127.0.0.1:8300"
+DEFAULT_S2_URL = "http://127.0.0.1:8000"
+
+MK_POLICIES_DIR = Path(__file__).parent.parent / "MK" / "policies"
+
+
+# ============================================================================
+# MK Policy Loaders (M2 reads, MK owns)
+# ============================================================================
+
+
+def load_worker_models(policies_dir: Path | None = None) -> dict[str, dict]:
+    """Load worker_models.yaml — governance profiles with capabilities."""
+    path = (policies_dir or MK_POLICIES_DIR) / "worker_models.yaml"
+    if not path.exists():
+        logger.warning("worker_models.yaml not found: %s", path)
+        return {}
+    with open(path, encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    return raw.get("worker_models", {})
+
+
+def load_worker_policy(policies_dir: Path | None = None) -> dict:
+    """Load worker_policy.yaml — safety limits, stagnation thresholds, tool permissions."""
+    path = (policies_dir or MK_POLICIES_DIR) / "worker_policy.yaml"
+    if not path.exists():
+        logger.warning("worker_policy.yaml not found: %s", path)
+        return {}
+    with open(path, encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    return raw.get("worker_policy", {})
+
+
+def _load_service_urls() -> tuple[str, str]:
+    """Load S5 and S2 URLs from runtime.json if available."""
+    s5_url = DEFAULT_S5_URL
+    s2_url = DEFAULT_S2_URL
+    try:
+        config_path = Path(__file__).parent.parent / "config" / "runtime.json"
+        if config_path.exists():
+            with open(config_path, encoding="utf-8") as f:
+                cfg = json.load(f)
+            services = cfg.get("services", {})
+            wb = services.get("workerbee", {})
+            if wb:
+                s5_url = f"http://{wb['host']}:{wb['port']}"
+            router = services.get("router", {})
+            if router:
+                s2_url = f"http://{router['host']}:{router['port']}"
+    except Exception as e:
+        logger.warning("Could not load runtime.json, using defaults: %s", e)
+    return s5_url, s2_url
+
+
+# ============================================================================
+# Pydantic Models (API contract)
+# ============================================================================
+
+
+class ExecuteRequest(BaseModel):
+    """M2 /execute input — Phase 3 minimal test contract."""
+    message: str
+    model_profile: str
+    correlation_id: str = ""
+
+
+# ============================================================================
+# FastAPI App
+# ============================================================================
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Load MK policies + service URLs at startup."""
+    logger.info("M2 Service starting...")
+
+    # Load MK policies (M2 reads, MK owns)
+    app.state.worker_models = load_worker_models()
+    app.state.worker_policy = load_worker_policy()
+    logger.info(
+        "Loaded %d worker models: %s",
+        len(app.state.worker_models),
+        sorted(app.state.worker_models.keys()),
+    )
+
+    # Service URLs
+    s5_url, s2_url = _load_service_urls()
+    app.state.s5_base_url = s5_url
+    app.state.s2_base_url = s2_url
+    logger.info("S5 URL: %s", s5_url)
+    logger.info("S2 URL: %s", s2_url)
+
+    logger.info("M2 Service ready on port %d", DEFAULT_PORT)
+    yield
+    logger.info("M2 Service shutting down...")
+
+
+app = FastAPI(
+    title="Gepetto M2 Service",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+
+# ============================================================================
+# Endpoints
+# ============================================================================
+
+
+@app.get("/health")
+async def health():
+    """Health check. Reports worker model count and S5 availability."""
+    model_count = len(getattr(app.state, "worker_models", {}))
+    return {
+        "status": "healthy",
+        "worker_models_loaded": model_count,
+    }
+
+
+# /execute and /api/worker/models will be added in Steps 11-13.
+# This scaffold provides the startup lifecycle and MK policy loading.
+
+
+# ============================================================================
+# Main
+# ============================================================================
+
+if __name__ == "__main__":
+    uvicorn.run(
+        "Gepetto.M2.service:app",
+        host=DEFAULT_HOST,
+        port=DEFAULT_PORT,
+        log_level="info",
+    )
