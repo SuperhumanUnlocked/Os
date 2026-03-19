@@ -12,6 +12,7 @@
 # URL Schema:
 #   /access/*   → Access Service (Filesystem Governance)
 #   /router/*   → Router Service (LLM Routing)
+#   /m2/*       → M2 Service (Execution Routing + Governance)
 #   /*          → UI Static Files
 #
 # CRITICAL: Handler order matters! API handlers MUST come before file_server.
@@ -32,6 +33,13 @@
 	# Example: /router/api/models → ROUTER_HOST:ROUTER_PORT/api/models
 	handle_path /router/* {
 		reverse_proxy {$GEPETTO_ROUTER_HOST}:{$GEPETTO_ROUTER_PORT}
+	}
+
+	# M2 Service (Execution Routing + Governance)
+	# Example: /m2/execute → M2_HOST:M2_PORT/execute
+	# S5 Worker is NOT exposed — M2 is sole entry point (AD-3.2)
+	handle_path /m2/* {
+		reverse_proxy {$GEPETTO_M2_HOST}:{$GEPETTO_M2_PORT}
 	}
 
 	# UI Static Files (Fallback Handler - MUST BE LAST!)

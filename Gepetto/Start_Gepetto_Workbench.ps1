@@ -97,6 +97,10 @@ $RouterHost  = $Config.services.router.host
 $RouterPort  = $Config.services.router.port
 $CaddyHost   = $Config.services.caddy.host
 $CaddyPort   = $Config.services.caddy.port
+$M2Host      = if ($Config.services.m2) { $Config.services.m2.host } else { "127.0.0.1" }
+$M2Port      = if ($Config.services.m2) { $Config.services.m2.port } else { 8200 }
+$WBHost      = if ($Config.services.workerbee) { $Config.services.workerbee.host } else { "127.0.0.1" }
+$WBPort      = if ($Config.services.workerbee) { $Config.services.workerbee.port } else { 8300 }
 
 # $ServicesDir removed (Phase 2.20 — services/ no longer exists)
 $CaddyExe    = $Config.paths.caddy_bin
@@ -113,6 +117,10 @@ $env:GEPETTO_ACCESS_PORT      = $AccessPort
 $env:GEPETTO_ROUTER_HOST      = $RouterHost
 $env:GEPETTO_ROUTER_PORT      = $RouterPort
 $env:GEPETTO_CADDY_PORT       = $CaddyPort
+$env:GEPETTO_M2_HOST          = $M2Host
+$env:GEPETTO_M2_PORT          = $M2Port
+$env:GEPETTO_WORKERBEE_HOST   = $WBHost
+$env:GEPETTO_WORKERBEE_PORT   = $WBPort
 $env:GEPETTO_UI_ROOT          = $Config.paths.ui_root
 if (-not [string]::IsNullOrWhiteSpace($Config.workspace_root)) {
     $env:GEPETTO_WORKSPACE_ROOT = $Config.workspace_root
@@ -150,6 +158,8 @@ Write-StartupLog "RepoRoot:      $PythonPathParent"
 Write-StartupLog "Access:        ${AccessHost}:${AccessPort}"
 Write-StartupLog "Router:        ${RouterHost}:${RouterPort}"
 Write-StartupLog "Caddy:         ${CaddyHost}:${CaddyPort}"
+Write-StartupLog "M2:            ${M2Host}:${M2Port}"
+Write-StartupLog "WorkerBee:     ${WBHost}:${WBPort}"
 Write-StartupLog "UI Root:       $($Config.paths.ui_root)"
 Write-StartupLog "Spark:         $($Config.spark.endpoint)"
 Write-StartupLog "Spark Host:    $($SparkUri.Host)"
@@ -239,6 +249,8 @@ function Test-AllPortsAvailable {
     $ports = @(
         @{Port=$AccessPort; Service="Access Service"},
         @{Port=$RouterPort; Service="Router Service"},
+        @{Port=$M2Port;     Service="M2 Service"},
+        @{Port=$WBPort;     Service="S5 Worker Bee"},
         @{Port=$CaddyPort;  Service="Caddy Proxy"}
     )
     
@@ -359,6 +371,19 @@ function Start-ServicesLegacy {
         -ArgumentList @("-m", "uvicorn", "Gepetto.EC.router.service:app", "--host", $RouterHost, "--port", $RouterPort) `
         -WorkingDirectory $Root | Out-Null
     
+    # WP 3.3: S5 Worker Bee + M2 Service (no hard dependency between them)
+    Start-GepettoProcessLegacy `
+        -Name "S5 Worker Bee" `
+        -FilePath $VenvPython `
+        -ArgumentList @("-m", "Gepetto.EC.workerbee.http_adapter") `
+        -WorkingDirectory $Root | Out-Null
+    
+    Start-GepettoProcessLegacy `
+        -Name "M2 Service" `
+        -FilePath $VenvPython `
+        -ArgumentList @("-m", "Gepetto.M2.service") `
+        -WorkingDirectory $Root | Out-Null
+    
     Start-GepettoProcessLegacy `
         -Name "Caddy Proxy" `
         -FilePath $CaddyExe `
@@ -456,6 +481,19 @@ function Start-ServicesWindowsTerminal {
         -ArgumentList @("-m", "uvicorn", "Gepetto.EC.router.service:app", "--host", $RouterHost, "--port", $RouterPort) `
         -WorkingDirectory $Root
     
+    # WP 3.3: S5 Worker Bee + M2 Service
+    $workerScript = New-ServiceScript `
+        -Name "S5 Worker Bee" `
+        -FilePath $VenvPython `
+        -ArgumentList @("-m", "Gepetto.EC.workerbee.http_adapter") `
+        -WorkingDirectory $Root
+    
+    $m2Script = New-ServiceScript `
+        -Name "M2 Service" `
+        -FilePath $VenvPython `
+        -ArgumentList @("-m", "Gepetto.M2.service") `
+        -WorkingDirectory $Root
+    
     $caddyScript = New-ServiceScript `
         -Name "Caddy Proxy" `
         -FilePath $CaddyExe `
@@ -463,23 +501,23 @@ function Start-ServicesWindowsTerminal {
         -WorkingDirectory $CaddyDir
     
     # Start Windows Terminal with panes
-    # Layout: Access | Router
-    #         -------+-------
-    #              Caddy
+    # Layout: Access | Router  | S5 Worker
+    #         -------+---------+----------
+    #           M2   |     Caddy
     Write-Host "  Launching Windows Terminal with service panes..." -ForegroundColor Gray
     
     # Build wt.exe command as a single string (semicolons must be escaped for cmd)
     # Using cmd /c to avoid PowerShell semicolon interpretation
-    $wtCommand = "wt.exe -w 0 new-tab --title `"Access Service`" powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$accessScript`" `; split-pane -V --title `"Router Service`" powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$routerScript`" `; split-pane -H -s 0.5 --title `"Caddy Proxy`" powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$caddyScript`""
+    $wtCommand = "wt.exe -w 0 new-tab --title `"Access Service`" powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$accessScript`" `; split-pane -V --title `"Router Service`" powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$routerScript`" `; split-pane -V --title `"S5 Worker Bee`" powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$workerScript`" `; split-pane -H -s 0.5 --title `"M2 Service`" powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$m2Script`" `; split-pane -V --title `"Caddy Proxy`" powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$caddyScript`""
     
     # Execute via cmd to handle wt.exe's semicolon syntax
     cmd /c $wtCommand
     
     # Give Windows Terminal time to spawn the panes and start processes
     Write-Host "  [i] Waiting for services to initialize..." -ForegroundColor Gray
-    Start-Sleep -Seconds 3
+    Start-Sleep -Seconds 4
     
-    Write-Host "  [+] Windows Terminal started with 3 panes" -ForegroundColor Green
+    Write-Host "  [+] Windows Terminal started with 5 panes" -ForegroundColor Green
 }
 
 function Stop-ServicesWindowsTerminal {
@@ -489,6 +527,8 @@ function Stop-ServicesWindowsTerminal {
     $ports = @(
         @{Port=$AccessPort; Name="Access Service (python)"},
         @{Port=$RouterPort; Name="Router Service (python)"},
+        @{Port=$M2Port;     Name="M2 Service (python)"},
+        @{Port=$WBPort;     Name="S5 Worker Bee (python)"},
         @{Port=$CaddyPort;  Name="Caddy Proxy"}
     )
     
@@ -520,7 +560,7 @@ function Stop-ServicesWindowsTerminal {
 
 function Test-ServicesRunningWindowsTerminal {
     # In WT mode, we check if ports are still listening
-    $ports = @($AccessPort, $RouterPort, $CaddyPort)
+    $ports = @($AccessPort, $RouterPort, $M2Port, $WBPort, $CaddyPort)
     
     foreach ($port in $ports) {
         if (-not (Test-PortInUse $port)) {
@@ -575,6 +615,19 @@ try {
         throw "Router Service failed to start"
     }
     
+    # WP 3.3: S5 and M2 health checks (non-fatal — M2 tolerates S5 being down per AD-3.9)
+    $s5Healthy = Test-ServiceHealth "S5 Worker Bee" "http://${WBHost}:${WBPort}/health"
+    if (-not $s5Healthy) {
+        Write-Host "  [!] S5 Worker Bee not available — worker execution degraded" -ForegroundColor Yellow
+        Write-StartupLog "WARNING: S5 Worker Bee not healthy"
+    }
+    
+    $m2Healthy = Test-ServiceHealth "M2 Service" "http://${M2Host}:${M2Port}/health"
+    if (-not $m2Healthy) {
+        Write-Host "  [!] M2 Service not available — execution routing unavailable" -ForegroundColor Yellow
+        Write-StartupLog "WARNING: M2 Service not healthy"
+    }
+    
     Write-Host "`n[*] Running health checks (proxy)..." -ForegroundColor Cyan
     
     if (-not (Test-ServiceHealth "Caddy -> Access" "http://${CaddyHost}:${CaddyPort}/access/health")) {
@@ -583,6 +636,13 @@ try {
     
     if (-not (Test-ServiceHealth "Caddy -> Router" "http://${CaddyHost}:${CaddyPort}/router/api/health")) {
         throw "Caddy proxy routing to Router failed"
+    }
+    
+    # WP 3.3: Caddy → M2 (non-fatal, M2 may not be running)
+    if ($m2Healthy) {
+        if (-not (Test-ServiceHealth "Caddy -> M2" "http://${CaddyHost}:${CaddyPort}/m2/health")) {
+            Write-Host "  [!] Caddy -> M2 routing not working" -ForegroundColor Yellow
+        }
     }
     
     # Phase 4: Success
