@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.18.0  
-**Date:** 2026-03-18  
+**Version:** v1.19.0  
+**Date:** 2026-03-19  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -31,7 +31,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 **Target Architecture:** See `Workspace/Target_Architecture.md` (v1.0) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
 
-**Phase 3 Strategic Plan:** See `Workspace/Phase3_Strategic_Plan.md` (v1.2.0) for the consolidated planning document covering knowledge architecture, spike results, workpackage plan, architectural decisions, and runtime landscape. This is the master reference for Phase 3 work.
+**Phase 3 Strategic Plan:** See `Workspace/Phase3_Strategic_Plan.md` (v1.3.0) for the consolidated planning document covering knowledge architecture, spike results, workpackage plan, architectural decisions, and runtime landscape. This is the master reference for Phase 3 work.
 
 **Goal:** Autonomous, self-improving, locally anchored intelligences with controlled access to external models.
 
@@ -124,17 +124,18 @@ Claude NEVER uses web_search/web_fetch for exploratory research, competitive ana
 
 **Note:** Spark is a sibling repo (`D:\Lab\Spark`), not a subfolder.
 
-### Key Directories (Phase 2.20 Target Structure)
+### Key Directories
 
 | Path | Purpose |
 |------|---------|
 | `D:\Lab\Workspace\` | Master.md, concepts, specs |
 | `D:\Lab\Gepetto\EC\file_service\` | Access/File Service (S1) — file_ops, write_executor, adapters |
-| `D:\Lab\Gepetto\EC\router\` | Router vNext |
-| `D:\Lab\Gepetto\EC\ui\` | Workbench UI (HTML/JS/CSS) |
-| `D:\Lab\Gepetto\EC\caddy\` | Caddy proxy + Caddyfile |
-| `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub |
-| `D:\Lab\Gepetto\MK\policies\` | Policy configs (clients.yaml, zones.yaml) |
+| `D:\Lab\Gepetto\EC\router\` | Router vNext (S2) |
+| `D:\Lab\Gepetto\EC\ui\` | Workbench UI (S3, HTML/JS/CSS) |
+| `D:\Lab\Gepetto\EC\workerbee\` | S5 Worker Bee (WP 3.3) — agentic loop, tool schema, preflight |
+| `D:\Lab\Gepetto\EC\caddy\` | Caddy proxy + Caddyfile (S4) |
+| `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub, service.py (WP 3.3) |
+| `D:\Lab\Gepetto\MK\policies\` | Policy configs (clients.yaml, zones.yaml, worker_policy.yaml, worker_models.yaml) |
 | `D:\Lab\Gepetto\config\` | Config Layer (runtime.json, loader.py) |
 | `D:\Lab\Z_Archiv\` | Archived legacy code + old root files (gitignored) |
 | `D:\Lab\Spark\profiles\` | Shell scripts per runtime profile |
@@ -236,24 +237,25 @@ git push origin master   # or feature branch
 
 ### Component Registry
 
-| Component | Version | Status | Location | Integrated in Workbench |
-|-----------|---------|--------|----------|------------------------|
-| Gateway | v1.11.5 | Archived (`Z_Archiv/`) — patterns in `Legacy_Patterns.md` | — | ❌ (removed) |
-| CORDIS (legacy) | v2.1.0 | Archived (`Z_Archiv/`) — proto-Epoptis, schema seed preserved | — | ❌ (removed) |
-| Access Service (EC/file_service) | v1.8.0 | Production-Ready (315 tests) | Windows | ✅ |
-| Router vNext (EC/router) | v1.2.0 | Stable (47/47 tests) | Windows | ✅ |
-| UI (EC/ui) | v0.12.0 | Active | Windows | — (is the Workbench) |
-| M2 Governance | v1.0.0 | Production-Ready (82 tests) | Windows | ✅ (internal) |
-| Spark Agent | v0.5.0 | Active | Spark | ✅ (serves Router vNext) |
-| Ollama | v0.13.1 | Stable | Spark | ✅ |
+| Component | Version | Status | Location |
+|-----------|---------|--------|----------|
+| Access Service (EC/file_service) | v1.8.0 | Production-Ready (315 tests) | Windows |
+| Router vNext (EC/router) | v1.2.0 | Stable (47 tests) | Windows |
+| UI (EC/ui) | v0.12.0 | Active | Windows |
+| M2 Governance | v1.0.0 | Production-Ready (82 tests), HTTP service building (WP 3.3) | Windows |
+| S5 Worker Bee (EC/workerbee) | — | Building (WP 3.3) | Windows |
+| Spark Agent | v0.5.0 | Active | Spark |
+| Ollama | v0.13.1 | Stable | Spark |
 
 ### Services & Ports
 
 | Service | Host | Port | Health Endpoint |
 |---------|------|------|----------------|
-| Access Service | Windows | 8100 | `/health` |
-| Router vNext | Windows | 8000 | `/api/health` |
-| Caddy Proxy | Windows | 8080 | routes `/access/*`, `/router/*`, UI at `/` |
+| Access Service (S1) | Windows | 8100 | `/health` |
+| Router vNext (S2) | Windows | 8000 | `/api/health` |
+| M² Service | Windows | 8200 | `/health` — WP 3.3 (building) |
+| S5 Worker | Windows | 8300 | `/health` — WP 3.3 (building) |
+| Caddy Proxy (S4) | Windows | 8080 | routes `/access/*`, `/router/*`, `/m2/*`, UI at `/` |
 | Spark Agent | Spark (192.168.50.151) | 8000 | `/health` |
 | Ollama | Spark | 11434 | `/api/tags` |
 
@@ -267,12 +269,12 @@ git push origin master   # or feature branch
 ```
 UI → Caddy(8080) → Router vNext(8000) → Ollama(spark:11434)                               # Ollama (always-on): direct, no Agent
 UI → Caddy(8080) → Router vNext(8000) → Spark Agent(spark:8000) → Container(spark:8001/8002)  # Heavy (vLLM/TRT)
-UI → Caddy(8080) → M² /execute → S5 WorkerBee → vLLM(spark:8001) + S1 Tools               # Worker (Phase 3, AD-3.2)
-UI → Caddy(8080) → M² /execute → S2 Router (chat-only fallback)                              # Chat via M² (AD-3.2)
+UI → Caddy(8080) → M²(8200) /execute → S5(8300) → vLLM(spark:8001) + S1(8100) Tools       # Worker (AD-3.2)
+UI → Caddy(8080) → M²(8200) /execute → S2 Router(8000) (chat-only profile)                 # Chat via M² (AD-3.2)
 ```
 
 **Note:** Spark Agent is NOT an Ollama proxy. It only handles `/resolve` for Heavy profile validation.
-**Note:** M² `/execute` is a thin structural router (AD-3.2). See `WP_3.1_Worker_Execution_Contract.md` v0.6.
+**Note:** M² `/execute` is a thin structural router (AD-3.2, AD-3.8). S5 is NOT exposed through Caddy — M² is sole entry point.
 
 ### Runtime Configuration
 
@@ -326,91 +328,52 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 3.1 — Worker Execution Contract  
-**Status:** ✅ WP 3.1 Concept v0.6 REVISED (Triangle Review: Claude, ChatGPT, Gemini). AD-3.2 (M² Execution Routing), AD-3.3 (Processing Pipeline), AD-3.4 (Context Budget Contract). Ready for WP 3.3 (Implementation).  
-**Concept (last):** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6 REVISED)  
-**Architecture:** `Workspace/Target_Architecture.md` (v1.0, APPROVED)  
+**Current Phase:** 3.3 — S5 Worker Bee Implementation  
+**Status:** 🔄 Concept v0.3 approved (Triangle Review: Claude, ChatGPT, Gemini). Implementation starting.  
+**Concept:** `workspace/WP_3.3_WorkerBee_Implementation.md` (v0.3)  
+**Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, APPROVED)  
+**Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master`
+**Branch:** `feature/wp-3.3-workerbee` (both repos)
 
-### Phase 2.21 — Legacy Substance Check (COMPLETE)
+### WP 3.3 — What's Being Built
 
-Top-down, architecture-driven analysis of all legacy modules. **Result: 0 code reuse across 40+ modules.**
+S5 Worker Bee (`EC/workerbee/`, Port 8300) + M² HTTP Service (Port 8200). Two new independent HTTP services. 5 sub-WPs, ~2400 lines, 19 commits.
 
-| # | WP | Scope | Result |
-|---|-----|-------|--------|
-| 1 | 2.21.1 | Gateway (15 modules) | 0 code, 4 deferred concept patterns, 9 dump |
-| 2 | 2.21.2 | WorkerBee (7 modules) | 0 code, 2 anti-patterns for S5, all dump |
-| 3 | 2.21.3 | Legacy CORDIS (25+ files) | 0 code, 1 schema concept (Epoptis seed), all else dump |
-| 4 | 2.21.4 | Decision summary | `Legacy_Patterns.md` v1.0.0 created |
+| Sub-WP | Scope | Status |
+|--------|-------|--------|
+| 3.3.1 | Scaffold + Data Contracts (tool schema, result envelope, errors) | ⬜ |
+| 3.3.2 | Worker Internals (stagnation, profiles, preflight, loop) | ⬜ |
+| 3.3.3 | S5 HTTP Service (FastAPI, Port 8300) | ⬜ |
+| 3.3.4 | MK Policies + M² Service (Port 8200, /execute, discovery, audit) | ⬜ |
+| 3.3.5 | Infrastructure + Integration (Caddy, start script, config, E2E tests) | ⬜ |
 
-**Key findings:**
-- All legacy code is evolutionary dead weight. New implementation is more efficient than adaptation.
-- M² is largely sufficient for near-term Worker Bee path (sessions, approvals, file policies). Only potential gap: rate limiting.
-- WorkerBee’s linear pipeline and probabilistic scoring are **anti-patterns** for S5 (needs cyclic agentic loop + deterministic validation).
-- Legacy "CORDIS" = proto-Epoptis (system self-inventory), not proto-CORDIS (knowledge base). Schema pattern preserved.
-- Worker Bees need **curated bootstrap knowledge** (architecture, policies, templates) as pre-loaded context — not just dynamic file access.
-
-**Deliverables:** `Legacy_Patterns.md` (4 deferred patterns, 2 anti-patterns, 1 Epoptis seed schema, 1 quality standard)
-
-### Phase 2.22 — Dump or Recycle Execution (COMPLETE)
-
-| Action | Status |
-|--------|--------|
-| Archive `_legacy/` to `Z_Archiv/` | ✅ Done |
-| Archive root legacy files (.env.gateway.*, smoke_test.ps1, etc.) | ✅ Done |
-| Archive old dirs (docs/, tools/, tests/) to `Z_Archiv/` | ✅ Done |
-| `Legacy_Patterns.md` created | ✅ Done (in 2.21) |
-| master.md updated | ✅ This version |
-| Tag | `v2.21.0` (pending) |
-
-### Spike 3.0b Results (APPROVED)
-
-15 model/runtime/parser combinations evaluated. Gate Viability passed.
-
-| Rank | Model | Runtime | Parser | Tests | Speed | VRAM |
-|------|-------|---------|--------|-------|-------|------|
-| 🥇 | Qwen3-8B-FP4 (NVFP4) | vLLM | hermes | 5/5 | ~35 t/s | ~10 GB |
-| 🥈 | Qwen3-8B-FP8 | vLLM | hermes | 5/5 | ~23 t/s | ~10 GB |
-| 🥉 | Qwen3-14B-NVFP4 | vLLM | hermes | 5/5 | ~15 t/s | ~15-20 GB |
-| 4 | Nemotron-3-Nano-30B | vLLM | qwen3_coder | 4/5 | ~42 t/s | ~28 GB |
-| 5 | Qwen3-32B-FP4 | vLLM | hermes | 5/5 | ~10 t/s | ~84 GB |
-
-**Key findings:** vLLM is the only runtime with native FC parsing. Qwen3 family is dominant. NVFP4 on Blackwell: 52% faster than FP8. TRT-LLM lacks native FC (needs adapter). Parser must match model explicitly (no auto-detect).
-
-**Direction:** A-lite (Orchestrator first) — FC works with minimal prompt; remaining problems are loop orchestration, parser/runtime normalization, context control, failure recovery.
-
-**Full report:** `D:\Lab\Spike\SPIKE_REPORT.md` (v1.1, APPROVED by ChatGPT + Gemini)
+**Key decisions (AD-3.5 through AD-3.9):** M² and S5 are separate HTTP services (physical boundary). M² passes governance bundle inline to S5 (no callback). Worker unavailable = explicit error (no silent S2 fallback). M² thin router MUST NOT list enforced. M² starts without S5 (degraded mode).
 
 ### Next Strategic Sequence
 
-1. ~~WP 3.1: Worker Execution Contract~~ — ✅ DONE. Concept v0.6 revised + approved (AD-3.2, AD-3.3, AD-3.4).
-2. **WP 3.3: S5 Worker Bee Implementation (`EC/S5workerbee/`)** — cyclic agentic loop based on WP 3.1 contract. Dummy bootstrap strings.
-3. **WP 3.2: Bootstrap Knowledge (Worker Packs)** — content for 3 injection slots. Curate after Worker exists (avoid YAGNI).
-4. **M² enrichment** only as far as worker contract requires (governance bundle API, tool permissions)
-5. Later: Epoptis for component graphs / telemetry
-6. Later: Budget/Redaction/HMAC when external API providers arrive
+1. ~~WP 3.1: Worker Execution Contract~~ — ✅ DONE
+2. **WP 3.3: S5 Worker Bee + M² Execution Routing** — 🔄 ACTIVE
+3. WP 3.2: Bootstrap Knowledge (Worker Packs) — after 3.3
+4. WP 3.3a: UI Integration for Workers — after 3.3
+5. WP 3.3b: Worker Write Access — after 3.3a
+6. WP 3.4: Epoptis v0.1 (System Inventory) — after 3.3 experience
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
-**HTTP Endpoints (9 total):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
+**HTTP Endpoints (9 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
 
 **Test baseline:** 315 passed, 0 xfail (Config 30 + EC 202 + M2 82 + 1 bugfix)
 
 ### Last Completed
 
-| Phase | Tag | Date | Summary |
-|-------|-----|------|---------|
-| 3.1 | — | 2026-03-18 | Worker Execution Contract concept v0.6 REVISED. 4 sub-contracts + 3 ADs (AD-3.2 M² Execution Routing, AD-3.3 Processing Pipeline, AD-3.4 Context Budget). 10 RQs. Unified conversation flow. Multi-device forward-compatible. Triangle Review: Claude + ChatGPT + Gemini. |
-| 3.0b | — | 2026-03-17 | Spike Gate APPROVED. 15 model/runtime combinations tested. vLLM + Qwen3 = proven FC path. Qwen3-8B-FP4 recommended Worker. Direction: A-lite (Orchestrator first). Full report: `Spike/SPIKE_REPORT.md`. |
-| 3.0c | — | 2026-03-16 | HTTP Adapter Upgrade: renamed /fs/* → /access_* (MCP parity), added /access_tree, /access_search_content, /access_read_multi. 315 tests. |
-| 3.0a | — | 2026-03-15 | Spark System Updates: vLLM 26.02, TRT 1.3.0rc7 (Scout pinned rc2), 4 new models, SGLang 26.02 downloaded. Known issues: Phi-4 vLLM garbage (KV-Cache bug), Scout MoE deadlock on rc7. Ops Guide v1.3. |
-| 2.22 | — | 2026-03-14 | Legacy archived to Z_Archiv/. Root cleaned. Codebase legacy-free. |
-| 2.21 | — | 2026-03-14 | Legacy Substance Check complete. 0 code reuse, 40+ modules assessed, `Legacy_Patterns.md` created. |
-| 2.20b | `v2.20b.2` | 2026-03-13 | MCP Toolset complete. 11 tools, 308 tests, 19/19 smoke. |
-| 2.20 | `v2.20.0` | 2026-03-12 | Structural Realignment. EC/M2/MK structure. 236 tests. |
-| 2.11 | `v2.11.0` | 2026-03-08 | HW Migration complete. ASUS ProArt P16. |
-| 2.10 | `v2.10.0` | 2026-03-03 | Portability complete. Config Layer, ENV-first. |
+| Phase | Date | Summary |
+|-------|------|---------|
+| 3.1 | 2026-03-18 | Worker Execution Contract v0.6. 4 sub-contracts + AD-3.2, AD-3.3, AD-3.4. Triangle Review approved. |
+| 3.0b | 2026-03-17 | Spike Gate APPROVED. vLLM + Qwen3 proven. Direction: A-lite. |
+| 3.0c | 2026-03-16 | HTTP Adapter Upgrade. S1 expanded for S5. 315 tests. |
+| 3.0a | 2026-03-15 | Spark System Updates. vLLM 26.02, TRT 1.3.0rc7. |
+| 2.20b | 2026-03-13 | MCP Toolset complete. 11 tools, 308 tests. |
 
 ### Blockers
 
@@ -420,21 +383,15 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
-| ~~Phase 3.0a~~ | ~~Done~~ | ✅ Spark System Updates complete. |
-| ~~Phase 2.22~~ | ~~Done~~ | ✅ Legacy archived, root cleaned. |
-| Spark: New model profiles (FC-tested) | Medium | Qwen3-14B-NVFP4 (5/5), Qwen3-8B-FP4 (5/5), Nemotron-Nano-30B (4/5) — need production profiles with FC flags |
-| Spark: SGLang runtime integration | Medium | Container ready, Playbook confirmed. Create profiles + Agent support. Test FC with Phi-4. |
-| Spark: NVIDIA Bugreport Scout+rc7 | Low | MoE deadlock on SM121. Document for NVIDIA Developer Forum. |
-| Spark: NVIDIA Bugreport Phi-4 vLLM | Low | Missing fp8 KV-Cache Scaling Factors in NVFP4 checkpoint. |
-| Spark: Consolidate model caches | Low | Two cache dirs (~/.cache/huggingface + ~/trtllm/hf-cache). Unify. |
-| Spark: Clean old containers | Low | vLLM 26.01, TRT 1.3.0rc2 — after full validation. |
-| ~~WP 3.1: Worker Execution Contract~~ | ~~Done~~ | ✅ Concept v0.6 revised. 4 sub-contracts + AD-3.2 (M² Execution Routing), AD-3.3 (Processing Pipeline), AD-3.4 (Context Budget). Unified conversation flow. Multi-device forward-compatible. |
-| **WP 3.3: Worker Implementation** | **High — NEXT** | Build S5 Worker Bee (`EC/S5workerbee/`) + M² `/execute` routing based on WP 3.1 v0.6 contract. Incl. processing pipeline fields, context budget preflight, worker discovery API. Dummy bootstrap strings. Real telemetry data for RQ-9. |
-| **WP 3.2: Bootstrap Knowledge (Worker Packs)** | **High** | Define content for 3 injection slots. Follows WP 3.3 (needs running Worker as consumer). |
-| Curated Knowledge Base for Workers | High | Architecture, policies, templates as pre-loaded context. Design: DB, curated docs, or hybrid. |
-| M² Rate Limiting | Medium | Only near-term M² gap (if workers can flood requests). |
-| MCP Adapter → HTTP-Bridge Umbau | Medium | Kill-switch: wenn MCP mehr als workspace_root syncen muss. |
+| Spark: New model profiles (FC-tested) | Medium | Qwen3-14B-NVFP4, Qwen3-8B-FP4, Nemotron-Nano-30B — need production profiles |
+| Spark: SGLang runtime integration | Medium | Container ready. Create profiles + Agent support. |
+| Spark: NVIDIA Bugreport Scout+rc7 | Low | MoE deadlock on SM121. |
+| Spark: NVIDIA Bugreport Phi-4 vLLM | Low | Missing fp8 KV-Cache Scaling Factors. |
+| Spark: Consolidate model caches | Low | Two cache dirs. Unify. |
+| Spark: Clean old containers | Low | vLLM 26.01, TRT 1.3.0rc2 — after validation. |
+| M² Rate Limiting | Medium | When workers can flood requests. |
+| MCP Adapter → HTTP-Bridge | Medium | Kill-switch if MCP needs more than workspace_root. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting. |
-| Phase 3 Epoptis (Observability) | Medium | Schema seed from 2.21. Component graphs, telemetry, audit sink. |
-| N1 CORDIS Rebuild | Low | Future. Dialectical knowledge base for external knowledge. |
-| M² Budget/Redaction/HMAC | Low | Deferred until external API providers arrive. Patterns in `Legacy_Patterns.md`. |
+| Epoptis (Observability) | Medium | WP 3.4. Schema seed from 2.21. |
+| N1 CORDIS Rebuild | Low | Future. Dialectical knowledge base. |
+| M² Budget/Redaction/HMAC | Low | When external API providers arrive. |

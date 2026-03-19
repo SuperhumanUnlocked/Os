@@ -1,20 +1,17 @@
 # Phase 3 — Nervous System & Worker Capability: Strategic Plan
 
-**Version:** v1.2.0  
-**Date:** 2026-03-18  
+**Version:** v1.3.0  
+**Date:** 2026-03-19  
 **Author:** Claude (consolidation), Mirko (decisions), ChatGPT + Gemini (reviews)  
-**Status:** ACTIVE — Living document, updated as phases complete  
-**Source:** Phase 3 Planning Chat (consolidated)
+**Status:** ACTIVE — Living document, updated as phases complete
 
 ---
 
-## 1. Phase Transition: Infrastructure → Intelligence
+## 1. Phase Transition
 
-**Phase 2** (2.10–2.22): Infrastructure — Portability, Structure, Tooling, Legacy Cleanup.  
-**Result:** Clean, legacy-free codebase. 308+ tests, 11 MCP Tools, EC/M2/MK structure.
+**Phase 2** (2.10–2.22): Infrastructure — Clean, legacy-free codebase. 308+ tests, 11 MCP Tools, EC/M2/MK structure.
 
-**Phase 3**: Gepetto learns to understand itself and work autonomously.  
-Subphases: 3.0a, 3.0b, 3.0c, 3.1, 3.2, ... — each gets a Breakout-Session (separate chat). Results flow back to this plan.
+**Phase 3**: Gepetto learns to understand itself and work autonomously. Each subphase gets a Breakout-Session; results flow back here.
 
 ---
 
@@ -33,60 +30,21 @@ Make local LLMs on Spark usable as Worker Bees — models that read, analyze, an
 | **A1 — IST Facts** (Structural Truth) | Files, components, dependencies | **Epoptis (N5)** | ❌ not built |
 | **A2 — SOLL Rules** (Governance Truth) | Policies, architecture invariants, dependency rules | **MK (N3)** | partial (`MK/policies/`) |
 | **A3 — Process Standards** (Normative) | Templates, conventions, quality gates, workflow | **MK (N3)** | loose in `workspace/` |
-| **A4 — Curated Context** (Working Knowledge) | Task-ready bootstrap for workers | **Worker Packs** (delivery layer, not a knowledge owner — distilled from MK + Epoptis) | ❌ not built |
+| **A4 — Curated Context** (Working Knowledge) | Task-ready bootstrap for workers | **Worker Packs** (delivery layer — distilled from MK + Epoptis) | ❌ not built |
 
-**A1 internal split:** A1a Structural Facts (near-term) vs. A1b Operational Facts/Telemetry (medium-term, Nervous System strand).
+### 3.2 Future Stores (not yet built)
 
-**A4 is NOT an original knowledge owner** — it distills from MK + Epoptis. Conventions are maintained in MK, Worker Packs compress them for consumption.
-
-### 3.2 IST/SOLL Measurement Basis
-
-```
-MK defines SOLL (invariants, policies, conventions)
-  → Epoptis observes IST (files, dependencies, structures)
-    → IST ≠ SOLL → Epoptis escalates to MK (observe only, §8)
-```
-
-### 3.3 MK Needs Two Stores
-
-| Store | Purpose | Character |
-|-------|---------|-----------|
-| **MK Synthesis Ledger** (from Target Architecture §5) | What was decided when and why? | Append-only, historical |
-| **MK Normative Store** (newly identified) | What applies NOW? Invariants, policies, templates | Current, versioned, mutable |
-
-**Vision, not immediate DB project.** Markdown files serve as de-facto Normative Store until workers need machine-readable access.
-
-### 3.4 Steering Documents → MK Ownership
-
-| Document | Knowledge Type | Owner |
-|----------|---------------|-------|
-| `Target_Architecture.md` | A2 (highest norm) | **MK** |
-| `Legacy_Patterns.md` | A2 | **MK** |
-| `clients.yaml`, `zones.yaml` | A2 (runtime policies) | **MK** (already there) |
-| `DevelopmentconceptMaster.md`, Templates | A3 (process standards) | **MK** |
-| `master.md` | **Hybrid** (part A3, part operational coordination anchor) | **MK** (special role) |
+MK needs two stores long-term: **Synthesis Ledger** (what was decided, append-only) and **Normative Store** (what applies now, mutable). Markdown files serve as de-facto Normative Store until workers need machine-readable access. IST/SOLL measurement: MK defines SOLL → Epoptis observes IST → mismatch = escalation.
 
 ---
 
 ## 4. Epoptis Disposition
 
-### 4.1 Two Strands (Consensus)
-
-| Strand | Scope | Timeline |
-|--------|-------|----------|
-| **Strand 1: System Inventory** | File Inventory, Component Registry, Dependency Facts, minimal Query API | near-term (Phase 3.4) |
-| **Strand 2: Nervous System Loop** | Signal/Event Stream, Decision/Execution Envelopes, Telemetry | medium-term (Phase 3.8+) |
-
-### 4.2 Approach
-
-- **Rewrite** — extract relevant parts, write new lean concept against current architecture
-- Old concept (`3.5_Epoptis.md`, `Phase3_EPOPTIS_1/2`) remains as **reference**
-- **15 Core Principles** remain valid
-- **5-Layer Architecture**, File Lifecycle Pipeline, Structural Metrics remain as design input
+Two strands, treated separately. **Strand 1 (System Inventory):** File scanner, component registry, dependency facts, minimal query API — Phase 3.5. **Strand 2 (Nervous System Loop):** Signal/event stream, telemetry — Phase 3.9+. Both are rewrites against current architecture; old concepts remain as reference only.
 
 ---
 
-## 5. Spike Results (3.0b — Foundation for All Following Phases)
+## 5. Spike Results (3.0b)
 
 ### 5.1 Model Recommendation
 
@@ -98,124 +56,112 @@ MK defines SOLL (invariants, policies, conventions)
 | 4 | Nemotron-3-Nano-30B | vLLM + qwen3_coder | 4/5 | ~42 t/s | ~28 GB |
 | 5 | Qwen3-32B-FP4 | vLLM + hermes | 5/5 | ~10 t/s | ~84 GB |
 
-### 5.2 Runtime Recommendation
+**Runtime:** vLLM = only runtime with native FC parsing. TRT-LLM paused (no native parser). Ollama FC-capable but weaker multi-step (2/5).
 
-- **vLLM** = only runtime with native FC parsing (hermes for Qwen3)
-- **TRT-LLM** paused for FC workloads (no native parser, GitHub Issue #6154)
-- **Ollama** FC-capable but weaker multi-step quality (2/5 with Qwen2.5-32B)
-
-### 5.3 Architectural Findings
-
-- OpenAI tools format + JSON Schema Draft-07 = proven standard
-- Messages-array multi-turn loop = proven pattern
-- `tool_choice: auto` works reliably
-- **Parser mapping is critical:** wrong parser = silent FC failure
-- `<think>` block (CoT) does not break FC, provides valuable observability
-- Session state belongs to Worker; Orchestrator sets context budget
-- Context management > context size (16K better than 32K for Nemotron)
-- NVFP4 on Blackwell: +52% throughput vs FP8 at identical quality
-- Tool-subset per task reduces hallucinations massively
-- Structured error responses for hallucinated tools work well
-- **Tool results must be explicitly truncated** (e.g., at 12K chars) with visible warning notice appended, otherwise LLM loses context (Gemini addition)
-
-### 5.4 Direction Decision
-
-**A-lite (Orchestrator first)** — confirmed by spike. Knowledge was NOT the bottleneck. Main challenges are orchestration: loop detection, context management, parser registry, failure recovery.
+**Direction:** A-lite (Orchestrator first) — knowledge was not the bottleneck. All architectural findings are codified in WP 3.1 contract and WP 3.3 implementation plan.
 
 ---
 
 ## 6. Workpackage Overview
 
-### Phase 3.0 — Analysis, Planning & Spike Gate
+### Completed
 
-| WP | Title | Status | Key Result |
-|----|-------|--------|------------|
-| **3.0a** | Spark System Updates | ✅ DONE | vLLM→26.02, TRT→1.3.0rc7 (Scout: rc2). 4 new models. 13 profiles smoke-tested. |
-| **3.0b** | Spike Gate | ✅ DONE | 15 combos tested. 4 Qwen3 models 5/5. Gate PASSED. Direction: A-lite. |
-| **3.0c** | HTTP-Adapter Upgrade | ✅ DONE | Added `/access_tree`, `/access_search_content`, `/access_read_multi` to S1 for spike. Permanently expanded S1 capabilities for S5. |
+| WP | Title | Key Result |
+|----|-------|------------|
+| 3.0a | Spark System Updates | vLLM→26.02, TRT→1.3.0rc7, 4 new models, 13 profiles. |
+| 3.0b | Spike Gate | 15 combos tested. Gate PASSED. Direction: A-lite. |
+| 3.0c | HTTP-Adapter Upgrade | S1 expanded: `/access_tree`, `/access_search_content`, `/access_read_multi`. |
+| 3.1 | Worker Execution Contract | v0.6 approved. 4 sub-contracts + AD-3.2, AD-3.3, AD-3.4. |
 
-### Phase 3.1+ — Build (A-lite confirmed)
+### Active
 
-| WP | Title | Content | Prerequisite | Status |
-|----|-------|---------|-------------|--------|
-| **3.1** | **Worker Execution Contract** | Formal API design for S5. Tool schema authority, Model Execution Profile, session state, context budget, error handling, M² integration, S2 role, bootstrap injection points, observability hooks. | Spike done | 🔄 Active |
-| **3.2** | **Curated Worker Packs v1** | Bootstrap knowledge: architecture overview, conventions, policies as system prompt material. Distilled from MK + active codebase. | 3.1 defines what workers need | Planned |
-| **3.3** | **Minimal Orchestrator (S5)** | EC/workerbee core structure. Loop: receive task → build system prompt → call LLM → execute tool calls → return result. Based on spike runner architecture. | 3.1 + 3.2 | Planned |
-| **3.4** | **Epoptis v0.1** (Strand 1) | System inventory: file scanner, component registry, dependency facts, minimal query API. Rewrite against current architecture. | Experience from 3.3 shows what workers need | Planned |
-| **3.5** | **Orchestrator Medium** | Multi-step agentic loop. Use case: "Analyze bug, suggest fix." IST/SOLL comparison. Loop detection, stagnation prevention. | 3.3 + 3.4 | Planned |
-| **3.6** | **MK Normative Store v0.1** | Formalize steering documents. Invariants, policies, templates machine-readable. Migration from workspace/. | When workers need machine-readable MK knowledge | Planned |
+| WP | Title | Content | Status |
+|----|-------|---------|--------|
+| **3.3** | **S5 Worker Bee + M² Execution Routing** | Full implementation: S5 HTTP service (Port 8300), M² HTTP service (Port 8200), `/execute` routing, governance bundle, worker discovery, MK policies, Caddy integration. 5 sub-WPs, ~2400 lines. See `WP_3.3_WorkerBee_Implementation.md` v0.3. | 🔄 Concept approved, implementation starting |
 
-### Later Phases (3.7+)
+### Planned — Next
+
+| WP | Title | Content | Prerequisite |
+|----|-------|---------|-------------|
+| **3.2** | **Curated Worker Packs v1** | Real content for 3 bootstrap slots (system prompt, tool descriptions, pre-task context). Distilled from MK + codebase. | 3.3 done (needs running worker) |
+| **3.3a** | **UI Integration for Workers** | RuntimeLaunch: worker badges, status indicator. ChatHeavyView: route through `/execute`. Discovery polling. WorkerResult display. | 3.3 done (APIs exist) |
+| **3.3b** | **Worker Write Access** | Enable write tools. Approval via ConfirmationHub. Tool permissions: `access_write`, `access_append`. | 3.3a done (needs UI for approvals) |
+
+**Sequence note:** WP 3.3 moved before WP 3.2 — build the Worker first, then fill bootstrap slots. Avoids YAGNI.
+
+### Planned — Medium-Term
+
+| WP | Title | Prerequisite |
+|----|-------|-------------|
+| 3.4 | **Epoptis v0.1** (Strand 1: System Inventory) | 3.3 experience |
+| 3.5 | **Orchestrator Medium** (multi-step, IST/SOLL comparison) | 3.3 + 3.4 |
+| 3.6 | **MK Normative Store v0.1** | When workers need machine-readable MK |
+
+### Later (3.7+)
 
 | WP | Title | Trigger |
 |----|-------|---------|
-| 3.7 | Orchestrator Complex | Write → Lint → Test → Loop |
-| 3.8 | Epoptis Strand 2 | Nervous System Loop, Signal/Event, Telemetry |
-| 3.9 | M² Rate Limiting | When workers can flood requests |
-| 3.10 | MK Normative Store Maturity | Machine-readable DB instead of Markdown |
+| 3.7 | Orchestrator Complex (Write → Lint → Test → Loop) | 3.3b write access |
+| 3.8 | Multi-Device (ASUS P16) | Second worker host |
+| 3.9 | Epoptis Strand 2 (Nervous System Loop) | Enough audit data |
+| 3.10 | M² Rate Limiting | When workers can flood |
+| 3.11 | MK Normative Store Maturity | Machine-readable DB |
 
 ---
 
-## 7. Key Architectural Decisions (from Triangle Reviews)
+## 7. Key Architectural Decisions
 
 ### 7.1 Confirmed Decisions
 
 | Decision | Rationale | Source |
 |----------|-----------|--------|
-| **A-lite (Orchestrator first)** | Spike: knowledge was not the bottleneck, orchestration is | Spike 3.0b |
-| **OpenAI tools + JSON Schema Draft-07** as canonical format | Works across vLLM and Ollama, proven in spike | Spike 3.0b |
-| **Worker owns session state** | Spike pattern, simple, worker has full control | Spike + Triangle Review |
-| **Two Epoptis strands, treated separately** | Different timelines, prevents scope creep | Triangle Review consensus |
-| **Curated knowledge NOT labeled as Epoptis** | Epoptis = IST facts; curated context = delivery layer | ChatGPT Review |
-| **MK Normative Store identified as target** | Formal migration when workers need it, not before | Triangle Review |
-| **Rate Limiting (M²) vs. Circuit Breaker (S5)** | M² protects the system (req/min); S5 protects the LLM from itself (stagnation/loops) | Gemini Review |
-| **AD-3.2: Unified Execution Entry Point (M²)** | All execution requests flow through M² `/execute`. Thin structural routing (capabilities + runtime status + device topology) to S5 or S2. No semantic analysis. Strategically justified by multi-device roadmap (Spark + ASUS P16 + hybrid). | WP 3.1 v0.6 Triangle Review |
-| **AD-3.3: Tool Result Processing Pipeline** | Tool results pass through contractually defined pipeline. Phase 1 = truncation. Compression = reserved. Audit metadata (`processing_stage`, `original_chars`, `delivered_chars`, `trace_ref`) mandatory from Phase 1. | WP 3.1 v0.6 Triangle Review |
-| **AD-3.4: Context Budget Contract** | Governance `context_limit` MUST be ≤ runtime `--max-model-len`. Preflight verifies. Mismatch = `preflight_failed`. | WP 3.1 v0.6 Triangle Review |
+| **A-lite (Orchestrator first)** | Spike: orchestration is the bottleneck, not knowledge | Spike 3.0b |
+| **OpenAI tools + JSON Schema Draft-07** | Works across vLLM and Ollama, spike-proven | Spike 3.0b |
+| **Worker owns session state** | Spike-proven, simple, worker has full control | Spike + Triangle |
+| **Two Epoptis strands, separately** | Different timelines, prevents scope creep | Triangle consensus |
+| **Curated knowledge ≠ Epoptis** | Epoptis = IST facts; curated context = delivery layer | ChatGPT Review |
+| **MK Normative Store = target** | Formal migration when workers need it, not before | Triangle |
+| **Rate Limiting (M²) vs. Circuit Breaker (S5)** | M² protects system; S5 protects LLM from itself | Gemini Review |
+| **AD-3.2: Unified Execution Entry Point (M²)** | All execution via M² `/execute`. Thin structural routing. Multi-device roadmap justifies central routing now. | WP 3.1 v0.6 |
+| **AD-3.3: Tool Result Processing Pipeline** | Phase 1 = truncation. Compression = reserved. Audit fields mandatory from Phase 1. | WP 3.1 v0.6 |
+| **AD-3.4: Context Budget Contract** | `context_limit` ≤ `--max-model-len`. Preflight verifies. Mismatch = `preflight_failed`. | WP 3.1 v0.6 |
+| **AD-3.5: M² and S5 as Separate HTTP Services** | M² (8200) + S5 (8300) independent. Physical HTTP boundary. M² library use by S1 remains (coexistence). | WP 3.3 v0.3 |
+| **AD-3.6: Inline Governance Bundle** | M² passes bundle in `/run` body. S5 does NOT call back to M². Eliminates circular dependency. | WP 3.3 v0.3 |
+| **AD-3.7: Worker Unavailable = Explicit Error** | No silent fallback to S2 chat. User must know worker was unavailable. | WP 3.3 v0.3 |
+| **AD-3.8: M² Thin Router MUST NOT List** | No task parsing, no tool-call inspection, no preflight logic, no semantic classification, no loop state, no S5 imports. | WP 3.3 v0.3 |
+| **AD-3.9: M² Startup Tolerance** | M² boots without S5. Reports `worker_unavailable` when S5 is down. Serves chat/discovery/governance independently. | WP 3.3 v0.3 |
 
-### 7.2 Open Design Questions (for WP 3.1)
+### 7.2 Operational Principles
 
-| ID | Question | Options | Recommendation |
-|----|----------|---------|---------------|
-| RQ-1a | Tool Semantics Authority | S1 defines semantics | **S1** (implements operations) |
-| RQ-1b | Contract Normalization Authority | S5 transforms to OpenAI format | **S5** (knows target runtime, extensible) |
-| RQ-1c | Request-time Exposure Authority | S5 decides subset, under M² constraints | **S5** under M² policy |
-| RQ-2 | Session State Ownership | Worker vs Router vs Runtime | **Worker** (spike-proven) |
-| RQ-3 | Model Execution Profile | One config object vs separate registries | **One profile** (parser+template+runtime+constraints) |
-| RQ-4 | S2 Router Role | Dumb transport → parser-aware mediation | **Dumb transport** (keep S2 clean) |
-| RQ-5 | M² Governance Scope | Tool permissions only vs. session budgets | **Both** (M²=Rate Limiting, S5=Circuit Breaker) |
-| RQ-6 | Bootstrap Context Injection | System prompt / tool descriptions / pre-task | **Define slots**, WP 3.2 fills content |
-
-### 7.3 Operational Principles (from Post-Spike Reviews)
-
-These principles emerged from the ChatGPT post-review of the WP 3.1 concept and must be addressed in implementation:
-
-| Principle | Description | When to address |
-|-----------|-------------|----------------|
-| **Per-Turn Telemetry** | Every turn emits structured telemetry (turn number, tool called, tokens used, stagnation risk). Not just post-mortem audit — live observability. We are building the system Epoptis will later observe. | WP 3.1 Contract (define hooks), WP 3.3 Implementation |
-| **Pattern-Aware Stagnation** | Stagnation detection must go beyond `identical_calls >= 3`. Need call-signature entropy check, tool diversity monitoring, similarity detection for near-identical calls (e.g., same tool with offset+200). | WP 3.1 Contract (define interface), WP 3.3/3.5 Implementation |
-| **Context Pressure Visibility** | Token estimate per turn with hard warning threshold (e.g., 70% of context limit). Not a solution yet — just making the problem visible before it becomes invisible failure. | WP 3.1 Contract (define field), WP 3.3 Implementation |
-| **Tool Schema Versioning** | Tool schema must carry a version tag and/or checksum. S1 evolves; without version tracking, schema drift causes silent failures. | WP 3.1 Contract (define versioning), WP 3.3 Implementation |
-| **Preflight Tool Verification** | Preflight must check not just runtime and FC capability, but actual tool availability and permissions. Worker starts → tool denied → loop chaos. | WP 3.1 Contract (define checks), WP 3.3 Implementation |
-| **Governance Refresh Trigger** | Optional governance bundle refresh on stagnation or error accumulation. Not fully dynamic, but a trigger to re-evaluate constraints mid-task. | WP 3.5 (Orchestrator Medium) |
+Per-turn telemetry, pattern-aware stagnation, context pressure visibility, tool schema versioning, preflight tool verification — all defined in WP 3.1 §7.3, implemented in WP 3.3. Governance refresh trigger deferred to WP 3.5.
 
 ---
 
-## 8. Runtime Landscape (Post-3.0a)
+## 8. Runtime Landscape
 
 ### Hardware
 **DGX Spark:** ARM64 Grace CPU, Blackwell GPU, 128 GB unified memory, 273 GB/s bandwidth.
 
-### Containers (current)
+### Containers
 | Runtime | Container | Port |
 |---------|-----------|------|
 | vLLM | `nvcr.io/nvidia/vllm:26.02-py3` | 8001 |
 | TRT-LLM | `1.3.0rc7` (Scout: `1.3.0rc2` pinned) | 8002 |
 | Ollama | System service | 11434 |
 
+### Windows Services
+
+| Service | Port | Status |
+|---------|------|--------|
+| S1 Access Service | 8100 | Production (315 tests) |
+| S2 Router | 8000 | Stable (47 tests) |
+| **M² Service** | **8200** | **WP 3.3 — NEW** |
+| **S5 Worker** | **8300** | **WP 3.3 — NEW** |
+| Caddy Proxy | 8080 | Stable |
+
 ### Known Issues
 - **Phi-4 vLLM:** Garbage output (NVFP4 KV-cache bug) → use trt_phi4
-- **Llama-4 Scout:** MoE deadlock on rc7 → pinned on rc2 (0.9 / 16384)
+- **Llama-4 Scout:** MoE deadlock on rc7 → pinned on rc2
 - **Reasoning models (R1, Phi-4):** `<think>` tags break FC parsing → not as tool callers
 - **TRT-LLM:** No native FC parser (GitHub #6154) → paused for FC workloads
 
@@ -242,14 +188,19 @@ These principles emerged from the ChatGPT post-review of the WP 3.1 concept and 
 ### From Legacy Patterns
 - No linear pipeline — cyclic agentic loop (Anti-Pattern 1)
 - No probabilistic scores — deterministic tool validation (Anti-Pattern 2)
-- Epoptis schema seed exists (Pattern 5)
 
 ### From Project Rules
 - Triangle Review before architectural decisions
 - Discuss before creating
 - No web research by Claude
 - Feature branches for complex sub-projects
-- Breakout sessions per WP, results flow back to planning
+
+### From WP 3.3 Decisions
+- M²↔S5 boundary is HTTP-only. No Python imports across this boundary.
+- M² existing library use by S1 remains unchanged (coexistence).
+- M² `/execute` is a thin structural router. MUST NOT list enforced (AD-3.8).
+- S5 receives governance bundle inline. No mid-task callbacks to M².
+- Worker unavailable = explicit error, not silent chat fallback.
 
 ---
 
@@ -260,17 +211,7 @@ These principles emerged from the ChatGPT post-review of the WP 3.1 concept and 
 | **This document** | Strategic plan & knowledge base | 🔴 Planning reference |
 | `master.md` | Current project state | 🔴 Bootstrap |
 | `Target_Architecture.md` v1.0 | Architecture constitution | 🔴 Quality gate |
+| `WP_3.3_WorkerBee_Implementation.md` v0.3 | Active implementation concept | 🔴 Current WP |
+| `WP_3.1_Worker_Execution_Contract.md` v0.6 | Approved contract | 🟡 Contract reference |
 | `Legacy_Patterns.md` v1.0.0 | Anti-patterns, deferred patterns | 🟡 Design input |
 | `SPIKE_REPORT.md` (in `D:\Lab\Spike\`) | Spike 3.0b full results | 🟡 Spike reference |
-| `WP_3.1_Worker_Execution_Contract.md` | Active concept | 🟡 Current WP |
-| `3.5_Epoptis.md` + Phase3_EPOPTIS_1/2 | Old Epoptis concept (outdated, reference only) | 🟢 Historical |
-
----
-
-## Document History
-
-| Version | Date | Summary |
-|---------|------|---------|
-| v1.2.0 | 2026-03-18 | WP 3.1 v0.6 revision: Added AD-3.2 (M² Unified Execution Entry Point), AD-3.3 (Tool Result Processing Pipeline), AD-3.4 (Context Budget Contract) to §7.1. Triangle Review: Claude + ChatGPT + Gemini approved. |
-| v1.1.0 | 2026-03-18 | Post-review update: Added WP 3.0c, §7.3 Operational Principles (per-turn telemetry, pattern-aware stagnation, context pressure, schema versioning, preflight tool verification, governance refresh trigger), truncation strategy in §5.3, Circuit Breaker/Rate Limiting distinction in §7.1. |
-| v1.0.0 | 2026-03-18 | Initial consolidation from Phase 3 Planning Chat. |
