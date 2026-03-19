@@ -105,6 +105,70 @@ class AuditLogger:
         with self.log_file.open('a', encoding='utf-8') as f:
             f.write(json.dumps(entry) + '\n')
             f.flush()  # Synchronous flush for governance integrity
+
+    def log_worker_event(
+        self,
+        event_type: str,
+        correlation_id: str,
+        model_profile: str,
+        result: str,
+        task_id: Optional[str] = None,
+        termination: Optional[str] = None,
+        total_turns: Optional[int] = None,
+        total_tool_calls: Optional[int] = None,
+        wall_clock_ms: Optional[int] = None,
+        error: Optional[str] = None,
+        **extra,
+    ) -> None:
+        """
+        Log a worker execution event synchronously.
+
+        Event types:
+          - worker_execute_start: M2 received /execute, routing to S5
+          - worker_execute_complete: S5 returned WorkerResult
+          - worker_execute_error: Routing or forwarding failed
+          - worker_route_chat: Routed to S2 (chat-only profile)
+          - worker_unavailable: S5 not reachable (AD-3.7)
+
+        Args:
+            event_type: One of the event types above.
+            correlation_id: Request correlation ID.
+            model_profile: Requested model profile key.
+            result: Outcome (started, completed, failed, routed_chat, unavailable).
+            task_id: Worker task ID (from S5 response).
+            termination: WorkerResult termination reason.
+            total_turns: Number of loop turns.
+            total_tool_calls: Number of tool calls.
+            wall_clock_ms: Total execution time.
+            error: Error detail if failed.
+            **extra: Additional fields.
+        """
+        entry = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "event_type": event_type,
+            "correlation_id": correlation_id,
+            "model_profile": model_profile,
+            "result": result,
+        }
+
+        if task_id:
+            entry["task_id"] = task_id
+        if termination:
+            entry["termination"] = termination
+        if total_turns is not None:
+            entry["total_turns"] = total_turns
+        if total_tool_calls is not None:
+            entry["total_tool_calls"] = total_tool_calls
+        if wall_clock_ms is not None:
+            entry["wall_clock_ms"] = wall_clock_ms
+        if error:
+            entry["error"] = error
+
+        entry.update(extra)
+
+        with self.log_file.open('a', encoding='utf-8') as f:
+            f.write(json.dumps(entry) + '\n')
+            f.flush()
     
     def log_with_context(self,
                         client_id: str,
