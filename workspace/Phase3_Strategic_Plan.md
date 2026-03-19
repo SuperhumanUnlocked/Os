@@ -1,6 +1,6 @@
 # Phase 3 — Nervous System & Worker Capability: Strategic Plan
 
-**Version:** v1.3.0  
+**Version:** v1.4.0  
 **Date:** 2026-03-19  
 **Author:** Claude (consolidation), Mirko (decisions), ChatGPT + Gemini (reviews)  
 **Status:** ACTIVE — Living document, updated as phases complete
@@ -72,12 +72,11 @@ Two strands, treated separately. **Strand 1 (System Inventory):** File scanner, 
 | 3.0b | Spike Gate | 15 combos tested. Gate PASSED. Direction: A-lite. |
 | 3.0c | HTTP-Adapter Upgrade | S1 expanded: `/access_tree`, `/access_search_content`, `/access_read_multi`. |
 | 3.1 | Worker Execution Contract | v0.6 approved. 4 sub-contracts + AD-3.2, AD-3.3, AD-3.4. |
+| 3.3 | S5 Worker Bee + M² Execution Routing | 19 commits, 191 tests, v3.3.0. S5 (8300) + M² (8200) + MK policies + Caddy. E2E smoke passed. |
 
 ### Active
 
-| WP | Title | Content | Status |
-|----|-------|---------|--------|
-| **3.3** | **S5 Worker Bee + M² Execution Routing** | Full implementation: S5 HTTP service (Port 8300), M² HTTP service (Port 8200), `/execute` routing, governance bundle, worker discovery, MK policies, Caddy integration. 19 commits, 191 new tests, v3.3.0. See `WP_3.3_WorkerBee_Implementation.md` v0.3. | ✅ COMPLETE |
+No active WP. Next: WP 3.2 (Bootstrap Knowledge).
 
 ### Planned — Next
 
