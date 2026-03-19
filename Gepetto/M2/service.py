@@ -70,8 +70,8 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .flow.execution_router import decide_route, forward_to_s5, forward_to_s2
-from .policy.governance_bundle import assemble_governance_bundle
+from .flow.execution_router import check_s5_available, decide_route, forward_to_s5, forward_to_s2
+from .policy.governance_bundle import assemble_governance_bundle, has_worker_capability
 
 logging.basicConfig(
     level=logging.INFO,
@@ -260,7 +260,37 @@ async def execute(req: ExecuteRequest):
         )
 
 
-# /api/worker/models will be added in Step 13.
+@app.get("/api/worker/models")
+async def worker_models():
+    """
+    Worker Discovery API (WP 3.1 §3.9).
+
+    Returns capabilities, status, and readiness for each model.
+    worker_ready = capabilities includes 'worker' AND S5 is reachable.
+    Computed per request, not cached.
+    """
+    models = getattr(app.state, "worker_models", {})
+    s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
+
+    # Check S5 once for all models (not per-model)
+    s5_online = check_s5_available(s5_url)
+
+    result = []
+    for key, model in models.items():
+        caps = model.get("capabilities", [])
+        is_worker = "worker" in caps
+        result.append({
+            "profile_key": key,
+            "display_name": model.get("display_name", key),
+            "runtime": model.get("runtime", "unknown"),
+            "device": "spark",  # Phase 3: single device. Phase 3.x: multi-device.
+            "capabilities": caps,
+            "status": model.get("status", "unknown"),
+            "runtime_status": "online" if (is_worker and s5_online) or (not is_worker) else "unknown",
+            "worker_ready": is_worker and s5_online,
+        })
+
+    return result
 
 
 # ============================================================================
