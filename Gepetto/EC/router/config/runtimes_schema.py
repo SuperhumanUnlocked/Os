@@ -191,6 +191,8 @@ class HeavyProfileResponse(BaseModel):
     id: str
     runtime: str
     display: str
+    model_name: str = Field(..., description="Canonical model ID (e.g. nvidia/Qwen3-8B-FP4). Join key for cross-service profile matching.")
+    max_seq_len: int = Field(..., description="Max sequence length (context window) from runtime config.")
     capabilities: dict
 
 
