@@ -353,9 +353,13 @@ curl → Qwen3-14B-NVFP4 with tool_choice=auto:
 5. **GPT-OSS 120B vLLM health timeout:** Model needs >10 min to start at 16k (116GB load).
    Consider increasing `timeout_sec` from 600 to 900 in runtimes.yaml.
 
-### Wave 3: New Profiles + Portfolio Expansion (later)
+### Wave 3: New Profiles + Portfolio Expansion — DEFERRED (Backlog)
 
-**Scope:** Fill model matrix. All profiles **experimental** until tested.
+**Decision (2026-03-20):** 14 new profiles deferred. All existing profiles are consolidated
+and tested. Adding more profiles without immediate use case creates a model zoo with
+maintenance burden but no value. Revisit when a specific model is needed for a task.
+
+**Scope (if activated):** Fill model matrix. All profiles **experimental** until tested.
 
 | Script | Runtime | Model | Status | Notes |
 |--------|---------|-------|--------|-------|

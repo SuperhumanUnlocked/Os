@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.21.0  
+**Version:** v1.22.0  
 **Date:** 2026-03-20  
 **Maintainer:** Mirko Kubin
 
@@ -297,8 +297,8 @@ Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Spark/agent/s
 
 | Runtime | Current Container Image | Profiles | Notes |
 |---------|------------------------|----------|-------|
-| vLLM | `vllm:26.02-py3` (vLLM 0.15.1) | 7 profiles (6 active, phi4 garbage on vLLM) | Updated 2026-03-15 (WP 3.0a) |
-| TensorRT | `release:1.3.0rc7` | 5 profiles on rc7, 1 pinned to `1.3.0rc2` | Llama-4 Scout pinned (MoE deadlock on rc7/SM121) |
+| vLLM | `vllm:26.02-py3` (vLLM 0.15.1) | 9 profiles, 5 FC-enabled (Wave 1), all 32k (except GPT-OSS-120B: 16k) | Wave 1+2 complete (2026-03-20) |
+| TensorRT | `release:1.3.0rc7` | 6 profiles on rc7, 1 pinned to `1.3.0rc2`, all 32k | Wave 2 complete (2026-03-20) |
 | SGLang | `sglang:26.02-py3` | No profiles yet (Backlog) | Container downloaded, Spark Playbook confirmed support |
 | Ollama | System service (always-on) | 6 engines (16B–72B) | Unchanged |
 
@@ -381,6 +381,7 @@ S5 Worker Bee (`EC/workerbee/`, Port 8300) + M² HTTP Service (Port 8200). Two n
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| 3.3-profiles | 2026-03-20 | Spark Profile Consolidation Wave 1+2. 9 vLLM + 6 TRT profiles at 32k. 5 FC-enabled. GPT-OSS-120B vLLM capped 16k (OOM). All smoke-tested. |
 | 3.3 | 2026-03-19 | S5 Worker Bee + M² Service. 19 commits, 191 tests, v3.3.0. E2E smoke passed (Qwen3-8B-FP4). |
 | 3.1 | 2026-03-18 | Worker Execution Contract v0.6. 4 sub-contracts + AD-3.2, AD-3.3, AD-3.4. Triangle Review approved. |
 | 3.0b | 2026-03-17 | Spike Gate APPROVED. vLLM + Qwen3 proven. Direction: A-lite. |
@@ -396,7 +397,9 @@ None.
 
 | Item | Priority | Note |
 |------|----------|------|
-| Spark: Worker-ready profiles (FC-flags) | High | Existing vllm_qwen8b_start.sh lacks `--enable-auto-tool-choice --tool-call-parser hermes`. Needed for production worker execution. |
+| Spark: Wave 3 new profiles (portfolio expansion) | Low | 14 new profiles deferred. All existing profiles consolidated (Wave 1+2). No immediate need. |
+| Spark: GPT-OSS 120B vLLM health timeout | Low | Needs >10 min to start (116GB). Increase runtimes.yaml timeout_sec from 600 to 900. |
+| Spark: UI ↔ Agent profile name harmonization | Low | runtimes.yaml display names vs Agent Specs diverge (e.g. FP4 vs NVFP4). Sync when UI couples to Agent. |
 | Spark: SGLang runtime integration | Medium | Container ready. Create profiles + Agent support. |
 | Spark: NVIDIA Bugreport Scout+rc7 | Low | MoE deadlock on SM121. |
 | Spark: NVIDIA Bugreport Phi-4 vLLM | Low | Missing fp8 KV-Cache Scaling Factors. |
