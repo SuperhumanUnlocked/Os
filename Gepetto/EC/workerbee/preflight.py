@@ -187,6 +187,39 @@ def _extract_max_model_len(vllm_flags: list[str]) -> int | None:
 
 
 # ============================================================================
+# Bootstrap Budget Check (AD-3.10, WP 3.2)
+# ============================================================================
+
+# Max combined chars for system_prompt + pre_task_context (~3000 tokens at 4c/tok)
+BOOTSTRAP_MAX_CHARS = 12000
+
+
+def check_bootstrap_budget(
+    system_prompt: str | None,
+    pre_task_context: str | None,
+    max_chars: int = BOOTSTRAP_MAX_CHARS,
+) -> PreflightCheck:
+    """
+    Verify combined bootstrap content doesn't exhaust context budget.
+    Simple char-based check (Phase 1 heuristic: ~4 chars/token).
+    """
+    prompt_len = len(system_prompt) if system_prompt else 0
+    context_len = len(pre_task_context) if pre_task_context else 0
+    total = prompt_len + context_len
+    approx_tokens = total // 4
+
+    if total <= max_chars:
+        return PreflightCheck(
+            "bootstrap_budget", True,
+            f"bootstrap={total} chars (~{approx_tokens} tokens), limit={max_chars}"
+        )
+    return PreflightCheck(
+        "bootstrap_budget", False,
+        f"bootstrap_too_large: {total} chars (~{approx_tokens} tokens) > limit {max_chars}"
+    )
+
+
+# ============================================================================
 # Orchestrator
 # ============================================================================
 

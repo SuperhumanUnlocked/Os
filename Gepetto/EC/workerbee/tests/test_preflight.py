@@ -295,3 +295,60 @@ class TestOfflinePreflight:
         bundle = _make_bundle(context_limit=32768)
         result = run_preflight_offline(bundle, "qwen3_8b_fp4", _profiles_dict(32768))
         assert result.failure_summary == "all checks passed"
+
+
+# ============================================================================
+# WP 3.2.3: Bootstrap Budget Check (AD-3.10)
+# ============================================================================
+
+
+class TestBootstrapBudget:
+    """Test check_bootstrap_budget for oversized/normal content."""
+
+    def test_normal_content_passes(self):
+        """#7: Normal bootstrap content passes budget check."""
+        from Gepetto.EC.workerbee.preflight import check_bootstrap_budget
+        result = check_bootstrap_budget(
+            system_prompt="A" * 2000,
+            pre_task_context="B" * 1000,
+        )
+        assert result.passed is True
+        assert "3000 chars" in result.detail
+
+    def test_oversized_content_fails(self):
+        """#8: Oversized bootstrap fails budget check."""
+        from Gepetto.EC.workerbee.preflight import check_bootstrap_budget
+        result = check_bootstrap_budget(
+            system_prompt="A" * 10000,
+            pre_task_context="B" * 5000,
+        )
+        assert result.passed is False
+        assert "bootstrap_too_large" in result.detail
+        assert "15000 chars" in result.detail
+
+    def test_none_values_treated_as_empty(self):
+        """None system_prompt or pre_task_context counted as 0 chars."""
+        from Gepetto.EC.workerbee.preflight import check_bootstrap_budget
+        result = check_bootstrap_budget(system_prompt=None, pre_task_context=None)
+        assert result.passed is True
+        assert "0 chars" in result.detail
+
+    def test_custom_max_chars(self):
+        """Custom threshold is respected."""
+        from Gepetto.EC.workerbee.preflight import check_bootstrap_budget
+        result = check_bootstrap_budget(
+            system_prompt="A" * 500,
+            pre_task_context=None,
+            max_chars=400,
+        )
+        assert result.passed is False
+
+    def test_exact_limit_passes(self):
+        """Content exactly at the limit passes."""
+        from Gepetto.EC.workerbee.preflight import check_bootstrap_budget
+        result = check_bootstrap_budget(
+            system_prompt="A" * 12000,
+            pre_task_context=None,
+            max_chars=12000,
+        )
+        assert result.passed is True

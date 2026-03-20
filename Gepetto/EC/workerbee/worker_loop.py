@@ -56,7 +56,7 @@ from typing import Any
 import httpx
 
 from .execution_profiles import ExecutionProfile
-from .preflight import run_preflight
+from .preflight import check_bootstrap_budget, run_preflight
 from .result_envelope import (
     GovernanceBundle,
     Termination,
@@ -312,6 +312,22 @@ def run_worker_task(
             messages_tokens=0, tool_call_log=[],
             error=preflight_result.failure_summary,
         )
+
+    # --- Bootstrap budget check (AD-3.10) ---
+    bootstrap_check = check_bootstrap_budget(
+        system_prompt=request.bootstrap.system_prompt,
+        pre_task_context=request.bootstrap.pre_task_context,
+    )
+    if not bootstrap_check.passed:
+        logger.warning("Bootstrap budget exceeded: %s", bootstrap_check.detail)
+        return make_worker_result(
+            request=request, task_id=task_id,
+            termination=Termination.PREFLIGHT_FAILED,
+            total_turns=0, total_tool_calls=0, start_time=start_time,
+            messages_tokens=0, tool_call_log=[],
+            error=bootstrap_check.detail,
+        )
+    logger.info("Bootstrap budget: %s", bootstrap_check.detail)
 
     # --- Setup ---
     allowed = bundle.permissions.allowed_tools
