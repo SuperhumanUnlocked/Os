@@ -1,10 +1,10 @@
 # Spark Runtime Profile Consolidation — Concept
 
-**Version:** v0.1
+**Version:** v0.2
 **Date:** 2026-03-20
 **Author:** Claude (synthesis), Mirko (decisions + testing)
 **Reviews:** ChatGPT (structural critique), Gemini (detail review)
-**Status:** ACTIVE — Wave 1 complete, Waves 2+3 pending
+**Status:** ACTIVE — Wave 1+2 complete, Wave 3 pending
 
 ---
 
@@ -189,7 +189,8 @@ Model Cards, NVIDIA Modelcards, community DGX Spark benchmarks.
 | Nemotron-Nano-30B | 128k stable | HF Discussion: 128k stable, >128k "beyond safe zone" |
 | Nemotron-Super-120B | 128k experimental | No official single-Spark runs. Model targets multi-GPU. |
 | GPT-OSS-20B | **65k validated** | Smoke test 2026-03-20: 65536 ✅ |
-| GPT-OSS-120B | 128k | Reddit: ~70 GB at 128k. Fits in 128 GB. |
+| GPT-OSS-120B (vLLM) | **16k max** | Smoke test 2026-03-20: 32768 ❌ OOM/zombie (pre-alloc KV-cache), 16384 ✅ (116GB) |
+| GPT-OSS-120B (TRT) | **32k safe** | Smoke test 2026-03-20: 32768 ✅ (78GB, dynamic KV-cache alloc) |
 | Phi-4-reasoning-plus | 32k (64k experimental) | MS Modelcard: 32k safe, 64k tested |
 
 ### 6.3 Key Insight
@@ -230,10 +231,10 @@ Source: `D:\Lab\Spike\SPIKE_REPORT.md`, Phase3_Strategic_Plan.md §5+§8.
 | Qwen3-14B-NVFP4 | ✅ created | ✅ created | ✅ created | ✅ hermes | 32768 | **Wave 1 done, smoke ✅** |
 | Qwen3-32B-FP4 | ✅ updated | ✅ updated | ✅ updated | ✅ hermes | 32768 | **Wave 1 done** |
 | GPT-OSS-20B | ✅ updated | ✅ updated | ✅ updated | ✅ openai | 32768 | **Wave 1 done** |
-| Llama-3.1-8B-FP4 | exists | exists | exists (32768) | ❌ | 8192→32768 pending | Wave 2 |
-| Llama-3.3-70B-FP4 | exists | exists | exists (32768) | ❌ | 4096→32768 pending | Wave 2 |
-| GPT-OSS-120B | exists | exists | exists (32768) | ❌ | 4096→32768 pending | Wave 2 |
-| Phi-4-reasoning-plus-FP4 | exists | exists | exists | ❌ | 8192→32768 pending | Wave 2 |
+| Llama-3.1-8B-FP4 | ✅ updated | ✅ updated | ✅ | ❌ | 32768 | **Wave 2 done, smoke ✅** |
+| Llama-3.3-70B-FP4 | ✅ updated | ✅ updated | ✅ | ❌ | 32768 | **Wave 2 done, smoke ✅** |
+| GPT-OSS-120B | ✅ updated | ✅ updated | ✅ | ❌ | **16384** (32k OOM) | **Wave 2 done, smoke ✅** |
+| Phi-4-reasoning-plus-FP4 | ✅ updated | ✅ updated | ✅ | ❌ | 32768 | **Wave 2 done, smoke ✅ (Garbage bekannt)** |
 | Llama-3.1-8B-FP8 | ❌ missing | ❌ | ❌ | ❌ | — | Wave 3 |
 | Phi-4-reasoning-plus-FP8 | ❌ missing | ❌ | ❌ | ❌ | — | Wave 3 |
 | Nemotron-Nano-BF16 | ❌ missing | ❌ | ❌ | experimental | — | Wave 3 |
@@ -244,12 +245,12 @@ Source: `D:\Lab\Spike\SPIKE_REPORT.md`, Phase3_Strategic_Plan.md §5+§8.
 
 | Model | Script | Spec | runtimes.yaml | max_seq_len | Status |
 |-------|--------|------|---------------|-------------|--------|
-| Qwen3-32B-FP4 | exists | exists | exists | 8192→32768 pending | Wave 2 |
-| Qwen3-30B-A3B-FP4 | exists | exists | exists | 8192→32768 pending | Wave 2 |
-| Phi-4-reasoning-FP4 | exists | exists | exists | 8192→32768 pending | Wave 2 |
-| Llama-3.3-70B-FP4 | exists | exists | exists | 8192→32768 pending | Wave 2 |
-| Llama-4-Scout-FP4 | exists | exists | — | 8192→32768 pending | Wave 2 |
-| GPT-OSS-120B | exists | exists | exists | 8192→32768 pending | Wave 2 |
+| Qwen3-32B-FP4 | ✅ updated | ✅ updated | ✅ | 32768 | **Wave 2 done, smoke ✅** |
+| Qwen3-30B-A3B-FP4 | ✅ updated | ✅ updated | ✅ | 32768 | **Wave 2 done, smoke ✅** (64GB VRAM) |
+| Phi-4-reasoning-FP4 | ✅ updated | ✅ updated | ✅ | 32768 | **Wave 2 done, smoke ✅** (38GB VRAM) |
+| Llama-3.3-70B-FP4 | ✅ updated | ✅ updated | ✅ | 32768 | **Wave 2 done, smoke ✅** (67GB VRAM) |
+| Llama-4-Scout-FP4 | ✅ updated | ✅ updated | ✅ | 32768 | **Wave 2 done, smoke ✅** (85GB VRAM) |
+| GPT-OSS-120B | ✅ updated | ✅ updated | ✅ | 32768 | **Wave 2 done, smoke ✅** (78GB VRAM, same as 16k) |
 | Qwen3-8B-FP4 | ❌ missing | ❌ | ❌ | — | Wave 3 |
 | Qwen3-8B-FP8 | ❌ missing | ❌ | ❌ | — | Wave 3 |
 | Qwen3-14B-FP4 | ❌ missing | ❌ | ❌ | — | Wave 3 |
@@ -313,24 +314,44 @@ curl → Qwen3-14B-NVFP4 with tool_choice=auto:
 | Qwen3-32B-FP4 | ✅ | ❌ OOM | ✅ | untested |
 | GPT-OSS-20B | ✅ | ✅ | ✅ | untested |
 
-### Wave 2: Chat Profiles + Conservative Context (next session)
+### Wave 2: Chat Profiles + Conservative Context ✅ COMPLETE (2026-03-20)
 
 **Scope:** Non-Worker vLLM profiles, all existing TRT profiles. Max-context to 32768.
 
-| Action | Script | Change | Requires Smoke Test |
-|--------|--------|--------|---------------------|
-| UPDATE | vllm_llama8b_start.sh | max 8192→32768, gpu-mem 0.70→0.85 | yes |
-| UPDATE | vllm_llama70b_start.sh | max 4096→32768 | yes |
-| UPDATE | vllm_gptoss120b_start.sh | max 4096→32768 | yes |
-| UPDATE | vllm_phi4_start.sh | max 8192→32768 | yes |
-| UPDATE | trt_qwen32b_start.sh | max 8192→32768, budget 0.15→0.25 | yes |
-| UPDATE | trt_qwen30b_start.sh | max 8192→32768, budget 0.15→0.25 | yes |
-| UPDATE | trt_phi4_start.sh | max 8192→32768 | yes |
-| UPDATE | trt_llama70b_start.sh | max 8192→32768, budget 0.15→0.25 | yes |
-| UPDATE | trt_llama4scout_start.sh | max 8192→32768 | yes (71GB model!) |
-| UPDATE | trt_gptoss120b_start.sh | max 8192→32768, budget 0.15→0.20 | yes |
+| Action | Script | Change | Smoke Test |
+|--------|--------|--------|------------|
+| UPDATE | vllm_llama8b_start.sh | max 8192→32768, gpu-mem 0.70→0.85 | ✅ Chat |
+| UPDATE | vllm_llama70b_start.sh | max 4096→32768 | ✅ Chat |
+| UPDATE | vllm_gptoss120b_start.sh | max 4096→**16384** (32k OOM/zombie!) | ✅ Chat at 16k |
+| UPDATE | vllm_phi4_start.sh | max 8192→32768, gpu-mem 0.70→0.85 | ✅ Chat (Garbage bekannt) |
+| UPDATE | trt_qwen32b_start.sh | max 8192→32768, budget 0.15→0.25 | ✅ Chat |
+| UPDATE | trt_qwen30b_start.sh | max 8192→32768, budget 0.15→0.25 | ✅ Chat (64GB) |
+| UPDATE | trt_phi4_start.sh | max 8192→32768 | ✅ Chat (38GB) |
+| UPDATE | trt_llama70b_start.sh | max 8192→32768, budget 0.15→0.25 | ✅ Chat (67GB) |
+| UPDATE | trt_llama4scout_start.sh | max 8192→32768 | ✅ Chat (85GB) |
+| UPDATE | trt_gptoss120b_start.sh | max 8192→32768, budget 0.15→0.20 | ✅ Chat (78GB, same as 16k) |
 | UPDATE | All corresponding Agent Specs | defaults + allowed values | — |
-| UPDATE | runtimes.yaml TRT entries | max_seq_len to 32768 | — |
+| UPDATE | runtimes.yaml entries | max_seq_len to 32768 (120B vLLM: 16384) | — |
+
+**Key Findings (Wave 2):**
+
+1. **vLLM GPT-OSS 120B + 32k = OOM/zombie.** Model weights (~110GB) + pre-allocated KV-cache
+   exceeds 128GB UMA. Caused Docker zombie container → Spark full hang → hard reboot required.
+   Reverted to 16384. At 16k: 116GB VRAM, functional.
+
+2. **TRT GPT-OSS 120B + 32k = works (78GB).** TRT uses dynamic KV-cache allocation via
+   `free_gpu_memory_fraction` (percentage of free VRAM after model load), not pre-allocation.
+   VRAM identical at 16k and 32k (78GB). `max_seq_len` is only an upper bound, not a reservation.
+
+3. **vLLM vs TRT memory model:**
+   - vLLM: Pre-allocates full KV-cache at startup → OOM happens at **start**, never during chat.
+   - TRT: Allocates KV-cache pool dynamically → OOM could happen **during** long chats (clean error).
+
+4. **Phi-4 vLLM:** Starts and responds at 32k, but output is garbage (known fp8 KV-cache bug).
+   TRT Phi-4 works correctly.
+
+5. **GPT-OSS 120B vLLM health timeout:** Model needs >10 min to start at 16k (116GB load).
+   Consider increasing `timeout_sec` from 600 to 900 in runtimes.yaml.
 
 ### Wave 3: New Profiles + Portfolio Expansion (later)
 
@@ -446,3 +467,36 @@ Key points adopted:
 |------|--------|-------------|
 | `workspace/master.md` | UPDATED | v1.21.0: Two Repos fix |
 | `Gepetto/EC/router/config/runtimes.yaml` | UPDATED | 2 new profiles, all max_seq_len 32768, GPT-OSS tools:true |
+
+### Wave 2 (2026-03-20)
+
+**Spark Repo (`D:\Lab\Spark`):**
+
+| File | Action | Key Changes |
+|------|--------|-------------|
+| `profiles/vllm_llama8b_start.sh` | UPDATED | max 8192→32768, gpu-mem 0.70→0.85 |
+| `profiles/vllm_llama70b_start.sh` | UPDATED | max 4096→32768 |
+| `profiles/vllm_gptoss120b_start.sh` | UPDATED | max 4096→16384 (32k OOM), gpu-mem 0.90 |
+| `profiles/vllm_phi4_start.sh` | UPDATED | max 8192→32768, gpu-mem 0.70→0.85 |
+| `profiles/trt_qwen32b_start.sh` | UPDATED | max 8192→32768, budget 0.15→0.25 |
+| `profiles/trt_qwen30b_start.sh` | UPDATED | max 8192→32768, budget 0.15→0.25 |
+| `profiles/trt_phi4_start.sh` | UPDATED | max 8192→32768 |
+| `profiles/trt_llama70b_start.sh` | UPDATED | max 8192→32768, budget 0.15→0.25 |
+| `profiles/trt_llama4scout_start.sh` | UPDATED | max 8192→32768 |
+| `profiles/trt_gptoss120b_start.sh` | UPDATED | max 8192→32768, budget 0.15→0.20 |
+| `agent/specs/vllm_llama8b.yaml` | UPDATED | default 32768, allowed [..32768] |
+| `agent/specs/vllm_llama70b.yaml` | UPDATED | default 32768, allowed [..32768] |
+| `agent/specs/vllm_gptoss120b.yaml` | UPDATED | default 16384, allowed [..16384] (32k OOM) |
+| `agent/specs/vllm_phi4.yaml` | UPDATED | default 32768, allowed [..32768] |
+| `agent/specs/trt_qwen32b.yaml` | UPDATED | default 32768/0.25, allowed [..32768] |
+| `agent/specs/trt_qwen30b.yaml` | UPDATED | default 32768/0.25, allowed [..32768] |
+| `agent/specs/trt_phi4.yaml` | UPDATED | default 32768, allowed [..32768] |
+| `agent/specs/trt_llama70b.yaml` | UPDATED | default 32768/0.25, allowed [..32768] |
+| `agent/specs/trt_llama4scout.yaml` | UPDATED | default 32768, allowed [..32768] |
+| `agent/specs/trt_gptoss120b.yaml` | UPDATED | default 32768/0.20, allowed [..32768] |
+
+**Main Repo (`D:\Lab`):**
+
+| File | Action | Key Changes |
+|------|--------|-------------|
+| `Gepetto/EC/router/config/runtimes.yaml` | UPDATED | All TRT max_seq_len→32768, vLLM Phi-4→32768, vLLM GPT-OSS 120B→16384 |
