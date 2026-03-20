@@ -76,13 +76,15 @@ Two strands, treated separately. **Strand 1 (System Inventory):** File scanner, 
 
 ### Active
 
-No active WP. Next: WP 3.2 (Bootstrap Knowledge).
+| WP | Title | Key Result |
+|----|-------|------------|
+| **3.2** | **Curated Worker Packs v1** | MK `worker_instructions.yaml` + M² delivery + 9 enriched tool descriptions + preflight guard rail. Pending smoke test. |
 
 ### Planned — Next
 
 | WP | Title | Content | Prerequisite |
 |----|-------|---------|-------------|
-| **3.2** | **Curated Worker Packs v1** | Real content for 3 bootstrap slots (system prompt, tool descriptions, pre-task context). Distilled from MK + codebase. | 3.3 done (needs running worker) |
+| **3.2** | **Curated Worker Packs v1** | Bootstrap instruction bundle in MK, M² delivers to S5. AD-3.10. | 3.3 done (needs running worker) |
 | **3.3a** | **UI Integration for Workers** | RuntimeLaunch: worker badges, status indicator. ChatHeavyView: route through `/execute`. Discovery polling. WorkerResult display. | 3.3 done (APIs exist) |
 | **3.3b** | **Worker Write Access** | Enable write tools. Approval via ConfirmationHub. Tool permissions: `access_write`, `access_append`. | 3.3a done (needs UI for approvals) |
 
@@ -129,6 +131,7 @@ No active WP. Next: WP 3.2 (Bootstrap Knowledge).
 | **AD-3.7: Worker Unavailable = Explicit Error** | No silent fallback to S2 chat. User must know worker was unavailable. | WP 3.3 v0.3 |
 | **AD-3.8: M² Thin Router MUST NOT List** | No task parsing, no tool-call inspection, no preflight logic, no semantic classification, no loop state, no S5 imports. | WP 3.3 v0.3 |
 | **AD-3.9: M² Startup Tolerance** | M² boots without S5. Reports `worker_unavailable` when S5 is down. Serves chat/discovery/governance independently. | WP 3.3 v0.3 |
+| **AD-3.10: Bootstrap Authority** | Bootstrap content authority lives in MK (`worker_instructions.yaml`). M² loads and delivers as separate top-level key in `/run` payload. S5 injects into LLM context. Bootstrap ≠ governance bundle. `governance_bundle.py` unchanged. | WP 3.2 v0.4 |
 
 ### 7.2 Operational Principles
 

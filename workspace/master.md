@@ -353,10 +353,10 @@ Bootstrap knowledge for S5 Worker Bee. Fill the three bootstrap slots defined in
 
 | Sub-WP | Scope | Status |
 |--------|-------|--------|
-| 3.2.1 | MK Content + M² Delivery (`worker_instructions.yaml`, M² loader, router) | ⬜ |
-| 3.2.2 | Tool Schema Enhancement (9 enriched descriptions) | ⬜ |
-| 3.2.3 | Preflight Guard Rail (bootstrap budget check) | ⬜ |
-| 3.2.4 | Integration + Docs + Smoke Test | ⬜ |
+| 3.2.1 | MK Content + M² Delivery (`worker_instructions.yaml`, M² loader, router) | ✅ |
+| 3.2.2 | Tool Schema Enhancement (9 enriched descriptions) | ✅ |
+| 3.2.3 | Preflight Guard Rail (bootstrap budget check) | ✅ |
+| 3.2.4 | Integration + Docs + Smoke Test | ⬜ pending smoke |
 
 **Key decisions:** AD-3.10 (Bootstrap Authority: MK owns, M² delivers, S5 injects). Bootstrap ≠ governance bundle (separate top-level keys in /run payload). `governance_bundle.py` unchanged.
 
