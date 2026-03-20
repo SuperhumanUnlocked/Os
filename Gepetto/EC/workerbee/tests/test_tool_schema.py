@@ -205,6 +205,51 @@ class TestHTTPEndpointLookup:
 
 
 # ============================================================================
+# WP 3.2.2: Enhanced Tool Descriptions
+# ============================================================================
+
+
+class TestEnhancedDescriptions:
+    """Verify WP 3.2 enriched tool descriptions."""
+
+    def test_all_9_tools_have_descriptions(self):
+        """All 9 canonical tools have non-empty descriptions."""
+        assert len(CANONICAL_TOOLS) == 9
+        for name, defn in CANONICAL_TOOLS.items():
+            assert len(defn["description"]) > 20, f"{name} description too short"
+
+    def test_read_tools_mention_workspace_root(self):
+        """Read tools reference workspace root for path clarity."""
+        workspace_tools = [
+            "access_list", "access_read_preview", "access_tree",
+            "access_search_content",
+        ]
+        for name in workspace_tools:
+            desc = CANONICAL_TOOLS[name]["description"]
+            assert "workspace root" in desc.lower(), (
+                f"{name} description should mention workspace root"
+            )
+
+    def test_write_tools_note_phase1_denied(self):
+        """Write tools explicitly note Phase 1 read-only status."""
+        for name in ["access_write", "access_append"]:
+            desc = CANONICAL_TOOLS[name]["description"]
+            assert "denied" in desc.lower() or "read-only" in desc.lower(), (
+                f"{name} should note Phase 1 denial"
+            )
+
+    def test_access_tree_mentions_start_here(self):
+        """access_tree description guides worker to use it first."""
+        desc = CANONICAL_TOOLS["access_tree"]["description"]
+        assert "start here" in desc.lower() or "first" in desc.lower()
+
+    def test_access_read_multi_mentions_max_files(self):
+        """access_read_multi states the 50-file limit."""
+        desc = CANONICAL_TOOLS["access_read_multi"]["description"]
+        assert "50" in desc
+
+
+# ============================================================================
 # ALL_TOOL_NAMES consistency
 # ============================================================================
 

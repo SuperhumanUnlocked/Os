@@ -55,7 +55,7 @@ from typing import Any
 
 CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
     "access_list": {
-        "description": "List directory contents for a relative workspace path.",
+        "description": "List directory contents. Paths relative to workspace root (e.g., 'Gepetto/EC/'). Returns names, types, sizes.",
         "parameters": {
             "path": {
                 "type": "string",
@@ -68,7 +68,7 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
     },
     "access_read_preview": {
-        "description": "Read the first N lines of a file for a quick preview. Default: 80 lines.",
+        "description": "Read first N lines of a file (default 80 — enough for header + imports). Paths relative to workspace root.",
         "parameters": {
             "path": {
                 "type": "string",
@@ -85,7 +85,7 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
     },
     "access_read_tail": {
-        "description": "Read the last N lines of a file. Default: 50 lines.",
+        "description": "Read last N lines of a file (default 50). Useful for log tails or file endings.",
         "parameters": {
             "path": {
                 "type": "string",
@@ -102,7 +102,7 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
     },
     "access_read_range": {
-        "description": "Read a specific line range from a file.",
+        "description": "Read line range from a file (1-based, inclusive). Use after preview to go deeper without re-reading header.",
         "parameters": {
             "path": {
                 "type": "string",
@@ -124,8 +124,8 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
     },
     "access_tree": {
         "description": (
-            "Recursive directory tree. Returns structured view of files and folders. "
-            "Set max_depth to limit traversal (default: 3, max: 10)."
+            "Recursive directory tree. Start here to understand structure before reading files. "
+            "Default depth: 3. Paths relative to workspace root."
         ),
         "parameters": {
             "path": {
@@ -144,8 +144,8 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
     },
     "access_search_content": {
         "description": (
-            "Search for text within files (grep-like). "
-            "Returns matching lines with context."
+            "Search text patterns across files (grep-like). Returns matching lines with context. "
+            "Use file_pattern to scope (e.g., '*.py'). Paths relative to workspace root."
         ),
         "parameters": {
             "query": {
@@ -172,8 +172,8 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
     },
     "access_read_multi": {
         "description": (
-            "Read first N lines of multiple files at once. "
-            "Efficient for reading several related files in one call."
+            "Read first N lines of multiple files in one call. "
+            "Efficient for comparing related files. Max 50 files."
         ),
         "parameters": {
             "paths": {
@@ -192,7 +192,7 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
     },
     "access_write": {
-        "description": "Create or overwrite a file. Write is always pending confirmation.",
+        "description": "Create or overwrite a file. ALWAYS pending confirmation. Currently denied for workers (Phase 1 read-only).",
         "parameters": {
             "path": {
                 "type": "string",
@@ -209,7 +209,7 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
     },
     "access_append": {
-        "description": "Append content to an existing file. Append is always pending confirmation.",
+        "description": "Append to existing file. ALWAYS pending confirmation. Currently denied for workers (Phase 1 read-only).",
         "parameters": {
             "path": {
                 "type": "string",
