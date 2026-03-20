@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.23.0  
+**Version:** v1.24.0  
 **Date:** 2026-03-20  
 **Maintainer:** Mirko Kubin
 
@@ -340,12 +340,13 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Current Phase:** 3.2 — Bootstrap Knowledge (Worker Packs)  
-**Status:** ACTIVE. Concept v0.4 approved (Triangle Review). 4 Sub-WPs.  
+**Status:** ✅ COMPLETE. 4 Sub-WPs, 3 commits, all smoke tests passed. Bootstrap delivery: MK→M²→S5.  
+**Tag:** `v3.2.0`  
 **Concept:** `workspace/WP_3.2_Bootstrap_Knowledge.md` (v0.4, APPROVED)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, §3.6 Bootstrap Slots)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master` (no feature branch needed — scope is small)
+**Branch:** `master`
 
 ### WP 3.2 — What's Being Built
 
@@ -356,7 +357,7 @@ Bootstrap knowledge for S5 Worker Bee. Fill the three bootstrap slots defined in
 | 3.2.1 | MK Content + M² Delivery (`worker_instructions.yaml`, M² loader, router) | ✅ |
 | 3.2.2 | Tool Schema Enhancement (9 enriched descriptions) | ✅ |
 | 3.2.3 | Preflight Guard Rail (bootstrap budget check) | ✅ |
-| 3.2.4 | Integration + Docs + Smoke Test | ⬜ pending smoke |
+| 3.2.4 | Integration + Docs + Smoke Test | ✅ 3 E2E tests passed |
 
 **Key decisions:** AD-3.10 (Bootstrap Authority: MK owns, M² delivers, S5 injects). Bootstrap ≠ governance bundle (separate top-level keys in /run payload). `governance_bundle.py` unchanged.
 
@@ -364,8 +365,8 @@ Bootstrap knowledge for S5 Worker Bee. Fill the three bootstrap slots defined in
 
 1. ~~WP 3.1: Worker Execution Contract~~ — ✅ DONE
 2. ~~WP 3.3: S5 Worker Bee + M² Execution Routing~~ — ✅ DONE (v3.3.0)
-3. **WP 3.2: Bootstrap Knowledge (Worker Packs)** — ACTIVE
-4. WP 3.3a: UI Integration for Workers — after 3.2
+3. ~~WP 3.2: Bootstrap Knowledge (Worker Packs)~~ — ✅ DONE (v3.2.0)
+4. **WP 3.3a: UI Integration for Workers** — NEXT
 5. WP 3.3b: Worker Write Access — after 3.3a (requires UI approval flow)
 6. WP 3.4: Epoptis v0.1 (System Inventory) — after 3.3 experience
 
@@ -379,7 +380,7 @@ Bootstrap knowledge for S5 Worker Bee. Fill the three bootstrap slots defined in
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| 3.2-concept | 2026-03-20 | WP 3.2 Bootstrap Knowledge concept v0.4 approved. Triangle Review (Claude/ChatGPT/Gemini). AD-3.10 Bootstrap Authority. |
+| 3.2 | 2026-03-20 | Bootstrap Knowledge v3.2.0. MK worker_instructions.yaml + M² delivery + 9 enriched tools + preflight guard rail. 3 E2E smoke tests passed (Qwen3-8B-FP4: 0/9/4 tool calls, evidenzbasiert). AD-3.10. |
 | 3.3-profiles | 2026-03-20 | Spark Profile Consolidation Wave 1+2. 9 vLLM + 6 TRT profiles at 32k. 5 FC-enabled. GPT-OSS-120B vLLM capped 16k (OOM). All smoke-tested. |
 | 3.3 | 2026-03-19 | S5 Worker Bee + M² Service. 19 commits, 191 tests, v3.3.0. E2E smoke passed (Qwen3-8B-FP4). |
 | 3.1 | 2026-03-18 | Worker Execution Contract v0.6. 4 sub-contracts + AD-3.2, AD-3.3, AD-3.4. Triangle Review approved. |

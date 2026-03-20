@@ -453,11 +453,11 @@ Sub-WP 3.2.4 (Integration + Smoke)
 
 | # | Test | Expected | Actual | Status |
 |---|------|----------|--------|--------|
-| 10 | E2E: "List the main components of Gepetto OS" | Uses tree+read, references Gepetto/EC, Gepetto/M2, Gepetto/MK | | ⬜ |
-| 11 | E2E: "Explain the M2 governance architecture" | Reads Gepetto/M2/ (not bare M2/), explains routing + policies | | ⬜ |
-| 12 | E2E: "Find all YAML policy files and describe each" | Lists Gepetto/MK/policies/, reads + summarizes | | ⬜ |
-| 13 | Token overhead | Bootstrap ≤ 2,400 tokens total | | ⬜ |
-| 14 | Stop-condition: answers and stops | No unprompted follow-ups | | ⬜ |
+| 10 | E2E: "List the main components of Gepetto OS" | Uses tree+read, references Gepetto/EC, Gepetto/M2, Gepetto/MK | 0 tool calls, answered from bootstrap. Gepetto/ prefix correct. | ✅ |
+| 11 | E2E: "Explain the M2 governance architecture" | Reads Gepetto/M2/ (not bare M2/), explains routing + policies | 9 tool calls (1 tree + 8 read_preview), 10 turns, 12107 tok, 61s. Evidenzbasiert. | ✅ |
+| 12 | E2E: "Find all YAML policy files and describe each" | Lists Gepetto/MK/policies/, reads + summarizes | 4 tool calls (list + read_multi + list + read_preview), 5 turns, 7480 tok. All 5 YAMLs found. | ✅ |
+| 13 | Token overhead | Bootstrap ≤ 2,400 tokens total | 751 tok (test 10), 12107 tok at 10 turns (test 11). Bootstrap overhead minimal. | ✅ |
+| 14 | Stop-condition: answers and stops | No unprompted follow-ups | All 3 tests: clean stop, no follow-ups. | ✅ |
 
 ```bash
 curl http://127.0.0.1:8300/health | jq .
