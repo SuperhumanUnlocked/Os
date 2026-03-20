@@ -73,7 +73,13 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .clients.s2_profiles_client import S2ProfilesClient
-from .flow.execution_router import check_s5_available, decide_route, forward_to_s5, forward_to_s2
+from .flow.execution_router import (
+    check_s5_available,
+    decide_route,
+    forward_to_s5,
+    forward_to_s2,
+    resolve_model_id_to_profile_key,
+)
 from .policy.governance_bundle import assemble_governance_bundle, has_worker_capability
 
 logging.basicConfig(
@@ -161,9 +167,10 @@ def _load_service_urls() -> tuple[str, str]:
 
 
 class ExecuteRequest(BaseModel):
-    """M2 /execute input — Phase 3 minimal test contract."""
+    """M2 /execute input — WP 3.3ax revised contract."""
     message: str
-    model_profile: str
+    model_id: str = ""              # Canonical: "nvidia/Qwen3-8B-FP4" or "qwen2.5:32b"
+    model_profile: str = ""         # DEPRECATED: MK internal key. Transition aid only.
     correlation_id: str = ""
 
 
@@ -235,21 +242,65 @@ async def health():
 @app.post("/execute")
 async def execute(req: ExecuteRequest):
     """
-    Unified execution entry point (AD-3.2).
+    Unified execution entry point (AD-3.2, WP 3.3ax).
 
-    Thin structural router: 3 lookups + 1 forward.
+    Thin structural router: resolve model_id → 3 lookups + 1 forward.
     Worker unavailable = explicit error, no silent S2 fallback (AD-3.7).
+
+    model_id is the canonical public identifier (WP 3.3ax D-5).
+    model_profile is deprecated and accepted only as transition aid.
     """
     import uuid as _uuid
     correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
 
+    # --- Resolve model identity ---
+    profile_key: str | None = None
+
+    if req.model_id:
+        # Canonical path: model_id → MK profile_key
+        profile_key = resolve_model_id_to_profile_key(
+            req.model_id, app.state.worker_models
+        )
+        if profile_key is None:
+            # model_id not in MK → no worker authorization → route to S2 chat
+            # This is deterministic routing, NOT a silent fallback (§3.9)
+            logger.info(
+                "POST /execute — model_id=%s not in MK, routing to S2 chat (corr=%s)",
+                req.model_id, correlation_id,
+            )
+            result = forward_to_s2(
+                s2_base_url=app.state.s2_base_url,
+                message=req.message,
+                model_profile=req.model_id,
+                correlation_id=correlation_id,
+            )
+            return JSONResponse(content=result)
+    elif req.model_profile:
+        # DEPRECATED transition path: direct MK key
+        logger.warning(
+            "POST /execute — model_profile is DEPRECATED, use model_id instead "
+            "(profile=%s, corr=%s)",
+            req.model_profile, correlation_id,
+        )
+        profile_key = req.model_profile
+    else:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": "missing_model_identity",
+                "reason": "Either model_id or model_profile must be provided.",
+                "correlation_id": correlation_id,
+            },
+        )
+
     logger.info(
-        "POST /execute — profile=%s corr=%s msg=%s",
-        req.model_profile, correlation_id, req.message[:80],
+        "POST /execute — model_id=%s profile_key=%s corr=%s msg=%s",
+        req.model_id or "(none)", profile_key, correlation_id, req.message[:80],
     )
 
+    # --- Route via MK profile_key (existing logic) ---
     decision = decide_route(
-        profile_key=req.model_profile,
+        profile_key=profile_key,
         worker_models=app.state.worker_models,
         worker_policy=app.state.worker_policy,
         s5_base_url=app.state.s5_base_url,
@@ -259,7 +310,7 @@ async def execute(req: ExecuteRequest):
         result = forward_to_s5(
             s5_base_url=app.state.s5_base_url,
             task=req.message,
-            profile_key=req.model_profile,
+            profile_key=profile_key,
             correlation_id=correlation_id,
             bundle=decision.bundle,
             worker_instructions=getattr(app.state, "worker_instructions", None),
@@ -270,7 +321,7 @@ async def execute(req: ExecuteRequest):
         result = forward_to_s2(
             s2_base_url=app.state.s2_base_url,
             message=req.message,
-            model_profile=req.model_profile,
+            model_profile=profile_key,
             correlation_id=correlation_id,
         )
         return JSONResponse(content=result)
