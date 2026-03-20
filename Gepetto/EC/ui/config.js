@@ -16,6 +16,9 @@ window.GEPETTO_CONFIG = {
     },
     access: {
       baseUrl: "/access"
+    },
+    m2: {
+      baseUrl: "/m2"
     }
   }
 };
