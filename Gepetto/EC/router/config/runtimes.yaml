@@ -77,7 +77,7 @@ runtimes:
       timeout_sec: 600  # 10 Minuten hard timeout für große Modelle (vLLM Cold Start)
     
     # =========================================================================
-    # PROFILES (7 vLLM + 4 TensorRT = 11 total)
+    # PROFILES (9 vLLM + 4 TensorRT = 13 total)
     # =========================================================================
     profiles:
     
@@ -93,7 +93,47 @@ runtimes:
         container_name: "vllm_qwen8b"
         start_script: "vllm_qwen8b_start.sh"
         stop_script: "vllm_stop.sh"
-        max_seq_len: 16384
+        max_seq_len: 32768
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: true
+          json_mode: true
+
+      - id: "vllm-qwen8b-fp8"
+        runtime: vllm
+        display: "vLLM | Qwen3 8B | FP8"
+        model_name: "nvidia/Qwen3-8B-FP8"
+        endpoint: "http://127.0.0.1:8001"
+        health_url: "http://127.0.0.1:8001/v1/models"
+        container_name: "vllm_qwen8b_fp8"
+        start_script: "vllm_qwen8b_fp8_start.sh"
+        stop_script: "vllm_stop.sh"
+        max_seq_len: 32768
+        warmup:
+          prompt: "Hi"
+          max_tokens: 8
+          timeout_sec: 30
+        capabilities:
+          openai_chat: true
+          openai_models: true
+          tools: true
+          json_mode: true
+
+      - id: "vllm-qwen14b-fp4"
+        runtime: vllm
+        display: "vLLM | Qwen3 14B | FP4"
+        model_name: "nvidia/Qwen3-14B-NVFP4"
+        endpoint: "http://127.0.0.1:8001"
+        health_url: "http://127.0.0.1:8001/v1/models"
+        container_name: "vllm_qwen14b"
+        start_script: "vllm_qwen14b_start.sh"
+        stop_script: "vllm_stop.sh"
+        max_seq_len: 32768
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -113,7 +153,7 @@ runtimes:
         container_name: "vllm_llama8b"
         start_script: "vllm_llama8b_start.sh"
         stop_script: "vllm_stop.sh"
-        max_seq_len: 16384
+        max_seq_len: 32768
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -134,7 +174,7 @@ runtimes:
         container_name: "vllm_qwen32b"
         start_script: "vllm_qwen32b_start.sh"
         stop_script: "vllm_stop.sh"
-        max_seq_len: 8192
+        max_seq_len: 32768
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -175,7 +215,7 @@ runtimes:
         container_name: "vllm_gptoss20b"
         start_script: "vllm_gptoss20b_start.sh"
         stop_script: "vllm_stop.sh"
-        max_seq_len: 8192
+        max_seq_len: 32768
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -183,8 +223,8 @@ runtimes:
         capabilities:
           openai_chat: true
           openai_models: true
-          tools: false
-          json_mode: false
+          tools: true
+          json_mode: true
 
       # --- Architects (70B+) ---
       - id: "vllm-llama70b-fp4"
@@ -196,7 +236,7 @@ runtimes:
         container_name: "vllm_llama70b"
         start_script: "vllm_llama70b_start.sh"
         stop_script: "vllm_stop.sh"
-        max_seq_len: 8192
+        max_seq_len: 32768
         warmup:
           prompt: "Hi"
           max_tokens: 8
@@ -216,7 +256,7 @@ runtimes:
         container_name: "vllm_gptoss120b"
         start_script: "vllm_gptoss120b_start.sh"
         stop_script: "vllm_stop.sh"
-        max_seq_len: 8192
+        max_seq_len: 32768
         warmup:
           prompt: "Hi"
           max_tokens: 8

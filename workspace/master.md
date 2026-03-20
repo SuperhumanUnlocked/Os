@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.20.0  
-**Date:** 2026-03-19  
+**Version:** v1.21.0  
+**Date:** 2026-03-20  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -84,8 +84,7 @@ Claude NEVER uses web_search/web_fetch for exploratory research, competitive ana
 
 | Repo | Branch Policy | Merge Trigger |
 |------|--------------|---------------|
-| Architecture (`D:\Lab`) | `feature/*` → `master` | WP complete + tests pass |
-| Gepetto (`D:\Lab\Gepetto`) | `feature/*` → `master` | Phase complete + smoke tests |
+| Main (`D:\Lab`) | `feature/*` → `master` | WP complete + tests pass |
 | Spark (`D:\Lab\Spark`) | Direct to `main` (config), `feature/*` (major) | Deploy + verify |
 
 **Branch Rule:** Complex sub-projects MUST open a feature branch. If multiple repos are affected, open a branch in each affected repo.
@@ -114,15 +113,14 @@ Claude NEVER uses web_search/web_fetch for exploratory research, competitive ana
 
 ## 3. Repo Map & Golden Paths
 
-### Three Repositories
+### Two Repositories
 
 | Repo | Local Path | Remote | Branch | Content |
 |------|-----------|--------|--------|---------|
-| Architecture | `D:\Lab` | `origin/master` | `master` | Design docs, specs, Workspace/ |
-| Gepetto (Windows Dev) | `D:\Lab\Gepetto` | own repo | `master` | EC (file_service, router, ui, caddy), M2, MK, config |
+| Main | `D:\Lab` | `origin/master` | `master` | Design docs, specs (`Workspace/`), Gepetto application code (`Gepetto/`: EC, M2, MK, config) |
 | Spark (Deployment) | `D:\Lab\Spark` | `gepetto-spark` | `main` | Agent, Ollama configs, shell scripts, profiles |
 
-**Note:** Spark is a sibling repo (`D:\Lab\Spark`), not a subfolder.
+**Note:** `D:\Lab\Gepetto` is a subdirectory in the Main repo, NOT a separate repository. Spark is a sibling repo (`D:\Lab\Spark`).
 
 ### Key Directories
 
@@ -235,10 +233,10 @@ sudo systemctl status spark-agent
 curl http://127.0.0.1:8000/api/models | jq .
 ```
 
-### Golden Path: Gepetto Repo (Windows Dev)
+### Golden Path: Main Repo (Gepetto Code + Workspace)
 
 ```powershell
-cd D:\Lab\Gepetto
+cd D:\Lab
 git add <files>
 git commit --no-verify -m "type(scope): description"
 git push origin master   # or feature branch
