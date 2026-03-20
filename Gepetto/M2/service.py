@@ -120,6 +120,17 @@ def load_worker_policy(policies_dir: Path | None = None) -> dict:
     return raw.get("worker_policy", {})
 
 
+def load_worker_instructions(policies_dir: Path | None = None) -> dict:
+    """Load worker_instructions.yaml — approved worker instruction bundle (AD-3.10)."""
+    path = (policies_dir or MK_POLICIES_DIR) / "worker_instructions.yaml"
+    if not path.exists():
+        logger.warning("worker_instructions.yaml not found: %s", path)
+        return {}
+    with open(path, encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    return raw.get("worker_instructions", {})
+
+
 def _load_service_urls() -> tuple[str, str]:
     """Load S5 and S2 URLs from runtime.json if available."""
     s5_url = DEFAULT_S5_URL
@@ -166,11 +177,22 @@ async def lifespan(app: FastAPI):
     # Load MK policies (M2 reads, MK owns)
     app.state.worker_models = load_worker_models()
     app.state.worker_policy = load_worker_policy()
+    app.state.worker_instructions = load_worker_instructions()
     logger.info(
         "Loaded %d worker models: %s",
         len(app.state.worker_models),
         sorted(app.state.worker_models.keys()),
     )
+    if app.state.worker_instructions:
+        ver = app.state.worker_instructions.get("version", "unknown")
+        prompt_len = len(app.state.worker_instructions.get("system_prompt", ""))
+        overview_len = len(app.state.worker_instructions.get("codebase_overview", ""))
+        logger.info(
+            "Worker instructions v%s loaded (prompt=%d chars, overview=%d chars)",
+            ver, prompt_len, overview_len,
+        )
+    else:
+        logger.warning("No worker instructions loaded — S5 will use defaults")
 
     # Service URLs
     s5_url, s2_url = _load_service_urls()
@@ -236,6 +258,7 @@ async def execute(req: ExecuteRequest):
             profile_key=req.model_profile,
             correlation_id=correlation_id,
             bundle=decision.bundle,
+            worker_instructions=getattr(app.state, "worker_instructions", None),
         )
         return JSONResponse(content=result)
 

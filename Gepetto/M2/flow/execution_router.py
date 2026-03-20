@@ -160,18 +160,30 @@ def forward_to_s5(
     profile_key: str,
     correlation_id: str,
     bundle: dict,
+    worker_instructions: dict | None = None,
 ) -> dict[str, Any]:
     """
-    Forward task to S5 /run with governance bundle inline (AD-3.6).
+    Forward task to S5 /run with governance bundle inline (AD-3.6)
+    and bootstrap from worker instructions (AD-3.10).
+
+    Bootstrap is a separate top-level key — not part of governance_bundle.
+    governance_bundle = what's allowed. bootstrap = how to orient.
 
     Returns the S5 response dict (WorkerResult) or an error dict.
     """
-    payload = {
+    payload: dict[str, Any] = {
         "task": task,
         "model_profile": profile_key,
         "correlation_id": correlation_id,
         "governance_bundle": bundle,
     }
+
+    # AD-3.10: Bootstrap from MK worker_instructions, separate from governance
+    if worker_instructions:
+        payload["bootstrap"] = {
+            "system_prompt": worker_instructions.get("system_prompt"),
+            "pre_task_context": worker_instructions.get("codebase_overview"),
+        }
 
     try:
         resp = httpx.post(

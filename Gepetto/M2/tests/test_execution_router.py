@@ -97,10 +97,18 @@ def _execute_payload(profile: str = "qwen3_8b_fp4") -> dict:
     }
 
 
+WORKER_INSTRUCTIONS = {
+    "version": "1.0.0",
+    "system_prompt": "You are a Gepetto Worker Bee — test prompt.",
+    "codebase_overview": "Gepetto OS — test overview.",
+}
+
+
 @pytest.fixture
 def client():
     app.state.worker_models = WORKER_MODELS
     app.state.worker_policy = WORKER_POLICY
+    app.state.worker_instructions = WORKER_INSTRUCTIONS
     app.state.s5_base_url = "http://127.0.0.1:8300"
     app.state.s2_base_url = "http://127.0.0.1:8000"
     app.state.execution_profiles = {}
@@ -234,6 +242,103 @@ class TestExecuteWorkerUnavailable:
         data = resp.json()
         assert data["error"] == "execution_routing_failed"
         assert "worker_unavailable" in data["reason"]
+
+
+# ============================================================================
+# AD-3.10: Worker Instructions Loading
+# ============================================================================
+
+
+class TestWorkerInstructionsLoading:
+    """Test that M2 loads worker_instructions.yaml correctly."""
+
+    def test_load_valid_instructions(self, tmp_path):
+        """#1: M2 loads worker_instructions.yaml at startup."""
+        from Gepetto.M2.service import load_worker_instructions
+        yaml_content = (
+            "worker_instructions:\n"
+            "  version: \"1.0.0\"\n"
+            "  system_prompt: |\n"
+            "    Test prompt.\n"
+            "  codebase_overview: |\n"
+            "    Test overview.\n"
+        )
+        (tmp_path / "worker_instructions.yaml").write_text(yaml_content, encoding="utf-8")
+        result = load_worker_instructions(tmp_path)
+        assert result["version"] == "1.0.0"
+        assert "Test prompt" in result["system_prompt"]
+        assert "Test overview" in result["codebase_overview"]
+
+    def test_load_missing_file_returns_empty(self, tmp_path):
+        """#2: M2 handles missing YAML gracefully."""
+        from Gepetto.M2.service import load_worker_instructions
+        result = load_worker_instructions(tmp_path)
+        assert result == {}
+
+
+# ============================================================================
+# AD-3.10: Bootstrap separate from governance in /run payload
+# ============================================================================
+
+
+class TestBootstrapInForward:
+    """Test that forward_to_s5 sends bootstrap as separate top-level key."""
+
+    def test_forward_includes_bootstrap(self):
+        """#3: forward_to_s5 sends bootstrap separate from governance_bundle."""
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"termination": "final_answer"}
+
+        with patch("Gepetto.M2.flow.execution_router.httpx.post", return_value=mock_resp) as mock_post:
+            forward_to_s5(
+                s5_base_url="http://s5",
+                task="test",
+                profile_key="qwen3_8b_fp4",
+                correlation_id="corr-1",
+                bundle={"profile": {}, "permissions": {}, "limits": {}},
+                worker_instructions=WORKER_INSTRUCTIONS,
+            )
+            call_args = mock_post.call_args
+            payload = call_args.kwargs.get("json") or call_args[1].get("json")
+            # Bootstrap is top-level, separate from governance_bundle
+            assert "bootstrap" in payload
+            assert "governance_bundle" in payload
+            assert "bootstrap" not in payload["governance_bundle"]
+            assert payload["bootstrap"]["system_prompt"] == WORKER_INSTRUCTIONS["system_prompt"]
+            assert payload["bootstrap"]["pre_task_context"] == WORKER_INSTRUCTIONS["codebase_overview"]
+
+    def test_forward_without_instructions_has_no_bootstrap(self):
+        """#5: forward_to_s5 without instructions omits bootstrap key."""
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"termination": "final_answer"}
+
+        with patch("Gepetto.M2.flow.execution_router.httpx.post", return_value=mock_resp) as mock_post:
+            forward_to_s5(
+                s5_base_url="http://s5",
+                task="test",
+                profile_key="qwen3_8b_fp4",
+                correlation_id="corr-1",
+                bundle={"profile": {}, "permissions": {}, "limits": {}},
+                worker_instructions=None,
+            )
+            call_args = mock_post.call_args
+            payload = call_args.kwargs.get("json") or call_args[1].get("json")
+            assert "bootstrap" not in payload
+
+    def test_governance_bundle_has_no_bootstrap_fields(self):
+        """#9: governance_bundle.py unchanged — no bootstrap fields."""
+        from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle
+        bundle = assemble_governance_bundle(
+            "qwen3_8b_fp4", WORKER_MODELS, WORKER_POLICY
+        )
+        assert bundle is not None
+        assert "bootstrap" not in bundle
+        assert "system_prompt" not in bundle
+        assert "codebase_overview" not in bundle
+        # Only governance keys
+        assert set(bundle.keys()) == {"profile", "permissions", "limits"}
 
 
 # ============================================================================
