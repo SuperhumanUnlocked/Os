@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.22.0  
+**Version:** v1.23.0  
 **Date:** 2026-03-20  
 **Maintainer:** Mirko Kubin
 
@@ -339,36 +339,34 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 3.3 — S5 Worker Bee Implementation  
-**Status:** ✅ COMPLETE. 19 commits, 191 new tests, 506 total green. Smoke test passed (E2E: M2→S5→vLLM Qwen3-8B-FP4→S1, 3 turns, 2 tool calls, final_answer).  
-**Tag:** `v3.3.0`  
-**Concept:** `workspace/WP_3.3_WorkerBee_Implementation.md` (v0.3)  
-**Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, APPROVED)  
+**Current Phase:** 3.2 — Bootstrap Knowledge (Worker Packs)  
+**Status:** ACTIVE. Concept v0.4 approved (Triangle Review). 4 Sub-WPs.  
+**Concept:** `workspace/WP_3.2_Bootstrap_Knowledge.md` (v0.4, APPROVED)  
+**Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, §3.6 Bootstrap Slots)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `feature/wp-3.3-workerbee` (tagged v3.3.0, merge pending)
+**Branch:** `master` (no feature branch needed — scope is small)
 
-### WP 3.3 — What's Being Built
+### WP 3.2 — What's Being Built
 
-S5 Worker Bee (`EC/workerbee/`, Port 8300) + M² HTTP Service (Port 8200). Two new independent HTTP services. 5 sub-WPs, ~2400 lines, 19 commits.
+Bootstrap knowledge for S5 Worker Bee. Fill the three bootstrap slots defined in WP 3.1 §3.6 with real content. MK owns content, M² delivers, S5 injects. ~275 lines across 12 files.
 
 | Sub-WP | Scope | Status |
 |--------|-------|--------|
-| 3.3.1 | Scaffold + Data Contracts (tool schema, result envelope, errors) | ✅ 43 tests |
-| 3.3.2 | Worker Internals (stagnation, profiles, preflight, loop) | ✅ 76 tests |
-| 3.3.3 | S5 HTTP Service (FastAPI, Port 8300) | ✅ 11 tests |
-| 3.3.4 | MK Policies + M² Service (Port 8200, /execute, discovery, audit) | ✅ 41 tests |
-| 3.3.5 | Infrastructure + Integration (Caddy, start script, config, E2E tests) | ✅ 20 integ tests, smoke passed |
+| 3.2.1 | MK Content + M² Delivery (`worker_instructions.yaml`, M² loader, router) | ⬜ |
+| 3.2.2 | Tool Schema Enhancement (9 enriched descriptions) | ⬜ |
+| 3.2.3 | Preflight Guard Rail (bootstrap budget check) | ⬜ |
+| 3.2.4 | Integration + Docs + Smoke Test | ⬜ |
 
-**Key decisions (AD-3.5 through AD-3.9):** M² and S5 are separate HTTP services (physical boundary). M² passes governance bundle inline to S5 (no callback). Worker unavailable = explicit error (no silent S2 fallback). M² thin router MUST NOT list enforced. M² starts without S5 (degraded mode).
+**Key decisions:** AD-3.10 (Bootstrap Authority: MK owns, M² delivers, S5 injects). Bootstrap ≠ governance bundle (separate top-level keys in /run payload). `governance_bundle.py` unchanged.
 
 ### Next Strategic Sequence
 
 1. ~~WP 3.1: Worker Execution Contract~~ — ✅ DONE
 2. ~~WP 3.3: S5 Worker Bee + M² Execution Routing~~ — ✅ DONE (v3.3.0)
-3. **WP 3.2: Bootstrap Knowledge (Worker Packs)** — NEXT
-4. WP 3.3a: UI Integration for Workers — after 3.3
-5. WP 3.3b: Worker Write Access — after 3.3a
+3. **WP 3.2: Bootstrap Knowledge (Worker Packs)** — ACTIVE
+4. WP 3.3a: UI Integration for Workers — after 3.2
+5. WP 3.3b: Worker Write Access — after 3.3a (requires UI approval flow)
 6. WP 3.4: Epoptis v0.1 (System Inventory) — after 3.3 experience
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
@@ -381,6 +379,7 @@ S5 Worker Bee (`EC/workerbee/`, Port 8300) + M² HTTP Service (Port 8200). Two n
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| 3.2-concept | 2026-03-20 | WP 3.2 Bootstrap Knowledge concept v0.4 approved. Triangle Review (Claude/ChatGPT/Gemini). AD-3.10 Bootstrap Authority. |
 | 3.3-profiles | 2026-03-20 | Spark Profile Consolidation Wave 1+2. 9 vLLM + 6 TRT profiles at 32k. 5 FC-enabled. GPT-OSS-120B vLLM capped 16k (OOM). All smoke-tested. |
 | 3.3 | 2026-03-19 | S5 Worker Bee + M² Service. 19 commits, 191 tests, v3.3.0. E2E smoke passed (Qwen3-8B-FP4). |
 | 3.1 | 2026-03-18 | Worker Execution Contract v0.6. 4 sub-contracts + AD-3.2, AD-3.3, AD-3.4. Triangle Review approved. |
