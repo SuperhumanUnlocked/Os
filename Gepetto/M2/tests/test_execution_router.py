@@ -49,6 +49,7 @@ from Gepetto.M2.flow.execution_router import (
     check_s5_available,
     decide_route,
     forward_to_s5,
+    resolve_model_id_to_profile_key,
 )
 from Gepetto.M2.service import app
 
@@ -90,9 +91,19 @@ WORKER_POLICY = {
 
 
 def _execute_payload(profile: str = "qwen3_8b_fp4") -> dict:
+    """Legacy payload with model_profile (deprecated)."""
     return {
         "message": "Read M2 and explain",
         "model_profile": profile,
+        "correlation_id": "corr-test-exec",
+    }
+
+
+def _execute_payload_model_id(model_id: str = "nvidia/Qwen3-8B-FP4") -> dict:
+    """New payload with canonical model_id."""
+    return {
+        "message": "Read M2 and explain",
+        "model_id": model_id,
         "correlation_id": "corr-test-exec",
     }
 
@@ -112,6 +123,7 @@ def client():
     app.state.s5_base_url = "http://127.0.0.1:8300"
     app.state.s2_base_url = "http://127.0.0.1:8000"
     app.state.execution_profiles = {}
+    app.state.s2_client = MagicMock()  # WP 3.3ax: needed for /api/profiles
     return TestClient(app)
 
 
@@ -339,6 +351,135 @@ class TestBootstrapInForward:
         assert "codebase_overview" not in bundle
         # Only governance keys
         assert set(bundle.keys()) == {"profile", "permissions", "limits"}
+
+
+# ============================================================================
+# WP 3.3ax: model_id resolution
+# ============================================================================
+
+
+class TestResolveModelId:
+    """Test model_id → MK profile_key resolution."""
+
+    def test_resolve_existing_model_id(self):
+        key = resolve_model_id_to_profile_key("nvidia/Qwen3-8B-FP4", WORKER_MODELS)
+        assert key == "qwen3_8b_fp4"
+
+    def test_resolve_ollama_model_id(self):
+        key = resolve_model_id_to_profile_key("qwen2.5:32b", WORKER_MODELS)
+        assert key == "qwen2_5_32b_ollama"
+
+    def test_resolve_unknown_returns_none(self):
+        key = resolve_model_id_to_profile_key("nvidia/Nonexistent", WORKER_MODELS)
+        assert key is None
+
+    def test_resolve_empty_returns_none(self):
+        key = resolve_model_id_to_profile_key("", WORKER_MODELS)
+        assert key is None
+
+
+# ============================================================================
+# WP 3.3ax: /execute with model_id
+# ============================================================================
+
+
+class TestExecuteWithModelId:
+    """Test /execute endpoint with canonical model_id."""
+
+    @patch("Gepetto.M2.service.forward_to_s5")
+    @patch("Gepetto.M2.service.decide_route")
+    def test_model_id_worker_routes_to_s5(self, mock_decide, mock_fwd, client):
+        """model_id for worker-capable model → S5."""
+        mock_decide.return_value = RoutingDecision(
+            target="s5", reason="worker", bundle={"profile": {}, "permissions": {}, "limits": {}}
+        )
+        mock_fwd.return_value = {"termination": "final_answer", "final_answer": "done"}
+
+        resp = client.post("/execute", json=_execute_payload_model_id("nvidia/Qwen3-8B-FP4"))
+        assert resp.status_code == 200
+        assert resp.json()["termination"] == "final_answer"
+
+    @patch("Gepetto.M2.service.forward_to_s2")
+    def test_model_id_not_in_mk_routes_to_s2(self, mock_fwd, client):
+        """model_id not in MK → no worker authorization → S2 chat."""
+        mock_fwd.return_value = {"content": "Hello from S2"}
+
+        resp = client.post("/execute", json=_execute_payload_model_id("nvidia/Qwen3-32B-FP4"))
+        assert resp.status_code == 200
+        mock_fwd.assert_called_once()
+
+    @patch("Gepetto.M2.service.forward_to_s2")
+    @patch("Gepetto.M2.service.decide_route")
+    def test_model_id_chat_only_routes_to_s2(self, mock_decide, mock_fwd, client):
+        """model_id for chat-only MK model → S2 via decide_route."""
+        mock_decide.return_value = RoutingDecision(target="s2", reason="chat-only", bundle=None)
+        mock_fwd.return_value = {"content": "Hello"}
+
+        resp = client.post("/execute", json=_execute_payload_model_id("qwen2.5:32b"))
+        assert resp.status_code == 200
+
+    def test_neither_model_id_nor_profile_returns_400(self, client):
+        """No model identity → 400 error."""
+        resp = client.post("/execute", json={"message": "test"})
+        assert resp.status_code == 400
+        assert resp.json()["error"] == "missing_model_identity"
+
+    @patch("Gepetto.M2.service.forward_to_s5")
+    @patch("Gepetto.M2.service.decide_route")
+    def test_model_id_takes_priority_over_model_profile(self, mock_decide, mock_fwd, client):
+        """When both provided, model_id wins."""
+        mock_decide.return_value = RoutingDecision(
+            target="s5", reason="worker", bundle={"profile": {}, "permissions": {}, "limits": {}}
+        )
+        mock_fwd.return_value = {"termination": "final_answer"}
+
+        payload = {
+            "message": "test",
+            "model_id": "nvidia/Qwen3-8B-FP4",
+            "model_profile": "some_old_key",  # should be ignored
+        }
+        resp = client.post("/execute", json=payload)
+        assert resp.status_code == 200
+        # decide_route should be called with resolved key, not "some_old_key"
+        mock_decide.assert_called_once()
+        call_kwargs = mock_decide.call_args
+        assert call_kwargs.kwargs.get("profile_key") == "qwen3_8b_fp4" or \
+               call_kwargs[1].get("profile_key") == "qwen3_8b_fp4" or \
+               (len(call_kwargs[0]) > 0 and call_kwargs[0][0] == "qwen3_8b_fp4")
+
+    @patch("Gepetto.M2.service.forward_to_s5")
+    @patch("Gepetto.M2.service.decide_route")
+    def test_deprecated_model_profile_still_works(self, mock_decide, mock_fwd, client):
+        """Legacy model_profile is still accepted (backward compat)."""
+        mock_decide.return_value = RoutingDecision(
+            target="s5", reason="worker", bundle={"profile": {}, "permissions": {}, "limits": {}}
+        )
+        mock_fwd.return_value = {"termination": "final_answer"}
+
+        resp = client.post("/execute", json=_execute_payload("qwen3_8b_fp4"))
+        assert resp.status_code == 200
+
+
+# ============================================================================
+# WP 3.3ax: AD-3.7 with model_id
+# ============================================================================
+
+
+class TestExecuteModelIdAD37:
+    """AD-3.7: worker-authorized + S5 down = hard error, even with model_id."""
+
+    @patch("Gepetto.M2.service.decide_route")
+    def test_worker_authorized_s5_down_is_error(self, mock_decide, client):
+        """model_id resolves to worker-capable, but S5 is down → error."""
+        mock_decide.return_value = RoutingDecision(
+            target="error",
+            reason="worker_unavailable: S5 service not reachable",
+            bundle=None,
+        )
+
+        resp = client.post("/execute", json=_execute_payload_model_id("nvidia/Qwen3-8B-FP4"))
+        assert resp.status_code == 503
+        assert "worker_unavailable" in resp.json()["reason"]
 
 
 # ============================================================================
