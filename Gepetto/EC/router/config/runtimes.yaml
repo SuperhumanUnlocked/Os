@@ -71,11 +71,11 @@ runtimes:
     
     # Default health check settings
     # Backoff: schnell am Anfang (Container-Start erkennen), entspannt später (Model-Load)
-    # 60 attempts, total polling ~10 Minuten, Hard Timeout 10 Minuten
+    # 60 attempts, total sleep ~10 min, real wall-clock ~12 min (SSH alive-guard overhead)
     # Extended from 48→60 in WP 3.3bx1: Nemotron + GPT-OSS need >8 min cold start
     health_defaults:
       backoff_sec: [1, 1, 2, 2, 3, 3, 5, 5, 5, 5, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]
-      timeout_sec: 600  # 10 Minuten hard timeout für große Modelle (vLLM Cold Start)
+      timeout_sec: 900  # 15 Minuten hard timeout (WP 3.3bx1: Nemotron + GPT-OSS need >10 min with SSH overhead)
     
     # =========================================================================
     # PROFILES (9 vLLM + 4 TensorRT = 13 total)
