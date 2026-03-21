@@ -38,9 +38,27 @@ MK needs two stores long-term: **Synthesis Ledger** (what was decided, append-on
 
 ---
 
-## 4. Epoptis Disposition
+## 4. Epoptis Disposition + S0 Service Registry
 
 Two strands, treated separately. **Strand 1 (System Inventory):** File scanner, component registry, dependency facts, minimal query API — Phase 3.5. **Strand 2 (Nervous System Loop):** Signal/event stream, telemetry — Phase 3.9+. Both are rewrites against current architecture; old concepts remain as reference only.
+
+**⚠️ Scope Correction (2026-03-21, WP 3.3bx1a analysis):**
+
+The Runtime Registry (model endpoints, capabilities, mutable service state) was previously scoped under Epoptis (WP 3.3ax §3.8, D-7). Analysis during WP 3.3bx1a revealed a **domain mismatch:**
+
+- **Epoptis** = passive observer. Target Architecture: *"Observe, correlate, alert. Never block, approve, redirect."* Store: *append-only, immutable.*
+- **Service/Runtime Registry** = mutable, operativ, actively written by Agents and read by M²/UI. This is **infrastructure**, not observation.
+
+**Pending architectural decision (requires Triangle Review before WP 3.4):**
+
+| Option | Description |
+|--------|-------------|
+| **S0 Service Registry** | New EC Infrastructure service. Agents push model state. M² and UI read S0. Eliminates 5-file YAML sync (Spark script, Agent spec, S2 runtimes, MK governance, S5 execution). Epoptis stays pure observer. |
+| Epoptis with Registry | Keep original plan. Accept domain boundary violation. Simpler short-term, architecturally impure. |
+
+**Recommendation:** S0 as separate EC service. Aligns with Target Architecture: EC *"Operational state per service (as needed)"*. Epoptis observes S0, does not own it.
+
+**Analysis input:** `workspace/WP_3.3bx1a_Profile_Store_Fix.md` (IST-Analyse, 1:N Kardinalität, Drei-Schichten-Modell).
 
 ---
 
@@ -84,8 +102,9 @@ No active WP. Next: WP 3.3bx1.
 
 | WP | Title | Content | Prerequisite |
 |----|-------|---------|-------------|
-| **3.3bx1** | **Fehlende Modelle + Cleanup + Bootstrap** | Qwen3-32B + Nemotron as workers (incl. Nemotron config correction), HeavyClient.chat() cleanup, dynamic workspace root via S5→S1 HTTP. | 3.3a done ✅ |
-| **3.3bx2** | **Toolshop Harmonisierung** | Central tool registry under EC/file_service/tools/. S5 migration to registry imports. MCP/HTTP adapter alignment validation. | 3.3bx1 done |
+| **3.3bx1** | **Fehlende Modelle + Cleanup + Bootstrap** | ~~Qwen3-32B~~ (deferred→S0) + Nemotron as workers (incl. config correction), HeavyClient.chat() cleanup, dynamic workspace root via S5→S1 HTTP. | 3.3a done ✅, IN PROGRESS |
+| **3.4** | **Service Registry (S0) + Epoptis Scope Clarification** | New S0 EC Infrastructure service: model/service registry. Agents push, M²/UI read. Eliminates 5-file YAML sync. Epoptis → pure observer. Triangle Review required for arch decision. | 3.3bx1 done |
+| **3.3bx2** | **Toolshop Harmonisierung** | Central tool registry under EC/file_service/tools/. S5 migration to registry imports. MCP/HTTP adapter alignment validation. Benefits from S0. | 3.4 done |
 | **3.3b** | **Worker Write Access** | Enable write tools. Approval via ConfirmationHub. Tool permissions: `access_write`, `access_append` (+edit/delete TBD). | 3.3bx2 done |
 
 **Sequence note:** WP 3.3 moved before WP 3.2 — build the Worker first, then fill bootstrap slots. Avoids YAGNI.
@@ -94,19 +113,19 @@ No active WP. Next: WP 3.3bx1.
 
 | WP | Title | Prerequisite |
 |----|-------|-------------|
-| 3.4 | **Epoptis v0.1** (Strand 1: System Inventory) | 3.3 experience |
-| 3.5 | **Orchestrator Medium** (multi-step, IST/SOLL comparison) | 3.3 + 3.4 |
-| 3.6 | **MK Normative Store v0.1** | When workers need machine-readable MK |
+| 3.5 | **Epoptis v0.1** (pure Observer: System Inventory + Telemetry Strand 1) | S0 established |
+| 3.6 | **Orchestrator Medium** (multi-step, IST/SOLL comparison) | 3.3b + S0 |
+| 3.7 | **MK Normative Store v0.1** | When workers need machine-readable MK |
 
-### Later (3.7+)
+### Later (3.8+)
 
 | WP | Title | Trigger |
 |----|-------|---------|
-| 3.7 | Orchestrator Complex (Write → Lint → Test → Loop) | 3.3b write access |
-| 3.8 | Multi-Device (ASUS P16) | Second worker host |
-| 3.9 | Epoptis Strand 2 (Nervous System Loop) | Enough audit data |
-| 3.10 | M² Rate Limiting | When workers can flood |
-| 3.11 | MK Normative Store Maturity | Machine-readable DB |
+| 3.8 | Orchestrator Complex (Write → Lint → Test → Loop) | 3.3b write access |
+| 3.9 | Multi-Device (ASUS P16) | Second worker host |
+| 3.10 | Epoptis Strand 2 (Nervous System Loop) | Enough audit data |
+| 3.11 | M² Rate Limiting | When workers can flood |
+| 3.12 | MK Normative Store Maturity | Machine-readable DB |
 
 ---
 

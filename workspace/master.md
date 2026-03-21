@@ -344,8 +344,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 3.3bx1 — NEXT. Fehlende Modelle + Cleanup + Bootstrap.  
+**Current Phase:** 3.3bx1 — IN PROGRESS. Fehlende Modelle + Cleanup + Bootstrap.  
 **Concept:** `workspace/WP_3.3bx1_Models_Cleanup_Bootstrap.md` (v1.0, APPROVED)  
+**Breakout:** 3.3bx1a (Profile Store Kollision) — PARKED. Analyse-Input für WP 3.4 (S0).  
 **Breakout Plan:** 3.3bx split into 3.3bx1 (Modelle+Cleanup+Bootstrap) + 3.3bx2 (Toolshop)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
@@ -375,16 +376,16 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 2. ~~WP 3.3: S5 Worker Bee + M² Execution Routing~~ — ✅ DONE (v3.3.0)
 3. ~~WP 3.2: Bootstrap Knowledge (Worker Packs)~~ — ✅ DONE (v3.2.0)
 4. ~~WP 3.3a: UI Integration for Workers~~ — ✅ DONE (incl. 3.3ax)
-5. **WP 3.3bx1: Fehlende Modelle + Cleanup + Bootstrap** — NEXT (v1.0 APPROVED)
-6. WP 3.3bx2: Toolshop Harmonisierung — after 3.3bx1 (central tool registry)
-7. WP 3.3b: Worker Write Access — after 3.3bx2 (requires clean tool infra + approval flow)
-8. WP 3.4: Epoptis v0.1 (System Inventory + Runtime Registry) — after 3.3 experience
+5. **WP 3.3bx1: Fehlende Modelle + Cleanup + Bootstrap** — IN PROGRESS (AP-2 ✅, AP-1a ✅, AP-3 next)
+6. **WP 3.4: Service Registry (S0) + Epoptis Scope Clarification** — after 3.3bx1. Architectural decision: Runtime/Service Registry = new S0 (EC Infrastructure), Epoptis = pure Observer. Eliminates 5-file YAML sync. Qwen3-32B Worker + Toolshop depend on this.
+7. WP 3.3bx2: Toolshop Harmonisierung — after 3.4 (central tool registry, benefits from S0)
+8. WP 3.3b: Worker Write Access — after 3.3bx2 (requires clean tool infra + approval flow)
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
 **HTTP Endpoints (9 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
 
-**Test baseline:** 541 passed (Config 30 + EC 393 + M2 82+41+35). WP 3.3ax added 35 new M2 tests.
+**Test baseline:** 556 passed (Config 30 + EC 393 + M2 82+41+35 — note: 15 new since 3.3ax, source TBD). WP 3.3bx1 AP-2 + AP-1a: no new tests (config + JS only).
 
 ### Last Completed
 
@@ -421,6 +422,8 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 | M² Rate Limiting | Medium | When workers can flood requests. |
 | MCP Adapter → HTTP-Bridge | Medium | Kill-switch if MCP needs more than workspace_root. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting. |
-| Epoptis (Observability + Runtime Registry) | Medium | WP 3.4. Schema seed from 2.21. Runtime Registry scope added per WP 3.3ax §3.8. |
+| **S0 Service Registry + Epoptis Scope Clarification** | **High** | WP 3.4 (resequenced). Runtime/Service Registry does NOT belong in Epoptis (passive observer, append-only). New S0 = EC Infrastructure service for mutable service state (model registry, endpoints, capabilities). Eliminates 5-file YAML sync. Analysis input: `workspace/WP_3.3bx1a_Profile_Store_Fix.md`. Requires Triangle Review for architectural decision before implementation. |
+| Qwen3-32B Worker Activation | Medium | Deferred until S0. model_id collision in M² `_build_profiles()` blocks UI execution (1:N kardinalität). See breakout 3.3bx1a analysis. vLLM/TRT as chat works fine. |
+| Epoptis (Observability) | Medium | Scope corrected: pure Observer (telemetry, audit, anomaly detection). No Registry responsibility. Strand 1 (System Inventory) + Strand 2 (Nervous System). Timing: after S0 established. |
 | N1 CORDIS Rebuild | Low | Future. Dialectical knowledge base. |
 | M² Budget/Redaction/HMAC | Low | When external API providers arrive. |
