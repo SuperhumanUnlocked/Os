@@ -434,3 +434,122 @@ DependsOn: []
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ==========================================================================
+   Worker Result (WP 3.3a AP-7)
+   Rich message bubble for S5 WorkerResult responses.
+   ========================================================================== */
+
+.message.worker-result {
+  background: #1e2a1e;
+  border-left: 3px solid #4ade80;
+}
+
+.message.worker-result .message-header span:first-child {
+  color: #4ade80;
+}
+
+/* Worker error (final_answer = null) */
+.worker-error {
+  color: #f87171;
+  line-height: 1.6;
+  padding: 8px 0;
+}
+
+.worker-error strong {
+  color: #fca5a5;
+}
+
+/* Tool Call Log (collapsible, same pattern as think-block) */
+.tool-call-log {
+  margin: 8px 0;
+  background: #1a1a2a;
+  border: 1px solid #2a2a3a;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.tool-call-log summary {
+  padding: 6px 10px;
+  cursor: pointer;
+  color: #888;
+  user-select: none;
+}
+
+.tool-call-log summary:hover {
+  color: #aaa;
+  background: #222233;
+}
+
+.tool-call-log[open] summary {
+  border-bottom: 1px solid #2a2a3a;
+}
+
+.tool-call-list {
+  padding: 8px;
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.tool-call-entry {
+  display: flex;
+  gap: 10px;
+  padding: 4px 6px;
+  border-bottom: 1px solid #1e1e2e;
+  font-family: 'Consolas', 'Monaco', monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  align-items: baseline;
+}
+
+.tool-call-entry:last-child {
+  border-bottom: none;
+}
+
+.tool-name {
+  color: #60a5fa;
+  font-weight: 600;
+  white-space: nowrap;
+  min-width: 140px;
+}
+
+.tool-args {
+  color: #888;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-status {
+  color: #4ade80;
+  white-space: nowrap;
+  font-size: 10px;
+}
+
+/* Worker Loading / Progress (AP-6) */
+.worker-loading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.worker-loading .spinner {
+  border: 2px solid #333;
+  border-top: 2px solid #4ade80;
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  animation: spin 1s linear infinite;
+}
+
+.worker-loading span {
+  color: #4ade80;
+  font-size: 13px;
+}
+
+#worker-elapsed {
+  color: #888;
+  font-family: 'Consolas', 'Monaco', monospace;
+  font-size: 12px;
+}
