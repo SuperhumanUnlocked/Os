@@ -297,6 +297,7 @@ def run_worker_task(
         s1_base_url=s1_base_url,
         vllm_base_url=vllm_base_url,
         execution_profiles=execution_profiles,
+        model_profile=request.model_profile,
     )
     if not preflight_result.passed:
         logger.warning("Preflight failed: %s", preflight_result.failure_summary)

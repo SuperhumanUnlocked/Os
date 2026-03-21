@@ -238,6 +238,7 @@ def run_preflight(
     s1_base_url: str,
     vllm_base_url: str,
     execution_profiles: dict[str, ExecutionProfile] | None = None,
+    model_profile: str | None = None,
 ) -> PreflightResult:
     """
     Run all preflight checks. ALL must pass for the task to proceed.
@@ -263,15 +264,20 @@ def run_preflight(
     checks.append(check_vllm_health(vllm_base_url, bundle.profile.model_id))
 
     # 3. Execution profile exists
-    profile_check, exec_profile = check_execution_profile(
-        bundle.profile.display_name.lower().replace(" ", "_").replace("-", "_"),
-        execution_profiles,
-    )
-    # Try the model_profile key directly if display_name-based lookup fails
+    # Priority: model_profile from M² (exact MK key) > derived fallbacks
+    profile_check: PreflightCheck | None = None
+    if model_profile:
+        profile_check, exec_profile = check_execution_profile(
+            model_profile, execution_profiles,
+        )
+    if profile_check is None or not profile_check.passed:
+        # Fallback 1: derive from display_name
+        profile_check, exec_profile = check_execution_profile(
+            bundle.profile.display_name.lower().replace(" ", "_").replace("-", "_"),
+            execution_profiles,
+        )
     if not profile_check.passed:
-        # Profile key comes from the request, not derived from display_name
-        # The caller should pass the correct key — but we also try a direct match
-        # using common profile key patterns from worker_models.yaml
+        # Fallback 2: derive from model_id
         profile_check, exec_profile = check_execution_profile(
             _derive_profile_key(bundle),
             execution_profiles,
