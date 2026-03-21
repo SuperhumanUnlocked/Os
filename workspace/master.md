@@ -344,9 +344,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 3.3bx — NEXT. Prerequisite cleanup before Write Access.  
-**Concept:** `workspace/WP_3.3a_UI_Integration_Workers.md` (v0.3, APPROVED)  
-**Breakout:** `workspace/WP_3.3ax_Profile_ID_Harmonization.md` (v0.2, COMPLETE)  
+**Current Phase:** 3.3bx1 — NEXT. Fehlende Modelle + Cleanup + Bootstrap.  
+**Concept:** `workspace/WP_3.3bx1_Models_Cleanup_Bootstrap.md` (v1.0, APPROVED)  
+**Breakout Plan:** 3.3bx split into 3.3bx1 (Modelle+Cleanup+Bootstrap) + 3.3bx2 (Toolshop)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
@@ -375,9 +375,10 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 2. ~~WP 3.3: S5 Worker Bee + M² Execution Routing~~ — ✅ DONE (v3.3.0)
 3. ~~WP 3.2: Bootstrap Knowledge (Worker Packs)~~ — ✅ DONE (v3.2.0)
 4. ~~WP 3.3a: UI Integration for Workers~~ — ✅ DONE (incl. 3.3ax)
-5. **WP 3.3bx: Toolshop + Bootstrap + Worker Models** — NEXT (prerequisite cleanup for 3.3b)
-6. WP 3.3b: Worker Write Access — after 3.3bx (requires clean tool infra + approval flow)
-7. WP 3.4: Epoptis v0.1 (System Inventory + Runtime Registry) — after 3.3 experience
+5. **WP 3.3bx1: Fehlende Modelle + Cleanup + Bootstrap** — NEXT (v1.0 APPROVED)
+6. WP 3.3bx2: Toolshop Harmonisierung — after 3.3bx1 (central tool registry)
+7. WP 3.3b: Worker Write Access — after 3.3bx2 (requires clean tool infra + approval flow)
+8. WP 3.4: Epoptis v0.1 (System Inventory + Runtime Registry) — after 3.3 experience
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
