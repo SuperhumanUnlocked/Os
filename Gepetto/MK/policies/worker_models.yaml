@@ -91,14 +91,14 @@ worker_models:
     max_tokens: 2048
     temperature: 0
 
-  # --- Spike #4: 4/5 tests, ~42 t/s, ~28 GB ---
+  # --- Spike #4: 4/5 tests, ~42 t/s, ~28 GB VRAM (~107 GB with 32k context) ---
   nemotron_nano_30b:
-    display_name: "Nemotron-3-Nano-30B"
+    display_name: "Nemotron-3-Nano-30B-FP8"
     runtime: vllm
-    model_id: "nvidia/Nemotron-3-Nano-30B"
+    model_id: "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8"
     status: experimental
     capabilities: [chat, worker]
-    context_limit: 16384
+    context_limit: 32768
     max_tokens: 2048
     temperature: 0
 

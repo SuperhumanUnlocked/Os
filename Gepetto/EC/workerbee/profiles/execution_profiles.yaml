@@ -103,14 +103,15 @@ execution_profiles:
     reasoning_parser: null
     chat_template: null
     fc_capability: native
-    quantization: modelopt
-    dtype: bfloat16
-    kv_cache_dtype: fp8
+    quantization: null
+    dtype: null
+    kv_cache_dtype: auto
     vllm_flags:
       - "--enable-auto-tool-choice"
       - "--tool-call-parser qwen3_coder"
-      - "--gpu-memory-utilization 0.90"
-      - "--max-model-len 16384"
+      - "--gpu-memory-utilization 0.80"
+      - "--max-model-len 32768"
     quirks:
-      - "nano_v3_reasoning_plugin: requires reasoning plugin for correct FC"
-      - "high_vram: ~28GB, limits concurrent use"
+      - "fp8_native: no quantization or dtype override needed"
+      - "high_memory: ~107GB total with 32k context, uses unified memory"
+      - "kv_cache_auto: spike-validated, do not set to fp8"
