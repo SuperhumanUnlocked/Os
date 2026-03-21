@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.24.0  
-**Date:** 2026-03-20  
+**Version:** v1.26.0  
+**Date:** 2026-03-21  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -339,47 +339,51 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 3.2 — Bootstrap Knowledge (Worker Packs)  
-**Status:** ✅ COMPLETE. 4 Sub-WPs, 3 commits, all smoke tests passed. Bootstrap delivery: MK→M²→S5.  
-**Tag:** `v3.2.0`  
-**Concept:** `workspace/WP_3.2_Bootstrap_Knowledge.md` (v0.4, APPROVED)  
-**Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, §3.6 Bootstrap Slots)  
+**Current Phase:** 3.3a — COMPLETE. Pending merge + tag.  
+**Concept:** `workspace/WP_3.3a_UI_Integration_Workers.md` (v0.3, APPROVED)  
+**Breakout:** `workspace/WP_3.3ax_Profile_ID_Harmonization.md` (v0.2, COMPLETE)  
+**Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master`
+**Branch:** `feature/wp-3.3a-ui-workers` → merge to master
 
-### WP 3.2 — What's Being Built
+### WP 3.3a + 3.3ax — Summary
 
-Bootstrap knowledge for S5 Worker Bee. Fill the three bootstrap slots defined in WP 3.1 §3.6 with real content. MK owns content, M² delivers, S5 injects. ~275 lines across 12 files.
+UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable profiles show 🐝 badges. WorkerResult rendered with tool call log, termination badges, elapsed timer. Profile-ID harmonization resolved: `model_id` (HuggingFace ID / Ollama tag) is canonical public ID, M² `/api/profiles` is sole UI source.
 
-| Sub-WP | Scope | Status |
-|--------|-------|--------|
-| 3.2.1 | MK Content + M² Delivery (`worker_instructions.yaml`, M² loader, router) | ✅ |
-| 3.2.2 | Tool Schema Enhancement (9 enriched descriptions) | ✅ |
-| 3.2.3 | Preflight Guard Rail (bootstrap budget check) | ✅ |
-| 3.2.4 | Integration + Docs + Smoke Test | ✅ 3 E2E tests passed |
+| Component | What Changed |
+|-----------|--------------|
+| `EC/ui/js/services/m2-client.js` | **NEW** — `execute()` + `getProfiles()` |
+| `EC/ui/js/panels/chat-heavy-view.js` | Unified execution via M², WorkerResult rendering, progress timer |
+| `EC/ui/js/panels/runtime-launch-panel.js` | Discovery polling, worker badge state |
+| `EC/ui/js/panels/runtime-launch-renderer.js` | 🐝 badge in profile dropdown |
+| `EC/ui/css/chat.css` | Worker result, tool call log, progress styles |
+| `M2/service.py` | `/api/profiles` endpoint, `/execute` with `model_id` |
+| `M2/clients/s2_profiles_client.py` | **NEW** — S2 HTTP client |
+| `M2/flow/execution_router.py` | `model_id` → profile_key resolution |
 
-**Key decisions:** AD-3.10 (Bootstrap Authority: MK owns, M² delivers, S5 injects). Bootstrap ≠ governance bundle (separate top-level keys in /run payload). `governance_bundle.py` unchanged.
+**Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
 ### Next Strategic Sequence
 
 1. ~~WP 3.1: Worker Execution Contract~~ — ✅ DONE
 2. ~~WP 3.3: S5 Worker Bee + M² Execution Routing~~ — ✅ DONE (v3.3.0)
 3. ~~WP 3.2: Bootstrap Knowledge (Worker Packs)~~ — ✅ DONE (v3.2.0)
-4. **WP 3.3a: UI Integration for Workers** — NEXT
+4. ~~WP 3.3a: UI Integration for Workers~~ — ✅ DONE (incl. 3.3ax)
 5. WP 3.3b: Worker Write Access — after 3.3a (requires UI approval flow)
-6. WP 3.4: Epoptis v0.1 (System Inventory) — after 3.3 experience
+6. WP 3.4: Epoptis v0.1 (System Inventory + Runtime Registry) — after 3.3 experience
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
 **HTTP Endpoints (9 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
 
-**Test baseline:** 506 passed (Config 30 + EC 393 + M2 82+41). WP 3.3 added 191 new tests.
+**Test baseline:** 541 passed (Config 30 + EC 393 + M2 82+41+35). WP 3.3ax added 35 new M2 tests.
 
 ### Last Completed
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| 3.3a+3.3ax | 2026-03-21 | UI Integration for Workers + Profile-ID Harmonization. Unified execution via M² `/execute` (AD-3.2). M2Client, worker badges, WorkerResult display, elapsed timer. Canonical `model_id`, unified `/api/profiles`. 35 new M2 tests. E2E smoke passed. |
 | 3.2 | 2026-03-20 | Bootstrap Knowledge v3.2.0. MK worker_instructions.yaml + M² delivery + 9 enriched tools + preflight guard rail. 3 E2E smoke tests passed (Qwen3-8B-FP4: 0/9/4 tool calls, evidenzbasiert). AD-3.10. |
 | 3.3-profiles | 2026-03-20 | Spark Profile Consolidation Wave 1+2. 9 vLLM + 6 TRT profiles at 32k. 5 FC-enabled. GPT-OSS-120B vLLM capped 16k (OOM). All smoke-tested. |
 | 3.3 | 2026-03-19 | S5 Worker Bee + M² Service. 19 commits, 191 tests, v3.3.0. E2E smoke passed (Qwen3-8B-FP4). |
@@ -391,7 +395,9 @@ Bootstrap knowledge for S5 Worker Bee. Fill the three bootstrap slots defined in
 
 ### Blockers
 
-None.
+| Blocker | Blocks | Resolution |
+|---------|--------|------------|
+| (none) | — | — |
 
 ### Deferred / Backlog
 
@@ -399,7 +405,7 @@ None.
 |------|----------|------|
 | Spark: Wave 3 new profiles (portfolio expansion) | Low | 14 new profiles deferred. All existing profiles consolidated (Wave 1+2). No immediate need. |
 | Spark: GPT-OSS 120B vLLM health timeout | Low | Needs >10 min to start (116GB). Increase runtimes.yaml timeout_sec from 600 to 900. |
-| Spark: UI ↔ Agent profile name harmonization | Low | runtimes.yaml display names vs Agent Specs diverge (e.g. FP4 vs NVFP4). Sync when UI couples to Agent. |
+| ~~Spark: UI ↔ Agent profile name harmonization~~ | ~~Low~~ | Resolved by WP 3.3ax. `model_id` (HF ID) is canonical public key. |
 | Spark: SGLang runtime integration | Medium | Container ready. Create profiles + Agent support. |
 | Spark: NVIDIA Bugreport Scout+rc7 | Low | MoE deadlock on SM121. |
 | Spark: NVIDIA Bugreport Phi-4 vLLM | Low | Missing fp8 KV-Cache Scaling Factors. |
@@ -408,6 +414,6 @@ None.
 | M² Rate Limiting | Medium | When workers can flood requests. |
 | MCP Adapter → HTTP-Bridge | Medium | Kill-switch if MCP needs more than workspace_root. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting. |
-| Epoptis (Observability) | Medium | WP 3.4. Schema seed from 2.21. |
+| Epoptis (Observability + Runtime Registry) | Medium | WP 3.4. Schema seed from 2.21. Runtime Registry scope added per WP 3.3ax §3.8. |
 | N1 CORDIS Rebuild | Low | Future. Dialectical knowledge base. |
 | M² Budget/Redaction/HMAC | Low | When external API providers arrive. |

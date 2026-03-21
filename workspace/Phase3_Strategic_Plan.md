@@ -1,7 +1,7 @@
 # Phase 3 — Nervous System & Worker Capability: Strategic Plan
 
-**Version:** v1.5.0  
-**Date:** 2026-03-20  
+**Version:** v1.6.0  
+**Date:** 2026-03-21  
 **Author:** Claude (consolidation), Mirko (decisions), ChatGPT + Gemini (reviews)  
 **Status:** ACTIVE — Living document, updated as phases complete
 
@@ -74,18 +74,17 @@ Two strands, treated separately. **Strand 1 (System Inventory):** File scanner, 
 | 3.1 | Worker Execution Contract | v0.6 approved. 4 sub-contracts + AD-3.2, AD-3.3, AD-3.4. |
 | 3.3 | S5 Worker Bee + M² Execution Routing | 19 commits, 191 tests, v3.3.0. S5 (8300) + M² (8200) + MK policies + Caddy. E2E smoke passed. |
 | 3.2 | Curated Worker Packs v1 | MK `worker_instructions.yaml` + M² bootstrap delivery + 9 enriched tool descriptions + preflight guard rail. 3 E2E smoke tests passed. AD-3.10. v3.2.0. |
+| 3.3a+3.3ax | UI Integration for Workers + Profile-ID Harmonization | Unified execution via M² `/execute` (AD-3.2). M2Client, worker badges (🐝), WorkerResult display, elapsed timer. Canonical `model_id`, unified `/api/profiles`. 35 new M2 tests. E2E smoke passed. |
 
 ### Active
 
-No active WP. Next: WP 3.3a (UI Integration for Workers).
+No active WP. Next: WP 3.3b (Worker Write Access).
 
 ### Planned — Next
 
 | WP | Title | Content | Prerequisite |
 |----|-------|---------|-------------|
-| **3.2** | **Curated Worker Packs v1** | Bootstrap instruction bundle in MK, M² delivers to S5. AD-3.10. | 3.3 done (needs running worker) |
-| **3.3a** | **UI Integration for Workers** | RuntimeLaunch: worker badges, status indicator. ChatHeavyView: route through `/execute`. Discovery polling. WorkerResult display. | 3.3 done (APIs exist) |
-| **3.3b** | **Worker Write Access** | Enable write tools. Approval via ConfirmationHub. Tool permissions: `access_write`, `access_append`. | 3.3a done (needs UI for approvals) |
+| **3.3b** | **Worker Write Access** | Enable write tools. Approval via ConfirmationHub. Tool permissions: `access_write`, `access_append`. | 3.3a done ✅ |
 
 **Sequence note:** WP 3.3 moved before WP 3.2 — build the Worker first, then fill bootstrap slots. Avoids YAGNI.
 
