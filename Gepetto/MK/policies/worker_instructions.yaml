@@ -57,6 +57,7 @@ worker_instructions:
     == EXECUTION HEURISTICS ==
 
     Codebase layout:
+    - All paths below are relative to the workspace root provided at task start.
     - Application code lives under Gepetto/ — always use this prefix (not bare M2/ or EC/).
     - Gepetto/EC/ — Execution: file_service(S1), router(S2), workerbee(S5), ui, caddy
     - Gepetto/M2/ — Governance: policy_engine, session_manager, confirmation_hub, HTTP service

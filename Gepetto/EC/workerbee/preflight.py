@@ -70,6 +70,7 @@ class PreflightResult:
     passed: bool
     checks: list[PreflightCheck]
     execution_profile: ExecutionProfile | None = None
+    workspace_root: str | None = None
 
     @property
     def failed_checks(self) -> list[PreflightCheck]:
@@ -91,21 +92,29 @@ class PreflightResult:
 PREFLIGHT_TIMEOUT = 10  # seconds
 
 
-def check_s1_health(s1_base_url: str) -> PreflightCheck:
-    """Check S1 Access Service is reachable and healthy."""
+def check_s1_health(s1_base_url: str) -> tuple[PreflightCheck, str | None]:
+    """Check S1 Access Service is reachable and healthy.
+
+    Returns (check_result, workspace_root). workspace_root is extracted
+    from S1 /health response for bootstrap injection (WP 3.3bx1 AP-3).
+    """
     url = f"{s1_base_url}/health"
     try:
         resp = httpx.get(url, timeout=PREFLIGHT_TIMEOUT)
         if resp.status_code == 200:
             data = resp.json()
             if data.get("status") == "healthy":
-                return PreflightCheck("s1_health", True, "healthy")
-            return PreflightCheck("s1_health", False, f"unhealthy: {data}")
-        return PreflightCheck("s1_health", False, f"HTTP {resp.status_code}")
+                workspace_root = data.get("workspace_root")
+                return (
+                    PreflightCheck("s1_health", True, "healthy"),
+                    workspace_root,
+                )
+            return PreflightCheck("s1_health", False, f"unhealthy: {data}"), None
+        return PreflightCheck("s1_health", False, f"HTTP {resp.status_code}"), None
     except httpx.TimeoutException:
-        return PreflightCheck("s1_health", False, f"timeout ({PREFLIGHT_TIMEOUT}s)")
+        return PreflightCheck("s1_health", False, f"timeout ({PREFLIGHT_TIMEOUT}s)"), None
     except Exception as e:
-        return PreflightCheck("s1_health", False, str(e)[:200])
+        return PreflightCheck("s1_health", False, str(e)[:200]), None
 
 
 def check_vllm_health(vllm_base_url: str, expected_model_id: str) -> PreflightCheck:
@@ -244,9 +253,11 @@ def run_preflight(
     """
     checks: list[PreflightCheck] = []
     exec_profile: ExecutionProfile | None = None
+    workspace_root: str | None = None
 
-    # 1. S1 health
-    checks.append(check_s1_health(s1_base_url))
+    # 1. S1 health (also extracts workspace_root, WP 3.3bx1 AP-3)
+    s1_check, workspace_root = check_s1_health(s1_base_url)
+    checks.append(s1_check)
 
     # 2. vLLM health + model loaded
     checks.append(check_vllm_health(vllm_base_url, bundle.profile.model_id))
@@ -284,6 +295,7 @@ def run_preflight(
         passed=all_passed,
         checks=checks,
         execution_profile=exec_profile if all_passed else None,
+        workspace_root=workspace_root,
     )
 
 

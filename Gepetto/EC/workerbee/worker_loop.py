@@ -341,10 +341,23 @@ def run_worker_task(
     messages: list[dict] = [
         {"role": "system", "content": request.bootstrap.system_prompt},
     ]
-    # Pre-task context (WP 3.2 slot)
+
+    # --- Workspace Context (WP 3.3bx1 AP-3) ---
+    workspace_root = preflight_result.workspace_root
+    workspace_info = ""
+    if workspace_root:
+        workspace_info = (
+            f"The workspace root is: {workspace_root}\n"
+            f"All tool paths MUST be relative to this root.\n"
+            f"Do NOT use absolute system paths.\n\n"
+        )
+        logger.info("Workspace root injected: %s", workspace_root)
+
+    # Pre-task context (WP 3.2 slot) + workspace info (WP 3.3bx1)
     task_content = request.task
-    if request.bootstrap.pre_task_context:
-        task_content = f"{request.bootstrap.pre_task_context}\n\n{request.task}"
+    prefix = workspace_info + (request.bootstrap.pre_task_context or "")
+    if prefix:
+        task_content = f"{prefix}\n\n{request.task}"
     messages.append({"role": "user", "content": task_content})
 
     # Tracking

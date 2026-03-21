@@ -106,37 +106,51 @@ class TestS1Health:
     def test_healthy(self):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
+        mock_resp.json.return_value = {"status": "healthy", "workspace_root": "D:\\Lab"}
+        with patch("Gepetto.EC.workerbee.preflight.httpx.get", return_value=mock_resp):
+            result, ws_root = check_s1_health("http://127.0.0.1:8100")
+        assert result.passed is True
+        assert ws_root == "D:\\Lab"
+
+    def test_healthy_without_workspace_root(self):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
         mock_resp.json.return_value = {"status": "healthy"}
         with patch("Gepetto.EC.workerbee.preflight.httpx.get", return_value=mock_resp):
-            result = check_s1_health("http://127.0.0.1:8100")
+            result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is True
+        assert ws_root is None
 
     def test_unhealthy(self):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"status": "degraded"}
         with patch("Gepetto.EC.workerbee.preflight.httpx.get", return_value=mock_resp):
-            result = check_s1_health("http://127.0.0.1:8100")
+            result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is False
+        assert ws_root is None
 
     def test_http_error(self):
         mock_resp = MagicMock()
         mock_resp.status_code = 503
         with patch("Gepetto.EC.workerbee.preflight.httpx.get", return_value=mock_resp):
-            result = check_s1_health("http://127.0.0.1:8100")
+            result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is False
         assert "503" in result.detail
+        assert ws_root is None
 
     def test_timeout(self):
         with patch("Gepetto.EC.workerbee.preflight.httpx.get", side_effect=httpx.TimeoutException("timeout")):
-            result = check_s1_health("http://127.0.0.1:8100")
+            result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is False
         assert "timeout" in result.detail
+        assert ws_root is None
 
     def test_connection_error(self):
         with patch("Gepetto.EC.workerbee.preflight.httpx.get", side_effect=ConnectionError("refused")):
-            result = check_s1_health("http://127.0.0.1:8100")
+            result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is False
+        assert ws_root is None
 
 
 # ============================================================================

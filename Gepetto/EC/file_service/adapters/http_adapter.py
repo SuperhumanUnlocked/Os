@@ -197,7 +197,8 @@ async def health(
         "version": "1.0.0",
         "http_enabled": config["http"]["enabled"],
         "ip_allowlist_count": len(config["http"]["allowed_ips"]),
-        "workspace_configured": bool(config["workspace"]["root"])
+        "workspace_configured": bool(config["workspace"]["root"]),
+        "workspace_root": config["workspace"]["root"],
     }
 
 
