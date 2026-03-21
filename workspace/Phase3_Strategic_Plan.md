@@ -78,13 +78,14 @@ Two strands, treated separately. **Strand 1 (System Inventory):** File scanner, 
 
 ### Active
 
-No active WP. Next: WP 3.3b (Worker Write Access).
+No active WP. Next: WP 3.3bx (Toolshop + Bootstrap + Worker Models).
 
 ### Planned — Next
 
 | WP | Title | Content | Prerequisite |
 |----|-------|---------|-------------|
-| **3.3b** | **Worker Write Access** | Enable write tools. Approval via ConfirmationHub. Tool permissions: `access_write`, `access_append`. | 3.3a done ✅ |
+| **3.3bx** | **Toolshop + Bootstrap + Worker Models** | Central tool store + adapters, dynamic workspace root from governance, Qwen3-32B + Nemotron as workers, HeavyClient.chat() cleanup. Prerequisite for 3.3b. | 3.3a done ✅ |
+| **3.3b** | **Worker Write Access** | Enable write tools. Approval via ConfirmationHub. Tool permissions: `access_write`, `access_append` (+edit/delete TBD). | 3.3bx done |
 
 **Sequence note:** WP 3.3 moved before WP 3.2 — build the Worker first, then fill bootstrap slots. Avoids YAGNI.
 
