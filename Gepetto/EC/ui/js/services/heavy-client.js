@@ -103,26 +103,4 @@ class HeavyClient extends GepettoApiClient {
     return await response.json();
   }
 
-  /**
-   * Send chat message to Heavy runtime
-   * @param {object} request - { messages: [{role, content}], temperature, max_tokens }
-   * @returns {Promise<object>} { content, tokens, timing }
-   * @throws {Error} 503 if runtime not ready
-   */
-  async chat(request) {
-    const response = await this.request('POST', '/api/heavy/chat', request);
-    
-    if (response.status === 503) {
-      const error = new Error('Heavy runtime not ready');
-      error.status = 503;
-      throw error;
-    }
-    
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new Error(data.error || 'Chat failed');
-    }
-    
-    return await response.json();
-  }
 }

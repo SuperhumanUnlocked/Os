@@ -30,7 +30,7 @@ DependsOn:
 // Design:
 //   - M2Client.execute() is the sole primary execution path (AD-3.2)
 //   - M2Client.getProfiles() is the sole profile source for UI (WP 3.3ax)
-//   - HeavyClient.chat() is DEPRECATED for primary execution
+//   - HeavyClient.chat() REMOVED in WP 3.3bx1 (was dead code)
 //   - UI sends ALL execution to M2 — no routing logic in frontend
 //   - model_id (HuggingFace ID) is the canonical public identifier
 
