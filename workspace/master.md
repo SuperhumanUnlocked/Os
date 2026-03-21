@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.27.0  
+**Version:** v1.28.0  
 **Date:** 2026-03-21  
 **Maintainer:** Mirko Kubin
 
@@ -41,18 +41,31 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## 2. Work Process & Rules
 
-### Triangle Review Process
+### Development Lifecycle
 
-| Phase | Activity | Participants |
-|-------|----------|-------------|
-| **Design** | Brainstorm features, clarify requirements | Mirko + any AI |
-| **Concept** | IST analysis + concept draft (per DevelopmentconceptMaster.md) | Concept owner (any AI) |
-| **Review** | Cross-review, challenge assumptions, alternative perspectives | Peer AI(s) + Mirko |
-| **Iterate** | Discuss review feedback, accept/reject changes | Mirko decides |
-| **Plan** | Split into self-contained work packages (token-safe) | Claude + Mirko |
-| **Execute** | Implementation per work package | Claude (code) + Mirko (commits) |
+| Step | Activity | Who | Output |
+|------|----------|-----|--------|
+| **0. Handoff** | Previous chat creates handoff prompt with IST, decisions, open questions, relevant files | Claude + Mirko | Handoff artifact |
+| **1. Bootstrap** | New chat reads master.md (always first), then phase documents (Strategic Plan, Contracts) | Claude | Context established |
+| **2. Scope** | Scope discussion: What exactly are we building? What's in/out? Clarify open questions | Mirko + Claude | Scope agreement |
+| **3. IST + Concept** | Claude analyzes codebase, creates development concept as **chat artifact** (NOT to repo!). The concept is Claude's design proposal — it may suggest architecture and scope refinements. The Triangle Review (Step 4) is the quality gate. | Claude | Concept artifact v0.1 |
+| **4. Triangle Review** | Concept sent to ChatGPT + Gemini. Integrate feedback. Iterate until all satisfied. | Mirko + all AIs | Concept vN (APPROVED) |
+| **5. Persist** | Only the final approved version (post Triangle Review) is written to `workspace/`. Feature branch opened. Intermediate versions must never be written to the repository. | Claude + Mirko | WP file in repo + branch |
+| **6. Execute** | Implementation in work packages (APs). Per AP: code → commit → next AP. | Claude (code) + Mirko (commits) | Commits on feature branch |
+| **7. Verify** | E2E smoke test on target environment | Mirko | Tests passed |
+| **8. Close** | Update docs (master.md, Strategic Plan), merge, tag, create handoff for next chat | Claude + Mirko | Merged + tagged + handoff |
 
-**Roles:**
+**Lifecycle Rules:**
+
+- **Artifact-first:** Concepts live as chat artifacts until Triangle-approved. Only the final approved version is persisted to the repo.
+- **Work Packages (APs):** Every concept is split into APs (AP-0 = branch, AP-1..n = implementation, AP-last = docs/merge). APs are token-safe — a chat can be interrupted after any completed AP. An AP is complete only when code is implemented, committed, and passes its defined checks.
+- **AP granularity:** APs must be small enough to be implemented in 1–2 AI responses. If an AP requires more, split it further. Never split a single AP across chats.
+- **Token limits:** If a chat approaches token limits, the current AP must be completed and a handoff created before starting a new chat.
+- **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle (IST → Concept → Review → Execute), open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). A breakout is closed only when its result is integrated back into the parent WP and confirmed by handoff.
+- **Scope Escalation:** During execution, Claude may fix syntax and mechanical errors independently. Conceptual changes (scope, architecture, design) → consult Mirko first. No silent re-design.
+- **Git:** Claude provides ready-to-execute git commands. Mirko executes all commits. Feature branch for complex WPs. `--no-verify` standard — but test execution is explicitly covered in AP-N (verification step). Tests are never optional.
+
+### Roles
 
 | Role | Strength |
 |------|----------|
@@ -61,10 +74,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | **Gemini** | Optional additional perspective |
 | **Mirko** | Final authority, production testing, all Git commits |
 
-**⚠️ Escalation Rule (non-negotiable):**  
-During execution, AI may fix syntax and mechanical errors independently. **Any conceptual change — scope, architecture, design decisions — requires escalation back to the Review phase.** No silent re-design. No implicit scope shifts.
-
-**Research Policy:**
+### Research Policy
 
 | What | Who | Rule |
 |------|-----|------|
@@ -73,12 +83,6 @@ During execution, AI may fix syntax and mechanical errors independently. **Any c
 | Claude web_search / web_fetch | **Forbidden for research tasks** | Only allowed for quick factual lookups during implementation (e.g., checking a PyPI version) |
 
 Claude NEVER uses web_search/web_fetch for exploratory research, competitive analysis, or best-practice surveys. These burn tokens that are needed for code work.
-
-**Rules:**
-- One chat = one module
-- Design/Review iterates until Mirko approves
-- Work packages must be self-contained (chat interruptions are expected)
-- AI provides ready-to-execute Git commands. Mirko executes them.
 
 ### Git Workflow
 
@@ -103,11 +107,12 @@ Claude NEVER uses web_search/web_fetch for exploratory research, competitive ana
 
 ### Definition of Done (per Work Package)
 
-- All unit/integration tests pass
+- All APs complete (implemented, committed, checks pass)
 - Smoke test on target environment
 - Section 6 of this doc updated
 - Git commands provided to Mirko for commit + tag
 - Triangle Review sign-off
+- Handoff created for next chat
 
 ---
 

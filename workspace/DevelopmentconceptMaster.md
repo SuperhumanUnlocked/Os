@@ -121,16 +121,21 @@ Topic B
 
 ---
 
-## 9. Implementation Order
+## 9. Work Packages
 
-{Concrete step-by-step. Each step = one commit. Commit messages follow Conventional Commits.}
+Each AP is a self-contained unit of work. A chat can be interrupted after any completed AP.
+AP-0 is always the feature branch. AP-last is always docs + merge.
+APs must be granular enough to be implemented in 1–2 AI responses to avoid token output truncation.
+An AP is complete only when code is implemented, committed, and passes its defined checks.
 
-| Step | What | Commit Message |
-|------|------|----------------|
-| 1 | {change} | `{type}({scope}): {description}` |
-| 2 | {change} | `{type}({scope}): {description}` |
-| n | Smoke Tests | — |
-| n+1 | Tag `v{x.y.z}` | {repos to tag} |
+| AP | Title | Content | Depends on | Commit |
+|----|-------|---------|-----------|--------|
+| **AP-0** | Feature Branch | `feature/wp-{id}` from `master` | — | — |
+| **AP-1** | {title} | {what} | AP-0 | `{type}({scope}): {desc}` |
+| **AP-2** | {title} | {what} | AP-1 | `{type}({scope}): {desc}` |
+| ... | | | | |
+| **AP-N** | E2E Smoke Test | Manual on target environment | AP-1..N-1 | — |
+| **AP-N+1** | Docs + Merge | master.md + Strategic Plan, merge, tag | AP-N | `docs: WP {id} complete` |
 
 ---
 
@@ -154,19 +159,24 @@ Topic B
 
 ---
 
-## 11. Handoff Information
+## 11. Handoff
 
-**General orientation:** See `workspace/Master.md` (Repos, Git Workflow, Golden Paths)
+The handoff is the contract between the current chat and the next chat.
+It MUST contain:
 
-### Key Files for This Concept
+1. **What was built** — Key results, architectural decisions, changed files
+2. **What is open** — Cleanup, tech debt, open questions
+3. **What comes next** — Next WP, prerequisites, scope, open analysis questions
+4. **Relevant files** — Grouped by topic (concept docs + code files)
+5. **Test baseline** — Current test count, branch, tag
 
-{List the specific files relevant to THIS concept — not everything, just what matters.}
+### Breakout Sessions
 
-**Topic A:**
-- `{path}` — {why relevant}
+If an AP is blocked by a side question that requires its own analysis cycle
+(IST → Concept → Review → Execute), open a breakout session:
 
-**Topic B:**
-- `{path}` — {why relevant}
-
-**Context:**
-- This Concept: `D:\ai\workspace/{concept filename}.md`
+- Naming: Parent WP + `x` suffix (3.3ax, 3.3bx, 3.4x)
+- Separate chat, own concept document
+- Results flow back via handoff to the parent WP chat
+- Breakout uses parent feature branch (no separate branch)
+- A breakout is closed only when its result is integrated back into the parent WP and confirmed by handoff
