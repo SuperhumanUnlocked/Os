@@ -81,6 +81,23 @@ execution_profiles:
     quirks:
       - "think_block_active: consumes tokens from max_tokens budget"
 
+  qwen3_32b_fp4:
+    parser: hermes
+    reasoning_parser: null
+    chat_template: null
+    fc_capability: native
+    quantization: modelopt
+    dtype: bfloat16
+    kv_cache_dtype: fp8
+    vllm_flags:
+      - "--enable-auto-tool-choice"
+      - "--tool-call-parser hermes"
+      - "--gpu-memory-utilization 0.85"
+      - "--max-model-len 32768"
+    quirks:
+      - "think_block_active: consumes tokens from max_tokens budget"
+      - "slow: ~10 t/s, best for deep analysis tasks"
+
   nemotron_nano_30b:
     parser: qwen3_coder
     reasoning_parser: null
