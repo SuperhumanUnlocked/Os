@@ -99,7 +99,10 @@ const RuntimeLaunchRenderer = {
 
     const options = filteredProfiles.map(p => {
       const selected = p.id === selectedProfile ? 'selected' : '';
-      return `<option value="${p.id}" ${selected}>${this.escapeHtml(p.display || p.id)}</option>`;
+      const workerInfo = this.getWorkerInfo(p.id);
+      const badge = workerInfo?.worker_ready ? ' \u{1F41D} Worker'
+        : (workerInfo?.capabilities?.includes('worker') ? ' \u{1F41D} (S5 offline)' : '');
+      return `<option value="${p.id}" ${selected}>${this.escapeHtml(p.display || p.id)}${badge}</option>`;
     }).join('');
 
     return `

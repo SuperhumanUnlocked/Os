@@ -77,6 +77,12 @@ class RuntimeLaunchPanel {
 
     this.heavyClient = new HeavyClient();
     this.routerClient = new RouterClient();
+    this.m2Client = new M2Client();
+
+    // Worker discovery state (WP 3.3a AP-2)
+    // Unified profiles from M2 /api/profiles (WP 3.3ax)
+    // Keyed by model_id for O(1) lookup during badge rendering
+    this.unifiedProfiles = [];
 
     // Bound handlers for leak-free removal
     this.lastSavedReadyProfile = { vllm: null, tensorrt: null };
@@ -387,7 +393,37 @@ class RuntimeLaunchPanel {
     }
   }
 
+  // === Worker Discovery (WP 3.3a AP-2) ===
+
+  /**
+   * Poll M2 unified profiles for worker badges.
+   * Non-blocking, fire-and-forget — badge state updates on next render cycle.
+   * Failures are silent (badges disappear, no error shown).
+   */
+  async pollDiscovery() {
+    try {
+      this.unifiedProfiles = await this.m2Client.getProfiles();
+    } catch (e) {
+      // Silent fail — M2 may be down, badges just won't show
+      this.unifiedProfiles = [];
+    }
+  }
+
+  /**
+   * Look up unified profile for an S2 runtime profile ID.
+   * Uses runtime_profile_id as join key (WP 3.3ax contract).
+   * @param {string} s2ProfileId - S2 profile ID (e.g. "vllm-qwen8b-fp4")
+   * @returns {object|null} Unified profile or null if no match
+   */
+  getWorkerInfo(s2ProfileId) {
+    if (!s2ProfileId || !this.unifiedProfiles.length) return null;
+    return this.unifiedProfiles.find(p => p.runtime_profile_id === s2ProfileId) || null;
+  }
+
   async pollStatus() {
+    // Worker Discovery (WP 3.3a AP-2) — piggyback on existing 2s cycle
+    this.pollDiscovery();
+
     // Ollama
     try {
       await this.routerClient.getOllamaModels();
@@ -513,7 +549,12 @@ class RuntimeLaunchPanel {
       const profile = card.querySelector('.profile-value');
 
       if (lamp) lamp.className = `runtime-lamp ${this.getLampClass(state.state)}`;
-      if (profile) profile.textContent = state.profile || 'n/a';
+      if (profile) {
+        const profileId = state.profile || 'n/a';
+        const workerInfo = this.getWorkerInfo(profileId);
+        const badge = workerInfo?.worker_ready ? ' \u{1F41D}' : '';
+        profile.textContent = profileId + badge;
+      }
     }
   }
 
