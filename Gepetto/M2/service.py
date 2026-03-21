@@ -20,6 +20,7 @@
 # DocID: "m2-service-001"
 # Visibility: "Visible"
 # Calls:
+#   - "Gepetto.M2.Clients.S2ProfilesClient"
 #   - "Gepetto.M2.Flow.ExecutionRouter"
 #   - "Gepetto.M2.Policy.GovernanceBundle"
 #   - "Gepetto.M2.Policy.WorkerPolicy"
@@ -37,6 +38,7 @@ Port 8200 | Unified Execution Entry Point
 
 Endpoints:
   POST /execute           — Route to S5 (worker) or S2 (chat)
+  GET  /api/profiles      — Unified profile view (WP 3.3ax)
   GET  /api/worker/models — Worker discovery (capabilities + status)
   GET  /health            — Health check
 
@@ -70,7 +72,14 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .flow.execution_router import check_s5_available, decide_route, forward_to_s5, forward_to_s2
+from .clients.s2_profiles_client import S2ProfilesClient
+from .flow.execution_router import (
+    check_s5_available,
+    decide_route,
+    forward_to_s5,
+    forward_to_s2,
+    resolve_model_id_to_profile_key,
+)
 from .policy.governance_bundle import assemble_governance_bundle, has_worker_capability
 
 logging.basicConfig(
@@ -158,9 +167,10 @@ def _load_service_urls() -> tuple[str, str]:
 
 
 class ExecuteRequest(BaseModel):
-    """M2 /execute input — Phase 3 minimal test contract."""
+    """M2 /execute input — WP 3.3ax revised contract."""
     message: str
-    model_profile: str
+    model_id: str = ""              # Canonical: "nvidia/Qwen3-8B-FP4" or "qwen2.5:32b"
+    model_profile: str = ""         # DEPRECATED: MK internal key. Transition aid only.
     correlation_id: str = ""
 
 
@@ -198,6 +208,7 @@ async def lifespan(app: FastAPI):
     s5_url, s2_url = _load_service_urls()
     app.state.s5_base_url = s5_url
     app.state.s2_base_url = s2_url
+    app.state.s2_client = S2ProfilesClient(s2_url)
     logger.info("S5 URL: %s", s5_url)
     logger.info("S2 URL: %s", s2_url)
 
@@ -231,21 +242,65 @@ async def health():
 @app.post("/execute")
 async def execute(req: ExecuteRequest):
     """
-    Unified execution entry point (AD-3.2).
+    Unified execution entry point (AD-3.2, WP 3.3ax).
 
-    Thin structural router: 3 lookups + 1 forward.
+    Thin structural router: resolve model_id → 3 lookups + 1 forward.
     Worker unavailable = explicit error, no silent S2 fallback (AD-3.7).
+
+    model_id is the canonical public identifier (WP 3.3ax D-5).
+    model_profile is deprecated and accepted only as transition aid.
     """
     import uuid as _uuid
     correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
 
+    # --- Resolve model identity ---
+    profile_key: str | None = None
+
+    if req.model_id:
+        # Canonical path: model_id → MK profile_key
+        profile_key = resolve_model_id_to_profile_key(
+            req.model_id, app.state.worker_models
+        )
+        if profile_key is None:
+            # model_id not in MK → no worker authorization → route to S2 chat
+            # This is deterministic routing, NOT a silent fallback (§3.9)
+            logger.info(
+                "POST /execute — model_id=%s not in MK, routing to S2 chat (corr=%s)",
+                req.model_id, correlation_id,
+            )
+            result = forward_to_s2(
+                s2_base_url=app.state.s2_base_url,
+                message=req.message,
+                model_profile=req.model_id,
+                correlation_id=correlation_id,
+            )
+            return JSONResponse(content=result)
+    elif req.model_profile:
+        # DEPRECATED transition path: direct MK key
+        logger.warning(
+            "POST /execute — model_profile is DEPRECATED, use model_id instead "
+            "(profile=%s, corr=%s)",
+            req.model_profile, correlation_id,
+        )
+        profile_key = req.model_profile
+    else:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": "missing_model_identity",
+                "reason": "Either model_id or model_profile must be provided.",
+                "correlation_id": correlation_id,
+            },
+        )
+
     logger.info(
-        "POST /execute — profile=%s corr=%s msg=%s",
-        req.model_profile, correlation_id, req.message[:80],
+        "POST /execute — model_id=%s profile_key=%s corr=%s msg=%s",
+        req.model_id or "(none)", profile_key, correlation_id, req.message[:80],
     )
 
+    # --- Route via MK profile_key (existing logic) ---
     decision = decide_route(
-        profile_key=req.model_profile,
+        profile_key=profile_key,
         worker_models=app.state.worker_models,
         worker_policy=app.state.worker_policy,
         s5_base_url=app.state.s5_base_url,
@@ -255,7 +310,7 @@ async def execute(req: ExecuteRequest):
         result = forward_to_s5(
             s5_base_url=app.state.s5_base_url,
             task=req.message,
-            profile_key=req.model_profile,
+            profile_key=profile_key,
             correlation_id=correlation_id,
             bundle=decision.bundle,
             worker_instructions=getattr(app.state, "worker_instructions", None),
@@ -266,7 +321,7 @@ async def execute(req: ExecuteRequest):
         result = forward_to_s2(
             s2_base_url=app.state.s2_base_url,
             message=req.message,
-            model_profile=req.model_profile,
+            model_profile=profile_key,
             correlation_id=correlation_id,
         )
         return JSONResponse(content=result)
@@ -312,6 +367,140 @@ async def worker_models():
             "runtime_status": "online" if (is_worker and s5_online) or (not is_worker) else "unknown",
             "worker_ready": is_worker and s5_online,
         })
+
+    return result
+
+
+# ============================================================================
+# GET /api/profiles — Unified profile view (WP 3.3ax)
+# ============================================================================
+
+
+def _build_profiles(
+    s2_client: S2ProfilesClient,
+    worker_models: dict[str, dict],
+    s5_base_url: str,
+) -> list[dict]:
+    """
+    Merge S2 runtime facts with MK governance overlay.
+
+    Stateless per-request aggregation (no caching). Temporary stepping
+    stone — will be replaced by Epoptis registry reads in WP 3.4.
+
+    Three profile states (§3.11):
+      - Full stack (S2 + MK): worker badge + lifecycle + execute
+      - S2 only (no MK): chat-only, lifecycle available, no worker badge
+      - MK only (not deployed): visible as not_deployed, no lifecycle
+    """
+    profiles: dict[str, dict] = {}
+
+    # --- Step 1: S2 Heavy profiles (infrastructure truth) ---
+    heavy_status = s2_client.get_heavy_status()
+    active_pid = heavy_status.active_profile_id if heavy_status else None
+    active_state = heavy_status.state if heavy_status else "UNKNOWN"
+
+    for p in s2_client.get_heavy_profiles():
+        # Determine runtime_status from slot state + active profile
+        if active_pid == p.id:
+            runtime_status = "running" if active_state == "READY" else active_state.lower()
+        else:
+            runtime_status = "idle"
+
+        profiles[p.model_name] = {
+            "model_id": p.model_name,
+            "display_name": p.display,
+            "runtime": p.runtime,
+            "device": "spark",
+            "runtime_profile_id": p.id,
+            "runtime_status": runtime_status,
+            "max_seq_len": p.max_seq_len,
+            "capabilities": ["chat"],
+            "governance_status": None,
+            "context_limit": p.max_seq_len,
+            "max_tokens": None,
+            "worker_ready": False,
+        }
+
+    # --- Step 1b: S2 Ollama models ---
+    for m in s2_client.get_ollama_models():
+        profiles[m.id] = {
+            "model_id": m.id,
+            "display_name": m.display,
+            "runtime": "ollama",
+            "device": "spark",
+            "runtime_profile_id": None,
+            "runtime_status": "running",
+            "max_seq_len": None,
+            "capabilities": ["chat"],
+            "governance_status": None,
+            "context_limit": None,
+            "max_tokens": None,
+            "worker_ready": False,
+        }
+
+    # --- Step 2: MK governance overlay ---
+    s5_online = check_s5_available(s5_base_url)
+
+    for _mk_key, mk in worker_models.items():
+        mid = mk.get("model_id", "")
+        if not mid:
+            continue
+
+        caps = mk.get("capabilities", ["chat"])
+        is_worker = "worker" in caps
+
+        if mid in profiles:
+            # MK overlay on existing S2 profile (display_name: MK wins §3.10)
+            profiles[mid]["display_name"] = mk.get("display_name", profiles[mid]["display_name"])
+            profiles[mid]["capabilities"] = caps
+            profiles[mid]["governance_status"] = mk.get("status", "unknown")
+            profiles[mid]["context_limit"] = mk.get("context_limit")
+            profiles[mid]["max_tokens"] = mk.get("max_tokens")
+            profiles[mid]["worker_ready"] = is_worker and s5_online
+        else:
+            # MK model without S2 profile (e.g. Nemotron — not yet deployed)
+            profiles[mid] = {
+                "model_id": mid,
+                "display_name": mk.get("display_name", mid),
+                "runtime": mk.get("runtime", "unknown"),
+                "device": "spark",
+                "runtime_profile_id": None,
+                "runtime_status": "not_deployed",
+                "max_seq_len": None,
+                "capabilities": caps,
+                "governance_status": mk.get("status", "unknown"),
+                "context_limit": mk.get("context_limit"),
+                "max_tokens": mk.get("max_tokens"),
+                "worker_ready": False,
+            }
+
+    return sorted(profiles.values(), key=lambda p: p["model_id"])
+
+
+@app.get("/api/profiles")
+async def get_profiles():
+    """
+    Unified profile view (WP 3.3ax).
+
+    Canonical aggregated runtime/governance profile view.
+    Single source for UI — no client-side merging.
+    Stateless: fetches S2 per request, overlays MK from startup.
+    """
+    s2_client: S2ProfilesClient = getattr(app.state, "s2_client", None)
+    if s2_client is None:
+        return JSONResponse(
+            status_code=503,
+            content={"error": "S2 client not initialized"},
+        )
+
+    models = getattr(app.state, "worker_models", {})
+    s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
+
+    result = _build_profiles(
+        s2_client=s2_client,
+        worker_models=models,
+        s5_base_url=s5_url,
+    )
 
     return result
 

@@ -195,6 +195,8 @@ async def get_profiles():
             id=p.id,
             runtime=p.runtime,
             display=p.display,
+            model_name=p.model_name,
+            max_seq_len=p.max_seq_len,
             capabilities={
                 "openai_chat": p.capabilities.openai_chat,
                 "openai_models": p.capabilities.openai_models,

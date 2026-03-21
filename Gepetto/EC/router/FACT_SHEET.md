@@ -35,7 +35,7 @@
 
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
-| `/api/heavy/profiles` | GET | List Heavy profiles | `{"profiles": [{"id", "runtime", "display", "capabilities"}]}` |
+| `/api/heavy/profiles` | GET | List Heavy profiles | `{"profiles": [{"id", "runtime", "display", "model_name", "max_seq_len", "capabilities"}]}` |
 | `/api/heavy/status` | GET | Current slot state | `{"state", "active_profile_id", "since", "activity", "warnings"}` |
 | `/api/heavy/load` | POST | Start profile (async, 202) | `{"ok": true, "message": "..."}` |
 | `/api/heavy/stop` | POST | Stop profile (idempotent) | `{"ok": true, "was_running", "was_cancelled"}` |

@@ -34,6 +34,7 @@ class ChatHeavyView {
   constructor(panel) {
     this.panel = panel;
     this.heavyClient = new HeavyClient();
+    this.m2Client = new M2Client();
     
     // Bound handlers (for clean removal)
     this.boundSendHandler = null;
@@ -46,6 +47,7 @@ class ChatHeavyView {
     
     // Loading state (local, not persisted)
     this.isLoading = false;
+    this.loadingTimerInterval = null;
   }
 
   // ==========================================================================
@@ -414,14 +416,6 @@ class ChatHeavyView {
   }
 
   /**
-   * Remove loading message
-   */
-  removeLoadingMessage() {
-    const loading = document.getElementById('heavy-loading-message');
-    if (loading) loading.remove();
-  }
-
-  /**
    * Show system message (ephemeral, not persisted)
    * Renders in separate container above chat, max 5 (FIFO)
    * @param {string} content - Message text
@@ -517,7 +511,23 @@ class ChatHeavyView {
   }
 
   /**
-   * Handle Send button click
+   * Resolve the canonical model_id for the currently active runtime profile.
+   * Uses RuntimeLaunch's unified profiles (WP 3.3ax) via serviceHub.
+   * @returns {string|null} Canonical model_id or null
+   */
+  getActiveModelId() {
+    const s2ProfileId = this.lastStatus?.active_profile_id || this.lastStatus?.profile_id;
+    if (!s2ProfileId) return null;
+    const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
+    if (!rtPanel) return null;
+    const info = rtPanel.getWorkerInfo(s2ProfileId);
+    return info?.model_id || null;
+  }
+
+  /**
+   * Handle Send button click.
+   * All execution goes through M2 /execute (AD-3.2).
+   * UI does NOT decide routing — M2 determines S5 vs S2.
    */
   async handleSend() {
     const input = document.getElementById('heavy-input');
@@ -535,6 +545,13 @@ class ChatHeavyView {
       return;
     }
     
+    // Resolve canonical model_id from unified profiles
+    const modelId = this.getActiveModelId();
+    if (!modelId) {
+      this.showSystemMessage('⚠️ Could not resolve active model. Check RuntimeLaunch.');
+      return;
+    }
+    
     // Disable input
     this.isLoading = true;
     input.disabled = true;
@@ -546,44 +563,284 @@ class ChatHeavyView {
     
     input.value = '';
     
-    // Show loading
-    this.appendMessageBubble('assistant', 'Thinking...', { isLoading: true });
+    // Show loading with elapsed timer (AP-6)
+    this.showWorkerLoading();
     
     try {
-      const state = this.panel.getHeavyState();
-      const response = await this.heavyClient.chat({
-        messages: state.messages.map(m => ({ role: m.role, content: m.content })),
-        temperature: 0.7,
-        max_tokens: 2048
-      });
+      // Unified execution via M2 (AD-3.2)
+      // Each call is an isolated task — no conversation context (WP 3.3a §4.6)
+      const response = await this.m2Client.execute(message, modelId);
       
       this.removeLoadingMessage();
       
-      if (response.context_trimmed) {
-        const dropped = response.messages_dropped || '?';
-        this.showSystemMessage(`⚠️ Context trimmed — ${dropped} message${dropped !== 1 ? 's' : ''} dropped to fit model limit`);
+      // Response-type discrimination: termination → WorkerResult, else → Chat
+      // This is rendering, not routing (WP 3.3a §4.4)
+      if (response.termination) {
+        this.handleWorkerResult(response);
+      } else if (response.error) {
+        this.showSystemMessage(`❌ ${response.error}: ${response.detail || 'Unknown error'}`);
+      } else {
+        this.handleChatResponse(response);
       }
-      
-      // Format telemetry
-      const telemetry = this.formatTelemetry(response);
-      
-      // Add assistant message to state + DOM
-      this.panel.addHeavyMessage('assistant', response.content, telemetry);
-      this.appendMessageBubble('assistant', response.content, { telemetry });
       
     } catch (e) {
       this.removeLoadingMessage();
       
       if (e.status === 503) {
-        this.showSystemMessage('⚠️ Spark runtime not ready. Start one in RuntimeLaunch.');
+        this.showSystemMessage('⚠️ M2 service unavailable. Check that services are running.');
       } else {
         this.showSystemMessage(`❌ Error: ${e.message}`);
       }
     } finally {
       this.isLoading = false;
-      this.renderStatus();  // Re-evaluate input state based on current status
+      this.renderStatus();
       input.focus();
     }
+  }
+
+  /**
+   * Handle S2 chat response (same as before, through M2 forward)
+   * @param {object} response - S2 chat response
+   */
+  handleChatResponse(response) {
+    if (response.context_trimmed) {
+      const dropped = response.messages_dropped || '?';
+      this.showSystemMessage(`⚠️ Context trimmed — ${dropped} message${dropped !== 1 ? 's' : ''} dropped`);
+    }
+    
+    const telemetry = this.formatTelemetry(response);
+    const content = response.content || response.final_answer || '(empty response)';
+    this.panel.addHeavyMessage('assistant', content, telemetry);
+    this.appendMessageBubble('assistant', content, { telemetry });
+  }
+
+  /**
+   * Handle WorkerResult from S5 via M2.
+   * Rich rendering with tool call log, termination badge, worker telemetry.
+   * @param {object} result - WorkerResult object (WP 3.1 §3.7)
+   */
+  handleWorkerResult(result) {
+    const content = result.final_answer || '';
+    const telemetry = this.formatWorkerTelemetry(result);
+    
+    // Store in panel state (use final_answer as content)
+    this.panel.addHeavyMessage('assistant', content || '(no answer)', telemetry);
+    
+    // Render worker-specific bubble
+    this.appendWorkerResultBubble(result);
+  }
+
+  /**
+   * Render a WorkerResult as a rich message bubble (WP 3.3a §4.5).
+   * @param {object} result - WorkerResult
+   */
+  appendWorkerResultBubble(result) {
+    const container = document.getElementById('heavy-messages');
+    if (!container) return;
+    
+    const emptyState = container.querySelector('.empty-state');
+    if (emptyState) emptyState.remove();
+    
+    const div = document.createElement('div');
+    div.className = 'message assistant worker-result';
+    
+    const timestamp = new Date().toLocaleTimeString();
+    const termBadge = this.getTerminationBadge(result.termination);
+    const wallTime = result.total_wall_clock_ms
+      ? (result.total_wall_clock_ms / 1000).toFixed(1) + 's'
+      : '—';
+    
+    let html = `
+      <div class="message-header">
+        <span>\u{1F41D} Gepetto Worker</span>
+        <span>${timestamp}</span>
+      </div>
+    `;
+    
+    // Think blocks (collapsible)
+    if (result.think_block_count > 0) {
+      const thinkContent = result.think_blocks?.length
+        ? result.think_blocks.map(b => this.escapeHtml(b)).join('\n---\n')
+        : `${result.think_block_count} blocks (${result.think_block_chars_total || 0} chars)`;
+      html += `
+        <details class="think-block">
+          <summary>\u{1F4AD} Thinking (${result.think_block_count} blocks)</summary>
+          <div class="think-content">${thinkContent}</div>
+        </details>
+      `;
+    }
+    
+    // Tool call log (collapsible, aggressively truncated)
+    if (result.tool_call_log?.length > 0) {
+      const toolLines = result.tool_call_log.map(tc => {
+        const name = tc.tool_name || tc.name || 'unknown';
+        const args = this.truncateToolArgs(tc.arguments || tc.args || {});
+        const status = tc.status || tc.result?.status || '—';
+        return `<div class="tool-call-entry">
+          <span class="tool-name">${this.escapeHtml(name)}</span>
+          <span class="tool-args">${this.escapeHtml(args)}</span>
+          <span class="tool-status">${this.escapeHtml(status)}</span>
+        </div>`;
+      }).join('');
+      
+      html += `
+        <details class="tool-call-log">
+          <summary>\u{1F527} Tool Calls (${result.tool_call_log.length})</summary>
+          <div class="tool-call-list">${toolLines}</div>
+        </details>
+      `;
+    }
+    
+    // Final answer or error
+    if (result.final_answer) {
+      const { think, rest } = this.extractThinkBlock(result.final_answer);
+      if (think && result.think_block_count === 0) {
+        html += `
+          <details class="think-block">
+            <summary>\u{1F4AD} Thinking</summary>
+            <div class="think-content">${this.escapeHtml(think)}</div>
+          </details>
+        `;
+      }
+      html += `<div class="message-content">${this.escapeHtml(rest || result.final_answer)}</div>`;
+    } else {
+      html += `<div class="message-content worker-error">
+        \u{26A0}\u{FE0F} Worker konnte die Aufgabe nicht abschließen<br>
+        <strong>${this.escapeHtml(result.termination)}</strong>
+        ${result.error ? ': ' + this.escapeHtml(result.error) : ''}
+      </div>`;
+    }
+    
+    // Telemetry
+    html += `
+      <div class="telemetry">
+        <span>\u{23F1} ${wallTime}</span>
+        <span>\u{1F527} ${result.total_tool_calls || 0} calls \u{00B7} ${result.total_turns || 0} turns</span>
+        <span>${termBadge} ${this.escapeHtml(result.termination || '—')}</span>
+        <span>\u{1F9E0} ${this.escapeHtml(result.model_profile || '—')}</span>
+        <button class="copy-btn" data-copy-target="true">Copy</button>
+      </div>
+    `;
+    
+    div.innerHTML = html;
+    
+    // Bind copy button
+    const copyBtn = div.querySelector('.copy-btn');
+    if (copyBtn) {
+      const copyContent = result.final_answer || result.error || '';
+      copyBtn.addEventListener('click', () => {
+        navigator.clipboard.writeText(copyContent).then(() => {
+          copyBtn.textContent = 'Copied!';
+          setTimeout(() => copyBtn.textContent = 'Copy', 1500);
+        });
+      });
+    }
+    
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+  }
+
+  /**
+   * Show loading indicator with elapsed timer (WP 3.3a AP-6).
+   */
+  showWorkerLoading() {
+    const container = document.getElementById('heavy-messages');
+    if (!container) return;
+    
+    const emptyState = container.querySelector('.empty-state');
+    if (emptyState) emptyState.remove();
+    
+    const div = document.createElement('div');
+    div.className = 'message assistant';
+    div.id = 'heavy-loading-message';
+    
+    const startTime = Date.now();
+    div.innerHTML = `
+      <div class="loading worker-loading">
+        <div class="spinner"></div>
+        <span>\u{1F41D} Worker executing task... <span id="worker-elapsed">[0s]</span></span>
+      </div>
+    `;
+    
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+    
+    // Update elapsed timer every second
+    this.loadingTimerInterval = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startTime) / 1000);
+      const el = document.getElementById('worker-elapsed');
+      if (el) el.textContent = `[${elapsed}s]`;
+    }, 1000);
+  }
+
+  /**
+   * Remove loading message and stop elapsed timer.
+   */
+  removeLoadingMessage() {
+    if (this.loadingTimerInterval) {
+      clearInterval(this.loadingTimerInterval);
+      this.loadingTimerInterval = null;
+    }
+    const loading = document.getElementById('heavy-loading-message');
+    if (loading) loading.remove();
+  }
+
+  /**
+   * Truncate tool arguments for display (no JSON blobs).
+   * @param {object|string} args - Tool arguments
+   * @returns {string} Short summary
+   */
+  truncateToolArgs(args) {
+    if (typeof args === 'string') {
+      return args.length > 80 ? args.substring(0, 77) + '…' : args;
+    }
+    if (typeof args === 'object') {
+      const entries = Object.entries(args);
+      if (entries.length === 0) return '(no args)';
+      return entries.map(([k, v]) => {
+        const val = String(v);
+        return `${k}: ${val.length > 40 ? val.substring(0, 37) + '…' : val}`;
+      }).join(', ');
+    }
+    return String(args);
+  }
+
+  /**
+   * Get termination badge emoji.
+   * @param {string} termination - WorkerResult termination type
+   * @returns {string} Badge emoji
+   */
+  getTerminationBadge(termination) {
+    const badges = {
+      'final_answer': '\u2705',
+      'max_turns': '\u26A0\uFE0F',
+      'stagnation': '\u{1F504}',
+      'llm_error': '\u274C',
+      'preflight_failed': '\u{1F6AB}',
+      'context_budget_mismatch': '\u{1F6AB}',
+      'context_limit': '\u26A0\uFE0F',
+      'finish_length': '\u26A0\uFE0F',
+    };
+    return badges[termination] || '\u2753';
+  }
+
+  /**
+   * Format worker telemetry for state storage.
+   * @param {object} result - WorkerResult
+   * @returns {object} Telemetry object
+   */
+  formatWorkerTelemetry(result) {
+    const wallTime = result.total_wall_clock_ms
+      ? (result.total_wall_clock_ms / 1000).toFixed(1) + 's'
+      : '—';
+    return {
+      time: wallTime,
+      tokens: `${result.messages_array_tokens_final || '—'} ctx`,
+      model: result.model_profile || '—',
+      turns: result.total_turns || 0,
+      tool_calls: result.total_tool_calls || 0,
+      termination: result.termination || '—',
+    };
   }
 
   // ==========================================================================

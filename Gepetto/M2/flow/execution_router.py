@@ -88,6 +88,27 @@ def check_s5_available(s5_base_url: str) -> bool:
 
 
 # ============================================================================
+# Model ID Resolution (WP 3.3ax)
+# ============================================================================
+
+
+def resolve_model_id_to_profile_key(
+    model_id: str,
+    worker_models: dict[str, dict],
+) -> str | None:
+    """
+    Resolve canonical model_id to MK internal profile_key.
+
+    Scans worker_models for a matching model_id field.
+    Returns the MK profile key (e.g. 'qwen3_8b_fp4') or None.
+    """
+    for key, model in worker_models.items():
+        if model.get("model_id") == model_id:
+            return key
+    return None
+
+
+# ============================================================================
 # Routing Decision (3 lookups)
 # ============================================================================
 
