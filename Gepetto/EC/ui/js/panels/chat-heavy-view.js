@@ -705,7 +705,7 @@ class ChatHeavyView {
       html += `<div class="message-content">${this.escapeHtml(rest || result.final_answer)}</div>`;
     } else {
       html += `<div class="message-content worker-error">
-        \u{26A0}\u{FE0F} Worker konnte die Aufgabe nicht abschließen<br>
+        \u{26A0}\u{FE0F} Worker could not complete the task<br>
         <strong>${this.escapeHtml(result.termination)}</strong>
         ${result.error ? ': ' + this.escapeHtml(result.error) : ''}
       </div>`;
