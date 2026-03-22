@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.28.0  
+**Version:** v1.29.0  
 **Date:** 2026-03-21  
 **Maintainer:** Mirko Kubin
 
@@ -344,14 +344,14 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 3.3bx1 — IN PROGRESS. Fehlende Modelle + Cleanup + Bootstrap.  
+**Current Phase:** 3.3bx1 — COMPLETE. Fehlende Modelle + Cleanup + Bootstrap.  
 **Concept:** `workspace/WP_3.3bx1_Models_Cleanup_Bootstrap.md` (v1.0, APPROVED)  
 **Breakout:** 3.3bx1a (Profile Store Kollision) — PARKED. Analyse-Input für WP 3.4 (S0).  
 **Breakout Plan:** 3.3bx split into 3.3bx1 (Modelle+Cleanup+Bootstrap) + 3.3bx2 (Toolshop)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master` (3.3a merged, tagged `v3.3a.0`)
+**Branch:** `master`
 
 ### WP 3.3a + 3.3ax — Summary
 
@@ -376,7 +376,7 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 2. ~~WP 3.3: S5 Worker Bee + M² Execution Routing~~ — ✅ DONE (v3.3.0)
 3. ~~WP 3.2: Bootstrap Knowledge (Worker Packs)~~ — ✅ DONE (v3.2.0)
 4. ~~WP 3.3a: UI Integration for Workers~~ — ✅ DONE (incl. 3.3ax)
-5. **WP 3.3bx1: Fehlende Modelle + Cleanup + Bootstrap** — IN PROGRESS (AP-2 ✅, AP-1a ✅, AP-3 next)
+5. ~~WP 3.3bx1: Fehlende Modelle + Cleanup + Bootstrap~~ — ✅ DONE (v3.3bx1.0)
 6. **WP 3.4: Service Registry (S0) + Epoptis Scope Clarification** — after 3.3bx1. Architectural decision: Runtime/Service Registry = new S0 (EC Infrastructure), Epoptis = pure Observer. Eliminates 5-file YAML sync. Qwen3-32B Worker + Toolshop depend on this.
 7. WP 3.3bx2: Toolshop Harmonisierung — after 3.4 (central tool registry, benefits from S0)
 8. WP 3.3b: Worker Write Access — after 3.3bx2 (requires clean tool infra + approval flow)
@@ -385,12 +385,13 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 
 **HTTP Endpoints (9 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
 
-**Test baseline:** 556 passed (Config 30 + EC 393 + M2 82+41+35 — note: 15 new since 3.3ax, source TBD). WP 3.3bx1 AP-2 + AP-1a: no new tests (config + JS only).
+**Test baseline:** 557 passed. WP 3.3bx1: +1 new test (S1 health workspace_root extraction). AP-3 preflight tests updated for tuple return.
 
 ### Last Completed
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| 3.3bx1 | 2026-03-21 | Fehlende Modelle + Cleanup + Bootstrap. AP-2: HeavyClient.chat() removed. AP-1a: Qwen3-32B worker profile (MK+S5). AP-3: Dynamic workspace root (S1→S5 via /health). AP-1b: Nemotron-3-Nano-30B-FP8 corrected (model_id, quantization, Spark deploy, preflight model_profile fix). Health check extended 48→60 attempts, timeout 600→900s. Breakout 3.3bx1a: Profile Store collision analysis → PARKED, input for WP 3.4 (S0). Qwen3-32B Worker deferred until S0. German UI string fixed. 557 tests. |
 | 3.3a+3.3ax | 2026-03-21 | UI Integration for Workers + Profile-ID Harmonization. Unified execution via M² `/execute` (AD-3.2). M2Client, worker badges, WorkerResult display, elapsed timer. Canonical `model_id`, unified `/api/profiles`. 35 new M2 tests. E2E smoke passed. |
 | 3.2 | 2026-03-20 | Bootstrap Knowledge v3.2.0. MK worker_instructions.yaml + M² delivery + 9 enriched tools + preflight guard rail. 3 E2E smoke tests passed (Qwen3-8B-FP4: 0/9/4 tool calls, evidenzbasiert). AD-3.10. |
 | 3.3-profiles | 2026-03-20 | Spark Profile Consolidation Wave 1+2. 9 vLLM + 6 TRT profiles at 32k. 5 FC-enabled. GPT-OSS-120B vLLM capped 16k (OOM). All smoke-tested. |
@@ -412,7 +413,7 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 | Item | Priority | Note |
 |------|----------|------|
 | Spark: Wave 3 new profiles (portfolio expansion) | Low | 14 new profiles deferred. All existing profiles consolidated (Wave 1+2). No immediate need. |
-| Spark: GPT-OSS 120B vLLM health timeout | Low | Needs >10 min to start (116GB). Increase runtimes.yaml timeout_sec from 600 to 900. |
+| ~~Spark: GPT-OSS 120B vLLM health timeout~~ | ~~Low~~ | Mitigated by WP 3.3bx1: timeout_sec 600→900, backoff 48→60 attempts. |
 | ~~Spark: UI ↔ Agent profile name harmonization~~ | ~~Low~~ | Resolved by WP 3.3ax. `model_id` (HF ID) is canonical public key. |
 | Spark: SGLang runtime integration | Medium | Container ready. Create profiles + Agent support. |
 | Spark: NVIDIA Bugreport Scout+rc7 | Low | MoE deadlock on SM121. |
@@ -425,5 +426,7 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 | **S0 Service Registry + Epoptis Scope Clarification** | **High** | WP 3.4 (resequenced). Runtime/Service Registry does NOT belong in Epoptis (passive observer, append-only). New S0 = EC Infrastructure service for mutable service state (model registry, endpoints, capabilities). Eliminates 5-file YAML sync. Analysis input: `workspace/WP_3.3bx1a_Profile_Store_Fix.md`. Requires Triangle Review for architectural decision before implementation. |
 | Qwen3-32B Worker Activation | Medium | Deferred until S0. model_id collision in M² `_build_profiles()` blocks UI execution (1:N kardinalität). See breakout 3.3bx1a analysis. vLLM/TRT as chat works fine. |
 | Epoptis (Observability) | Medium | Scope corrected: pure Observer (telemetry, audit, anomaly detection). No Registry responsibility. Strand 1 (System Inventory) + Strand 2 (Nervous System). Timing: after S0 established. |
+| Worker max_tokens tuning | Medium | 2048 too low for complex tasks with think blocks (finish_reason=length). Affects all worker models. Discovered with Nemotron in WP 3.3bx1. |
+| Worker Instructions: partial filename heuristic | Low | Workers give up when exact filename not found instead of using access_search_content. Add heuristic: "If file not found, search with partial name." Discovered with Qwen3-14B in WP 3.3bx1. |
 | N1 CORDIS Rebuild | Low | Future. Dialectical knowledge base. |
 | M² Budget/Redaction/HMAC | Low | When external API providers arrive. |
