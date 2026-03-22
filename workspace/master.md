@@ -441,6 +441,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | M² Rate Limiting | Medium | When workers can flood requests. |
 | MCP Adapter → HTTP-Bridge | Medium | Kill-switch if MCP needs more than workspace_root. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting. |
+| REF-1: S2 RuntimeManager → Direct Registry Read | Medium | Replace `ProfileConfig` adapter in S2 with direct `InstanceWithModel` reads from Registry. Currently `load_from_registry()` builds a Pydantic snapshot at startup (~500 lines RuntimeManager untouched). REF-1 eliminates snapshot copy, enables live reads. ~150-200 lines Δ in RuntimeManager + tests. Post-3.4. |
+| REF-2: ProfileConfig → InstanceWithModel Unification | Low | Single data model for S2 (eliminate `ProfileConfig` entirely). Depends on REF-1. Long-term cleanup. |
 | Epoptis (Observability) | Medium | Scope corrected: pure Observer (telemetry, audit, anomaly detection). No Registry responsibility. Strand 1 (System Inventory) + Strand 2 (Nervous System). Timing: after S0 established. |
 | Worker max_tokens tuning | Medium | 2048 too low for complex tasks with think blocks (finish_reason=length). Affects all worker models. Discovered with Nemotron in WP 3.3bx1. |
 | Worker Instructions: partial filename heuristic | Low | Workers give up when exact filename not found instead of using access_search_content. Add heuristic: "If file not found, search with partial name." Discovered with Qwen3-14B in WP 3.3bx1. |
