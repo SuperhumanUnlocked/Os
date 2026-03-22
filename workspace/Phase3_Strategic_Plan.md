@@ -49,16 +49,14 @@ The Runtime Registry (model endpoints, capabilities, mutable service state) was 
 - **Epoptis** = passive observer. Target Architecture: *"Observe, correlate, alert. Never block, approve, redirect."* Store: *append-only, immutable.*
 - **Service/Runtime Registry** = mutable, operativ, actively written by Agents and read by M²/UI. This is **infrastructure**, not observation.
 
-**Pending architectural decision (requires Triangle Review before WP 3.4):**
+**Architectural decision (Triangle Review APPROVED, 2026-03-22):**
 
-| Option | Description |
-|--------|-------------|
-| **S0 Service Registry** | New EC Infrastructure service. Agents push model state. M² and UI read S0. Eliminates 5-file YAML sync (Spark script, Agent spec, S2 runtimes, MK governance, S5 execution). Epoptis stays pure observer. |
-| Epoptis with Registry | Keep original plan. Accept domain boundary violation. Simpler short-term, architecturally impure. |
+S0 = SQLite DB + shared library under `Gepetto/EC/registry/`. Not an HTTP service. Single Source of Truth for model identity, runtime deployment, and agent spec data. Normalized schema: `models` + `runtime_instances` (with `agent_spec` JSON column). Agent Spec YAMLs generated from Registry. runtimes.yaml deprecated.
 
-**Recommendation:** S0 as separate EC service. Aligns with Target Architecture: EC *"Operational state per service (as needed)"*. Epoptis observes S0, does not own it.
+Epoptis stays pure Observer. S0 is EC Infrastructure (Target Architecture §10: *"Operational state per service"*).
 
-**Analysis input:** `workspace/WP_3.3bx1a_Profile_Store_Fix.md` (IST-Analyse, 1:N Kardinalität, Drei-Schichten-Modell).
+**Concept:** `workspace/WP_3.4_Service_Registry.md` (v0.6, APPROVED)  
+**Analysis input:** `workspace/WP_3.3bx1a_Profile_Store_Fix.md`
 
 ---
 
@@ -97,13 +95,15 @@ The Runtime Registry (model endpoints, capabilities, mutable service state) was 
 
 ### Active
 
-No active WP. Next: WP 3.4 (S0 Service Registry).
+| WP | Title | Status | Branch |
+|----|-------|--------|--------|
+| **3.4** | **Service Registry (S0) + Epoptis Scope Clarification** | ACTIVE — Concept v0.6 APPROVED | `feature/wp-3.4-service-registry` |
 
 ### Planned — Next
 
 | WP | Title | Content | Prerequisite |
 |----|-------|---------|-------------|
-| **3.4** | **Service Registry (S0) + Epoptis Scope Clarification** | New S0 EC Infrastructure service: model/service registry. Agents push, M²/UI read. Eliminates 5-file YAML sync. Epoptis → pure observer. Triangle Review required for arch decision. | 3.3bx1 done ✅ |
+| ~~3.4~~ | ~~Service Registry~~ | ~~Moved to Active~~ | — |
 | **3.3bx2** | **Toolshop Harmonisierung** | Central tool registry under EC/file_service/tools/. S5 migration to registry imports. MCP/HTTP adapter alignment validation. Benefits from S0. | 3.4 done |
 | **3.3b** | **Worker Write Access** | Enable write tools. Approval via ConfirmationHub. Tool permissions: `access_write`, `access_append` (+edit/delete TBD). | 3.3bx2 done |
 
@@ -151,6 +151,7 @@ No active WP. Next: WP 3.4 (S0 Service Registry).
 | **AD-3.8: M² Thin Router MUST NOT List** | No task parsing, no tool-call inspection, no preflight logic, no semantic classification, no loop state, no S5 imports. | WP 3.3 v0.3 |
 | **AD-3.9: M² Startup Tolerance** | M² boots without S5. Reports `worker_unavailable` when S5 is down. Serves chat/discovery/governance independently. | WP 3.3 v0.3 |
 | **AD-3.10: Bootstrap Authority** | Bootstrap content authority lives in MK (`worker_instructions.yaml`). M² loads and delivers as separate top-level key in `/run` payload. S5 injects into LLM context. Bootstrap ≠ governance bundle. `governance_bundle.py` unchanged. | WP 3.2 v0.4 |
+| **AD-3.8 (amended):** M² shared infra imports | M² may import EC shared infrastructure libraries (`EC.registry`, `config`) that expose passive data access and no operational lifecycle control. M² MUST NOT import EC services that own operational lifecycle (`EC.workerbee`, `EC.router`). Original AD-3.8 scope narrowed from "no EC imports" to "no EC lifecycle imports." | WP 3.4 v0.6 (Triangle Review) |
 
 ### 7.2 Operational Principles
 
@@ -232,7 +233,8 @@ Per-turn telemetry, pattern-aware stagnation, context pressure visibility, tool 
 | **This document** | Strategic plan & knowledge base | 🔴 Planning reference |
 | `master.md` | Current project state | 🔴 Bootstrap |
 | `Target_Architecture.md` v1.0 | Architecture constitution | 🔴 Quality gate |
-| `WP_3.3_WorkerBee_Implementation.md` v0.3 | Active implementation concept | 🔴 Current WP |
+| `WP_3.4_Service_Registry.md` v0.6 | Active implementation concept (S0 Registry) | 🔴 Current WP |
+| `WP_3.3_WorkerBee_Implementation.md` v0.3 | Previous implementation concept | 🟡 Reference |
 | `WP_3.1_Worker_Execution_Contract.md` v0.6 | Approved contract | 🟡 Contract reference |
 | `Legacy_Patterns.md` v1.0.0 | Anti-patterns, deferred patterns | 🟡 Design input |
 | `SPIKE_REPORT.md` (in `D:\Lab\Spike\`) | Spike 3.0b full results | 🟡 Spike reference |

@@ -344,14 +344,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 3.3bx1 — COMPLETE. Fehlende Modelle + Cleanup + Bootstrap.  
-**Concept:** `workspace/WP_3.3bx1_Models_Cleanup_Bootstrap.md` (v1.0, APPROVED)  
-**Breakout:** 3.3bx1a (Profile Store Kollision) — PARKED. Analyse-Input für WP 3.4 (S0).  
+**Current Phase:** 3.4 — S0 Service Registry + Epoptis Scope Clarification.  
+**Concept:** `workspace/WP_3.4_Service_Registry.md` (v0.6, APPROVED — Triangle Review passed)  
+**Previous:** 3.3bx1 — COMPLETE (v3.3bx1.0, 557 tests)  
+**Breakout:** 3.3bx1a (Profile Store Kollision) — RESOLVED → input for WP 3.4.  
 **Breakout Plan:** 3.3bx split into 3.3bx1 (Modelle+Cleanup+Bootstrap) + 3.3bx2 (Toolshop)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master`
+**Branch:** `feature/wp-3.4-service-registry` (from `master` at v3.3bx1.0)
 
 ### WP 3.3a + 3.3ax — Summary
 
@@ -377,7 +378,7 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 3. ~~WP 3.2: Bootstrap Knowledge (Worker Packs)~~ — ✅ DONE (v3.2.0)
 4. ~~WP 3.3a: UI Integration for Workers~~ — ✅ DONE (incl. 3.3ax)
 5. ~~WP 3.3bx1: Fehlende Modelle + Cleanup + Bootstrap~~ — ✅ DONE (v3.3bx1.0)
-6. **WP 3.4: Service Registry (S0) + Epoptis Scope Clarification** — after 3.3bx1. Architectural decision: Runtime/Service Registry = new S0 (EC Infrastructure), Epoptis = pure Observer. Eliminates 5-file YAML sync. Qwen3-32B Worker + Toolshop depend on this.
+6. **WP 3.4: Service Registry (S0) + Epoptis Scope Clarification** — ACTIVE. Registry = SQLite DB + shared library (Single Source of Truth). Normalized schema: `models` + `runtime_instances` (with agent_spec). S2+M² read from DB. Agent Specs generated from Registry. AD-3.8 amended. Branch: `feature/wp-3.4-service-registry`.
 7. WP 3.3bx2: Toolshop Harmonisierung — after 3.4 (central tool registry, benefits from S0)
 8. WP 3.3b: Worker Write Access — after 3.3bx2 (requires clean tool infra + approval flow)
 
