@@ -82,6 +82,13 @@ from .flow.execution_router import (
 )
 from .policy.governance_bundle import assemble_governance_bundle, has_worker_capability
 
+# AP-3: Registry import (AD-3.8 amended — shared infra OK)
+try:
+    from Gepetto.EC.registry.store import RegistryStore
+    _REGISTRY_AVAILABLE = True
+except ImportError:
+    _REGISTRY_AVAILABLE = False
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [%(name)s]: %(message)s",
@@ -211,6 +218,24 @@ async def lifespan(app: FastAPI):
     app.state.s2_client = S2ProfilesClient(s2_url)
     logger.info("S5 URL: %s", s5_url)
     logger.info("S2 URL: %s", s2_url)
+
+    # AP-3: Registry DB (primary source for /api/profiles)
+    app.state.registry_store = None
+    if _REGISTRY_AVAILABLE:
+        try:
+            from Gepetto.EC.registry.bootstrap import check_registry
+            from Gepetto.EC.registry.store import _DEFAULT_DB_PATH
+            if _DEFAULT_DB_PATH.exists():
+                app.state.registry_store = RegistryStore()
+                n = app.state.registry_store.count_instances()
+                logger.info("Registry DB loaded: %d instances", n)
+            else:
+                logger.warning(
+                    "Registry DB not found — falling back to S2 profiles. "
+                    "Run migration: python -m Gepetto.EC.registry.migrate ..."
+                )
+        except Exception as e:
+            logger.warning("Registry DB init failed, falling back to S2: %s", e)
 
     logger.info("M2 Service ready on port %d", DEFAULT_PORT)
     yield
@@ -376,6 +401,92 @@ async def worker_models():
 # ============================================================================
 
 
+def _build_profiles_from_registry(
+    store: "RegistryStore",
+    worker_models: dict[str, dict],
+    s5_base_url: str,
+) -> list[dict]:
+    """
+    Build profiles from Registry DB + MK governance overlay.
+
+    AP-3: Replaces S2 HTTP polling. Keys on runtime_profile_id
+    (1:N safe — Qwen3-32B shows as vllm + trt separate entries).
+
+    MK governance overlay joins on model_id and applies to ALL
+    matching instances of that model.
+
+    Three profile states:
+      - Full stack (Registry + MK): worker badge + lifecycle + execute
+      - Registry only (no MK): chat-only, lifecycle available
+      - MK only (model_id not in Registry): visible as not_deployed
+    """
+    profiles: dict[str, dict] = {}
+
+    # --- Step 1: All instances from Registry (keyed by runtime_profile_id) ---
+    s5_online = check_s5_available(s5_base_url)
+
+    for inst in store.list_instances_with_models():
+        profiles[inst.runtime_profile_id] = {
+            "model_id": inst.model_id,
+            "display_name": inst.display_name,
+            "runtime": inst.runtime,
+            "device": inst.device,
+            "runtime_profile_id": inst.runtime_profile_id,
+            "runtime_status": inst.runtime_status,
+            "max_seq_len": inst.max_seq_len,
+            "capabilities": ["chat"],
+            "governance_status": None,
+            "context_limit": inst.max_seq_len,
+            "max_tokens": None,
+            "worker_ready": False,
+        }
+
+    # --- Step 2: MK governance overlay (joins on model_id) ---
+    # Build model_id → list of profile keys for efficient lookup
+    model_id_to_pids: dict[str, list[str]] = {}
+    for pid, p in profiles.items():
+        mid = p["model_id"]
+        model_id_to_pids.setdefault(mid, []).append(pid)
+
+    for _mk_key, mk in worker_models.items():
+        mid = mk.get("model_id", "")
+        if not mid:
+            continue
+
+        caps = mk.get("capabilities", ["chat"])
+        is_worker = "worker" in caps
+
+        if mid in model_id_to_pids:
+            # Apply MK overlay to ALL instances of this model
+            for pid in model_id_to_pids[mid]:
+                profiles[pid]["display_name"] = mk.get(
+                    "display_name", profiles[pid]["display_name"]
+                )
+                profiles[pid]["capabilities"] = caps
+                profiles[pid]["governance_status"] = mk.get("status", "unknown")
+                profiles[pid]["context_limit"] = mk.get("context_limit")
+                profiles[pid]["max_tokens"] = mk.get("max_tokens")
+                profiles[pid]["worker_ready"] = is_worker and s5_online
+        else:
+            # MK model not in Registry (not yet deployed)
+            profiles[f"mk-{mid}"] = {
+                "model_id": mid,
+                "display_name": mk.get("display_name", mid),
+                "runtime": mk.get("runtime", "unknown"),
+                "device": "spark",
+                "runtime_profile_id": None,
+                "runtime_status": "not_deployed",
+                "max_seq_len": None,
+                "capabilities": caps,
+                "governance_status": mk.get("status", "unknown"),
+                "context_limit": mk.get("context_limit"),
+                "max_tokens": mk.get("max_tokens"),
+                "worker_ready": False,
+            }
+
+    return sorted(profiles.values(), key=lambda p: p["model_id"])
+
+
 def _build_profiles(
     s2_client: S2ProfilesClient,
     worker_models: dict[str, dict],
@@ -480,28 +591,39 @@ def _build_profiles(
 @app.get("/api/profiles")
 async def get_profiles():
     """
-    Unified profile view (WP 3.3ax).
+    Unified profile view (WP 3.3ax, AP-3: Registry-backed).
 
-    Canonical aggregated runtime/governance profile view.
-    Single source for UI — no client-side merging.
-    Stateless: fetches S2 per request, overlays MK from startup.
+    Primary: reads from Registry DB (1:N safe, all runtimes per model).
+    Fallback: S2 HTTP polling (temporary, removed in AP-7).
+    MK governance overlay applied in both paths.
     """
+    models = getattr(app.state, "worker_models", {})
+    s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
+
+    # AP-3: Registry path (primary)
+    store = getattr(app.state, "registry_store", None)
+    if store is not None:
+        result = _build_profiles_from_registry(
+            store=store,
+            worker_models=models,
+            s5_base_url=s5_url,
+        )
+        return result
+
+    # Fallback: S2 HTTP (temporary scaffolding, removed in AP-7)
     s2_client: S2ProfilesClient = getattr(app.state, "s2_client", None)
     if s2_client is None:
         return JSONResponse(
             status_code=503,
-            content={"error": "S2 client not initialized"},
+            content={"error": "Neither Registry DB nor S2 client available"},
         )
 
-    models = getattr(app.state, "worker_models", {})
-    s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
-
+    logger.warning("Using S2 fallback for /api/profiles (Registry DB not available)")
     result = _build_profiles(
         s2_client=s2_client,
         worker_models=models,
         s5_base_url=s5_url,
     )
-
     return result
 
 
