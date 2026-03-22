@@ -17,6 +17,9 @@
 #   Also serves worker discovery (/api/worker/models) and health.
 #   M2 is sole entry point for worker execution — S5 not Caddy-exposed.
 #   Coexists with existing library usage by S1 (file_service imports M2).
+#   AP-3: Registry-backed /api/profiles (fail-fast if DB missing).
+#   AP-5: Dynamic LLM endpoint from Registry → S5 /run payload.
+#   AP-7: YAML/S2 fallback removed. Registry DB is mandatory.
 # DocID: "m2-service-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,6 +27,7 @@
 #   - "Gepetto.M2.Flow.ExecutionRouter"
 #   - "Gepetto.M2.Policy.GovernanceBundle"
 #   - "Gepetto.M2.Policy.WorkerPolicy"
+#   - "Gepetto.EC.Registry.Store"
 # DependsOn:
 #   - "pip:fastapi@0.104.1"
 #   - "pip:uvicorn@0.24.0"
@@ -49,6 +53,7 @@ Design:
     import EC.workerbee (AD-3.8)
   - M2 starts without S5 and reports degraded capability (AD-3.9)
   - M2 /execute = 3 lookups + 1 forward (thin router)
+  - AP-5: Resolves dynamic LLM endpoint from Registry, passes to S5
 
 Start:
   python -m Gepetto.M2.service
@@ -62,8 +67,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 from typing import Any
 
 import uvicorn
@@ -81,6 +88,13 @@ from .flow.execution_router import (
     resolve_model_id_to_profile_key,
 )
 from .policy.governance_bundle import assemble_governance_bundle, has_worker_capability
+
+# AP-3: Registry import (AD-3.8 amended — shared infra OK)
+try:
+    from Gepetto.EC.registry.store import RegistryStore
+    _REGISTRY_AVAILABLE = True
+except ImportError:
+    _REGISTRY_AVAILABLE = False
 
 logging.basicConfig(
     level=logging.INFO,
@@ -162,6 +176,71 @@ def _load_service_urls() -> tuple[str, str]:
 
 
 # ============================================================================
+# AP-5: Dynamic LLM Endpoint Resolution
+# ============================================================================
+
+
+def _get_spark_host() -> str | None:
+    """Get Spark host from ENV or runtime.json.
+
+    Priority: GEPETTO_SPARK_HOST env > runtime.json spark.endpoint > None.
+    Consistent with Phase 2.10 Portability Contract (§5.6 ENV Bridge).
+    """
+    # 1. ENV override (set by Start_Gepetto_Workbench.ps1)
+    env_host = os.environ.get("GEPETTO_SPARK_HOST")
+    if env_host:
+        return env_host
+    # 2. runtime.json fallback
+    try:
+        config_path = Path(__file__).parent.parent / "config" / "runtime.json"
+        if config_path.exists():
+            with open(config_path, encoding="utf-8") as f:
+                cfg = json.load(f)
+            spark_ep = cfg.get("spark", {}).get("endpoint", "")
+            if spark_ep and "//" in spark_ep:
+                return spark_ep.split("//")[1].split(":")[0]
+    except Exception:
+        pass
+    return None
+
+
+def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
+    """
+    Resolve the LLM endpoint for the currently running Heavy instance.
+
+    Uses Exclusive Slot Invariant: at most one running Heavy per device.
+    Returns the endpoint with /v1 suffix (OpenAI-compat), or None.
+
+    Host substitution (Phase 2.10 Portability): Registry stores Spark-local
+    endpoints (127.0.0.1). Consumers on Windows need the Spark network IP.
+    The host is replaced via GEPETTO_SPARK_HOST or runtime.json spark.endpoint,
+    consistent with S2 runtimes_loader and S5 http_adapter.
+
+    Fire-and-forget semantics: if Registry is unavailable or no running
+    Heavy found, returns None → S5 falls back to its runtime.json default.
+    """
+    if store is None:
+        return None
+    try:
+        running = store.get_running_heavy_instance("spark")
+        if running and running.endpoint:
+            ep = running.endpoint.rstrip("/")
+            # Host substitution: replace 127.0.0.1 with actual Spark host
+            spark_host = _get_spark_host()
+            if spark_host:
+                parsed = urlsplit(ep)
+                new_netloc = (
+                    f"{spark_host}:{parsed.port}" if parsed.port else spark_host
+                )
+                ep = urlunsplit(parsed._replace(netloc=new_netloc))
+            return f"{ep}/v1"
+        return None
+    except Exception as e:
+        logger.warning("LLM endpoint resolution failed (non-fatal): %s", e)
+        return None
+
+
+# ============================================================================
 # Pydantic Models (API contract)
 # ============================================================================
 
@@ -212,6 +291,34 @@ async def lifespan(app: FastAPI):
     logger.info("S5 URL: %s", s5_url)
     logger.info("S2 URL: %s", s2_url)
 
+    # AP-7: Registry DB is mandatory (fail-fast, no S2 fallback)
+    app.state.registry_store = None
+    if not _REGISTRY_AVAILABLE:
+        logger.error(
+            "FATAL: EC.registry module not available. "
+            "Cannot start M2 without Registry DB."
+        )
+        raise RuntimeError("EC.registry module not available")
+
+    from Gepetto.EC.registry.store import _DEFAULT_DB_PATH
+    if not _DEFAULT_DB_PATH.exists():
+        logger.error(
+            "FATAL: Registry DB not found at %s. "
+            "Run: python -m Gepetto.EC.registry.migrate "
+            "--runtimes Gepetto/EC/router/config/runtimes.yaml.legacy "
+            "--specs D:\\Lab\\Spark\\agent\\specs\\",
+            _DEFAULT_DB_PATH,
+        )
+        raise RuntimeError(f"Registry DB not found: {_DEFAULT_DB_PATH}")
+
+    try:
+        app.state.registry_store = RegistryStore()
+        n = app.state.registry_store.count_instances()
+        logger.info("Registry DB loaded: %d instances", n)
+    except Exception as e:
+        logger.error("FATAL: Registry DB init failed: %s", e)
+        raise RuntimeError(f"Registry DB init failed: {e}") from e
+
     logger.info("M2 Service ready on port %d", DEFAULT_PORT)
     yield
     logger.info("M2 Service shutting down...")
@@ -249,6 +356,8 @@ async def execute(req: ExecuteRequest):
 
     model_id is the canonical public identifier (WP 3.3ax D-5).
     model_profile is deprecated and accepted only as transition aid.
+
+    AP-5: Resolves dynamic LLM endpoint from Registry for S5 worker tasks.
     """
     import uuid as _uuid
     correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
@@ -307,6 +416,13 @@ async def execute(req: ExecuteRequest):
     )
 
     if decision.target == "s5":
+        # AP-5: Resolve dynamic LLM endpoint from Registry
+        llm_endpoint = _resolve_llm_endpoint(
+            getattr(app.state, "registry_store", None)
+        )
+        if llm_endpoint:
+            logger.info("Dynamic LLM endpoint: %s (corr=%s)", llm_endpoint, correlation_id)
+
         result = forward_to_s5(
             s5_base_url=app.state.s5_base_url,
             task=req.message,
@@ -314,6 +430,7 @@ async def execute(req: ExecuteRequest):
             correlation_id=correlation_id,
             bundle=decision.bundle,
             worker_instructions=getattr(app.state, "worker_instructions", None),
+            llm_endpoint=llm_endpoint,
         )
         return JSONResponse(content=result)
 
@@ -374,6 +491,92 @@ async def worker_models():
 # ============================================================================
 # GET /api/profiles — Unified profile view (WP 3.3ax)
 # ============================================================================
+
+
+def _build_profiles_from_registry(
+    store: "RegistryStore",
+    worker_models: dict[str, dict],
+    s5_base_url: str,
+) -> list[dict]:
+    """
+    Build profiles from Registry DB + MK governance overlay.
+
+    AP-3: Replaces S2 HTTP polling. Keys on runtime_profile_id
+    (1:N safe — Qwen3-32B shows as vllm + trt separate entries).
+
+    MK governance overlay joins on model_id and applies to ALL
+    matching instances of that model.
+
+    Three profile states:
+      - Full stack (Registry + MK): worker badge + lifecycle + execute
+      - Registry only (no MK): chat-only, lifecycle available
+      - MK only (model_id not in Registry): visible as not_deployed
+    """
+    profiles: dict[str, dict] = {}
+
+    # --- Step 1: All instances from Registry (keyed by runtime_profile_id) ---
+    s5_online = check_s5_available(s5_base_url)
+
+    for inst in store.list_instances_with_models():
+        profiles[inst.runtime_profile_id] = {
+            "model_id": inst.model_id,
+            "display_name": inst.display_name,
+            "runtime": inst.runtime,
+            "device": inst.device,
+            "runtime_profile_id": inst.runtime_profile_id,
+            "runtime_status": inst.runtime_status,
+            "max_seq_len": inst.max_seq_len,
+            "capabilities": ["chat"],
+            "governance_status": None,
+            "context_limit": inst.max_seq_len,
+            "max_tokens": None,
+            "worker_ready": False,
+        }
+
+    # --- Step 2: MK governance overlay (joins on model_id) ---
+    # Build model_id → list of profile keys for efficient lookup
+    model_id_to_pids: dict[str, list[str]] = {}
+    for pid, p in profiles.items():
+        mid = p["model_id"]
+        model_id_to_pids.setdefault(mid, []).append(pid)
+
+    for _mk_key, mk in worker_models.items():
+        mid = mk.get("model_id", "")
+        if not mid:
+            continue
+
+        caps = mk.get("capabilities", ["chat"])
+        is_worker = "worker" in caps
+
+        if mid in model_id_to_pids:
+            # Apply MK overlay to ALL instances of this model
+            for pid in model_id_to_pids[mid]:
+                profiles[pid]["display_name"] = mk.get(
+                    "display_name", profiles[pid]["display_name"]
+                )
+                profiles[pid]["capabilities"] = caps
+                profiles[pid]["governance_status"] = mk.get("status", "unknown")
+                profiles[pid]["context_limit"] = mk.get("context_limit")
+                profiles[pid]["max_tokens"] = mk.get("max_tokens")
+                profiles[pid]["worker_ready"] = is_worker and s5_online
+        else:
+            # MK model not in Registry (not yet deployed)
+            profiles[f"mk-{mid}"] = {
+                "model_id": mid,
+                "display_name": mk.get("display_name", mid),
+                "runtime": mk.get("runtime", "unknown"),
+                "device": "spark",
+                "runtime_profile_id": None,
+                "runtime_status": "not_deployed",
+                "max_seq_len": None,
+                "capabilities": caps,
+                "governance_status": mk.get("status", "unknown"),
+                "context_limit": mk.get("context_limit"),
+                "max_tokens": mk.get("max_tokens"),
+                "worker_ready": False,
+            }
+
+    return sorted(profiles.values(), key=lambda p: p["model_id"])
 
 
 def _build_profiles(
@@ -480,28 +683,25 @@ def _build_profiles(
 @app.get("/api/profiles")
 async def get_profiles():
     """
-    Unified profile view (WP 3.3ax).
+    Unified profile view (WP 3.3ax, AP-3/AP-7: Registry-backed, no fallback).
 
-    Canonical aggregated runtime/governance profile view.
-    Single source for UI — no client-side merging.
-    Stateless: fetches S2 per request, overlays MK from startup.
+    Registry DB is mandatory (AP-7). MK governance overlay applied.
     """
-    s2_client: S2ProfilesClient = getattr(app.state, "s2_client", None)
-    if s2_client is None:
-        return JSONResponse(
-            status_code=503,
-            content={"error": "S2 client not initialized"},
-        )
-
     models = getattr(app.state, "worker_models", {})
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
+    store = getattr(app.state, "registry_store", None)
 
-    result = _build_profiles(
-        s2_client=s2_client,
+    if store is None:
+        return JSONResponse(
+            status_code=503,
+            content={"error": "Registry DB not available"},
+        )
+
+    result = _build_profiles_from_registry(
+        store=store,
         worker_models=models,
         s5_base_url=s5_url,
     )
-
     return result
 
 

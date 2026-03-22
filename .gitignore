@@ -142,6 +142,11 @@ Gepetto/]
 
 # Spark deployment (separate sibling repo at D:\Lab\Spark)
 Spark/
+# S0 Service Registry (WP 3.4)
+Gepetto/EC/registry/data/*.db
+Gepetto/EC/registry/data/*.db-*
+Gepetto/EC/registry/data/backups/
+
 # Access Service / File Service (Phase 2.20: EC/file_service)
 Gepetto/EC/file_service/data/
 Gepetto/EC/file_service/config/service.yaml

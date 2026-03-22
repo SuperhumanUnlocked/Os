@@ -14,7 +14,7 @@ Maturity: "2 - Draft"
 Status: "Draft"
 Summary: >
   Configuration management for Router service. Handles YAML loading,
-  environment variable override (Env > YAML > Default), and validation.
+  Registry-based loading (AP-4), environment variable override, and validation.
 DocID: "b2c3d4e5f67890abcdef1234567890a1"
 Visibility: "Visible"
 Calls: []
@@ -35,13 +35,19 @@ from .runtimes_schema import (
     HeavyConfig,
     ProfileConfig,
 )
-from .runtimes_loader import load_runtimes, get_runtimes_config, ConfigurationError
+from .runtimes_loader import (
+    load_runtimes,
+    load_from_registry,
+    get_runtimes_config,
+    set_runtimes_config,
+    ConfigurationError,
+)
 
 __all__ = [
     # Legacy (router.yaml)
     "RouterConfig",
     "load_config",
-    # New (runtimes.yaml)
+    # New (runtimes.yaml / Registry)
     "RuntimesConfig",
     "HeavyState",
     "SparkConfig",
@@ -50,6 +56,8 @@ __all__ = [
     "HeavyConfig",
     "ProfileConfig",
     "load_runtimes",
+    "load_from_registry",
     "get_runtimes_config",
+    "set_runtimes_config",
     "ConfigurationError",
 ]

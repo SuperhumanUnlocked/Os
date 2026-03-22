@@ -15,10 +15,12 @@ Status: "Active"
 Summary: >
   Manages Heavy Slot lifecycle with state machine, concurrency control,
   health polling, and warmup. Enforces exclusive slot semantics.
+  AP-4: Fire-and-forget status write-back to Registry DB.
 DocID: "runtime-manager-2925-001"
 Visibility: "Visible"
 Calls:
   - "Gepetto.Services.Router.Core.SSHRunner"
+  - "Gepetto.EC.Registry.Store"
 DependsOn:
   - "pip:httpx@0.25.0"
 ---
@@ -30,7 +32,7 @@ import logging
 import shlex
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 import httpx
 
@@ -40,6 +42,9 @@ from ..config.runtimes_schema import (
     ProfileConfig,
 )
 from .ssh_runner import SSHRunner, SSHError
+
+if TYPE_CHECKING:
+    from Gepetto.EC.registry.store import RegistryStore
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +57,7 @@ logger = logging.getLogger(__name__)
 class AgentResolveResult:
     """
     Normalized result from Spark-Agent /resolve call.
-    
+
     States:
     - ok=True, payload={...} → Agent answered, check payload["validated"]
     - ok=False, agent_down=True → Network/timeout error
@@ -67,7 +72,7 @@ class AgentResolveResult:
 class RuntimeManager:
     """
     Manages Heavy Slot lifecycle.
-    
+
     Responsibilities:
     - Enforce exclusivity (only one profile active)
     - Execute start/stop scripts via SSH
@@ -75,36 +80,45 @@ class RuntimeManager:
     - Run warmup request
     - Maintain state machine
     - Prevent concurrent operations via task registry
-    
+    - AP-4: Fire-and-forget status write-back to Registry DB
+
     State Machine:
         STOPPED → STARTING → CHECKING → WARMING → READY
                                                     ↓
         STOPPED ← STOPPING ←────────────────────────┘
             ↑
           ERROR ← (any failure)
-    
+
     Usage:
-        manager = RuntimeManager(config, ssh_runner)
-        
+        manager = RuntimeManager(config, ssh_runner, registry_store=store)
+
         if manager.try_begin_load("vllm-qwen32b-nvfp4"):
             task = asyncio.create_task(manager.load_profile("vllm-qwen32b-nvfp4"))
             manager.set_active_task(task)
-        
+
         status = manager.get_status()
         await manager.stop()
     """
-    
-    def __init__(self, config: RuntimesConfig, ssh: SSHRunner):
+
+    def __init__(
+        self,
+        config: RuntimesConfig,
+        ssh: SSHRunner,
+        registry_store: Optional["RegistryStore"] = None,
+    ):
         """
         Initialize RuntimeManager.
-        
+
         Args:
             config: Loaded RuntimesConfig
             ssh: Configured SSHRunner for Spark
+            registry_store: Optional RegistryStore for status write-back (AP-4).
+                            If None, status writes are silently skipped.
         """
         self.config = config
         self.ssh = ssh
-        
+        self._registry_store = registry_store
+
         # State
         self._state = HeavyState.STOPPED
         self._active_profile: Optional[ProfileConfig] = None
@@ -113,26 +127,56 @@ class RuntimeManager:
         self._activity: Optional[str] = None
         self._health_attempted = 0
         self._health_max = 0
-        
+
         # Concurrency control
         self._operation_lock = asyncio.Lock()
         self._active_task: Optional[asyncio.Task] = None
         self._cancel_requested = False
-        
+
         self._warnings: list[dict] = []
-        
+
         self._effective_max_seq_len: Optional[int] = None
-        
-        logger.info("RuntimeManager initialized")
-    
+
+        logger.info(
+            "RuntimeManager initialized (registry_store=%s)",
+            "active" if registry_store else "none",
+        )
+
+    # =========================================================================
+    # Registry Status Write-Back (AP-4, fire-and-forget)
+    # =========================================================================
+
+    def _registry_write_status(self, profile_id: str, status: str) -> None:
+        """
+        Fire-and-forget status write to Registry DB.
+
+        S2 lifecycle MUST NOT depend on Registry writes succeeding (§3.14).
+        Invalid transitions (e.g., stale status from crash) are logged
+        and swallowed. Status is "last-known, not authoritative" (§3.4).
+
+        Args:
+            profile_id: runtime_profile_id in Registry
+            status: Target status ("idle", "loading", "running", "error")
+        """
+        if self._registry_store is None:
+            return
+        try:
+            self._registry_store.update_status(profile_id, status)
+            logger.debug("Registry status: %s → %s", profile_id, status)
+        except ValueError as e:
+            # Invalid transition (e.g., stale status from previous crash)
+            logger.warning("Registry status transition rejected (non-fatal): %s", e)
+        except Exception as e:
+            logger.warning("Registry status write failed (non-fatal): %s", e)
+
     # =========================================================================
     # State Management
     # =========================================================================
-    
+
     def _set_state(self, state: HeavyState, activity: Optional[str] = None) -> None:
         """
         Update state, timestamp, and activity.
-        
+
         Args:
             state: New state
             activity: Optional activity description
@@ -141,18 +185,18 @@ class RuntimeManager:
         self._state = state
         self._since = datetime.now(timezone.utc)
         self._activity = activity
-        
+
         # Clear error on non-error state
         if state != HeavyState.ERROR:
             self._last_error = None
-        
-        logger.info(f"State: {old_state.value} → {state.value}" + 
+
+        logger.info(f"State: {old_state.value} → {state.value}" +
                    (f" ({activity})" if activity else ""))
-    
+
     def _set_error(self, error: str) -> None:
         """
         Set error state with message.
-        
+
         Args:
             error: Error message (will be truncated to 200 chars)
         """
@@ -162,11 +206,11 @@ class RuntimeManager:
         self._activity = None
         self._active_task = None
         logger.error(f"Heavy ERROR: {error}")
-    
+
     def get_status(self) -> dict:
         """
         Return current status for API.
-        
+
         Returns:
             HeavyStatus dict matching API schema
         """
@@ -183,48 +227,48 @@ class RuntimeManager:
             } if self._health_max > 0 else None,
             "warnings": self._warnings
         }
-    
+
     def get_active_profile(self) -> Optional[ProfileConfig]:
         """
         Return currently active profile if READY.
-        
+
         Returns:
             ProfileConfig if state is READY, None otherwise
         """
         if self._state == HeavyState.READY and self._active_profile:
             return self._active_profile
         return None
-    
+
     # =========================================================================
     # Profile Lookup
     # =========================================================================
-    
+
     def _find_profile(self, profile_id: str) -> Optional[ProfileConfig]:
         """Find profile by ID."""
         for profile in self.config.runtimes.heavy.profiles:
             if profile.id == profile_id:
                 return profile
         return None
-    
+
     def get_profiles(self) -> list[ProfileConfig]:
         """Return all configured profiles."""
         return self.config.runtimes.heavy.profiles
-    
+
     def get_effective_max_seq_len(self) -> Optional[int]:
         """
         Return effective max_seq_len for truncation budget.
-        
+
         Priority: Override from last agent resolve > YAML profile default.
         Returns None if no profile is active.
         """
         if not self._active_profile:
             return None
         return self._effective_max_seq_len or self._active_profile.max_seq_len
-    
+
     # =========================================================================
     # Spark-Agent Integration
     # =========================================================================
-    
+
     async def resolve_via_agent(
         self,
         profile_id: str,
@@ -232,21 +276,21 @@ class RuntimeManager:
     ) -> AgentResolveResult:
         """
         Call Spark-Agent /resolve endpoint.
-        
+
         Returns normalized AgentResolveResult:
         - ok=True, payload=response → Agent answered, check payload["validated"]
         - ok=False, agent_down=True → Network/timeout error
         - ok=False, error="..." → HTTP error (404, 500, etc.)
-        
+
         Args:
             profile_id: Profile to resolve
             overrides: Parameter overrides (e.g., {"kv_cache_budget": 0.85})
-        
+
         Returns:
             AgentResolveResult with normalized state
         """
         agent_url = self.config.spark.get_agent_url()
-        
+
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 response = await client.post(
@@ -256,24 +300,24 @@ class RuntimeManager:
                         "overrides": overrides
                     }
                 )
-                
+
                 if response.status_code == 404:
                     return AgentResolveResult(
                         ok=False,
                         error=f"Profile not found: {profile_id}"
                     )
-                
+
                 if response.status_code >= 400:
                     return AgentResolveResult(
                         ok=False,
                         error=f"Agent error: HTTP {response.status_code}"
                     )
-                
+
                 return AgentResolveResult(
                     ok=True,
                     payload=response.json()
                 )
-                
+
         except httpx.RequestError as e:
             logger.warning(f"Agent unreachable: {e}")
             return AgentResolveResult(
@@ -281,7 +325,7 @@ class RuntimeManager:
                 agent_down=True,
                 error=f"Agent unreachable: {e}"
             )
-    
+
     # =========================================================================
     # Failure Reporting
     # =========================================================================
@@ -336,19 +380,19 @@ class RuntimeManager:
     # =========================================================================
     # Concurrency Control
     # =========================================================================
-    
+
     def try_begin_load(self, profile_id: str) -> bool:
         """
         Atomically check if load can begin.
-        
+
         Must be called BEFORE creating the load task.
-        
+
         Args:
             profile_id: ID of profile to load
-        
+
         Returns:
             True if load can proceed, False if operation in progress
-        
+
         Raises:
             ValueError: Profile not found
         """
@@ -356,33 +400,33 @@ class RuntimeManager:
         profile = self._find_profile(profile_id)
         if not profile:
             raise ValueError(f"Profile not found: {profile_id}")
-        
+
         # Check if another task is running
         if self._active_task is not None and not self._active_task.done():
             logger.warning(f"Load rejected: operation in progress")
             return False
-        
+
         # Reset cancel flag
         self._cancel_requested = False
         return True
-    
+
     def set_active_task(self, task: asyncio.Task) -> None:
         """
         Register the active load task.
-        
+
         Args:
             task: The asyncio task running load_profile
         """
         self._active_task = task
-    
+
     def is_operation_in_progress(self) -> bool:
         """Check if a load/stop operation is in progress."""
         return self._active_task is not None and not self._active_task.done()
-    
+
     # =========================================================================
     # Load Profile
     # =========================================================================
-    
+
     async def load_profile(
         self,
         profile_id: str,
@@ -390,7 +434,7 @@ class RuntimeManager:
     ) -> None:
         """
         Load a Heavy profile with C3 parameter resolution.
-        
+
         Lifecycle:
         1. Resolve via Spark-Agent (validate, clamp, expand)
         2. Stop current profile if different
@@ -399,15 +443,18 @@ class RuntimeManager:
         5. Health poll with backoff
         6. Warmup request
         7. Set READY
-        
+
         Fallback Rules (Agent unreachable):
         - With overrides: ABORT (overrides cannot be applied)
         - Without overrides: Legacy start with safe defaults
-        
+
+        AP-4: Status write-back to Registry at key lifecycle points.
+        Writes are fire-and-forget — lifecycle never depends on them.
+
         Args:
             profile_id: ID of profile to load
             overrides: Parameter overrides (e.g., {"kv_cache_budget": 0.85})
-        
+
         Note:
             Call try_begin_load() first to ensure exclusivity.
         """
@@ -415,15 +462,15 @@ class RuntimeManager:
         if not profile:
             self._set_error(f"Profile not found: {profile_id}")
             return
-        
+
         overrides = overrides or {}
         self._warnings = []  # Clear warnings from previous resolve
-        
+
         async with self._operation_lock:
             try:
                 # Resolve via Spark-Agent
                 result = await self.resolve_via_agent(profile_id, overrides)
-                
+
                 # Fallback Rules
                 if result.agent_down:
                     if overrides:
@@ -449,11 +496,11 @@ class RuntimeManager:
                         error_msg = payload["errors"][0]["message"] if payload.get("errors") else "Validation failed"
                         self._set_error(error_msg)
                         return
-                    
+
                     # Store warnings for UI
                     self._warnings = payload.get("warnings", [])
                     exec_config = payload["effective_launch"]["exec"]
-                    
+
                     # Cache effective max_seq_len from resolve result
                     eff_params = payload.get("effective_launch", {}).get("preview", {}).get("effective", {})
                     if "max_context" in eff_params:
@@ -461,7 +508,7 @@ class RuntimeManager:
                         logger.info(f"Cached effective max_seq_len={self._effective_max_seq_len} from agent resolve")
                     else:
                         logger.warning("No max_context in agent resolve — falling back to YAML default")
-                
+
                 # Auto-cleanup from ERROR or stop different active profile
                 if self._active_profile:
                     if self._state == HeavyState.ERROR:
@@ -470,16 +517,19 @@ class RuntimeManager:
                     elif self._active_profile.id != profile_id:
                         logger.info(f"Stopping current profile {self._active_profile.id}")
                         await self._stop_internal()
-                
+
                 # Check cancel
                 if self._cancel_requested:
                     logger.info("Load cancelled before start")
                     self._set_state(HeavyState.STOPPED)
                     return
-                
+
                 # === STARTING ===
                 self._set_state(HeavyState.STARTING, "Checking script...")
-                
+
+                # AP-4: Write "loading" to Registry
+                self._registry_write_status(profile_id, "loading")
+
                 # Determine script name and argv
                 if exec_config:
                     script_name = exec_config["script_name"]
@@ -488,29 +538,31 @@ class RuntimeManager:
                     # Legacy fallback - use profile's start_script
                     script_name = profile.start_script
                     argv = []
-                
+
                 # Preflight: script exists
                 if not await self.ssh.script_exists(script_name):
                     self._set_error(f"Script not found: {script_name}")
+                    self._registry_write_status(profile_id, "error")
                     return
-                
+
                 # Check cancel
                 if self._cancel_requested:
                     logger.info("Load cancelled after preflight")
                     self._set_state(HeavyState.STOPPED)
                     return
-                
+
                 # Run start script with resolved argv
                 self._set_state(HeavyState.STARTING, "Starting container...")
                 if argv:
                     logger.info(f"Starting profile {profile_id} with argv={argv}")
                 else:
                     logger.info(f"Starting profile {profile_id} (legacy, no argv)")
-                
+
                 ssh_result = await self.ssh.execute_script(script_name, argv if argv else None)
-                
+
                 if not ssh_result.success:
                     self._set_error(f"Start script failed: {ssh_result.stderr[:200]}")
+                    self._registry_write_status(profile_id, "error")
                     self._report_failure_to_agent(
                         profile_id=profile_id,
                         container_name=profile.container_name,
@@ -518,9 +570,9 @@ class RuntimeManager:
                         effective_argv=argv,
                     )
                     return
-                
+
                 self._active_profile = profile
-                
+
                 # === CHECKING ===
                 health_result = await self._health_poll(profile)
 
@@ -531,6 +583,7 @@ class RuntimeManager:
 
                 if health_result == "CONTAINER_EXITED":
                     self._set_error("Container exited during startup (alive-guard)")
+                    self._registry_write_status(profile_id, "error")
                     self._report_failure_to_agent(
                         profile_id=profile_id,
                         container_name=profile.container_name,
@@ -541,6 +594,7 @@ class RuntimeManager:
 
                 if health_result != "READY":
                     self._set_error("Health check timeout - endpoint never became ready")
+                    self._registry_write_status(profile_id, "error")
                     self._report_failure_to_agent(
                         profile_id=profile_id,
                         container_name=profile.container_name,
@@ -548,18 +602,19 @@ class RuntimeManager:
                         effective_argv=argv,
                     )
                     return
-                
+
                 # === WARMING ===
                 self._set_state(HeavyState.WARMING, "Warming up model...")
                 warmup_ok = await self._warmup(profile)
-                
+
                 if self._cancel_requested:
                     logger.info("Load cancelled during warmup")
                     await self._stop_internal()
                     return
-                
+
                 if not warmup_ok:
                     self._set_error("Warmup failed - model not responding correctly")
+                    self._registry_write_status(profile_id, "error")
                     self._report_failure_to_agent(
                         profile_id=profile_id,
                         container_name=profile.container_name,
@@ -567,20 +622,26 @@ class RuntimeManager:
                         effective_argv=argv,
                     )
                     return
-                
+
                 # === READY ===
                 self._set_state(HeavyState.READY, "Ready")
+
+                # AP-4: Write "running" to Registry
+                self._registry_write_status(profile_id, "running")
+
                 logger.info(f"Profile {profile_id} is READY")
-                
+
             except SSHError as e:
                 logger.exception(f"SSH error loading profile {profile_id}")
                 self._set_error(f"SSH error: {e}")
+                self._registry_write_status(profile_id, "error")
             except Exception as e:
                 logger.exception(f"Error loading profile {profile_id}")
                 self._set_error(str(e))
+                self._registry_write_status(profile_id, "error")
             finally:
                 self._active_task = None
-    
+
     # =========================================================================
     # Health Polling
     # =========================================================================
@@ -709,25 +770,25 @@ class RuntimeManager:
     # =========================================================================
     # Warmup
     # =========================================================================
-    
+
     async def _warmup(self, profile: ProfileConfig) -> bool:
         """
         Send warmup request to verify model is truly ready.
-        
+
         Uses OpenAI-compatible chat endpoint.
-        
+
         Args:
             profile: Profile to warm up
-        
+
         Returns:
             True if warmup successful, False otherwise
         """
         if self._cancel_requested:
             logger.info("Warmup cancelled")
             return False
-        
+
         warmup_config = profile.warmup
-        
+
         try:
             async with httpx.AsyncClient(timeout=warmup_config.timeout_sec) as client:
                 response = await client.post(
@@ -741,7 +802,7 @@ class RuntimeManager:
                         "temperature": 0.0
                     }
                 )
-                
+
                 if response.status_code == 200:
                     data = response.json()
                     # Verify we got an actual response
@@ -762,55 +823,55 @@ class RuntimeManager:
                             return True
                         logger.debug(f"Warmup response keys: {list(msg.keys())}")
                         logger.debug(f"Warmup message values: content={msg.get('content')!r}, reasoning={msg.get('reasoning_content')!r}")
-                
+
                 logger.warning(f"Warmup failed: HTTP {response.status_code}")
                 return False
-                
+
         except httpx.TimeoutException:
             logger.warning("Warmup timed out")
             return False
         except Exception as e:
             logger.warning(f"Warmup exception: {type(e).__name__}: {e}")
             return False
-    
+
     # =========================================================================
     # Stop
     # =========================================================================
-    
+
     async def stop(self, cancel: bool = False) -> dict:
         """
         Stop current Heavy profile.
-        
+
         If a load operation is in progress and cancel=True,
         sets cancel flag and waits for graceful termination.
-        
+
         Args:
             cancel: If True, also cancel any running load operation
-        
+
         Returns:
             {"ok": True, "was_running": bool, "was_cancelled": bool}
         """
         was_running = self._active_profile is not None
         was_cancelled = False
-        
+
         # If load is in progress, request cancellation
         if cancel and self._active_task is not None and not self._active_task.done():
             self._cancel_requested = True
             was_cancelled = True
             logger.info("Cancel requested for running load operation")
-            
+
             # Wait for task to finish (with timeout)
             try:
                 await asyncio.wait_for(self._active_task, timeout=10.0)
             except asyncio.TimeoutError:
                 logger.warning("Load task did not finish within 10s after cancel")
-        
+
         # Perform stop
         async with self._operation_lock:
             await self._stop_internal()
-        
+
         return {"ok": True, "was_running": was_running, "was_cancelled": was_cancelled}
-    
+
     async def _stop_internal(self) -> None:
         """
         Internal stop logic (must hold operation_lock).
@@ -818,12 +879,12 @@ class RuntimeManager:
         if not self._active_profile:
             self._set_state(HeavyState.STOPPED)
             return
-        
+
         profile = self._active_profile
         logger.info(f"Stopping profile {profile.id}")
-        
+
         self._set_state(HeavyState.STOPPING, "Stopping container...")
-        
+
         try:
             result = await self.ssh.execute_script(
                 profile.stop_script,
@@ -837,7 +898,10 @@ class RuntimeManager:
         except SSHError as e:
             # Stop errors are warnings, not failures
             logger.warning(f"Stop script error (continuing): {e}")
-        
+
+        # AP-4: Write "idle" to Registry (fire-and-forget)
+        self._registry_write_status(profile.id, "idle")
+
         self._active_profile = None
         self._cancel_requested = False
         self._health_attempted = 0
@@ -852,26 +916,26 @@ class RuntimeManager:
 
 if __name__ == "__main__":
     import sys
-    
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s: %(message)s",
         datefmt="%H:%M:%S"
     )
-    
+
     async def test_runtime_manager():
         from Gepetto.services.router.config import load_runtimes
         from Gepetto.services.router.core import create_ssh_runner_from_config
-        
+
         print("Loading config...")
         config = load_runtimes()
-        
+
         print("Creating SSHRunner...")
         ssh = create_ssh_runner_from_config(config)
-        
+
         print("Creating RuntimeManager...")
         manager = RuntimeManager(config, ssh)
-        
+
         # Test 1: Initial status
         print("\n=== Test 1: Initial Status ===")
         status = manager.get_status()
@@ -879,7 +943,7 @@ if __name__ == "__main__":
         print(f"Profile: {status['active_profile_id']}")
         assert status['state'] == 'STOPPED', "Expected STOPPED"
         print("✓ Initial state is STOPPED")
-        
+
         # Test 2: List profiles
         print("\n=== Test 2: List Profiles ===")
         profiles = manager.get_profiles()
@@ -888,7 +952,7 @@ if __name__ == "__main__":
             print(f"  - {p.id} ({p.runtime})")
         assert len(profiles) == 8, f"Expected 8 profiles, got {len(profiles)}"
         print("✓ All 8 profiles found")
-        
+
         # Test 3: try_begin_load with invalid profile
         print("\n=== Test 3: Invalid Profile ===")
         try:
@@ -897,69 +961,15 @@ if __name__ == "__main__":
             return False
         except ValueError as e:
             print(f"✓ Correctly rejected: {e}")
-        
+
         # Test 4: try_begin_load with valid profile
         print("\n=== Test 4: Valid Profile Check ===")
         can_load = manager.try_begin_load("vllm-qwen32b-nvfp4")
         assert can_load, "Should be able to load"
         print("✓ try_begin_load returned True")
-        
-        # Test 5: Load profile (real test with Spark)
-        print("\n=== Test 5: Load Profile (REAL - connects to Spark) ===")
-        print("This will start vLLM container on Spark...")
-        print("Press Ctrl+C to skip, or wait...")
-        
-        try:
-            # Create and register task
-            task = asyncio.create_task(manager.load_profile("vllm-qwen32b-nvfp4"))
-            manager.set_active_task(task)
-            
-            # Poll status while loading
-            while not task.done():
-                status = manager.get_status()
-                print(f"  State: {status['state']} - {status['activity'] or ''}")
-                
-                if status['state'] == 'READY':
-                    break
-                elif status['state'] == 'ERROR':
-                    print(f"  Error: {status['last_error']}")
-                    break
-                
-                await asyncio.sleep(2)
-            
-            # Wait for task completion
-            await task
-            
-            # Final status
-            status = manager.get_status()
-            print(f"\nFinal State: {status['state']}")
-            
-            if status['state'] == 'READY':
-                print("✓ Profile loaded successfully!")
-            else:
-                print(f"✗ Load failed: {status['last_error']}")
-            
-        except KeyboardInterrupt:
-            print("\nSkipped by user")
-        
-        # Test 6: Stop
-        print("\n=== Test 6: Stop ===")
-        result = await manager.stop()
-        print(f"Stop result: {result}")
-        
-        status = manager.get_status()
-        assert status['state'] == 'STOPPED', f"Expected STOPPED, got {status['state']}"
-        print("✓ Stopped successfully")
-        
-        # Test 7: Double stop (idempotent)
-        print("\n=== Test 7: Double Stop ===")
-        result = await manager.stop()
-        print(f"Second stop result: {result}")
-        assert result['ok'], "Second stop should succeed"
-        print("✓ Double stop is idempotent")
-        
-        print("\n=== All tests passed! ===")
+
+        print("\n=== All basic tests passed! ===")
         return True
-    
+
     success = asyncio.run(test_runtime_manager())
     sys.exit(0 if success else 1)

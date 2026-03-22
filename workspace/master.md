@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.29.0  
-**Date:** 2026-03-21  
+**Version:** v1.30.0  
+**Date:** 2026-03-22  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -136,6 +136,7 @@ Claude NEVER uses web_search/web_fetch for exploratory research, competitive ana
 | `D:\Lab\Gepetto\EC\router\` | Router vNext (S2) |
 | `D:\Lab\Gepetto\EC\ui\` | Workbench UI (S3, HTML/JS/CSS) |
 | `D:\Lab\Gepetto\EC\workerbee\` | S5 Worker Bee (WP 3.3) — agentic loop, tool schema, preflight |
+| `D:\Lab\Gepetto\EC\registry\` | S0 Service Registry (WP 3.4) — SQLite DB, store, admin CLI, spec generator |
 | `D:\Lab\Gepetto\EC\caddy\` | Caddy proxy + Caddyfile (S4) |
 | `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub, service.py (WP 3.3) |
 | `D:\Lab\Gepetto\MK\policies\` | Policy configs (clients.yaml, zones.yaml, worker_policy.yaml, worker_models.yaml) |
@@ -255,11 +256,12 @@ git push origin master   # or feature branch
 
 | Component | Version | Status | Location |
 |-----------|---------|--------|----------|
+| S0 Service Registry (EC/registry) | v0.1.0 | Production-Ready (262 tests), SQLite DB + shared library | Windows |
 | Access Service (EC/file_service) | v1.8.0 | Production-Ready (315 tests) | Windows |
-| Router vNext (EC/router) | v1.2.0 | Stable (47 tests) | Windows |
+| Router vNext (EC/router) | v1.2.0 | Stable (51 tests) | Windows |
 | UI (EC/ui) | v0.12.0 | Active | Windows |
-| M2 Governance | v1.0.0 | Production-Ready (82+41 tests), HTTP service (Port 8200) | Windows |
-| S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready (191 tests), HTTP service (Port 8300) | Windows |
+| M2 Governance | v1.0.0 | Production-Ready (82+55 tests), HTTP service (Port 8200) | Windows |
+| S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready (195 tests), HTTP service (Port 8300) | Windows |
 | Spark Agent | v0.5.0 | Active | Spark |
 | Ollama | v0.13.1 | Stable | Spark |
 
@@ -292,11 +294,44 @@ UI → Caddy(8080) → M²(8200) /execute → S2 Router(8000) (chat-only profile
 **Note:** Spark Agent is NOT an Ollama proxy. It only handles `/resolve` for Heavy profile validation.
 **Note:** M² `/execute` is a thin structural router (AD-3.2, AD-3.8). S5 is NOT exposed through Caddy — M² is sole entry point.
 
+### S0 Service Registry (WP 3.4)
+
+SQLite DB + shared library. Single Source of Truth for model identity, runtime deployment, and agent spec data. All services on Windows access directly (no HTTP service). DB at `Gepetto/EC/registry/data/registry.db`.
+
+**Schema:** `models` (18 rows, identity + sedcard) + `runtime_instances` (22 rows, deployment + state + agent_spec JSON).
+**Key invariants:** Exclusive Slot (max 1 running Heavy per device, enforced atomically). Running Heavy must have endpoint. Status transitions validated.
+**Consumers:** S2 reads profiles at startup, writes status fire-and-forget. M² reads profiles + resolves dynamic LLM endpoint. Admin CLI for management.
+**Agent Specs:** Generated from Registry via `admin generate-specs`, not hand-written. Spark Agent reads YAML from disk (unchanged).
+**AD-3.8 (amended):** M² may import `EC.registry` (shared infra). M² must NOT import `EC.workerbee` (lifecycle).
+
+**Admin CLI:**
+```powershell
+$env:PYTHONPATH = "D:\Lab"
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.admin list
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.admin show vllm-qwen32b-fp4
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.admin export --output backup.json
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.admin generate-specs --output D:\Lab\Spark\agent\specs\
+```
+
+### Portability & ENV Bridge (Phase 2.10)
+
+Machine-specific values live in `config/runtime.json` + `runtime.local.json` (gitignored). Start-Script exports as ENV.
+
+| ENV Variable | Purpose | Consumers |
+|---|---|---|
+| `GEPETTO_SPARK_HOST` | Spark network IP (replaces `127.0.0.1` in all endpoints) | S2 `runtimes_loader`, M² `_resolve_llm_endpoint`, Caddy |
+| `GEPETTO_SPARK_ENDPOINT` | Full Spark Agent URL | S2 `runtimes_loader` |
+| `GEPETTO_UI_ROOT` | Absolute path to UI files | Caddy |
+| `GEPETTO_*_HOST/PORT` | Service host/port overrides | Caddy, cross-service |
+
+**Rule:** No machine-specific IPs/hostnames in Git-committed config. Safe default = `127.0.0.1` (degraded mode without Spark).
+
 ### Runtime Configuration
 
 Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Spark/agent/specs/`. Profile details change frequently with container/runtime updates.
 
-**Source of Truth for profiles:** `Spark/agent/specs/*.yaml` + `Spark/profiles/*.sh`  
+**Source of Truth for model/runtime data:** S0 Registry DB (`EC/registry/data/registry.db`). Agent Specs generated from Registry.
+**Source of Truth for Spark deployment scripts:** `Spark/profiles/*.sh` (manual, unchanged)
 **Source of Truth for runtime capabilities:** Capability Store (`~/.cache/gepetto/capabilities/capability_store.json`)  
 **Source of Truth for runtime dependencies:** `Gepetto/requirements.txt` (main). Service-level requirements files are reference only.
 
@@ -344,30 +379,13 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 3.4 — S0 Service Registry + Epoptis Scope Clarification.  
+**Current Phase:** 3.4 — S0 Service Registry + Epoptis Scope Clarification. AP-8 (Docs) in progress, merge pending.  
 **Concept:** `workspace/WP_3.4_Service_Registry.md` (v0.6, APPROVED — Triangle Review passed)  
 **Previous:** 3.3bx1 — COMPLETE (v3.3bx1.0, 557 tests)  
-**Breakout:** 3.3bx1a (Profile Store Kollision) — RESOLVED → input for WP 3.4.  
-**Breakout Plan:** 3.3bx split into 3.3bx1 (Modelle+Cleanup+Bootstrap) + 3.3bx2 (Toolshop)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
 **Branch:** `feature/wp-3.4-service-registry` (from `master` at v3.3bx1.0)
-
-### WP 3.3a + 3.3ax — Summary
-
-UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable profiles show 🐝 badges. WorkerResult rendered with tool call log, termination badges, elapsed timer. Profile-ID harmonization resolved: `model_id` (HuggingFace ID / Ollama tag) is canonical public ID, M² `/api/profiles` is sole UI source.
-
-| Component | What Changed |
-|-----------|--------------|
-| `EC/ui/js/services/m2-client.js` | **NEW** — `execute()` + `getProfiles()` |
-| `EC/ui/js/panels/chat-heavy-view.js` | Unified execution via M², WorkerResult rendering, progress timer |
-| `EC/ui/js/panels/runtime-launch-panel.js` | Discovery polling, worker badge state |
-| `EC/ui/js/panels/runtime-launch-renderer.js` | 🐝 badge in profile dropdown |
-| `EC/ui/css/chat.css` | Worker result, tool call log, progress styles |
-| `M2/service.py` | `/api/profiles` endpoint, `/execute` with `model_id` |
-| `M2/clients/s2_profiles_client.py` | **NEW** — S2 HTTP client |
-| `M2/flow/execution_router.py` | `model_id` → profile_key resolution |
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
@@ -378,7 +396,7 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 3. ~~WP 3.2: Bootstrap Knowledge (Worker Packs)~~ — ✅ DONE (v3.2.0)
 4. ~~WP 3.3a: UI Integration for Workers~~ — ✅ DONE (incl. 3.3ax)
 5. ~~WP 3.3bx1: Fehlende Modelle + Cleanup + Bootstrap~~ — ✅ DONE (v3.3bx1.0)
-6. **WP 3.4: Service Registry (S0) + Epoptis Scope Clarification** — ACTIVE. Registry = SQLite DB + shared library (Single Source of Truth). Normalized schema: `models` + `runtime_instances` (with agent_spec). S2+M² read from DB. Agent Specs generated from Registry. AD-3.8 amended. Branch: `feature/wp-3.4-service-registry`.
+6. **WP 3.4: Service Registry (S0) + Epoptis Scope Clarification** — AP-7 DONE (907 tests), AP-8 (Docs+Merge) in progress. S0 = SQLite DB + shared library (Single Source of Truth). S2+M² read from DB. YAML fallback removed. Agent Specs generated from Registry. Profile-ID harmonized. AD-3.8 amended. Branch: `feature/wp-3.4-service-registry`.
 7. WP 3.3bx2: Toolshop Harmonisierung — after 3.4 (central tool registry, benefits from S0)
 8. WP 3.3b: Worker Write Access — after 3.3bx2 (requires clean tool infra + approval flow)
 
@@ -386,12 +404,13 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 
 **HTTP Endpoints (9 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
 
-**Test baseline:** 557 passed. WP 3.3bx1: +1 new test (S1 health workspace_root extraction). AP-3 preflight tests updated for tuple return.
+**Test baseline:** 907 passed (557 original + 350 WP 3.4). Registry: 262, M² +55, S2 +4, S5 +15, Admin CLI 45, Spec Generator 39.
 
 ### Last Completed
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| 3.4 | 2026-03-22 | S0 Service Registry. SQLite DB + shared library = Single Source of Truth. 18 models, 22 instances. S2+M² read from DB (YAML fallback removed). Dynamic LLM endpoint. Admin CLI (list/show/add/export/import/generate-specs). Agent Spec generation from Registry. Profile-ID harmonized. AD-3.8 amended. Bootstrap check in startup. 350 new tests (907 total). E2E: Worker execution via UI verified. |
 | 3.3bx1 | 2026-03-21 | Fehlende Modelle + Cleanup + Bootstrap. AP-2: HeavyClient.chat() removed. AP-1a: Qwen3-32B worker profile (MK+S5). AP-3: Dynamic workspace root (S1→S5 via /health). AP-1b: Nemotron-3-Nano-30B-FP8 corrected (model_id, quantization, Spark deploy, preflight model_profile fix). Health check extended 48→60 attempts, timeout 600→900s. Breakout 3.3bx1a: Profile Store collision analysis → PARKED, input for WP 3.4 (S0). Qwen3-32B Worker deferred until S0. German UI string fixed. 557 tests. |
 | 3.3a+3.3ax | 2026-03-21 | UI Integration for Workers + Profile-ID Harmonization. Unified execution via M² `/execute` (AD-3.2). M2Client, worker badges, WorkerResult display, elapsed timer. Canonical `model_id`, unified `/api/profiles`. 35 new M2 tests. E2E smoke passed. |
 | 3.2 | 2026-03-20 | Bootstrap Knowledge v3.2.0. MK worker_instructions.yaml + M² delivery + 9 enriched tools + preflight guard rail. 3 E2E smoke tests passed (Qwen3-8B-FP4: 0/9/4 tool calls, evidenzbasiert). AD-3.10. |
@@ -414,8 +433,6 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 | Item | Priority | Note |
 |------|----------|------|
 | Spark: Wave 3 new profiles (portfolio expansion) | Low | 14 new profiles deferred. All existing profiles consolidated (Wave 1+2). No immediate need. |
-| ~~Spark: GPT-OSS 120B vLLM health timeout~~ | ~~Low~~ | Mitigated by WP 3.3bx1: timeout_sec 600→900, backoff 48→60 attempts. |
-| ~~Spark: UI ↔ Agent profile name harmonization~~ | ~~Low~~ | Resolved by WP 3.3ax. `model_id` (HF ID) is canonical public key. |
 | Spark: SGLang runtime integration | Medium | Container ready. Create profiles + Agent support. |
 | Spark: NVIDIA Bugreport Scout+rc7 | Low | MoE deadlock on SM121. |
 | Spark: NVIDIA Bugreport Phi-4 vLLM | Low | Missing fp8 KV-Cache Scaling Factors. |
@@ -424,8 +441,6 @@ UI now routes all execution through M² `/execute` (AD-3.2). Worker-capable prof
 | M² Rate Limiting | Medium | When workers can flood requests. |
 | MCP Adapter → HTTP-Bridge | Medium | Kill-switch if MCP needs more than workspace_root. |
 | Phase 2.9.5 Git Service | Medium | Spec approved, waiting. |
-| **S0 Service Registry + Epoptis Scope Clarification** | **High** | WP 3.4 (resequenced). Runtime/Service Registry does NOT belong in Epoptis (passive observer, append-only). New S0 = EC Infrastructure service for mutable service state (model registry, endpoints, capabilities). Eliminates 5-file YAML sync. Analysis input: `workspace/WP_3.3bx1a_Profile_Store_Fix.md`. Requires Triangle Review for architectural decision before implementation. |
-| Qwen3-32B Worker Activation | Medium | Deferred until S0. model_id collision in M² `_build_profiles()` blocks UI execution (1:N kardinalität). See breakout 3.3bx1a analysis. vLLM/TRT as chat works fine. |
 | Epoptis (Observability) | Medium | Scope corrected: pure Observer (telemetry, audit, anomaly detection). No Registry responsibility. Strand 1 (System Inventory) + Strand 2 (Nervous System). Timing: after S0 established. |
 | Worker max_tokens tuning | Medium | 2048 too low for complex tasks with think blocks (finish_reason=length). Affects all worker models. Discovered with Nemotron in WP 3.3bx1. |
 | Worker Instructions: partial filename heuristic | Low | Workers give up when exact filename not found instead of using access_search_content. Add heuristic: "If file not found, search with partial name." Discovered with Qwen3-14B in WP 3.3bx1. |

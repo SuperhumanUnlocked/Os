@@ -167,6 +167,23 @@ $resolvedWorkspace = if ($env:GEPETTO_WORKSPACE_ROOT) { $env:GEPETTO_WORKSPACE_R
 Write-StartupLog "Workspace:     $resolvedWorkspace"
 Write-StartupLog "Python:        $VenvPython"
 
+# ============================================================================
+# Registry Bootstrap Check (AP-7: fail-fast if DB missing)
+# ============================================================================
+
+$env:PYTHONPATH = $PythonPathParent
+$BootstrapResult = & $VenvPython -m Gepetto.EC.registry.bootstrap --check 2>&1
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "[FATAL] Registry bootstrap check failed:" -ForegroundColor Red
+    $BootstrapResult | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+    Write-Host ""
+    Write-Host "Run migration first:" -ForegroundColor Yellow
+    Write-Host "  $VenvPython -m Gepetto.EC.registry.migrate --runtimes Gepetto\EC\router\config\runtimes.yaml.legacy --specs D:\Lab\Spark\agent\specs\" -ForegroundColor Yellow
+    exit 1
+}
+Write-Host "[OK] Registry bootstrap check passed" -ForegroundColor Green
+Write-StartupLog "Registry:      OK"
+
 # Mode detection
 $script:useWindowsTerminal = $false
 $script:processes = @()
