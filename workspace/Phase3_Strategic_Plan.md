@@ -233,7 +233,7 @@ Per-turn telemetry, pattern-aware stagnation, context pressure visibility, tool 
 | **This document** | Strategic plan & knowledge base | 🔴 Planning reference |
 | `master.md` | Current project state | 🔴 Bootstrap |
 | `Target_Architecture.md` v1.0 | Architecture constitution | 🔴 Quality gate |
-| `WP_3.4_Service_Registry.md` v0.6 | Active implementation concept (S0 Registry) | 🔴 Current WP |
+| `WP_3.4_Service_Registry.md` v0.6 | S0 Registry implementation concept (COMPLETE, 907 tests) | ✅ Done |
 | `WP_3.3_WorkerBee_Implementation.md` v0.3 | Previous implementation concept | 🟡 Reference |
 | `WP_3.1_Worker_Execution_Contract.md` v0.6 | Approved contract | 🟡 Contract reference |
 | `Legacy_Patterns.md` v1.0.0 | Anti-patterns, deferred patterns | 🟡 Design input |
