@@ -66,8 +66,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 from typing import Any
 
 import uvicorn
@@ -177,12 +179,41 @@ def _load_service_urls() -> tuple[str, str]:
 # ============================================================================
 
 
+def _get_spark_host() -> str | None:
+    """Get Spark host from ENV or runtime.json.
+
+    Priority: GEPETTO_SPARK_HOST env > runtime.json spark.endpoint > None.
+    Consistent with Phase 2.10 Portability Contract (§5.6 ENV Bridge).
+    """
+    # 1. ENV override (set by Start_Gepetto_Workbench.ps1)
+    env_host = os.environ.get("GEPETTO_SPARK_HOST")
+    if env_host:
+        return env_host
+    # 2. runtime.json fallback
+    try:
+        config_path = Path(__file__).parent.parent / "config" / "runtime.json"
+        if config_path.exists():
+            with open(config_path, encoding="utf-8") as f:
+                cfg = json.load(f)
+            spark_ep = cfg.get("spark", {}).get("endpoint", "")
+            if spark_ep and "//" in spark_ep:
+                return spark_ep.split("//")[1].split(":")[0]
+    except Exception:
+        pass
+    return None
+
+
 def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
     """
     Resolve the LLM endpoint for the currently running Heavy instance.
 
     Uses Exclusive Slot Invariant: at most one running Heavy per device.
     Returns the endpoint with /v1 suffix (OpenAI-compat), or None.
+
+    Host substitution (Phase 2.10 Portability): Registry stores Spark-local
+    endpoints (127.0.0.1). Consumers on Windows need the Spark network IP.
+    The host is replaced via GEPETTO_SPARK_HOST or runtime.json spark.endpoint,
+    consistent with S2 runtimes_loader and S5 http_adapter.
 
     Fire-and-forget semantics: if Registry is unavailable or no running
     Heavy found, returns None → S5 falls back to its runtime.json default.
@@ -192,8 +223,15 @@ def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
     try:
         running = store.get_running_heavy_instance("spark")
         if running and running.endpoint:
-            # Append /v1 for OpenAI-compatible API
             ep = running.endpoint.rstrip("/")
+            # Host substitution: replace 127.0.0.1 with actual Spark host
+            spark_host = _get_spark_host()
+            if spark_host:
+                parsed = urlsplit(ep)
+                new_netloc = (
+                    f"{spark_host}:{parsed.port}" if parsed.port else spark_host
+                )
+                ep = urlunsplit(parsed._replace(netloc=new_netloc))
             return f"{ep}/v1"
         return None
     except Exception as e:
