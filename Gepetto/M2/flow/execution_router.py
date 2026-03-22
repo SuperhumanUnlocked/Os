@@ -258,10 +258,15 @@ def forward_to_s2(
     Forward message to S2 Router for plain chat.
 
     Phase 3: minimal forward. Future phases add conversation context.
+
+    BUGFIX 2026-03-22: Payload must match HeavyChatRequest schema
+    (messages: list[dict], not message: str). Original code sent
+    {"message": str, "model": str} which caused 422 on S2.
     """
     payload = {
-        "message": message,
-        "model": model_profile,
+        "messages": [{"role": "user", "content": message}],
+        "temperature": 0.7,
+        "max_tokens": 2048,
     }
 
     try:

@@ -49,6 +49,7 @@ from Gepetto.M2.flow.execution_router import (
     check_s5_available,
     decide_route,
     forward_to_s5,
+    forward_to_s2,
     resolve_model_id_to_profile_key,
 )
 from Gepetto.M2.service import app
@@ -521,3 +522,64 @@ class TestThinRouterBoundary:
         imports = self._scan_imports(path)
         violations = [i for i in imports if "workerbee" in i.lower()]
         assert violations == [], f"AD-3.8 violation: governance_bundle.py imports {violations}"
+
+
+# ============================================================================
+# BUGFIX 2026-03-22: forward_to_s2 payload format
+# ============================================================================
+
+
+class TestForwardToS2Payload:
+    """Regression: forward_to_s2 must send HeavyChatRequest-compatible payload."""
+
+    @patch("Gepetto.M2.flow.execution_router.httpx.post")
+    def test_payload_matches_heavy_chat_request_schema(self, mock_post):
+        """Payload must have messages[] (not message:str) for S2 /api/heavy/chat."""
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"content": "Hello", "model": "test", "tokens": {}}
+        mock_post.return_value = mock_resp
+
+        forward_to_s2(
+            s2_base_url="http://localhost:8000",
+            message="Test message",
+            model_profile="some_profile",
+            correlation_id="corr-123",
+        )
+
+        mock_post.assert_called_once()
+        call_kwargs = mock_post.call_args
+        payload = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
+
+        # MUST have messages[] (list of dicts with role + content)
+        assert "messages" in payload, "Payload must contain 'messages' key"
+        assert isinstance(payload["messages"], list), "messages must be a list"
+        assert len(payload["messages"]) == 1
+        assert payload["messages"][0]["role"] == "user"
+        assert payload["messages"][0]["content"] == "Test message"
+
+        # MUST NOT have old broken keys
+        assert "message" not in payload, "Old 'message' key must not be present"
+        assert "model" not in payload, "Old 'model' key must not be present"
+
+        # MUST have temperature and max_tokens (HeavyChatRequest defaults)
+        assert "temperature" in payload
+        assert "max_tokens" in payload
+
+    @patch("Gepetto.M2.flow.execution_router.httpx.post")
+    def test_s2_error_returns_error_dict(self, mock_post):
+        """Non-200 from S2 returns structured error, not exception."""
+        mock_resp = MagicMock()
+        mock_resp.status_code = 503
+        mock_resp.text = "Heavy runtime not ready"
+        mock_post.return_value = mock_resp
+
+        result = forward_to_s2(
+            s2_base_url="http://localhost:8000",
+            message="Test",
+            model_profile="some_profile",
+            correlation_id="corr-456",
+        )
+
+        assert result["error"] == "s2_error"
+        assert "503" in result["detail"]
