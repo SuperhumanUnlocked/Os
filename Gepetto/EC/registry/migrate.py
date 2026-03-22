@@ -250,9 +250,17 @@ def migrate(
         # Deduplicate models
         if model_id and model_id not in models:
             meta = _extract_model_metadata(model_id)
+            # display_name: strip runtime prefix (first pipe segment),
+            # keep model name + quantization.
+            # "vLLM | Qwen3 32B | FP4" → "Qwen3 32B | FP4"
+            # Fallback: model_id without org prefix.
+            if "|" in display:
+                clean_display = "|".join(display.split("|")[1:]).strip()
+            else:
+                clean_display = display
             models[model_id] = Model(
                 model_id=model_id,
-                display_name=display.split("|")[-1].strip() if "|" in display else display,
+                display_name=clean_display,
                 registered_at=now,
                 **meta,
             )
