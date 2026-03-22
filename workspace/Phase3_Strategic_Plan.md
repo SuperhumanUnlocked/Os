@@ -97,14 +97,15 @@ Epoptis stays pure Observer. S0 is EC Infrastructure (Target Architecture §10: 
 
 ### Active
 
-No active WP. Next: WP 3.3b.
+No active WP. Next: WP 3.4x.
 
 ### Planned — Next
 
 | WP | Title | Content | Prerequisite |
 |----|-------|---------|-------------|
 | ~~3.3bx2~~ | ~~Toolshop Harmonisierung~~ | **DISSOLVED** (Triangle Review 2026-03-22). Scope absorbed into 3.3b AP-0. Reason: actual duplication narrow (descriptions only), adapter logic per-protocol, S0 for tools rejected. | — |
-| **3.3b** | **Worker Write Access** | Enable write tools (edit, delete). AP-0: Tool Constants Extraction (from dissolved 3.3bx2). Confirmation flow via ConfirmationHub. HTTP endpoints for edit/delete. Tool permissions in MK. | 3.4 done ✅ |
+| **3.4x** | **S0-Based Routing Weiche** | Triangle Review unanimous (Option C, 2026-03-22): S0 `capabilities.tools` drives routing (not MK). MK `worker_models.yaml` → `worker_governance.yaml` (governance overlay only, no model list). Chat path bypasses MK entirely. Bugfix `forward_to_s2` payload committed separately (909 tests). | 3.4 done ✅ |
+| **3.3b** | **Worker Write Access** | Enable write tools (edit, delete). AP-0: Tool Constants Extraction (from dissolved 3.3bx2). Confirmation flow via ConfirmationHub. HTTP endpoints for edit/delete. Tool permissions in MK. | 3.4x done |
 
 **Sequence note:** WP 3.3 moved before WP 3.2 — build the Worker first, then fill bootstrap slots. Avoids YAGNI.
 
@@ -151,6 +152,7 @@ No active WP. Next: WP 3.3b.
 | **AD-3.9: M² Startup Tolerance** | M² boots without S5. Reports `worker_unavailable` when S5 is down. Serves chat/discovery/governance independently. | WP 3.3 v0.3 |
 | **AD-3.10: Bootstrap Authority** | Bootstrap content authority lives in MK (`worker_instructions.yaml`). M² loads and delivers as separate top-level key in `/run` payload. S5 injects into LLM context. Bootstrap ≠ governance bundle. `governance_bundle.py` unchanged. | WP 3.2 v0.4 |
 | **AD-3.8 (amended):** M² shared infra imports | M² may import EC shared infrastructure libraries (`EC.registry`, `config`) that expose passive data access and no operational lifecycle control. M² MUST NOT import EC services that own operational lifecycle (`EC.workerbee`, `EC.router`). Original AD-3.8 scope narrowed from "no EC imports" to "no EC lifecycle imports." | WP 3.4 v0.6 (Triangle Review) |
+| **AD-3.14: S0-Based Routing (Option C)** | Routing decision (Worker vs. Chat) based on S0 `capabilities.tools`, NOT MK `worker_models.yaml`. `tools: true` → S5 Worker (with MK governance overlay). `tools: false` → S2 Chat (no MK). MK `worker_models.yaml` → `worker_governance.yaml` (policy overlay only, no model list). Governance fields (max_tokens, temperature, status) stay in MK. S0 stays "dumb, factual, boring." | Triangle Review 2026-03-22 (unanimous: ChatGPT + Gemini + Claude) |
 
 ### 7.2 Operational Principles
 

@@ -376,9 +376,10 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** Between WPs. 3.4 complete, 3.3bx2 dissolved, 3.3b next.  
-**Next:** WP 3.3b — Worker Write Access (includes Tool Constants as AP-0)  
-**Previous:** 3.4 — COMPLETE (v3.4.0, 907 tests)  
+**Current Phase:** Between WPs. 3.4 complete, 3.3bx2 dissolved, 3.4x next.  
+**Next:** WP 3.4x — S0-Based Routing Weiche (pre-3.3b, Triangle-approved)  
+**Then:** WP 3.3b — Worker Write Access (depends on 3.4x)  
+**Previous:** 3.4 — COMPLETE (v3.4.0, 909 tests — includes forward_to_s2 bugfix)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
@@ -388,15 +389,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Strategic Sequence
 
-**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 907 tests). WP 3.3bx2 (Toolshop) DISSOLVED — scope absorbed into 3.3b AP-0.
+**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests). WP 3.3bx2 (Toolshop) DISSOLVED — scope absorbed into 3.3b AP-0. Bugfix: forward_to_s2 payload mismatch (422 on S2).
 
-**Next:** WP 3.3b: Worker Write Access. Includes Tool Constants Extraction (AP-0) from dissolved 3.3bx2.
+**Next:** WP 3.4x — S0-Based Routing Weiche. Triangle Review unanimous (Option C): S0 `tools: true` drives routing, MK schrumpft to governance overlay. Then WP 3.3b: Worker Write Access.
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
 **HTTP Endpoints (9 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
 
-**Test baseline:** 907 passed (557 original + 350 WP 3.4). Registry: 262, M² +55, S2 +4, S5 +15, Admin CLI 45, Spec Generator 39.
+**Test baseline:** 909 passed (557 original + 350 WP 3.4 + 2 forward_to_s2 regression). Registry: 262, M² +57, S2 +4, S5 +15, Admin CLI 45, Spec Generator 39.
 
 ### Last Completed (recent 4 — full history in Phase3_Strategic_Plan.md)
 
