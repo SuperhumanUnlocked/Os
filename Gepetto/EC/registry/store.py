@@ -378,8 +378,12 @@ class RegistryStore:
         cur = self._conn.execute("SELECT * FROM models ORDER BY model_id")
         return [_row_to_model(r) for r in cur.fetchall()]
 
-    def update_model(self, model_id: str, **fields: Any) -> bool:
+    def update_model(self, model_id: str, /, **fields: Any) -> bool:
         """Update specific fields on a model. Returns True if row existed.
+
+        Identity selector is positional-only so that forbidden PK updates
+        arriving via **kwargs are rejected by domain validation, not by
+        Python's argument binding (TypeError vs ValueError).
 
         Allowed fields: display_name, model_family, parameter_count,
         quantization, training_language, strengths, response_time_avg,
@@ -492,9 +496,10 @@ class RegistryStore:
         )
         return [_row_to_instance(r) for r in cur.fetchall()]
 
-    def update_instance(self, runtime_profile_id: str, **fields: Any) -> bool:
+    def update_instance(self, runtime_profile_id: str, /, **fields: Any) -> bool:
         """Update specific fields on an instance. Returns True if row existed.
 
+        Identity selector is positional-only — see update_model() docstring.
         For status changes, use update_status() instead (enforces invariants).
         """
         forbidden = {"runtime_profile_id", "model_id", "runtime_status"}

@@ -289,6 +289,7 @@ class TestModelUpdate:
         assert store.update_model("nope") is False
 
     def test_update_disallowed_field_raises(self, store, ts):
+        """model_id in **fields is caught by domain validation (positional-only PK)."""
         store.add_model(_make_model(ts=ts))
         with pytest.raises(ValueError, match="Cannot update model fields"):
             store.update_model("nvidia/Qwen3-32B-FP4", model_id="hack")
@@ -508,6 +509,7 @@ class TestInstanceUpdate:
         assert got.last_updated == new_ts
 
     def test_update_forbidden_pk_raises(self, store, ts):
+        """runtime_profile_id in **fields is caught by domain validation (positional-only PK)."""
         _seed_model_and_instance(store, ts=ts)
         with pytest.raises(ValueError, match="Cannot update"):
             store.update_instance("vllm-qwen32b-fp4", runtime_profile_id="new")
