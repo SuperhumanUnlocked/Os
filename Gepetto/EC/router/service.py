@@ -15,7 +15,7 @@ Status: "Active"
 Summary: >
   FastAPI application for Router service. Initializes configuration,
   registers routes, configures CORS. Entry point for uvicorn.
-  AP-4: Registry-first profile loading with YAML fallback.
+  AP-4/AP-7: Registry-first profile loading (fail-fast, no YAML fallback).
   Status write-back to Registry DB via RuntimeManager.
 DocID: "bcdef1234567890a1b2c3d4e5f67890ab"
 Visibility: "Visible"
@@ -50,7 +50,7 @@ logging.basicConfig(
 )
 
 from .api import router, heavy_router, ollama_router, set_runtime_manager, set_ollama_config
-from .config import load_config, load_runtimes, RuntimesConfig
+from .config import load_config, RuntimesConfig
 from .config.runtimes_loader import load_from_registry, set_runtimes_config
 from .core.health import HealthProber
 from .core.ssh_runner import create_ssh_runner_from_config
@@ -64,7 +64,7 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 _config = None                              # Legacy router.yaml config
-_runtimes_config: Optional[RuntimesConfig] = None  # New runtimes.yaml config
+_runtimes_config: Optional[RuntimesConfig] = None  # Registry-backed runtimes config (AP-7)
 _health_prober = None
 _runtime_manager: Optional[RuntimeManager] = None
 _registry_store = None                      # AP-4: RegistryStore (lifecycle managed)
@@ -80,10 +80,17 @@ def get_config():
 
 
 def get_runtimes_config() -> RuntimesConfig:
-    """Get runtimes configuration (singleton pattern)."""
+    """Get runtimes configuration (singleton pattern).
+
+    AP-7: Must be set by lifespan() from Registry DB.
+    If not set, it means lifespan didn't run (programming error).
+    """
     global _runtimes_config
     if _runtimes_config is None:
-        _runtimes_config = load_runtimes()
+        raise RuntimeError(
+            "Runtimes config not initialized. "
+            "lifespan() must set _runtimes_config from Registry DB."
+        )
     return _runtimes_config
 
 
@@ -115,8 +122,8 @@ async def lifespan(app: FastAPI):
     Application lifespan handler.
 
     Startup:
-    - AP-4: Try Registry DB first, YAML fallback if DB missing
-    - Initialize RuntimeManager with SSHRunner + optional RegistryStore
+    - AP-7: Registry DB mandatory (fail-fast if missing)
+    - Initialize RuntimeManager with SSHRunner + RegistryStore
     - Inject dependencies into API modules
 
     Shutdown:
@@ -133,42 +140,35 @@ async def lifespan(app: FastAPI):
     registry_store = None
     runtimes_config = None
 
-    try:
-        from Gepetto.EC.registry.store import RegistryStore, _DEFAULT_DB_PATH
+    # AP-7: Registry DB is mandatory (fail-fast, no YAML fallback)
+    from Gepetto.EC.registry.store import RegistryStore, _DEFAULT_DB_PATH
 
-        if _DEFAULT_DB_PATH.exists():
-            registry_store = RegistryStore()
-            runtimes_config = load_from_registry(registry_store)
-            logger.info(
-                "Loaded runtimes from Registry DB: %d Heavy profiles, %d Ollama models",
-                len(runtimes_config.runtimes.heavy.profiles),
-                len(runtimes_config.runtimes.ollama.models),
-            )
-        else:
-            logger.warning(
-                "Registry DB not found at %s — falling back to runtimes.yaml. "
-                "Run migration: python -m Gepetto.EC.registry.migrate ...",
-                _DEFAULT_DB_PATH,
-            )
-    except ImportError:
-        logger.warning("EC.registry not available — falling back to runtimes.yaml")
+    if not _DEFAULT_DB_PATH.exists():
+        logger.error(
+            "FATAL: Registry DB not found at %s. "
+            "Run: python -m Gepetto.EC.registry.migrate "
+            "--runtimes Gepetto/EC/router/config/runtimes.yaml.legacy "
+            "--specs D:\\Lab\\Spark\\agent\\specs\\",
+            _DEFAULT_DB_PATH,
+        )
+        raise RuntimeError(f"Registry DB not found: {_DEFAULT_DB_PATH}")
+
+    try:
+        registry_store = RegistryStore()
+        runtimes_config = load_from_registry(registry_store)
+        logger.info(
+            "Loaded runtimes from Registry DB: %d Heavy profiles, %d Ollama models",
+            len(runtimes_config.runtimes.heavy.profiles),
+            len(runtimes_config.runtimes.ollama.models),
+        )
     except Exception as e:
-        logger.warning("Registry load failed, falling back to runtimes.yaml: %s", e)
-        # Clean up failed store
+        logger.error("FATAL: Registry load failed: %s", e)
         if registry_store is not None:
             try:
                 registry_store.close()
             except Exception:
                 pass
-            registry_store = None
-
-    # YAML fallback (temporary scaffolding, removed in AP-7)
-    if runtimes_config is None:
-        runtimes_config = load_runtimes()
-        logger.info(
-            "Loaded runtimes from YAML (fallback): %d Heavy profiles",
-            len(runtimes_config.runtimes.heavy.profiles),
-        )
+        raise RuntimeError(f"Registry load failed: {e}") from e
 
     # Store in module globals + singleton cache
     _runtimes_config = runtimes_config

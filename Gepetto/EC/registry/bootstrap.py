@@ -63,7 +63,7 @@ def check_registry(db_path: Path | None = None) -> bool:
         logger.error(
             "Registry DB not found: %s\n"
             "Run: python -m Gepetto.EC.registry.migrate "
-            "--runtimes Gepetto/EC/router/config/runtimes.yaml "
+            "--runtimes Gepetto/EC/router/config/runtimes.yaml.legacy "
             "--specs D:\\Lab\\Spark\\agent\\specs\\",
             db_path,
         )

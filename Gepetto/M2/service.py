@@ -17,8 +17,9 @@
 #   Also serves worker discovery (/api/worker/models) and health.
 #   M2 is sole entry point for worker execution — S5 not Caddy-exposed.
 #   Coexists with existing library usage by S1 (file_service imports M2).
-#   AP-3: Registry-backed /api/profiles.
+#   AP-3: Registry-backed /api/profiles (fail-fast if DB missing).
 #   AP-5: Dynamic LLM endpoint from Registry → S5 /run payload.
+#   AP-7: YAML/S2 fallback removed. Registry DB is mandatory.
 # DocID: "m2-service-001"
 # Visibility: "Visible"
 # Calls:
@@ -290,23 +291,33 @@ async def lifespan(app: FastAPI):
     logger.info("S5 URL: %s", s5_url)
     logger.info("S2 URL: %s", s2_url)
 
-    # AP-3: Registry DB (primary source for /api/profiles)
+    # AP-7: Registry DB is mandatory (fail-fast, no S2 fallback)
     app.state.registry_store = None
-    if _REGISTRY_AVAILABLE:
-        try:
-            from Gepetto.EC.registry.bootstrap import check_registry
-            from Gepetto.EC.registry.store import _DEFAULT_DB_PATH
-            if _DEFAULT_DB_PATH.exists():
-                app.state.registry_store = RegistryStore()
-                n = app.state.registry_store.count_instances()
-                logger.info("Registry DB loaded: %d instances", n)
-            else:
-                logger.warning(
-                    "Registry DB not found — falling back to S2 profiles. "
-                    "Run migration: python -m Gepetto.EC.registry.migrate ..."
-                )
-        except Exception as e:
-            logger.warning("Registry DB init failed, falling back to S2: %s", e)
+    if not _REGISTRY_AVAILABLE:
+        logger.error(
+            "FATAL: EC.registry module not available. "
+            "Cannot start M2 without Registry DB."
+        )
+        raise RuntimeError("EC.registry module not available")
+
+    from Gepetto.EC.registry.store import _DEFAULT_DB_PATH
+    if not _DEFAULT_DB_PATH.exists():
+        logger.error(
+            "FATAL: Registry DB not found at %s. "
+            "Run: python -m Gepetto.EC.registry.migrate "
+            "--runtimes Gepetto/EC/router/config/runtimes.yaml.legacy "
+            "--specs D:\\Lab\\Spark\\agent\\specs\\",
+            _DEFAULT_DB_PATH,
+        )
+        raise RuntimeError(f"Registry DB not found: {_DEFAULT_DB_PATH}")
+
+    try:
+        app.state.registry_store = RegistryStore()
+        n = app.state.registry_store.count_instances()
+        logger.info("Registry DB loaded: %d instances", n)
+    except Exception as e:
+        logger.error("FATAL: Registry DB init failed: %s", e)
+        raise RuntimeError(f"Registry DB init failed: {e}") from e
 
     logger.info("M2 Service ready on port %d", DEFAULT_PORT)
     yield
@@ -672,36 +683,22 @@ def _build_profiles(
 @app.get("/api/profiles")
 async def get_profiles():
     """
-    Unified profile view (WP 3.3ax, AP-3: Registry-backed).
+    Unified profile view (WP 3.3ax, AP-3/AP-7: Registry-backed, no fallback).
 
-    Primary: reads from Registry DB (1:N safe, all runtimes per model).
-    Fallback: S2 HTTP polling (temporary, removed in AP-7).
-    MK governance overlay applied in both paths.
+    Registry DB is mandatory (AP-7). MK governance overlay applied.
     """
     models = getattr(app.state, "worker_models", {})
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
-
-    # AP-3: Registry path (primary)
     store = getattr(app.state, "registry_store", None)
-    if store is not None:
-        result = _build_profiles_from_registry(
-            store=store,
-            worker_models=models,
-            s5_base_url=s5_url,
-        )
-        return result
 
-    # Fallback: S2 HTTP (temporary scaffolding, removed in AP-7)
-    s2_client: S2ProfilesClient = getattr(app.state, "s2_client", None)
-    if s2_client is None:
+    if store is None:
         return JSONResponse(
             status_code=503,
-            content={"error": "Neither Registry DB nor S2 client available"},
+            content={"error": "Registry DB not available"},
         )
 
-    logger.warning("Using S2 fallback for /api/profiles (Registry DB not available)")
-    result = _build_profiles(
-        s2_client=s2_client,
+    result = _build_profiles_from_registry(
+        store=store,
         worker_models=models,
         s5_base_url=s5_url,
     )
