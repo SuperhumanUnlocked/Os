@@ -1,7 +1,7 @@
 # Phase 3 — Nervous System & Worker Capability: Strategic Plan
 
-**Version:** v1.6.0  
-**Date:** 2026-03-21  
+**Version:** v1.7.0  
+**Date:** 2026-03-22  
 **Author:** Claude (consolidation), Mirko (decisions), ChatGPT + Gemini (reviews)  
 **Status:** ACTIVE — Living document, updated as phases complete
 
@@ -92,20 +92,19 @@ Epoptis stays pure Observer. S0 is EC Infrastructure (Target Architecture §10: 
 | 3.2 | Curated Worker Packs v1 | MK `worker_instructions.yaml` + M² bootstrap delivery + 9 enriched tool descriptions + preflight guard rail. 3 E2E smoke tests passed. AD-3.10. v3.2.0. |
 | 3.3a+3.3ax | UI Integration for Workers + Profile-ID Harmonization | Unified execution via M² `/execute` (AD-3.2). M2Client, worker badges (🐝), WorkerResult display, elapsed timer. Canonical `model_id`, unified `/api/profiles`. 35 new M2 tests. E2E smoke passed. |
 | 3.3bx1 | Fehlende Modelle + Cleanup + Bootstrap | HeavyClient.chat() removed. Qwen3-32B + Nemotron worker profiles. Dynamic workspace root (S1→S5). Nemotron config corrected (FP8 native). Preflight model_profile fix. Health check 48→60, timeout 600→900s. Breakout 3.3bx1a PARKED → S0 input. 557 tests. v3.3bx1.0. |
+| 3.4 | S0 Service Registry + Epoptis Scope Clarification | SQLite DB + shared library = Single Source of Truth. 18 models, 22 instances. S2+M² read from DB (YAML fallback removed). Dynamic LLM endpoint. Admin CLI. Agent Spec generation. Profile-ID harmonized. AD-3.8 amended. Bootstrap check. 350 new tests (907 total). v3.4.0. |
+| 3.3bx2 | Toolshop Harmonisierung | **DISSOLVED** (Triangle Review 2026-03-22). Analysis showed: actual duplication narrow (descriptions only), adapter logic per-protocol and not abstractable, S0 for tools rejected. Scope absorbed into 3.3b AP-0 (Tool Constants Extraction). |
 
 ### Active
 
-| WP | Title | Status | Branch |
-|----|-------|--------|--------|
-| **3.4** | **Service Registry (S0) + Epoptis Scope Clarification** | ACTIVE — Concept v0.6 APPROVED | `feature/wp-3.4-service-registry` |
+No active WP. Next: WP 3.3b.
 
 ### Planned — Next
 
 | WP | Title | Content | Prerequisite |
 |----|-------|---------|-------------|
-| ~~3.4~~ | ~~Service Registry~~ | ~~Moved to Active~~ | — |
-| **3.3bx2** | **Toolshop Harmonisierung** | Central tool registry under EC/file_service/tools/. S5 migration to registry imports. MCP/HTTP adapter alignment validation. Benefits from S0. | 3.4 done |
-| **3.3b** | **Worker Write Access** | Enable write tools. Approval via ConfirmationHub. Tool permissions: `access_write`, `access_append` (+edit/delete TBD). | 3.3bx2 done |
+| ~~3.3bx2~~ | ~~Toolshop Harmonisierung~~ | **DISSOLVED** (Triangle Review 2026-03-22). Scope absorbed into 3.3b AP-0. Reason: actual duplication narrow (descriptions only), adapter logic per-protocol, S0 for tools rejected. | — |
+| **3.3b** | **Worker Write Access** | Enable write tools (edit, delete). AP-0: Tool Constants Extraction (from dissolved 3.3bx2). Confirmation flow via ConfirmationHub. HTTP endpoints for edit/delete. Tool permissions in MK. | 3.4 done ✅ |
 
 **Sequence note:** WP 3.3 moved before WP 3.2 — build the Worker first, then fill bootstrap slots. Avoids YAGNI.
 

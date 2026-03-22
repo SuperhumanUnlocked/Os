@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.30.0  
+**Version:** v1.32.0  
 **Date:** 2026-03-22  
 **Maintainer:** Mirko Kubin
 
@@ -31,7 +31,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 **Target Architecture:** See `Workspace/Target_Architecture.md` (v1.0) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
 
-**Phase 3 Strategic Plan:** See `Workspace/Phase3_Strategic_Plan.md` (v1.3.0) for the consolidated planning document covering knowledge architecture, spike results, workpackage plan, architectural decisions, and runtime landscape. This is the master reference for Phase 3 work.
+**Phase 3 Strategic Plan:** See `Workspace/Phase3_Strategic_Plan.md` (v1.7.0) for the consolidated planning document covering knowledge architecture, spike results, workpackage plan, architectural decisions, and runtime landscape. This is the master reference for Phase 3 work.
 
 **Goal:** Autonomous, self-improving, locally anchored intelligences with controlled access to external models.
 
@@ -48,12 +48,25 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | **0. Handoff** | Previous chat creates handoff prompt with IST, decisions, open questions, relevant files | Claude + Mirko | Handoff artifact |
 | **1. Bootstrap** | New chat reads master.md (always first), then phase documents (Strategic Plan, Contracts) | Claude | Context established |
 | **2. Scope** | Scope discussion: What exactly are we building? What's in/out? Clarify open questions | Mirko + Claude | Scope agreement |
+| **2b. Gate** | Concept Justification Gate (see below). ≥1 concrete, evidenced YES required. Otherwise: PARTIAL (absorb), WEAK (Triangle first), or FAIL (reject). | Claude | Gate result |
 | **3. IST + Concept** | Claude analyzes codebase, creates development concept as **chat artifact** (NOT to repo!). The concept is Claude's design proposal — it may suggest architecture and scope refinements. The Triangle Review (Step 4) is the quality gate. | Claude | Concept artifact v0.1 |
 | **4. Triangle Review** | Concept sent to ChatGPT + Gemini. Integrate feedback. Iterate until all satisfied. | Mirko + all AIs | Concept vN (APPROVED) |
 | **5. Persist** | Only the final approved version (post Triangle Review) is written to `workspace/`. Feature branch opened. Intermediate versions must never be written to the repository. | Claude + Mirko | WP file in repo + branch |
 | **6. Execute** | Implementation in work packages (APs). Per AP: code → commit → next AP. | Claude (code) + Mirko (commits) | Commits on feature branch |
 | **7. Verify** | E2E smoke test on target environment | Mirko | Tests passed |
 | **8. Close** | Update docs (master.md, Strategic Plan), merge, tag, create handoff for next chat | Claude + Mirko | Merged + tagged + handoff |
+
+### Justification Gate (Step 2b)
+
+| # | Before investing in IST + Concept, answer: |
+|---|---------------------------------------------|
+| 1 | Does it **simplify** architecture? (fewer components, interfaces, data flows) |
+| 2 | Does it **eliminate** complexity — or just relocate it? |
+| 3 | Does it **unblock** a concrete downstream WP? (name it) |
+| 4 | Does it **fix** a demonstrated problem? (cite evidence) |
+| 5 | Does it **resolve** a specific Target Architecture mismatch? (§ ref) |
+
+≥1 strong YES (concrete, evidenced, falsifiable) → PASS. Otherwise → PARTIAL / WEAK / FAIL. Applies to all WPs and breakout sessions. Self-assessed; Mirko intervenes if contested.
 
 **Lifecycle Rules:**
 
@@ -167,31 +180,15 @@ cd D:\Lab\Gepetto
 
 ### Golden Path: Individual Services (Debug/Development — 5 Terminals)
 
-```powershell
-# Terminal 1: Access Service (Port 8100)
-cd D:\Lab\Gepetto
-$env:PYTHONPATH = "D:\Lab"
-.\venv\Scripts\python.exe -m Gepetto.EC.file_service.adapters.http_adapter
+**Preamble (every terminal except Caddy):** `cd D:\Lab\Gepetto` then `$env:PYTHONPATH = "D:\Lab"`
 
-# Terminal 2: Router vNext (Port 8000)
-cd D:\Lab\Gepetto
-$env:PYTHONPATH = "D:\Lab"
-.\venv\Scripts\python.exe -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000
-
-# Terminal 3: S5 Worker Bee (Port 8300)
-cd D:\Lab\Gepetto
-$env:PYTHONPATH = "D:\Lab"
-.\venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter
-
-# Terminal 4: M² Service (Port 8200)
-cd D:\Lab\Gepetto
-$env:PYTHONPATH = "D:\Lab"
-.\venv\Scripts\python.exe -m Gepetto.M2.service
-
-# Terminal 5: Caddy Proxy (Port 8080)
-cd D:\Lab\Gepetto\EC\caddy
-.\caddy.exe run --config Caddyfile
-```
+| Terminal | Command |
+|----------|---------|
+| S1 Access (8100) | `.\venv\Scripts\python.exe -m Gepetto.EC.file_service.adapters.http_adapter` |
+| S2 Router (8000) | `.\venv\Scripts\python.exe -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000` |
+| S5 Worker (8300) | `.\venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter` |
+| M² (8200) | `.\venv\Scripts\python.exe -m Gepetto.M2.service` |
+| Caddy (8080) | `cd D:\Lab\Gepetto\EC\caddy` then `.\caddy.exe run --config Caddyfile` |
 
 ### Golden Path: Health Checks
 
@@ -379,26 +376,21 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** 3.4 — S0 Service Registry + Epoptis Scope Clarification. AP-8 (Docs) in progress, merge pending.  
-**Concept:** `workspace/WP_3.4_Service_Registry.md` (v0.6, APPROVED — Triangle Review passed)  
-**Previous:** 3.3bx1 — COMPLETE (v3.3bx1.0, 557 tests)  
+**Current Phase:** Between WPs. 3.4 complete, 3.3bx2 dissolved, 3.3b next.  
+**Next:** WP 3.3b — Worker Write Access (includes Tool Constants as AP-0)  
+**Previous:** 3.4 — COMPLETE (v3.4.0, 907 tests)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `feature/wp-3.4-service-registry` (from `master` at v3.3bx1.0)
+**Branch:** `master` (v3.4.0)
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
-### Next Strategic Sequence
+### Strategic Sequence
 
-1. ~~WP 3.1: Worker Execution Contract~~ — ✅ DONE
-2. ~~WP 3.3: S5 Worker Bee + M² Execution Routing~~ — ✅ DONE (v3.3.0)
-3. ~~WP 3.2: Bootstrap Knowledge (Worker Packs)~~ — ✅ DONE (v3.2.0)
-4. ~~WP 3.3a: UI Integration for Workers~~ — ✅ DONE (incl. 3.3ax)
-5. ~~WP 3.3bx1: Fehlende Modelle + Cleanup + Bootstrap~~ — ✅ DONE (v3.3bx1.0)
-6. **WP 3.4: Service Registry (S0) + Epoptis Scope Clarification** — AP-7 DONE (907 tests), AP-8 (Docs+Merge) in progress. S0 = SQLite DB + shared library (Single Source of Truth). S2+M² read from DB. YAML fallback removed. Agent Specs generated from Registry. Profile-ID harmonized. AD-3.8 amended. Branch: `feature/wp-3.4-service-registry`.
-7. WP 3.3bx2: Toolshop Harmonisierung — after 3.4 (central tool registry, benefits from S0)
-8. WP 3.3b: Worker Write Access — after 3.3bx2 (requires clean tool infra + approval flow)
+**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 907 tests). WP 3.3bx2 (Toolshop) DISSOLVED — scope absorbed into 3.3b AP-0.
+
+**Next:** WP 3.3b: Worker Write Access. Includes Tool Constants Extraction (AP-0) from dissolved 3.3bx2.
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
@@ -406,21 +398,14 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Test baseline:** 907 passed (557 original + 350 WP 3.4). Registry: 262, M² +55, S2 +4, S5 +15, Admin CLI 45, Spec Generator 39.
 
-### Last Completed
+### Last Completed (recent 4 — full history in Phase3_Strategic_Plan.md)
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| 3.4 | 2026-03-22 | S0 Service Registry. SQLite DB + shared library = Single Source of Truth. 18 models, 22 instances. S2+M² read from DB (YAML fallback removed). Dynamic LLM endpoint. Admin CLI (list/show/add/export/import/generate-specs). Agent Spec generation from Registry. Profile-ID harmonized. AD-3.8 amended. Bootstrap check in startup. 350 new tests (907 total). E2E: Worker execution via UI verified. |
-| 3.3bx1 | 2026-03-21 | Fehlende Modelle + Cleanup + Bootstrap. AP-2: HeavyClient.chat() removed. AP-1a: Qwen3-32B worker profile (MK+S5). AP-3: Dynamic workspace root (S1→S5 via /health). AP-1b: Nemotron-3-Nano-30B-FP8 corrected (model_id, quantization, Spark deploy, preflight model_profile fix). Health check extended 48→60 attempts, timeout 600→900s. Breakout 3.3bx1a: Profile Store collision analysis → PARKED, input for WP 3.4 (S0). Qwen3-32B Worker deferred until S0. German UI string fixed. 557 tests. |
-| 3.3a+3.3ax | 2026-03-21 | UI Integration for Workers + Profile-ID Harmonization. Unified execution via M² `/execute` (AD-3.2). M2Client, worker badges, WorkerResult display, elapsed timer. Canonical `model_id`, unified `/api/profiles`. 35 new M2 tests. E2E smoke passed. |
-| 3.2 | 2026-03-20 | Bootstrap Knowledge v3.2.0. MK worker_instructions.yaml + M² delivery + 9 enriched tools + preflight guard rail. 3 E2E smoke tests passed (Qwen3-8B-FP4: 0/9/4 tool calls, evidenzbasiert). AD-3.10. |
-| 3.3-profiles | 2026-03-20 | Spark Profile Consolidation Wave 1+2. 9 vLLM + 6 TRT profiles at 32k. 5 FC-enabled. GPT-OSS-120B vLLM capped 16k (OOM). All smoke-tested. |
-| 3.3 | 2026-03-19 | S5 Worker Bee + M² Service. 19 commits, 191 tests, v3.3.0. E2E smoke passed (Qwen3-8B-FP4). |
-| 3.1 | 2026-03-18 | Worker Execution Contract v0.6. 4 sub-contracts + AD-3.2, AD-3.3, AD-3.4. Triangle Review approved. |
-| 3.0b | 2026-03-17 | Spike Gate APPROVED. vLLM + Qwen3 proven. Direction: A-lite. |
-| 3.0c | 2026-03-16 | HTTP Adapter Upgrade. S1 expanded for S5. 315 tests. |
-| 3.0a | 2026-03-15 | Spark System Updates. vLLM 26.02, TRT 1.3.0rc7. |
-| 2.20b | 2026-03-13 | MCP Toolset complete. 11 tools, 308 tests. |
+| 3.4 | 2026-03-22 | S0 Service Registry. SQLite DB + shared library = Single Source of Truth. 18 models, 22 instances. S2+M² read from DB. Admin CLI. Agent Spec generation. 350 new tests (907 total). E2E verified. |
+| 3.3bx1 | 2026-03-21 | Fehlende Modelle + Cleanup + Bootstrap. Qwen3-32B + Nemotron worker profiles. Dynamic workspace root. 557 tests. |
+| 3.3a+ax | 2026-03-21 | UI Integration + Profile-ID Harmonization. Unified execution via M² `/execute`. Worker badges, WorkerResult display. |
+| 3.2 | 2026-03-20 | Bootstrap Knowledge v3.2.0. MK worker_instructions + 9 enriched tools + preflight guard rail. AD-3.10. |
 
 ### Blockers
 
