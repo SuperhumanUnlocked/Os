@@ -17,6 +17,8 @@
 #   Also serves worker discovery (/api/worker/models) and health.
 #   M2 is sole entry point for worker execution — S5 not Caddy-exposed.
 #   Coexists with existing library usage by S1 (file_service imports M2).
+#   AP-3: Registry-backed /api/profiles.
+#   AP-5: Dynamic LLM endpoint from Registry → S5 /run payload.
 # DocID: "m2-service-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,6 +26,7 @@
 #   - "Gepetto.M2.Flow.ExecutionRouter"
 #   - "Gepetto.M2.Policy.GovernanceBundle"
 #   - "Gepetto.M2.Policy.WorkerPolicy"
+#   - "Gepetto.EC.Registry.Store"
 # DependsOn:
 #   - "pip:fastapi@0.104.1"
 #   - "pip:uvicorn@0.24.0"
@@ -49,6 +52,7 @@ Design:
     import EC.workerbee (AD-3.8)
   - M2 starts without S5 and reports degraded capability (AD-3.9)
   - M2 /execute = 3 lookups + 1 forward (thin router)
+  - AP-5: Resolves dynamic LLM endpoint from Registry, passes to S5
 
 Start:
   python -m Gepetto.M2.service
@@ -169,6 +173,35 @@ def _load_service_urls() -> tuple[str, str]:
 
 
 # ============================================================================
+# AP-5: Dynamic LLM Endpoint Resolution
+# ============================================================================
+
+
+def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
+    """
+    Resolve the LLM endpoint for the currently running Heavy instance.
+
+    Uses Exclusive Slot Invariant: at most one running Heavy per device.
+    Returns the endpoint with /v1 suffix (OpenAI-compat), or None.
+
+    Fire-and-forget semantics: if Registry is unavailable or no running
+    Heavy found, returns None → S5 falls back to its runtime.json default.
+    """
+    if store is None:
+        return None
+    try:
+        running = store.get_running_heavy_instance("spark")
+        if running and running.endpoint:
+            # Append /v1 for OpenAI-compatible API
+            ep = running.endpoint.rstrip("/")
+            return f"{ep}/v1"
+        return None
+    except Exception as e:
+        logger.warning("LLM endpoint resolution failed (non-fatal): %s", e)
+        return None
+
+
+# ============================================================================
 # Pydantic Models (API contract)
 # ============================================================================
 
@@ -274,6 +307,8 @@ async def execute(req: ExecuteRequest):
 
     model_id is the canonical public identifier (WP 3.3ax D-5).
     model_profile is deprecated and accepted only as transition aid.
+
+    AP-5: Resolves dynamic LLM endpoint from Registry for S5 worker tasks.
     """
     import uuid as _uuid
     correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
@@ -332,6 +367,13 @@ async def execute(req: ExecuteRequest):
     )
 
     if decision.target == "s5":
+        # AP-5: Resolve dynamic LLM endpoint from Registry
+        llm_endpoint = _resolve_llm_endpoint(
+            getattr(app.state, "registry_store", None)
+        )
+        if llm_endpoint:
+            logger.info("Dynamic LLM endpoint: %s (corr=%s)", llm_endpoint, correlation_id)
+
         result = forward_to_s5(
             s5_base_url=app.state.s5_base_url,
             task=req.message,
@@ -339,6 +381,7 @@ async def execute(req: ExecuteRequest):
             correlation_id=correlation_id,
             bundle=decision.bundle,
             worker_instructions=getattr(app.state, "worker_instructions", None),
+            llm_endpoint=llm_endpoint,
         )
         return JSONResponse(content=result)
 

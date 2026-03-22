@@ -16,6 +16,7 @@
 #   Three lookups + one forward: profile capabilities, S5 health,
 #   governance bundle → forward to S5 or S2. No task parsing,
 #   no tool inspection, no preflight, no loop state, no S5 imports.
+#   AP-5: Passes dynamic llm_endpoint from Registry to S5.
 # DocID: "m2-execrouter-001"
 # Visibility: "Visible"
 # Calls:
@@ -32,6 +33,9 @@ M2 /execute = 3 lookups + 1 forward:
   2. S5 health → online/offline
   3. Assemble governance bundle
   → Forward to S5 /run (worker) or S2 (chat). Done.
+
+AP-5: Passes dynamic llm_endpoint from Registry to S5 /run payload.
+S5 uses it instead of hardcoded port 8001.
 
 MUST NOT (AD-3.8):
   - Parse or rewrite task content
@@ -182,6 +186,7 @@ def forward_to_s5(
     correlation_id: str,
     bundle: dict,
     worker_instructions: dict | None = None,
+    llm_endpoint: str | None = None,
 ) -> dict[str, Any]:
     """
     Forward task to S5 /run with governance bundle inline (AD-3.6)
@@ -189,6 +194,9 @@ def forward_to_s5(
 
     Bootstrap is a separate top-level key — not part of governance_bundle.
     governance_bundle = what's allowed. bootstrap = how to orient.
+
+    AP-5: llm_endpoint passed from Registry via M². S5 uses it instead
+    of its hardcoded vLLM URL. If None, S5 falls back to runtime.json default.
 
     Returns the S5 response dict (WorkerResult) or an error dict.
     """
@@ -205,6 +213,10 @@ def forward_to_s5(
             "system_prompt": worker_instructions.get("system_prompt"),
             "pre_task_context": worker_instructions.get("codebase_overview"),
         }
+
+    # AP-5: Dynamic LLM endpoint from Registry
+    if llm_endpoint:
+        payload["llm_endpoint"] = llm_endpoint
 
     try:
         resp = httpx.post(

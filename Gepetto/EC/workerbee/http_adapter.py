@@ -16,6 +16,7 @@
 #   POST /run (execute worker task), GET /health. Internal service,
 #   NOT exposed through Caddy — M2 is sole entry point (AD-3.2).
 #   Receives governance bundle inline from M2 (AD-3.6).
+#   AP-5: Accepts optional llm_endpoint from M2 (dynamic LLM endpoint).
 # DocID: "wb-httpadapter-001"
 # Visibility: "Visible"
 # Calls:
@@ -44,6 +45,7 @@ Design:
   - Execution profiles loaded at startup via app.state
   - Synchronous worker execution (Phase 3). Async deferred to Phase 3.x.
   - S1 and vLLM base URLs configurable via config/runtime.json
+  - AP-5: llm_endpoint from M2 overrides vllm_base_url per-request
 """
 
 from __future__ import annotations
@@ -156,6 +158,11 @@ class RunRequest(BaseModel):
     correlation_id: str = ""
     governance_bundle: GovernanceBundleModel
     bootstrap: BootstrapModel = Field(default_factory=BootstrapModel)
+    llm_endpoint: str | None = Field(
+        default=None,
+        description="AP-5: Dynamic LLM endpoint from Registry via M2. "
+                    "Overrides startup default. Format: http://host:port/v1",
+    )
 
 
 # ============================================================================
@@ -227,7 +234,7 @@ async def lifespan(app: FastAPI):
     app.state.s1_base_url = s1_url
     app.state.vllm_base_url = vllm_url
     logger.info("S1 URL: %s", s1_url)
-    logger.info("vLLM URL: %s", vllm_url)
+    logger.info("vLLM URL: %s (default, overridable per-request via llm_endpoint)", vllm_url)
     logger.info("S5 Worker Bee ready on port %d", DEFAULT_PORT)
 
     yield
@@ -260,11 +267,20 @@ async def run_task(req: RunRequest):
     Execute a worker task. Synchronous in Phase 3.
 
     Receives full governance bundle inline (AD-3.6).
+    AP-5: Optional llm_endpoint overrides startup vLLM URL.
     Returns WorkerResult as JSON.
     """
+    # AP-5: Per-request vLLM URL override
+    effective_vllm_url = req.llm_endpoint or app.state.vllm_base_url
+    if req.llm_endpoint:
+        logger.info(
+            "POST /run — using dynamic LLM endpoint: %s (corr=%s)",
+            req.llm_endpoint, req.correlation_id,
+        )
+
     logger.info(
-        "POST /run — task=%s profile=%s corr=%s",
-        req.task[:80], req.model_profile, req.correlation_id,
+        "POST /run — task=%s profile=%s corr=%s vllm=%s",
+        req.task[:80], req.model_profile, req.correlation_id, effective_vllm_url,
     )
 
     try:
@@ -279,7 +295,7 @@ async def run_task(req: RunRequest):
         result = run_worker_task(
             request=domain_request,
             s1_base_url=app.state.s1_base_url,
-            vllm_base_url=app.state.vllm_base_url,
+            vllm_base_url=effective_vllm_url,
             execution_profiles=app.state.execution_profiles,
         )
     except Exception as e:
