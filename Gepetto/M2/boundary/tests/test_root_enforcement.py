@@ -323,11 +323,10 @@ def test_check_access_valid_path_continues_to_policy(service):
     decision = service.check_access("admin", "read", "test.md")
     assert decision.status == "allow"
     
-    # Write should be pending (even for admin in this test config)
-    # Note: In test config, admin write goes to 'allow' in policy,
-    # but check_access() forces all writes to pending_confirmation
+    # Write: admin has write_auto_approve=true (from YAML 'auto'),
+    # so check_access() returns allow (WP 3.3b policy-driven step 4)
     decision = service.check_access("admin", "write", "test.md")
-    assert decision.status == "pending_confirmation"
+    assert decision.status == "allow"
 
 
 # =============================================================================

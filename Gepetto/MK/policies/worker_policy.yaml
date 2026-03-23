@@ -44,8 +44,11 @@ worker_policy:
     max_consecutive_errors: 3
     max_empty_turns: 2
 
+  # --- Execution Bounds (WP 3.3b AD-3.16) ---
+  execution_bounds:
+    max_write_ops_per_task: 10
+
   # --- Tool Permissions per Client ---
-  # Phase 1: Read-only. Write access deferred to WP 3.3b.
   tool_permissions:
     spark_llm:
       allowed_tools:
@@ -56,6 +59,8 @@ worker_policy:
         - access_tree
         - access_search_content
         - access_read_multi
-      denied_tools:
         - access_write
         - access_append
+        - access_edit
+        - access_delete
+      denied_tools: []

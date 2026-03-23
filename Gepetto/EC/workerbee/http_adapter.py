@@ -138,6 +138,7 @@ class PermissionsModel(BaseModel):
 class LimitsModel(BaseModel):
     max_turns: int = 15
     max_single_tool_result_chars: int = 12000
+    max_write_ops_per_task: int = 10
 
 
 class GovernanceBundleModel(BaseModel):
@@ -189,6 +190,7 @@ def _to_domain(req: RunRequest) -> WorkerTaskRequest:
         limits=Limits(
             max_turns=req.governance_bundle.limits.max_turns,
             max_single_tool_result_chars=req.governance_bundle.limits.max_single_tool_result_chars,
+            max_write_ops_per_task=req.governance_bundle.limits.max_write_ops_per_task,
         ),
     )
     bootstrap = BootstrapSlots(

@@ -62,6 +62,7 @@ class Termination(str, Enum):
     PREFLIGHT_FAILED = "preflight_failed"
     CONTEXT_BUDGET_MISMATCH = "context_budget_mismatch"
     FINISH_LENGTH = "finish_length"
+    WRITE_LIMIT_EXCEEDED = "write_limit_exceeded"
 
 
 # ============================================================================
@@ -75,6 +76,7 @@ class ToolErrorType(str, Enum):
     INVALID_JSON = "invalid_json"
     TOOL_HTTP_ERROR = "tool_http_error"
     TOOL_TIMEOUT = "tool_timeout"
+    WRITE_APPROVAL_TIMEOUT = "write_approval_timeout"
 
 
 class WorkerErrorType(str, Enum):
@@ -216,6 +218,7 @@ class Limits:
     """Safety limits from governance."""
     max_turns: int
     max_single_tool_result_chars: int
+    max_write_ops_per_task: int = 10
 
 
 @dataclass(frozen=True)

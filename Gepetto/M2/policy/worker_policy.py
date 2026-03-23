@@ -51,6 +51,7 @@ class WorkerLimits:
     """Evaluated safety limits."""
     max_turns: int
     max_single_tool_result_chars: int
+    max_write_ops_per_task: int = 10
 
 
 def evaluate_permissions(
@@ -87,7 +88,9 @@ def evaluate_limits(worker_policy: dict[str, Any]) -> WorkerLimits:
         WorkerLimits with max_turns and max_single_tool_result_chars.
     """
     safety = worker_policy.get("safety_limits", {})
+    bounds = worker_policy.get("execution_bounds", {})
     return WorkerLimits(
         max_turns=safety.get("max_turns", 15),
         max_single_tool_result_chars=safety.get("max_single_tool_result_chars", 12000),
+        max_write_ops_per_task=bounds.get("max_write_ops_per_task", 10),
     )

@@ -127,7 +127,7 @@ class TestErrorEnvelope:
         assert env.delivered_chars is None
 
     def test_all_tool_error_types_exist(self):
-        expected = {"unknown_tool", "invalid_json", "tool_http_error", "tool_timeout"}
+        expected = {"unknown_tool", "invalid_json", "tool_http_error", "tool_timeout", "write_approval_timeout"}
         actual = {e.value for e in ToolErrorType}
         assert actual == expected
 
@@ -362,7 +362,7 @@ class TestTerminationEnum:
         expected = {
             "final_answer", "max_turns", "context_limit", "stagnation",
             "llm_error", "preflight_failed", "context_budget_mismatch",
-            "finish_length",
+            "finish_length", "write_limit_exceeded",
         }
         actual = {t.value for t in Termination}
         assert actual == expected
