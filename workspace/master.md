@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.33.0  
+**Version:** v1.34.0  
 **Date:** 2026-03-23  
 **Maintainer:** Mirko Kubin
 
@@ -297,7 +297,7 @@ SQLite DB + shared library. Single Source of Truth for model identity, runtime d
 
 **Schema:** `models` (18 rows, identity + sedcard) + `runtime_instances` (22 rows, deployment + state + agent_spec JSON).
 **Key invariants:** Exclusive Slot (max 1 running Heavy per device, enforced atomically). Running Heavy must have endpoint. Status transitions validated.
-**Consumers:** S2 reads profiles at startup, writes status fire-and-forget. M² reads profiles + resolves dynamic LLM endpoint. Admin CLI for management.
+**Consumers:** S2 reads profiles at startup, writes status fire-and-forget. M² reads per-request (fresh connection, WAL cross-process fix) + resolves dynamic LLM endpoint. Admin CLI for management.
 **Agent Specs:** Generated from Registry via `admin generate-specs`, not hand-written. Spark Agent reads YAML from disk (unchanged).
 **AD-3.8 (amended):** M² may import `EC.registry` (shared infra). M² must NOT import `EC.workerbee` (lifecycle).
 
@@ -376,35 +376,33 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** WP 3.4x IMPLEMENTED (pre-commit). 909 tests passing.  
-**Next:** Commit WP 3.4x, then Step 5b (max_tokens UI dropdown), then WP 3.3b  
-**Then:** WP 3.3b — Worker Write Access  
-**Previous:** 3.4 — COMPLETE (v3.4.0, 909 tests)  
+**Current Phase:** WP 3.4x + Step 5b COMPLETE. 909 tests passing.  
+**Next:** WP 3.3b — Worker Write Access  
+**Previous:** 3.4x + Step 5b (v3.4.1)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master` (uncommitted: 16 files changed for WP 3.4x)
+**Branch:** `master`
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
 ### Strategic Sequence
 
-**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests). WP 3.3bx2 (Toolshop) DISSOLVED. Bugfix: forward_to_s2 payload mismatch.
+**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests) → 3.4x (S0-Based Routing) → Step 5b (max_tokens UI + WAL fix). WP 3.3bx2 (Toolshop) DISSOLVED.
 
-**In Progress (pre-commit):** WP 3.4x — S0-Based Routing Weiche. IMPLEMENTED, 909 tests, 16 files changed, awaiting commit. S0 `capabilities.tools` drives routing, MK reduced to governance overlay (`worker_governance.yaml`). `profile_key` eliminated, `model_id` is sole identifier. Fail-closed: tools:true + no MK = S2 Chat. max_tokens raised 2048→4096.
-
-**Next:** Commit 3.4x → Step 5b (max_tokens UI dropdown, ~30 lines JS) → WP 3.3b (Worker Write Access).
+**Next:** WP 3.3b (Worker Write Access).
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
 **HTTP Endpoints (9 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
 
-**Test baseline:** 909 passed. WP 3.4x: all M2 + S5 tests rewritten for S0-based routing. No net test count change (old tests replaced 1:1 with S0-based equivalents).
+**Test baseline:** 909 passed.
 
-### Last Completed (recent 4 — full history in Phase3_Strategic_Plan.md)
+### Last Completed (recent 5 — full history in Phase3_Strategic_Plan.md)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| Step 5b | 2026-03-23 | max_tokens UI dropdown (worker-only), loading spinner differentiation (Worker vs Chat), auto-clear removed. SQLite WAL cross-process fix: per-request RegistryStore (Triangle reviewed). Timeout fixes: M2→S2 30→180s, S5 LLM 120→600s, M2→S5 180→900s. S0 data fix: Phi4+GPT-OSS-20B+Llama8B tools→false. |
 | 3.4x | 2026-03-23 | S0-Based Routing (pre-commit). S0 capabilities.tools drives M² routing. MK → governance overlay (worker_governance.yaml). profile_key eliminated. Fail-closed. max_tokens 2048→4096. execution_profiles.yaml rekeyed to model_id. 16 files, 909 tests. |
 | 3.4 | 2026-03-22 | S0 Service Registry. SQLite DB + shared library = Single Source of Truth. 18 models, 22 instances. S2+M² read from DB. Admin CLI. Agent Spec generation. 350 new tests (907 total). E2E verified. |
 | 3.3bx1 | 2026-03-21 | Fehlende Modelle + Cleanup + Bootstrap. Qwen3-32B + Nemotron worker profiles. Dynamic workspace root. 557 tests. |
@@ -432,7 +430,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | REF-1: S2 RuntimeManager → Direct Registry Read | Medium | Replace `ProfileConfig` adapter in S2 with direct `InstanceWithModel` reads from Registry. Currently `load_from_registry()` builds a Pydantic snapshot at startup (~500 lines RuntimeManager untouched). REF-1 eliminates snapshot copy, enables live reads. ~150-200 lines Δ in RuntimeManager + tests. Post-3.4. |
 | REF-2: ProfileConfig → InstanceWithModel Unification | Low | Single data model for S2 (eliminate `ProfileConfig` entirely). Depends on REF-1. Long-term cleanup. |
 | Epoptis (Observability) | Medium | Scope corrected: pure Observer (telemetry, audit, anomaly detection). No Registry responsibility. Strand 1 (System Inventory) + Strand 2 (Nervous System). Timing: after S0 established. |
-| Worker max_tokens UI dropdown (Step 5b) | Medium | Governance default raised 2048→4096 in WP 3.4x. M2 backend ready (ExecuteRequest.max_tokens + capping). UI dropdown pending (~30 lines JS in chat-heavy-view.js + m2-client.js). |
+| REF-3: RegistryStore Context Manager | Low | Add `__enter__/__exit__` to RegistryStore for `with` syntax. Currently per-request try/finally in M2. Context Manager is cleaner when multi-device readers arrive (Epoptis, WP 3.9). |
 | Worker Instructions: partial filename heuristic | Low | Workers give up when exact filename not found instead of using access_search_content. Add heuristic: "If file not found, search with partial name." Discovered with Qwen3-14B in WP 3.3bx1. |
 | N1 CORDIS Rebuild | Low | Future. Dialectical knowledge base. |
 | M² Budget/Redaction/HMAC | Low | When external API providers arrive. |

@@ -78,7 +78,7 @@ from .tool_schema import (
 logger = logging.getLogger(__name__)
 
 # Timeouts
-LLM_REQUEST_TIMEOUT = 120  # seconds — LLM calls can be slow
+LLM_REQUEST_TIMEOUT = 600  # seconds — large models (32B+) with high max_tokens need time
 TOOL_REQUEST_TIMEOUT = 15  # seconds — S1 calls are fast
 ACCESS_CLIENT_ID = "spark_llm"
 

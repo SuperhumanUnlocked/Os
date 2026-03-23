@@ -306,6 +306,13 @@ class ChatHeavyView {
     if (sendBtn) {
       sendBtn.disabled = !canSend;
     }
+
+    // max_tokens dropdown: only visible for worker-ready models
+    const maxTokensEl = document.getElementById('heavy-max-tokens');
+    if (maxTokensEl) {
+      const workerInfo = isReady ? this._getActiveWorkerInfo() : null;
+      maxTokensEl.style.display = workerInfo?.worker_ready ? '' : 'none';
+    }
   }
 
   /**
