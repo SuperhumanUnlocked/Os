@@ -72,6 +72,7 @@ http:
       - "gepetto_ui"       # UI's own requests
       - "claude_desktop"   # MCP requests from Claude
       - "chatgpt_desktop"  # MCP requests from ChatGPT
+      - "spark_llm"        # Worker poll for pending writes (WP 3.3b)
     
     # Clients allowed to approve/reject pending requests
     # Governance Invariant: Approving Actor ≠ Requesting Actor

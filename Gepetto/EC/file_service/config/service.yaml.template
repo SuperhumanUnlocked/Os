@@ -60,6 +60,7 @@ ops:
     - gepetto_ui
     - claude_desktop
     - chatgpt_desktop
+    - spark_llm
   approve_client_ids:
     - gepetto_ui
 
