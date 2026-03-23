@@ -91,6 +91,11 @@ class EditRequest(BaseModel):
     dry_run: bool = False
 
 
+class DeleteRequest(BaseModel):
+    client_id: Optional[str] = None
+    path: str
+
+
 class TreeRequest(BaseModel):
     client_id: Optional[str] = None
     path: str = "."
@@ -837,6 +842,118 @@ async def fs_append(
                 "status": "pending_confirmation",
                 "request_id": request_id,
                 "message": f"Append requires confirmation."
+            })
+    except Exception as e:
+        return JSONResponse(status_code=500, content={
+            "status": "error",
+            "error": type(e).__name__,
+            "message": str(e)
+        })
+
+
+@router.post("/access_delete")
+async def fs_delete(
+    req: DeleteRequest,
+    request: Request,
+    svc = Depends(get_access_service)
+):
+    """
+    Delete file — dual-path (WP 3.3b AP-3b).
+    Auto-approved → delete directly → 200.
+    Pending → ConfirmationHub → 202.
+    Directories not supported.
+    """
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+
+    decision = svc.check_access(client_id, "delete", req.path)
+    if decision.status == "denied":
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="delete",
+            path=req.path,
+            result="denied",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id,
+            reason=decision.reason or "policy denied",
+            confirmation_policy="n/a",
+            decision="denied"
+        )
+        status_code, response = decision_to_http(decision)
+        return JSONResponse(status_code=status_code, content=response)
+
+    # Validate file exists and is a file (not directory)
+    try:
+        delete_info = svc.file_ops.delete_file(req.path)
+    except FileNotFoundError as e:
+        return JSONResponse(status_code=404, content={
+            "status": "error",
+            "message": str(e)
+        })
+    except IsADirectoryError as e:
+        return JSONResponse(status_code=400, content={
+            "status": "error",
+            "message": str(e)
+        })
+    except PathValidationError as e:
+        return JSONResponse(status_code=403, content={
+            "status": "denied",
+            "reason": str(e)
+        })
+
+    try:
+        if decision.status == "allow":
+            # Auto-approved: delete directly
+            abs_path = delete_info["abs_path"]
+            file_size = delete_info["size"]
+            abs_path.unlink()
+            svc.audit_logger.log_with_context(
+                client_id=client_id,
+                action="delete",
+                path=req.path,
+                result="success",
+                client_ip=request.state.client_ip,
+                correlation_id=request.state.request_id,
+                confirmation_policy="auto",
+                decision="auto_approved",
+                bytes_deleted=file_size
+            )
+            return JSONResponse(status_code=200, content={
+                "status": "success",
+                "path": delete_info["path"],
+                "bytes_deleted": file_size
+            })
+        else:
+            # Pending: ConfirmationHub workflow
+            request_id = svc.confirmation_hub.create_request(
+                client_id=client_id,
+                action="delete",
+                path=req.path,
+                content=None
+            )
+            svc.audit_logger.log_with_context(
+                client_id=client_id,
+                action="delete",
+                path=req.path,
+                result="pending",
+                client_ip=request.state.client_ip,
+                correlation_id=request.state.request_id,
+                request_id=request_id,
+                confirmation_policy="always",
+                decision="pending_confirmation"
+            )
+            return JSONResponse(status_code=202, content={
+                "status": "pending_confirmation",
+                "request_id": request_id,
+                "path": delete_info["path"],
+                "size": delete_info["size"],
+                "message": "Delete requires confirmation."
             })
     except Exception as e:
         return JSONResponse(status_code=500, content={

@@ -742,3 +742,51 @@ class TestDualPathWriteEndpoints:
         )
         # check_access returns denied for non-existent file
         assert resp.status_code in (400, 403)
+
+    # --- /access_delete ---
+
+    def test_delete_auto_returns_200(self):
+        target = self.workspace / "to_delete.txt"
+        target.write_text("delete me\n")
+        resp = self.client.post(
+            "/access_delete",
+            json={"path": "to_delete.txt"},
+            headers={"X-Access-Client-Id": "auto_client"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "success"
+        assert resp.json()["bytes_deleted"] > 0
+        assert not target.exists()
+
+    def test_delete_pending_returns_202(self):
+        target = self.workspace / "to_delete2.txt"
+        target.write_text("delete me\n")
+        resp = self.client.post(
+            "/access_delete",
+            json={"path": "to_delete2.txt"},
+            headers={"X-Access-Client-Id": "confirm_client"},
+        )
+        assert resp.status_code == 202
+        assert resp.json()["status"] == "pending_confirmation"
+        assert "request_id" in resp.json()
+        # File still exists (pending)
+        assert target.exists()
+
+    def test_delete_not_found_returns_404(self):
+        resp = self.client.post(
+            "/access_delete",
+            json={"path": "ghost.txt"},
+            headers={"X-Access-Client-Id": "auto_client"},
+        )
+        # check_access denies non-existent files before delete_file runs
+        assert resp.status_code in (403, 404)
+
+    def test_delete_directory_returns_400(self):
+        (self.workspace / "somedir").mkdir(exist_ok=True)
+        resp = self.client.post(
+            "/access_delete",
+            json={"path": "somedir"},
+            headers={"X-Access-Client-Id": "auto_client"},
+        )
+        # check_access denies non-files; or delete_file raises IsADirectoryError
+        assert resp.status_code in (400, 403)
