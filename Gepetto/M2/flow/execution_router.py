@@ -57,8 +57,8 @@ from ..policy.governance_bundle import assemble_governance_bundle
 
 logger = logging.getLogger(__name__)
 
-S5_HEALTH_TIMEOUT = 5  # seconds
-S5_RUN_TIMEOUT = 180   # seconds — worker tasks are long-lived
+S5_HEALTH_TIMEOUT = 5    # seconds
+S5_RUN_TIMEOUT = 900     # seconds — safety net only, S5 self-terminates via max_turns/stagnation/context_limit
 S2_FORWARD_TIMEOUT = 180  # seconds — must exceed S2 upstream timeout (120s)
 
 

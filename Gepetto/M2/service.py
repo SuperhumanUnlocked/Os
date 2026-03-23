@@ -239,6 +239,30 @@ def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
 
 
 # ============================================================================
+# Per-request Registry access (WAL cross-process fix)
+# ============================================================================
+
+
+def _get_fresh_store() -> "RegistryStore | None":
+    """Create a fresh RegistryStore for cross-process reads.
+
+    In WAL mode, a long-lived SQLite connection pins a stale read snapshot.
+    S2 writes runtime_status changes that M2 must see on each request.
+    Per-request instantiation guarantees a fresh WAL snapshot every time.
+
+    Returns None if Registry module is unavailable or DB cannot be opened.
+    Caller MUST call store.close() when done (use try/finally).
+    """
+    if not _REGISTRY_AVAILABLE:
+        return None
+    try:
+        return RegistryStore()
+    except Exception as e:
+        logger.warning("Failed to open Registry DB (non-fatal): %s", e)
+        return None
+
+
+# ============================================================================
 # Pydantic Models (API contract)
 # ============================================================================
 
@@ -290,7 +314,6 @@ async def lifespan(app: FastAPI):
     logger.info("S2 URL: %s", s2_url)
 
     # AP-7: Registry DB is mandatory (fail-fast, no S2 fallback)
-    app.state.registry_store = None
     if not _REGISTRY_AVAILABLE:
         logger.error(
             "FATAL: EC.registry module not available. "
@@ -309,24 +332,27 @@ async def lifespan(app: FastAPI):
         )
         raise RuntimeError(f"Registry DB not found: {_DEFAULT_DB_PATH}")
 
+    # Validate DB is openable + D-9 governance check (then close — no long-lived singleton)
     try:
-        app.state.registry_store = RegistryStore()
-        n = app.state.registry_store.count_instances()
-        logger.info("Registry DB loaded: %d instances", n)
+        startup_store = RegistryStore()
+        n = startup_store.count_instances()
+        logger.info("Registry DB validated: %d instances", n)
+
+        # WP 3.4x D-9: Validate governance entries against S0 Registry
+        if app.state.worker_governance:
+            known_models = {m.model_id for m in startup_store.list_models()}
+            for gov_model_id in app.state.worker_governance:
+                if gov_model_id not in known_models:
+                    logger.warning(
+                        "MK governance entry '%s' has no matching S0 model "
+                        "(stale config or model not yet deployed)",
+                        gov_model_id,
+                    )
+
+        startup_store.close()
     except Exception as e:
         logger.error("FATAL: Registry DB init failed: %s", e)
         raise RuntimeError(f"Registry DB init failed: {e}") from e
-
-    # WP 3.4x D-9: Validate governance entries against S0 Registry
-    if app.state.registry_store and app.state.worker_governance:
-        known_models = {m.model_id for m in app.state.registry_store.list_models()}
-        for gov_model_id in app.state.worker_governance:
-            if gov_model_id not in known_models:
-                logger.warning(
-                    "MK governance entry '%s' has no matching S0 model "
-                    "(stale config or model not yet deployed)",
-                    gov_model_id,
-                )
 
     logger.info("M2 Service ready on port %d", DEFAULT_PORT)
     yield
@@ -369,42 +395,54 @@ async def execute(req: ExecuteRequest):
     import uuid as _uuid
     correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
 
-    # --- Step 1: Get running Heavy from S0 ---
-    store = getattr(app.state, "registry_store", None)
-    running = store.get_running_heavy_instance("spark") if store else None
-
-    # --- Step 2: Validate model_id matches running instance ---
-    if req.model_id and running and running.model_id != req.model_id:
-        return JSONResponse(status_code=409, content={
-            "error": "model_mismatch",
-            "reason": f"Requested '{req.model_id}' but '{running.model_id}' is running",
+    # --- Step 1: Get running Heavy from S0 (fresh connection per request) ---
+    store = _get_fresh_store()
+    if store is None:
+        return JSONResponse(status_code=503, content={
+            "error": "registry_unavailable",
+            "reason": "Registry DB not available",
             "correlation_id": correlation_id,
         })
 
-    logger.info(
-        "POST /execute — running=%s corr=%s msg=%s",
-        running.model_id if running else "(none)", correlation_id, req.message[:80],
-    )
+    try:
+        running = store.get_running_heavy_instance("spark")
 
-    # --- Step 3: S0-based routing decision ---
-    decision = decide_route(
-        s0_instance=running,
-        worker_governance=app.state.worker_governance,
-        worker_policy=app.state.worker_policy,
-        s5_base_url=app.state.s5_base_url,
-    )
+        # --- Step 2: Validate model_id matches running instance ---
+        if req.model_id and running and running.model_id != req.model_id:
+            return JSONResponse(status_code=409, content={
+                "error": "model_mismatch",
+                "reason": f"Requested '{req.model_id}' but '{running.model_id}' is running",
+                "correlation_id": correlation_id,
+            })
 
-    # --- Step 4: Forward based on decision ---
+        logger.info(
+            "POST /execute — running=%s corr=%s msg=%s",
+            running.model_id if running else "(none)", correlation_id, req.message[:80],
+        )
+
+        # --- Step 3: S0-based routing decision ---
+        decision = decide_route(
+            s0_instance=running,
+            worker_governance=app.state.worker_governance,
+            worker_policy=app.state.worker_policy,
+            s5_base_url=app.state.s5_base_url,
+        )
+
+        # --- Step 4: Prepare forwarding data (still need store for LLM endpoint) ---
+        llm_endpoint = None
+        if decision.target == "s5":
+            # Step 5b: UI max_tokens override (capped at context_limit)
+            if req.max_tokens and decision.bundle:
+                gov_context = decision.bundle["profile"].get("context_limit", 32768)
+                decision.bundle["profile"]["max_tokens"] = min(req.max_tokens, gov_context)
+            llm_endpoint = _resolve_llm_endpoint(store)
+            if llm_endpoint:
+                logger.info("Dynamic LLM endpoint: %s (corr=%s)", llm_endpoint, correlation_id)
+    finally:
+        store.close()
+
+    # --- Step 5: Forward (store closed, only HTTP calls from here) ---
     if decision.target == "s5":
-        # Step 5b: UI max_tokens override (capped at context_limit)
-        if req.max_tokens and decision.bundle:
-            gov_context = decision.bundle["profile"].get("context_limit", 32768)
-            decision.bundle["profile"]["max_tokens"] = min(req.max_tokens, gov_context)
-
-        llm_endpoint = _resolve_llm_endpoint(store)
-        if llm_endpoint:
-            logger.info("Dynamic LLM endpoint: %s (corr=%s)", llm_endpoint, correlation_id)
-
         result = forward_to_s5(
             s5_base_url=app.state.s5_base_url,
             task=req.message,
@@ -420,7 +458,7 @@ async def execute(req: ExecuteRequest):
         result = forward_to_s2(
             s2_base_url=app.state.s2_base_url,
             message=req.message,
-            model_profile=running.model_id if running else req.model_id,  # else: only for tools:false
+            model_profile=running.model_id if running else req.model_id,
             correlation_id=correlation_id,
         )
         return JSONResponse(content=result)
@@ -557,19 +595,23 @@ async def get_profiles():
     """
     governance = getattr(app.state, "worker_governance", {})
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
-    store = getattr(app.state, "registry_store", None)
 
+    store = _get_fresh_store()
     if store is None:
         return JSONResponse(
             status_code=503,
             content={"error": "Registry DB not available"},
         )
 
-    result = _build_profiles_from_registry(
-        store=store,
-        worker_governance=governance,
-        s5_base_url=s5_url,
-    )
+    try:
+        result = _build_profiles_from_registry(
+            store=store,
+            worker_governance=governance,
+            s5_base_url=s5_url,
+        )
+    finally:
+        store.close()
+
     return result
 
 

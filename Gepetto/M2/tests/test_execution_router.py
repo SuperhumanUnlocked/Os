@@ -128,11 +128,11 @@ def client():
     app.state.worker_instructions = WORKER_INSTRUCTIONS
     app.state.s5_base_url = "http://127.0.0.1:8300"
     app.state.s2_base_url = "http://127.0.0.1:8000"
-    # Mock registry_store to return our S0 instance
+    # Patch _get_fresh_store to return mock (per-request pattern, WAL fix)
     mock_store = MagicMock()
     mock_store.get_running_heavy_instance.return_value = _s0_worker()
-    app.state.registry_store = mock_store
-    return TestClient(app)
+    with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
+        yield TestClient(app)
 
 
 # ============================================================================

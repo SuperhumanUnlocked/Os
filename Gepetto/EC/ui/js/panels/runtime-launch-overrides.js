@@ -117,14 +117,7 @@ const RuntimeLaunchOverrides = {
     localStorage.setItem(`gepetto.rtl.selected.${runtimeId}`, newValue);
     console.log(`[RuntimeLaunchPanel] Profile selected for ${runtimeId}:`, newValue);
 
-    // Clear heavy chat on profile switch
-    if (previousValue && previousValue !== newValue) {
-      const chatPanel = window.serviceHub?.getPanel?.('chat');
-      if (chatPanel && typeof chatPanel.clearHeavyChat === 'function') {
-        chatPanel.clearHeavyChat();
-        console.log(`[RuntimeLaunchPanel] Cleared Heavy chat — profile switch to ${newValue}`);
-      }
-    }
+    // Auto-clear removed (Step 5b): user controls chat history via "New Chat" button.
 
     if (this.overrideState[runtimeId]) {
       this.overrideState[runtimeId].lastResolved = null;

@@ -53,11 +53,14 @@ class M2Client extends GepettoApiClient {
    * @returns {Promise<object>} WorkerResult (if worker) or chat response (if S2)
    * @throws {Error} On network failure or M2 unavailable
    */
-  async execute(message, modelId) {
-    const response = await this.request('POST', '/execute', {
+  async execute(message, modelId, options = {}) {
+    const body = {
       message: message,
       model_id: modelId,
-    });
+    };
+    if (options.maxTokens) body.max_tokens = options.maxTokens;
+
+    const response = await this.request('POST', '/execute', body);
 
     if (response.status === 503) {
       const data = await response.json().catch(() => ({}));

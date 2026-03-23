@@ -214,8 +214,18 @@ class ChatHeavyView {
         
         <!-- Input -->
         <div class="chat-input-area">
-          <textarea id="heavy-input" class="chat-input" placeholder="Start a runtime first..." rows="3" disabled aria-label="Chat message input"></textarea>
-          <button id="heavy-send" class="send-btn" disabled>Send</button>
+          <div class="chat-input-row">
+            <textarea id="heavy-input" class="chat-input" placeholder="Start a runtime first..." rows="3" disabled aria-label="Chat message input"></textarea>
+            <div class="chat-input-controls">
+              <select id="heavy-max-tokens" class="max-tokens-select" title="Max output tokens per request">
+                <option value="2048">2k</option>
+                <option value="4096" selected>4k</option>
+                <option value="8192">8k</option>
+                <option value="16384">16k</option>
+              </select>
+              <button id="heavy-send" class="send-btn" disabled>Send</button>
+            </div>
+          </div>
         </div>
       </div>
     `;
@@ -525,6 +535,18 @@ class ChatHeavyView {
   }
 
   /**
+   * Check if the active model is worker-ready (rendering hint, not routing).
+   * @returns {object|null} Unified profile info or null
+   */
+  _getActiveWorkerInfo() {
+    const s2ProfileId = this.lastStatus?.active_profile_id || this.lastStatus?.profile_id;
+    if (!s2ProfileId) return null;
+    const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
+    if (!rtPanel) return null;
+    return rtPanel.getWorkerInfo(s2ProfileId);
+  }
+
+  /**
    * Handle Send button click.
    * All execution goes through M2 /execute (AD-3.2).
    * UI does NOT decide routing — M2 determines S5 vs S2.
@@ -563,13 +585,20 @@ class ChatHeavyView {
     
     input.value = '';
     
-    // Show loading with elapsed timer (AP-6)
-    this.showWorkerLoading();
+    // Show loading — differentiate worker vs chat based on known capabilities
+    const workerInfo = this._getActiveWorkerInfo();
+    if (workerInfo?.worker_ready) {
+      this.showWorkerLoading();
+    } else {
+      this.appendMessageBubble('assistant', 'Thinking...', { isLoading: true });
+    }
     
     try {
       // Unified execution via M2 (AD-3.2)
       // Each call is an isolated task — no conversation context (WP 3.3a §4.6)
-      const response = await this.m2Client.execute(message, modelId);
+      const maxTokensEl = document.getElementById('heavy-max-tokens');
+      const maxTokens = maxTokensEl ? parseInt(maxTokensEl.value) : null;
+      const response = await this.m2Client.execute(message, modelId, { maxTokens });
       
       this.removeLoadingMessage();
       

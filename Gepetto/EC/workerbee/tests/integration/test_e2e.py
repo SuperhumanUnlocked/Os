@@ -176,10 +176,11 @@ def m2_client():
     m2_app.state.worker_instructions = {}
     m2_app.state.s5_base_url = "http://127.0.0.1:8300"
     m2_app.state.s2_base_url = "http://127.0.0.1:8000"
+    # Patch _get_fresh_store to return mock (per-request pattern, WAL fix)
     mock_store = MagicMock()
     mock_store.get_running_heavy_instance.return_value = _s0_running_integ()
-    m2_app.state.registry_store = mock_store
-    return TestClient(m2_app)
+    with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
+        yield TestClient(m2_app)
 
 
 class TestM2ToS5Flow:
@@ -218,7 +219,7 @@ class TestM2ToS2Flow:
 
     @patch("Gepetto.M2.flow.execution_router.httpx.post")
     def test_execute_chat_forwards_to_s2(self, mock_post, m2_client):
-        # Make S0 return a tools:false instance
+        # Override _get_fresh_store to return a tools:false instance
         from Gepetto.EC.registry.models import InstanceWithModel
         chat_inst = InstanceWithModel(
             runtime_profile_id="ollama-test",
@@ -230,14 +231,16 @@ class TestM2ToS2Flow:
             runtime_status="running",
             display_name="Ollama Test",
         )
-        m2_app.state.registry_store.get_running_heavy_instance.return_value = chat_inst
+        chat_store = MagicMock()
+        chat_store.get_running_heavy_instance.return_value = chat_inst
 
         s2_response = MagicMock()
         s2_response.status_code = 200
         s2_response.json.return_value = {"content": "Hello from S2"}
         mock_post.return_value = s2_response
 
-        resp = m2_client.post("/execute", json={"message": "Hello"})
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=chat_store):
+            resp = m2_client.post("/execute", json={"message": "Hello"})
         assert resp.status_code == 200
         call_url = mock_post.call_args[0][0]
         assert "/api/heavy/chat" in call_url

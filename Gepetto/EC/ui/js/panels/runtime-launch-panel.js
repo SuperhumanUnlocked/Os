@@ -281,12 +281,7 @@ class RuntimeLaunchPanel {
 
     console.log(`[RuntimeLaunchPanel] Starting ${runtimeId}:`, profileId, 'overrides:', overrides);
 
-    // Clear heavy chat — new model means old conversation is irrelevant
-    const chatPanel = window.serviceHub?.getPanel?.('chat');
-    if (chatPanel && typeof chatPanel.clearHeavyChat === 'function') {
-      chatPanel.clearHeavyChat();
-      console.log(`[RuntimeLaunchPanel] Cleared Heavy chat — starting ${profileId}`);
-    }
+    // Auto-clear removed (Step 5b): user controls chat history via "New Chat" button.
 
     try {
       this.pendingRuntime = runtimeId;
