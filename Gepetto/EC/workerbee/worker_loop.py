@@ -71,6 +71,7 @@ from .stagnation import StagnationTracker
 from .tool_schema import (
     ALL_TOOL_NAMES,
     CANONICAL_TOOLS,
+    WRITE_TOOL_NAMES,
     format_openai_tools,
     get_http_endpoint,
 )
@@ -499,6 +500,8 @@ def run_worker_task(
     think_block_chars_total = 0
     think_blocks_debug: list[str] = []
     llm_retry_count = 0
+    write_ops_count = 0
+    max_write_ops = bundle.limits.max_write_ops_per_task
 
     # --- Loop ---
     for turn in range(1, max_turns + 1):
@@ -609,6 +612,27 @@ def run_worker_task(
 
                 # Stagnation tracking
                 stagnation.record_tool_call(tool_name, args, was_error)
+
+                # Write-ops counter (INV-2)
+                if not was_error and tool_name in WRITE_TOOL_NAMES:
+                    write_ops_count += 1
+                    if write_ops_count >= max_write_ops:
+                        logger.warning(
+                            "Write limit reached: %d/%d (last: %s)",
+                            write_ops_count, max_write_ops, tool_name,
+                        )
+                        return make_worker_result(
+                            request=request, task_id=task_id,
+                            termination=Termination.WRITE_LIMIT_EXCEEDED,
+                            total_turns=turn, total_tool_calls=total_tool_calls,
+                            start_time=start_time,
+                            messages_tokens=estimate_tokens(messages),
+                            tool_call_log=tool_call_log,
+                            think_block_count=think_block_count,
+                            think_block_chars_total=think_block_chars_total,
+                            error=f"Write limit exceeded: {write_ops_count}/{max_write_ops} (last: {tool_name})",
+                            think_blocks=think_blocks_debug if debug_think_blocks else None,
+                        )
 
             # Check stagnation after all tool calls in this turn
             stag = stagnation.check()

@@ -682,3 +682,193 @@ class TestBlockingPollForWrite:
         assert result.tool_call_log[0]["status"] == "error"
         assert result.tool_call_log[0]["was_error"] is True
         mock_get.assert_not_called()  # No poll attempted
+
+
+# ============================================================================
+# AP-6: Write-Ops Counter (INV-2)
+# ============================================================================
+
+
+def _bundle_write_limit(max_write_ops: int = 3, max_turns: int = 15) -> GovernanceBundle:
+    """Bundle with configurable write limit for AP-6 tests."""
+    return GovernanceBundle(
+        profile=ProfileInfo(
+            display_name="Qwen3-8B-FP4",
+            runtime="vllm",
+            model_id="nvidia/Qwen3-8B-FP4",
+            capabilities=["chat", "worker"],
+            context_limit=32768,
+            max_tokens=2048,
+            temperature=0,
+        ),
+        permissions=Permissions(
+            allowed_tools=["access_list", "access_write", "access_append",
+                           "access_edit", "access_delete"],
+            denied_tools=[],
+        ),
+        limits=Limits(
+            max_turns=max_turns,
+            max_single_tool_result_chars=12000,
+            max_write_ops_per_task=max_write_ops,
+        ),
+    )
+
+
+def _request_write_limit(max_write_ops: int = 3, max_turns: int = 15) -> WorkerTaskRequest:
+    return WorkerTaskRequest(
+        task="Write multiple files",
+        model_profile="nvidia/Qwen3-8B-FP4",
+        governance_bundle=_bundle_write_limit(max_write_ops, max_turns),
+        correlation_id="corr-test-limit",
+    )
+
+
+class TestWriteOpsCounter:
+    """AP-6: Write-ops counter with WRITE_LIMIT_EXCEEDED."""
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    def test_write_limit_triggers(self, mock_post, mock_llm, mock_pf):
+        """3 successful writes with max_write_ops=3 → WRITE_LIMIT_EXCEEDED."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "a.txt", "content": "a"}),
+            _llm_tool_call_response("access_write", {"path": "b.txt", "content": "b"}),
+            _llm_tool_call_response("access_write", {"path": "c.txt", "content": "c"}),
+        ]
+        mock_post.return_value = _s1_success_response()
+
+        result = run_worker_task(
+            _request_write_limit(max_write_ops=3), "http://s1", "http://vllm"
+        )
+
+        assert result.termination == "write_limit_exceeded"
+        assert result.final_answer is None
+        assert result.total_tool_calls == 3
+        assert "3/3" in result.error
+        assert "access_write" in result.error
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    def test_read_tools_dont_count(self, mock_post, mock_llm, mock_pf):
+        """Read tools (access_list) don't increment write counter."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_list", {"path": "."}),
+            _llm_tool_call_response("access_list", {"path": "M2/"}),
+            _llm_tool_call_response("access_list", {"path": "EC/"}),
+            _llm_stop_response("Done reading."),
+        ]
+        mock_post.return_value = _s1_success_response()
+
+        result = run_worker_task(
+            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm"
+        )
+
+        assert result.termination == "final_answer"
+        assert result.total_tool_calls == 3
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    def test_failed_writes_dont_count(self, mock_post, mock_llm, mock_pf):
+        """Failed write tools (HTTP 403) don't increment counter."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "a.txt", "content": "a"}),
+            _llm_stop_response("Write denied."),
+        ]
+        error_resp = MagicMock()
+        error_resp.status_code = 403
+        error_resp.text = '{"status": "denied", "reason": "zone_denied"}'
+        mock_post.return_value = error_resp
+
+        result = run_worker_task(
+            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm"
+        )
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["was_error"] is True
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    def test_under_limit_completes_normally(self, mock_post, mock_llm, mock_pf):
+        """2 writes with max=3 → no limit, final_answer."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "a.txt", "content": "a"}),
+            _llm_tool_call_response("access_append", {"path": "a.txt", "content": "b"}),
+            _llm_stop_response("Both files written."),
+        ]
+        mock_post.return_value = _s1_success_response()
+
+        result = run_worker_task(
+            _request_write_limit(max_write_ops=3), "http://s1", "http://vllm"
+        )
+
+        assert result.termination == "final_answer"
+        assert result.total_tool_calls == 2
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_polled_success_counts(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """Polled 202→executed counts as a successful write (INV-2)."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "a.txt", "content": "a"}),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_executed_response()
+
+        result = run_worker_task(
+            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm"
+        )
+
+        assert result.termination == "write_limit_exceeded"
+        assert result.total_tool_calls == 1
+        assert "1/1" in result.error
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    def test_mixed_write_tools_all_count(self, mock_post, mock_llm, mock_pf):
+        """Different write tools (write, append, edit, delete) all count."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "a.txt", "content": "a"}),
+            _llm_tool_call_response("access_append", {"path": "a.txt", "content": "b"}),
+            _llm_tool_call_response("access_delete", {"path": "old.txt"}),
+        ]
+        mock_post.return_value = _s1_success_response()
+
+        result = run_worker_task(
+            _request_write_limit(max_write_ops=3), "http://s1", "http://vllm"
+        )
+
+        assert result.termination == "write_limit_exceeded"
+        assert result.total_tool_calls == 3
+        assert "access_delete" in result.error  # last tool
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    def test_write_limit_null_answer(self, mock_post, mock_llm, mock_pf):
+        """WRITE_LIMIT_EXCEEDED → final_answer is None (#15 contract)."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "a.txt", "content": "a"}),
+        ]
+        mock_post.return_value = _s1_success_response()
+
+        result = run_worker_task(
+            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm"
+        )
+
+        assert result.termination == "write_limit_exceeded"
+        assert result.final_answer is None
