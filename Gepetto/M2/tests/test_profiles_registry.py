@@ -11,9 +11,9 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Tests for M2 /api/profiles backed by Registry DB (WP 3.4 AP-3).
-#   Verifies 1:N resolution, MK overlay on multiple instances,
-#   Ollama handling, and display_name precedence.
+#   Tests for M2 /api/profiles backed by Registry DB (WP 3.4x).
+#   Verifies 1:N resolution, MK governance overlay on multiple instances,
+#   capabilities from S0, Ollama handling, display_name from S0.
 # DocID: "m2-test-regprofiles-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,16 +24,16 @@
 # ---
 
 """
-Tests for AP-3: Registry-backed _build_profiles_from_registry().
+Tests for WP 3.4x: Registry-backed _build_profiles_from_registry().
 
 Key verifications:
   - 1:N resolution: same model_id → multiple profile entries (vllm + trt)
-  - MK overlay applies to ALL instances of a model
+  - MK governance overlay applies to ALL instances of a model
+  - Capabilities derived from S0 capabilities_dict["tools"]
   - Ollama instances appear without agent_spec
   - MK-only models show as not_deployed
-  - display_name precedence: MK wins
-  - runtime_status from Registry DB
-  - worker_ready requires MK worker capability + S5 online
+  - display_name from S0 (MK no longer overrides)
+  - worker_ready requires S0 tools:true + MK governance + S5 online
   - Output sorted by model_id
 """
 
@@ -53,6 +53,9 @@ from Gepetto.M2.service import _build_profiles_from_registry
 
 TS = "2026-03-22T12:00:00+00:00"
 
+TOOLS_TRUE = json.dumps({"openai_chat": True, "tools": True, "json_mode": True})
+TOOLS_FALSE = json.dumps({"openai_chat": True, "tools": False})
+
 
 @pytest.fixture
 def store(tmp_path):
@@ -70,7 +73,8 @@ def _add_model(store, model_id, display_name, **kw):
     ))
 
 
-def _add_instance(store, pid, model_id, runtime="vllm", endpoint="http://127.0.0.1:8001", **kw):
+def _add_instance(store, pid, model_id, runtime="vllm", endpoint="http://127.0.0.1:8001",
+                  capabilities=None, **kw):
     store.add_instance(RuntimeInstance(
         runtime_profile_id=pid,
         model_id=model_id,
@@ -79,6 +83,7 @@ def _add_instance(store, pid, model_id, runtime="vllm", endpoint="http://127.0.0
         endpoint=endpoint,
         last_updated=TS,
         registered_at=TS,
+        capabilities=capabilities or TOOLS_TRUE,
         **kw,
     ))
 
@@ -91,42 +96,38 @@ def _seed_basic(store):
     _add_model(store, "qwen2.5:32b", "Qwen 2.5 32B")
 
     _add_instance(store, "vllm-qwen32b-fp4", "nvidia/Qwen3-32B-FP4",
-                  runtime="vllm", endpoint="http://127.0.0.1:8001", max_seq_len=32768)
+                  runtime="vllm", endpoint="http://127.0.0.1:8001",
+                  max_seq_len=32768, capabilities=TOOLS_TRUE)
     _add_instance(store, "trt-qwen32b-fp4", "nvidia/Qwen3-32B-FP4",
-                  runtime="tensorrt", endpoint="http://127.0.0.1:8002", max_seq_len=32768)
+                  runtime="tensorrt", endpoint="http://127.0.0.1:8002",
+                  max_seq_len=32768, capabilities=TOOLS_TRUE)
     _add_instance(store, "vllm-qwen8b-fp4", "nvidia/Qwen3-8B-FP4",
-                  runtime="vllm", endpoint="http://127.0.0.1:8001", max_seq_len=32768)
+                  runtime="vllm", endpoint="http://127.0.0.1:8001",
+                  max_seq_len=32768, capabilities=TOOLS_TRUE)
     _add_instance(store, "ollama-qwen2.5:32b", "qwen2.5:32b",
-                  runtime="ollama", endpoint=None)
+                  runtime="ollama", endpoint=None, capabilities=TOOLS_FALSE)
 
 
-MK_MODELS = {
-    "qwen3_8b_fp4": {
-        "display_name": "Qwen3-8B-FP4 — Worker Default",
-        "runtime": "vllm",
-        "model_id": "nvidia/Qwen3-8B-FP4",
+# WP 3.4x: MK governance overlay keyed by model_id (governance fields only)
+MK_GOVERNANCE = {
+    "nvidia/Qwen3-8B-FP4": {
         "status": "recommended",
-        "capabilities": ["chat", "worker"],
-        "context_limit": 32768,
-        "max_tokens": 2048,
-    },
-    "qwen3_32b_fp4": {
-        "display_name": "Qwen3-32B-FP4 — Worker Heavy",
-        "runtime": "vllm",
-        "model_id": "nvidia/Qwen3-32B-FP4",
-        "status": "recommended",
-        "capabilities": ["chat", "worker"],
-        "context_limit": 32768,
         "max_tokens": 4096,
+        "temperature": 0,
+        "context_limit": 32768,
     },
-    "nemotron_30b": {
-        "display_name": "Nemotron-3-Nano-30B",
-        "runtime": "vllm",
-        "model_id": "nvidia/Nemotron-Not-Deployed",
+    "nvidia/Qwen3-32B-FP4": {
+        "status": "recommended",
+        "max_tokens": 4096,
+        "temperature": 0,
+        "context_limit": 32768,
+    },
+    # Not deployed — no matching Registry instance
+    "nvidia/Nemotron-Not-Deployed": {
         "status": "experimental",
-        "capabilities": ["chat", "worker"],
+        "max_tokens": 4096,
+        "temperature": 0,
         "context_limit": 16384,
-        "max_tokens": 2048,
     },
 }
 
@@ -178,42 +179,45 @@ class TestOneToNResolution:
 
 
 # =====================================================================
-# MK Overlay on Multiple Instances
+# MK Governance Overlay on Multiple Instances
 # =====================================================================
 
 class TestMKOverlayMultiInstance:
-    """MK overlay applies to ALL instances of a model."""
+    """MK governance overlay applies to ALL instances of a model."""
 
     @patch("Gepetto.M2.service.check_s5_available", return_value=True)
     def test_mk_overlay_on_both_runtimes(self, _mock, store):
         _seed_basic(store)
-        result = _build_profiles_from_registry(store, MK_MODELS, "http://fake:8300")
+        result = _build_profiles_from_registry(store, MK_GOVERNANCE, "http://fake:8300")
 
         vllm = _find(result, "vllm-qwen32b-fp4")
         trt = _find(result, "trt-qwen32b-fp4")
 
-        # Both get MK overlay
+        # Both get S0-derived capabilities (tools:true in seed)
         assert vllm["capabilities"] == ["chat", "worker"]
         assert trt["capabilities"] == ["chat", "worker"]
+        # Both get MK governance overlay
         assert vllm["governance_status"] == "recommended"
         assert trt["governance_status"] == "recommended"
         assert vllm["max_tokens"] == 4096
         assert trt["max_tokens"] == 4096
 
     @patch("Gepetto.M2.service.check_s5_available", return_value=True)
-    def test_mk_display_name_on_both(self, _mock, store):
+    def test_display_name_from_s0(self, _mock, store):
+        """WP 3.4x: display_name comes from S0, not MK governance."""
         _seed_basic(store)
-        result = _build_profiles_from_registry(store, MK_MODELS, "http://fake:8300")
+        result = _build_profiles_from_registry(store, MK_GOVERNANCE, "http://fake:8300")
 
         vllm = _find(result, "vllm-qwen32b-fp4")
         trt = _find(result, "trt-qwen32b-fp4")
-        assert vllm["display_name"] == "Qwen3-32B-FP4 — Worker Heavy"
-        assert trt["display_name"] == "Qwen3-32B-FP4 — Worker Heavy"
+        # S0 display_name (from Model table), not MK
+        assert vllm["display_name"] == "Qwen3-32B-FP4"
+        assert trt["display_name"] == "Qwen3-32B-FP4"
 
     @patch("Gepetto.M2.service.check_s5_available", return_value=True)
     def test_worker_ready_on_both(self, _mock, store):
         _seed_basic(store)
-        result = _build_profiles_from_registry(store, MK_MODELS, "http://fake:8300")
+        result = _build_profiles_from_registry(store, MK_GOVERNANCE, "http://fake:8300")
 
         vllm = _find(result, "vllm-qwen32b-fp4")
         trt = _find(result, "trt-qwen32b-fp4")
@@ -229,7 +233,7 @@ class TestMKOnlyNotDeployed:
 
     def test_mk_only_shows_not_deployed(self, store):
         _seed_basic(store)
-        result = _build_profiles_from_registry(store, MK_MODELS, "http://fake:8300")
+        result = _build_profiles_from_registry(store, MK_GOVERNANCE, "http://fake:8300")
         nemotron = [p for p in result if p["model_id"] == "nvidia/Nemotron-Not-Deployed"]
         assert len(nemotron) == 1
         assert nemotron[0]["runtime_status"] == "not_deployed"
@@ -237,30 +241,52 @@ class TestMKOnlyNotDeployed:
 
     def test_mk_only_has_governance(self, store):
         _seed_basic(store)
-        result = _build_profiles_from_registry(store, MK_MODELS, "http://fake:8300")
+        result = _build_profiles_from_registry(store, MK_GOVERNANCE, "http://fake:8300")
         nemotron = [p for p in result if p["model_id"] == "nvidia/Nemotron-Not-Deployed"][0]
         assert nemotron["governance_status"] == "experimental"
         assert nemotron["capabilities"] == ["chat", "worker"]
 
 
 # =====================================================================
-# Display Name Precedence
+# Display Name from S0
 # =====================================================================
 
 class TestRegistryDisplayName:
 
-    def test_mk_wins(self, store):
+    def test_s0_display_name_used(self, store):
+        """WP 3.4x: display_name always from S0, governance has no display_name."""
         _seed_basic(store)
-        result = _build_profiles_from_registry(store, MK_MODELS, "http://fake:8300")
+        result = _build_profiles_from_registry(store, MK_GOVERNANCE, "http://fake:8300")
         p = _find(result, "vllm-qwen8b-fp4")
-        assert p["display_name"] == "Qwen3-8B-FP4 — Worker Default"
+        assert p["display_name"] == "Qwen3-8B-FP4"
 
     def test_registry_fallback(self, store):
-        """No MK entry → Registry display_name used."""
+        """No MK entry → Registry display_name used (same as with MK)."""
         _seed_basic(store)
         result = _build_profiles_from_registry(store, {}, "http://fake:8300")
         p = _find(result, "vllm-qwen8b-fp4")
         assert p["display_name"] == "Qwen3-8B-FP4"
+
+
+# =====================================================================
+# Capabilities from S0
+# =====================================================================
+
+class TestCapabilitiesFromS0:
+
+    def test_tools_true_gets_worker(self, store):
+        """S0 tools:true → capabilities includes 'worker'."""
+        _seed_basic(store)
+        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        p = _find(result, "vllm-qwen8b-fp4")
+        assert p["capabilities"] == ["chat", "worker"]
+
+    def test_tools_false_chat_only(self, store):
+        """S0 tools:false → capabilities is ['chat']."""
+        _seed_basic(store)
+        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        p = _find(result, "ollama-qwen2.5:32b")
+        assert p["capabilities"] == ["chat"]
 
 
 # =====================================================================
@@ -313,15 +339,24 @@ class TestRegistryWorkerReady:
 
     @patch("Gepetto.M2.service.check_s5_available", return_value=True)
     def test_worker_ready_s5_online(self, _mock, store):
+        """tools:true + governed + S5 online → worker_ready True."""
         _seed_basic(store)
-        result = _build_profiles_from_registry(store, MK_MODELS, "http://fake:8300")
+        result = _build_profiles_from_registry(store, MK_GOVERNANCE, "http://fake:8300")
         p = _find(result, "vllm-qwen8b-fp4")
         assert p["worker_ready"] is True
 
     @patch("Gepetto.M2.service.check_s5_available", return_value=False)
     def test_worker_not_ready_s5_offline(self, _mock, store):
         _seed_basic(store)
-        result = _build_profiles_from_registry(store, MK_MODELS, "http://fake:8300")
+        result = _build_profiles_from_registry(store, MK_GOVERNANCE, "http://fake:8300")
+        p = _find(result, "vllm-qwen8b-fp4")
+        assert p["worker_ready"] is False
+
+    @patch("Gepetto.M2.service.check_s5_available", return_value=True)
+    def test_tools_true_no_governance_not_ready(self, _mock, store):
+        """tools:true but no governance entry → worker_ready False."""
+        _seed_basic(store)
+        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
         p = _find(result, "vllm-qwen8b-fp4")
         assert p["worker_ready"] is False
 
@@ -341,7 +376,7 @@ class TestRegistryEdgeCases:
 
     def test_sorted_by_model_id(self, store):
         _seed_basic(store)
-        result = _build_profiles_from_registry(store, MK_MODELS, "http://fake:8300")
+        result = _build_profiles_from_registry(store, MK_GOVERNANCE, "http://fake:8300")
         ids = [p["model_id"] for p in result]
         assert ids == sorted(ids)
 
@@ -350,14 +385,15 @@ class TestRegistryEdgeCases:
         assert result == []
 
     def test_empty_registry_mk_only(self, store):
-        result = _build_profiles_from_registry(store, MK_MODELS, "http://fake:8300")
+        result = _build_profiles_from_registry(store, MK_GOVERNANCE, "http://fake:8300")
         assert len(result) > 0
         for p in result:
             assert p["runtime_status"] == "not_deployed"
 
-    def test_mk_empty_model_id_skipped(self, store):
+    def test_mk_empty_key_creates_entry(self, store):
+        """Empty string as governance key → creates mk-entry (edge case)."""
         _seed_basic(store)
-        bad_mk = {"broken": {"model_id": "", "capabilities": ["chat"]}}
-        result = _build_profiles_from_registry(store, bad_mk, "http://fake:8300")
-        # Only registry instances, no MK-only entry
-        assert len(result) == 4
+        bad_gov = {"": {"status": "broken", "max_tokens": 1024}}
+        result = _build_profiles_from_registry(store, bad_gov, "http://fake:8300")
+        # 4 registry + 1 mk-only for empty key
+        assert len(result) == 5

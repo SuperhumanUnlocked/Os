@@ -1,0 +1,95 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Worker Governance (MK Policy Overlay)"
+# DocType: "Config"
+# System: "Gepetto"
+# Component: "Gepetto.MK.Policies.WorkerGovernance"
+# FilePath: "Gepetto/MK/policies/worker_governance.yaml"
+# Layer: "Governance"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Draft"
+# Summary: >
+#   MK-owned governance overlay for worker execution. Keyed by canonical
+#   model_id (from S0 Registry). Contains ONLY governance fields:
+#   status, max_tokens, temperature, context_limit.
+#   Model identity (display_name, runtime, capabilities) lives in S0.
+#   Routing decision: S0 capabilities.tools + MK governance entry = S5.
+#   M2 reads this at startup and merges with S0 data at routing time.
+#   MK approval needed to add/change entries.
+# DocID: "mk-workergovernance-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+# ============================================================================
+# Worker Governance — MK Policy Overlay (WP 3.4x)
+#
+# Replaces worker_models.yaml. Key change: keyed by model_id, not
+# profile_key. Contains governance fields ONLY — no model identity.
+#
+# Routing logic (enforced by M2):
+#   S0 capabilities.tools == true  AND  model_id in this file  → S5 Worker
+#   S0 capabilities.tools == true  AND  model_id NOT here      → S2 Chat (fail closed)
+#   S0 capabilities.tools == false                              → S2 Chat
+#
+# context_limit MUST be ≤ runtime --max-model-len (AD-3.4).
+# S5 preflight verifies this at task init.
+#
+# max_tokens is the per-request output generation cap. It is NOT the
+# context window (which is --max-model-len, set at container start).
+# UI can override max_tokens per request, capped at context_limit.
+#
+# Status values:
+#   recommended  — default choice, spike-proven
+#   supported    — works, not default
+#   experimental — testing, may break
+#   paused       — known issues, routed to S2 Chat instead of S5
+#
+# MK approval needed to add/change entries.
+# ============================================================================
+
+worker_governance:
+
+  # --- Spike Champion: 5/5 tests, ~35 t/s, ~10 GB ---
+  "nvidia/Qwen3-8B-FP4":
+    status: recommended
+    max_tokens: 4096
+    temperature: 0
+    context_limit: 32768
+
+  # --- Spike #2: 5/5 tests, ~23 t/s, ~10 GB ---
+  "nvidia/Qwen3-8B-FP8":
+    status: supported
+    max_tokens: 4096
+    temperature: 0
+    context_limit: 32768
+
+  # --- Spike #3: 5/5 tests, ~15 t/s, ~15-20 GB ---
+  "nvidia/Qwen3-14B-NVFP4":
+    status: supported
+    max_tokens: 4096
+    temperature: 0
+    context_limit: 32768
+
+  # --- Spike #5: 5/5 tests, ~10 t/s, ~20 GB ---
+  "nvidia/Qwen3-32B-FP4":
+    status: supported
+    max_tokens: 4096
+    temperature: 0
+    context_limit: 32768
+
+  # --- Spike #4: 4/5 tests, ~42 t/s, ~28 GB VRAM (~107 GB with 32k context) ---
+  "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8":
+    status: experimental
+    max_tokens: 4096
+    temperature: 0
+    context_limit: 32768
+
+  # --- Ollama NOT listed ---
+  # qwen2.5:32b has tools: false in S0 → always routed to S2 Chat.
+  # Ollama tooling may come later via SGLang.
+  # Even if listed here, fail-closed routing means:
+  #   tools:false in S0 → S2, regardless of MK entry.

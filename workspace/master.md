@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.32.0  
-**Date:** 2026-03-22  
+**Version:** v1.33.0  
+**Date:** 2026-03-23  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -152,7 +152,7 @@ Claude NEVER uses web_search/web_fetch for exploratory research, competitive ana
 | `D:\Lab\Gepetto\EC\registry\` | S0 Service Registry (WP 3.4) — SQLite DB, store, admin CLI, spec generator |
 | `D:\Lab\Gepetto\EC\caddy\` | Caddy proxy + Caddyfile (S4) |
 | `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub, service.py (WP 3.3) |
-| `D:\Lab\Gepetto\MK\policies\` | Policy configs (clients.yaml, zones.yaml, worker_policy.yaml, worker_models.yaml) |
+| `D:\Lab\Gepetto\MK\policies\` | Policy configs (clients.yaml, zones.yaml, worker_policy.yaml, worker_governance.yaml) |
 | `D:\Lab\Gepetto\config\` | Config Layer (runtime.json, loader.py) |
 | `D:\Lab\Z_Archiv\` | Archived legacy code + old root files (gitignored) |
 | `D:\Lab\Spark\profiles\` | Shell scripts per runtime profile |
@@ -284,12 +284,12 @@ git push origin master   # or feature branch
 ```
 UI → Caddy(8080) → Router vNext(8000) → Ollama(spark:11434)                               # Ollama (always-on): direct, no Agent
 UI → Caddy(8080) → Router vNext(8000) → Spark Agent(spark:8000) → Container(spark:8001/8002)  # Heavy (vLLM/TRT)
-UI → Caddy(8080) → M²(8200) /execute → S5(8300) → vLLM(spark:8001) + S1(8100) Tools       # Worker (AD-3.2)
-UI → Caddy(8080) → M²(8200) /execute → S2 Router(8000) (chat-only profile)                 # Chat via M² (AD-3.2)
+UI → Caddy(8080) → M²(8200) /execute → S5(8300) → vLLM(spark:8001) + S1(8100) Tools       # Worker (WP 3.4x: S0 tools:true + MK governance)
+UI → Caddy(8080) → M²(8200) /execute → S2 Router(8000)                                     # Chat (WP 3.4x: S0 tools:false, no MK)
 ```
 
 **Note:** Spark Agent is NOT an Ollama proxy. It only handles `/resolve` for Heavy profile validation.
-**Note:** M² `/execute` is a thin structural router (AD-3.2, AD-3.8). S5 is NOT exposed through Caddy — M² is sole entry point.
+**Note:** M² `/execute` is S0-based router (WP 3.4x). S0 capabilities.tools drives routing, MK authorizes worker execution. S5 is NOT exposed through Caddy — M² is sole entry point.
 
 ### S0 Service Registry (WP 3.4)
 
@@ -376,37 +376,39 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** Between WPs. 3.4 complete, 3.3bx2 dissolved, 3.4x next.  
-**Next:** WP 3.4x — S0-Based Routing Weiche (pre-3.3b, Triangle-approved)  
-**Then:** WP 3.3b — Worker Write Access (depends on 3.4x)  
-**Previous:** 3.4 — COMPLETE (v3.4.0, 909 tests — includes forward_to_s2 bugfix)  
+**Current Phase:** WP 3.4x IMPLEMENTED (pre-commit). 909 tests passing.  
+**Next:** Commit WP 3.4x, then Step 5b (max_tokens UI dropdown), then WP 3.3b  
+**Then:** WP 3.3b — Worker Write Access  
+**Previous:** 3.4 — COMPLETE (v3.4.0, 909 tests)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master` (v3.4.0)
+**Branch:** `master` (uncommitted: 16 files changed for WP 3.4x)
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
 ### Strategic Sequence
 
-**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests). WP 3.3bx2 (Toolshop) DISSOLVED — scope absorbed into 3.3b AP-0. Bugfix: forward_to_s2 payload mismatch (422 on S2).
+**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests). WP 3.3bx2 (Toolshop) DISSOLVED. Bugfix: forward_to_s2 payload mismatch.
 
-**Next:** WP 3.4x — S0-Based Routing Weiche. Triangle Review unanimous (Option C): S0 `tools: true` drives routing, MK schrumpft to governance overlay. Then WP 3.3b: Worker Write Access.
+**In Progress (pre-commit):** WP 3.4x — S0-Based Routing Weiche. IMPLEMENTED, 909 tests, 16 files changed, awaiting commit. S0 `capabilities.tools` drives routing, MK reduced to governance overlay (`worker_governance.yaml`). `profile_key` eliminated, `model_id` is sole identifier. Fail-closed: tools:true + no MK = S2 Chat. max_tokens raised 2048→4096.
+
+**Next:** Commit 3.4x → Step 5b (max_tokens UI dropdown, ~30 lines JS) → WP 3.3b (Worker Write Access).
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
 **HTTP Endpoints (9 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
 
-**Test baseline:** 909 passed (557 original + 350 WP 3.4 + 2 forward_to_s2 regression). Registry: 262, M² +57, S2 +4, S5 +15, Admin CLI 45, Spec Generator 39.
+**Test baseline:** 909 passed. WP 3.4x: all M2 + S5 tests rewritten for S0-based routing. No net test count change (old tests replaced 1:1 with S0-based equivalents).
 
 ### Last Completed (recent 4 — full history in Phase3_Strategic_Plan.md)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| 3.4x | 2026-03-23 | S0-Based Routing (pre-commit). S0 capabilities.tools drives M² routing. MK → governance overlay (worker_governance.yaml). profile_key eliminated. Fail-closed. max_tokens 2048→4096. execution_profiles.yaml rekeyed to model_id. 16 files, 909 tests. |
 | 3.4 | 2026-03-22 | S0 Service Registry. SQLite DB + shared library = Single Source of Truth. 18 models, 22 instances. S2+M² read from DB. Admin CLI. Agent Spec generation. 350 new tests (907 total). E2E verified. |
 | 3.3bx1 | 2026-03-21 | Fehlende Modelle + Cleanup + Bootstrap. Qwen3-32B + Nemotron worker profiles. Dynamic workspace root. 557 tests. |
 | 3.3a+ax | 2026-03-21 | UI Integration + Profile-ID Harmonization. Unified execution via M² `/execute`. Worker badges, WorkerResult display. |
-| 3.2 | 2026-03-20 | Bootstrap Knowledge v3.2.0. MK worker_instructions + 9 enriched tools + preflight guard rail. AD-3.10. |
 
 ### Blockers
 
@@ -430,7 +432,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | REF-1: S2 RuntimeManager → Direct Registry Read | Medium | Replace `ProfileConfig` adapter in S2 with direct `InstanceWithModel` reads from Registry. Currently `load_from_registry()` builds a Pydantic snapshot at startup (~500 lines RuntimeManager untouched). REF-1 eliminates snapshot copy, enables live reads. ~150-200 lines Δ in RuntimeManager + tests. Post-3.4. |
 | REF-2: ProfileConfig → InstanceWithModel Unification | Low | Single data model for S2 (eliminate `ProfileConfig` entirely). Depends on REF-1. Long-term cleanup. |
 | Epoptis (Observability) | Medium | Scope corrected: pure Observer (telemetry, audit, anomaly detection). No Registry responsibility. Strand 1 (System Inventory) + Strand 2 (Nervous System). Timing: after S0 established. |
-| Worker max_tokens tuning | Medium | 2048 too low for complex tasks with think blocks (finish_reason=length). Affects all worker models. Discovered with Nemotron in WP 3.3bx1. |
+| Worker max_tokens UI dropdown (Step 5b) | Medium | Governance default raised 2048→4096 in WP 3.4x. M2 backend ready (ExecuteRequest.max_tokens + capping). UI dropdown pending (~30 lines JS in chat-heavy-view.js + m2-client.js). |
 | Worker Instructions: partial filename heuristic | Low | Workers give up when exact filename not found instead of using access_search_content. Add heuristic: "If file not found, search with partial name." Discovered with Qwen3-14B in WP 3.3bx1. |
 | N1 CORDIS Rebuild | Low | Future. Dialectical knowledge base. |
 | M² Budget/Redaction/HMAC | Low | When external API providers arrive. |

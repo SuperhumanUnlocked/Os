@@ -12,8 +12,8 @@
 # Status: "Draft"
 # Summary: >
 #   S5-owned execution profiles. Technical details of HOW to talk to
-#   each LLM: parser, flags, quirks. Linked to MK governance profiles
-#   by profile key. No MK approval needed for execution tuning.
+#   each LLM: parser, flags, quirks. Keyed by canonical model_id (WP 3.4x).
+#   No MK approval needed for execution tuning.
 # DocID: "wb-profiles-001"
 # Visibility: "Visible"
 # Calls: []
@@ -21,19 +21,21 @@
 # ---
 
 # ============================================================================
-# Execution Profiles (S5-owned)
+# Execution Profiles (S5-owned, WP 3.4x)
 #
 # These define HOW to talk to each model (parser, flags, quirks).
 # The WHAT (permissions, limits, capabilities) comes from MK governance
-# profiles served by M2.
+# overlay served by M2 in the governance_bundle.
 #
-# Profile key must match the governance profile key in worker_models.yaml.
+# WP 3.4x: Keyed by canonical model_id (was: profile_key).
+# M2 sends model_id as model_profile in /run payload.
 # Missing match → profile_not_found at preflight.
+# _derive_profile_key() fallback in preflight.py still works as safety net.
 # ============================================================================
 
 execution_profiles:
 
-  qwen3_8b_fp4:
+  "nvidia/Qwen3-8B-FP4":
     parser: hermes
     reasoning_parser: null
     chat_template: null
@@ -49,7 +51,7 @@ execution_profiles:
     quirks:
       - "think_block_active: consumes tokens from max_tokens budget"
 
-  qwen3_8b_fp8:
+  "nvidia/Qwen3-8B-FP8":
     parser: hermes
     reasoning_parser: null
     chat_template: null
@@ -65,7 +67,7 @@ execution_profiles:
     quirks:
       - "think_block_active: consumes tokens from max_tokens budget"
 
-  qwen3_14b_nvfp4:
+  "nvidia/Qwen3-14B-NVFP4":
     parser: hermes
     reasoning_parser: null
     chat_template: null
@@ -81,7 +83,7 @@ execution_profiles:
     quirks:
       - "think_block_active: consumes tokens from max_tokens budget"
 
-  qwen3_32b_fp4:
+  "nvidia/Qwen3-32B-FP4":
     parser: hermes
     reasoning_parser: null
     chat_template: null
@@ -98,7 +100,7 @@ execution_profiles:
       - "think_block_active: consumes tokens from max_tokens budget"
       - "slow: ~10 t/s, best for deep analysis tasks"
 
-  nemotron_nano_30b:
+  "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8":
     parser: qwen3_coder
     reasoning_parser: null
     chat_template: null

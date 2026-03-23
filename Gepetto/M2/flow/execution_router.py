@@ -12,10 +12,8 @@
 # Maturity: "2 - Draft"
 # Status: "Draft"
 # Summary: >
-#   Thin structural router for M2 /execute (AD-3.2, AD-3.8).
-#   Three lookups + one forward: profile capabilities, S5 health,
-#   governance bundle → forward to S5 or S2. No task parsing,
-#   no tool inspection, no preflight, no loop state, no S5 imports.
+#   Thin structural router for M2 /execute (AD-3.2, AD-3.8, WP 3.4x).
+#   S0-based routing: S0 capabilities.tools + MK governance → S5 or S2.
 #   AP-5: Passes dynamic llm_endpoint from Registry to S5.
 # DocID: "m2-execrouter-001"
 # Visibility: "Visible"
@@ -26,16 +24,15 @@
 # ---
 
 """
-Execution Router (WP 3.3 Step 12, AD-3.2, AD-3.8)
+Execution Router (WP 3.4x, AD-3.2, AD-3.8)
 
-M2 /execute = 3 lookups + 1 forward:
-  1. Active profile → capabilities field
-  2. S5 health → online/offline
-  3. Assemble governance bundle
-  → Forward to S5 /run (worker) or S2 (chat). Done.
+S0-based routing:
+  D-1: Route on S0 capabilities_dict["tools"]
+  D-2: tools:true + MK governance entry → S5 Worker
+  D-3: tools:true + no MK governance → S2 Chat (fail closed)
+  D-4: tools:false → S2 Chat. No running instance → error.
 
 AP-5: Passes dynamic llm_endpoint from Registry to S5 /run payload.
-S5 uses it instead of hardcoded port 8001.
 
 MUST NOT (AD-3.8):
   - Parse or rewrite task content
@@ -49,13 +46,14 @@ MUST NOT (AD-3.8):
 from __future__ import annotations
 
 import logging
-import uuid
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
-from ..policy.governance_bundle import assemble_governance_bundle, has_worker_capability
+from Gepetto.EC.registry.models import InstanceWithModel
+
+from ..policy.governance_bundle import assemble_governance_bundle
 
 logger = logging.getLogger(__name__)
 
@@ -92,84 +90,88 @@ def check_s5_available(s5_base_url: str) -> bool:
 
 
 # ============================================================================
-# Model ID Resolution (WP 3.3ax)
-# ============================================================================
-
-
-def resolve_model_id_to_profile_key(
-    model_id: str,
-    worker_models: dict[str, dict],
-) -> str | None:
-    """
-    Resolve canonical model_id to MK internal profile_key.
-
-    Scans worker_models for a matching model_id field.
-    Returns the MK profile key (e.g. 'qwen3_8b_fp4') or None.
-    """
-    for key, model in worker_models.items():
-        if model.get("model_id") == model_id:
-            return key
-    return None
-
-
-# ============================================================================
-# Routing Decision (3 lookups)
+# Routing Decision — S0-based (WP 3.4x)
 # ============================================================================
 
 
 def decide_route(
-    profile_key: str,
-    worker_models: dict[str, dict],
+    s0_instance: InstanceWithModel | None,
+    worker_governance: dict[str, dict],
     worker_policy: dict,
     s5_base_url: str,
 ) -> RoutingDecision:
     """
-    Determine execution path: S5 (worker) or S2 (chat).
+    S0-based routing (WP 3.4x).
 
-    Lookup 1: Does profile exist and have worker capability?
-    Lookup 2: Is S5 available?
-    Lookup 3: Can we assemble a governance bundle?
-
-    Returns RoutingDecision with target and reason.
+    D-4: No running instance → error (can't chat or work without runtime)
+    D-4: tools:false → S2 Chat (direct, no MK)
+    D-3: tools:true + no MK governance → S2 Chat (fail closed)
+    D-2: tools:true + MK governance → S5 Worker
     """
-    # Lookup 1: Profile capabilities
-    if profile_key not in worker_models:
+    # D-4: No running instance → error (can't chat or work without runtime)
+    if s0_instance is None:
         return RoutingDecision(
             target="error",
-            reason=f"profile '{profile_key}' not found in worker_models",
+            reason="no Heavy instance running on device",
             bundle=None,
         )
 
-    if not has_worker_capability(profile_key, worker_models):
+    caps = s0_instance.capabilities_dict
+    has_tools = caps.get("tools", False) is True
+
+    # D-4: No tool capability → Chat
+    if not has_tools:
         return RoutingDecision(
             target="s2",
-            reason=f"profile '{profile_key}' is chat-only (no worker capability)",
+            reason=f"model '{s0_instance.model_id}' has tools=false → chat path",
             bundle=None,
         )
 
-    # Lookup 2: S5 health
+    # D-3: Tool-capable but no MK governance → Chat (fail closed)
+    model_id = s0_instance.model_id
+    gov_entry = worker_governance.get(model_id)
+    if gov_entry is None:
+        return RoutingDecision(
+            target="s2",
+            reason=(
+                f"no governance entry for tool-capable model '{model_id}' "
+                "→ chat path (worker execution requires governance overlay)"
+            ),
+            bundle=None,
+        )
+
+    # Paused models → Chat
+    if gov_entry.get("status") == "paused":
+        return RoutingDecision(
+            target="s2",
+            reason=f"model '{model_id}' governance status is 'paused' → chat path",
+            bundle=None,
+        )
+
+    # S5 health check (AD-3.7: unavailable = hard error)
     if not check_s5_available(s5_base_url):
-        # AD-3.7: Worker unavailable = explicit error. No silent S2 fallback.
         return RoutingDecision(
             target="error",
             reason="worker_unavailable: S5 service not reachable",
             bundle=None,
         )
 
-    # Lookup 3: Governance bundle
+    # D-2: tools:true + MK governance → assemble bundle → S5
     bundle = assemble_governance_bundle(
-        profile_key, worker_models, worker_policy
+        s0_instance=s0_instance,
+        gov_entry=gov_entry,
+        worker_policy=worker_policy,
     )
     if bundle is None:
         return RoutingDecision(
             target="error",
-            reason=f"failed to assemble governance bundle for '{profile_key}'",
+            reason=f"failed to assemble governance bundle for '{model_id}'",
             bundle=None,
         )
 
     return RoutingDecision(
         target="s5",
-        reason=f"worker-capable profile, S5 available",
+        reason="worker-authorized model, S5 available",
         bundle=bundle,
     )
 
@@ -198,11 +200,14 @@ def forward_to_s5(
     AP-5: llm_endpoint passed from Registry via M². S5 uses it instead
     of its hardcoded vLLM URL. If None, S5 falls back to runtime.json default.
 
+    D-6: profile_key field name kept for S5 interface compatibility.
+    Value is now canonical model_id.
+
     Returns the S5 response dict (WorkerResult) or an error dict.
     """
     payload: dict[str, Any] = {
         "task": task,
-        "model_profile": profile_key,
+        "model_profile": profile_key,  # D-6: value is model_id, field name kept for S5 compat
         "correlation_id": correlation_id,
         "governance_bundle": bundle,
     }

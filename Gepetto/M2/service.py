@@ -85,9 +85,7 @@ from .flow.execution_router import (
     decide_route,
     forward_to_s5,
     forward_to_s2,
-    resolve_model_id_to_profile_key,
 )
-from .policy.governance_bundle import assemble_governance_bundle, has_worker_capability
 
 # AP-3: Registry import (AD-3.8 amended — shared infra OK)
 try:
@@ -121,15 +119,15 @@ MK_POLICIES_DIR = Path(__file__).parent.parent / "MK" / "policies"
 # ============================================================================
 
 
-def load_worker_models(policies_dir: Path | None = None) -> dict[str, dict]:
-    """Load worker_models.yaml — governance profiles with capabilities."""
-    path = (policies_dir or MK_POLICIES_DIR) / "worker_models.yaml"
+def load_worker_governance(policies_dir: Path | None = None) -> dict[str, dict]:
+    """Load worker_governance.yaml — governance overlay keyed by model_id (WP 3.4x)."""
+    path = (policies_dir or MK_POLICIES_DIR) / "worker_governance.yaml"
     if not path.exists():
-        logger.warning("worker_models.yaml not found: %s", path)
+        logger.warning("worker_governance.yaml not found: %s", path)
         return {}
     with open(path, encoding="utf-8") as f:
         raw = yaml.safe_load(f)
-    return raw.get("worker_models", {})
+    return raw.get("worker_governance", {})
 
 
 def load_worker_policy(policies_dir: Path | None = None) -> dict:
@@ -246,11 +244,11 @@ def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
 
 
 class ExecuteRequest(BaseModel):
-    """M2 /execute input — WP 3.3ax revised contract."""
+    """M2 /execute input — WP 3.4x."""
     message: str
     model_id: str = ""              # Canonical: "nvidia/Qwen3-8B-FP4" or "qwen2.5:32b"
-    model_profile: str = ""         # DEPRECATED: MK internal key. Transition aid only.
     correlation_id: str = ""
+    max_tokens: int | None = None   # UI override for worker max_tokens, None = governance default
 
 
 # ============================================================================
@@ -264,13 +262,13 @@ async def lifespan(app: FastAPI):
     logger.info("M2 Service starting...")
 
     # Load MK policies (M2 reads, MK owns)
-    app.state.worker_models = load_worker_models()
+    app.state.worker_governance = load_worker_governance()
     app.state.worker_policy = load_worker_policy()
     app.state.worker_instructions = load_worker_instructions()
     logger.info(
-        "Loaded %d worker models: %s",
-        len(app.state.worker_models),
-        sorted(app.state.worker_models.keys()),
+        "Loaded %d worker governance entries: %s",
+        len(app.state.worker_governance),
+        sorted(app.state.worker_governance.keys()),
     )
     if app.state.worker_instructions:
         ver = app.state.worker_instructions.get("version", "unknown")
@@ -319,6 +317,17 @@ async def lifespan(app: FastAPI):
         logger.error("FATAL: Registry DB init failed: %s", e)
         raise RuntimeError(f"Registry DB init failed: {e}") from e
 
+    # WP 3.4x D-9: Validate governance entries against S0 Registry
+    if app.state.registry_store and app.state.worker_governance:
+        known_models = {m.model_id for m in app.state.registry_store.list_models()}
+        for gov_model_id in app.state.worker_governance:
+            if gov_model_id not in known_models:
+                logger.warning(
+                    "MK governance entry '%s' has no matching S0 model "
+                    "(stale config or model not yet deployed)",
+                    gov_model_id,
+                )
+
     logger.info("M2 Service ready on port %d", DEFAULT_PORT)
     yield
     logger.info("M2 Service shutting down...")
@@ -339,94 +348,67 @@ app = FastAPI(
 @app.get("/health")
 async def health():
     """Health check. Reports worker model count and S5 availability."""
-    model_count = len(getattr(app.state, "worker_models", {}))
+    gov_count = len(getattr(app.state, "worker_governance", {}))
     return {
         "status": "healthy",
-        "worker_models_loaded": model_count,
+        "worker_governance_loaded": gov_count,
     }
 
 
 @app.post("/execute")
 async def execute(req: ExecuteRequest):
     """
-    Unified execution entry point (AD-3.2, WP 3.3ax).
+    Unified execution entry point (AD-3.2, WP 3.4x).
 
-    Thin structural router: resolve model_id → 3 lookups + 1 forward.
+    S0-based routing: S0 capabilities.tools + MK governance → S5 or S2.
     Worker unavailable = explicit error, no silent S2 fallback (AD-3.7).
-
-    model_id is the canonical public identifier (WP 3.3ax D-5).
-    model_profile is deprecated and accepted only as transition aid.
+    No running instance = error (D-4).
 
     AP-5: Resolves dynamic LLM endpoint from Registry for S5 worker tasks.
     """
     import uuid as _uuid
     correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
 
-    # --- Resolve model identity ---
-    profile_key: str | None = None
+    # --- Step 1: Get running Heavy from S0 ---
+    store = getattr(app.state, "registry_store", None)
+    running = store.get_running_heavy_instance("spark") if store else None
 
-    if req.model_id:
-        # Canonical path: model_id → MK profile_key
-        profile_key = resolve_model_id_to_profile_key(
-            req.model_id, app.state.worker_models
-        )
-        if profile_key is None:
-            # model_id not in MK → no worker authorization → route to S2 chat
-            # This is deterministic routing, NOT a silent fallback (§3.9)
-            logger.info(
-                "POST /execute — model_id=%s not in MK, routing to S2 chat (corr=%s)",
-                req.model_id, correlation_id,
-            )
-            result = forward_to_s2(
-                s2_base_url=app.state.s2_base_url,
-                message=req.message,
-                model_profile=req.model_id,
-                correlation_id=correlation_id,
-            )
-            return JSONResponse(content=result)
-    elif req.model_profile:
-        # DEPRECATED transition path: direct MK key
-        logger.warning(
-            "POST /execute — model_profile is DEPRECATED, use model_id instead "
-            "(profile=%s, corr=%s)",
-            req.model_profile, correlation_id,
-        )
-        profile_key = req.model_profile
-    else:
-        return JSONResponse(
-            status_code=400,
-            content={
-                "error": "missing_model_identity",
-                "reason": "Either model_id or model_profile must be provided.",
-                "correlation_id": correlation_id,
-            },
-        )
+    # --- Step 2: Validate model_id matches running instance ---
+    if req.model_id and running and running.model_id != req.model_id:
+        return JSONResponse(status_code=409, content={
+            "error": "model_mismatch",
+            "reason": f"Requested '{req.model_id}' but '{running.model_id}' is running",
+            "correlation_id": correlation_id,
+        })
 
     logger.info(
-        "POST /execute — model_id=%s profile_key=%s corr=%s msg=%s",
-        req.model_id or "(none)", profile_key, correlation_id, req.message[:80],
+        "POST /execute — running=%s corr=%s msg=%s",
+        running.model_id if running else "(none)", correlation_id, req.message[:80],
     )
 
-    # --- Route via MK profile_key (existing logic) ---
+    # --- Step 3: S0-based routing decision ---
     decision = decide_route(
-        profile_key=profile_key,
-        worker_models=app.state.worker_models,
+        s0_instance=running,
+        worker_governance=app.state.worker_governance,
         worker_policy=app.state.worker_policy,
         s5_base_url=app.state.s5_base_url,
     )
 
+    # --- Step 4: Forward based on decision ---
     if decision.target == "s5":
-        # AP-5: Resolve dynamic LLM endpoint from Registry
-        llm_endpoint = _resolve_llm_endpoint(
-            getattr(app.state, "registry_store", None)
-        )
+        # Step 5b: UI max_tokens override (capped at context_limit)
+        if req.max_tokens and decision.bundle:
+            gov_context = decision.bundle["profile"].get("context_limit", 32768)
+            decision.bundle["profile"]["max_tokens"] = min(req.max_tokens, gov_context)
+
+        llm_endpoint = _resolve_llm_endpoint(store)
         if llm_endpoint:
             logger.info("Dynamic LLM endpoint: %s (corr=%s)", llm_endpoint, correlation_id)
 
         result = forward_to_s5(
             s5_base_url=app.state.s5_base_url,
             task=req.message,
-            profile_key=profile_key,
+            profile_key=running.model_id,  # D-6: value is model_id, field name kept for S5 compat
             correlation_id=correlation_id,
             bundle=decision.bundle,
             worker_instructions=getattr(app.state, "worker_instructions", None),
@@ -438,7 +420,7 @@ async def execute(req: ExecuteRequest):
         result = forward_to_s2(
             s2_base_url=app.state.s2_base_url,
             message=req.message,
-            model_profile=profile_key,
+            model_profile=running.model_id if running else req.model_id,  # else: only for tools:false
             correlation_id=correlation_id,
         )
         return JSONResponse(content=result)
@@ -456,33 +438,26 @@ async def execute(req: ExecuteRequest):
 
 
 @app.get("/api/worker/models")
-async def worker_models():
+async def worker_models_endpoint():
     """
-    Worker Discovery API (WP 3.1 §3.9).
+    Worker Discovery API (WP 3.4x).
 
-    Returns capabilities, status, and readiness for each model.
-    worker_ready = capabilities includes 'worker' AND S5 is reachable.
-    Computed per request, not cached.
+    Returns governance entries with S5 readiness.
+    worker_ready = model_id in governance AND S5 is reachable.
     """
-    models = getattr(app.state, "worker_models", {})
+    governance = getattr(app.state, "worker_governance", {})
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
-
-    # Check S5 once for all models (not per-model)
     s5_online = check_s5_available(s5_url)
 
     result = []
-    for key, model in models.items():
-        caps = model.get("capabilities", [])
-        is_worker = "worker" in caps
+    for model_id, gov in governance.items():
         result.append({
-            "profile_key": key,
-            "display_name": model.get("display_name", key),
-            "runtime": model.get("runtime", "unknown"),
-            "device": "spark",  # Phase 3: single device. Phase 3.x: multi-device.
-            "capabilities": caps,
-            "status": model.get("status", "unknown"),
-            "runtime_status": "online" if (is_worker and s5_online) or (not is_worker) else "unknown",
-            "worker_ready": is_worker and s5_online,
+            "model_id": model_id,
+            "status": gov.get("status", "unknown"),
+            "max_tokens": gov.get("max_tokens", 4096),
+            "temperature": gov.get("temperature", 0),
+            "context_limit": gov.get("context_limit"),
+            "worker_ready": s5_online,
         })
 
     return result
@@ -495,17 +470,15 @@ async def worker_models():
 
 def _build_profiles_from_registry(
     store: "RegistryStore",
-    worker_models: dict[str, dict],
+    worker_governance: dict[str, dict],
     s5_base_url: str,
 ) -> list[dict]:
     """
-    Build profiles from Registry DB + MK governance overlay.
+    Build profiles from Registry DB + MK governance overlay (WP 3.4x).
 
-    AP-3: Replaces S2 HTTP polling. Keys on runtime_profile_id
-    (1:N safe — Qwen3-32B shows as vllm + trt separate entries).
-
-    MK governance overlay joins on model_id and applies to ALL
-    matching instances of that model.
+    AP-3: Keys on runtime_profile_id.
+    MK governance overlay joins on model_id.
+    Capabilities derived from S0 capabilities_dict["tools"].
 
     Three profile states:
       - Full stack (Registry + MK): worker badge + lifecycle + execute
@@ -518,6 +491,11 @@ def _build_profiles_from_registry(
     s5_online = check_s5_available(s5_base_url)
 
     for inst in store.list_instances_with_models():
+        # Derive capabilities from S0
+        caps = inst.capabilities_dict
+        has_tools = caps.get("tools", False) is True
+        semantic_caps = ["chat", "worker"] if has_tools else ["chat"]
+
         profiles[inst.runtime_profile_id] = {
             "model_id": inst.model_id,
             "display_name": inst.display_name,
@@ -526,7 +504,7 @@ def _build_profiles_from_registry(
             "runtime_profile_id": inst.runtime_profile_id,
             "runtime_status": inst.runtime_status,
             "max_seq_len": inst.max_seq_len,
-            "capabilities": ["chat"],
+            "capabilities": semantic_caps,
             "governance_status": None,
             "context_limit": inst.max_seq_len,
             "max_tokens": None,
@@ -534,150 +512,40 @@ def _build_profiles_from_registry(
         }
 
     # --- Step 2: MK governance overlay (joins on model_id) ---
-    # Build model_id → list of profile keys for efficient lookup
     model_id_to_pids: dict[str, list[str]] = {}
     for pid, p in profiles.items():
         mid = p["model_id"]
         model_id_to_pids.setdefault(mid, []).append(pid)
 
-    for _mk_key, mk in worker_models.items():
-        mid = mk.get("model_id", "")
-        if not mid:
-            continue
-
-        caps = mk.get("capabilities", ["chat"])
-        is_worker = "worker" in caps
-
-        if mid in model_id_to_pids:
-            # Apply MK overlay to ALL instances of this model
-            for pid in model_id_to_pids[mid]:
-                profiles[pid]["display_name"] = mk.get(
-                    "display_name", profiles[pid]["display_name"]
-                )
-                profiles[pid]["capabilities"] = caps
-                profiles[pid]["governance_status"] = mk.get("status", "unknown")
-                profiles[pid]["context_limit"] = mk.get("context_limit")
-                profiles[pid]["max_tokens"] = mk.get("max_tokens")
-                profiles[pid]["worker_ready"] = is_worker and s5_online
+    for model_id, gov in worker_governance.items():
+        if model_id in model_id_to_pids:
+            for pid in model_id_to_pids[model_id]:
+                profiles[pid]["governance_status"] = gov.get("status", "unknown")
+                profiles[pid]["context_limit"] = gov.get("context_limit")
+                profiles[pid]["max_tokens"] = gov.get("max_tokens")
+                # worker_ready: has tools capability (from S0) + S5 online + governed
+                has_tools = "worker" in profiles[pid]["capabilities"]
+                profiles[pid]["worker_ready"] = has_tools and s5_online
         else:
             # MK model not in Registry (not yet deployed)
-            profiles[f"mk-{mid}"] = {
-                "model_id": mid,
-                "display_name": mk.get("display_name", mid),
-                "runtime": mk.get("runtime", "unknown"),
+            profiles[f"mk-{model_id}"] = {
+                "model_id": model_id,
+                "display_name": model_id,
+                "runtime": "unknown",
                 "device": "spark",
                 "runtime_profile_id": None,
                 "runtime_status": "not_deployed",
                 "max_seq_len": None,
-                "capabilities": caps,
-                "governance_status": mk.get("status", "unknown"),
-                "context_limit": mk.get("context_limit"),
-                "max_tokens": mk.get("max_tokens"),
+                "capabilities": ["chat", "worker"],
+                "governance_status": gov.get("status", "unknown"),
+                "context_limit": gov.get("context_limit"),
+                "max_tokens": gov.get("max_tokens"),
                 "worker_ready": False,
             }
 
     return sorted(profiles.values(), key=lambda p: p["model_id"])
 
 
-def _build_profiles(
-    s2_client: S2ProfilesClient,
-    worker_models: dict[str, dict],
-    s5_base_url: str,
-) -> list[dict]:
-    """
-    Merge S2 runtime facts with MK governance overlay.
-
-    Stateless per-request aggregation (no caching). Temporary stepping
-    stone — will be replaced by Epoptis registry reads in WP 3.4.
-
-    Three profile states (§3.11):
-      - Full stack (S2 + MK): worker badge + lifecycle + execute
-      - S2 only (no MK): chat-only, lifecycle available, no worker badge
-      - MK only (not deployed): visible as not_deployed, no lifecycle
-    """
-    profiles: dict[str, dict] = {}
-
-    # --- Step 1: S2 Heavy profiles (infrastructure truth) ---
-    heavy_status = s2_client.get_heavy_status()
-    active_pid = heavy_status.active_profile_id if heavy_status else None
-    active_state = heavy_status.state if heavy_status else "UNKNOWN"
-
-    for p in s2_client.get_heavy_profiles():
-        # Determine runtime_status from slot state + active profile
-        if active_pid == p.id:
-            runtime_status = "running" if active_state == "READY" else active_state.lower()
-        else:
-            runtime_status = "idle"
-
-        profiles[p.model_name] = {
-            "model_id": p.model_name,
-            "display_name": p.display,
-            "runtime": p.runtime,
-            "device": "spark",
-            "runtime_profile_id": p.id,
-            "runtime_status": runtime_status,
-            "max_seq_len": p.max_seq_len,
-            "capabilities": ["chat"],
-            "governance_status": None,
-            "context_limit": p.max_seq_len,
-            "max_tokens": None,
-            "worker_ready": False,
-        }
-
-    # --- Step 1b: S2 Ollama models ---
-    for m in s2_client.get_ollama_models():
-        profiles[m.id] = {
-            "model_id": m.id,
-            "display_name": m.display,
-            "runtime": "ollama",
-            "device": "spark",
-            "runtime_profile_id": None,
-            "runtime_status": "running",
-            "max_seq_len": None,
-            "capabilities": ["chat"],
-            "governance_status": None,
-            "context_limit": None,
-            "max_tokens": None,
-            "worker_ready": False,
-        }
-
-    # --- Step 2: MK governance overlay ---
-    s5_online = check_s5_available(s5_base_url)
-
-    for _mk_key, mk in worker_models.items():
-        mid = mk.get("model_id", "")
-        if not mid:
-            continue
-
-        caps = mk.get("capabilities", ["chat"])
-        is_worker = "worker" in caps
-
-        if mid in profiles:
-            # MK overlay on existing S2 profile (display_name: MK wins §3.10)
-            profiles[mid]["display_name"] = mk.get("display_name", profiles[mid]["display_name"])
-            profiles[mid]["capabilities"] = caps
-            profiles[mid]["governance_status"] = mk.get("status", "unknown")
-            profiles[mid]["context_limit"] = mk.get("context_limit")
-            profiles[mid]["max_tokens"] = mk.get("max_tokens")
-            profiles[mid]["worker_ready"] = is_worker and s5_online
-        else:
-            # MK model without S2 profile (e.g. Nemotron — not yet deployed)
-            profiles[mid] = {
-                "model_id": mid,
-                "display_name": mk.get("display_name", mid),
-                "runtime": mk.get("runtime", "unknown"),
-                "device": "spark",
-                "runtime_profile_id": None,
-                "runtime_status": "not_deployed",
-                "max_seq_len": None,
-                "capabilities": caps,
-                "governance_status": mk.get("status", "unknown"),
-                "context_limit": mk.get("context_limit"),
-                "max_tokens": mk.get("max_tokens"),
-                "worker_ready": False,
-            }
-
-    return sorted(profiles.values(), key=lambda p: p["model_id"])
 
 
 @app.get("/api/profiles")
@@ -687,7 +555,7 @@ async def get_profiles():
 
     Registry DB is mandatory (AP-7). MK governance overlay applied.
     """
-    models = getattr(app.state, "worker_models", {})
+    governance = getattr(app.state, "worker_governance", {})
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
     store = getattr(app.state, "registry_store", None)
 
@@ -699,7 +567,7 @@ async def get_profiles():
 
     result = _build_profiles_from_registry(
         store=store,
-        worker_models=models,
+        worker_governance=governance,
         s5_base_url=s5_url,
     )
     return result

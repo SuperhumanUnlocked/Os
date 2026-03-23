@@ -80,7 +80,7 @@ def _make_bundle(context_limit: int = 32768, model_id: str = "nvidia/Qwen3-8B-FP
 
 def _make_exec_profile(max_model_len: int = 32768) -> ExecutionProfile:
     return ExecutionProfile(
-        profile_key="qwen3_8b_fp4",
+        profile_key="nvidia/Qwen3-8B-FP4",
         parser="hermes",
         fc_capability="native",
         vllm_flags=[
@@ -92,7 +92,7 @@ def _make_exec_profile(max_model_len: int = 32768) -> ExecutionProfile:
 
 
 def _profiles_dict(max_model_len: int = 32768) -> dict[str, ExecutionProfile]:
-    return {"qwen3_8b_fp4": _make_exec_profile(max_model_len)}
+    return {"nvidia/Qwen3-8B-FP4": _make_exec_profile(max_model_len)}
 
 
 # ============================================================================
@@ -193,7 +193,7 @@ class TestExecutionProfileCheck:
     """Execution profile must exist for the requested model."""
 
     def test_profile_found(self):
-        check, profile = check_execution_profile("qwen3_8b_fp4", _profiles_dict())
+        check, profile = check_execution_profile("nvidia/Qwen3-8B-FP4", _profiles_dict())
         assert check.passed is True
         assert profile is not None
         assert profile.parser == "hermes"
@@ -283,7 +283,7 @@ class TestOfflinePreflight:
 
     def test_all_pass(self):
         bundle = _make_bundle(context_limit=32768)
-        result = run_preflight_offline(bundle, "qwen3_8b_fp4", _profiles_dict(32768))
+        result = run_preflight_offline(bundle, "nvidia/Qwen3-8B-FP4", _profiles_dict(32768))
         assert result.passed is True
         assert result.execution_profile is not None
         assert len(result.failed_checks) == 0
@@ -296,7 +296,7 @@ class TestOfflinePreflight:
 
     def test_budget_mismatch_fails(self):
         bundle = _make_bundle(context_limit=65536)
-        result = run_preflight_offline(bundle, "qwen3_8b_fp4", _profiles_dict(32768))
+        result = run_preflight_offline(bundle, "nvidia/Qwen3-8B-FP4", _profiles_dict(32768))
         assert result.passed is False
         assert any("context_budget_mismatch" in c.detail for c in result.failed_checks)
 
@@ -307,7 +307,7 @@ class TestOfflinePreflight:
 
     def test_passed_summary(self):
         bundle = _make_bundle(context_limit=32768)
-        result = run_preflight_offline(bundle, "qwen3_8b_fp4", _profiles_dict(32768))
+        result = run_preflight_offline(bundle, "nvidia/Qwen3-8B-FP4", _profiles_dict(32768))
         assert result.failure_summary == "all checks passed"
 
 

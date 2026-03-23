@@ -59,7 +59,7 @@ from Gepetto.EC.workerbee.worker_loop import (
 # ============================================================================
 
 _EXEC_PROFILE = ExecutionProfile(
-    profile_key="qwen3_8b_fp4",
+    profile_key="nvidia/Qwen3-8B-FP4",
     parser="hermes",
     fc_capability="native",
     vllm_flags=["--max-model-len 32768"],
@@ -88,7 +88,7 @@ def _bundle(max_turns: int = 15) -> GovernanceBundle:
 def _request(max_turns: int = 15) -> WorkerTaskRequest:
     return WorkerTaskRequest(
         task="Read M2 and explain",
-        model_profile="qwen3_8b_fp4",
+        model_profile="nvidia/Qwen3-8B-FP4",
         governance_bundle=_bundle(max_turns),
         correlation_id="corr-test",
     )

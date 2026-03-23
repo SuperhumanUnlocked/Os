@@ -87,7 +87,7 @@ def _sample_bundle() -> GovernanceBundle:
 def _sample_request() -> WorkerTaskRequest:
     return WorkerTaskRequest(
         task="Read M2 and explain",
-        model_profile="qwen3_8b_fp4",
+        model_profile="nvidia/Qwen3-8B-FP4",
         governance_bundle=_sample_bundle(),
         correlation_id="corr-test-001",
     )
@@ -247,7 +247,7 @@ class TestWorkerResultFrozen:
         result = WorkerResult(
             task_id="t-001",
             correlation_id="corr-001",
-            model_profile="qwen3_8b_fp4",
+            model_profile="nvidia/Qwen3-8B-FP4",
             termination=Termination.FINAL_ANSWER.value,
             total_turns=3,
             total_tool_calls=5,
@@ -295,7 +295,7 @@ class TestSafetyAbort:
         result = WorkerResult(
             task_id="t-010",
             correlation_id="corr-010",
-            model_profile="qwen3_8b_fp4",
+            model_profile="nvidia/Qwen3-8B-FP4",
             termination=Termination.STAGNATION.value,
             total_turns=5,
             total_tool_calls=9,
@@ -315,7 +315,7 @@ class TestSafetyAbort:
         result = WorkerResult(
             task_id="t-011",
             correlation_id="corr-011",
-            model_profile="qwen3_8b_fp4",
+            model_profile="nvidia/Qwen3-8B-FP4",
             termination=Termination.PREFLIGHT_FAILED.value,
             total_turns=0,
             total_tool_calls=0,
@@ -334,7 +334,7 @@ class TestSafetyAbort:
         result = WorkerResult(
             task_id="t-012",
             correlation_id="corr-012",
-            model_profile="qwen3_8b_fp4",
+            model_profile="nvidia/Qwen3-8B-FP4",
             termination=Termination.CONTEXT_BUDGET_MISMATCH.value,
             total_turns=0,
             total_tool_calls=0,
@@ -441,7 +441,7 @@ class TestMakeWorkerResult:
         )
         assert result.task_id == "t-100"
         assert result.correlation_id == "corr-test-001"
-        assert result.model_profile == "qwen3_8b_fp4"
+        assert result.model_profile == "nvidia/Qwen3-8B-FP4"
         assert result.termination == "final_answer"
         assert result.total_turns == 3
         assert result.total_tool_calls == 5

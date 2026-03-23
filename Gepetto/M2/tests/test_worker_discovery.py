@@ -11,9 +11,8 @@
 # Maturity: "2 - Draft"
 # Status: "Draft"
 # Summary: >
-#   Unit tests for M2 /api/worker/models discovery endpoint.
-#   Verifies capabilities, status, worker_ready derivation,
-#   S5 availability impact, and response structure.
+#   Unit tests for M2 /api/worker/models discovery endpoint (WP 3.4x).
+#   Verifies governance entries, S5 readiness, response structure.
 # DocID: "m2-test-discovery-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,10 +23,10 @@
 # ---
 
 """
-Tests for WP 3.1 §3.9 — Worker Discovery API
+Tests for WP 3.4x — Worker Discovery API
 
 Testing checklist coverage:
-  #29  Worker Discovery: returns capabilities + runtime_status
+  #29  Worker Discovery: returns governance entries + S5 readiness
 """
 
 from unittest.mock import patch
@@ -42,33 +41,25 @@ from Gepetto.M2.service import app
 # Fixtures
 # ============================================================================
 
-WORKER_MODELS = {
-    "qwen3_8b_fp4": {
-        "display_name": "Qwen3-8B-FP4 (NVFP4)",
-        "runtime": "vllm",
-        "model_id": "nvidia/Qwen3-8B-FP4",
+WORKER_GOVERNANCE = {
+    "nvidia/Qwen3-8B-FP4": {
         "status": "recommended",
-        "capabilities": ["chat", "worker"],
-        "context_limit": 32768,
-        "max_tokens": 2048,
+        "max_tokens": 4096,
         "temperature": 0,
-    },
-    "qwen2_5_32b_ollama": {
-        "display_name": "Qwen2.5-32B (Ollama)",
-        "runtime": "ollama",
-        "model_id": "qwen2.5:32b",
-        "status": "supported",
-        "capabilities": ["chat"],
         "context_limit": 32768,
-        "max_tokens": 2048,
-        "temperature": 0.7,
+    },
+    "nvidia/Qwen3-32B-FP4": {
+        "status": "supported",
+        "max_tokens": 4096,
+        "temperature": 0,
+        "context_limit": 32768,
     },
 }
 
 
 @pytest.fixture
 def client():
-    app.state.worker_models = WORKER_MODELS
+    app.state.worker_governance = WORKER_GOVERNANCE
     app.state.worker_policy = {}
     app.state.s5_base_url = "http://127.0.0.1:8300"
     app.state.s2_base_url = "http://127.0.0.1:8000"
@@ -83,46 +74,44 @@ def client():
 class TestDiscoveryS5Online:
 
     @patch("Gepetto.M2.service.check_s5_available", return_value=True)
-    def test_returns_all_models(self, mock_s5, client):
+    def test_returns_all_governance_entries(self, mock_s5, client):
         resp = client.get("/api/worker/models")
         assert resp.status_code == 200
         data = resp.json()
         assert len(data) == 2
-        keys = [m["profile_key"] for m in data]
-        assert "qwen3_8b_fp4" in keys
-        assert "qwen2_5_32b_ollama" in keys
+        model_ids = [m["model_id"] for m in data]
+        assert "nvidia/Qwen3-8B-FP4" in model_ids
+        assert "nvidia/Qwen3-32B-FP4" in model_ids
 
     @patch("Gepetto.M2.service.check_s5_available", return_value=True)
-    def test_worker_model_ready(self, mock_s5, client):
+    def test_worker_ready_when_s5_online(self, mock_s5, client):
         resp = client.get("/api/worker/models")
         data = resp.json()
-        worker = next(m for m in data if m["profile_key"] == "qwen3_8b_fp4")
-        assert worker["worker_ready"] is True
-        assert worker["capabilities"] == ["chat", "worker"]
-        assert worker["status"] == "recommended"
-        assert worker["device"] == "spark"
-
-    @patch("Gepetto.M2.service.check_s5_available", return_value=True)
-    def test_chat_only_not_worker_ready(self, mock_s5, client):
-        resp = client.get("/api/worker/models")
-        data = resp.json()
-        chat = next(m for m in data if m["profile_key"] == "qwen2_5_32b_ollama")
-        assert chat["worker_ready"] is False
-        assert chat["capabilities"] == ["chat"]
+        qwen8b = next(m for m in data if m["model_id"] == "nvidia/Qwen3-8B-FP4")
+        assert qwen8b["worker_ready"] is True
+        assert qwen8b["status"] == "recommended"
+        assert qwen8b["max_tokens"] == 4096
 
     @patch("Gepetto.M2.service.check_s5_available", return_value=True)
     def test_response_structure(self, mock_s5, client):
         resp = client.get("/api/worker/models")
         data = resp.json()
         for model in data:
-            assert "profile_key" in model
-            assert "display_name" in model
-            assert "runtime" in model
-            assert "device" in model
-            assert "capabilities" in model
+            assert "model_id" in model
             assert "status" in model
-            assert "runtime_status" in model
+            assert "max_tokens" in model
             assert "worker_ready" in model
+            assert "temperature" in model
+            assert "context_limit" in model
+
+    @patch("Gepetto.M2.service.check_s5_available", return_value=True)
+    def test_governance_values_passed_through(self, mock_s5, client):
+        resp = client.get("/api/worker/models")
+        data = resp.json()
+        qwen8b = next(m for m in data if m["model_id"] == "nvidia/Qwen3-8B-FP4")
+        assert qwen8b["max_tokens"] == 4096
+        assert qwen8b["temperature"] == 0
+        assert qwen8b["context_limit"] == 32768
 
 
 # ============================================================================
@@ -136,15 +125,8 @@ class TestDiscoveryS5Offline:
     def test_worker_not_ready_when_s5_down(self, mock_s5, client):
         resp = client.get("/api/worker/models")
         data = resp.json()
-        worker = next(m for m in data if m["profile_key"] == "qwen3_8b_fp4")
-        assert worker["worker_ready"] is False
-
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_chat_unaffected_by_s5(self, mock_s5, client):
-        resp = client.get("/api/worker/models")
-        data = resp.json()
-        chat = next(m for m in data if m["profile_key"] == "qwen2_5_32b_ollama")
-        assert chat["worker_ready"] is False  # chat-only is never worker_ready
+        for model in data:
+            assert model["worker_ready"] is False
 
 
 # ============================================================================
@@ -154,8 +136,8 @@ class TestDiscoveryS5Offline:
 
 class TestDiscoveryEdgeCases:
 
-    def test_empty_models(self, client):
-        app.state.worker_models = {}
+    def test_empty_governance(self, client):
+        app.state.worker_governance = {}
         resp = client.get("/api/worker/models")
         assert resp.status_code == 200
         assert resp.json() == []

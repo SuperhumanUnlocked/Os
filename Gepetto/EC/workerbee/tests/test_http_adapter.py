@@ -52,7 +52,7 @@ from Gepetto.EC.workerbee.result_envelope import (
 
 def _run_payload(
     task: str = "Read M2 and explain",
-    profile: str = "qwen3_8b_fp4",
+    profile: str = "nvidia/Qwen3-8B-FP4",
 ) -> dict:
     return {
         "task": task,
@@ -84,7 +84,7 @@ def _mock_worker_result(**overrides) -> WorkerResult:
     defaults = dict(
         task_id="task-test123",
         correlation_id="corr-http-test",
-        model_profile="qwen3_8b_fp4",
+        model_profile="nvidia/Qwen3-8B-FP4",
         termination=Termination.FINAL_ANSWER.value,
         total_turns=2,
         total_tool_calls=3,

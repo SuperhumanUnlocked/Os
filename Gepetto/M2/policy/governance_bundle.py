@@ -13,9 +13,9 @@
 # Status: "Draft"
 # Summary: >
 #   Assembles the governance bundle that M2 passes inline to S5 (AD-3.6).
-#   Combines governance profile (from worker_models.yaml) with permissions
-#   and limits (from worker_policy.yaml) into a single dict ready for
-#   the S5 /run request body.
+#   WP 3.4x: Merges S0 Registry identity with MK governance overlay
+#   (from worker_governance.yaml) and permissions/limits (from
+#   worker_policy.yaml) into a single dict for the S5 /run request body.
 # DocID: "m2-govbundle-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,61 +24,73 @@
 # ---
 
 """
-Governance Bundle Assembly (WP 3.3 Step 11, AD-3.6)
+Governance Bundle Assembly (WP 3.4x, AD-3.6)
 
 M2 assembles the governance bundle at routing time and passes it to S5
 in the /run request body. S5 does NOT call back to M2 for governance data.
 
+WP 3.4x change:
+  - S0 provides: model_id, display_name, runtime, max_seq_len
+  - MK provides: max_tokens, temperature, context_limit, status
+  - worker_policy provides: permissions, limits
+
 The bundle contains:
-  - profile: model info from worker_models.yaml
+  - profile: merged S0 identity + MK governance
   - permissions: allowed/denied tools from worker_policy.yaml
   - limits: safety limits from worker_policy.yaml
-
-This eliminates circular HTTP dependency between M2 and S5.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from Gepetto.EC.registry.models import InstanceWithModel
+
 from .worker_policy import evaluate_limits, evaluate_permissions
 
 
 def assemble_governance_bundle(
-    profile_key: str,
-    worker_models: dict[str, dict[str, Any]],
+    s0_instance: InstanceWithModel,
+    gov_entry: dict[str, Any],
     worker_policy: dict[str, Any],
     client_id: str = "spark_llm",
 ) -> dict[str, Any] | None:
     """
-    Assemble a complete governance bundle for S5.
+    Assemble a complete governance bundle from S0 identity + MK governance overlay.
 
     Args:
-        profile_key: Requested model profile key.
-        worker_models: Loaded worker_models dict (from worker_models.yaml).
+        s0_instance: Running model instance from S0 Registry.
+        gov_entry: Governance entry from worker_governance.yaml (keyed by model_id).
         worker_policy: Loaded worker_policy dict (from worker_policy.yaml).
         client_id: Client requesting execution.
 
     Returns:
         Dict ready for S5 /run request body under "governance_bundle" key.
-        None if profile_key not found in worker_models.
     """
-    model = worker_models.get(profile_key)
-    if model is None:
-        return None
-
     permissions = evaluate_permissions(worker_policy, client_id)
     limits = evaluate_limits(worker_policy)
 
+    # context_limit: MK governance wins, but capped at S0 max_seq_len
+    s0_max_seq = s0_instance.max_seq_len or 32768
+    mk_context = gov_entry.get("context_limit", s0_max_seq)
+    effective_context = min(mk_context, s0_max_seq) if mk_context else s0_max_seq
+
+    # Semantic capabilities for consumers (not raw S0 dict keys)
+    caps = s0_instance.capabilities_dict
+    semantic_caps = ["chat"]
+    if caps.get("tools"):
+        semantic_caps.append("worker")
+
     return {
         "profile": {
-            "display_name": model.get("display_name", profile_key),
-            "runtime": model.get("runtime", "unknown"),
-            "model_id": model.get("model_id", ""),
-            "capabilities": model.get("capabilities", []),
-            "context_limit": model.get("context_limit", 32768),
-            "max_tokens": model.get("max_tokens", 2048),
-            "temperature": model.get("temperature", 0),
+            "display_name": s0_instance.display_name,
+            "runtime": s0_instance.runtime,
+            "model_id": s0_instance.model_id,
+            "capabilities": semantic_caps,
+            "context_limit": effective_context,
+            "max_tokens": gov_entry.get("max_tokens", 4096),
+            "temperature": gov_entry.get("temperature", 0),
+            "status": gov_entry.get("status", "supported"),
         },
         "permissions": {
             "allowed_tools": permissions.allowed_tools,
@@ -89,14 +101,3 @@ def assemble_governance_bundle(
             "max_single_tool_result_chars": limits.max_single_tool_result_chars,
         },
     }
-
-
-def has_worker_capability(
-    profile_key: str,
-    worker_models: dict[str, dict[str, Any]],
-) -> bool:
-    """Check if a profile has 'worker' in its capabilities list."""
-    model = worker_models.get(profile_key)
-    if model is None:
-        return False
-    return "worker" in model.get("capabilities", [])
