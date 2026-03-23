@@ -44,7 +44,7 @@ from .http_common import (
     decision_to_http
 )
 from .http_deps import get_access_service
-from ..file_ops import PathValidationError
+from ..file_ops import PathValidationError, EditOperation, EditValidationError
 
 
 # ============================================
@@ -77,6 +77,18 @@ class WriteRequest(BaseModel):
     client_id: Optional[str] = None  # Optional, header primary
     path: str
     content: str
+
+
+class EditItem(BaseModel):
+    old_text: str
+    new_text: str
+
+
+class EditRequest(BaseModel):
+    client_id: Optional[str] = None
+    path: str
+    edits: list[EditItem]
+    dry_run: bool = False
 
 
 class TreeRequest(BaseModel):
@@ -150,6 +162,162 @@ async def fs_list(
             "error": "PathValidationError",
             "message": str(e)
         })
+    except Exception as e:
+        return JSONResponse(status_code=500, content={
+            "status": "error",
+            "error": type(e).__name__,
+            "message": str(e)
+        })
+
+
+@router.post("/access_edit")
+async def fs_edit(
+    req: EditRequest,
+    request: Request,
+    svc = Depends(get_access_service)
+):
+    """
+    Edit file (search-and-replace) — dual-path (WP 3.3b AP-3a).
+
+    dry_run=True  → read governance, returns preview/diff (always 200).
+    dry_run=False → write governance:
+      Auto-approved → validate + write to disk → 200.
+      Pending → validate + ConfirmationHub with content_after → 202.
+    """
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+
+    # Convert Pydantic EditItems to file_ops EditOperations
+    operations = [EditOperation(e.old_text, e.new_text) for e in req.edits]
+
+    # --- Dry-run path: read governance only ---
+    if req.dry_run:
+        decision = svc.check_access(client_id, "read_preview", req.path)
+        if decision.status != "allow":
+            status_code, response = decision_to_http(decision)
+            return JSONResponse(status_code=status_code, content=response)
+
+        try:
+            result = svc.file_ops.edit_file(req.path, operations)
+        except EditValidationError as e:
+            return JSONResponse(status_code=422, content={
+                "status": "error",
+                "error": "edit_validation_failed",
+                "message": str(e),
+                "details": e.details,
+            })
+        except (PathValidationError, FileNotFoundError, ValueError) as e:
+            return JSONResponse(status_code=400, content={
+                "status": "error",
+                "message": str(e)
+            })
+
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="edit",
+            path=req.path,
+            result="success",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id,
+            dry_run=True,
+            edits_applied=result["edits_applied"]
+        )
+        return JSONResponse(status_code=200, content={
+            "status": "success",
+            "dry_run": True,
+            "path": result["path"],
+            "diff": result["diff"],
+            "edits_applied": result["edits_applied"],
+        })
+
+    # --- Write path: edit governance ---
+    decision = svc.check_access(client_id, "edit", req.path)
+    if decision.status == "denied":
+        svc.audit_logger.log_with_context(
+            client_id=client_id,
+            action="edit",
+            path=req.path,
+            result="denied",
+            client_ip=request.state.client_ip,
+            correlation_id=request.state.request_id,
+            reason=decision.reason or "policy denied",
+            confirmation_policy="n/a",
+            decision="denied"
+        )
+        status_code, response = decision_to_http(decision)
+        return JSONResponse(status_code=status_code, content=response)
+
+    # Validate + compute content_after BEFORE creating pending or writing
+    try:
+        result = svc.file_ops.edit_file(req.path, operations)
+    except EditValidationError as e:
+        return JSONResponse(status_code=422, content={
+            "status": "error",
+            "error": "edit_validation_failed",
+            "message": str(e),
+            "details": e.details,
+        })
+    except (PathValidationError, FileNotFoundError, ValueError) as e:
+        return JSONResponse(status_code=400, content={
+            "status": "error",
+            "message": str(e)
+        })
+
+    try:
+        if decision.status == "allow":
+            # Auto-approved: write content_after directly to disk
+            svc.file_ops.write_file(req.path, result["content_after"])
+            svc.audit_logger.log_with_context(
+                client_id=client_id,
+                action="edit",
+                path=req.path,
+                result="success",
+                client_ip=request.state.client_ip,
+                correlation_id=request.state.request_id,
+                confirmation_policy="auto",
+                decision="auto_approved",
+                edits_applied=result["edits_applied"]
+            )
+            return JSONResponse(status_code=200, content={
+                "status": "success",
+                "path": result["path"],
+                "diff": result["diff"],
+                "edits_applied": result["edits_applied"],
+            })
+        else:
+            # Pending: ConfirmationHub with content_after as payload
+            request_id = svc.confirmation_hub.create_request(
+                client_id=client_id,
+                action="write",  # WriteExecutor uses "write" = overwrite
+                path=req.path,
+                content=result["content_after"]
+            )
+            svc.audit_logger.log_with_context(
+                client_id=client_id,
+                action="edit",
+                path=req.path,
+                result="pending",
+                client_ip=request.state.client_ip,
+                correlation_id=request.state.request_id,
+                request_id=request_id,
+                confirmation_policy="always",
+                decision="pending_confirmation",
+                edits_applied=result["edits_applied"]
+            )
+            return JSONResponse(status_code=202, content={
+                "status": "pending_confirmation",
+                "request_id": request_id,
+                "path": result["path"],
+                "diff": result["diff"],
+                "edits_applied": result["edits_applied"],
+                "message": "Edit requires confirmation."
+            })
     except Exception as e:
         return JSONResponse(status_code=500, content={
             "status": "error",
@@ -511,21 +679,19 @@ async def fs_write(
     svc = Depends(get_access_service)
 ):
     """
-    Write file - ALWAYS creates pending request.
-    Never executes directly, even for local_remote.
+    Write file — dual-path (WP 3.3b).
+    Auto-approved → execute directly → 200.
+    Pending → ConfirmationHub → 202.
     """
-    # Extract client_id
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
     
-    # Validate client_id for IP
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
     
-    # Check access via central gatekeeper (may deny outright for protected zones)
     decision = svc.check_access(client_id, "write", req.path)
     if decision.status == "denied":
         svc.audit_logger.log_with_context(
@@ -535,35 +701,57 @@ async def fs_write(
             result="denied",
             client_ip=request.state.client_ip,
             correlation_id=request.state.request_id,
-            reason=decision.reason or "policy denied"
+            reason=decision.reason or "policy denied",
+            confirmation_policy="n/a",
+            decision="denied"
         )
         status_code, response = decision_to_http(decision)
         return JSONResponse(status_code=status_code, content=response)
     
-    # Create pending request (always, even if policy says "allow")
     try:
-        request_id = svc.confirmation_hub.create_request(
-            client_id=client_id,
-            action="write",
-            path=req.path,
-            content=req.content
-        )
-        
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="write",
-            path=req.path,
-            result="pending",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            request_id=request_id
-        )
-        
-        return JSONResponse(status_code=202, content={
-            "status": "pending_confirmation",
-            "request_id": request_id,
-            "message": f"Write requires confirmation. Use: python access_admin.py approve {request_id}"
-        })
+        if decision.status == "allow":
+            # Auto-approved: execute directly
+            result = svc.file_ops.write_file(req.path, req.content)
+            svc.audit_logger.log_with_context(
+                client_id=client_id,
+                action="write",
+                path=req.path,
+                result="success",
+                client_ip=request.state.client_ip,
+                correlation_id=request.state.request_id,
+                confirmation_policy="auto",
+                decision="auto_approved",
+                bytes_written=len(req.content.encode('utf-8'))
+            )
+            return JSONResponse(status_code=200, content={
+                "status": "success",
+                "path": req.path,
+                "bytes_written": len(req.content.encode('utf-8'))
+            })
+        else:
+            # Pending: ConfirmationHub workflow
+            request_id = svc.confirmation_hub.create_request(
+                client_id=client_id,
+                action="write",
+                path=req.path,
+                content=req.content
+            )
+            svc.audit_logger.log_with_context(
+                client_id=client_id,
+                action="write",
+                path=req.path,
+                result="pending",
+                client_ip=request.state.client_ip,
+                correlation_id=request.state.request_id,
+                request_id=request_id,
+                confirmation_policy="always",
+                decision="pending_confirmation"
+            )
+            return JSONResponse(status_code=202, content={
+                "status": "pending_confirmation",
+                "request_id": request_id,
+                "message": f"Write requires confirmation."
+            })
     except Exception as e:
         return JSONResponse(status_code=500, content={
             "status": "error",
@@ -579,21 +767,19 @@ async def fs_append(
     svc = Depends(get_access_service)
 ):
     """
-    Append to file - ALWAYS creates pending request.
-    Never executes directly, even for local_remote.
+    Append to file — dual-path (WP 3.3b).
+    Auto-approved → execute directly → 200.
+    Pending → ConfirmationHub → 202.
     """
-    # Extract client_id
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
     
-    # Validate client_id for IP
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
     
-    # Check access via central gatekeeper
     decision = svc.check_access(client_id, "append", req.path)
     if decision.status == "denied":
         svc.audit_logger.log_with_context(
@@ -603,34 +789,55 @@ async def fs_append(
             result="denied",
             client_ip=request.state.client_ip,
             correlation_id=request.state.request_id,
-            reason=decision.reason or "policy denied"
+            reason=decision.reason or "policy denied",
+            confirmation_policy="n/a",
+            decision="denied"
         )
         status_code, response = decision_to_http(decision)
         return JSONResponse(status_code=status_code, content=response)
     
     try:
-        request_id = svc.confirmation_hub.create_request(
-            client_id=client_id,
-            action="append",
-            path=req.path,
-            content=req.content
-        )
-        
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="append",
-            path=req.path,
-            result="pending",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            request_id=request_id
-        )
-        
-        return JSONResponse(status_code=202, content={
-            "status": "pending_confirmation",
-            "request_id": request_id,
-            "message": f"Append requires confirmation. Use: python access_admin.py approve {request_id}"
-        })
+        if decision.status == "allow":
+            result = svc.file_ops.append_file(req.path, req.content)
+            svc.audit_logger.log_with_context(
+                client_id=client_id,
+                action="append",
+                path=req.path,
+                result="success",
+                client_ip=request.state.client_ip,
+                correlation_id=request.state.request_id,
+                confirmation_policy="auto",
+                decision="auto_approved",
+                bytes_written=len(req.content.encode('utf-8'))
+            )
+            return JSONResponse(status_code=200, content={
+                "status": "success",
+                "path": req.path,
+                "bytes_written": len(req.content.encode('utf-8'))
+            })
+        else:
+            request_id = svc.confirmation_hub.create_request(
+                client_id=client_id,
+                action="append",
+                path=req.path,
+                content=req.content
+            )
+            svc.audit_logger.log_with_context(
+                client_id=client_id,
+                action="append",
+                path=req.path,
+                result="pending",
+                client_ip=request.state.client_ip,
+                correlation_id=request.state.request_id,
+                request_id=request_id,
+                confirmation_policy="always",
+                decision="pending_confirmation"
+            )
+            return JSONResponse(status_code=202, content={
+                "status": "pending_confirmation",
+                "request_id": request_id,
+                "message": f"Append requires confirmation."
+            })
     except Exception as e:
         return JSONResponse(status_code=500, content={
             "status": "error",

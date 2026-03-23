@@ -523,3 +523,222 @@ class TestOpsClientsAPI:
         data = resp.json()
         spark = next(c for c in data["clients"] if c["client_id"] == "spark_llm")
         assert spark["write_auto_approve"] is True
+
+
+# ============================================================================
+# #8 Dual-Path Write Endpoints (WP 3.3b AP-3a)
+# ============================================================================
+
+
+class TestDualPathWriteEndpoints:
+    """Test /access_write, /access_append, /access_edit dual-path (200 vs 202)."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        (self.workspace / "test.txt").write_text("line one\nline two\nline three\n")
+        (self.workspace / "data").mkdir()
+
+        self.config_dir = self.workspace / "config"
+        self.config_dir.mkdir()
+        self.policies_dir = self.workspace / "policies"
+        self.policies_dir.mkdir()
+
+        self._create_configs()
+
+        from Gepetto.EC.file_service.adapters.http_adapter import create_app
+        from fastapi.testclient import TestClient
+
+        self.app = create_app(self.config_dir, policies_dir=self.policies_dir)
+        self.client = TestClient(self.app)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def _create_configs(self):
+        svc = {
+            "service": {"name": "Test", "version": "1.0.0"},
+            "workspace": {"root": str(self.workspace)},
+            "http": {
+                "enabled": True,
+                "host": "0.0.0.0",
+                "port": 8100,
+                "allowed_ips": ["127.0.0.1", "testclient"],
+                "ip_client_binding": {
+                    "127.0.0.1": ["auto_client", "confirm_client"],
+                    "testclient": ["auto_client", "confirm_client"],
+                },
+                "ops": {
+                    "enabled": True,
+                    "visible_client_ids": ["auto_client", "confirm_client"],
+                    "approve_client_ids": ["auto_client"],
+                },
+            },
+            "sessions": {"timeout_minutes": 240},
+            "confirmations": {"default_timeout_minutes": 60},
+            "logging": {
+                "audit_log_path": "data/access_log.jsonl",
+                "level": "INFO",
+            },
+        }
+        (self.config_dir / "service.yaml").write_text(yaml.dump(svc))
+
+        clients = {
+            "clients": {
+                "auto_client": {
+                    "type": "local_remote",
+                    "limits": {"max_lines": 0, "max_bytes": 0, "allow_full_file": True},
+                    "confirmation": {
+                        "read": "auto", "write": "auto", "append": "auto",
+                        "edit": "auto", "delete": "auto",
+                    },
+                },
+                "confirm_client": {
+                    "type": "local_remote",
+                    "limits": {"max_lines": 0, "max_bytes": 0, "allow_full_file": True},
+                    "confirmation": {
+                        "read": "auto", "write": "always", "append": "always",
+                        "edit": "always", "delete": "always",
+                    },
+                },
+            }
+        }
+        (self.policies_dir / "clients.yaml").write_text(yaml.dump(clients))
+
+        zones = {
+            "zones": [
+                {
+                    "name": "default",
+                    "path_prefix": "",
+                    "priority": 0,
+                    "policies": {
+                        "local_remote": {
+                            "read": "allow",
+                            "write": "require_confirmation",
+                            "append": "require_confirmation",
+                            "edit": "require_confirmation",
+                            "delete": "require_confirmation",
+                        },
+                    },
+                }
+            ]
+        }
+        (self.policies_dir / "zones.yaml").write_text(yaml.dump(zones))
+
+    # --- /access_write ---
+
+    def test_write_auto_returns_200(self):
+        resp = self.client.post(
+            "/access_write",
+            json={"path": "new_file.txt", "content": "hello world"},
+            headers={"X-Access-Client-Id": "auto_client"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "success"
+        assert (self.workspace / "new_file.txt").read_text() == "hello world"
+
+    def test_write_pending_returns_202(self):
+        resp = self.client.post(
+            "/access_write",
+            json={"path": "new_file.txt", "content": "hello"},
+            headers={"X-Access-Client-Id": "confirm_client"},
+        )
+        assert resp.status_code == 202
+        assert resp.json()["status"] == "pending_confirmation"
+        assert "request_id" in resp.json()
+
+    # --- /access_append ---
+
+    def test_append_auto_returns_200(self):
+        resp = self.client.post(
+            "/access_append",
+            json={"path": "test.txt", "content": "appended\n"},
+            headers={"X-Access-Client-Id": "auto_client"},
+        )
+        assert resp.status_code == 200
+        content = (self.workspace / "test.txt").read_text()
+        assert "appended" in content
+
+    def test_append_pending_returns_202(self):
+        resp = self.client.post(
+            "/access_append",
+            json={"path": "test.txt", "content": "appended\n"},
+            headers={"X-Access-Client-Id": "confirm_client"},
+        )
+        assert resp.status_code == 202
+        assert resp.json()["status"] == "pending_confirmation"
+
+    # --- /access_edit ---
+
+    def test_edit_auto_returns_200(self):
+        resp = self.client.post(
+            "/access_edit",
+            json={
+                "path": "test.txt",
+                "edits": [{"old_text": "line two", "new_text": "line TWO"}],
+            },
+            headers={"X-Access-Client-Id": "auto_client"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "success"
+        assert data["edits_applied"] == 1
+        assert "line TWO" in (self.workspace / "test.txt").read_text()
+
+    def test_edit_pending_returns_202(self):
+        resp = self.client.post(
+            "/access_edit",
+            json={
+                "path": "test.txt",
+                "edits": [{"old_text": "line two", "new_text": "line TWO"}],
+            },
+            headers={"X-Access-Client-Id": "confirm_client"},
+        )
+        assert resp.status_code == 202
+        data = resp.json()
+        assert data["status"] == "pending_confirmation"
+        assert data["edits_applied"] == 1
+        assert "diff" in data
+        # File unchanged (pending)
+        assert "line two" in (self.workspace / "test.txt").read_text()
+
+    def test_edit_dry_run_returns_200_no_write(self):
+        resp = self.client.post(
+            "/access_edit",
+            json={
+                "path": "test.txt",
+                "edits": [{"old_text": "line two", "new_text": "REPLACED"}],
+                "dry_run": True,
+            },
+            headers={"X-Access-Client-Id": "auto_client"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["dry_run"] is True
+        assert data["edits_applied"] == 1
+        # File unchanged (dry run)
+        assert "line two" in (self.workspace / "test.txt").read_text()
+
+    def test_edit_validation_error_returns_422(self):
+        resp = self.client.post(
+            "/access_edit",
+            json={
+                "path": "test.txt",
+                "edits": [{"old_text": "nonexistent text", "new_text": "x"}],
+            },
+            headers={"X-Access-Client-Id": "auto_client"},
+        )
+        assert resp.status_code == 422
+        assert resp.json()["error"] == "edit_validation_failed"
+
+    def test_edit_file_not_found_returns_400(self):
+        resp = self.client.post(
+            "/access_edit",
+            json={
+                "path": "ghost.txt",
+                "edits": [{"old_text": "x", "new_text": "y"}],
+            },
+            headers={"X-Access-Client-Id": "auto_client"},
+        )
+        # check_access returns denied for non-existent file
+        assert resp.status_code in (400, 403)
