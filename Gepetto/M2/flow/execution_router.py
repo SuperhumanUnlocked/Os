@@ -59,7 +59,7 @@ logger = logging.getLogger(__name__)
 
 S5_HEALTH_TIMEOUT = 5  # seconds
 S5_RUN_TIMEOUT = 180   # seconds — worker tasks are long-lived
-S2_FORWARD_TIMEOUT = 30  # seconds
+S2_FORWARD_TIMEOUT = 180  # seconds — must exceed S2 upstream timeout (120s)
 
 
 # ============================================================================
