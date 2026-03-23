@@ -21,6 +21,8 @@ clients:
       read: auto              # Reads allowed after session confirmed
       write: always           # Writes always require confirmation
       append: always          # Appends always require confirmation
+      edit: always            # Edits always require confirmation
+      delete: always          # Deletes always require confirmation
     
   chatgpt_desktop:
     type: external
@@ -35,6 +37,8 @@ clients:
       read: auto
       write: always
       append: always
+      edit: always
+      delete: always
 
   # ========================================
   # Local Remote Clients (Spark LLMs)
@@ -54,6 +58,8 @@ clients:
       read: auto              # Reads allowed without confirmation
       write: require          # Writes require confirmation (zone-dependent)
       append: auto            # Appends allowed for logs
+      edit: require           # Edits require confirmation
+      delete: require         # Deletes require confirmation
   
   gepetto_router:
     type: local_remote
@@ -68,6 +74,8 @@ clients:
       read: auto
       write: require
       append: auto
+      edit: require
+      delete: require
 
   # ========================================
   # Admin Clients
@@ -86,6 +94,8 @@ clients:
       read: auto
       write: require          # Defense in depth — UI has no write UI today
       append: require          # Least privilege: admin ops, guarded data plane
+      edit: require
+      delete: require
 
   access_admin:
     type: admin
@@ -100,6 +110,8 @@ clients:
       read: auto              # Admin can read everything
       write: auto             # Admin can write without confirmation
       append: auto
+      edit: auto              # Admin can edit without confirmation
+      delete: auto            # Admin can delete without confirmation
 
 # ========================================
 # Client Type Definitions

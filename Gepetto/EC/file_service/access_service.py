@@ -52,6 +52,7 @@ import yaml
 import os
 import sys
 import json
+import sqlite3
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Optional, Tuple, Literal, Any
@@ -210,6 +211,10 @@ class AccessService:
             write_executor=self.write_executor,
             audit_logger=self.audit_logger
         )
+        
+        # Store DB file path for client settings (WP 3.3b)
+        self.db_file = db_file
+        self._init_client_settings()
         
         # Store raw config for adapters (ACCESS-2)
         self.config = type('Config', (), {
@@ -505,6 +510,163 @@ class AccessService:
             return (False, None, f"path resolution failed: {e}")
     
     # ========================================================================
+    # Client Settings DB (WP 3.3b — AD-3.15)
+    # ========================================================================
+    
+    def _init_client_settings(self):
+        """
+        Create client_settings table and seed from clients.yaml.
+        
+        DB-wins: existing rows are never overwritten by YAML.
+        Only inserts new clients that don't yet have a DB row.
+        """
+        conn = sqlite3.connect(str(self.db_file))
+        try:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_settings (
+                    client_id          TEXT PRIMARY KEY,
+                    read_auto_approve  INTEGER DEFAULT 0,
+                    write_auto_approve INTEGER DEFAULT 0,
+                    updated_at         TEXT NOT NULL,
+                    updated_by         TEXT DEFAULT 'system'
+                )
+            """)
+            conn.commit()
+            
+            # Seed from clients.yaml (DB-wins: skip existing rows)
+            clients = self.clients_config.get('clients', {})
+            now = datetime.now().isoformat()
+            for cid, cdata in clients.items():
+                confirmation = cdata.get('confirmation', {})
+                read_auto = 1 if confirmation.get('read') == 'auto' else 0
+                write_auto = 1 if confirmation.get('write') == 'auto' else 0
+                conn.execute(
+                    "INSERT OR IGNORE INTO client_settings "
+                    "(client_id, read_auto_approve, write_auto_approve, updated_at, updated_by) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (cid, read_auto, write_auto, now, 'yaml_seed')
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    
+    def _get_write_auto_approve(self, client_id: str) -> bool:
+        """
+        Check if client has write auto-approve enabled.
+        
+        Fallback chain: DB → clients.yaml confirmation → default False (fail closed).
+        """
+        # Try DB first
+        conn = sqlite3.connect(str(self.db_file))
+        try:
+            row = conn.execute(
+                "SELECT write_auto_approve FROM client_settings WHERE client_id = ?",
+                (client_id,)
+            ).fetchone()
+            if row is not None:
+                return bool(row[0])
+        finally:
+            conn.close()
+        
+        # Fallback: clients.yaml
+        clients = self.clients_config.get('clients', {})
+        cdata = clients.get(client_id, {})
+        confirmation = cdata.get('confirmation', {})
+        return confirmation.get('write') == 'auto'
+    
+    def _get_read_auto_approve(self, client_id: str) -> bool:
+        """
+        Check if client has read auto-approve enabled.
+        
+        Fallback chain: DB → clients.yaml confirmation → default False (fail closed).
+        """
+        conn = sqlite3.connect(str(self.db_file))
+        try:
+            row = conn.execute(
+                "SELECT read_auto_approve FROM client_settings WHERE client_id = ?",
+                (client_id,)
+            ).fetchone()
+            if row is not None:
+                return bool(row[0])
+        finally:
+            conn.close()
+        
+        # Fallback: clients.yaml
+        clients = self.clients_config.get('clients', {})
+        cdata = clients.get(client_id, {})
+        confirmation = cdata.get('confirmation', {})
+        return confirmation.get('read') == 'auto'
+    
+    def get_all_client_settings(self) -> list:
+        """
+        Get all client settings for API/UI.
+        Returns list of dicts with client_id, read_auto_approve, write_auto_approve.
+        """
+        conn = sqlite3.connect(str(self.db_file))
+        try:
+            rows = conn.execute(
+                "SELECT client_id, read_auto_approve, write_auto_approve, "
+                "updated_at, updated_by FROM client_settings ORDER BY client_id"
+            ).fetchall()
+            return [
+                {
+                    "client_id": r[0],
+                    "read_auto_approve": bool(r[1]),
+                    "write_auto_approve": bool(r[2]),
+                    "updated_at": r[3],
+                    "updated_by": r[4],
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
+    
+    def update_client_settings(
+        self, client_id: str, read_auto_approve: bool = None,
+        write_auto_approve: bool = None, updated_by: str = "ui"
+    ) -> bool:
+        """
+        Update client approval settings. Returns True if row was updated.
+        Only updates fields that are not None.
+        """
+        conn = sqlite3.connect(str(self.db_file))
+        try:
+            # Check client exists
+            row = conn.execute(
+                "SELECT 1 FROM client_settings WHERE client_id = ?",
+                (client_id,)
+            ).fetchone()
+            if not row:
+                return False
+            
+            updates = []
+            params = []
+            if read_auto_approve is not None:
+                updates.append("read_auto_approve = ?")
+                params.append(1 if read_auto_approve else 0)
+            if write_auto_approve is not None:
+                updates.append("write_auto_approve = ?")
+                params.append(1 if write_auto_approve else 0)
+            
+            if not updates:
+                return True  # Nothing to update
+            
+            updates.append("updated_at = ?")
+            params.append(datetime.now().isoformat())
+            updates.append("updated_by = ?")
+            params.append(updated_by)
+            params.append(client_id)
+            
+            conn.execute(
+                f"UPDATE client_settings SET {', '.join(updates)} WHERE client_id = ?",
+                params
+            )
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+    
+    # ========================================================================
     # Core Gatekeeper (Step 0 - Central Access Control)
     # ========================================================================
     
@@ -683,16 +845,26 @@ class AccessService:
                 reason="policy_deny"
             )
         
-        # 4) Write/Append/Edit/Delete → pending_confirmation (only if policy does not deny)
+        # 4) Write/Append/Edit/Delete → auto-approve or pending_confirmation (WP 3.3b)
         if action in ("write", "append", "edit", "delete"):
-            return AccessDecision(
-                status="pending_confirmation",
-                client_id=client_id,
-                client_type=client_type,
-                action=action,
-                path=path,
-                reason="writes_require_confirmation"
-            )
+            if self._get_write_auto_approve(client_id):
+                return AccessDecision(
+                    status="allow",
+                    client_id=client_id,
+                    client_type=client_type,
+                    action=action,
+                    path=path,
+                    reason="write_auto_approved"
+                )
+            else:
+                return AccessDecision(
+                    status="pending_confirmation",
+                    client_id=client_id,
+                    client_type=client_type,
+                    action=action,
+                    path=path,
+                    reason="writes_require_confirmation"
+                )
         
         # 5) Read operation allowed
         return AccessDecision(

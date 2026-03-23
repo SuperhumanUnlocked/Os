@@ -1,0 +1,525 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Client Settings Tests (WP 3.3b)"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.FileService.Tests.ClientSettings"
+# FilePath: "Gepetto/EC/file_service/tests/test_client_settings.py"
+# Layer: "Test"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Tests for WP 3.3b client settings DB, approval policy wiring,
+#   and /ops/clients API endpoints.
+# Version: "1.0.0"
+# DocID: "test-client-settings-001"
+# Visibility: "Visible"
+# DependsOn:
+#   - "pip:pytest@8.0.0"
+#   - "pip:fastapi@0.104.1"
+# ---
+
+"""
+Tests for WP 3.3b — Client Settings & Approval Policy
+
+Coverage:
+  #1  DB creation + seeding from YAML
+  #2  Seed-once behavior (DB-wins)
+  #3  _get_write_auto_approve / _get_read_auto_approve with fallback
+  #4  check_access() step 4 policy-driven (auto vs pending)
+  #5  Zone deny overrides auto-approve (INV-1)
+  #6  get_all_client_settings / update_client_settings
+  #7  HTTP API GET/PUT /ops/clients
+"""
+
+import sqlite3
+import tempfile
+import shutil
+import yaml
+import pytest
+from pathlib import Path
+
+from Gepetto.EC.file_service.access_service import AccessService
+
+
+# ============================================================================
+# Fixtures
+# ============================================================================
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    """Prevent env leaks."""
+    monkeypatch.delenv("GEPETTO_WORKSPACE_ROOT", raising=False)
+    monkeypatch.delenv("GEPETTO_POLICIES_DIR", raising=False)
+    yield
+
+
+@pytest.fixture
+def ws(tmp_path):
+    """Create workspace with config for client settings tests."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "test.txt").write_text("hello\n")
+    (workspace / "subdir").mkdir()
+    (workspace / "data").mkdir()
+
+    config_dir = workspace / "config"
+    config_dir.mkdir()
+
+    policies_dir = workspace / "policies"
+    policies_dir.mkdir()
+
+    # service.yaml
+    svc = {
+        "service": {"name": "Test", "version": "1.0.0"},
+        "workspace": {"root": str(workspace)},
+        "sessions": {"timeout_minutes": 240},
+        "logging": {
+            "audit_log_path": "data/access_log.jsonl",
+            "level": "INFO",
+            "audit": {"store_absolute_paths": False},
+        },
+    }
+    (config_dir / "service.yaml").write_text(yaml.dump(svc))
+
+    # clients.yaml — 3 clients with different confirmation profiles
+    clients = {
+        "clients": {
+            "auto_client": {
+                "type": "local_remote",
+                "limits": {"max_lines": 0, "max_bytes": 0, "allow_full_file": True},
+                "confirmation": {
+                    "read": "auto",
+                    "write": "auto",
+                    "append": "auto",
+                    "edit": "auto",
+                    "delete": "auto",
+                },
+            },
+            "confirm_client": {
+                "type": "local_remote",
+                "limits": {"max_lines": 0, "max_bytes": 0, "allow_full_file": True},
+                "confirmation": {
+                    "read": "auto",
+                    "write": "always",
+                    "append": "always",
+                    "edit": "always",
+                    "delete": "always",
+                },
+            },
+            "ext_client": {
+                "type": "external",
+                "limits": {"max_lines": 100, "max_bytes": 10000, "allow_full_file": False},
+                "confirmation": {
+                    "read": "auto",
+                    "write": "always",
+                    "append": "always",
+                    "edit": "always",
+                    "delete": "always",
+                },
+            },
+        }
+    }
+    (policies_dir / "clients.yaml").write_text(yaml.dump(clients))
+
+    # zones.yaml — allow all for local_remote, allow reads for external
+    zones = {
+        "zones": [
+            {
+                "name": "default",
+                "path_prefix": "",
+                "priority": 0,
+                "policies": {
+                    "local_remote": {
+                        "read": "allow",
+                        "write": "require_confirmation",
+                        "append": "require_confirmation",
+                        "edit": "require_confirmation",
+                        "delete": "require_confirmation",
+                    },
+                    "external": {
+                        "read": "allow",
+                        "write": "require_confirmation",
+                        "append": "require_confirmation",
+                        "edit": "require_confirmation",
+                        "delete": "require_confirmation",
+                    },
+                },
+            },
+            {
+                "name": "forbidden",
+                "path_prefix": "subdir",
+                "priority": 10,
+                "policies": {
+                    "local_remote": {
+                        "read": "allow",
+                        "write": "deny",
+                        "edit": "deny",
+                        "delete": "deny",
+                    },
+                },
+            },
+        ]
+    }
+    (policies_dir / "zones.yaml").write_text(yaml.dump(zones))
+
+    return {
+        "workspace": workspace,
+        "config_dir": config_dir,
+        "policies_dir": policies_dir,
+        "db_file": workspace / "data" / "access.db",
+    }
+
+
+@pytest.fixture
+def svc(ws):
+    """Create AccessService with test config."""
+    return AccessService(
+        config_dir=str(ws["config_dir"]),
+        policies_dir=str(ws["policies_dir"]),
+    )
+
+
+# ============================================================================
+# #1 DB Creation + Seeding
+# ============================================================================
+
+
+class TestClientSettingsDB:
+    """Verify client_settings table creation and YAML seeding."""
+
+    def test_table_created(self, svc, ws):
+        """client_settings table exists after init."""
+        conn = sqlite3.connect(str(ws["db_file"]))
+        rows = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='client_settings'"
+        ).fetchall()
+        conn.close()
+        assert len(rows) == 1
+
+    def test_all_clients_seeded(self, svc, ws):
+        """All 3 clients from YAML are seeded."""
+        conn = sqlite3.connect(str(ws["db_file"]))
+        rows = conn.execute("SELECT client_id FROM client_settings ORDER BY client_id").fetchall()
+        conn.close()
+        ids = [r[0] for r in rows]
+        assert ids == ["auto_client", "confirm_client", "ext_client"]
+
+    def test_auto_client_seeded_correctly(self, svc, ws):
+        """auto_client has write_auto_approve=1 from YAML."""
+        conn = sqlite3.connect(str(ws["db_file"]))
+        row = conn.execute(
+            "SELECT write_auto_approve, read_auto_approve FROM client_settings WHERE client_id='auto_client'"
+        ).fetchone()
+        conn.close()
+        assert row[0] == 1  # write auto
+        assert row[1] == 1  # read auto
+
+    def test_confirm_client_seeded_correctly(self, svc, ws):
+        """confirm_client has write_auto_approve=0 from YAML."""
+        conn = sqlite3.connect(str(ws["db_file"]))
+        row = conn.execute(
+            "SELECT write_auto_approve FROM client_settings WHERE client_id='confirm_client'"
+        ).fetchone()
+        conn.close()
+        assert row[0] == 0
+
+
+# ============================================================================
+# #2 Seed-Once (DB-Wins)
+# ============================================================================
+
+
+class TestSeedOnce:
+    """Verify DB-wins: existing rows never overwritten by YAML."""
+
+    def test_db_wins_on_reinit(self, ws):
+        """After changing DB value, re-init does NOT overwrite."""
+        # First init → seeds
+        svc1 = AccessService(str(ws["config_dir"]), str(ws["policies_dir"]))
+        # Flip confirm_client to auto via DB
+        svc1.update_client_settings("confirm_client", write_auto_approve=True)
+
+        # Re-init (simulates restart)
+        svc2 = AccessService(str(ws["config_dir"]), str(ws["policies_dir"]))
+        # DB-wins: value should still be True (not reverted to YAML's 'always')
+        assert svc2._get_write_auto_approve("confirm_client") is True
+
+
+# ============================================================================
+# #3 Getters with Fallback
+# ============================================================================
+
+
+class TestApprovalGetters:
+    """Verify _get_write/read_auto_approve with fallback chain."""
+
+    def test_write_auto_from_db(self, svc):
+        assert svc._get_write_auto_approve("auto_client") is True
+        assert svc._get_write_auto_approve("confirm_client") is False
+
+    def test_read_auto_from_db(self, svc):
+        assert svc._get_read_auto_approve("auto_client") is True
+        assert svc._get_read_auto_approve("ext_client") is True
+
+    def test_unknown_client_falls_closed(self, svc):
+        """Unknown client defaults to False (fail closed)."""
+        assert svc._get_write_auto_approve("nonexistent") is False
+        assert svc._get_read_auto_approve("nonexistent") is False
+
+
+# ============================================================================
+# #4 check_access() Step 4 Policy-Driven
+# ============================================================================
+
+
+class TestCheckAccessStep4:
+    """Verify check_access returns allow vs pending based on client settings."""
+
+    def test_auto_approve_write(self, svc):
+        """auto_client with write_auto_approve=True → status allow."""
+        decision = svc.check_access("auto_client", "write", "test.txt")
+        assert decision.status == "allow"
+        assert decision.reason == "write_auto_approved"
+
+    def test_pending_write(self, svc):
+        """confirm_client with write_auto_approve=False → pending_confirmation."""
+        decision = svc.check_access("confirm_client", "write", "test.txt")
+        assert decision.status == "pending_confirmation"
+
+    def test_auto_approve_edit(self, svc):
+        decision = svc.check_access("auto_client", "edit", "test.txt")
+        assert decision.status == "allow"
+
+    def test_auto_approve_delete(self, svc):
+        decision = svc.check_access("auto_client", "delete", "test.txt")
+        assert decision.status == "allow"
+
+    def test_auto_approve_append(self, svc):
+        decision = svc.check_access("auto_client", "append", "test.txt")
+        assert decision.status == "allow"
+
+    def test_pending_edit(self, svc):
+        decision = svc.check_access("confirm_client", "edit", "test.txt")
+        assert decision.status == "pending_confirmation"
+
+    def test_pending_delete(self, svc):
+        decision = svc.check_access("confirm_client", "delete", "test.txt")
+        assert decision.status == "pending_confirmation"
+
+    def test_read_still_allowed(self, svc):
+        """Read operations still go through normal path (allow)."""
+        decision = svc.check_access("auto_client", "read_preview", "test.txt")
+        assert decision.status == "allow"
+
+    def test_runtime_toggle(self, svc):
+        """Toggling setting at runtime affects next check_access call."""
+        # Start: confirm_client write → pending
+        assert svc.check_access("confirm_client", "write", "test.txt").status == "pending_confirmation"
+        # Toggle to auto
+        svc.update_client_settings("confirm_client", write_auto_approve=True)
+        # Now: auto
+        assert svc.check_access("confirm_client", "write", "test.txt").status == "allow"
+
+
+# ============================================================================
+# #5 Zone Deny Overrides Auto-Approve (INV-1)
+# ============================================================================
+
+
+class TestZoneDenyOverridesAuto:
+    """INV-1: Zone denial is terminal, precedes approval policy."""
+
+    def test_zone_deny_blocks_auto_approved_write(self, svc):
+        """Even with write_auto_approve=True, zone deny → denied."""
+        # subdir has zone deny for write
+        (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
+        decision = svc.check_access("auto_client", "write", "subdir/blocked.txt")
+        assert decision.status == "denied"
+        assert decision.reason == "policy_deny"
+
+    def test_zone_deny_blocks_auto_approved_edit(self, svc):
+        (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
+        decision = svc.check_access("auto_client", "edit", "subdir/blocked.txt")
+        assert decision.status == "denied"
+
+    def test_zone_deny_blocks_auto_approved_delete(self, svc):
+        (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
+        decision = svc.check_access("auto_client", "delete", "subdir/blocked.txt")
+        assert decision.status == "denied"
+
+
+# ============================================================================
+# #6 get_all / update API
+# ============================================================================
+
+
+class TestClientSettingsCRUD:
+    """Verify get_all_client_settings and update_client_settings."""
+
+    def test_get_all_returns_list(self, svc):
+        result = svc.get_all_client_settings()
+        assert isinstance(result, list)
+        assert len(result) == 3
+        ids = [r["client_id"] for r in result]
+        assert "auto_client" in ids
+
+    def test_get_all_has_bool_values(self, svc):
+        result = svc.get_all_client_settings()
+        auto = next(r for r in result if r["client_id"] == "auto_client")
+        assert auto["write_auto_approve"] is True
+        assert auto["read_auto_approve"] is True
+
+    def test_update_single_field(self, svc):
+        """Updating only write_auto_approve leaves read unchanged."""
+        svc.update_client_settings("auto_client", write_auto_approve=False)
+        assert svc._get_write_auto_approve("auto_client") is False
+        assert svc._get_read_auto_approve("auto_client") is True  # unchanged
+
+    def test_update_nonexistent_returns_false(self, svc):
+        result = svc.update_client_settings("ghost_client", write_auto_approve=True)
+        assert result is False
+
+    def test_update_records_updated_by(self, svc, ws):
+        svc.update_client_settings("auto_client", write_auto_approve=False, updated_by="test_user")
+        conn = sqlite3.connect(str(ws["db_file"]))
+        row = conn.execute(
+            "SELECT updated_by FROM client_settings WHERE client_id='auto_client'"
+        ).fetchone()
+        conn.close()
+        assert row[0] == "test_user"
+
+
+# ============================================================================
+# #7 HTTP API /ops/clients (via create_app factory)
+# ============================================================================
+
+
+class TestOpsClientsAPI:
+    """Test HTTP endpoints for client settings management."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        (self.workspace / "test.txt").write_text("hello\n")
+        (self.workspace / "data").mkdir()
+
+        self.config_dir = self.workspace / "config"
+        self.config_dir.mkdir()
+        self.policies_dir = self.workspace / "policies"
+        self.policies_dir.mkdir()
+
+        self._create_configs()
+
+        from Gepetto.EC.file_service.adapters.http_adapter import create_app
+        from fastapi.testclient import TestClient
+
+        self.app = create_app(self.config_dir, policies_dir=self.policies_dir)
+        self.client = TestClient(self.app)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def _create_configs(self):
+        svc = {
+            "service": {"name": "Test", "version": "1.0.0"},
+            "workspace": {"root": str(self.workspace)},
+            "http": {
+                "enabled": True,
+                "host": "0.0.0.0",
+                "port": 8100,
+                "allowed_ips": ["127.0.0.1", "testclient"],
+                "ip_client_binding": {
+                    "127.0.0.1": ["gepetto_ui"],
+                    "testclient": ["gepetto_ui"],
+                },
+                "ops": {
+                    "enabled": True,
+                    "visible_client_ids": ["gepetto_ui"],
+                    "approve_client_ids": ["gepetto_ui"],
+                },
+            },
+            "sessions": {"timeout_minutes": 240},
+            "confirmations": {"default_timeout_minutes": 60},
+            "logging": {
+                "audit_log_path": "data/access_log.jsonl",
+                "level": "INFO",
+            },
+        }
+        (self.config_dir / "service.yaml").write_text(yaml.dump(svc))
+
+        clients = {
+            "clients": {
+                "gepetto_ui": {
+                    "type": "admin",
+                    "limits": {"max_lines": 0, "max_bytes": 0, "allow_full_file": True},
+                    "confirmation": {"read": "auto", "write": "require"},
+                },
+                "spark_llm": {
+                    "type": "local_remote",
+                    "limits": {"max_lines": 0, "max_bytes": 0, "allow_full_file": True},
+                    "confirmation": {"read": "auto", "write": "require"},
+                },
+            }
+        }
+        (self.policies_dir / "clients.yaml").write_text(yaml.dump(clients))
+
+        zones = {
+            "zones": [
+                {
+                    "name": "default",
+                    "path_prefix": "",
+                    "priority": 0,
+                    "policies": {
+                        "admin": {"read": "allow", "write": "allow"},
+                        "local_remote": {"read": "allow", "write": "require_confirmation"},
+                    },
+                }
+            ]
+        }
+        (self.policies_dir / "zones.yaml").write_text(yaml.dump(zones))
+
+    def test_get_clients_returns_list(self):
+        resp = self.client.get(
+            "/ops/clients",
+            headers={"X-Access-Client-Id": "gepetto_ui"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "success"
+        assert len(data["clients"]) == 2
+
+    def test_put_updates_setting(self):
+        resp = self.client.put(
+            "/ops/clients/spark_llm",
+            json={"write_auto_approve": True},
+            headers={"X-Access-Client-Id": "gepetto_ui"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "success"
+        assert data["updated"]["write_auto_approve"] is True
+
+    def test_put_unknown_client_404(self):
+        resp = self.client.put(
+            "/ops/clients/nonexistent",
+            json={"write_auto_approve": True},
+            headers={"X-Access-Client-Id": "gepetto_ui"},
+        )
+        assert resp.status_code == 404
+
+    def test_get_reflects_put(self):
+        """PUT then GET shows updated value."""
+        self.client.put(
+            "/ops/clients/spark_llm",
+            json={"write_auto_approve": True},
+            headers={"X-Access-Client-Id": "gepetto_ui"},
+        )
+        resp = self.client.get(
+            "/ops/clients",
+            headers={"X-Access-Client-Id": "gepetto_ui"},
+        )
+        data = resp.json()
+        spark = next(c for c in data["clients"] if c["client_id"] == "spark_llm")
+        assert spark["write_auto_approve"] is True

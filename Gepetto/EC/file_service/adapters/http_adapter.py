@@ -77,6 +77,7 @@ from .http_common import (
     check_ops_authorization
 )
 from .http_endpoints_fileops import router as fileops_router
+from .http_endpoints_ops_clients import router as ops_clients_router
 
 # M2 endpoint routers (cross-domain)
 from Gepetto.M2.flow.http_endpoints_ops_pending import router as ops_pending_router
@@ -136,6 +137,9 @@ app.include_router(ops_workspace_router)
 
 # Ops Sessions router (/ops/sessions/*)
 app.include_router(ops_sessions_router)
+
+# Ops Clients router (/ops/clients/*) — WP 3.3b
+app.include_router(ops_clients_router)
 
 # ============================================
 # Middleware
@@ -327,6 +331,7 @@ def create_app(config_dir: Path = None, policies_dir: Path = None) -> FastAPI:
         new_app.include_router(ops_pending_router)
         new_app.include_router(ops_workspace_router)
         new_app.include_router(ops_sessions_router)
+        new_app.include_router(ops_clients_router)
     _register_ops_routes(new_app)
     
     return new_app
