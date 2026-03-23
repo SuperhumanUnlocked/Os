@@ -48,6 +48,8 @@ from Gepetto.EC.workerbee.result_envelope import (
     WorkerTaskRequest,
 )
 from Gepetto.EC.workerbee.worker_loop import (
+    WRITE_POLL_INTERVAL,
+    WRITE_POLL_MAX,
     estimate_tokens,
     extract_think_block,
     run_worker_task,
@@ -464,3 +466,219 @@ class TestSafetyAbortContract:
         mock_llm.return_value = _llm_length_response()
         r = run_worker_task(_request(), "http://s1", "http://vllm")
         assert r.final_answer is None
+
+
+# ============================================================================
+# AP-5: Blocking Poll for Write Approval (HTTP 202)
+# ============================================================================
+
+
+def _bundle_with_writes(max_turns: int = 15) -> GovernanceBundle:
+    """Bundle with write tools allowed (AP-5 tests)."""
+    return GovernanceBundle(
+        profile=ProfileInfo(
+            display_name="Qwen3-8B-FP4",
+            runtime="vllm",
+            model_id="nvidia/Qwen3-8B-FP4",
+            capabilities=["chat", "worker"],
+            context_limit=32768,
+            max_tokens=2048,
+            temperature=0,
+        ),
+        permissions=Permissions(
+            allowed_tools=["access_list", "access_write", "access_edit", "access_delete"],
+            denied_tools=[],
+        ),
+        limits=Limits(max_turns=max_turns, max_single_tool_result_chars=12000),
+    )
+
+
+def _request_with_writes(max_turns: int = 15) -> WorkerTaskRequest:
+    return WorkerTaskRequest(
+        task="Write a test file",
+        model_profile="nvidia/Qwen3-8B-FP4",
+        governance_bundle=_bundle_with_writes(max_turns),
+        correlation_id="corr-test-write",
+    )
+
+
+def _s1_202_response(request_id: str = "req-abc123") -> MagicMock:
+    """Simulate S1 returning 202 for a pending write."""
+    resp = MagicMock()
+    resp.status_code = 202
+    resp.json.return_value = {
+        "status": "pending_confirmation",
+        "request_id": request_id,
+        "message": "Write requires confirmation."
+    }
+    return resp
+
+
+def _poll_executed_response() -> MagicMock:
+    """Simulate poll endpoint returning executed status."""
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.json.return_value = {
+        "status": "success",
+        "request": {"status": "executed", "request_id": "req-abc123"}
+    }
+    return resp
+
+
+def _poll_rejected_response(reason: str = "Not approved") -> MagicMock:
+    """Simulate poll endpoint returning rejected status."""
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.json.return_value = {
+        "status": "success",
+        "request": {"status": "rejected", "reason": reason}
+    }
+    return resp
+
+
+def _poll_pending_response() -> MagicMock:
+    """Simulate poll endpoint returning still-pending status."""
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.json.return_value = {
+        "status": "success",
+        "request": {"status": "pending"}
+    }
+    return resp
+
+
+def _poll_404_response() -> MagicMock:
+    """Simulate poll returning 404 (request gone = executed)."""
+    resp = MagicMock()
+    resp.status_code = 404
+    return resp
+
+
+class TestWritePollConstants:
+    """AP-5: Verify polling constants."""
+
+    def test_poll_interval(self):
+        assert WRITE_POLL_INTERVAL == 5
+
+    def test_poll_max(self):
+        assert WRITE_POLL_MAX == 45
+
+    def test_max_iterations(self):
+        """45s / 5s = 9 poll iterations max."""
+        assert WRITE_POLL_MAX // WRITE_POLL_INTERVAL == 9
+
+
+class TestBlockingPollForWrite:
+    """AP-5: S5 blocking poll for HTTP 202 pending writes."""
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_poll_executed(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """HTTP 202 → poll → executed → success envelope, LLM continues."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("File written successfully."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_executed_response()
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.total_tool_calls == 1
+        assert result.tool_call_log[0]["status"] == "success"
+        assert result.tool_call_log[0]["was_error"] is False
+        mock_get.assert_called()  # Poll was invoked
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_poll_404_treated_as_executed(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """HTTP 202 → poll → 404 (request gone) → treated as executed."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("Done."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_404_response()
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "success"
+        assert result.tool_call_log[0]["was_error"] is False
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_poll_rejected(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """HTTP 202 → poll → rejected → error envelope, LLM sees rejection."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("Write was rejected."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_rejected_response("Policy violation")
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "error"
+        assert result.tool_call_log[0]["was_error"] is True
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_poll_timeout(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """HTTP 202 → poll → always pending → WRITE_APPROVAL_TIMEOUT."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("Timed out."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_pending_response()  # Always pending
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "error"
+        assert result.tool_call_log[0]["was_error"] is True
+        # 45s / 5s = 9 polls
+        assert mock_get.call_count == 9
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_no_request_id(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """HTTP 202 without request_id → immediate error, no poll."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("Error handled."),
+        ]
+        resp_202_no_id = MagicMock()
+        resp_202_no_id.status_code = 202
+        resp_202_no_id.json.return_value = {"status": "pending_confirmation"}
+        mock_post.return_value = resp_202_no_id
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "error"
+        assert result.tool_call_log[0]["was_error"] is True
+        mock_get.assert_not_called()  # No poll attempted

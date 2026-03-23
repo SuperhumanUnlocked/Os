@@ -82,6 +82,10 @@ LLM_REQUEST_TIMEOUT = 600  # seconds — large models (32B+) with high max_token
 TOOL_REQUEST_TIMEOUT = 15  # seconds — S1 calls are fast
 ACCESS_CLIENT_ID = "spark_llm"
 
+# Write approval polling (AD-3.17)
+WRITE_POLL_INTERVAL = 5   # seconds between polls
+WRITE_POLL_MAX = 45        # max wait time
+
 
 # ============================================================================
 # Think Block Extraction
@@ -165,6 +169,25 @@ def execute_tool_call(
                 max_chars=max_result_chars,
             )
             return _envelope_to_result(envelope)
+        elif resp.status_code == 202:
+            # Pending confirmation — poll for approval (AD-3.17)
+            try:
+                request_id = resp.json().get("request_id")
+            except Exception:
+                request_id = None
+            if not request_id:
+                envelope = make_error_envelope(
+                    trace_ref=trace_ref,
+                    error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                    message="HTTP 202 but no request_id in response",
+                    retryable=False,
+                )
+                return _envelope_to_result(envelope)
+            logger.info("Tool %s returned 202 (pending), polling request %s",
+                        tool_name, request_id)
+            return _poll_for_write_approval(
+                request_id, s1_base_url, trace_ref, max_result_chars
+            )
         else:
             envelope = make_error_envelope(
                 trace_ref=trace_ref,
@@ -206,6 +229,114 @@ def _envelope_to_result(envelope) -> dict[str, Any]:
     if envelope.retryable is not None:
         d["retryable"] = envelope.retryable
     return d
+
+
+# ============================================================================
+# Write Approval Polling (AD-3.17)
+# ============================================================================
+
+
+def _poll_for_write_approval(
+    request_id: str,
+    s1_base_url: str,
+    trace_ref: str,
+    max_result_chars: int,
+) -> dict[str, Any]:
+    """
+    Poll S1 for write approval after HTTP 202.
+
+    Mirrors MCP adapter's _poll_for_write_approval() pattern (Phase 2.20b).
+    Polls GET /ops/pending/{request_id} every WRITE_POLL_INTERVAL seconds.
+
+    Outcomes:
+      - executed (status or 404/gone) → success envelope
+      - rejected → error envelope
+      - timeout → error envelope (WRITE_APPROVAL_TIMEOUT)
+    """
+    elapsed = 0
+    while elapsed < WRITE_POLL_MAX:
+        time.sleep(WRITE_POLL_INTERVAL)
+        elapsed += WRITE_POLL_INTERVAL
+
+        try:
+            resp = httpx.get(
+                f"{s1_base_url}/ops/pending/{request_id}",
+                headers={"X-Access-Client-Id": ACCESS_CLIENT_ID},
+                timeout=TOOL_REQUEST_TIMEOUT,
+            )
+
+            if resp.status_code == 404:
+                # Request gone = executed (same inference as MCP adapter)
+                logger.info("Write poll: request gone (404) after %ds → executed", elapsed)
+                data = "Write operation approved and executed."
+                envelope = make_success_envelope(
+                    trace_ref=trace_ref,
+                    data=data,
+                    original_chars=len(data),
+                    truncated=False,
+                    max_chars=max_result_chars,
+                )
+                return _envelope_to_result(envelope)
+
+            if resp.status_code == 200:
+                body = resp.json()
+                request_data = body.get("request", {})
+                status = request_data.get("status", "")
+
+                if status == "executed":
+                    logger.info("Write poll: executed after %ds", elapsed)
+                    data = "Write operation approved and executed."
+                    envelope = make_success_envelope(
+                        trace_ref=trace_ref,
+                        data=data,
+                        original_chars=len(data),
+                        truncated=False,
+                        max_chars=max_result_chars,
+                    )
+                    return _envelope_to_result(envelope)
+
+                if status == "rejected":
+                    reason = request_data.get("reason", "Request rejected")
+                    logger.info("Write poll: rejected after %ds: %s", elapsed, reason)
+                    envelope = make_error_envelope(
+                        trace_ref=trace_ref,
+                        error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                        message=f"Write rejected: {reason}",
+                        retryable=False,
+                    )
+                    return _envelope_to_result(envelope)
+
+                if status not in ("pending",):
+                    # Any other terminal state (expired, execution_failed)
+                    logger.info("Write poll: %s after %ds", status, elapsed)
+                    envelope = make_error_envelope(
+                        trace_ref=trace_ref,
+                        error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                        message=f"Write request terminal status: {status}",
+                        retryable=False,
+                    )
+                    return _envelope_to_result(envelope)
+
+                # status == "pending" → continue polling
+
+            else:
+                # Unexpected HTTP status — continue polling (transient)
+                logger.warning("Write poll: unexpected HTTP %d after %ds", resp.status_code, elapsed)
+
+        except httpx.TimeoutException:
+            logger.warning("Write poll: poll request timeout after %ds", elapsed)
+        except Exception as e:
+            logger.warning("Write poll: error after %ds: %s", elapsed, e)
+
+    # Timeout — no approval received
+    logger.warning("Write poll: timed out after %ds for request %s", elapsed, request_id)
+    envelope = make_error_envelope(
+        trace_ref=trace_ref,
+        error_type=ToolErrorType.WRITE_APPROVAL_TIMEOUT.value,
+        message=f"Write approval timed out after {WRITE_POLL_MAX}s",
+        retryable=False,
+    )
+    return _envelope_to_result(envelope)
 
 
 # ============================================================================
