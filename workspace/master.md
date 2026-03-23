@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.34.0  
+**Version:** v1.35.0  
 **Date:** 2026-03-23  
 **Maintainer:** Mirko Kubin
 
@@ -376,13 +376,14 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** WP 3.4x + Step 5b COMPLETE. 909 tests passing.  
-**Next:** WP 3.3b — Worker Write Access  
-**Previous:** 3.4x + Step 5b (v3.4.1)  
+**Current Phase:** WP 3.3b — Worker Write Access (Concept APPROVED v0.5, Triangle unanimous)  
+**Next:** AP-0 Branch → AP-1..AP-8 Implementation  
+**Previous:** 3.4x + Step 5b (v3.4.1, 909 tests)  
+**Concept:** `workspace/WP_3.3b_Worker_Write_Access.md` (v0.5, APPROVED)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master`
+**Branch:** `master` (feature/3.3b-worker-write to be created in AP-0)
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
@@ -390,7 +391,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests) → 3.4x (S0-Based Routing) → Step 5b (max_tokens UI + WAL fix). WP 3.3bx2 (Toolshop) DISSOLVED.
 
-**Next:** WP 3.3b (Worker Write Access).
+**Active:** WP 3.3b (Worker Write Access). Concept v0.5 APPROVED. Unified Client Approval Model (AD-3.15). Auto-approve via SQLite client_settings DB. Blocking poll for pending writes. Write-ops counter (max 10). Governance Panel client management UI. 9 APs.
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
