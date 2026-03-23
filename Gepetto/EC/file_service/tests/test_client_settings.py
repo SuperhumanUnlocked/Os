@@ -790,3 +790,53 @@ class TestDualPathWriteEndpoints:
         )
         # check_access denies non-files; or delete_file raises IsADirectoryError
         assert resp.status_code in (400, 403)
+
+
+# ============================================================================
+# #8 Read Auto-Approve: Session Gate Bypass (WP 3.3b bugfix)
+# ============================================================================
+
+
+class TestReadAutoApproveBypass:
+    """Verify read_auto_approve bypasses session gate for external clients."""
+
+    def test_external_read_auto_bypasses_session(self, svc):
+        """ext_client (external, read_auto_approve=True) reads without session."""
+        decision = svc.check_access("ext_client", "read_preview", "test.txt")
+        assert decision.status == "allow"
+
+    def test_external_list_auto_bypasses_session(self, svc):
+        """ext_client (external, read_auto_approve=True) lists without session."""
+        decision = svc.check_access("ext_client", "list", ".")
+        assert decision.status == "allow"
+
+    def test_external_tree_auto_bypasses_session(self, svc):
+        decision = svc.check_access("ext_client", "tree", ".")
+        assert decision.status == "allow"
+
+    def test_external_read_no_auto_requires_session(self, svc):
+        """ext_client with read_auto_approve toggled off → session_required."""
+        svc.update_client_settings("ext_client", read_auto_approve=False)
+        decision = svc.check_access("ext_client", "read_preview", "test.txt")
+        assert decision.status == "session_required"
+
+    def test_external_list_no_auto_requires_session(self, svc):
+        svc.update_client_settings("ext_client", read_auto_approve=False)
+        decision = svc.check_access("ext_client", "list", ".")
+        assert decision.status == "session_required"
+
+    def test_local_unaffected_by_read_auto(self, svc):
+        """local_remote clients never hit session gate regardless of setting."""
+        decision = svc.check_access("auto_client", "read_preview", "test.txt")
+        assert decision.status == "allow"
+
+    def test_runtime_toggle_read_auto(self, svc):
+        """Toggling read_auto_approve at runtime affects next read."""
+        # Start: ext_client read_auto=True → allow
+        assert svc.check_access("ext_client", "read_preview", "test.txt").status == "allow"
+        # Toggle off
+        svc.update_client_settings("ext_client", read_auto_approve=False)
+        assert svc.check_access("ext_client", "read_preview", "test.txt").status == "session_required"
+        # Toggle back on
+        svc.update_client_settings("ext_client", read_auto_approve=True)
+        assert svc.check_access("ext_client", "read_preview", "test.txt").status == "allow"

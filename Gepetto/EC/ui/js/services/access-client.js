@@ -188,4 +188,33 @@ class AccessClient extends GepettoApiClient {
     }
     return await response.json();
   }
+
+  // === Client Settings Endpoints (WP 3.3b — AD-3.15) ===
+
+  /**
+   * Get all client approval settings
+   * @returns {Promise<object>} { status: "success", clients: [{client_id, read_auto_approve, write_auto_approve, ...}] }
+   */
+  async getClientSettings() {
+    const response = await this.request('GET', '/ops/clients');
+    if (!response.ok) {
+      throw new Error(`Failed to get client settings: HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Update approval settings for a specific client
+   * @param {string} clientId - Target client ID
+   * @param {object} settings - { read_auto_approve: bool, write_auto_approve: bool }
+   * @returns {Promise<object>} { status: "success", client_id, updated: {...} }
+   */
+  async updateClientSettings(clientId, settings) {
+    const response = await this.request('PUT', `/ops/clients/${clientId}`, settings);
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
 }

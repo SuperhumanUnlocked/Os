@@ -101,7 +101,7 @@ def temp_workspace(tmp_path):
                     'allow_full_file': False
                 },
                 'confirmation': {
-                    'read': 'auto',
+                    'read': 'always',
                     'write': 'always'
                 }
             },

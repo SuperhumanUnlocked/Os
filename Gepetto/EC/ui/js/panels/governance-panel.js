@@ -38,6 +38,7 @@ class GovernancePanel {
     this.boundPendingClick = null;
     this.boundSessionsClick = null;
     this.boundSetRoot = null;
+    this.boundClientToggle = null;
   }
 
   init() {
@@ -61,6 +62,7 @@ class GovernancePanel {
     this.boundPendingClick = this.handlePendingClick.bind(this);
     this.boundSessionsClick = this.handleSessionsClick.bind(this);
     this.boundSetRoot = this.handleSetRoot.bind(this);
+    this.boundClientToggle = this.handleClientToggle.bind(this);
     
     // Render structure
     await this.renderContent();
@@ -78,6 +80,10 @@ class GovernancePanel {
     }
     if (setRootBtn) {
       setRootBtn.addEventListener('click', this.boundSetRoot);
+    }
+    const clientsContainer = document.getElementById('governance-clients-container');
+    if (clientsContainer) {
+      clientsContainer.addEventListener('change', this.boundClientToggle);
     }
     
     // Start polling (different frequencies)
@@ -113,10 +119,15 @@ class GovernancePanel {
     if (this.boundSetRoot && setRootBtn) {
       setRootBtn.removeEventListener('click', this.boundSetRoot);
     }
+    const clientsContainer = document.getElementById('governance-clients-container');
+    if (this.boundClientToggle && clientsContainer) {
+      clientsContainer.removeEventListener('change', this.boundClientToggle);
+    }
     
     this.boundPendingClick = null;
     this.boundSessionsClick = null;
     this.boundSetRoot = null;
+    this.boundClientToggle = null;
     
     // Stop polling
     if (this.pendingPollTimer) {
@@ -178,7 +189,15 @@ class GovernancePanel {
           </div>
         </div>
         
-        <!-- Section 3: Workspace Root (selten geändert, unten) -->
+        <!-- Section 3: Client Approval Settings (WP 3.3b) -->
+        <div class="governance-section">
+          <h3>Client Approval Settings</h3>
+          <div id="governance-clients-container">
+            <p class="loading-text">Loading client settings...</p>
+          </div>
+        </div>
+        
+        <!-- Section 4: Workspace Root (selten geändert, unten) -->
         <div class="governance-section">
           <h3>Workspace Root</h3>
           <div id="governance-workspace-container">
@@ -207,6 +226,7 @@ class GovernancePanel {
     // Initial data load
     await this.refreshPending();
     await this.refreshSessions();
+    await this.refreshClientSettings();
   }
 
   // ==================== PENDING REQUESTS ====================
@@ -511,6 +531,126 @@ class GovernancePanel {
     } catch (e) {
       console.error('[GovernancePanel] Revoke failed:', e);
       this.showToast('Revoke failed: ' + e.message, 'error');
+    }
+  }
+
+  // ==================== CLIENT APPROVAL SETTINGS (WP 3.3b) ====================
+
+  async refreshClientSettings() {
+    const container = document.getElementById('governance-clients-container');
+    if (!container) return;
+    
+    try {
+      const data = await this.accessClient.getClientSettings();
+      const clients = data.clients || [];
+      
+      if (clients.length === 0) {
+        container.innerHTML = '<p class="empty-text">No clients configured</p>';
+        return;
+      }
+      
+      let html = `
+        <table class="governance-table">
+          <thead>
+            <tr>
+              <th>Client</th>
+              <th>Type</th>
+              <th>Read</th>
+              <th>Write</th>
+            </tr>
+          </thead>
+          <tbody>
+      `;
+      
+      clients.forEach(client => {
+        const readChecked = client.read_auto_approve ? 'checked' : '';
+        const writeChecked = client.write_auto_approve ? 'checked' : '';
+        const clientType = this.getClientType(client.client_id);
+        
+        html += `
+          <tr>
+            <td>${this.escapeHtml(client.client_id)}</td>
+            <td><span class="client-type-badge ${clientType}">${clientType}</span></td>
+            <td>
+              <label class="toggle-switch">
+                <input type="checkbox" ${readChecked}
+                       data-client-id="${this.escapeHtml(client.client_id)}"
+                       data-field="read_auto_approve" />
+                <span class="toggle-label">${readChecked ? 'Auto' : 'Gate'}</span>
+              </label>
+            </td>
+            <td>
+              <label class="toggle-switch">
+                <input type="checkbox" ${writeChecked}
+                       data-client-id="${this.escapeHtml(client.client_id)}"
+                       data-field="write_auto_approve" />
+                <span class="toggle-label">${writeChecked ? 'Auto' : 'Approval'}</span>
+              </label>
+            </td>
+          </tr>
+        `;
+      });
+      
+      html += `
+          </tbody>
+        </table>
+        <p class="settings-hint">Auto = direct execution &nbsp;|&nbsp; Gate/Approval = requires confirmation. Changes apply to new operations only.</p>
+      `;
+      container.innerHTML = html;
+      
+    } catch (e) {
+      console.error('[GovernancePanel] Failed to load client settings:', e);
+      container.innerHTML = '<p class="error-text">Error loading client settings</p>';
+    }
+  }
+
+  getClientType(clientId) {
+    const types = {
+      'claude_desktop': 'external',
+      'chatgpt_desktop': 'external',
+      'spark_llm': 'local',
+      'gepetto_router': 'local',
+      'gepetto_ui': 'admin',
+      'access_admin': 'admin'
+    };
+    return types[clientId] || 'unknown';
+  }
+
+  async handleClientToggle(e) {
+    if (e.target.tagName !== 'INPUT' || e.target.type !== 'checkbox') return;
+    
+    const checkbox = e.target;
+    const clientId = checkbox.dataset.clientId;
+    const field = checkbox.dataset.field;
+    const newValue = checkbox.checked;
+    
+    // Update label text
+    const label = checkbox.nextElementSibling;
+    if (label) {
+      if (field === 'read_auto_approve') {
+        label.textContent = newValue ? 'Auto' : 'Gate';
+      } else {
+        label.textContent = newValue ? 'Auto' : 'Approval';
+      }
+    }
+    
+    try {
+      await this.accessClient.updateClientSettings(clientId, {
+        [field]: newValue
+      });
+      this.showToast(`${clientId}: ${field === 'read_auto_approve' ? 'Read' : 'Write'} → ${newValue ? 'Auto' : 'Requires approval'}`, 'success');
+    } catch (e) {
+      console.error('[GovernancePanel] Client setting update failed:', e);
+      // Revert checkbox
+      checkbox.checked = !newValue;
+      if (label) {
+        if (field === 'read_auto_approve') {
+          label.textContent = !newValue ? 'Auto' : 'Gate';
+        } else {
+          label.textContent = !newValue ? 'Auto' : 'Approval';
+        }
+      }
+      this.showToast('Setting update failed: ' + e.message, 'error');
     }
   }
 

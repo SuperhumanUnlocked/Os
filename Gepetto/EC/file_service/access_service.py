@@ -804,7 +804,8 @@ class AccessService:
         client_type = client['type']
         
         # 2) Session gate (external clients + all read operations AND list)
-        if action in ("read_preview", "read_tail", "read_range", "list", "tree", "search_content", "read") and client_type == "external":
+        #    BUT: skip entirely if read_auto_approve is set (WP 3.3b session-gate bypass)
+        if action in ("read_preview", "read_tail", "read_range", "list", "tree", "search_content", "read") and client_type == "external" and not self._get_read_auto_approve(client_id):
             current_revision = self.session_store.get_current_root_revision()
             session_id = self.session_manager.check_session(client_id, current_revision)
             if not session_id:
