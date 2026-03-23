@@ -192,7 +192,7 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
     },
     "access_write": {
-        "description": "Create or overwrite a file. ALWAYS pending confirmation. Currently denied for workers (Phase 1 read-only).",
+        "description": "Create or overwrite a file with full content. Paths relative to workspace root.",
         "parameters": {
             "path": {
                 "type": "string",
@@ -209,7 +209,7 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
     },
     "access_append": {
-        "description": "Append to existing file. ALWAYS pending confirmation. Currently denied for workers (Phase 1 read-only).",
+        "description": "Append content to an existing file. Paths relative to workspace root.",
         "parameters": {
             "path": {
                 "type": "string",
@@ -225,10 +225,61 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
         "http_method": "POST",
         "governance_fields": ["client_id"],
     },
+    "access_edit": {
+        "description": (
+            "Apply search-and-replace edits to a file. Each edit specifies old_text to find "
+            "and new_text to replace it with. If dry_run is true, returns preview/diff without "
+            "writing. Paths relative to workspace root."
+        ),
+        "parameters": {
+            "path": {
+                "type": "string",
+                "description": "Relative path to the file",
+            },
+            "edits": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "old_text": {"type": "string"},
+                        "new_text": {"type": "string"},
+                    },
+                    "required": ["old_text", "new_text"],
+                },
+                "description": "List of edits, each with old_text and new_text",
+            },
+            "dry_run": {
+                "type": "boolean",
+                "description": "If true, returns preview/diff without writing (default: false)",
+            },
+        },
+        "required": ["path", "edits"],
+        "http_endpoint": "/access_edit",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+    },
+    "access_delete": {
+        "description": "Delete a file. Directories not supported. Paths relative to workspace root.",
+        "parameters": {
+            "path": {
+                "type": "string",
+                "description": "Relative path to the file to delete",
+            },
+        },
+        "required": ["path"],
+        "http_endpoint": "/access_delete",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+    },
 }
 
 # All known tool names (for validation)
 ALL_TOOL_NAMES: list[str] = sorted(CANONICAL_TOOLS.keys())
+
+# Write/mutating tool names (for write-ops counter, INV-2)
+WRITE_TOOL_NAMES: frozenset[str] = frozenset(
+    {"access_write", "access_append", "access_edit", "access_delete"}
+)
 
 
 # ============================================================================

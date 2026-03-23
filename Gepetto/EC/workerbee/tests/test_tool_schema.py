@@ -37,6 +37,7 @@ import pytest
 from Gepetto.EC.workerbee.tool_schema import (
     ALL_TOOL_NAMES,
     CANONICAL_TOOLS,
+    WRITE_TOOL_NAMES,
     format_openai_tools,
     get_http_endpoint,
 )
@@ -212,9 +213,9 @@ class TestHTTPEndpointLookup:
 class TestEnhancedDescriptions:
     """Verify WP 3.2 enriched tool descriptions."""
 
-    def test_all_9_tools_have_descriptions(self):
-        """All 9 canonical tools have non-empty descriptions."""
-        assert len(CANONICAL_TOOLS) == 9
+    def test_all_11_tools_have_descriptions(self):
+        """All 11 canonical tools have non-empty descriptions."""
+        assert len(CANONICAL_TOOLS) == 11
         for name, defn in CANONICAL_TOOLS.items():
             assert len(defn["description"]) > 20, f"{name} description too short"
 
@@ -230,12 +231,12 @@ class TestEnhancedDescriptions:
                 f"{name} description should mention workspace root"
             )
 
-    def test_write_tools_note_phase1_denied(self):
-        """Write tools explicitly note Phase 1 read-only status."""
-        for name in ["access_write", "access_append"]:
+    def test_write_tools_mention_workspace_root(self):
+        """Write tools reference workspace root for path clarity."""
+        for name in ["access_write", "access_append", "access_edit", "access_delete"]:
             desc = CANONICAL_TOOLS[name]["description"]
-            assert "denied" in desc.lower() or "read-only" in desc.lower(), (
-                f"{name} should note Phase 1 denial"
+            assert "workspace root" in desc.lower(), (
+                f"{name} description should mention workspace root"
             )
 
     def test_access_tree_mentions_start_here(self):
@@ -262,3 +263,115 @@ class TestAllToolNames:
 
     def test_is_sorted(self):
         assert ALL_TOOL_NAMES == sorted(ALL_TOOL_NAMES)
+
+
+# ============================================================================
+# WRITE_TOOL_NAMES (WP 3.3b)
+# ============================================================================
+
+
+class TestWriteToolNames:
+    """Verify WRITE_TOOL_NAMES constant for write-ops counter (INV-2)."""
+
+    def test_contains_all_write_tools(self):
+        """All 4 mutating tools are in WRITE_TOOL_NAMES."""
+        expected = {"access_write", "access_append", "access_edit", "access_delete"}
+        assert WRITE_TOOL_NAMES == expected
+
+    def test_is_frozenset(self):
+        """WRITE_TOOL_NAMES is immutable."""
+        assert isinstance(WRITE_TOOL_NAMES, frozenset)
+
+    def test_all_write_tools_exist_in_canonical(self):
+        """Every write tool name exists as a canonical tool."""
+        for name in WRITE_TOOL_NAMES:
+            assert name in CANONICAL_TOOLS, f"Write tool '{name}' not in CANONICAL_TOOLS"
+
+    def test_read_tools_not_in_write_names(self):
+        """Read-only tools must not appear in WRITE_TOOL_NAMES."""
+        read_tools = set(CANONICAL_TOOLS.keys()) - WRITE_TOOL_NAMES
+        assert len(read_tools) == 7  # 11 total - 4 write = 7 read
+        for name in read_tools:
+            assert name not in WRITE_TOOL_NAMES
+
+
+# ============================================================================
+# New tools: access_edit, access_delete (WP 3.3b AP-1)
+# ============================================================================
+
+
+class TestAccessEditTool:
+    """Verify access_edit tool definition."""
+
+    def test_endpoint(self):
+        endpoint, method = get_http_endpoint("access_edit")
+        assert endpoint == "/access_edit"
+        assert method == "POST"
+
+    def test_has_edits_array_param(self):
+        """access_edit has an array parameter 'edits' with object items."""
+        defn = CANONICAL_TOOLS["access_edit"]
+        edits_param = defn["parameters"]["edits"]
+        assert edits_param["type"] == "array"
+        assert "items" in edits_param
+        assert edits_param["items"]["type"] == "object"
+
+    def test_has_dry_run_param(self):
+        """access_edit has a boolean dry_run parameter."""
+        defn = CANONICAL_TOOLS["access_edit"]
+        assert defn["parameters"]["dry_run"]["type"] == "boolean"
+
+    def test_required_params(self):
+        """path and edits are required, dry_run is optional."""
+        defn = CANONICAL_TOOLS["access_edit"]
+        assert "path" in defn["required"]
+        assert "edits" in defn["required"]
+        assert "dry_run" not in defn["required"]
+
+    def test_description_mentions_dry_run(self):
+        """Description explains dry_run behavior."""
+        desc = CANONICAL_TOOLS["access_edit"]["description"]
+        assert "dry_run" in desc.lower() or "preview" in desc.lower()
+
+    def test_openai_format_includes_edit(self):
+        """access_edit appears in OpenAI formatted output."""
+        tools = format_openai_tools()
+        names = [t["function"]["name"] for t in tools]
+        assert "access_edit" in names
+
+    def test_edits_items_in_openai_format(self):
+        """OpenAI format preserves items schema for edits array."""
+        tools = format_openai_tools(tool_names=["access_edit"])
+        props = tools[0]["function"]["parameters"]["properties"]
+        assert "items" in props["edits"]
+
+
+class TestAccessDeleteTool:
+    """Verify access_delete tool definition."""
+
+    def test_endpoint(self):
+        endpoint, method = get_http_endpoint("access_delete")
+        assert endpoint == "/access_delete"
+        assert method == "POST"
+
+    def test_required_params(self):
+        """path is required."""
+        defn = CANONICAL_TOOLS["access_delete"]
+        assert defn["required"] == ["path"]
+
+    def test_only_path_param(self):
+        """access_delete has only the path parameter."""
+        defn = CANONICAL_TOOLS["access_delete"]
+        assert list(defn["parameters"].keys()) == ["path"]
+
+    def test_openai_format_includes_delete(self):
+        """access_delete appears in OpenAI formatted output."""
+        tools = format_openai_tools()
+        names = [t["function"]["name"] for t in tools]
+        assert "access_delete" in names
+
+    def test_total_tool_count_is_11(self):
+        """With edit and delete, total canonical tools = 11."""
+        assert len(CANONICAL_TOOLS) == 11
+        tools = format_openai_tools()
+        assert len(tools) == 11
