@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.35.0  
+**Version:** v1.35.1  
 **Date:** 2026-03-23  
 **Maintainer:** Mirko Kubin
 
@@ -383,7 +383,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master` (feature/3.3b-worker-write to be created in AP-0)
+**Branch:** `feature/3.3b-worker-write` (AP-0..AP-4 complete, AP-5 next)
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
@@ -395,7 +395,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
-**HTTP Endpoints (9 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`
+**HTTP Endpoints (11 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`, `/access_edit`, `/access_delete`
 
 **Test baseline:** 909 passed.
 
