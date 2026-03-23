@@ -431,6 +431,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | REF-2: ProfileConfig → InstanceWithModel Unification | Low | Single data model for S2 (eliminate `ProfileConfig` entirely). Depends on REF-1. Long-term cleanup. |
 | Epoptis (Observability) | Medium | Scope corrected: pure Observer (telemetry, audit, anomaly detection). No Registry responsibility. Strand 1 (System Inventory) + Strand 2 (Nervous System). Timing: after S0 established. |
 | REF-3: RegistryStore Context Manager | Low | Add `__enter__/__exit__` to RegistryStore for `with` syntax. Currently per-request try/finally in M2. Context Manager is cleaner when multi-device readers arrive (Epoptis, WP 3.9). |
+| REF-4: profile_key → model_id field rename in S5 | Low | `forward_to_s5()` param and S5 `/run` schema still use `profile_key` — value is already `model_id`. Full field rename = S5 schema change = separate WP. Deferred since WP 3.4x. |
 | Worker Instructions: partial filename heuristic | Low | Workers give up when exact filename not found instead of using access_search_content. Add heuristic: "If file not found, search with partial name." Discovered with Qwen3-14B in WP 3.3bx1. |
 | N1 CORDIS Rebuild | Low | Future. Dialectical knowledge base. |
 | M² Budget/Redaction/HMAC | Low | When external API providers arrive. |
