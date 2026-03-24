@@ -820,19 +820,18 @@ class MCPAdapter:
     
     def handle_write(self, path: str, content: str) -> dict:
         """
-        Handle access_write tool call (Step 0 refactored).
+        Handle access_write tool call.
         
-        CRITICAL SECURITY:
-        - ALWAYS creates pending request
-        - NEVER executes directly (even for admin!)
-        - Approval only via local CLI (access_admin.py)
+        Dual-path (WP 3.3b — INV-4 Unified Client Model):
+        - write_auto_approve=True  → execute directly → success
+        - write_auto_approve=False → ConfirmationHub → pending → poll
         
         Args:
             path: Relative path to file
             content: New file content
         
         Returns:
-            {"status": "pending_confirmation"/"denied", ...}
+            {"status": "success"/"pending_confirmation"/"denied", ...}
         """
         self._ensure_config_freshness()
         start_time = time.time()
@@ -855,8 +854,31 @@ class MCPAdapter:
             })
             return {"status": "denied", "reason": decision.reason}
         
-        # decision.status should be "pending_confirmation" for writes
-        # Now validate path and create request
+        # Auto-approved: execute directly (WP 3.3b — INV-4)
+        if decision.status == "allow":
+            try:
+                self.file_ops.validate_and_resolve_path(path)
+            except PathValidationError as e:
+                return {"status": "denied", "reason": f"Invalid path: {e}", "path": path}
+            
+            self.file_ops.write_file(path, content)
+            bytes_written = len(content.encode('utf-8'))
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_write",
+                "action": "write",
+                "path": path,
+                "result": "success",
+                "confirmation_policy": "auto",
+                "decision": "auto_approved",
+                "bytes_written": bytes_written,
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            return {"status": "success", "path": path, "bytes_written": bytes_written}
+        
+        # Pending confirmation: validate path and create request
         
         # Validate path (CRITICAL!)
         try:
@@ -886,7 +908,6 @@ class MCPAdapter:
             target_pre_hash = self._calculate_file_hash(target_path)
         
         # Create Pending Request
-        # CRITICAL: NEVER direct execution, even for admin!
         request_id = self.confirmation_hub.create_request(
             client_id=self.client_id,
             action="write",
@@ -924,12 +945,11 @@ class MCPAdapter:
     
     def handle_append(self, path: str, content: str) -> dict:
         """
-        Handle access_append tool call (Step 0 refactored).
+        Handle access_append tool call.
         
-        CRITICAL SECURITY:
-        - ALWAYS creates pending request
-        - NEVER executes directly (even for admin!)
-        - target_pre_hash REQUIRED (append must know basis!)
+        Dual-path (WP 3.3b — INV-4 Unified Client Model):
+        - write_auto_approve=True  → execute directly → success
+        - write_auto_approve=False → ConfirmationHub → pending → poll
         - Append to non-existent file → denied
         
         Args:
@@ -937,7 +957,7 @@ class MCPAdapter:
             content: Content to append
         
         Returns:
-            {"status": "pending_confirmation"/"denied", ...}
+            {"status": "success"/"pending_confirmation"/"denied", ...}
         """
         self._ensure_config_freshness()
         start_time = time.time()
@@ -960,8 +980,38 @@ class MCPAdapter:
             })
             return {"status": "denied", "reason": decision.reason}
         
-        # decision.status should be "pending_confirmation" for appends
-        # Now validate path and create request
+        # Auto-approved: execute directly (WP 3.3b — INV-4)
+        if decision.status == "allow":
+            try:
+                target_path = self.file_ops.validate_and_resolve_path(path)
+            except PathValidationError as e:
+                return {"status": "denied", "reason": f"Invalid path: {e}", "path": path}
+            
+            if not target_path.exists():
+                return {
+                    "status": "denied",
+                    "reason": f"Cannot append to non-existent file: {path}",
+                    "path": path
+                }
+            
+            self.file_ops.append_file(path, content)
+            bytes_written = len(content.encode('utf-8'))
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_append",
+                "action": "append",
+                "path": path,
+                "result": "success",
+                "confirmation_policy": "auto",
+                "decision": "auto_approved",
+                "bytes_written": bytes_written,
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            return {"status": "success", "path": path, "bytes_written": bytes_written}
+        
+        # Pending confirmation: validate path and create request
         
         # Validate path (CRITICAL!)
         try:
@@ -1200,6 +1250,32 @@ class MCPAdapter:
             except Exception as e:
                 return {"status": "error", "message": str(e)}
             
+            # Auto-approved: write content_after directly (WP 3.3b — INV-4)
+            if decision.status == "allow":
+                self.file_ops.write_file(path, result["content_after"])
+                self._write_audit_log({
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "client_id": self.client_id,
+                    "client_type": self.client_type,
+                    "tool": "access_edit",
+                    "action": "edit",
+                    "path": result["path"],
+                    "dry_run": False,
+                    "result": "success",
+                    "confirmation_policy": "auto",
+                    "decision": "auto_approved",
+                    "edits_applied": result["edits_applied"],
+                    "duration_ms": int((time.time() - start_time) * 1000)
+                })
+                return {
+                    "status": "success",
+                    "path": result["path"],
+                    "diff": result["diff"],
+                    "edits_applied": result["edits_applied"],
+                }
+            
+            # Pending confirmation: create request with content_after
+            
             # Calculate target_pre_hash
             try:
                 target_path = self.file_ops.validate_and_resolve_path(path)
@@ -1250,17 +1326,16 @@ class MCPAdapter:
         """
         Handle access_delete tool call.
         
-        CRITICAL SECURITY:
-        - ALWAYS creates pending request
-        - NEVER executes directly (even for admin!)
-        - target_pre_hash ALWAYS set (delete must know basis!)
-        - content=None (no payload for delete)
+        Dual-path (WP 3.3b — INV-4 Unified Client Model):
+        - write_auto_approve=True  → delete directly → success
+        - write_auto_approve=False → ConfirmationHub → pending → poll
+        - Directories not supported
         
         Args:
             path: Relative path to file
         
         Returns:
-            {"status": "pending_confirmation"/"denied"/"error", ...}
+            {"status": "success"/"pending_confirmation"/"denied"/"error", ...}
         """
         self._ensure_config_freshness()
         start_time = time.time()
@@ -1319,7 +1394,33 @@ class MCPAdapter:
                 "message": str(e)
             }
         
-        # Calculate target_pre_hash (always, for delete)
+        # Auto-approved: delete directly (WP 3.3b — INV-4)
+        if decision.status == "allow":
+            abs_path = meta["abs_path"]
+            file_size = meta["size"]
+            abs_path.unlink()
+            self._write_audit_log({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "client_id": self.client_id,
+                "client_type": self.client_type,
+                "tool": "access_delete",
+                "action": "delete",
+                "path": path,
+                "result": "success",
+                "confirmation_policy": "auto",
+                "decision": "auto_approved",
+                "bytes_deleted": file_size,
+                "duration_ms": int((time.time() - start_time) * 1000)
+            })
+            return {
+                "status": "success",
+                "path": meta.get("path", path),
+                "bytes_deleted": file_size
+            }
+        
+        # Pending confirmation: ConfirmationHub workflow
+        
+        # Calculate target_pre_hash (for pending request)
         target_pre_hash = self._calculate_file_hash(meta["abs_path"])
         
         # Create pending request (content=None for delete)

@@ -254,6 +254,91 @@ class TestMCPJITReload:
             )
 
 
+class TestMCPWriteAutoApprove:
+    """AP-7b: MCP Write auto-approve respects client settings (INV-4)."""
+
+    def test_write_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
+        """write_auto_approve=True → write executes directly, no pending request."""
+        create_session(mcp_adapter)
+        mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)
+
+        result = mcp_adapter.handle_write("auto_write.txt", "Auto-approved content")
+
+        assert result['status'] == 'success'
+        assert result['bytes_written'] > 0
+        assert (temp_workspace['workspace'] / "auto_write.txt").read_text() == "Auto-approved content"
+
+    def test_append_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
+        """write_auto_approve=True → append executes directly."""
+        create_session(mcp_adapter)
+        (temp_workspace['workspace'] / "append_auto.txt").write_text("Original", encoding='utf-8')
+        mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)
+
+        result = mcp_adapter.handle_append("append_auto.txt", "\nAppended")
+
+        assert result['status'] == 'success'
+        content = (temp_workspace['workspace'] / "append_auto.txt").read_text()
+        assert "Original" in content
+        assert "Appended" in content
+
+    def test_edit_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
+        """write_auto_approve=True → edit (dry_run=False) writes directly."""
+        create_session(mcp_adapter)
+        (temp_workspace['workspace'] / "edit_auto.txt").write_text("Old Value\n", encoding='utf-8')
+        mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)
+
+        result = mcp_adapter.handle_edit(
+            "edit_auto.txt",
+            [{"old_text": "Old Value", "new_text": "New Value"}],
+            dry_run=False,
+        )
+
+        assert result['status'] == 'success'
+        assert result['edits_applied'] == 1
+        content = (temp_workspace['workspace'] / "edit_auto.txt").read_text()
+        assert "New Value" in content
+        assert "Old Value" not in content
+
+    def test_delete_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
+        """write_auto_approve=True → delete executes directly."""
+        target = temp_workspace['workspace'] / "delete_auto.txt"
+        target.write_text("Delete me", encoding='utf-8')
+        mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)
+
+        result = mcp_adapter.handle_delete("delete_auto.txt")
+
+        assert result['status'] == 'success'
+        assert result['bytes_deleted'] > 0
+        assert not target.exists()
+
+    @patch('time.sleep')
+    def test_write_pending_still_works(self, mock_sleep, mcp_adapter, temp_workspace):
+        """write_auto_approve=False → pending path unchanged (regression)."""
+        create_session(mcp_adapter)
+        # Default is write_auto_approve=False for claude_desktop
+
+        result = mcp_adapter.handle_write("pending_write.txt", "Pending content")
+
+        assert result['status'] in ('pending_confirmation', 'executed', 'rejected')
+        # File should NOT exist yet (unless polled and approved)
+        if result['status'] == 'pending_confirmation':
+            assert not (temp_workspace['workspace'] / "pending_write.txt").exists()
+
+    def test_write_auto_approve_audit_logged(self, mcp_adapter, temp_workspace):
+        """Auto-approved write has correct audit fields."""
+        create_session(mcp_adapter)
+        mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)
+
+        mcp_adapter.handle_write("audit_auto.txt", "Audit test")
+
+        lines = temp_workspace['audit_file'].read_text(encoding='utf-8').splitlines()
+        last_entry = __import__('json').loads(lines[-1])
+        assert last_entry['tool'] == 'access_write'
+        assert last_entry['result'] == 'success'
+        assert last_entry['confirmation_policy'] == 'auto'
+        assert last_entry['decision'] == 'auto_approved'
+
+
 class TestMCPPolling:
     """B1: Approval polling tests (Phase 2.20b) — T1 through T10."""
 
