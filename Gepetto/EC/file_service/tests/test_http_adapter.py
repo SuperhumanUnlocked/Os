@@ -166,6 +166,10 @@ class TestHTTPAdapter:
                         "max_lines": 1000,
                         "max_bytes": 10485760,
                         "allow_full_file": False
+                    },
+                    "confirmation": {
+                        "read": "auto",
+                        "write": "always"
                     }
                 },
                 "gepetto_router": {

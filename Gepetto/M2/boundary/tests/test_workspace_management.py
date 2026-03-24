@@ -85,8 +85,14 @@ def create_test_service():
     # clients.yaml
     clients_config = {
         'clients': {
-            'test_client': {'type': 'local_remote'},
-            'admin': {'type': 'admin'}
+            'test_client': {
+                'type': 'local_remote',
+                'confirmation': {'read': 'auto', 'write': 'always'}
+            },
+            'admin': {
+                'type': 'admin',
+                'confirmation': {'read': 'auto', 'write': 'auto'}
+            }
         }
     }
     

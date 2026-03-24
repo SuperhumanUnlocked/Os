@@ -803,35 +803,45 @@ class AccessService:
         
         client_type = client['type']
         
-        # 2) Session gate (external clients + all read operations AND list)
-        #    BUT: skip entirely if read_auto_approve is set (WP 3.3b session-gate bypass)
-        if action in ("read_preview", "read_tail", "read_range", "list", "tree", "search_content", "read") and client_type == "external" and not self._get_read_auto_approve(client_id):
-            current_revision = self.session_store.get_current_root_revision()
-            session_id = self.session_manager.check_session(client_id, current_revision)
-            if not session_id:
-                # Create/update session REQUEST (not active session!)
-                # Session will be created only after admin approval
-                req = self.session_request_store.upsert(
-                    client_id=client_id,
-                    source_ip="unknown",  # TODO: Pass from adapter context
-                    scopes=["read"],
-                    reason="MCP read operation"
-                )
+        # 2) Read gate (ALL client types — INV-4 Unified Client Model)
+        #    read_auto_approve=True  → skip gate entirely
+        #    read_auto_approve=False → external: session workflow, local/admin: denied
+        if action in ("read_preview", "read_tail", "read_range", "list", "tree", "search_content", "read") and not self._get_read_auto_approve(client_id):
+            if client_type == "external":
+                # External: session gate — create request, wait for approval
+                current_revision = self.session_store.get_current_root_revision()
+                session_id = self.session_manager.check_session(client_id, current_revision)
+                if not session_id:
+                    req = self.session_request_store.upsert(
+                        client_id=client_id,
+                        source_ip="unknown",  # TODO: Pass from adapter context
+                        scopes=["read"],
+                        reason="MCP read operation"
+                    )
+                    return AccessDecision(
+                        status="session_required",
+                        client_id=client_id,
+                        client_type=client_type,
+                        action=action,
+                        path=path,
+                        reason="no_active_session_pending_approval",
+                        meta={
+                            "request_created": True,
+                            "requested_at": req.requested_at.isoformat()
+                        }
+                    )
+                # Refresh session activity
+                self.session_manager.refresh_session(client_id)
+            else:
+                # Local/admin: read not auto-approved → denied
                 return AccessDecision(
-                    status="session_required",
+                    status="denied",
                     client_id=client_id,
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="no_active_session_pending_approval",
-                    meta={
-                        "request_created": True,
-                        "requested_at": req.requested_at.isoformat()
-                    }
+                    reason="read_not_auto_approved"
                 )
-            
-            # Refresh session activity
-            self.session_manager.refresh_session(client_id)
         
         # 3) Policy evaluation (ALL actions; deny is terminal)
         policy_decision = self.policy_engine.evaluate(client_id, action, path)

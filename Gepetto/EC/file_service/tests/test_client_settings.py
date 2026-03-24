@@ -825,18 +825,48 @@ class TestReadAutoApproveBypass:
         decision = svc.check_access("ext_client", "list", ".")
         assert decision.status == "session_required"
 
-    def test_local_unaffected_by_read_auto(self, svc):
-        """local_remote clients never hit session gate regardless of setting."""
+    def test_local_read_auto_true_allows(self, svc):
+        """local_remote with read_auto_approve=True → reads allowed."""
         decision = svc.check_access("auto_client", "read_preview", "test.txt")
         assert decision.status == "allow"
 
-    def test_runtime_toggle_read_auto(self, svc):
-        """Toggling read_auto_approve at runtime affects next read."""
-        # Start: ext_client read_auto=True → allow
+    def test_local_read_auto_false_denies(self, svc):
+        """local_remote with read_auto_approve=False → reads denied (INV-4)."""
+        svc.update_client_settings("auto_client", read_auto_approve=False)
+        decision = svc.check_access("auto_client", "read_preview", "test.txt")
+        assert decision.status == "denied"
+        assert decision.reason == "read_not_auto_approved"
+
+    def test_local_list_auto_false_denies(self, svc):
+        """local_remote with read_auto=False → list denied."""
+        svc.update_client_settings("confirm_client", read_auto_approve=False)
+        decision = svc.check_access("confirm_client", "list", ".")
+        assert decision.status == "denied"
+        assert decision.reason == "read_not_auto_approved"
+
+    def test_local_tree_auto_false_denies(self, svc):
+        svc.update_client_settings("auto_client", read_auto_approve=False)
+        decision = svc.check_access("auto_client", "tree", ".")
+        assert decision.status == "denied"
+
+    def test_local_write_unaffected_by_read_setting(self, svc):
+        """Turning off read_auto does NOT affect write operations."""
+        svc.update_client_settings("auto_client", read_auto_approve=False)
+        decision = svc.check_access("auto_client", "write", "test.txt")
+        assert decision.status == "allow"  # write_auto is still True for auto_client
+
+    def test_runtime_toggle_read_auto_external(self, svc):
+        """Toggling read_auto_approve at runtime affects next read (external)."""
         assert svc.check_access("ext_client", "read_preview", "test.txt").status == "allow"
-        # Toggle off
         svc.update_client_settings("ext_client", read_auto_approve=False)
         assert svc.check_access("ext_client", "read_preview", "test.txt").status == "session_required"
-        # Toggle back on
         svc.update_client_settings("ext_client", read_auto_approve=True)
         assert svc.check_access("ext_client", "read_preview", "test.txt").status == "allow"
+
+    def test_runtime_toggle_read_auto_local(self, svc):
+        """Toggling read_auto_approve at runtime affects next read (local)."""
+        assert svc.check_access("auto_client", "read_preview", "test.txt").status == "allow"
+        svc.update_client_settings("auto_client", read_auto_approve=False)
+        assert svc.check_access("auto_client", "read_preview", "test.txt").status == "denied"
+        svc.update_client_settings("auto_client", read_auto_approve=True)
+        assert svc.check_access("auto_client", "read_preview", "test.txt").status == "allow"
