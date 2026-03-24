@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.35.1  
-**Date:** 2026-03-23  
+**Version:** v1.36.0  
+**Date:** 2026-03-24  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -376,14 +376,14 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** WP 3.3b — Worker Write Access (Concept APPROVED v0.5, Triangle unanimous)  
-**Next:** AP-0 Branch → AP-1..AP-8 Implementation  
+**Current Phase:** WP 3.3b COMPLETE — Worker Write Access  
+**Next:** Merge + Tag v3.3b.0, then Backlog triage  
 **Previous:** 3.4x + Step 5b (v3.4.1, 909 tests)  
 **Concept:** `workspace/WP_3.3b_Worker_Write_Access.md` (v0.5, APPROVED)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `feature/3.3b-worker-write` (AP-0..AP-4 complete, AP-5 next)
+**Branch:** `feature/3.3b-worker-write` (AP-0..AP-8 complete, merge pending)
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
@@ -391,18 +391,19 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests) → 3.4x (S0-Based Routing) → Step 5b (max_tokens UI + WAL fix). WP 3.3bx2 (Toolshop) DISSOLVED.
 
-**Active:** WP 3.3b (Worker Write Access). Concept v0.5 APPROVED. Unified Client Approval Model (AD-3.15). Auto-approve via SQLite client_settings DB. Blocking poll for pending writes. Write-ops counter (max 10). Governance Panel client management UI. 9 APs.
+**Completed:** WP 3.3b (Worker Write Access). Concept v0.5 APPROVED. Unified Client Approval Model (AD-3.15). Auto-approve via SQLite client_settings DB. Blocking poll for pending writes (AD-3.17). Write-ops counter (AD-3.16, max 10). Governance Panel client approval UI. MCP adapter dual-path write. Unified read gate (INV-4). Worker instructions updated for write access. 1000 tests.
 
-**MCP Tools (11 total, unchanged):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
+**MCP Tools (11 total):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
 **HTTP Endpoints (11 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`, `/access_edit`, `/access_delete`
 
-**Test baseline:** 909 passed.
+**Test baseline:** 1000 passed.
 
 ### Last Completed (recent 5 — full history in Phase3_Strategic_Plan.md)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| 3.3b | 2026-03-24 | Worker Write Access. 11 tools (4 write), client_settings DB (AD-3.15), dual-path HTTP+MCP, S5 blocking poll (AD-3.17), write-ops counter (AD-3.16), Governance Panel client UI, unified read gate (INV-4). 1000 tests. |
 | Step 5b | 2026-03-23 | max_tokens UI dropdown (worker-only), loading spinner differentiation (Worker vs Chat), auto-clear removed. SQLite WAL cross-process fix: per-request RegistryStore (Triangle reviewed). Timeout fixes: M2→S2 30→180s, S5 LLM 120→600s, M2→S5 180→900s. S0 data fix: Phi4+GPT-OSS-20B+Llama8B tools→false. |
 | 3.4x | 2026-03-23 | S0-Based Routing (pre-commit). S0 capabilities.tools drives M² routing. MK → governance overlay (worker_governance.yaml). profile_key eliminated. Fail-closed. max_tokens 2048→4096. execution_profiles.yaml rekeyed to model_id. 16 files, 909 tests. |
 | 3.4 | 2026-03-22 | S0 Service Registry. SQLite DB + shared library = Single Source of Truth. 18 models, 22 instances. S2+M² read from DB. Admin CLI. Agent Spec generation. 350 new tests (907 total). E2E verified. |
@@ -434,5 +435,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | REF-3: RegistryStore Context Manager | Low | Add `__enter__/__exit__` to RegistryStore for `with` syntax. Currently per-request try/finally in M2. Context Manager is cleaner when multi-device readers arrive (Epoptis, WP 3.9). |
 | REF-4: profile_key → model_id field rename in S5 | Low | `forward_to_s5()` param and S5 `/run` schema still use `profile_key` — value is already `model_id`. Full field rename = S5 schema change = separate WP. Deferred since WP 3.4x. |
 | Worker Instructions: partial filename heuristic | Low | Workers give up when exact filename not found instead of using access_search_content. Add heuristic: "If file not found, search with partial name." Discovered with Qwen3-14B in WP 3.3bx1. |
+| Client Bereinigung (clients.yaml) | Medium | chatgpt_desktop = toter Code. gepetto_router/ui/admin prüfen ob benötigt. Separate WP. |
+| UI Tab-Switch State Persistence | Medium | Tab-Wechsel verliert Worker-Execution-State + max_tokens Auswahl. DOM wird zerstört statt gecacht. |
+| Local Client Read-Approval-Workflow | Low | read_auto_approve=false für local clients → denied (kein Approval-Workflow). Braucht per-Request Read-Approval analog zu ConfirmationHub. |
+| Approval Request PopUp/Notification | Medium | Akustischer/visueller Hinweis bei neuen Pending Requests für schnelleres Approve (45s Poll-Timeout). |
 | N1 CORDIS Rebuild | Low | Future. Dialectical knowledge base. |
 | M² Budget/Redaction/HMAC | Low | When external API providers arrive. |

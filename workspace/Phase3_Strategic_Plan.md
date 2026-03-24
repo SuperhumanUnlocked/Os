@@ -97,7 +97,7 @@ Epoptis stays pure Observer. S0 is EC Infrastructure (Target Architecture §10: 
 
 ### Active
 
-No active WP. Next: WP 3.4x.
+No active WP. WP 3.3b complete (v3.3b.0, 1000 tests). Next: Backlog triage.
 
 ### Planned — Next
 
@@ -105,7 +105,7 @@ No active WP. Next: WP 3.4x.
 |----|-------|---------|-------------|
 | ~~3.3bx2~~ | ~~Toolshop Harmonisierung~~ | **DISSOLVED** (Triangle Review 2026-03-22). Scope absorbed into 3.3b AP-0. Reason: actual duplication narrow (descriptions only), adapter logic per-protocol, S0 for tools rejected. | — |
 | **3.4x** | **S0-Based Routing Weiche** | Triangle Review unanimous (Option C, 2026-03-22): S0 `capabilities.tools` drives routing (not MK). MK `worker_models.yaml` → `worker_governance.yaml` (governance overlay only, no model list). Chat path bypasses MK entirely. Bugfix `forward_to_s2` payload committed separately (909 tests). | 3.4 done ✅ |
-| **3.3b** | **Worker Write Access** | Enable write tools (edit, delete). AP-0: Tool Constants Extraction (from dissolved 3.3bx2). Confirmation flow via ConfirmationHub. HTTP endpoints for edit/delete. Tool permissions in MK. | 3.4x done |
+| **3.3b** | **Worker Write Access** | **COMPLETE** (2026-03-24, v3.3b.0, 1000 tests). 11 tools (4 write), client_settings DB (AD-3.15), dual-path HTTP+MCP endpoints, S5 blocking poll (AD-3.17), write-ops counter (AD-3.16, max 10), Governance Panel client approval UI, unified read gate (INV-4), worker instructions updated. 2 chats, 8+2 APs. | 3.4x done ✅ |
 
 **Sequence note:** WP 3.3 moved before WP 3.2 — build the Worker first, then fill bootstrap slots. Avoids YAGNI.
 
