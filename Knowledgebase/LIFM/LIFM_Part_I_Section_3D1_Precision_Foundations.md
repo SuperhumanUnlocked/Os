@@ -6,10 +6,6 @@
 > **Version:** v1.0
 > **File:** `LIFM_Part_I_Section_3D1_Precision_Foundations.md`
 >
-> **Changelog:**
-> - v0.1 – Initial content (Claude), incorporating ChatGPT technical review (Three Precision Surfaces, Outlier mechanics, Weight-only vs. W+A distinction, Calibration as hidden quality factor, Prefill/Decode separation, softened format rankings, MoE router/expert differentiation, Decision Protocol), Gemini insight (NVFP4 as hardware-native first-class citizen, reframed as mechanism not timestamp), and User directive (Mechanism Over Snapshot principle, anti-conserve throughout).
-> - v0.2 – Post-review fixes: Added "Error Locality vs Error Diffusion" conceptual lens (ChatGPT). FP8 E4M3/E5M2 engine mixing clarification (ChatGPT). Imatrix explanation for GGUF calibration (Gemini). Reinforced Three Precision Surfaces in Section Closing (ChatGPT).
-> - v1.0 – Full retrofit: Renumbered 1D → 3D.1/3D.2 per Master Structure v1.0. Split into two files along learning boundary (Foundations / Practice). All cross-references updated. QAT status upgraded from "emerging" to "maturing." Ultra-low-bit section refined (AQLM, HQQ, QuIP# acknowledged as research-grade). Apple Silicon updated (MLX native formats, MX-compliant naming). Kernel fusion ⏳ tags resolved. torch_dtype caveat added. RTX 50-series added to GPU map. Failure Modes per Surface table added. Silent degradation warning added to Step-Down Protocol. Outlier-first diagnostic rule added. Engine dependency caveat added to Spark Spotlight. All ⏳ Verify tags resolved or replaced with current information.
 
 ---
 
@@ -42,7 +38,7 @@ The governing causal question for every subsection below:
 
 > ⚠️ **Read this before the subsections. It is the foundational lens for the entire Axis D.**
 
-When someone says "I'm running Llama 70B at Q4," they're describing **one** of three independent precision surfaces. The other two – how attention states are cached and how the actual matrix math is computed – are controlled by the engine and hardware, not by the model file. Understanding all three is the difference between informed precision management and accidental capability destruction.
+When someone says "I'm running Llama 70B at Q4," they're describing **one** of three independent precision surfaces. ("Q4" is shorthand for 4-bit quantization — the "Q" stands for quantized, the number is the bit-width. Q8, Q6, Q5, Q4, Q3, Q2 are all in use, with lower numbers meaning more compression and more quality risk. The naming convention and what these levels mean in practice is explained in the Precision Ladder below and in detail in 3D.2.1.) The other two – how attention states are cached and how the actual matrix math is computed – are controlled by the engine and hardware, not by the model file. Understanding all three is the difference between informed precision management and accidental capability destruction.
 
 | Surface | What It Is | What It Controls | Who Sets It |
 |---------|-----------|-----------------|-------------|
@@ -85,10 +81,13 @@ Every model weight is a number. The precision format determines how many bits re
 | **FP32** | 32 | 2.0× | Full IEEE 754 float. Used for training accumulation, never for inference weights. Running inference at FP32 wastes VRAM with zero quality benefit over BF16. |
 | **BF16** | 16 | 1.0× (baseline) | Brain Float 16. The native training format for most modern models. This is the quality ceiling – inference at BF16 reproduces the trained model with no precision loss. |
 | **FP16** | 16 | 1.0× | IEEE half-precision. Narrower exponent range than BF16 (5 bits vs. 8), higher mantissa precision (10 bits vs. 7). In practice, BF16 and FP16 are both "full precision" for the operator – differences exist but are rarely the cause of noticeable quality drift compared to 8-bit or 4-bit quantization. |
-| **FP8 (E4M3)** | 8 | 0.5× | 8-bit float with 4-bit exponent and 3-bit mantissa. Hardware-accelerated on Hopper and Blackwell Tensor Cores. The standard FP8 format for inference weights and activations. The exponent provides dynamic range that adapts to different weight magnitudes. |
+| **FP8 (E4M3)** | 8 | 0.5× | 8-bit float with 4-bit exponent and 3-bit mantissa (significand). Hardware-accelerated on Hopper and Blackwell Tensor Cores. The standard FP8 format for inference weights and activations. The exponent provides dynamic range that adapts to different weight magnitudes. |
+
+> **Reading the format names:** Floating-point formats are named by their bit allocation: **E** = exponent bits (controls the *range* — how large or small a number can be), **M** = mantissa bits (controls the *precision* — how finely the value is represented within that range). "E4M3" means 4 exponent bits and 3 mantissa bits. More exponent → wider range but coarser values. More mantissa → finer values but narrower range. The mantissa (also called significand) is the fractional part of the number — think of it as the number of significant digits. At 3 mantissa bits, you get roughly 1 decimal digit of precision; at 7 mantissa bits (BF16), roughly 2 digits; at 10 bits (FP16), roughly 3 digits.
 | **FP8 (E5M2)** | 8 | 0.5× | 8-bit float with 5-bit exponent and 2-bit mantissa. Wider dynamic range, lower mantissa precision. Primarily used for gradient computation during training, less common for inference weights. |
 | **INT8** | 8 | 0.5× | 8-bit integer. Fixed-range quantization. Older standard, largely superseded by FP8 on hardware that supports it. Still relevant on Ampere and older GPUs without native FP8 Tensor Cores. |
-| **FP4 / NVFP4** | 4 | 0.25× | 4-bit floating point. Hardware-accelerated on Blackwell Tensor Cores (NVFP4). The floating-point exponent provides inherent dynamic range – critical for handling outlier weights without catastrophic clipping. Fundamentally different from integer 4-bit. |
+| **FP4 / NVFP4** | 4 | 0.25× | 4-bit floating point. NVFP4 is NVIDIA's proprietary variant, hardware-accelerated on Blackwell Tensor Cores. The floating-point exponent provides inherent dynamic range – critical for handling outlier weights without catastrophic clipping. Fundamentally different from integer 4-bit. |
+| **MXFP4** | 4 | 0.25× | 4-bit floating point using the OCP Microscaling (MX) standard — an open industry specification (not NVIDIA-proprietary). Uses shared scaling factors per block of values to maximize dynamic range at minimal bit-width. Supported by MLX on Apple Silicon and increasingly by cross-platform inference stacks. NVFP4 and MXFP4 are both 4-bit float, but use different scaling and grouping mechanisms — they are not interchangeable. |
 | **INT4** | 4 | 0.25× | 4-bit integer. Software-quantized (used by GPTQ, AWQ, GGUF Q4 variants). Weights stored in INT4, typically dequantized to FP16/BF16 before computation. Quality depends heavily on the quantization method, calibration data, and outlier handling. |
 | **INT3 / INT2** | 3 / 2 | 0.19× / 0.125× | Extreme compression. For naive quantization methods, signal collapse is nearly universal. Advanced techniques (AQLM, HQQ, QuIP#) can make 2–3-bit usable for some models and tasks, but these remain research-grade and are not mainstream for general-purpose deployment. (Rule-of-thumb) |
 
@@ -96,10 +95,11 @@ Engines may internally mix FP8 formats – for example, E4M3 for weights and E5M
 
 **The critical distinction at 4-bit: FP4 vs. INT4.** Both use 4 bits per weight, but they are not equivalent:
 
-- **Hardware-native FP4 (NVFP4 on Blackwell):** The Tensor Cores compute directly in this format. No dequantization step. The floating-point exponent gives each weight dynamic range, meaning outlier values are represented with proportionally less relative error than in integer formats.
+- **Hardware-native NVFP4 (Blackwell):** NVIDIA's proprietary 4-bit float format. The Tensor Cores compute directly in this format. No dequantization step. The floating-point exponent gives each weight dynamic range, meaning outlier values are represented with proportionally less relative error than in integer formats.
+- **MXFP4 (OCP Microscaling):** An open industry standard for 4-bit float. Uses shared micro-scaling factors per block of values. Supported by MLX on Apple Silicon and by cross-platform inference stacks. Both NVFP4 and MXFP4 are 4-bit float, but they use different block sizes, scaling mechanisms, and hardware paths — a model quantized for one is not directly usable with the other.
 - **Software INT4 (GPTQ, AWQ, GGUF Q4):** Weights are stored in INT4, then dequantized to a higher-precision format (FP16 or BF16) before the matrix multiplication happens. The integer format has fixed range – all values share the same scale factor per group. Outliers either get clipped or require additional mechanisms (scaling, grouping, mixed precision) to preserve them.
 
-"Q4" is a family label, not a physics constant. Two models both described as "4-bit" can have fundamentally different quality profiles depending on whether they use floating-point or integer representation, how outliers are handled, and whether the compute path is hardware-native or software-emulated. (Rule-of-thumb)
+"Q4" is a family label, not a physics constant. Two models both described as "4-bit" can have fundamentally different quality profiles depending on whether they use floating-point or integer representation (NVFP4, MXFP4, or INT4), how outliers are handled, and whether the compute path is hardware-native or software-emulated. (Rule-of-thumb)
 
 ### The Signal Decay Curve
 
