@@ -67,11 +67,11 @@ At that point, it transitions from documentation to infrastructure.
 
 | # | Daily Driver | Why It Matters Daily | Section |
 |---|-------------|---------------------|---------|
-| 1 | VRAM vs. Model Size vs. Quantization | "Can I even run this?" | 2.1, 2.2, 3D.1, 3D.4 |
+| 1 | VRAM vs. Model Size vs. Quantization | "Can I even run this?" | 2.1, 2.2, 3D.1.1, 3D.2.1 |
 | 2 | Dense vs. MoE Trade-offs | Predictability vs. efficiency | 3A.1.1 |
 | 3 | Context Length vs. KV Cache vs. VRAM | "Why did it just crash at turn 15?" | 3A.2.1, 3A.2.2, 7A.2 |
 | 4 | Training Profile (Instruct/Reasoning/Tool-Use) | "Why does it refuse / ramble / fail to call tools?" | 3B.1.1–3B.2.2 |
-| 5 | Quantization Impact on Intelligence | "Did I save VRAM or lobotomize my model?" | 3D.1 |
+| 5 | Quantization Impact on Intelligence | "Did I save VRAM or lobotomize my model?" | 3D.1.1 |
 | 6 | Engine Choice & Format Compatibility | "Why won't it load / why is it slow?" | 6.1, 6.2 |
 | 7 | Orchestration & Workflow Design | "How do I chain tools, steps, and models into a working system?" | 11A.1, 11A.2 |
 | 8 | Memory & Retrieval | "Why doesn't it remember yesterday? Why did it retrieve garbage?" | 11B.1, 11B.2 |
@@ -160,12 +160,14 @@ At that point, it transitions from documentation to infrastructure.
 
 > **Three Precision Surfaces:** Weight Precision (stored parameters), KV-Cache Precision (cached attention states), Compute Precision (matrix math bit-width). "The model is Q4" describes only one of three.
 
-- 3D.1 🔴 Precision Levels & Signal Decay
-- 3D.2 🟡 Native Training Precision
-- 3D.3 🟡 Hardware-Accelerated Precision
-- 3D.4 🟡 Quantization Formats
-- 3D.5 🟡 Precision Impact on Speed
-- 3D.6 🟡 Precision Impact on Stability
+- 3D.1 — Precision Foundations
+  - 3D.1.1 🔴 Precision Levels & Signal Decay (BF16→FP8→FP4/NVFP4/MXFP4→INT4, Capability Cliff, outlier mechanics)
+  - 3D.1.2 🟡 Native Training Precision (BF16 ceiling, QAT with Gemma 3 as first official QAT product line)
+  - 3D.1.3 🟡 Hardware-Accelerated Precision (Native vs. Emulated, GPU Generation Map, DGX Spark Spotlight)
+- 3D.2 — Precision in Practice
+  - 3D.2.1 🟡 Quantization Formats (AWQ, GGUF K-Quants, EXL2/EXL3, GPTQ legacy, Native FP8/NVFP4, MXFP4/MXFP8)
+  - 3D.2.2 🟡 Precision Impact on Speed (Prefill vs. Decode, KV-Cache Quantization as new frontier)
+  - 3D.2.3 🟡 Precision Impact on Stability (Error Diffusion, MoE Router, Reasoning Chain Degradation)
 
 #### 4. Model Capabilities – "What Does It Actually Deliver?"
 
