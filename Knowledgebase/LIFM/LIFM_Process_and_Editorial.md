@@ -186,7 +186,7 @@ Content is developed across Claude (primary author, integration, structure, synt
 | 3C.1 – Core Specializations | v1.0 | Retrofitted 2026-03-26 → `LIFM_Part_I_Section_3C1_Core_Specializations.md` |
 | 3C.2 – Extended Specializations & Decision Framework | v1.0 | Retrofitted 2026-03-26 → `LIFM_Part_I_Section_3C2_Extended_Specializations.md` |
 | 3D.1 – Precision Foundations | v1.0 | Retrofitted 2026-03-26 → `LIFM_Part_I_Section_3D1_Precision_Foundations.md` |
-| 3D.2 – Precision in Practice | — | Next: Rewrite from old 1D content (3D.4–3D.6 + Section Closing) |
+| 3D.2 – Precision in Practice | v1.0 | Retrofitted 2026-03-26 → `LIFM_Part_I_Section_3D2_Precision_in_Practice.md` |
 
 ---
 
