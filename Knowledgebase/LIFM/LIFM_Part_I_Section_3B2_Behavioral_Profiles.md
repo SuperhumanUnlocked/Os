@@ -104,7 +104,7 @@ Test-Time Compute scaling is not a separate training paradigm — it uses the sa
 
 ## 3B.2.2 🔴 Tool-Use-Tuned (Capability Layer)
 
-> **Scope:** What makes a model capable of reliable tool use, how tool-use training has evolved, and what to look for when selecting a model for tool-calling workflows. Does NOT cover API configuration or runtime setup (that's Section 8). Does NOT cover multi-step agent planning as a training target (that's 3C.3).
+> **Scope:** What makes a model capable of reliable tool use, how tool-use training has evolved, and what to look for when selecting a model for tool-calling workflows. Does NOT cover API configuration or runtime setup (that's Section 8). Does NOT cover multi-step agent planning as a training target (that's 3C.1.3).
 
 ### The Structural Shift: Absorption into Instruct
 

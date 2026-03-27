@@ -1,6 +1,7 @@
 # LIFM Research Brief Template
-**Version:** 1.1
+**Version:** 1.2
 **Created:** 2026-02-09
+**Updated:** 2026-03-26
 **Purpose:** Standardized format for all LIFM section research (Step 3 of the Authoring Workflow)
 
 ---
@@ -10,7 +11,11 @@
 1. **Claude** fills this template out for each new or retrofit section (Step 3)
 2. **Gepetto** takes the completed brief to Perplexity / Gemini / other research tools (Step 4)
 3. **Together** we do the alignment check (Step 4a) against the brief's scope
-4. **Claude** does targeted follow-up research to fill gaps (Step 5)
+4. **Claude** synthesizes research results, identifies contradictions and gaps. If unresolved items remain → formulates a **delta brief** (Step 5)
+5. **Gepetto** takes the delta brief to Perplexity / Gemini for targeted follow-up (Step 5a)
+6. **Together** final research alignment — all items resolved or explicitly marked unverifiable (Step 5b)
+
+> **Why Claude doesn't do web research directly:** Claude's web search consumes significant context tokens better reserved for productive writing (Steps 7–12). External research tools (Perplexity, Gemini) are more efficient for fact-finding. Claude's strength is synthesis, contradiction detection, and brief formulation — not raw research.
 
 ---
 
@@ -124,9 +129,9 @@ Use this when research results come back:
 
 ### Cross-Source Alignment
 - [ ] Where do sources **agree**? → High-confidence facts
-- [ ] Where do sources **contradict**? → Must resolve in Step 5
-- [ ] Where does only **one source** cover a topic? → Verify independently in Step 5
-- [ ] What's **missing** from all sources? → Add to Step 5 research list
+- [ ] Where do sources **contradict**? → Must resolve via delta brief (Step 5)
+- [ ] Where does only **one source** cover a topic? → Add to delta brief for independent verification
+- [ ] What's **missing** from all sources? → Add to delta brief
 
 ### Scope Decisions
 - [ ] Any content that belongs in a different LIFM section? → Note where, exclude here
@@ -146,3 +151,6 @@ Use this when research results come back:
 | 2026-02-09 | Section 1 | Evidence requirements must be stated upfront in the brief – without them, research outputs are unfalsifiable summaries |
 | 2026-02-09 | Section 1 | Gemini is unsuitable for primary definitions but effective for aggressive breadth-research when followed by a hard verification filter. Use as raw material supplier, not as author. |
 | 2026-02-09 | Section 1 | When external research resolves or classifies items, mark status explicitly (Confirmed / Confirmed-Out-of-Scope / Unconfirmed-Leak / Experimental-Future-Horizon). No silent resolution. |
+| 2026-03-26 | Section 3C | Claude web search burns too many context tokens for raw fact-finding. Better pattern: Claude synthesizes + formulates delta brief → Gepetto researches with external tools. Reserves Claude's context budget for productive writing. |
+| 2026-03-26 | Section 3C | Gemini's DeepSeek V4 "confirmed" claims from Feb 2026 match earlier Lessons Learned pattern — Gemini asserts detailed specs for models that may be pre-release or speculative. Always cross-verify Gemini-only model claims. |
+| 2026-03-26 | Section 3C | ChatGPT structural review (pre-research) identified four blind spots the Research Brief missed entirely: capability surfaces vs categories, specialization tax operationalization, synthetic data shift, failure-mode selection lens. External review BEFORE research catches framing errors that research alone cannot fix. |
