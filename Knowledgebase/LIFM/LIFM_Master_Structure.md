@@ -52,8 +52,8 @@ At that point, it transitions from documentation to infrastructure.
 > - ~273 GB/s Memory Bandwidth (main performance bottleneck)
 > - FP4/FP8 hardware-accelerated via 5th-gen Tensor Cores, up to 1 PFLOP FP4 sparse
 > - 20 ARM cores (10× Cortex-X925 + 10× Cortex-A725)
-> - 4 TB NVMe SSD, ~210W TDP
-> - Dual-Spark clustering via 200 Gb/s Ethernet (up to 405B parameters)
+> - 4 TB NVMe SSD (Samsung PM9E1, PCIe 5.0), ~140W SoC TDP / ~195W system
+> - Multi-Spark clustering via 200 Gb/s RoCE v2 (up to 4 nodes / 700B parameters)
 > - DGX OS with full NVIDIA AI software stack
 >
 > All content is written primarily for this platform.
@@ -100,11 +100,11 @@ At that point, it transitions from documentation to infrastructure.
 #### 2. Hardware Layer – "The Boundary"
 *What you have defines what you can do. The hardest constraint.*
 
-- 2.1 🔴 VRAM Capacity – The Ultimate Gatekeeper
+- 2.1 🔴 Memory Capacity (Unified) – The Ultimate Gatekeeper
 - 2.2 🔴 Memory Bandwidth – The True Speed Limit
 - 2.3 🟡 Compute Precision Support
 - 2.4 🟡 GPU Architecture Generations
-- 2.5 🟡 Multi-GPU Interconnects
+- 2.5 🔴 Multi-Spark Networking
 - 2.6 🟡 CPU & System RAM – The Overlooked Bottleneck
 - 2.7 ⚪ Storage I/O
 - 2.8 ⚪ Power & Thermal Constraints
