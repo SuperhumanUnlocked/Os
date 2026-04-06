@@ -465,7 +465,7 @@ Each chat ends with a handoff artifact per development lifecycle.
 
 | AP | Title | Content | Repo | Depends | Commit |
 |----|-------|---------|------|---------|--------|
-| **AP-0** | Feature Branches | `feature/wp-3.4.1` in both repos. **Created during concept persist (Step 5), before Chat 1.** | Both | — | — |
+| **AP-0** | Feature Branches | `feature/unified-runtime-agent` in both repos. **Created during concept persist (Step 5), before Chat 1.** | Both | — | — |
 | **AP-1** | AD-3.18 + TA Update | AD-3.18 in Target_Architecture.md. Role formula. Agent taxonomy. | Main | AP-0 | `docs(ta): AD-3.18 device-local agent` |
 | **AP-2** | Agent2 Runtime Endpoints | New `agent/app/api/runtime.py`: exec-script, container-status, ollama start/stop/status/models. All subprocess via `asyncio.to_thread()` (IC-4). `SCRIPTS_DIR` from ENV (IC-8). sudo for start/stop (IC-9). `/ollama/models` distinguishes reachable/unreachable (IC-11). Mount in main.py. | Spark | AP-0 | `feat(agent): unified runtime executor` |
 | **AP-3** | Agent2 Tests | Unit tests for all 6 endpoints (mock subprocess, mock Ollama API). | Spark | AP-2 | `test(agent): runtime endpoint tests` |
