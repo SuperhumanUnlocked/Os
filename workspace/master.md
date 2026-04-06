@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.37.0  
-**Date:** 2026-03-24  
+**Version:** v1.38.0  
+**Date:** 2026-04-06  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -376,13 +376,14 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** Backlog Triage COMPLETE — BacklogMaster.md established  
-**Next:** Pick next WP from BacklogMaster.md (Cluster A or B recommended)  
+**Current Phase:** WP 3.4.1 — Unified Runtime Management (Concept APPROVED, execution pending)  
+**Concept:** `workspace/WP_3.4.1_Unified_Runtime_Management.md` (v0.5, Triangle Review + Code Review APPROVED)  
+**Next:** Chat 1 — Agent2 Infrastructure (AP-0 to AP-3, Spark repo)  
 **Previous:** WP 3.3b (Worker Write Access, v3.3b.0, 1000 tests)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
-**Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED)  
+**Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED) — AD-3.18 pending (Phase 3.4.1 AP-1)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master`
+**Branch:** `master` (feature/wp-3.4.1 pending)
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
