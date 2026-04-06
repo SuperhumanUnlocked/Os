@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.7.0  
+**Version:** v0.8.0  
 **Date:** 2026-03-24  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -106,8 +106,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-026 | System prompt / bootstrap visible + editable in UI | EC | UI | FEAT | CROSS | M | IDEA | 2026-03-24 |
 | BL-030 | Worker badges appear delayed (~1-2s latency) | EC | UI | BUG | LOCAL | S | INSUFFICIENT | 2026-03-24 |
 | BL-033 | UI effective launch info — still current and useful? | EC | UI | REF | LOCAL | S | IDEA | 2026-03-24 |
-| BL-034 | Ollama start/stop via UI (analogous to vLLM/TRT) | EC | UI | FEAT | CROSS | L | IDEA | 2026-03-24 |
-| BL-035 | Reduce chat windows from two to one per instance | EC | UI | REF | LOCAL | M | IDEA | 2026-03-24 |
 
 ### Cluster C — Governance & Security
 
@@ -128,6 +126,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-020 | Consolidate model caches (two cache dirs) | SPARK | — | OPS | LOCAL | S | INSUFFICIENT | 2026-03-24 |
 | BL-021 | Clean old containers (vLLM 26.01, TRT rc2) | SPARK | — | OPS | LOCAL | S | INSUFFICIENT | 2026-03-24 |
 | BL-039 | Automated LLM container update checks | SPARK | Agent | FEAT | LOCAL | M | IDEA | 2026-03-24 |
+| BL-034 | Unified runtime management: Ollama via Agent + UI consolidation | SPARK | Agent | FEAT | CROSS | L | IDEA | 2026-03-24 |
 
 ### Cluster E — Architecture Evolution (Triangle Review)
 
@@ -457,19 +456,17 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-034 — Ollama start/stop via UI (analogous to vLLM/TRT)
+### BL-034 — Unified runtime management: Ollama via Agent + UI consolidation
 
 **Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
 
-- **Goal:** UI-managed Ollama lifecycle. Different model than containers (always-on).
-
----
-
-### BL-035 — Reduce chat windows from two to one per instance
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
-
-- **Goal:** Simplify UI. Preparation for Multi-Device (BL-036). Should be done before BL-036.
+- **Problem:** Ollama runs on Spark but is treated differently from vLLM/TRT: always-on system service, no Agent start/stop API, separate chat window in UI. This creates a false separation — all runtimes run on the same device.
+- **Goal (primary — Spark Agent):** Spark Agent gets start/stop API for Ollama models, making all runtimes (vLLM, TRT, Ollama, potentially SGLang) uniformly manageable through the Agent. S0 Registry tracks Ollama lifecycle status like any other runtime.
+- **Goal (secondary — UI):** With all runtimes under one Agent, the two separate chat windows (Ollama vs Spark runtimes) no longer have a reason to exist. Consolidate to a single chat interface that shows all available models regardless of runtime. Preparation for Multi-Device (BL-036).
+- **Affected Components:** Spark Agent (new Ollama start/stop endpoints), S0 Registry (Ollama status tracking), EC/UI (chat window consolidation, model dropdown unification).
+- **Dependencies:** Should be done before BL-036 (Multi-Device). Related to BL-041 (Router rework).
+- **Why IDEA:** No analysis on Ollama lifecycle management via Agent. Different model than container-based runtimes (system service vs Docker). UI consolidation scope undefined.
+- **Merged from:** BL-034 (Ollama start/stop via UI) + BL-035 (reduce chat windows from two to one).
 
 ---
 
@@ -477,7 +474,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 **Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24 | `PROTECTED`
 
-- **Vision:** Second device with full workflow. Dependencies: BL-002, BL-035. Relates to WP 3.9.
+- **Vision:** Second device with full workflow. Dependencies: BL-002, BL-034. Relates to WP 3.9.
 
 ---
 

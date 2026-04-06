@@ -417,6 +417,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Backlog
 
-**Document:** `Workspace/BacklogMaster.md` (v0.7.0, 43 items, 7 clusters)  
+**Document:** `Workspace/BacklogMaster.md` (v0.8.0, 42 items, 7 clusters)  
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested (e.g., phase planning, backlog triage, WP selection).  
-**Summary:** 9 READY, 11 INSUFFICIENT, 23 IDEA. Clusters A (Refactoring) and B (UI/UX) are most actionable.
+**Summary:** 9 READY, 11 INSUFFICIENT, 22 IDEA. Clusters A (Refactoring) and B (UI/UX) are most actionable.
