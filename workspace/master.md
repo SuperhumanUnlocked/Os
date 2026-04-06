@@ -383,7 +383,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED) — AD-3.18 pending (Phase 3.4.1 AP-1)  
 **Machine:** ASUS ProArt P16  
-**Branch:** `master` (feature/wp-3.4.1 pending)
+**Branch:** `feature/wp-3.4.1` (both repos)
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
