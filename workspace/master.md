@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.38.0  
-**Date:** 2026-04-06  
+**Version:** v1.38.1  
+**Date:** 2026-04-07  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -376,14 +376,17 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** WP 3.4.1 — Unified Runtime Management (Concept APPROVED, execution pending)  
+**Current Phase:** WP 3.4.1 — Unified Runtime Management (Chat 1 complete, Chat 2 next)  
 **Concept:** `workspace/WP_3.4.1_Unified_Runtime_Management.md` (v0.5, Triangle Review + Code Review APPROVED)  
-**Next:** Chat 1 — Agent2 Infrastructure (AP-0 to AP-3, Spark repo)  
+**Next:** Chat 2 — S2 SSH Elimination + M²/S0 Pipeline (AP-4 to AP-10, Main repo)  
+**Handoff:** `workspace/Handoff_WP3.4.1_Chat2.md`  
 **Previous:** WP 3.3b (Worker Write Access, v3.3b.0, 1000 tests)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
-**Architecture:** `workspace/Target_Architecture.md` (v1.0, APPROVED) — AD-3.18 pending (Phase 3.4.1 AP-1)  
+**Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
 **Machine:** ASUS ProArt P16  
 **Branch:** `feature/unified-runtime-agent` (both repos)
+
+**Chat 1 delivered (2026-04-07):** AP-1 (TA §3a), AP-2 (6 runtime endpoints), AP-3 (16 Spark tests). Agent2 deployed + verified on Spark (192.168.50.151:8000). Spark venv consolidated. Pydantic/FastAPI deprecation fixes.
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
@@ -397,7 +400,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **HTTP Endpoints (11 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`, `/access_edit`, `/access_delete`
 
-**Test baseline:** 1000 passed.
+**Test baseline Main:** 1000 passed.  
+**Test baseline Spark:** 16 passed.
 
 ### Last Completed (recent 5 — full history in Phase3_Strategic_Plan.md)
 
