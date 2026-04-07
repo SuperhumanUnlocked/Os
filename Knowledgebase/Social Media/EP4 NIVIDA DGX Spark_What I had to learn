@@ -1,0 +1,459 @@
+# EP:4 NVIDIA DGX Spark: What I Had to Learn Before My LLMs Became Useful
+
+## EP3 Ending (Bridge)
+
+> "The system needs to grow. So does my understanding. So I went back to fundamentals."
+> 
+
+---
+
+## EPISODE 4 — "The Language and The Boundary"
+
+### Theory: LIFM Sections 1 + 2 | Practice: HW Stack — Plan vs. Reality
+
+---
+
+### INTRO
+
+---
+
+### Series Opening *(recurring, every episode)*
+
+> "Intelligence, the final frontier. These are the field reports from Project Gepetto. A continuing mission to explore what emerges between human intuition and machine reasoning — and to boldly build what no single intelligence could create alone."
+> 
+
+---
+
+### Gepetto's Log — Entry Four
+
+> "Log. Entry 4. Mission status: Foundation.
+> 
+> 
+> Data is not understanding. And benchmarks are not knowledge.
+> 
+> The system was running and the models were responding. But I couldn't explain my own decisions.
+> 
+> Many of them were correct. But the liabilities grew beyond my tolerance.
+> 
+> So I had to harden my understanding."
+> 
+
+---
+
+### Bridge: Personal Introduction + Mission Overview
+
+*STAGE: Cut from stylized Log Entry to Gepetto in person, facing camera. Real environment — desk, hardware visible in background. No effects, no overlay. Direct, grounded.*
+
+> "A lot has happened since the last mission."
+> 
+
+*STAGE: Gepetto remains facing camera, personal, direct.*
+
+> "The project moved in several directions at once.
+> 
+> 
+> I went back to fundamentals and built the Local Intelligence Field Manual — starting with the conceptual primitives and the hardware constraints that shape everything on the Spark.
+> 
+> The hardware stack itself had to change — and what was planned and what actually survived were two very different stories."
+> 
+
+*STAGE: Gepetto's image shrinks to picture-in-picture. Before/After footage of Gepetto system appears — old Workbench with chat interface vs. new system with direct file access and new governance. Runtime names (Ollama, vLLM, TensorRT) visible on screen only, not in voiceover.*
+
+> "On the software side, Gepetto evolved from a controlled chatbot to an agentic system — local models with direct file access, a new HTTP adapter layer, and a governance structure rebuilt from scratch.
+> 
+> 
+> The model landscape shifted, runtimes were updated, and the entire system had to become portable."
+> 
+
+*STAGE: Before/After footage disappears. Graphic appears — topic overview "Project Gepetto — Mission 4+ Overview" with "This Mission" highlighted and "On the Radar" dimmed.*
+
+> "This mission covers the first part: the fundamentals I had to learn, and what happened when theory met my hardware."
+> 
+
+*STAGE: Graphic disappears. Gepetto returns to full frame, facing camera.*
+
+> "Let's take it from the beginning."
+> 
+
+*STAGE: Transition to LIFM Introduction.*
+
+**Graphic for this section (to be created in Gemini):**
+
+*Title: "Project Gepetto — Mission 4+ Overview"Style: technical-clean, no icons, no clip-art. Font-based with clear hierarchy. "This Mission" zone highlighted (bright, active). "On the Radar" zone dimmed (greyed out or dashed).*
+
+*This Mission (EP4):*
+
+- *LIFM — What is LIFM?*
+- *Section 1: Conceptual Primitives — "The Language"*
+- *Section 2: Hardware Layer — "The Boundary"*
+- *HW Stack — Plan vs. Reality*
+
+*On the Radar:*
+
+- *LIFM Section 3: Model Layer — "The Blueprint"*
+    - *Axis A: Architecture — "How It Computes"*
+    - *Axis B: Training Paradigm — "How It Was Shaped"*
+    - *Axis C: Specialization — "What It Was Trained On"*
+    - *Axis D: Numeric Precision — "At What Fidelity"*
+- *Update HW Stack (Planning and Surprises)*
+- *Gepetto Moves: Portability, Dependencies, Gateway, Observability, Worker Structure*
+- *UPDATE Spark Models and Runtimes*
+- *Refurbish Target Architecture*
+- *Agentic Depression — Why LLM Agentic Capabilities are not enough*
+- *HTTP Adapter, Governance, Spike Tests for LLM Capabilities*
+- *Extending and Synchronizing Access Toolset*
+- *LLM Bootstrap*
+- *Backlog Liabilities*
+
+---
+
+### LIFM Introduction
+
+*STAGE: Pan to Notion. Gepetto Library page briefly visible, then scroll to LIFM.*
+
+> "The Gepetto Library is where I publish my research — freely accessible, see link in the description. One of its core documents is this:"
+> 
+
+*STAGE: LIFM title page visible. Slow scroll over the "What Is LIFM?" section. Four functions visible on screen.*
+
+> "The Local Intelligence Field Manual — a living technical document focused on local LLM deployment, benchmarking, and infrastructure design.
+> 
+> 
+> Written for and tested on the NVIDIA DGX Spark.
+> 
+> Cognitive framework, methodological reference, public research log, and strategic instrument — all in one structure.
+> 
+> It's not a finished book. It evolves with the project."
+> 
+
+*STAGE: Brief closeup on Master Structure. Then click on Section 1.*
+
+> "And it starts with the basics."
+> 
+
+*STAGE: Click on Section 1: Conceptual Primitives — "The Language"*
+
+---
+
+# Block A — Practical Video Intro
+
+*Inserted between the LIFM Introduction ("And it starts with the basics.") and Section 1.1 ("What Is an LLM?")*
+
+---
+
+*STAGE: Screen recording — NVIDIA Hugging Face page, scrolling through model repository. Hundreds of entries visible, continuous scroll. No rush — let the scale register.*
+
+> "There are over two million models on Hugging Face. The text-generation category alone is already in the hundreds of thousands — LLMs you can download and run locally. And the pace is still accelerating."
+> 
+
+*STAGE: Continue scrolling briefly, then cut to NVIDIA DGX Spark Playbook page for vLLM. Supported model families and support matrix visible.*
+
+> "NVIDIA's Playbooks narrow it down to what's officially supported on the Spark. But even within that list — every family was built differently. Different architecture, different training, different strengths."
+> 
+
+*STAGE: Cut to Gepetto facing camera. Slight grin — self-aware, not bitter.*
+
+> "When I first started, I watched the same videos everyone watches. 'Run this massive model locally.' 'The new whatever-LM is the best.' I believed it — until I started building a system around it.
+> 
+> 
+> The hard part was never running a model. The hard part is knowing which one to run, for which role, on which runtime — and why.
+> 
+> Pick the wrong model for the wrong task, configure it the wrong way — and the hardware doesn't matter. You'll get mediocre results from a machine that could do much better.
+> 
+> That's what this section is for."
+> 
+
+*STAGE: Transition to 1.1 — "What Is an LLM?"*
+
+---
+
+### PART 1: SECTION 1 — Conceptual Primitives: "The Language"
+
+---
+
+**1.1 — What Is an LLM?**
+
+*STAGE: Questions appear on screen, one by one:*
+
+- *"What kind of machine am I actually running?"*
+- *"Why does the same prompt give different outputs?"*
+- *"Why is generation speed fundamentally limited?"*
+- *"What's the difference between the model and the software that runs it?"*
+- *"Why do two models with the same parameter count behave completely differently?"*
+
+*Questions remain briefly, then fade. Gepetto facing camera.*
+
+> "Let's start at the core. What is an LLM actually doing?"
+> 
+
+---
+
+**1.1.1 — The Prediction Machine**
+
+*STAGE: Graphic — simple diagram: a sequence of tokens flowing in, one token coming out. Label: "Next-Token Prediction."*
+
+> "A Large Language Model predicts the next token in a sequence. That is the entire foundation. Every capability you observe — code generation, reasoning, conversation — emerges from that single training objective: given everything that came before, predict what comes next."
+> 
+
+*STAGE: Graphic — Probability Distribution. Horizontal bars: prompt "The capital of France is" → "Paris" 72%, "the" 8%, "a" 5%, "located" 3%. Highlight arrow shows selection. Second pass: same prompt, different token selected.*
+
+> "It doesn't produce a single answer. It produces a probability distribution — a ranked list of how likely each token is to follow. The actual token is then sampled from that distribution.
+> 
+> 
+> That's why the same prompt can produce different outputs. The model didn't change — the sampling rolled differently. And how that sampling is controlled — temperature, top-p, top-k — directly shapes output quality."
+> 
+
+*STAGE: Small overlay: "→ Sampling Parameters: LIFM Section 7B.1"*
+
+---
+
+**1.1.2 — The Architecture**
+
+*STAGE: Gepetto facing camera, brief.*
+
+> "Almost every LLM you'll encounter today is built on the Transformer architecture.
+> 
+
+---
+
+**1.1.3 — One Token at a Time**
+
+*STAGE: Graphic — Autoregressive chain. Tokens appear one by one, left to right. Each one waits for the previous. Below: "Memory Bandwidth = Speed Limit". Side label: "DGX Spark: 273 GB/s".*
+
+> 
+> 
+> 
+> Every token depends on every token before it. Generation is fundamentally sequential — and its speed limit is not compute. It's how fast data moves through memory.
+> On the Spark, that's 273 gigabytes per second. An RTX 4090 moves data four times faster. An RTX 5090 — six times. In raw generation speed, the Spark is not even close.
+> But the 4090 has 24 gigabytes of VRAM. The Spark has 128. With Blackwell and NVFP4, it can run models that don't even load on a consumer GPU.
+> That's the tradeoff. You can run large models — slowly. Or you run smaller models and use the remaining memory for longer context and larger KV cache. Either way, bandwidth decides the speed. Memory decides the options.
+> 
+
+---
+
+**1.1.4 — Model vs. Engine**
+
+*STAGE: Graphic — Two separate boxes. Left: "Model" (static file, grey, a stack of weight tensors). Right: "Inference Engine" (active, colored — three variants: Ollama, vLLM, TensorRT). Arrows from model to each engine. Below each engine: behavioral result from EP1-2.*
+
+- *Ollama: "19 GB, stable"*
+- *vLLM: "110 GB without flag"*
+- *TensorRT: "98% VRAM, OOM"*
+
+> "The model is a static file of weights — it doesn't run on its own. The inference engine is the software that loads it, manages memory, and serves requests. Ollama, vLLM, TensorRT and many more.
+> 
+> 
+> When something is slow or crashes, the cause can be in the model, the engine, or the interaction between them. In the first two episodes, we ran the same model on three engines and got three completely different outcomes. If you don't separate these layers, you start fixing the wrong problem."
+> 
+
+---
+
+**1.1.5 — The Scale Spectrum**
+
+*STAGE: Graphic only — Scale bar from left to right: "SLMs (0.5-4B)" → "Mid-range (7-14B)" → "Large (27-70B)" → "Very Large (100B+)". Example model names visible on the graphic but not read aloud. DGX Spark deployable range highlighted.*
+
+> "Large in Large Language Model is relative. On modern local hardware, the meaningful question is no longer just size — it's whether the model is actually usable on your platform."
+> 
+
+*STAGE: Small overlay: "→ Full scale table with examples: LIFM Section 1.1"*
+
+---
+
+**1.1.6 — Dense vs. Mixture of Experts**
+
+*STAGE: Graphic — Two model diagrams side by side. Left "Dense": all blocks uniformly active, label "All parameters active per token." Right "MoE": same total size, only a few expert blocks light up, rest greyed out, label "Only a fraction active per token — router selects." Below: structural comparison:*
+
+|  | Dense | MoE |
+| --- | --- | --- |
+| Active per token | All | Subset (~10-15%) |
+| VRAM for weights | = total params | = total params (all experts loaded) |
+| Compute per token | Proportional to total | Proportional to active |
+| Speed | Predictable | Faster per token |
+
+> "Every LLM falls into one of two architectural families — and this is the first fork in every model selection decision.
+> 
+> 
+> Dense models activate every parameter for every token. Predictable and stable, but compute scales with the full model size.
+> 
+> Mixture-of-Experts models contain more total parameters but activate only a fraction per token. A router selects which specialized sub-networks handle each token — delivering the speed of a much smaller model at the quality of a larger one.
+> 
+> The critical insight: MoE models still need all parameters in memory. You save compute per token, not storage."
+> 
+
+*STAGE: Graphic updates — adds concrete EP2 data:*
+
+|  | Qwen3-32B (Dense) | Qwen3-30B-A3B (MoE) |
+| --- | --- | --- |
+| Active per token | 32B | 3B |
+| tok/s | 8.0 | 39.5 |
+
+> "In episode two, that wasn't theoretical. Qwen3-32B Dense — eight tokens per second. Qwen3-30B-A3B, an MoE with three billion active — thirty-nine point five. Similar size on paper. Completely different machine in practice."
+> 
+
+*STAGE: Small overlay: "→ Full Dense vs. MoE mechanics: LIFM Section 3A.1"*
+
+---
+
+**1.1 — Common Traps**
+
+*STAGE: Visual shift — darker background or different frame. "Common Traps" title appears. Each trap appears on screen as text while Gepetto reads the core point.*
+
+> "Before we move on — three traps that catch almost everyone."
+> 
+
+*STAGE: Trap 1 appears on screen: "Parameters = Intelligence"*
+
+> "Trap one: parameters equal intelligence. They don't. A well-trained 8 billion parameter model from 2025 can outperform a poorly trained 70 billion model from 2023. Training quality matters as much as size."
+> 
+
+*STAGE: Trap 2 appears: "MoE = Free Quality"*
+
+> "Trap two: MoE means free quality. It doesn't. You save compute per token, not memory. If the model doesn't fit in your VRAM at your chosen precision, the active parameter count is irrelevant."
+> 
+
+*STAGE: Trap 3 appears: "Transformer = The Only Option"*
+
+> "Trap three: Transformers are the only option. For local deployment today — practically yes. But hybrid architectures combining Transformers with State Space Models are deployed and available. They're not mainstream yet, but they're real products."
+> 
+
+*STAGE: Small overlay: "→ Future Horizon: LIFM Section 1, end of chapter"*
+
+"Those are the foundations of what this machine is. Next — what's physically stored inside it."
+
+*STAGE: Transition to 1.2*
+
+---
+
+## 1.2 — Parameters & Weights
+
+*STAGE: Gepetto facing camera, transition from 1.1.*
+
+> "A model file is a collection of numbers — billions of them. That's what '70B' means. Seventy billion numerical values, each one shaped during training.
+> 
+> 
+> How much space they take depends on precision. The same 70 billion parameters at 16-bit need 140 gigabytes. At 4-bit — 35. 
+> 
+> But the file size is the floor, not the ceiling. At runtime, the KV cache grows with every turn of conversation. That's why a model can load fine and still crash ten turns later — the weights didn't grow, the context did."
+> 
+
+*STAGE: Small overlay: "→ Memory budgeting, weight distribution, quantization formats: LIFM Sections 1.2, 2.1, 3D"*
+
+---
+
+## 1.3 — The Transformer Block
+
+*STAGE: Gepetto facing camera, transition from 1.2.*
+
+> "Every LLM you'll run locally is built on the same architecture — the Transformer. A stack of identical blocks, each one doing two things.
+> 
+> 
+> First: attention. Every token looks at every other token and asks — what matters right now? That's what makes these models powerful. It's also what makes them expensive — double the context, quadruple the cost.
+> 
+> Second: the feed-forward network. It holds the majority of the model's parameters — roughly sixty percent. Attention decides what to look at. The FFN decides what it means.
+> 
+> And here's the part that bites you in practice: every token's attention data has to be stored for reuse. That's the KV cache. It grows with every turn, at every layer. That's your 'why did it crash at turn fifteen' answer — the context consumed the remaining memory."
+> 
+
+*STAGE: Small overlay: "→ Attention variants (GQA, MQA), residual connections, quantization error propagation: LIFM Sections 1.3, 3A.1.2, 3D.2.3"*
+
+---
+
+## 1.4 — Tokens, Embeddings & Vocabulary
+
+*STAGE: Gepetto facing camera, transition from 1.3.*
+
+> "Models don't process text. They process tokens — subword fragments that the tokenizer cuts your input into. 'Hello' is one token. A German compound word might be five. A line of code — somewhere in between.
+> 
+> 
+> This matters because the context window is measured in tokens, not words. And different content burns through that budget at very different rates. English prose is efficient — most tokenizers were trained on English-heavy data. Code, German, Chinese — they all consume more tokens for the same meaning.
+> 
+> So a 128K context window is not a fixed amount of content. It's a budget — and the exchange rate depends on what you feed it."
+> 
+
+*STAGE: Small overlay: "→ Embedding mechanics, vocabulary size tradeoffs, tokenizer design: LIFM Sections 1.4, 3A.1.5"*
+
+---
+
+## 1.5 — Training at a Glance
+
+> Every model goes through a multi-stage training pipeline — and each stage leaves a behavioral signature.
+> 
+> 
+> Pre-training gives it language. Fine-tuning teaches it to follow instructions — and locks in the prompt template. Alignment shapes what it prefers to say. And RLVR — the newest stage — rewards verifiable outcomes. Does the code compile? Does the proof hold? That's what made Phi-4 work as our Thinker in episode two — fourteen billion parameters, but trained to reason.
+> 
+> When a model behaves unexpectedly — refuses harmless requests, stops generating early, ignores your format — the cause almost always traces back to one of these stages."
+> 
+
+*STAGE: Graphic — Diagnostic matrix visible, not narrated. Brief pause.*
+
+*STAGE: Small overlay: "→ Full training pipeline, prompt templates, diagnostic matrix: LIFM Sections 1.5, 3B, 7B.2"*
+
+> "One more distinction. Knowledge cutoff is when training data ends — permanent. Context window is what the model sees right now. You can feed it new information, but the model has no pre-existing knowledge beyond its cutoff."
+> 
+
+---
+
+### PART 2: SECTION 2 — Hardware Layer: "The Boundary"
+
+---
+
+*STAGE: Brief pause after Block D. Then cut — Gepetto at desk, Spark visible. Camera shifts from screen to hardware.*
+
+> "Everything we just covered lives inside the model. But every model runs on something physical. And what that physical thing can and cannot do defines everything else.
+> 
+> 
+> This is the DGX Spark. And for Gepetto's local layer, this machine became the boundary."
+> 
+
+*STAGE: Graphic — Inverted constraint hierarchy. Left: consumer GPU box labeled "24 GB VRAM / 1,000+ GB/s bandwidth" with caption "Capacity is the wall." Right: Spark box labeled "128 GB unified / 273 GB/s bandwidth" with caption "Bandwidth is the wall." A visual flip between them.*
+
+> "On a consumer GPU, the first question is usually simple: does the model fit? Twenty-four gigabytes of VRAM is a hard wall.
+> 
+> 
+> On the Spark, that question changes. With 128 gigabytes of unified memory, capacity stops being the first wall. Bandwidth becomes the bottleneck.
+> 
+> Not: does it fit? But: does it run fast enough to stay usable?"
+> 
+
+*STAGE: Graphic — Unified Memory concept. One memory pool with both "CPU" and "GPU" labels pointing into it. Contrast with discrete GPU diagram showing separate "System RAM" and "VRAM" with narrow PCIe bridge between them. Visual: competing consumers — "Python", "Engine Overhead", "Model Weights", "KV Cache" — all drawing from the same pool.*
+
+> "And because this machine uses one shared memory pool for CPU and GPU, every gigabyte is contested. Python processes, runtime overhead, model weights, KV cache — all of it lives in the same space. There's no separate budget. What your orchestration code consumes is memory your model can't use."
+> 
+
+*STAGE: Graphic — NVFP4 precision. A simple precision ladder: BF16 → FP8 → FP4. Each step shows file size reduction for a 70B model (140 GB → 70 GB → 35 GB). FP4 step highlighted with label: "Hardware-accelerated on Blackwell."*
+
+> "This is also where precision becomes a hardware decision, not just a quality tradeoff. On Blackwell, FP4 is not a trick to make models fit — it's part of the architecture's design intent. Hardware-accelerated, calibrated, and on the Spark often the difference between a model that loads and a model that's actually usable."
+> 
+
+*STAGE: Graphic — The Three Spark Laws, appearing one by one:*
+
+- *"Capacity decides what runs."*
+- *"Bandwidth decides how fast it runs."*
+- *"Headroom decides whether it stays usable."*
+
+> "After months of working with this machine, the boundary reduced itself to three rules.
+> 
+> 
+> Capacity decides what runs. Bandwidth decides how fast. And headroom — the memory left over after the model loads — decides whether it stays usable under real load.
+> 
+> That third one is the one that bites you. A model can load, respond to your first prompt, and still crash at turn fifteen because the KV cache consumed the remaining headroom."
+> 
+
+*STAGE: Brief pause. Gepetto facing camera, close-up on the Spark.*
+
+> "The full hardware analysis — comparison tables, thermal behavior, platform notes for consumer GPUs and Apple Silicon — lives in the LIFM.
+> 
+> 
+> But the boundary is set. And once I understood it, the next problem was no longer conceptual. It was physical. The stack around this machine had to change."
+> 
+
+---
+
+OUTRO:
+
+When I started building around these models, one thing became obvious: they don't behave the way you expect them to. The same model, running on a different runtime, can give you completely different results. And without orchestration and memory, even a powerful model just sits there, waiting — and starts to break down after a few prompts. It gets worse when you let them interact with your files.
+To build around that, I had to understand what these models actually are — not on a surface level, but deep enough to build on. There are off-the-shelf solutions that hide all of this from you. They work — until they don't. And when they break, you have no idea why.
+
+That's why the Local Intelligence Field Manual for the DGX Spark exists. That's why this section had to come first.
+But this is where I stop for now. These primitives are the foundation, not the full picture. And yes — if you've worked with LLMs before, most of this probably felt familiar. I thought the same. Until I tried to explain why my system was actually behaving the way it did — and couldn't.
+The LIFM goes much deeper and evolves in parallel with the system I'm building.
+And honestly, the best way to learn this is not by reading. It's by running a model, breaking something, and then understanding why it broke. That's how most of this landed for me.
