@@ -1112,3 +1112,130 @@ class TestDataModelProperties:
             registered_at="ts",
         )
         assert iwm.agent_spec_dict is None
+
+
+# =====================================================================
+# get_instances_by_model_id (IC-2)
+# =====================================================================
+
+class TestGetInstancesByModelId:
+    """Deterministic instance lookup by model_id."""
+
+    def test_returns_matching_instances(self, store):
+        store.add_model(_make_model(model_id="m1", display_name="M1"))
+        store.add_instance(_make_instance("vllm-m1", "m1", runtime="vllm"))
+        store.add_instance(_make_instance("ollama-m1", "m1", runtime="ollama", endpoint=""))
+        result = store.get_instances_by_model_id("m1")
+        assert len(result) == 2
+
+    def test_empty_for_unknown_model(self, store):
+        assert store.get_instances_by_model_id("nonexistent") == []
+
+    def test_running_instance_first(self, store):
+        store.add_model(_make_model(model_id="m1", display_name="M1"))
+        store.add_instance(_make_instance("ollama-m1", "m1", runtime="ollama", endpoint=""))
+        store.add_instance(_make_instance("vllm-m1", "m1", runtime="vllm",
+                                          endpoint="http://localhost:8001"))
+        store.update_status("vllm-m1", "loading")
+        store.update_status("vllm-m1", "running")
+        result = store.get_instances_by_model_id("m1")
+        assert result[0].runtime_profile_id == "vllm-m1"
+        assert result[0].runtime_status == "running"
+
+    def test_runtime_priority_vllm_before_ollama(self, store):
+        store.add_model(_make_model(model_id="m1", display_name="M1"))
+        store.add_instance(_make_instance("ollama-m1", "m1", runtime="ollama", endpoint=""))
+        store.add_instance(_make_instance("vllm-m1", "m1", runtime="vllm"))
+        result = store.get_instances_by_model_id("m1")
+        assert result[0].runtime == "vllm"
+        assert result[1].runtime == "ollama"
+
+    def test_device_filter(self, store):
+        store.add_model(_make_model(model_id="m1", display_name="M1"))
+        store.add_instance(_make_instance("vllm-m1-spark", "m1", runtime="vllm", device="spark"))
+        store.add_instance(_make_instance("vllm-m1-win", "m1", runtime="vllm", device="windows"))
+        result = store.get_instances_by_model_id("m1", device="spark")
+        assert len(result) == 1
+        assert result[0].device == "spark"
+
+    def test_device_none_returns_all(self, store):
+        store.add_model(_make_model(model_id="m1", display_name="M1"))
+        store.add_instance(_make_instance("vllm-m1-spark", "m1", runtime="vllm", device="spark"))
+        store.add_instance(_make_instance("vllm-m1-win", "m1", runtime="vllm", device="windows"))
+        result = store.get_instances_by_model_id("m1", device=None)
+        assert len(result) == 2
+
+    def test_returns_instance_with_model(self, store):
+        store.add_model(_make_model(model_id="m1", display_name="Model One"))
+        store.add_instance(_make_instance("vllm-m1", "m1", runtime="vllm"))
+        result = store.get_instances_by_model_id("m1")
+        assert result[0].display_name == "Model One"
+
+
+# =====================================================================
+# sync_ollama_instances (IC-1, IC-11)
+# =====================================================================
+
+class TestSyncOllamaInstances:
+    """Ollama auto-sync from Agent2 discovery."""
+
+    def test_register_new_model(self, store):
+        result = store.sync_ollama_instances(["qwen2.5:32b"])
+        assert result["registered"] == ["qwen2.5:32b"]
+        assert result["removed"] == []
+        assert result["unchanged"] == 0
+        assert store.get_model("qwen2.5:32b") is not None
+        assert store.get_instance("ollama-qwen2.5:32b") is not None
+
+    def test_register_sets_runtime_ollama(self, store):
+        store.sync_ollama_instances(["llama3:8b"])
+        inst = store.get_instance("ollama-llama3:8b")
+        assert inst.runtime == "ollama"
+        assert inst.device == "spark"
+
+    def test_existing_model_row_reused(self, store):
+        """If model row already exists, don't duplicate."""
+        store.add_model(_make_model(model_id="qwen2.5:32b", display_name="Qwen 2.5 32B"))
+        store.sync_ollama_instances(["qwen2.5:32b"])
+        m = store.get_model("qwen2.5:32b")
+        assert m.display_name == "Qwen 2.5 32B"
+
+    def test_remove_gone_model(self, store):
+        store.sync_ollama_instances(["model-a", "model-b"])
+        assert store.count_instances() == 2
+        result = store.sync_ollama_instances(["model-a"])
+        assert result["removed"] == ["model-b"]
+        assert result["unchanged"] == 1
+        assert store.get_instance("ollama-model-b") is None
+
+    def test_remove_keeps_model_row(self, store):
+        """Orphan strategy: instance deleted, model preserved."""
+        store.sync_ollama_instances(["orphan-test"])
+        store.sync_ollama_instances([])
+        assert store.get_instance("ollama-orphan-test") is None
+        assert store.get_model("orphan-test") is not None
+
+    def test_empty_list_removes_all(self, store):
+        """IC-11: empty list with reachable=true is valid."""
+        store.sync_ollama_instances(["a", "b", "c"])
+        assert store.count_instances() == 3
+        result = store.sync_ollama_instances([])
+        assert len(result["removed"]) == 3
+        assert store.count_instances() == 0
+
+    def test_idempotent(self, store):
+        """IC-1: calling twice with same data is no-op."""
+        store.sync_ollama_instances(["m1", "m2"])
+        result = store.sync_ollama_instances(["m1", "m2"])
+        assert result["registered"] == []
+        assert result["removed"] == []
+        assert result["unchanged"] == 2
+
+    def test_does_not_touch_heavy_instances(self, store):
+        """Sync only affects Ollama instances."""
+        store.add_model(_make_model(model_id="shared", display_name="Shared"))
+        store.add_instance(_make_instance("vllm-shared", "shared", runtime="vllm"))
+        store.add_instance(_make_instance("ollama-shared", "shared", runtime="ollama", endpoint=""))
+        store.sync_ollama_instances([])
+        assert store.get_instance("vllm-shared") is not None
+        assert store.get_instance("ollama-shared") is None

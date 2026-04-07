@@ -657,6 +657,125 @@ class RegistryStore:
         )
         return [_row_to_joined(r) for r in cur.fetchall()]
 
+    def get_instances_by_model_id(
+        self, model_id: str, device: str | None = None
+    ) -> list[InstanceWithModel]:
+        """Return all instances for a model_id, deterministically ordered.
+
+        Selection priority (IC-2):
+          1. Running instances first
+          2. Preferred runtime (vllm > tensorrt > ollama)
+          3. Alphabetical by runtime_profile_id (stable tiebreak)
+
+        Args:
+            model_id: Model identifier (e.g., 'qwen2.5:32b')
+            device: Optional device filter (omit for single-device)
+
+        Returns:
+            Ordered list of InstanceWithModel. Caller picks first.
+        """
+        sql = (
+            _JOIN_SQL
+            + " WHERE ri.model_id = ?"
+        )
+        params: list[str] = [model_id]
+
+        if device is not None:
+            sql += " AND ri.device = ?"
+            params.append(device)
+
+        sql += (
+            " ORDER BY"
+            "  CASE WHEN ri.runtime_status = 'running' THEN 0 ELSE 1 END,"
+            "  CASE ri.runtime"
+            "    WHEN 'vllm' THEN 0"
+            "    WHEN 'tensorrt' THEN 1"
+            "    WHEN 'ollama' THEN 2"
+            "    ELSE 3"
+            "  END,"
+            "  ri.runtime_profile_id"
+        )
+
+        cur = self._conn.execute(sql, params)
+        return [_row_to_joined(r) for r in cur.fetchall()]
+
+    # ==================================================================
+    # OLLAMA AUTO-SYNC (WP 3.4.1, IC-1, IC-11)
+    # ==================================================================
+
+    def sync_ollama_instances(
+        self,
+        discovered_model_ids: list[str],
+        device: str = "spark",
+    ) -> dict:
+        """Sync Ollama runtime instances from Agent2 discovery.
+
+        Best-effort, idempotent (IC-1). Compares discovered models against
+        existing Ollama instances in S0 for the given device.
+
+        - New models: creates model row (if missing) + instance row
+        - Gone models: deletes instance row, keeps model row (orphan strategy)
+        - Empty list with call = valid state, triggers removals (IC-11)
+
+        Args:
+            discovered_model_ids: Model IDs from Agent2 (e.g., ['qwen2.5:32b'])
+            device: Device identifier (default 'spark')
+
+        Returns:
+            {'registered': [...], 'removed': [...], 'unchanged': int}
+        """
+        now = _now_iso()
+        discovered_set = set(discovered_model_ids)
+
+        # Current Ollama instances on this device
+        existing = self._conn.execute(
+            "SELECT runtime_profile_id, model_id FROM runtime_instances "
+            "WHERE runtime = 'ollama' AND device = ?",
+            (device,),
+        ).fetchall()
+        existing_map = {r["model_id"]: r["runtime_profile_id"] for r in existing}
+        existing_set = set(existing_map.keys())
+
+        registered = []
+        removed = []
+
+        # --- Register new models ---
+        for model_id in sorted(discovered_set - existing_set):
+            # Ensure model row exists
+            if self.get_model(model_id) is None:
+                self.add_model(Model(
+                    model_id=model_id,
+                    display_name=model_id,
+                    registered_at=now,
+                ))
+
+            # Create instance
+            profile_id = f"ollama-{model_id}"
+            self.add_instance(RuntimeInstance(
+                runtime_profile_id=profile_id,
+                model_id=model_id,
+                runtime="ollama",
+                device=device,
+                last_updated=now,
+                registered_at=now,
+                capabilities='{"tools": false}',
+                runtime_status="idle",
+            ))
+            registered.append(model_id)
+
+        # --- Remove gone models ---
+        for model_id in sorted(existing_set - discovered_set):
+            profile_id = existing_map[model_id]
+            self.delete_instance(profile_id)
+            removed.append(model_id)
+
+        unchanged = len(existing_set & discovered_set)
+        return {
+            "registered": registered,
+            "removed": removed,
+            "unchanged": unchanged,
+        }
+
     def get_running_heavy_instance(
         self, device: str
     ) -> Optional[InstanceWithModel]:
