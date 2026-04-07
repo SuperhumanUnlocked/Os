@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.38.1  
+**Version:** v1.38.2  
 **Date:** 2026-04-07  
 **Maintainer:** Mirko Kubin
 
@@ -376,10 +376,10 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** WP 3.4.1 — Unified Runtime Management (Chat 1 complete, Chat 2 next)  
+**Current Phase:** WP 3.4.1 — Unified Runtime Management (Chat 3 complete, Chat 4 next)  
 **Concept:** `workspace/WP_3.4.1_Unified_Runtime_Management.md` (v0.5, Triangle Review + Code Review APPROVED)  
-**Next:** Chat 2 — S2 SSH Elimination + M²/S0 Pipeline (AP-4 to AP-10, Main repo)  
-**Handoff:** `workspace/Handoff_WP3.4.1_Chat2.md`  
+**Next:** Chat 4 — UI Consolidation + E2E (AP-11 to AP-14, Main repo)  
+**Handoff:** `workspace/Handoff_WP3.4.1_Chat4.md`  
 **Previous:** WP 3.3b (Worker Write Access, v3.3b.0, 1000 tests)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
@@ -387,6 +387,10 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 **Branch:** `feature/unified-runtime-agent` (both repos)
 
 **Chat 1 delivered (2026-04-07):** AP-1 (TA §3a), AP-2 (6 runtime endpoints), AP-3 (16 Spark tests). Agent2 deployed + verified on Spark (192.168.50.151:8000). Spark venv consolidated. Pydantic/FastAPI deprecation fixes.
+
+**Chat 2 delivered (2026-04-07):** AP-4 (RuntimeManager SSH→HTTP), AP-5 (SSH deletion), AP-6 (Router tests), AP-7 (S0 Lookup + Auto-Sync), AP-8 (MK Governance). 1012 tests.
+
+**Chat 3 delivered (2026-04-07):** AP-9 (M² Routing Generalization — Ollama+Heavy unified, model_id primary path, forward_to_s2_ollama, normalize_s2_response, /api/profiles Ollama sync, num_predict fix), AP-10 (17 new M² routing tests). 1029 tests.
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
@@ -400,7 +404,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **HTTP Endpoints (11 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`, `/access_edit`, `/access_delete`
 
-**Test baseline Main:** 1000 passed.  
+**Test baseline Main:** 1029 passed.  
 **Test baseline Spark:** 16 passed.
 
 ### Last Completed (recent 5 — full history in Phase3_Strategic_Plan.md)
