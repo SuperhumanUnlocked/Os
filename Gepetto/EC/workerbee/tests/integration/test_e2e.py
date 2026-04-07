@@ -37,7 +37,7 @@ Testing:
 import ast
 import json
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -180,6 +180,8 @@ def m2_client():
     # Patch _get_fresh_store to return mock (per-request pattern, WAL fix)
     mock_store = MagicMock()
     mock_store.get_running_heavy_instance.return_value = _s0_running_integ()
+    # AP-9: Primary path uses get_instances_by_model_id
+    mock_store.get_instances_by_model_id.return_value = [_s0_running_integ()]
     with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
         yield TestClient(m2_app)
 
@@ -216,11 +218,10 @@ class TestM2ToS5Flow:
 
 
 class TestM2ToS2Flow:
-    """M2 /execute → S2 for chat-only models."""
+    """M2 /execute → S2 for chat-only models (AP-9: runtime-based dispatch)."""
 
-    @patch("Gepetto.M2.flow.execution_router.httpx.post")
-    def test_execute_chat_forwards_to_s2(self, mock_post, m2_client):
-        # Override _get_fresh_store to return a tools:false instance
+    def test_execute_chat_forwards_to_s2_ollama(self, m2_client):
+        """Ollama model (tools:false) → forward_to_s2_ollama."""
         from Gepetto.EC.registry.models import InstanceWithModel
         chat_inst = InstanceWithModel(
             runtime_profile_id="ollama-test",
@@ -229,22 +230,30 @@ class TestM2ToS2Flow:
             last_updated="2026-03-22T00:00:00Z",
             registered_at="2026-03-22T00:00:00Z",
             capabilities='{"openai_chat": true, "tools": false}',
-            runtime_status="running",
+            runtime_status="registered",
             display_name="Ollama Test",
         )
         chat_store = MagicMock()
-        chat_store.get_running_heavy_instance.return_value = chat_inst
+        chat_store.get_instances_by_model_id.return_value = [chat_inst]
 
-        s2_response = MagicMock()
-        s2_response.status_code = 200
-        s2_response.json.return_value = {"content": "Hello from S2"}
-        mock_post.return_value = s2_response
+        mock_fwd = AsyncMock(return_value={
+            "content": "Hello from Ollama",
+            "model": "qwen2.5:32b",
+            "tokens": {},
+        })
 
-        with patch("Gepetto.M2.service._get_fresh_store", return_value=chat_store):
-            resp = m2_client.post("/execute", json={"message": "Hello"})
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=chat_store), \
+             patch("Gepetto.M2.service.forward_to_s2_ollama", mock_fwd):
+            resp = m2_client.post("/execute", json={
+                "message": "Hello",
+                "model_id": "qwen2.5:32b",
+            })
         assert resp.status_code == 200
-        call_url = mock_post.call_args[0][0]
-        assert "/api/heavy/chat" in call_url
+        # AP-9: Ollama instance → forward_to_s2_ollama path
+        mock_fwd.assert_called_once()
+        data = resp.json()
+        assert data["runtime"] == "ollama"  # normalize_s2_response adds runtime
+        assert data["content"] == "Hello from Ollama"
 
 
 class TestM2WorkerUnavailable:

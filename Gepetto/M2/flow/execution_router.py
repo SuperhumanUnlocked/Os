@@ -249,20 +249,62 @@ def forward_to_s5(
 
 
 # ============================================================================
+# Response Normalization (IC-13) — AP-9
+# ============================================================================
+
+
+def normalize_s2_response(
+    raw: dict[str, Any],
+    runtime: str,
+    correlation_id: str,
+) -> dict[str, Any]:
+    """Normalize S2 response to unified M² schema (IC-13).
+
+    Built from verified S2 response shapes:
+      Heavy:  {content, model, tokens, context_trimmed?, messages_dropped?}
+      Ollama: {content, model, tokens}
+
+    Returns unified schema for UI consumption.
+    Error responses (containing 'error' key) are passed through unchanged.
+    """
+    # Pass through error responses from forward functions
+    if "error" in raw:
+        raw.setdefault("correlation_id", correlation_id)
+        return raw
+
+    normalized = {
+        "content": raw.get("content", ""),
+        "model": raw.get("model", ""),
+        "runtime": runtime,
+        "tokens": raw.get("tokens", {}),
+        "correlation_id": correlation_id,
+    }
+    # Heavy-specific fields — pass through if present
+    if "context_trimmed" in raw:
+        normalized["context_trimmed"] = raw["context_trimmed"]
+    if "messages_dropped" in raw:
+        normalized["messages_dropped"] = raw["messages_dropped"]
+
+    return normalized
+
+
+# ============================================================================
 # Forward to S2 (chat)
 # ============================================================================
 
 
-def forward_to_s2(
+async def forward_to_s2(
     s2_base_url: str,
     message: str,
     model_profile: str,
     correlation_id: str,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """
-    Forward message to S2 Router for plain chat.
+    Forward message to S2 Router for Heavy chat.
 
     Phase 3: minimal forward. Future phases add conversation context.
+    AP-9: Converted to async httpx.AsyncClient (IC-12).
 
     BUGFIX 2026-03-22: Payload must match HeavyChatRequest schema
     (messages: list[dict], not message: str). Original code sent
@@ -271,15 +313,15 @@ def forward_to_s2(
     payload = {
         "messages": [{"role": "user", "content": message}],
         "temperature": 0.7,
-        "max_tokens": 2048,
+        "max_tokens": max_tokens or 2048,
     }
 
     try:
-        resp = httpx.post(
-            f"{s2_base_url}/api/heavy/chat",
-            json=payload,
-            timeout=S2_FORWARD_TIMEOUT,
-        )
+        async with httpx.AsyncClient(timeout=S2_FORWARD_TIMEOUT) as client:
+            resp = await client.post(
+                f"{s2_base_url}/api/heavy/chat",
+                json=payload,
+            )
         if resp.status_code == 200:
             return resp.json()
         else:
@@ -287,8 +329,64 @@ def forward_to_s2(
                 "error": "s2_error",
                 "detail": f"S2 returned HTTP {resp.status_code}: {resp.text[:500]}",
             }
+    except httpx.TimeoutException:
+        return {
+            "error": "s2_timeout",
+            "detail": f"S2 /api/heavy/chat timed out after {S2_FORWARD_TIMEOUT}s",
+        }
     except Exception as e:
         return {
             "error": "s2_unreachable",
+            "detail": str(e)[:500],
+        }
+
+
+# ============================================================================
+# Forward to S2 Ollama (chat) — AP-9
+# ============================================================================
+
+
+async def forward_to_s2_ollama(
+    s2_base_url: str,
+    message: str,
+    model_id: str,
+    correlation_id: str,
+    max_tokens: int | None = None,
+) -> dict[str, Any]:
+    """
+    Forward message to S2 Router for Ollama chat (AP-9).
+
+    Endpoint: /api/ollama/chat (OllamaChatRequest schema).
+    Unlike Heavy, Ollama requires explicit model selection per request.
+    Async via httpx.AsyncClient (IC-12).
+    """
+    payload = {
+        "model": model_id,
+        "messages": [{"role": "user", "content": message}],
+        "temperature": 0.7,
+        "max_tokens": max_tokens or 2048,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=S2_FORWARD_TIMEOUT) as client:
+            resp = await client.post(
+                f"{s2_base_url}/api/ollama/chat",
+                json=payload,
+            )
+        if resp.status_code == 200:
+            return resp.json()
+        else:
+            return {
+                "error": "s2_ollama_error",
+                "detail": f"S2 Ollama returned HTTP {resp.status_code}: {resp.text[:500]}",
+            }
+    except httpx.TimeoutException:
+        return {
+            "error": "s2_ollama_timeout",
+            "detail": f"S2 Ollama /api/ollama/chat timed out after {S2_FORWARD_TIMEOUT}s",
+        }
+    except Exception as e:
+        return {
+            "error": "s2_ollama_unreachable",
             "detail": str(e)[:500],
         }

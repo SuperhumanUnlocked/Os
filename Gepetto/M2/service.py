@@ -73,6 +73,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 from typing import Any
 
+import httpx
 import uvicorn
 import yaml
 from fastapi import FastAPI
@@ -85,6 +86,8 @@ from .flow.execution_router import (
     decide_route,
     forward_to_s5,
     forward_to_s2,
+    forward_to_s2_ollama,  # AP-9
+    normalize_s2_response,  # AP-9 (IC-13)
 )
 
 # AP-3: Registry import (AD-3.8 amended — shared infra OK)
@@ -152,10 +155,15 @@ def load_worker_instructions(policies_dir: Path | None = None) -> dict:
     return raw.get("worker_instructions", {})
 
 
-def _load_service_urls() -> tuple[str, str]:
-    """Load S5 and S2 URLs from runtime.json if available."""
+def _load_service_urls() -> tuple[str, str, str | None]:
+    """Load S5, S2, and Agent URLs from runtime.json if available.
+
+    Returns:
+        (s5_url, s2_url, agent_url) — agent_url is spark.endpoint or None.
+    """
     s5_url = DEFAULT_S5_URL
     s2_url = DEFAULT_S2_URL
+    agent_url = None
     try:
         config_path = Path(__file__).parent.parent / "config" / "runtime.json"
         if config_path.exists():
@@ -168,9 +176,13 @@ def _load_service_urls() -> tuple[str, str]:
             router = services.get("router", {})
             if router:
                 s2_url = f"http://{router['host']}:{router['port']}"
+            # AP-9: Agent2 URL for Ollama sync (IC-5)
+            spark_ep = cfg.get("spark", {}).get("endpoint")
+            if spark_ep:
+                agent_url = spark_ep.rstrip("/")
     except Exception as e:
         logger.warning("Could not load runtime.json, using defaults: %s", e)
-    return s5_url, s2_url
+    return s5_url, s2_url, agent_url
 
 
 # ============================================================================
@@ -306,12 +318,15 @@ async def lifespan(app: FastAPI):
         logger.warning("No worker instructions loaded — S5 will use defaults")
 
     # Service URLs
-    s5_url, s2_url = _load_service_urls()
+    s5_url, s2_url, agent_url = _load_service_urls()
     app.state.s5_base_url = s5_url
     app.state.s2_base_url = s2_url
     app.state.s2_client = S2ProfilesClient(s2_url)
+    # AP-9: Agent2 URL for Ollama sync on /api/profiles (IC-5)
+    app.state.agent_url = agent_url
     logger.info("S5 URL: %s", s5_url)
     logger.info("S2 URL: %s", s2_url)
+    logger.info("Agent URL: %s", agent_url or "(not configured)")
 
     # AP-7: Registry DB is mandatory (fail-fast, no S2 fallback)
     if not _REGISTRY_AVAILABLE:
@@ -384,18 +399,20 @@ async def health():
 @app.post("/execute")
 async def execute(req: ExecuteRequest):
     """
-    Unified execution entry point (AD-3.2, WP 3.4x).
+    Unified execution entry point (AD-3.2, WP 3.4x, AP-9).
 
+    AP-9: model_id primary path with get_instances_by_model_id().
+    Heavy fallback (no model_id) as compatibility bridge.
     S0-based routing: S0 capabilities.tools + MK governance → S5 or S2.
-    Worker unavailable = explicit error, no silent S2 fallback (AD-3.7).
-    No running instance = error (D-4).
+    S2 dispatch: instance.runtime selects Heavy or Ollama endpoint.
+    Response normalization via normalize_s2_response() (IC-13).
 
     AP-5: Resolves dynamic LLM endpoint from Registry for S5 worker tasks.
     """
     import uuid as _uuid
     correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
 
-    # --- Step 1: Get running Heavy from S0 (fresh connection per request) ---
+    # --- Step 1: Registry access (fresh connection per request) ---
     store = _get_fresh_store()
     if store is None:
         return JSONResponse(status_code=503, content={
@@ -405,33 +422,50 @@ async def execute(req: ExecuteRequest):
         })
 
     try:
-        running = store.get_running_heavy_instance("spark")
+        # --- Step 2: Instance lookup (AP-9) ---
+        instance = None
 
-        # --- Step 2: Validate model_id matches running instance ---
-        if req.model_id and running and running.model_id != req.model_id:
-            return JSONResponse(status_code=409, content={
-                "error": "model_mismatch",
-                "reason": f"Requested '{req.model_id}' but '{running.model_id}' is running",
-                "correlation_id": correlation_id,
-            })
+        if req.model_id:
+            # AP-9: Primary path — model_id-based lookup (all runtimes)
+            instances = store.get_instances_by_model_id(req.model_id)
+            if instances:
+                instance = instances[0]  # Deterministic: running first, vllm > trt > ollama
+            else:
+                return JSONResponse(status_code=404, content={
+                    "error": "model_not_found",
+                    "reason": f"No instance found for model_id '{req.model_id}'",
+                    "correlation_id": correlation_id,
+                })
+        else:
+            # Compatibility bridge: no model_id → Heavy fallback
+            # Will become obsolete with AP-11/AP-12 unified model selector
+            running = store.get_running_heavy_instance("spark")
+            if running:
+                instance = running
+            else:
+                return JSONResponse(status_code=404, content={
+                    "error": "no_instance_running",
+                    "reason": "No model_id provided and no Heavy instance running",
+                    "correlation_id": correlation_id,
+                })
 
         logger.info(
-            "POST /execute — running=%s corr=%s msg=%s",
-            running.model_id if running else "(none)", correlation_id, req.message[:80],
+            "POST /execute — model=%s runtime=%s corr=%s msg=%s",
+            instance.model_id, instance.runtime, correlation_id, req.message[:80],
         )
 
         # --- Step 3: S0-based routing decision ---
         decision = decide_route(
-            s0_instance=running,
+            s0_instance=instance,
             worker_governance=app.state.worker_governance,
             worker_policy=app.state.worker_policy,
             s5_base_url=app.state.s5_base_url,
         )
 
-        # --- Step 4: Prepare forwarding data (still need store for LLM endpoint) ---
+        # --- Step 4: Prepare S5 data if needed (still need store for LLM endpoint) ---
         llm_endpoint = None
         if decision.target == "s5":
-            # Step 5b: UI max_tokens override (capped at context_limit)
+            # UI max_tokens override (capped at context_limit)
             if req.max_tokens and decision.bundle:
                 gov_context = decision.bundle["profile"].get("context_limit", 32768)
                 decision.bundle["profile"]["max_tokens"] = min(req.max_tokens, gov_context)
@@ -446,7 +480,7 @@ async def execute(req: ExecuteRequest):
         result = forward_to_s5(
             s5_base_url=app.state.s5_base_url,
             task=req.message,
-            profile_key=running.model_id,  # D-6: value is model_id, field name kept for S5 compat
+            profile_key=instance.model_id,  # D-6: value is model_id, field name kept for S5 compat
             correlation_id=correlation_id,
             bundle=decision.bundle,
             worker_instructions=getattr(app.state, "worker_instructions", None),
@@ -455,13 +489,26 @@ async def execute(req: ExecuteRequest):
         return JSONResponse(content=result)
 
     elif decision.target == "s2":
-        result = forward_to_s2(
-            s2_base_url=app.state.s2_base_url,
-            message=req.message,
-            model_profile=running.model_id if running else req.model_id,
-            correlation_id=correlation_id,
+        # AP-9: Runtime-based S2 dispatch (instance.runtime, not RoutingDecision)
+        if instance.runtime == "ollama":
+            result = await forward_to_s2_ollama(
+                s2_base_url=app.state.s2_base_url,
+                message=req.message,
+                model_id=instance.model_id,
+                correlation_id=correlation_id,
+                max_tokens=req.max_tokens,
+            )
+        else:
+            result = await forward_to_s2(
+                s2_base_url=app.state.s2_base_url,
+                message=req.message,
+                model_profile=instance.model_id,
+                correlation_id=correlation_id,
+                max_tokens=req.max_tokens,
+            )
+        return JSONResponse(
+            content=normalize_s2_response(result, instance.runtime, correlation_id)
         )
-        return JSONResponse(content=result)
 
     else:
         logger.warning("Execution routing failed: %s", decision.reason)
@@ -604,6 +651,25 @@ async def get_profiles():
         )
 
     try:
+        # AP-9: Ollama auto-sync via Agent2 (IC-5: ONLY on /api/profiles, NEVER on /execute)
+        agent_url = getattr(app.state, "agent_url", None)
+        if agent_url:
+            try:
+                async with httpx.AsyncClient(timeout=3.0) as client:
+                    resp = await client.get(f"{agent_url}/runtime/ollama/models")
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        if data.get("reachable"):  # IC-11: check reachable flag
+                            model_ids = [m["name"] for m in data.get("models", [])]
+                            store.sync_ollama_instances(model_ids)
+                            logger.debug("Ollama sync: %d models", len(model_ids))
+                        else:
+                            # Ollama daemon unreachable — sync empty to remove stale instances
+                            store.sync_ollama_instances([])
+                            logger.debug("Ollama sync: daemon unreachable, cleared instances")
+            except Exception as e:
+                logger.debug("Ollama sync skipped (best-effort): %s", e)  # IC-1: non-blocking
+
         result = _build_profiles_from_registry(
             store=store,
             worker_governance=governance,

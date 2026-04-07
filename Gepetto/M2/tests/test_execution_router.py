@@ -41,7 +41,7 @@ Testing coverage:
 
 import ast
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -131,6 +131,10 @@ def client():
     # Patch _get_fresh_store to return mock (per-request pattern, WAL fix)
     mock_store = MagicMock()
     mock_store.get_running_heavy_instance.return_value = _s0_worker()
+    # AP-9: Primary path uses get_instances_by_model_id
+    mock_store.get_instances_by_model_id.side_effect = (
+        lambda mid, **kw: [_s0_worker()] if mid == "nvidia/Qwen3-8B-FP4" else []
+    )
     with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
         yield TestClient(app)
 
@@ -251,11 +255,11 @@ class TestExecuteEndpoint:
         assert resp.status_code == 200
         assert resp.json()["termination"] == "final_answer"
 
-    @patch("Gepetto.M2.service.forward_to_s2")
+    @patch("Gepetto.M2.service.forward_to_s2", new_callable=AsyncMock)
     @patch("Gepetto.M2.service.decide_route")
     def test_chat_routes_to_s2(self, mock_decide, mock_fwd, client):
         mock_decide.return_value = RoutingDecision(target="s2", reason="chat-only", bundle=None)
-        mock_fwd.return_value = {"response": "Hello from S2"}
+        mock_fwd.return_value = {"content": "Hello from S2", "model": "test", "tokens": {}}
 
         resp = client.post("/execute", json={"message": "test", "model_id": "nvidia/Qwen3-8B-FP4"})
         assert resp.status_code == 200
@@ -268,11 +272,11 @@ class TestExecuteEndpoint:
         resp = client.post("/execute", json={"message": "test", "model_id": "nvidia/Qwen3-8B-FP4"})
         assert resp.status_code == 503
 
-    def test_model_mismatch_returns_409(self, client):
-        """Request model_id ≠ running model → 409."""
+    def test_unknown_model_returns_404(self, client):
+        """Unknown model_id → 404 (AP-9: replaces old 409 model_mismatch)."""
         resp = client.post("/execute", json={"message": "test", "model_id": "nvidia/WRONG-MODEL"})
-        assert resp.status_code == 409
-        assert resp.json()["error"] == "model_mismatch"
+        assert resp.status_code == 404
+        assert resp.json()["error"] == "model_not_found"
 
     @patch("Gepetto.M2.service.forward_to_s5")
     @patch("Gepetto.M2.service.decide_route")
@@ -407,31 +411,46 @@ class TestBootstrapInForward:
 
 
 class TestForwardToS2Payload:
+    """AP-9: forward_to_s2 is async with httpx.AsyncClient."""
 
-    @patch("Gepetto.M2.flow.execution_router.httpx.post")
-    def test_payload_matches_heavy_chat_request_schema(self, mock_post):
+    def test_payload_matches_heavy_chat_request_schema(self):
+        import asyncio
+
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"content": "Hello"}
-        mock_post.return_value = mock_resp
 
-        forward_to_s2("http://localhost:8000", "Test message", "some_profile", "corr-123")
+        mock_client = AsyncMock()
+        mock_client.post.return_value = mock_resp
 
-        payload = mock_post.call_args.kwargs.get("json") or mock_post.call_args[1].get("json")
+        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+            MockAC.return_value.__aenter__.return_value = mock_client
+            result = asyncio.run(
+                forward_to_s2("http://localhost:8000", "Test message", "some_profile", "corr-123")
+            )
+
+        payload = mock_client.post.call_args.kwargs.get("json")
         assert "messages" in payload
         assert isinstance(payload["messages"], list)
         assert payload["messages"][0]["role"] == "user"
         assert payload["messages"][0]["content"] == "Test message"
         assert "message" not in payload  # old broken key
 
-    @patch("Gepetto.M2.flow.execution_router.httpx.post")
-    def test_s2_error_returns_error_dict(self, mock_post):
+    def test_s2_error_returns_error_dict(self):
+        import asyncio
+
         mock_resp = MagicMock()
         mock_resp.status_code = 503
         mock_resp.text = "Heavy runtime not ready"
-        mock_post.return_value = mock_resp
 
-        result = forward_to_s2("http://localhost:8000", "Test", "some_profile", "corr-456")
+        mock_client = AsyncMock()
+        mock_client.post.return_value = mock_resp
+
+        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+            MockAC.return_value.__aenter__.return_value = mock_client
+            result = asyncio.run(
+                forward_to_s2("http://localhost:8000", "Test", "some_profile", "corr-456")
+            )
         assert result["error"] == "s2_error"
 
 

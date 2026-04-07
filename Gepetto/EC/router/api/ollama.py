@@ -142,7 +142,8 @@ async def chat(request: OllamaChatRequest):
                     "model": request.model,
                     "messages": request.messages,
                     "options": {
-                        "temperature": request.temperature
+                        "temperature": request.temperature,
+                        "num_predict": request.max_tokens,  # AP-9: max_tokens → num_predict (Triangle Review override)
                     },
                     "stream": False
                 }
