@@ -28,7 +28,7 @@ DependsOn:
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 import httpx
 
@@ -185,3 +185,104 @@ async def chat(request: OllamaChatRequest):
     except Exception as e:
         logger.exception("Unexpected error in Ollama chat")
         raise HTTPException(status_code=502, detail=f"Ollama error: {type(e).__name__}")
+
+
+# =============================================================================
+# Ollama Lifecycle — AP-12a
+# Thin proxies to Agent2 /runtime/ollama/* endpoints.
+# Agent URL from app.state (set in service.py lifespan).
+# S0 is NOT updated here (Ollama stays "registered"). See AP-12b.
+# =============================================================================
+
+
+def _get_agent_url(request: Request) -> str:
+    """Get Agent2 URL from app.state or raise 503."""
+    url = getattr(request.app.state, "agent_url", None)
+    if not url:
+        raise HTTPException(
+            status_code=503,
+            detail="Agent URL not configured — cannot manage Ollama lifecycle",
+        )
+    return url
+
+
+@router.post("/start")
+async def start_ollama(request: Request):
+    """Start Ollama daemon via Agent2 (systemctl start ollama).
+
+    AP-12a: Thin proxy, no S0 status change.
+    """
+    agent_url = _get_agent_url(request)
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(f"{agent_url}/runtime/ollama/start")
+            resp.raise_for_status()
+        logger.info("Ollama daemon started via Agent2")
+        return {"status": "started"}
+    except httpx.HTTPStatusError as e:
+        logger.warning("Agent2 Ollama start failed: %s", e.response.status_code)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Agent2 returned {e.response.status_code}",
+        )
+    except httpx.ConnectError:
+        logger.warning("Agent2 unreachable for Ollama start")
+        raise HTTPException(status_code=503, detail="Agent2 unreachable")
+    except httpx.TimeoutException:
+        logger.warning("Agent2 timeout for Ollama start")
+        raise HTTPException(status_code=504, detail="Agent2 timeout")
+
+
+@router.post("/stop")
+async def stop_ollama(request: Request):
+    """Stop Ollama daemon via Agent2 (systemctl stop ollama).
+
+    AP-12a: Thin proxy, no S0 status change.
+    """
+    agent_url = _get_agent_url(request)
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(f"{agent_url}/runtime/ollama/stop")
+            resp.raise_for_status()
+        logger.info("Ollama daemon stopped via Agent2")
+        return {"status": "stopped"}
+    except httpx.HTTPStatusError as e:
+        logger.warning("Agent2 Ollama stop failed: %s", e.response.status_code)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Agent2 returned {e.response.status_code}",
+        )
+    except httpx.ConnectError:
+        logger.warning("Agent2 unreachable for Ollama stop")
+        raise HTTPException(status_code=503, detail="Agent2 unreachable")
+    except httpx.TimeoutException:
+        logger.warning("Agent2 timeout for Ollama stop")
+        raise HTTPException(status_code=504, detail="Agent2 timeout")
+
+
+@router.get("/status")
+async def ollama_status(request: Request):
+    """Ollama daemon status via Agent2 (systemctl is-active ollama).
+
+    Returns {"active": true/false}.
+    AP-12a: Thin proxy, no S0 interaction.
+    """
+    agent_url = _get_agent_url(request)
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(f"{agent_url}/runtime/ollama/status")
+            resp.raise_for_status()
+        return resp.json()
+    except httpx.HTTPStatusError as e:
+        logger.warning("Agent2 Ollama status failed: %s", e.response.status_code)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Agent2 returned {e.response.status_code}",
+        )
+    except httpx.ConnectError:
+        logger.warning("Agent2 unreachable for Ollama status")
+        raise HTTPException(status_code=503, detail="Agent2 unreachable")
+    except httpx.TimeoutException:
+        logger.warning("Agent2 timeout for Ollama status")
+        raise HTTPException(status_code=504, detail="Agent2 timeout")
+

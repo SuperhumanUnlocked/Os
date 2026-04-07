@@ -181,6 +181,9 @@ async def lifespan(app: FastAPI):
         runtimes_config, agent_url, registry_store=registry_store
     )
 
+    # AP-12a: Store agent_url on app.state for Ollama lifecycle endpoints
+    app.state.agent_url = agent_url
+
     # Inject into API modules
     set_runtime_manager(_runtime_manager)
     set_ollama_config(runtimes_config)
