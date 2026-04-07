@@ -1,7 +1,7 @@
 # Gepetto OS — Target Architecture
 
-**Version:** v1.0
-**Date:** 2026-03-10
+**Version:** v1.1
+**Date:** 2026-04-07
 **Status:** APPROVED (Triangle Review: Claude, ChatGPT, Gemini; Final authority: Mirko)
 **Quality Gate:** Every development concept must be validated against this architecture.
 **Location:** `D:\Lab\workspace\Target_Architecture.md`
@@ -154,6 +154,27 @@ Gepetto/
 | S7 | **Crawler Service** | Internet crawling, external data acquisition | CORDIS-near (content-driven) |
 
 **"Domain Affinity"** indicates which Tier-1 domain has the strongest fachliche relationship with the service. It does NOT mean ownership.
+
+### §3a — Device-Local Agents
+
+Agents sind device-lokale Runtime-Executors innerhalb EC. Sie abstrahieren OS-native Operationen (Prozessstart, Containerverwaltung, Systemdienste) und werden von S2 per HTTP angesteuert.
+
+**Rollenformel:**
+
+| Component | Role | Inference Path? |
+|-----------|------|----------------|
+| M² | Unified Entry Point, Flow + Policy | ✅ Yes |
+| S2 | Fachlicher Orchestrator, Runtime Lifecycle | ✅ Yes |
+| Agent (per device) | Lokaler Runtime Executor, OS-Abstraktion | ❌ No |
+
+**Kritisches Invariant:** Agents sind nicht im Inference-Pfad. Chat-Traffic fließt M² → S2 → Runtime. Agents werden nur für Lifecycle-Operationen (Start/Stop/Status) und Discovery aufgerufen. Ein ausgefallener Agent unterbricht keine laufende Inference.
+
+**Agent-Taxonomie:**
+
+| Agent | Device | OS | Runtimes |
+|-------|--------|-----|----------|
+| Agent2 | DGX Spark | Linux (ARM64) | Ollama, vLLM, TensorRT-LLM |
+| Agent1 | ASUS ProArt P16 | Windows | TBD |
 
 ---
 
@@ -495,3 +516,4 @@ This architecture is the system's constitution.
 | v0.1–v0.5 | 2026-03-09 | Iterative development through Triangle Review (Claude, ChatGPT, Gemini). |
 | v0.6 | 2026-03-10 | N6 Kalliope, MK Synthesis Ledger, EC/Ergon Cheir, E³↔EC relationship, six semantic stores. |
 | v1.0 | 2026-03-10 | Final. Sign-off by all reviewers and Mirko. |
+| v1.1 | 2026-04-07 | §3a Device-Local Agents: Rollenformel, Agent-Taxonomie, Inference-Pfad-Invariant. |
