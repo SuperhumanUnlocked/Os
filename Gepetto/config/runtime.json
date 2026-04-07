@@ -19,15 +19,6 @@
     "timeout_ms": 5000,
 
     "host": "127.0.0.1",
-    "ssh": {
-      "user": "gepetto",
-      "port": 22,
-      "timeout_sec": 30,
-      "key_path": "",
-      "known_hosts_path": "%USERPROFILE%/.ssh/known_hosts",
-      "strict_host_key_checking": true
-    },
-    "scripts_dir": "/opt/gepetto/profiles",
     "agent_port": 8000,
 
     "health_defaults": {

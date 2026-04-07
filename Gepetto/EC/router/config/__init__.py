@@ -15,6 +15,7 @@ Status: "Draft"
 Summary: >
   Configuration management for Router service. Handles YAML loading,
   Registry-based loading (AP-4), environment variable override, and validation.
+  WP 3.4.1: SSH eliminated. SSHConfig removed.
 DocID: "b2c3d4e5f67890abcdef1234567890a1"
 Visibility: "Visible"
 Calls: []
@@ -30,7 +31,6 @@ from .runtimes_schema import (
     RuntimesConfig,
     HeavyState,
     SparkConfig,
-    SSHConfig,
     OllamaConfig,
     HeavyConfig,
     ProfileConfig,
@@ -51,7 +51,6 @@ __all__ = [
     "RuntimesConfig",
     "HeavyState",
     "SparkConfig",
-    "SSHConfig",
     "OllamaConfig",
     "HeavyConfig",
     "ProfileConfig",

@@ -15,11 +15,13 @@ Status: "Active"
 Summary: >
   Manages Heavy Slot lifecycle with state machine, concurrency control,
   health polling, and warmup. Enforces exclusive slot semantics.
-  AP-4: Fire-and-forget status write-back to Registry DB.
+  AP-4 (WP 3.4): Fire-and-forget status write-back to Registry DB.
+  AP-4 (WP 3.4.1): SSH eliminated. All runtime lifecycle operations
+  delegated to device-local Agent via HTTP (AD-3.18).
 DocID: "runtime-manager-2925-001"
 Visibility: "Visible"
 Calls:
-  - "Gepetto.Services.Router.Core.SSHRunner"
+  - "Agent2 HTTP API (/runtime/*)"
   - "Gepetto.EC.Registry.Store"
 DependsOn:
   - "pip:httpx@0.25.0"
@@ -29,7 +31,6 @@ DependsOn:
 
 import asyncio
 import logging
-import shlex
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional, TYPE_CHECKING
@@ -41,7 +42,6 @@ from ..config.runtimes_schema import (
     RuntimesConfig,
     ProfileConfig,
 )
-from .ssh_runner import SSHRunner, SSHError
 
 if TYPE_CHECKING:
     from Gepetto.EC.registry.store import RegistryStore
@@ -75,12 +75,12 @@ class RuntimeManager:
 
     Responsibilities:
     - Enforce exclusivity (only one profile active)
-    - Execute start/stop scripts via SSH
+    - Execute start/stop scripts via Agent2 HTTP (AD-3.18)
     - Poll health endpoint with backoff
     - Run warmup request
     - Maintain state machine
     - Prevent concurrent operations via task registry
-    - AP-4: Fire-and-forget status write-back to Registry DB
+    - Fire-and-forget status write-back to Registry DB
 
     State Machine:
         STOPPED → STARTING → CHECKING → WARMING → READY
@@ -90,7 +90,7 @@ class RuntimeManager:
           ERROR ← (any failure)
 
     Usage:
-        manager = RuntimeManager(config, ssh_runner, registry_store=store)
+        manager = RuntimeManager(config, agent_url, registry_store=store)
 
         if manager.try_begin_load("vllm-qwen32b-nvfp4"):
             task = asyncio.create_task(manager.load_profile("vllm-qwen32b-nvfp4"))
@@ -103,7 +103,7 @@ class RuntimeManager:
     def __init__(
         self,
         config: RuntimesConfig,
-        ssh: SSHRunner,
+        agent_url: str,
         registry_store: Optional["RegistryStore"] = None,
     ):
         """
@@ -111,12 +111,12 @@ class RuntimeManager:
 
         Args:
             config: Loaded RuntimesConfig
-            ssh: Configured SSHRunner for Spark
-            registry_store: Optional RegistryStore for status write-back (AP-4).
+            agent_url: Agent2 base URL (e.g. "http://192.168.50.151:8000")
+            registry_store: Optional RegistryStore for status write-back.
                             If None, status writes are silently skipped.
         """
         self.config = config
-        self.ssh = ssh
+        self._agent_url = agent_url
         self._registry_store = registry_store
 
         # State
@@ -138,12 +138,76 @@ class RuntimeManager:
         self._effective_max_seq_len: Optional[int] = None
 
         logger.info(
-            "RuntimeManager initialized (registry_store=%s)",
+            "RuntimeManager initialized (agent_url=%s, registry_store=%s)",
+            agent_url,
             "active" if registry_store else "none",
         )
 
     # =========================================================================
-    # Registry Status Write-Back (AP-4, fire-and-forget)
+    # Agent2 HTTP Helpers (IC-14, AD-3.18)
+    # =========================================================================
+
+    async def _agent_post(
+        self, path: str, json_data: dict, timeout: float = 10.0
+    ) -> dict:
+        """
+        POST to Agent2 with JSON body and JSON response.
+
+        Args:
+            path: URL path (e.g. "/runtime/exec-script")
+            json_data: Request body
+            timeout: HTTP timeout in seconds (default 10s)
+
+        Returns:
+            Parsed JSON response dict
+
+        Raises:
+            httpx.HTTPError: On network, timeout, or HTTP status errors
+            ValueError: If response is not valid JSON
+        """
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(
+                f"{self._agent_url}{path}", json=json_data
+            )
+            resp.raise_for_status()
+            try:
+                return resp.json()
+            except Exception as e:
+                raise ValueError(
+                    f"Agent2 response not JSON "
+                    f"(HTTP {resp.status_code}): {resp.text[:200]}"
+                ) from e
+
+    async def _agent_get(
+        self, path: str, timeout: float = 10.0
+    ) -> dict:
+        """
+        GET from Agent2 with JSON response.
+
+        Args:
+            path: URL path (e.g. "/runtime/container/{name}/running")
+            timeout: HTTP timeout in seconds (default 10s)
+
+        Returns:
+            Parsed JSON response dict
+
+        Raises:
+            httpx.HTTPError: On network, timeout, or HTTP status errors
+            ValueError: If response is not valid JSON
+        """
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.get(f"{self._agent_url}{path}")
+            resp.raise_for_status()
+            try:
+                return resp.json()
+            except Exception as e:
+                raise ValueError(
+                    f"Agent2 response not JSON "
+                    f"(HTTP {resp.status_code}): {resp.text[:200]}"
+                ) from e
+
+    # =========================================================================
+    # Registry Status Write-Back (fire-and-forget)
     # =========================================================================
 
     def _registry_write_status(self, profile_id: str, status: str) -> None:
@@ -289,12 +353,10 @@ class RuntimeManager:
         Returns:
             AgentResolveResult with normalized state
         """
-        agent_url = self.config.spark.get_agent_url()
-
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 response = await client.post(
-                    f"{agent_url}/resolve",
+                    f"{self._agent_url}/resolve",
                     json={
                         "profile_id": profile_id,
                         "overrides": overrides
@@ -332,10 +394,11 @@ class RuntimeManager:
 
     async def _post_failure_report(self, payload: dict) -> None:
         """Async HTTP POST to Agent /report-failure. Called as fire-and-forget task."""
-        agent_url = self.config.spark.get_agent_url()
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(f"{agent_url}/report-failure", json=payload)
+                resp = await client.post(
+                    f"{self._agent_url}/report-failure", json=payload
+                )
                 logger.info(
                     "Failure reported to agent: profile=%s reason=%s http=%d",
                     payload.get("profile_id"),
@@ -438,17 +501,16 @@ class RuntimeManager:
         Lifecycle:
         1. Resolve via Spark-Agent (validate, clamp, expand)
         2. Stop current profile if different
-        3. Preflight check (script exists)
-        4. Run start script with resolved argv
-        5. Health poll with backoff
-        6. Warmup request
-        7. Set READY
+        3. Run start script via Agent2 HTTP
+        4. Health poll with backoff
+        5. Warmup request
+        6. Set READY
 
         Fallback Rules (Agent unreachable):
         - With overrides: ABORT (overrides cannot be applied)
         - Without overrides: Legacy start with safe defaults
 
-        AP-4: Status write-back to Registry at key lifecycle points.
+        Status write-back to Registry at key lifecycle points.
         Writes are fire-and-forget — lifecycle never depends on them.
 
         Args:
@@ -525,9 +587,9 @@ class RuntimeManager:
                     return
 
                 # === STARTING ===
-                self._set_state(HeavyState.STARTING, "Checking script...")
+                self._set_state(HeavyState.STARTING, "Starting container...")
 
-                # AP-4: Write "loading" to Registry
+                # Write "loading" to Registry
                 self._registry_write_status(profile_id, "loading")
 
                 # Determine script name and argv
@@ -539,29 +601,27 @@ class RuntimeManager:
                     script_name = profile.start_script
                     argv = []
 
-                # Preflight: script exists
-                if not await self.ssh.script_exists(script_name):
-                    self._set_error(f"Script not found: {script_name}")
-                    self._registry_write_status(profile_id, "error")
-                    return
-
                 # Check cancel
                 if self._cancel_requested:
-                    logger.info("Load cancelled after preflight")
+                    logger.info("Load cancelled before script execution")
                     self._set_state(HeavyState.STOPPED)
                     return
 
-                # Run start script with resolved argv
-                self._set_state(HeavyState.STARTING, "Starting container...")
+                # Run start script via Agent2 HTTP (AD-3.18)
                 if argv:
                     logger.info(f"Starting profile {profile_id} with argv={argv}")
                 else:
                     logger.info(f"Starting profile {profile_id} (legacy, no argv)")
 
-                ssh_result = await self.ssh.execute_script(script_name, argv if argv else None)
+                agent_result = await self._agent_post(
+                    "/runtime/exec-script",
+                    {"script": script_name, "argv": argv if argv else []},
+                    timeout=60.0,
+                )
 
-                if not ssh_result.success:
-                    self._set_error(f"Start script failed: {ssh_result.stderr[:200]}")
+                if agent_result.get("returncode", -1) != 0:
+                    stderr = agent_result.get("stderr", "")[:200]
+                    self._set_error(f"Start script failed: {stderr}")
                     self._registry_write_status(profile_id, "error")
                     self._report_failure_to_agent(
                         profile_id=profile_id,
@@ -626,14 +686,14 @@ class RuntimeManager:
                 # === READY ===
                 self._set_state(HeavyState.READY, "Ready")
 
-                # AP-4: Write "running" to Registry
+                # Write "running" to Registry
                 self._registry_write_status(profile_id, "running")
 
                 logger.info(f"Profile {profile_id} is READY")
 
-            except SSHError as e:
-                logger.exception(f"SSH error loading profile {profile_id}")
-                self._set_error(f"SSH error: {e}")
+            except httpx.HTTPError as e:
+                logger.exception(f"Agent2 HTTP error loading profile {profile_id}")
+                self._set_error(f"Agent2 error: {e}")
                 self._registry_write_status(profile_id, "error")
             except Exception as e:
                 logger.exception(f"Error loading profile {profile_id}")
@@ -648,34 +708,32 @@ class RuntimeManager:
 
     async def _is_container_running(self, container_name: str) -> bool | None:
         """
-        Check via SSH whether a Docker container is still running on Spark.
+        Check via Agent2 HTTP whether a Docker container is still running.
 
         Used by Alive-Guard to detect early container exits during health polling.
-        Conservative: returns None on any SSH/parse error (caller keeps polling).
+        Conservative: returns None on any error (caller keeps polling).
 
         Returns:
             True  — container running (coldstart OK, keep waiting)
             False — container exited or removed (crash, abort immediately)
-            None  — inspect failed (SSH error, keep polling)
+            None  — check failed (Agent2 error, keep polling)
         """
-        cmd = f"docker inspect --format '{{{{.State.Running}}}}' {shlex.quote(container_name)}"
         try:
-            result = await self.ssh.execute(cmd)
-            if result.success:
-                val = result.stdout.strip().lower()
-                if val == "true":
-                    return True
-                if val == "false":
-                    return False
-                logger.debug("Alive-Guard: unexpected inspect output: %s", val)
-                return None
-            else:
-                if "No such object" in result.stderr or "No such container" in result.stderr:
-                    return False  # container removed = dead
-                logger.debug("Alive-Guard: inspect failed: %s", result.stderr[:100])
-                return None
+            result = await self._agent_get(
+                f"/runtime/container/{container_name}/running"
+            )
+            running = result.get("running")
+            if running is True:
+                return True
+            if running is False:
+                return False
+            logger.debug("Alive-Guard: unexpected response: %s", result)
+            return None
+        except httpx.HTTPError as e:
+            logger.debug("Alive-Guard: Agent2 check failed (non-fatal): %s", e)
+            return None
         except Exception as e:
-            logger.debug("Alive-Guard: SSH check failed (non-fatal): %s", e)
+            logger.debug("Alive-Guard: unexpected error (non-fatal): %s", e)
             return None
 
     async def _health_poll(self, profile: ProfileConfig) -> str:
@@ -762,7 +820,7 @@ class RuntimeManager:
                 )
                 return "CONTAINER_EXITED"
             # alive is True → coldstart, keep waiting
-            # alive is None → SSH failed, keep waiting (conservative)
+            # alive is None → Agent2 failed, keep waiting (conservative)
 
         logger.warning(f"Health check failed after {len(backoff)} attempts. Last error: {last_error}")
         return "TIMEOUT"
@@ -886,20 +944,25 @@ class RuntimeManager:
         self._set_state(HeavyState.STOPPING, "Stopping container...")
 
         try:
-            result = await self.ssh.execute_script(
-                profile.stop_script,
-                [profile.container_name]
+            result = await self._agent_post(
+                "/runtime/exec-script",
+                {"script": profile.stop_script, "argv": [profile.container_name]},
+                timeout=30.0,
             )
             # Log but don't fail on stop errors (idempotent)
-            if not result.success:
+            if result.get("returncode", -1) != 0:
                 logger.warning(
-                    f"Stop script returned {result.exit_code}: {result.stderr[:100]}"
+                    f"Stop script returned {result.get('returncode')}: "
+                    f"{result.get('stderr', '')[:100]}"
                 )
-        except SSHError as e:
+        except httpx.HTTPError as e:
             # Stop errors are warnings, not failures
-            logger.warning(f"Stop script error (continuing): {e}")
+            logger.warning(f"Agent2 stop error (continuing): {e}")
+        except Exception as e:
+            # Catch-all for JSON decode errors etc.
+            logger.warning(f"Stop error (continuing): {e}")
 
-        # AP-4: Write "idle" to Registry (fire-and-forget)
+        # Write "idle" to Registry (fire-and-forget)
         self._registry_write_status(profile.id, "idle")
 
         self._active_profile = None
@@ -925,16 +988,13 @@ if __name__ == "__main__":
 
     async def test_runtime_manager():
         from Gepetto.services.router.config import load_runtimes
-        from Gepetto.services.router.core import create_ssh_runner_from_config
 
         print("Loading config...")
         config = load_runtimes()
 
-        print("Creating SSHRunner...")
-        ssh = create_ssh_runner_from_config(config)
-
-        print("Creating RuntimeManager...")
-        manager = RuntimeManager(config, ssh)
+        print("Creating RuntimeManager with Agent2 HTTP...")
+        agent_url = config.spark.get_agent_url()
+        manager = RuntimeManager(config, agent_url)
 
         # Test 1: Initial status
         print("\n=== Test 1: Initial Status ===")

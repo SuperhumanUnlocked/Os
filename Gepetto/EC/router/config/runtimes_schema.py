@@ -13,8 +13,9 @@ Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Active"
 Summary: >
-  Pydantic models for runtimes.yaml configuration. Defines Spark SSH config,
+  Pydantic models for runtimes configuration. Defines Spark Agent config,
   Ollama runtime, Heavy Slot profiles, and state machine types.
+  WP 3.4.1: SSH eliminated. SparkConfig reduced to host + agent_port.
 DocID: "runtimes-schema-2925-001"
 Visibility: "Visible"
 Calls: []
@@ -55,26 +56,14 @@ class HeavyState(str, Enum):
 
 
 # ============================================================================
-# SSH Configuration
+# Spark Configuration (AD-3.18: Agent-based, SSH eliminated in WP 3.4.1)
 # ============================================================================
 
-class SSHConfig(BaseModel):
-    """SSH connection settings for Spark."""
-    user: str = Field(..., description="SSH username")
-    port: int = Field(default=22, description="SSH port")
-    timeout_sec: int = Field(default=30, description="Connection timeout")
-    key_path: Optional[str] = Field(default=None, description="Path to SSH private key (supports %USERPROFILE%, ~). If None/empty, SSH uses default key discovery.")
-    known_hosts_path: str = Field(..., description="Path to known_hosts file")
-    strict_host_key_checking: bool = Field(default=True, description="Verify host keys")
-
-
 class SparkConfig(BaseModel):
-    """Spark host configuration."""
+    """Spark host configuration. Agent2 is the sole execution adapter."""
     host: str = Field(..., description="Spark hostname or IP")
-    ssh: SSHConfig = Field(..., description="SSH settings")
-    scripts_dir: str = Field(default="/opt/gepetto/profiles", description="Scripts directory on Spark")
-    agent_port: int = Field(default=8000, description="Spark-Agent port for C3 resolve")
-    
+    agent_port: int = Field(default=8000, description="Spark-Agent HTTP port")
+
     def get_agent_url(self) -> str:
         """Build Spark-Agent URL from host and port."""
         return f"http://{self.host}:{self.agent_port}"

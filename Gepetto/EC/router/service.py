@@ -17,6 +17,7 @@ Summary: >
   registers routes, configures CORS. Entry point for uvicorn.
   AP-4/AP-7: Registry-first profile loading (fail-fast, no YAML fallback).
   Status write-back to Registry DB via RuntimeManager.
+  WP 3.4.1: SSH eliminated. RuntimeManager uses Agent2 HTTP (AD-3.18).
 DocID: "bcdef1234567890a1b2c3d4e5f67890ab"
 Visibility: "Visible"
 Calls:
@@ -53,7 +54,6 @@ from .api import router, heavy_router, ollama_router, set_runtime_manager, set_o
 from .config import load_config, RuntimesConfig
 from .config.runtimes_loader import load_from_registry, set_runtimes_config
 from .core.health import HealthProber
-from .core.ssh_runner import create_ssh_runner_from_config
 from .core.runtime_manager import RuntimeManager
 
 logger = logging.getLogger(__name__)
@@ -123,7 +123,7 @@ async def lifespan(app: FastAPI):
 
     Startup:
     - AP-7: Registry DB mandatory (fail-fast if missing)
-    - Initialize RuntimeManager with SSHRunner + RegistryStore
+    - Initialize RuntimeManager with Agent2 URL + RegistryStore (AD-3.18)
     - Inject dependencies into API modules
 
     Shutdown:
@@ -175,15 +175,17 @@ async def lifespan(app: FastAPI):
     _registry_store = registry_store
     set_runtimes_config(runtimes_config)
 
-    # Create SSHRunner and RuntimeManager (with optional Registry for status writes)
-    ssh = create_ssh_runner_from_config(runtimes_config)
-    _runtime_manager = RuntimeManager(runtimes_config, ssh, registry_store=registry_store)
+    # Create RuntimeManager with Agent2 HTTP (AD-3.18, SSH eliminated)
+    agent_url = runtimes_config.spark.get_agent_url()
+    _runtime_manager = RuntimeManager(
+        runtimes_config, agent_url, registry_store=registry_store
+    )
 
     # Inject into API modules
     set_runtime_manager(_runtime_manager)
     set_ollama_config(runtimes_config)
 
-    logger.info("Router service ready")
+    logger.info("Router service ready (agent_url=%s)", agent_url)
 
     yield
 

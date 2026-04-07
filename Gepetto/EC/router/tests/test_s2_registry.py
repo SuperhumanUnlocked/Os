@@ -69,15 +69,6 @@ TS = "2026-03-22T12:00:00+00:00"
 RUNTIME_JSON = {
     "spark": {
         "host": "127.0.0.1",
-        "ssh": {
-            "user": "gepetto",
-            "port": 22,
-            "timeout_sec": 30,
-            "key_path": "",
-            "known_hosts_path": "/tmp/fake_known_hosts",
-            "strict_host_key_checking": False,
-        },
-        "scripts_dir": "/opt/gepetto/profiles",
         "agent_port": 8000,
         "health_defaults": {
             "backoff_sec": [1, 2, 5],
@@ -354,18 +345,6 @@ class TestSparkConfig:
     def test_spark_host(self, store):
         cfg = load_from_registry(store, RUNTIME_JSON)
         assert cfg.spark.host == "127.0.0.1"
-
-    def test_ssh_user(self, store):
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        assert cfg.spark.ssh.user == "gepetto"
-
-    def test_ssh_port(self, store):
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        assert cfg.spark.ssh.port == 22
-
-    def test_scripts_dir(self, store):
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        assert cfg.spark.scripts_dir == "/opt/gepetto/profiles"
 
     def test_agent_port(self, store):
         cfg = load_from_registry(store, RUNTIME_JSON)

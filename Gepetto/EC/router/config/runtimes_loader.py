@@ -16,6 +16,7 @@ Summary: >
   Configuration loader for runtimes. Primary path: Registry DB + runtime.json
   (AP-4). Fallback: runtimes.yaml with path expansion and Pydantic validation.
   YAML fallback is temporary scaffolding, removed in AP-7.
+  WP 3.4.1: SSH eliminated. SparkConfig built from host + agent_port only.
 DocID: "runtimes-loader-2925-001"
 Visibility: "Visible"
 Calls:
@@ -44,7 +45,6 @@ from .runtimes_schema import (
     RuntimesConfig,
     RuntimesContainerConfig,
     SparkConfig,
-    SSHConfig,
     OllamaConfig,
     OllamaModelConfig,
     HeavyConfig,
@@ -185,23 +185,13 @@ def load_from_registry(
 
 
 def _build_spark_config(spark_section: dict, env_spark_host: str | None) -> SparkConfig:
-    """Build SparkConfig from runtime.json spark section."""
-    ssh_dict = dict(spark_section.get("ssh", {}))
-
-    # Expand paths (same as YAML path)
-    if ssh_dict.get("key_path"):
-        ssh_dict["key_path"] = expand_path(ssh_dict["key_path"])
-    if ssh_dict.get("known_hosts_path"):
-        ssh_dict["known_hosts_path"] = expand_path(ssh_dict["known_hosts_path"])
-
+    """Build SparkConfig from runtime.json spark section (AD-3.18: no SSH)."""
     host = spark_section.get("host", "127.0.0.1")
     if env_spark_host:
         host = env_spark_host
 
     return SparkConfig(
         host=host,
-        ssh=SSHConfig(**ssh_dict),
-        scripts_dir=spark_section.get("scripts_dir", "/opt/gepetto/profiles"),
         agent_port=spark_section.get("agent_port", 8000),
     )
 
@@ -317,21 +307,6 @@ def _instance_to_profile(inst, env_spark_host: str | None) -> ProfileConfig | No
 # FALLBACK: Load from runtimes.yaml (temporary, removed in AP-7)
 # ============================================================================
 
-def _expand_paths_in_config(config_dict: dict) -> dict:
-    """
-    Recursively expand path variables in SSH config section.
-
-    Only expands known path fields to avoid unintended modifications.
-    """
-    if "spark" in config_dict and "ssh" in config_dict["spark"]:
-        ssh = config_dict["spark"]["ssh"]
-        if "key_path" in ssh and ssh["key_path"]:
-            ssh["key_path"] = expand_path(ssh["key_path"])
-        if "known_hosts_path" in ssh and ssh["known_hosts_path"]:
-            ssh["known_hosts_path"] = expand_path(ssh["known_hosts_path"])
-    return config_dict
-
-
 def load_runtimes(config_path: Optional[str] = None) -> RuntimesConfig:
     """
     Load runtimes configuration from YAML (fallback path).
@@ -390,9 +365,6 @@ def load_runtimes(config_path: Optional[str] = None) -> RuntimesConfig:
         raise ConfigurationError(
             f"Config file must contain a YAML object, got {type(config_dict).__name__}"
         )
-
-    # Expand paths
-    config_dict = _expand_paths_in_config(config_dict)
 
     # Apply Spark host override from central Config Layer
     config_dict = _apply_spark_host_override(config_dict)
@@ -507,9 +479,7 @@ if __name__ == "__main__":
         print(f"✓ Config loaded successfully")
         print(f"  Version: {config.version}")
         print(f"  Spark Host: {config.spark.host}")
-        print(f"  SSH Key: {config.spark.ssh.key_path}")
-        print(f"  Known Hosts: {config.spark.ssh.known_hosts_path}")
-        print(f"  Scripts Dir: {config.spark.scripts_dir}")
+        print(f"  Agent URL: {config.spark.get_agent_url()}")
         print(f"  Ollama Endpoint: {config.runtimes.ollama.endpoint}")
         print(f"  Ollama Models: {len(config.runtimes.ollama.models)}")
         print(f"  Heavy Profiles: {len(config.runtimes.heavy.profiles)}")

@@ -15,6 +15,7 @@ Status: "Draft"
 Summary: >
   Core routing logic for engine selection, health probing, and failover.
   Implements v1 behavioral rules for engine selection and error handling.
+  WP 3.4.1: SSH eliminated. RuntimeManager uses Agent2 HTTP (AD-3.18).
 DocID: "e5f67890abcdef1234567890a1b2c3d4"
 Visibility: "Visible"
 Calls: []
@@ -24,15 +25,6 @@ DependsOn: []
 
 from .engine import EngineSelector, EngineNotFoundError, BackendUnhealthyError
 from .health import HealthProbe, HealthProber
-from .ssh_runner import (
-    SSHRunner,
-    SSHResult,
-    SSHError,
-    SSHConnectionError,
-    SSHTimeoutError,
-    SSHHostKeyError,
-    create_ssh_runner_from_config,
-)
 from .runtime_manager import RuntimeManager
 
 __all__ = [
@@ -43,14 +35,6 @@ __all__ = [
     # Health probing
     "HealthProbe",
     "HealthProber",
-    # SSH execution
-    "SSHRunner",
-    "SSHResult",
-    "SSHError",
-    "SSHConnectionError",
-    "SSHTimeoutError",
-    "SSHHostKeyError",
-    "create_ssh_runner_from_config",
     # Runtime management
     "RuntimeManager",
 ]
