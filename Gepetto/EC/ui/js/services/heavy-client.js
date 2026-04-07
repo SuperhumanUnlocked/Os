@@ -103,4 +103,44 @@ class HeavyClient extends GepettoApiClient {
     return await response.json();
   }
 
+  // === Ollama Lifecycle (AP-12a) ===
+
+  /**
+   * Start Ollama daemon via Agent2
+   * @returns {Promise<object>} { status: "started" }
+   */
+  async ollamaStart() {
+    const response = await this.request('POST', '/api/ollama/start');
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || 'Ollama start failed');
+    }
+    return await response.json();
+  }
+
+  /**
+   * Stop Ollama daemon via Agent2
+   * @returns {Promise<object>} { status: "stopped" }
+   */
+  async ollamaStop() {
+    const response = await this.request('POST', '/api/ollama/stop');
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || 'Ollama stop failed');
+    }
+    return await response.json();
+  }
+
+  /**
+   * Ollama daemon status via Agent2
+   * @returns {Promise<object>} { active: true/false }
+   */
+  async ollamaStatus() {
+    const response = await this.request('GET', '/api/ollama/status');
+    if (!response.ok) {
+      throw new Error('Ollama status check failed');
+    }
+    return await response.json();
+  }
+
 }

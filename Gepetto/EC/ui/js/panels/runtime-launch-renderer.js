@@ -45,8 +45,8 @@ const RuntimeLaunchRenderer = {
     const isOllama = runtime.id === 'ollama';
 
     const infoSection = isOllama ? this.renderOllamaInfo(runtime) : '';
-    const profileSection = !isOllama ? this.renderProfileDropdown(runtime.id) : '';
-    const buttonsSection = !isOllama ? this.renderButtons(runtime.id, state.state) : '';
+    const profileSection = this.renderProfileDropdown(runtime.id);
+    const buttonsSection = this.renderButtons(runtime.id, state.state);
     const groups = (runtime.groups || []).map(g => this.renderParamGroup(g, runtime.id)).join('');
     const warningsSection = this.renderWarnings(runtime.id);
 

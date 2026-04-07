@@ -41,18 +41,20 @@ class RuntimeLaunchPanel {
 
     this.selectedProfiles = {
       vllm: null,
-      tensorrt: null
+      tensorrt: null,
+      ollama: null
     };
 
     this.pendingRuntime = null;
 
+    // AP-12a: Initial state UNKNOWN until first poll (ChatGPT guardrail #4)
     this.runtimeStates = {
-      ollama: { state: 'OFF', profile: null, healthChecks: null },
-      vllm: { state: 'OFF', profile: null, healthChecks: null },
-      tensorrt: { state: 'OFF', profile: null, healthChecks: null }
+      ollama: { state: 'UNKNOWN', profile: null, healthChecks: null },
+      vllm: { state: 'UNKNOWN', profile: null, healthChecks: null },
+      tensorrt: { state: 'UNKNOWN', profile: null, healthChecks: null }
     };
 
-    this._previousStates = { vllm: null, tensorrt: null };
+    this._previousStates = { vllm: null, tensorrt: null, ollama: null };
     this._errorRefreshRetries = { vllm: 0, tensorrt: 0 };
 
     this.overrideState = {
@@ -139,6 +141,10 @@ class RuntimeLaunchPanel {
   // === Persisted State ===
 
   restorePersistedState() {
+    // Restore Ollama selection (no overrides)
+    const savedOllama = localStorage.getItem('gepetto.rtl.selected.ollama');
+    if (savedOllama) this.selectedProfiles.ollama = savedOllama;
+
     for (const rt of ['vllm', 'tensorrt']) {
       const savedProfile = localStorage.getItem(`gepetto.rtl.selected.${rt}`);
       if (savedProfile) this.selectedProfiles[rt] = savedProfile;
@@ -182,7 +188,7 @@ class RuntimeLaunchPanel {
       this.profiles = data.profiles || [];
       console.log('[RuntimeLaunchPanel] Profiles loaded:', this.profiles.length);
 
-      for (const rt of ['vllm', 'tensorrt']) {
+      for (const rt of ['vllm', 'tensorrt', 'ollama']) {
         const rtProfiles = this.profiles.filter(p => p.runtime === rt);
         if (rtProfiles.length === 0) continue;
         const profileIds = rtProfiles.map(p => p.id);
@@ -216,7 +222,7 @@ class RuntimeLaunchPanel {
   // === Button Handlers ===
 
   attachButtonHandlers() {
-    for (const rt of ['vllm', 'tensorrt']) {
+    for (const rt of ['vllm', 'tensorrt', 'ollama']) {
       const startBtn = document.getElementById(`btn-start-${rt}`);
       if (startBtn) {
         this.boundStartHandlers[rt] = (e) => { e.preventDefault(); e.stopPropagation(); this.handleStart(rt); };
@@ -238,7 +244,7 @@ class RuntimeLaunchPanel {
   }
 
   removeButtonHandlers() {
-    for (const rt of ['vllm', 'tensorrt']) {
+    for (const rt of ['vllm', 'tensorrt', 'ollama']) {
       const startBtn = document.getElementById(`btn-start-${rt}`);
       if (startBtn && this.boundStartHandlers[rt]) {
         startBtn.removeEventListener('click', this.boundStartHandlers[rt]);
@@ -263,6 +269,11 @@ class RuntimeLaunchPanel {
   // === Start/Stop ===
 
   async handleStart(runtimeId) {
+    // AP-12a: Ollama uses different lifecycle (Agent2 daemon control)
+    if (runtimeId === 'ollama') {
+      return this.handleOllamaStart();
+    }
+
     const profileId = this.selectedProfiles[runtimeId];
     const state = this.overrideState[runtimeId];
 
@@ -313,6 +324,11 @@ class RuntimeLaunchPanel {
   }
 
   async handleStop(runtimeId) {
+    // AP-12a: Ollama uses different lifecycle
+    if (runtimeId === 'ollama') {
+      return this.handleOllamaStop();
+    }
+
     console.log(`[RuntimeLaunchPanel] Stopping ${runtimeId}`);
 
     try {
@@ -329,6 +345,39 @@ class RuntimeLaunchPanel {
     } catch (e) {
       console.error(`[RuntimeLaunchPanel] Stop failed:`, e);
       this.showFeedback(runtimeId, 'error', `Stop failed: ${e.message}`);
+      this.pollStatus();
+    }
+  }
+
+  // === Ollama Lifecycle (AP-12a) ===
+
+  async handleOllamaStart() {
+    console.log('[RuntimeLaunchPanel] Starting Ollama daemon via Agent2');
+    try {
+      this.runtimeStates.ollama = { state: 'STARTING', profile: null };
+      this.updateUI();
+      await this.heavyClient.ollamaStart();
+      this.showFeedback('ollama', 'info', 'Ollama daemon starting...');
+      setTimeout(() => this.pollStatus(), 1000);
+    } catch (e) {
+      console.error('[RuntimeLaunchPanel] Ollama start failed:', e);
+      this.runtimeStates.ollama = { state: 'OFF', profile: null };
+      this.updateUI();
+      this.showFeedback('ollama', 'error', `Start failed: ${e.message}`);
+    }
+  }
+
+  async handleOllamaStop() {
+    console.log('[RuntimeLaunchPanel] Stopping Ollama daemon via Agent2');
+    try {
+      this.runtimeStates.ollama = { state: 'STOPPING', profile: null };
+      this.updateUI();
+      await this.heavyClient.ollamaStop();
+      this.showFeedback('ollama', 'info', 'Ollama daemon stopping...');
+      setTimeout(() => this.pollStatus(), 1000);
+    } catch (e) {
+      console.error('[RuntimeLaunchPanel] Ollama stop failed:', e);
+      this.showFeedback('ollama', 'error', `Stop failed: ${e.message}`);
       this.pollStatus();
     }
   }
@@ -419,10 +468,14 @@ class RuntimeLaunchPanel {
     // Worker Discovery (WP 3.3a AP-2) — piggyback on existing 2s cycle
     this.pollDiscovery();
 
-    // Ollama
+    // Ollama — AP-12a: Use Agent2 status instead of model list
     try {
-      await this.routerClient.getOllamaModels();
-      this.runtimeStates.ollama = { state: 'READY', profile: 'service' };
+      const ollamaData = await this.heavyClient.ollamaStatus();
+      if (ollamaData.active) {
+        this.runtimeStates.ollama = { state: 'READY', profile: 'daemon' };
+      } else {
+        this.runtimeStates.ollama = { state: 'OFF', profile: null };
+      }
     } catch (e) {
       this.runtimeStates.ollama = { state: 'OFF', profile: null };
     }
@@ -578,6 +631,7 @@ class RuntimeLaunchPanel {
       case 'WARMING': return 'Warming up...';
       case 'READY': return 'Ready';
       case 'STOPPING': return 'Stopping...';
+      case 'UNKNOWN': return 'Checking...';
       case 'ERROR': return state.last_error
         ? (state.last_error.length > 80 ? state.last_error.substring(0, 77) + '…' : state.last_error)
         : 'Error';
@@ -586,22 +640,35 @@ class RuntimeLaunchPanel {
   }
 
   updateButtonStates() {
-    for (const rt of ['vllm', 'tensorrt']) {
-      const state = this.runtimeStates[rt]?.state || 'OFF';
+    // AP-12a: Check if any runtime is active (for exclusive enforcement)
+    const anyActive = Object.entries(this.runtimeStates).some(
+      ([_, s]) => ['READY', 'STARTING', 'CHECKING', 'WARMING'].includes(s.state)
+    );
+
+    for (const rt of ['vllm', 'tensorrt', 'ollama']) {
+      const state = this.runtimeStates[rt]?.state || 'UNKNOWN';
+      const thisActive = ['READY', 'STARTING', 'CHECKING', 'WARMING'].includes(state);
+      // Disable start if: own runtime busy, UNKNOWN (pre-poll), or another runtime is active
+      const otherActive = anyActive && !thisActive;
 
       const startBtn = document.getElementById(`btn-start-${rt}`);
       if (startBtn) {
-        startBtn.disabled = ['STARTING', 'CHECKING', 'WARMING', 'READY'].includes(state);
+        startBtn.disabled = thisActive || state === 'UNKNOWN' || otherActive;
       }
 
       const stopBtn = document.getElementById(`btn-stop-${rt}`);
       if (stopBtn) {
-        stopBtn.disabled = ['OFF', 'STOPPED', 'STOPPING'].includes(state);
+        stopBtn.disabled = ['OFF', 'STOPPED', 'STOPPING', 'UNKNOWN'].includes(state);
       }
 
       const selector = document.getElementById(`profile-select-${rt}`);
       if (selector) {
-        selector.disabled = !['OFF', 'STOPPED', 'ERROR'].includes(state);
+        // Ollama dropdown always editable (on-demand model switching)
+        if (rt === 'ollama') {
+          selector.disabled = false;
+        } else {
+          selector.disabled = !['OFF', 'STOPPED', 'ERROR'].includes(state);
+        }
       }
     }
   }
@@ -614,6 +681,7 @@ class RuntimeLaunchPanel {
       case 'WARMING': return 'lamp-starting';
       case 'STOPPING': return 'lamp-stopping';
       case 'ERROR': return 'lamp-error';
+      case 'UNKNOWN': return 'lamp-unknown';
       default: return 'lamp-off';
     }
   }
@@ -729,6 +797,39 @@ class RuntimeLaunchPanel {
     const div = document.createElement('div');
     div.textContent = text || '';
     return div.innerHTML;
+  }
+
+  // === Panel-API (AP-12a, ChatGPT guardrail #3) ===
+  // Public interface for ChatView coupling. ChatView uses ONLY these methods.
+
+  /**
+   * Which runtime is currently active (READY)?
+   * @returns {"ollama"|"vllm"|"tensorrt"|null}
+   */
+  getActiveRuntime() {
+    for (const [rt, state] of Object.entries(this.runtimeStates)) {
+      if (state.state === 'READY') return rt;
+    }
+    return null;
+  }
+
+  /**
+   * Canonical model_id of the active runtime's selected profile.
+   * @returns {string|null}
+   */
+  getActiveModelId() {
+    const rt = this.getActiveRuntime();
+    if (!rt) return null;
+    if (rt === 'ollama') return this.selectedProfiles.ollama || null;
+    return this.selectedProfiles[rt] || this.runtimeStates[rt]?.profile || null;
+  }
+
+  /**
+   * Is any runtime ready for chat?
+   * @returns {boolean}
+   */
+  isReady() {
+    return this.getActiveRuntime() !== null;
   }
 }
 
