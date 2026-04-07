@@ -285,6 +285,7 @@ class ExecuteRequest(BaseModel):
     model_id: str = ""              # Canonical: "nvidia/Qwen3-8B-FP4" or "qwen2.5:32b"
     correlation_id: str = ""
     max_tokens: int | None = None   # UI override for worker max_tokens, None = governance default
+    messages: list[dict] | None = None  # AP-11: Conversation history for S2 chat (NOT forwarded to S5)
 
 
 # ============================================================================
@@ -497,6 +498,7 @@ async def execute(req: ExecuteRequest):
                 model_id=instance.model_id,
                 correlation_id=correlation_id,
                 max_tokens=req.max_tokens,
+                messages=req.messages,  # AP-11: conversation history
             )
         else:
             result = await forward_to_s2(
@@ -505,6 +507,7 @@ async def execute(req: ExecuteRequest):
                 model_profile=instance.model_id,
                 correlation_id=correlation_id,
                 max_tokens=req.max_tokens,
+                messages=req.messages,  # AP-11: conversation history
             )
         return JSONResponse(
             content=normalize_s2_response(result, instance.runtime, correlation_id)

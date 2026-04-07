@@ -299,19 +299,23 @@ async def forward_to_s2(
     model_profile: str,
     correlation_id: str,
     max_tokens: int | None = None,
+    messages: list[dict] | None = None,  # AP-11: conversation history
 ) -> dict[str, Any]:
     """
     Forward message to S2 Router for Heavy chat.
 
     Phase 3: minimal forward. Future phases add conversation context.
     AP-9: Converted to async httpx.AsyncClient (IC-12).
+    AP-11: messages parameter for conversation history.
 
     BUGFIX 2026-03-22: Payload must match HeavyChatRequest schema
     (messages: list[dict], not message: str). Original code sent
     {"message": str, "model": str} which caused 422 on S2.
     """
+    # AP-11: Use provided conversation history, fallback to single-turn
+    chat_messages = messages if messages else [{"role": "user", "content": message}]
     payload = {
-        "messages": [{"role": "user", "content": message}],
+        "messages": chat_messages,
         "temperature": 0.7,
         "max_tokens": max_tokens or 2048,
     }
@@ -352,6 +356,7 @@ async def forward_to_s2_ollama(
     model_id: str,
     correlation_id: str,
     max_tokens: int | None = None,
+    messages: list[dict] | None = None,  # AP-11: conversation history
 ) -> dict[str, Any]:
     """
     Forward message to S2 Router for Ollama chat (AP-9).
@@ -359,10 +364,13 @@ async def forward_to_s2_ollama(
     Endpoint: /api/ollama/chat (OllamaChatRequest schema).
     Unlike Heavy, Ollama requires explicit model selection per request.
     Async via httpx.AsyncClient (IC-12).
+    AP-11: messages parameter for conversation history.
     """
+    # AP-11: Use provided conversation history, fallback to single-turn
+    chat_messages = messages if messages else [{"role": "user", "content": message}]
     payload = {
         "model": model_id,
-        "messages": [{"role": "user", "content": message}],
+        "messages": chat_messages,
         "temperature": 0.7,
         "max_tokens": max_tokens or 2048,
     }

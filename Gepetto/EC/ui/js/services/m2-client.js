@@ -59,6 +59,7 @@ class M2Client extends GepettoApiClient {
       model_id: modelId,
     };
     if (options.maxTokens) body.max_tokens = options.maxTokens;
+    if (options.messages) body.messages = options.messages;  // AP-11: conversation history
 
     const response = await this.request('POST', '/execute', body);
 
