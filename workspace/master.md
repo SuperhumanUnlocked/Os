@@ -376,10 +376,11 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** WP 3.4.1 — Unified Runtime Management (Chat 3 complete, Chat 4 next)  
-**Concept:** `workspace/WP_3.4.1_Unified_Runtime_Management.md` (v0.5, Triangle Review + Code Review APPROVED)  
-**Next:** Chat 4 — UI Consolidation + E2E (AP-11 to AP-14, Main repo)  
-**Handoff:** `workspace/Handoff_WP3.4.1_Chat4.md`  
+**Current Phase:** WP 3.4.1 — Unified Runtime Management (Chat 5 complete)
+**Concept:** `workspace/WP_3.4.1_Unified_Runtime_Management.md` (v0.5, Triangle Review + Code Review APPROVED)
+**UI Plan:** `workspace/WP_3.4.1_AP11_AP12a_UI_Consolidation.md` (v3.1, Triangle Review APPROVED)
+**Next:** Chat 6 — AP-11 ChatView Split+Rewrite + AP-13 + AP-14 (Main repo)
+**Handoff:** `workspace/Handoff_WP3.4.1_Chat6.md`
 **Previous:** WP 3.3b (Worker Write Access, v3.3b.0, 1000 tests)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
@@ -391,6 +392,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 **Chat 2 delivered (2026-04-07):** AP-4 (RuntimeManager SSH→HTTP), AP-5 (SSH deletion), AP-6 (Router tests), AP-7 (S0 Lookup + Auto-Sync), AP-8 (MK Governance). 1012 tests.
 
 **Chat 3 delivered (2026-04-07):** AP-9 (M² Routing Generalization — Ollama+Heavy unified, model_id primary path, forward_to_s2_ollama, normalize_s2_response, /api/profiles Ollama sync, num_predict fix), AP-10 (17 new M² routing tests). 1029 tests.
+
+**Chat 5 delivered (2026-04-07):** AP-12a complete (S2 Ollama lifecycle endpoints, RuntimeLauncher Ollama UI: buttons, dropdown, Panel-API, exclusive enforcement, UNKNOWN initial state, Agent2 polling). AP-11 step 1 (M² messages passthrough: ExecuteRequest.messages forwarded to S2, NOT to S5). AP-11 step 2 partial (chat-panel.js rewrite on disk, not committed). 1038 tests.
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
@@ -404,7 +407,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **HTTP Endpoints (11 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`, `/access_edit`, `/access_delete`
 
-**Test baseline Main:** 1029 passed.  
+**Test baseline Main:** 1038 passed.
 **Test baseline Spark:** 16 passed.
 
 ### Last Completed (recent 5 — full history in Phase3_Strategic_Plan.md)
