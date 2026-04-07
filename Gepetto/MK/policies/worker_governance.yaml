@@ -93,3 +93,14 @@ worker_governance:
   # Ollama tooling may come later via SGLang.
   # Even if listed here, fail-closed routing means:
   #   tools:false in S0 → S2, regardless of MK entry.
+
+  # --- Ollama Chat Models (IC-3: intentional temporary placement) ---
+  # Ollama is chat-only (tools: false in S0). These entries provide
+  # governance overlay for /api/profiles display (context_limit, status).
+  # Routing is unaffected — tools:false always routes to S2 Chat.
+  # Dynamic models from auto-sync without entries here get no governance overlay.
+  "qwen2.5:32b":
+    status: supported
+    max_tokens: 4096
+    temperature: 0.7
+    context_limit: 32768

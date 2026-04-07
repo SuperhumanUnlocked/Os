@@ -78,10 +78,11 @@ class TestConfigIntegration:
         assert "tool_permissions" in policy
         assert policy["safety_limits"]["max_turns"] == 15
 
-    def test_ollama_not_in_governance(self):
-        """Ollama has tools:false in S0 → not listed in governance."""
+    def test_ollama_in_governance(self):
+        """IC-3: Ollama in governance for /api/profiles overlay (chat-only, tools:false in S0)."""
         governance = load_worker_governance()
-        assert "qwen2.5:32b" not in governance
+        assert "qwen2.5:32b" in governance
+        assert governance["qwen2.5:32b"]["status"] == "supported"
 
 
 # ============================================================================
