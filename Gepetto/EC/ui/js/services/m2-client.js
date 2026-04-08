@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Active"
-Summary: "API client for M2 Service (port 8200 via Caddy /m2). Sole primary execution path for ChatHeavyView (AD-3.2). Unified profile source (WP 3.3ax)."
+Summary: "API client for M2 Service (port 8200 via Caddy /m2). Sole primary execution path for ChatView (AD-3.2). Unified profile source (WP 3.3ax)."
 DocID: "ui-m2client-001"
 Visibility: "Visible"
 Calls: []

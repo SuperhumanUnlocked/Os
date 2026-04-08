@@ -41,6 +41,7 @@ from Gepetto.EC.router.api.ollama import (
     start_ollama,
     stop_ollama,
     ollama_status,
+    get_models,
     _get_agent_url,
 )
 from fastapi import HTTPException
@@ -193,3 +194,52 @@ async def test_start_ollama_agent_unreachable():
 
     assert exc_info.value.status_code == 503
     assert "unreachable" in exc_info.value.detail.lower()
+
+
+# =============================================================================
+# GET /api/ollama/models (AP-11: Agent2 proxy)
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_get_models_returns_installed():
+    """GET /api/ollama/models -> Agent2 models mapped to {id, display}."""
+    req = _mock_request()
+    agent_data = {
+        "models": [
+            {"name": "qwen3:8b", "model": "qwen3:8b", "size": 5000000000},
+            {"name": "llama3.2:3b", "model": "llama3.2:3b", "size": 2000000000},
+        ],
+        "reachable": True,
+    }
+    mock_resp = _mock_httpx_response(200, json_data=agent_data)
+
+    mock_client = AsyncMock()
+    mock_client.get.return_value = mock_resp
+
+    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+        MockClient.return_value.__aenter__.return_value = mock_client
+        result = await get_models(req)
+
+    assert len(result.models) == 2
+    assert result.models[0].id == "qwen3:8b"
+    assert result.models[1].id == "llama3.2:3b"
+    mock_client.get.assert_called_once_with(
+        "http://192.168.50.151:8000/runtime/ollama/models"
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_models_agent_unreachable():
+    """GET /api/ollama/models with Agent2 down -> 503."""
+    req = _mock_request()
+
+    mock_client = AsyncMock()
+    mock_client.get.side_effect = httpx.ConnectError("Connection refused")
+
+    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+        MockClient.return_value.__aenter__.return_value = mock_client
+        with pytest.raises(HTTPException) as exc_info:
+            await get_models(req)
+
+    assert exc_info.value.status_code == 503

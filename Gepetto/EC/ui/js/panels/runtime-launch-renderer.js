@@ -85,13 +85,16 @@ const RuntimeLaunchRenderer = {
   renderProfileDropdown(runtimeId) {
     const filteredProfiles = this.profiles.filter(p => p.runtime === runtimeId);
     const selectedProfile = this.selectedProfiles[runtimeId];
+    // AP-11: Ollama has "Models" (installed tags), vLLM/TRT have "Profiles" (startup configs)
+    const label = runtimeId === 'ollama' ? 'Model:' : 'Profile:';
+    const emptyText = runtimeId === 'ollama' ? 'No models installed' : 'No profiles available';
 
     if (filteredProfiles.length === 0) {
       return `
         <div class="profile-selector">
-          <label for="profile-select-${runtimeId}">Profile:</label>
+          <label for="profile-select-${runtimeId}">${label}</label>
           <select id="profile-select-${runtimeId}" disabled>
-            <option value="">No profiles available</option>
+            <option value="">${emptyText}</option>
           </select>
         </div>
       `;
@@ -99,15 +102,19 @@ const RuntimeLaunchRenderer = {
 
     const options = filteredProfiles.map(p => {
       const selected = p.id === selectedProfile ? 'selected' : '';
-      const workerInfo = this.getWorkerInfo(p.id);
-      const badge = workerInfo?.worker_ready ? ' \u{1F41D} Worker'
-        : (workerInfo?.capabilities?.includes('worker') ? ' \u{1F41D} (S5 offline)' : '');
+      // Worker badge only for vLLM/TRT profiles
+      let badge = '';
+      if (runtimeId !== 'ollama') {
+        const workerInfo = this.getWorkerInfo(p.id);
+        badge = workerInfo?.worker_ready ? ' \u{1F41D} Worker'
+          : (workerInfo?.capabilities?.includes('worker') ? ' \u{1F41D} (S5 offline)' : '');
+      }
       return `<option value="${p.id}" ${selected}>${this.escapeHtml(p.display || p.id)}${badge}</option>`;
     }).join('');
 
     return `
       <div class="profile-selector">
-        <label for="profile-select-${runtimeId}">Profile:</label>
+        <label for="profile-select-${runtimeId}">${label}</label>
         <select id="profile-select-${runtimeId}">
           ${options}
         </select>

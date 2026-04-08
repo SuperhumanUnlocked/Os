@@ -99,21 +99,33 @@ class OllamaChatResponse(BaseModel):
 # =============================================================================
 
 @router.get("/models", response_model=OllamaModelsResponse)
-async def get_models():
+async def get_models(request: Request):
     """
-    List curated Ollama models.
-    
-    Returns the curated model list from runtimes.yaml.
-    (Hybrid mode with discovered models is 2.9.2.3)
+    List installed Ollama models via Agent2.
+
+    AP-11: Proxies to Agent2 /runtime/ollama/models which queries Ollama /api/tags.
+    Returns installed models with id (tag) and display name.
     """
-    config = _get_config()
-    
-    models = [
-        OllamaModelResponse(id=m.id, display=m.display)
-        for m in config.runtimes.ollama.models
-    ]
-    
-    return OllamaModelsResponse(models=models)
+    agent_url = _get_agent_url(request)
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(f"{agent_url}/runtime/ollama/models")
+            resp.raise_for_status()
+        data = resp.json()
+        raw_models = data.get("models", [])
+        models = [
+            OllamaModelResponse(
+                id=m.get("name", m.get("model", "unknown")),
+                display=m.get("name", m.get("model", "unknown"))
+            )
+            for m in raw_models
+        ]
+        return OllamaModelsResponse(models=models)
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code, detail="Agent2 error")
+    except Exception as e:
+        logger.warning(f"Failed to fetch Ollama models from Agent2: {e}")
+        raise HTTPException(status_code=503, detail="Agent2 unreachable")
 
 
 # =============================================================================

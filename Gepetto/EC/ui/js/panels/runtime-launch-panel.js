@@ -55,6 +55,7 @@ class RuntimeLaunchPanel {
     };
 
     this._previousStates = { vllm: null, tensorrt: null, ollama: null };
+    this._ollamaModelsLoaded = false;
     this._errorRefreshRetries = { vllm: 0, tensorrt: 0 };
 
     this.overrideState = {
@@ -216,6 +217,53 @@ class RuntimeLaunchPanel {
     } catch (e) {
       console.warn('[RuntimeLaunchPanel] Failed to load profiles:', e);
       this.profiles = [];
+    }
+    // AP-11: Also load Ollama models from Agent2
+    await this.loadOllamaModels();
+  }
+
+  /**
+   * Load installed Ollama models from Agent2 and inject into profiles list.
+   * Called on initial load and when Ollama transitions to READY.
+   */
+  async loadOllamaModels() {
+    try {
+      const data = await this.heavyClient.ollamaModels();
+      const models = data.models || [];
+
+      // Remove old Ollama entries from profiles
+      this.profiles = this.profiles.filter(p => p.runtime !== 'ollama');
+
+      // Inject as profile-like objects
+      for (const m of models) {
+        this.profiles.push({
+          id: m.id || m.display,
+          display: m.display || m.id,
+          runtime: 'ollama'
+        });
+      }
+
+      // Auto-select first if none selected
+      if (!this.selectedProfiles.ollama && models.length > 0) {
+        this.selectedProfiles.ollama = models[0].id || models[0].display;
+      }
+
+      this._ollamaModelsLoaded = true;
+      console.log(`[RuntimeLaunchPanel] Ollama models loaded: ${models.length}`);
+
+      // Re-render Ollama dropdown
+      const selector = document.getElementById('profile-select-ollama');
+      if (selector) {
+        const filtered = this.profiles.filter(p => p.runtime === 'ollama');
+        selector.innerHTML = filtered.map(p => {
+          const sel = p.id === this.selectedProfiles.ollama ? 'selected' : '';
+          return `<option value="${p.id}" ${sel}>${this.escapeHtml(p.display)}</option>`;
+        }).join('') || '<option value="">No models installed</option>';
+        selector.disabled = filtered.length === 0;
+      }
+    } catch (e) {
+      console.warn('[RuntimeLaunchPanel] Failed to load Ollama models:', e);
+      // Silently fail — dropdown stays empty, user sees "No profiles available"
     }
   }
 
@@ -471,10 +519,22 @@ class RuntimeLaunchPanel {
     // Ollama — AP-12a: Use Agent2 status instead of model list
     try {
       const ollamaData = await this.heavyClient.ollamaStatus();
+      const prevOllamaState = this.runtimeStates.ollama?.state;
       if (ollamaData.active) {
-        this.runtimeStates.ollama = { state: 'READY', profile: 'daemon' };
+        // Don't snap back to READY if we just requested stop (race condition)
+        if (prevOllamaState !== 'STOPPING') {
+          this.runtimeStates.ollama = { state: 'READY', profile: 'daemon' };
+          // AP-11: Load models on first READY transition
+          if (prevOllamaState !== 'READY' || !this._ollamaModelsLoaded) {
+            this.loadOllamaModels();
+          }
+        }
       } else {
-        this.runtimeStates.ollama = { state: 'OFF', profile: null };
+        // Don't snap to OFF if we just requested start (daemon still booting)
+        if (prevOllamaState !== 'STARTING') {
+          this.runtimeStates.ollama = { state: 'OFF', profile: null };
+          this._ollamaModelsLoaded = false;
+        }
       }
     } catch (e) {
       this.runtimeStates.ollama = { state: 'OFF', profile: null };
@@ -821,7 +881,11 @@ class RuntimeLaunchPanel {
     const rt = this.getActiveRuntime();
     if (!rt) return null;
     if (rt === 'ollama') return this.selectedProfiles.ollama || null;
-    return this.selectedProfiles[rt] || this.runtimeStates[rt]?.profile || null;
+    // vLLM/TRT: resolve runtime_profile_id → canonical model_id via unified profiles
+    const profileId = this.selectedProfiles[rt] || this.runtimeStates[rt]?.profile;
+    if (!profileId) return null;
+    const info = this.getWorkerInfo(profileId);
+    return info?.model_id || profileId;
   }
 
   /**

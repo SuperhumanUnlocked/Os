@@ -1,0 +1,248 @@
+/*
+---
+Header_Standard: "V1.4"
+Title: "Chat View Worker Mixin"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.UI.ChatViewWorker"
+FilePath: "Gepetto/EC/ui/js/panels/chat-view-worker.js"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: "Worker-specific rendering for ChatView. Handles WorkerResult bubbles, tool call logs, termination badges, worker loading indicator."
+DocID: "d4e5f6a7b8c9012304050607080910w1"
+Visibility: "Visible"
+Calls: []
+DependsOn: []
+---
+*/
+// ARCHITECTURE (AP-11):
+// - Mixin for ChatView (Object.assign pattern)
+// - Worker-specific display logic only
+// - All methods have access to ChatView instance via `this`
+// - Content-Typ: WorkerResult final_answer always String() (Gemini Leitplanke)
+// - History-Sanitization: only {role, content} stored — telemetry is ephemeral
+
+const ChatViewWorker = {
+
+  /**
+   * Handle WorkerResult from S5 via M2.
+   * Rich rendering with tool call log, termination badge, worker telemetry.
+   * @param {object} result - WorkerResult object (WP 3.1 §3.7)
+   */
+  handleWorkerResult(result) {
+    // Content-Typ Leitplanke: always String (Gemini Review)
+    const content = String(result.final_answer || '(no answer)');
+
+    // Store in panel state — only {role, content}, no telemetry (History-Sanitization)
+    this.panel.addMessage('assistant', content);
+
+    // Render worker-specific bubble (telemetry is display-only)
+    this.appendWorkerResultBubble(result);
+  },
+
+  /**
+   * Render a WorkerResult as a rich message bubble (WP 3.3a §4.5).
+   * @param {object} result - WorkerResult
+   */
+  appendWorkerResultBubble(result) {
+    const container = document.getElementById('chat-messages');
+    if (!container) return;
+
+    const emptyState = container.querySelector('.empty-state');
+    if (emptyState) emptyState.remove();
+
+    const div = document.createElement('div');
+    div.className = 'message assistant worker-result';
+
+    const timestamp = new Date().toLocaleTimeString();
+    const termBadge = this.getTerminationBadge(result.termination);
+    const wallTime = result.total_wall_clock_ms
+      ? (result.total_wall_clock_ms / 1000).toFixed(1) + 's'
+      : '—';
+
+    let html = `
+      <div class="message-header">
+        <span>\u{1F41D} Gepetto Worker</span>
+        <span>${timestamp}</span>
+      </div>
+    `;
+
+    // Think blocks (collapsible)
+    if (result.think_block_count > 0) {
+      const thinkContent = result.think_blocks?.length
+        ? result.think_blocks.map(b => this.escapeHtml(b)).join('\n---\n')
+        : `${result.think_block_count} blocks (${result.think_block_chars_total || 0} chars)`;
+      html += `
+        <details class="think-block">
+          <summary>\u{1F4AD} Thinking (${result.think_block_count} blocks)</summary>
+          <div class="think-content">${thinkContent}</div>
+        </details>
+      `;
+    }
+
+    // Tool call log (collapsible, aggressively truncated)
+    if (result.tool_call_log?.length > 0) {
+      const toolLines = result.tool_call_log.map(tc => {
+        const name = tc.tool_name || tc.name || 'unknown';
+        const args = this.truncateToolArgs(tc.arguments || tc.args || {});
+        const status = tc.status || tc.result?.status || '—';
+        return `<div class="tool-call-entry">
+          <span class="tool-name">${this.escapeHtml(name)}</span>
+          <span class="tool-args">${this.escapeHtml(args)}</span>
+          <span class="tool-status">${this.escapeHtml(status)}</span>
+        </div>`;
+      }).join('');
+
+      html += `
+        <details class="tool-call-log">
+          <summary>\u{1F527} Tool Calls (${result.tool_call_log.length})</summary>
+          <div class="tool-call-list">${toolLines}</div>
+        </details>
+      `;
+    }
+
+    // Final answer or error
+    if (result.final_answer) {
+      const { think, rest } = this.extractThinkBlock(result.final_answer);
+      if (think && result.think_block_count === 0) {
+        html += `
+          <details class="think-block">
+            <summary>\u{1F4AD} Thinking</summary>
+            <div class="think-content">${this.escapeHtml(think)}</div>
+          </details>
+        `;
+      }
+      html += `<div class="message-content">${this.escapeHtml(rest || result.final_answer)}</div>`;
+    } else {
+      html += `<div class="message-content worker-error">
+        \u{26A0}\u{FE0F} Worker could not complete the task<br>
+        <strong>${this.escapeHtml(result.termination)}</strong>
+        ${result.error ? ': ' + this.escapeHtml(result.error) : ''}
+      </div>`;
+    }
+
+    // Telemetry (display-only, not persisted)
+    html += `
+      <div class="telemetry">
+        <span>\u{23F1} ${wallTime}</span>
+        <span>\u{1F527} ${result.total_tool_calls || 0} calls \u{00B7} ${result.total_turns || 0} turns</span>
+        <span>${termBadge} ${this.escapeHtml(result.termination || '—')}</span>
+        <span>\u{1F9E0} ${this.escapeHtml(result.model_profile || '—')}</span>
+        <button class="copy-btn" data-copy-target="true">Copy</button>
+      </div>
+    `;
+
+    div.innerHTML = html;
+
+    // Bind copy button
+    const copyBtn = div.querySelector('.copy-btn');
+    if (copyBtn) {
+      const copyContent = result.final_answer || result.error || '';
+      copyBtn.addEventListener('click', () => {
+        navigator.clipboard.writeText(copyContent).then(() => {
+          copyBtn.textContent = 'Copied!';
+          setTimeout(() => copyBtn.textContent = 'Copy', 1500);
+        });
+      });
+    }
+
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+  },
+
+  /**
+   * Show loading indicator with elapsed timer (WP 3.3a AP-6).
+   */
+  showWorkerLoading() {
+    const container = document.getElementById('chat-messages');
+    if (!container) return;
+
+    const emptyState = container.querySelector('.empty-state');
+    if (emptyState) emptyState.remove();
+
+    const div = document.createElement('div');
+    div.className = 'message assistant';
+    div.id = 'chat-loading-message';
+
+    const startTime = Date.now();
+    div.innerHTML = `
+      <div class="loading worker-loading">
+        <div class="spinner"></div>
+        <span>\u{1F41D} Worker executing task... <span id="worker-elapsed">[0s]</span></span>
+      </div>
+    `;
+
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+
+    // Update elapsed timer every second
+    this.loadingTimerInterval = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startTime) / 1000);
+      const el = document.getElementById('worker-elapsed');
+      if (el) el.textContent = `[${elapsed}s]`;
+    }, 1000);
+  },
+
+  /**
+   * Format worker telemetry for display (ephemeral, not stored).
+   * @param {object} result - WorkerResult
+   * @returns {object} Telemetry object
+   */
+  formatWorkerTelemetry(result) {
+    const wallTime = result.total_wall_clock_ms
+      ? (result.total_wall_clock_ms / 1000).toFixed(1) + 's'
+      : '—';
+    return {
+      time: wallTime,
+      tokens: `${result.messages_array_tokens_final || '—'} ctx`,
+      model: result.model_profile || '—',
+      turns: result.total_turns || 0,
+      tool_calls: result.total_tool_calls || 0,
+      termination: result.termination || '—',
+    };
+  },
+
+  /**
+   * Get termination badge emoji.
+   * @param {string} termination - WorkerResult termination type
+   * @returns {string} Badge emoji
+   */
+  getTerminationBadge(termination) {
+    const badges = {
+      'final_answer': '\u2705',
+      'max_turns': '\u26A0\uFE0F',
+      'stagnation': '\u{1F504}',
+      'llm_error': '\u274C',
+      'preflight_failed': '\u{1F6AB}',
+      'context_budget_mismatch': '\u{1F6AB}',
+      'context_limit': '\u26A0\uFE0F',
+      'finish_length': '\u26A0\uFE0F',
+    };
+    return badges[termination] || '\u2753';
+  },
+
+  /**
+   * Truncate tool arguments for display (no JSON blobs).
+   * @param {object|string} args - Tool arguments
+   * @returns {string} Short summary
+   */
+  truncateToolArgs(args) {
+    if (typeof args === 'string') {
+      return args.length > 80 ? args.substring(0, 77) + '…' : args;
+    }
+    if (typeof args === 'object') {
+      const entries = Object.entries(args);
+      if (entries.length === 0) return '(no args)';
+      return entries.map(([k, v]) => {
+        const val = String(v);
+        return `${k}: ${val.length > 40 ? val.substring(0, 37) + '…' : val}`;
+      }).join(', ');
+    }
+    return String(args);
+  },
+
+};

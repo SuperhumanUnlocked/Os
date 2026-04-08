@@ -143,4 +143,16 @@ class HeavyClient extends GepettoApiClient {
     return await response.json();
   }
 
+  /**
+   * List installed Ollama models via Agent2
+   * @returns {Promise<object>} { models: [{id, display}] }
+   */
+  async ollamaModels() {
+    const response = await this.request('GET', '/api/ollama/models');
+    if (!response.ok) {
+      throw new Error('Failed to load Ollama models');
+    }
+    return await response.json();
+  }
+
 }
