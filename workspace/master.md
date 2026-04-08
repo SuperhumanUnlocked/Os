@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.38.2  
-**Date:** 2026-04-07  
+**Version:** v1.39.0  
+**Date:** 2026-04-08  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -376,16 +376,14 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Current Phase:** WP 3.4.1 — Unified Runtime Management (Chat 5 complete)
+**Last Completed:** WP 3.4.1 — Unified Runtime Management (v3.4.1.0, 1040 tests)
 **Concept:** `workspace/WP_3.4.1_Unified_Runtime_Management.md` (v0.5, Triangle Review + Code Review APPROVED)
 **UI Plan:** `workspace/WP_3.4.1_AP11_AP12a_UI_Consolidation.md` (v3.1, Triangle Review APPROVED)
-**Next:** Chat 6 — AP-11 ChatView Split+Rewrite + AP-13 + AP-14 (Main repo)
-**Handoff:** `workspace/Handoff_WP3.4.1_Chat6.md`
+**Next:** Backlog review — Cluster B (UI/UX Polish) or remaining Cluster A items
 **Previous:** WP 3.3b (Worker Write Access, v3.3b.0, 1000 tests)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
 **Machine:** ASUS ProArt P16  
-**Branch:** `feature/unified-runtime-agent` (both repos)
 
 **Chat 1 delivered (2026-04-07):** AP-1 (TA §3a), AP-2 (6 runtime endpoints), AP-3 (16 Spark tests). Agent2 deployed + verified on Spark (192.168.50.151:8000). Spark venv consolidated. Pydantic/FastAPI deprecation fixes.
 
@@ -393,13 +391,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Chat 3 delivered (2026-04-07):** AP-9 (M² Routing Generalization — Ollama+Heavy unified, model_id primary path, forward_to_s2_ollama, normalize_s2_response, /api/profiles Ollama sync, num_predict fix), AP-10 (17 new M² routing tests). 1029 tests.
 
-**Chat 5 delivered (2026-04-07):** AP-12a complete (S2 Ollama lifecycle endpoints, RuntimeLauncher Ollama UI: buttons, dropdown, Panel-API, exclusive enforcement, UNKNOWN initial state, Agent2 polling). AP-11 step 1 (M² messages passthrough: ExecuteRequest.messages forwarded to S2, NOT to S5). AP-11 step 2 partial (chat-panel.js rewrite on disk, not committed). 1038 tests.
+**Chat 5 delivered (2026-04-07):** AP-12a complete (S2 Ollama lifecycle endpoints, RuntimeLauncher Ollama UI: buttons, dropdown, Panel-API, exclusive enforcement, UNKNOWN initial state, Agent2 polling). AP-11 step 1 (M² messages passthrough). AP-11 step 2 partial (chat-panel.js rewrite). 1038 tests.
+
+**Chat 6 delivered (2026-04-08):** AP-11 complete (Unified ChatView: chat-heavy-view.js split into 3 files, ChatOllamaView deleted, segment switch removed, messages passthrough with truncateHistory, history sanitization, runtime badge IC-6, Ollama-aware status polling). Ollama models from Agent2 (dynamic model list). Start/Stop race condition fix. getActiveModelId() regression fix. router-client + CSS cleanup. Spark sudoers for systemctl start/stop ollama. AP-13 E2E verified (Ollama chat, vLLM Worker, model switch, start/stop). AP-14 docs + merge. 1040 tests.
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
 ### Strategic Sequence
 
-**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests) → 3.4x (S0-Based Routing) → Step 5b (max_tokens UI + WAL fix). WP 3.3bx2 (Toolshop) DISSOLVED.
+**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests) → 3.4x (S0-Based Routing) → Step 5b (max_tokens UI + WAL fix) → 3.3b (Worker Write Access, v3.3b.0, 1000 tests) → 3.4.1 (Unified Runtime Management, v3.4.1.0, 1040 tests). WP 3.3bx2 (Toolshop) DISSOLVED.
 
 **Completed:** WP 3.3b (Worker Write Access). Concept v0.5 APPROVED. Unified Client Approval Model (AD-3.15). Auto-approve via SQLite client_settings DB. Blocking poll for pending writes (AD-3.17). Write-ops counter (AD-3.16, max 10). Governance Panel client approval UI. MCP adapter dual-path write. Unified read gate (INV-4). Worker instructions updated for write access. 1000 tests.
 
@@ -407,19 +407,18 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **HTTP Endpoints (11 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`, `/access_edit`, `/access_delete`
 
-**Test baseline Main:** 1038 passed.
+**Test baseline Main:** 1040 passed.
 **Test baseline Spark:** 16 passed.
 
 ### Last Completed (recent 5 — full history in Phase3_Strategic_Plan.md)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| 3.4.1 | 2026-04-08 | Unified Runtime Management. Agent2 device-local agent (AD-3.18). Ollama lifecycle via Agent2 (start/stop/status/models). Unified ChatView (replaces segment switch). Messages passthrough with history sanitization. Runtime badge (IC-6). S0 auto-sync. 14 APs across 6 chats. 1040 tests. |
 | 3.3b | 2026-03-24 | Worker Write Access. 11 tools (4 write), client_settings DB (AD-3.15), dual-path HTTP+MCP, S5 blocking poll (AD-3.17), write-ops counter (AD-3.16), Governance Panel client UI, unified read gate (INV-4). 1000 tests. |
 | Step 5b | 2026-03-23 | max_tokens UI dropdown (worker-only), loading spinner differentiation (Worker vs Chat), auto-clear removed. SQLite WAL cross-process fix: per-request RegistryStore (Triangle reviewed). Timeout fixes: M2→S2 30→180s, S5 LLM 120→600s, M2→S5 180→900s. S0 data fix: Phi4+GPT-OSS-20B+Llama8B tools→false. |
 | 3.4x | 2026-03-23 | S0-Based Routing (pre-commit). S0 capabilities.tools drives M² routing. MK → governance overlay (worker_governance.yaml). profile_key eliminated. Fail-closed. max_tokens 2048→4096. execution_profiles.yaml rekeyed to model_id. 16 files, 909 tests. |
 | 3.4 | 2026-03-22 | S0 Service Registry. SQLite DB + shared library = Single Source of Truth. 18 models, 22 instances. S2+M² read from DB. Admin CLI. Agent Spec generation. 350 new tests (907 total). E2E verified. |
-| 3.3bx1 | 2026-03-21 | Fehlende Modelle + Cleanup + Bootstrap. Qwen3-32B + Nemotron worker profiles. Dynamic workspace root. 557 tests. |
-| 3.3a+ax | 2026-03-21 | UI Integration + Profile-ID Harmonization. Unified execution via M² `/execute`. Worker badges, WorkerResult display. |
 
 ### Blockers
 
