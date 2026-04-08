@@ -428,6 +428,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Backlog
 
-**Document:** `Workspace/BacklogMaster.md` (v0.9.0, 41 items, 7 clusters)  
+**Document:** `Workspace/BacklogMaster.md` (v0.10.0, 37 items, 7 clusters)  
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested (e.g., phase planning, backlog triage, WP selection).  
-**Summary:** 9 READY, 11 INSUFFICIENT, 21 IDEA. BL-034 promoted to WP 3.4.1.
+**Summary:** 5 READY, 12 INSUFFICIENT, 20 IDEA. BL-034 promoted to WP 3.4.1. BL-004, BL-005, BL-013 completed. BL-027 rejected (Gate FAIL).

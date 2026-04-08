@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.9.0  
-**Date:** 2026-04-06  
+**Version:** v0.10.0  
+**Date:** 2026-04-08  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -88,11 +88,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-004 | RegistryStore Context Manager (`with` syntax) | EC | S0 | REF | LOCAL | S | READY | 2026-03-24 |
-| BL-005 | profile_key → model_id field rename | EC | S5 | REF | CROSS | S | READY | 2026-03-24 |
 | BL-011 | Client cleanup (dead code in clients.yaml) | MK | — | REF | CROSS | S | INSUFFICIENT | 2026-03-24 |
-| BL-013 | Worker partial filename search heuristic | EC | S5 | FEAT | LOCAL | S | READY | 2026-03-24 |
-| BL-027 | Test suite: ENV variables for model names + test file audit | CROSS | — | REF | CROSS | M | IDEA | 2026-03-24 |
 
 ### Cluster B — UI/UX Polish
 
@@ -200,26 +196,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-004 — RegistryStore Context Manager
-
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-03-24
-
-- **Target:** Add `__enter__/__exit__` to `RegistryStore`. ~5 LOC minimal.
-- **Affected Files:** `EC/registry/store.py`, optionally `M2/service.py`.
-- **Acceptance Criteria:** All 1000 tests pass. `with RegistryStore() as store:` works.
-
----
-
-### BL-005 — profile_key → model_id field rename
-
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-03-24
-
-- **Problem:** 10 locations across ~15 files still use `profile_key`/`model_profile`. Values already `model_id`.
-- **Recommended:** Big-Bang rename, single commit (~80-100 LOC Δ).
-- **Acceptance Criteria:** No `profile_key`/`model_profile` in M2/S5 code. All tests pass.
-
----
-
 ### BL-006 — Git Service (Phase 2.9.5)
 
 **Type:** `NEW` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2025-xx-xx
@@ -278,15 +254,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 - **Phase 1:** Accept status quo + tooltip (BL-023). **Phase 2:** Unified read approval (~8h+, separate WP).
 - **Why INSUFFICIENT:** Phase 2 architecture undefined.
-
----
-
-### BL-013 — Worker partial filename search heuristic
-
-**Type:** `FEAT` | **Maturity:** `READY` | **Last verified:** 2026-03-24
-
-- **Solution:** Add FILE RESILIENCE heuristic to `worker_instructions.yaml` (~5 lines YAML). Instruction-layer fix.
-- **Acceptance Criteria:** Tested with ≥2 models.
 
 ---
 
@@ -392,14 +359,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 **Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
 
 - **Goal:** Operator can view/modify Worker system prompt from Workbench UI. Governance question: should operators override MK instructions?
-
----
-
-### BL-027 — Test suite: ENV variables for model names + test file audit
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
-
-- **Goal:** Audit tests for hardcoded model names. Investigate ENV variable approach.
 
 ---
 
