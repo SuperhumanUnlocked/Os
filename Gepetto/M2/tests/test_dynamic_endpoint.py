@@ -239,7 +239,7 @@ class TestForwardToS5Payload:
         forward_to_s5(
             s5_base_url="http://fake:8300",
             task="test",
-            profile_key="test_profile",
+            model_id="test_profile",
             correlation_id="corr-1",
             bundle={"profile": {}, "permissions": {}, "limits": {}},
             llm_endpoint="http://192.168.50.151:8001/v1",
@@ -261,7 +261,7 @@ class TestForwardToS5Payload:
         forward_to_s5(
             s5_base_url="http://fake:8300",
             task="test",
-            profile_key="test_profile",
+            model_id="test_profile",
             correlation_id="corr-1",
             bundle={"profile": {}, "permissions": {}, "limits": {}},
             llm_endpoint=None,

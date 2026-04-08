@@ -260,7 +260,7 @@ class WorkerTaskRequest:
     Phase 3 minimal test contract (Appendix B.2).
     """
     task: str
-    model_profile: str
+    model_id: str
     governance_bundle: GovernanceBundle
     correlation_id: str = ""
     bootstrap: BootstrapSlots = field(default_factory=BootstrapSlots)
@@ -289,7 +289,7 @@ class WorkerResult:
     """
     task_id: str
     correlation_id: str
-    model_profile: str
+    model_id: str
     termination: str                       # Termination enum value
     total_turns: int
     total_tool_calls: int
@@ -322,7 +322,7 @@ def make_worker_result(
     return WorkerResult(
         task_id=task_id,
         correlation_id=request.correlation_id,
-        model_profile=request.model_profile,
+        model_id=request.model_id,
         termination=termination.value,
         total_turns=total_turns,
         total_tool_calls=total_tool_calls,

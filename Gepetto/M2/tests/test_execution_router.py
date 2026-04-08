@@ -377,7 +377,7 @@ class TestBootstrapInForward:
             forward_to_s5(
                 s5_base_url="http://s5",
                 task="test",
-                profile_key="nvidia/Qwen3-8B-FP4",
+                model_id="nvidia/Qwen3-8B-FP4",
                 correlation_id="corr-1",
                 bundle={"profile": {}, "permissions": {}, "limits": {}},
                 worker_instructions=WORKER_INSTRUCTIONS,
@@ -396,7 +396,7 @@ class TestBootstrapInForward:
             forward_to_s5(
                 s5_base_url="http://s5",
                 task="test",
-                profile_key="nvidia/Qwen3-8B-FP4",
+                model_id="nvidia/Qwen3-8B-FP4",
                 correlation_id="corr-1",
                 bundle={"profile": {}, "permissions": {}, "limits": {}},
                 worker_instructions=None,
@@ -426,7 +426,7 @@ class TestForwardToS2Payload:
         with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
             result = asyncio.run(
-                forward_to_s2("http://localhost:8000", "Test message", "some_profile", "corr-123")
+                forward_to_s2("http://localhost:8000", "Test message", "corr-123")
             )
 
         payload = mock_client.post.call_args.kwargs.get("json")
@@ -449,7 +449,7 @@ class TestForwardToS2Payload:
         with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
             result = asyncio.run(
-                forward_to_s2("http://localhost:8000", "Test", "some_profile", "corr-456")
+                forward_to_s2("http://localhost:8000", "Test", "corr-456")
             )
         assert result["error"] == "s2_error"
 

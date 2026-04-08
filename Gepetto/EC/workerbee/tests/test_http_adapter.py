@@ -56,7 +56,7 @@ def _run_payload(
 ) -> dict:
     return {
         "task": task,
-        "model_profile": profile,
+        "model_id": profile,
         "correlation_id": "corr-http-test",
         "governance_bundle": {
             "profile": {
@@ -84,7 +84,7 @@ def _mock_worker_result(**overrides) -> WorkerResult:
     defaults = dict(
         task_id="task-test123",
         correlation_id="corr-http-test",
-        model_profile="nvidia/Qwen3-8B-FP4",
+        model_id="nvidia/Qwen3-8B-FP4",
         termination=Termination.FINAL_ANSWER.value,
         total_turns=2,
         total_tool_calls=3,
@@ -191,7 +191,7 @@ class TestValidation:
         assert resp.status_code == 422
 
     def test_missing_governance_bundle(self, client):
-        payload = {"task": "test", "model_profile": "test"}
+        payload = {"task": "test", "model_id": "test"}
         resp = client.post("/run", json=payload)
         assert resp.status_code == 422
 

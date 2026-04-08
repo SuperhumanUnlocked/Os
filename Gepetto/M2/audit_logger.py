@@ -110,7 +110,7 @@ class AuditLogger:
         self,
         event_type: str,
         correlation_id: str,
-        model_profile: str,
+        model_id: str,
         result: str,
         task_id: Optional[str] = None,
         termination: Optional[str] = None,
@@ -133,7 +133,7 @@ class AuditLogger:
         Args:
             event_type: One of the event types above.
             correlation_id: Request correlation ID.
-            model_profile: Requested model profile key.
+            model_id: Canonical model identifier.
             result: Outcome (started, completed, failed, routed_chat, unavailable).
             task_id: Worker task ID (from S5 response).
             termination: WorkerResult termination reason.
@@ -147,7 +147,7 @@ class AuditLogger:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "event_type": event_type,
             "correlation_id": correlation_id,
-            "model_profile": model_profile,
+            "model_id": model_id,
             "result": result,
         }
 

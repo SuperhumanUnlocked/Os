@@ -65,7 +65,7 @@ class TestLoadProfiles:
     def test_qwen3_8b_fp4_fields(self):
         profiles = load_execution_profiles(BUNDLED_YAML)
         p = profiles["nvidia/Qwen3-8B-FP4"]
-        assert p.profile_key == "nvidia/Qwen3-8B-FP4"
+        assert p.model_id == "nvidia/Qwen3-8B-FP4"
         assert p.parser == "hermes"
         assert p.fc_capability == "native"
         assert isinstance(p.vllm_flags, list)
@@ -89,7 +89,7 @@ class TestLoadProfiles:
     def test_all_profiles_have_required_fields(self):
         profiles = load_execution_profiles(BUNDLED_YAML)
         for key, p in profiles.items():
-            assert p.profile_key == key
+            assert p.model_id == key
             assert p.parser, f"{key} missing parser"
             assert p.fc_capability, f"{key} missing fc_capability"
             assert isinstance(p.vllm_flags, list), f"{key} vllm_flags not a list"
@@ -121,7 +121,7 @@ class TestMissingProfile:
     def test_get_valid_profile(self):
         profiles = load_execution_profiles(BUNDLED_YAML)
         p = get_execution_profile("nvidia/Qwen3-8B-FP4", profiles)
-        assert p.profile_key == "nvidia/Qwen3-8B-FP4"
+        assert p.model_id == "nvidia/Qwen3-8B-FP4"
 
     def test_get_without_preloaded(self):
         """get_execution_profile loads from default YAML if no dict given."""

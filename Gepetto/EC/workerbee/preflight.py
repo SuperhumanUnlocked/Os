@@ -32,7 +32,7 @@ If any check fails → preflight_failed, task never executes.
 Checks:
   1. S1 Access Service health (tools endpoint)
   2. vLLM health + correct model loaded
-  3. Execution profile exists for requested model_profile
+  3. Execution profile exists for requested model_id
   4. Context budget: governance context_limit ≤ runtime max-model-len (AD-3.4)
 
 Design:
@@ -139,14 +139,14 @@ def check_vllm_health(vllm_base_url: str, expected_model_id: str) -> PreflightCh
 
 
 def check_execution_profile(
-    profile_key: str,
+    model_id: str,
     profiles: dict[str, ExecutionProfile] | None = None,
 ) -> tuple[PreflightCheck, ExecutionProfile | None]:
     """Check that an execution profile exists for the requested model."""
     try:
-        profile = get_execution_profile(profile_key, profiles)
+        profile = get_execution_profile(model_id, profiles)
         return (
-            PreflightCheck("execution_profile", True, f"found: {profile_key}"),
+            PreflightCheck("execution_profile", True, f"found: {model_id}"),
             profile,
         )
     except KeyError as e:
@@ -238,7 +238,7 @@ def run_preflight(
     s1_base_url: str,
     vllm_base_url: str,
     execution_profiles: dict[str, ExecutionProfile] | None = None,
-    model_profile: str | None = None,
+    model_id: str | None = None,
 ) -> PreflightResult:
     """
     Run all preflight checks. ALL must pass for the task to proceed.
@@ -264,11 +264,11 @@ def run_preflight(
     checks.append(check_vllm_health(vllm_base_url, bundle.profile.model_id))
 
     # 3. Execution profile exists
-    # Priority: model_profile from M² (exact MK key) > derived fallbacks
+    # Priority: model_id from M² (exact MK key) > derived fallbacks
     profile_check: PreflightCheck | None = None
-    if model_profile:
+    if model_id:
         profile_check, exec_profile = check_execution_profile(
-            model_profile, execution_profiles,
+            model_id, execution_profiles,
         )
     if profile_check is None or not profile_check.passed:
         # Fallback 1: derive from display_name
@@ -279,7 +279,7 @@ def run_preflight(
     if not profile_check.passed:
         # Fallback 2: derive from model_id
         profile_check, exec_profile = check_execution_profile(
-            _derive_profile_key(bundle),
+            _derive_model_id(bundle),
             execution_profiles,
         )
     checks.append(profile_check)
@@ -307,7 +307,7 @@ def run_preflight(
 
 def run_preflight_offline(
     bundle: GovernanceBundle,
-    profile_key: str,
+    model_id: str,
     execution_profiles: dict[str, ExecutionProfile] | None = None,
 ) -> PreflightResult:
     """
@@ -319,7 +319,7 @@ def run_preflight_offline(
     checks: list[PreflightCheck] = []
 
     profile_check, exec_profile = check_execution_profile(
-        profile_key, execution_profiles
+        model_id, execution_profiles
     )
     checks.append(profile_check)
 
@@ -342,10 +342,10 @@ def run_preflight_offline(
     )
 
 
-def _derive_profile_key(bundle: GovernanceBundle) -> str:
+def _derive_model_id(bundle: GovernanceBundle) -> str:
     """
     Derive execution profile key from governance bundle.
-    This is a fallback — the proper key comes from the request's model_profile.
+    This is a fallback — the proper key comes from the request's model_id.
     """
     # model_id like "nvidia/Qwen3-8B-FP4" → "qwen3_8b_fp4"
     model_id = bundle.profile.model_id

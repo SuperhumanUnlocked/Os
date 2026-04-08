@@ -57,13 +57,13 @@ class TestWorkerEventLogging:
         audit_logger.log_worker_event(
             event_type="worker_execute_start",
             correlation_id="corr-001",
-            model_profile="qwen3_8b_fp4",
+            model_id="qwen3_8b_fp4",
             result="started",
         )
         entry = _read_last_entry(audit_logger)
         assert entry["event_type"] == "worker_execute_start"
         assert entry["correlation_id"] == "corr-001"
-        assert entry["model_profile"] == "qwen3_8b_fp4"
+        assert entry["model_id"] == "qwen3_8b_fp4"
         assert entry["result"] == "started"
         assert "timestamp" in entry
 
@@ -71,7 +71,7 @@ class TestWorkerEventLogging:
         audit_logger.log_worker_event(
             event_type="worker_execute_complete",
             correlation_id="corr-002",
-            model_profile="qwen3_8b_fp4",
+            model_id="qwen3_8b_fp4",
             result="completed",
             task_id="task-abc123",
             termination="final_answer",
@@ -91,7 +91,7 @@ class TestWorkerEventLogging:
         audit_logger.log_worker_event(
             event_type="worker_execute_error",
             correlation_id="corr-003",
-            model_profile="qwen3_8b_fp4",
+            model_id="qwen3_8b_fp4",
             result="failed",
             error="S5 returned HTTP 500",
         )
@@ -103,7 +103,7 @@ class TestWorkerEventLogging:
         audit_logger.log_worker_event(
             event_type="worker_unavailable",
             correlation_id="corr-004",
-            model_profile="qwen3_8b_fp4",
+            model_id="qwen3_8b_fp4",
             result="unavailable",
             error="S5 service not reachable",
         )
@@ -115,7 +115,7 @@ class TestWorkerEventLogging:
         audit_logger.log_worker_event(
             event_type="worker_route_chat",
             correlation_id="corr-005",
-            model_profile="qwen2_5_32b_ollama",
+            model_id="qwen2_5_32b_ollama",
             result="routed_chat",
         )
         entry = _read_last_entry(audit_logger)
@@ -126,7 +126,7 @@ class TestWorkerEventLogging:
         audit_logger.log_worker_event(
             event_type="worker_execute_complete",
             correlation_id="corr-006",
-            model_profile="qwen3_8b_fp4",
+            model_id="qwen3_8b_fp4",
             result="completed",
             processing_stage="raw_truncated",
         )
@@ -137,7 +137,7 @@ class TestWorkerEventLogging:
         audit_logger.log_worker_event(
             event_type="worker_execute_start",
             correlation_id="corr-007",
-            model_profile="qwen3_8b_fp4",
+            model_id="qwen3_8b_fp4",
             result="started",
         )
         entry = _read_last_entry(audit_logger)
@@ -151,13 +151,13 @@ class TestWorkerEventLogging:
         audit_logger.log_worker_event(
             event_type="worker_execute_start",
             correlation_id="corr-008",
-            model_profile="test",
+            model_id="test",
             result="started",
         )
         audit_logger.log_worker_event(
             event_type="worker_execute_complete",
             correlation_id="corr-008",
-            model_profile="test",
+            model_id="test",
             result="completed",
         )
         lines = audit_logger.log_file.read_text(encoding="utf-8").strip().split("\n")

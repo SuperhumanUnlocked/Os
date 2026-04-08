@@ -155,7 +155,7 @@ class BootstrapModel(BaseModel):
 
 class RunRequest(BaseModel):
     task: str
-    model_profile: str
+    model_id: str
     correlation_id: str = ""
     governance_bundle: GovernanceBundleModel
     bootstrap: BootstrapModel = Field(default_factory=BootstrapModel)
@@ -200,7 +200,7 @@ def _to_domain(req: RunRequest) -> WorkerTaskRequest:
     )
     return WorkerTaskRequest(
         task=req.task,
-        model_profile=req.model_profile,
+        model_id=req.model_id,
         correlation_id=req.correlation_id,
         governance_bundle=bundle,
         bootstrap=bootstrap,
@@ -282,7 +282,7 @@ async def run_task(req: RunRequest):
 
     logger.info(
         "POST /run — task=%s profile=%s corr=%s vllm=%s",
-        req.task[:80], req.model_profile, req.correlation_id, effective_vllm_url,
+        req.task[:80], req.model_id, req.correlation_id, effective_vllm_url,
     )
 
     try:

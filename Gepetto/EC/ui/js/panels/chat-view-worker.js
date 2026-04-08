@@ -131,7 +131,7 @@ const ChatViewWorker = {
         <span>\u{23F1} ${wallTime}</span>
         <span>\u{1F527} ${result.total_tool_calls || 0} calls \u{00B7} ${result.total_turns || 0} turns</span>
         <span>${termBadge} ${this.escapeHtml(result.termination || '—')}</span>
-        <span>\u{1F9E0} ${this.escapeHtml(result.model_profile || '—')}</span>
+        <span>\u{1F9E0} ${this.escapeHtml(result.model_id || '—')}</span>
         <button class="copy-btn" data-copy-target="true">Copy</button>
       </div>
     `;
@@ -199,7 +199,7 @@ const ChatViewWorker = {
     return {
       time: wallTime,
       tokens: `${result.messages_array_tokens_final || '—'} ctx`,
-      model: result.model_profile || '—',
+      model: result.model_id || '—',
       turns: result.total_turns || 0,
       tool_calls: result.total_tool_calls || 0,
       termination: result.termination || '—',

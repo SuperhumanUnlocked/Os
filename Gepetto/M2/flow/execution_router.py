@@ -184,7 +184,7 @@ def decide_route(
 def forward_to_s5(
     s5_base_url: str,
     task: str,
-    profile_key: str,
+    model_id: str,
     correlation_id: str,
     bundle: dict,
     worker_instructions: dict | None = None,
@@ -200,14 +200,11 @@ def forward_to_s5(
     AP-5: llm_endpoint passed from Registry via M². S5 uses it instead
     of its hardcoded vLLM URL. If None, S5 falls back to runtime.json default.
 
-    D-6: profile_key field name kept for S5 interface compatibility.
-    Value is now canonical model_id.
-
     Returns the S5 response dict (WorkerResult) or an error dict.
     """
     payload: dict[str, Any] = {
         "task": task,
-        "model_profile": profile_key,  # D-6: value is model_id, field name kept for S5 compat
+        "model_id": model_id,
         "correlation_id": correlation_id,
         "governance_bundle": bundle,
     }
@@ -296,7 +293,6 @@ def normalize_s2_response(
 async def forward_to_s2(
     s2_base_url: str,
     message: str,
-    model_profile: str,
     correlation_id: str,
     max_tokens: int | None = None,
     messages: list[dict] | None = None,  # AP-11: conversation history

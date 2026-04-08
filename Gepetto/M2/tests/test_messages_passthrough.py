@@ -65,7 +65,7 @@ def test_forward_to_s2_uses_provided_messages():
     with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
         MockAC.return_value.__aenter__.return_value = mock_client
         asyncio.run(forward_to_s2(
-            "http://localhost:8000", "What is 2+2?", "vllm-test", "corr-100",
+            "http://localhost:8000", "What is 2+2?", "corr-100",
             messages=SAMPLE_HISTORY,
         ))
 

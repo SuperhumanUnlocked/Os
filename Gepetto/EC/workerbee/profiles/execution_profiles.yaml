@@ -27,10 +27,10 @@
 # The WHAT (permissions, limits, capabilities) comes from MK governance
 # overlay served by M2 in the governance_bundle.
 #
-# WP 3.4x: Keyed by canonical model_id (was: profile_key).
-# M2 sends model_id as model_profile in /run payload.
+# WP 3.4x: Keyed by canonical model_id.
+# M2 sends model_id in /run payload.
 # Missing match → profile_not_found at preflight.
-# _derive_profile_key() fallback in preflight.py still works as safety net.
+# _derive_model_id() fallback in preflight.py still works as safety net.
 # ============================================================================
 
 execution_profiles:

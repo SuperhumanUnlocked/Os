@@ -80,7 +80,7 @@ def _make_bundle(context_limit: int = 32768, model_id: str = "nvidia/Qwen3-8B-FP
 
 def _make_exec_profile(max_model_len: int = 32768) -> ExecutionProfile:
     return ExecutionProfile(
-        profile_key="nvidia/Qwen3-8B-FP4",
+        model_id="nvidia/Qwen3-8B-FP4",
         parser="hermes",
         fc_capability="native",
         vllm_flags=[
@@ -237,7 +237,7 @@ class TestContextBudget:
     def test_missing_max_model_len(self):
         """Profile without --max-model-len in flags → fails."""
         profile = ExecutionProfile(
-            profile_key="test",
+            model_id="test",
             parser="hermes",
             fc_capability="native",
             vllm_flags=["--enable-auto-tool-choice"],

@@ -28,7 +28,7 @@
 # Worker Governance — MK Policy Overlay (WP 3.4x)
 #
 # Replaces worker_models.yaml. Key change: keyed by model_id, not
-# profile_key. Contains governance fields ONLY — no model identity.
+# legacy profile_key. Contains governance fields ONLY — no model identity.
 #
 # Routing logic (enforced by M2):
 #   S0 capabilities.tools == true  AND  model_id in this file  → S5 Worker

@@ -14,7 +14,7 @@
 # Summary: >
 #   Loads S5-owned execution profiles from YAML. Each profile defines
 #   HOW to talk to a specific LLM (parser, flags, quirks). Linked to
-#   MK governance profiles by profile key. Missing profile at preflight
+#   MK governance profiles by model_id. Missing profile at preflight
 #   → profile_not_found error.
 # DocID: "wb-execprofiles-001"
 # Visibility: "Visible"
@@ -30,7 +30,7 @@ S5 owns execution profiles — the technical details of how to talk to
 each LLM model (parser, vLLM flags, quirks). These are separate from
 MK governance profiles (what the model is ALLOWED to do).
 
-Linked by profile key: governance key must match execution key.
+Linked by model_id: governance key must match execution key.
 Missing match → profile_not_found at preflight.
 
 No MK approval needed for execution tuning (parser, flags).
@@ -52,7 +52,7 @@ import yaml
 @dataclass(frozen=True)
 class ExecutionProfile:
     """Technical execution config for a specific LLM model."""
-    profile_key: str
+    model_id: str
     parser: str
     fc_capability: str
     vllm_flags: list[str]
@@ -83,7 +83,7 @@ def load_execution_profiles(
         yaml_path: Path to YAML file. Defaults to bundled profiles.
 
     Returns:
-        Dict of profile_key → ExecutionProfile.
+        Dict of model_id → ExecutionProfile.
 
     Raises:
         FileNotFoundError: If YAML file does not exist.
@@ -116,7 +116,7 @@ def load_execution_profiles(
                 raise ValueError(f"Profile '{key}' missing required field: {req}")
 
         result[key] = ExecutionProfile(
-            profile_key=key,
+            model_id=key,
             parser=data["parser"],
             fc_capability=data["fc_capability"],
             vllm_flags=data.get("vllm_flags", []),
@@ -132,30 +132,30 @@ def load_execution_profiles(
 
 
 def get_execution_profile(
-    profile_key: str,
+    model_id: str,
     profiles: dict[str, ExecutionProfile] | None = None,
 ) -> ExecutionProfile:
     """
-    Get a single execution profile by key.
+    Get a single execution profile by model_id.
 
     Args:
-        profile_key: The profile key (must match governance profile key).
+        model_id: The canonical model identifier (e.g. 'nvidia/Qwen3-8B-FP4').
         profiles: Pre-loaded profiles dict. If None, loads from default YAML.
 
     Returns:
         The matching ExecutionProfile.
 
     Raises:
-        KeyError: If profile_key not found (→ profile_not_found at preflight).
+        KeyError: If model_id not found (→ profile_not_found at preflight).
     """
     if profiles is None:
         profiles = load_execution_profiles()
 
-    if profile_key not in profiles:
+    if model_id not in profiles:
         available = sorted(profiles.keys())
         raise KeyError(
-            f"Execution profile '{profile_key}' not found. "
+            f"Execution profile '{model_id}' not found. "
             f"Available: {available}"
         )
 
-    return profiles[profile_key]
+    return profiles[model_id]

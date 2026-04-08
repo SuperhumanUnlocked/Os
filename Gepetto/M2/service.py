@@ -477,7 +477,7 @@ async def execute(req: ExecuteRequest):
         result = forward_to_s5(
             s5_base_url=app.state.s5_base_url,
             task=req.message,
-            profile_key=instance.model_id,  # D-6: value is model_id, field name kept for S5 compat
+            model_id=instance.model_id,
             correlation_id=correlation_id,
             bundle=decision.bundle,
             worker_instructions=getattr(app.state, "worker_instructions", None),
@@ -500,7 +500,6 @@ async def execute(req: ExecuteRequest):
             result = await forward_to_s2(
                 s2_base_url=app.state.s2_base_url,
                 message=req.message,
-                model_profile=instance.model_id,
                 correlation_id=correlation_id,
                 max_tokens=req.max_tokens,
                 messages=req.messages,  # AP-11: conversation history
