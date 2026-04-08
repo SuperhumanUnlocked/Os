@@ -361,8 +361,7 @@ def migrate(
             logger.info("  Instance: %-30s [%s] %s", inst.runtime_profile_id, inst.runtime, spec_tag)
         return counts
 
-    store = RegistryStore(db_path)
-    try:
+    with RegistryStore(db_path) as store:
         # Check if DB already has data
         if store.count_models() > 0 or store.count_instances() > 0:
             logger.error(
@@ -390,8 +389,6 @@ def migrate(
             counts["models"], counts["instances"],
             counts["specs_matched"], counts["specs_missing"],
         )
-    finally:
-        store.close()
 
     return counts
 

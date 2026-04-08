@@ -71,11 +71,10 @@ def check_registry(db_path: Path | None = None) -> bool:
 
     # 2. DB has data?
     try:
-        store = RegistryStore(db_path)
-        n_models = store.count_models()
-        n_instances = store.count_instances()
-        schema_v = store.get_schema_version()
-        store.close()
+        with RegistryStore(db_path) as store:
+            n_models = store.count_models()
+            n_instances = store.count_instances()
+            schema_v = store.get_schema_version()
     except Exception as e:
         logger.error("Registry DB corrupt or unreadable: %s — %s", db_path, e)
         return False

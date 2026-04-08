@@ -316,94 +316,83 @@ def _format_show(store: RegistryStore, profile_id: str) -> str:
 # =====================================================================
 
 def cmd_list(args: argparse.Namespace) -> int:
-    store = RegistryStore(args.db)
-    try:
+    with RegistryStore(args.db) as store:
         print(_format_list(store))
-    finally:
-        store.close()
     return 0
 
 
 def cmd_show(args: argparse.Namespace) -> int:
-    store = RegistryStore(args.db)
-    try:
+    with RegistryStore(args.db) as store:
         print(_format_show(store, args.profile_id))
-    finally:
-        store.close()
     return 0
 
 
 def cmd_add_model(args: argparse.Namespace) -> int:
-    store = RegistryStore(args.db)
-    try:
-        now = datetime.now(timezone.utc).isoformat()
-        model = Model(
-            model_id=args.model_id,
-            display_name=args.display_name or args.model_id,
-            registered_at=now,
-            model_family=args.family,
-            parameter_count=args.params,
-            quantization=args.quantization,
-        )
-        store.add_model(model)
-        _auto_export(store, "add_model")
-        print(f"Added model: {model.model_id}")
-    except Exception as e:
-        print(f"Error: {e}", file=sys.stderr)
-        return 1
-    finally:
-        store.close()
+    with RegistryStore(args.db) as store:
+        try:
+            now = datetime.now(timezone.utc).isoformat()
+            model = Model(
+                model_id=args.model_id,
+                display_name=args.display_name or args.model_id,
+                registered_at=now,
+                model_family=args.family,
+                parameter_count=args.params,
+                quantization=args.quantization,
+            )
+            store.add_model(model)
+            _auto_export(store, "add_model")
+            print(f"Added model: {model.model_id}")
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
     return 0
 
 
 def cmd_add_instance(args: argparse.Namespace) -> int:
-    store = RegistryStore(args.db)
-    try:
-        now = datetime.now(timezone.utc).isoformat()
+    with RegistryStore(args.db) as store:
+        try:
+            now = datetime.now(timezone.utc).isoformat()
 
-        # Parse optional agent_spec from JSON file
-        agent_spec_json = None
-        if args.spec_file:
-            spec_path = Path(args.spec_file)
-            if not spec_path.exists():
-                print(f"Spec file not found: {spec_path}", file=sys.stderr)
-                return 1
-            agent_spec_json = spec_path.read_text(encoding="utf-8").strip()
-            # Validate it's valid JSON
-            json.loads(agent_spec_json)
+            # Parse optional agent_spec from JSON file
+            agent_spec_json = None
+            if args.spec_file:
+                spec_path = Path(args.spec_file)
+                if not spec_path.exists():
+                    print(f"Spec file not found: {spec_path}", file=sys.stderr)
+                    return 1
+                agent_spec_json = spec_path.read_text(encoding="utf-8").strip()
+                # Validate it's valid JSON
+                json.loads(agent_spec_json)
 
-        inst = RuntimeInstance(
-            runtime_profile_id=args.profile_id,
-            model_id=args.model_id,
-            runtime=args.runtime,
-            device=args.device or "spark",
-            last_updated=now,
-            registered_at=now,
-            container_image=args.image,
-            container_name=args.container_name,
-            runtime_version=args.runtime_version,
-            endpoint=args.endpoint,
-            health_url=args.health_url,
-            port=args.port,
-            start_script=args.start_script,
-            stop_script=args.stop_script,
-            max_seq_len=args.max_seq_len,
-            agent_spec=agent_spec_json,
-        )
-        store.add_instance(inst)
-        _auto_export(store, "add_instance")
-        print(f"Added instance: {inst.runtime_profile_id}")
-    except Exception as e:
-        print(f"Error: {e}", file=sys.stderr)
-        return 1
-    finally:
-        store.close()
+            inst = RuntimeInstance(
+                runtime_profile_id=args.profile_id,
+                model_id=args.model_id,
+                runtime=args.runtime,
+                device=args.device or "spark",
+                last_updated=now,
+                registered_at=now,
+                container_image=args.image,
+                container_name=args.container_name,
+                runtime_version=args.runtime_version,
+                endpoint=args.endpoint,
+                health_url=args.health_url,
+                port=args.port,
+                start_script=args.start_script,
+                stop_script=args.stop_script,
+                max_seq_len=args.max_seq_len,
+                agent_spec=agent_spec_json,
+            )
+            store.add_instance(inst)
+            _auto_export(store, "add_instance")
+            print(f"Added instance: {inst.runtime_profile_id}")
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
     return 0
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    store = RegistryStore(args.db)
-    try:
+    with RegistryStore(args.db) as store:
         data = _export_db(store)
         output = args.output
         if output:
@@ -419,8 +408,6 @@ def cmd_export(args: argparse.Namespace) -> int:
             )
         else:
             print(json.dumps(data, indent=2, ensure_ascii=False))
-    finally:
-        store.close()
     return 0
 
 
@@ -431,29 +418,26 @@ def cmd_import(args: argparse.Namespace) -> int:
         return 1
 
     data = json.loads(source.read_text(encoding="utf-8"))
-    store = RegistryStore(args.db)
-    try:
-        # Auto-backup current state before import
-        if store.count_models() > 0:
-            _auto_export(store, "pre_import")
+    with RegistryStore(args.db) as store:
+        try:
+            # Auto-backup current state before import
+            if store.count_models() > 0:
+                _auto_export(store, "pre_import")
 
-        counts = _import_db(store, data, clear_first=True)
-        _auto_export(store, "import")
-        print(
-            f"Imported: {counts['models']} models, "
-            f"{counts['instances']} instances from {source}"
-        )
-    except Exception as e:
-        print(f"Error during import: {e}", file=sys.stderr)
-        return 1
-    finally:
-        store.close()
+            counts = _import_db(store, data, clear_first=True)
+            _auto_export(store, "import")
+            print(
+                f"Imported: {counts['models']} models, "
+                f"{counts['instances']} instances from {source}"
+            )
+        except Exception as e:
+            print(f"Error during import: {e}", file=sys.stderr)
+            return 1
     return 0
 
 
 def cmd_generate_specs(args: argparse.Namespace) -> int:
-    store = RegistryStore(args.db)
-    try:
+    with RegistryStore(args.db) as store:
         output_dir = Path(args.output)
 
         if args.verify:
@@ -483,8 +467,6 @@ def cmd_generate_specs(args: argparse.Namespace) -> int:
             if fail > 0:
                 print(f"  {fail} failed")
             return 0 if fail == 0 else 1
-    finally:
-        store.close()
 
 
 # =====================================================================

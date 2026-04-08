@@ -298,6 +298,13 @@ class RegistryStore:
     def close(self) -> None:
         self._conn.close()
 
+    def __enter__(self) -> "RegistryStore":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> bool:
+        self.close()
+        return False
+
     # ------------------------------------------------------------------
     # Schema introspection
     # ------------------------------------------------------------------

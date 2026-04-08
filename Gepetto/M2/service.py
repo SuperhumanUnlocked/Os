@@ -263,7 +263,7 @@ def _get_fresh_store() -> "RegistryStore | None":
     Per-request instantiation guarantees a fresh WAL snapshot every time.
 
     Returns None if Registry module is unavailable or DB cannot be opened.
-    Caller MUST call store.close() when done (use try/finally).
+    Caller should use as context manager: with _get_fresh_store() as store:
     """
     if not _REGISTRY_AVAILABLE:
         return None
@@ -350,22 +350,20 @@ async def lifespan(app: FastAPI):
 
     # Validate DB is openable + D-9 governance check (then close — no long-lived singleton)
     try:
-        startup_store = RegistryStore()
-        n = startup_store.count_instances()
-        logger.info("Registry DB validated: %d instances", n)
+        with RegistryStore() as startup_store:
+            n = startup_store.count_instances()
+            logger.info("Registry DB validated: %d instances", n)
 
-        # WP 3.4x D-9: Validate governance entries against S0 Registry
-        if app.state.worker_governance:
-            known_models = {m.model_id for m in startup_store.list_models()}
-            for gov_model_id in app.state.worker_governance:
-                if gov_model_id not in known_models:
-                    logger.warning(
-                        "MK governance entry '%s' has no matching S0 model "
-                        "(stale config or model not yet deployed)",
-                        gov_model_id,
-                    )
-
-        startup_store.close()
+            # WP 3.4x D-9: Validate governance entries against S0 Registry
+            if app.state.worker_governance:
+                known_models = {m.model_id for m in startup_store.list_models()}
+                for gov_model_id in app.state.worker_governance:
+                    if gov_model_id not in known_models:
+                        logger.warning(
+                            "MK governance entry '%s' has no matching S0 model "
+                            "(stale config or model not yet deployed)",
+                            gov_model_id,
+                        )
     except Exception as e:
         logger.error("FATAL: Registry DB init failed: %s", e)
         raise RuntimeError(f"Registry DB init failed: {e}") from e
@@ -422,7 +420,7 @@ async def execute(req: ExecuteRequest):
             "correlation_id": correlation_id,
         })
 
-    try:
+    with store:
         # --- Step 2: Instance lookup (AP-9) ---
         instance = None
 
@@ -473,8 +471,6 @@ async def execute(req: ExecuteRequest):
             llm_endpoint = _resolve_llm_endpoint(store)
             if llm_endpoint:
                 logger.info("Dynamic LLM endpoint: %s (corr=%s)", llm_endpoint, correlation_id)
-    finally:
-        store.close()
 
     # --- Step 5: Forward (store closed, only HTTP calls from here) ---
     if decision.target == "s5":
@@ -653,8 +649,7 @@ async def get_profiles():
             content={"error": "Registry DB not available"},
         )
 
-    try:
-        # AP-9: Ollama auto-sync via Agent2 (IC-5: ONLY on /api/profiles, NEVER on /execute)
+    with store:
         agent_url = getattr(app.state, "agent_url", None)
         if agent_url:
             try:
@@ -678,8 +673,6 @@ async def get_profiles():
             worker_governance=governance,
             s5_base_url=s5_url,
         )
-    finally:
-        store.close()
 
     return result
 
