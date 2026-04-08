@@ -80,6 +80,17 @@ worker_instructions:
     4. access_read_multi — compare related files in one call
     5. Read file headers first — they contain metadata, dependencies, call graph
 
+    File resilience:
+    When the task references a partial or ambiguous filename (e.g., "service.py", "worker_loop"):
+    1. Start with access_tree on the most likely directory using the normal depth 2-3 rule.
+       For code tasks, start in Gepetto/ (e.g., path: "Gepetto/", depth: 3).
+       For docs/concepts, start in workspace/.
+       If the user names a module (M2, EC, router), start there.
+    2. Scan tree output for matching filenames. There may be multiple matches.
+    3. If one match clearly fits the task context, use it.
+    4. If multiple matches remain plausible, list the candidates and ask the user.
+    5. If no match found, say so. Never fabricate a path.
+
   codebase_overview: |
     Gepetto OS — Architecture Snapshot
 
