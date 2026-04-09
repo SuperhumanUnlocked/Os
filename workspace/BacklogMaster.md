@@ -317,7 +317,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 **Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-03-24
 
-- **Target:** `GET /ops/clients` + `client_type` field. Remove hardcoded `getClientType()`. ~30min. Synergy with BL-011.
+- **Target:** `GET /ops/clients` + `client_type` field. Remove hardcoded `getClientType()`. ~30min. BL-011 completed — dead clients removed, `getClientType()` partially cleaned.
 
 ---
 
@@ -461,7 +461,7 @@ Promoted to `workspace/WP_3.4.1_Unified_Runtime_Management.md`. Scope expanded b
 
 **Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
 
-- **Goal:** Integrate ChatGPT as client. `chatgpt_desktop` exists in `clients.yaml` (dead code, BL-011). This would bring it to life.
+- **Goal:** Integrate ChatGPT as client. `chatgpt_desktop` exists in `clients.yaml` as forward reservation (kept during BL-011 cleanup). This would bring it to life.
 - **Why IDEA:** ChatGPT MCP support status unknown. Research needed.
 
 ---
