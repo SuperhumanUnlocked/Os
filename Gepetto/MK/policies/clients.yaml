@@ -61,22 +61,6 @@ clients:
       edit: require           # Edits require confirmation
       delete: require         # Deletes require confirmation
   
-  gepetto_router:
-    type: local_remote
-    description: "Gepetto Router on Spark"
-    
-    limits:
-      max_lines: 0
-      max_bytes: 0
-      allow_full_file: true
-    
-    confirmation:
-      read: auto
-      write: require
-      append: auto
-      edit: require
-      delete: require
-
   # ========================================
   # Admin Clients
   # ========================================
@@ -96,22 +80,6 @@ clients:
       append: require          # Least privilege: admin ops, guarded data plane
       edit: require
       delete: require
-
-  access_admin:
-    type: admin
-    description: "Access Admin CLI Tool"
-    
-    limits:
-      max_lines: 0
-      max_bytes: 0
-      allow_full_file: true
-    
-    confirmation:
-      read: auto              # Admin can read everything
-      write: auto             # Admin can write without confirmation
-      append: auto
-      edit: auto              # Admin can edit without confirmation
-      delete: auto            # Admin can delete without confirmation
 
 # ========================================
 # Client Type Definitions

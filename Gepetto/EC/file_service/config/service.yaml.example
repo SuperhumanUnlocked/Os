@@ -45,11 +45,10 @@ http:
   # IP → Client-ID Binding (Layer 2 Security)
   # Maps IP addresses to allowed client_ids
   # Request with client_id not in this mapping → denied
-  # CRITICAL: access_admin is NOT in any HTTP binding - admin only via CLI
+  # CRITICAL: access_admin client has been removed — admin ops only via UI
   ip_client_binding:
     "127.0.0.1":
       - "spark_llm"        # For local testing
-      - "gepetto_router"
       - "gepetto_ui"       # For UI approvals
     "::1":
       - "gepetto_ui"       # UI via Caddy proxy
@@ -57,7 +56,6 @@ http:
       - "chatgpt_desktop"  # MCP via Caddy (if needed)
     # "192.168.x.x":       # ← Add your Spark IP binding here
     #   - "spark_llm"
-    #   - "gepetto_router"
   
   # Operations Endpoints (Phase 2.6 - WP-C1)
   # Management API for pending requests and audit logs
@@ -69,7 +67,6 @@ http:
     # UI will only see requests from these clients
     # Server-side filtering (never client-side)
     visible_client_ids:
-      - "gepetto_ui"       # UI's own requests
       - "claude_desktop"   # MCP requests from Claude
       - "chatgpt_desktop"  # MCP requests from ChatGPT
       - "spark_llm"        # Worker poll for pending writes (WP 3.3b)

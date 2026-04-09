@@ -1477,7 +1477,7 @@ def main():
         print("Configure in MCP server config:", file=sys.stderr)
         print('  "env": { "ACCESS_CLIENT_ID": "claude_desktop" }', file=sys.stderr)
         print("", file=sys.stderr)
-        print("Valid client IDs: claude_desktop, chatgpt_desktop", file=sys.stderr)
+        print("Valid client IDs: claude_desktop", file=sys.stderr)
         sys.exit(1)
     
     # Initialize adapter

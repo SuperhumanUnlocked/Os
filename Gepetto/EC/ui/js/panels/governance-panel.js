@@ -609,9 +609,7 @@ class GovernancePanel {
       'claude_desktop': 'external',
       'chatgpt_desktop': 'external',
       'spark_llm': 'local',
-      'gepetto_router': 'local',
-      'gepetto_ui': 'admin',
-      'access_admin': 'admin'
+      'gepetto_ui': 'admin'
     };
     return types[clientId] || 'unknown';
   }

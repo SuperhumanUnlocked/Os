@@ -436,7 +436,7 @@ class TestOpsClientsAPI:
                 },
                 "ops": {
                     "enabled": True,
-                    "visible_client_ids": ["gepetto_ui"],
+                    "visible_client_ids": ["gepetto_ui", "spark_llm"],
                     "approve_client_ids": ["gepetto_ui"],
                 },
             },

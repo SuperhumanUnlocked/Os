@@ -43,7 +43,6 @@ http:
   ip_client_binding:
     "127.0.0.1":
       - spark_llm
-      - gepetto_router
       - gepetto_ui
     "::1":
       - gepetto_ui
@@ -52,12 +51,10 @@ http:
     # Add Spark IP binding here if needed, e.g.:
     # "192.168.50.197":
     #   - spark_llm
-    #   - gepetto_router
 
 ops:
   enabled: true
   visible_client_ids:
-    - gepetto_ui
     - claude_desktop
     - chatgpt_desktop
     - spark_llm

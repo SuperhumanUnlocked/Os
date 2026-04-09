@@ -99,7 +99,7 @@ def test_clients():
             "type": "local_remote",
             "confirmation": {"read": "auto", "write": "require"}
         },
-        "access_admin": {
+        "gepetto_ui": {
             "type": "admin",
             "confirmation": {"read": "auto", "write": "auto"}
         }
@@ -223,11 +223,11 @@ def test_local_write_requires_confirmation_code(policy_engine):
 def test_admin_full_access(policy_engine):
     """Admin has full access"""
     # Read
-    decision = policy_engine.evaluate("access_admin", "read", "workspace/Status.md")
+    decision = policy_engine.evaluate("gepetto_ui", "read", "workspace/Status.md")
     assert decision == "allow"
     
     # Write (even Status.md)
-    decision = policy_engine.evaluate("access_admin", "write", "workspace/Status.md")
+    decision = policy_engine.evaluate("gepetto_ui", "write", "workspace/Status.md")
     assert decision == "allow"
 
 

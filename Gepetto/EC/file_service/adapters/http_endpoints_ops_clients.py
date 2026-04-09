@@ -91,6 +91,11 @@ async def get_client_settings(request: Request):
     svc = request.app.state.access_service
     clients = svc.get_all_client_settings()
 
+    # Filter by visible_client_ids (consistent with pending endpoint visibility)
+    visible_ids = request.app.state.config.get('http', {}).get('ops', {}).get('visible_client_ids', [])
+    if visible_ids:
+        clients = [c for c in clients if c['client_id'] in visible_ids]
+
     audit_logger.log_with_context(
         client_id=client_id,
         action="ops_get_client_settings",

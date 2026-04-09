@@ -110,9 +110,9 @@ class TestHTTPAdapter:
                     "testclient"  # FastAPI TestClient uses this as IP
                 ],
                 "ip_client_binding": {
-                    "127.0.0.1": ["spark_llm", "gepetto_router"],
-                    "192.168.50.197": ["spark_llm", "gepetto_router"],
-                    "testclient": ["spark_llm", "gepetto_router"]
+                    "127.0.0.1": ["spark_llm", "gepetto_ui"],
+                    "192.168.50.197": ["spark_llm", "gepetto_ui"],
+                    "testclient": ["spark_llm", "gepetto_ui"]
                 }
             },
             "logging": {
@@ -172,13 +172,13 @@ class TestHTTPAdapter:
                         "write": "always"
                     }
                 },
-                "gepetto_router": {
-                    "type": "local_remote",
-                    "description": "Gepetto Router",
+                "gepetto_ui": {
+                    "type": "admin",
+                    "description": "Gepetto Workbench UI",
                     "limits": {
-                        "max_lines": 1000,
-                        "max_bytes": 10485760,
-                        "allow_full_file": False
+                        "max_lines": 0,
+                        "max_bytes": 0,
+                        "allow_full_file": True
                     }
                 }
             }
@@ -257,7 +257,7 @@ class TestHTTPAdapter:
         response = self.client.post(
             "/access_read_preview",
             headers={"X-Access-Client-Id": "spark_llm"},
-            json={"client_id": "gepetto_router", "path": "test.txt", "lines": 10}
+            json={"client_id": "gepetto_ui", "path": "test.txt", "lines": 10}
         )
         
         assert response.status_code == 403
