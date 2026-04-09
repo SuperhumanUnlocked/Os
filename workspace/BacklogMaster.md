@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.10.0  
+**Version:** v0.11.0  
 **Date:** 2026-04-08  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -88,7 +88,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-011 | Client cleanup (dead code in clients.yaml) | MK | — | REF | CROSS | S | INSUFFICIENT | 2026-03-24 |
+
+*Cluster A complete — all items resolved.*
 
 ### Cluster B — UI/UX Polish
 
@@ -236,15 +237,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 **Type:** `FEAT` | **Maturity:** `READY` | **Last verified:** 2026-03-24
 
 - **Goal:** Notify operator within 2s of pending write. Browser Notification API + tab-title flash. ~2h, no backend.
-
----
-
-### BL-011 — Client cleanup (dead code in clients.yaml)
-
-**Type:** `REF` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-24
-
-- **Finding:** `chatgpt_desktop` dead, `gepetto_router`/`gepetto_ui` unclear, 3 active.
-- **Why INSUFFICIENT:** Need codebase grep. ~1.5h total.
 
 ---
 

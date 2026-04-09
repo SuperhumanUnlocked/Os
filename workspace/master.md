@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.39.0  
+**Version:** v1.40.0  
 **Date:** 2026-04-08  
 **Maintainer:** Mirko Kubin
 
@@ -379,7 +379,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 **Last Completed:** WP 3.4.1 — Unified Runtime Management (v3.4.1.0, 1040 tests)
 **Concept:** `workspace/WP_3.4.1_Unified_Runtime_Management.md` (v0.5, Triangle Review + Code Review APPROVED)
 **UI Plan:** `workspace/WP_3.4.1_AP11_AP12a_UI_Consolidation.md` (v3.1, Triangle Review APPROVED)
-**Next:** Backlog review — Cluster B (UI/UX Polish) or remaining Cluster A items
+**Next:** Cluster A complete. Backlog review — Cluster B (UI/UX Polish) or other clusters next.
 **Previous:** WP 3.3b (Worker Write Access, v3.3b.0, 1000 tests)  
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
@@ -428,6 +428,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Backlog
 
-**Document:** `Workspace/BacklogMaster.md` (v0.10.0, 37 items, 7 clusters)  
+**Document:** `Workspace/BacklogMaster.md` (v0.11.0, 36 items, 7 clusters)  
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested (e.g., phase planning, backlog triage, WP selection).  
-**Summary:** 5 READY, 12 INSUFFICIENT, 20 IDEA. BL-034 promoted to WP 3.4.1. BL-004, BL-005, BL-013 completed. BL-027 rejected (Gate FAIL).
+**Summary:** 5 READY, 11 INSUFFICIENT, 20 IDEA. Cluster A complete (BL-004/005/011/013 done, BL-027 rejected). BL-034 promoted to WP 3.4.1.
