@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.12.3  
+**Version:** v0.12.4  
 **Date:** 2026-04-11  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -95,10 +95,9 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-009 | Tab-switch destroys Worker execution state + timeout display | EC | UI | BUG | LOCAL | M | READY | 2026-03-24 |
 | BL-024 | Display token response length for Worker + Chat answers | EC | UI | FEAT | LOCAL | S | IDEA | 2026-03-24 |
 | BL-026 | System prompt / bootstrap visible + editable in UI | EC | UI | FEAT | CROSS | M | IDEA | 2026-03-24 |
-| BL-030 | Worker badges appear delayed (~1-2s latency) | EC | UI | BUG | LOCAL | S | INSUFFICIENT | 2026-03-24 |
+| BL-030 | Panel-scoped polling causes stale status across tabs | EC | UI | BUG | LOCAL | S | INSUFFICIENT | 2026-04-11 |
 | BL-033 | UI effective launch info — still current and useful? | EC | UI | REF | LOCAL | S | IDEA | 2026-03-24 |
 
 ### Cluster C — Governance & Security
@@ -202,17 +201,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 **Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
 
 - **Goal:** Config flag to switch S1 transport MCP→HTTP. See also BL-028 (broader research).
-
----
-
-### BL-009 — Tab-switch destroys Worker execution state + timeout display
-
-**Type:** `BUG` | **Maturity:** `READY` | **Last verified:** 2026-03-24
-
-- **Root Cause (verified):** `service-hub.js` line 114: `innerHTML = ''` destroys DOM.
-- **Additional symptoms:** S5 timeout error displayed without checking if Worker still running. "S5 offline" shown after model stops.
-- **Recommended:** Option A (DOM Caching, ~4h). Quick-fix Option C (max_tokens only, ~15min).
-- **Affected Files:** `EC/ui/js/service-hub.js`, `EC/ui/js/panels/chat-heavy-view.js`
 
 ---
 
@@ -331,12 +319,14 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-030 — Worker badges appear delayed (~1-2s latency)
+### BL-030 — Panel-scoped polling causes stale status across tabs
 
-**Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-24
+**Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-04-11
 
-- **Root Cause:** M² `/api/profiles` aggregation takes ~1-2s (two internal HTTP calls). Inherent latency, not a code bug.
-- **Why INSUFFICIENT:** Cost/benefit analysis needed. Options: accept, loading indicator, optimistic rendering, cache.
+- **Symptom 1 (original):** Worker badges in RuntimeLauncher appear with ~1-2s delay. Root cause: M² `/api/profiles` aggregation takes two internal HTTP calls.
+- **Symptom 2 (2026-04-11):** RuntimeLauncher status polling stops when tab is not active (`deactivate()` stops polls). Model STARTING→READY transition is not tracked in background. Chat tab shows green (via its own polling), but RuntimeLauncher button stays orange until revisited. Same for stop transitions.
+- **Root Cause:** All status polling is panel-scoped — runs only during `activate()`, stops during `deactivate()`. No global/cross-panel status synchronization.
+- **Why INSUFFICIENT:** Architecture question: should certain status polls (Heavy state) be global instead of panel-scoped? Options: global poll in main.js, shared state bus, or accept and document. Cost/benefit analysis needed.
 
 ---
 
