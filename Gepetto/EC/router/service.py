@@ -52,7 +52,7 @@ logging.basicConfig(
 
 from .api import router, heavy_router, ollama_router, set_runtime_manager, set_ollama_config
 from .config import load_config, RuntimesConfig
-from .config.runtimes_loader import load_from_registry, set_runtimes_config
+from .config.runtimes_loader import load_from_registry
 from .core.health import HealthProber
 from .core.runtime_manager import RuntimeManager
 
@@ -170,10 +170,9 @@ async def lifespan(app: FastAPI):
                 pass
         raise RuntimeError(f"Registry load failed: {e}") from e
 
-    # Store in module globals + singleton cache
+    # Store in module globals
     _runtimes_config = runtimes_config
     _registry_store = registry_store
-    set_runtimes_config(runtimes_config)
 
     # Create RuntimeManager with Agent2 HTTP (AD-3.18, SSH eliminated)
     agent_url = runtimes_config.spark.get_agent_url()

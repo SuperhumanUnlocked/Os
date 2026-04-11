@@ -36,10 +36,7 @@ from .runtimes_schema import (
     ProfileConfig,
 )
 from .runtimes_loader import (
-    load_runtimes,
     load_from_registry,
-    get_runtimes_config,
-    set_runtimes_config,
     ConfigurationError,
 )
 
@@ -54,9 +51,6 @@ __all__ = [
     "OllamaConfig",
     "HeavyConfig",
     "ProfileConfig",
-    "load_runtimes",
     "load_from_registry",
-    "get_runtimes_config",
-    "set_runtimes_config",
     "ConfigurationError",
 ]

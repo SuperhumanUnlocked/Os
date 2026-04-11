@@ -48,8 +48,6 @@ from Gepetto.EC.registry.models import Model, RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.router.config.runtimes_loader import (
     load_from_registry,
-    set_runtimes_config,
-    get_runtimes_config,
     _replace_url_host,
 )
 from Gepetto.EC.router.config.runtimes_schema import (
@@ -521,39 +519,6 @@ class TestStatusWriteBack:
         inst_b = store.get_instance("trt-qwen32b-fp4")
         assert inst_a.runtime_status == "idle"
         assert inst_b.runtime_status == "running"
-
-
-# =====================================================================
-# Singleton Cache
-# =====================================================================
-
-class TestSetRuntimesConfig:
-    """set_runtimes_config injects into module singleton."""
-
-    def test_set_and_get(self, store):
-        _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        set_runtimes_config(cfg)
-        retrieved = get_runtimes_config()
-        assert retrieved is cfg
-        assert len(retrieved.runtimes.heavy.profiles) == 3
-
-    def test_overwrite(self, store):
-        _seed(store)
-        cfg1 = load_from_registry(store, RUNTIME_JSON)
-        set_runtimes_config(cfg1)
-
-        # Build a second config (e.g., after DB change)
-        _add_model(store, "test/new", "New Model")
-        _add_instance(store, "vllm-new", "test/new",
-                      runtime="vllm", container_name="c", start_script="s.sh",
-                      stop_script="stop.sh")
-        cfg2 = load_from_registry(store, RUNTIME_JSON)
-        set_runtimes_config(cfg2)
-
-        retrieved = get_runtimes_config()
-        assert retrieved is cfg2
-        assert len(retrieved.runtimes.heavy.profiles) == 4
 
 
 # =====================================================================
