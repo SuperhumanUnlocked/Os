@@ -557,6 +557,76 @@ class TestSetRuntimesConfig:
 
 
 # =====================================================================
+# Live Registry Reads (BL-002)
+# =====================================================================
+
+class TestLiveRegistryReads:
+    """BL-002: RuntimeManager reads profiles live from Registry DB."""
+
+    def _make_manager(self, store):
+        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+        _seed(store)
+        cfg = load_from_registry(store, RUNTIME_JSON)
+        return RuntimeManager(cfg, "http://127.0.0.1:8000", registry_store=store)
+
+    def test_get_profiles_returns_heavy_only(self, store, monkeypatch):
+        """get_profiles returns Heavy profiles, not Ollama."""
+        monkeypatch.setattr("Gepetto.EC.registry.store._DEFAULT_DB_PATH", store._db_path)
+        mgr = self._make_manager(store)
+        profiles = mgr.get_profiles()
+        runtimes = {p.runtime for p in profiles}
+        assert "ollama" not in runtimes
+        assert len(profiles) == 3
+
+    def test_new_profile_visible_without_restart(self, store, monkeypatch):
+        """Profile added after RuntimeManager creation is immediately visible."""
+        monkeypatch.setattr("Gepetto.EC.registry.store._DEFAULT_DB_PATH", store._db_path)
+        mgr = self._make_manager(store)
+        assert len(mgr.get_profiles()) == 3
+
+        _add_model(store, "test/new-model", "New Model")
+        _add_instance(store, "vllm-new", "test/new-model",
+                      runtime="vllm", container_name="c",
+                      start_script="s.sh", stop_script="stop.sh")
+
+        profiles = mgr.get_profiles()
+        assert len(profiles) == 4
+        ids = [p.id for p in profiles]
+        assert "vllm-new" in ids
+
+    def test_find_profile_finds_new_profile(self, store, monkeypatch):
+        """_find_profile finds a profile added after creation."""
+        monkeypatch.setattr("Gepetto.EC.registry.store._DEFAULT_DB_PATH", store._db_path)
+        mgr = self._make_manager(store)
+        assert mgr._find_profile("vllm-new") is None
+
+        _add_model(store, "test/new-model", "New Model")
+        _add_instance(store, "vllm-new", "test/new-model",
+                      runtime="vllm", container_name="c",
+                      start_script="s.sh", stop_script="stop.sh")
+
+        p = mgr._find_profile("vllm-new")
+        assert p is not None
+        assert p.id == "vllm-new"
+        assert p.model_name == "test/new-model"
+
+    def test_store_unavailable_returns_empty(self, store, monkeypatch):
+        """If Registry DB can't be opened, get_profiles returns empty list."""
+        monkeypatch.setattr("Gepetto.EC.registry.store._DEFAULT_DB_PATH", store._db_path)
+        mgr = self._make_manager(store)
+        assert len(mgr.get_profiles()) == 3
+
+        # Make RegistryStore constructor raise on next call
+        class BrokenStore:
+            def __init__(self, *a, **kw):
+                raise RuntimeError("DB unavailable")
+
+        monkeypatch.setattr("Gepetto.EC.registry.store.RegistryStore", BrokenStore)
+        assert mgr.get_profiles() == []
+        assert mgr._find_profile("vllm-qwen32b-fp4") is None
+
+
+# =====================================================================
 # URL Host Replacement (helper)
 # =====================================================================
 
