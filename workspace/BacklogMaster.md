@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.11.0  
-**Date:** 2026-04-08  
+**Version:** v0.12.3  
+**Date:** 2026-04-11  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -96,9 +96,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-009 | Tab-switch destroys Worker execution state + timeout display | EC | UI | BUG | LOCAL | M | READY | 2026-03-24 |
-| BL-010 | Approval request popup/notification | EC | UI | FEAT | CROSS | M | READY | 2026-03-24 |
-| BL-022 | Client-type from DB instead of hardcoded UI mapping | EC | UI | REF | LOCAL | S | READY | 2026-03-24 |
-| BL-023 | Read auto-approve UX warning tooltips | EC | UI | FEAT | LOCAL | S | READY | 2026-03-24 |
 | BL-024 | Display token response length for Worker + Chat answers | EC | UI | FEAT | LOCAL | S | IDEA | 2026-03-24 |
 | BL-026 | System prompt / bootstrap visible + editable in UI | EC | UI | FEAT | CROSS | M | IDEA | 2026-03-24 |
 | BL-030 | Worker badges appear delayed (~1-2s latency) | EC | UI | BUG | LOCAL | S | INSUFFICIENT | 2026-03-24 |
@@ -138,7 +135,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-002 | S2 RuntimeManager → direct Registry read (REF-1) | EC | S2 | REF | CROSS | M | READY | 2026-03-24 |
 | BL-003 | ProfileConfig → InstanceWithModel unification (REF-2) | EC | S2 | REF | LOCAL | M | INSUFFICIENT | 2026-03-24 |
 | BL-006 | Git Service (Phase 2.9.5) | EC | — | NEW | CROSS | L | INSUFFICIENT | 2025-xx-xx |
 | BL-016 | Spark Wave 3: 14 new profiles | SPARK | Agent | OPS | LOCAL | L | INSUFFICIENT | 2026-03-20 |
@@ -174,26 +170,14 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-002 — S2 RuntimeManager → direct Registry read (REF-1)
-
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-03-24
-
-- **Problem:** S2 builds stale Pydantic snapshot at startup. Blocks Multi-Device (WP 3.9).
-- **Affected Files:** `EC/router/config/runtimes_loader.py` (~310), `runtimes_schema.py` (~250), `core/runtime_manager.py` (~900), `service.py` (~180), tests (~500).
-- **Recommended:** Option A (live-read per request, ~150-200 LOC Δ).
-- **Dependencies:** Blocks BL-003. Relevant for BL-036 (Multi-Device).
-- **Acceptance Criteria:** Live profile data without restart. All tests pass.
-
----
-
 ### BL-003 — ProfileConfig → InstanceWithModel unification (REF-2)
 
-**Type:** `REF` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-24
+**Type:** `REF` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-04-11
 
 - **Problem:** `ProfileConfig` (Pydantic) and `InstanceWithModel` (dataclass) = same data, different field names. ~15 files reference `ProfileConfig`.
 - **Recommended:** Full replace (~300-400 LOC Δ).
-- **Dependencies:** Depends on BL-002.
-- **Why INSUFFICIENT:** Blocked by dependency on BL-002.
+- **Dependencies:** BL-002 completed (2026-04-11). Dependency satisfied.
+- **Why INSUFFICIENT:** Scope and affected file list need fresh IST analysis post-BL-002.
 
 ---
 
@@ -229,14 +213,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Additional symptoms:** S5 timeout error displayed without checking if Worker still running. "S5 offline" shown after model stops.
 - **Recommended:** Option A (DOM Caching, ~4h). Quick-fix Option C (max_tokens only, ~15min).
 - **Affected Files:** `EC/ui/js/service-hub.js`, `EC/ui/js/panels/chat-heavy-view.js`
-
----
-
-### BL-010 — Approval request popup/notification
-
-**Type:** `FEAT` | **Maturity:** `READY` | **Last verified:** 2026-03-24
-
-- **Goal:** Notify operator within 2s of pending write. Browser Notification API + tab-title flash. ~2h, no backend.
 
 ---
 
@@ -310,22 +286,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 **Type:** `OPS` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-24
 
 - **Why INSUFFICIENT:** Need cross-check Registry DB + profile scripts against container images.
-
----
-
-### BL-022 — Client-type from DB instead of hardcoded UI mapping
-
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-03-24
-
-- **Target:** `GET /ops/clients` + `client_type` field. Remove hardcoded `getClientType()`. ~30min. BL-011 completed — dead clients removed, `getClientType()` partially cleaned.
-
----
-
-### BL-023 — Read auto-approve UX warning tooltips
-
-**Type:** `FEAT` | **Maturity:** `READY` | **Last verified:** 2026-03-24
-
-- **Target:** Context-dependent tooltips on read checkboxes. ~30min. Benefits from BL-022.
 
 ---
 

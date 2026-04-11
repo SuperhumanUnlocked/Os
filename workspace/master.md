@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.40.0  
-**Date:** 2026-04-08  
+**Version:** v1.41.0  
+**Date:** 2026-04-11  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -376,11 +376,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** WP 3.4.1 — Unified Runtime Management (v3.4.1.0, 1040 tests)
-**Concept:** `workspace/WP_3.4.1_Unified_Runtime_Management.md` (v0.5, Triangle Review + Code Review APPROVED)
-**UI Plan:** `workspace/WP_3.4.1_AP11_AP12a_UI_Consolidation.md` (v3.1, Triangle Review APPROVED)
-**Next:** Cluster A complete. Backlog review — Cluster B (UI/UX Polish) or other clusters next.
-**Previous:** WP 3.3b (Worker Write Access, v3.3b.0, 1000 tests)  
+**Last Completed:** BL-002 — S2 Live Registry Reads (1036 tests)
+**Next:** Backlog review — BL-009 (Tab-switch Bug) next candidate.
+**Previous:** WP 3.4.1 — Unified Runtime Management (v3.4.1.0, 1040 tests)
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
 **Machine:** ASUS ProArt P16  
@@ -399,7 +397,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Strategic Sequence
 
-**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests) → 3.4x (S0-Based Routing) → Step 5b (max_tokens UI + WAL fix) → 3.3b (Worker Write Access, v3.3b.0, 1000 tests) → 3.4.1 (Unified Runtime Management, v3.4.1.0, 1040 tests). WP 3.3bx2 (Toolshop) DISSOLVED.
+**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests) → 3.4x (S0-Based Routing) → Step 5b (max_tokens UI + WAL fix) → 3.3b (Worker Write Access, v3.3b.0, 1000 tests) → 3.4.1 (Unified Runtime Management, v3.4.1.0, 1040 tests) → BL-002 (S2 Live Registry Reads, 1036 tests). WP 3.3bx2 (Toolshop) DISSOLVED.
 
 **Completed:** WP 3.3b (Worker Write Access). Concept v0.5 APPROVED. Unified Client Approval Model (AD-3.15). Auto-approve via SQLite client_settings DB. Blocking poll for pending writes (AD-3.17). Write-ops counter (AD-3.16, max 10). Governance Panel client approval UI. MCP adapter dual-path write. Unified read gate (INV-4). Worker instructions updated for write access. 1000 tests.
 
@@ -407,13 +405,14 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **HTTP Endpoints (11 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`, `/access_edit`, `/access_delete`
 
-**Test baseline Main:** 1040 passed.
+**Test baseline Main:** 1036 passed.
 **Test baseline Spark:** 16 passed.
 
 ### Last Completed (recent 5 — full history in Phase3_Strategic_Plan.md)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-002 | 2026-04-11 | S2 Live Registry Reads. RuntimeManager reads Heavy profiles per-request from fresh RegistryStore (WAL-safe). Dead YAML fallback + singleton cache deleted (-165 LOC net). 3 commits, no feature branch. 1036 tests. |
 | 3.4.1 | 2026-04-08 | Unified Runtime Management. Agent2 device-local agent (AD-3.18). Ollama lifecycle via Agent2 (start/stop/status/models). Unified ChatView (replaces segment switch). Messages passthrough with history sanitization. Runtime badge (IC-6). S0 auto-sync. 14 APs across 6 chats. 1040 tests. |
 | 3.3b | 2026-03-24 | Worker Write Access. 11 tools (4 write), client_settings DB (AD-3.15), dual-path HTTP+MCP, S5 blocking poll (AD-3.17), write-ops counter (AD-3.16), Governance Panel client UI, unified read gate (INV-4). 1000 tests. |
 | Step 5b | 2026-03-23 | max_tokens UI dropdown (worker-only), loading spinner differentiation (Worker vs Chat), auto-clear removed. SQLite WAL cross-process fix: per-request RegistryStore (Triangle reviewed). Timeout fixes: M2→S2 30→180s, S5 LLM 120→600s, M2→S5 180→900s. S0 data fix: Phi4+GPT-OSS-20B+Llama8B tools→false. |
@@ -428,6 +427,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Backlog
 
-**Document:** `Workspace/BacklogMaster.md` (v0.11.0, 36 items, 7 clusters)  
+**Document:** `Workspace/BacklogMaster.md` (v0.12.3, 32 items, 7 clusters)  
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested (e.g., phase planning, backlog triage, WP selection).  
-**Summary:** 5 READY, 11 INSUFFICIENT, 20 IDEA. Cluster A complete (BL-004/005/011/013 done, BL-027 rejected). BL-034 promoted to WP 3.4.1.
+**Summary:** 1 READY (BL-009), 11 INSUFFICIENT, 20 IDEA. BL-002 done. BL-010/022/023 deleted (unnötig).
