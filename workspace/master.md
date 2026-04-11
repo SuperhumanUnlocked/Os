@@ -428,6 +428,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Backlog
 
-**Document:** `Workspace/BacklogMaster.md` (v0.12.4, 31 items, 7 clusters)  
+**Document:** `Workspace/BacklogMaster.md` (v0.12.4, 32 items, 7 clusters)  
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested (e.g., phase planning, backlog triage, WP selection).  
-**Summary:** 0 READY, 11 INSUFFICIENT, 20 IDEA. BL-002/009 done. BL-010/022/023 deleted.
+**Summary:** 1 READY (BL-035), 11 INSUFFICIENT, 20 IDEA. BL-002/009 done. BL-010/022/023 deleted. BL-035 new (Ollama stopped state).

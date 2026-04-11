@@ -99,6 +99,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-026 | System prompt / bootstrap visible + editable in UI | EC | UI | FEAT | CROSS | M | IDEA | 2026-03-24 |
 | BL-030 | Panel-scoped polling causes stale status across tabs | EC | UI | BUG | LOCAL | S | INSUFFICIENT | 2026-04-11 |
 | BL-033 | UI effective launch info — still current and useful? | EC | UI | REF | LOCAL | S | IDEA | 2026-03-24 |
+| BL-035 | Ollama stopped state: error spam + missing graceful UI | EC | UI | BUG | LOCAL | S | READY | 2026-04-11 |
 
 ### Cluster C — Governance & Security
 
@@ -353,6 +354,19 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 **Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
 
 - **Goal:** Review and clean up launch info in UI. May be stale post-WP-3.4x.
+
+---
+
+### BL-035 — Ollama stopped state: error spam + missing graceful UI
+
+**Type:** `BUG` | **Maturity:** `READY` | **Last verified:** 2026-04-11
+
+- **Problem:** Since WP 3.4.1 Ollama has Start/Stop, but the UI and health-checks still treat it as always-on. When Ollama is intentionally stopped, `RuntimeLaunchPanel.loadOllamaModels()` throws 503, console fills with error spam, and health-checks report failure.
+- **Root Cause:** `loadOllamaModels()` in `runtime-launch-panel.js` calls Agent2 `/runtime/ollama/models` without checking Ollama status first. `heavy-client.js:ollamaModels()` throws on 503 instead of returning empty.
+- **Fix:** Check `/api/ollama/status` before model load. If `active: false` → skip models, show "Ollama stopped" in UI. `ollamaModels()` graceful empty on 503.
+- **Affected Files:** `EC/ui/js/panels/runtime-launch-panel.js`, `EC/ui/js/services/heavy-client.js`
+- **Size:** S (~30min, ~20-30 LOC, UI only, no backend)
+- **Acceptance Criteria:** No console errors when Ollama is intentionally stopped. UI shows stopped state clearly.
 
 ---
 
