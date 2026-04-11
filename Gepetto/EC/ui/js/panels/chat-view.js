@@ -87,8 +87,11 @@ class ChatView {
     if (input) input.addEventListener('keydown', this.boundKeyHandler);
     if (statusText) statusText.addEventListener('click', this.boundStatusClickHandler);
 
-    // Render messages from state
-    this.renderMessages();
+    // Render messages only on first activation (BL-009: DOM cached on subsequent visits)
+    if (!this._activated) {
+      this.renderMessages();
+      this._activated = true;
+    }
 
     // Start status polling
     this.startStatusPolling();

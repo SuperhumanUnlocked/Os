@@ -24,6 +24,7 @@ DependsOn: []
 class ServiceHub {
   constructor() {
     this.panelsById = new Map();
+    this._panelElements = new Map(); // BL-009: DOM cache prevents state loss on tab switch
     this.activePanelId = null;
     
     // DOM containers (must exist in HTML)
@@ -99,25 +100,42 @@ class ServiceHub {
       return;
     }
     
-    // Deactivate current panel
+    // Deactivate current panel and hide its content (BL-009: hide, don't destroy)
     if (this.activePanelId && this.activePanelId !== panelId) {
       const currentPanel = this.panelsById.get(this.activePanelId);
       if (currentPanel) {
         currentPanel.deactivate();
+      }
+      const currentEl = this._panelElements.get(this.activePanelId);
+      if (currentEl) {
+        currentEl.style.display = 'none';
       }
     }
     
     // Update active panel
     this.activePanelId = panelId;
     
-    // Render panel content
-    this.contentContainer.innerHTML = '';
-    const content = panel.render();
+    // Get or create panel element (BL-009: cache on first render)
+    let panelEl = this._panelElements.get(panelId);
     
-    if (typeof content === 'string') {
-      this.contentContainer.innerHTML = content;
-    } else if (content instanceof HTMLElement) {
-      this.contentContainer.appendChild(content);
+    if (!panelEl) {
+      // First render: create wrapper, render content, cache
+      panelEl = document.createElement('div');
+      panelEl.className = 'panel-wrapper';
+      panelEl.dataset.panelId = panelId;
+      
+      const content = panel.render();
+      if (typeof content === 'string') {
+        panelEl.innerHTML = content;
+      } else if (content instanceof HTMLElement) {
+        panelEl.appendChild(content);
+      }
+      
+      this.contentContainer.appendChild(panelEl);
+      this._panelElements.set(panelId, panelEl);
+    } else {
+      // Show cached content
+      panelEl.style.display = '';
     }
     
     // Activate panel (after DOM is ready)
