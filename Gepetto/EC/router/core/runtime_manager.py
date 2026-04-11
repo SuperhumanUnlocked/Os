@@ -31,6 +31,7 @@ DependsOn:
 
 import asyncio
 import logging
+import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional, TYPE_CHECKING
@@ -42,6 +43,7 @@ from ..config.runtimes_schema import (
     RuntimesConfig,
     ProfileConfig,
 )
+from ..config.runtimes_loader import _instance_to_profile
 
 if TYPE_CHECKING:
     from Gepetto.EC.registry.store import RegistryStore
@@ -307,16 +309,41 @@ class RuntimeManager:
     # Profile Lookup
     # =========================================================================
 
+    def _get_live_profiles(self) -> list[ProfileConfig]:
+        """Read Heavy profiles live from Registry DB (BL-002).
+
+        Opens a fresh RegistryStore per call to avoid WAL staleness.
+        Returns empty list if Registry is unavailable (fail-closed).
+        """
+        from Gepetto.EC.registry.store import RegistryStore
+
+        env_spark_host = os.environ.get("GEPETTO_SPARK_HOST")
+        try:
+            with RegistryStore() as store:
+                all_instances = store.list_instances_with_models()
+        except Exception as e:
+            logger.warning("Registry DB unavailable for profile read: %s", e)
+            return []
+
+        profiles = []
+        for inst in all_instances:
+            if inst.runtime == "ollama":
+                continue
+            profile = _instance_to_profile(inst, env_spark_host)
+            if profile is not None:
+                profiles.append(profile)
+        return profiles
+
     def _find_profile(self, profile_id: str) -> Optional[ProfileConfig]:
-        """Find profile by ID."""
-        for profile in self.config.runtimes.heavy.profiles:
+        """Find profile by ID (live read from Registry, BL-002)."""
+        for profile in self._get_live_profiles():
             if profile.id == profile_id:
                 return profile
         return None
 
     def get_profiles(self) -> list[ProfileConfig]:
-        """Return all configured profiles."""
-        return self.config.runtimes.heavy.profiles
+        """Return all configured Heavy profiles (live read from Registry, BL-002)."""
+        return self._get_live_profiles()
 
     def get_effective_max_seq_len(self) -> Optional[int]:
         """
