@@ -47,9 +47,12 @@ from ..config.runtimes_loader import _instance_to_profile
 from ._agent_helpers import (
     AgentResolveResult,
     agent_post,
-    agent_get,
     resolve_via_agent,
     report_failure_to_agent,
+)
+from ._health import (
+    health_poll,
+    warmup,
 )
 
 if TYPE_CHECKING:
@@ -548,195 +551,46 @@ class RuntimeManager:
                 self._active_task = None
 
     # =========================================================================
-    # Health Polling
+    # Health Polling (delegates to _health module)
     # =========================================================================
-
-    async def _is_container_running(self, container_name: str) -> bool | None:
-        """
-        Check via Agent2 HTTP whether a Docker container is still running.
-
-        Used by Alive-Guard to detect early container exits during health polling.
-        Conservative: returns None on any error (caller keeps polling).
-
-        Returns:
-            True  — container running (coldstart OK, keep waiting)
-            False — container exited or removed (crash, abort immediately)
-            None  — check failed (Agent2 error, keep polling)
-        """
-        try:
-            result = await agent_get(
-                self._agent_url,
-                f"/runtime/container/{container_name}/running",
-            )
-            running = result.get("running")
-            if running is True:
-                return True
-            if running is False:
-                return False
-            logger.debug("Alive-Guard: unexpected response: %s", result)
-            return None
-        except httpx.HTTPError as e:
-            logger.debug("Alive-Guard: Agent2 check failed (non-fatal): %s", e)
-            return None
-        except Exception as e:
-            logger.debug("Alive-Guard: unexpected error (non-fatal): %s", e)
-            return None
 
     async def _health_poll(self, profile: ProfileConfig) -> str:
-        """
-        Poll health endpoint with backoff intervals.
-
-        Checks _cancel_requested between attempts.
-        Alive-Guard: checks container liveness after each failed HTTP poll.
-
-        Args:
-            profile: Profile to check
-
-        Returns:
-            "READY" — health check passed
-            "TIMEOUT" — all checks exhausted
-            "CANCELLED" — cancel flag set
-            "CONTAINER_EXITED" — container died during startup
-        """
+        """Poll health endpoint with backoff. Delegates to _health.health_poll."""
         self._set_state(HeavyState.CHECKING, "Starting health checks...")
-
         health_config = self.config.runtimes.heavy.health_defaults
-        backoff = health_config.backoff_sec
-        timeout = health_config.timeout_sec
 
-        self._health_max = len(backoff)
-        self._health_attempted = 0
-        last_error = None
+        def _progress(attempted, max_a, remaining):
+            self._health_attempted = attempted
+            self._health_max = max_a
+            self._activity = f"Health check {attempted}/{max_a} (~{remaining}s remaining)"
 
-        start_time = asyncio.get_event_loop().time()
-
-        for i, wait_sec in enumerate(backoff):
-            # Check cancel flag
-            if self._cancel_requested:
-                logger.info("Health poll cancelled")
-                return "CANCELLED"
-
-            self._health_attempted = i + 1
-
-            # Calculate remaining time
-            elapsed = asyncio.get_event_loop().time() - start_time
-            remaining = max(0, int(timeout - elapsed))
-
-            # Update activity
-            self._activity = f"Health check {i+1}/{len(backoff)} (~{remaining}s remaining)"
-
-            # Check hard timeout
-            if elapsed >= timeout:
-                logger.warning(f"Health check hard timeout after {elapsed:.0f}s")
-                return "TIMEOUT"
-
-            # Wait before check
-            await asyncio.sleep(wait_sec)
-
-            # Try health check
-            logger.info(
-                f"[Health] Attempt {i+1}/{len(backoff)} "
-                f"URL={profile.health_url} timeout=5s"
-            )
-            try:
-                async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
-                    response = await client.get(profile.health_url)
-                    if response.status_code == 200:
-                        logger.info(f"Health check passed after {i+1} attempts")
-                        return "READY"
-                    else:
-                        last_error = f"HTTP {response.status_code}"
-                        logger.info(f"Health check {i+1}: HTTP {response.status_code}")
-            except httpx.TimeoutException:
-                last_error = "timeout"
-                logger.info(f"Health check {i+1}: timeout")
-            except httpx.ConnectError as e:
-                last_error = f"ConnectError: {e}"
-                logger.info(f"Health check {i+1}: ConnectError: {e}")
-            except Exception as e:
-                last_error = f"{type(e).__name__}: {e}"
-                logger.warning(f"[Health] Attempt {i+1} failed: {last_error}")
-
-            # --- Alive-Guard: don't poll a dead container ---
-            alive = await self._is_container_running(profile.container_name)
-            if alive is False:
-                logger.warning(
-                    "Alive-Guard: container %s exited during startup",
-                    profile.container_name,
-                )
-                return "CONTAINER_EXITED"
-            # alive is True → coldstart, keep waiting
-            # alive is None → Agent2 failed, keep waiting (conservative)
-
-        logger.warning(f"Health check failed after {len(backoff)} attempts. Last error: {last_error}")
-        return "TIMEOUT"
+        result, self._health_attempted, self._health_max = await health_poll(
+            health_url=profile.health_url,
+            container_name=profile.container_name,
+            agent_url=self._agent_url,
+            backoff=health_config.backoff_sec,
+            timeout=health_config.timeout_sec,
+            cancel_fn=lambda: self._cancel_requested,
+            progress_fn=_progress,
+        )
+        return result
 
     # =========================================================================
-    # Warmup
+    # Warmup (delegates to _health module)
     # =========================================================================
 
     async def _warmup(self, profile: ProfileConfig) -> bool:
-        """
-        Send warmup request to verify model is truly ready.
-
-        Uses OpenAI-compatible chat endpoint.
-
-        Args:
-            profile: Profile to warm up
-
-        Returns:
-            True if warmup successful, False otherwise
-        """
+        """Send warmup request. Delegates to _health.warmup."""
         if self._cancel_requested:
             logger.info("Warmup cancelled")
             return False
-
-        warmup_config = profile.warmup
-
-        try:
-            async with httpx.AsyncClient(timeout=warmup_config.timeout_sec) as client:
-                response = await client.post(
-                    f"{profile.endpoint}/v1/chat/completions",
-                    json={
-                        "model": profile.model_name,
-                        "messages": [
-                            {"role": "user", "content": warmup_config.prompt}
-                        ],
-                        "max_tokens": warmup_config.max_tokens,
-                        "temperature": 0.0
-                    }
-                )
-
-                if response.status_code == 200:
-                    data = response.json()
-                    # Verify we got an actual response
-                    if data.get("choices") and len(data["choices"]) > 0:
-                        choice = data["choices"][0]
-                        msg = choice.get("message", {})
-                        # Warmup is a vital sign, not a quality check.
-                        # Reasoning models may return reasoning_content: ""
-                        # (empty string, NOT None) — that's still a live model.
-                        # Use 'is not None' instead of truthy check because
-                        # "" is falsy in Python but means "model responded".
-                        has_content = msg.get("content") is not None
-                        has_reasoning = msg.get("reasoning_content") is not None
-                        if has_content or has_reasoning:
-                            logger.info("Warmup successful (content=%s, reasoning=%s)",
-                                        type(msg.get("content")).__name__,
-                                        type(msg.get("reasoning_content")).__name__)
-                            return True
-                        logger.debug(f"Warmup response keys: {list(msg.keys())}")
-                        logger.debug(f"Warmup message values: content={msg.get('content')!r}, reasoning={msg.get('reasoning_content')!r}")
-
-                logger.warning(f"Warmup failed: HTTP {response.status_code}")
-                return False
-
-        except httpx.TimeoutException:
-            logger.warning("Warmup timed out")
-            return False
-        except Exception as e:
-            logger.warning(f"Warmup exception: {type(e).__name__}: {e}")
-            return False
+        return await warmup(
+            endpoint=profile.endpoint,
+            model_name=profile.model_name,
+            prompt=profile.warmup.prompt,
+            max_tokens=profile.warmup.max_tokens,
+            timeout_sec=profile.warmup.timeout_sec,
+        )
 
     # =========================================================================
     # Stop
