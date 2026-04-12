@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.17.0  
+**Version:** v0.18.0  
 **Date:** 2026-04-12  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -101,10 +101,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-007 | M² rate limiting | M2 | — | FEAT | CROSS | M | IDEA | 2026-03-24 |
-| BL-008 | MCP Adapter → HTTP-Bridge kill-switch | EC | S1 | FEAT | LOCAL | M | IDEA | 2026-03-24 |
-| BL-012 | Local client read-approval workflow | M2 | — | FEAT | CROSS | M | INSUFFICIENT | 2026-03-24 |
-| BL-015 | M² budget / redaction / HMAC | M2 | — | NEW | ARCH | L | IDEA | 2026-03-24 |
 | BL-037 | Security audit for Gepetto OS | CROSS | — | SPIKE | CROSS | M | IDEA | 2026-03-24 |
 
 ### Cluster D — Spark Housekeeping
@@ -183,44 +179,11 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-007 — M² rate limiting
-
-**Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
-
-- **Goal:** Prevent worker request flooding. Strategy undefined. No incidents yet.
-
----
-
-### BL-008 — MCP Adapter → HTTP-Bridge kill-switch
-
-**Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
-
-- **Goal:** Config flag to switch S1 transport MCP→HTTP. See also BL-028 (broader research).
-
----
-
-### BL-012 — Local client read-approval workflow
-
-**Type:** `FEAT` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-24
-
-- **Phase 1:** Accept status quo + tooltip (BL-023). **Phase 2:** Unified read approval (~8h+, separate WP).
-- **Why INSUFFICIENT:** Phase 2 architecture undefined.
-
----
-
 ### BL-014 — CORDIS rebuild (dialectical knowledge base)
 
 **Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24 | `PROTECTED`
 
 - **Dependencies:** BL-001 (Epoptis first). No analysis yet.
-
----
-
-### BL-015 — M² budget / redaction / HMAC
-
-**Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24 | `PROTECTED`
-
-- **Trigger:** External API providers. No urgency yet.
 
 ---
 
@@ -333,9 +296,10 @@ Promoted to `workspace/WP_3.4.1_Unified_Runtime_Management.md`. Scope expanded b
 
 ### BL-037 — Security audit for Gepetto OS
 
-**Type:** `SPIKE` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
+**Type:** `SPIKE` | **Maturity:** `IDEA` | **Last verified:** 2026-04-12
 
 - **Question:** Security vulnerabilities? Network exposure, auth gaps, injection vectors. 1-2 day spike.
+- **Status:** Deferred — waiting on full functioning workbench / external-ready state. Not actionable until Gepetto is feature-complete for external access scenarios.
 
 ---
 
