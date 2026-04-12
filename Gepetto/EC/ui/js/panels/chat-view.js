@@ -246,10 +246,10 @@ class ChatView {
    * @returns {object|null} Unified profile info or null
    */
   _getActiveWorkerInfo() {
-    const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
-    const activeRuntime = rtPanel?.getActiveRuntime?.();
-    if (activeRuntime === 'ollama') return null; // Ollama is never worker-ready
+    // BL-045: Use own status for Ollama check, not stale rtPanel
+    if (this.lastStatus?.runtime === 'ollama') return null;
     const s2ProfileId = this.lastStatus?.active_profile_id || this.lastStatus?.profile_id;
+    const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
     if (!s2ProfileId || !rtPanel) return null;
     return rtPanel.getWorkerInfo(s2ProfileId);
   }
@@ -269,15 +269,24 @@ class ChatView {
     if (!message) return;
     if (this.isLoading) return;
 
-    // Readiness via Panel-API (covers vLLM, TRT, Ollama)
-    const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
-    if (!rtPanel?.isReady()) {
+    // BL-045: Readiness from own polled status, not stale rtPanel
+    if (this.lastStatus?.state !== 'READY') {
       this.showSystemMessage('\u26A0\uFE0F No runtime ready. Start one in RuntimeLaunch.');
       return;
     }
 
-    // Model-ID via Panel-API
-    const modelId = rtPanel.getActiveModelId();
+    // Model-ID: Heavy from own status (resolved to canonical model_id), Ollama from rtPanel selection
+    const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
+    const isOllama = this.lastStatus?.runtime === 'ollama';
+    let modelId;
+    if (isOllama) {
+      modelId = rtPanel?.getActiveModelId?.() || 'Ollama';
+    } else {
+      // Resolve runtime_profile_id → canonical model_id via cached unified profiles
+      const pid = this.lastStatus?.active_profile_id || this.lastStatus?.profile_id;
+      const info = pid ? rtPanel?.getWorkerInfo?.(pid) : null;
+      modelId = info?.model_id || pid;
+    }
     if (!modelId) {
       this.showSystemMessage('\u26A0\uFE0F Could not resolve active model. Check RuntimeLaunch.');
       return;

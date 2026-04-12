@@ -454,11 +454,13 @@ async def execute(req: ExecuteRequest):
         )
 
         # --- Step 3: S0-based routing decision ---
+        # BL-030: async S5 check before sync routing decision
+        s5_online = await check_s5_available(app.state.s5_base_url)
         decision = decide_route(
             s0_instance=instance,
             worker_governance=app.state.worker_governance,
             worker_policy=app.state.worker_policy,
-            s5_base_url=app.state.s5_base_url,
+            s5_online=s5_online,
         )
 
         # --- Step 4: Prepare S5 data if needed (still need store for LLM endpoint) ---
@@ -530,7 +532,7 @@ async def worker_models_endpoint():
     """
     governance = getattr(app.state, "worker_governance", {})
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
-    s5_online = check_s5_available(s5_url)
+    s5_online = await check_s5_available(s5_url)
 
     result = []
     for model_id, gov in governance.items():
@@ -554,7 +556,7 @@ async def worker_models_endpoint():
 def _build_profiles_from_registry(
     store: "RegistryStore",
     worker_governance: dict[str, dict],
-    s5_base_url: str,
+    s5_online: bool,
 ) -> list[dict]:
     """
     Build profiles from Registry DB + MK governance overlay (WP 3.4x).
@@ -562,6 +564,7 @@ def _build_profiles_from_registry(
     AP-3: Keys on runtime_profile_id.
     MK governance overlay joins on model_id.
     Capabilities derived from S0 capabilities_dict["tools"].
+    s5_online: pre-checked S5 health (BL-030: caller does async check).
 
     Three profile states:
       - Full stack (Registry + MK): worker badge + lifecycle + execute
@@ -571,7 +574,6 @@ def _build_profiles_from_registry(
     profiles: dict[str, dict] = {}
 
     # --- Step 1: All instances from Registry (keyed by runtime_profile_id) ---
-    s5_online = check_s5_available(s5_base_url)
 
     for inst in store.list_instances_with_models():
         # Derive capabilities from S0
@@ -670,7 +672,7 @@ async def get_profiles():
         result = _build_profiles_from_registry(
             store=store,
             worker_governance=governance,
-            s5_base_url=s5_url,
+            s5_online=await check_s5_available(s5_url),
         )
 
     return result

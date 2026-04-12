@@ -14,6 +14,7 @@
 #   Unit tests for M2 GET /api/profiles — unified profile view (WP 3.4x).
 #   Tests Registry + MK governance merge, 3 coverage states, capabilities
 #   from S0, worker readiness, sorted output, not_deployed handling.
+#   BL-030: s5_online passed as bool (caller does async check).
 # DocID: "m2-test-profiles-001"
 # Visibility: "Visible"
 # Calls:
@@ -36,7 +37,7 @@ Testing checklist:
 
 import json
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from Gepetto.EC.registry.models import InstanceWithModel
 from Gepetto.M2.service import _build_profiles_from_registry
@@ -131,11 +132,10 @@ def _find(profiles, model_id):
 
 class TestBuildProfilesMerge:
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_full_stack_profile(self, _):
+    def test_full_stack_profile(self):
         """Registry + MK governance → governance overlay applied."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
 
         p = _find(result, "nvidia/Qwen3-8B-FP4")
         assert p is not None
@@ -144,11 +144,10 @@ class TestBuildProfilesMerge:
         assert p["context_limit"] == 32768
         assert p["runtime_profile_id"] == "vllm-qwen8b-fp4"
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_registry_only_no_governance(self, _):
+    def test_registry_only_no_governance(self):
         """Registry model without MK → no governance overlay."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
 
         p = _find(result, "nvidia/Qwen3-32B-FP4")
         assert p is not None
@@ -156,11 +155,10 @@ class TestBuildProfilesMerge:
         assert p["max_tokens"] is None
         assert p["worker_ready"] is False
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_mk_only_not_deployed(self, _):
+    def test_mk_only_not_deployed(self):
         """MK model not in Registry → visible as not_deployed."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
 
         p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
         assert p is not None
@@ -169,10 +167,9 @@ class TestBuildProfilesMerge:
         assert p["governance_status"] == "experimental"
         assert p["worker_ready"] is False
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_result_sorted_by_model_id(self, _):
+    def test_result_sorted_by_model_id(self):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
         ids = [p["model_id"] for p in result]
         assert ids == sorted(ids)
 
@@ -184,21 +181,19 @@ class TestBuildProfilesMerge:
 
 class TestCapabilitiesFromS0:
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_tools_true_gets_worker_capability(self, _):
+    def test_tools_true_gets_worker_capability(self):
         """S0 tools:true → capabilities includes 'worker'."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        result = _build_profiles_from_registry(store, {}, s5_online=False)
 
         p = _find(result, "nvidia/Qwen3-8B-FP4")
         assert "worker" in p["capabilities"]
         assert "chat" in p["capabilities"]
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_tools_false_chat_only(self, _):
+    def test_tools_false_chat_only(self):
         """S0 tools:false → capabilities is ['chat'] only."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        result = _build_profiles_from_registry(store, {}, s5_online=False)
 
         p = _find(result, "nvidia/Llama-3.3-70B-Instruct-FP4")
         assert p["capabilities"] == ["chat"]
@@ -214,38 +209,34 @@ class TestCapabilitiesFromS0:
 
 class TestWorkerReadiness:
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=True)
-    def test_worker_ready_when_governed_and_s5_online(self, _):
+    def test_worker_ready_when_governed_and_s5_online(self):
         """tools:true + governed + S5 online → worker_ready True."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=True)
 
         p = _find(result, "nvidia/Qwen3-8B-FP4")
         assert p["worker_ready"] is True
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_worker_not_ready_when_s5_offline(self, _):
+    def test_worker_not_ready_when_s5_offline(self):
         """tools:true + governed + S5 offline → worker_ready False."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
 
         p = _find(result, "nvidia/Qwen3-8B-FP4")
         assert p["worker_ready"] is False
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=True)
-    def test_tools_true_no_governance_not_worker_ready(self, _):
+    def test_tools_true_no_governance_not_worker_ready(self):
         """tools:true but no governance → worker_ready False (fail-closed)."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        result = _build_profiles_from_registry(store, {}, s5_online=True)
 
         p = _find(result, "nvidia/Qwen3-8B-FP4")
         assert p["worker_ready"] is False
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=True)
-    def test_chat_only_never_worker_ready(self, _):
+    def test_chat_only_never_worker_ready(self):
         """tools:false → worker_ready always False."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=True)
 
         p = _find(result, "qwen2.5:32b")
         assert p["worker_ready"] is False
@@ -258,20 +249,18 @@ class TestWorkerReadiness:
 
 class TestDisplayName:
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_display_name_from_s0(self, _):
+    def test_display_name_from_s0(self):
         """Display name comes from S0 Registry, not MK."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
 
         p = _find(result, "nvidia/Qwen3-8B-FP4")
         assert p["display_name"] == "Qwen3-8B-FP4 (NVFP4)"
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_mk_only_display_name_is_model_id(self, _):
+    def test_mk_only_display_name_is_model_id(self):
         """MK-only model (not in Registry) uses model_id as display_name."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
 
         p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
         assert p["display_name"] == "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8"
@@ -284,26 +273,23 @@ class TestDisplayName:
 
 class TestRuntimeStatus:
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_idle_by_default(self, _):
+    def test_idle_by_default(self):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        result = _build_profiles_from_registry(store, {}, s5_online=False)
         p = _find(result, "nvidia/Qwen3-8B-FP4")
         assert p["runtime_status"] == "idle"
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_running_from_registry(self, _):
+    def test_running_from_registry(self):
         running_inst = _inst("vllm-qwen8b-fp4", "nvidia/Qwen3-8B-FP4",
                             display_name="Qwen3-8B-FP4 (NVFP4)", runtime_status="running")
         store = _make_store([running_inst])
-        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        result = _build_profiles_from_registry(store, {}, s5_online=False)
         p = _find(result, "nvidia/Qwen3-8B-FP4")
         assert p["runtime_status"] == "running"
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_not_deployed_for_mk_only(self, _):
+    def test_not_deployed_for_mk_only(self):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
         p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
         assert p["runtime_status"] == "not_deployed"
 
@@ -315,26 +301,23 @@ class TestRuntimeStatus:
 
 class TestOllamaHandling:
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_ollama_appears_in_profiles(self, _):
+    def test_ollama_appears_in_profiles(self):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        result = _build_profiles_from_registry(store, {}, s5_online=False)
         p = _find(result, "qwen2.5:32b")
         assert p is not None
         assert p["runtime"] == "ollama"
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_ollama_chat_only(self, _):
+    def test_ollama_chat_only(self):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        result = _build_profiles_from_registry(store, {}, s5_online=False)
         p = _find(result, "qwen2.5:32b")
         assert p["capabilities"] == ["chat"]
         assert p["worker_ready"] is False
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=True)
-    def test_ollama_never_worker_ready_even_s5_online(self, _):
+    def test_ollama_never_worker_ready_even_s5_online(self):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        result = _build_profiles_from_registry(store, {}, s5_online=True)
         p = _find(result, "qwen2.5:32b")
         assert p["worker_ready"] is False
 
@@ -346,20 +329,18 @@ class TestOllamaHandling:
 
 class TestEmptyRegistryDegradation:
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_governance_entries_show_as_not_deployed(self, _):
+    def test_governance_entries_show_as_not_deployed(self):
         """No Registry data → governance models appear as not_deployed."""
         store = _make_store([])
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
         assert len(result) == 2
         for p in result:
             assert p["runtime_status"] == "not_deployed"
             assert p["runtime_profile_id"] is None
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_nemotron_visible_without_registry(self, _):
+    def test_nemotron_visible_without_registry(self):
         store = _make_store([])
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
         p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
         assert p is not None
         assert p["governance_status"] == "experimental"
@@ -372,23 +353,20 @@ class TestEmptyRegistryDegradation:
 
 class TestEdgeCases:
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_empty_registry_and_governance(self, _):
+    def test_empty_registry_and_governance(self):
         store = _make_store([])
-        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        result = _build_profiles_from_registry(store, {}, s5_online=False)
         assert result == []
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_sorted_by_model_id(self, _):
+    def test_sorted_by_model_id(self):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, "http://fake:8300")
+        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
         ids = [p["model_id"] for p in result]
         assert ids == sorted(ids)
 
-    @patch("Gepetto.M2.service.check_s5_available", return_value=False)
-    def test_max_seq_len_used_as_default_context_limit(self, _):
+    def test_max_seq_len_used_as_default_context_limit(self):
         """Without governance, context_limit defaults to S0 max_seq_len."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, "http://fake:8300")
+        result = _build_profiles_from_registry(store, {}, s5_online=False)
         p = _find(result, "nvidia/Qwen3-8B-FP4")
         assert p["context_limit"] == 32768  # from S0 max_seq_len

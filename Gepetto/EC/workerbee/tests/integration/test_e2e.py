@@ -259,7 +259,7 @@ class TestM2ToS2Flow:
 class TestM2WorkerUnavailable:
     """AD-3.7: Worker unavailable → explicit error."""
 
-    @patch("Gepetto.M2.flow.execution_router.check_s5_available", return_value=False)
+    @patch("Gepetto.M2.service.check_s5_available", new_callable=AsyncMock, return_value=False)
     def test_worker_unavailable_503(self, mock_s5, m2_client):
         resp = m2_client.post("/execute", json={
             "message": "Read M2",

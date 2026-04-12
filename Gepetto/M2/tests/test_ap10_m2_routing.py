@@ -353,7 +353,7 @@ class TestExecuteOllamaPath:
 class TestExecuteHeavyFallback:
     """Tests for /execute Heavy compatibility bridge."""
 
-    @patch("Gepetto.M2.flow.execution_router.check_s5_available", return_value=True)
+    @patch("Gepetto.M2.service.check_s5_available", new_callable=AsyncMock, return_value=True)
     @patch("Gepetto.M2.flow.execution_router.httpx.post")
     def test_no_model_id_falls_back_to_heavy(self, mock_post, mock_s5, ap10_client):
         """Empty model_id -> Heavy fallback via get_running_heavy_instance."""

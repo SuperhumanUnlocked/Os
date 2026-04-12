@@ -80,11 +80,12 @@ class RoutingDecision:
 # ============================================================================
 
 
-def check_s5_available(s5_base_url: str) -> bool:
+async def check_s5_available(s5_base_url: str) -> bool:
     """Quick health check on S5. Returns True if reachable and healthy."""
     try:
-        resp = httpx.get(f"{s5_base_url}/health", timeout=S5_HEALTH_TIMEOUT)
-        return resp.status_code == 200
+        async with httpx.AsyncClient(timeout=S5_HEALTH_TIMEOUT) as client:
+            resp = await client.get(f"{s5_base_url}/health")
+            return resp.status_code == 200
     except Exception:
         return False
 
@@ -98,7 +99,7 @@ def decide_route(
     s0_instance: InstanceWithModel | None,
     worker_governance: dict[str, dict],
     worker_policy: dict,
-    s5_base_url: str,
+    s5_online: bool,
 ) -> RoutingDecision:
     """
     S0-based routing (WP 3.4x).
@@ -149,7 +150,7 @@ def decide_route(
         )
 
     # S5 health check (AD-3.7: unavailable = hard error)
-    if not check_s5_available(s5_base_url):
+    if not s5_online:
         return RoutingDecision(
             target="error",
             reason="worker_unavailable: S5 service not reachable",

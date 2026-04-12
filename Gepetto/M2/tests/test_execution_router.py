@@ -146,15 +146,13 @@ def client():
 
 class TestDecideRouteWorker:
 
-    @patch("Gepetto.M2.flow.execution_router.check_s5_available", return_value=True)
-    def test_tools_true_with_governance_routes_to_s5(self, mock_s5):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, "http://s5")
+    def test_tools_true_with_governance_routes_to_s5(self):
+        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
         assert decision.target == "s5"
         assert decision.bundle is not None
 
-    @patch("Gepetto.M2.flow.execution_router.check_s5_available", return_value=True)
-    def test_bundle_has_profile_permissions_limits(self, mock_s5):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, "http://s5")
+    def test_bundle_has_profile_permissions_limits(self):
+        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
         assert "profile" in decision.bundle
         assert "permissions" in decision.bundle
         assert "limits" in decision.bundle
@@ -173,14 +171,14 @@ class TestDecideRouteFailClosed:
 
     def test_tools_true_no_governance_routes_to_s2(self):
         """D-3: tool-capable model without MK governance → chat (fail closed)."""
-        decision = decide_route(_s0_worker(), {}, WORKER_POLICY, "http://s5")
+        decision = decide_route(_s0_worker(), {}, WORKER_POLICY, s5_online=False)
         assert decision.target == "s2"
         assert "no governance entry" in decision.reason
         assert "worker execution requires governance overlay" in decision.reason
 
     def test_paused_model_routes_to_s2(self):
         gov = {"nvidia/Qwen3-8B-FP4": {"status": "paused", "max_tokens": 4096}}
-        decision = decide_route(_s0_worker(), gov, WORKER_POLICY, "http://s5")
+        decision = decide_route(_s0_worker(), gov, WORKER_POLICY, s5_online=False)
         assert decision.target == "s2"
         assert "paused" in decision.reason
 
@@ -193,13 +191,13 @@ class TestDecideRouteFailClosed:
 class TestDecideRouteChatAndError:
 
     def test_tools_false_routes_to_s2(self):
-        decision = decide_route(_s0_chat_only(), WORKER_GOVERNANCE, WORKER_POLICY, "http://s5")
+        decision = decide_route(_s0_chat_only(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=False)
         assert decision.target == "s2"
         assert "tools=false" in decision.reason
 
     def test_no_running_instance_is_error(self):
         """D-4: No running instance → error (not silent S2 fallback)."""
-        decision = decide_route(None, WORKER_GOVERNANCE, WORKER_POLICY, "http://s5")
+        decision = decide_route(None, WORKER_GOVERNANCE, WORKER_POLICY, s5_online=False)
         assert decision.target == "error"
         assert "no Heavy instance" in decision.reason
 
@@ -211,9 +209,8 @@ class TestDecideRouteChatAndError:
 
 class TestDecideRouteS5Unavailable:
 
-    @patch("Gepetto.M2.flow.execution_router.check_s5_available", return_value=False)
-    def test_worker_s5_down_is_error(self, mock_s5):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, "http://s5")
+    def test_worker_s5_down_is_error(self):
+        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=False)
         assert decision.target == "error"
         assert "worker_unavailable" in decision.reason
 
@@ -225,15 +222,23 @@ class TestDecideRouteS5Unavailable:
 
 class TestS5HealthCheck:
 
-    def test_healthy(self):
+    @pytest.mark.asyncio
+    async def test_healthy(self):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
-        with patch("Gepetto.M2.flow.execution_router.httpx.get", return_value=mock_resp):
-            assert check_s5_available("http://s5") is True
+        mock_client = AsyncMock()
+        mock_client.get.return_value = mock_resp
+        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+            MockAC.return_value.__aenter__.return_value = mock_client
+            assert await check_s5_available("http://s5") is True
 
-    def test_unhealthy(self):
-        with patch("Gepetto.M2.flow.execution_router.httpx.get", side_effect=Exception("down")):
-            assert check_s5_available("http://s5") is False
+    @pytest.mark.asyncio
+    async def test_unhealthy(self):
+        mock_client = AsyncMock()
+        mock_client.get.side_effect = Exception("down")
+        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+            MockAC.return_value.__aenter__.return_value = mock_client
+            assert await check_s5_available("http://s5") is False
 
 
 # ============================================================================
@@ -327,20 +332,17 @@ class TestExecuteEndpoint:
 
 class TestGovernanceBundleContent:
 
-    @patch("Gepetto.M2.flow.execution_router.check_s5_available", return_value=True)
-    def test_bundle_capabilities_are_semantic(self, mock_s5):
+    def test_bundle_capabilities_are_semantic(self):
         """Bundle capabilities should be ['chat', 'worker'], not raw S0 keys."""
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, "http://s5")
+        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
         assert decision.bundle["profile"]["capabilities"] == ["chat", "worker"]
 
-    @patch("Gepetto.M2.flow.execution_router.check_s5_available", return_value=True)
-    def test_bundle_status_from_governance(self, mock_s5):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, "http://s5")
+    def test_bundle_status_from_governance(self):
+        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
         assert decision.bundle["profile"]["status"] == "recommended"
 
-    @patch("Gepetto.M2.flow.execution_router.check_s5_available", return_value=True)
-    def test_bundle_display_name_from_s0(self, mock_s5):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, "http://s5")
+    def test_bundle_display_name_from_s0(self):
+        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
         assert decision.bundle["profile"]["display_name"] == "Qwen3-8B-FP4 (NVFP4)"
 
 
