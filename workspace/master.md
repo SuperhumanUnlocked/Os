@@ -414,6 +414,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Backlog
 
-**Document:** `Workspace/BacklogMaster.md` (v0.18.0, 22 items, 7 clusters)  
+**Document:** `Workspace/BacklogMaster.md` (v0.19.0, 19 items, 7 clusters)  
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested (e.g., phase planning, backlog triage, WP selection).  
-**Summary:** 0 READY, 5 INSUFFICIENT, 17 IDEA. Cluster C triaged: BL-007/008/015 deleted (no current need), BL-012 resolved (INV-4 Unified Client Model). BL-003 deferred (Triangle: ProfileConfig is intentional design).
+**Summary:** 0 READY, 7 INSUFFICIENT, 12 IDEA. Triage: Cluster C (4 deleted), Cluster F (BL-003/038/043 deleted, BL-034 resolved removed).

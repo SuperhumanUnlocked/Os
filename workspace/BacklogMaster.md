@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.18.0  
+**Version:** v0.19.0  
 **Date:** 2026-04-12  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -127,14 +127,11 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-003 | ProfileConfig → InstanceWithModel unification (REF-2) | EC | S2 | REF | LOCAL | M | IDEA | 2026-04-12 |
 | BL-006 | Git Service (Phase 2.9.5) | EC | — | NEW | CROSS | L | INSUFFICIENT | 2025-xx-xx |
 | BL-016 | Spark Wave 3: 14 new profiles | SPARK | Agent | OPS | LOCAL | L | INSUFFICIENT | 2026-03-20 |
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
 | BL-032 | S0 LLM database expansion (capabilities, parser, weaknesses) | EC | S0 | FEAT | CROSS | M | IDEA | 2026-03-24 |
-| BL-038 | Startup sequence optimization (parallel starts, config cache) | INFRA | — | FEAT | CROSS | M | IDEA | 2026-03-24 |
 | BL-042 | ChatGPT as client via MCP or HTTP | EC | S1 | FEAT | CROSS | M | IDEA | 2026-03-24 |
-| BL-043 | Health endpoints: MCP/HTTP active connectivity check | EC | — | FEAT | CROSS | S | IDEA | 2026-03-24 |
 
 ### Cluster G — Research & Spikes
 
@@ -157,17 +154,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Strand 2 Toolchain Ideas:** LSP server integration, linter, structure analyzer, Mermaid diagram generation, other static analysis tools. → RESEARCH needed to evaluate which tools exist and which are useful.
 - **Dependencies:** S0 Registry (✅ satisfied since WP 3.4). Needs access to all service health endpoints.
 - **Why INSUFFICIENT:** Architecture for event collection undefined (push vs pull?). Storage backend undecided. XL — must be broken into sub-WPs.
-
----
-
-### BL-003 — ProfileConfig → InstanceWithModel unification (REF-2)
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-04-12
-
-- **Problem:** `ProfileConfig` (Pydantic) and `InstanceWithModel` (dataclass) = overlapping data, different field names. ~15 files reference `ProfileConfig`.
-- **Triangle Decision (2026-04-12):** ProfileConfig provides typed fields (WarmupConfig, CapabilitiesConfig, Literal runtime) that InstanceWithModel lacks. Unification rejected as WEAK — would trade type safety for flat dict access. ProfileConfig is intentional design, not legacy debt.
-- **Status:** Deferred indefinitely. Only revisit if ProfileConfig causes a demonstrated problem.
-- **Related:** RuntimeManager Refactoring (separate WP, APPROVED) does NOT absorb BL-003.
 
 ---
 
@@ -280,12 +266,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-034 — PROMOTED to WP 3.4.1 (2026-04-06)
-
-Promoted to `workspace/WP_3.4.1_Unified_Runtime_Management.md`. Scope expanded beyond original IDEA: includes SSH elimination, Heavy lifecycle migration to Agent2, M² routing unification, dynamic Ollama model discovery, and UI consolidation. AD-3.18 introduced.
-
----
-
 ### BL-036 — Multi-device setup (second device, laptop workflow)
 
 **Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24 | `PROTECTED`
@@ -300,16 +280,6 @@ Promoted to `workspace/WP_3.4.1_Unified_Runtime_Management.md`. Scope expanded b
 
 - **Question:** Security vulnerabilities? Network exposure, auth gaps, injection vectors. 1-2 day spike.
 - **Status:** Deferred — waiting on full functioning workbench / external-ready state. Not actionable until Gepetto is feature-complete for external access scenarios.
-
----
-
-### BL-038 — Startup sequence optimization (parallel starts, config cache)
-
-**Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
-
-- **Goal:** Accelerate Gepetto startup. Areas: parallel starts, config caching, direct JSON parsing, enhanced health checks, logging improvements, pre-flight checks, config loader robustness, legacy mode feedback.
-- **Affected Files:** `Start_Gepetto_Workbench.ps1`, `config/loader.py`.
-- **Why IDEA:** No profiling data. Need to measure bottlenecks first.
 
 ---
 
@@ -338,17 +308,6 @@ Promoted to `workspace/WP_3.4.1_Unified_Runtime_Management.md`. Scope expanded b
 
 - **Goal:** Integrate ChatGPT as client. `chatgpt_desktop` exists in `clients.yaml` as forward reservation (kept during BL-011 cleanup). This would bring it to life.
 - **Why IDEA:** ChatGPT MCP support status unknown. Research needed.
-
----
-
-### BL-043 — Health endpoints: MCP/HTTP active connectivity check
-
-**Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
-
-- **Goal:** Health checks should actively test downstream connectivity, not just return "healthy". Deep health vs shallow health.
-- **Why IDEA:** No analysis on current check depth vs need.
-
----
 
 
 ## 4. Icebox
