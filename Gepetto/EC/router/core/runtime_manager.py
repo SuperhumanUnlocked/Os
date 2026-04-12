@@ -6,7 +6,7 @@ DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
 Component: "Gepetto.Services.Router.Core.RuntimeManager"
-FilePath: "Gepetto/services/router/core/runtime_manager.py"
+FilePath: "Gepetto/EC/router/core/runtime_manager.py"
 Layer: "Orchestration"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
@@ -18,10 +18,11 @@ Summary: >
   AP-4 (WP 3.4): Fire-and-forget status write-back to Registry DB.
   AP-4 (WP 3.4.1): SSH eliminated. All runtime lifecycle operations
   delegated to device-local Agent via HTTP (AD-3.18).
+  Agent2 HTTP helpers extracted to _agent_helpers.py.
 DocID: "runtime-manager-2925-001"
 Visibility: "Visible"
 Calls:
-  - "Agent2 HTTP API (/runtime/*)"
+  - "Gepetto.EC.Router.Core.AgentHelpers"
   - "Gepetto.EC.Registry.Store"
 DependsOn:
   - "pip:httpx@0.25.0"
@@ -32,7 +33,6 @@ DependsOn:
 import asyncio
 import logging
 import os
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional, TYPE_CHECKING
 
@@ -44,31 +44,18 @@ from ..config.runtimes_schema import (
     ProfileConfig,
 )
 from ..config.runtimes_loader import _instance_to_profile
+from ._agent_helpers import (
+    AgentResolveResult,
+    agent_post,
+    agent_get,
+    resolve_via_agent,
+    report_failure_to_agent,
+)
 
 if TYPE_CHECKING:
     from Gepetto.EC.registry.store import RegistryStore
 
 logger = logging.getLogger(__name__)
-
-
-# ============================================================================
-# Agent Resolve Result
-# ============================================================================
-
-@dataclass
-class AgentResolveResult:
-    """
-    Normalized result from Spark-Agent /resolve call.
-
-    States:
-    - ok=True, payload={...} → Agent answered, check payload["validated"]
-    - ok=False, agent_down=True → Network/timeout error
-    - ok=False, error="..." → HTTP error (404, 500, etc.)
-    """
-    ok: bool
-    agent_down: bool = False
-    payload: dict | None = None
-    error: str | None = None
 
 
 class RuntimeManager:
@@ -144,69 +131,6 @@ class RuntimeManager:
             agent_url,
             "active" if registry_store else "none",
         )
-
-    # =========================================================================
-    # Agent2 HTTP Helpers (IC-14, AD-3.18)
-    # =========================================================================
-
-    async def _agent_post(
-        self, path: str, json_data: dict, timeout: float = 10.0
-    ) -> dict:
-        """
-        POST to Agent2 with JSON body and JSON response.
-
-        Args:
-            path: URL path (e.g. "/runtime/exec-script")
-            json_data: Request body
-            timeout: HTTP timeout in seconds (default 10s)
-
-        Returns:
-            Parsed JSON response dict
-
-        Raises:
-            httpx.HTTPError: On network, timeout, or HTTP status errors
-            ValueError: If response is not valid JSON
-        """
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(
-                f"{self._agent_url}{path}", json=json_data
-            )
-            resp.raise_for_status()
-            try:
-                return resp.json()
-            except Exception as e:
-                raise ValueError(
-                    f"Agent2 response not JSON "
-                    f"(HTTP {resp.status_code}): {resp.text[:200]}"
-                ) from e
-
-    async def _agent_get(
-        self, path: str, timeout: float = 10.0
-    ) -> dict:
-        """
-        GET from Agent2 with JSON response.
-
-        Args:
-            path: URL path (e.g. "/runtime/container/{name}/running")
-            timeout: HTTP timeout in seconds (default 10s)
-
-        Returns:
-            Parsed JSON response dict
-
-        Raises:
-            httpx.HTTPError: On network, timeout, or HTTP status errors
-            ValueError: If response is not valid JSON
-        """
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.get(f"{self._agent_url}{path}")
-            resp.raise_for_status()
-            try:
-                return resp.json()
-            except Exception as e:
-                raise ValueError(
-                    f"Agent2 response not JSON "
-                    f"(HTTP {resp.status_code}): {resp.text[:200]}"
-                ) from e
 
     # =========================================================================
     # Registry Status Write-Back (fire-and-forget)
@@ -357,117 +281,6 @@ class RuntimeManager:
         return self._effective_max_seq_len or self._active_profile.max_seq_len
 
     # =========================================================================
-    # Spark-Agent Integration
-    # =========================================================================
-
-    async def resolve_via_agent(
-        self,
-        profile_id: str,
-        overrides: dict
-    ) -> AgentResolveResult:
-        """
-        Call Spark-Agent /resolve endpoint.
-
-        Returns normalized AgentResolveResult:
-        - ok=True, payload=response → Agent answered, check payload["validated"]
-        - ok=False, agent_down=True → Network/timeout error
-        - ok=False, error="..." → HTTP error (404, 500, etc.)
-
-        Args:
-            profile_id: Profile to resolve
-            overrides: Parameter overrides (e.g., {"kv_cache_budget": 0.85})
-
-        Returns:
-            AgentResolveResult with normalized state
-        """
-        try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                response = await client.post(
-                    f"{self._agent_url}/resolve",
-                    json={
-                        "profile_id": profile_id,
-                        "overrides": overrides
-                    }
-                )
-
-                if response.status_code == 404:
-                    return AgentResolveResult(
-                        ok=False,
-                        error=f"Profile not found: {profile_id}"
-                    )
-
-                if response.status_code >= 400:
-                    return AgentResolveResult(
-                        ok=False,
-                        error=f"Agent error: HTTP {response.status_code}"
-                    )
-
-                return AgentResolveResult(
-                    ok=True,
-                    payload=response.json()
-                )
-
-        except httpx.RequestError as e:
-            logger.warning(f"Agent unreachable: {e}")
-            return AgentResolveResult(
-                ok=False,
-                agent_down=True,
-                error=f"Agent unreachable: {e}"
-            )
-
-    # =========================================================================
-    # Failure Reporting
-    # =========================================================================
-
-    async def _post_failure_report(self, payload: dict) -> None:
-        """Async HTTP POST to Agent /report-failure. Called as fire-and-forget task."""
-        try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(
-                    f"{self._agent_url}/report-failure", json=payload
-                )
-                logger.info(
-                    "Failure reported to agent: profile=%s reason=%s http=%d",
-                    payload.get("profile_id"),
-                    payload.get("reason"),
-                    resp.status_code,
-                )
-        except Exception as e:
-            logger.warning("Failed to report failure to agent (non-fatal): %s", e)
-
-    def _report_failure_to_agent(
-        self,
-        *,
-        profile_id: str,
-        container_name: str,
-        reason: str,
-        effective_argv: list[str] | None,
-    ) -> None:
-        """
-        Best-effort failure report to Spark-Agent.
-
-        Fire-and-forget: schedules async task, never raises, never blocks.
-        Agent will inspect container, classify failure, and update Capability Store.
-
-        Args:
-            profile_id: Which profile failed
-            container_name: Docker container name (for docker inspect/logs)
-            reason: SCRIPT_FAILED | HEALTH_TIMEOUT | WARMUP_FAILED
-            effective_argv: Positional argv from last /resolve (may be empty for legacy)
-        """
-        payload = {
-            "profile_id": profile_id,
-            "container_name": container_name,
-            "reason": reason,
-            "effective_argv": effective_argv or [],
-        }
-        try:
-            asyncio.create_task(self._post_failure_report(payload))
-        except Exception as e:
-            # Ultra-defensive: event loop issues should not break failure path
-            logger.warning("Could not schedule failure report task (non-fatal): %s", e)
-
-    # =========================================================================
     # Concurrency Control
     # =========================================================================
 
@@ -558,7 +371,7 @@ class RuntimeManager:
         async with self._operation_lock:
             try:
                 # Resolve via Spark-Agent
-                result = await self.resolve_via_agent(profile_id, overrides)
+                result = await resolve_via_agent(self._agent_url, profile_id, overrides)
 
                 # Fallback Rules
                 if result.agent_down:
@@ -640,7 +453,8 @@ class RuntimeManager:
                 else:
                     logger.info(f"Starting profile {profile_id} (legacy, no argv)")
 
-                agent_result = await self._agent_post(
+                agent_result = await agent_post(
+                    self._agent_url,
                     "/runtime/exec-script",
                     {"script": script_name, "argv": argv if argv else []},
                     timeout=60.0,
@@ -650,7 +464,8 @@ class RuntimeManager:
                     stderr = agent_result.get("stderr", "")[:200]
                     self._set_error(f"Start script failed: {stderr}")
                     self._registry_write_status(profile_id, "error")
-                    self._report_failure_to_agent(
+                    report_failure_to_agent(
+                        self._agent_url,
                         profile_id=profile_id,
                         container_name=profile.container_name,
                         reason="SCRIPT_FAILED",
@@ -671,7 +486,8 @@ class RuntimeManager:
                 if health_result == "CONTAINER_EXITED":
                     self._set_error("Container exited during startup (alive-guard)")
                     self._registry_write_status(profile_id, "error")
-                    self._report_failure_to_agent(
+                    report_failure_to_agent(
+                        self._agent_url,
                         profile_id=profile_id,
                         container_name=profile.container_name,
                         reason="CONTAINER_EXITED_EARLY",
@@ -682,7 +498,8 @@ class RuntimeManager:
                 if health_result != "READY":
                     self._set_error("Health check timeout - endpoint never became ready")
                     self._registry_write_status(profile_id, "error")
-                    self._report_failure_to_agent(
+                    report_failure_to_agent(
+                        self._agent_url,
                         profile_id=profile_id,
                         container_name=profile.container_name,
                         reason="HEALTH_TIMEOUT",
@@ -702,7 +519,8 @@ class RuntimeManager:
                 if not warmup_ok:
                     self._set_error("Warmup failed - model not responding correctly")
                     self._registry_write_status(profile_id, "error")
-                    self._report_failure_to_agent(
+                    report_failure_to_agent(
+                        self._agent_url,
                         profile_id=profile_id,
                         container_name=profile.container_name,
                         reason="WARMUP_FAILED",
@@ -746,8 +564,9 @@ class RuntimeManager:
             None  — check failed (Agent2 error, keep polling)
         """
         try:
-            result = await self._agent_get(
-                f"/runtime/container/{container_name}/running"
+            result = await agent_get(
+                self._agent_url,
+                f"/runtime/container/{container_name}/running",
             )
             running = result.get("running")
             if running is True:
@@ -971,7 +790,8 @@ class RuntimeManager:
         self._set_state(HeavyState.STOPPING, "Stopping container...")
 
         try:
-            result = await self._agent_post(
+            result = await agent_post(
+                self._agent_url,
                 "/runtime/exec-script",
                 {"script": profile.stop_script, "argv": [profile.container_name]},
                 timeout=30.0,
