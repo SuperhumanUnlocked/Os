@@ -376,9 +376,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-030/035/045 — UI Status Fixes (1036 tests)
-**Next:** Backlog triage — Cluster B has only BL-026 (deferred). Next cluster selection needed.
-**Previous:** BL-009 — Tab-switch DOM caching fix (1036 tests)
+**Last Completed:** RuntimeManager Refactoring (1036 tests)
+**Next:** Backlog triage — Cluster F continuation or next cluster selection.
+**Previous:** BL-030/035/045 — UI Status Fixes (1036 tests)
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
 **Machine:** ASUS ProArt P16  
@@ -387,7 +387,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Strategic Sequence
 
-**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests) → 3.4x (S0-Based Routing) → Step 5b (max_tokens UI + WAL fix) → 3.3b (Worker Write Access, v3.3b.0, 1000 tests) → 3.4.1 (Unified Runtime Management, v3.4.1.0, 1040 tests) → BL-002 (S2 Live Registry Reads, 1036 tests) → BL-009 (Tab-switch DOM caching) → BL-030/035/045 (UI Status Fixes, 1036 tests). WP 3.3bx2 (Toolshop) DISSOLVED.
+**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests) → 3.4x (S0-Based Routing) → Step 5b (max_tokens UI + WAL fix) → 3.3b (Worker Write Access, v3.3b.0, 1000 tests) → 3.4.1 (Unified Runtime Management, v3.4.1.0, 1040 tests) → BL-002 (S2 Live Registry Reads, 1036 tests) → BL-009 (Tab-switch DOM caching) → BL-030/035/045 (UI Status Fixes, 1036 tests) → RuntimeManager Refactoring (1036 tests). WP 3.3bx2 (Toolshop) DISSOLVED.
 
 **MCP Tools (11 total):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
 
@@ -400,7 +400,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-030/035/045 | 2026-04-12 | UI Status Fixes. BL-035: Ollama graceful stopped state (503 → empty, status guard, "Ollama stopped" UI). BL-045: ChatView independent polling — input, send, worker unlock without tab switch (entkoppelt von stale rtPanel). BL-030: M² async S5 health check (sync httpx.get → AsyncClient, s5_online bool parameter). 3 commits, 7 production files + 4 test files. |
+| RT-Refactor | 2026-04-12 | RuntimeManager Refactoring. Split runtime_manager.py (1000 LOC) into 3 files: _agent_helpers.py (Agent2 HTTP, resolve, failure reporting), _health.py (health polling, warmup, alive-guard), runtime_manager.py (~730 LOC orchestrator). load_profile() decomposed from 216-line monolith into 40-line orchestrator + 5 phase methods. Triangle-approved, BL-003 explicitly excluded. 4 commits. |
 | BL-009 | 2026-04-11 | Tab-switch DOM caching. ServiceHub hides/shows panel wrappers instead of destroying DOM (innerHTML=''). ChatView skips renderMessages() on re-activation. Worker state, chat messages, and execution progress survive tab switches. 1 commit, 2 files. |
 | BL-002 | 2026-04-11 | S2 Live Registry Reads. RuntimeManager reads Heavy profiles per-request from fresh RegistryStore (WAL-safe). Dead YAML fallback + singleton cache deleted (-165 LOC net). 3 commits, no feature branch. 1036 tests. |
 | 3.4.1 | 2026-04-08 | Unified Runtime Management. Agent2 device-local agent (AD-3.18). Ollama lifecycle via Agent2 (start/stop/status/models). Unified ChatView (replaces segment switch). Messages passthrough with history sanitization. Runtime badge (IC-6). S0 auto-sync. 14 APs across 6 chats. 1040 tests. |
@@ -414,6 +414,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Backlog
 
-**Document:** `Workspace/BacklogMaster.md` (v0.14.0, 28 items, 7 clusters)  
+**Document:** `Workspace/BacklogMaster.md` (v0.16.0, 27 items, 7 clusters)  
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested (e.g., phase planning, backlog triage, WP selection).  
-**Summary:** 0 READY, 9 INSUFFICIENT, 19 IDEA. BL-024/033 deleted (analysis). BL-030/035/045 done. Cluster B reduced to 1 item (BL-026, deferred).
+**Summary:** 0 READY, 7 INSUFFICIENT, 20 IDEA. BL-031 resolved (WP 3.4x). BL-003 deferred (Triangle: ProfileConfig is intentional design). RuntimeManager Refactoring complete.

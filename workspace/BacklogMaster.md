@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.14.0  
+**Version:** v0.16.0  
 **Date:** 2026-04-12  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -131,11 +131,10 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-003 | ProfileConfig → InstanceWithModel unification (REF-2) | EC | S2 | REF | LOCAL | M | INSUFFICIENT | 2026-03-24 |
+| BL-003 | ProfileConfig → InstanceWithModel unification (REF-2) | EC | S2 | REF | LOCAL | M | IDEA | 2026-04-12 |
 | BL-006 | Git Service (Phase 2.9.5) | EC | — | NEW | CROSS | L | INSUFFICIENT | 2025-xx-xx |
 | BL-016 | Spark Wave 3: 14 new profiles | SPARK | Agent | OPS | LOCAL | L | INSUFFICIENT | 2026-03-20 |
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
-| BL-031 | M² profiles: duplicate model_id keying (TRT overwrites vLLM) | M2 | — | BUG | CROSS | S | INSUFFICIENT | 2026-03-24 |
 | BL-032 | S0 LLM database expansion (capabilities, parser, weaknesses) | EC | S0 | FEAT | CROSS | M | IDEA | 2026-03-24 |
 | BL-038 | Startup sequence optimization (parallel starts, config cache) | INFRA | — | FEAT | CROSS | M | IDEA | 2026-03-24 |
 | BL-042 | ChatGPT as client via MCP or HTTP | EC | S1 | FEAT | CROSS | M | IDEA | 2026-03-24 |
@@ -168,12 +167,12 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### BL-003 — ProfileConfig → InstanceWithModel unification (REF-2)
 
-**Type:** `REF` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-04-11
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-04-12
 
-- **Problem:** `ProfileConfig` (Pydantic) and `InstanceWithModel` (dataclass) = same data, different field names. ~15 files reference `ProfileConfig`.
-- **Recommended:** Full replace (~300-400 LOC Δ).
-- **Dependencies:** BL-002 completed (2026-04-11). Dependency satisfied.
-- **Why INSUFFICIENT:** Scope and affected file list need fresh IST analysis post-BL-002.
+- **Problem:** `ProfileConfig` (Pydantic) and `InstanceWithModel` (dataclass) = overlapping data, different field names. ~15 files reference `ProfileConfig`.
+- **Triangle Decision (2026-04-12):** ProfileConfig provides typed fields (WarmupConfig, CapabilitiesConfig, Literal runtime) that InstanceWithModel lacks. Unification rejected as WEAK — would trade type safety for flat dict access. ProfileConfig is intentional design, not legacy debt.
+- **Status:** Deferred indefinitely. Only revisit if ProfileConfig causes a demonstrated problem.
+- **Related:** RuntimeManager Refactoring (separate WP, APPROVED) does NOT absorb BL-003.
 
 ---
 
@@ -309,14 +308,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-031 — M² profiles: duplicate model_id keying (TRT overwrites vLLM)
-
-**Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-24
-
-- **Symptom:** Dict keyed by `model_id` — duplicate entries overwrite. Fix direction: key by `runtime_profile_id`.
-- **Why INSUFFICIENT:** Exact M2 code location and UI impact not verified.
-
----
 
 ### BL-032 — S0 LLM database expansion (capabilities, parser, weaknesses)
 
