@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.16.0  
+**Version:** v0.17.0  
 **Date:** 2026-04-12  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -139,7 +139,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-038 | Startup sequence optimization (parallel starts, config cache) | INFRA | — | FEAT | CROSS | M | IDEA | 2026-03-24 |
 | BL-042 | ChatGPT as client via MCP or HTTP | EC | S1 | FEAT | CROSS | M | IDEA | 2026-03-24 |
 | BL-043 | Health endpoints: MCP/HTTP active connectivity check | EC | — | FEAT | CROSS | S | IDEA | 2026-03-24 |
-| BL-044 | Factsheets update (all component fact sheets) | CROSS | — | OPS | LOCAL | M | INSUFFICIENT | 2026-04-12 |
 
 ### Cluster G — Research & Spikes
 
@@ -387,16 +386,6 @@ Promoted to `workspace/WP_3.4.1_Unified_Runtime_Management.md`. Scope expanded b
 
 ---
 
-### BL-044 — Factsheets update (all component fact sheets)
-
-**Type:** `OPS` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-04-12
-
-- **Goal:** Update all component fact sheets to reflect post-Phase 3 architecture.
-- **Inventur (2026-04-12):** 3 existieren (S1 ✅ aktualisiert, S2 ⚠️ veraltet, UI ⚠️ prüfen), Caddy README OK, 5 fehlen (S0, M², S5, Spark Agent, Config Layer).
-- **Progress:** S1 Access Service factsheet updated to v2.0.0 (11 tools, client_settings.db, edit/delete). S2 Router is next.
-- **Why INSUFFICIENT:** 7 of 8 remaining. See handoff for full inventory.
-
----
 
 ## 4. Icebox
 
