@@ -47,7 +47,7 @@ from ..config.runtimes_loader import _instance_to_profile
 from ._agent_helpers import (
     AgentResolveResult,
     agent_post,
-    resolve_via_agent,
+    resolve_via_agent as _resolve_via_agent,
     report_failure_to_agent,
 )
 from ._health import (
@@ -284,6 +284,14 @@ class RuntimeManager:
         return self._effective_max_seq_len or self._active_profile.max_seq_len
 
     # =========================================================================
+    # Spark-Agent Integration (public API for heavy.py)
+    # =========================================================================
+
+    async def resolve_via_agent(self, profile_id: str, overrides: dict) -> AgentResolveResult:
+        """Delegate to _agent_helpers. Used by heavy.py resolve-preview API."""
+        return await _resolve_via_agent(self._agent_url, profile_id, overrides)
+
+    # =========================================================================
     # Concurrency Control
     # =========================================================================
 
@@ -333,6 +341,8 @@ class RuntimeManager:
     # Load Profile
     # =========================================================================
 
+    _ABORT = object()  # Sentinel for phase abort
+
     async def load_profile(
         self,
         profile_id: str,
@@ -341,20 +351,8 @@ class RuntimeManager:
         """
         Load a Heavy profile with C3 parameter resolution.
 
-        Lifecycle:
-        1. Resolve via Spark-Agent (validate, clamp, expand)
-        2. Stop current profile if different
-        3. Run start script via Agent2 HTTP
-        4. Health poll with backoff
-        5. Warmup request
-        6. Set READY
-
-        Fallback Rules (Agent unreachable):
-        - With overrides: ABORT (overrides cannot be applied)
-        - Without overrides: Legacy start with safe defaults
-
-        Status write-back to Registry at key lifecycle points.
-        Writes are fire-and-forget — lifecycle never depends on them.
+        Lifecycle phases: resolve → cleanup → start → health → warmup → ready.
+        Each phase returns a success/abort signal; load_profile orchestrates.
 
         Args:
             profile_id: ID of profile to load
@@ -369,186 +367,235 @@ class RuntimeManager:
             return
 
         overrides = overrides or {}
-        self._warnings = []  # Clear warnings from previous resolve
+        self._warnings = []
 
         async with self._operation_lock:
             try:
-                # Resolve via Spark-Agent
-                result = await resolve_via_agent(self._agent_url, profile_id, overrides)
-
-                # Fallback Rules
-                if result.agent_down:
-                    if overrides:
-                        # Overrides + Agent down → ABORT
-                        self._set_error("Agent unreachable. Overrides cannot be applied.")
-                        return
-                    else:
-                        # No overrides + Agent down → Legacy start with warning
-                        logger.warning("Agent unreachable. Starting with safe defaults.")
-                        self._warnings.append({
-                            "code": "AGENT_DEGRADED",
-                            "message": "Agent unreachable. Started with safe defaults."
-                        })
-                        # Continue with legacy start (no argv)
-                        exec_config = None
-                elif not result.ok:
-                    self._set_error(result.error)
-                    return
-                else:
-                    # Agent responded - check validation
-                    payload = result.payload
-                    if not payload["validated"]:
-                        error_msg = payload["errors"][0]["message"] if payload.get("errors") else "Validation failed"
-                        self._set_error(error_msg)
-                        return
-
-                    # Store warnings for UI
-                    self._warnings = payload.get("warnings", [])
-                    exec_config = payload["effective_launch"]["exec"]
-
-                    # Cache effective max_seq_len from resolve result
-                    eff_params = payload.get("effective_launch", {}).get("preview", {}).get("effective", {})
-                    if "max_context" in eff_params:
-                        self._effective_max_seq_len = int(eff_params["max_context"])
-                        logger.info(f"Cached effective max_seq_len={self._effective_max_seq_len} from agent resolve")
-                    else:
-                        logger.warning("No max_context in agent resolve — falling back to YAML default")
-
-                # Auto-cleanup from ERROR or stop different active profile
-                if self._active_profile:
-                    if self._state == HeavyState.ERROR:
-                        logger.info("Auto-cleanup from ERROR state before new load")
-                        await self._stop_internal()
-                    elif self._active_profile.id != profile_id:
-                        logger.info(f"Stopping current profile {self._active_profile.id}")
-                        await self._stop_internal()
-
-                # Check cancel
-                if self._cancel_requested:
-                    logger.info("Load cancelled before start")
-                    self._set_state(HeavyState.STOPPED)
+                # Phase 1: Resolve via Agent
+                exec_config = await self._resolve_phase(profile_id, overrides)
+                if exec_config is self._ABORT:
                     return
 
-                # === STARTING ===
-                self._set_state(HeavyState.STARTING, "Starting container...")
-
-                # Write "loading" to Registry
-                self._registry_write_status(profile_id, "loading")
-
-                # Determine script name and argv
-                if exec_config:
-                    script_name = exec_config["script_name"]
-                    argv = exec_config.get("argv", [])
-                else:
-                    # Legacy fallback - use profile's start_script
-                    script_name = profile.start_script
-                    argv = []
-
-                # Check cancel
-                if self._cancel_requested:
-                    logger.info("Load cancelled before script execution")
-                    self._set_state(HeavyState.STOPPED)
+                # Phase 2: Pre-start cleanup + cancel check
+                if not await self._pre_start_cleanup(profile_id):
                     return
 
-                # Run start script via Agent2 HTTP (AD-3.18)
-                if argv:
-                    logger.info(f"Starting profile {profile_id} with argv={argv}")
-                else:
-                    logger.info(f"Starting profile {profile_id} (legacy, no argv)")
-
-                agent_result = await agent_post(
-                    self._agent_url,
-                    "/runtime/exec-script",
-                    {"script": script_name, "argv": argv if argv else []},
-                    timeout=60.0,
-                )
-
-                if agent_result.get("returncode", -1) != 0:
-                    stderr = agent_result.get("stderr", "")[:200]
-                    self._set_error(f"Start script failed: {stderr}")
-                    self._registry_write_status(profile_id, "error")
-                    report_failure_to_agent(
-                        self._agent_url,
-                        profile_id=profile_id,
-                        container_name=profile.container_name,
-                        reason="SCRIPT_FAILED",
-                        effective_argv=argv,
-                    )
+                # Phase 3: Start container
+                argv = await self._start_phase(profile, profile_id, exec_config)
+                if argv is self._ABORT:
                     return
 
-                self._active_profile = profile
-
-                # === CHECKING ===
-                health_result = await self._health_poll(profile)
-
-                if health_result == "CANCELLED":
-                    logger.info("Load cancelled during health check")
-                    await self._stop_internal()
+                # Phase 4: Health check
+                if not await self._health_phase(profile, profile_id, argv):
                     return
 
-                if health_result == "CONTAINER_EXITED":
-                    self._set_error("Container exited during startup (alive-guard)")
-                    self._registry_write_status(profile_id, "error")
-                    report_failure_to_agent(
-                        self._agent_url,
-                        profile_id=profile_id,
-                        container_name=profile.container_name,
-                        reason="CONTAINER_EXITED_EARLY",
-                        effective_argv=argv,
-                    )
+                # Phase 5: Warmup
+                if not await self._warmup_phase(profile, profile_id, argv):
                     return
 
-                if health_result != "READY":
-                    self._set_error("Health check timeout - endpoint never became ready")
-                    self._registry_write_status(profile_id, "error")
-                    report_failure_to_agent(
-                        self._agent_url,
-                        profile_id=profile_id,
-                        container_name=profile.container_name,
-                        reason="HEALTH_TIMEOUT",
-                        effective_argv=argv,
-                    )
-                    return
-
-                # === WARMING ===
-                self._set_state(HeavyState.WARMING, "Warming up model...")
-                warmup_ok = await self._warmup(profile)
-
-                if self._cancel_requested:
-                    logger.info("Load cancelled during warmup")
-                    await self._stop_internal()
-                    return
-
-                if not warmup_ok:
-                    self._set_error("Warmup failed - model not responding correctly")
-                    self._registry_write_status(profile_id, "error")
-                    report_failure_to_agent(
-                        self._agent_url,
-                        profile_id=profile_id,
-                        container_name=profile.container_name,
-                        reason="WARMUP_FAILED",
-                        effective_argv=argv,
-                    )
-                    return
-
-                # === READY ===
+                # Phase 6: Ready
                 self._set_state(HeavyState.READY, "Ready")
-
-                # Write "running" to Registry
                 self._registry_write_status(profile_id, "running")
-
-                logger.info(f"Profile {profile_id} is READY")
+                logger.info("Profile %s is READY", profile_id)
 
             except httpx.HTTPError as e:
-                logger.exception(f"Agent2 HTTP error loading profile {profile_id}")
+                logger.exception("Agent2 HTTP error loading profile %s", profile_id)
                 self._set_error(f"Agent2 error: {e}")
                 self._registry_write_status(profile_id, "error")
             except Exception as e:
-                logger.exception(f"Error loading profile {profile_id}")
+                logger.exception("Error loading profile %s", profile_id)
                 self._set_error(str(e))
                 self._registry_write_status(profile_id, "error")
             finally:
                 self._active_task = None
+
+    # -- Phase methods --------------------------------------------------------
+
+    async def _resolve_phase(self, profile_id: str, overrides: dict):
+        """
+        Phase 1: Resolve via Spark-Agent.
+
+        Handles fallback rules (agent down + overrides → abort).
+        Caches effective max_seq_len from resolve result.
+
+        Returns:
+            exec_config dict (or None for legacy) on success, _ABORT on failure.
+        """
+        result = await _resolve_via_agent(self._agent_url, profile_id, overrides)
+
+        if result.agent_down:
+            if overrides:
+                self._set_error("Agent unreachable. Overrides cannot be applied.")
+                return self._ABORT
+            logger.warning("Agent unreachable. Starting with safe defaults.")
+            self._warnings.append({
+                "code": "AGENT_DEGRADED",
+                "message": "Agent unreachable. Started with safe defaults.",
+            })
+            return None  # Legacy start (no argv)
+
+        if not result.ok:
+            self._set_error(result.error)
+            return self._ABORT
+
+        payload = result.payload
+        if not payload["validated"]:
+            error_msg = payload["errors"][0]["message"] if payload.get("errors") else "Validation failed"
+            self._set_error(error_msg)
+            return self._ABORT
+
+        self._warnings = payload.get("warnings", [])
+        exec_config = payload["effective_launch"]["exec"]
+
+        # Cache effective max_seq_len
+        eff_params = payload.get("effective_launch", {}).get("preview", {}).get("effective", {})
+        if "max_context" in eff_params:
+            self._effective_max_seq_len = int(eff_params["max_context"])
+            logger.info("Cached effective max_seq_len=%d from agent resolve", self._effective_max_seq_len)
+        else:
+            logger.warning("No max_context in agent resolve — falling back to YAML default")
+
+        return exec_config
+
+    async def _pre_start_cleanup(self, profile_id: str) -> bool:
+        """
+        Phase 2: Auto-cleanup from ERROR or stop different active profile.
+
+        Returns:
+            True to proceed, False if cancelled.
+        """
+        if self._active_profile:
+            if self._state == HeavyState.ERROR:
+                logger.info("Auto-cleanup from ERROR state before new load")
+                await self._stop_internal()
+            elif self._active_profile.id != profile_id:
+                logger.info("Stopping current profile %s", self._active_profile.id)
+                await self._stop_internal()
+
+        if self._cancel_requested:
+            logger.info("Load cancelled before start")
+            self._set_state(HeavyState.STOPPED)
+            return False
+        return True
+
+    async def _start_phase(self, profile: ProfileConfig, profile_id: str, exec_config):
+        """
+        Phase 3: Start container via Agent2.
+
+        Returns:
+            argv list on success, _ABORT on failure.
+        """
+        self._set_state(HeavyState.STARTING, "Starting container...")
+        self._registry_write_status(profile_id, "loading")
+
+        if exec_config:
+            script_name = exec_config["script_name"]
+            argv = exec_config.get("argv", [])
+        else:
+            script_name = profile.start_script
+            argv = []
+
+        if self._cancel_requested:
+            logger.info("Load cancelled before script execution")
+            self._set_state(HeavyState.STOPPED)
+            return self._ABORT
+
+        if argv:
+            logger.info("Starting profile %s with argv=%s", profile_id, argv)
+        else:
+            logger.info("Starting profile %s (legacy, no argv)", profile_id)
+
+        agent_result = await agent_post(
+            self._agent_url,
+            "/runtime/exec-script",
+            {"script": script_name, "argv": argv if argv else []},
+            timeout=60.0,
+        )
+
+        if agent_result.get("returncode", -1) != 0:
+            stderr = agent_result.get("stderr", "")[:200]
+            self._set_error(f"Start script failed: {stderr}")
+            self._registry_write_status(profile_id, "error")
+            report_failure_to_agent(
+                self._agent_url,
+                profile_id=profile_id,
+                container_name=profile.container_name,
+                reason="SCRIPT_FAILED",
+                effective_argv=argv,
+            )
+            return self._ABORT
+
+        self._active_profile = profile
+        return argv
+
+    async def _health_phase(self, profile: ProfileConfig, profile_id: str, argv: list) -> bool:
+        """
+        Phase 4: Health check with alive-guard.
+
+        Returns:
+            True if healthy, False on failure or cancel.
+        """
+        health_result = await self._health_poll(profile)
+
+        if health_result == "CANCELLED":
+            logger.info("Load cancelled during health check")
+            await self._stop_internal()
+            return False
+
+        if health_result == "CONTAINER_EXITED":
+            self._set_error("Container exited during startup (alive-guard)")
+            self._registry_write_status(profile_id, "error")
+            report_failure_to_agent(
+                self._agent_url,
+                profile_id=profile_id,
+                container_name=profile.container_name,
+                reason="CONTAINER_EXITED_EARLY",
+                effective_argv=argv,
+            )
+            return False
+
+        if health_result != "READY":
+            self._set_error("Health check timeout - endpoint never became ready")
+            self._registry_write_status(profile_id, "error")
+            report_failure_to_agent(
+                self._agent_url,
+                profile_id=profile_id,
+                container_name=profile.container_name,
+                reason="HEALTH_TIMEOUT",
+                effective_argv=argv,
+            )
+            return False
+
+        return True
+
+    async def _warmup_phase(self, profile: ProfileConfig, profile_id: str, argv: list) -> bool:
+        """
+        Phase 5: Warmup request.
+
+        Returns:
+            True if warmed up, False on failure or cancel.
+        """
+        self._set_state(HeavyState.WARMING, "Warming up model...")
+        warmup_ok = await self._warmup(profile)
+
+        if self._cancel_requested:
+            logger.info("Load cancelled during warmup")
+            await self._stop_internal()
+            return False
+
+        if not warmup_ok:
+            self._set_error("Warmup failed - model not responding correctly")
+            self._registry_write_status(profile_id, "error")
+            report_failure_to_agent(
+                self._agent_url,
+                profile_id=profile_id,
+                container_name=profile.container_name,
+                reason="WARMUP_FAILED",
+                effective_argv=argv,
+            )
+            return False
+
+        return True
 
     # =========================================================================
     # Health Polling (delegates to _health module)
