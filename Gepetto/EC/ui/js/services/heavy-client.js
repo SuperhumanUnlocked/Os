@@ -150,7 +150,8 @@ class HeavyClient extends GepettoApiClient {
   async ollamaModels() {
     const response = await this.request('GET', '/api/ollama/models');
     if (!response.ok) {
-      throw new Error('Failed to load Ollama models');
+      // BL-035: Graceful empty when Ollama is stopped (503) — no error spam
+      return { models: [] };
     }
     return await response.json();
   }

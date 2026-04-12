@@ -227,6 +227,19 @@ class RuntimeLaunchPanel {
    * Called on initial load and when Ollama transitions to READY.
    */
   async loadOllamaModels() {
+    // BL-035: Skip model load if Ollama is not running
+    const ollamaState = this.runtimeStates.ollama?.state;
+    if (ollamaState !== 'READY') {
+      this.profiles = this.profiles.filter(p => p.runtime !== 'ollama');
+      this._ollamaModelsLoaded = false;
+      const selector = document.getElementById('profile-select-ollama');
+      if (selector) {
+        selector.innerHTML = '<option value="">Ollama stopped</option>';
+        selector.disabled = true;
+      }
+      return;
+    }
+
     try {
       const data = await this.heavyClient.ollamaModels();
       const models = data.models || [];
