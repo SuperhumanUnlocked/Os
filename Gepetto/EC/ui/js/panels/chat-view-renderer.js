@@ -90,23 +90,15 @@ const ChatViewRenderer = {
     if (!lamp || !text) return;
 
     const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
-    const activeRuntime = rtPanel?.getActiveRuntime?.();
 
-    // Determine state source based on active runtime
-    let state, activeProfile, healthChecks;
+    // BL-045: Derive state from own polling data, not stale rtPanel
+    const state = this.lastStatus?.state || 'OFF';
+    const isOllama = this.lastStatus?.runtime === 'ollama';
+    let activeProfile, healthChecks;
 
-    if (activeRuntime === 'ollama') {
-      // Ollama status is managed by RuntimeLaunchPanel — simple READY/OFF
-      state = 'READY';
-      activeProfile = rtPanel.getActiveModelId() || 'Ollama';
-    } else if (activeRuntime) {
-      // vLLM/TRT — use detailed status from heavyClient polling
-      state = this.lastStatus?.state || 'STOPPED';
-      activeProfile = this.lastStatus?.active_profile_id || this.lastStatus?.profile_id;
-      healthChecks = this.lastStatus?.health_checks;
+    if (isOllama) {
+      activeProfile = rtPanel?.getActiveModelId?.() || 'Ollama';
     } else {
-      // Nothing active — check if heavy runtime is in transition
-      state = this.lastStatus?.state || 'STOPPED';
       activeProfile = this.lastStatus?.active_profile_id || this.lastStatus?.profile_id;
       healthChecks = this.lastStatus?.health_checks;
     }
@@ -158,8 +150,8 @@ const ChatViewRenderer = {
     text.textContent = statusText;
     text.classList.toggle('clickable', isClickable);
 
-    // Gate chat input based on readiness (Panel-API)
-    const isReady = rtPanel?.isReady?.() || false;
+    // BL-045: Gate chat input from own polled status, not stale rtPanel
+    const isReady = state === 'READY';
     const canSend = isReady && !this.isLoading;
 
     if (input) {
@@ -179,11 +171,18 @@ const ChatViewRenderer = {
       maxTokensEl.style.display = workerInfo?.worker_ready ? '' : 'none';
     }
 
-    // Runtime badge (IC-6)
+    // Runtime badge (IC-6) — BL-045: derive from own status
     if (runtimeBadge) {
-      if (activeRuntime) {
+      let runtimeType = null;
+      if (isOllama) {
+        runtimeType = 'ollama';
+      } else if (state !== 'OFF' && state !== 'STOPPED') {
+        const pid = this.lastStatus?.active_profile_id || '';
+        runtimeType = pid.startsWith('trt-') ? 'tensorrt' : 'vllm';
+      }
+      if (runtimeType) {
         const labels = { ollama: 'Ollama', vllm: 'vLLM', tensorrt: 'TRT-LLM' };
-        runtimeBadge.textContent = labels[activeRuntime] || activeRuntime;
+        runtimeBadge.textContent = labels[runtimeType] || runtimeType;
         runtimeBadge.style.display = '';
       } else {
         runtimeBadge.style.display = 'none';

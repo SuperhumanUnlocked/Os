@@ -155,27 +155,40 @@ class ChatView {
 
   /**
    * Poll status from API.
-   * Hybrid approach: Panel-API for readiness, heavyClient for detailed vLLM/TRT state.
-   * Ollama status is managed by RuntimeLaunchPanel — no heavy poll needed.
+   * BL-045: Independent polling — Heavy always polled, Ollama checked when Heavy idle.
+   * Does not rely on RuntimeLaunchPanel state for readiness decisions.
    */
   async pollStatus() {
-    const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
-    const activeRuntime = rtPanel?.getActiveRuntime?.();
+    // BL-045: Poll independently — don't rely on stale rtPanel for readiness
 
-    if (activeRuntime === 'ollama') {
-      // Ollama — RuntimeLaunchPanel handles status, we just render
-      this.lastStatus = { state: 'READY', runtime: 'ollama' };
+    // Heavy (vLLM/TRT) — always poll
+    let heavyStatus = null;
+    try {
+      heavyStatus = await this.heavyClient.getStatus();
+    } catch (e) { /* silent */ }
+
+    const heavyActive = heavyStatus
+      && heavyStatus.state !== 'OFF'
+      && heavyStatus.state !== 'STOPPED';
+
+    let newStatus;
+    if (heavyActive) {
+      newStatus = heavyStatus;
     } else {
-      // vLLM/TRT — poll heavyClient for detailed transition states
+      // No Heavy active — check Ollama independently
+      let ollamaActive = false;
       try {
-        const newStatus = await this.heavyClient.getStatus();
-        this.handleStatusChange(this.lastStatus, newStatus);
-        this.lastStatus = newStatus;
-      } catch (e) {
-        // Silent fail on poll — keep last known state
-      }
+        const ollamaData = await this.heavyClient.ollamaStatus();
+        ollamaActive = ollamaData.active === true;
+      } catch (e) { /* silent */ }
+
+      newStatus = ollamaActive
+        ? { state: 'READY', runtime: 'ollama' }
+        : (heavyStatus || { state: 'OFF' });
     }
 
+    this.handleStatusChange(this.lastStatus, newStatus);
+    this.lastStatus = newStatus;
     this.renderStatus();
   }
 
