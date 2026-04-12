@@ -1,46 +1,58 @@
 # Access Service - Fact Sheet
 
 **Component:** Gepetto.EC.FileService  
-**Fact Sheet Version:** v1.6.0  
-**Describes Code Version:** v1.5.0 (Phase 2.20)  
-**Last Updated:** 2026-03-12  
+**Fact Sheet Version:** v2.0.0  
+**Describes Code Version:** v1.8.0 (Post WP 3.3b)  
+**Last Updated:** 2026-04-12  
 **Maintainer:** Mirko Kubin  
-**Status:** Production-Ready
+**Status:** Production-Ready (315 tests)
 
 ---
 
 ## Interface
 
 ### MCP Tools (Claude Desktop, ChatGPT Desktop)
-| Tool | Args | Returns | Auth |
-|------|------|---------|------|
-| `access_list` | `path` | `{files: [...], directories: [...]}` | Session (external only) |
-| `access_read_preview` | `path, lines=80` | `{content, lines_returned, truncated}` | Session (external only) |
-| `access_read_tail` | `path, lines=80` | `{content, lines_returned, truncated}` | Session (external only) |
-| `access_read_range` | `path, start, end` | `{content, lines_returned, truncated}` | Session (external only) |
-| `access_write` | `path, content` | `{request_id, status: "pending_confirmation"}` | Session (external only) |
-| `access_append` | `path, content` | `{request_id, status: "pending_confirmation"}` | Session (external only) |
+
+| Tool | Args | Returns | Mutating |
+|------|------|---------|----------|
+| `access_list` | `path` | `{files, directories}` | No |
+| `access_read_preview` | `path, lines=80` | `{content, lines_returned, truncated}` | No |
+| `access_read_tail` | `path, lines=80` | `{content, lines_returned, truncated}` | No |
+| `access_read_range` | `path, start, end` | `{content, lines_returned, truncated}` | No |
+| `access_tree` | `path=".", max_depth=3, exclude_patterns=[]` | `{tree, entry_count}` | No |
+| `access_search_content` | `query, path=".", file_pattern="*", max_results=20, context_lines=2` | `{matches, match_count}` | No |
+| `access_read_multi` | `paths[], lines=80` | `{results[], total_success}` | No |
+| `access_write` | `path, content` | `{request_id, status: "pending_confirmation"}` | Yes |
+| `access_append` | `path, content` | `{request_id, status: "pending_confirmation"}` | Yes |
+| `access_edit` | `path, edits[{old_text, new_text}], dry_run=false` | `{status, diff}` or `{request_id}` | Yes |
+| `access_delete` | `path` | `{request_id, status: "pending_confirmation"}` | Yes |
+
+**Auth:** All MCP tools require active session (external clients only).
 
 ### HTTP Endpoints (Spark LLMs + UI)
 
 #### Filesystem Operations (`/access_*`)
+
 | Endpoint | Method | Request | Response | Auth |
 |----------|--------|---------|----------|------|
-| `/access_list` | POST | `{path}` + Header | `{files, directories}` | IP+ClientID |
-| `/access_read_preview` | POST | `{path, lines}` + Header | `{content, truncated}` | IP+ClientID |
-| `/access_read_tail` | POST | `{path, lines}` + Header | `{content, truncated}` | IP+ClientID |
-| `/access_read_range` | POST | `{path, start, end}` + Header | `{content}` | IP+ClientID |
-| `/access_tree` | POST | `{path, max_depth, exclude_patterns}` + Header | `{tree, entry_count}` | IP+ClientID |
-| `/access_search_content` | POST | `{query, path, file_pattern, max_results, context_lines}` + Header | `{matches, match_count}` | IP+ClientID |
-| `/access_read_multi` | POST | `{paths, lines}` + Header | `{results[], total_success}` | IP+ClientID |
-| `/access_write` | POST | `{path, content}` + Header | `{request_id}` | IP+ClientID |
-| `/access_append` | POST | `{path, content}` + Header | `{request_id}` | IP+ClientID |
+| `/access_list` | POST | `{path}` | `{files, directories}` | IP+ClientID |
+| `/access_read_preview` | POST | `{path, lines}` | `{content, truncated}` | IP+ClientID |
+| `/access_read_tail` | POST | `{path, lines}` | `{content, truncated}` | IP+ClientID |
+| `/access_read_range` | POST | `{path, start, end}` | `{content}` | IP+ClientID |
+| `/access_tree` | POST | `{path, max_depth, exclude_patterns}` | `{tree, entry_count}` | IP+ClientID |
+| `/access_search_content` | POST | `{query, path, file_pattern, max_results, context_lines}` | `{matches, match_count}` | IP+ClientID |
+| `/access_read_multi` | POST | `{paths, lines}` | `{results[], total_success}` | IP+ClientID |
+| `/access_write` | POST | `{path, content}` | `{request_id}` | IP+ClientID |
+| `/access_append` | POST | `{path, content}` | `{request_id}` | IP+ClientID |
+| `/access_edit` | POST | `{path, edits[{old_text, new_text}], dry_run}` | `{status, diff}` or `{request_id}` | IP+ClientID |
+| `/access_delete` | POST | `{path}` | `{request_id}` | IP+ClientID |
 
 **Header:** `X-Access-Client-Id: <client_id>` OR `X-Client-Id: <client_id>` (fallback)
 
-**Granular action mapping:** Each FileOps endpoint passes its specific action (`list`, `read_preview`, `read_tail`, `read_range`) to `check_access()`. These map to `read` policy internally via PolicyEngine.
+**Granular action mapping:** Each endpoint passes its specific action (`list`, `read_preview`, `read_tail`, `read_range`, `write`, `append`, `edit`, `delete`) to `check_access()`. Read actions map to `read` policy; write actions map to their specific confirmation mode.
 
 #### Ops Endpoints (`/ops/*`)
+
 | Endpoint | Method | Auth | Purpose |
 |----------|--------|------|---------|
 | `/ops/pending` | GET | Visibility filter | List pending write requests |
@@ -52,25 +64,30 @@
 | `/ops/sessions/requests/deny` | POST | Approve filter | Deny session request |
 | `/ops/workspace/current` | GET | Visibility filter | Get current workspace root |
 | `/ops/workspace/change` | POST | Approve filter | Change workspace root |
+| `/ops/clients` | GET | Approve filter | List client settings (AD-3.15) |
+| `/ops/clients/{id}` | PUT | Approve filter | Update client confirmation modes |
 
 **Security:** Ops endpoints use `ops.visible_client_ids` (read) and `ops.approve_client_ids` (write). Actor≠Actor invariant prevents self-approval.
 
 #### Other Endpoints
+
 | Endpoint | Method | Auth | Purpose |
 |----------|--------|------|---------|
 | `/health` | GET | None | Health check |
 
 ### Admin CLI
+
 ```bash
 cd D:\Lab\Gepetto
-.\venv\Scripts\python.exe M2/admin.py list                         # List pending write requests
-.\venv\Scripts\python.exe M2/admin.py show <request_id>            # Show request details
-.\venv\Scripts\python.exe M2/admin.py approve <request_id>         # Execute write/append
-.\venv\Scripts\python.exe M2/admin.py reject <request_id>          # Reject request
-.\venv\Scripts\python.exe M2/admin.py sessions                     # List active sessions
-.\venv\Scripts\python.exe M2/admin.py sessions-requests            # List pending session requests
-.\venv\Scripts\python.exe M2/admin.py approve-session <client_id>  # Approve session request
-.\venv\Scripts\python.exe M2/admin.py cleanup                      # Cleanup expired requests
+$env:PYTHONPATH = "D:\Lab"
+.\venv\Scripts\python.exe -m Gepetto.M2.admin list                         # List pending write requests
+.\venv\Scripts\python.exe -m Gepetto.M2.admin show <request_id>            # Show request details
+.\venv\Scripts\python.exe -m Gepetto.M2.admin approve <request_id>         # Execute write/append/edit/delete
+.\venv\Scripts\python.exe -m Gepetto.M2.admin reject <request_id>          # Reject request
+.\venv\Scripts\python.exe -m Gepetto.M2.admin sessions                     # List active sessions
+.\venv\Scripts\python.exe -m Gepetto.M2.admin sessions-requests            # List pending session requests
+.\venv\Scripts\python.exe -m Gepetto.M2.admin approve-session <client_id>  # Approve session request
+.\venv\Scripts\python.exe -m Gepetto.M2.admin cleanup                      # Cleanup expired requests
 ```
 
 ---
@@ -78,6 +95,7 @@ cd D:\Lab\Gepetto
 ## State
 
 **DB:** SQLite `EC/file_service/data/access.db` (ACID, multi-process safe)  
+**Client Settings DB:** SQLite `EC/file_service/data/client_settings.db` (AD-3.15, WP 3.3b) — runtime-mutable confirmation modes per client  
 **Sessions:** SQLite-backed (active sessions + workspace root revision)  
 **Session Requests:** SQLite-backed (pending approval requests from external clients)  
 **Pending Writes:** `EC/file_service/data/pending_queue.jsonl` (JSONL event log) + SQLite-backed request metadata  
@@ -85,10 +103,13 @@ cd D:\Lab\Gepetto
 **Audit Log:** `EC/file_service/data/access_log.jsonl` (JSONL, append-only)  
 **Config:** `EC/file_service/config/service.yaml` (runtime), `MK/policies/clients.yaml`, `MK/policies/zones.yaml`
 
-**SQLite Tables:**
+**SQLite Tables (access.db):**
 - `sessions`: client_id, session_id, workspace_root_revision, status, expires_at
 - `session_requests`: client_id, requested_at, scopes, status (pending/approved/denied)
 - `workspace_config`: key-value store (root_revision)
+
+**SQLite Tables (client_settings.db):**
+- `client_settings`: client_id, write_mode, append_mode, edit_mode, delete_mode, read_mode, updated_by, updated_at
 
 ---
 
@@ -96,14 +117,14 @@ cd D:\Lab\Gepetto
 
 ### Clients (`MK/policies/clients.yaml`)
 
-| Client | Type | Session | Limits | Write | Append |
-|--------|------|---------|--------|-------|--------|
-| `claude_desktop` | `external` | Required | 150 lines / 15KB | always | always |
-| `chatgpt_desktop` | `external` | Required | 180 lines / 20KB | always | always |
-| `spark_llm` | `local_remote` | No | Unlimited | require | auto |
-| `gepetto_router` | `local_remote` | No | Unlimited | require | auto |
-| `gepetto_ui` | `admin` | No | Unlimited | require | require |
-| `access_admin` | `admin` | No | Unlimited | auto | auto |
+| Client | Type | Session | Limits | Write | Append | Edit | Delete |
+|--------|------|---------|--------|-------|--------|------|--------|
+| `claude_desktop` | `external` | Required | 150 lines / 15KB | always | always | always | always |
+| `chatgpt_desktop` | `external` | Required | 180 lines / 20KB | always | always | always | always |
+| `spark_llm` | `local_remote` | No | Unlimited | require | auto | require | require |
+| `gepetto_ui` | `admin` | No | Unlimited | require | require | require | require |
+
+**Runtime override (AD-3.15):** `client_settings.db` overrides `clients.yaml` confirmation modes at runtime. Seeded from YAML on first boot; DB wins on subsequent starts. Toggled via `/ops/clients/{id}` PUT or Governance Panel UI.
 
 ### Service Config (`EC/file_service/config/service.yaml`)
 
@@ -138,6 +159,8 @@ Request → check_access(client_id, action, path)
      - read_preview/read_tail/read_range: require existing FILE
      - list: require existing DIRECTORY
      - append: require existing FILE
+     - delete: require existing FILE
+     - edit: require existing FILE (+ dry_run bypasses confirmation)
      - If missing/wrong type: denied (NO session request created)
   ↓
 1. Client exists? → NO: denied (unknown_client)
@@ -146,9 +169,12 @@ Request → check_access(client_id, action, path)
      - NO: session_required (creates session REQUEST in DB)
      - YES: refresh session, continue
   ↓
-3. IF write/append → pending_confirmation (SKIP policy!)
+3. IF write/append/edit/delete → check confirmation mode (AD-3.15)
+     - client_settings.db lookup (runtime override)
+     - "auto": execute immediately (zone policy still applies)
+     - "always"/"require": pending_confirmation
   ↓
-4. Policy eval (ONLY for reads) → deny: denied
+4. Policy eval (reads) / Zone eval (auto-approved writes) → deny: denied
   ↓
 5. allow
 ```
@@ -163,7 +189,8 @@ Full reload of all config files with fresh component instances:
 2. ENV-first root resolution (`GEPETTO_WORKSPACE_ROOT` > `service.yaml`)
 3. Re-instantiates: PolicyEngine, FileOperations, WriteExecutor
 4. Re-wires ConfirmationHub (preserves in-flight queue state)
-5. Audit log entry for config_reloaded
+5. Client settings DB NOT re-seeded (DB is authoritative after first boot)
+6. Audit log entry for config_reloaded
 
 ---
 
@@ -171,7 +198,7 @@ Full reload of all config files with fresh component instances:
 
 **Runtime:** Python 3.14+, FastAPI 0.104.1+, FastMCP 2.14.0+, PyYAML 6.0.1+  
 **Requires:** None (standalone service)  
-**Used By:** Claude Desktop (MCP), ChatGPT Desktop (MCP), Spark LLMs (HTTP), Gepetto UI (HTTP), Admin CLI
+**Used By:** Claude Desktop (MCP), ChatGPT Desktop (MCP), Spark LLMs (HTTP via S5), Gepetto UI (HTTP), Admin CLI
 
 ---
 
@@ -179,9 +206,9 @@ Full reload of all config files with fresh component instances:
 
 - Policy evaluation MUST be deterministic given (client_id, action, path) and config
 - Session gate MUST apply only to external + read; MUST NOT affect write operations
-- Write/append MUST skip policy in check_access() (policy checked at approval time)
+- Confirmation mode from `client_settings.db` overrides `clients.yaml` (AD-3.15)
 - Existence checks MUST occur BEFORE session gate (prevents spurious session requests)
-- All write/append via API/MCP MUST result in pending_confirmation (no direct writes)
+- All write/append/edit/delete via MCP MUST result in pending_confirmation (external = always)
 - Workspace root change MUST increment root_revision AND clear all sessions + requests
 - reload_config() MUST reload ALL three YAMLs, use ENV-first root, re-instantiate WriteExecutor
 - ConfirmationHub MUST NOT be re-instantiated on reload (preserves queue state)
@@ -190,6 +217,8 @@ Full reload of all config files with fresh component instances:
 - HTTP MUST enforce IP allowlist; non-whitelisted IPs = 403
 - Ops approve/reject MUST enforce Actor≠Actor (no self-approval)
 - `gepetto_ui` MUST be bound to localhost only (127.0.0.1, ::1)
+- Edit dry_run MUST NOT create pending request (preview only)
+- Delete MUST NOT support directories (files only)
 
 ---
 
@@ -197,7 +226,9 @@ Full reload of all config files with fresh component instances:
 
 - **External reads require active session** → First request creates session REQUEST → Admin approves → Session active
 - **All writes require confirmation** → Even `admin` via MCP (security: external channel = always pending)
-- **Write policy check deferred** → check_access() skips policy for write/append
+- **Edit dry_run is free** → No confirmation needed, returns diff preview
+- **Delete is files only** → Directory delete = denied
+- **client_settings.db wins over YAML** → Runtime toggle via Governance Panel; YAML is seed-only
 - **Existence checks BEFORE session gate** → Read non-existent file = denied (no session request)
 - **Workspace root change invalidates ALL sessions** → Root revision increments, all sessions cleared
 - **IP whitelist strict** → HTTP requests from unlisted IPs = 403
@@ -209,9 +240,9 @@ Full reload of all config files with fresh component instances:
 ## Test/Smoke
 
 ```powershell
-# Unit tests (236 passing, 1 xfail)
+# Full test suite (315 tests)
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 -v
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\EC\file_service -v
 
 # HTTP smoke tests
 curl.exe -s http://127.0.0.1:8100/health | python -m json.tool
@@ -221,69 +252,68 @@ curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Access-Client-Id: 
 
 ---
 
-## Directory Structure (Phase 2.20)
+## Directory Structure
 
 ```
-Gepetto/
-├── EC/file_service/                    # S1: File Operations
-│   ├── access_service.py              # Core + Gatekeeper (check_access, reload_config)
-│   ├── file_ops.py                    # File operations + limits
-│   ├── write_executor.py             # Write execution
-│   ├── adapters/
-│   │   ├── mcp_adapter.py            # MCP stdio (FastMCP)
-│   │   ├── http_adapter.py           # FastAPI (port 8100)
-│   │   ├── http_common.py            # Shared HTTP helpers
-│   │   ├── http_deps.py              # FastAPI dependency injection
-│   │   ├── http_endpoints_fileops.py  # /fs/* endpoints
-│   │   ├── http_endpoints_ops_pending.py   # /ops/pending/*
-│   │   ├── http_endpoints_ops_workspace.py # /ops/workspace/*
-│   │   └── http_endpoints_ops_sessions.py  # /ops/sessions/*
-│   ├── config/
-│   │   ├── service.yaml               # Runtime config (gitignored)
-│   │   ├── service.yaml.template      # Template for new installs
-│   │   └── claude_desktop_mcp.json.template
-│   ├── data/                          # Runtime (gitignored)
-│   │   ├── access.db
-│   │   ├── access_log.jsonl
-│   │   ├── pending_queue.jsonl
-│   │   └── pending_payloads/
-│   └── tests/                         # 124 tests
-├── M2/                                # Governance
-│   ├── identity/                      # SessionManager + Stores
-│   ├── policy/                        # PolicyEngine
-│   ├── flow/                          # ConfirmationHub
-│   ├── boundary/                      # Workspace root enforcement
-│   ├── audit_logger.py
-│   ├── admin.py                       # Admin CLI
-│   └── tests/                         # 82 tests
-└── MK/policies/                       # Policy configs
-    ├── clients.yaml
-    └── zones.yaml
+Gepetto/EC/file_service/                # S1: File Operations
+├── access_service.py                   # Core + Gatekeeper (check_access, reload_config)
+├── file_ops.py                         # File operations + limits + edit logic
+├── write_executor.py                   # Write/append/edit/delete execution
+├── adapters/
+│   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 11 tools
+│   ├── http_adapter.py                 # FastAPI (port 8100)
+│   ├── http_common.py                  # Shared HTTP helpers
+│   ├── http_deps.py                    # FastAPI dependency injection
+│   ├── http_endpoints_fileops.py       # /access_* endpoints (11)
+│   ├── http_endpoints_ops_pending.py   # /ops/pending/*
+│   ├── http_endpoints_ops_workspace.py # /ops/workspace/*
+│   ├── http_endpoints_ops_sessions.py  # /ops/sessions/*
+│   └── http_endpoints_ops_clients.py   # /ops/clients/* (AD-3.15)
+├── config/
+│   ├── service.yaml                    # Runtime config (gitignored)
+│   ├── service.yaml.template           # Template for new installs
+│   └── claude_desktop_mcp.json.template
+├── data/                               # Runtime (gitignored)
+│   ├── access.db                       # Sessions, requests, workspace
+│   ├── client_settings.db              # Confirmation modes (AD-3.15)
+│   ├── access_log.jsonl
+│   ├── pending_queue.jsonl
+│   └── pending_payloads/
+└── tests/                              # 315 tests
 ```
+
+**Governance layer:** `M2/` (SessionManager, PolicyEngine, ConfirmationHub, AuditLogger) and `MK/policies/` (clients.yaml, zones.yaml) are separate components — see M² Fact Sheet.
 
 ---
 
 ## Recent Changes
 
+### WP 3.3b — Worker Write Access (2026-03-24)
+
+- Added 4 write tools: `access_edit` (search-replace with dry_run), `access_delete` (file only)
+- Dual-path HTTP+MCP for all 11 tools
+- `client_settings.db` (AD-3.15): runtime-mutable confirmation modes per client
+- Governance Panel UI for toggling write permissions
+- Unified read gate (INV-4): single check_access path for reads
+- Write-ops counter (AD-3.16) for audit
+
 ### Phase 2.20 — Structural Realignment (2026-03-12)
 
-Decomposed `services/access/` into Target Architecture structure:
+- Decomposed `services/access/` into Target Architecture structure
 - `EC/file_service/`: Core file ops, adapters, write executor
 - `M2/`: Governance (sessions, policy, confirmation, audit)
 - `MK/policies/`: Policy YAMLs (clients, zones)
 - Added `policies_dir` DI parameter to AccessService (test seam)
 - MCP adapter: module invocation with PYTHONPATH
-- 236 tests passing, live smoke test 6/6
 
 ### Phase 2.10c — Access Service Stabilization (2026-03-04)
 
 - Added `gepetto_ui` as `admin` client
 - FileOps endpoints pass granular actions
 - `reload_config()` full reload with fresh components
-- Removed legacy `/config/workspace` endpoint
 
 ---
 
 **Maintainer:** Mirko Kubin  
 **Contributors:** ChatGPT (Triangle Review), Claude (Implementation), Gemini (Review)  
-**Last Review:** 2026-03-12
+**Last Review:** 2026-04-12
