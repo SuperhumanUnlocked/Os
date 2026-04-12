@@ -176,7 +176,7 @@ At that point, it transitions from documentation to infrastructure.
 - 4.3 🔴 Structured Output Reliability
 - 4.4 🟡 Context Utilization Quality
 - 4.5 🟡 Language Competence
-- 4.6 🟡 Censorship & Alignment Profile
+- 4.6 🟡 Refusal & Alignment Profile
 - 4.7 🟡 Multimodal Capabilities in Practice
 - 4.8 🟡 Consistency & Reproducibility
 
