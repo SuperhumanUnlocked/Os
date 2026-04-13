@@ -170,15 +170,12 @@ At that point, it transitions from documentation to infrastructure.
   - 3D.2.3 🟡 Precision Impact on Stability (Error Diffusion, MoE Router, Reasoning Chain Degradation)
 
 #### 4. Model Capabilities – "What Does It Actually Deliver?"
+*Observable output quality — what Section 3 does not cover.*
 
 - 4.1 🔴 Task Domain Performance
 - 4.2 🔴 Instruction Following Precision
 - 4.3 🔴 Structured Output Reliability
-- 4.4 🟡 Context Utilization Quality
-- 4.5 🟡 Language Competence
-- 4.6 🟡 Refusal & Alignment Profile
-- 4.7 🟡 Multimodal Capabilities in Practice
-- 4.8 🟡 Consistency & Reproducibility
+- 4.4 🟡 Consistency & Reproducibility
 
 #### 5. Model Ecosystem – "How Do I Get It?"
 
