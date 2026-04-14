@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.44.0  
-**Date:** 2026-04-12  
+**Version:** v1.45.0  
+**Date:** 2026-04-14  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -32,6 +32,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 **Target Architecture:** See `Workspace/Target_Architecture.md` (v1.0) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
 
 **Phase 3 Strategic Plan:** See `Workspace/Phase3_Strategic_Plan.md` (v1.7.0) for the consolidated planning document covering knowledge architecture, spike results, workpackage plan, architectural decisions, and runtime landscape. This is the master reference for Phase 3 work.
+
+**Phase 4 Strategic Framework:** See `Workspace/Phase4_Strategic_Framework.md` (v0.5) for the Cognitive Architecture — Dual-Node Context Separation strategy. Covers second compute node (ProArt P16), memory/context management, and Architect/Executor protocol. Phase 4.1 ready for WP planning, Phases 4.2–4.3 intentionally deferred.
 
 **Goal:** Autonomous, self-improving, locally anchored intelligences with controlled access to external models.
 
@@ -349,6 +351,7 @@ Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Spark/agent/s
 |-----------|----------|----------|
 | New phase/feature | Concept Master | `Workspace/DevelopmentconceptMaster.md` |
 | Phase 3 planning context | Strategic Plan | `Workspace/Phase3_Strategic_Plan.md` |
+| Phase 4 strategic framework | Phase 4 Framework | `Workspace/Phase4_Strategic_Framework.md` |
 | Component documentation | Fact Sheet | `Workspace/FACT_SHEET_TEMPLATE.md` |
 | Code/config files | V1.4 Header | `Workspace/Header_Template.md` |
 | MCP tool functions | MCP Tool Rules | `Workspace/MCP_Tool_Rules.md` |
@@ -377,7 +380,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Last Completed:** BL-044 Factsheets Update (1036 tests)
-**Next:** Backlog triage — Cluster F continuation or next cluster selection.
+**Next:** Phase 4.1 Development Concept — Second Node (Agent1, S0 Multi-Device, ProArt Integration).
 **Previous:** BL-030/035/045 — UI Status Fixes (1036 tests)
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
