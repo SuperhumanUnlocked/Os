@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.45.0  
+**Version:** v1.46.0  
 **Date:** 2026-04-14  
 **Maintainer:** Mirko Kubin
 
@@ -380,11 +380,13 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Last Completed:** BL-044 Factsheets Update (1036 tests)
-**Next:** Phase 4.1 Development Concept — Second Node (Agent1, S0 Multi-Device, ProArt Integration).
+**Next:** Phase 4.1.1 — Test Catalog & Runtime Spike on ProArt P16 (RTX 5090). Research complete, spike ready.
 **Previous:** BL-030/035/045 — UI Status Fixes (1036 tests)
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
-**Machine:** ASUS ProArt P16  
+**Phase 4 Framework:** `workspace/Phase4_Strategic_Framework.md` (v0.5) — Cognitive Architecture  
+**Phase 4.1 WP:** `workspace/WP_4.1_Second_Node.md` — Research complete, 4 WPs (4.1.1–4.1.4)  
+**Machine:** ASUS ProArt P16 + DGX Spark (dual-node target)  
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
 
