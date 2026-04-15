@@ -335,7 +335,9 @@ Nach erfolgreicher Konsolidierung werden die alten Quellen bereinigt:
 | Parser `hermes` | Funktioniert korrekt für Qwen3-14B NVFP4 | ✅ Default für ProArt |
 | Qwen3-14B FC-Qualität | Tool Calls korrekt, Error Recovery, kein Halluzinieren | ✅ FC-tauglich |
 | TTFT (Simple Completion) | ~23s inkl. Think-Block | Baseline, PERF-Tests ausstehend |
-| VRAM bei 0.90 Utilization | Modell lädt, 32k Kontext konfiguriert | RES-Tests ausstehend |
+| Max Context mit Tools | ~31k Tokens nutzbar (32768 minus Schema-Overhead minus Antwort-Budget). 33733 → 400 Error. | ✅ Spike H verified |
+| VRAM unter Last | Kein Drift: 22970 MiB über 3 aufeinanderfolgende High-Context-Requests. vLLM pre-allokiert KV-Cache. | ✅ Spike H verified |
+| FC bei hohem Kontext | Tool-Calling funktioniert bei ~25k Tokens Input. Korrekte Args, kein Qualitätsverlust. | ✅ Spike H verified |
 
 ### Offene Spike-Tests
 
@@ -343,7 +345,7 @@ Nach erfolgreicher Konsolidierung werden die alten Quellen bereinigt:
 |------|-----|--------|
 | C | Ollama: Qwen3-8B + 14B FC-Test | ✅ Done (merged mit AP-6) — FC-schwach auf Ollama |
 | G | Agent1-Simulation: Docker via wsl -d starten/stoppen | ✅ Done — alle 7 Schritte grün, Prozessmodell klar |
-| H | VRAM/Kontext unter Last: bestes Modell + 32k + Tool-Schemas | ⏳ |
+| H | VRAM/Kontext unter Last: 32k + Tool-Schemas | ✅ Done — 31k nutzbar, VRAM stabil, FC bei 25k+ OK |
 | D | TRT-LLM in Docker | ⏳ P1 |
 | E | SGLang in Docker | ⏳ P1 |
 | F | Modell-Vergleich: Cogito, Phi-4, Falcon3 | ⏳ P1 |
