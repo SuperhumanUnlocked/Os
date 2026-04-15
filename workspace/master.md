@@ -381,9 +381,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** AP-3 Assessment Definitions + Smoke Test Fix (7/7 Assessments grün auf ProArt)
-**Next:** AP-4 perf.py + resources.py, dann AP-5 chat.py, dann Spike C/G/H
-**Previous:** BL-044 Factsheets Update (1036 tests)
+**Last Completed:** AP-5 + Full Run: 14/14 Assessments grün, erste Evaluation Summary geschrieben
+**Next:** AP-6 Ollama Smoke-Test, AP-7 Runtime Reference Docs, dann Spike C/G/H
+**Previous:** AP-3 Assessment Definitions + Smoke Test Fix
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
 **Phase 4 Framework:** `workspace/Phase4_Strategic_Framework.md` (v0.5) — Cognitive Architecture  

@@ -1,0 +1,32 @@
+{
+  "model_id": "redhat-qwen3-14b-nvfp4",
+  "device": "proart",
+  "runtime": "vllm",
+  "runtime_version": "0.15.1 (NGC 26.02-py3)",
+  "evaluated_at": "2026-04-15",
+  "eval_version": "catalog-v0",
+  "results": {
+    "fc_score": "3/3",
+    "fc_parser": "hermes",
+    "fc_note": "Error Recovery observed in FC-2 (wrong path corrected autonomously)",
+    "ttft_short_ms": 21336,
+    "ttft_tool_load_ms": 21415,
+    "ttft_tool_overhead_ms": 79,
+    "decode_tps": 47.7,
+    "vram_loaded_mib": 22972,
+    "vram_total_mib": 24463,
+    "vram_utilization_pct": 93.9,
+    "max_context_tested_tokens": 22781,
+    "context_stress_passed": true,
+    "chat_instruction_following": "pass",
+    "chat_multiturn": "pass"
+  },
+  "verdict": "recommended",
+  "notes": "Qwen3-14B NVFP4 auf ProArt RTX 5090: FC-tauglich mit hermes Parser, stabil bei 23k Kontext, 47.7 tok/s Decode. TTFT ~21s durch Think-Block-Overhead (Qwen3 reasoning mode). Parser qwen3_xml broken in vLLM 0.15.1, hermes funktioniert. gpu-memory-utilization 0.90 nötig (0.95 OOM durch Display Driver).",
+  "spike_findings": {
+    "parser_qwen3_xml": "broken — tool calls in content instead of message.tool_calls",
+    "parser_hermes": "working — correct finish_reason=tool_calls",
+    "gpu_memory_utilization": "0.90 required (0.95 causes OOM, display driver reserves ~1.4 GiB)",
+    "wsl2_mirrored_networking": "verified — localhost:8001 reachable from Windows"
+  }
+}

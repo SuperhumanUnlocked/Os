@@ -285,9 +285,10 @@ Nach erfolgreicher Konsolidierung werden die alten Quellen bereinigt:
 | AP-2 | ✅ Done | `feat(epoptis): AP-2` | runner.py mit Multi-Turn-Loop, TraceLogger, CLI |
 | AP-3 | ✅ Done | `feat(epoptis): AP-3` | infra.py + fc.py — Triangle-approved (ChatGPT + Gemini) |
 | Fix  | ✅ Done | `fix(epoptis): smoke test fixes` | client_id, INFRA-3 max_tokens, FC-4 scope, hermes parser |
-| AP-4 | ⏳ Next | — | perf.py + resources.py |
-| AP-5 | ⏳ | — | chat.py |
-| AP-6 | ⏳ | — | Smoke-Test Ollama |
+| AP-4 | ✅ Done | `feat(epoptis): AP-4` | perf.py + resources.py — Triangle-approved |
+| AP-5 | ✅ Done | `feat(epoptis): AP-5` | chat.py (instruction following + multi-turn) |
+| **Full Run** | ✅ Done | — | **14/14 Assessments grün**, Evaluation Summary geschrieben |
+| AP-6 | ⏳ Next | — | Smoke-Test Ollama |
 | AP-7 | ⏳ | — | Runtime Reference Docs |
 
 ### Smoke Test: ProArt + vLLM + Qwen3-14B-NVFP4 (hermes Parser)
