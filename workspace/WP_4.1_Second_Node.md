@@ -1,8 +1,25 @@
 # Phase 4.1 — Second Node Fully Operational — Work Package Structure
 
-**Status:** Research Complete, Spike Ready  
+**Status:** Infrastructure Ready, Spike Execution Next  
 **Goal:** ProArt P16 als operativ brauchbarer, integrierter Gepetto Compute Node  
-**Date:** 2026-04-14
+**Date:** 2026-04-15
+
+### Infrastructure Status (verified 2026-04-15)
+
+| Component | Version | Status |
+|-----------|---------|--------|
+| WSL2 + Ubuntu | 24.04, WSL 2.6.3 | ✅ Installed, Mirrored Networking |
+| Docker Engine | 29.4.0 (in WSL2) | ✅ Running |
+| NVIDIA Container Toolkit | Latest | ✅ GPU passthrough verified |
+| GPU in Docker | RTX 5090, 24463 MiB, CUDA 13.2, Driver 595.79 | ✅ nvidia-smi confirmed |
+| vLLM NGC Container | 26.02-py3 (vLLM 0.15.1) | ✅ Pulled |
+| TensorRT-LLM Container | release:1.3.0rc11 | ✅ Pulled |
+| SGLang Container | latest | ✅ Pulled |
+| Ollama | 0.20.7 (Windows nativ) | ✅ GPU works, SM_120 bug NOT confirmed |
+| HF Models (9x) | 97.5 GB total | ✅ All downloaded |
+| Ollama Models | Qwen3 8B, 14B (GGUF) | ✅ Inference verified |
+| HF_HOME | D:\LLM\huggingface | ✅ Set |
+| OLLAMA_MODELS | D:\LLM\Ollama | ✅ Set |
 
 ---
 
@@ -69,7 +86,7 @@
 |---------|-----------------|------------|---------|-------|
 | **vLLM** | 0.17.1 oder NGC 26.02 | WSL2+Docker | Version unklar, 0.18.1 hat SM_120 Bug | community-validated |
 | **TensorRT-LLM** | 0.17.0+ via NGC 25.01 | WSL2+Docker | SM_120 separat kompilieren | vendor-documented |
-| **Ollama** | 0.18.1 (Windows nativ) | Nativ Windows | SM_120-Bug widersprüchlich | umstritten |
+| **Ollama** | 0.20.7 (Windows nativ) | Nativ Windows | **SM_120-Bug NICHT bestätigt** — GPU-Inference funktioniert mit 0.20.7 auf RTX 5090. | ✅ verified |
 | **SGLang** | v0.5.8+ | WSL2+Docker | Ollama-Ersatz falls SM_120-Bug bestätigt | community-validated |
 
 **WSL2-Konfiguration (Pflicht):** `networkingMode=mirrored`, statische Ports, WSL2 ≥ 2.7.0, NVIDIA Driver 570.x/580.x.
