@@ -1,13 +1,6 @@
 # Gepetto .gitignore
 # Created: 2025-10-09
 
-# ============================================
-# Ollama Models (12+ GB - re-downloadable)
-# ============================================
-models/
-*.gguf
-*.bin
-*.safetensors
 
 # ============================================
 # Python
@@ -22,14 +15,6 @@ env/
 ENV/
 .venv
 
-# ============================================
-# RAG Theater (deprecated)
-# ============================================
-rag_theater/cache/
-rag_theater/app/__pycache__/
-rag_theater/app/chroma/
-rag_theater/data/chunks/
-rag_theater/data/stage/
 
 # ============================================
 # Logs & Temp
@@ -155,3 +140,9 @@ Gepetto/EC/file_service/config/claude_desktop_mcp.json
 Knowledgebase/Medien/
 ~$*
 Knowledgebase/LIFM/Media/
+
+# ============================================
+# Epoptis Assessment (WP 4.1.1)
+# ============================================
+# JSONL traces are local forensics, not versioned
+Gepetto/Epoptis/assessment/results/

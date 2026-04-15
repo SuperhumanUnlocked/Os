@@ -187,6 +187,8 @@ Content is developed across Claude (primary author, integration, structure, synt
 | 3C.2 – Extended Specializations & Decision Framework | v1.0 | Retrofitted 2026-03-26 → `LIFM_Part_I_Section_3C2_Extended_Specializations.md` |
 | 3D.1 – Precision Foundations | v1.0 | Retrofitted 2026-03-26 → `LIFM_Part_I_Section_3D1_Precision_Foundations.md` |
 | 3D.2 – Precision in Practice | v1.0 | Retrofitted 2026-03-26 → `LIFM_Part_I_Section_3D2_Precision_in_Practice.md` |
+| 5A – Context Budget & Lifecycle | v0.2 | New 2026-04-13 → `LIFM_Part_I_Section_5A_Context_Budget_and_Lifecycle.md` |
+| 5B – External Memory & State Persistence | v0.2 | New 2026-04-14 → `LIFM_Part_I_Section_5B_External_Memory_and_State.md` |
 
 ---
 
