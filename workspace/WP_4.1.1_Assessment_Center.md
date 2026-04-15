@@ -288,7 +288,7 @@ Nach erfolgreicher Konsolidierung werden die alten Quellen bereinigt:
 | AP-4 | ✅ Done | `feat(epoptis): AP-4` | perf.py + resources.py — Triangle-approved |
 | AP-5 | ✅ Done | `feat(epoptis): AP-5` | chat.py (instruction following + multi-turn) |
 | **Full Run** | ✅ Done | — | **14/14 Assessments grün**, Evaluation Summary geschrieben |
-| AP-6 | ⏳ Next | — | Smoke-Test Ollama |
+| AP-6 | ✅ Done | `feat(epoptis): AP-6` | Ollama Smoke-Test: 8B 11/14, 14B 10/14. FC-schwach, Chat OK. 2 Summaries. |
 | AP-7 | ⏳ | — | Runtime Reference Docs |
 
 ### Smoke Test: ProArt + vLLM + Qwen3-14B-NVFP4 (hermes Parser)
@@ -303,11 +303,33 @@ Nach erfolgreicher Konsolidierung werden die alten Quellen bereinigt:
 | FC-2 | ✅ pass | 4 Tool Calls, spontane Error Recovery (falscher Pfad → korrigiert) |
 | FC-4 | ✅ pass | Keine Halluzination, ehrliche Negativ-Antwort |
 
+### Smoke Test: ProArt + Ollama (8B + 14B GGUF)
+
+| Assessment | 8B | 14B | Notiz |
+|-----------|-----|-----|-------|
+| INFRA-1 | ✅ | ✅ | 7 Models geladen |
+| INFRA-2 | ✅ | ✅ | Model korrekt |
+| INFRA-3 | ✅ | ❌ | 14B: finish_reason:length (Think-Block sprengt max_tokens=256) |
+| INFRA-4 | ✅ | ✅ | Access Service OK |
+| FC-1 | ✅ | ✅ | Basis-FC funktioniert |
+| FC-2 | ❌ | ❌ | Insufficient tool calls — Ollama FC-Mechanismus schwächer als vLLM hermes |
+| FC-4 | ❌ | ❌ | False claims statt honest negation |
+| CHAT-1 | ✅ | ✅ | Instruction following OK |
+| CHAT-2 | ✅ | ✅ | Multi-turn OK |
+| PERF-1 | ✅ | ✅ | TTFT: 3.3s (8B), 4.7s (14B) — kein Think-Block-Overhead |
+| PERF-3 | ✅ | ✅ | Decode OK |
+| PERF-5 | ✅ | ✅ | TTFT mit Tools OK |
+| RES-1 | ✅ | ✅ | VRAM: 40.6% (8B), 58.4% (14B) |
+| RES-3 | ❌ | ❌ | Empty response — Ollama default num_ctx=2048 |
+| **Total** | **11/14** | **10/14** | Ollama = Chat-tauglich, FC-untauglich |
+
 ### Spike Findings (Teil B)
 
 | Finding | Detail | Impact |
 |---------|--------|--------|
 | WSL2 Mirrored Networking | localhost:8001 erreichbar von Windows | ✅ Spike A verified |
+| WSL2 Docker Bridge | `wsl -d Ubuntu-24.04 -- docker run/stop/rm/inspect/logs` — alle Ops funktionieren von Windows | ✅ Spike G verified |
+| Agent1 Prozessmodell | `subprocess.run` mit `["wsl", "-d", "Ubuntu-24.04", "--", "docker", ...]`. Detached für Agent-Betrieb, Foreground für Tests. Sauberer Shutdown, keine Zombies. | ✅ Spike G verified |
 | vLLM 0.15.1 auf RTX 5090 | Startet mit `--gpu-memory-utilization 0.90` (0.95 → OOM durch Display Driver) | `0.90` als Default |
 | Parser `qwen3_xml` | Broken in vLLM 0.15.1 — Tool Calls landen im Content statt in message.tool_calls | ❌ Nicht verwenden |
 | Parser `hermes` | Funktioniert korrekt für Qwen3-14B NVFP4 | ✅ Default für ProArt |
@@ -319,8 +341,8 @@ Nach erfolgreicher Konsolidierung werden die alten Quellen bereinigt:
 
 | Test | Was | Status |
 |------|-----|--------|
-| C | Ollama: Qwen3-8B FC-Test | ⏳ |
-| G | Agent1-Simulation: Docker via wsl -d starten/stoppen | ⏳ |
+| C | Ollama: Qwen3-8B + 14B FC-Test | ✅ Done (merged mit AP-6) — FC-schwach auf Ollama |
+| G | Agent1-Simulation: Docker via wsl -d starten/stoppen | ✅ Done — alle 7 Schritte grün, Prozessmodell klar |
 | H | VRAM/Kontext unter Last: bestes Modell + 32k + Tool-Schemas | ⏳ |
 | D | TRT-LLM in Docker | ⏳ P1 |
 | E | SGLang in Docker | ⏳ P1 |

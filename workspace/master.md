@@ -381,8 +381,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** AP-5 + Full Run: 14/14 Assessments grün, erste Evaluation Summary geschrieben
-**Next:** AP-6 Ollama Smoke-Test, AP-7 Runtime Reference Docs, dann Spike C/G/H
+**Last Completed:** AP-6: Ollama Smoke-Test (8B 11/14, 14B 10/14, FC-schwach, Chat OK). Spike C merged.
+**Next:** Spike G (Agent1-Sim), Spike H (VRAM/Last), AP-7 (Runtime Fact Sheets)
 **Previous:** AP-3 Assessment Definitions + Smoke Test Fix
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
