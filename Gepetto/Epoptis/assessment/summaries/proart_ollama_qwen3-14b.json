@@ -1,0 +1,36 @@
+{
+  "model_id": "qwen3-14b-gguf",
+  "device": "proart",
+  "runtime": "ollama",
+  "runtime_version": "0.20.7 (Windows native)",
+  "evaluated_at": "2026-04-15",
+  "eval_version": "catalog-v0",
+  "results": {
+    "fc_score": "1/3",
+    "fc_parser": "ollama-native",
+    "fc_note": "FC-1 pass, FC-2 fail (insufficient tool calls), FC-4 fail (false claims)",
+    "infra3_note": "fail — finish_reason:length, Think-Block exceeds max_tokens=256",
+    "ttft_short_ms": 4724,
+    "ttft_tool_load_ms": 4509,
+    "ttft_tool_overhead_ms": null,
+    "ttft_note": "TTFT with tools slightly lower than without — likely measurement variance",
+    "decode_tps": null,
+    "decode_note": "768 tokens in 17854ms total, tok/s not reported by Ollama SSE",
+    "vram_loaded_mib": 14287,
+    "vram_total_mib": 24463,
+    "vram_utilization_pct": 58.4,
+    "max_context_tested_tokens": null,
+    "context_stress_passed": false,
+    "context_stress_note": "Empty response — Ollama default num_ctx=2048",
+    "chat_instruction_following": "pass",
+    "chat_multiturn": "pass"
+  },
+  "verdict": "conditional",
+  "notes": "Qwen3-14B GGUF auf ProArt Ollama: 10/14, schlechter als 8B (11/14). INFRA-3 scheitert zusätzlich (Think-Block sprengt max_tokens). Gleiche FC-Schwächen wie 8B — Ollama FC-Mechanismus unzuverlässig. Gleicher Qwen3-14B schafft 14/14 auf vLLM mit hermes Parser. Ollama auf ProArt nur als Chat-Runtime brauchbar, nicht als Executor.",
+  "spike_findings": {
+    "ollama_fc_mechanism": "less reliable than vLLM hermes parser — same Qwen3-14B passes 14/14 on vLLM, only 10/14 on Ollama",
+    "ollama_think_block_budget": "14B Think-Blocks exceed max_tokens=256 on INFRA-3, 8B does not",
+    "ollama_num_ctx_default": "2048 — causes context stress failure",
+    "vram_efficiency": "58.4% — moderate, between 8B (40.6%) and vLLM 14B (93.9%)"
+  }
+}
