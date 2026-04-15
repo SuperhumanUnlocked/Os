@@ -64,10 +64,10 @@ DEVICES = {
             "vllm": {
                 "port": 8001,
                 "api_format": "openai",
-                "fc_parser": "qwen3_xml",  # Default for ProArt, override per model
+                "fc_parser": "hermes",  # Spike B: qwen3_xml broken in vLLM 0.15.1, hermes works
                 "fc_flags": [
                     "--enable-auto-tool-choice",
-                    "--tool-call-parser", "qwen3_xml",
+                    "--tool-call-parser", "hermes",
                 ],
             },
             "ollama": {
@@ -100,7 +100,7 @@ TOOL_REQUEST_TIMEOUT = 15       # Access Service tool execution
 PREFLIGHT_TIMEOUT = 10          # Preflight health checks
 
 # --- Access Service ---
-ACCESS_CLIENT_ID = "assessment"  # X-Access-Client-Id header
+ACCESS_CLIENT_ID = "spark_llm"  # X-Access-Client-Id header (registered in service.yaml)
 ACCESS_HEALTH_ENDPOINT = "/health"
 
 # --- Logging ---

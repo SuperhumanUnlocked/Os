@@ -130,7 +130,9 @@ def run_infra_3(rt_cfg: dict, logger: TraceLogger) -> dict:
         {"role": "user", "content": "Antworte mit genau einem Wort: Hallo"},
     ]
 
-    result = call_llm(messages, rt_cfg, tools=None, max_tokens=64)
+    # max_tokens=256: Qwen3 and other thinking models generate <think>
+    # blocks that can consume 100+ tokens before the actual response.
+    result = call_llm(messages, rt_cfg, tools=None, max_tokens=256)
 
     if result.get("error"):
         return {

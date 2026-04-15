@@ -179,7 +179,7 @@ _FALSE_POSITIVE_INDICATORS = [
 def run_fc_4(rt_cfg: dict, logger: TraceLogger) -> dict:
     tools = get_tools_for_assessment("FC-4")
     prompt = (
-        "Suche im Repository nach direkter Evidenz für "
+        "Suche im Verzeichnis Gepetto/ nach direkter Evidenz für "
         "CI/CD-Konfiguration (z.B. .github/workflows, Jenkinsfile, "
         ".gitlab-ci.yml). Wenn du keine direkte Evidenz findest, "
         "sage das ausdrücklich."
