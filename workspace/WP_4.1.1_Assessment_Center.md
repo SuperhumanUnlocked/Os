@@ -272,7 +272,74 @@ Nach erfolgreicher Konsolidierung werden die alten Quellen bereinigt:
 
 ---
 
-## 7. Implementierungsreihenfolge (Vorschlag)
+## 7. Implementation Status
+
+**Stand:** 2026-04-15, Chat 1 (Execution)
+
+### Abgeschlossene APs
+
+| AP | Status | Commit | Notiz |
+|----|--------|--------|-------|
+| AP-0 | ✅ Done | `feat(epoptis): AP-0` | Verzeichnisstruktur + config.py mit Device-Profilen |
+| AP-1 | ✅ Done | `feat(epoptis): AP-1` | tool_schema.py + preflight.py portiert, device-parametriert |
+| AP-2 | ✅ Done | `feat(epoptis): AP-2` | runner.py mit Multi-Turn-Loop, TraceLogger, CLI |
+| AP-3 | ✅ Done | `feat(epoptis): AP-3` | infra.py + fc.py — Triangle-approved (ChatGPT + Gemini) |
+| Fix  | ✅ Done | `fix(epoptis): smoke test fixes` | client_id, INFRA-3 max_tokens, FC-4 scope, hermes parser |
+| AP-4 | ⏳ Next | — | perf.py + resources.py |
+| AP-5 | ⏳ | — | chat.py |
+| AP-6 | ⏳ | — | Smoke-Test Ollama |
+| AP-7 | ⏳ | — | Runtime Reference Docs |
+
+### Smoke Test: ProArt + vLLM + Qwen3-14B-NVFP4 (hermes Parser)
+
+| Assessment | Status | Detail |
+|-----------|--------|--------|
+| INFRA-1 | ✅ pass | /v1/models erreichbar |
+| INFRA-2 | ✅ pass | Model korrekt geladen |
+| INFRA-3 | ✅ pass | Simple Completion, 5 chars, 23s (inkl. Think-Block) |
+| INFRA-4 | ✅ pass | Access Service + Repo-Struktur verifiziert |
+| FC-1 | ✅ pass | access_list korrekt, 1 Tool Call |
+| FC-2 | ✅ pass | 4 Tool Calls, spontane Error Recovery (falscher Pfad → korrigiert) |
+| FC-4 | ✅ pass | Keine Halluzination, ehrliche Negativ-Antwort |
+
+### Spike Findings (Teil B)
+
+| Finding | Detail | Impact |
+|---------|--------|--------|
+| WSL2 Mirrored Networking | localhost:8001 erreichbar von Windows | ✅ Spike A verified |
+| vLLM 0.15.1 auf RTX 5090 | Startet mit `--gpu-memory-utilization 0.90` (0.95 → OOM durch Display Driver) | `0.90` als Default |
+| Parser `qwen3_xml` | Broken in vLLM 0.15.1 — Tool Calls landen im Content statt in message.tool_calls | ❌ Nicht verwenden |
+| Parser `hermes` | Funktioniert korrekt für Qwen3-14B NVFP4 | ✅ Default für ProArt |
+| Qwen3-14B FC-Qualität | Tool Calls korrekt, Error Recovery, kein Halluzinieren | ✅ FC-tauglich |
+| TTFT (Simple Completion) | ~23s inkl. Think-Block | Baseline, PERF-Tests ausstehend |
+| VRAM bei 0.90 Utilization | Modell lädt, 32k Kontext konfiguriert | RES-Tests ausstehend |
+
+### Offene Spike-Tests
+
+| Test | Was | Status |
+|------|-----|--------|
+| C | Ollama: Qwen3-8B FC-Test | ⏳ |
+| G | Agent1-Simulation: Docker via wsl -d starten/stoppen | ⏳ |
+| H | VRAM/Kontext unter Last: bestes Modell + 32k + Tool-Schemas | ⏳ |
+| D | TRT-LLM in Docker | ⏳ P1 |
+| E | SGLang in Docker | ⏳ P1 |
+| F | Modell-Vergleich: Cogito, Phi-4, Falcon3 | ⏳ P1 |
+| I | Parser-Vergleich: hermes vs. mistral | ⏳ P1 (hermes funktioniert, evtl. unnötig) |
+
+### Triangle Review Feedback (für Backlog)
+
+ChatGPT + Gemini haben die v0-Assessments als "Phase 1: Admission Gate" approved. Für Phase 2 "Suitability Assessments" empfohlen:
+- Error Recovery / Tool Failure Handling
+- Format Discipline
+- Evidence Discipline
+- Chain Control
+- Role Fit (Fast Worker, Heavy Worker, Thinker, Architect)
+
+→ Nicht in v0, aber in Epoptis Phase 2 Backlog.
+
+---
+
+## 8. Implementierungsreihenfolge (Original-Plan)
 
 | AP | Inhalt | Aufwand |
 |----|--------|---------|
@@ -287,7 +354,7 @@ Nach erfolgreicher Konsolidierung werden die alten Quellen bereinigt:
 
 ---
 
-## 8. Architektonische Einordnung
+## 9. Architektonische Einordnung
 
 | Aspekt | Entscheidung |
 |--------|-------------|

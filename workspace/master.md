@@ -381,9 +381,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-044 Factsheets Update (1036 tests)
-**Next:** Phase 4.1.1 — Assessment Center + Spike Execution: Epoptis/Assessment aufbauen, vLLM/TRT/SGLang tests auf ProArt P16. Infrastructure ready (WSL2, Docker, GPU verified, all models + runtimes downloaded).
-**Previous:** BL-030/035/045 — UI Status Fixes (1036 tests)
+**Last Completed:** AP-3 Assessment Definitions + Smoke Test Fix (7/7 Assessments grün auf ProArt)
+**Next:** AP-4 perf.py + resources.py, dann AP-5 chat.py, dann Spike C/G/H
+**Previous:** BL-044 Factsheets Update (1036 tests)
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
 **Phase 4 Framework:** `workspace/Phase4_Strategic_Framework.md` (v0.5) — Cognitive Architecture  
