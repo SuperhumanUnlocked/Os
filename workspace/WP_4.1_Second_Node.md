@@ -42,13 +42,13 @@
 
 | WP | Name | Scope | Abhängigkeit |
 |----|------|-------|-------------|
-| **4.1.1** | Test Catalog & Runtime Spike | Testkatalog konsolidieren + Entscheidungs-Spike auf ProArt. | Keine |
+| **4.1.1** | Assessment Center & Runtime Spike | Epoptis/Assessment aufbauen + Entscheidungs-Spike auf ProArt. | Keine |
 | **4.1.2** | Agent1 — Windows Runtime Agent | EC-Service für Prozess-Lifecycle. Gleiche API wie Agent2. | 4.1.1 |
 | **4.1.3** | S0 Multi-Device | `devices`-Tabelle, Schema-Erweiterung, Admin CLI. | Parallel vorbereiten, finalisieren nach 4.1.1 |
 | **4.1.4** | Integration | RuntimeManager, S2 Routing, UI, Health. | 4.1.2 + 4.1.3 |
 
 ```
-4.1.1 (Test Catalog + Spike → Entscheidung)
+4.1.1 (Assessment Center + Spike → Entscheidung)
     ↓                   
     ├──→ 4.1.2 (Agent1)     4.1.3 (S0 — parallel vorbereiten,
     │                              finalisieren nach Spike)
@@ -60,13 +60,17 @@
 
 ---
 
-## 4.1.1 — Test Catalog & Runtime Spike
+## 4.1.1 — Assessment Center & Runtime Spike
 
-**Ziel:** (1) Konsolidierter LLM-Testkatalog. (2) Belastbare Referenzkombination Runtime + Modell + Startmodus.
+**Ziel:** (1) LLM Assessment Center unter Epoptis. (2) Belastbare Referenzkombination Runtime + Modell + Startmodus.
 
-### Teil A: Test Catalog
+**Konzept:** `Workspace/WP_4.1.1_Assessment_Center.md` (v0.5, APPROVED)
 
-**Speicherort:** `Gepetto/tests/llm_catalog/`
+### Teil A: Assessment Center
+
+**Speicherort:** `Gepetto/Epoptis/assessment/`
+
+**Architektonische Entscheidung:** Epoptis wird als Domain-Verzeichnis instantiiert. Assessment ist der erste Bewohner. S0 bleibt Stammdaten (Identität, Registry), Epoptis wird Leistungsakte (Bewertung, Eignung). Kein Zwischenwirt.
 
 **Testkategorien v0:**
 
@@ -102,14 +106,17 @@
 | P1 | Cogito v1 8B | 8B | AWQ | ~12 GB | Hoch | `hermes` | community-validated |
 | P1 | Phi-4-Mini | 14B | FP8 | ~17 GB | Hoch | `phi4_mini_json` | vendor-documented |
 | P1 | Falcon3 7B | 7B | AWQ | ~9 GB | Mittel | generisch | community-validated |
-| P2 | LFM2-24B-A2B | 24B (2.3B) | NVFP4 | ~15 GB | Mittel | nativ | experimental |
-| P2 | Qwen3-Coder-Next | 14B | FP8 | ~19 GB | Hoch | `qwen3_xml` | community-validated |
 
-**Nicht geeignet für 24GB @ 32k:** Qwen3-32B, Nemotron-Nano-30B, Gemma 4 MoE.
+
+**Nicht geeignet für 24GB @ 32k:** Qwen3-32B, Nemotron-Nano-30B, Gemma 4 MoE, Qwen3-Coder-Next (80B MoE, ~46 GB), LFM2-24B-A2B (24B MoE, keine NVFP4-Variante verfügbar).
 
 **Spike-Tests:** A (WSL2 Setup) → B (vLLM) → C (Ollama) → G (Agent1-Sim) → H (VRAM/Last) → D/E/F/I
 
 **Spike-Deliverable:** Default Runtime, Default Modell, Ollama-Status, Parser-Entscheidung, WSL2-Netzwerk, Agent1-Prozessmodell.
+
+**Runtime Reference Docs:** `Workspace/FACT_SHEET_Spark_Runtime.md` + `Workspace/FACT_SHEET_ProArt_Runtime.md`
+
+**Evaluation Summaries:** `Gepetto/Epoptis/assessment/summaries/` (versioniert im Repo)
 
 ---
 
@@ -141,7 +148,7 @@
 
 | Kriterium | Prüfung |
 |-----------|---------|
-| LLM Test Catalog v0 nutzbar? | `Gepetto/tests/llm_catalog/` mit Runner + Tests |
+| Assessment Center v0 nutzbar? | `Gepetto/Epoptis/assessment/` mit Runner + Assessments |
 | ProArt Default Stack festgelegt? | Runtime + Modell + Prozessmodell dokumentiert |
 | Agent1 managt Runtimes? | Start, Stop, Status, Health über HTTP API |
 | S0 kennt ProArt? | `devices`-Tabelle, Modelle registriert |

@@ -82,16 +82,16 @@ Phase 4.3 (Architect/Executor Protocol)           ← Design after 4.2 complete
 
 **What is NOT required for Phase 4.1:** Full profile parity with Spark. All three runtimes. TensorRT (may be validated but is not a blocker). Identical model palette.
 
-### 4.1a — Hardware & Runtime Validation (Outside Gepetto)
+### 4.1a — Assessment Center & Hardware Validation
 
 | Task | Detail |
 |------|--------|
+| Assessment Center | `Gepetto/Epoptis/assessment/` — erster Epoptis-Bewohner. 14 Assessments in 5 Kategorien (INFRA, CHAT, FC, PERF, RES). Standardisierte Eignungsprüfung für LLMs auf beliebigen Devices. |
 | vLLM on ProArt | Install vLLM with RTX 5090 support. Test NVFP4 models (Qwen 7B, 14B). |
 | FC validation | Confirm tool-calling works reliably on selected models. |
 | Performance baseline | TTFT, tokens/sec, max context length per model. |
 | TensorRT (optional) | Test if applicable to RTX 5090. Not a Phase 4.1 blocker. |
-
-Happens on bare metal, outside Gepetto, until the runtime is proven stable.
+| Runtime Reference Docs | Fact Sheets für Spark + ProArt (Device-Specs, Pfade, Start-Befehle). |
 
 ### 4.1b — Agent1: Windows Runtime Agent (EC Service)
 
@@ -130,6 +130,7 @@ Happens on bare metal, outside Gepetto, until the runtime is proven stable.
 
 ### Phase 4.1 — Definition of Done
 
+- [ ] Assessment Center v0 operational (`Gepetto/Epoptis/assessment/` with runner + 14 assessments)
 - [ ] vLLM runs stable on ProArt with at least one FC-capable model (e.g., Qwen 14B NVFP4)
 - [ ] Agent1 service running, HTTP API matches Agent2 contract
 - [ ] Agent1 can start, stop, and report status of vLLM processes
@@ -227,7 +228,7 @@ Validated against Target Architecture v1.1, Quality Gate §16.
 
 | Prüfpunkt | Phase 4.1 | Phase 4.2 | Phase 4.3 |
 |-----------|-----------|-----------|-----------|
-| Domain Boundaries (§10) | ✅ Agent1 in EC, §3a | ⚠️ Documented compromise: Kalliope/Epoptis data temporarily in EC | ✅ Operational pattern, no new domain |
+| Domain Boundaries (§10) | ✅ Agent1 in EC, §3a. Epoptis instantiated with Assessment as first resident. | ⚠️ Documented compromise: Kalliope/Epoptis data temporarily in EC | ✅ Operational pattern, no new domain |
 | Five Prohibitions (§8) | ✅ | ✅ | ✅ |
 | Dependencies (§11) | ✅ | ✅ | ✅ |
 | Governance Type (§6) | ✅ | ✅ | ✅ |

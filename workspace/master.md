@@ -146,6 +146,7 @@ Claude NEVER uses web_search/web_fetch for exploratory research, competitive ana
 
 | Path | Purpose |
 |------|---------|
+| `D:\Lab\Gepetto\Epoptis\assessment\` | LLM Assessment Center (WP 4.1.1) — erster Epoptis-Bewohner |
 | `D:\Lab\Workspace\` | Master.md, concepts, specs |
 | `D:\Lab\Gepetto\EC\file_service\` | Access/File Service (S1) — file_ops, write_executor, adapters |
 | `D:\Lab\Gepetto\EC\router\` | Router vNext (S2) |
@@ -352,6 +353,7 @@ Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Spark/agent/s
 | New phase/feature | Concept Master | `Workspace/DevelopmentconceptMaster.md` |
 | Phase 3 planning context | Strategic Plan | `Workspace/Phase3_Strategic_Plan.md` |
 | Phase 4 strategic framework | Phase 4 Framework | `Workspace/Phase4_Strategic_Framework.md` |
+| Phase 4.1.1 Assessment Center | Assessment Konzept | `Workspace/WP_4.1.1_Assessment_Center.md` |
 | Component documentation | Fact Sheet | `Workspace/FACT_SHEET_TEMPLATE.md` |
 | Code/config files | V1.4 Header | `Workspace/Header_Template.md` |
 | MCP tool functions | MCP Tool Rules | `Workspace/MCP_Tool_Rules.md` |
@@ -380,12 +382,13 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 **Last Completed:** BL-044 Factsheets Update (1036 tests)
-**Next:** Phase 4.1.1 — Spike Execution: vLLM/TRT/SGLang tests on ProArt P16. Infrastructure ready (WSL2, Docker, GPU verified, all models + runtimes downloaded).
+**Next:** Phase 4.1.1 — Assessment Center + Spike Execution: Epoptis/Assessment aufbauen, vLLM/TRT/SGLang tests auf ProArt P16. Infrastructure ready (WSL2, Docker, GPU verified, all models + runtimes downloaded).
 **Previous:** BL-030/035/045 — UI Status Fixes (1036 tests)
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
 **Phase 4 Framework:** `workspace/Phase4_Strategic_Framework.md` (v0.5) — Cognitive Architecture  
-**Phase 4.1 WP:** `workspace/WP_4.1_Second_Node.md` — Infrastructure ready, spike execution next  
+**Phase 4.1 WP:** `workspace/WP_4.1_Second_Node.md` — Infrastructure ready, assessment center + spike execution next  
+**Phase 4.1.1 Konzept:** `workspace/WP_4.1.1_Assessment_Center.md` (v0.5, APPROVED) — Epoptis/Assessment als erster Bewohner  
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target)  
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
