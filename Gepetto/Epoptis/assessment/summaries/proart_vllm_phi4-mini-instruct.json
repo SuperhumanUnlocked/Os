@@ -1,0 +1,22 @@
+{
+  "model_id": "phi-4-mini-instruct",
+  "device": "proart",
+  "runtime": "vllm",
+  "runtime_version": "0.17.1 (NGC 26.03.post1-py3)",
+  "evaluated_at": "2026-04-16",
+  "eval_version": "catalog-v0",
+  "results": {
+    "fc_score": "0/3",
+    "fc_parser": "phi4_mini_json",
+    "fc_note": "Preflight FC check failed with both hermes and phi4_mini_json parsers. finish_reason=length (hermes) / stop (phi4_mini_json), 0 tool_calls in both cases.",
+    "chat_instruction_following": "not_tested",
+    "chat_multiturn": "not_tested"
+  },
+  "verdict": "rejected",
+  "notes": "Phi-4-mini-instruct (3.8B) auf ProArt: Preflight FC-Check gescheitert mit beiden Parsern (hermes, phi4_mini_json). Modell zu klein für zuverlässiges Function Calling über OpenAI-kompatible API. Assessment abgebrochen nach Preflight.",
+  "spike_findings": {
+    "parser_hermes": "finish_reason=length, 512 tokens text, 0 tool calls",
+    "parser_phi4_mini_json": "finish_reason=stop, 403 tokens text, 0 tool calls",
+    "model_size": "3.8B params — likely too small for reliable FC via OpenAI-compatible API"
+  }
+}
