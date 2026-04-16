@@ -289,7 +289,7 @@ Nach erfolgreicher Konsolidierung werden die alten Quellen bereinigt:
 | AP-5 | ✅ Done | `feat(epoptis): AP-5` | chat.py (instruction following + multi-turn) |
 | **Full Run** | ✅ Done | — | **14/14 Assessments grün**, Evaluation Summary geschrieben |
 | AP-6 | ✅ Done | `feat(epoptis): AP-6` | Ollama Smoke-Test: 8B 11/14, 14B 10/14. FC-schwach, Chat OK. 2 Summaries. |
-| AP-7 | ⏳ | — | Runtime Reference Docs |
+| AP-7 | ⏳ In Progress | — | Runtime Fact Sheets: ProArt v1.0.0 ✅, Spark v0.2.0 DRAFT. Spark-Tests ausstehend. |
 
 ### Smoke Test: ProArt + vLLM + Qwen3-14B-NVFP4 (hermes Parser)
 
