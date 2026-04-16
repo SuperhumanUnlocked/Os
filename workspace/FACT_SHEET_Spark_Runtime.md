@@ -1,6 +1,6 @@
 # FACT SHEET — DGX Spark Runtime
 
-**Version:** v0.2.0 (DRAFT — not verified, tests pending)
+**Version:** v0.3.0 (DRAFT — partially verified)
 **Date:** 2026-04-16
 **Component:** Spark Runtime Environment
 **Audience:** LLMs + Mirko
@@ -424,12 +424,61 @@ sudo systemctl restart spark-agent
 
 ---
 
-## 10. Known Issues
+## 10. Assessment Results (2026-04-16)
+
+### vLLM 26.03.post1 + Qwen3-32B-NVFP4
+
+| Metrik | Wert |
+|--------|------|
+| Score | 14/14 |
+| FC | 3/3 (hermes Parser) |
+| Verdict | **recommended** |
+| TTFT | 272ms |
+| Decode | 11.0 tok/s |
+| Kontext-Stress | ✅ |
+
+### TRT rc11 + Qwen3-32B-NVFP4
+
+| Metrik | Wert |
+|--------|------|
+| Score | 10/11 (FC skipped) |
+| Verdict | **conditional** (Chat/Reasoning only) |
+| TTFT | 299ms |
+| Decode | 8.3 tok/s |
+| RES-3 | ❌ (max_num_tokens=8192 zu restriktiv) |
+| Host-Binding | `--host 0.0.0.0` Pflicht |
+
+### TRT rc11 + Llama-4-Scout-FP4
+
+| Metrik | Wert |
+|--------|------|
+| Verdict | **blocked** |
+| Problem | Hängt bei "Loading weights concurrently: 54%" |
+| Ursache | MoE/SM121-Inkompatibilität, nicht vollständig gefixt in rc11 |
+| Workaround | vLLM statt TRT für Scout |
+
+### vLLM 26.03.post1 + Llama-4-Scout-FP4
+
+| Metrik | Wert |
+|--------|------|
+| Score | 13/14 |
+| FC | 2/3 (pythonic Parser, FC-2 Multi-Step fail) |
+| Verdict | **conditional** |
+| TTFT | 264ms |
+| Decode | 19.0 tok/s |
+| Kontext-Stress | ✅ |
+| Voraussetzung | Chat-Template manuell mounten (nicht im Container) |
+
+**Evaluation Summaries:** `Gepetto/Epoptis/assessment/summaries/` (4 Spark Summaries)
+
+---
+
+## 11. Known Issues
 
 | Issue | Detail | Workaround |
 |-------|--------|------------|
 | Phi-4-reasoning-plus on vLLM | Garbage output, KV-cache fp8 scaling factors missing | Use TRT instead of vLLM |
-| Llama-4-Scout MoE on TRT | Deadlock on rc7 (SM121 MoE kernel) | Was pinned to rc2. rc11 has SM121 fixes — test pending. Fallback: `VLLM_USE_FLASHINFER_MOE_FP4=0` |
+| Llama-4-Scout MoE on TRT | Deadlock on rc7, hangs at 54% weight loading on rc11 | vLLM statt TRT für Scout. rc2 bleibt gepinnt für TRT. |
 | `~/.cache/huggingface/` permission | Owner: root | Always prefix `HF_HOME=~/trtllm/hf-cache` |
 | nvidia-smi memory | Shows "Not Supported" (UMA) | Expected. GPU util and processes work fine. |
 | FP4 → NVFP4 duplicates | Separate HF repos, identical checkpoints | Remove old FP4 directories after validation |
@@ -438,7 +487,7 @@ sudo systemctl restart spark-agent
 
 ---
 
-## 11. Reference Links
+## 12. Reference Links
 
 | Resource | URL |
 |----------|-----|

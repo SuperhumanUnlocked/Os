@@ -296,7 +296,7 @@ def check_llm_fc(rt_cfg: dict) -> bool:
 # Public API: run_preflight()
 # ============================================================================
 
-def run_preflight(rt_cfg: dict, fc_only: bool = False) -> bool:
+def run_preflight(rt_cfg: dict, fc_only: bool = False) -> dict:
     """
     Run all preflight checks for a given runtime configuration.
 
@@ -305,7 +305,11 @@ def run_preflight(rt_cfg: dict, fc_only: bool = False) -> bool:
         fc_only: If True, skip infrastructure checks (Access Service)
 
     Returns:
-        True if all checks passed, False otherwise.
+        {
+            "infra_ok": bool,  # Infrastructure checks passed
+            "fc_ok": bool,     # FC capability check passed
+            "all_ok": bool,    # All checks passed
+        }
     """
     access_url = rt_cfg["access_service"]
 
@@ -318,35 +322,43 @@ def run_preflight(rt_cfg: dict, fc_only: bool = False) -> bool:
     print(f"  Access:  {access_url}")
     print(f"{'='*60}\n")
 
-    results = []
+    infra_results = []
 
     if not fc_only:
         print("[Infrastructure — Access Service]")
-        results.append(check_access_health(access_url))
-        results.append(check_access_list(access_url))
-        results.append(check_access_tree(access_url))
-        results.append(check_access_search(access_url))
-        results.append(check_access_read_multi(access_url))
-        results.append(check_repo_structure(access_url))
+        infra_results.append(check_access_health(access_url))
+        infra_results.append(check_access_list(access_url))
+        infra_results.append(check_access_tree(access_url))
+        infra_results.append(check_access_search(access_url))
+        infra_results.append(check_access_read_multi(access_url))
+        infra_results.append(check_repo_structure(access_url))
         print()
 
     print("[LLM Runtime]")
-    results.append(check_llm_reachable(rt_cfg))
-    results.append(check_llm_fc(rt_cfg))
+    llm_reachable = check_llm_reachable(rt_cfg)
+    infra_results.append(llm_reachable)
+    fc_ok = check_llm_fc(rt_cfg)
+
+    infra_ok = all(infra_results)
+    all_ok = infra_ok and fc_ok
+
+    all_results = infra_results + [fc_ok]
+    passed = sum(all_results)
+    total = len(all_results)
 
     print(f"\n{'='*60}")
-    passed = sum(results)
-    total = len(results)
-    all_ok = all(results)
-    icon = "✅" if all_ok else "❌"
-    print(f"  {icon} Result: {passed}/{total} checks passed")
-    if not all_ok:
-        print(f"  ⛔ STOP. Fix failing checks before running assessments.")
+    if not infra_ok:
+        print(f"  ❌ Result: {passed}/{total} checks passed")
+        print(f"  ⛔ STOP. Infrastructure checks failed.")
+    elif not fc_ok:
+        print(f"  ⚠️ Result: {passed}/{total} checks passed")
+        print(f"  ℹ️ FC not available — FC tests will be skipped, other tests proceed.")
     else:
+        print(f"  ✅ Result: {passed}/{total} checks passed")
         print(f"  🚀 All clear. Assessment runner can proceed.")
     print(f"{'='*60}\n")
 
-    return all_ok
+    return {"infra_ok": infra_ok, "fc_ok": fc_ok, "all_ok": all_ok}
 
 
 # ============================================================================
@@ -377,8 +389,8 @@ def main():
     args = parser.parse_args()
 
     rt_cfg = get_runtime_config(args.device, args.runtime, args.model)
-    ok = run_preflight(rt_cfg, fc_only=args.fc_only)
-    sys.exit(0 if ok else 1)
+    result = run_preflight(rt_cfg, fc_only=args.fc_only)
+    sys.exit(0 if result["infra_ok"] else 1)
 
 
 if __name__ == "__main__":

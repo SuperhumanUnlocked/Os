@@ -1,0 +1,32 @@
+{
+  "model_id": "nvidia-qwen3-32b-nvfp4",
+  "device": "spark",
+  "runtime": "vllm",
+  "runtime_version": "0.17.1 (NGC 26.03.post1-py3)",
+  "evaluated_at": "2026-04-16",
+  "eval_version": "catalog-v0",
+  "results": {
+    "fc_score": "3/3",
+    "fc_parser": "hermes",
+    "fc_note": "FC-1/FC-2/FC-4 all pass. Clean tool calls, no hallucination.",
+    "ttft_short_ms": 272,
+    "ttft_tool_load_ms": 418,
+    "ttft_tool_overhead_ms": 146,
+    "decode_tps": 11.0,
+    "vram_loaded_mib": null,
+    "vram_total_mib": null,
+    "vram_utilization_pct": null,
+    "vram_note": "Spark uses UMA (128 GB shared) — nvidia-smi memory.used not directly comparable. RES-1 read local ProArt GPU (0%) instead of Spark.",
+    "max_context_tested_tokens": 22781,
+    "context_stress_passed": true,
+    "chat_instruction_following": "pass",
+    "chat_multiturn": "pass"
+  },
+  "verdict": "recommended",
+  "notes": "Qwen3-32B NVFP4 auf Spark mit vLLM 26.03.post1: 14/14, FC perfekt. TTFT 272ms (vs ~21s auf ProArt — kein Think-Block-Overhead). Decode 11.0 tok/s (32B Modell). KV-Cache FP8 Warnings (uncalibrated scaling factors) — kein Impact auf Testergebnisse. Container-Upgrade von 26.02 auf 26.03.post1 erfolgreich validiert.",
+  "spike_findings": {
+    "container_upgrade": "vLLM 26.02 → 26.03.post1 validated, no regressions",
+    "kv_cache_fp8_warnings": "Uncalibrated q_scale/prob_scale — using default 1.0, no observed impact",
+    "res1_limitation": "Assessment runner reads local nvidia-smi, not Spark GPU — VRAM data must be collected manually on Spark"
+  }
+}

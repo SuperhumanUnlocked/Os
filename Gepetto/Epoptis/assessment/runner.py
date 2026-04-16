@@ -612,10 +612,13 @@ def main():
     print(f"{'═'*60}")
 
     # ── Preflight ──
+    fc_available = True
     if not args.skip_preflight:
-        if not run_preflight(rt_cfg):
-            print("\n⛔ Preflight failed. Aborting.")
+        preflight_result = run_preflight(rt_cfg)
+        if not preflight_result["infra_ok"]:
+            print("\n⛔ Infrastructure preflight failed. Aborting.")
             sys.exit(1)
+        fc_available = preflight_result["fc_ok"]
 
     # ── Load registry ──
     registry = get_registry()
@@ -624,8 +627,13 @@ def main():
               "Implement assessment modules in assessments/.")
         sys.exit(1)
 
-    # ── Resolve tests ──
+    # ── Resolve tests (skip FC if not available) ──
     test_ids = resolve_tests(args.test, registry)
+    if not fc_available:
+        fc_tests = [t for t in test_ids if registry[t]["category"] == "FC"]
+        if fc_tests:
+            print(f"\n  ⚠️ Skipping FC tests (model has no FC): {fc_tests}")
+            test_ids = [t for t in test_ids if registry[t]["category"] != "FC"]
     if not test_ids:
         available = sorted(registry.keys())
         print(f"\n❌ No matching assessments for {args.test}.")

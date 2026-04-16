@@ -1,0 +1,18 @@
+{
+  "model_id": "nvidia-llama4-scout-17b-16e-fp4",
+  "device": "spark",
+  "runtime": "trt",
+  "runtime_version": "1.3.0rc11",
+  "evaluated_at": "2026-04-16",
+  "eval_version": "catalog-v0",
+  "results": {},
+  "verdict": "blocked",
+  "notes": "Llama-4-Scout-17B-16E-Instruct-FP4 auf Spark TRT rc11: Container hängt bei 'Loading weights concurrently: 54%'. Bekanntes MoE/SM121-Problem. War auf rc7 deadlocked (MoE-Kernel), auf rc2 gepinnt. rc11 hat Fixes (Fix Llama4 Scout FP4 crash #5925, Fix moe regression for sm120 #5823), aber Weight-Loading hängt weiterhin. Spark-Playbook empfiehlt weiterhin rc6 für TRT. Workaround: vLLM statt TRT für Scout.",
+  "spike_findings": {
+    "rc7_status": "deadlock (MoE kernel, SM121)",
+    "rc2_status": "was pinned workaround",
+    "rc11_status": "hangs at weight loading 54% — not fully fixed for Spark/SM121",
+    "playbook_recommendation": "Spark Playbook recommends TRT 1.2.0rc6, not 1.3.x",
+    "alternative": "vLLM 26.03.post1 serves Scout successfully (13/14)"
+  }
+}

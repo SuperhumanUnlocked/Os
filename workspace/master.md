@@ -381,8 +381,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** Mistral-Small-3.2 Assessment (13/14, conditional). Qwen3-14B confirmed as Default Executor. ProArt Fact Sheet v1.1.0.
-**Next:** Spike-Deliverable finalisieren, dann Spark Runtime-Validierung (Phase B)
+**Last Completed:** Spark Runtime-Validierung: vLLM 26.03.post1 (14/14 Qwen3-32B), TRT rc11 (10/11 Qwen3-32B, Scout blocked), vLLM Scout (13/14). Assessment Runner Fix (FC-skip). ProArt Catalog komplett (7 Modelle).
+**Next:** Weitere Spark-Modelle (Gemma 4), Profile-Updates, Commits
 **Previous:** AP-3 Assessment Definitions + Smoke Test Fix
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
