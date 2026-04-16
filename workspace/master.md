@@ -381,8 +381,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** Spark Bestandsaufnahme + Updates (Container, Playbooks, Ollama, 10 neue Modelle). ProArt Fact Sheet v1.0.0. Spark Fact Sheet v0.2.0 DRAFT.
-**Next:** Chat 3: ProArt abschließen (Mistral Assessment), dann Spark Runtime-Validierung
+**Last Completed:** Mistral-Small-3.2 Assessment (13/14, conditional). Qwen3-14B confirmed as Default Executor. ProArt Fact Sheet v1.1.0.
+**Next:** Spike-Deliverable finalisieren, dann Spark Runtime-Validierung (Phase B)
 **Previous:** AP-3 Assessment Definitions + Smoke Test Fix
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  

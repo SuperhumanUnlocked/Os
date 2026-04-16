@@ -1,7 +1,7 @@
 # FACT SHEET — ProArt P16 Runtime
 
-**Version:** v1.0.0
-**Date:** 2026-04-15
+**Version:** v1.1.0
+**Date:** 2026-04-16
 **Component:** ProArt Runtime Environment
 **Audience:** LLMs + Mirko
 
@@ -95,8 +95,10 @@ Docker-Mount-Pfad: `-v /mnt/d/LLM/huggingface:/root/.cache/huggingface`
 
 ### 4a. vLLM (Primary Runtime)
 
-**Container:** `nvcr.io/nvidia/vllm:26.02-py3` (vLLM 0.15.1)
+**Container:** `nvcr.io/nvidia/vllm:26.02-py3` (vLLM 0.15.1), `nvcr.io/nvidia/vllm:26.03.post1-py3` (vLLM 0.17.1)
 **Status:** ✅ Verified, Default Runtime für ProArt
+
+**Container-Auswahl:** 26.02 für Qwen3 (verified). 26.03.post1 für Mistral-Small-3.2 (benötigt neueren Container).
 
 ```bash
 # Start (Foreground — für Tests)
@@ -134,12 +136,34 @@ curl http://localhost:8001/v1/models
 
 **Stoppen (Foreground):** `Ctrl+C` im WSL2-Terminal. Mit `--rm` wird Container automatisch entfernt.
 
+#### Mistral-Small-3.2-24B (conditional, benötigt 26.03.post1)
+
+```bash
+wsl -d Ubuntu-24.04
+docker run --rm --gpus all --ipc=host \
+  -v /mnt/d/LLM/huggingface:/root/.cache/huggingface \
+  -p 8001:8000 \
+  nvcr.io/nvidia/vllm:26.03.post1-py3 \
+  vllm serve RedHatAI/Mistral-Small-3.2-24B-Instruct-2506-NVFP4 \
+    --host 0.0.0.0 --port 8000 \
+    --gpu-memory-utilization 0.90 \
+    --max-model-len 32768 \
+    --tokenizer_mode mistral \
+    --enable-auto-tool-choice \
+    --tool-call-parser mistral \
+    --limit-mm-per-prompt '{"image": 0}'
+```
+
+**Hinweis:** `--limit-mm-per-prompt '{"image": 0}'` ist Pflicht — ohne diesen Flag crasht der PixtralProcessor.
+
 **Bekannte Probleme:**
 
 | Problem | Detail | Workaround |
 |---------|--------|------------|
 | `gpu-memory-utilization 0.95` → OOM | Display Driver reserviert ~1.4 GiB | `0.90` verwenden |
 | Parser `qwen3_xml` broken | Tool Calls landen in Content statt in message.tool_calls | `hermes` Parser verwenden |
+| Mistral-Small-3.2 PixtralProcessor crash | Vision-Encoder-Init crasht auf 26.02 UND 26.03.post1 | `--limit-mm-per-prompt '{"image": 0}'` |
+| Mistral-Small-3.2 auf 26.02 | Kein Workaround möglich, nur 26.03.post1 | Container upgraden |
 | WSL2 `pin_memory=False` Warning | Automatisch, leichter Performance-Impact | Ignorieren |
 
 ### 4b. TRT-LLM (P1, nicht validiert)
@@ -273,17 +297,21 @@ docker login nvcr.io
 | VRAM unter Last | Stabil, kein Drift (vLLM pre-alloc) |
 | FC bei hohem Kontext | ✅ funktioniert bei 25k+ |
 
-### Ollama (Vergleich)
+### Vergleich aller getesteten Kombinationen
 
-| | vLLM 14B | Ollama 14B | Ollama 8B |
-|--|---------|-----------|----------|
-| Score | 14/14 | 10/14 | 11/14 |
-| FC | 3/3 | 1/3 | 1/3 |
-| Verdict | recommended | conditional | conditional |
-| VRAM | 93.9% | 58.4% | 40.6% |
-| TTFT | ~21s | ~4.7s | ~3.3s |
+| | vLLM Qwen3-14B | vLLM Mistral-3.2 | Ollama 14B | Ollama 8B |
+|--|---------------|-------------------|-----------|----------|
+| Score | 14/14 | 13/14 | 10/14 | 11/14 |
+| FC | 3/3 | 2/3 | 1/3 | 1/3 |
+| FC-4 (Halluz.) | ✅ | ❌ | ❌ | ❌ |
+| Verdict | **recommended** | conditional | conditional | conditional |
+| Decode | 47.7 tok/s | 33.7 tok/s | — | — |
+| VRAM | 93.9% | 92.1% | 58.4% | 40.6% |
+| TTFT | ~21s | ~21.5s | ~4.7s | ~3.3s |
+| Container | 26.02-py3 | 26.03.post1-py3 | nativ | nativ |
+| Parser | hermes | mistral | ollama-native | ollama-native |
 
-**Evaluation Summaries:** `Gepetto/Epoptis/assessment/summaries/`
+**Evaluation Summaries:** `Gepetto/Epoptis/assessment/summaries/` (4 Summaries)
 
 ---
 
