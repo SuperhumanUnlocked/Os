@@ -137,7 +137,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-025 | Worker capability verification + max context check | CROSS | — | SPIKE | CROSS | M | IDEA | 2026-03-24 |
+| BL-025 | Worker capability verification + max context check | CROSS | — | BUG | CROSS | M | INSUFFICIENT | 2026-04-17 |
 | BL-028 | Research: alternative tool access for local LLMs (beyond HTTP) | EC | S1 | RESEARCH | CROSS | M | IDEA | 2026-03-24 |
 
 ---
@@ -223,9 +223,18 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### BL-025 — Worker capability verification + max context check
 
-**Type:** `SPIKE` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
+**Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-04-17
 
-- **Goal:** Verify GPT-OSS and Llama worker capabilities. Check max usable context per model. Scope to be refined.
+- **Symptom:** UI erlaubt Context-Slider-Werte die das Modell nicht unterstützt. Beim Starten von GPT-OSS-120B schickt der RuntimeManager `max_context=32768` an Agent2, obwohl die Agent Spec nur `[2048, 4096, 8192, 16384]` erlaubt. Agent2 lehnt ab → Startfehler in der UI.
+- **Root Cause:** Architektonischer Disconnect — zwei Quellen definieren erlaubte Werte: S0 (`max_seq_len`) und Agent Spec (`allowed_values`). Die UI liest den Slider-Default nicht aus der Agent Spec, sondern nutzt einen globalen oder vom vorherigen Profil übernommenen Wert.
+- **Betroffene Komponenten:** UI (Context-Slider), RuntimeManager (sendet Overrides), Agent2 (validiert), S0 (speichert max_seq_len aber nicht allowed_values).
+- **Kurzfristiger Workaround:** Slider manuell auf 16384 setzen vor dem Start von GPT-OSS-120B.
+- **Langfristiger Fix:** UI muss `allowed_values` pro Profil kennen (entweder aus Agent Spec oder aus S0). Slider-Range dynamisch anpassen beim Profilwechsel. Drei Optionen:
+  - (A) S0 um `allowed_context_values` Feld erweitern → UI liest aus S0
+  - (B) UI fragt Agent2 `/resolve` Preview ab → zeigt nur erlaubte Werte
+  - (C) Agent Specs werden beim S2-Start geladen und im RuntimeManager gecacht
+- **Verwandt mit:** BL-032 (S0 database expansion), Phase 4.1.3 (S0 Multi-Device)
+- **Why INSUFFICIENT:** Fix-Option noch nicht evaluiert. Braucht Konzeptentscheidung wo die `allowed_values` leben sollen.
 
 ---
 
