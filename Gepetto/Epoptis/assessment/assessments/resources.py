@@ -238,6 +238,7 @@ def run_res_3(rt_cfg: dict, logger: TraceLogger) -> dict:
         messages, rt_cfg,
         tools=tools,
         max_tokens=128,
+        tool_choice="none",  # Tools for context pressure, not for calling
     )
 
     gpu_after = _get_gpu_memory()

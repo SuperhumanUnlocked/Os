@@ -236,10 +236,15 @@ def call_llm(
     tools: list | None = None,
     temperature: float = TEMPERATURE,
     max_tokens: int = MAX_TOKENS,
+    tool_choice: str = "auto",
 ) -> dict:
     """
     Call the LLM via OpenAI-compatible chat/completions.
     Returns the raw API response dict, or an error dict with "error": True.
+
+    tool_choice: "auto" (default, requires --enable-auto-tool-choice),
+                 "none" (tools in context for token pressure, no calling),
+                 "required" (force tool call).
     """
     url = f"{rt_cfg['base_url']}/chat/completions"
     payload = {
@@ -250,7 +255,7 @@ def call_llm(
     }
     if tools:
         payload["tools"] = tools
-        payload["tool_choice"] = "auto"
+        payload["tool_choice"] = tool_choice
 
     start = time.time()
     try:
