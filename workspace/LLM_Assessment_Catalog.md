@@ -1,10 +1,10 @@
 # LLM Assessment Catalog — Cross-Device Evaluation Results
 
-**Version:** v1.0.0
-**Date:** 2026-04-16
+**Version:** v1.1.0
+**Date:** 2026-04-17
 **Component:** Epoptis.Assessment
 **Audience:** LLMs + Mirko
-**Source Data:** `Gepetto/Epoptis/assessment/summaries/` (11 JSON Summaries)
+**Source Data:** `Gepetto/Epoptis/assessment/summaries/` (12 JSON Summaries)
 
 ---
 
@@ -28,6 +28,7 @@
 |--------|--------|-------|---------|-----------|--------|-------|-----|--------|------|---------|
 | **Qwen3-32B-NVFP4** | 32B | NVFP4 | vLLM | 26.03.post1 | hermes | **14/14** | **3/3** | 11.0 tok/s | 272ms | **recommended** |
 | Qwen3-32B-NVFP4 | 32B | NVFP4 | TRT | rc11 | n/a | 10/11 | n/a | 8.3 tok/s | 299ms | conditional |
+| **Gemma-4-31B-IT-NVFP4** | 31B | NVFP4 | vLLM | gemma4-cu130 | gemma4 | **13/14** | **2/3** | 7.0 tok/s | 338ms | **conditional** |
 | Llama-4-Scout-FP4 | 17B×16E | FP4 | vLLM | 26.03.post1 | pythonic | 13/14 | 2/3 | 19.0 tok/s | 264ms | conditional |
 | Llama-4-Scout-FP4 | 17B×16E | FP4 | TRT | rc11 | n/a | — | — | — | — | blocked |
 
@@ -54,6 +55,7 @@
 | Llama 3 (Cogito etc.) | `llama3_json` | `hermes` | ❌ FC scheitert | Beide Parser getestet, kein FC. Modell-Limitation, nicht Parser-Problem. |
 | Falcon3 | `hermes` (kein eigener) | — | ❌ kein FC | Kein bekannter vLLM FC-Parser für Falcon3 |
 | Phi-4-mini | `phi4_mini_json` | `hermes` | ❌ kein FC | Beide Parser getestet. 3.8B zu klein für zuverlässiges FC. |
+| Gemma 4 | `gemma4` | — | ✅ verified (gemma4-cu130) | Eigenes Token-Protokoll (`<\|tool_call>`). Parser nur im `vllm/vllm-openai:gemma4-cu130` Container, nicht in NGC 26.03.post1. FC-4 (Halluzinationsresistenz) scheitert. |
 
 ---
 
@@ -68,11 +70,11 @@
 
 ### Spark (ARM64)
 
-| Container | Version | Qwen3-32B | Scout-FP4 |
-|-----------|---------|-----------|-----------|
-| vLLM 26.03.post1-py3 | 0.17.1 | ✅ 14/14 | ✅ 13/14 (mit Template) |
-| TRT rc11 | — | ✅ 10/11 | ❌ blocked (Weight-Loading) |
-| TRT rc2 | — | nicht getestet | historisch gepinnt (rc7 Deadlock) |
+| Container | Version | Qwen3-32B | Scout-FP4 | Gemma-4-31B |
+|-----------|---------|-----------|-----------|-------------|
+| vLLM 26.03.post1-py3 | 0.17.1 | ✅ 14/14 | ✅ 13/14 (mit Template) | ❌ gemma4 Architektur nicht erkannt |
+| vllm-openai:gemma4-cu130 | custom | nicht getestet | nicht getestet | ✅ 13/14 (gemma4 Parser) |
+| TRT rc11 | — | ✅ 10/11 | ❌ blocked (Weight-Loading) | nicht getestet |
 
 ---
 
@@ -95,6 +97,16 @@
 - Parser `llama4_pythonic` existiert in vLLM 0.17.1 noch nicht — `pythonic` als Fallback
 - FC-2 (Multi-Step-Chain) scheitert — Modell bricht nach erstem Tool Call ab
 - Ohne Chat-Template: HTTP 400 bei allen Tool-bearing Requests
+
+### Gemma-4-31B-IT-NVFP4
+
+- **Requires dedicated container** (`vllm/vllm-openai:gemma4-cu130`) — NGC 26.03.post1 kann `gemma4` Architektur nicht laden (transformers zu alt)
+- NVIDIA Playbook empfiehlt `vllm/vllm-openai:gemma4-cu130` für alle Gemma-4-Modelle
+- FC funktioniert mit `--tool-call-parser gemma4` im Gemma-4-Container
+- FC-4 (Halluzinationsresistenz) scheitert — gleiches Muster wie Mistral-Small-3.2
+- Decode 7.0 tok/s — 36% langsamer als Qwen3-32B (11.0 tok/s) auf gleichem Device
+- Gemma 4 nutzt eigenes Token-Protokoll (`<|tool_call>`, `<|"|>` String-Escaping), nicht Hermes/Mistral-Format
+- Bekannte vLLM-Bugs im gemma4 Parser: String-Trunkation bei internen Anführungszeichen, `<pad>`-Tokens unter Concurrency
 
 ### TRT-LLM allgemein
 
@@ -128,6 +140,10 @@
 ### Runner FC-Skip Fix (Chat 3)
 
 `preflight.py` gibt `{"infra_ok", "fc_ok", "all_ok"}` zurück. `runner.py` bricht nur bei Infra-Failure ab. Bei FC-Failure werden FC-Tests (FC-1/2/4) übersprungen, INFRA/CHAT/PERF/RES laufen normal.
+
+### RES-3 tool_choice Fix (Chat 4)
+
+RES-3 übergibt jetzt `tool_choice="none"` an `call_llm`. Tools bleiben im Kontext für Token-Druck (Stress-Test), aber der Server versucht keinen Tool-Call. Vorher scheiterte RES-3 bei Runtimes ohne `--enable-auto-tool-choice` mit HTTP 400.
 
 ### RES-1 Limitation bei Remote-Tests
 
