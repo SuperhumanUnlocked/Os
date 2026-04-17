@@ -54,7 +54,7 @@
 worker_governance:
 
   # --- Spike Champion: 5/5 tests, ~35 t/s, ~10 GB ---
-  "nvidia/Qwen3-8B-FP4":
+  "nvidia/Qwen3-8B-NVFP4":
     status: recommended
     max_tokens: 4096
     temperature: 0
@@ -75,7 +75,7 @@ worker_governance:
     context_limit: 32768
 
   # --- Spike #5: 5/5 tests, ~10 t/s, ~20 GB ---
-  "nvidia/Qwen3-32B-FP4":
+  "nvidia/Qwen3-32B-NVFP4":
     status: supported
     max_tokens: 4096
     temperature: 0
