@@ -1,7 +1,7 @@
 # FACT SHEET — DGX Spark Runtime
 
-**Version:** v0.3.0 (DRAFT — partially verified)
-**Date:** 2026-04-16
+**Version:** v1.0.0
+**Date:** 2026-04-17
 **Component:** Spark Runtime Environment
 **Audience:** LLMs + Mirko
 
@@ -35,32 +35,34 @@
 | HuggingFace Hub | 1.11.0 | venv (`hf` binary) |
 | Spark Agent | v0.5.0 | systemd (`spark-agent.service`) |
 
-Commands to verify versions:
-
-```bash
-docker --version
-dpkg -l | grep nvidia-container-toolkit
-ollama --version
-python3 --version
-pip show huggingface_hub | grep Version
-```
-
 ### Secrets
 
 ```bash
 # MUST be loaded in EVERY new session
-cd ~/gepetto-spark
 source ~/.config/gepetto/secrets.env
 echo $HF_TOKEN  # Verify
 ```
 
-Secrets file: `~/.config/gepetto/secrets.env` (contains `HF_TOKEN`)
+### Ollama systemd Override
 
-### Python venv
+Ollama bindet per Default auf `127.0.0.1`. Für Netzwerkzugriff (Gepetto UI auf Windows) muss `OLLAMA_HOST=0.0.0.0` gesetzt sein:
 
 ```bash
-source ~/gepetto-spark/venv/bin/activate
+# Override prüfen
+cat /etc/systemd/system/ollama.service.d/override.conf
+
+# Falls fehlend:
+sudo systemctl edit ollama
+# Einfügen:
+# [Service]
+# Environment="OLLAMA_HOST=0.0.0.0"
+
+sudo systemctl daemon-reload
+sudo systemctl restart ollama
+ss -tlnp | grep 11434   # Muss *:11434 zeigen, nicht 127.0.0.1:11434
 ```
+
+**Achtung:** Ollama-Upgrades können den Override zurücksetzen. Nach jedem Upgrade prüfen!
 
 ---
 
@@ -69,7 +71,7 @@ source ~/gepetto-spark/venv/bin/activate
 ```
 ~/trtllm/
 ├── hf-cache/                ← HuggingFace Cache (ALL models — vLLM + TRT + SGLang)
-│   └── hub/                    758 GB+, 34 models (as of 2026-04-16)
+│   └── hub/                    758 GB+, 34 models
 ├── tiktoken-cache/          ← Tiktoken Encodings (for GPT-OSS models)
 ├── tokenizers/              ← Custom Tokenizers
 └── models/                  ← TRT compiled engines
@@ -80,152 +82,97 @@ source ~/gepetto-spark/venv/bin/activate
 /usr/share/ollama/.ollama/   ← Ollama models (owner: ollama)
 ```
 
-**Important:** `~/.cache/huggingface/` is owned by `root` — downloads without `HF_HOME` fail with Permission Denied. Always prefix with `HF_HOME=~/trtllm/hf-cache`!
+**Important:** `~/.cache/huggingface/` is owned by `root`. Always prefix with `HF_HOME=~/trtllm/hf-cache`!
 
 ---
 
-## 4. Runtimes: Container Sources & Updates
+## 4. Container Inventory
+
+### Active Containers (2026-04-17)
+
+| Container | Version | Profiles | Purpose |
+|-----------|---------|----------|---------|
+| `nvcr.io/nvidia/vllm:26.03.post1-py3` | vLLM 0.17.1 | 10 vLLM-Profile | Standard vLLM Runtime |
+| `vllm/vllm-openai:gemma4-cu130` | custom | Gemma-4-Modelle | Gemma 4 (eigener Container, NGC erkennt gemma4 nicht) |
+| `nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc11` | rc11 | 5 TRT-Profile | Standard TRT Runtime |
+| `nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc2` | rc2 | 1 Profil (Scout) | Gepinnt — rc7/rc11 blockiert für Scout MoE |
+
+### Retained Containers
+
+| Container | Reason |
+|-----------|--------|
+| `nvcr.io/nvidia/tensorrt-llm/release:1.2.0` | Official Release (12.03.26), Fallback |
+| `nvcr.io/nvidia/vllm:26.02-py3` | Vorerst behalten |
+| `nvcr.io/nvidia/sglang:26.03.post1-py3` | Gepullt, nicht getestet |
 
 ### NGC Container Registry
 
-| Runtime | NGC Catalog URL | Current (2026-04-16) |
-|---------|----------------|---------------------|
-| vLLM | https://catalog.ngc.nvidia.com/orgs/nvidia/containers/vllm/tags | `26.03.post1-py3` |
-| TRT-LLM | https://catalog.ngc.nvidia.com/orgs/nvidia/teams/tensorrt-llm/containers/release/tags | `1.3.0rc11` |
-| SGLang | https://catalog.ngc.nvidia.com/orgs/nvidia/containers/sglang | `26.03.post1-py3` |
+| Runtime | NGC Catalog URL |
+|---------|----------------|
+| vLLM | https://catalog.ngc.nvidia.com/orgs/nvidia/containers/vllm/tags |
+| TRT-LLM | https://catalog.ngc.nvidia.com/orgs/nvidia/teams/tensorrt-llm/containers/release/tags |
+| SGLang | https://catalog.ngc.nvidia.com/orgs/nvidia/containers/sglang |
 
-### Pull Containers
+### Pull Commands
 
 ```bash
 source ~/.config/gepetto/secrets.env
 
-# NGC Login (one-time, requires NGC Account + API Key)
-# Account: https://ngc.nvidia.com/signup
-# API Key: https://ngc.nvidia.com/setup/api-key
+# NGC Login (one-time)
 docker login nvcr.io
 # Username: $oauthtoken
 # Password: <NGC API Key>
 
-# Pull containers
+# Standard containers
 docker pull nvcr.io/nvidia/vllm:26.03.post1-py3
 docker pull nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc11
 docker pull nvcr.io/nvidia/sglang:26.03.post1-py3
+
+# Gemma 4 (separater Container, nicht NGC)
+docker pull vllm/vllm-openai:gemma4-cu130
 ```
-
-### Verify Containers
-
-```bash
-docker images | grep -E "vllm|tensorrt-llm|sglang" | sort
-```
-
-### Cleanup Old Containers (ONLY after validation!)
-
-```bash
-# Example — only after new containers are verified:
-docker rmi nvcr.io/nvidia/vllm:26.01-py3
-docker rmi nvcr.io/nvidia/tensorrt-llm/release:1.2.0
-```
-
-**⚠️ Caution:** Keep old containers until new ones are validated. TRT updates have caused regressions before (Llama-4-Scout broke on rc7, was pinned to rc2).
 
 ---
 
 ## 5. NVIDIA Playbooks
 
-Officially curated guides + configurations from NVIDIA for DGX Spark. Contain model support matrices, start commands, known issues.
+| Source | URL |
+|--------|-----|
+| GitHub Repo | https://github.com/NVIDIA/dgx-spark-playbooks |
+| vLLM Playbook | https://build.nvidia.com/spark/vllm |
+| TRT-LLM Playbook | https://build.nvidia.com/spark/trt-llm |
+| SGLang Playbook | https://build.nvidia.com/spark/sglang |
 
-### Sources
-
-| Source | URL | Purpose |
-|--------|-----|---------|
-| GitHub Repo | https://github.com/NVIDIA/dgx-spark-playbooks | Source of Truth |
-| vLLM Playbook (Web) | https://build.nvidia.com/spark/vllm | Model Support Matrix |
-| TRT-LLM Playbook (Web) | https://build.nvidia.com/spark/trt-llm | Model Support Matrix |
-| SGLang Playbook (Web) | https://build.nvidia.com/spark/sglang | Model Support Matrix |
-
-### Update Playbooks
+Local copies: `~/dgx-spark-playbooks/` (Spark), `D:\Lab\workspace\Spark Playbooks\` (Windows, gitignored)
 
 ```bash
-cd ~/dgx-spark-playbooks
-git remote -v                    # verify origin
-git pull origin main             # update
-
-# If not a git repo or heavily outdated:
-mv ~/dgx-spark-playbooks ~/dgx-spark-playbooks.old
-git clone https://github.com/NVIDIA/dgx-spark-playbooks ~/dgx-spark-playbooks
-```
-
-### Local Path
-
-```
-~/dgx-spark-playbooks/nvidia/
-├── vllm/              ← vLLM Playbook
-├── trt-llm/           ← TRT-LLM Playbook + Assets
-├── sglang/            ← SGLang Playbook
-├── ollama/            ← Ollama Playbook
-├── nvfp4-quantization/← Custom NVFP4 Quantization
-└── ... (35 playbooks total)
+cd ~/dgx-spark-playbooks && git pull origin main
 ```
 
 ---
 
 ## 6. Downloading Models
 
-### Prerequisites
-
 ```bash
 source ~/gepetto-spark/venv/bin/activate
 source ~/.config/gepetto/secrets.env
-```
 
-### HuggingFace Models (for vLLM / TRT-LLM / SGLang)
-
-**CLI:** `hf` (not `huggingface-cli`!)
-**Cache path:** ALWAYS prefix with `HF_HOME=~/trtllm/hf-cache`!
-
-```bash
+# Download
 HF_HOME=~/trtllm/hf-cache hf download nvidia/Qwen3-32B-NVFP4
-```
 
-**Resume:** If download is interrupted, run the same command again.
-**Check cache:**
-
-```bash
+# Check cache
 ls -1d ~/trtllm/hf-cache/hub/models--* | while read d; do
   basename "$d" | sed 's/^models--//; s/--/\//g'
 done
 ```
 
-### NVFP4 vs FP4 Naming
+**NVFP4 vs FP4:** NVIDIA renamed FP4→NVFP4. Identical checkpoints, new branding. Use NVFP4 for new downloads. Separate HF repos — old FP4 directories can be removed after validation.
 
-NVIDIA renamed FP4 handles to NVFP4. Identical checkpoints, new branding. FP4 is de-facto deprecated. Use NVFP4 handles for new downloads.
-
-On HuggingFace these are **separate repos** — both `nvidia/Qwen3-32B-FP4` and `nvidia/Qwen3-32B-NVFP4` exist as duplicates in cache. Old FP4 directories can be removed after validation.
-
-### Ollama Models
-
-```bash
-# Ollama must be running
-ollama pull <model>:<tag>
-ollama list
-```
-
-### Download in Container (fallback)
-
-If `hf` CLI has issues:
-
-```bash
-source ~/.config/gepetto/secrets.env
-docker run --rm -it \
-  -e HF_TOKEN=${HF_TOKEN} \
-  -v ~/trtllm/hf-cache:/root/.cache/huggingface \
-  nvcr.io/nvidia/vllm:26.03.post1-py3 \
-  huggingface-cli download nvidia/Qwen3-32B-NVFP4
-```
+**Phi-4-reasoning-plus:** FP4 variant is **TRT-only**. vLLM requires FP8 or NVFP4. NVIDIA Playbook bestätigt.
 
 ---
 
-## 7. Model Inventory (2026-04-16)
+## 7. Model Inventory
 
 ### HF Cache (`~/trtllm/hf-cache/hub/`) — 34 models
 
@@ -267,7 +214,16 @@ docker run --rm -it \
 | Qwen/Qwen3-VL-Reranker-2B | Base |
 | Qwen/Qwen3-VL-Reranker-8B | Base |
 
-### Ollama Models — TODO (run `ollama list` after starting Ollama)
+### Ollama Models
+
+| Model | Size | Note |
+|-------|------|------|
+| qwen2.5:32b | 20 GB | ✅ Chat |
+| qwen2.5:72b-instruct | 47 GB | ✅ Chat |
+| deepseek-r1:32b | 20 GB | ✅ Reasoning |
+| deepseek-r1:70b | 43 GB | ✅ Reasoning |
+| qwen3-coder:30b | 19 GB | ✅ Code |
+| deepseek-coder-v2:16b | 9 GB | ✅ Code |
 
 ---
 
@@ -282,9 +238,7 @@ docker run --rm -it \
 | SGLang | 8003 | Docker, `--network host` |
 | Ollama | 11434 | System service |
 
-**Spark uses `--network host`** (no port mapping like ProArt). Container port = host port.
-
-### vLLM (manual, foreground)
+### vLLM — Standard (Qwen3-32B)
 
 ```bash
 source ~/.config/gepetto/secrets.env
@@ -308,9 +262,30 @@ docker run --rm -it \
     --tool-call-parser hermes
 ```
 
-Uses `--rm -it` for live output. `Ctrl+C` to stop, container auto-removes.
+### vLLM — Gemma 4 (eigener Container)
 
-### TRT-LLM (manual, foreground)
+```bash
+source ~/.config/gepetto/secrets.env
+
+docker run --rm -it \
+  --gpus all --ipc=host \
+  --ulimit memlock=-1 --ulimit stack=67108864 \
+  --network host \
+  -e HF_TOKEN=${HF_TOKEN} \
+  -v ~/trtllm/hf-cache:/root/.cache/huggingface \
+  vllm/vllm-openai:gemma4-cu130 \
+  --model nvidia/Gemma-4-31B-IT-NVFP4 \
+  --port 8001 \
+  --gpu-memory-utilization 0.85 \
+  --max-model-len 32768 \
+  --trust-remote-code \
+  --enable-auto-tool-choice \
+  --tool-call-parser gemma4
+```
+
+**Hinweis:** Anderer Entrypoint als NGC-Container — kein `vllm serve`, direkt `--model` als Argument.
+
+### TRT-LLM (Qwen3-32B)
 
 ```bash
 source ~/.config/gepetto/secrets.env
@@ -333,6 +308,7 @@ cuda_graph_config:
 disable_overlap_scheduler: true
 EOF
     trtllm-serve serve nvidia/Qwen3-32B-NVFP4 \
+      --host 0.0.0.0 \
       --port 8002 \
       --max_batch_size 64 \
       --max_seq_len 32768 \
@@ -341,50 +317,22 @@ EOF
   '
 ```
 
-### SGLang (manual, foreground)
-
-```bash
-source ~/.config/gepetto/secrets.env
-
-docker run --rm -it \
-  --gpus all --ipc=host \
-  --ulimit memlock=-1 --ulimit stack=67108864 \
-  --network host \
-  -e HF_TOKEN=${HF_TOKEN} \
-  -v ~/trtllm/hf-cache:/root/.cache/huggingface \
-  nvcr.io/nvidia/sglang:26.03.post1-py3 \
-  python -m sglang.launch_server \
-    --model-path nvidia/Qwen3-32B-NVFP4 \
-    --host 0.0.0.0 --port 8003 \
-    --mem-fraction-static 0.85
-```
-
 ### Ollama
 
 ```bash
-# Start service
 sudo systemctl start ollama
-
-# Or manually
-ollama serve
-
-# Run a model
 ollama run qwen2.5:32b "Hello"
-
-# API access
 curl http://localhost:11434/v1/models
 ```
 
 ### Health Checks
 
 ```bash
-# Local (on Spark)
 curl http://localhost:8001/v1/models       # vLLM
 curl http://localhost:8002/v1/models       # TRT-LLM
-curl http://localhost:8003/v1/models       # SGLang
 curl http://localhost:11434/api/tags       # Ollama
 
-# From Windows (over network)
+# From Windows
 curl http://192.168.50.151:8001/v1/models
 ```
 
@@ -392,84 +340,71 @@ curl http://192.168.50.151:8001/v1/models
 
 ## 9. Gepetto Profile Scripts
 
-### Locations
-
 | Path | Purpose |
 |------|---------|
 | `~/gepetto-spark/profiles/` | Source (Git) |
 | `/opt/gepetto/profiles/` | Installed (executed by Agent) |
 
-### Install (after changes)
-
 ```bash
+# Install after changes
 cd ~/gepetto-spark
 ./profiles/install_profiles.sh
 ```
 
-### Agent Specs (generated from S0 Registry)
+Agent Specs regenerieren (von Windows):
 
 ```powershell
-# On Windows
 $env:PYTHONPATH = "D:\Lab"
 .\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.admin generate-specs --output D:\Lab\Spark\agent\specs\
 ```
 
-Deploy to Spark:
-
-```bash
-cd ~/gepetto-spark
-git stash && git pull origin main && git stash pop
-sudo systemctl restart spark-agent
-```
-
 ---
 
-## 10. Assessment Results (2026-04-16)
+## 10. Assessment Results
 
-### vLLM 26.03.post1 + Qwen3-32B-NVFP4
+### vLLM + Qwen3-32B-NVFP4 (hermes) — **recommended**
 
 | Metrik | Wert |
 |--------|------|
-| Score | 14/14 |
-| FC | 3/3 (hermes Parser) |
-| Verdict | **recommended** |
+| Score | **14/14** |
+| FC | 3/3 |
 | TTFT | 272ms |
 | Decode | 11.0 tok/s |
-| Kontext-Stress | ✅ |
 
-### TRT rc11 + Qwen3-32B-NVFP4
-
-| Metrik | Wert |
-|--------|------|
-| Score | 10/11 (FC skipped) |
-| Verdict | **conditional** (Chat/Reasoning only) |
-| TTFT | 299ms |
-| Decode | 8.3 tok/s |
-| RES-3 | ❌ (max_num_tokens=8192 zu restriktiv) |
-| Host-Binding | `--host 0.0.0.0` Pflicht |
-
-### TRT rc11 + Llama-4-Scout-FP4
-
-| Metrik | Wert |
-|--------|------|
-| Verdict | **blocked** |
-| Problem | Hängt bei "Loading weights concurrently: 54%" |
-| Ursache | MoE/SM121-Inkompatibilität, nicht vollständig gefixt in rc11 |
-| Workaround | vLLM statt TRT für Scout |
-
-### vLLM 26.03.post1 + Llama-4-Scout-FP4
+### vLLM + Gemma-4-31B-IT-NVFP4 (gemma4) — **conditional**
 
 | Metrik | Wert |
 |--------|------|
 | Score | 13/14 |
-| FC | 2/3 (pythonic Parser, FC-2 Multi-Step fail) |
-| Verdict | **conditional** |
+| FC | 2/3 (FC-4 fail: Halluzination) |
+| TTFT | 338ms |
+| Decode | 7.0 tok/s |
+| Container | `vllm/vllm-openai:gemma4-cu130` (nicht NGC) |
+
+### vLLM + Llama-4-Scout-FP4 (pythonic) — **conditional**
+
+| Metrik | Wert |
+|--------|------|
+| Score | 13/14 |
+| FC | 2/3 (FC-2 Multi-Step fail) |
 | TTFT | 264ms |
 | Decode | 19.0 tok/s |
-| Kontext-Stress | ✅ |
-| Voraussetzung | Chat-Template manuell mounten (nicht im Container) |
+| Voraussetzung | Manuelles Chat-Template (`~/tool_chat_template_llama4_pythonic.jinja`) |
 
-**Evaluation Summaries:** `Gepetto/Epoptis/assessment/summaries/` (4 Spark Summaries)
+### TRT rc11 + Qwen3-32B-NVFP4 — **conditional**
+
+| Metrik | Wert |
+|--------|------|
+| Score | 10/11 (FC skipped) |
+| TTFT | 299ms |
+| Decode | 8.3 tok/s |
+| Note | Kein FC-Support. `--host 0.0.0.0` Pflicht. |
+
+### TRT + Llama-4-Scout-FP4 — **blocked**
+
+Hängt bei 54% Weight-Loading auf rc11. Gepinnt auf rc2. vLLM als Alternative verwenden.
+
+**Summaries:** `Gepetto/Epoptis/assessment/summaries/` (5 Spark Summaries)
 
 ---
 
@@ -477,13 +412,18 @@ sudo systemctl restart spark-agent
 
 | Issue | Detail | Workaround |
 |-------|--------|------------|
-| Phi-4-reasoning-plus on vLLM | Garbage output, KV-cache fp8 scaling factors missing | Use TRT instead of vLLM |
-| Llama-4-Scout MoE on TRT | Deadlock on rc7, hangs at 54% weight loading on rc11 | vLLM statt TRT für Scout. rc2 bleibt gepinnt für TRT. |
-| `~/.cache/huggingface/` permission | Owner: root | Always prefix `HF_HOME=~/trtllm/hf-cache` |
-| nvidia-smi memory | Shows "Not Supported" (UMA) | Expected. GPU util and processes work fine. |
-| FP4 → NVFP4 duplicates | Separate HF repos, identical checkpoints | Remove old FP4 directories after validation |
-| Ollama + Gemma 4 | Segfault on GB10 (Ollama 0.20.0) | Use vLLM only for Gemma 4 |
-| GPT-OSS Tiktoken | `KeyError: 'o200k_base'` without mount | `-v ~/trtllm/tiktoken-cache:/tmp/tiktoken` + `-e TIKTOKEN_ENCODINGS_BASE=/tmp/tiktoken` |
+| Gemma 4 auf NGC vLLM | `gemma4` Architektur nicht erkannt (transformers zu alt) | Eigenen Container verwenden: `vllm/vllm-openai:gemma4-cu130` |
+| Phi-4-reasoning-plus FP4 auf vLLM | FP4 ist TRT-only. Garbage/Hänger auf vLLM. | NVFP4 oder FP8 für vLLM verwenden (Playbook bestätigt) |
+| Phi-4-reasoning-plus Timeout | 17+ Min Reasoning für einfache Fragen (vLLM + TRT) | `max_tokens` begrenzen (1024–2048). Details in BL-019. |
+| GPT-OSS `reasoning` Feld | Warmup erkennt `reasoning` nicht (nur `reasoning_content`) | Gefixt in `_health.py` (Chat 4) |
+| GPT-OSS-120B Context | Agent Spec erlaubt max 16384, UI-Slider sendet 32768 | Slider manuell setzen. Details in BL-025. |
+| Llama-4-Scout MoE auf TRT | rc7 Deadlock, rc11 hängt bei 54% Weight-Loading | rc2 gepinnt für Scout TRT. vLLM als Alternative. |
+| Ollama Host-Binding | Upgrades setzen auf 127.0.0.1 zurück | systemd Override: `OLLAMA_HOST=0.0.0.0` |
+| `~/.cache/huggingface/` | Owner: root | `HF_HOME=~/trtllm/hf-cache` immer setzen |
+| nvidia-smi memory | "Not Supported" (UMA) | Erwartet. GPU util und processes funktionieren. |
+| GPT-OSS Tiktoken | `KeyError: 'o200k_base'` ohne Mount | `-v ~/trtllm/tiktoken-cache:/tmp/tiktoken` + `-e TIKTOKEN_ENCODINGS_BASE=/tmp/tiktoken` |
+| Ollama + Gemma 4 | Segfault auf GB10 (Ollama 0.20.0) | Nur vLLM für Gemma 4 |
+| FP4/NVFP4 Duplikate | Separate HF-Repos, identische Checkpoints | FP4-Directories nach Migration löschen |
 
 ---
 
@@ -491,16 +431,12 @@ sudo systemctl restart spark-agent
 
 | Resource | URL |
 |----------|-----|
-| NGC Container: vLLM | https://catalog.ngc.nvidia.com/orgs/nvidia/containers/vllm/tags |
-| NGC Container: TRT-LLM | https://catalog.ngc.nvidia.com/orgs/nvidia/teams/tensorrt-llm/containers/release/tags |
-| NGC Container: SGLang | https://catalog.ngc.nvidia.com/orgs/nvidia/containers/sglang |
+| NGC: vLLM | https://catalog.ngc.nvidia.com/orgs/nvidia/containers/vllm/tags |
+| NGC: TRT-LLM | https://catalog.ngc.nvidia.com/orgs/nvidia/teams/tensorrt-llm/containers/release/tags |
+| NGC: SGLang | https://catalog.ngc.nvidia.com/orgs/nvidia/containers/sglang |
 | Playbooks GitHub | https://github.com/NVIDIA/dgx-spark-playbooks |
-| vLLM Playbook (Web) | https://build.nvidia.com/spark/vllm |
-| TRT-LLM Playbook (Web) | https://build.nvidia.com/spark/trt-llm |
-| SGLang Playbook (Web) | https://build.nvidia.com/spark/sglang |
-| NVFP4 Quantization | https://build.nvidia.com/spark/nvfp4-quantization |
+| vLLM Playbook | https://build.nvidia.com/spark/vllm |
+| TRT-LLM Playbook | https://build.nvidia.com/spark/trt-llm |
 | NVFP4 Blog | https://developer.nvidia.com/blog/introducing-nvfp4-for-efficient-and-accurate-low-precision-inference/ |
 | DGX Spark User Guide | https://docs.nvidia.com/dgx/dgx-spark/ |
-| NGC Docs | https://docs.nvidia.com/dgx/dgx-spark/ngc.html |
-| TRT-LLM Release Notes | https://nvidia.github.io/TensorRT-LLM/release-notes.html |
 | Gemma 4 on Spark | https://developer.nvidia.com/blog/bringing-ai-closer-to-the-edge-and-on-device-with-gemma-4/ |
