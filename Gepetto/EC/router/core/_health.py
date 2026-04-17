@@ -241,18 +241,22 @@ async def warmup(
                     # Use 'is not None' instead of truthy check because
                     # "" is falsy in Python but means "model responded".
                     has_content = msg.get("content") is not None
-                    has_reasoning = msg.get("reasoning_content") is not None
+                    has_reasoning = (
+                        msg.get("reasoning_content") is not None
+                        or msg.get("reasoning") is not None
+                    )
                     if has_content or has_reasoning:
                         logger.info(
-                            "Warmup successful (content=%s, reasoning=%s)",
+                            "Warmup successful (content=%s, reasoning_content=%s, reasoning=%s)",
                             type(msg.get("content")).__name__,
                             type(msg.get("reasoning_content")).__name__,
+                            type(msg.get("reasoning")).__name__,
                         )
                         return True
                     logger.debug("Warmup response keys: %s", list(msg.keys()))
                     logger.debug(
-                        "Warmup message values: content=%r, reasoning=%r",
-                        msg.get("content"), msg.get("reasoning_content"),
+                        "Warmup message values: content=%r, reasoning_content=%r, reasoning=%r",
+                        msg.get("content"), msg.get("reasoning_content"), msg.get("reasoning"),
                     )
 
             logger.warning("Warmup failed: HTTP %d", response.status_code)

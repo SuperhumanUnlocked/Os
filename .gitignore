@@ -146,3 +146,5 @@ Knowledgebase/LIFM/Media/
 # ============================================
 # JSONL traces are local forensics, not versioned
 Gepetto/Epoptis/assessment/results/
+# Spark Playbooks (reference, not versioned)
+workspace/Spark Playbooks/
