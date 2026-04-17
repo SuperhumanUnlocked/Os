@@ -108,7 +108,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-018 | NVIDIA bugreport: Scout+rc7 MoE deadlock SM121 | SPARK | — | BUG | LOCAL | S | INSUFFICIENT | 2026-03-20 |
-| BL-019 | NVIDIA bugreport: Phi-4 vLLM fp8 scaling factors | SPARK | — | BUG | LOCAL | S | INSUFFICIENT | 2026-03-20 |
+| BL-019 | Phi-4-reasoning-plus: vLLM model handle + reasoning timeout | SPARK | — | BUG | LOCAL | M | INSUFFICIENT | 2026-04-17 |
 | BL-020 | Consolidate model caches (two cache dirs) | SPARK | — | OPS | LOCAL | S | INSUFFICIENT | 2026-03-24 |
 | BL-021 | Clean old containers (vLLM 26.01, TRT rc2) | SPARK | — | OPS | LOCAL | S | INSUFFICIENT | 2026-03-24 |
 | BL-039 | Automated LLM container update checks | SPARK | Agent | FEAT | LOCAL | M | IDEA | 2026-03-24 |
@@ -130,7 +130,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-006 | Git Service (Phase 2.9.5) | EC | — | NEW | CROSS | L | INSUFFICIENT | 2025-xx-xx |
 | BL-016 | Spark Wave 3: 14 new profiles | SPARK | Agent | OPS | LOCAL | L | INSUFFICIENT | 2026-03-20 |
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
-| BL-032 | S0 LLM database expansion (capabilities, parser, weaknesses) | EC | S0 | FEAT | CROSS | M | IDEA | 2026-03-24 |
+| BL-032 | S0 LLM database expansion + Admin CLI + Sync | EC | S0 | FEAT | CROSS | M | INSUFFICIENT | 2026-04-17 |
 | BL-042 | ChatGPT as client via MCP or HTTP | EC | S1 | FEAT | CROSS | M | IDEA | 2026-03-24 |
 
 ### Cluster G — Research & Spikes
@@ -197,11 +197,22 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-019 — NVIDIA bugreport: Phi-4 vLLM fp8 scaling
+### BL-019 — Phi-4-reasoning-plus: vLLM model handle + reasoning timeout
 
-**Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-20
+**Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-04-17
 
-- **External dependency.** Bugreport status unknown.
+- **Original Issue:** fp8 kv-cache produces garbage on vLLM. **Resolved:** Root cause was wrong model variant — `nvidia/Phi-4-reasoning-plus-FP4` is TRT-only, nicht für vLLM. NVIDIA Playbook hatte den Handle selbst falsch dokumentiert (Forum-Korrektur bestätigt). vLLM-Profil auf `nvidia/Phi-4-reasoning-plus-NVFP4` umgestellt.
+- **Verbleibendes Problem:** Phi-4-reasoning-plus denkt exzessiv lang (17+ Minuten für einfache Chat-Anfragen). S2 Router Upstream-Timeout (504) bevor Antwort kommt. Betrifft sowohl vLLM (NVFP4) als auch TRT (FP4).
+- **Root Cause:** Phi-4-reasoning-plus erzeugt ~50% mehr Tokens als Phi-4-reasoning (laut Microsoft). Ohne `max_tokens`-Begrenzung und ohne `</think>`-Handling auf Client-Seite sind die Reasoning-Ketten praktisch endlos.
+- **Empfohlene Maßnahmen (aus Research):**
+  - `max_tokens` auf 1024–2048 begrenzen
+  - Kein `--reasoning-parser` verwenden (kein Phi-4-Parser in vLLM vorhanden)
+  - `<think>` als normalen Text behandeln, clientseitig trennen
+  - Optional: Stop-Sequence `</think>` setzen
+  - System-Prompt mit klarer Thought/Solution-Trennung (Microsoft-Muster)
+- **Betroffene Profile:** `vllm-phi4-fp4` (jetzt NVFP4), `trt-phi4-fp4`
+- **Verdict:** conditional (excessive reasoning time, requires max_tokens limits)
+- **Why INSUFFICIENT:** Fix erfordert Änderungen an S2 Router (Timeout-Erhöhung oder Streaming), Worker-System-Prompt, und ggf. UI (Think-Block-Darstellung). Konzeptentscheidung nötig.
 
 ---
 
@@ -266,12 +277,23 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 ---
 
 
-### BL-032 — S0 LLM database expansion (capabilities, parser, weaknesses)
+### BL-032 — S0 LLM database expansion + Admin CLI + Sync
 
-**Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
+**Type:** `FEAT` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-04-17
 
-- **Goal:** Expand S0 `models` table. Data source: Spark Agent can feed VRAM usage, config data, runtime versions.
-- **Why IDEA:** No schema defined. Population strategy undefined.
+- **Goal:** S0 als echte Single Source of Truth für Modell-Metadaten, mit vollständiger Admin CLI und Sync-Logik.
+- **Konkrete Defizite (aus Chat 4 Housekeeping gefunden):**
+  - **Admin CLI fehlt `update` und `delete`:** Kein CLI-Befehl zum Ändern bestehender Einträge. Container-Version-Updates, Model-Handle-Umbenennungen etc. erfordern direkte SQL-Manipulation. Braucht: `admin update-instance`, `admin update-model`, `admin delete-instance`.
+  - **Kein Sync zwischen Profil-Scripts und S0:** Profile-Scripts und S0 werden separat gepflegt. Container-Upgrade in Scripts erfordert manuelles S0-Update. Kein Mechanismus erkennt Drift.
+  - **UI zeigt inkonsistente Modellnamen:** Runtime-Starter liest aus S0, Chat-Fenster liest aus LLM-API-Response (`model`-Feld). Unterschiedliche Quellen → unterschiedliche Anzeige nach Handle-Änderung.
+  - **`allowed_values` nicht in S0:** Agent Specs definieren erlaubte Parameter-Bereiche, S0 kennt nur `max_seq_len` als Einzelwert. UI kann nicht gegen erlaubte Werte validieren (→ BL-025).
+  - **Model-Handle-Änderungen brechen FK:** `model_id` ist PK in `models` und FK in `runtime_instances`. Umbenennung (FP4→NVFP4) erfordert neuen Model-Eintrag + Instance-Umhängung statt einfachem Update.
+- **Mögliche Lösungsrichtungen:**
+  - Admin CLI erweitern (S, kurzfristig)
+  - `admin sync-profiles` Befehl der Scripts parsed und S0 abgleicht (M)
+  - S0 Schema erweitern: `allowed_context_values`, `container_type`, `fc_parser` (M, → BL-025)
+- **Verwandt mit:** BL-025 (max context check), Phase 4.1.3 (S0 Multi-Device)
+- **Why INSUFFICIENT:** Umfang unklar. Admin CLI Extension ist S, Sync-Logik ist M, Schema-Erweiterung ist M-L. Muss geschnitten werden.
 
 ---
 
