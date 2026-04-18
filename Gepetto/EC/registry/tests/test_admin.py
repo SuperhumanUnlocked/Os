@@ -34,9 +34,21 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.EC.registry.admin import _format_list, _format_show, main
+from Gepetto.EC.registry.admin import (
+    SyncResult,
+    SyncStatus,
+    _apply_sync_results,
+    _compute_sync_results,
+    _exit_code_for_results,
+    _format_list,
+    _format_show,
+    _resolve_script_dir,
+    _scraped_diff,
+    main,
+)
 from Gepetto.EC.registry.models import Device, Profile, RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.sync_parser import ProfileMetadata
 
 
 # =====================================================================
@@ -361,3 +373,710 @@ class TestMainCLI:
 
         captured = capsys.readouterr()
         assert "Profile not found" in captured.out
+
+
+# =====================================================================
+# sync-profiles — helpers (BL-032 AP-b3)
+# =====================================================================
+
+
+@pytest.fixture
+def script_dir(tmp_path):
+    """Empty profiles directory.
+
+    Parent name MUST be 'profiles' so is_profile_script() recognizes
+    *_start.sh files inside as profile scripts (per spec §1.1).
+    """
+    d = tmp_path / "profiles"
+    d.mkdir()
+    return d
+
+
+def _write_script(
+    target_dir: Path,
+    name: str,
+    *,
+    profile_alias: str = "local2.vllm.qwen332b",
+    device_id: str = "local2",
+    model_alias: str = "qwen332b",
+    model_handle: str = "nvidia/Qwen3-32B-NVFP4",
+    runtime: str = "vllm",
+    container_image: str = "nvcr.io/nvidia/vllm:26.03.post1-py3",
+    port: int = 8001,
+    body_model: str | None = None,
+    body_port: int | None = None,
+    skip_block: bool = False,
+    raw_block: str | None = None,
+    body: str | None = None,
+) -> Path:
+    """Write a mock profile script.
+
+    Body MODEL=/PORT= default to header values (consistent script).
+    Override body_model/body_port to create header/body mismatch fixtures.
+    Use raw_block for malformed YAML / missing fields.
+    """
+    body_m = body_model if body_model is not None else model_handle
+    body_p = body_port if body_port is not None else port
+
+    if raw_block is not None:
+        block_text = raw_block
+    elif skip_block:
+        block_text = ""
+    else:
+        block_text = (
+            "# ┌─ GEPETTO PROFILE METADATA ─\n"
+            f"# profile_alias: {profile_alias}\n"
+            f"# device_id: {device_id}\n"
+            f"# model_alias: {model_alias}\n"
+            f"# model_handle: {model_handle}\n"
+            f"# runtime: {runtime}\n"
+            f"# container_image: {container_image}\n"
+            f"# port: {port}\n"
+            "# └──\n"
+        )
+
+    if body is None:
+        body_text = (
+            f'MODEL="{body_m}"\n'
+            f'PORT={body_p}\n'
+        )
+    else:
+        body_text = body
+
+    path = target_dir / name
+    path.write_text(
+        f"#!/bin/bash\n{block_text}\n{body_text}",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _make_meta(**overrides) -> ProfileMetadata:
+    """Build a ProfileMetadata with sane defaults; override per-test."""
+    defaults = dict(
+        profile_alias="local2.vllm.qwen332b",
+        device_id="local2",
+        model_alias="qwen332b",
+        model_handle="nvidia/Qwen3-32B-NVFP4",
+        runtime="vllm",
+        container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+        port=8001,
+    )
+    defaults.update(overrides)
+    return ProfileMetadata(**defaults)
+
+
+# =====================================================================
+# C. Pure utilities (_scraped_diff, _exit_code_for_results,
+#    _resolve_script_dir)
+# =====================================================================
+
+
+class TestScrapedDiff:
+
+    def test_no_diff_returns_empty(self, store):
+        _seed_device(store)
+        pid = _seed_profile(
+            store,
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8001,
+        )
+        prof = store.get_profile_by_id(pid)
+        assert _scraped_diff(_make_meta(), prof) == {}
+
+    def test_container_image_drift(self, store):
+        _seed_device(store)
+        pid = _seed_profile(
+            store,
+            container_image="nvcr.io/nvidia/vllm:26.02-py3",
+            port=8001,
+        )
+        prof = store.get_profile_by_id(pid)
+        diff = _scraped_diff(
+            _make_meta(container_image="nvcr.io/nvidia/vllm:26.03.post1-py3"),
+            prof,
+        )
+        assert diff == {
+            "container_image": (
+                "nvcr.io/nvidia/vllm:26.02-py3",
+                "nvcr.io/nvidia/vllm:26.03.post1-py3",
+            )
+        }
+
+
+class TestExitCode:
+
+    def test_dry_run_no_fail_is_zero(self):
+        results = [
+            SyncResult(SyncStatus.UPDATED, "a.b.c", "x.sh", "drift"),
+            SyncResult(SyncStatus.NEW, "a.b.d", "y.sh", "new"),
+            SyncResult(SyncStatus.UNCHANGED, "a.b.e", "z.sh", "-"),
+        ]
+        assert _exit_code_for_results(results, verify_mode=False) == 0
+
+    def test_dry_run_with_fail_is_one(self):
+        results = [
+            SyncResult(SyncStatus.UNCHANGED, "a.b.c", "x.sh", "-"),
+            SyncResult(
+                SyncStatus.FAIL, None, "broken.sh", "yaml",
+                error_code="yaml_parse_error",
+            ),
+        ]
+        assert _exit_code_for_results(results, verify_mode=False) == 1
+
+    def test_verify_mode_unchanged_only_is_zero(self):
+        results = [SyncResult(SyncStatus.UNCHANGED, "a.b.c", "x.sh", "-")]
+        assert _exit_code_for_results(results, verify_mode=True) == 0
+
+    def test_verify_mode_any_drift_is_one(self):
+        results = [
+            SyncResult(SyncStatus.UNCHANGED, "a.b.c", "x.sh", "-"),
+            SyncResult(SyncStatus.UPDATED, "a.b.d", "y.sh", "drift"),
+        ]
+        assert _exit_code_for_results(results, verify_mode=True) == 1
+
+
+class TestResolveScriptDir:
+
+    def test_override_takes_precedence(self, tmp_path):
+        """Override returns the override path even for known device_id."""
+        d = tmp_path / "custom"
+        d.mkdir()
+        assert _resolve_script_dir("local2", override=d) == d
+
+    def test_unknown_device_without_override_raises(self):
+        with pytest.raises(ValueError, match="No default script-dir"):
+            _resolve_script_dir("unknown_dev")
+
+    def test_nonexistent_path_raises(self, tmp_path):
+        bad = tmp_path / "does_not_exist"
+        with pytest.raises(FileNotFoundError):
+            _resolve_script_dir("local2", override=bad)
+
+
+# =====================================================================
+# A. _compute_sync_results — happy paths
+# =====================================================================
+
+
+class TestComputeSyncResults:
+
+    def test_all_unchanged(self, store, script_dir):
+        """Two scripts + matching DB profiles, scraped fields identical."""
+        _seed_device(store)
+        _write_script(
+            script_dir, "vllm_qwen32b_start.sh",
+            profile_alias="local2.vllm.qwen332b",
+            model_alias="qwen332b",
+            model_handle="nvidia/Qwen3-32B-NVFP4",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8001,
+        )
+        _seed_profile(
+            store,
+            profile_alias="local2.vllm.qwen332b",
+            model_alias="qwen332b",
+            model_handle="nvidia/Qwen3-32B-NVFP4",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8001,
+        )
+        _write_script(
+            script_dir, "vllm_qwen14b_start.sh",
+            profile_alias="local2.vllm.qwen314b",
+            model_alias="qwen314b",
+            model_handle="Qwen/Qwen3-14B",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8002,
+        )
+        _seed_profile(
+            store,
+            profile_alias="local2.vllm.qwen314b",
+            model_alias="qwen314b",
+            model_handle="Qwen/Qwen3-14B",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8002,
+        )
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert len(results) == 2
+        assert all(r.status == SyncStatus.UNCHANGED for r in results)
+
+    def test_updated_container_image_drift(self, store, script_dir):
+        _seed_device(store)
+        _write_script(
+            script_dir, "vllm_qwen32b_start.sh",
+            container_image="nvcr.io/nvidia/vllm:26.04-py3",
+            port=8001,
+        )
+        _seed_profile(
+            store,
+            profile_alias="local2.vllm.qwen332b",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8001,
+        )
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert len(results) == 1
+        assert results[0].status == SyncStatus.UPDATED
+        assert results[0].diff == {
+            "container_image": (
+                "nvcr.io/nvidia/vllm:26.03.post1-py3",
+                "nvcr.io/nvidia/vllm:26.04-py3",
+            )
+        }
+
+    def test_updated_port_drift(self, store, script_dir):
+        _seed_device(store)
+        _write_script(script_dir, "vllm_qwen32b_start.sh", port=8005)
+        _seed_profile(
+            store,
+            profile_alias="local2.vllm.qwen332b",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8001,
+        )
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert len(results) == 1
+        assert results[0].status == SyncStatus.UPDATED
+        assert "port" in results[0].diff
+        assert results[0].diff["port"] == (8001, 8005)
+
+    def test_updated_multiple_fields(self, store, script_dir):
+        _seed_device(store)
+        _write_script(
+            script_dir, "vllm_qwen32b_start.sh",
+            container_image="nvcr.io/nvidia/vllm:26.04-py3",
+            port=8005,
+        )
+        _seed_profile(
+            store,
+            profile_alias="local2.vllm.qwen332b",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8001,
+        )
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert len(results) == 1
+        assert results[0].status == SyncStatus.UPDATED
+        assert set(results[0].diff.keys()) == {"container_image", "port"}
+
+    def test_new_script_without_db_profile(self, store, script_dir):
+        """NEW: script exists, no matching DB profile. MVP = report only."""
+        _seed_device(store)
+        _write_script(script_dir, "vllm_qwen32b_start.sh")
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert len(results) == 1
+        assert results[0].status == SyncStatus.NEW
+        assert results[0].profile_alias == "local2.vllm.qwen332b"
+        assert "admin add-profile" in results[0].detail
+
+    def test_db_only_profile_without_script(self, store, script_dir):
+        """DB_ONLY: profile in DB, no script in dir."""
+        _seed_device(store)
+        _seed_profile(
+            store,
+            profile_alias="local2.vllm.deprecated",
+            model_alias="deprecated",
+            model_handle="legacy/model",
+        )
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert len(results) == 1
+        assert results[0].status == SyncStatus.DB_ONLY
+        assert results[0].profile_alias == "local2.vllm.deprecated"
+        assert results[0].script_name is None
+
+    def test_ollama_db_excluded_from_db_only(self, store, script_dir):
+        """Ollama profiles must NOT appear as DB_ONLY (they have no scripts)."""
+        _seed_device(store)
+        _seed_profile(
+            store,
+            profile_alias="local2.ollama.qwen2532b",
+            model_alias="qwen2532b",
+            model_handle="qwen2.5:32b",
+            runtime="ollama",
+        )
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert results == []
+
+    def test_helper_script_silently_skipped(self, store, script_dir):
+        """install_*.sh and *_stop.sh are not profile scripts. Silent."""
+        _seed_device(store)
+        (script_dir / "install_profiles.sh").write_text("#!/bin/bash\necho hi\n")
+        (script_dir / "vllm_stop.sh").write_text("#!/bin/bash\necho stop\n")
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert results == []
+
+
+# =====================================================================
+# B. _compute_sync_results — failure paths
+# =====================================================================
+
+
+class TestComputeSyncResultsFailures:
+
+    def test_fail_yaml_parse_error(self, store, script_dir):
+        _seed_device(store)
+        bad_block = (
+            "# ┌─ GEPETTO PROFILE METADATA ─\n"
+            "# profile_alias: local2.vllm.broken\n"
+            "# bad_yaml: [unclosed\n"
+            "# └──\n"
+        )
+        _write_script(script_dir, "vllm_broken_start.sh", raw_block=bad_block)
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert len(results) == 1
+        assert results[0].status == SyncStatus.FAIL
+        assert results[0].error_code == "yaml_parse_error"
+
+    def test_fail_body_header_mismatch_port(self, store, script_dir):
+        """Header port=8001 but body PORT=8002 → FAIL per spec §7 #2."""
+        _seed_device(store)
+        _write_script(
+            script_dir, "vllm_qwen32b_start.sh",
+            port=8001,
+            body_port=8002,
+        )
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert len(results) == 1
+        assert results[0].status == SyncStatus.FAIL
+        assert results[0].error_code == "body_header_mismatch:port"
+
+    def test_fail_missing_field(self, store, script_dir):
+        _seed_device(store)
+        bad_block = (
+            "# ┌─ GEPETTO PROFILE METADATA ─\n"
+            "# profile_alias: local2.vllm.qwen332b\n"
+            "# device_id: local2\n"
+            "# model_alias: qwen332b\n"
+            "# model_handle: nvidia/Qwen3-32B-NVFP4\n"
+            "# runtime: vllm\n"
+            "# container_image: vllm:26.03\n"
+            "# └──\n"
+        )
+        _write_script(script_dir, "vllm_qwen32b_start.sh", raw_block=bad_block)
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert len(results) == 1
+        assert results[0].status == SyncStatus.FAIL
+        assert results[0].error_code == "missing_field:port"
+
+    def test_fail_device_id_mismatch(self, store, script_dir):
+        """Script declares device_id=local1 in a local2-scoped sync → FAIL."""
+        _seed_device(store)
+        _write_script(
+            script_dir, "vllm_qwen32b_start.sh",
+            profile_alias="local1.vllm.qwen332b",
+            device_id="local1",
+        )
+        results = _compute_sync_results(script_dir, "local2", store)
+        assert len(results) == 1
+        assert results[0].status == SyncStatus.FAIL
+        assert results[0].error_code == "device_id_mismatch"
+        assert "local1" in results[0].detail
+
+    def test_fail_missing_block_silent_in_dry_run_fails_in_verify(
+        self, store, script_dir,
+    ):
+        """*_start.sh without block: silent in dry-run, FAIL in verify-all."""
+        _seed_device(store)
+        _write_script(script_dir, "vllm_qwen32b_start.sh", skip_block=True)
+
+        results_dry = _compute_sync_results(
+            script_dir, "local2", store, verify_mode=False,
+        )
+        assert results_dry == []
+
+        results_verify = _compute_sync_results(
+            script_dir, "local2", store, verify_mode=True,
+        )
+        assert len(results_verify) == 1
+        assert results_verify[0].status == SyncStatus.FAIL
+        assert results_verify[0].error_code == "missing_profile_block"
+
+
+# =====================================================================
+# D. _apply_sync_results — write path
+# =====================================================================
+
+
+class TestApplySyncResults:
+
+    def test_apply_writes_only_updated(self, store):
+        """Only UPDATED rows trigger UPDATE; other statuses ignored."""
+        _seed_device(store)
+        pid_drift = _seed_profile(
+            store,
+            profile_alias="local2.vllm.drift",
+            model_alias="drift",
+            container_image="vllm:26.02-py3",
+            port=8001,
+        )
+        pid_stable = _seed_profile(
+            store,
+            profile_alias="local2.vllm.stable",
+            model_alias="stable",
+            container_image="vllm:26.03-py3",
+            port=8002,
+        )
+        results = [
+            SyncResult(
+                status=SyncStatus.UPDATED,
+                profile_alias="local2.vllm.drift",
+                script_name="vllm_drift_start.sh",
+                detail="container_image drift",
+                diff={"container_image": ("vllm:26.02-py3", "vllm:26.04-py3")},
+            ),
+            SyncResult(
+                status=SyncStatus.UNCHANGED,
+                profile_alias="local2.vllm.stable",
+                script_name="vllm_stable_start.sh",
+                detail="-",
+            ),
+            SyncResult(
+                status=SyncStatus.NEW,
+                profile_alias="local2.vllm.notexisting",
+                script_name="vllm_notexisting_start.sh",
+                detail="hint",
+            ),
+            SyncResult(
+                status=SyncStatus.FAIL,
+                profile_alias=None,
+                script_name="broken.sh",
+                detail="yaml",
+                error_code="yaml_parse_error",
+            ),
+        ]
+        summary = _apply_sync_results(store, results)
+
+        # Drift profile updated.
+        prof_drift = store.get_profile_by_id(pid_drift)
+        assert prof_drift.container_image == "vllm:26.04-py3"
+        # Stable profile not touched.
+        prof_stable = store.get_profile_by_id(pid_stable)
+        assert prof_stable.container_image == "vllm:26.03-py3"
+        # Summary correct.
+        assert summary["written"] == 1
+        assert summary["skipped_race"] == []
+        assert summary["errors"] == []
+
+    def test_apply_writes_diff_fields_only(self, store):
+        """Apply sets ONLY the fields in diff (+ last_synced_at).
+
+        Authored fields (display_name) and untouched scraped fields
+        (port, model_handle) must remain pristine.
+        """
+        _seed_device(store)
+        pid = _seed_profile(
+            store,
+            profile_alias="local2.vllm.qwen332b",
+            model_handle="nvidia/Qwen3-32B-NVFP4",
+            container_image="vllm:26.02-py3",
+            port=8001,
+            display_name="Curated Display Name",  # authored
+        )
+        result = SyncResult(
+            status=SyncStatus.UPDATED,
+            profile_alias="local2.vllm.qwen332b",
+            script_name="vllm_qwen32b_start.sh",
+            detail="container_image drift",
+            diff={"container_image": ("vllm:26.02-py3", "vllm:26.03-py3")},
+        )
+        _apply_sync_results(store, [result])
+        prof = store.get_profile_by_id(pid)
+        # Diff field updated.
+        assert prof.container_image == "vllm:26.03-py3"
+        # Untouched scraped fields preserved.
+        assert prof.port == 8001
+        assert prof.model_handle == "nvidia/Qwen3-32B-NVFP4"
+        # Authored field absolutely preserved.
+        assert prof.display_name == "Curated Display Name"
+
+    def test_apply_sets_last_synced_at(self, store):
+        """last_synced_at is set to a fresh UTC ISO timestamp."""
+        _seed_device(store)
+        pid = _seed_profile(
+            store,
+            profile_alias="local2.vllm.qwen332b",
+            container_image="vllm:26.02-py3",
+            last_synced_at=None,
+        )
+        assert store.get_profile_by_id(pid).last_synced_at is None
+
+        result = SyncResult(
+            status=SyncStatus.UPDATED,
+            profile_alias="local2.vllm.qwen332b",
+            script_name="vllm_qwen32b_start.sh",
+            detail="drift",
+            diff={"container_image": ("vllm:26.02-py3", "vllm:26.03-py3")},
+        )
+        before = datetime.now(timezone.utc)
+        _apply_sync_results(store, [result])
+        after = datetime.now(timezone.utc)
+
+        prof = store.get_profile_by_id(pid)
+        assert prof.last_synced_at is not None
+        ts = datetime.fromisoformat(prof.last_synced_at)
+        assert before <= ts <= after
+
+    def test_apply_skipped_race(self, store):
+        """Profile vanished between compute and apply → skipped_race."""
+        _seed_device(store)
+        # No profile seeded — result references a vanished one.
+        result = SyncResult(
+            status=SyncStatus.UPDATED,
+            profile_alias="local2.vllm.vanished",
+            script_name="vllm_vanished_start.sh",
+            detail="drift",
+            diff={"container_image": ("a", "b")},
+        )
+        summary = _apply_sync_results(store, [result])
+        assert summary["written"] == 0
+        assert summary["skipped_race"] == ["local2.vllm.vanished"]
+        assert summary["errors"] == []
+
+    def test_apply_returns_summary_dict_shape(self, store):
+        """Empty input still returns the expected three-key shape."""
+        summary = _apply_sync_results(store, [])
+        assert summary == {"written": 0, "skipped_race": [], "errors": []}
+
+
+# =====================================================================
+# E. main() CLI integration for sync-profiles
+# =====================================================================
+
+
+class TestSyncProfilesCLI:
+
+    def test_main_sync_profiles_device_dry_run_unchanged(
+        self, db_path, script_dir, capsys,
+    ):
+        """`--device` + matching script/DB → exit 0, output shows UNCHANGED."""
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        _seed_profile(
+            s,
+            profile_alias="local2.vllm.qwen332b",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8001,
+        )
+        s.close()
+        _write_script(script_dir, "vllm_qwen32b_start.sh")
+
+        rc = main([
+            "--db", str(db_path),
+            "sync-profiles",
+            "--device", "local2",
+            "--script-dir", str(script_dir),
+        ])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "UNCHANGED" in out
+        assert "Mode: dry-run" in out
+        assert "Exit code: 0" in out
+
+    def test_main_sync_profiles_device_apply_writes_drift(
+        self, db_path, script_dir, capsys,
+    ):
+        """`--device --apply` with drift → DB updated, output shows 'Wrote 1'."""
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        pid = _seed_profile(
+            s,
+            profile_alias="local2.vllm.qwen332b",
+            container_image="nvcr.io/nvidia/vllm:26.02-py3",  # OLD
+            port=8001,
+        )
+        s.close()
+        _write_script(
+            script_dir, "vllm_qwen32b_start.sh",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",  # NEW
+        )
+
+        rc = main([
+            "--db", str(db_path),
+            "sync-profiles",
+            "--device", "local2",
+            "--script-dir", str(script_dir),
+            "--apply",
+        ])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "Wrote 1" in out
+        assert "Mode: apply" in out
+
+        # Verify the DB was actually written.
+        s2 = RegistryStore(db_path)
+        prof = s2.get_profile_by_id(pid)
+        s2.close()
+        assert prof.container_image == "nvcr.io/nvidia/vllm:26.03.post1-py3"
+
+    def test_main_sync_profiles_verify_all_clean_exits_zero(
+        self, db_path, script_dir, monkeypatch, capsys,
+    ):
+        """`--verify-all` with no drift → exit 0; no Action items section."""
+        monkeypatch.setattr(
+            "Gepetto.EC.registry.admin._DEVICE_DEFAULT_SCRIPT_DIRS",
+            {"local2": script_dir},
+        )
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        s.close()
+
+        rc = main([
+            "--db", str(db_path),
+            "sync-profiles", "--verify-all",
+        ])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "Mode: verify-all" in out
+        # Action items section is suppressed in verify-all by design.
+        assert "Action items:" not in out
+
+    def test_main_sync_profiles_verify_all_drift_exits_one(
+        self, db_path, script_dir, monkeypatch, capsys,
+    ):
+        """`--verify-all` with script/DB drift → exit 1."""
+        monkeypatch.setattr(
+            "Gepetto.EC.registry.admin._DEVICE_DEFAULT_SCRIPT_DIRS",
+            {"local2": script_dir},
+        )
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        _seed_profile(
+            s,
+            profile_alias="local2.vllm.qwen332b",
+            container_image="nvcr.io/nvidia/vllm:26.02-py3",
+            port=8001,
+        )
+        s.close()
+        _write_script(
+            script_dir, "vllm_qwen32b_start.sh",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+        )
+
+        rc = main([
+            "--db", str(db_path),
+            "sync-profiles", "--verify-all",
+        ])
+        assert rc == 1
+        out = capsys.readouterr().out
+        assert "UPDATED" in out
+        assert "Mode: verify-all" in out
+
+    def test_main_sync_profiles_verify_all_rejects_apply(
+        self, db_path, capsys,
+    ):
+        """`--verify-all --apply` → exit 2 with error message on stderr."""
+        s = RegistryStore(db_path)
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "sync-profiles", "--verify-all", "--apply",
+        ])
+        assert rc == 2
+        captured = capsys.readouterr()
+        assert "exclusive" in captured.err.lower()
+        assert "--apply" in captured.err
+
+    def test_main_sync_profiles_no_scope_fails_argparse(self, db_path):
+        """`sync-profiles` without scope flag → argparse SystemExit(2)."""
+        s = RegistryStore(db_path)
+        s.close()
+        with pytest.raises(SystemExit) as exc_info:
+            main(["--db", str(db_path), "sync-profiles"])
+        assert exc_info.value.code == 2

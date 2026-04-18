@@ -41,14 +41,570 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sqlite3
 import sys
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
-from Gepetto.EC.registry.models import ProfileWithDevice, RuntimeInstance
+from Gepetto.EC.registry.models import Profile, ProfileWithDevice, RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore, _DEFAULT_DB_PATH
+from Gepetto.EC.registry.sync_parser import (
+    ProfileMetadata,
+    SyncError,
+    is_profile_script,
+    parse_profile_script,
+)
 
 logger = logging.getLogger(__name__)
+
+
+# =====================================================================
+# sync-profiles — constants (BL-032 AP-b3)
+# =====================================================================
+
+# Operator-friendly default mapping. --script-dir overrides per-call.
+# Add an entry here when a new device with profile-scripts comes online.
+_DEVICE_DEFAULT_SCRIPT_DIRS: dict[str, Path] = {
+    "local2": Path(r"D:\Lab\Spark\profiles"),
+}
+
+# Scraped fields whitelist — what sync-profiles extracts from script
+# headers and may write to the DB. MUST NOT include alias-segment fields
+# (device_id, model_alias, profile_alias): a mismatch there means
+# "different profile", not "drift to apply" — and is reported as FAIL.
+_SCRAPED_FIELDS: tuple[str, ...] = (
+    "model_handle",
+    "container_image",
+    "port",
+    "runtime",
+)
+
+# Runtimes managed via *_start.sh scripts. Ollama is excluded: always-on
+# system service, lifecycle via Agent2 + sync_ollama_instances. Including
+# it here would surface every Ollama profile as DB_ONLY each run.
+_SCRIPT_RUNTIMES: tuple[str, ...] = ("vllm", "trt")
+
+
+# =====================================================================
+# sync-profiles — data structures
+# =====================================================================
+
+
+class SyncStatus:
+    """String constants for sync result classification.
+
+    Not an Enum — kept as plain strings for stable serialization in
+    test assertions and CLI output. Values double as display labels.
+    """
+    UNCHANGED = "UNCHANGED"
+    UPDATED = "UPDATED"
+    NEW = "NEW"
+    DB_ONLY = "DB_ONLY"
+    FAIL = "FAIL"
+
+
+@dataclass(frozen=True)
+class SyncResult:
+    """One row in the sync report. Field semantics by status:
+
+      UNCHANGED:  script_name + profile_alias set; diff empty
+      UPDATED:    all set; diff non-empty {field: (db_value, script_value)}
+      NEW:        script_name + profile_alias set; detail is operator hint
+      DB_ONLY:    profile_alias set; script_name = None
+      FAIL:       script_name set; profile_alias may be None (parse failed
+                  before alias was extracted); error_code set per spec §10
+    """
+    status: str                                  # SyncStatus.*
+    profile_alias: Optional[str]
+    script_name: Optional[str]
+    detail: str
+    diff: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+    error_code: Optional[str] = None
+
+
+# =====================================================================
+# sync-profiles — pure utilities
+# =====================================================================
+
+
+def _now_iso() -> str:
+    """ISO-8601 UTC timestamp. Local helper to avoid private store import."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _resolve_script_dir(
+    device_id: str,
+    override: Optional[Path] = None,
+) -> Path:
+    """Resolve the script source directory for a device.
+
+    Priority: --script-dir override (explicit) > _DEVICE_DEFAULT_SCRIPT_DIRS map.
+
+    Raises:
+        ValueError: device_id has no default mapping AND no override given
+        FileNotFoundError: resolved path does not exist on disk
+    """
+    if override is not None:
+        path = override
+    else:
+        try:
+            path = _DEVICE_DEFAULT_SCRIPT_DIRS[device_id]
+        except KeyError:
+            raise ValueError(
+                f"No default script-dir for device {device_id!r}. "
+                f"Specify --script-dir <path>, or add an entry to "
+                f"_DEVICE_DEFAULT_SCRIPT_DIRS in admin.py. "
+                f"Known devices: {sorted(_DEVICE_DEFAULT_SCRIPT_DIRS)}"
+            )
+    if not path.is_dir():
+        raise FileNotFoundError(
+            f"Script directory does not exist: {path}"
+        )
+    return path
+
+
+def _scraped_diff(
+    meta: ProfileMetadata,
+    db: Profile,
+) -> dict[str, tuple[Any, Any]]:
+    """Compare scraped fields between parsed metadata and DB profile.
+
+    Returns dict[field_name, (db_value, script_value)] for differing fields.
+    Empty dict means UNCHANGED. Compares ONLY _SCRAPED_FIELDS — authored
+    fields (display_name, fc_parser, etc.) are operator-managed and never
+    enter the diff.
+    """
+    diff: dict[str, tuple[Any, Any]] = {}
+    pairs = (
+        ("model_handle",    meta.model_handle,    db.model_handle),
+        ("container_image", meta.container_image, db.container_image),
+        ("port",            meta.port,            db.port),
+        ("runtime",         meta.runtime,         db.runtime),
+    )
+    for field_name, script_val, db_val in pairs:
+        if script_val != db_val:
+            diff[field_name] = (db_val, script_val)
+    return diff
+
+
+def _exit_code_for_results(
+    results: list[SyncResult],
+    verify_mode: bool,
+) -> int:
+    """Compute exit code from sync results.
+
+    verify-all (CI/strict): any non-UNCHANGED row → 1
+    dry-run / apply (operator feedback): only FAIL → 1
+      (UPDATED/NEW/DB_ONLY are reportable findings, not failures)
+    """
+    if verify_mode:
+        return 0 if all(r.status == SyncStatus.UNCHANGED for r in results) else 1
+    return 1 if any(r.status == SyncStatus.FAIL for r in results) else 0
+
+
+# =====================================================================
+# sync-profiles — status sorting
+# =====================================================================
+
+# Sort priority: "what does the operator need to act on first?"
+# FAIL is most urgent (broken state), UNCHANGED is least (no work needed).
+_STATUS_PRIORITY: dict[str, int] = {
+    SyncStatus.FAIL:      0,
+    SyncStatus.UPDATED:   1,
+    SyncStatus.NEW:       2,
+    SyncStatus.DB_ONLY:   3,
+    SyncStatus.UNCHANGED: 4,
+}
+
+
+def _sort_key(r: SyncResult) -> tuple[int, str, str]:
+    """Stable sort: status priority first, then alias, then script_name.
+
+    None values for alias/script_name sort first within their bucket
+    (empty string ≤ any non-empty string).
+    """
+    return (
+        _STATUS_PRIORITY[r.status],
+        r.profile_alias or "",
+        r.script_name or "",
+    )
+
+
+# =====================================================================
+# sync-profiles — core computation
+# =====================================================================
+
+
+def _compute_sync_results(
+    script_dir: Path,
+    device_id: str,
+    store: RegistryStore,
+    verify_mode: bool = False,
+) -> list[SyncResult]:
+    """Compute the sync state for one device. Pure read-only.
+
+    Enumerates *.sh files in `script_dir`, parses profile-script metadata,
+    compares against DB profiles, and classifies each row by SyncStatus.
+    Does NOT write to the DB.
+
+    Args:
+        script_dir: Directory containing *_start.sh files for this device.
+                    Helper scripts (install_*.sh, *_stop.sh) are silently
+                    skipped per spec §1.1 whitelist.
+        device_id:  Device ID to scope DB lookup. Scripts whose header
+                    declares a different device_id are reported as FAIL.
+        store:      Open RegistryStore.
+        verify_mode: If True, *_start.sh files without a metadata block
+                     are reported as FAIL (spec §10 #1'). Otherwise they
+                     are silently skipped (spec §10 #1).
+
+    Returns:
+        list[SyncResult] sorted by (status priority, alias, script_name).
+    """
+    results: list[SyncResult] = []
+    parsed_aliases: set[str] = set()
+
+    # ---- Pass 1: scripts ----
+    for path in sorted(script_dir.glob("*.sh")):
+        if not is_profile_script(path):
+            # Helper script (install_*.sh, vllm_stop.sh, ...) — silent skip.
+            continue
+
+        # Parse — may raise SyncError for any spec §10 hard-fail condition.
+        try:
+            meta = parse_profile_script(path)
+        except SyncError as e:
+            results.append(SyncResult(
+                status=SyncStatus.FAIL,
+                profile_alias=None,
+                script_name=path.name,
+                detail=e.message,
+                error_code=e.code,
+            ))
+            continue
+
+        # No metadata block — spec §10 #1 (silent) vs #1' (FAIL in verify).
+        if meta is None:
+            if verify_mode:
+                results.append(SyncResult(
+                    status=SyncStatus.FAIL,
+                    profile_alias=None,
+                    script_name=path.name,
+                    detail="Profile script lacks GEPETTO PROFILE METADATA block",
+                    error_code="missing_profile_block",
+                ))
+            # else: silent skip per spec
+            continue
+
+        # Wrong-device script in this dir — operator misplacement.
+        if meta.device_id != device_id:
+            results.append(SyncResult(
+                status=SyncStatus.FAIL,
+                profile_alias=meta.profile_alias,
+                script_name=path.name,
+                detail=(
+                    f"Script declares device_id={meta.device_id!r}, "
+                    f"expected {device_id!r}"
+                ),
+                error_code="device_id_mismatch",
+            ))
+            continue
+
+        # Successful parse + correct device. Compare against DB.
+        parsed_aliases.add(meta.profile_alias)
+        db_profile = store.get_profile_by_alias(meta.profile_alias)
+
+        if db_profile is None:
+            results.append(SyncResult(
+                status=SyncStatus.NEW,
+                profile_alias=meta.profile_alias,
+                script_name=path.name,
+                detail=(
+                    f"Run: admin add-profile {meta.profile_alias} "
+                    f"--display-name '...' [authored fields]"
+                ),
+            ))
+            continue
+
+        diff = _scraped_diff(meta, db_profile)
+        if not diff:
+            results.append(SyncResult(
+                status=SyncStatus.UNCHANGED,
+                profile_alias=meta.profile_alias,
+                script_name=path.name,
+                detail="-",
+            ))
+        else:
+            summary = ", ".join(
+                f"{k}: {old!r}→{new!r}" for k, (old, new) in diff.items()
+            )
+            results.append(SyncResult(
+                status=SyncStatus.UPDATED,
+                profile_alias=meta.profile_alias,
+                script_name=path.name,
+                detail=summary,
+                diff=diff,
+            ))
+
+    # ---- Pass 2: DB_ONLY (DB profiles for this device with no script) ----
+    db_profiles = [
+        p for p in store.list_profiles_by_device(device_id)
+        if p.runtime in _SCRIPT_RUNTIMES   # Ollama excluded by design
+    ]
+    for p in db_profiles:
+        if p.profile_alias not in parsed_aliases:
+            results.append(SyncResult(
+                status=SyncStatus.DB_ONLY,
+                profile_alias=p.profile_alias,
+                script_name=None,
+                detail="No script found in source dir",
+            ))
+
+    return sorted(results, key=_sort_key)
+
+
+# =====================================================================
+# sync-profiles — apply (writes)
+# =====================================================================
+
+
+def _apply_sync_results(
+    store: RegistryStore,
+    results: list[SyncResult],
+) -> dict[str, Any]:
+    """Apply UPDATED results to the DB. Side-effecting.
+
+    Per-profile atomicity is delegated to `store.update_profile`, which
+    runs each UPDATE statement in its own implicit transaction with an
+    immediate commit. A sqlite error on one profile does not affect the
+    others.
+
+    Race handling: if a profile referenced by an UPDATED result no longer
+    exists (deleted between compute and apply), the alias is recorded in
+    `skipped_race` rather than silently dropped (per ChatGPT review).
+
+    Args:
+        store:   Open RegistryStore.
+        results: Output of _compute_sync_results. Only UPDATED rows are
+                 acted on; UNCHANGED/NEW/DB_ONLY/FAIL are ignored here.
+
+    Returns:
+        {
+          "written":      int,                  # successful UPDATEs
+          "skipped_race": list[str],            # aliases of vanished profiles
+          "errors":       list[tuple[str, str]] # (alias, sqlite_message)
+        }
+    """
+    now = _now_iso()
+    written = 0
+    skipped_race: list[str] = []
+    errors: list[tuple[str, str]] = []
+
+    for r in results:
+        if r.status != SyncStatus.UPDATED:
+            continue
+
+        profile = store.get_profile_by_alias(r.profile_alias)
+        if profile is None:
+            # Race: profile vanished between compute and apply. Surface,
+            # do not silently drop.
+            skipped_race.append(r.profile_alias)
+            continue
+
+        # Diff is {field: (old_value, new_value)}; we want to write new_value.
+        fields = {k: new_val for k, (_old, new_val) in r.diff.items()}
+        fields["last_synced_at"] = now
+
+        try:
+            store.update_profile(profile.profile_id, **fields)
+            written += 1
+        except sqlite3.Error as e:
+            errors.append((r.profile_alias, str(e)))
+
+    return {
+        "written": written,
+        "skipped_race": skipped_race,
+        "errors": errors,
+    }
+
+
+# =====================================================================
+# sync-profiles — output formatting
+# =====================================================================
+
+
+_REPORT_SEPARATOR = "─" * 80
+
+
+def _format_device_block(
+    device_id: str,
+    script_dir: Path,
+    results: list[SyncResult],
+) -> str:
+    """Per-device section: header + table + per-device counts.
+
+    Tabular output is identical across dry-run / apply / verify-all modes
+    by design — mode-specific information (writes, skip-race, errors) lives
+    in the global footer (_format_sync_report).
+    """
+    lines: list[str] = []
+    lines.append(f"Device: {device_id} ({script_dir})")
+    lines.append(_REPORT_SEPARATOR)
+
+    if not results:
+        lines.append("(no profile scripts and no DB profiles for this device)")
+        return "\n".join(lines)
+
+    headers = ("SCRIPT", "ALIAS", "STATUS", "DETAILS")
+    rows: list[tuple[str, str, str, str]] = [
+        (
+            r.script_name or "-",
+            r.profile_alias or "-",
+            r.status,
+            r.detail,
+        )
+        for r in results
+    ]
+
+    # Pad first 3 columns; leave DETAILS unpadded so long diffs aren't
+    # right-padded with whitespace.
+    widths = [
+        max(len(headers[i]), max(len(row[i]) for row in rows))
+        for i in range(3)
+    ]
+
+    def _fmt(cells: tuple[str, ...]) -> str:
+        padded = "  ".join(cells[i].ljust(widths[i]) for i in range(3))
+        return f"{padded}  {cells[3]}".rstrip()
+
+    lines.append(_fmt(headers))
+    lines.append(_fmt((
+        "-" * widths[0], "-" * widths[1], "-" * widths[2], "-" * len(headers[3]),
+    )))
+    for r in rows:
+        lines.append(_fmt(r))
+
+    # Per-device counts — always show all 5 statuses (clarity over compactness).
+    lines.append("")
+    lines.append("Counts:")
+    counts = {s: 0 for s in (
+        SyncStatus.UNCHANGED, SyncStatus.UPDATED, SyncStatus.NEW,
+        SyncStatus.DB_ONLY, SyncStatus.FAIL,
+    )}
+    for r in results:
+        counts[r.status] += 1
+    for status in (SyncStatus.UNCHANGED, SyncStatus.UPDATED, SyncStatus.NEW,
+                   SyncStatus.DB_ONLY, SyncStatus.FAIL):
+        lines.append(f"  {status:<10} {counts[status]:>3}")
+
+    return "\n".join(lines)
+
+
+def _format_action_items(results: list[SyncResult]) -> str:
+    """Operator-actionable next-step block.
+
+    Returns empty string if nothing actionable. Aggregates across devices
+    when called from _format_sync_report (caller passes flattened results).
+    """
+    new_aliases = [r.profile_alias for r in results if r.status == SyncStatus.NEW]
+    dbonly_aliases = [r.profile_alias for r in results if r.status == SyncStatus.DB_ONLY]
+    fail_count = sum(1 for r in results if r.status == SyncStatus.FAIL)
+
+    if not (new_aliases or dbonly_aliases or fail_count):
+        return ""
+
+    lines = ["Action items:"]
+    if new_aliases:
+        lines.append(
+            "  • NEW profiles need manual registration (sync will not auto-create):"
+        )
+        for alias in new_aliases:
+            lines.append(
+                f"      admin add-profile {alias} "
+                f"--display-name '...' [authored fields]"
+            )
+    if dbonly_aliases:
+        lines.append(
+            "  • DB_ONLY profiles need explicit cleanup (sync will not auto-delete):"
+        )
+        for alias in dbonly_aliases:
+            lines.append(
+                f"      admin delete-profile {alias}   # or restore the script"
+            )
+    if fail_count:
+        lines.append(
+            f"  • {fail_count} FAIL script(s) need operator fix; re-run sync after editing."
+        )
+
+    return "\n".join(lines)
+
+
+def _format_apply_footer(apply_summary: dict[str, Any]) -> str:
+    """Apply-mode footer: written count + race/error reports."""
+    lines = [f"Wrote {apply_summary['written']} profile update(s)."]
+    if apply_summary["skipped_race"]:
+        aliases = ", ".join(apply_summary["skipped_race"])
+        lines.append(
+            f"Skipped {len(apply_summary['skipped_race'])} profile(s) "
+            f"deleted between compute and apply: {aliases}"
+        )
+    if apply_summary["errors"]:
+        lines.append(
+            f"Encountered {len(apply_summary['errors'])} sqlite error(s) during apply:"
+        )
+        for alias, msg in apply_summary["errors"]:
+            lines.append(f"  {alias}: {msg}")
+    return "\n".join(lines)
+
+
+def _format_sync_report(
+    device_blocks: list[tuple[str, Path, list[SyncResult]]],
+    mode: str,
+    apply_summary: Optional[dict[str, Any]] = None,
+) -> str:
+    """Top-level sync output orchestrator.
+
+    Args:
+        device_blocks: list of (device_id, script_dir, results) per device.
+        mode:          "dry-run" | "apply" | "verify-all"
+        apply_summary: aggregated summary across all devices (apply mode only).
+
+    Returns:
+        Multi-line string ready to print().
+    """
+    sections: list[str] = []
+    for device_id, script_dir, results in device_blocks:
+        sections.append(_format_device_block(device_id, script_dir, results))
+
+    # Action items skipped in verify-all (verify is a check, not a workflow).
+    all_results = [r for _, _, results in device_blocks for r in results]
+    if mode != "verify-all":
+        ai = _format_action_items(all_results)
+        if ai:
+            sections.append(ai)
+
+    # Mode footer
+    if mode == "dry-run":
+        sections.append(
+            "Mode: dry-run (no writes performed). "
+            "Run with --apply to commit UPDATED."
+        )
+    elif mode == "apply":
+        sections.append("Mode: apply (writes committed).")
+        if apply_summary is not None:
+            sections.append(_format_apply_footer(apply_summary))
+    elif mode == "verify-all":
+        sections.append("Mode: verify-all (read-only).")
+
+    # Exit code line (informational)
+    exit_code = _exit_code_for_results(
+        all_results, verify_mode=(mode == "verify-all")
+    )
+    sections.append(f"Exit code: {exit_code}")
+
+    return "\n\n".join(sections)
 
 
 # =====================================================================
@@ -265,6 +821,98 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_sync_profiles(args: argparse.Namespace) -> int:
+    """`sync-profiles` subcommand handler (BL-032 AP-b3).
+
+    Modes:
+      --device X            → dry-run scoped to one device
+      --device X --apply    → apply scoped to one device
+      --all                 → dry-run all devices in default-map
+      --all --apply         → apply all devices
+      --verify-all          → exclusive: read-only check across all devices
+
+    Exit codes:
+      0 — success (no FAIL in dry-run/apply; nothing non-UNCHANGED in verify-all)
+      1 — FAIL present (dry-run/apply) or any drift (verify-all)
+      2 — configuration error (unknown device, bad path, conflicting flags)
+    """
+    # --verify-all is exclusive; reject post-parse conflicts that argparse
+    # cannot express (mutex group only covers --device/--all/--verify-all).
+    if args.verify_all:
+        if args.apply:
+            print(
+                "Error: --verify-all is exclusive; cannot combine with --apply.",
+                file=sys.stderr,
+            )
+            return 2
+        if args.script_dir is not None:
+            print(
+                "Error: --verify-all is exclusive; cannot combine with --script-dir.",
+                file=sys.stderr,
+            )
+            return 2
+
+    # Determine scope and mode
+    if args.verify_all:
+        mode = "verify-all"
+        device_ids = sorted(_DEVICE_DEFAULT_SCRIPT_DIRS)
+        do_apply = False
+        verify_mode_flag = True
+        script_dir_override = None
+    elif args.all:
+        mode = "apply" if args.apply else "dry-run"
+        device_ids = sorted(_DEVICE_DEFAULT_SCRIPT_DIRS)
+        do_apply = bool(args.apply)
+        verify_mode_flag = False
+        script_dir_override = None  # --script-dir only meaningful with --device
+    else:
+        # args.device is set (argparse mutex group required at least one)
+        mode = "apply" if args.apply else "dry-run"
+        device_ids = [args.device]
+        do_apply = bool(args.apply)
+        verify_mode_flag = False
+        script_dir_override = args.script_dir
+
+    device_blocks: list[tuple[str, Path, list[SyncResult]]] = []
+    apply_aggregator: dict[str, Any] = {
+        "written": 0, "skipped_race": [], "errors": [],
+    }
+
+    with RegistryStore(args.db) as store:
+        for device_id in device_ids:
+            try:
+                script_dir = _resolve_script_dir(
+                    device_id, override=script_dir_override,
+                )
+            except (ValueError, FileNotFoundError) as e:
+                print(
+                    f"Error resolving script-dir for {device_id!r}: {e}",
+                    file=sys.stderr,
+                )
+                return 2
+
+            results = _compute_sync_results(
+                script_dir, device_id, store, verify_mode=verify_mode_flag,
+            )
+            device_blocks.append((device_id, script_dir, results))
+
+            if do_apply:
+                summary = _apply_sync_results(store, results)
+                apply_aggregator["written"] += summary["written"]
+                apply_aggregator["skipped_race"].extend(summary["skipped_race"])
+                apply_aggregator["errors"].extend(summary["errors"])
+
+    output = _format_sync_report(
+        device_blocks=device_blocks,
+        mode=mode,
+        apply_summary=apply_aggregator if do_apply else None,
+    )
+    print(output)
+
+    all_results = [r for _, _, results in device_blocks for r in results]
+    return _exit_code_for_results(all_results, verify_mode=verify_mode_flag)
+
+
 # =====================================================================
 # Argument parser
 # =====================================================================
@@ -310,6 +958,47 @@ def build_parser() -> argparse.ArgumentParser:
         help="The profile_alias (e.g. 'local2.vllm.qwen332b')",
     )
 
+    # --- sync-profiles ---
+    sync_p = subparsers.add_parser(
+        "sync-profiles",
+        help="Sync profile metadata from script headers to DB (BL-032 AP-b3)",
+    )
+    scope_group = sync_p.add_mutually_exclusive_group(required=True)
+    scope_group.add_argument(
+        "--device",
+        help="Single device id (e.g. 'local2')",
+    )
+    scope_group.add_argument(
+        "--all",
+        action="store_true",
+        help="All devices in the default script-dir map",
+    )
+    scope_group.add_argument(
+        "--verify-all",
+        action="store_true",
+        help=(
+            "Read-only check across all devices; exit 1 on any drift/fail. "
+            "Exclusive: cannot combine with --apply or --script-dir."
+        ),
+    )
+    mode_group = sync_p.add_mutually_exclusive_group()
+    mode_group.add_argument(
+        "--apply",
+        action="store_true",
+        help="Commit UPDATED profiles to DB (default is dry-run)",
+    )
+    mode_group.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show diff without writing (default behavior; flag is for clarity)",
+    )
+    sync_p.add_argument(
+        "--script-dir",
+        type=Path,
+        default=None,
+        help="Override default script directory (only meaningful with --device)",
+    )
+
     return parser
 
 
@@ -331,6 +1020,7 @@ def main(argv: list[str] | None = None) -> int:
     dispatch = {
         "list": cmd_list,
         "show": cmd_show,
+        "sync-profiles": cmd_sync_profiles,
     }
 
     handler = dispatch.get(args.command)
