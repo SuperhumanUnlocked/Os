@@ -1,11 +1,25 @@
 # WP_BL-032 — Design Document
 
-**Version:** v1.2.0
+**Version:** v1.2.1
 **Datum:** 2026-04-18
-**Parent:** `Workspace/WP_BL-032.md` v1.2.0 (approved, Bridge-Drop via Mini-Triangle)
+**Parent:** `Workspace/WP_BL-032.md` v1.2.1 (approved)
 **Scope:** Implementierungs-konkrete Vorlage für AP-a1 (Schema + Dataclasses + Store) und AP-a2 (Big-Bang-Migration).
-**Status:** Draft (for AP-a0)
+**Status:** Ready for AP-a2 execution
 **Branch:** `feature/bl-032-source-of-truth`
+
+---
+
+## Changelog v1.2.0 → v1.2.1 (AP-a2 Pre-Flight Review)
+
+Fünf Entscheidungen nach Chat-2-Inspektion der Live-DB (22 Profile) und Triangle-Review (ChatGPT + Gemini):
+
+- **§4.3 Override-Map statt Heuristik** — Für die 22 bestehenden Profile wird eine explizite Kurator-Map verwendet. Die Regex-Heuristik aus v1.2.0 funktioniert für saubere HF-Namen (Qwen3-*, gpt-oss-*), versagt aber bei historisch gewachsenem Namens-Chaos (`NVIDIA-Nemotron-3-Nano-30B-A3B-FP8`, `qwen2.5:72b-instruct`, `Llama-4-Scout-17B-16E-Instruct`). Override-Map ist deterministisch, review-fähig, und macht jede Alias-Entscheidung explizit. Siehe neue Anlage A.
+- **Generations-Marker im `model_alias` erhalten** — Qwen 2.5 und Qwen 3 dürfen NICHT denselben `model_alias=qwen32b` bekommen. Gleiches gilt für Llama 3.1 vs 3.3 vs 4. Regel: Major-(oder Major.Minor-)Version bleibt Teil des Alias (`qwen2532b`, `qwen332b`, `llama318b`, `llama3370b`, `llama4scout17b`). Bewusste Entscheidung: „ugly is better than wrong".
+- **§9 Schritt 3: `--device-host` als Pflicht-CLI-Flag** — Kein stiller Fallback auf `127.0.0.1`. Migration-Skript bricht ohne `--device-host` ab. Spark-IP wird bewusst vom Operator gesetzt, nicht aus `runtime.json` geraten.
+- **`sync_ollama_instances` in AP-a2 umbauen** — Bestehende Methode keyed Ollama-Instances als `f"ollama-{model_id}"`. Nach AP-a2 muss das auf `local2.ollama.<model_alias>` umgestellt werden. Nicht separater AP, weil Tests sonst rot werden.
+- **Admin-CLI minimal portieren** — Nur `list` und `show` auf neues Schema. `add-instance`, `generate-specs`, `export`, `import` bleiben `xfail(strict=True)` mit explizitem AP-Verweis (AP-b3/b4/b5). Verhindert Scope-Creep in AP-a2.
+
+Kein Struktur-Bruch, keine API-Änderung — nur Schärfung der Migrations-Inputs und der Consumer-Grenzen.
 
 ---
 
@@ -272,43 +286,47 @@ Gegeben eine Menge von `runtime_instance`-Zeilen mit abgeleiteten `(device_id, r
 5. Wenn auch 4-Ebenen noch kollidiert: hard fail mit Hinweis an Operator
 ```
 
-**Beispiele aus DB-Ist-Stand:**
+**Beispiele aus DB-Ist-Stand (Live-Inspektion Chat 2, 22 Zeilen insgesamt):**
 
-| model_id | quantization | Kollision? | Erzeugter profile_alias |
+Von 22 Instances ist **genau ein** Kollisions-Paar vorhanden: `Qwen3-8B-NVFP4` + `Qwen3-8B-FP8`, beide auf `local2.vllm`. Alle anderen Instances laufen sauber mit 3-Ebenen-Aliassen — Cross-Runtime-Varianten (z.B. `openai/gpt-oss-120b` auf TRT + vLLM) sind durch Ebene 2 separiert.
+
+| model_handle | quantization | Kollision? | Erzeugter profile_alias |
 |---|---|---|---|
-| `nvidia/Qwen3-32B-NVFP4` | `FP4` | nein | `local2.vllm.qwen32b` |
-| `nvidia/Qwen3-8B-NVFP4` | `FP4` | **ja** | `local2.vllm.qwen8b.nvfp4` |
-| `nvidia/Qwen3-8B-FP8` | `FP8` | **ja** | `local2.vllm.qwen8b.fp8` |
-| `qwen3-14b` (Ollama) | `native` | nein | `local2.ollama.qwen14b` |
+| `nvidia/Qwen3-32B-NVFP4` | `NVFP4` | nein | `local2.vllm.qwen332b` |
+| `nvidia/Qwen3-32B-FP4` (TRT) | `FP4` | nein (via Runtime) | `local2.trt.qwen332b` |
+| `nvidia/Qwen3-8B-NVFP4` | `NVFP4` | **ja** | `local2.vllm.qwen38b.nvfp4` |
+| `nvidia/Qwen3-8B-FP8` | `FP8` | **ja** | `local2.vllm.qwen38b.fp8` |
+| `qwen2.5:32b` (Ollama) | `native` | nein | `local2.ollama.qwen2532b` |
+| `nvidia/Qwen3-14B-NVFP4` | `NVFP4` | nein | `local2.vllm.qwen314b` |
+
+Vollständige Alias-Map aller 22 Profile: siehe **Anlage A**.
 
 ### 4.3 `model_alias`-Ableitung aus `model_handle`
 
-Regel: **Organisation + Quantisierungs-Hinweise strippen, lowercase.**
+**Zwei-Pfad-Strategie seit v1.2.1:**
 
-```
-nvidia/Qwen3-32B-NVFP4   → qwen32b
-nvidia/Qwen3-8B-FP8      → qwen8b
-meta-llama/Llama-3.1-70B → llama70b
-qwen3-14b                → qwen14b      (Ollama-Stil, kein Vendor-Prefix)
-```
+1. **Primär: Kurator-Override-Map** (für alle 22 Bestands-Profile). Jeder `model_handle` → expliziter `model_alias` in einer versionierten Konstante im Migration-Skript. Siehe Anlage A.
+2. **Fallback: Heuristik** (für zukünftige Einträge, die sauber dem HF-Standard folgen). Nur wenn kein Override-Eintrag existiert.
 
-Algorithmus (für AP-a2):
-1. Split on `/`, letzten Teil nehmen
-2. Remove suffix-Pattern `-(NVFP4|FP8|FP4|W8A8|GPTQ|AWQ|Q4_K_M|Q5_K_M|native)$` (case-insensitive)
-3. Remove hyphens, dots
-4. Lowercase
+**Warum Override-Map primär:** Die Heuristik v1.2.0 funktioniert nur für saubere HF-Namen (`Qwen3-32B-NVFP4` → `qwen332b`, OK). Sie versagt bei:
+- `NVIDIA-Nemotron-3-Nano-30B-A3B-FP8` (vier Variant-Marker, keine Regex liefert sinnvolles Ergebnis)
+- `qwen2.5:72b-instruct` (Ollama-Stil mit `:`-Trenner und Instruct-Suffix)
+- `Llama-4-Scout-17B-16E-Instruct-FP4` (`16E`-Marker aus MoE-Architektur, `Scout`-Variant)
 
-**Ambiguous case:** `Qwen3-32B` → `qwen32b` (OK) oder `qwen3-32b` → `qwen332b`? Step 3 entfernt Hyphens → `qwen332b` wäre das Ergebnis ohne Sonderbehandlung. Deshalb: Step 2 erweitern um Versionsnummern stripping (`Qwen3` → `Qwen`, `Llama-3.1` → `Llama`). Finale Regel:
+**Kern-Konvention:** Major-Version (oder Major.Minor) bleibt Teil des `model_alias`, damit verschiedene Modellgenerationen NICHT denselben Alias bekommen. Kritisch für Qwen 2.5 vs Qwen 3 und Llama 3.1 vs 3.3 vs 4 — ansonsten droht semantische Vermischung in UI und Routing.
+
+**Fallback-Heuristik (nur für zukünftige Einträge):**
 
 ```python
-# Pseudocode
+# Pseudocode — nur anwenden, wenn model_handle NICHT in Override-Map
 name = handle.split('/')[-1]             # "Qwen3-32B-NVFP4"
-name = re.sub(r'-(NVFP4|FP8|FP4|...)$', '', name, flags=re.I)  # "Qwen3-32B"
-name = re.sub(r'^([A-Za-z]+)[0-9.]+', r'\1', name)             # "Qwen-32B"
-name = name.replace('-', '').replace('.', '').lower()          # "qwen32b"
+# Quant-Suffix am Namensende entfernen (case-insensitive, \Z = end-of-string)
+name = re.sub(r'-(NVFP4|FP8|FP4|W8A8|GPTQ|AWQ|Q[0-9]_K_M|native)\Z', '', name, flags=re.I)
+name = name.replace('-', '').replace('.', '').replace(':', '').lower()
+# Major-Version wird NICHT gestrippt (Generations-Marker erhalten)
 ```
 
-**Trade-off:** diese Regel ist heuristisch; wenn ein Modell ein unkonventionelles Naming hat, produziert sie Unsinn. AP-a2 muss daher Operator-Override zulassen (Kommandozeilen-Flag `--alias-override model_id=alias_string`).
+**Konsequenz:** Die Override-Map ist Teil des versionierten Migrations-Artefakts. Bei zukünftigem Modell-Zuwachs: entweder sauber über Heuristik, oder Override-Map erweitern. Keine Silent-Rewrites.
 
 ---
 
@@ -492,8 +510,11 @@ Big-Bang: Schema-Ersetzung + Daten-Kopie + Drop der alten Tabellen in einer Tran
 2. BEGIN TRANSACTION
 
 3. INSERT devices
+   - host: Pflicht-CLI-Flag `--device-host <IP>` — Skript bricht ab, wenn
+     nicht gesetzt. Kein Default, kein Fallback aus runtime.json.
+     Operator setzt bewusst die Spark-IP (z.B. 192.168.50.151).
    - add_device(Device(device_id="local2", display_name="DGX Spark",
-                        host=<from runtime.json GEPETTO_SPARK_HOST>,
+                        host=<args.device_host>,
                         port=8000, type="remote", registered_at=NOW))
 
 4. LOAD Legacy-Config
@@ -507,7 +528,8 @@ Big-Bang: Schema-Ersetzung + Daten-Kopie + Drop der alten Tabellen in einer Tran
            "model_handle":    ri.model_id,
            "runtime":         ri.runtime,
            "device_id":       "local2",
-           "model_alias":     derive_model_alias(ri.model_id),   # §4.3
+           "model_alias":     MODEL_ALIAS_OVERRIDES.get(ri.model_id) \
+                                or derive_model_alias(ri.model_id),  # §4.3
            "container_image": ri.container_image,
            "port":            ri.port,
            "cli_flags_json":  derive_cli_flags(exec_profiles.get(ri.model_id)),
@@ -599,7 +621,7 @@ Während der Design-Arbeit aufgekommen, bewusst nicht jetzt adressiert:
 
 | Note | Kontext |
 |------|---------|
-| `model_alias`-Ableitung ist heuristisch | §4.3 — AP-a2 braucht Operator-Override für edge cases |
+| ~~`model_alias`-Ableitung heuristisch~~ ✅ gelöst in v1.2.1 | §4.3 — Kurator-Map für 22 Bestands-Profile (Anlage A), Heuristik als Fallback für zukünftige Einträge |
 | Quirks-Key-Katalog separat dokumentieren | §3.4 — gehört in Fact-Sheet oder dedizierten Doc-String bei AP-b2 |
 | `capabilities_json` Key-Katalog | §3.3 — plus: soll Epoptis später Schema-Validierung durchführen? (BL-001) |
 | `devices.host` vs. `runtime.json GEPETTO_SPARK_HOST` | §9 Schritt 3 — Quelle der Wahrheit für host? AP-a2 muss entscheiden |
@@ -639,4 +661,54 @@ Zur Vermeidung von Scope Creep — Referenz gegen handoff §6:
 - [x] Notes für spätere Revision gesammelt
 - [x] Scope-Guards gegen Over-Engineering in AP-a1
 
-Nächster Schritt: Commit AP-a0 (Design-Doc + WP v1.2.0), dann AP-a1 (Code).
+Nächster Schritt: AP-a2 (Migration-Skript + Store-Refactor).
+
+---
+
+## Anlage A — Alias-Map für die 22 Bestands-Profile (AP-a2 Input)
+
+Diese Map ist normativ für AP-a2 und muss als Konstante `MODEL_ALIAS_OVERRIDES` im Migrations-Skript erscheinen. Sie entspricht dem Live-DB-Inhalt zum Zeitpunkt der Migration (Chat-2-Inspektion, 2026-04-18).
+
+**Konvention:** Major-Version bleibt im `model_alias` (Generations-Marker), damit Qwen 2.5 ≠ Qwen 3 und Llama 3.1 ≠ 3.3 ≠ 4. `profile_alias` setzt sich zusammen aus `local2.<runtime>.<model_alias>[.<quant_suffix>]`.
+
+| # | runtime_profile_id (alt) | model_handle | model_alias | profile_alias (neu) |
+|---|---|---|---|---|
+| 1 | `ollama-deepseek-coder-v2:16b` | `deepseek-coder-v2:16b` | `dscoderv216b` | `local2.ollama.dscoderv216b` |
+| 2 | `ollama-deepseek-r1:32b` | `deepseek-r1:32b` | `dsr132b` | `local2.ollama.dsr132b` |
+| 3 | `ollama-deepseek-r1:70b` | `deepseek-r1:70b` | `dsr170b` | `local2.ollama.dsr170b` |
+| 4 | `ollama-qwen2.5:32b` | `qwen2.5:32b` | `qwen2532b` | `local2.ollama.qwen2532b` |
+| 5 | `ollama-qwen2.5:72b-instruct` | `qwen2.5:72b-instruct` | `qwen2572b` | `local2.ollama.qwen2572b` |
+| 6 | `ollama-qwen3-coder:30b` | `qwen3-coder:30b` | `qwen3coder30b` | `local2.ollama.qwen3coder30b` |
+| 7 | `trt-gptoss120b` | `openai/gpt-oss-120b` | `gptoss120b` | `local2.trt.gptoss120b` |
+| 8 | `trt-llama4scout-fp4` | `nvidia/Llama-4-Scout-17B-16E-Instruct-FP4` | `llama4scout17b` | `local2.trt.llama4scout17b` |
+| 9 | `trt-llama70b-fp4` | `nvidia/Llama-3.3-70B-Instruct-FP4` | `llama3370b` | `local2.trt.llama3370b` |
+| 10 | `trt-phi4-fp4` | `nvidia/Phi-4-reasoning-plus-FP4` | `phi4reasoning` | `local2.trt.phi4reasoning` |
+| 11 | `trt-qwen30b-moe-fp4` | `nvidia/Qwen3-30B-A3B-FP4` | `qwen330ba3b` | `local2.trt.qwen330ba3b` |
+| 12 | `trt-qwen32b-fp4` | `nvidia/Qwen3-32B-FP4` | `qwen332b` | `local2.trt.qwen332b` |
+| 13 | `vllm-gptoss120b` | `openai/gpt-oss-120b` | `gptoss120b` | `local2.vllm.gptoss120b` |
+| 14 | `vllm-gptoss20b` | `openai/gpt-oss-20b` | `gptoss20b` | `local2.vllm.gptoss20b` |
+| 15 | `vllm-llama70b-fp4` | `nvidia/Llama-3.3-70B-Instruct-NVFP4` | `llama3370b` | `local2.vllm.llama3370b` |
+| 16 | `vllm-llama8b-fp4` | `nvidia/Llama-3.1-8B-Instruct-NVFP4` | `llama318b` | `local2.vllm.llama318b` |
+| 17 | `vllm-nemotron-nano30b` | `nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8` | `nemotron3nano30b` | `local2.vllm.nemotron3nano30b` |
+| 18 | `vllm-phi4-fp4` | `nvidia/Phi-4-reasoning-plus-NVFP4` | `phi4reasoning` | `local2.vllm.phi4reasoning` |
+| 19 | `vllm-qwen14b-fp4` | `nvidia/Qwen3-14B-NVFP4` | `qwen314b` | `local2.vllm.qwen314b` |
+| 20 | `vllm-qwen32b-fp4` | `nvidia/Qwen3-32B-NVFP4` | `qwen332b` | `local2.vllm.qwen332b` |
+| 21 | `vllm-qwen8b-fp4` | `nvidia/Qwen3-8B-NVFP4` | `qwen38b` | `local2.vllm.qwen38b.nvfp4` ⚠ |
+| 22 | `vllm-qwen8b-fp8` | `nvidia/Qwen3-8B-FP8` | `qwen38b` | `local2.vllm.qwen38b.fp8` ⚠ |
+
+⚠ = Kollisions-Paar (Qwen3-8B in NVFP4 + FP8 auf vLLM). Quant-Suffix wird automatisch aus `models.quantization` abgeleitet (lowercase).
+
+**Konventionen der Map:**
+
+| Familie | Regel | Beispiel |
+|---|---|---|
+| Qwen | Major-Version erhalten: `qwen25*`, `qwen3*` | `qwen2532b` vs `qwen332b` |
+| Llama | Major.Minor kompakt: `llama318*`, `llama33*`, `llama4*` | `llama318b`, `llama3370b`, `llama4scout17b` |
+| Deepseek | Variant + Version: `r1`, `coderv2` | `dsr132b`, `dscoderv216b` |
+| Phi | Major + Variant-Suffix | `phi4reasoning` |
+| Nemotron | Vollständige Variant-Kette | `nemotron3nano30b` |
+| gpt-oss | Nur Größe (eine Generation aktuell) | `gptoss120b`, `gptoss20b` |
+
+**Kollisions-Check:** Keine unerwarteten Duplikate. `gptoss120b` (TRT+vLLM), `llama3370b` (TRT+vLLM), `phi4reasoning` (TRT+vLLM), `qwen332b` (TRT+vLLM) sind Cross-Runtime-Paare — durch Ebene 2 (runtime) disambiguiert. Einziges Quant-Paar: `qwen38b`.
+
+Regex-Check: alle 22 `profile_alias`-Einträge matchen das `PROFILE_ALIAS_REGEX` aus §4.1.

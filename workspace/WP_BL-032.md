@@ -1,11 +1,11 @@
 # WP 4.1.1x — BL-032 Profile/Model Source of Truth
 
-**Version:** v1.2.0
+**Version:** v1.2.1
 **Datum:** 2026-04-18
 **Parent WP:** 4.1.1 Assessment Center (Breakout)
 **Naming:** Phase 4.1.1x (x-Suffix per Master.md §6 Breakout-Konvention)
-**Status:** Approved — awaiting AP-a0 start (v1.2.0 Bridge-Drop via Mini-Triangle bestätigt)
-**Branch:** `feature/bl-032-source-of-truth` (offen)
+**Status:** Approved — AP-a0/a1 complete, AP-a2 ready for execution
+**Branch:** `feature/bl-032-source-of-truth`
 **Vorgänger-Dokumente:**
 - BL-032 Anlage (Chat 5 — 14-Layer-Inventar)
 - BL-032 Brainstorm v0.1.0 (Options A/B/C/D)
@@ -13,6 +13,30 @@
 - Triangle Round 2 → v0.3.0-Korrekturen
 - Triangle Round 3 → v1.1.0-Härtungen
 - Mini-Triangle v1.1.0 → v1.2.0 (Bridge-Drop)
+- Chat 2 Pre-Migration-Review → v1.2.1 (Live-DB-Härtungen)
+
+---
+
+## Changelog v1.2.0 → v1.2.1 (Chat 2 Pre-Migration-Review)
+
+Fünf Härtungen nach Chat-2-Inspektion der Live-DB (22 Profile) und Triangle-Review (ChatGPT + Gemini). Kein Scope-Bruch, kein Struktur-Wechsel — nur Schärfung der Migrations-Inputs und Consumer-Grenzen:
+
+| # | Änderung | Betroffen |
+|---|----------|-----------|
+| 1 | `model_alias`-Ableitung: Kurator-Override-Map primär, Heuristik nur Fallback | §2.1a, §3 AP-a2 |
+| 2 | Generations-Marker bleiben im `model_alias` (Qwen 2.5 ≠ Qwen 3, Llama 3.1 ≠ 3.3 ≠ 4) | §2.1a |
+| 3 | `--device-host <ip>` Pflicht-CLI-Flag für AP-a2, kein Fallback auf runtime.json | §3 AP-a2, §7 Risiko #3 |
+| 4 | `sync_ollama_instances` wird in AP-a2 mit umgebaut (Keying `local2.ollama.<model_alias>`) | §3 AP-a2 |
+| 5 | Admin-CLI nur `list`+`show` portiert, Rest `@pytest.mark.xfail(strict=True)` mit AP-Referenz | §3 AP-a2 |
+
+Zusätzlich: UI pro-Device-Feld-Konzept (RuntimeLauncher) bestätigt. Konsequenzen für Consumer-APs:
+
+| # | Änderung | Betroffen |
+|---|----------|-----------|
+| 6 | `GET /api/profiles?device_id=<id>` Query-Parameter für UI-Filterung | §3 AP-c1 |
+| 7 | Display-Name-Fallback vereinfacht: `(LocalN)` entfällt, weil Device im UI-Feld-Header steht | §3 AP-c2 |
+
+Vollständige Alias-Map der 22 Bestands-Profile: `WP_BL-032_Design.md` v1.2.1 **Anlage A** (normativ).
 
 ---
 
@@ -201,13 +225,15 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 
 | Situation | Alias-Form | Erzwungen durch |
 |-----------|------------|-----------------|
-| Genau eine Quant-Variante pro (device, runtime, model) | 3 Ebenen: `local2.vllm.qwen32b` | Konvention |
-| Zwei oder mehr Quant-Varianten | 4 Ebenen, **beide müssen Suffix tragen**: `local2.vllm.qwen8b.nvfp4` + `local2.vllm.qwen8b.fp8` | Unique-Constraint auf `profile_alias` in DB |
+| Genau eine Quant-Variante pro (device, runtime, model) | 3 Ebenen: `local2.vllm.qwen332b` | Konvention |
+| Zwei oder mehr Quant-Varianten | 4 Ebenen, **beide müssen Suffix tragen**: `local2.vllm.qwen38b.nvfp4` + `local2.vllm.qwen38b.fp8` | Unique-Constraint auf `profile_alias` in DB |
 | Kein Quant-Konzept (z.B. Ollama) | 3 Ebenen genügt | Konvention |
 
 **Prinzip:** DB erzwingt, Operator entscheidet. Wenn zwei Profile denselben 3-Ebenen-Alias erzeugen würden, kracht der Unique-Index bei der Migration oder beim Sync.
 
-**Heute betroffen:** `nvidia/Qwen3-8B-NVFP4` + `nvidia/Qwen3-8B-FP8` laufen beide auf Spark via vLLM. Migration in AP-a2 muss Suffixe generieren.
+**Kern-Konvention (v1.2.1):** Der `model_alias` enthält die **Major-Version** als Teil des Namens. Qwen 2.5 und Qwen 3 bekommen NICHT denselben Alias, Llama 3.1 / 3.3 / 4 sind getrennt. Begründung: verhindert semantische Vermischung zwischen Modellgenerationen — gerade dort, wo heuristische Alias-Herleitung aus unkonventionellen Namen (z.B. `NVIDIA-Nemotron-3-Nano-30B-A3B-FP8`) versagt. Umsetzung: Kurator-Override-Map aus `WP_BL-032_Design.md` §Anlage A ist primär, Heuristik nur Fallback für zukünftige saubere Einträge.
+
+**Heute betroffen (Live-DB, Chat-2-Inspektion):** Genau **ein** echtes Kollisions-Paar in 22 Profilen: `nvidia/Qwen3-8B-NVFP4` + `nvidia/Qwen3-8B-FP8` auf Spark via vLLM → Migration in AP-a2 generiert automatisch Quant-Suffix aus `models.quantization`. Alle anderen 20 Profile laufen sauber mit 3-Ebenen-Alias; Cross-Runtime-Varianten (z.B. `openai/gpt-oss-120b` auf TRT + vLLM) sind durch Ebene 2 (Runtime) separiert.
 
 ### 2.2 Was verschwindet
 
@@ -275,20 +301,23 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 | Punkt | Detail |
 |-------|--------|
 | Script | `Gepetto/EC/registry/migrate_bl032.py` (einmalige Migration) |
+| Schritt 0 | **Pflicht-CLI-Flag `--device-host <IP>`** — Skript bricht mit klarer Fehlermeldung ab, wenn Flag fehlt. Kein Default, kein Fallback aus `runtime.json`. Operator setzt bewusst die Spark-IP (z.B. `192.168.50.151`) |
 | Schritt 1 | Backup der aktuellen `registry.db` als `registry.db.pre-bl032.bak` |
-| Schritt 2 | `devices`-Tabelle füllen: `local2` = Spark (aus bestehendem `device="spark"`) |
+| Schritt 2 | `devices`-Tabelle füllen: `local2` = Spark (aus bestehendem `device="spark"`, host aus `--device-host`) |
 | Schritt 3 | `profiles`-Tabelle füllen: für jede runtime_instance eine Zeile, profile_alias nach §2.1a Regel |
-| Alias-Regel | `<device_id>.<runtime>.<model_alias>` — Quant-Suffix **nur** bei Kollision |
-| Schritt 4 | `model_alias`-Ableitung: Whitespace + Quant-Suffix entfernen (`nvidia/Qwen3-32B-NVFP4` → `qwen32b`) |
+| Alias-Regel | `<device_id>.<runtime>.<model_alias>` — Quant-Suffix **nur** bei Kollision (in Live-DB: nur Qwen3-8B NVFP4/FP8) |
+| Schritt 4 | `model_alias`-Ableitung: **Kurator-Override-Map primär** (Design §Anlage A, 22 Einträge), Heuristik nur Fallback für zukünftige saubere Einträge |
 | Schritt 5 | Execution-Fields aus `execution_profiles.yaml` in `profiles`-Zeilen übernehmen (fc_parser, cli_flags_json, quirks_json, etc.) |
 | Schritt 6 | Governance-Fields aus `worker_governance.yaml` nach `profiles.max_tokens_default`, `profiles.context_allowed_json`, `profiles.worker_capable` |
 | Schritt 7 | **Schema-Ersetzung `runtime_instances`**: neue Tabelle `runtime_instances_new` mit PK `profile_id INTEGER REFERENCES profiles`, alle Runtime-Felder kopiert, alte Tabelle → rename-drop |
 | Schritt 8 | **Data-Copy**: pro Zeile in alter `runtime_instances` → resolve `profile_id` via alias-Map → INSERT in `runtime_instances_new` |
 | Schritt 9 | `models`-Tabelle dropen (Inhalte sind in profiles mitgezogen) |
 | Schritt 10 | `SCHEMA_VERSION` in store.py auf 2 bumpen |
+| `sync_ollama_instances` | In AP-a2 mit umgebaut: Keying von `f"ollama-{model_id}"` auf `local2.ollama.<model_alias>`. Nicht separater AP — Store-Tests würden sonst rot |
+| Admin-CLI | Nur `list` + `show` auf neues Schema portiert. `add-instance`, `generate-specs`, `export`, `import` → `@pytest.mark.xfail(strict=True, reason="BL-032 AP-bX: ...")` mit explizitem Ziel-AP |
 | Kollisions-Handling | Unique-Constraint erzeugt Fehler bei Duplikat → Operator muss Script-Header anpassen und Migration neu starten |
 | Rollback | Backup-Datei wiederherstellbar, Git-Revert auf Schema-Migration, `git checkout master` für Gesamt-Rollback |
-| DoD | Alle 22 Instances haben gültige `profile_alias`, `worker_governance.yaml` + `execution_profiles.yaml` vollständig aufgelöst, alte Spalten + `models`-Tabelle weg, Migration idempotent |
+| DoD | Alle 22 Instances haben gültige `profile_alias` gemäß Design §Anlage A; `worker_governance.yaml` + `execution_profiles.yaml` vollständig aufgelöst; alte Spalten + `models`-Tabelle weg; Migration idempotent; `sync_ollama_instances` mit neuem Keying; Admin-CLI `list`+`show` grün |
 
 ### AP-a3 — MK Clients erweitern
 
@@ -393,7 +422,8 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 |-------|--------|
 | M² (`M2/service.py`) | `worker_governance[model_id]` → `profile.worker_capable AND client.worker_authorized` |
 | M² Routing-Funktion | `_check_worker_eligibility(profile_alias, client_id)` neu |
-| M² Profile-Endpoint | `/api/profiles` liefert jetzt `profile_alias` als Primärkey |
+| M² Profile-Endpoint | `/api/profiles` liefert `profile_alias` als Primärkey |
+| M² Device-Filter (v1.2.1) | `/api/profiles?device_id=<id>` — Query-Parameter für RuntimeLauncher pro-Device-Feld |
 | S5 (`EC/workerbee/`) | `execution_profiles.load_execution_profiles()` ersetzt durch `RegistryStore.get_profile_by_alias()` |
 | S5 In-Memory-Cache | S5-Startup lädt alle Profile einmalig in Dict für Performance |
 | S5 Preflight (`preflight.py`) | Validiert gegen `profile.context_allowed`, nicht mehr gegen `max_seq_len` |
@@ -413,7 +443,7 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 | `panels/chat-view-worker.js` | `result.model_id` → `result.profile_alias` für Chat-Darstellung |
 | `panels/runtime-launch-panel.js` | Profile-Dropdown nutzt `profile_alias`, UI-Beschriftung mit `display_name` aus Profile |
 | UI-Status-Badges | Runtime-Badges lesen `profile.runtime`, nicht mehr aus Profile-ID-Suffix |
-| **Display-Name-Fallback** | Wenn `profile.display_name` leer: generieren aus Alias. Regel: `local2.vllm.qwen32b` → `Qwen32b (vLLM, Local2)`. Bei 4-Ebenen-Alias `local2.vllm.qwen8b.fp8` → `Qwen8b FP8 (vLLM, Local2)`. Client-seitige Utility-Function |
+| **Display-Name-Fallback** (v1.2.1 vereinfacht) | Wenn `profile.display_name` leer: generieren aus Alias. Regel: `local2.vllm.qwen332b` → `Qwen3 32B (vLLM)`. Bei 4-Ebenen-Alias `local2.vllm.qwen38b.fp8` → `Qwen3 8B FP8 (vLLM)`. `(LocalN)` entfällt — UI hat pro-Device-Feld (RuntimeLauncher), Device steht bereits im Feld-Header. Client-seitige Utility-Function |
 | Backward-Compat | **Keine.** UI akzeptiert nur neue Identifier |
 | Tests | JS-Tests aktualisieren, Smoke-Test durch Browser |
 | DoD | UI zeigt konsistente Namen durchgängig, keine "FP4"-Legacy-Suffixe mehr |
@@ -527,7 +557,7 @@ Insgesamt ~7 Chats, mit gesunder Redundanz gegen Token-Limits.
 |---|--------|----------|--------|----------|
 | 1 | AP-c1 bricht Routing subtil (Heisenbug) | M | Hoch | Dreifacher DoD (Worker/Chat/Audit) erzwingt explizite Prüfung jedes Pfads |
 | 2 | Metadata-Block in Scripts wird vom Operator vergessen | M | Mittel | Hard-Fail im Sync; Operator kann Body editieren, Sync greift bei nächster Gelegenheit |
-| 3 | FK-Breakage bei Migration | L | Hoch | `git checkout master` für Gesamt-Rollback; Backup-File für DB-only-Rollback |
+| 3 | FK-Breakage bei Migration | L | Hoch | `git checkout master` für Gesamt-Rollback; Backup-File für DB-only-Rollback; `--device-host` Pflicht-Flag verhindert fehlerhaftes Host-Feld (v1.2.1) |
 | 4 | UI-Migration übersieht JS-Callsite | M | Niedrig | Grep-Sweep in AP-c2, browser-basierter Smoke-Test |
 | 5 | Spec-Generator produziert inkompatible YAMLs für Spark-Agent | L | Hoch | AP-b5 mit Content-Diff-Verify vor Filename-Wechsel |
 | 6 | Test-Baseline bricht irreversibel | L | Hoch | Feature-Branch, PR erst nach 100% grün, keine Merge ohne Signoff |
@@ -546,6 +576,9 @@ Insgesamt ~7 Chats, mit gesunder Redundanz gegen Token-Limits.
 | 4 | Test-Baseline | 1100+ realistisch, jedes Parser-Edge-Case + CRUD braucht Test |
 | 5 | UI-Display-Name-Fallback | Generiert aus Alias-Formatierung (Regel in AP-c2) |
 | 6 | AP-c1 DoD-Schärfe | Dreifach gesplittet: Worker-Pfad, Chat-Pfad, Audit-Felder |
+| 7 | `model_alias`-Ableitung (v1.2.1) | Kurator-Override-Map primär (Design §Anlage A), Heuristik nur Fallback. Live-DB-Befund: 12 von 22 Heuristik-Outputs wären semantisch schlecht |
+| 8 | `devices.host` Quelle (v1.2.1) | Pflicht-CLI-Flag `--device-host <IP>`. Kein Default, kein runtime.json-Fallback |
+| 9 | UI Device-Kontext im Namen (v1.2.1) | Nicht nötig: RuntimeLauncher hat pro-Device-Feld, Device steht bereits im Feld-Header |
 
 ---
 
