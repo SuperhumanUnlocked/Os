@@ -28,22 +28,35 @@ Key invariants:
   - Running Heavy MUST have non-empty endpoint
   - Timestamp monotonicity on last_updated
   - FK: runtime_instances.model_id → models.model_id
+  - FK (BL-032, AP-a1): profiles.device_id → devices.device_id (ON DELETE RESTRICT)
+  - profile_alias matches PROFILE_ALIAS_REGEX; UNIQUE globally
 """
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from Gepetto.EC.registry.models import InstanceWithModel, Model, RuntimeInstance
+from Gepetto.EC.registry.models import (
+    Device,
+    InstanceWithModel,
+    Model,
+    Profile,
+    ProfileWithDevice,
+    RuntimeInstance,
+)
 
 # Default DB location: Gepetto/EC/registry/data/registry.db
 _DEFAULT_DB_DIR = Path(__file__).parent / "data"
 _DEFAULT_DB_PATH = _DEFAULT_DB_DIR / "registry.db"
 
-# Schema version for future migrations
+# Schema version for future migrations.
+# Schema version 2 is reserved for the BL-032 data-model migration (AP-a2).
+# AP-a1 is pure additive bootstrap — new tables exist but old model is still
+# authoritative, so version stays at 1 until AP-a2 flips the switch.
 SCHEMA_VERSION = 1
 
 # Valid status values and transitions
@@ -57,6 +70,25 @@ VALID_TRANSITIONS = {
 
 # Runtimes excluded from exclusive slot constraint
 ALWAYS_ON_RUNTIMES = {"ollama"}
+
+# BL-032 (AP-a1): profile_alias format regex.
+# Format: <device_id>.<runtime>.<model_alias>[.<quant_suffix>]
+# - Level 1 (device_id): lowercase letters + digits
+# - Level 2 (runtime):   lowercase letters only (digits excluded to avoid
+#                        confusion with port-like suffixes)
+# - Level 3 (model_alias): lowercase letters + digits
+# - Level 4 (quant_suffix, optional): lowercase letters + digits
+# Examples valid:
+#   "local2.vllm.qwen32b"
+#   "local2.vllm.qwen8b.nvfp4"
+#   "local2.ollama.qwen14b"
+# Examples invalid:
+#   "Local2.vllm.qwen32b"           (uppercase)
+#   "local2.vllm-api.qwen32b"       (hyphen)
+#   "local2.vllm.qwen32b.fp4.extra" (5 levels)
+PROFILE_ALIAS_REGEX = re.compile(
+    r"^[a-z0-9]+\.[a-z]+\.[a-z0-9]+(\.[a-z0-9]+)?$"
+)
 
 _SCHEMA_SQL = """\
 -- ============================================================
@@ -131,6 +163,54 @@ CREATE INDEX IF NOT EXISTS idx_ri_device ON runtime_instances(device);
 CREATE INDEX IF NOT EXISTS idx_ri_runtime ON runtime_instances(runtime);
 
 -- ============================================================
+-- BL-032 (AP-a1): DEVICES — Physical/logical compute nodes
+-- ============================================================
+CREATE TABLE IF NOT EXISTS devices (
+    device_id       TEXT PRIMARY KEY,
+    display_name    TEXT NOT NULL,
+    host            TEXT NOT NULL,
+    port            INTEGER,
+    type            TEXT NOT NULL CHECK(type IN ('local', 'remote')),
+    registered_at   TEXT NOT NULL
+);
+
+-- ============================================================
+-- BL-032 (AP-a1): PROFILES — Unified identity + runtime config
+-- ============================================================
+CREATE TABLE IF NOT EXISTS profiles (
+    profile_id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile_alias           TEXT NOT NULL UNIQUE,
+    device_id               TEXT NOT NULL
+                            REFERENCES devices(device_id) ON DELETE RESTRICT,
+    model_alias             TEXT NOT NULL,
+
+    -- Scraped from script headers (populated by sync-parser, AP-b3)
+    model_handle            TEXT NOT NULL,
+    runtime                 TEXT NOT NULL,
+    container_image         TEXT,
+    port                    INTEGER,
+    cli_flags_json          TEXT NOT NULL DEFAULT '[]',
+
+    -- Authored via CLI (`admin update-profile`)
+    display_name            TEXT,
+    fc_parser               TEXT,
+    max_tokens_default      INTEGER,
+    context_allowed_json    TEXT NOT NULL DEFAULT '[]',
+    capabilities_json       TEXT NOT NULL DEFAULT '{}',
+    worker_capable          INTEGER NOT NULL DEFAULT 0,
+    chat_template           TEXT,
+    reasoning_parser        TEXT,
+    quirks_json             TEXT NOT NULL DEFAULT '{}',
+
+    -- Sync metadata
+    last_synced_at          TEXT,
+    registered_at           TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_profiles_device_id ON profiles(device_id);
+CREATE INDEX IF NOT EXISTS idx_profiles_model_alias ON profiles(model_alias);
+
+-- ============================================================
 -- Schema metadata
 -- ============================================================
 CREATE TABLE IF NOT EXISTS _schema_meta (
@@ -173,6 +253,24 @@ SELECT
     m.display_name, m.model_family, m.parameter_count, m.quantization
 FROM runtime_instances ri
 JOIN models m ON ri.model_id = m.model_id
+"""
+
+# BL-032: SQL for the joined query (profiles + devices)
+_PROFILE_JOIN_SQL = """\
+SELECT
+    p.profile_id, p.profile_alias, p.device_id, p.model_alias,
+    p.model_handle, p.runtime, p.registered_at,
+    p.container_image, p.port, p.cli_flags_json,
+    p.display_name, p.fc_parser, p.max_tokens_default,
+    p.context_allowed_json, p.capabilities_json, p.worker_capable,
+    p.chat_template, p.reasoning_parser, p.quirks_json,
+    p.last_synced_at,
+    d.display_name AS device_display_name,
+    d.host         AS device_host,
+    d.port         AS device_port,
+    d.type         AS device_type
+FROM profiles p
+JOIN devices d ON p.device_id = d.device_id
 """
 
 
@@ -257,6 +355,94 @@ def _row_to_joined(row: sqlite3.Row) -> InstanceWithModel:
     )
 
 
+# =====================================================================
+# BL-032 (AP-a1): Row converters for Device, Profile, ProfileWithDevice
+# =====================================================================
+
+
+def _row_to_device(row: sqlite3.Row) -> Device:
+    """Convert a sqlite3.Row to a Device dataclass."""
+    return Device(
+        device_id=row["device_id"],
+        display_name=row["display_name"],
+        host=row["host"],
+        type=row["type"],
+        registered_at=row["registered_at"],
+        port=row["port"],
+    )
+
+
+def _row_to_profile(row: sqlite3.Row) -> Profile:
+    """Convert a sqlite3.Row to a Profile dataclass.
+
+    Handles the INTEGER/bool conversion for worker_capable.
+    """
+    return Profile(
+        profile_id=row["profile_id"],
+        profile_alias=row["profile_alias"],
+        device_id=row["device_id"],
+        model_alias=row["model_alias"],
+        model_handle=row["model_handle"],
+        runtime=row["runtime"],
+        registered_at=row["registered_at"],
+        container_image=row["container_image"],
+        port=row["port"],
+        cli_flags_json=row["cli_flags_json"] or "[]",
+        display_name=row["display_name"],
+        fc_parser=row["fc_parser"],
+        max_tokens_default=row["max_tokens_default"],
+        context_allowed_json=row["context_allowed_json"] or "[]",
+        capabilities_json=row["capabilities_json"] or "{}",
+        worker_capable=bool(row["worker_capable"]),
+        chat_template=row["chat_template"],
+        reasoning_parser=row["reasoning_parser"],
+        quirks_json=row["quirks_json"] or "{}",
+        last_synced_at=row["last_synced_at"],
+    )
+
+
+def _row_to_profile_with_device(row: sqlite3.Row) -> ProfileWithDevice:
+    """Convert a joined sqlite3.Row to a ProfileWithDevice dataclass."""
+    return ProfileWithDevice(
+        profile_id=row["profile_id"],
+        profile_alias=row["profile_alias"],
+        device_id=row["device_id"],
+        model_alias=row["model_alias"],
+        model_handle=row["model_handle"],
+        runtime=row["runtime"],
+        registered_at=row["registered_at"],
+        device_display_name=row["device_display_name"],
+        device_host=row["device_host"],
+        device_type=row["device_type"],
+        container_image=row["container_image"],
+        port=row["port"],
+        cli_flags_json=row["cli_flags_json"] or "[]",
+        display_name=row["display_name"],
+        fc_parser=row["fc_parser"],
+        max_tokens_default=row["max_tokens_default"],
+        context_allowed_json=row["context_allowed_json"] or "[]",
+        capabilities_json=row["capabilities_json"] or "{}",
+        worker_capable=bool(row["worker_capable"]),
+        chat_template=row["chat_template"],
+        reasoning_parser=row["reasoning_parser"],
+        quirks_json=row["quirks_json"] or "{}",
+        last_synced_at=row["last_synced_at"],
+        device_port=row["device_port"],
+    )
+
+
+def _validate_profile_alias(profile_alias: str) -> None:
+    """Raise ValueError if profile_alias does not match PROFILE_ALIAS_REGEX.
+
+    Shows both input and regex for actionable diagnosis (audience: admin/operator).
+    """
+    if not PROFILE_ALIAS_REGEX.match(profile_alias):
+        raise ValueError(
+            f"Invalid profile_alias {profile_alias!r}: "
+            f"must match {PROFILE_ALIAS_REGEX.pattern}"
+        )
+
+
 class RegistryStore:
     """SQLite-backed registry for model and runtime data.
 
@@ -264,7 +450,8 @@ class RegistryStore:
       - Exclusive Slot: max 1 running Heavy per device
       - Running Heavy must have non-empty endpoint
       - Valid status transitions
-      - FK integrity (models → runtime_instances)
+      - FK integrity (models → runtime_instances; devices → profiles)
+      - profile_alias format (regex) and uniqueness
     """
 
     def __init__(self, db_path: str | Path | None = None):
@@ -342,6 +529,12 @@ class RegistryStore:
         return self._conn.execute(
             "SELECT COUNT(*) FROM runtime_instances"
         ).fetchone()[0]
+
+    def count_devices(self) -> int:
+        return self._conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
+
+    def count_profiles(self) -> int:
+        return self._conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
 
     # ==================================================================
     # MODELS CRUD
@@ -705,6 +898,251 @@ class RegistryStore:
 
         cur = self._conn.execute(sql, params)
         return [_row_to_joined(r) for r in cur.fetchall()]
+
+    # ==================================================================
+    # BL-032 (AP-a1): DEVICES CRUD
+    # ==================================================================
+
+    def add_device(self, device: Device) -> None:
+        """Insert a new device. Raises IntegrityError if device_id exists
+        or if `type` violates the CHECK constraint."""
+        self._conn.execute(
+            "INSERT INTO devices "
+            "(device_id, display_name, host, port, type, registered_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                device.device_id,
+                device.display_name,
+                device.host,
+                device.port,
+                device.type,
+                device.registered_at,
+            ),
+        )
+        self._conn.commit()
+
+    def get_device(self, device_id: str) -> Optional[Device]:
+        """Return a Device by PK, or None."""
+        cur = self._conn.execute(
+            "SELECT * FROM devices WHERE device_id = ?", (device_id,)
+        )
+        row = cur.fetchone()
+        return _row_to_device(row) if row else None
+
+    def list_devices(self) -> list[Device]:
+        """Return all devices ordered by device_id."""
+        cur = self._conn.execute("SELECT * FROM devices ORDER BY device_id")
+        return [_row_to_device(r) for r in cur.fetchall()]
+
+    def update_device(self, device_id: str, /, **fields: Any) -> bool:
+        """Update specific fields on a device. Returns True if row existed.
+
+        Forbidden fields: device_id (PK), registered_at (immutable).
+        Allowed fields: display_name, host, port, type.
+        """
+        allowed = {"display_name", "host", "port", "type"}
+        invalid = set(fields) - allowed
+        if invalid:
+            raise ValueError(f"Cannot update device fields: {invalid}")
+        if not fields:
+            return self.get_device(device_id) is not None
+
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        vals = list(fields.values()) + [device_id]
+        cur = self._conn.execute(
+            f"UPDATE devices SET {sets} WHERE device_id = ?", vals
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def delete_device(self, device_id: str) -> bool:
+        """Delete a device. Raises ValueError if profiles reference it.
+
+        Returns True if row existed, False if not found.
+
+        Pre-checks profile references to provide a clear error message
+        instead of a generic SQLite IntegrityError. FK RESTRICT at DB level
+        is the hard backstop.
+        """
+        # Pre-check: any profiles referencing this device?
+        cur = self._conn.execute(
+            "SELECT COUNT(*) FROM profiles WHERE device_id = ?",
+            (device_id,),
+        )
+        n_refs = cur.fetchone()[0]
+        if n_refs > 0:
+            raise ValueError(
+                f"Cannot delete device '{device_id}': "
+                f"{n_refs} profile(s) still reference it. "
+                "Delete or reassign those profiles first."
+            )
+
+        cur = self._conn.execute(
+            "DELETE FROM devices WHERE device_id = ?", (device_id,)
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    # ==================================================================
+    # BL-032 (AP-a1): PROFILES CRUD
+    # ==================================================================
+
+    def add_profile(self, profile: Profile) -> int:
+        """Insert a new profile. Returns the generated profile_id.
+
+        Validates profile_alias against PROFILE_ALIAS_REGEX.
+        Raises ValueError on invalid alias.
+        Raises sqlite3.IntegrityError on duplicate alias or FK violation.
+
+        The profile_id field on the input dataclass is ignored — the DB
+        generates the PK via AUTOINCREMENT.
+        """
+        _validate_profile_alias(profile.profile_alias)
+
+        cur = self._conn.execute(
+            "INSERT INTO profiles "
+            "(profile_alias, device_id, model_alias, model_handle, runtime, "
+            " container_image, port, cli_flags_json, "
+            " display_name, fc_parser, max_tokens_default, "
+            " context_allowed_json, capabilities_json, worker_capable, "
+            " chat_template, reasoning_parser, quirks_json, "
+            " last_synced_at, registered_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                profile.profile_alias,
+                profile.device_id,
+                profile.model_alias,
+                profile.model_handle,
+                profile.runtime,
+                profile.container_image,
+                profile.port,
+                profile.cli_flags_json,
+                profile.display_name,
+                profile.fc_parser,
+                profile.max_tokens_default,
+                profile.context_allowed_json,
+                profile.capabilities_json,
+                int(profile.worker_capable),
+                profile.chat_template,
+                profile.reasoning_parser,
+                profile.quirks_json,
+                profile.last_synced_at,
+                profile.registered_at,
+            ),
+        )
+        self._conn.commit()
+        return cur.lastrowid
+
+    def get_profile_by_id(self, profile_id: int) -> Optional[Profile]:
+        """Return a Profile by internal PK, or None."""
+        cur = self._conn.execute(
+            "SELECT * FROM profiles WHERE profile_id = ?", (profile_id,)
+        )
+        row = cur.fetchone()
+        return _row_to_profile(row) if row else None
+
+    def get_profile_by_alias(self, profile_alias: str) -> Optional[Profile]:
+        """Return a Profile by external alias, or None.
+
+        Primary read path for M², S5, UI.
+        """
+        cur = self._conn.execute(
+            "SELECT * FROM profiles WHERE profile_alias = ?", (profile_alias,)
+        )
+        row = cur.fetchone()
+        return _row_to_profile(row) if row else None
+
+    def list_profiles(self) -> list[Profile]:
+        """Return all profiles ordered by profile_alias."""
+        cur = self._conn.execute(
+            "SELECT * FROM profiles ORDER BY profile_alias"
+        )
+        return [_row_to_profile(r) for r in cur.fetchall()]
+
+    def list_profiles_by_device(self, device_id: str) -> list[Profile]:
+        """Return all profiles for a given device, ordered by profile_alias."""
+        cur = self._conn.execute(
+            "SELECT * FROM profiles WHERE device_id = ? ORDER BY profile_alias",
+            (device_id,),
+        )
+        return [_row_to_profile(r) for r in cur.fetchall()]
+
+    def update_profile(self, profile_id: int, /, **fields: Any) -> bool:
+        """Update specific fields on a profile. Returns True if row existed.
+
+        Forbidden fields: profile_id (PK), registered_at (immutable).
+        If profile_alias is updated, it is re-validated against the regex
+        and a duplicate-alias will raise sqlite3.IntegrityError via the
+        UNIQUE constraint.
+
+        worker_capable is converted from bool to int transparently.
+        """
+        allowed = {
+            "profile_alias", "device_id", "model_alias",
+            "model_handle", "runtime", "container_image", "port",
+            "cli_flags_json",
+            "display_name", "fc_parser", "max_tokens_default",
+            "context_allowed_json", "capabilities_json", "worker_capable",
+            "chat_template", "reasoning_parser", "quirks_json",
+            "last_synced_at",
+        }
+        invalid = set(fields) - allowed
+        if invalid:
+            raise ValueError(f"Cannot update profile fields: {invalid}")
+        if not fields:
+            return self.get_profile_by_id(profile_id) is not None
+
+        # Re-validate alias if it's being touched
+        if "profile_alias" in fields:
+            _validate_profile_alias(fields["profile_alias"])
+
+        # Convert worker_capable bool → int for DB
+        if "worker_capable" in fields:
+            fields = dict(fields)  # shallow copy to avoid mutating caller input
+            fields["worker_capable"] = int(fields["worker_capable"])
+
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        vals = list(fields.values()) + [profile_id]
+        cur = self._conn.execute(
+            f"UPDATE profiles SET {sets} WHERE profile_id = ?", vals
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def delete_profile(self, profile_id: int) -> bool:
+        """Delete a profile. Returns True if row existed.
+
+        In AP-a1 there is no FK from runtime_instances to profiles yet,
+        so delete is unconstrained. AP-a2 will add the FK and this method
+        will then raise ValueError if runtime_instances reference the profile.
+        """
+        cur = self._conn.execute(
+            "DELETE FROM profiles WHERE profile_id = ?", (profile_id,)
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    # ==================================================================
+    # BL-032 (AP-a1): PROFILE JOINED QUERIES
+    # ==================================================================
+
+    def get_profile_with_device(
+        self, profile_alias: str
+    ) -> Optional[ProfileWithDevice]:
+        """Return joined profile + device data by alias, or None."""
+        cur = self._conn.execute(
+            _PROFILE_JOIN_SQL + " WHERE p.profile_alias = ?",
+            (profile_alias,),
+        )
+        row = cur.fetchone()
+        return _row_to_profile_with_device(row) if row else None
+
+    def list_profiles_with_devices(self) -> list[ProfileWithDevice]:
+        """Return all profiles joined with device data, ordered by profile_alias."""
+        cur = self._conn.execute(
+            _PROFILE_JOIN_SQL + " ORDER BY p.profile_alias"
+        )
+        return [_row_to_profile_with_device(r) for r in cur.fetchall()]
 
     # ==================================================================
     # OLLAMA AUTO-SYNC (WP 3.4.1, IC-1, IC-11)
