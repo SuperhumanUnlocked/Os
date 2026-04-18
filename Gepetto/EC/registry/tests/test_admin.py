@@ -1080,3 +1080,287 @@ class TestSyncProfilesCLI:
         with pytest.raises(SystemExit) as exc_info:
             main(["--db", str(db_path), "sync-profiles"])
         assert exc_info.value.code == 2
+
+
+# =====================================================================
+# F. add-profile CLI (BL-032 AP-b4)
+# =====================================================================
+
+
+class TestAddProfile:
+
+    def test_add_profile_minimal(self, db_path, capsys):
+        """Only --model-handle required; alias decomposes to identity fields."""
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "add-profile", "local2.vllm.qwen332b",
+            "--model-handle", "nvidia/Qwen3-32B-NVFP4",
+        ])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "Added profile" in out
+
+        s2 = RegistryStore(db_path)
+        prof = s2.get_profile_by_alias("local2.vllm.qwen332b")
+        s2.close()
+        assert prof is not None
+        assert prof.model_handle == "nvidia/Qwen3-32B-NVFP4"
+        assert prof.device_id == "local2"
+        assert prof.runtime == "vllm"
+        assert prof.model_alias == "qwen332b"
+        assert prof.worker_capable is False        # default
+        assert prof.container_image is None        # scraped, not set by add
+        assert prof.port is None
+        assert prof.display_name is None
+
+    def test_add_profile_with_authored_options(self, db_path, capsys):
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "add-profile", "local2.vllm.qwen332b",
+            "--model-handle", "nvidia/Qwen3-32B-NVFP4",
+            "--display-name", "Qwen3 32B (NVFP4)",
+            "--worker-capable",
+            "--max-tokens-default", "32768",
+            "--fc-parser", "hermes",
+        ])
+        assert rc == 0
+
+        s2 = RegistryStore(db_path)
+        prof = s2.get_profile_by_alias("local2.vllm.qwen332b")
+        s2.close()
+        assert prof.display_name == "Qwen3 32B (NVFP4)"
+        assert prof.worker_capable is True
+        assert prof.max_tokens_default == 32768
+        assert prof.fc_parser == "hermes"
+
+    def test_add_profile_alias_collision(self, db_path, capsys):
+        """Adding an alias that already exists → IntegrityError → exit 1."""
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        _seed_profile(s, profile_alias="local2.vllm.qwen332b")
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "add-profile", "local2.vllm.qwen332b",
+            "--model-handle", "nvidia/Qwen3-32B-NVFP4",
+        ])
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "Error" in err
+
+    def test_add_profile_invalid_alias_format(self, db_path, capsys):
+        """2-segment alias → caught by admin pre-check → exit 1."""
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "add-profile", "local2.qwen332b",
+            "--model-handle", "nvidia/Qwen3-32B",
+        ])
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "invalid" in err.lower() and "profile_alias" in err.lower()
+
+    def test_add_profile_unknown_device(self, db_path, capsys):
+        """FK check: device derived from alias must exist in DB."""
+        s = RegistryStore(db_path)
+        # NO _seed_device — 'local2' does not exist.
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "add-profile", "local2.vllm.qwen332b",
+            "--model-handle", "nvidia/Qwen3-32B",
+        ])
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "device" in err.lower()
+
+
+# =====================================================================
+# G. update-profile CLI (BL-032 AP-b4)
+# =====================================================================
+
+
+class TestUpdateProfile:
+
+    def test_update_profile_authored_field(self, db_path, capsys):
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        pid = _seed_profile(
+            s, profile_alias="local2.vllm.qwen332b",
+            display_name="Old Name",
+        )
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "update-profile", "local2.vllm.qwen332b",
+            "--display-name", "New Name",
+        ])
+        assert rc == 0
+
+        s2 = RegistryStore(db_path)
+        prof = s2.get_profile_by_id(pid)
+        s2.close()
+        assert prof.display_name == "New Name"
+
+    def test_update_profile_multiple_authored(self, db_path, capsys):
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        pid = _seed_profile(
+            s, profile_alias="local2.vllm.qwen332b",
+            worker_capable=False,
+        )
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "update-profile", "local2.vllm.qwen332b",
+            "--worker-capable",
+            "--max-tokens-default", "32768",
+            "--fc-parser", "hermes",
+        ])
+        assert rc == 0
+
+        s2 = RegistryStore(db_path)
+        prof = s2.get_profile_by_id(pid)
+        s2.close()
+        assert prof.worker_capable is True
+        assert prof.max_tokens_default == 32768
+        assert prof.fc_parser == "hermes"
+
+    def test_update_profile_scraped_field_rejected_with_clear_pointer(
+        self, db_path, capsys,
+    ):
+        """--model-handle update → explicit error pointing to sync-profiles."""
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        _seed_profile(s, profile_alias="local2.vllm.qwen332b")
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "update-profile", "local2.vllm.qwen332b",
+            "--model-handle", "evil/handle",
+        ])
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "scraped" in err.lower()
+        assert "sync-profiles" in err
+        assert "model_handle" in err
+
+    def test_update_profile_unknown_alias(self, db_path, capsys):
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "update-profile", "local2.vllm.nonexistent",
+            "--display-name", "X",
+        ])
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "not found" in err.lower()
+
+    def test_update_profile_no_fields_errors(self, db_path, capsys):
+        """Calling update-profile without any --<field> flag → explicit error."""
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        _seed_profile(s, profile_alias="local2.vllm.qwen332b")
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "update-profile", "local2.vllm.qwen332b",
+        ])
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "no fields" in err.lower()
+
+
+# =====================================================================
+# H. delete-profile CLI (BL-032 AP-b4)
+# =====================================================================
+
+
+class TestDeleteProfile:
+
+    def test_delete_profile_no_instance(self, db_path, capsys):
+        """Profile without runtime_instance → deletes cleanly."""
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        pid = _seed_profile(s, profile_alias="local2.vllm.qwen332b")
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "delete-profile", "local2.vllm.qwen332b",
+        ])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "Deleted profile" in out
+
+        s2 = RegistryStore(db_path)
+        assert s2.get_profile_by_id(pid) is None
+        s2.close()
+
+    def test_delete_profile_blocked_by_instance(self, db_path, capsys):
+        """Profile with runtime_instance, no --force → refused."""
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        pid = _seed_profile(s, profile_alias="local2.vllm.qwen332b")
+        _seed_instance(s, pid, runtime_status="idle")
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "delete-profile", "local2.vllm.qwen332b",
+        ])
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "runtime_instance" in err.lower()
+        assert "--force" in err
+
+        # Profile still in DB.
+        s2 = RegistryStore(db_path)
+        assert s2.get_profile_by_id(pid) is not None
+        s2.close()
+
+    def test_delete_profile_force_cascades_with_visibility(
+        self, db_path, capsys,
+    ):
+        """--force cascades AND reports the cascade explicitly (no silent magic)."""
+        s = RegistryStore(db_path)
+        _seed_device(s)
+        pid = _seed_profile(s, profile_alias="local2.vllm.qwen332b")
+        _seed_instance(s, pid, runtime_status="idle")
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "delete-profile", "local2.vllm.qwen332b",
+            "--force",
+        ])
+        assert rc == 0
+        out = capsys.readouterr().out
+        # Visibility: cascade reported, not silent.
+        assert "Cascading delete" in out
+        assert "runtime_instance" in out.lower()
+        assert "Deleted profile" in out
+
+        # Both gone.
+        s2 = RegistryStore(db_path)
+        assert s2.get_profile_by_id(pid) is None
+        assert s2.get_instance(pid) is None
+        s2.close()
+
+    def test_delete_profile_unknown_alias(self, db_path, capsys):
+        s = RegistryStore(db_path)
+        s.close()
+        rc = main([
+            "--db", str(db_path),
+            "delete-profile", "local2.vllm.nonexistent",
+        ])
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "not found" in err.lower()

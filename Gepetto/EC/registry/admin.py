@@ -914,6 +914,207 @@ def cmd_sync_profiles(args: argparse.Namespace) -> int:
 
 
 # =====================================================================
+# add-profile / update-profile / delete-profile (BL-032 AP-b4)
+# =====================================================================
+
+
+def cmd_add_profile(args: argparse.Namespace) -> int:
+    """`add-profile <alias>` subcommand.
+
+    Creates a profile with required identity (derived from alias + model_handle)
+    plus optional authored fields. Scraped fields (container_image, port,
+    cli_flags_json) are intentionally NOT settable here — they get filled by
+    `sync-profiles --apply` when the operator's start-script is parsed.
+
+    Exit codes:
+      0 — created
+      1 — validation error (bad alias, alias collision, unknown device)
+    """
+    alias: str = args.profile_alias
+
+    # Decompose alias to derive device_id, runtime, model_alias.
+    # Full regex validation is done by store.add_profile.
+    parts = alias.split(".")
+    if len(parts) not in (3, 4):
+        print(
+            f"Error: invalid profile_alias {alias!r}; "
+            f"expected 3 or 4 dot-separated segments "
+            f"(<device>.<runtime>.<model_alias>[.<quant>]).",
+            file=sys.stderr,
+        )
+        return 1
+    device_id, runtime, model_alias = parts[0], parts[1], parts[2]
+
+    # Build Profile. Scraped fields stay None / dataclass defaults; sync-profiles
+    # populates them from the start-script.
+    profile = Profile(
+        profile_id=0,                          # AUTOINCREMENT fills this
+        profile_alias=alias,
+        device_id=device_id,
+        model_alias=model_alias,
+        model_handle=args.model_handle,
+        runtime=runtime,
+        registered_at=_now_iso(),
+        display_name=args.display_name,
+        fc_parser=args.fc_parser,
+        max_tokens_default=args.max_tokens_default,
+        worker_capable=args.worker_capable,
+        chat_template=args.chat_template,
+        reasoning_parser=args.reasoning_parser,
+        # Other fields use dataclass defaults:
+        # container_image=None, port=None, cli_flags_json="[]",
+        # context_allowed_json="[]", capabilities_json="{}", quirks_json="{}",
+        # last_synced_at=None.
+    )
+
+    with RegistryStore(args.db) as store:
+        if store.get_device(device_id) is None:
+            print(
+                f"Error: device {device_id!r} (derived from alias) does not "
+                f"exist in registry. Add the device entry first.",
+                file=sys.stderr,
+            )
+            return 1
+        try:
+            profile_id = store.add_profile(profile)
+        except ValueError as e:
+            # Alias regex violation surfaced by store._validate_profile_alias.
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+        except sqlite3.IntegrityError as e:
+            # UNIQUE on profile_alias, or FK violation on device_id.
+            print(
+                f"Error: cannot add profile {alias!r}: {e}",
+                file=sys.stderr,
+            )
+            return 1
+
+    print(f"Added profile {alias!r} (profile_id={profile_id})")
+    print(
+        f"Note: container_image and port are unset until you run "
+        f"'admin sync-profiles --device {device_id} --apply'."
+    )
+    return 0
+
+
+def cmd_update_profile(args: argparse.Namespace) -> int:
+    """`update-profile <alias>` subcommand for AUTHORED fields only.
+
+    Scraped fields (model_handle, container_image, port, runtime) are managed
+    by sync-profiles based on script metadata. Attempting to update them here
+    yields a clear error pointing at the right tool.
+
+    Exit codes:
+      0 — updated
+      1 — alias not found, no fields, or scraped-field update attempt
+    """
+    alias: str = args.profile_alias
+
+    # Reject any scraped-field update with an explicit pointer to sync-profiles.
+    # We accept these flags in argparse only to produce this clear error.
+    for scraped_field in _SCRAPED_FIELDS:
+        if getattr(args, scraped_field, None) is not None:
+            print(
+                f"Error: field {scraped_field!r} is scraped from script metadata. "
+                f"Edit the GEPETTO PROFILE METADATA block in the start-script "
+                f"and run 'admin sync-profiles --apply'.",
+                file=sys.stderr,
+            )
+            return 1
+
+    # Build authored-fields dict from CLI args. Only include fields the operator
+    # actually set (None means "not specified", not "set to null").
+    fields: dict[str, Any] = {}
+    if args.display_name is not None:
+        fields["display_name"] = args.display_name
+    if args.fc_parser is not None:
+        fields["fc_parser"] = args.fc_parser
+    if args.max_tokens_default is not None:
+        fields["max_tokens_default"] = args.max_tokens_default
+    if args.chat_template is not None:
+        fields["chat_template"] = args.chat_template
+    if args.reasoning_parser is not None:
+        fields["reasoning_parser"] = args.reasoning_parser
+    if args.capabilities_json is not None:
+        fields["capabilities_json"] = args.capabilities_json
+    if args.context_allowed_json is not None:
+        fields["context_allowed_json"] = args.context_allowed_json
+    if args.quirks_json is not None:
+        fields["quirks_json"] = args.quirks_json
+    # worker_capable uses store_const tri-state: None = not set, True / False = set.
+    if args.worker_capable is not None:
+        fields["worker_capable"] = args.worker_capable
+
+    if not fields:
+        print(
+            "Error: no fields to update. Specify at least one --<field> flag. "
+            "Run with -h for available authored fields.",
+            file=sys.stderr,
+        )
+        return 1
+
+    with RegistryStore(args.db) as store:
+        profile = store.get_profile_by_alias(alias)
+        if profile is None:
+            print(f"Error: profile {alias!r} not found.", file=sys.stderr)
+            return 1
+        try:
+            store.update_profile(profile.profile_id, **fields)
+        except (ValueError, sqlite3.Error) as e:
+            print(f"Error updating profile {alias!r}: {e}", file=sys.stderr)
+            return 1
+
+    field_summary = ", ".join(sorted(fields))
+    print(f"Updated profile {alias!r}: {field_summary}")
+    return 0
+
+
+def cmd_delete_profile(args: argparse.Namespace) -> int:
+    """`delete-profile <alias>` subcommand.
+
+    Without --force: refuses if any runtime_instance references this profile.
+    With --force: cascades — first deletes the runtime_instance with explicit
+    visibility (count + status reported), then deletes the profile. Cascade is
+    admin-layer logic, not a store-level method (keeps the store strict).
+
+    Exit codes:
+      0 — deleted
+      1 — alias not found, or instance references without --force
+    """
+    alias: str = args.profile_alias
+
+    with RegistryStore(args.db) as store:
+        profile = store.get_profile_by_alias(alias)
+        if profile is None:
+            print(f"Error: profile {alias!r} not found.", file=sys.stderr)
+            return 1
+
+        instance = store.get_instance(profile.profile_id)
+        if instance is not None:
+            if not args.force:
+                print(
+                    f"Error: profile {alias!r} has an active runtime_instance "
+                    f"(status={instance.runtime_status!r}). "
+                    f"Use --force to cascade-delete the instance.",
+                    file=sys.stderr,
+                )
+                return 1
+            # Cascade with explicit reporting (visibility before magic).
+            print(
+                f"Cascading delete: removing 1 runtime_instance for "
+                f"profile_id={profile.profile_id} (alias={alias}, "
+                f"status={instance.runtime_status!r})"
+            )
+            store.delete_instance(profile.profile_id)
+            print(f"Deleted runtime_instance for profile_id={profile.profile_id}")
+
+        store.delete_profile(profile.profile_id)
+
+    print(f"Deleted profile {alias!r}")
+    return 0
+
+
+# =====================================================================
 # Argument parser
 # =====================================================================
 
@@ -999,6 +1200,105 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override default script directory (only meaningful with --device)",
     )
 
+    # --- add-profile (BL-032 AP-b4) ---
+    add_p = subparsers.add_parser(
+        "add-profile",
+        help="Register a new profile (BL-032 AP-b4)",
+    )
+    add_p.add_argument(
+        "profile_alias",
+        help="profile_alias in <device>.<runtime>.<model_alias>[.<quant>] format",
+    )
+    add_p.add_argument(
+        "--model-handle",
+        required=True,
+        help="HF-style identifier (e.g. 'nvidia/Qwen3-32B-NVFP4')",
+    )
+    add_p.add_argument("--display-name", default=None, help="UI label")
+    add_p.add_argument(
+        "--worker-capable",
+        action="store_true",
+        help="Mark profile as worker-eligible (default False)",
+    )
+    add_p.add_argument(
+        "--max-tokens-default",
+        type=int, default=None,
+        help="Technical max_tokens for this model",
+    )
+    add_p.add_argument(
+        "--fc-parser", default=None,
+        help="Function-call parser (e.g. 'hermes')",
+    )
+    add_p.add_argument("--chat-template", default=None, help="Chat template name")
+    add_p.add_argument(
+        "--reasoning-parser", default=None, help="Reasoning parser name",
+    )
+
+    # --- update-profile (BL-032 AP-b4) ---
+    update_p = subparsers.add_parser(
+        "update-profile",
+        help="Update authored fields on a profile (BL-032 AP-b4)",
+    )
+    update_p.add_argument("profile_alias", help="The profile_alias to update")
+    # Authored fields
+    update_p.add_argument("--display-name", default=None)
+    update_p.add_argument("--fc-parser", default=None)
+    update_p.add_argument("--max-tokens-default", type=int, default=None)
+    update_p.add_argument("--chat-template", default=None)
+    update_p.add_argument("--reasoning-parser", default=None)
+    update_p.add_argument(
+        "--capabilities-json", default=None,
+        help='JSON object string, e.g. \'{"tools": true, "vision": false}\'',
+    )
+    update_p.add_argument(
+        "--context-allowed-json", default=None,
+        help='JSON array string, e.g. \'[2048, 8192, 32768]\'',
+    )
+    update_p.add_argument(
+        "--quirks-json", default=None,
+        help='JSON object string, e.g. \'{"slow_response_time_sec": 15}\'',
+    )
+    # worker_capable: tri-state via store_const, defaults to None.
+    update_p.add_argument(
+        "--worker-capable",
+        dest="worker_capable", action="store_const", const=True, default=None,
+        help="Mark as worker-eligible",
+    )
+    update_p.add_argument(
+        "--no-worker-capable",
+        dest="worker_capable", action="store_const", const=False,
+        help="Mark as NOT worker-eligible",
+    )
+    # Scraped-field flags: accepted only to surface a clear error pointing at
+    # sync-profiles. Argparse default of None means "not specified".
+    update_p.add_argument(
+        "--model-handle", default=None,
+        help="REJECTED: scraped from script metadata; use 'sync-profiles --apply'.",
+    )
+    update_p.add_argument(
+        "--container-image", default=None,
+        help="REJECTED: scraped from script metadata.",
+    )
+    update_p.add_argument(
+        "--port", type=int, default=None,
+        help="REJECTED: scraped from script metadata.",
+    )
+    update_p.add_argument(
+        "--runtime", default=None,
+        help="REJECTED: scraped from script metadata.",
+    )
+
+    # --- delete-profile (BL-032 AP-b4) ---
+    delete_p = subparsers.add_parser(
+        "delete-profile",
+        help="Delete a profile (BL-032 AP-b4)",
+    )
+    delete_p.add_argument("profile_alias", help="The profile_alias to delete")
+    delete_p.add_argument(
+        "--force", action="store_true",
+        help="Cascade-delete the runtime_instance if present (visible report).",
+    )
+
     return parser
 
 
@@ -1021,6 +1321,9 @@ def main(argv: list[str] | None = None) -> int:
         "list": cmd_list,
         "show": cmd_show,
         "sync-profiles": cmd_sync_profiles,
+        "add-profile": cmd_add_profile,
+        "update-profile": cmd_update_profile,
+        "delete-profile": cmd_delete_profile,
     }
 
     handler = dispatch.get(args.command)
