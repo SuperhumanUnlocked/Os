@@ -1,7 +1,8 @@
 # ---
 # Header_Standard: "V1.4"
 # Title: "S0 Registry Store Tests"
-# DocType: "Test"
+# DocType: "Code"
+# CodeType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.Registry"
 # FilePath: "Gepetto/EC/registry/tests/test_store.py"
@@ -10,50 +11,57 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Unit tests for RegistryStore: CRUD, invariants, exclusive slot, joined queries."
-# DocID: "d3e4f5a6b7c8901234567890123def01"
+# Summary: "Unit tests for RegistryStore (BL-032 AP-a2, schema v2): devices, profiles, runtime_instances, invariants, exclusive slot, Ollama sync."
+# DocID: "d3e4f5a6b7c8901234567890123def02"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
 # DependsOn: ["pip:pytest@8.0.0"]
 # ---
 """
-Unit tests for RegistryStore.
+Unit tests for RegistryStore (BL-032 AP-a2, schema v2).
 
 Categories:
-  1. Schema & Init (~10)
-  2. Model CRUD (~30)
-  3. Instance CRUD (~35)
-  4. Status transitions & Exclusive Slot (~50)
-  5. Joined queries (~25)
-  6. FK integrity & edge cases (~20)
-  7. Concurrency & WAL (~10)
+  1. Schema & Init
+  2. Device CRUD (AP-a1, stable)
+  3. Profile CRUD + validation + JSON + FK (AP-a1, stable)
+  4. ProfileWithDevice joined queries (AP-a1, stable)
+  5. Instance CRUD (AP-a2, new shape)
+  6. Status transitions & Exclusive Slot (AP-a2, JOIN-based)
+  7. Endpoint invariant
+  8. InstanceWithProfile joined queries (AP-a2, replaces InstanceWithModel)
+  9. get_running_heavy_instance (AP-a2, keyed on device_id)
+  10. sync_ollama_instances (AP-a2, fail-closed-per-model, port=11434)
+  11. Dataclass properties
+  12. Concurrency & WAL
+  13. Edge cases
 """
 import json
-import os
+import logging
 import sqlite3
-import tempfile
-from pathlib import Path
 
 import pytest
 
 from Gepetto.EC.registry.models import (
     Device,
-    InstanceWithModel,
-    Model,
+    InstanceWithProfile,
     Profile,
     ProfileWithDevice,
     RuntimeInstance,
 )
 from Gepetto.EC.registry.store import (
+    OLLAMA_DEFAULT_PORT,
     PROFILE_ALIAS_REGEX,
+    SCHEMA_VERSION,
     VALID_STATUSES,
     VALID_TRANSITIONS,
     RegistryStore,
 )
 
+
 # =====================================================================
-# Fixtures
+# Fixtures & Helpers
 # =====================================================================
+
 
 @pytest.fixture
 def db_path(tmp_path):
@@ -72,1186 +80,8 @@ def store(db_path):
 @pytest.fixture
 def ts():
     """Return a fixed timestamp for deterministic tests."""
-    return "2026-03-22T10:00:00+00:00"
+    return "2026-04-18T10:00:00+00:00"
 
-
-def _make_model(
-    model_id="nvidia/Qwen3-32B-FP4",
-    display_name="Qwen3-32B-FP4",
-    ts="2026-03-22T10:00:00+00:00",
-    **kw,
-) -> Model:
-    return Model(
-        model_id=model_id,
-        display_name=display_name,
-        registered_at=ts,
-        **kw,
-    )
-
-
-def _make_instance(
-    runtime_profile_id="vllm-qwen32b-fp4",
-    model_id="nvidia/Qwen3-32B-FP4",
-    runtime="vllm",
-    device="spark",
-    ts="2026-03-22T10:00:00+00:00",
-    endpoint="http://127.0.0.1:8001",
-    **kw,
-) -> RuntimeInstance:
-    return RuntimeInstance(
-        runtime_profile_id=runtime_profile_id,
-        model_id=model_id,
-        runtime=runtime,
-        device=device,
-        last_updated=ts,
-        registered_at=ts,
-        endpoint=endpoint,
-        **kw,
-    )
-
-
-def _seed_model_and_instance(store, ts="2026-03-22T10:00:00+00:00", **inst_kw):
-    """Helper: add a model + instance in one call."""
-    m = _make_model(ts=ts)
-    store.add_model(m)
-    inst = _make_instance(ts=ts, **inst_kw)
-    store.add_instance(inst)
-    return m, inst
-
-
-# =====================================================================
-# 1. Schema & Init
-# =====================================================================
-
-class TestSchemaInit:
-    def test_creates_db_file(self, store, db_path):
-        assert db_path.exists()
-
-    def test_models_table_exists(self, store):
-        assert store.table_exists("models")
-
-    def test_runtime_instances_table_exists(self, store):
-        assert store.table_exists("runtime_instances")
-
-    def test_schema_meta_table_exists(self, store):
-        assert store.table_exists("_schema_meta")
-
-    def test_index_model_id(self, store):
-        assert store.index_exists("idx_ri_model_id")
-
-    def test_index_device(self, store):
-        assert store.index_exists("idx_ri_device")
-
-    def test_index_runtime(self, store):
-        assert store.index_exists("idx_ri_runtime")
-
-    def test_wal_mode(self, store):
-        assert store.is_wal_mode()
-
-    def test_schema_version(self, store):
-        assert store.get_schema_version() == 1
-
-    def test_empty_on_init(self, store):
-        assert store.count_models() == 0
-        assert store.count_instances() == 0
-
-    def test_creates_parent_dirs(self, tmp_path):
-        deep = tmp_path / "a" / "b" / "c" / "test.db"
-        s = RegistryStore(deep)
-        assert deep.exists()
-        s.close()
-
-    def test_idempotent_schema_creation(self, db_path):
-        s1 = RegistryStore(db_path)
-        s1.close()
-        s2 = RegistryStore(db_path)
-        assert s2.get_schema_version() == 1
-        s2.close()
-
-
-# =====================================================================
-# 2. Model CRUD
-# =====================================================================
-
-class TestModelAdd:
-    def test_add_model_basic(self, store, ts):
-        m = _make_model(ts=ts)
-        store.add_model(m)
-        assert store.count_models() == 1
-
-    def test_add_model_returns_none(self, store, ts):
-        m = _make_model(ts=ts)
-        result = store.add_model(m)
-        assert result is None
-
-    def test_add_model_with_all_fields(self, store, ts):
-        m = _make_model(
-            ts=ts,
-            model_family="Qwen3",
-            parameter_count="32B",
-            quantization="FP4",
-            training_language="multilingual",
-            strengths='["code","reasoning"]',
-            response_time_avg=42.5,
-            work_quality=0.85,
-            reasoning_depth="deep",
-            notes="Test model",
-        )
-        store.add_model(m)
-        got = store.get_model(m.model_id)
-        assert got.model_family == "Qwen3"
-        assert got.parameter_count == "32B"
-        assert got.quantization == "FP4"
-        assert got.training_language == "multilingual"
-        assert got.strengths == '["code","reasoning"]'
-        assert got.response_time_avg == 42.5
-        assert got.work_quality == 0.85
-        assert got.reasoning_depth == "deep"
-        assert got.notes == "Test model"
-
-    def test_add_model_minimal_fields(self, store, ts):
-        m = _make_model(ts=ts)
-        store.add_model(m)
-        got = store.get_model(m.model_id)
-        assert got.model_id == m.model_id
-        assert got.display_name == m.display_name
-        assert got.model_family is None
-        assert got.parameter_count is None
-
-    def test_add_duplicate_raises(self, store, ts):
-        m = _make_model(ts=ts)
-        store.add_model(m)
-        with pytest.raises(sqlite3.IntegrityError):
-            store.add_model(m)
-
-    def test_add_multiple_models(self, store, ts):
-        for i in range(5):
-            store.add_model(_make_model(model_id=f"model/{i}", display_name=f"M{i}", ts=ts))
-        assert store.count_models() == 5
-
-
-class TestModelGet:
-    def test_get_existing(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        got = store.get_model("nvidia/Qwen3-32B-FP4")
-        assert got is not None
-        assert got.model_id == "nvidia/Qwen3-32B-FP4"
-
-    def test_get_nonexistent(self, store):
-        assert store.get_model("does/not-exist") is None
-
-    def test_get_returns_model_type(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        got = store.get_model("nvidia/Qwen3-32B-FP4")
-        assert isinstance(got, Model)
-
-
-class TestModelList:
-    def test_list_empty(self, store):
-        assert store.list_models() == []
-
-    def test_list_returns_all(self, store, ts):
-        for i in range(3):
-            store.add_model(_make_model(model_id=f"m/{i}", display_name=f"M{i}", ts=ts))
-        assert len(store.list_models()) == 3
-
-    def test_list_ordered_by_model_id(self, store, ts):
-        store.add_model(_make_model(model_id="z/model", display_name="Z", ts=ts))
-        store.add_model(_make_model(model_id="a/model", display_name="A", ts=ts))
-        models = store.list_models()
-        assert models[0].model_id == "a/model"
-        assert models[1].model_id == "z/model"
-
-    def test_list_returns_model_types(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        for m in store.list_models():
-            assert isinstance(m, Model)
-
-
-class TestModelUpdate:
-    def test_update_display_name(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        ok = store.update_model("nvidia/Qwen3-32B-FP4", display_name="New Name")
-        assert ok is True
-        assert store.get_model("nvidia/Qwen3-32B-FP4").display_name == "New Name"
-
-    def test_update_sedcard_fields(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.update_model(
-            "nvidia/Qwen3-32B-FP4",
-            work_quality=0.9,
-            reasoning_depth="deep",
-        )
-        got = store.get_model("nvidia/Qwen3-32B-FP4")
-        assert got.work_quality == 0.9
-        assert got.reasoning_depth == "deep"
-
-    def test_update_nonexistent_returns_false(self, store):
-        assert store.update_model("nope", display_name="X") is False
-
-    def test_update_no_fields_returns_true_if_exists(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        assert store.update_model("nvidia/Qwen3-32B-FP4") is True
-
-    def test_update_no_fields_returns_false_if_missing(self, store):
-        assert store.update_model("nope") is False
-
-    def test_update_disallowed_field_raises(self, store, ts):
-        """model_id in **fields is caught by domain validation (positional-only PK)."""
-        store.add_model(_make_model(ts=ts))
-        with pytest.raises(ValueError, match="Cannot update model fields"):
-            store.update_model("nvidia/Qwen3-32B-FP4", model_id="hack")
-
-    def test_update_registered_at_raises(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        with pytest.raises(ValueError):
-            store.update_model("nvidia/Qwen3-32B-FP4", registered_at="2099-01-01")
-
-    def test_update_multiple_fields_at_once(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.update_model(
-            "nvidia/Qwen3-32B-FP4",
-            model_family="Qwen3",
-            parameter_count="32B",
-            quantization="FP4",
-        )
-        got = store.get_model("nvidia/Qwen3-32B-FP4")
-        assert got.model_family == "Qwen3"
-        assert got.parameter_count == "32B"
-        assert got.quantization == "FP4"
-
-
-class TestModelDelete:
-    def test_delete_existing(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        assert store.delete_model("nvidia/Qwen3-32B-FP4") is True
-        assert store.count_models() == 0
-
-    def test_delete_nonexistent(self, store):
-        assert store.delete_model("nope") is False
-
-    def test_delete_with_instances_raises(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        with pytest.raises(sqlite3.IntegrityError):
-            store.delete_model("nvidia/Qwen3-32B-FP4")
-
-    def test_delete_after_instance_removed(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.delete_instance("vllm-qwen32b-fp4")
-        assert store.delete_model("nvidia/Qwen3-32B-FP4") is True
-
-
-# =====================================================================
-# 3. Instance CRUD
-# =====================================================================
-
-class TestInstanceAdd:
-    def test_add_basic(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(ts=ts))
-        assert store.count_instances() == 1
-
-    def test_add_with_all_fields(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        spec = json.dumps({"schema_version": "1.1", "defaults": {"kv_cache_budget": 0.85}})
-        caps = json.dumps({"openai_chat": True, "tools": True})
-        inst = _make_instance(
-            ts=ts,
-            container_image="nvcr.io/nvidia/vllm:26.02-py3",
-            container_name="vllm_qwen32b",
-            runtime_version="26.02",
-            health_url="http://127.0.0.1:8001/v1/models",
-            port=8001,
-            start_script="vllm_qwen32b_start.sh",
-            stop_script="vllm_stop.sh",
-            max_seq_len=32768,
-            capabilities=caps,
-            warmup_prompt="Hello",
-            warmup_max_tokens=16,
-            warmup_timeout_sec=60,
-            agent_spec=spec,
-        )
-        store.add_instance(inst)
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.container_image == "nvcr.io/nvidia/vllm:26.02-py3"
-        assert got.port == 8001
-        assert got.max_seq_len == 32768
-        assert got.warmup_max_tokens == 16
-        assert got.agent_spec_dict["schema_version"] == "1.1"
-        assert got.capabilities_dict["tools"] is True
-
-    def test_add_duplicate_raises(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(ts=ts))
-        with pytest.raises(sqlite3.IntegrityError):
-            store.add_instance(_make_instance(ts=ts))
-
-    def test_add_invalid_fk_raises(self, store, ts):
-        inst = _make_instance(model_id="does/not-exist", ts=ts)
-        with pytest.raises(sqlite3.IntegrityError):
-            store.add_instance(inst)
-
-    def test_add_multiple_instances_same_model(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="vllm-q32", ts=ts))
-        store.add_instance(_make_instance(
-            runtime_profile_id="trt-q32", runtime="tensorrt",
-            endpoint="http://127.0.0.1:8002", ts=ts,
-        ))
-        assert store.count_instances() == 2
-
-    def test_add_ollama_no_endpoint(self, store, ts):
-        store.add_model(_make_model(model_id="qwen2.5:32b", display_name="Qwen 2.5 32B", ts=ts))
-        inst = _make_instance(
-            runtime_profile_id="ollama-qwen2.5:32b",
-            model_id="qwen2.5:32b",
-            runtime="ollama",
-            endpoint=None,
-            ts=ts,
-        )
-        store.add_instance(inst)
-        got = store.get_instance("ollama-qwen2.5:32b")
-        assert got.runtime == "ollama"
-        assert got.endpoint is None
-
-    def test_add_instance_null_agent_spec(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        inst = _make_instance(ts=ts, agent_spec=None)
-        store.add_instance(inst)
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.agent_spec is None
-        assert got.agent_spec_dict is None
-
-
-class TestInstanceGet:
-    def test_get_existing(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got is not None
-        assert got.runtime_profile_id == "vllm-qwen32b-fp4"
-
-    def test_get_nonexistent(self, store):
-        assert store.get_instance("nope") is None
-
-    def test_get_returns_instance_type(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        assert isinstance(store.get_instance("vllm-qwen32b-fp4"), RuntimeInstance)
-
-
-class TestInstanceList:
-    def test_list_empty(self, store):
-        assert store.list_instances() == []
-
-    def test_list_all(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="a", ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="b", ts=ts))
-        assert len(store.list_instances()) == 2
-
-    def test_list_ordered(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="z-inst", ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="a-inst", ts=ts))
-        insts = store.list_instances()
-        assert insts[0].runtime_profile_id == "a-inst"
-        assert insts[1].runtime_profile_id == "z-inst"
-
-    def test_list_for_model(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_model(_make_model(model_id="other/model", display_name="Other", ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="a", ts=ts))
-        store.add_instance(_make_instance(
-            runtime_profile_id="b", model_id="other/model", ts=ts,
-        ))
-        result = store.list_instances_for_model("nvidia/Qwen3-32B-FP4")
-        assert len(result) == 1
-        assert result[0].runtime_profile_id == "a"
-
-    def test_list_for_model_empty(self, store):
-        assert store.list_instances_for_model("nope") == []
-
-    def test_list_by_device(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="a", device="spark", ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="b", device="p16", ts=ts))
-        result = store.list_instances_by_device("spark")
-        assert len(result) == 1
-        assert result[0].device == "spark"
-
-
-class TestInstanceUpdate:
-    def test_update_endpoint(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        ok = store.update_instance("vllm-qwen32b-fp4", endpoint="http://new:9001")
-        assert ok is True
-        assert store.get_instance("vllm-qwen32b-fp4").endpoint == "http://new:9001"
-
-    def test_update_capabilities_json(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        caps = json.dumps({"tools": True, "json_mode": True})
-        store.update_instance("vllm-qwen32b-fp4", capabilities=caps)
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.capabilities_dict["tools"] is True
-
-    def test_update_agent_spec(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        spec = json.dumps({"schema_version": "1.1"})
-        store.update_instance("vllm-qwen32b-fp4", agent_spec=spec)
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.agent_spec_dict["schema_version"] == "1.1"
-
-    def test_update_nonexistent_returns_false(self, store):
-        assert store.update_instance("nope", endpoint="x") is False
-
-    def test_update_auto_sets_last_updated(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_instance("vllm-qwen32b-fp4", port=9999)
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.last_updated != ts  # auto-updated
-
-    def test_update_explicit_last_updated(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        new_ts = "2026-03-22T12:00:00+00:00"
-        store.update_instance("vllm-qwen32b-fp4", port=9999, last_updated=new_ts)
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.last_updated == new_ts
-
-    def test_update_forbidden_pk_raises(self, store, ts):
-        """runtime_profile_id in **fields is caught by domain validation (positional-only PK)."""
-        _seed_model_and_instance(store, ts=ts)
-        with pytest.raises(ValueError, match="Cannot update"):
-            store.update_instance("vllm-qwen32b-fp4", runtime_profile_id="new")
-
-    def test_update_forbidden_model_id_raises(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        with pytest.raises(ValueError, match="Cannot update"):
-            store.update_instance("vllm-qwen32b-fp4", model_id="new")
-
-    def test_update_forbidden_status_raises(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        with pytest.raises(ValueError, match="Cannot update"):
-            store.update_instance("vllm-qwen32b-fp4", runtime_status="running")
-
-    def test_update_unknown_field_raises(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        with pytest.raises(ValueError, match="Unknown instance fields"):
-            store.update_instance("vllm-qwen32b-fp4", bogus_field="x")
-
-    def test_update_multiple_fields(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_instance(
-            "vllm-qwen32b-fp4",
-            port=9001,
-            max_seq_len=16384,
-            warmup_timeout_sec=60,
-        )
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.port == 9001
-        assert got.max_seq_len == 16384
-        assert got.warmup_timeout_sec == 60
-
-
-class TestInstanceDelete:
-    def test_delete_existing(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        assert store.delete_instance("vllm-qwen32b-fp4") is True
-        assert store.count_instances() == 0
-
-    def test_delete_nonexistent(self, store):
-        assert store.delete_instance("nope") is False
-
-    def test_delete_one_of_many(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="a", ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="b", ts=ts))
-        store.delete_instance("a")
-        assert store.count_instances() == 1
-        assert store.get_instance("b") is not None
-
-
-# =====================================================================
-# 4. Status Transitions & Exclusive Slot
-# =====================================================================
-
-class TestStatusTransitions:
-    def test_idle_to_loading(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        assert store.update_status("vllm-qwen32b-fp4", "loading") is True
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "loading"
-
-    def test_loading_to_running(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        assert store.update_status("vllm-qwen32b-fp4", "running") is True
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "running"
-
-    def test_loading_to_error(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "error")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "error"
-
-    def test_running_to_idle(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        store.update_status("vllm-qwen32b-fp4", "idle")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "idle"
-
-    def test_running_to_error(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        store.update_status("vllm-qwen32b-fp4", "error")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "error"
-
-    def test_error_to_idle(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "error")
-        store.update_status("vllm-qwen32b-fp4", "idle")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "idle"
-
-    def test_full_lifecycle(self, store, ts):
-        """idle → loading → running → idle (normal lifecycle)."""
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        store.update_status("vllm-qwen32b-fp4", "idle")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "idle"
-
-    def test_failed_start_lifecycle(self, store, ts):
-        """idle → loading → error → idle (failed start, retry)."""
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "error")
-        store.update_status("vllm-qwen32b-fp4", "idle")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "idle"
-
-    def test_same_status_noop(self, store, ts):
-        """Setting the same status is a no-op (valid)."""
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "idle")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "idle"
-
-
-class TestInvalidTransitions:
-    def test_idle_to_running_blocked(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        with pytest.raises(ValueError, match="Invalid transition"):
-            store.update_status("vllm-qwen32b-fp4", "running")
-
-    def test_idle_to_error_blocked(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        with pytest.raises(ValueError, match="Invalid transition"):
-            store.update_status("vllm-qwen32b-fp4", "error")
-
-    def test_loading_to_idle_blocked(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        with pytest.raises(ValueError, match="Invalid transition"):
-            store.update_status("vllm-qwen32b-fp4", "idle")
-
-    def test_running_to_loading_blocked(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        with pytest.raises(ValueError, match="Invalid transition"):
-            store.update_status("vllm-qwen32b-fp4", "loading")
-
-    def test_error_to_running_blocked(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "error")
-        with pytest.raises(ValueError, match="Invalid transition"):
-            store.update_status("vllm-qwen32b-fp4", "running")
-
-    def test_error_to_loading_blocked(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "error")
-        with pytest.raises(ValueError, match="Invalid transition"):
-            store.update_status("vllm-qwen32b-fp4", "loading")
-
-    def test_invalid_status_value(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        with pytest.raises(ValueError, match="Invalid status"):
-            store.update_status("vllm-qwen32b-fp4", "bogus")
-
-    def test_nonexistent_instance_returns_false(self, store):
-        assert store.update_status("nope", "idle") is False
-
-
-class TestExclusiveSlot:
-    def _setup_two_heavies(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(
-            runtime_profile_id="vllm-a", endpoint="http://127.0.0.1:8001", ts=ts,
-        ))
-        store.add_instance(_make_instance(
-            runtime_profile_id="trt-a", runtime="tensorrt",
-            endpoint="http://127.0.0.1:8002", ts=ts,
-        ))
-
-    def test_second_heavy_demotes_first(self, store, ts):
-        self._setup_two_heavies(store, ts)
-        store.update_status("vllm-a", "loading")
-        store.update_status("vllm-a", "running")
-        assert store.get_instance("vllm-a").runtime_status == "running"
-
-        store.update_status("trt-a", "loading")
-        store.update_status("trt-a", "running")
-        assert store.get_instance("trt-a").runtime_status == "running"
-        assert store.get_instance("vllm-a").runtime_status == "idle"
-
-    def test_exclusive_slot_same_device_only(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(
-            runtime_profile_id="spark-a", device="spark",
-            endpoint="http://127.0.0.1:8001", ts=ts,
-        ))
-        store.add_instance(_make_instance(
-            runtime_profile_id="p16-a", device="p16",
-            endpoint="http://127.0.0.1:8001", ts=ts,
-        ))
-        store.update_status("spark-a", "loading")
-        store.update_status("spark-a", "running")
-        store.update_status("p16-a", "loading")
-        store.update_status("p16-a", "running")
-        # Both running on different devices — no demotion
-        assert store.get_instance("spark-a").runtime_status == "running"
-        assert store.get_instance("p16-a").runtime_status == "running"
-
-    def test_ollama_not_demoted_by_heavy(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_model(_make_model(model_id="qwen2.5:32b", display_name="Q2.5", ts=ts))
-        store.add_instance(_make_instance(
-            runtime_profile_id="vllm-a", endpoint="http://127.0.0.1:8001", ts=ts,
-        ))
-        ollama = _make_instance(
-            runtime_profile_id="ollama-q2.5",
-            model_id="qwen2.5:32b",
-            runtime="ollama",
-            endpoint=None,
-            runtime_status="running",
-            ts=ts,
-        )
-        store.add_instance(ollama)
-        # Manually set ollama to running (ollama is always-on, skip transition)
-        store._conn.execute(
-            "UPDATE runtime_instances SET runtime_status='running' WHERE runtime_profile_id='ollama-q2.5'"
-        )
-        store._conn.commit()
-
-        store.update_status("vllm-a", "loading")
-        store.update_status("vllm-a", "running")
-        # Ollama must NOT be demoted
-        assert store.get_instance("ollama-q2.5").runtime_status == "running"
-        assert store.get_instance("vllm-a").runtime_status == "running"
-
-    def test_heavy_does_not_demote_itself(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        # Re-setting to running (same status, no-op) should not self-demote
-        # But this is same-status so no transition needed
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "running"
-
-    def test_three_heavies_only_last_running(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        for i, rt in enumerate(["vllm", "tensorrt", "sglang"]):
-            store.add_instance(_make_instance(
-                runtime_profile_id=f"{rt}-a",
-                runtime=rt,
-                endpoint=f"http://127.0.0.1:{8001+i}",
-                ts=ts,
-            ))
-        # Start all three sequentially
-        for rt in ["vllm", "tensorrt", "sglang"]:
-            store.update_status(f"{rt}-a", "loading")
-            store.update_status(f"{rt}-a", "running")
-        # Only sglang should be running
-        assert store.get_instance("vllm-a").runtime_status == "idle"
-        assert store.get_instance("tensorrt-a").runtime_status == "idle"
-        assert store.get_instance("sglang-a").runtime_status == "running"
-
-
-class TestEndpointInvariant:
-    def test_running_heavy_without_endpoint_raises(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(
-            runtime_profile_id="vllm-noep",
-            endpoint=None,
-            ts=ts,
-        ))
-        store.update_status("vllm-noep", "loading")
-        with pytest.raises(ValueError, match="endpoint is empty"):
-            store.update_status("vllm-noep", "running")
-
-    def test_running_heavy_empty_string_endpoint_raises(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(
-            runtime_profile_id="vllm-emptyep",
-            endpoint="",
-            ts=ts,
-        ))
-        store.update_status("vllm-emptyep", "loading")
-        with pytest.raises(ValueError, match="endpoint is empty"):
-            store.update_status("vllm-emptyep", "running")
-
-    def test_running_heavy_with_endpoint_ok(self, store, ts):
-        _seed_model_and_instance(store, ts=ts, endpoint="http://127.0.0.1:8001")
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "running"
-
-    def test_ollama_running_without_endpoint_ok(self, store, ts):
-        """Ollama is always-on; endpoint invariant does not apply."""
-        store.add_model(_make_model(model_id="qwen2.5:32b", display_name="Q2.5", ts=ts))
-        inst = _make_instance(
-            runtime_profile_id="ollama-q",
-            model_id="qwen2.5:32b",
-            runtime="ollama",
-            endpoint=None,
-            ts=ts,
-        )
-        store.add_instance(inst)
-        store.update_status("ollama-q", "loading")
-        store.update_status("ollama-q", "running")
-        assert store.get_instance("ollama-q").runtime_status == "running"
-
-
-class TestStatusUpdatesTimestamp:
-    def test_status_update_changes_last_updated(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.last_updated != ts
-
-    def test_exclusive_slot_demotion_updates_timestamp(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(
-            runtime_profile_id="a", endpoint="http://127.0.0.1:8001", ts=ts,
-        ))
-        store.add_instance(_make_instance(
-            runtime_profile_id="b", runtime="tensorrt",
-            endpoint="http://127.0.0.1:8002", ts=ts,
-        ))
-        store.update_status("a", "loading")
-        store.update_status("a", "running")
-        old_ts = store.get_instance("a").last_updated
-
-        store.update_status("b", "loading")
-        store.update_status("b", "running")
-        # 'a' was demoted — its timestamp should be updated
-        assert store.get_instance("a").last_updated != old_ts
-
-
-# =====================================================================
-# 5. Joined Queries
-# =====================================================================
-
-class TestJoinedQueries:
-    def test_get_instance_with_model(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_model("nvidia/Qwen3-32B-FP4", model_family="Qwen3")
-        got = store.get_instance_with_model("vllm-qwen32b-fp4")
-        assert got is not None
-        assert isinstance(got, InstanceWithModel)
-        assert got.runtime_profile_id == "vllm-qwen32b-fp4"
-        assert got.display_name == "Qwen3-32B-FP4"
-        assert got.model_family == "Qwen3"
-
-    def test_get_instance_with_model_nonexistent(self, store):
-        assert store.get_instance_with_model("nope") is None
-
-    def test_list_instances_with_models_empty(self, store):
-        assert store.list_instances_with_models() == []
-
-    def test_list_instances_with_models_all(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="a", ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="b", runtime="tensorrt", ts=ts))
-        result = store.list_instances_with_models()
-        assert len(result) == 2
-        for r in result:
-            assert isinstance(r, InstanceWithModel)
-            assert r.display_name == "Qwen3-32B-FP4"
-
-    def test_list_instances_with_models_multiple_models(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_model(_make_model(model_id="other/m", display_name="Other", ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="a", ts=ts))
-        store.add_instance(_make_instance(
-            runtime_profile_id="b", model_id="other/m", ts=ts,
-        ))
-        result = store.list_instances_with_models()
-        names = {r.display_name for r in result}
-        assert names == {"Qwen3-32B-FP4", "Other"}
-
-    def test_list_instances_with_models_for_device(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="a", device="spark", ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="b", device="p16", ts=ts))
-        result = store.list_instances_with_models_for_device("spark")
-        assert len(result) == 1
-        assert result[0].device == "spark"
-
-    def test_list_instances_with_models_ordered(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="z-inst", ts=ts))
-        store.add_instance(_make_instance(runtime_profile_id="a-inst", ts=ts))
-        result = store.list_instances_with_models()
-        assert result[0].runtime_profile_id == "a-inst"
-
-    def test_joined_includes_capabilities(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        caps = json.dumps({"tools": True})
-        store.add_instance(_make_instance(ts=ts, capabilities=caps))
-        got = store.get_instance_with_model("vllm-qwen32b-fp4")
-        assert got.capabilities_dict["tools"] is True
-
-    def test_joined_includes_agent_spec(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        spec = json.dumps({"schema_version": "1.1"})
-        store.add_instance(_make_instance(ts=ts, agent_spec=spec))
-        got = store.get_instance_with_model("vllm-qwen32b-fp4")
-        assert got.agent_spec_dict["schema_version"] == "1.1"
-
-
-class TestRunningHeavyQuery:
-    def test_no_running_heavy(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        assert store.get_running_heavy_instance("spark") is None
-
-    def test_one_running_heavy(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        got = store.get_running_heavy_instance("spark")
-        assert got is not None
-        assert got.runtime_profile_id == "vllm-qwen32b-fp4"
-        assert isinstance(got, InstanceWithModel)
-
-    def test_running_heavy_wrong_device(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        assert store.get_running_heavy_instance("p16") is None
-
-    def test_ollama_not_returned_as_heavy(self, store, ts):
-        store.add_model(_make_model(model_id="qwen2.5:32b", display_name="Q", ts=ts))
-        inst = _make_instance(
-            runtime_profile_id="ollama-q",
-            model_id="qwen2.5:32b",
-            runtime="ollama",
-            endpoint=None,
-            ts=ts,
-        )
-        store.add_instance(inst)
-        store.update_status("ollama-q", "loading")
-        store.update_status("ollama-q", "running")
-        assert store.get_running_heavy_instance("spark") is None
-
-    def test_loading_heavy_not_returned(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        assert store.get_running_heavy_instance("spark") is None
-
-
-# =====================================================================
-# 6. FK Integrity & Edge Cases
-# =====================================================================
-
-class TestFKIntegrity:
-    def test_fk_enforced_on_add(self, store, ts):
-        with pytest.raises(sqlite3.IntegrityError):
-            store.add_instance(_make_instance(model_id="no/model", ts=ts))
-
-    def test_fk_enforced_on_delete_model(self, store, ts):
-        _seed_model_and_instance(store, ts=ts)
-        with pytest.raises(sqlite3.IntegrityError):
-            store.delete_model("nvidia/Qwen3-32B-FP4")
-
-    def test_model_id_with_slashes(self, store, ts):
-        store.add_model(_make_model(model_id="nvidia/deep/model", display_name="D", ts=ts))
-        assert store.get_model("nvidia/deep/model") is not None
-
-    def test_model_id_with_special_chars(self, store, ts):
-        store.add_model(_make_model(model_id="qwen2.5:32b", display_name="Q", ts=ts))
-        assert store.get_model("qwen2.5:32b") is not None
-
-
-class TestEdgeCases:
-    def test_empty_display_name_raises(self, store, ts):
-        """display_name is NOT NULL."""
-        with pytest.raises(sqlite3.IntegrityError):
-            store._conn.execute(
-                "INSERT INTO models (model_id, display_name, registered_at) VALUES (?,?,?)",
-                ("test", None, ts),
-            )
-
-    def test_capabilities_default_json(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        inst = _make_instance(ts=ts)
-        store.add_instance(inst)
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert got.capabilities_dict == {}
-
-    def test_warmup_defaults(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        inst = RuntimeInstance(
-            runtime_profile_id="test-default",
-            model_id="nvidia/Qwen3-32B-FP4",
-            runtime="vllm",
-            device="spark",
-            last_updated=ts,
-            registered_at=ts,
-        )
-        store.add_instance(inst)
-        got = store.get_instance("test-default")
-        assert got.warmup_prompt == "Hi"
-        assert got.warmup_max_tokens == 8
-        assert got.warmup_timeout_sec == 30
-
-    def test_frozen_dataclass_model(self, ts):
-        m = _make_model(ts=ts)
-        with pytest.raises(AttributeError):
-            m.display_name = "new"  # type: ignore
-
-    def test_frozen_dataclass_instance(self, ts):
-        inst = _make_instance(ts=ts)
-        with pytest.raises(AttributeError):
-            inst.runtime = "new"  # type: ignore
-
-    def test_large_agent_spec(self, store, ts):
-        store.add_model(_make_model(ts=ts))
-        spec = json.dumps({"data": "x" * 10000})
-        store.add_instance(_make_instance(ts=ts, agent_spec=spec))
-        got = store.get_instance("vllm-qwen32b-fp4")
-        assert len(got.agent_spec) > 10000
-
-    def test_unicode_in_notes(self, store, ts):
-        store.add_model(_make_model(ts=ts, notes="Ü, ö, ä, 日本語"))
-        got = store.get_model("nvidia/Qwen3-32B-FP4")
-        assert "日本語" in got.notes
-
-    def test_store_close_and_reopen(self, db_path, ts):
-        s1 = RegistryStore(db_path)
-        s1.add_model(_make_model(ts=ts))
-        s1.close()
-        s2 = RegistryStore(db_path)
-        assert s2.count_models() == 1
-        s2.close()
-
-
-# =====================================================================
-# 7. Concurrency & WAL
-# =====================================================================
-
-class TestConcurrency:
-    def test_two_readers(self, db_path, ts):
-        s1 = RegistryStore(db_path)
-        s1.add_model(_make_model(ts=ts))
-        s2 = RegistryStore(db_path)
-        assert s2.count_models() == 1
-        s1.close()
-        s2.close()
-
-    def test_reader_writer(self, db_path, ts):
-        s1 = RegistryStore(db_path)
-        s2 = RegistryStore(db_path)
-        s1.add_model(_make_model(ts=ts))
-        # WAL: s2 should see the write after commit
-        assert s2.count_models() == 1
-        s1.close()
-        s2.close()
-
-    def test_wal_persists_across_connections(self, db_path, ts):
-        s1 = RegistryStore(db_path)
-        assert s1.is_wal_mode()
-        s1.close()
-        s2 = RegistryStore(db_path)
-        assert s2.is_wal_mode()
-        s2.close()
-
-
-# =====================================================================
-# 8. Data Model Properties
-# =====================================================================
-
-class TestDataModelProperties:
-    def test_capabilities_dict_empty(self):
-        inst = _make_instance(capabilities="{}")
-        assert inst.capabilities_dict == {}
-
-    def test_capabilities_dict_populated(self):
-        inst = _make_instance(capabilities='{"tools": true}')
-        assert inst.capabilities_dict == {"tools": True}
-
-    def test_agent_spec_dict_none(self):
-        inst = _make_instance(agent_spec=None)
-        assert inst.agent_spec_dict is None
-
-    def test_agent_spec_dict_populated(self):
-        spec = json.dumps({"schema_version": "1.1"})
-        inst = _make_instance(agent_spec=spec)
-        assert inst.agent_spec_dict["schema_version"] == "1.1"
-
-    def test_instance_with_model_capabilities_dict(self):
-        iwm = InstanceWithModel(
-            runtime_profile_id="test",
-            model_id="m",
-            runtime="vllm",
-            device="spark",
-            last_updated="ts",
-            registered_at="ts",
-            capabilities='{"tools": true}',
-        )
-        assert iwm.capabilities_dict == {"tools": True}
-
-    def test_instance_with_model_agent_spec_dict_none(self):
-        iwm = InstanceWithModel(
-            runtime_profile_id="test",
-            model_id="m",
-            runtime="vllm",
-            device="spark",
-            last_updated="ts",
-            registered_at="ts",
-        )
-        assert iwm.agent_spec_dict is None
-
-
-# =====================================================================
-# get_instances_by_model_id (IC-2)
-# =====================================================================
-
-class TestGetInstancesByModelId:
-    """Deterministic instance lookup by model_id."""
-
-    def test_returns_matching_instances(self, store):
-        store.add_model(_make_model(model_id="m1", display_name="M1"))
-        store.add_instance(_make_instance("vllm-m1", "m1", runtime="vllm"))
-        store.add_instance(_make_instance("ollama-m1", "m1", runtime="ollama", endpoint=""))
-        result = store.get_instances_by_model_id("m1")
-        assert len(result) == 2
-
-    def test_empty_for_unknown_model(self, store):
-        assert store.get_instances_by_model_id("nonexistent") == []
-
-    def test_running_instance_first(self, store):
-        store.add_model(_make_model(model_id="m1", display_name="M1"))
-        store.add_instance(_make_instance("ollama-m1", "m1", runtime="ollama", endpoint=""))
-        store.add_instance(_make_instance("vllm-m1", "m1", runtime="vllm",
-                                          endpoint="http://localhost:8001"))
-        store.update_status("vllm-m1", "loading")
-        store.update_status("vllm-m1", "running")
-        result = store.get_instances_by_model_id("m1")
-        assert result[0].runtime_profile_id == "vllm-m1"
-        assert result[0].runtime_status == "running"
-
-    def test_runtime_priority_vllm_before_ollama(self, store):
-        store.add_model(_make_model(model_id="m1", display_name="M1"))
-        store.add_instance(_make_instance("ollama-m1", "m1", runtime="ollama", endpoint=""))
-        store.add_instance(_make_instance("vllm-m1", "m1", runtime="vllm"))
-        result = store.get_instances_by_model_id("m1")
-        assert result[0].runtime == "vllm"
-        assert result[1].runtime == "ollama"
-
-    def test_device_filter(self, store):
-        store.add_model(_make_model(model_id="m1", display_name="M1"))
-        store.add_instance(_make_instance("vllm-m1-spark", "m1", runtime="vllm", device="spark"))
-        store.add_instance(_make_instance("vllm-m1-win", "m1", runtime="vllm", device="windows"))
-        result = store.get_instances_by_model_id("m1", device="spark")
-        assert len(result) == 1
-        assert result[0].device == "spark"
-
-    def test_device_none_returns_all(self, store):
-        store.add_model(_make_model(model_id="m1", display_name="M1"))
-        store.add_instance(_make_instance("vllm-m1-spark", "m1", runtime="vllm", device="spark"))
-        store.add_instance(_make_instance("vllm-m1-win", "m1", runtime="vllm", device="windows"))
-        result = store.get_instances_by_model_id("m1", device=None)
-        assert len(result) == 2
-
-    def test_returns_instance_with_model(self, store):
-        store.add_model(_make_model(model_id="m1", display_name="Model One"))
-        store.add_instance(_make_instance("vllm-m1", "m1", runtime="vllm"))
-        result = store.get_instances_by_model_id("m1")
-        assert result[0].display_name == "Model One"
-
-
-# =====================================================================
-# sync_ollama_instances (IC-1, IC-11)
-# =====================================================================
-
-class TestSyncOllamaInstances:
-    """Ollama auto-sync from Agent2 discovery."""
-
-    def test_register_new_model(self, store):
-        result = store.sync_ollama_instances(["qwen2.5:32b"])
-        assert result["registered"] == ["qwen2.5:32b"]
-        assert result["removed"] == []
-        assert result["unchanged"] == 0
-        assert store.get_model("qwen2.5:32b") is not None
-        assert store.get_instance("ollama-qwen2.5:32b") is not None
-
-    def test_register_sets_runtime_ollama(self, store):
-        store.sync_ollama_instances(["llama3:8b"])
-        inst = store.get_instance("ollama-llama3:8b")
-        assert inst.runtime == "ollama"
-        assert inst.device == "spark"
-
-    def test_existing_model_row_reused(self, store):
-        """If model row already exists, don't duplicate."""
-        store.add_model(_make_model(model_id="qwen2.5:32b", display_name="Qwen 2.5 32B"))
-        store.sync_ollama_instances(["qwen2.5:32b"])
-        m = store.get_model("qwen2.5:32b")
-        assert m.display_name == "Qwen 2.5 32B"
-
-    def test_remove_gone_model(self, store):
-        store.sync_ollama_instances(["model-a", "model-b"])
-        assert store.count_instances() == 2
-        result = store.sync_ollama_instances(["model-a"])
-        assert result["removed"] == ["model-b"]
-        assert result["unchanged"] == 1
-        assert store.get_instance("ollama-model-b") is None
-
-    def test_remove_keeps_model_row(self, store):
-        """Orphan strategy: instance deleted, model preserved."""
-        store.sync_ollama_instances(["orphan-test"])
-        store.sync_ollama_instances([])
-        assert store.get_instance("ollama-orphan-test") is None
-        assert store.get_model("orphan-test") is not None
-
-    def test_empty_list_removes_all(self, store):
-        """IC-11: empty list with reachable=true is valid."""
-        store.sync_ollama_instances(["a", "b", "c"])
-        assert store.count_instances() == 3
-        result = store.sync_ollama_instances([])
-        assert len(result["removed"]) == 3
-        assert store.count_instances() == 0
-
-    def test_idempotent(self, store):
-        """IC-1: calling twice with same data is no-op."""
-        store.sync_ollama_instances(["m1", "m2"])
-        result = store.sync_ollama_instances(["m1", "m2"])
-        assert result["registered"] == []
-        assert result["removed"] == []
-        assert result["unchanged"] == 2
-
-    def test_does_not_touch_heavy_instances(self, store):
-        """Sync only affects Ollama instances."""
-        store.add_model(_make_model(model_id="shared", display_name="Shared"))
-        store.add_instance(_make_instance("vllm-shared", "shared", runtime="vllm"))
-        store.add_instance(_make_instance("ollama-shared", "shared", runtime="ollama", endpoint=""))
-        store.sync_ollama_instances([])
-        assert store.get_instance("vllm-shared") is not None
-        assert store.get_instance("ollama-shared") is None
-
-
-# =====================================================================
-# BL-032 (AP-a1): DEVICES + PROFILES
-# =====================================================================
 
 def _make_device(
     device_id="local2",
@@ -1272,9 +102,9 @@ def _make_device(
 
 
 def _make_profile(
-    profile_alias="local2.vllm.qwen32b",
+    profile_alias="local2.vllm.qwen332b",
     device_id="local2",
-    model_alias="qwen32b",
+    model_alias="qwen332b",
     model_handle="nvidia/Qwen3-32B-NVFP4",
     runtime="vllm",
     ts="2026-04-18T10:00:00+00:00",
@@ -1297,33 +127,166 @@ def _make_profile(
     )
 
 
-def _seed_device(store, **kw):
-    """Helper: add a device with defaults."""
+def _make_instance(
+    profile_id: int,
+    ts="2026-04-18T10:00:00+00:00",
+    endpoint="http://127.0.0.1:8001",
+    runtime_status="idle",
+    **kw,
+) -> RuntimeInstance:
+    """Build a RuntimeInstance dataclass for add_instance().
+
+    profile_id is required — must reference an existing profiles row.
+    """
+    return RuntimeInstance(
+        profile_id=profile_id,
+        last_updated=ts,
+        registered_at=ts,
+        endpoint=endpoint,
+        runtime_status=runtime_status,
+        **kw,
+    )
+
+
+def _seed_device(store, **kw) -> Device:
+    """Helper: add a device with defaults, return it."""
     d = _make_device(**kw)
     store.add_device(d)
     return d
 
 
+def _seed_device_and_profile(
+    store,
+    ts="2026-04-18T10:00:00+00:00",
+    device_kw=None,
+    profile_kw=None,
+) -> tuple[str, int]:
+    """Helper: add a device + profile, return (device_id, profile_id)."""
+    d = _make_device(ts=ts, **(device_kw or {}))
+    store.add_device(d)
+    p = _make_profile(ts=ts, device_id=d.device_id, **(profile_kw or {}))
+    pid = store.add_profile(p)
+    return d.device_id, pid
+
+
+def _seed_full(
+    store,
+    ts="2026-04-18T10:00:00+00:00",
+    device_kw=None,
+    profile_kw=None,
+    instance_kw=None,
+) -> tuple[str, int, RuntimeInstance]:
+    """Helper: add a device + profile + instance, return (device_id, profile_id, instance)."""
+    device_id, pid = _seed_device_and_profile(
+        store, ts=ts, device_kw=device_kw, profile_kw=profile_kw,
+    )
+    inst = _make_instance(profile_id=pid, ts=ts, **(instance_kw or {}))
+    store.add_instance(inst)
+    return device_id, pid, inst
+
+
 # =====================================================================
-# 9. Device CRUD
+# 1. Schema & Init
 # =====================================================================
+
+
+class TestSchemaInit:
+    def test_creates_db_file(self, store, db_path):
+        assert db_path.exists()
+
+    def test_devices_table_exists(self, store):
+        assert store.table_exists("devices")
+
+    def test_profiles_table_exists(self, store):
+        assert store.table_exists("profiles")
+
+    def test_runtime_instances_table_exists(self, store):
+        assert store.table_exists("runtime_instances")
+
+    def test_schema_meta_table_exists(self, store):
+        assert store.table_exists("_schema_meta")
+
+    def test_no_legacy_models_table(self, store):
+        """Schema v2 no longer creates the `models` table."""
+        assert not store.table_exists("models")
+
+    def test_profile_indices_exist(self, store):
+        assert store.index_exists("idx_profiles_device_id")
+        assert store.index_exists("idx_profiles_model_alias")
+
+    def test_no_legacy_instance_indices(self, store):
+        """Legacy `idx_ri_*` indices are gone — they referenced dropped columns."""
+        assert not store.index_exists("idx_ri_model_id")
+        assert not store.index_exists("idx_ri_device")
+        assert not store.index_exists("idx_ri_runtime")
+
+    def test_wal_mode(self, store):
+        assert store.is_wal_mode()
+
+    def test_schema_version_is_2(self, store):
+        """Fresh bootstrap starts at schema v2 (BL-032 AP-a2)."""
+        assert store.get_schema_version() == 2
+        assert SCHEMA_VERSION == 2
+
+    def test_empty_on_init(self, store):
+        assert store.count_devices() == 0
+        assert store.count_profiles() == 0
+        assert store.count_instances() == 0
+
+    def test_count_models_zero_without_legacy_table(self, store):
+        """count_models() returns 0 gracefully when legacy table is gone."""
+        assert store.count_models() == 0
+
+    def test_creates_parent_dirs(self, tmp_path):
+        deep = tmp_path / "a" / "b" / "c" / "test.db"
+        s = RegistryStore(deep)
+        assert deep.exists()
+        s.close()
+
+    def test_idempotent_schema_creation(self, db_path):
+        s1 = RegistryStore(db_path)
+        s1.close()
+        s2 = RegistryStore(db_path)
+        assert s2.get_schema_version() == 2
+        s2.close()
+
+    def test_alias_regex_exported(self):
+        """PROFILE_ALIAS_REGEX is a module constant for downstream reuse."""
+        assert PROFILE_ALIAS_REGEX.match("local2.vllm.qwen332b")
+        assert PROFILE_ALIAS_REGEX.match("local2.vllm.qwen8b.fp8")
+        assert not PROFILE_ALIAS_REGEX.match("BAD.foo.bar")
+
+    def test_ollama_default_port_constant(self):
+        """OLLAMA_DEFAULT_PORT is 11434 per master.md §4 / Gemini's port correction."""
+        assert OLLAMA_DEFAULT_PORT == 11434
+
+
+# =====================================================================
+# 2. Device CRUD (AP-a1, stable)
+# =====================================================================
+
 
 class TestDeviceCRUD:
     def test_add_and_get(self, store, ts):
-        d = _make_device(ts=ts)
-        store.add_device(d)
+        store.add_device(_make_device(ts=ts))
         got = store.get_device("local2")
         assert got is not None
         assert got.device_id == "local2"
         assert got.display_name == "DGX Spark"
         assert got.host == "192.168.50.151"
         assert got.type == "remote"
-        assert got.port is None  # Nullable, default
+        assert got.port is None  # nullable default
 
     def test_add_with_port(self, store, ts):
         store.add_device(_make_device(port=8000, ts=ts))
         got = store.get_device("local2")
         assert got.port == 8000
+
+    def test_get_nonexistent(self, store):
+        assert store.get_device("nope") is None
+
+    def test_list_empty(self, store):
+        assert store.list_devices() == []
 
     def test_list_orders_by_device_id(self, store, ts):
         store.add_device(_make_device(device_id="local2", ts=ts))
@@ -1347,30 +310,38 @@ class TestDeviceCRUD:
         with pytest.raises(ValueError, match="Cannot update device fields"):
             store.update_device("local2", device_id="hack")
 
+    def test_update_registered_at_raises(self, store, ts):
+        store.add_device(_make_device(ts=ts))
+        with pytest.raises(ValueError):
+            store.update_device("local2", registered_at="2099-01-01")
+
+    def test_update_nonexistent_returns_false(self, store):
+        assert store.update_device("nope", host="x") is False
+
     def test_delete_ok(self, store, ts):
         store.add_device(_make_device(ts=ts))
         assert store.delete_device("local2") is True
         assert store.get_device("local2") is None
 
+    def test_delete_nonexistent(self, store):
+        assert store.delete_device("nope") is False
+
     def test_delete_with_profiles_raises(self, store, ts):
-        """FK RESTRICT: delete fails with clear ValueError when profiles reference device."""
         store.add_device(_make_device(ts=ts))
         store.add_profile(_make_profile(ts=ts))
-        with pytest.raises(ValueError, match="profile\\(s\\) still reference it"):
+        with pytest.raises(ValueError, match=r"profile\(s\) still reference it"):
             store.delete_device("local2")
-        # Device still exists
         assert store.get_device("local2") is not None
 
     def test_type_check_violation(self, store, ts):
-        """CHECK(type IN ('local', 'remote')): invalid type raises IntegrityError."""
-        bad = _make_device(type="alien", ts=ts)
         with pytest.raises(sqlite3.IntegrityError):
-            store.add_device(bad)
+            store.add_device(_make_device(type="alien", ts=ts))
 
 
 # =====================================================================
-# 10. Profile CRUD
+# 3. Profile CRUD (AP-a1, stable)
 # =====================================================================
+
 
 class TestProfileCRUD:
     def test_add_returns_profile_id(self, store, ts):
@@ -1384,13 +355,13 @@ class TestProfileCRUD:
         pid = store.add_profile(_make_profile(ts=ts))
         p = store.get_profile_by_id(pid)
         assert p is not None
-        assert p.profile_alias == "local2.vllm.qwen32b"
+        assert p.profile_alias == "local2.vllm.qwen332b"
         assert p.model_handle == "nvidia/Qwen3-32B-NVFP4"
 
     def test_get_by_alias(self, store, ts):
         _seed_device(store, ts=ts)
         store.add_profile(_make_profile(ts=ts))
-        p = store.get_profile_by_alias("local2.vllm.qwen32b")
+        p = store.get_profile_by_alias("local2.vllm.qwen332b")
         assert p is not None
         assert p.runtime == "vllm"
 
@@ -1398,17 +369,20 @@ class TestProfileCRUD:
         assert store.get_profile_by_id(9999) is None
         assert store.get_profile_by_alias("nonexistent.foo.bar") is None
 
+    def test_list_empty(self, store):
+        assert store.list_profiles() == []
+
     def test_list_orders_by_alias(self, store, ts):
         _seed_device(store, ts=ts)
         store.add_profile(_make_profile(
-            profile_alias="local2.vllm.qwen8b", model_alias="qwen8b",
+            profile_alias="local2.vllm.qwen38b", model_alias="qwen38b",
             model_handle="nvidia/Qwen3-8B", ts=ts,
         ))
         store.add_profile(_make_profile(ts=ts))
         result = store.list_profiles()
         assert [p.profile_alias for p in result] == [
-            "local2.vllm.qwen32b",
-            "local2.vllm.qwen8b",
+            "local2.vllm.qwen332b",
+            "local2.vllm.qwen38b",
         ]
 
     def test_list_by_device(self, store, ts):
@@ -1416,10 +390,10 @@ class TestProfileCRUD:
                      host="127.0.0.1", type="local", ts=ts)
         _seed_device(store, device_id="local2", ts=ts)
         store.add_profile(_make_profile(
-            profile_alias="local1.vllm.qwen8b", device_id="local1",
-            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B", ts=ts,
+            profile_alias="local1.vllm.qwen38b", device_id="local1",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B", ts=ts,
         ))
-        store.add_profile(_make_profile(ts=ts))  # local2.vllm.qwen32b
+        store.add_profile(_make_profile(ts=ts))
         local2_profiles = store.list_profiles_by_device("local2")
         assert len(local2_profiles) == 1
         assert local2_profiles[0].device_id == "local2"
@@ -1437,7 +411,7 @@ class TestProfileCRUD:
         p = store.get_profile_by_id(pid)
         assert p.display_name == "Qwen3 32B (NVFP4, Spark)"
         assert p.fc_parser == "hermes"
-        assert p.worker_capable is True  # bool round-trip via int in DB
+        assert p.worker_capable is True
 
     def test_update_forbidden_profile_id_raises(self, store, ts):
         _seed_device(store, ts=ts)
@@ -1445,56 +419,74 @@ class TestProfileCRUD:
         with pytest.raises(ValueError, match="Cannot update profile fields"):
             store.update_profile(pid, profile_id=999)
 
+    def test_update_no_fields_returns_true_if_exists(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(ts=ts))
+        assert store.update_profile(pid) is True
+
+    def test_update_no_fields_returns_false_if_missing(self, store):
+        assert store.update_profile(9999) is False
+
     def test_delete(self, store, ts):
         _seed_device(store, ts=ts)
         pid = store.add_profile(_make_profile(ts=ts))
         assert store.delete_profile(pid) is True
         assert store.get_profile_by_id(pid) is None
 
+    def test_delete_nonexistent(self, store):
+        assert store.delete_profile(9999) is False
+
+    def test_delete_with_instance_raises(self, store, ts):
+        """FK RESTRICT: delete fails with clear ValueError when instance references profile."""
+        _, pid, _ = _seed_full(store, ts=ts)
+        with pytest.raises(ValueError, match=r"runtime_instance\(s\) still reference it"):
+            store.delete_profile(pid)
+        assert store.get_profile_by_id(pid) is not None
+
     def test_autoincrement_no_reuse(self, store, ts):
-        """AUTOINCREMENT: deleted IDs are not reused (audit safety)."""
         _seed_device(store, ts=ts)
         pid1 = store.add_profile(_make_profile(ts=ts))
         store.delete_profile(pid1)
         pid2 = store.add_profile(_make_profile(
-            profile_alias="local2.vllm.qwen8b", model_alias="qwen8b",
+            profile_alias="local2.vllm.qwen38b", model_alias="qwen38b",
             model_handle="nvidia/Qwen3-8B", ts=ts,
         ))
-        assert pid2 > pid1  # strictly greater, no reuse
+        assert pid2 > pid1
 
 
 # =====================================================================
-# 11. Profile Alias Validation
+# 4. Profile Alias Validation (AP-a1, stable)
 # =====================================================================
+
 
 class TestProfileAliasValidation:
     def test_three_levels_valid(self, store, ts):
         _seed_device(store, ts=ts)
         store.add_profile(_make_profile(
-            profile_alias="local2.vllm.qwen32b", ts=ts,
+            profile_alias="local2.vllm.qwen332b", ts=ts,
         ))
-        assert store.get_profile_by_alias("local2.vllm.qwen32b") is not None
+        assert store.get_profile_by_alias("local2.vllm.qwen332b") is not None
 
     def test_four_levels_valid(self, store, ts):
         _seed_device(store, ts=ts)
         store.add_profile(_make_profile(
-            profile_alias="local2.vllm.qwen8b.fp8",
-            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B-FP8", ts=ts,
+            profile_alias="local2.vllm.qwen38b.fp8",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B-FP8", ts=ts,
         ))
-        assert store.get_profile_by_alias("local2.vllm.qwen8b.fp8") is not None
+        assert store.get_profile_by_alias("local2.vllm.qwen38b.fp8") is not None
 
     def test_uppercase_rejected(self, store, ts):
         _seed_device(store, ts=ts)
         with pytest.raises(ValueError, match="Invalid profile_alias"):
             store.add_profile(_make_profile(
-                profile_alias="Local2.vllm.qwen32b", ts=ts,
+                profile_alias="Local2.vllm.qwen332b", ts=ts,
             ))
 
     def test_hyphen_rejected(self, store, ts):
         _seed_device(store, ts=ts)
         with pytest.raises(ValueError, match="Invalid profile_alias"):
             store.add_profile(_make_profile(
-                profile_alias="local2.vllm-api.qwen32b", ts=ts,
+                profile_alias="local2.vllm-api.qwen332b", ts=ts,
             ))
 
     def test_too_few_levels_rejected(self, store, ts):
@@ -1508,11 +500,10 @@ class TestProfileAliasValidation:
         _seed_device(store, ts=ts)
         with pytest.raises(ValueError, match="Invalid profile_alias"):
             store.add_profile(_make_profile(
-                profile_alias="local2.vllm.qwen8b.fp8.extra", ts=ts,
+                profile_alias="local2.vllm.qwen38b.fp8.extra", ts=ts,
             ))
 
     def test_update_revalidates_alias(self, store, ts):
-        """update_profile with bad alias raises ValueError."""
         _seed_device(store, ts=ts)
         pid = store.add_profile(_make_profile(ts=ts))
         with pytest.raises(ValueError, match="Invalid profile_alias"):
@@ -1520,53 +511,50 @@ class TestProfileAliasValidation:
 
 
 # =====================================================================
-# 12. Profile Unique Constraint
+# 5. Profile Unique Constraint (AP-a1, stable)
 # =====================================================================
+
 
 class TestProfileUniqueConstraint:
     def test_duplicate_alias_rejected(self, store, ts):
         _seed_device(store, ts=ts)
         store.add_profile(_make_profile(ts=ts))
         with pytest.raises(sqlite3.IntegrityError):
-            store.add_profile(_make_profile(ts=ts))  # same alias
+            store.add_profile(_make_profile(ts=ts))
 
     def test_different_quant_suffixes_accepted(self, store, ts):
-        """The BL-032 collision case: Qwen3-8B NVFP4 + FP8 both on Spark."""
+        """BL-032 collision case: Qwen3-8B NVFP4 + FP8 on same device+runtime."""
         _seed_device(store, ts=ts)
         store.add_profile(_make_profile(
-            profile_alias="local2.vllm.qwen8b.nvfp4",
-            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B-NVFP4", ts=ts,
+            profile_alias="local2.vllm.qwen38b.nvfp4",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B-NVFP4", ts=ts,
         ))
         store.add_profile(_make_profile(
-            profile_alias="local2.vllm.qwen8b.fp8",
-            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B-FP8", ts=ts,
+            profile_alias="local2.vllm.qwen38b.fp8",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B-FP8", ts=ts,
         ))
-        result = store.list_profiles()
-        aliases = [p.profile_alias for p in result]
-        assert "local2.vllm.qwen8b.nvfp4" in aliases
-        assert "local2.vllm.qwen8b.fp8" in aliases
+        aliases = [p.profile_alias for p in store.list_profiles()]
+        assert "local2.vllm.qwen38b.nvfp4" in aliases
+        assert "local2.vllm.qwen38b.fp8" in aliases
 
     def test_three_vs_four_level_not_collision(self, store, ts):
-        """3-level and 4-level aliases with same model are distinct keys.
-
-        This is a degenerate case operators should avoid (per §2.1a: both variants
-        should carry suffix when ambiguous), but the DB treats them as distinct.
-        """
+        """3-level and 4-level aliases with same model are distinct keys."""
         _seed_device(store, ts=ts)
         store.add_profile(_make_profile(
-            profile_alias="local2.vllm.qwen8b",
-            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B", ts=ts,
+            profile_alias="local2.vllm.qwen38b",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B", ts=ts,
         ))
         store.add_profile(_make_profile(
-            profile_alias="local2.vllm.qwen8b.fp8",
-            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B-FP8", ts=ts,
+            profile_alias="local2.vllm.qwen38b.fp8",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B-FP8", ts=ts,
         ))
         assert store.count_profiles() == 2
 
 
 # =====================================================================
-# 13. Profile FK Integrity
+# 6. Profile FK Integrity (AP-a1 + AP-a2 extensions)
 # =====================================================================
+
 
 class TestProfileFK:
     def test_add_profile_without_device_raises(self, store, ts):
@@ -1577,19 +565,22 @@ class TestProfileFK:
             ))
 
     def test_delete_device_restrict_with_profiles(self, store, ts):
-        """FK RESTRICT: device with profiles cannot be deleted via store method.
-
-        Also covered in TestDeviceCRUD, here we verify from the Profile angle.
-        """
         _seed_device(store, ts=ts)
         store.add_profile(_make_profile(ts=ts))
         with pytest.raises(ValueError):
             store.delete_device("local2")
 
+    def test_delete_profile_restrict_with_instance(self, store, ts):
+        """AP-a2 FK: delete_profile fails with ValueError when instance references profile."""
+        _, pid, _ = _seed_full(store, ts=ts)
+        with pytest.raises(ValueError, match=r"runtime_instance\(s\) still reference it"):
+            store.delete_profile(pid)
+
 
 # =====================================================================
-# 14. Profile JSON Properties
+# 7. Profile JSON Properties (AP-a1, stable)
 # =====================================================================
+
 
 class TestProfileJSONProperties:
     def test_cli_flags_empty_default(self, store, ts):
@@ -1609,7 +600,6 @@ class TestProfileJSONProperties:
         ]
 
     def test_capabilities_triple_state(self, store, ts):
-        """null != false: evaluated-negative distinct from not-yet-evaluated."""
         _seed_device(store, ts=ts)
         caps = '{"tools": true, "reasoning": false, "vision": null}'
         pid = store.add_profile(_make_profile(capabilities_json=caps, ts=ts))
@@ -1620,7 +610,6 @@ class TestProfileJSONProperties:
         assert parsed["vision"] is None
 
     def test_quirks_unknown_keys_tolerated(self, store, ts):
-        """Forward-compat: unknown quirk keys round-trip unchanged."""
         _seed_device(store, ts=ts)
         quirks = '{"chat_template_required": "qwen.jinja", "future_flag_xyz": 42}'
         pid = store.add_profile(_make_profile(quirks_json=quirks, ts=ts))
@@ -1631,61 +620,977 @@ class TestProfileJSONProperties:
 
 
 # =====================================================================
-# 15. Profile Joined Queries (ProfileWithDevice)
+# 8. ProfileWithDevice joined queries (AP-a1, stable)
 # =====================================================================
+
 
 class TestProfileWithDevice:
     def test_get_profile_with_device(self, store, ts):
         _seed_device(store, port=8000, ts=ts)
         store.add_profile(_make_profile(port=8001, ts=ts))
-        pwd = store.get_profile_with_device("local2.vllm.qwen32b")
+        pwd = store.get_profile_with_device("local2.vllm.qwen332b")
         assert pwd is not None
-        # Profile fields
-        assert pwd.profile_alias == "local2.vllm.qwen32b"
+        assert pwd.profile_alias == "local2.vllm.qwen332b"
         assert pwd.port == 8001  # runtime port
-        # Device fields (prefixed)
         assert pwd.device_display_name == "DGX Spark"
         assert pwd.device_host == "192.168.50.151"
         assert pwd.device_port == 8000  # agent port
         assert pwd.device_type == "remote"
 
+    def test_get_nonexistent_profile_with_device(self, store):
+        assert store.get_profile_with_device("nope.foo.bar") is None
+
     def test_list_profiles_with_devices(self, store, ts):
         _seed_device(store, ts=ts)
         store.add_profile(_make_profile(ts=ts))
         store.add_profile(_make_profile(
-            profile_alias="local2.vllm.qwen8b",
-            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B", ts=ts,
+            profile_alias="local2.vllm.qwen38b",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B", ts=ts,
         ))
         result = store.list_profiles_with_devices()
         assert len(result) == 2
-        # Ordered by profile_alias
-        assert result[0].profile_alias == "local2.vllm.qwen32b"
-        assert result[1].profile_alias == "local2.vllm.qwen8b"
-        # Device data joined correctly for both
+        assert result[0].profile_alias == "local2.vllm.qwen332b"
+        assert result[1].profile_alias == "local2.vllm.qwen38b"
         assert all(p.device_display_name == "DGX Spark" for p in result)
 
 
 # =====================================================================
-# 16. Schema additions (sanity)
+# 9. Instance CRUD (AP-a2, new shape)
 # =====================================================================
 
-class TestBL032Schema:
-    def test_devices_table_exists(self, store):
-        assert store.table_exists("devices")
 
-    def test_profiles_table_exists(self, store):
-        assert store.table_exists("profiles")
+class TestInstanceAdd:
+    def test_add_basic(self, store, ts):
+        _, pid = _seed_device_and_profile(store, ts=ts)
+        store.add_instance(_make_instance(profile_id=pid, ts=ts))
+        assert store.count_instances() == 1
 
-    def test_profile_indices_exist(self, store):
-        assert store.index_exists("idx_profiles_device_id")
-        assert store.index_exists("idx_profiles_model_alias")
+    def test_add_with_all_fields(self, store, ts):
+        _, pid = _seed_device_and_profile(store, ts=ts)
+        spec = json.dumps({"schema_version": "1.1", "defaults": {"kv_cache_budget": 0.85}})
+        inst = RuntimeInstance(
+            profile_id=pid,
+            last_updated=ts,
+            registered_at=ts,
+            container_name="vllm_qwen32b",
+            runtime_version="26.02",
+            endpoint="http://127.0.0.1:8001",
+            health_url="http://127.0.0.1:8001/v1/models",
+            warmup_prompt="Hello",
+            warmup_max_tokens=16,
+            warmup_timeout_sec=60,
+            agent_spec=spec,
+            runtime_status="idle",
+        )
+        store.add_instance(inst)
+        got = store.get_instance(pid)
+        assert got.container_name == "vllm_qwen32b"
+        assert got.runtime_version == "26.02"
+        assert got.endpoint == "http://127.0.0.1:8001"
+        assert got.warmup_max_tokens == 16
+        assert got.agent_spec_dict["schema_version"] == "1.1"
 
-    def test_schema_version_still_one(self, store):
-        """AP-a1 is pure bootstrap. Version bump to 2 is reserved for AP-a2."""
-        assert store.get_schema_version() == 1
+    def test_add_duplicate_profile_id_raises(self, store, ts):
+        _, pid = _seed_device_and_profile(store, ts=ts)
+        store.add_instance(_make_instance(profile_id=pid, ts=ts))
+        with pytest.raises(sqlite3.IntegrityError):
+            store.add_instance(_make_instance(profile_id=pid, ts=ts))
 
-    def test_alias_regex_exported(self):
-        """PROFILE_ALIAS_REGEX is a module constant for downstream reuse."""
-        assert PROFILE_ALIAS_REGEX.match("local2.vllm.qwen32b")
-        assert PROFILE_ALIAS_REGEX.match("local2.vllm.qwen8b.fp8")
-        assert not PROFILE_ALIAS_REGEX.match("BAD.foo.bar")
+    def test_add_invalid_fk_raises(self, store, ts):
+        """profile_id must reference an existing profiles row."""
+        with pytest.raises(sqlite3.IntegrityError):
+            store.add_instance(_make_instance(profile_id=9999, ts=ts))
+
+    def test_add_ollama_style_no_endpoint(self, store, ts):
+        """Ollama instances have no endpoint — the invariant only applies to running Heavy."""
+        _, pid = _seed_device_and_profile(
+            store, ts=ts,
+            profile_kw={
+                "profile_alias": "local2.ollama.qwen2532b",
+                "runtime": "ollama",
+                "model_alias": "qwen2532b",
+                "model_handle": "qwen2.5:32b",
+                "port": OLLAMA_DEFAULT_PORT,
+            },
+        )
+        store.add_instance(_make_instance(profile_id=pid, ts=ts, endpoint=None))
+        got = store.get_instance(pid)
+        assert got.endpoint is None
+
+    def test_add_instance_null_agent_spec(self, store, ts):
+        _, pid = _seed_device_and_profile(store, ts=ts)
+        store.add_instance(_make_instance(profile_id=pid, ts=ts, agent_spec=None))
+        got = store.get_instance(pid)
+        assert got.agent_spec is None
+        assert got.agent_spec_dict is None
+
+
+class TestInstanceGet:
+    def test_get_existing(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        got = store.get_instance(pid)
+        assert got is not None
+        assert got.profile_id == pid
+
+    def test_get_nonexistent(self, store):
+        assert store.get_instance(9999) is None
+
+    def test_get_returns_instance_type(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        assert isinstance(store.get_instance(pid), RuntimeInstance)
+
+
+class TestInstanceList:
+    def test_list_empty(self, store):
+        assert store.list_instances() == []
+
+    def test_list_all(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid1 = store.add_profile(_make_profile(ts=ts))
+        pid2 = store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen38b",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        store.add_instance(_make_instance(profile_id=pid1, ts=ts))
+        store.add_instance(_make_instance(profile_id=pid2, ts=ts))
+        assert len(store.list_instances()) == 2
+
+    def test_list_ordered_by_profile_id(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid1 = store.add_profile(_make_profile(ts=ts))
+        pid2 = store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen38b",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        store.add_instance(_make_instance(profile_id=pid1, ts=ts))
+        store.add_instance(_make_instance(profile_id=pid2, ts=ts))
+        insts = store.list_instances()
+        assert insts[0].profile_id < insts[1].profile_id
+
+    def test_list_by_device_id(self, store, ts):
+        _seed_device(store, device_id="local1", display_name="ProArt",
+                     host="127.0.0.1", type="local", ts=ts)
+        _seed_device(store, device_id="local2", ts=ts)
+        pid_local1 = store.add_profile(_make_profile(
+            profile_alias="local1.vllm.qwen38b", device_id="local1",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        pid_local2 = store.add_profile(_make_profile(ts=ts))
+        store.add_instance(_make_instance(profile_id=pid_local1, ts=ts))
+        store.add_instance(_make_instance(profile_id=pid_local2, ts=ts))
+
+        local2_instances = store.list_instances_by_device_id("local2")
+        assert len(local2_instances) == 1
+        assert local2_instances[0].profile_id == pid_local2
+
+    def test_list_by_device_id_empty_for_unknown(self, store, ts):
+        assert store.list_instances_by_device_id("nope") == []
+
+
+class TestInstanceUpdate:
+    def test_update_endpoint(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        ok = store.update_instance(pid, endpoint="http://new:9001")
+        assert ok is True
+        assert store.get_instance(pid).endpoint == "http://new:9001"
+
+    def test_update_container_name(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_instance(pid, container_name="new_container")
+        assert store.get_instance(pid).container_name == "new_container"
+
+    def test_update_warmup_config(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_instance(
+            pid,
+            warmup_prompt="Ping",
+            warmup_max_tokens=32,
+            warmup_timeout_sec=60,
+        )
+        got = store.get_instance(pid)
+        assert got.warmup_prompt == "Ping"
+        assert got.warmup_max_tokens == 32
+        assert got.warmup_timeout_sec == 60
+
+    def test_update_agent_spec(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        spec = json.dumps({"schema_version": "1.1"})
+        store.update_instance(pid, agent_spec=spec)
+        assert store.get_instance(pid).agent_spec_dict["schema_version"] == "1.1"
+
+    def test_update_nonexistent_returns_false(self, store):
+        assert store.update_instance(9999, endpoint="x") is False
+
+    def test_update_auto_sets_last_updated(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_instance(pid, endpoint="http://new:9001")
+        got = store.get_instance(pid)
+        assert got.last_updated != ts
+
+    def test_update_explicit_last_updated(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        new_ts = "2026-04-18T12:00:00+00:00"
+        store.update_instance(pid, endpoint="http://new:9001", last_updated=new_ts)
+        assert store.get_instance(pid).last_updated == new_ts
+
+    def test_update_forbidden_profile_id_raises(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        with pytest.raises(ValueError, match="Cannot update via update_instance"):
+            store.update_instance(pid, profile_id=999)
+
+    def test_update_forbidden_registered_at_raises(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        with pytest.raises(ValueError, match="Cannot update via update_instance"):
+            store.update_instance(pid, registered_at="2099-01-01")
+
+    def test_update_forbidden_runtime_status_raises(self, store, ts):
+        """runtime_status goes through update_status() to enforce invariants."""
+        _, pid, _ = _seed_full(store, ts=ts)
+        with pytest.raises(ValueError, match="Cannot update via update_instance"):
+            store.update_instance(pid, runtime_status="running")
+
+    def test_update_unknown_field_raises(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        with pytest.raises(ValueError, match="Unknown instance fields"):
+            store.update_instance(pid, bogus_field="x")
+
+
+class TestInstanceDelete:
+    def test_delete_existing(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        assert store.delete_instance(pid) is True
+        assert store.count_instances() == 0
+
+    def test_delete_nonexistent(self, store):
+        assert store.delete_instance(9999) is False
+
+    def test_delete_one_of_many(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid1 = store.add_profile(_make_profile(ts=ts))
+        pid2 = store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen38b",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        store.add_instance(_make_instance(profile_id=pid1, ts=ts))
+        store.add_instance(_make_instance(profile_id=pid2, ts=ts))
+        store.delete_instance(pid1)
+        assert store.count_instances() == 1
+        assert store.get_instance(pid2) is not None
+
+
+# =====================================================================
+# 10. Status Transitions (AP-a2, keyed on profile_id)
+# =====================================================================
+
+
+class TestStatusTransitions:
+    def test_idle_to_loading(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        assert store.update_status(pid, "loading") is True
+        assert store.get_instance(pid).runtime_status == "loading"
+
+    def test_loading_to_running(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        assert store.update_status(pid, "running") is True
+        assert store.get_instance(pid).runtime_status == "running"
+
+    def test_loading_to_error(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        store.update_status(pid, "error")
+        assert store.get_instance(pid).runtime_status == "error"
+
+    def test_running_to_idle(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        store.update_status(pid, "running")
+        store.update_status(pid, "idle")
+        assert store.get_instance(pid).runtime_status == "idle"
+
+    def test_running_to_error(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        store.update_status(pid, "running")
+        store.update_status(pid, "error")
+        assert store.get_instance(pid).runtime_status == "error"
+
+    def test_error_to_idle(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        store.update_status(pid, "error")
+        store.update_status(pid, "idle")
+        assert store.get_instance(pid).runtime_status == "idle"
+
+    def test_full_lifecycle(self, store, ts):
+        """idle → loading → running → idle."""
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        store.update_status(pid, "running")
+        store.update_status(pid, "idle")
+        assert store.get_instance(pid).runtime_status == "idle"
+
+    def test_same_status_noop(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "idle")
+        assert store.get_instance(pid).runtime_status == "idle"
+
+
+class TestInvalidTransitions:
+    def test_idle_to_running_blocked(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        with pytest.raises(ValueError, match="Invalid transition"):
+            store.update_status(pid, "running")
+
+    def test_idle_to_error_blocked(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        with pytest.raises(ValueError, match="Invalid transition"):
+            store.update_status(pid, "error")
+
+    def test_loading_to_idle_blocked(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        with pytest.raises(ValueError, match="Invalid transition"):
+            store.update_status(pid, "idle")
+
+    def test_running_to_loading_blocked(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        store.update_status(pid, "running")
+        with pytest.raises(ValueError, match="Invalid transition"):
+            store.update_status(pid, "loading")
+
+    def test_error_to_running_blocked(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        store.update_status(pid, "error")
+        with pytest.raises(ValueError, match="Invalid transition"):
+            store.update_status(pid, "running")
+
+    def test_invalid_status_value(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        with pytest.raises(ValueError, match="Invalid status"):
+            store.update_status(pid, "bogus")
+
+    def test_nonexistent_instance_returns_false(self, store):
+        assert store.update_status(9999, "idle") is False
+
+
+# =====================================================================
+# 11. Exclusive Slot (AP-a2, device_id via JOIN)
+# =====================================================================
+
+
+def _seed_two_heavies_same_device(store, ts):
+    """Two Heavy profiles on local2: vllm + trt. Returns (vllm_pid, trt_pid)."""
+    _seed_device(store, ts=ts)
+    vllm_pid = store.add_profile(_make_profile(
+        profile_alias="local2.vllm.qwen332b",
+        model_alias="qwen332b", model_handle="nvidia/Qwen3-32B-NVFP4",
+        runtime="vllm", ts=ts,
+    ))
+    trt_pid = store.add_profile(_make_profile(
+        profile_alias="local2.trt.gptoss120b",
+        model_alias="gptoss120b", model_handle="openai/gpt-oss-120b",
+        runtime="trt", ts=ts,
+    ))
+    store.add_instance(_make_instance(
+        profile_id=vllm_pid, ts=ts, endpoint="http://127.0.0.1:8001",
+    ))
+    store.add_instance(_make_instance(
+        profile_id=trt_pid, ts=ts, endpoint="http://127.0.0.1:8002",
+    ))
+    return vllm_pid, trt_pid
+
+
+class TestExclusiveSlot:
+    def test_second_heavy_demotes_first(self, store, ts):
+        vllm_pid, trt_pid = _seed_two_heavies_same_device(store, ts)
+        store.update_status(vllm_pid, "loading")
+        store.update_status(vllm_pid, "running")
+        assert store.get_instance(vllm_pid).runtime_status == "running"
+
+        store.update_status(trt_pid, "loading")
+        store.update_status(trt_pid, "running")
+        assert store.get_instance(trt_pid).runtime_status == "running"
+        assert store.get_instance(vllm_pid).runtime_status == "idle"
+
+    def test_exclusive_slot_per_device(self, store, ts):
+        """Heavy on local1 should NOT be demoted when Heavy on local2 goes running."""
+        _seed_device(store, device_id="local1", display_name="ProArt",
+                     host="127.0.0.1", type="local", ts=ts)
+        _seed_device(store, device_id="local2", ts=ts)
+        local1_pid = store.add_profile(_make_profile(
+            profile_alias="local1.vllm.qwen38b", device_id="local1",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        local2_pid = store.add_profile(_make_profile(ts=ts))
+        store.add_instance(_make_instance(
+            profile_id=local1_pid, ts=ts, endpoint="http://local1:8001",
+        ))
+        store.add_instance(_make_instance(
+            profile_id=local2_pid, ts=ts, endpoint="http://local2:8001",
+        ))
+
+        store.update_status(local1_pid, "loading")
+        store.update_status(local1_pid, "running")
+        store.update_status(local2_pid, "loading")
+        store.update_status(local2_pid, "running")
+
+        # Both running on different devices — no cross-device demotion.
+        assert store.get_instance(local1_pid).runtime_status == "running"
+        assert store.get_instance(local2_pid).runtime_status == "running"
+
+    def test_ollama_not_demoted_by_heavy(self, store, ts):
+        """Ollama (ALWAYS_ON) must not be demoted when a Heavy goes running."""
+        _seed_device(store, ts=ts)
+        ollama_pid = store.add_profile(_make_profile(
+            profile_alias="local2.ollama.qwen2532b",
+            model_alias="qwen2532b", model_handle="qwen2.5:32b",
+            runtime="ollama", port=OLLAMA_DEFAULT_PORT, ts=ts,
+        ))
+        vllm_pid = store.add_profile(_make_profile(ts=ts))
+        store.add_instance(_make_instance(
+            profile_id=ollama_pid, ts=ts, endpoint=None, runtime_status="running",
+        ))
+        store.add_instance(_make_instance(
+            profile_id=vllm_pid, ts=ts, endpoint="http://127.0.0.1:8001",
+        ))
+
+        # Manually put ollama into running (it's always-on, skip loading transition)
+        store._conn.execute(
+            "UPDATE runtime_instances SET runtime_status='running' WHERE profile_id=?",
+            (ollama_pid,),
+        )
+        store._conn.commit()
+
+        store.update_status(vllm_pid, "loading")
+        store.update_status(vllm_pid, "running")
+
+        assert store.get_instance(ollama_pid).runtime_status == "running"
+        assert store.get_instance(vllm_pid).runtime_status == "running"
+
+    def test_heavy_self_stays_running(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        store.update_status(pid, "running")
+        assert store.get_instance(pid).runtime_status == "running"
+
+    def test_three_heavies_only_last_running(self, store, ts):
+        """Sequential promotion of 3 Heavies: only the last stays running."""
+        _seed_device(store, ts=ts)
+        pids = []
+        for alias_part, handle, runtime in [
+            ("local2.vllm.qwen332b", "nvidia/Qwen3-32B-NVFP4", "vllm"),
+            ("local2.trt.gptoss120b", "openai/gpt-oss-120b", "trt"),
+            ("local2.vllm.qwen38b", "nvidia/Qwen3-8B", "vllm"),
+        ]:
+            model_alias = alias_part.split(".")[-1]
+            pid = store.add_profile(_make_profile(
+                profile_alias=alias_part,
+                model_alias=model_alias, model_handle=handle,
+                runtime=runtime, ts=ts,
+            ))
+            store.add_instance(_make_instance(
+                profile_id=pid, ts=ts,
+                endpoint=f"http://127.0.0.1:800{len(pids)+1}",
+            ))
+            pids.append(pid)
+
+        for pid in pids:
+            store.update_status(pid, "loading")
+            store.update_status(pid, "running")
+
+        assert store.get_instance(pids[0]).runtime_status == "idle"
+        assert store.get_instance(pids[1]).runtime_status == "idle"
+        assert store.get_instance(pids[2]).runtime_status == "running"
+
+
+# =====================================================================
+# 12. Endpoint Invariant (AP-a2)
+# =====================================================================
+
+
+class TestEndpointInvariant:
+    def test_running_heavy_without_endpoint_raises(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts, instance_kw={"endpoint": None})
+        store.update_status(pid, "loading")
+        with pytest.raises(ValueError, match="endpoint is empty"):
+            store.update_status(pid, "running")
+
+    def test_running_heavy_empty_string_endpoint_raises(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts, instance_kw={"endpoint": ""})
+        store.update_status(pid, "loading")
+        with pytest.raises(ValueError, match="endpoint is empty"):
+            store.update_status(pid, "running")
+
+    def test_running_heavy_with_endpoint_ok(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        store.update_status(pid, "running")
+        assert store.get_instance(pid).runtime_status == "running"
+
+    def test_ollama_running_without_endpoint_ok(self, store, ts):
+        """Ollama is always-on; endpoint invariant doesn't apply."""
+        _, pid = _seed_device_and_profile(
+            store, ts=ts,
+            profile_kw={
+                "profile_alias": "local2.ollama.qwen2532b",
+                "runtime": "ollama", "model_alias": "qwen2532b",
+                "model_handle": "qwen2.5:32b",
+                "port": OLLAMA_DEFAULT_PORT,
+            },
+        )
+        store.add_instance(_make_instance(profile_id=pid, ts=ts, endpoint=None))
+        store.update_status(pid, "loading")
+        store.update_status(pid, "running")
+        assert store.get_instance(pid).runtime_status == "running"
+
+
+class TestStatusUpdatesTimestamp:
+    def test_status_update_changes_last_updated(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        assert store.get_instance(pid).last_updated != ts
+
+    def test_exclusive_slot_demotion_updates_timestamp(self, store, ts):
+        vllm_pid, trt_pid = _seed_two_heavies_same_device(store, ts)
+        store.update_status(vllm_pid, "loading")
+        store.update_status(vllm_pid, "running")
+        old_ts = store.get_instance(vllm_pid).last_updated
+
+        store.update_status(trt_pid, "loading")
+        store.update_status(trt_pid, "running")
+        # 'vllm' was demoted — its timestamp must update
+        assert store.get_instance(vllm_pid).last_updated != old_ts
+
+
+# =====================================================================
+# 13. InstanceWithProfile joined queries (AP-a2, replaces InstanceWithModel)
+# =====================================================================
+
+
+class TestInstanceWithProfile:
+    def test_get_by_alias(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        iwp = store.get_instance_with_profile("local2.vllm.qwen332b")
+        assert iwp is not None
+        assert isinstance(iwp, InstanceWithProfile)
+        assert iwp.profile_id == pid
+        assert iwp.profile_alias == "local2.vllm.qwen332b"
+        assert iwp.model_handle == "nvidia/Qwen3-32B-NVFP4"
+        assert iwp.runtime == "vllm"
+        assert iwp.device_id == "local2"
+        assert iwp.runtime_status == "idle"
+
+    def test_get_by_alias_nonexistent(self, store):
+        assert store.get_instance_with_profile("nope.foo.bar") is None
+
+    def test_get_by_id(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        iwp = store.get_instance_with_profile_by_id(pid)
+        assert iwp is not None
+        assert iwp.profile_id == pid
+        assert iwp.profile_alias == "local2.vllm.qwen332b"
+
+    def test_get_by_id_nonexistent(self, store):
+        assert store.get_instance_with_profile_by_id(9999) is None
+
+    def test_list_empty(self, store):
+        assert store.list_instances_with_profiles() == []
+
+    def test_list_all(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid1 = store.add_profile(_make_profile(ts=ts))
+        pid2 = store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen38b",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        store.add_instance(_make_instance(profile_id=pid1, ts=ts))
+        store.add_instance(_make_instance(profile_id=pid2, ts=ts))
+        result = store.list_instances_with_profiles()
+        assert len(result) == 2
+        assert all(isinstance(r, InstanceWithProfile) for r in result)
+
+    def test_list_ordered_by_alias(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid_z = store.add_profile(_make_profile(
+            profile_alias="local2.vllm.zzz8b", model_alias="zzz8b",
+            model_handle="nvidia/Zzz-8B", ts=ts,
+        ))
+        pid_a = store.add_profile(_make_profile(
+            profile_alias="local2.vllm.aaa8b", model_alias="aaa8b",
+            model_handle="nvidia/Aaa-8B", ts=ts,
+        ))
+        store.add_instance(_make_instance(profile_id=pid_z, ts=ts))
+        store.add_instance(_make_instance(profile_id=pid_a, ts=ts))
+        result = store.list_instances_with_profiles()
+        assert result[0].profile_alias == "local2.vllm.aaa8b"
+        assert result[1].profile_alias == "local2.vllm.zzz8b"
+
+    def test_list_for_device(self, store, ts):
+        _seed_device(store, device_id="local1", display_name="ProArt",
+                     host="127.0.0.1", type="local", ts=ts)
+        _seed_device(store, device_id="local2", ts=ts)
+        pid1 = store.add_profile(_make_profile(
+            profile_alias="local1.vllm.qwen38b", device_id="local1",
+            model_alias="qwen38b", model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        pid2 = store.add_profile(_make_profile(ts=ts))
+        store.add_instance(_make_instance(profile_id=pid1, ts=ts))
+        store.add_instance(_make_instance(profile_id=pid2, ts=ts))
+        result = store.list_instances_with_profiles_for_device("local2")
+        assert len(result) == 1
+        assert result[0].device_id == "local2"
+
+    def test_joined_view_registered_at_disambiguation(self, store, ts):
+        """Instance.registered_at stays on `registered_at`; Profile's goes to `profile_registered_at`."""
+        instance_ts = "2026-04-18T11:00:00+00:00"
+        profile_ts = "2026-04-18T09:00:00+00:00"
+        _seed_device(store, ts=profile_ts)
+        pid = store.add_profile(_make_profile(ts=profile_ts))
+        store.add_instance(_make_instance(profile_id=pid, ts=instance_ts))
+        iwp = store.get_instance_with_profile("local2.vllm.qwen332b")
+        assert iwp.registered_at == instance_ts
+        assert iwp.profile_registered_at == profile_ts
+
+    def test_joined_view_capabilities(self, store, ts):
+        caps = '{"tools": true, "reasoning": null}'
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(capabilities_json=caps, ts=ts))
+        store.add_instance(_make_instance(profile_id=pid, ts=ts))
+        iwp = store.get_instance_with_profile("local2.vllm.qwen332b")
+        assert iwp.capabilities["tools"] is True
+        assert iwp.capabilities["reasoning"] is None
+
+    def test_joined_view_worker_capable_bool(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(worker_capable=True, ts=ts))
+        store.add_instance(_make_instance(profile_id=pid, ts=ts))
+        iwp = store.get_instance_with_profile("local2.vllm.qwen332b")
+        assert iwp.worker_capable is True
+
+
+# =====================================================================
+# 14. get_running_heavy_instance (AP-a2, keyed on device_id)
+# =====================================================================
+
+
+class TestRunningHeavyInstance:
+    def test_no_running_heavy(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        assert store.get_running_heavy_instance("local2") is None
+
+    def test_one_running_heavy(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        store.update_status(pid, "running")
+        got = store.get_running_heavy_instance("local2")
+        assert got is not None
+        assert got.profile_id == pid
+        assert isinstance(got, InstanceWithProfile)
+
+    def test_wrong_device_returns_none(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        store.update_status(pid, "running")
+        assert store.get_running_heavy_instance("local1") is None
+
+    def test_ollama_not_returned_as_heavy(self, store, ts):
+        _, pid = _seed_device_and_profile(
+            store, ts=ts,
+            profile_kw={
+                "profile_alias": "local2.ollama.qwen2532b",
+                "runtime": "ollama", "model_alias": "qwen2532b",
+                "model_handle": "qwen2.5:32b",
+                "port": OLLAMA_DEFAULT_PORT,
+            },
+        )
+        store.add_instance(_make_instance(profile_id=pid, ts=ts, endpoint=None))
+        store.update_status(pid, "loading")
+        store.update_status(pid, "running")
+        assert store.get_running_heavy_instance("local2") is None
+
+    def test_loading_heavy_not_returned(self, store, ts):
+        _, pid, _ = _seed_full(store, ts=ts)
+        store.update_status(pid, "loading")
+        assert store.get_running_heavy_instance("local2") is None
+
+
+# =====================================================================
+# 15. sync_ollama_instances (AP-a2, fail-closed-per-model, port=11434)
+# =====================================================================
+
+
+class TestSyncOllamaInstances:
+    """Ollama auto-sync from Agent2 discovery (BL-032 WP §8 Q2)."""
+
+    @pytest.fixture(autouse=True)
+    def _autoseed_local2(self, store, ts):
+        """Every test in this class starts with device local2 seeded."""
+        _seed_device(store, ts=ts)
+
+    def test_register_new_known_handle(self, store):
+        result = store.sync_ollama_instances(["qwen2.5:32b"])
+        assert result["registered"] == ["qwen2.5:32b"]
+        assert result["removed"] == []
+        assert result["unchanged"] == 0
+        assert result["skipped"] == []
+        p = store.get_profile_by_alias("local2.ollama.qwen2532b")
+        assert p is not None
+        assert p.runtime == "ollama"
+        assert p.model_handle == "qwen2.5:32b"
+        assert p.port == OLLAMA_DEFAULT_PORT  # R2-1: 11434
+        assert p.worker_capable is False
+        assert store.get_instance(p.profile_id) is not None
+
+    def test_ollama_profile_capabilities_default(self, store):
+        """New Ollama profiles: tools=false, others null (triple-state)."""
+        store.sync_ollama_instances(["qwen2.5:32b"])
+        p = store.get_profile_by_alias("local2.ollama.qwen2532b")
+        caps = p.capabilities
+        assert caps["tools"] is False
+        assert caps["reasoning"] is None
+        assert caps["streaming"] is None
+        assert caps["vision"] is None
+
+    def test_unknown_handle_skipped(self, store, caplog):
+        """R2-2: unknown handle → skipped + warning; other handles continue."""
+        unknown_handle = "vendor/totally-new-model-99b"
+        with caplog.at_level(logging.WARNING, logger="Gepetto.EC.registry.store"):
+            result = store.sync_ollama_instances([unknown_handle])
+
+        assert result["registered"] == []
+        assert result["skipped"] == [unknown_handle]
+        assert result["unchanged"] == 0
+        assert store.count_profiles() == 0
+
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        msg = warnings[0].getMessage()
+        assert "Unknown model_handle" in msg
+        assert repr(unknown_handle) in msg
+        assert "MODEL_ALIAS_OVERRIDES" in msg
+
+    def test_known_and_unknown_mixed(self, store, caplog):
+        """Known handles sync; unknown handle skipped — no global failure."""
+        with caplog.at_level(logging.WARNING, logger="Gepetto.EC.registry.store"):
+            result = store.sync_ollama_instances([
+                "qwen2.5:32b",
+                "vendor/new-unknown:7b",
+                "deepseek-r1:32b",
+            ])
+
+        assert sorted(result["registered"]) == ["deepseek-r1:32b", "qwen2.5:32b"]
+        assert result["skipped"] == ["vendor/new-unknown:7b"]
+        assert store.get_profile_by_alias("local2.ollama.qwen2532b") is not None
+        assert store.get_profile_by_alias("local2.ollama.dsr132b") is not None
+
+    def test_idempotent(self, store):
+        store.sync_ollama_instances(["qwen2.5:32b", "deepseek-r1:32b"])
+        result = store.sync_ollama_instances(["qwen2.5:32b", "deepseek-r1:32b"])
+        assert result["registered"] == []
+        assert result["removed"] == []
+        assert result["unchanged"] == 2
+        assert result["skipped"] == []
+
+    def test_remove_gone_handle(self, store):
+        store.sync_ollama_instances(["qwen2.5:32b", "deepseek-r1:32b"])
+        result = store.sync_ollama_instances(["qwen2.5:32b"])
+        assert result["removed"] == ["deepseek-r1:32b"]
+        assert result["unchanged"] == 1
+        # Instance gone, profile kept (orphan strategy)
+        p = store.get_profile_by_alias("local2.ollama.dsr132b")
+        assert p is not None
+        assert store.get_instance(p.profile_id) is None
+
+    def test_empty_list_removes_all_instances(self, store):
+        """Empty discovery → all instances gone, profiles kept."""
+        store.sync_ollama_instances(["qwen2.5:32b", "deepseek-r1:32b"])
+        assert store.count_instances() == 2
+        result = store.sync_ollama_instances([])
+        assert sorted(result["removed"]) == ["deepseek-r1:32b", "qwen2.5:32b"]
+        assert store.count_instances() == 0
+        assert store.count_profiles() == 2  # profiles kept
+
+    def test_recreates_instance_when_profile_exists_but_instance_missing(self, store):
+        """Edge case: profile exists from earlier sync, instance was deleted later."""
+        store.sync_ollama_instances(["qwen2.5:32b"])
+        p = store.get_profile_by_alias("local2.ollama.qwen2532b")
+        store.delete_instance(p.profile_id)
+        assert store.get_instance(p.profile_id) is None
+
+        result = store.sync_ollama_instances(["qwen2.5:32b"])
+        assert result["registered"] == ["qwen2.5:32b"]
+        assert result["unchanged"] == 0
+        assert store.get_instance(p.profile_id) is not None
+
+    def test_does_not_touch_non_ollama_profiles(self, store, ts):
+        """Sync filters on runtime='ollama' — Heavy profiles are untouched."""
+        vllm_pid = store.add_profile(_make_profile(ts=ts))
+        store.add_instance(_make_instance(profile_id=vllm_pid, ts=ts))
+
+        store.sync_ollama_instances(["qwen2.5:32b"])
+        # vllm profile + instance unchanged
+        assert store.get_profile_by_id(vllm_pid) is not None
+        assert store.get_instance(vllm_pid) is not None
+        # ollama profile + instance created
+        op = store.get_profile_by_alias("local2.ollama.qwen2532b")
+        assert op is not None
+        assert store.get_instance(op.profile_id) is not None
+
+    def test_custom_device_id(self, store, ts):
+        _seed_device(store, device_id="local1", display_name="ProArt",
+                     host="127.0.0.1", type="local", ts=ts)
+        result = store.sync_ollama_instances(
+            ["qwen2.5:32b"], device_id="local1"
+        )
+        assert result["registered"] == ["qwen2.5:32b"]
+        p = store.get_profile_by_alias("local1.ollama.qwen2532b")
+        assert p is not None
+        assert p.device_id == "local1"
+
+
+# =====================================================================
+# 16. Dataclass properties
+# =====================================================================
+
+
+class TestDataclassProperties:
+    def test_runtime_instance_agent_spec_dict_none(self, ts):
+        inst = RuntimeInstance(
+            profile_id=1, last_updated=ts, registered_at=ts, agent_spec=None,
+        )
+        assert inst.agent_spec_dict is None
+
+    def test_runtime_instance_agent_spec_dict_populated(self, ts):
+        spec = json.dumps({"schema_version": "1.1"})
+        inst = RuntimeInstance(
+            profile_id=1, last_updated=ts, registered_at=ts, agent_spec=spec,
+        )
+        assert inst.agent_spec_dict["schema_version"] == "1.1"
+
+    def test_instance_with_profile_capabilities(self):
+        iwp = InstanceWithProfile(
+            profile_id=1, last_updated="ts", registered_at="ts",
+            capabilities_json='{"tools": true, "reasoning": null}',
+        )
+        assert iwp.capabilities == {"tools": True, "reasoning": None}
+
+    def test_instance_with_profile_context_allowed(self):
+        iwp = InstanceWithProfile(
+            profile_id=1, last_updated="ts", registered_at="ts",
+            context_allowed_json="[2048, 4096, 8192]",
+        )
+        assert iwp.context_allowed == [2048, 4096, 8192]
+
+    def test_instance_with_profile_agent_spec_dict(self):
+        spec = json.dumps({"schema_version": "1.1"})
+        iwp = InstanceWithProfile(
+            profile_id=1, last_updated="ts", registered_at="ts",
+            agent_spec=spec,
+        )
+        assert iwp.agent_spec_dict["schema_version"] == "1.1"
+
+    def test_profile_cli_flags(self):
+        p = Profile(
+            profile_id=1, profile_alias="local2.vllm.x", device_id="local2",
+            model_alias="x", model_handle="x", runtime="vllm",
+            registered_at="ts",
+            cli_flags_json='["--foo", "bar"]',
+        )
+        assert p.cli_flags == ["--foo", "bar"]
+
+    def test_frozen_dataclass_runtime_instance(self, ts):
+        inst = RuntimeInstance(profile_id=1, last_updated=ts, registered_at=ts)
+        with pytest.raises((AttributeError, Exception)):
+            inst.profile_id = 99  # type: ignore
+
+
+# =====================================================================
+# 17. Concurrency & WAL
+# =====================================================================
+
+
+class TestConcurrency:
+    def test_two_readers(self, db_path, ts):
+        s1 = RegistryStore(db_path)
+        _seed_device(s1, ts=ts)
+        s2 = RegistryStore(db_path)
+        assert s2.count_devices() == 1
+        s1.close()
+        s2.close()
+
+    def test_reader_writer(self, db_path, ts):
+        s1 = RegistryStore(db_path)
+        s2 = RegistryStore(db_path)
+        _seed_device(s1, ts=ts)
+        # WAL: s2 should see the write after commit
+        assert s2.count_devices() == 1
+        s1.close()
+        s2.close()
+
+    def test_wal_persists_across_connections(self, db_path):
+        s1 = RegistryStore(db_path)
+        assert s1.is_wal_mode()
+        s1.close()
+        s2 = RegistryStore(db_path)
+        assert s2.is_wal_mode()
+        s2.close()
+
+
+# =====================================================================
+# 18. Edge cases
+# =====================================================================
+
+
+class TestEdgeCases:
+    def test_capabilities_default_empty(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(ts=ts))
+        p = store.get_profile_by_id(pid)
+        assert p.capabilities == {}  # default "{}"
+
+    def test_warmup_defaults_on_instance(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(ts=ts))
+        inst = RuntimeInstance(
+            profile_id=pid, last_updated=ts, registered_at=ts,
+        )
+        store.add_instance(inst)
+        got = store.get_instance(pid)
+        assert got.warmup_prompt == "Hi"
+        assert got.warmup_max_tokens == 8
+        assert got.warmup_timeout_sec == 30
+
+    def test_large_agent_spec(self, store, ts):
+        _, pid = _seed_device_and_profile(store, ts=ts)
+        spec = json.dumps({"data": "x" * 10000})
+        store.add_instance(_make_instance(profile_id=pid, ts=ts, agent_spec=spec))
+        got = store.get_instance(pid)
+        assert len(got.agent_spec) > 10000
+
+    def test_unicode_in_profile_fields(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(
+            ts=ts, display_name="Qwen3 32B — Ü, ö, ä, 日本語",
+        ))
+        p = store.get_profile_by_id(pid)
+        assert "日本語" in p.display_name
+
+    def test_store_close_and_reopen(self, db_path, ts):
+        s1 = RegistryStore(db_path)
+        _seed_device(s1, ts=ts)
+        s1.close()
+        s2 = RegistryStore(db_path)
+        assert s2.count_devices() == 1
+        s2.close()
+
+    def test_model_handle_with_slashes_and_colons(self, store, ts):
+        """model_handle is free-form TEXT — accepts HF-style and Ollama-style."""
+        _seed_device(store, ts=ts)
+        store.add_profile(_make_profile(
+            model_handle="some/deep/handle:variant", ts=ts,
+        ))
+        p = store.get_profile_by_alias("local2.vllm.qwen332b")
+        assert p.model_handle == "some/deep/handle:variant"

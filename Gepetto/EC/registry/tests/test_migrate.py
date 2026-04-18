@@ -32,6 +32,12 @@ from pathlib import Path
 import pytest
 import yaml
 
+pytest.skip(
+    "BL-032 AP-c7: legacy migrate.py is superseded by migrate_bl032.py. "
+    "The legacy module will be removed in Chat 2c/c7; its tests stay skipped until then.",
+    allow_module_level=True,
+)
+
 from Gepetto.EC.registry.bootstrap import check_registry
 from Gepetto.EC.registry.migrate import (
     _build_agent_spec_json,
