@@ -14,7 +14,7 @@
 # Summary: "One-shot migration from models+runtime_instances to profiles+devices schema (WP_BL-032 AP-a2)."
 # DocID: "d3e4f5a6b7c8901234567890123def01"
 # Visibility: "Visible"
-# Calls: ["Gepetto.EC.Registry.store", "Gepetto.EC.Registry.models"]
+# Calls: ["Gepetto.EC.Registry.aliasing", "Gepetto.EC.Registry.store", "Gepetto.EC.Registry.models"]
 # DependsOn: ["pyyaml"]
 # ---
 """
@@ -32,11 +32,15 @@ Properties:
     - Transactional: DB unchanged on any failure (rolls back automatically).
     - Idempotent: re-running on schema_version=2 is a no-op.
     - Backed up: registry.db copied to registry.db.pre-bl032.bak before mutations.
-    - Hard-verified: 8 post-migration checks before commit.
+    - Hard-verified: 9 post-migration checks before commit.
 
 This is a one-shot script — not part of the build chain, not imported by
 runtime code. It is kept in the repo for auditability and re-use if the
 branch is ever replayed against a fresh DB copy.
+
+Aliasing utilities (MODEL_ALIAS_OVERRIDES, resolve_model_alias, etc.)
+live in Gepetto.EC.registry.aliasing since Block 1a — shared with
+store.sync_ollama_instances to prevent drift.
 """
 from __future__ import annotations
 
@@ -53,6 +57,13 @@ from typing import Any
 
 import yaml
 
+from Gepetto.EC.registry.aliasing import (
+    MODEL_ALIAS_OVERRIDES,
+    derive_model_alias_heuristic,
+    normalize_runtime,
+    quant_suffix_from_quantization,
+    resolve_model_alias,
+)
 from Gepetto.EC.registry.store import (
     PROFILE_ALIAS_REGEX,
     RegistryStore,
@@ -85,62 +96,10 @@ NEW_SCHEMA_VERSION = 2
 EXEC_PROFILES_PATH = Path("Gepetto/EC/workerbee/profiles/execution_profiles.yaml")
 WORKER_GOV_PATH = Path("Gepetto/MK/policies/worker_governance.yaml")
 
-# Normative alias map — Design v1.2.1 §Anlage A.
-# Maps model_handle → model_alias. profile_alias is built as
-# f"{device_id}.{runtime}.{model_alias}[.{quant_suffix}]".
-# Quant suffix is auto-derived from models.quantization ONLY on collision.
-#
-# Convention: Major version is preserved in model_alias (Qwen 2.5 ≠ Qwen 3,
-# Llama 3.1 ≠ 3.3 ≠ 4). This is deliberate — prevents semantic mixing of
-# generations under one UI grouping.
-MODEL_ALIAS_OVERRIDES: dict[str, str] = {
-    # Ollama (6) — chat-only runtimes.
-    "deepseek-coder-v2:16b":                       "dscoderv216b",
-    "deepseek-r1:32b":                             "dsr132b",
-    "deepseek-r1:70b":                             "dsr170b",
-    "qwen2.5:32b":                                 "qwen2532b",
-    "qwen2.5:72b-instruct":                        "qwen2572b",
-    "qwen3-coder:30b":                             "qwen3coder30b",
-
-    # TensorRT (6).
-    "openai/gpt-oss-120b":                         "gptoss120b",
-    "nvidia/Llama-4-Scout-17B-16E-Instruct-FP4":   "llama4scout17b",
-    "nvidia/Llama-3.3-70B-Instruct-FP4":           "llama3370b",
-    "nvidia/Phi-4-reasoning-plus-FP4":             "phi4reasoning",
-    "nvidia/Qwen3-30B-A3B-FP4":                    "qwen330ba3b",
-    "nvidia/Qwen3-32B-FP4":                        "qwen332b",
-
-    # vLLM (10) — gpt-oss-120b shared above (same handle, different runtime).
-    "openai/gpt-oss-20b":                          "gptoss20b",
-    "nvidia/Llama-3.3-70B-Instruct-NVFP4":         "llama3370b",
-    "nvidia/Llama-3.1-8B-Instruct-NVFP4":          "llama318b",
-    "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8":   "nemotron3nano30b",
-    "nvidia/Phi-4-reasoning-plus-NVFP4":           "phi4reasoning",
-    "nvidia/Qwen3-14B-NVFP4":                      "qwen314b",
-    "nvidia/Qwen3-32B-NVFP4":                      "qwen332b",
-    "nvidia/Qwen3-8B-NVFP4":                       "qwen38b",  # collision → 4-level
-    "nvidia/Qwen3-8B-FP8":                         "qwen38b",  # collision → 4-level
-}
-
 # Standard context-length tiers for UI dropdown. Used to build
 # context_allowed_json from the runtime's --max-model-len limit
 # (Design v1.2.1 §3.2, clarified by Chat-2 feedback).
 STANDARD_CONTEXT_TIERS = [2048, 4096, 8192, 16384, 32768, 65536, 131072]
-
-# Runtime name normalization — one-shot alignment at migration time.
-# Background: the legacy `runtime_instances.runtime` column used the long
-# form 'tensorrt', but every other artifact in the project (legacy PKs
-# like 'trt-qwen32b-fp4', Shell-Script filenames on Spark, Design
-# §Anlage A) uses the short 'trt' form. AP-a2 aligns the DB on the
-# dominant convention. Applied to both profiles.runtime and to the
-# second-level segment of profile_alias.
-#
-# If an external consumer (Spark Agent YAML resolver, or similar) still
-# expects the literal 'tensorrt' after AP-c3/c7 E2E testing, revisit here
-# — that would require either reverting or extending this map.
-RUNTIME_ALIAS_MAP: dict[str, str] = {
-    "tensorrt": "trt",
-}
 
 
 # DDL for the new runtime_instances shape (Design §2.3). Used in the
@@ -167,47 +126,8 @@ CREATE TABLE runtime_instances_new (
 # =====================================================================
 # ALIAS DERIVATION
 # =====================================================================
-
-
-def derive_model_alias_heuristic(handle: str) -> str:
-    """Fallback heuristic per Design v1.2.1 §4.3.
-
-    Used ONLY when handle is absent from MODEL_ALIAS_OVERRIDES.
-    The override map is primary for all 22 live-DB entries; this
-    heuristic covers future clean HF-style names.
-    """
-    name = handle.split("/")[-1]
-    # Strip quantization suffix at end of name, case-insensitive.
-    name = re.sub(
-        r"-(NVFP4|FP8|FP4|W8A8|GPTQ|AWQ|Q\d_K_M|native)\Z",
-        "",
-        name,
-        flags=re.I,
-    )
-    # Lowercase + strip separators (hyphens, dots, colons).
-    name = name.replace("-", "").replace(".", "").replace(":", "").lower()
-    return name
-
-
-def resolve_model_alias(handle: str) -> str:
-    """Override map first, heuristic as fallback."""
-    if handle in MODEL_ALIAS_OVERRIDES:
-        return MODEL_ALIAS_OVERRIDES[handle]
-    return derive_model_alias_heuristic(handle)
-
-
-def quant_suffix_from_quantization(quantization: str | None) -> str | None:
-    """Extract a lowercase 4th-level suffix for colliding aliases.
-
-    Examples: "NVFP4" → "nvfp4", "FP8" → "fp8".
-    Returns None for non-quantized rows (Ollama native, NULL).
-    """
-    if not quantization:
-        return None
-    if quantization.lower() == "native":
-        return None
-    suffix = re.sub(r"[^a-z0-9]", "", quantization.lower())
-    return suffix or None
+# (MODEL_ALIAS_OVERRIDES, RUNTIME_ALIAS_MAP, and the four alias helper
+# functions live in Gepetto.EC.registry.aliasing since BL-032 Block 1a.)
 
 
 def build_profile_alias(
@@ -226,16 +146,6 @@ def build_profile_alias(
             f"Generated alias violates PROFILE_ALIAS_REGEX: {alias!r}"
         )
     return alias
-
-
-def normalize_runtime(runtime: str) -> str:
-    """Map legacy runtime values to the canonical project convention.
-
-    Applied in build_candidate() — affects both profiles.runtime (DB
-    column) and the second-level segment of profile_alias (via
-    resolve_aliases() which reads c["runtime"]). See RUNTIME_ALIAS_MAP.
-    """
-    return RUNTIME_ALIAS_MAP.get(runtime, runtime)
 
 
 # =====================================================================
