@@ -256,7 +256,7 @@ git push origin master   # or feature branch
 
 | Component | Version | Status | Location |
 |-----------|---------|--------|----------|
-| S0 Service Registry (EC/registry) | v0.1.0 | Production-Ready (262 tests), SQLite DB + shared library | Windows |
+| S0 Service Registry (EC/registry) | v0.1.0 | Production-Ready (273 tests), SQLite DB + shared library | Windows |
 | Access Service (EC/file_service) | v1.8.0 | Production-Ready (315 tests) | Windows |
 | Router vNext (EC/router) | v1.2.0 | Stable (51 tests) | Windows |
 | UI (EC/ui) | v0.12.0 | Active | Windows |
