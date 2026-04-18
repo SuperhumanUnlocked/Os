@@ -1,5 +1,5 @@
 # Gepetto Access Service - Client Definitions
-# Version: 1.0.0 (ACCESS-1)
+# Version: 1.1.0 (BL-032 AP-a3: worker_authorized field added)
 
 clients:
   # ========================================
@@ -9,7 +9,8 @@ clients:
   claude_desktop:
     type: external
     description: "Claude via MCP (Anthropic)"
-    
+    worker_authorized: false    # BL-032 AP-a3: MK gate for worker execution
+
     # Output limits for external clients
     limits:
       max_lines: 150          # Primary limit for text output
@@ -27,7 +28,8 @@ clients:
   chatgpt_desktop:
     type: external
     description: "ChatGPT via MCP (OpenAI)"
-    
+    worker_authorized: false    # BL-032 AP-a3: MK gate for worker execution
+
     limits:
       max_lines: 180
       max_bytes: 20000
@@ -47,7 +49,8 @@ clients:
   spark_llm:
     type: local_remote
     description: "Local LLMs on Spark via HTTP"
-    
+    worker_authorized: true     # BL-032 AP-a3: MK gate for worker execution
+
     # No limits for local clients
     limits:
       max_lines: 0            # 0 = unlimited
@@ -68,7 +71,8 @@ clients:
   gepetto_ui:
     type: admin
     description: "Gepetto Workbench UI (Admin)"
-    
+    worker_authorized: false    # BL-032 AP-a3: MK gate for worker execution
+
     limits:
       max_lines: 0
       max_bytes: 0

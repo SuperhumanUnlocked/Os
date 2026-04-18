@@ -155,6 +155,12 @@ def load_worker_instructions(policies_dir: Path | None = None) -> dict:
     return raw.get("worker_instructions", {})
 
 
+# BL-032 AP-a3: clients.yaml loader + worker_authorized gate live in a
+# dedicated module so they remain testable without pulling in the Router/S5
+# import chain (which is not v2-compatible yet; fixed in AP-c1).
+from .clients_policy import load_clients, is_worker_authorized  # noqa: E402,F401
+
+
 def _load_service_urls() -> tuple[str, str, str | None]:
     """Load S5, S2, and Agent URLs from runtime.json if available.
 
@@ -302,10 +308,16 @@ async def lifespan(app: FastAPI):
     app.state.worker_governance = load_worker_governance()
     app.state.worker_policy = load_worker_policy()
     app.state.worker_instructions = load_worker_instructions()
+    app.state.clients = load_clients()  # BL-032 AP-a3
     logger.info(
         "Loaded %d worker governance entries: %s",
         len(app.state.worker_governance),
         sorted(app.state.worker_governance.keys()),
+    )
+    logger.info(
+        "Loaded %d client definitions: %s",
+        len(app.state.clients),
+        sorted(app.state.clients.keys()),
     )
     if app.state.worker_instructions:
         ver = app.state.worker_instructions.get("version", "unknown")
