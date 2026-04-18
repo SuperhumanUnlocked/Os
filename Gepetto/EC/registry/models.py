@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Dataclasses for S0 Registry: Model, RuntimeInstance, InstanceWithModel, Device, Profile, ProfileWithDevice."
+# Summary: "Dataclasses for S0 Registry: Device, Profile, ProfileWithDevice, RuntimeInstance, InstanceWithProfile (BL-032 AP-a2, schema v2)."
 # DocID: "b1c2d3e4f5a6789012345678901bcdef"
 # Visibility: "Visible"
 # Calls: []
@@ -20,15 +20,19 @@
 """
 S0 Registry Data Models.
 
-Legacy (pre-BL-032, removed in AP-a2):
-  - Model: identity + sedcard (1 per model)
-  - RuntimeInstance: deployment + state + agent_spec (N per model)
-  - InstanceWithModel: joined view for consumers (M², S2)
-
-BL-032 (added in AP-a1):
+BL-032 AP-a2 (schema v2, current):
   - Device: physical/logical compute node (1 per host)
-  - Profile: unified identity + runtime config (replaces Model + execution_profiles.yaml)
+  - Profile: unified identity + runtime config (replaces legacy Model +
+    execution_profiles.yaml; keyed by profile_alias externally, profile_id
+    internally)
   - ProfileWithDevice: joined view for UI/M² — resolves host/port through device
+  - RuntimeInstance: runtime state only, keyed by profile_id (FK + PK)
+  - InstanceWithProfile: joined view — instance state + profile identity
+    (Admin-CLI list, M², UI consumer)
+
+Removed in AP-a2:
+  - Model: identity now lives in Profile.model_handle + Profile.display_name
+  - InstanceWithModel: replaced by InstanceWithProfile
 """
 from __future__ import annotations
 
@@ -38,129 +42,7 @@ from typing import Any, Optional
 
 
 # =====================================================================
-# Legacy dataclasses (unchanged in AP-a1; removed/replaced in AP-a2)
-# =====================================================================
-
-
-@dataclass(frozen=True)
-class Model:
-    """Identity + Sedcard for a unique model. PK: model_id."""
-
-    model_id: str                           # "nvidia/Qwen3-32B-FP4"
-    display_name: str                       # "Qwen3-32B-FP4 (NVFP4)"
-    registered_at: str                      # ISO timestamp
-
-    # Classification
-    model_family: Optional[str] = None      # "Qwen3"
-    parameter_count: Optional[str] = None   # "32B"
-    quantization: Optional[str] = None      # "FP4" | "FP8" | "native"
-
-    # Sedcard (populated later by E³, Epoptis, manual)
-    training_language: Optional[str] = None
-    strengths: Optional[str] = None         # JSON array string
-    response_time_avg: Optional[float] = None
-    work_quality: Optional[float] = None
-    reasoning_depth: Optional[str] = None
-    notes: Optional[str] = None
-
-
-@dataclass(frozen=True)
-class RuntimeInstance:
-    """Deployment + State + Agent Spec for a runtime profile. PK: runtime_profile_id."""
-
-    runtime_profile_id: str                 # "vllm-qwen32b-fp4"
-    model_id: str                           # FK → models.model_id
-    runtime: str                            # "vllm" | "tensorrt" | "ollama" | "sglang"
-    device: str                             # "spark"
-    last_updated: str                       # ISO timestamp
-    registered_at: str                      # ISO timestamp
-
-    # Container
-    container_image: Optional[str] = None
-    container_name: Optional[str] = None
-    runtime_version: Optional[str] = None
-
-    # Network
-    endpoint: Optional[str] = None          # "http://127.0.0.1:8001"
-    health_url: Optional[str] = None
-    port: Optional[int] = None
-
-    # Lifecycle scripts
-    start_script: Optional[str] = None
-    stop_script: Optional[str] = None
-
-    # Capabilities
-    max_seq_len: Optional[int] = None
-    capabilities: str = "{}"                # JSON string
-
-    # Warmup
-    warmup_prompt: str = "Hi"
-    warmup_max_tokens: int = 8
-    warmup_timeout_sec: int = 30
-
-    # Agent Spec (C3 resolver config, NULL for Ollama)
-    agent_spec: Optional[str] = None        # JSON string
-
-    # Runtime state (mutable)
-    runtime_status: str = "idle"            # idle | running | loading | error
-
-    @property
-    def capabilities_dict(self) -> dict[str, Any]:
-        """Parse capabilities JSON to dict."""
-        return json.loads(self.capabilities) if self.capabilities else {}
-
-    @property
-    def agent_spec_dict(self) -> Optional[dict[str, Any]]:
-        """Parse agent_spec JSON to dict, or None."""
-        return json.loads(self.agent_spec) if self.agent_spec else None
-
-
-@dataclass(frozen=True)
-class InstanceWithModel:
-    """Joined view: RuntimeInstance + Model data. For M² /api/profiles, S2 lifecycle."""
-
-    # Instance fields
-    runtime_profile_id: str
-    model_id: str
-    runtime: str
-    device: str
-    last_updated: str
-    registered_at: str
-    container_image: Optional[str] = None
-    container_name: Optional[str] = None
-    runtime_version: Optional[str] = None
-    endpoint: Optional[str] = None
-    health_url: Optional[str] = None
-    port: Optional[int] = None
-    start_script: Optional[str] = None
-    stop_script: Optional[str] = None
-    max_seq_len: Optional[int] = None
-    capabilities: str = "{}"
-    warmup_prompt: str = "Hi"
-    warmup_max_tokens: int = 8
-    warmup_timeout_sec: int = 30
-    agent_spec: Optional[str] = None
-    runtime_status: str = "idle"
-
-    # Model fields (from JOIN)
-    display_name: str = ""
-    model_family: Optional[str] = None
-    parameter_count: Optional[str] = None
-    quantization: Optional[str] = None
-
-    @property
-    def capabilities_dict(self) -> dict[str, Any]:
-        """Parse capabilities JSON to dict."""
-        return json.loads(self.capabilities) if self.capabilities else {}
-
-    @property
-    def agent_spec_dict(self) -> Optional[dict[str, Any]]:
-        """Parse agent_spec JSON to dict, or None."""
-        return json.loads(self.agent_spec) if self.agent_spec else None
-
-
-# =====================================================================
-# BL-032 dataclasses (added in AP-a1)
+# Device
 # =====================================================================
 
 
@@ -179,6 +61,11 @@ class Device:
     type: str                               # "local" | "remote"
     registered_at: str                      # ISO timestamp
     port: Optional[int] = None              # Agent-Port (nullable)
+
+
+# =====================================================================
+# Profile
+# =====================================================================
 
 
 @dataclass(frozen=True)
@@ -202,7 +89,7 @@ class Profile:
     device_id: str                          # FK → devices.device_id
     model_alias: str                        # "qwen32b" — UI grouping key
     model_handle: str                       # "nvidia/Qwen3-32B-NVFP4" (HF-style)
-    runtime: str                            # "vllm" | "tensorrt" | "ollama" | "sglang"
+    runtime: str                            # "vllm" | "trt" | "ollama" | "sglang"
     registered_at: str                      # ISO timestamp
 
     # Scraped from script headers (optional until sync runs)
@@ -252,6 +139,11 @@ class Profile:
         Unknown keys are silently tolerated (forward-compat).
         """
         return json.loads(self.quirks_json) if self.quirks_json else {}
+
+
+# =====================================================================
+# ProfileWithDevice
+# =====================================================================
 
 
 @dataclass(frozen=True)
@@ -315,3 +207,129 @@ class ProfileWithDevice:
     def quirks(self) -> dict[str, Any]:
         """Parse quirks_json to dict."""
         return json.loads(self.quirks_json) if self.quirks_json else {}
+
+
+# =====================================================================
+# RuntimeInstance (BL-032 AP-a2: new shape, 12 fields, PK = profile_id)
+# =====================================================================
+
+
+@dataclass(frozen=True)
+class RuntimeInstance:
+    """Runtime state for a profile. PK + FK: profile_id.
+
+    Shape follows Design v1.2.1 §2.3. Contains only mutable runtime state —
+    all identity and technical configuration lives on Profile.
+
+    Key invariants enforced by RegistryStore:
+      - Exclusive Slot: max 1 running Heavy per device (via profile → device_id)
+      - Running Heavy must have non-empty endpoint
+      - Valid status transitions
+    """
+
+    profile_id: int                         # PK + FK → profiles.profile_id
+    last_updated: str                       # ISO timestamp
+    registered_at: str                      # ISO timestamp
+
+    # Container state
+    container_name: Optional[str] = None
+    runtime_version: Optional[str] = None
+
+    # Network (populated when runtime is up)
+    endpoint: Optional[str] = None          # "http://127.0.0.1:8001"
+    health_url: Optional[str] = None
+
+    # Warmup config
+    warmup_prompt: str = "Hi"
+    warmup_max_tokens: int = 8
+    warmup_timeout_sec: int = 30
+
+    # Agent Spec (C3 resolver config, NULL for Ollama)
+    agent_spec: Optional[str] = None        # JSON string
+
+    # Runtime state (mutable)
+    runtime_status: str = "idle"            # idle | running | loading | error
+
+    @property
+    def agent_spec_dict(self) -> Optional[dict[str, Any]]:
+        """Parse agent_spec JSON to dict, or None."""
+        return json.loads(self.agent_spec) if self.agent_spec else None
+
+
+# =====================================================================
+# InstanceWithProfile (BL-032 AP-a2: replaces InstanceWithModel)
+# =====================================================================
+
+
+@dataclass(frozen=True)
+class InstanceWithProfile:
+    """Joined view: RuntimeInstance + Profile.
+
+    Used by Admin-CLI `list`, M², UI for simultaneous access to runtime
+    state (endpoint, runtime_status) and profile identity (alias, handle,
+    runtime).
+
+    ASYMMETRY NOTE (deliberate):
+      - Instance fields use their native names (e.g., `registered_at`,
+        `last_updated`) — this class is Instance-primary per its name.
+      - Profile fields that collide with Instance fields (exactly
+        `registered_at`) are prefixed with `profile_`.
+      - Profile fields that do NOT collide (e.g., `profile_alias`,
+        `device_id`, `model_handle`) keep their native names.
+
+    This is asymmetric on purpose: consistent with the class name
+    (`InstanceWithProfile`), minimal prefix noise for the common case.
+    The single prefixed field (`profile_registered_at`) is documented
+    here to prevent stumbling.
+
+    Device fields (host, port, type) are NOT included — use
+    store.get_profile_with_device(alias) separately if needed (YAGNI).
+    """
+
+    # ---- Instance fields (all 12, primary) ----
+    profile_id: int
+    last_updated: str
+    registered_at: str                      # Instance.registered_at (no prefix)
+    container_name: Optional[str] = None
+    runtime_version: Optional[str] = None
+    endpoint: Optional[str] = None
+    health_url: Optional[str] = None
+    warmup_prompt: str = "Hi"
+    warmup_max_tokens: int = 8
+    warmup_timeout_sec: int = 30
+    agent_spec: Optional[str] = None
+    runtime_status: str = "idle"
+
+    # ---- Profile fields (joined, non-colliding keep native names) ----
+    profile_alias: str = ""
+    profile_registered_at: str = ""         # collision-resolved: was p.registered_at
+    device_id: str = ""
+    model_alias: str = ""
+    model_handle: str = ""
+    runtime: str = ""                       # from profiles.runtime (instance no longer has this)
+    display_name: Optional[str] = None
+    container_image: Optional[str] = None
+    port: Optional[int] = None              # Runtime-Port from profiles
+    fc_parser: Optional[str] = None
+    max_tokens_default: Optional[int] = None
+    context_allowed_json: str = "[]"
+    capabilities_json: str = "{}"
+    worker_capable: bool = False
+    chat_template: Optional[str] = None
+    reasoning_parser: Optional[str] = None
+    quirks_json: str = "{}"
+
+    @property
+    def capabilities(self) -> dict[str, Optional[bool]]:
+        """Parse capabilities_json to dict with triple-state values."""
+        return json.loads(self.capabilities_json) if self.capabilities_json else {}
+
+    @property
+    def context_allowed(self) -> list[int]:
+        """Parse context_allowed_json to sorted list of allowed max_tokens tiers."""
+        return json.loads(self.context_allowed_json) if self.context_allowed_json else []
+
+    @property
+    def agent_spec_dict(self) -> Optional[dict[str, Any]]:
+        """Parse agent_spec JSON to dict, or None."""
+        return json.loads(self.agent_spec) if self.agent_spec else None
