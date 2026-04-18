@@ -1,30 +1,38 @@
 # WP_BL-032 — Design Document
 
-**Version:** v1.0.0
-**Datum:** 2026-04-17
-**Parent:** `Workspace/WP_BL-032.md` v1.1.0 (approved)
-**Scope:** Implementierungs-konkrete Vorlage für AP-a1 (Schema + Dataclasses + Store) und AP-a2 (Migration). **Keine Konzept-Wiederholung** — das WP-Dokument bleibt maßgeblich für Architektur-Entscheidungen.
+**Version:** v1.1.0
+**Datum:** 2026-04-18
+**Parent:** `Workspace/WP_BL-032.md` v1.2.0 (approved, Bridge-Drop via Mini-Triangle)
+**Scope:** Implementierungs-konkrete Vorlage für AP-a1 (Schema + Dataclasses + Store) und AP-a2 (Big-Bang-Migration).
 **Status:** Draft (for AP-a0)
 **Branch:** `feature/bl-032-source-of-truth`
 
 ---
 
+## Changelog v1.0.0 → v1.1.0
+
+- Bridge-Strategie (§8 ehemals) gelöscht — ersetzt durch Branch-Disziplin (WP §2.4 v1.2.0)
+- `RuntimeInstance.profile_id: Optional[int]`-Ergänzung entfernt — in AP-a2 wird das gesamte Dataclass ersetzt/umgebaut
+- Migration-Pseudocode (§9) auf Big-Bang umgestellt: Schema-Ersatz von `runtime_instances` und Drop von `models`-Tabelle in einem Zug
+
+---
+
 ## 1. Purpose
 
-Dieses Dokument schärft die noch nicht code-reifen Stellen aus `WP_BL-032.md`. Alle Entscheidungen hier sind durch Execution-Vorbereitung in Chat 1 getroffen; Abweichung = Scope Escalation gemäß master.md §2.
+Dieses Dokument schärft die noch nicht code-reifen Stellen aus `WP_BL-032.md` v1.2.0. Alle Entscheidungen hier sind durch Execution-Vorbereitung in Chat 1 getroffen; Abweichung = Scope Escalation gemäß master.md §2.
 
 **Reichweite:**
-- AP-a1: Schema-Erweiterung + Dataclasses + Store-Methoden (dieser Chat, ausführbar)
-- AP-a2: Backfill-Migration (Chat 2, Pseudocode hier als Vorlage)
+- AP-a1: Schema-Erweiterung (additiv) + Dataclasses + Store-Methoden (dieser Chat, ausführbar)
+- AP-a2: Big-Bang-Migration (Chat 2, Pseudocode hier als Vorlage)
 - Nicht: AP-a3, AP-b*, AP-c* (spätere Chats)
 
 ---
 
 ## 2. Schema-DDL (exakt)
 
-Neuer `_SCHEMA_SQL`-Block in `store.py`, additiv zum bestehenden Schema. Die bestehenden `models`- und `runtime_instances`-Tabellen bleiben in AP-a1 unverändert bis auf ein ADD COLUMN an `runtime_instances`.
+Erweiterung von `_SCHEMA_SQL`-Block in `store.py`, **additiv zum bestehenden Schema in AP-a1**. Die bestehenden Tabellen (`models`, `runtime_instances`) bleiben in AP-a1 komplett unverändert. Big-Bang-Ablösung passiert in AP-a2.
 
-### 2.1 `devices` (neu)
+### 2.1 `devices` (neu, AP-a1)
 
 ```sql
 CREATE TABLE IF NOT EXISTS devices (
@@ -50,7 +58,7 @@ CREATE TABLE IF NOT EXISTS devices (
 
 **Bewusst nicht enthalten:** Kein `status`-Feld (Live-State gehört zu `runtime_instances`), keine Hardware-Specs (GPU, VRAM — gehört in künftiges Fact-Sheet-System), keine Kapazitäts-Reservierung (out of scope).
 
-### 2.2 `profiles` (neu)
+### 2.2 `profiles` (neu, AP-a1)
 
 ```sql
 CREATE TABLE IF NOT EXISTS profiles (
@@ -99,24 +107,65 @@ CREATE INDEX IF NOT EXISTS idx_profiles_model_alias ON profiles(model_alias);
 
 **DEFAULT '[]' / '{}' für JSON-Felder:** erlaubt `INSERT` ohne explizites JSON-Angabe; Store liefert immer wohlgeformtes JSON.
 
-### 2.3 `runtime_instances` (ALTER)
+### 2.3 `runtime_instances` (Big-Bang in AP-a2)
+
+**In AP-a1:** Keine Änderung. Die Tabelle bleibt vollständig wie bisher.
+
+**In AP-a2:** Schema wird ersetzt. Neue Struktur (für Transparenz hier spezifiziert, damit AP-a1-Design kompatibel ist):
 
 ```sql
-ALTER TABLE runtime_instances
-    ADD COLUMN profile_id INTEGER
-        REFERENCES profiles(profile_id) ON DELETE RESTRICT;
+-- Wird in AP-a2 durch migrate_bl032.py gebaut
+CREATE TABLE IF NOT EXISTS runtime_instances_new (
+    profile_id          INTEGER PRIMARY KEY
+                        REFERENCES profiles(profile_id) ON DELETE RESTRICT,
+    last_updated        TEXT NOT NULL,
+    registered_at       TEXT NOT NULL,
+
+    -- Container runtime state
+    container_name      TEXT,
+    runtime_version     TEXT,
+
+    -- Network
+    endpoint            TEXT,
+    health_url          TEXT,
+
+    -- Warmup config (technische Runtime-Parameter, die nicht pro Profil variieren)
+    warmup_prompt       TEXT DEFAULT 'Hi',
+    warmup_max_tokens   INTEGER DEFAULT 8,
+    warmup_timeout_sec  INTEGER DEFAULT 30,
+
+    -- Agent Spec (C3 resolver config, nullable)
+    agent_spec          TEXT,
+
+    -- Runtime state (mutable, updated by S2)
+    runtime_status      TEXT DEFAULT 'idle'
+);
+
+-- Nach Data-Copy:
+DROP TABLE runtime_instances;
+ALTER TABLE runtime_instances_new RENAME TO runtime_instances;
+
+-- `models` wird komplett weggelassen — Identität ist in profiles.
+DROP TABLE models;
 ```
 
-- Spalte ist **nullable** (SQLite ALTER ADD COLUMN ohne DEFAULT produziert nullable Spalte).
-- Bestandsdaten bleiben funktional; `profile_id` ist NULL für alle 22 existierenden Zeilen nach AP-a1.
-- Wird durch AP-a2-Migration gesetzt.
-- Bestehende Spalte `runtime_profile_id TEXT PRIMARY KEY` bleibt unberührt — wird in AP-c3 entfernt.
+**Felder, die aus alter `runtime_instances` nach `profiles` wandern** (nicht mehr in `runtime_instances`):
+- `model_id` → ersetzt durch `profile_id`-FK, Handle in `profiles.model_handle`
+- `runtime` → `profiles.runtime`
+- `device` → `profiles.device_id` (via FK)
+- `container_image` → `profiles.container_image`
+- `port` → `profiles.port`
+- `start_script`, `stop_script` → `profiles.cli_flags_json` + Profile-Metadata (AP-b1/b3)
+- `max_seq_len` → `profiles.max_tokens_default`
+- `capabilities` → `profiles.capabilities_json`
+
+**Exclusive-Slot-Invariante:** Bleibt erhalten, wird aber neu keyed: `max 1 running Heavy per device` → `max 1 running Heavy per (profile → device_id)`. Enforcement-Code in `store.update_status()` wird in AP-a2 entsprechend umgebaut.
 
 ### 2.4 PRAGMA foreign_keys
 
-SQLite erzwingt FK-Constraints nur bei aktivem `PRAGMA foreign_keys = ON`. Aktueller Stand in `store.py` prüfen (AP-a1-Startstep): ist das Pragma in `RegistryStore.__init__` oder `_connect()` bereits gesetzt? Wenn ja: RESTRICT ist DB-enforced. Wenn nein: entweder aktivieren (empfohlen) oder RESTRICT-Semantik zusätzlich in Store-Methoden prüfen.
+SQLite erzwingt FK-Constraints nur bei aktivem `PRAGMA foreign_keys = ON`. Aktueller Stand in `store.py` prüfen (AP-a1-Startstep): ist das Pragma in `RegistryStore.__init__` oder `_connect()` bereits gesetzt? Wenn ja: RESTRICT ist DB-enforced. Wenn nein: aktivieren.
 
-**AP-a1-Task:** Verify + aktivieren falls nicht vorhanden. Keine Scope-Expansion — die bestehenden `runtime_instances.model_id → models(model_id)` FK profitiert auch davon.
+**AP-a1-Task:** Verify + aktivieren falls nicht vorhanden. Keine Scope-Expansion — die bestehende `runtime_instances.model_id → models(model_id)` FK profitiert auch davon (bis AP-a2 das Schema ablöst).
 
 ---
 
@@ -261,8 +310,8 @@ name = name.replace('-', '').replace('.', '').lower()          # "qwen32b"
 | Parent | Child | Action | Begründung |
 |--------|-------|--------|------------|
 | `devices.device_id` | `profiles.device_id` | **ON DELETE RESTRICT** | Device-Löschung darf keine Profile silent verlieren |
-| `profiles.profile_id` | `runtime_instances.profile_id` | **ON DELETE RESTRICT** | Konsistent mit heutiger `models`→`instances`-Regel |
-| `models.model_id` | `runtime_instances.model_id` | unchanged (NO ACTION) | Bleibt wie bisher bis AP-c3 |
+| `profiles.profile_id` | `runtime_instances.profile_id` (nach AP-a2) | **ON DELETE RESTRICT** | Konsistent mit heutiger `models`→`instances`-Regel |
+| `models.model_id` | `runtime_instances.model_id` | unchanged (NO ACTION) in AP-a1; **weg in AP-a2** | Alte FK verschwindet mit `models`-Drop |
 
 **Semantik RESTRICT:** DELETE auf Parent schlägt fehl (SQLite Error), wenn Child-Zeilen existieren. Kein Silent-CASCADE, kein SET NULL.
 
@@ -320,21 +369,22 @@ def update_profile(self, profile_id: int, **fields) -> bool:
     Forbidden fields: profile_id, registered_at."""
 
 def delete_profile(self, profile_id: int) -> bool:
-    """Delete. Raises ValueError if runtime_instances reference this profile."""
+    """Delete. Raises ValueError if runtime_instances reference this profile
+    (AP-a2+; in AP-a1 keine FK, aber Methode existiert schon)."""
 ```
 
 ### 6.3 Was NICHT in AP-a1
 
+- Keine Änderungen an bestehenden `Model`/`RuntimeInstance`-Methoden
 - Keine neuen `InstanceWithProfile`-Join-Views (AP-c1 entscheidet, was Consumer brauchen)
-- Keine Bridge-Enforcement in `add_instance` / `update_instance` (Q4: erst AP-a2)
-- Keine Änderungen an `add_instance`-Signatur (`profile_id` als optionales kwarg wird in AP-a2 ergänzt, nicht jetzt)
+- Keine Änderungen an `add_instance`-Signatur
 - Keine `sync_profile_from_script`-Methode (AP-b3)
 
 ---
 
 ## 7. Dataclass-Änderungen (AP-a1)
 
-### 7.1 Neu in `models.py`
+### 7.1 Neu in `models.py` (additiv)
 
 ```python
 @dataclass(frozen=True)
@@ -387,161 +437,149 @@ class ProfileWithDevice:
     # (exakte Liste in Implementierung — follows InstanceWithModel-Pattern)
 ```
 
-### 7.2 Erweiterung `RuntimeInstance` (Q1-Entscheidung)
+### 7.2 Bestehende Dataclasses: unverändert in AP-a1
 
-**Additive Ergänzung:**
+`Model`, `RuntimeInstance`, `InstanceWithModel` bleiben in AP-a1 **byte-identisch**. Alle 262 bestehenden Tests müssen weiter grün sein.
 
-```python
-@dataclass(frozen=True)
-class RuntimeInstance:
-    # … alle bestehenden Felder unverändert …
-    profile_id: Optional[int] = None    # NEU — Bridge-Link zu profiles
-```
-
-**Konsequenzen:**
-- Alle 262 bestehenden Tests bleiben grün (Default-Value).
-- Neue Store-Methoden können `RuntimeInstance` aus DB mit `profile_id` bauen, sobald AP-a2 Migration die Spalte gefüllt hat.
-- `InstanceWithModel` erhält dieselbe Ergänzung parallel.
-
-**Rationale für Q1-Umklassifizierung zu Kategorie 2:** Ohne dieses Feld kann die Bridge-Semantik aus §2.4 nicht durchgesetzt werden — Store müsste entweder Raw-Dicts zurückgeben (bricht Dataclass-Konvention) oder parallele `RuntimeInstanceV2` einführen (API-Split). Additive Erweiterung ist das minimale invasive Mittel.
+In AP-a2 wird `Model` gelöscht, `RuntimeInstance` umgebaut (neue PK `profile_id`, Felder migriert gemäß §2.3), `InstanceWithModel` durch `InstanceWithProfile` ersetzt. Details: AP-a2-Design.
 
 ---
 
-## 8. Bridge-Strategie-Details
+## 8. Branch-Disziplin (ersetzt ehemalige Bridge-Strategie)
 
-### 8.1 Phasen-Matrix
+Zentrale Regel aus WP §2.4 v1.2.0:
 
-| Phase | `runtime_profile_id` | `profile_id` | Legacy-Write | Neu-Write | Enforcement |
-|-------|----------------------|--------------|--------------|-----------|-------------|
-| Vor AP-a1 | Read + Write | n/a | ✅ | n/a | — |
-| Nach AP-a1, vor AP-a2 | Read + Write | Read (alle NULL) | ✅ | Via neue Methoden | — (keine Kollision) |
-| Nach AP-a2, vor AP-c3 | **Read only** | Read + Write | **❌** | ✅ | Store-Level (AP-a2) |
-| Nach AP-c3 | Spalte entfernt | Sole identifier | n/a | ✅ | Schema-Migration |
+> Der Feature-Branch wird erst nach AP-c7 auf `master` gemergt. Zwischenzustände müssen nicht parallel-lauffähig sein. Pro AP gilt: DoD = Tests grün. Rollback: `git checkout master`.
 
-### 8.2 Enforcement-Ort: Application-Level (store.py), nicht DB
+**Konsequenzen für Store-Code in AP-a1:**
 
-**Begründung:**
-- SQLite-Trigger sind portabel schwach dokumentiert und opak für Debugging.
-- View-basierte Read-Only-Spalte verdoppelt Query-Komplexität.
-- Store-Level-Guards liefern klare Python-Exceptions mit Call-Stack.
-
-**Mechanik (Vorschau AP-a2, nicht AP-a1):**
-
-```python
-# add_instance / update_instance — wird in AP-a2 ergänzt
-if not _migration_complete(): 
-    pass  # Legacy writes weiter erlaubt
-elif "runtime_profile_id" in fields and "profile_id" not in fields:
-    raise ValueError(
-        "Legacy identifier 'runtime_profile_id' is read-only after AP-a2. "
-        "Use profile_id with FK to profiles table."
-    )
-```
-
-`_migration_complete()` = boolean flag, gesetzt am Ende von `migrate_bl032.py`. Details in AP-a2-Design.
-
-### 8.3 Was AP-a1 **nicht** implementiert
-
-- Keine `_migration_complete()`-Funktion
+- Keine `_migration_complete()`-Flag-Infrastruktur
 - Keine Bridge-Guards in bestehenden Methoden
-- Keine Write-Restrictions
+- Keine Write-Restrictions auf alte Identifier
+- Neue Methoden (`add_device`, `add_profile`, etc.) stehen frisch neben alten (`add_model`, `add_instance`). In AP-a2 verschwinden die alten hart.
 
-AP-a1 fügt nur das Gerüst hinzu (Tabellen + neue FK-Spalte + neue Dataclasses + neue Methoden). Der Switch-Flip passiert in AP-a2.
+**Konsequenzen für Store-Code in AP-a2:**
+
+- `add_model`, `get_model`, `list_models`, `update_model`, `delete_model` werden gelöscht
+- `add_instance`-Signatur wird umgebaut: `RuntimeInstance(profile_id=..., ...)` statt `RuntimeInstance(runtime_profile_id=..., model_id=..., ...)`
+- Bestehende Tests, die auf alte Signaturen bauen, werden angepasst oder gelöscht
+- Exclusive-Slot-Enforcement wird neu keyed auf `profile → device_id`
+
+Das ist intentional hart. Kein paralleler Code-Pfad, kein "beide Welten lesbar".
 
 ---
 
 ## 9. Migration-Pseudocode (AP-a2-Vorlage)
 
-Nicht Scope AP-a1. Hier zur Transparenz, damit Schema-Entscheidungen in AP-a1 migrations-tauglich sind.
+Big-Bang: Schema-Ersetzung + Daten-Kopie + Drop der alten Tabellen in einer Transaktion.
 
 ```
 # migrate_bl032.py — einmalige Migration, nicht in Build-Chain
 
 1. PREFLIGHT
    - Backup: cp registry.db registry.db.pre-bl032.bak
-   - Assert Schema hat devices + profiles Tabellen + runtime_instances.profile_id (AP-a1 done)
+   - Assert Schema hat devices + profiles Tabellen (AP-a1 done)
    - Assert alle 22 runtime_instances haben device="spark"
+   - Assert PRAGMA foreign_keys = ON
 
-2. INSERT devices
+2. BEGIN TRANSACTION
+
+3. INSERT devices
    - add_device(Device(device_id="local2", display_name="DGX Spark",
                         host=<from runtime.json GEPETTO_SPARK_HOST>,
                         port=8000, type="remote", registered_at=NOW))
 
-3. LOAD Legacy-Config
+4. LOAD Legacy-Config
    - exec_profiles = load_yaml("Gepetto/EC/workerbee/profiles/execution_profiles.yaml")
    - worker_gov = load_yaml("Gepetto/MK/policies/worker_governance.yaml")
 
-4. BUILD profile candidates
+5. BUILD profile candidates
    FOR EACH ri IN list_instances():
-       m = get_model(ri.model_id)
+       m = get_model(ri.model_id)   # letzte Chance, models-Tabelle zu lesen
        candidate = {
-           "model_handle":  ri.model_id,
-           "runtime":       ri.runtime,
-           "device_id":     "local2",           # from device mapping above
-           "model_alias":   derive_model_alias(ri.model_id),   # §4.3
+           "model_handle":    ri.model_id,
+           "runtime":         ri.runtime,
+           "device_id":       "local2",
+           "model_alias":     derive_model_alias(ri.model_id),   # §4.3
            "container_image": ri.container_image,
-           "port":          ri.port,
-           "cli_flags_json": derive_cli_flags(exec_profiles.get(ri.model_id)),
-           "display_name":  m.display_name,
-           "fc_parser":     exec_profiles.get(ri.model_id, {}).get("parser"),
-           "chat_template": exec_profiles.get(ri.model_id, {}).get("chat_template"),
+           "port":            ri.port,
+           "cli_flags_json":  derive_cli_flags(exec_profiles.get(ri.model_id)),
+           "display_name":    m.display_name,
+           "fc_parser":       exec_profiles.get(ri.model_id, {}).get("parser"),
+           "chat_template":   exec_profiles.get(ri.model_id, {}).get("chat_template"),
            "reasoning_parser": exec_profiles.get(ri.model_id, {}).get("reasoning_parser"),
-           "max_tokens_default": worker_gov.get(ri.model_id, {}).get("max_tokens"),
+           "max_tokens_default":   worker_gov.get(ri.model_id, {}).get("max_tokens"),
            "context_allowed_json": worker_gov.get(ri.model_id, {}).get("context_allowed", []),
            "capabilities_json": merge_capabilities(ri.capabilities, exec_profiles.get(ri.model_id)),
-           "worker_capable": bool(worker_gov.get(ri.model_id, {}).get("worker_capable", False)),
-           "quirks_json":   derive_quirks(exec_profiles.get(ri.model_id)),
+           "worker_capable":    bool(worker_gov.get(ri.model_id, {}).get("worker_capable", False)),
+           "quirks_json":     derive_quirks(exec_profiles.get(ri.model_id)),
        }
        candidates.append((ri, candidate))
 
-5. ALIAS-GENERIERUNG mit Kollisions-Detektion
+6. ALIAS-GENERIERUNG mit Kollisions-Detektion
    - 3-Ebenen-Aliasse generieren
    - Duplikate identifizieren → alle Duplikate mit 4-Ebenen-Quant-Suffix
    - Final: jede (ri, profile_alias) ist unique
 
-6. INSERT profiles
+7. INSERT profiles
    FOR EACH (ri, candidate, alias) IN resolved:
        profile_id = add_profile(Profile(profile_alias=alias, ...candidate...))
        ri_to_profile_id[ri.runtime_profile_id] = profile_id
 
-7. LINK runtime_instances
-   FOR EACH ri_id, pid IN ri_to_profile_id:
-       update_instance(ri_id, profile_id=pid)
+8. CREATE new runtime_instances schema
+   - CREATE TABLE runtime_instances_new per §2.3 DDL
+   - FOR EACH ri IN list_instances():
+       pid = ri_to_profile_id[ri.runtime_profile_id]
+       INSERT INTO runtime_instances_new (profile_id, last_updated, ..., runtime_status)
+       VALUES (pid, ri.last_updated, ..., ri.runtime_status)
 
-8. VERIFY
-   - assert list_instances() all have profile_id IS NOT NULL
-   - assert count(profiles) == count(runtime_instances)
-   - assert no alias duplicates
+9. SWAP TABLES
+   - DROP TABLE runtime_instances
+   - ALTER TABLE runtime_instances_new RENAME TO runtime_instances
+   - DROP TABLE models   # Inhalte sind in profiles.model_handle + display_name mitgezogen
 
-9. ACTIVATE BRIDGE
-   - write marker file or DB metadata row: bl032_migration_complete=1
-   - Future Store writes enforce bridge per §8.2
+10. BUMP schema version
+    - SCHEMA_VERSION in store.py: 1 → 2 (Code-Change, im selben Commit)
+    - UPDATE meta SET value='2' WHERE key='schema_version'
+      (wenn es eine meta-Tabelle gibt; sonst erstellt store.py sie lazy)
 
-10. LOG SUMMARY
+11. COMMIT TRANSACTION
+
+12. VERIFY
+    - assert list_profiles() == 22 Zeilen
+    - assert list_instances() == 22 Zeilen, alle mit profile_id
+    - assert no alias duplicates
+    - Quick smoke: get_profile_by_alias("local2.vllm.qwen32b") returns valid row
+
+13. LOG SUMMARY
     - Print: devices_inserted, profiles_inserted, aliases_with_quant_suffix
 ```
 
-**Idempotenz:** Wenn `bl032_migration_complete=1` bereits gesetzt: Skript prüft Konsistenz, modifiziert nichts, Exit 0. Operator kann ohne Angst neu starten.
+**Idempotenz:** Wenn `SCHEMA_VERSION` in DB bereits `2` ist: Skript prüft Konsistenz, modifiziert nichts, Exit 0.
 
-**Rollback:** `cp registry.db.pre-bl032.bak registry.db` + `git revert`.
+**Rollback bei Transaktions-Fehler:** SQLite rollback der Transaction macht Schritte 3–10 atomar. Die DB-Datei bleibt unverändert. Operator kann danach aus dem Backup wiederherstellen oder Skript-Bug fixen und neu starten.
+
+**Rollback nach erfolgreichem Abschluss (aber Desaster später):** `cp registry.db.pre-bl032.bak registry.db` + `git checkout master`. Gepetto im Speicher läuft eh entkoppelt.
 
 ---
 
 ## 10. Test-Coverage-Outline (AP-a4-Vorlage)
 
-Erweitert `Gepetto/EC/registry/tests/test_store.py`, ~30 neue Tests.
+Erweitert `Gepetto/EC/registry/tests/test_store.py`, ~30 neue Tests in AP-a1.
 
 | Cluster | Tests | Abdeckung |
 |---------|-------|-----------|
 | Device CRUD | 6 | add, get, list, update, delete (ok + FK-block), type-CHECK-violation |
-| Profile CRUD | 8 | add, get_by_id, get_by_alias, list, list_by_device, update, delete (ok + FK-block), autoincrement-behavior |
+| Profile CRUD | 8 | add, get_by_id, get_by_alias, list, list_by_device, update, delete, autoincrement-behavior |
 | Alias-Validierung | 6 | 3-Ebenen-valid, 4-Ebenen-valid, Großbuchstaben-invalid, Sonderzeichen-invalid, zu-wenig-Ebenen-invalid, zu-viele-Ebenen-invalid |
 | Unique-Constraint | 3 | Duplikat-Alias rejected, verschiedene Quant-Suffixe akzeptiert, Case wird nicht als Unterscheidung behandelt (alles lowercase) |
-| FK-Kaskaden | 4 | delete Device mit Profile → RESTRICT, delete Profile mit Instance → RESTRICT, orphan Profile möglich nach Instance-Delete |
+| FK-Kaskaden | 2 | delete Device mit Profile → RESTRICT; delete Profile mit Instance-Referenz → kommt in AP-a2 (in AP-a1 gibt es noch keine FK) |
 | JSON-Property-Parsing | 3 | cli_flags leer/gefüllt, capabilities null-triple-state, quirks unbekannter Key |
-| Regressions-Sanity | — | Alle 262 Bestandstests müssen grün bleiben |
+| Regressions-Sanity | — | Alle 262 Bestandstests müssen grün bleiben (AP-a1 ist rein additiv) |
 
-**Ziel-Baseline nach AP-a4:** 262 → ~292 passed in registry. Gesamt 1036 → ~1066.
+**Ziel-Baseline nach AP-a4:** 262 → ~290 passed in registry. Gesamt 1036 → ~1064.
+
+**Nach AP-a2:** Test-Baseline ändert sich, weil `Model`/`RuntimeInstance`-Tests angepasst/entfernt werden. AP-a2 liefert eigenes Test-Delta (Net-Zahl in WP §10 final 1100+).
 
 ---
 
@@ -553,9 +591,9 @@ Während der Design-Arbeit aufgekommen, bewusst nicht jetzt adressiert:
 |------|---------|
 | `model_alias`-Ableitung ist heuristisch | §4.3 — AP-a2 braucht Operator-Override für edge cases |
 | Quirks-Key-Katalog separat dokumentieren | §3.4 — gehört in Fact-Sheet oder dedizierten Doc-String bei AP-b2 |
-| `capabilities_json` Key-Katalog | §3.3 — wie oben; plus: soll Epoptis später Schema-Validierung durchführen? (BL-001) |
-| `devices.host` vs. `runtime.json GEPETTO_SPARK_HOST` | §9 Schritt 2 — Quelle der Wahrheit für host? AP-a2 muss entscheiden, heute wird `local2.host` erst in AP-a2 beim Bootstrap gesetzt |
-| Schema-Version-Bump | `SCHEMA_VERSION` in store.py ist aktuell 1 — AP-a1 sollte auf 2 bumpen, Migration-Skript reagiert darauf |
+| `capabilities_json` Key-Katalog | §3.3 — plus: soll Epoptis später Schema-Validierung durchführen? (BL-001) |
+| `devices.host` vs. `runtime.json GEPETTO_SPARK_HOST` | §9 Schritt 3 — Quelle der Wahrheit für host? AP-a2 muss entscheiden |
+| `meta`-Tabelle vs. `SCHEMA_VERSION`-Konstante | §9 Schritt 10 — aktuell lebt Version nur in Code. AP-a2 kann eine meta-Tabelle einführen, muss aber nicht |
 
 ---
 
@@ -563,12 +601,13 @@ Während der Design-Arbeit aufgekommen, bewusst nicht jetzt adressiert:
 
 Zur Vermeidung von Scope Creep — Referenz gegen handoff §6:
 
-- Datenmigration (AP-a2)
+- Datenmigration, Schema-Ersetzung (AP-a2)
+- Drop von `models`-Tabelle (AP-a2)
+- Drop der alten `runtime_instances.runtime_profile_id`-Spalte (AP-a2)
 - MK clients.yaml erweitern (AP-a3)
 - Sync-Parser oder Script-Metadata-Block (Chat 3/4)
 - Consumer-Code-Änderungen (M², S5, Router, UI)
 - Löschen alter Dateien (`execution_profiles.yaml`, `worker_governance.yaml`)
-- Bridge-Enforcement in bestehenden Store-Methoden
 - Neue Admin-CLI-Commands (AP-b3/b4)
 - Spec-Generator-Update (AP-b5)
 
@@ -576,16 +615,17 @@ Zur Vermeidung von Scope Creep — Referenz gegen handoff §6:
 
 ## 13. Akzeptanzkriterien AP-a0 (dieser Doc)
 
-- [x] Schema-DDL für `devices` + `profiles` + ALTER `runtime_instances` exakt spezifiziert
+- [x] Schema-DDL für `devices` + `profiles` (AP-a1) exakt spezifiziert
+- [x] Schema-Ersatz-DDL für `runtime_instances` (AP-a2) skizziert
 - [x] FK-Kaskaden-Matrix mit RESTRICT-Begründung
 - [x] Alias-Regex + Kollisions-Algorithmus + Beispiele aus DB-Ist-Stand
 - [x] JSON-Feld-Schemas für alle vier JSON-Felder inklusive Null-Triple-State
 - [x] Store-Methoden-Signaturen (10 neue Methoden) mit Error-Semantik
-- [x] Dataclass-Änderungen inklusive Q1-Klärung (Kategorie 2)
-- [x] Bridge-Strategie mit Phasen-Matrix und Enforcement-Ort
-- [x] Migration-Pseudocode als AP-a2-Vorlage (nicht Scope AP-a1)
+- [x] Dataclass-Änderungen inklusive Klarstellung: `RuntimeInstance` in AP-a1 unverändert, Big-Bang erst in AP-a2
+- [x] Branch-Disziplin (ersetzt Bridge-Strategie) mit Konsequenzen für AP-a1 und AP-a2
+- [x] Migration-Pseudocode als AP-a2-Vorlage (Big-Bang, transaktional, idempotent)
 - [x] Test-Coverage-Outline für AP-a4
 - [x] Notes für spätere Revision gesammelt
 - [x] Scope-Guards gegen Over-Engineering in AP-a1
 
-Nächster Schritt: Commit AP-a0 (Design-Doc), dann AP-a1 (Code).
+Nächster Schritt: Commit AP-a0 (Design-Doc + WP v1.2.0), dann AP-a1 (Code).

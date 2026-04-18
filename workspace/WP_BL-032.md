@@ -1,33 +1,59 @@
 # WP 4.1.1x — BL-032 Profile/Model Source of Truth
 
-**Version:** v1.1.0
-**Datum:** 2026-04-17
+**Version:** v1.2.0
+**Datum:** 2026-04-18
 **Parent WP:** 4.1.1 Assessment Center (Breakout)
 **Naming:** Phase 4.1.1x (x-Suffix per Master.md §6 Breakout-Konvention)
-**Status:** Approved — persisted, awaiting AP-a0 start
-**Branch:** `feature/bl-032-source-of-truth` (zu öffnen mit AP-a0)
+**Status:** Approved — awaiting AP-a0 start (v1.2.0 Bridge-Drop via Mini-Triangle bestätigt)
+**Branch:** `feature/bl-032-source-of-truth` (offen)
 **Vorgänger-Dokumente:**
 - BL-032 Anlage (Chat 5 — 14-Layer-Inventar)
 - BL-032 Brainstorm v0.1.0 (Options A/B/C/D)
 - BL-032 Konzept-Entwurf v0.2.0 (konsolidierte Architektur)
 - Triangle Round 2 → v0.3.0-Korrekturen
-- Triangle Round 3 → v1.1.0-Härtungen (dieses Dokument)
+- Triangle Round 3 → v1.1.0-Härtungen
+- Mini-Triangle v1.1.0 → v1.2.0 (Bridge-Drop)
 
 ---
 
-## Changelog v1.0.0 → v1.1.0 (Triangle Round 3 Härtungen)
+## Changelog v1.1.0 → v1.2.0 (Bridge-Drop)
+
+**Kernentscheidung:** Bridge-Regel §2.4 entfällt. Der Feature-Branch wird erst nach AP-c7 auf `master` gemergt — zwischenzeitliche Lauffähigkeit der alten Identifier ist unnötig, weil:
+
+- Gepetto läuft aktuell im Speicher, entkoppelt vom Branch-State
+- Rollback jederzeit über `git checkout master` verfügbar
+- Kein stufenweises Merging, kein produktiver Zwischenzustand
+
+**Konsequenzen:**
+
+| # | Änderung | Betroffen |
+|---|----------|-----------|
+| 1 | §2.4 (Bridge-Regel) gelöscht, ersetzt durch §2.4 (Branch-Disziplin) | Architektur |
+| 2 | AP-a1 wird schlanker: kein `RuntimeInstance.profile_id` als Optional-Feld | AP-a1 |
+| 3 | AP-a2 wird Big-Bang: `runtime_instances`-Schema wird in einem Schritt ersetzt (neue PK `profile_id`, alte Spalte `runtime_profile_id` wegfällt) | AP-a2 |
+| 4 | AP-c3 verliert Bridge-Ende-Logik, wird reduziert auf "Router + Admin + Agent-Spec-Generator" | AP-c3 |
+| 5 | AP-c1 DoD bleibt dreifach, aber ohne Bridge-Halbsatz | AP-c1 |
+| 6 | Risiko #3 (FK-Breakage) → Fallback "git checkout master" statt Bridge | §7 |
+| 7 | Akzeptanzkriterium "Bridge-Regel §2.4 eingehalten" entfernt | §10 |
+| 8 | Offene Frage Q2 "Bridge vs. Big-Bang" final: Big-Bang im Branch | §8 |
+
+**Einsparung (grobe Schätzung):** 20–30 % weniger Code, kein Wegwerf-Bridge-Enforcement, weniger Test-Kopfstände.
+
+---
+
+## Changelog v1.0.0 → v1.1.0 (Triangle Round 3 Härtungen, historisch)
 
 | # | Änderung | Quelle |
 |---|----------|--------|
-| 1 | `profile_alias` erlaubt optionale 4. Ebene für Quantisierung (`local2.vllm.qwen8b.fp8`) — erzwungen bei Duplikat durch Unique-Constraint | Mirkos Vorschlag |
-| 2 | `spark_llm` bleibt unverändert, nur `worker_authorized` dazu — kein Rename | ChatGPT Pt. 1 |
-| 3 | `worker_capable` Kommentar → "authored technical assessment" (Epoptis existiert heute nicht in der Rolle) | ChatGPT Pt. 2 |
-| 4 | Bridge-Regel explizit: alte Identifier **lesbar bis AP-c3 grün**, **nicht schreibbar nach AP-a2** | ChatGPT Pt. 3 |
-| 5 | Duplikat-Regel: Unique-Constraint auf `profile_alias` erzwingt Quant-Suffix bei Namens-Kollision | ChatGPT Pt. 4 + Mirko |
-| 6 | AP-c1 DoD dreifach gesplittet: Worker-Pfad, Chat-Pfad, Audit-Felder separat geprüft | ChatGPT Pt. 5 |
-| 7 | Sync-Quelle für MVP: lokales `D:\Lab\Spark\profiles\` (kein SSH-Pull in diesem WP) | Gemini |
-| 8 | Display-Name-Fallback aus Alias-Formatierung definiert | Gemini |
-| 9 | Parser MODEL=-Regel strikt: Zeilenanfang, kein `export`, kein Funktions-Scope | Gemini |
+| 1 | `profile_alias` erlaubt optionale 4. Ebene für Quantisierung | Mirkos Vorschlag |
+| 2 | `spark_llm` bleibt unverändert, nur `worker_authorized` dazu | ChatGPT Pt. 1 |
+| 3 | `worker_capable` Kommentar → "authored technical assessment" | ChatGPT Pt. 2 |
+| 4 | ~~Bridge-Regel explizit~~ (in v1.2.0 entfernt) | — |
+| 5 | Duplikat-Regel: Unique-Constraint erzwingt Quant-Suffix | ChatGPT Pt. 4 + Mirko |
+| 6 | AP-c1 DoD dreifach gesplittet | ChatGPT Pt. 5 |
+| 7 | Sync-Quelle MVP: lokales `D:\Lab\Spark\profiles\` | Gemini |
+| 8 | Display-Name-Fallback aus Alias-Formatierung | Gemini |
+| 9 | Parser MODEL=-Regel strikt | Gemini |
 
 ---
 
@@ -39,11 +65,11 @@
 
 | Datei | Inhalt | Rolle für dieses WP |
 |-------|--------|---------------------|
-| `models.py` | Dataclasses `Model`, `RuntimeInstance`, `InstanceWithModel` | Muss um `Device`, `Profile`-Felder erweitert werden |
-| `store.py` | RegistryStore mit CRUD + Invarianten | Neue Methoden + Migration |
-| `admin.py` | CLI: list, show, add-instance, export, import, generate-specs | **Fehlt: update-instance, delete-instance als CLI** (Store-Methoden existieren) |
-| `migrate.py` | Bootstrap aus YAMLs | Muss für Schema-Migration erweitert werden |
-| `spec_generator.py` | Agent-YAML-Generierung aus Registry | Update auf neue Identifier |
+| `models.py` | Dataclasses `Model`, `RuntimeInstance`, `InstanceWithModel` | Erweiterung um `Device`, `Profile`; `Model`/`RuntimeInstance` entfallen in AP-a2 |
+| `store.py` | RegistryStore mit CRUD + Invarianten | Neue Methoden + Big-Bang-Migration |
+| `admin.py` | CLI: list, show, add-instance, export, import, generate-specs | Erweiterung um update/delete-profile + sync-profiles |
+| `migrate.py` | Bootstrap aus YAMLs | Ersatz durch `migrate_bl032.py` |
+| `spec_generator.py` | Agent-YAML-Generierung aus Registry | Update auf neues Schema |
 
 **DB-Stand:** 18 models + 22 runtime_instances. Alle `device="spark"`. `runtime_profile_id` als PK (z.B. `vllm-qwen32b-fp4`). FK `model_id` (z.B. `nvidia/Qwen3-32B-NVFP4`).
 
@@ -57,8 +83,6 @@
 | `worker_governance.yaml` | `model_id` (6 Einträge) | ❌ Wird **aufgelöst** — Felder wandern auf Profile-Ebene |
 | `worker_policy.yaml` | `client_id` in `tool_permissions.spark_llm` | ✅ Bereits Client-keyed, bleibt |
 | `zones.yaml` | `client_type` (external/local_remote/admin) | ✅ Orthogonal, bleibt unverändert |
-
-**Wichtige Einsicht:** clients.yaml und worker_policy.yaml sind schon auf der richtigen Abstraktionsebene. Nur worker_governance.yaml kracht gegen das Modell-keying.
 
 ### 1.3 S5 Workerbee Execution Profiles
 
@@ -83,7 +107,7 @@
 # → UI template: runtime_specs.v0.json → vllm_nvidia_playbook
 ```
 
-Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` beim Container-Start. **Wir haben also schon Kultur für strukturierte Metadaten — muss nur formalisiert werden.**
+Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` beim Container-Start. Muss nur formalisiert werden.
 
 ### 1.5 Consumer-Code (Reichweite der Migration)
 
@@ -91,11 +115,11 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 
 **M² (`D:\Lab\Gepetto\M2\service.py`):** nutzt `model_id` als primären Join-Key (~15 Stellen), inkl. governance-Lookup `worker_governance[model_id]`.
 
-**UI (`D:\Lab\Gepetto\EC\ui\js\`):** `model_id` + `runtime_profile_id` beide in Benutzung (panels/chat-view.js, panels/runtime-launch-panel.js, services/m2-client.js). Kommentar aus Code: "Resolve runtime_profile_id → canonical model_id via cached unified profiles".
+**UI (`D:\Lab\Gepetto\EC\ui\js\`):** `model_id` + `runtime_profile_id` beide in Benutzung (panels/chat-view.js, panels/runtime-launch-panel.js, services/m2-client.js).
 
 **Audit Logger (`D:\Lab\Gepetto\M2\audit_logger.py`):** loggt `model_id` für Audit-Trail.
 
-**Größenordnung:** ca. 40–60 Call-Sites zu migrieren. Nicht trivial, aber auch nicht chaotisch.
+**Größenordnung:** ca. 40–60 Call-Sites zu migrieren.
 
 ---
 
@@ -149,13 +173,14 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 └────────────────────────────────────────────────────────────┘
                           │ 1:n
 ┌─────────────────────────▼──────────────────────────────────┐
-│  S0 RUNTIME_INSTANCES   (BLEIBT — Laufzeitstatus)          │
+│  S0 RUNTIME_INSTANCES   (BLEIBT inhaltlich — Schema neu)   │
 ├────────────────────────────────────────────────────────────┤
-│  Heutiger Schema-Umfang, nur FK-Update:                    │
-│  profile_id: FK          → profiles.profile_id (INTEGER)   │
+│  Big-Bang in AP-a2: neue PK + FK-Struktur                  │
+│  profile_id: FK + PK     → profiles.profile_id (INTEGER)   │
 │  endpoint, health_url    Live                              │
 │  runtime_status          idle | loading | running | error  │
-│  Exclusive-Slot-Invariante bleibt                          │
+│  Exclusive-Slot-Invariante bleibt (keyed auf device via    │
+│  profile → devices statt device-TEXT direkt)               │
 └────────────────────────────────────────────────────────────┘
 
 ┌────────────────────────────────────────────────────────────┐
@@ -180,58 +205,56 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 | Zwei oder mehr Quant-Varianten | 4 Ebenen, **beide müssen Suffix tragen**: `local2.vllm.qwen8b.nvfp4` + `local2.vllm.qwen8b.fp8` | Unique-Constraint auf `profile_alias` in DB |
 | Kein Quant-Konzept (z.B. Ollama) | 3 Ebenen genügt | Konvention |
 
-**Prinzip:** DB erzwingt, Operator entscheidet. Wenn zwei Profile denselben 3-Ebenen-Alias erzeugen würden, kracht der Unique-Index bei der Migration oder beim Sync — der Operator muss dann explizit Quant-Suffix in den Script-Headern setzen.
+**Prinzip:** DB erzwingt, Operator entscheidet. Wenn zwei Profile denselben 3-Ebenen-Alias erzeugen würden, kracht der Unique-Index bei der Migration oder beim Sync.
 
-**Heute betroffen (aus Ist-Analyse):** `nvidia/Qwen3-8B-NVFP4` + `nvidia/Qwen3-8B-FP8` laufen beide auf Spark via vLLM. Migration in AP-a2 muss für diese beiden Suffixe generieren.
+**Heute betroffen:** `nvidia/Qwen3-8B-NVFP4` + `nvidia/Qwen3-8B-FP8` laufen beide auf Spark via vLLM. Migration in AP-a2 muss Suffixe generieren.
 
 ### 2.2 Was verschwindet
 
 | Artefakt | Grund |
 |----------|-------|
-| `worker_governance.yaml` | Felder (max_tokens, context_limit) sind technische Attribute → Profiles. worker_authorized → clients.yaml. |
-| `execution_profiles.yaml` | Alle Felder technisch → Profiles. Loader durch S0-Aufruf ersetzt. |
-| `execution_profiles.py` | Obsolet. |
-| `models`-Tabelle | Wird in `profiles` konsolidiert (Identity + Technik in einer Zeile). |
+| `worker_governance.yaml` | Felder technisch → Profiles. worker_authorized → clients.yaml |
+| `execution_profiles.yaml` | Alle Felder technisch → Profiles. Loader durch S0-Aufruf ersetzt |
+| `execution_profiles.py` | Obsolet |
+| `models`-Tabelle | Konsolidiert in `profiles` (Identity + Technik in einer Zeile) |
+| `runtime_instances.runtime_profile_id`-Spalte | Ersetzt durch `profile_id`-FK/PK in AP-a2 |
 
 ### 2.3 Was bleibt unverändert
 
 - Shell-Scripts auf Spark/ProArt (hand-editierbar, nur Header formalisiert)
-- `runtime_instances`-Tabelle (Laufzeitstatus)
-- `clients.yaml`-Grundstruktur — **`spark_llm` bleibt als client_id** (kein Rename in diesem WP, bekommt nur neues Feld `worker_authorized`)
+- `clients.yaml`-Grundstruktur — **`spark_llm` bleibt als client_id** (kein Rename in diesem WP)
 - `worker_policy.yaml` (ist bereits client-keyed)
 - `zones.yaml` (orthogonal)
 - `runtime_specs.v0.json` (UI-Runtime-Templates, nicht in Scope)
 
-### 2.4 Bridge-Regel für Legacy-Identifier
+### 2.4 Branch-Disziplin (ersetzt ehemalige Bridge-Regel)
 
-**Zentrale Regel, keine Ausnahmen:**
+**Zentrale Regel:**
 
-> Alte Identifier (`model_id` als Join-Key, `runtime_profile_id` als String-PK) bleiben **lesbar bis AP-c3 grün ist**. Sie sind **nicht schreibbar nach AP-a2**.
+> Der Feature-Branch `feature/bl-032-source-of-truth` wird **erst nach AP-c7 auf `master` gemergt**. Zwischenzustände müssen nicht lauffähig im Sinne von "alte + neue Identifier parallel bedienbar" sein. Tests müssen pro AP grün sein — das ist die Qualitätsschranke.
 
-**Phasen:**
+**Konsequenzen:**
 
-| Phase | Alte Form | Neue Form |
-|-------|-----------|-----------|
-| Vor AP-a2 | Read + Write (aktueller Zustand) | existiert nicht |
-| Nach AP-a2, vor AP-c3 | **Read only** (Bridge) | Read + Write (primär) |
-| Nach AP-c3 | existiert nicht mehr | Read + Write (alleinig) |
+- Ab AP-a2 existiert `runtime_profile_id` als Spalte nicht mehr. Consumer-Code, der in den APs c1/c2/c3 noch auf die alte Form greift, bricht im Test — das ist Absicht, nicht Bug.
+- Kein Dual-Read, kein Dual-Write, kein Feature-Flag.
+- Rollback-Option: `git checkout master` stellt die alte Welt sofort wieder her. Gepetto läuft speicher-resident ohnehin entkoppelt vom Branch.
+- Merge-Konflikte mit `master` während der Laufzeit des Branches sind möglich, aber mit 7 Chats realistisch überschaubar.
 
-**Konsequenz:** Alle neuen Writes nach AP-a2 gehen durch neue Identifier. Alte Identifier dienen nur noch zur Auflösung historischer Referenzen während der Consumer-Migration. Nach AP-c3 werden die Bridge-Spalten und Legacy-Pfade entfernt.
+**Kein Legacy-Fallback nach AP-a2.** Alle alten Identifier (`model_id` als Join-Key, `runtime_profile_id` als String-PK) sind dann schlicht weg. Consumer-Migration (AP-c1/c2/c3) reagiert auf harte Breaks.
 
 ---
 
 ## 3. Unterphase a — Datenmodell & Schema-Migration
 
-**Ziel:** Neues S0-Schema steht und ist backfilled. Alte Tabellen parallel verfügbar für Übergangsphase.
+**Ziel:** Neues S0-Schema steht, bestehende Daten migriert, alte Spalten weg.
 
-### AP-a0 — Branch + Design-Doc
+### AP-a0 — Design-Doc
 
 | Punkt | Detail |
 |-------|--------|
-| Branch | `feature/bl-032-source-of-truth` auf `D:\Lab` (master) |
 | Design-Doc | `Workspace/WP_BL-032_Design.md` — Schema-DDL, Migration-Strategie, Alias-Generierungsregeln |
-| Git | `git checkout -b feature/bl-032-source-of-truth` |
-| DoD | Branch existiert, Design-Doc committed, Triangle-signoff auf Schema |
+| Git | Branch `feature/bl-032-source-of-truth` offen; erster Commit = Design-Doc |
+| DoD | Design-Doc committed |
 
 ### AP-a1 — Schema-Erweiterung + Dataclasses
 
@@ -239,41 +262,44 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 |-------|--------|
 | Neue Tabelle | `devices (device_id PK, display_name, host, port, type, registered_at)` |
 | Neue Tabelle | `profiles (profile_id INTEGER PK, profile_alias UNIQUE, device_id FK, ...)` |
-| Schema-Änderung | `runtime_instances.runtime_profile_id (TEXT)` → `runtime_instances.profile_id (INTEGER FK)` |
-| Dataclasses | `Device`, `Profile`, `ProfileWithDevice` in `models.py` |
-| Store-Methoden | `add_device`, `list_devices`, `add_profile`, `get_profile_by_alias`, `list_profiles`, `update_profile`, `delete_profile` |
+| Schema-Änderung `runtime_instances` | **Keine** in AP-a1 — die komplette Ablösung passiert in AP-a2 (Big-Bang) |
+| Dataclasses | `Device`, `Profile`, `ProfileWithDevice` in `models.py` (additiv) |
+| Store-Methoden | `add_device`, `list_devices`, `get_device`, `update_device`, `delete_device`, `add_profile`, `list_profiles`, `get_profile_by_alias`, `get_profile_by_id`, `update_profile`, `delete_profile`, `list_profiles_by_device` |
 | Invarianten | `profile_alias` unique, Format-Validation (Regex aus §2.1a) |
-| Bootstrap | `bootstrap.py` erweitern um neue Tabellen |
+| Bootstrap | `store.py._SCHEMA_SQL` erweitern um neue Tabellen |
 | Tests | ~30 neue Tests in `tests/test_store.py` |
-| DoD | Alle Tests grün, Store-API vollständig für neue Tabellen |
+| DoD | Alle Tests grün, Store-API vollständig für neue Tabellen, bestehende 262 Tests unverändert grün |
 
-### AP-a2 — Backfill-Migration bestehender Daten
+### AP-a2 — Big-Bang-Migration (Daten + Schema)
 
 | Punkt | Detail |
 |-------|--------|
-| Script | `Gepetto/EC/registry/migrate_bl032.py` (einmalige Migration, nicht in Build-Chain) |
+| Script | `Gepetto/EC/registry/migrate_bl032.py` (einmalige Migration) |
 | Schritt 1 | Backup der aktuellen `registry.db` als `registry.db.pre-bl032.bak` |
 | Schritt 2 | `devices`-Tabelle füllen: `local2` = Spark (aus bestehendem `device="spark"`) |
 | Schritt 3 | `profiles`-Tabelle füllen: für jede runtime_instance eine Zeile, profile_alias nach §2.1a Regel |
-| Alias-Regel | `<device_id>.<runtime>.<model_alias>` — Quant-Suffix **nur** bei Kollision (vgl. Qwen3-8B NVFP4 + FP8) |
+| Alias-Regel | `<device_id>.<runtime>.<model_alias>` — Quant-Suffix **nur** bei Kollision |
 | Schritt 4 | `model_alias`-Ableitung: Whitespace + Quant-Suffix entfernen (`nvidia/Qwen3-32B-NVFP4` → `qwen32b`) |
-| Schritt 5 | Execution-Fields aus `execution_profiles.yaml` in `profiles`-Zeilen übernehmen (fc_parser, vllm_flags_json, quirks_json, etc.) |
-| Schritt 6 | Governance-Fields aus `worker_governance.yaml` nach `profiles.max_tokens_default`, `profiles.context_allowed_json` |
-| Schritt 7 | `runtime_instances.profile_id`-FK setzen, alte Spalte `runtime_profile_id` noch als Bridge behalten (nullable, ab hier nur noch read-only) |
-| Kollisions-Handling | Unique-Constraint erzeugt Fehler bei Duplikat → Operator muss Script-Header anpassen (Quant-Suffix setzen) und Migration neu starten |
-| Rollback | Backup-Datei wiederherstellbar, Git-Revert auf Schema-Migration |
-| DoD | Alle 22 Instances haben gültige `profile_alias`, `worker_governance.yaml` + `execution_profiles.yaml` vollständig aufgelöst, Migration idempotent, Bridge-Regel §2.4 aktiv |
+| Schritt 5 | Execution-Fields aus `execution_profiles.yaml` in `profiles`-Zeilen übernehmen (fc_parser, cli_flags_json, quirks_json, etc.) |
+| Schritt 6 | Governance-Fields aus `worker_governance.yaml` nach `profiles.max_tokens_default`, `profiles.context_allowed_json`, `profiles.worker_capable` |
+| Schritt 7 | **Schema-Ersetzung `runtime_instances`**: neue Tabelle `runtime_instances_new` mit PK `profile_id INTEGER REFERENCES profiles`, alle Runtime-Felder kopiert, alte Tabelle → rename-drop |
+| Schritt 8 | **Data-Copy**: pro Zeile in alter `runtime_instances` → resolve `profile_id` via alias-Map → INSERT in `runtime_instances_new` |
+| Schritt 9 | `models`-Tabelle dropen (Inhalte sind in profiles mitgezogen) |
+| Schritt 10 | `SCHEMA_VERSION` in store.py auf 2 bumpen |
+| Kollisions-Handling | Unique-Constraint erzeugt Fehler bei Duplikat → Operator muss Script-Header anpassen und Migration neu starten |
+| Rollback | Backup-Datei wiederherstellbar, Git-Revert auf Schema-Migration, `git checkout master` für Gesamt-Rollback |
+| DoD | Alle 22 Instances haben gültige `profile_alias`, `worker_governance.yaml` + `execution_profiles.yaml` vollständig aufgelöst, alte Spalten + `models`-Tabelle weg, Migration idempotent |
 
 ### AP-a3 — MK Clients erweitern
 
 | Punkt | Detail |
 |-------|--------|
 | Datei | `Gepetto/MK/policies/clients.yaml` |
-| Änderung | **KEIN Rename bestehender client_ids.** `spark_llm` bleibt `spark_llm`. |
+| Änderung | **KEIN Rename bestehender client_ids.** `spark_llm` bleibt `spark_llm` |
 | Neues Feld | `worker_authorized: true` für `spark_llm` |
-| Zukunft | Wenn ProArt-Node dazukommt: separater Client `proart_llm` (oder äquivalent) mit eigenem `worker_authorized` |
+| Zukunft | Wenn ProArt-Node dazukommt: separater Client (z.B. `proart_llm`) mit eigenem `worker_authorized` |
 | Migration-Logik | M² liest beim Start `spark_llm` aus clients.yaml, prüft `worker_authorized` |
-| Nicht hier | Token-Limits, Context-Limits (die sind Technik, bleiben weg) |
+| Nicht hier | Token-Limits, Context-Limits (Technik, bleiben weg) |
 | Tests | Governance-Bundle-Tests in `Gepetto/M2/tests/` aktualisieren |
 | DoD | clients.yaml validiert, M² liest erfolgreich |
 
@@ -282,14 +308,14 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 | Punkt | Detail |
 |-------|--------|
 | Umfang | CRUD für Devices + Profiles, Alias-Validation (inkl. 3- und 4-Ebenen-Form), FK-Kaskaden, Invarianten, Unique-Constraint-Violation bei Duplikat |
-| Regression | Alle 262 bestehenden Registry-Tests müssen grün bleiben (Bridge-Kompatibilität) |
+| Regression | Alle 262 bestehenden Registry-Tests müssen grün bleiben in AP-a1. Nach AP-a2 werden Tests angepasst auf neues Schema — kein Parallelbetrieb |
 | DoD | Testlauf: `pytest Gepetto/EC/registry/tests/ -v` → 290+ passed |
 
 ---
 
 ## 4. Unterphase b — Sync-Mechanismus & Integration
 
-**Ziel:** Shell-Scripts sind Quelle für scraped fields, Sync-Command pflegt die Brücke.
+**Ziel:** Shell-Scripts sind Quelle für scraped fields, Sync-Command pflegt die Brücke zwischen Script-Realität und DB.
 
 ### AP-b1 — Kanonischer Metadaten-Block in Scripts
 
@@ -301,7 +327,7 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 | Optionale Felder | `notes`, `last_updated`, `generated_from_s0` |
 | Migration | Alle 16 Profile-Scripts (10 vLLM + 6 TRT) mit Block versehen |
 | Beispiel | `Spark/profiles/vllm_qwen32b_start.sh` → Header-Block vor `source ~/.config/gepetto/secrets.env` |
-| **MODEL=-Strikt-Regel** | `MODEL=` muss auf eigener Zeile am Zeilenanfang stehen. **Kein** `export MODEL=...`. **Kein** Funktions-Scope. **Kein** mehrzeiliges Expand. Abweichung = Sync-Fail für dieses Script. Spec explizit, Parser validiert |
+| **MODEL=-Strikt-Regel** | `MODEL=` muss auf eigener Zeile am Zeilenanfang stehen. **Kein** `export MODEL=...`. **Kein** Funktions-Scope. **Kein** mehrzeiliges Expand. Abweichung = Sync-Fail für dieses Script |
 | Body-Validation | Regex `^MODEL=["\']?([^"\'\s]+)` muss `model_handle` aus Header matchen — hard fail bei Mismatch |
 | DoD | Alle Scripts haben Block, Spec signed-off, Git-commit pro Script |
 
@@ -317,7 +343,7 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 | Return | `ProfileMetadata`-Dataclass oder `SyncError`-Exception |
 | Tests | ~15 Tests: valide Blocks, fehlende Felder, YAML-Fehler, Mismatch-Szenarien, MODEL=-Scope-Verletzungen |
 | Dependencies | `pyyaml` (bereits vorhanden) |
-| DoD | Parser robust, alle Testcases grün, Fehlermeldungen sind eindeutig |
+| DoD | Parser robust, alle Testcases grün, Fehlermeldungen eindeutig |
 
 ### AP-b3 — `admin sync-profiles` Command
 
@@ -325,7 +351,7 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 |-------|--------|
 | Erweiterung | `Gepetto/EC/registry/admin.py` — neues Sub-Command `sync-profiles` |
 | Flags | `--device <id>`, `--all`, `--dry-run`, `--apply`, `--verify-all` |
-| **Quell-Pfad MVP** | **Lokaler Windows-Pfad `D:\Lab\Spark\profiles\`** — Scripts sind via Git-Clone ohnehin lokal verfügbar. Kein SSH-Pull in diesem WP. |
+| **Quell-Pfad MVP** | **Lokaler Windows-Pfad `D:\Lab\Spark\profiles\`** — Scripts via Git-Clone lokal verfügbar. Kein SSH-Pull in diesem WP |
 | Pfad-Konfiguration | Pfad pro Device konfigurierbar (für spätere ProArt-Integration: `D:\Lab\ProArt\profiles\`) |
 | Dry-Run-Output | Diff pro Profil: was ist neu, was ändert sich, was fehlt |
 | Apply-Logic | Nur scraped fields aktualisieren, authored fields unangetastet, Transaktion per Device |
@@ -334,7 +360,7 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 | Tests | ~20 Tests inkl. Integration mit Mock-Scripts |
 | DoD | Sync idempotent, dry-run zeigt Diff korrekt, apply aktualisiert nur scraped fields |
 
-### AP-b4 — Admin CLI Update/Delete (war 32a)
+### AP-b4 — Admin CLI Update/Delete
 
 | Punkt | Detail |
 |-------|--------|
@@ -350,10 +376,10 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 |-------|--------|
 | Datei | `Gepetto/EC/registry/spec_generator.py` |
 | Änderung | Liest aus `profiles` statt `runtime_instances`, keyed per `profile_alias` |
-| Output | Unverändert (Agent-Specs für Spark-Agent) — Dateinamen aus `profile_alias` |
-| Backward-Compat | Alte `runtime_profile_id`-basierte Filenames bleiben bis AP-c3 mitgeschrieben (Bridge-Regel §2.4) |
+| Output | Dateinamen aus `profile_alias` (z.B. `local2.vllm.qwen32b.yaml`) |
+| Backward-Compat | **Keine.** Alte YAML-Filenames sind nach AP-c3 weg |
 | Tests | `test_spec_generator.py` anpassen |
-| DoD | `admin generate-specs` produziert identische YAMLs wie vorher (Content-Diff leer) |
+| DoD | `admin generate-specs` produziert YAMLs mit neuen Identifiern |
 
 ---
 
@@ -373,10 +399,9 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 | S5 Preflight (`preflight.py`) | Validiert gegen `profile.context_allowed`, nicht mehr gegen `max_seq_len` |
 | Audit-Logger | loggt `profile_alias` statt `model_id` (HF-Handle bleibt als Kontext-Feld) |
 | Tests | M²-Tests + S5-Tests aktualisieren, Routing-Regressionen durch alle Pfade |
-| Risiko | Bridge-Regel §2.4 aktiv — alte Identifier read-only, neue schreibbar |
-| **DoD 1** | **Worker-Pfad funktioniert:** End-to-End-Test — Client `spark_llm` sendet Worker-Request mit neuem `profile_alias`, M² routet zu S5, S5 resolved Profile, Worker führt aus. Green-Path und Deny-Path (worker_authorized=false) beide geprüft. |
-| **DoD 2** | **Chat-Pfad funktioniert:** Client sendet Chat-Request, M² routet zu S2, S2 resolved LLM-Endpoint aus runtime_instances, Antwort kommt zurück. Ollama- und Heavy-Profile beide geprüft. |
-| **DoD 3** | **Audit-Felder korrekt:** audit_logger-Entries enthalten `profile_alias` + optional `model_handle` als Kontext. Spot-Check von 5 Audit-Zeilen nach Multi-Request-Smoke-Test. |
+| **DoD 1** | **Worker-Pfad funktioniert:** End-to-End-Test — Client `spark_llm` sendet Worker-Request mit neuem `profile_alias`, M² routet zu S5, S5 resolved Profile, Worker führt aus. Green-Path und Deny-Path (worker_authorized=false) beide geprüft |
+| **DoD 2** | **Chat-Pfad funktioniert:** Client sendet Chat-Request, M² routet zu S2, S2 resolved LLM-Endpoint aus runtime_instances, Antwort kommt zurück. Ollama- und Heavy-Profile beide geprüft |
+| **DoD 3** | **Audit-Felder korrekt:** audit_logger-Entries enthalten `profile_alias` + optional `model_handle` als Kontext. Spot-Check von 5 Audit-Zeilen nach Multi-Request-Smoke-Test |
 | DoD Gesamt | 82+55 MK-Tests + 195 S5-Tests grün + alle 3 DoDs oben explizit verifiziert |
 
 ### AP-c2 — UI auf profile_alias
@@ -388,8 +413,8 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 | `panels/chat-view-worker.js` | `result.model_id` → `result.profile_alias` für Chat-Darstellung |
 | `panels/runtime-launch-panel.js` | Profile-Dropdown nutzt `profile_alias`, UI-Beschriftung mit `display_name` aus Profile |
 | UI-Status-Badges | Runtime-Badges lesen `profile.runtime`, nicht mehr aus Profile-ID-Suffix |
-| **Display-Name-Fallback** | Wenn `profile.display_name` leer: generieren aus Alias. Regel: `local2.vllm.qwen32b` → `Qwen32b (vLLM, Local2)`. Bei 4-Ebenen-Alias `local2.vllm.qwen8b.fp8` → `Qwen8b FP8 (vLLM, Local2)`. Client-seitige Utility-Function. |
-| Backward-Compat | Kurz-Bridge: UI akzeptiert beide Identifier, zeigt neuen an |
+| **Display-Name-Fallback** | Wenn `profile.display_name` leer: generieren aus Alias. Regel: `local2.vllm.qwen32b` → `Qwen32b (vLLM, Local2)`. Bei 4-Ebenen-Alias `local2.vllm.qwen8b.fp8` → `Qwen8b FP8 (vLLM, Local2)`. Client-seitige Utility-Function |
+| Backward-Compat | **Keine.** UI akzeptiert nur neue Identifier |
 | Tests | JS-Tests aktualisieren, Smoke-Test durch Browser |
 | DoD | UI zeigt konsistente Namen durchgängig, keine "FP4"-Legacy-Suffixe mehr |
 
@@ -405,9 +430,8 @@ Das Script schreibt bereits ein JSON-Manifest nach `/tmp/gepetto_run_*.json` bei
 | Admin CLI | `list`/`show` Outputs zeigen `profile_alias` primär, HF-Handle als Info |
 | Agent-Spec-Filenames | `local2.vllm.qwen32b.yaml` statt `vllm-qwen32b-fp4.yaml` |
 | Spark-Agent | Liest neue Filenames (agent-seitig kein Code-Change nötig, nur Dateinamen) |
-| Bridge-Ende | **Nach diesem AP:** alte Identifier nicht mehr lesbar. Bridge-Spalten entfernen, Legacy-Code-Pfade löschen. |
 | Tests | 51 Router-Tests grün, Admin-Tests grün |
-| DoD | End-to-End Heavy-Profile-Start erfolgreich mit neuem Identifier, alte Identifier nirgends mehr verwendet |
+| DoD | End-to-End Heavy-Profile-Start erfolgreich mit neuem Identifier |
 
 ### AP-c4 — `execution_profiles.yaml` + Loader löschen
 
@@ -461,7 +485,7 @@ Unterphase a ──▶ Unterphase b ──▶ Unterphase c
     │                │                │
     │                │                ├── c1 (S5+M²)   ← Kritisch
     │                │                ├── c2 (UI)      ← parallel zu c1 möglich
-    │                │                ├── c3 (Router)  ← parallel zu c1 möglich, beendet Bridge
+    │                │                ├── c3 (Router)  ← parallel zu c1 möglich
     │                │                ├── c4 (exec_profiles löschen)   ← nach c1
     │                │                ├── c5 (worker_gov löschen)      ← nach c1
     │                │                ├── c6 (Drift-Verify)
@@ -473,16 +497,16 @@ Unterphase a ──▶ Unterphase b ──▶ Unterphase c
     │                ├── b4 (Update/Delete-CLI)
     │                └── b5 (Spec-Gen Update)
     │
-    ├── a0 (Branch, Design)
-    ├── a1 (Schema)
-    ├── a2 (Backfill)    ← Ab hier Bridge-Regel §2.4 aktiv
+    ├── a0 (Design)
+    ├── a1 (Schema additiv)
+    ├── a2 (Big-Bang Migration)  ← Ab hier bricht Legacy-Code im Branch
     ├── a3 (MK Clients)
     └── a4 (Tests)
 ```
 
 **Critical Path:** a1 → a2 → b2 → b3 → c1 → c3 → c7.
 
-**Bridge-Fenster:** Nach AP-a2 bis nach AP-c3 grün. Schreibrichtung: nur neue Form. Leserichtung: beide zur Safety.
+**Kein Bridge-Fenster.** Nach AP-a2 ist die alte Welt im Branch weg. Consumer-Code bricht bis c1/c2/c3 greifen — Tests rot im Branch ist erlaubt zwischen APs, final DoD jedes APs ist aber grün.
 
 **Kombinierbar pro Chat:**
 - Chat 1: a0 + a1 + a4
@@ -490,7 +514,7 @@ Unterphase a ──▶ Unterphase b ──▶ Unterphase c
 - Chat 3: b1 (kann lange dauern — 16 Scripts)
 - Chat 4: b2 + b3 + b4 + b5
 - Chat 5: c1 (der kritische, mit dreifachem DoD)
-- Chat 6: c2 + c3 (c3 beendet Bridge-Fenster)
+- Chat 6: c2 + c3
 - Chat 7: c4 + c5 + c6 + c7
 
 Insgesamt ~7 Chats, mit gesunder Redundanz gegen Token-Limits.
@@ -502,31 +526,30 @@ Insgesamt ~7 Chats, mit gesunder Redundanz gegen Token-Limits.
 | # | Risiko | Wahrsch. | Impact | Fallback |
 |---|--------|----------|--------|----------|
 | 1 | AP-c1 bricht Routing subtil (Heisenbug) | M | Hoch | Dreifacher DoD (Worker/Chat/Audit) erzwingt explizite Prüfung jedes Pfads |
-| 2 | Metadata-Block in Scripts wird vom Operator vergessen | M | Mittel | Hard-Fail im Sync, aber Operator kann immer noch Body editieren ohne Sync bis nächste Gelegenheit |
-| 3 | FK-Breakage bei Migration (alte runtime_profile_id noch referenziert) | L | Hoch | Bridge-Regel §2.4 — alte Spalten lesbar bis c3, dual-FK für Instances |
+| 2 | Metadata-Block in Scripts wird vom Operator vergessen | M | Mittel | Hard-Fail im Sync; Operator kann Body editieren, Sync greift bei nächster Gelegenheit |
+| 3 | FK-Breakage bei Migration | L | Hoch | `git checkout master` für Gesamt-Rollback; Backup-File für DB-only-Rollback |
 | 4 | UI-Migration übersieht JS-Callsite | M | Niedrig | Grep-Sweep in AP-c2, browser-basierter Smoke-Test |
-| 5 | Spec-Generator produziert inkompatible YAMLs für Spark-Agent | L | Hoch | AP-b5 mit Content-Diff-Verify, Byte-identische Ausgabe bis Dateinamen-Wechsel in c3 |
+| 5 | Spec-Generator produziert inkompatible YAMLs für Spark-Agent | L | Hoch | AP-b5 mit Content-Diff-Verify vor Filename-Wechsel |
 | 6 | Test-Baseline bricht irreversibel | L | Hoch | Feature-Branch, PR erst nach 100% grün, keine Merge ohne Signoff |
-| 7 | Unique-Constraint-Violation bei Migration (Qwen3-8B NVFP4 + FP8) | H | Niedrig | Erwarteter Fall — Operator setzt Quant-Suffix in Script-Header, Migration neu starten |
+| 7 | Unique-Constraint-Violation bei Migration (Qwen3-8B NVFP4 + FP8) | H | Niedrig | Erwarteter Fall — Operator setzt Quant-Suffix, Migration neu starten |
+| 8 | Merge-Konflikte mit `master` während Branch-Laufzeit | M | Niedrig | 7 Chats realistisch überschaubar; `git rebase` bei Bedarf |
 
 ---
 
-## 8. Offene Fragen → gelöst in Triangle Round 3
+## 8. Entschiedene Fragen
 
 | # | Frage | Entscheidung |
 |---|-------|--------------|
-| 1 | Alias-Kollisionen | Quant-Suffix als 4. Ebene erlaubt; bei Duplikat durch DB-Unique-Constraint erzwungen. Operator setzt im Script-Header. Regel §2.1a. |
-| 2 | Bridge-Period vs. Big-Bang | Bridge-Regel §2.4: alt lesbar bis c3, nicht schreibbar nach a2. Kein Big-Bang, aber klar abgegrenztes Bridge-Fenster. |
-| 3 | Sync-Quelle | MVP: lokales `D:\Lab\Spark\profiles\`. SSH-Pull später (eigenes Backlog-Item). |
-| 4 | Test-Baseline | 1100+ realistisch, jedes Parser-Edge-Case + CRUD braucht Test. |
-| 5 | UI-Display-Name-Fallback | Generiert aus Alias-Formatierung (Regel in AP-c2). |
-| 6 | AP-c1 DoD-Schärfe | Dreifach gesplittet: Worker-Pfad, Chat-Pfad, Audit-Felder. |
-
-**Keine offenen Fragen mehr für Triangle.** Dokument ist approval-ready.
+| 1 | Alias-Kollisionen | Quant-Suffix als 4. Ebene erlaubt; bei Duplikat durch DB-Unique-Constraint erzwungen. Regel §2.1a |
+| 2 | Bridge-Period vs. Big-Bang | **Big-Bang im Branch** (v1.2.0) — Branch-Disziplin §2.4 statt Bridge-Regel |
+| 3 | Sync-Quelle | MVP: lokales `D:\Lab\Spark\profiles\`. SSH-Pull später (eigenes Backlog-Item) |
+| 4 | Test-Baseline | 1100+ realistisch, jedes Parser-Edge-Case + CRUD braucht Test |
+| 5 | UI-Display-Name-Fallback | Generiert aus Alias-Formatierung (Regel in AP-c2) |
+| 6 | AP-c1 DoD-Schärfe | Dreifach gesplittet: Worker-Pfad, Chat-Pfad, Audit-Felder |
 
 ---
 
-## 9. Explizit außerhalb des Scope (für Klarheit)
+## 9. Explizit außerhalb des Scope
 
 | Thema | Warum raus |
 |-------|-----------|
@@ -553,7 +576,6 @@ Insgesamt ~7 Chats, mit gesunder Redundanz gegen Token-Limits.
 - [ ] Router-Stack startet Heavy-Profil über neue Identifier
 - [ ] AP-c1 dreifacher DoD verifiziert (Worker/Chat/Audit)
 - [ ] UI zeigt durchgängige Namen (keine FP4-Legacy mehr), Fallback-Regel für Display-Name aktiv
-- [ ] Bridge-Regel §2.4 eingehalten: nach c3 keine Legacy-Identifier mehr lesbar
 - [ ] Test-Baseline: 1100+ passed, 0 failed
 - [ ] Fact-Sheets aktuell
 - [ ] Triangle-Review signoff auf finale Implementation
@@ -562,11 +584,12 @@ Insgesamt ~7 Chats, mit gesunder Redundanz gegen Token-Limits.
 
 ## 11. Prozess zum Go-Live
 
-1. ✅ Triangle Round 3 signoff eingeholt (ChatGPT PASS mit 4 Härtungen, Gemini PASS ohne Einschränkungen) — Härtungen in v1.1.0 eingearbeitet
-2. ✅ Dokument persistiert als `Workspace/WP_BL-032.md`
-3. Feature-Branch `feature/bl-032-source-of-truth` öffnen, AP-Chain gemäß §6 starten
-4. Pro AP: Code → Tests → Commit (alle mit `--no-verify` per Master.md-Konvention)
-5. Nach AP-c7: Merge, Tag `v4.1.1x.0`, Handoff für nächsten Chat
+1. ✅ Triangle Round 3 signoff eingeholt (ChatGPT PASS mit 4 Härtungen, Gemini PASS) — Härtungen in v1.1.0 eingearbeitet
+2. ✅ Mini-Triangle v1.1.0 → v1.2.0 (Bridge-Drop): ChatGPT PASS
+3. ✅ Dokument persistiert als `Workspace/WP_BL-032.md` v1.2.0
+4. Feature-Branch `feature/bl-032-source-of-truth` offen, AP-Chain gemäß §6 starten
+5. Pro AP: Code → Tests → Commit (alle mit `--no-verify` per Master.md-Konvention)
+6. Nach AP-c7: Merge, Tag `v4.1.1x.0`, Handoff für nächsten Chat
 
 ---
 
@@ -574,7 +597,7 @@ Insgesamt ~7 Chats, mit gesunder Redundanz gegen Token-Limits.
 
 | Konzept | Primär-Datei(en) | LOC-Schätzung |
 |---------|------------------|---------------|
-| S0 Schema-Änderung | `Gepetto/EC/registry/{bootstrap.py, models.py, store.py, migrate.py}` | ~400 LOC new, ~100 changed |
+| S0 Schema-Änderung | `Gepetto/EC/registry/{store.py, models.py, migrate_bl032.py}` | ~400 LOC new, ~80 changed |
 | Sync-Parser | `Gepetto/EC/registry/sync_parser.py` (neu) | ~150 LOC |
 | Admin CLI-Erweiterung | `Gepetto/EC/registry/admin.py` | ~200 LOC added |
 | M² Migration | `Gepetto/M2/service.py` | ~50 LOC changed |
@@ -583,4 +606,4 @@ Insgesamt ~7 Chats, mit gesunder Redundanz gegen Token-Limits.
 | UI Migration | `Gepetto/EC/ui/js/{services/m2-client.js, panels/*.js}` | ~60 LOC changed |
 | Script-Headers | `Spark/profiles/*.sh` × 16 | ~15 LOC pro Script |
 
-**Gesamt:** ~1000 LOC new + ~400 LOC changed. Nicht trivial, aber überschaubar für einen klar geschnittenen Refactor.
+**Gesamt:** ~800 LOC new + ~300 LOC changed (gegenüber v1.1.0: −200 LOC dank Bridge-Entfall).
