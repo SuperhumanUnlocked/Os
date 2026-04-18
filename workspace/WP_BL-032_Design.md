@@ -1,6 +1,6 @@
 # WP_BL-032 — Design Document
 
-**Version:** v1.1.0
+**Version:** v1.2.0
 **Datum:** 2026-04-18
 **Parent:** `Workspace/WP_BL-032.md` v1.2.0 (approved, Bridge-Drop via Mini-Triangle)
 **Scope:** Implementierungs-konkrete Vorlage für AP-a1 (Schema + Dataclasses + Store) und AP-a2 (Big-Bang-Migration).
@@ -8,6 +8,13 @@
 **Branch:** `feature/bl-032-source-of-truth`
 
 ---
+
+## Changelog v1.1.0 → v1.2.0 (AP-a1 Pre-Flight Cross-Review)
+
+Zwei Härtungen durch Cross-Review (ChatGPT + Gemini) vor AP-a1-Start:
+
+- **`Device.port` nullable** statt `NOT NULL` — Dummy-Ports sind semantischer Dreck. Port wird erst dort validiert, wo er wirklich gebraucht wird (Connect-Time). Gilt für Schema (§2.1) und Dataclass (§7.1).
+- **Schema-Version-Bump in AP-a1 entfernt** — AP-a1 ist rein additives Bootstrap (`CREATE TABLE IF NOT EXISTS`). Schema-Version `1→2` ist echter Daten-Modell-Bump und gehört in die explizite Migration (AP-a2). Saubere Trennung Bootstrap vs. Migration. Gilt für §2.3, §9 Schritt 10, §11.
 
 ## Changelog v1.0.0 → v1.1.0
 
@@ -39,7 +46,7 @@ CREATE TABLE IF NOT EXISTS devices (
     device_id       TEXT PRIMARY KEY,
     display_name    TEXT NOT NULL,
     host            TEXT NOT NULL,
-    port            INTEGER NOT NULL,
+    port            INTEGER,
     type            TEXT NOT NULL CHECK(type IN ('local', 'remote')),
     registered_at   TEXT NOT NULL
 );
@@ -52,7 +59,7 @@ CREATE TABLE IF NOT EXISTS devices (
 | `device_id` | TEXT PK | ✅ | Konvention `local1`, `local2`, …; stabil über Hardware-Wechsel |
 | `display_name` | TEXT NOT NULL | ✅ | Für UI. Beispiele: "Home ProArt P16", "DGX Spark" |
 | `host` | TEXT NOT NULL | ✅ | IP oder Hostname; wird später von M² zur Endpoint-Resolution verwendet |
-| `port` | INTEGER NOT NULL | ✅ | Agent-Port (nicht Runtime-Port — der lebt auf `profiles`) |
+| `port` | INTEGER | — | Agent-Port (nicht Runtime-Port — der lebt auf `profiles`). **Nullable:** wenn Agent-Port noch nicht bekannt (z.B. ProArt pre-onboarding), bleibt das Feld NULL. Validierung erst am Connect-Time, nicht im Schema. Keine Dummy-Werte |
 | `type` | TEXT NOT NULL + CHECK | ✅ | Nur `local` oder `remote`. CHECK auf DB-Ebene weil Enum-Wert, nicht Regex |
 | `registered_at` | TEXT NOT NULL | ✅ | ISO-Timestamp, gesetzt durch `add_device` |
 
@@ -392,9 +399,9 @@ class Device:
     device_id: str
     display_name: str
     host: str
-    port: int
     type: str                   # "local" | "remote"
     registered_at: str
+    port: Optional[int] = None  # Agent-Port, nullable (siehe §2.1)
 
 @dataclass(frozen=True)
 class Profile:
@@ -538,10 +545,13 @@ Big-Bang: Schema-Ersetzung + Daten-Kopie + Drop der alten Tabellen in einer Tran
    - ALTER TABLE runtime_instances_new RENAME TO runtime_instances
    - DROP TABLE models   # Inhalte sind in profiles.model_handle + display_name mitgezogen
 
-10. BUMP schema version
-    - SCHEMA_VERSION in store.py: 1 → 2 (Code-Change, im selben Commit)
-    - UPDATE meta SET value='2' WHERE key='schema_version'
-      (wenn es eine meta-Tabelle gibt; sonst erstellt store.py sie lazy)
+10. BUMP schema version (exklusiv AP-a2)
+    - SCHEMA_VERSION in store.py: 1 → 2 (Code-Change, im selben Commit wie Migration)
+    - UPDATE _schema_meta SET value='2' WHERE key='schema_version'
+      (Tabelle existiert bereits seit Schema v1)
+    - Der Bump ist semantisch: Version 2 = neues Daten-Modell (profiles + runtime_instances mit profile_id-PK).
+      Nicht Struktur-Inventar. AP-a1 lässt Version bei 1, obwohl devices/profiles-Tabellen existieren —
+      solange sie leer sind und das alte Modell aktiv ist, ist 1 korrekt.
 
 11. COMMIT TRANSACTION
 
@@ -555,7 +565,7 @@ Big-Bang: Schema-Ersetzung + Daten-Kopie + Drop der alten Tabellen in einer Tran
     - Print: devices_inserted, profiles_inserted, aliases_with_quant_suffix
 ```
 
-**Idempotenz:** Wenn `SCHEMA_VERSION` in DB bereits `2` ist: Skript prüft Konsistenz, modifiziert nichts, Exit 0.
+**Idempotenz:** Wenn `_schema_meta.schema_version` in DB bereits `2` ist: Skript prüft Konsistenz, modifiziert nichts, Exit 0.
 
 **Rollback bei Transaktions-Fehler:** SQLite rollback der Transaction macht Schritte 3–10 atomar. Die DB-Datei bleibt unverändert. Operator kann danach aus dem Backup wiederherstellen oder Skript-Bug fixen und neu starten.
 
@@ -593,7 +603,7 @@ Während der Design-Arbeit aufgekommen, bewusst nicht jetzt adressiert:
 | Quirks-Key-Katalog separat dokumentieren | §3.4 — gehört in Fact-Sheet oder dedizierten Doc-String bei AP-b2 |
 | `capabilities_json` Key-Katalog | §3.3 — plus: soll Epoptis später Schema-Validierung durchführen? (BL-001) |
 | `devices.host` vs. `runtime.json GEPETTO_SPARK_HOST` | §9 Schritt 3 — Quelle der Wahrheit für host? AP-a2 muss entscheiden |
-| `meta`-Tabelle vs. `SCHEMA_VERSION`-Konstante | §9 Schritt 10 — aktuell lebt Version nur in Code. AP-a2 kann eine meta-Tabelle einführen, muss aber nicht |
+| Bootstrap vs. Migration trennen | `_SCHEMA_SQL` in store.py bleibt reiner Bootstrap-Code (`CREATE TABLE IF NOT EXISTS`). Jede echte Daten-Modell-Änderung (inkl. Schema-Version-Bump) gehört in ein dediziertes Migrations-Script. AP-a1 folgt dieser Regel strikt |
 
 ---
 
@@ -623,6 +633,7 @@ Zur Vermeidung von Scope Creep — Referenz gegen handoff §6:
 - [x] Store-Methoden-Signaturen (10 neue Methoden) mit Error-Semantik
 - [x] Dataclass-Änderungen inklusive Klarstellung: `RuntimeInstance` in AP-a1 unverändert, Big-Bang erst in AP-a2
 - [x] Branch-Disziplin (ersetzt Bridge-Strategie) mit Konsequenzen für AP-a1 und AP-a2
+- [x] Bootstrap/Migration-Trennung: AP-a1 rein additiv, Schema-Version-Bump exklusiv in AP-a2
 - [x] Migration-Pseudocode als AP-a2-Vorlage (Big-Bang, transaktional, idempotent)
 - [x] Test-Coverage-Outline für AP-a4
 - [x] Notes für spätere Revision gesammelt
