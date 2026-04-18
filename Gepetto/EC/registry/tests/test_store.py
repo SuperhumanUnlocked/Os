@@ -36,8 +36,16 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.EC.registry.models import InstanceWithModel, Model, RuntimeInstance
+from Gepetto.EC.registry.models import (
+    Device,
+    InstanceWithModel,
+    Model,
+    Profile,
+    ProfileWithDevice,
+    RuntimeInstance,
+)
 from Gepetto.EC.registry.store import (
+    PROFILE_ALIAS_REGEX,
     VALID_STATUSES,
     VALID_TRANSITIONS,
     RegistryStore,
@@ -1239,3 +1247,445 @@ class TestSyncOllamaInstances:
         store.sync_ollama_instances([])
         assert store.get_instance("vllm-shared") is not None
         assert store.get_instance("ollama-shared") is None
+
+
+# =====================================================================
+# BL-032 (AP-a1): DEVICES + PROFILES
+# =====================================================================
+
+def _make_device(
+    device_id="local2",
+    display_name="DGX Spark",
+    host="192.168.50.151",
+    type="remote",
+    ts="2026-04-18T10:00:00+00:00",
+    **kw,
+) -> Device:
+    return Device(
+        device_id=device_id,
+        display_name=display_name,
+        host=host,
+        type=type,
+        registered_at=ts,
+        **kw,
+    )
+
+
+def _make_profile(
+    profile_alias="local2.vllm.qwen32b",
+    device_id="local2",
+    model_alias="qwen32b",
+    model_handle="nvidia/Qwen3-32B-NVFP4",
+    runtime="vllm",
+    ts="2026-04-18T10:00:00+00:00",
+    **kw,
+) -> Profile:
+    """Build a Profile dataclass for add_profile().
+
+    profile_id is set to 0 as a placeholder; add_profile() ignores it
+    and returns the DB-generated AUTOINCREMENT value.
+    """
+    return Profile(
+        profile_id=0,
+        profile_alias=profile_alias,
+        device_id=device_id,
+        model_alias=model_alias,
+        model_handle=model_handle,
+        runtime=runtime,
+        registered_at=ts,
+        **kw,
+    )
+
+
+def _seed_device(store, **kw):
+    """Helper: add a device with defaults."""
+    d = _make_device(**kw)
+    store.add_device(d)
+    return d
+
+
+# =====================================================================
+# 9. Device CRUD
+# =====================================================================
+
+class TestDeviceCRUD:
+    def test_add_and_get(self, store, ts):
+        d = _make_device(ts=ts)
+        store.add_device(d)
+        got = store.get_device("local2")
+        assert got is not None
+        assert got.device_id == "local2"
+        assert got.display_name == "DGX Spark"
+        assert got.host == "192.168.50.151"
+        assert got.type == "remote"
+        assert got.port is None  # Nullable, default
+
+    def test_add_with_port(self, store, ts):
+        store.add_device(_make_device(port=8000, ts=ts))
+        got = store.get_device("local2")
+        assert got.port == 8000
+
+    def test_list_orders_by_device_id(self, store, ts):
+        store.add_device(_make_device(device_id="local2", ts=ts))
+        store.add_device(_make_device(
+            device_id="local1", display_name="ProArt P16",
+            host="127.0.0.1", type="local", ts=ts,
+        ))
+        result = store.list_devices()
+        assert [d.device_id for d in result] == ["local1", "local2"]
+
+    def test_update_fields(self, store, ts):
+        store.add_device(_make_device(ts=ts))
+        ok = store.update_device("local2", host="10.0.0.5", port=8001)
+        assert ok is True
+        got = store.get_device("local2")
+        assert got.host == "10.0.0.5"
+        assert got.port == 8001
+
+    def test_update_forbidden_field_raises(self, store, ts):
+        store.add_device(_make_device(ts=ts))
+        with pytest.raises(ValueError, match="Cannot update device fields"):
+            store.update_device("local2", device_id="hack")
+
+    def test_delete_ok(self, store, ts):
+        store.add_device(_make_device(ts=ts))
+        assert store.delete_device("local2") is True
+        assert store.get_device("local2") is None
+
+    def test_delete_with_profiles_raises(self, store, ts):
+        """FK RESTRICT: delete fails with clear ValueError when profiles reference device."""
+        store.add_device(_make_device(ts=ts))
+        store.add_profile(_make_profile(ts=ts))
+        with pytest.raises(ValueError, match="profile\\(s\\) still reference it"):
+            store.delete_device("local2")
+        # Device still exists
+        assert store.get_device("local2") is not None
+
+    def test_type_check_violation(self, store, ts):
+        """CHECK(type IN ('local', 'remote')): invalid type raises IntegrityError."""
+        bad = _make_device(type="alien", ts=ts)
+        with pytest.raises(sqlite3.IntegrityError):
+            store.add_device(bad)
+
+
+# =====================================================================
+# 10. Profile CRUD
+# =====================================================================
+
+class TestProfileCRUD:
+    def test_add_returns_profile_id(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(ts=ts))
+        assert isinstance(pid, int)
+        assert pid >= 1
+
+    def test_get_by_id(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(ts=ts))
+        p = store.get_profile_by_id(pid)
+        assert p is not None
+        assert p.profile_alias == "local2.vllm.qwen32b"
+        assert p.model_handle == "nvidia/Qwen3-32B-NVFP4"
+
+    def test_get_by_alias(self, store, ts):
+        _seed_device(store, ts=ts)
+        store.add_profile(_make_profile(ts=ts))
+        p = store.get_profile_by_alias("local2.vllm.qwen32b")
+        assert p is not None
+        assert p.runtime == "vllm"
+
+    def test_get_returns_none_if_missing(self, store):
+        assert store.get_profile_by_id(9999) is None
+        assert store.get_profile_by_alias("nonexistent.foo.bar") is None
+
+    def test_list_orders_by_alias(self, store, ts):
+        _seed_device(store, ts=ts)
+        store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen8b", model_alias="qwen8b",
+            model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        store.add_profile(_make_profile(ts=ts))
+        result = store.list_profiles()
+        assert [p.profile_alias for p in result] == [
+            "local2.vllm.qwen32b",
+            "local2.vllm.qwen8b",
+        ]
+
+    def test_list_by_device(self, store, ts):
+        _seed_device(store, device_id="local1", display_name="ProArt",
+                     host="127.0.0.1", type="local", ts=ts)
+        _seed_device(store, device_id="local2", ts=ts)
+        store.add_profile(_make_profile(
+            profile_alias="local1.vllm.qwen8b", device_id="local1",
+            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        store.add_profile(_make_profile(ts=ts))  # local2.vllm.qwen32b
+        local2_profiles = store.list_profiles_by_device("local2")
+        assert len(local2_profiles) == 1
+        assert local2_profiles[0].device_id == "local2"
+
+    def test_update_authored_fields(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(ts=ts))
+        ok = store.update_profile(
+            pid,
+            display_name="Qwen3 32B (NVFP4, Spark)",
+            fc_parser="hermes",
+            worker_capable=True,
+        )
+        assert ok is True
+        p = store.get_profile_by_id(pid)
+        assert p.display_name == "Qwen3 32B (NVFP4, Spark)"
+        assert p.fc_parser == "hermes"
+        assert p.worker_capable is True  # bool round-trip via int in DB
+
+    def test_update_forbidden_profile_id_raises(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(ts=ts))
+        with pytest.raises(ValueError, match="Cannot update profile fields"):
+            store.update_profile(pid, profile_id=999)
+
+    def test_delete(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(ts=ts))
+        assert store.delete_profile(pid) is True
+        assert store.get_profile_by_id(pid) is None
+
+    def test_autoincrement_no_reuse(self, store, ts):
+        """AUTOINCREMENT: deleted IDs are not reused (audit safety)."""
+        _seed_device(store, ts=ts)
+        pid1 = store.add_profile(_make_profile(ts=ts))
+        store.delete_profile(pid1)
+        pid2 = store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen8b", model_alias="qwen8b",
+            model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        assert pid2 > pid1  # strictly greater, no reuse
+
+
+# =====================================================================
+# 11. Profile Alias Validation
+# =====================================================================
+
+class TestProfileAliasValidation:
+    def test_three_levels_valid(self, store, ts):
+        _seed_device(store, ts=ts)
+        store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen32b", ts=ts,
+        ))
+        assert store.get_profile_by_alias("local2.vllm.qwen32b") is not None
+
+    def test_four_levels_valid(self, store, ts):
+        _seed_device(store, ts=ts)
+        store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen8b.fp8",
+            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B-FP8", ts=ts,
+        ))
+        assert store.get_profile_by_alias("local2.vllm.qwen8b.fp8") is not None
+
+    def test_uppercase_rejected(self, store, ts):
+        _seed_device(store, ts=ts)
+        with pytest.raises(ValueError, match="Invalid profile_alias"):
+            store.add_profile(_make_profile(
+                profile_alias="Local2.vllm.qwen32b", ts=ts,
+            ))
+
+    def test_hyphen_rejected(self, store, ts):
+        _seed_device(store, ts=ts)
+        with pytest.raises(ValueError, match="Invalid profile_alias"):
+            store.add_profile(_make_profile(
+                profile_alias="local2.vllm-api.qwen32b", ts=ts,
+            ))
+
+    def test_too_few_levels_rejected(self, store, ts):
+        _seed_device(store, ts=ts)
+        with pytest.raises(ValueError, match="Invalid profile_alias"):
+            store.add_profile(_make_profile(
+                profile_alias="local2.vllm", ts=ts,
+            ))
+
+    def test_too_many_levels_rejected(self, store, ts):
+        _seed_device(store, ts=ts)
+        with pytest.raises(ValueError, match="Invalid profile_alias"):
+            store.add_profile(_make_profile(
+                profile_alias="local2.vllm.qwen8b.fp8.extra", ts=ts,
+            ))
+
+    def test_update_revalidates_alias(self, store, ts):
+        """update_profile with bad alias raises ValueError."""
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(ts=ts))
+        with pytest.raises(ValueError, match="Invalid profile_alias"):
+            store.update_profile(pid, profile_alias="BAD.ALIAS.FORMAT")
+
+
+# =====================================================================
+# 12. Profile Unique Constraint
+# =====================================================================
+
+class TestProfileUniqueConstraint:
+    def test_duplicate_alias_rejected(self, store, ts):
+        _seed_device(store, ts=ts)
+        store.add_profile(_make_profile(ts=ts))
+        with pytest.raises(sqlite3.IntegrityError):
+            store.add_profile(_make_profile(ts=ts))  # same alias
+
+    def test_different_quant_suffixes_accepted(self, store, ts):
+        """The BL-032 collision case: Qwen3-8B NVFP4 + FP8 both on Spark."""
+        _seed_device(store, ts=ts)
+        store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen8b.nvfp4",
+            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B-NVFP4", ts=ts,
+        ))
+        store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen8b.fp8",
+            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B-FP8", ts=ts,
+        ))
+        result = store.list_profiles()
+        aliases = [p.profile_alias for p in result]
+        assert "local2.vllm.qwen8b.nvfp4" in aliases
+        assert "local2.vllm.qwen8b.fp8" in aliases
+
+    def test_three_vs_four_level_not_collision(self, store, ts):
+        """3-level and 4-level aliases with same model are distinct keys.
+
+        This is a degenerate case operators should avoid (per §2.1a: both variants
+        should carry suffix when ambiguous), but the DB treats them as distinct.
+        """
+        _seed_device(store, ts=ts)
+        store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen8b",
+            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen8b.fp8",
+            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B-FP8", ts=ts,
+        ))
+        assert store.count_profiles() == 2
+
+
+# =====================================================================
+# 13. Profile FK Integrity
+# =====================================================================
+
+class TestProfileFK:
+    def test_add_profile_without_device_raises(self, store, ts):
+        """FK: profiles.device_id must reference an existing device."""
+        with pytest.raises(sqlite3.IntegrityError):
+            store.add_profile(_make_profile(
+                device_id="nonexistent-device", ts=ts,
+            ))
+
+    def test_delete_device_restrict_with_profiles(self, store, ts):
+        """FK RESTRICT: device with profiles cannot be deleted via store method.
+
+        Also covered in TestDeviceCRUD, here we verify from the Profile angle.
+        """
+        _seed_device(store, ts=ts)
+        store.add_profile(_make_profile(ts=ts))
+        with pytest.raises(ValueError):
+            store.delete_device("local2")
+
+
+# =====================================================================
+# 14. Profile JSON Properties
+# =====================================================================
+
+class TestProfileJSONProperties:
+    def test_cli_flags_empty_default(self, store, ts):
+        _seed_device(store, ts=ts)
+        pid = store.add_profile(_make_profile(ts=ts))
+        p = store.get_profile_by_id(pid)
+        assert p.cli_flags == []
+
+    def test_cli_flags_populated(self, store, ts):
+        _seed_device(store, ts=ts)
+        flags = '["--gpu-memory-utilization", "0.90", "--tool-call-parser", "hermes"]'
+        pid = store.add_profile(_make_profile(cli_flags_json=flags, ts=ts))
+        p = store.get_profile_by_id(pid)
+        assert p.cli_flags == [
+            "--gpu-memory-utilization", "0.90",
+            "--tool-call-parser", "hermes",
+        ]
+
+    def test_capabilities_triple_state(self, store, ts):
+        """null != false: evaluated-negative distinct from not-yet-evaluated."""
+        _seed_device(store, ts=ts)
+        caps = '{"tools": true, "reasoning": false, "vision": null}'
+        pid = store.add_profile(_make_profile(capabilities_json=caps, ts=ts))
+        p = store.get_profile_by_id(pid)
+        parsed = p.capabilities
+        assert parsed["tools"] is True
+        assert parsed["reasoning"] is False
+        assert parsed["vision"] is None
+
+    def test_quirks_unknown_keys_tolerated(self, store, ts):
+        """Forward-compat: unknown quirk keys round-trip unchanged."""
+        _seed_device(store, ts=ts)
+        quirks = '{"chat_template_required": "qwen.jinja", "future_flag_xyz": 42}'
+        pid = store.add_profile(_make_profile(quirks_json=quirks, ts=ts))
+        p = store.get_profile_by_id(pid)
+        parsed = p.quirks
+        assert parsed["chat_template_required"] == "qwen.jinja"
+        assert parsed["future_flag_xyz"] == 42
+
+
+# =====================================================================
+# 15. Profile Joined Queries (ProfileWithDevice)
+# =====================================================================
+
+class TestProfileWithDevice:
+    def test_get_profile_with_device(self, store, ts):
+        _seed_device(store, port=8000, ts=ts)
+        store.add_profile(_make_profile(port=8001, ts=ts))
+        pwd = store.get_profile_with_device("local2.vllm.qwen32b")
+        assert pwd is not None
+        # Profile fields
+        assert pwd.profile_alias == "local2.vllm.qwen32b"
+        assert pwd.port == 8001  # runtime port
+        # Device fields (prefixed)
+        assert pwd.device_display_name == "DGX Spark"
+        assert pwd.device_host == "192.168.50.151"
+        assert pwd.device_port == 8000  # agent port
+        assert pwd.device_type == "remote"
+
+    def test_list_profiles_with_devices(self, store, ts):
+        _seed_device(store, ts=ts)
+        store.add_profile(_make_profile(ts=ts))
+        store.add_profile(_make_profile(
+            profile_alias="local2.vllm.qwen8b",
+            model_alias="qwen8b", model_handle="nvidia/Qwen3-8B", ts=ts,
+        ))
+        result = store.list_profiles_with_devices()
+        assert len(result) == 2
+        # Ordered by profile_alias
+        assert result[0].profile_alias == "local2.vllm.qwen32b"
+        assert result[1].profile_alias == "local2.vllm.qwen8b"
+        # Device data joined correctly for both
+        assert all(p.device_display_name == "DGX Spark" for p in result)
+
+
+# =====================================================================
+# 16. Schema additions (sanity)
+# =====================================================================
+
+class TestBL032Schema:
+    def test_devices_table_exists(self, store):
+        assert store.table_exists("devices")
+
+    def test_profiles_table_exists(self, store):
+        assert store.table_exists("profiles")
+
+    def test_profile_indices_exist(self, store):
+        assert store.index_exists("idx_profiles_device_id")
+        assert store.index_exists("idx_profiles_model_alias")
+
+    def test_schema_version_still_one(self, store):
+        """AP-a1 is pure bootstrap. Version bump to 2 is reserved for AP-a2."""
+        assert store.get_schema_version() == 1
+
+    def test_alias_regex_exported(self):
+        """PROFILE_ALIAS_REGEX is a module constant for downstream reuse."""
+        assert PROFILE_ALIAS_REGEX.match("local2.vllm.qwen32b")
+        assert PROFILE_ALIAS_REGEX.match("local2.vllm.qwen8b.fp8")
+        assert not PROFILE_ALIAS_REGEX.match("BAD.foo.bar")
