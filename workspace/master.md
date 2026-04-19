@@ -381,15 +381,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** Phase 4.1.1x Konzept-Phase abgeschlossen: BL-032 Profile/Model Source of Truth, Triangle Round 3 PASS (ChatGPT + Gemini), v1.1.0 persistiert als `Workspace/WP_BL-032.md`. Ist-Analyse aus Codebasis, drei Unterphasen (a/b/c) mit 16 APs.
-**Next:** Phase 4.1.1x Execution — Feature-Branch öffnen + AP-a0 (Design-Doc) + AP-a1 (Schema-Erweiterung) in Chat 1
+**Last Completed:** Phase 4.1.1x Execution — AP-a (Schema+Migration) + AP-b (Sync+Spec-Gen) durch (AP-a0/a1/a2/a3/a4, AP-b1/b2/b3/b4/b5, 10 Commits auf `feature/bl-032-source-of-truth`). Schema v2 live (22 Profile migriert), sync_parser grün (54 Tests), admin CLI voll erweitert (sync-profiles/add/update/delete-profile/generate-specs), spec_generator auf profile_alias-Filenames + Agent-Contract via Semantic-Diff bestätigt. AP-c1 Konzept v1.0.0 Triangle R1+R2 PASS, persistiert als `workspace/WP_BL-032_AP-c1_Concept.md`.
+**Next:** Phase 4.1.1x AP-c1a (M²-Migration) — Pre-Check Step 0 (`get_running_heavy_instance`-Signatur v2-verify), dann governance_bundle/execution_router/service/audit_logger-Rewrite auf profile_alias + Dreifach-AND Worker-Gate. Gemäß Konzept §7.c1a.
 **Previous:** Spark Runtime-Validierung: vLLM 26.03.post1 (14/14 Qwen3-32B), TRT rc11 (10/11), vLLM Scout (13/14). Assessment Runner Fix (FC-skip). ProArt Catalog komplett (7 Modelle).
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
 **Phase 4 Framework:** `workspace/Phase4_Strategic_Framework.md` (v0.5) — Cognitive Architecture  
 **Phase 4.1 WP:** `workspace/WP_4.1_Second_Node.md` — Infrastructure ready, assessment center + spike execution next  
 **Phase 4.1.1 Konzept:** `workspace/WP_4.1.1_Assessment_Center.md` (v0.5, APPROVED) — Epoptis/Assessment als erster Bewohner  
-**Phase 4.1.1x Breakout:** `workspace/WP_BL-032.md` (v1.1.0, APPROVED) — Profile/Model Source of Truth, awaiting AP-a0 Execution  
+**Phase 4.1.1x Breakout:** `workspace/WP_BL-032.md` (v1.2.1, in execution) — Profile/Model Source of Truth. AP-a + AP-b complete; AP-c1 concept APPROVED in `workspace/WP_BL-032_AP-c1_Concept.md` (v1.0.0, Triangle R1+R2 PASS); AP-c1a ready to start  
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target)  
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
