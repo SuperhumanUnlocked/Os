@@ -50,6 +50,10 @@ from typing import Any, Optional
 
 from Gepetto.EC.registry.models import Profile, ProfileWithDevice, RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore, _DEFAULT_DB_PATH
+from Gepetto.EC.registry.spec_generator import (
+    SpecResult,
+    generate_specs_for_device,
+)
 from Gepetto.EC.registry.sync_parser import (
     ProfileMetadata,
     SyncError,
@@ -85,6 +89,15 @@ _SCRAPED_FIELDS: tuple[str, ...] = (
 # system service, lifecycle via Agent2 + sync_ollama_instances. Including
 # it here would surface every Ollama profile as DB_ONLY each run.
 _SCRIPT_RUNTIMES: tuple[str, ...] = ("vllm", "trt")
+
+# Device -> default Agent Specs output directory (BL-032 AP-b5).
+# Mirrors _DEVICE_DEFAULT_SCRIPT_DIRS in intent: per-device paths so that
+# `generate-specs --device X` and `generate-specs --all` drop YAMLs into
+# the right place for each Agent to consume. Add an entry when a new
+# device with a device-local Agent comes online.
+_DEVICE_DEFAULT_AGENT_SPECS_DIRS: dict[str, Path] = {
+    "local2": Path(r"D:\Lab\Spark\agent\specs"),
+}
 
 
 # =====================================================================
@@ -1115,6 +1128,183 @@ def cmd_delete_profile(args: argparse.Namespace) -> int:
 
 
 # =====================================================================
+# generate-specs (BL-032 AP-b5)
+# =====================================================================
+
+
+def _resolve_agent_specs_dir(
+    device_id: str,
+    override: Optional[Path] = None,
+) -> Path:
+    """Resolve the Agent-spec output directory for a device.
+
+    Priority: --output override (explicit) > _DEVICE_DEFAULT_AGENT_SPECS_DIRS.
+
+    Raises:
+        ValueError: device has no default mapping AND no override given.
+                    (FileNotFoundError is NOT raised here — we create the
+                    output dir on demand, unlike script-dir which must
+                    pre-exist.)
+    """
+    if override is not None:
+        return override
+    try:
+        return _DEVICE_DEFAULT_AGENT_SPECS_DIRS[device_id]
+    except KeyError:
+        raise ValueError(
+            f"No default agent-specs output dir for device {device_id!r}. "
+            f"Specify --output <path>, or add an entry to "
+            f"_DEVICE_DEFAULT_AGENT_SPECS_DIRS in admin.py. "
+            f"Known devices: {sorted(_DEVICE_DEFAULT_AGENT_SPECS_DIRS)}"
+        )
+
+
+def _format_generate_specs_report(
+    device_blocks: list[tuple[str, Optional[Path], list[SpecResult], Optional[str]]],
+) -> str:
+    """Render the generate-specs report (per-device blocks + global summary).
+
+    device_blocks entries are (device_id, output_dir, results, skip_reason).
+    skip_reason is set (and output_dir may be None) when a device was
+    skipped entirely — e.g., no default output path configured under --all.
+    """
+    sections: list[str] = []
+    total_success = 0
+    total_failed = 0
+    skipped_devices: list[tuple[str, str]] = []
+
+    for device_id, output_dir, results, skip_reason in device_blocks:
+        if skip_reason is not None:
+            skipped_devices.append((device_id, skip_reason))
+            sections.append(
+                f"Device: {device_id}\n"
+                + ("─" * 80)
+                + f"\nSKIPPED: {skip_reason}"
+            )
+            continue
+
+        header = f"Device: {device_id} (-> {output_dir})"
+        lines = [header, "─" * 80]
+
+        if not results:
+            lines.append("(no profiles with agent_spec on this device)")
+            sections.append("\n".join(lines))
+            continue
+
+        success = [r for r in results if r.success]
+        failed = [r for r in results if not r.success]
+        total_success += len(success)
+        total_failed += len(failed)
+
+        for r in success:
+            lines.append(f"  OK    {r.filename}")
+        for r in failed:
+            lines.append(f"  FAIL  {r.filename}  ({r.error})")
+
+        lines.append("")
+        lines.append(f"Counts:  OK {len(success)}  FAIL {len(failed)}")
+        sections.append("\n".join(lines))
+
+    # Global summary
+    global_lines = [
+        "Summary:",
+        f"  Written:         {total_success}",
+        f"  Failed:          {total_failed}",
+        f"  Skipped devices: {len(skipped_devices)}",
+    ]
+    if skipped_devices:
+        for dev, reason in skipped_devices:
+            global_lines.append(f"    - {dev}: {reason}")
+    sections.append("\n".join(global_lines))
+
+    return "\n\n".join(sections)
+
+
+def cmd_generate_specs(args: argparse.Namespace) -> int:
+    """`generate-specs` subcommand handler (BL-032 AP-b5).
+
+    Modes:
+      --device X               -> only device X
+      --device X --output Y    -> device X, output override
+      --device X --script-dir Z-> device X, scripts from Z (overrides script map)
+      --all                    -> all devices in _DEVICE_DEFAULT_AGENT_SPECS_DIRS;
+                                  devices without a default output path are
+                                  reported as skipped, not a hard failure
+                                  (ChatGPT review: resilient --all)
+
+    Exit codes:
+      0 - all attempted devices succeeded (no FAILs, nothing skipped
+          unexpectedly). Empty device sets also return 0.
+      1 - at least one FAIL occurred during generation.
+      2 - configuration error for a --device run (--all tolerates it).
+    """
+    do_all = bool(args.all)
+    # --all does not accept --output / --script-dir overrides (ambiguous target).
+    if do_all and args.output is not None:
+        print(
+            "Error: --all cannot be combined with --output; "
+            "per-device output paths come from _DEVICE_DEFAULT_AGENT_SPECS_DIRS.",
+            file=sys.stderr,
+        )
+        return 2
+    if do_all and args.script_dir is not None:
+        print(
+            "Error: --all cannot be combined with --script-dir; "
+            "per-device script paths come from _DEVICE_DEFAULT_SCRIPT_DIRS.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if do_all:
+        device_ids = sorted(_DEVICE_DEFAULT_AGENT_SPECS_DIRS)
+    else:
+        device_ids = [args.device]
+
+    # Per-device collection: (device_id, output_dir, results, skip_reason).
+    device_blocks: list[
+        tuple[str, Optional[Path], list[SpecResult], Optional[str]]
+    ] = []
+    had_fail = False
+
+    with RegistryStore(args.db) as store:
+        for device_id in device_ids:
+            # Resolve output dir
+            try:
+                output_dir = _resolve_agent_specs_dir(
+                    device_id, override=args.output,
+                )
+            except ValueError as e:
+                if do_all:
+                    # Resilient: report + continue (ChatGPT Zusatzregel 1).
+                    device_blocks.append((device_id, None, [], str(e)))
+                    continue
+                print(f"Error: {e}", file=sys.stderr)
+                return 2
+
+            # Resolve script dir (for filesystem-derived script_name).
+            # Missing script dirs degrade to "no script_name in output" but do
+            # not abort — the ops can still see the semantic YAML structure.
+            script_dir: Optional[Path]
+            if args.script_dir is not None:
+                script_dir = args.script_dir
+            else:
+                script_dir = _DEVICE_DEFAULT_SCRIPT_DIRS.get(device_id)
+
+            results = generate_specs_for_device(
+                store=store,
+                device_id=device_id,
+                output_dir=output_dir,
+                script_dir=script_dir,
+            )
+            if any(not r.success for r in results):
+                had_fail = True
+            device_blocks.append((device_id, output_dir, results, None))
+
+    print(_format_generate_specs_report(device_blocks))
+    return 1 if had_fail else 0
+
+
+# =====================================================================
 # Argument parser
 # =====================================================================
 
@@ -1299,6 +1489,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cascade-delete the runtime_instance if present (visible report).",
     )
 
+    # --- generate-specs (BL-032 AP-b5) ---
+    gen_p = subparsers.add_parser(
+        "generate-specs",
+        help="Generate Agent Spec YAMLs from Registry (BL-032 AP-b5)",
+    )
+    gen_scope = gen_p.add_mutually_exclusive_group(required=True)
+    gen_scope.add_argument(
+        "--device",
+        help="Single device id (e.g. 'local2')",
+    )
+    gen_scope.add_argument(
+        "--all",
+        action="store_true",
+        help=(
+            "All devices in the default agent-specs map; devices without a "
+            "configured output path are reported as skipped, not failures."
+        ),
+    )
+    gen_p.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help=(
+            "Override default output directory (only meaningful with --device). "
+            "Default per device is taken from _DEVICE_DEFAULT_AGENT_SPECS_DIRS."
+        ),
+    )
+    gen_p.add_argument(
+        "--script-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Override default script directory for exec_template.script_name "
+            "lookup (only meaningful with --device). Default per device is "
+            "taken from _DEVICE_DEFAULT_SCRIPT_DIRS."
+        ),
+    )
+
     return parser
 
 
@@ -1324,6 +1552,7 @@ def main(argv: list[str] | None = None) -> int:
         "add-profile": cmd_add_profile,
         "update-profile": cmd_update_profile,
         "delete-profile": cmd_delete_profile,
+        "generate-specs": cmd_generate_specs,
     }
 
     handler = dispatch.get(args.command)

@@ -362,7 +362,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - **Caching & invalidation:** On-every-request reads would add HTTP latency to `/resolve`. Cache-invalidation strategy needed.
   - **Multi-device:** How does this scale when ProArt becomes its own agent in Phase 4.1.3?
   - **Security:** Registry-read endpoint requires auth/network scoping. What policy?
-- **Solves/Subsumes:** The abandoned "Option B — remove `aliases` field from YAML" (redundancy from pre-Registry era) becomes moot if files go away entirely.
+- **Solves/Subsumes:** The `aliases` field in generated YAMLs is already degraded in AP-b5 from arbitrary legacy IDs (`vllm-qwen32b-fp4`) to `[profile_alias]`. Full removal of the field would be a natural simplification within this BL-043 research if Option D proceeds — otherwise it becomes a small follow-up cleanup once Agent compatibility is confirmed.
 - **Blocker Check:** Solving offline/resilience and topology-reversal are non-trivial and likely require their own mini-spikes inside this research.
 - **Dependencies:** Hard dependency on BL-032 completion (Registry-as-truth). Soft dependency on BL-036 (Multi-device — the cost/benefit shifts when multiple devices exist).
 - **Out of Scope for this item:** Any implementation. This is RESEARCH to decide whether and how.

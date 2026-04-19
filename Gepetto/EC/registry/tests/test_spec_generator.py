@@ -1,7 +1,8 @@
 # ---
 # Header_Standard: "V1.4"
 # Title: "S0 Spec Generator Tests"
-# DocType: "Test"
+# DocType: "Code"
+# CodeType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.Registry"
 # FilePath: "Gepetto/EC/registry/tests/test_spec_generator.py"
@@ -10,54 +11,51 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Unit tests for spec generator: YAML round-trip, verify, edge cases."
-# DocID: "c3d4e5f6a7b8901234567890123cdef3"
+# Summary: "Unit tests for spec_generator (BL-032 AP-b5): schema v2, device-scoped, aliases normalized to [profile_alias], script_name via filesystem scan."
+# DocID: "e5f6a7b8c9d012345678901234efab05"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
 # DependsOn: ["pip:pytest@8.0.0", "pip:pyyaml@6.0"]
 # ---
 """
-Unit tests for S0 Spec Generator.
+Unit tests for spec_generator (BL-032 AP-b5).
 
-Categories:
-  1. Single spec generation (~10)
-  2. Batch generation (~8)
-  3. Verify / round-trip (~10)
-  4. Edge cases (~5)
+Covers:
+  A. Pure assembly (_derive_filename, _scan_script_names, _build_spec_dict,
+     generate_spec_for_instance)
+  B. File-writing end-to-end (generate_specs_for_device)
+  C. Agent-contract preservation: semantic diff between generator output
+     and the pre-BL-032 baseline YAML (ChatGPT Zusatzregel 2)
 """
+from __future__ import annotations
+
 import json
-import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 import yaml
 
-pytest.skip(
-    "BL-032 AP-b5: spec_generator.py still uses legacy Model/RuntimeInstance. "
-    "Tests will be re-written to schema v2 in AP-b5.",
-    allow_module_level=True,
-)
-
-from Gepetto.EC.registry.models import Model, RuntimeInstance
+from Gepetto.EC.registry.models import Device, Profile, RuntimeInstance
 from Gepetto.EC.registry.spec_generator import (
     SpecResult,
-    VerifyResult,
     _build_spec_dict,
     _derive_filename,
-    generate_spec,
-    generate_specs,
-    verify_specs,
+    _scan_script_names,
+    generate_spec_for_instance,
+    generate_specs_for_device,
 )
 from Gepetto.EC.registry.store import RegistryStore
 
 
 # =====================================================================
-# Fixtures
+# Fixtures & helpers
 # =====================================================================
+
 
 @pytest.fixture
 def db_path(tmp_path):
-    return tmp_path / "test_spec.db"
+    return tmp_path / "test_spec_generator.db"
 
 
 @pytest.fixture
@@ -67,500 +65,565 @@ def store(db_path):
     s.close()
 
 
-def _make_model(model_id="nvidia/Qwen3-32B-FP4", display="Qwen3-32B-FP4"):
-    from datetime import datetime, timezone
-    return Model(
-        model_id=model_id,
-        display_name=display,
-        registered_at=datetime.now(timezone.utc).isoformat(),
-        model_family="Qwen3",
-        parameter_count="32B",
-        quantization="FP4",
-    )
+@pytest.fixture
+def output_dir(tmp_path):
+    return tmp_path / "out_specs"
 
 
-def _make_agent_spec(
-    aliases=None,
-    script_name_in_spec=False,
-) -> str:
-    """Build a representative agent_spec JSON.
+@pytest.fixture
+def script_dir(tmp_path):
+    """Empty profiles directory (parent name MUST be 'profiles')."""
+    d = tmp_path / "profiles"
+    d.mkdir()
+    return d
 
-    Note: script_name is NOT stored in agent_spec (lives on instance row).
-    The flag script_name_in_spec is for testing edge cases.
-    """
-    spec = {
-        "schema_version": "1.1",
-        "aliases": aliases or ["vllm-qwen32b-fp4"],
-        "defaults": {
-            "kv_cache_budget": 0.85,
-            "max_context": 32768,
-            "kv_cache_dtype": "fp8",
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+# Minimal agent_spec that exercises all optional sections.
+_CANONICAL_AGENT_SPEC = {
+    "schema_version": "1.1",
+    # Legacy aliases intentionally included to prove they are OVERRIDDEN
+    # (not merged) by the generator's normalization.
+    "aliases": ["vllm-qwen32b-fp4", "old-legacy-id"],
+    "defaults": {
+        "kv_cache_budget": 0.85,
+        "max_context": 32768,
+        "kv_cache_dtype": "fp8",
+    },
+    "overridables": ["kv_cache_budget", "max_context", "kv_cache_dtype"],
+    "constraints": {
+        "max_context": {
+            "type": "values",
+            "allowed": [2048, 8192, 32768],
         },
-        "overridables": ["kv_cache_budget", "max_context", "kv_cache_dtype"],
-        "constraints": {
-            "kv_cache_budget": {
-                "type": "numeric",
-                "base_range": {"min": 0.50, "max": 0.95},
-                "step": 0.05,
-            },
-        },
-        "exec_template": {
-            "argv": ["{kv_cache_budget}", "{max_context}", "{kv_cache_dtype}"],
-            "env": {"HF_TOKEN": "${HF_TOKEN}"},
-        },
-        "expansion": {
-            "vllm": {"gpu_memory_utilization": "{kv_cache_budget}"},
-        },
-        "metadata": {
-            "vram_estimate": "~84 GB",
-            "role": "Worker Heavy",
-            "health_timeout": 120,
-            "tested": "2026-02-05",
-        },
-    }
-    if script_name_in_spec:
-        spec["exec_template"]["script_name"] = "should_be_ignored.sh"
-    return json.dumps(spec)
+    },
+    "exec_template": {
+        "argv": ["{kv_cache_budget}", "{max_context}", "{kv_cache_dtype}"],
+        "env": {"HF_TOKEN": "${HF_TOKEN}"},
+    },
+    "expansion": {
+        "vllm": {"gpu_memory_utilization": "{kv_cache_budget}"},
+    },
+    "metadata": {
+        "vram_estimate": "~84 GB",
+        "role": "Worker Heavy",
+    },
+}
 
 
-def _make_instance(
-    profile_id="vllm_qwen32b",
-    model_id="nvidia/Qwen3-32B-FP4",
-    runtime="vllm",
-    with_spec=True,
-):
-    from datetime import datetime, timezone
-    now = datetime.now(timezone.utc).isoformat()
-    return RuntimeInstance(
-        runtime_profile_id=profile_id,
-        model_id=model_id,
-        runtime=runtime,
-        device="spark",
-        last_updated=now,
-        registered_at=now,
-        container_image="nvcr.io/nvidia/vllm:26.02-py3",
-        container_name="vllm_qwen32b",
-        runtime_version="26.02",
-        endpoint="http://127.0.0.1:8001",
-        health_url="http://127.0.0.1:8001/v1/models",
-        port=8001,
-        start_script="vllm_qwen32b_start.sh",
-        agent_spec=_make_agent_spec() if with_spec else None,
-    )
-
-
-def _seed_store(store):
-    """Seed with 1 model + 2 instances (1 with spec, 1 without)."""
-    store.add_model(_make_model())
-    store.add_instance(_make_instance(with_spec=True))
-    store.add_instance(_make_instance(
-        profile_id="ollama-qwen2.5:32b",
-        model_id="nvidia/Qwen3-32B-FP4",
-        runtime="ollama",
-        with_spec=False,
+def _seed_device(store: RegistryStore, device_id: str = "local2") -> None:
+    store.add_device(Device(
+        device_id=device_id,
+        display_name="DGX Spark",
+        host="192.168.50.151",
+        port=8000,
+        type="remote",
+        registered_at=_now(),
     ))
 
 
+def _seed_profile_with_spec(
+    store: RegistryStore,
+    *,
+    profile_alias: str = "local2.vllm.qwen332b",
+    device_id: str = "local2",
+    model_alias: str = "qwen332b",
+    model_handle: str = "nvidia/Qwen3-32B-NVFP4",
+    runtime: str = "vllm",
+    container_image: str = "nvcr.io/nvidia/vllm:26.03.post1-py3",
+    port: int = 8001,
+    runtime_version: str = "26.03.post1",
+    agent_spec: dict | None = None,
+) -> int:
+    pid = store.add_profile(Profile(
+        profile_id=0,
+        profile_alias=profile_alias,
+        device_id=device_id,
+        model_alias=model_alias,
+        model_handle=model_handle,
+        runtime=runtime,
+        container_image=container_image,
+        port=port,
+        registered_at=_now(),
+    ))
+    spec_json = (
+        json.dumps(agent_spec if agent_spec is not None else _CANONICAL_AGENT_SPEC)
+    )
+    store.add_instance(RuntimeInstance(
+        profile_id=pid,
+        last_updated=_now(),
+        registered_at=_now(),
+        runtime_version=runtime_version,
+        agent_spec=spec_json,
+    ))
+    return pid
+
+
+def _seed_profile_no_spec(
+    store: RegistryStore,
+    *,
+    profile_alias: str = "local2.ollama.qwen2532b",
+    model_alias: str = "qwen2532b",
+    model_handle: str = "qwen2.5:32b",
+    runtime: str = "ollama",
+) -> int:
+    """Ollama-style: profile with instance but agent_spec=NULL."""
+    pid = store.add_profile(Profile(
+        profile_id=0,
+        profile_alias=profile_alias,
+        device_id="local2",
+        model_alias=model_alias,
+        model_handle=model_handle,
+        runtime=runtime,
+        port=11434,
+        registered_at=_now(),
+    ))
+    store.add_instance(RuntimeInstance(
+        profile_id=pid,
+        last_updated=_now(),
+        registered_at=_now(),
+        agent_spec=None,
+    ))
+    return pid
+
+
+def _write_start_script(
+    script_dir: Path,
+    filename: str,
+    *,
+    profile_alias: str,
+    device_id: str,
+    model_alias: str,
+    model_handle: str,
+    runtime: str,
+    container_image: str,
+    port: int,
+) -> Path:
+    """Write a minimal but sync-parser-valid start-script."""
+    content = (
+        "#!/bin/bash\n"
+        "# ┌─ GEPETTO PROFILE METADATA ─\n"
+        f"# profile_alias: {profile_alias}\n"
+        f"# device_id: {device_id}\n"
+        f"# model_alias: {model_alias}\n"
+        f"# model_handle: {model_handle}\n"
+        f"# runtime: {runtime}\n"
+        f"# container_image: {container_image}\n"
+        f"# port: {port}\n"
+        "# └──\n"
+        "\n"
+        f'MODEL="{model_handle}"\n'
+        f"PORT={port}\n"
+    )
+    path = script_dir / filename
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
 # =====================================================================
-# 1. Single spec generation
+# A. Pure assembly
 # =====================================================================
-
-class TestBuildSpecDict:
-    """Tests for _build_spec_dict."""
-
-    def test_basic_structure(self):
-        inst = _make_instance()
-        spec = _build_spec_dict(inst)
-        assert spec["schema_version"] == "1.1"
-        assert spec["profile"]["id"] == "vllm_qwen32b"
-        assert spec["profile"]["model"] == "nvidia/Qwen3-32B-FP4"
-        assert spec["profile"]["runtime"] == "vllm"
-        assert spec["profile"]["image"] == "nvcr.io/nvidia/vllm:26.02-py3"
-        assert spec["profile"]["port"] == 8001
-
-    def test_aliases_from_spec(self):
-        inst = _make_instance()
-        spec = _build_spec_dict(inst)
-        assert spec["profile"]["aliases"] == ["vllm-qwen32b-fp4"]
-
-    def test_exec_template_script_name_from_instance(self):
-        """script_name comes from instance.start_script, not agent_spec."""
-        inst = _make_instance()
-        spec = _build_spec_dict(inst)
-        assert spec["exec_template"]["script_name"] == "vllm_qwen32b_start.sh"
-        assert spec["exec_template"]["argv"] == [
-            "{kv_cache_budget}", "{max_context}", "{kv_cache_dtype}"
-        ]
-
-    def test_defaults_included(self):
-        inst = _make_instance()
-        spec = _build_spec_dict(inst)
-        assert spec["defaults"]["kv_cache_budget"] == 0.85
-        assert spec["defaults"]["max_context"] == 32768
-
-    def test_constraints_included(self):
-        inst = _make_instance()
-        spec = _build_spec_dict(inst)
-        assert "kv_cache_budget" in spec["constraints"]
-        assert spec["constraints"]["kv_cache_budget"]["type"] == "numeric"
-
-    def test_expansion_included(self):
-        inst = _make_instance()
-        spec = _build_spec_dict(inst)
-        assert "vllm" in spec["expansion"]
-
-    def test_metadata_included(self):
-        inst = _make_instance()
-        spec = _build_spec_dict(inst)
-        assert spec["metadata"]["vram_estimate"] == "~84 GB"
-
-    def test_runtime_version_in_profile(self):
-        inst = _make_instance()
-        spec = _build_spec_dict(inst)
-        assert spec["profile"]["runtime_version"] == "26.02"
-
-    def test_no_agent_spec_raises(self):
-        inst = _make_instance(with_spec=False)
-        with pytest.raises(ValueError, match="no agent_spec"):
-            _build_spec_dict(inst)
-
-    def test_overridables_included(self):
-        inst = _make_instance()
-        spec = _build_spec_dict(inst)
-        assert spec["overridables"] == [
-            "kv_cache_budget", "max_context", "kv_cache_dtype"
-        ]
-
-
-class TestGenerateSpec:
-    """Tests for generate_spec (single instance)."""
-
-    def test_returns_filename_and_content(self):
-        inst = _make_instance()
-        filename, content = generate_spec(inst)
-        assert filename == "vllm_qwen32b.yaml"
-        assert "schema_version" in content
-
-    def test_yaml_is_parseable(self):
-        inst = _make_instance()
-        _, content = generate_spec(inst)
-        data = yaml.safe_load(content)
-        assert data["profile"]["id"] == "vllm_qwen32b"
-
-    def test_header_comment(self):
-        inst = _make_instance()
-        _, content = generate_spec(inst)
-        assert content.startswith("# Profile Spec: vllm_qwen32b")
-        assert "Generated from S0 Registry" in content
-
-    def test_roundtrip_yaml_structure(self):
-        """Generated YAML, when parsed, contains all spec sections."""
-        inst = _make_instance()
-        _, content = generate_spec(inst)
-        data = yaml.safe_load(content)
-        assert "profile" in data
-        assert "defaults" in data
-        assert "overridables" in data
-        assert "constraints" in data
-        assert "exec_template" in data
-        assert "expansion" in data
-        assert "metadata" in data
 
 
 class TestDeriveFilename:
-    """Tests for _derive_filename."""
 
-    def test_hyphen_profile(self):
-        assert _derive_filename("vllm-qwen32b-fp4") == "vllm-qwen32b-fp4.yaml"
+    def test_three_segment_alias(self):
+        assert _derive_filename("local2.vllm.qwen332b") == "local2.vllm.qwen332b.yaml"
 
-    def test_underscore_profile(self):
-        assert _derive_filename("vllm_qwen32b") == "vllm_qwen32b.yaml"
+    def test_four_segment_alias(self):
+        assert _derive_filename("local2.vllm.qwen38b.fp8") == "local2.vllm.qwen38b.fp8.yaml"
 
-    def test_trt_profile(self):
-        assert _derive_filename("trt-llama70b-fp4") == "trt-llama70b-fp4.yaml"
+
+class TestScanScriptNames:
+
+    def test_scans_start_scripts_only(self, script_dir):
+        _write_start_script(
+            script_dir, "vllm_qwen32b_start.sh",
+            profile_alias="local2.vllm.qwen332b",
+            device_id="local2", model_alias="qwen332b",
+            model_handle="nvidia/Qwen3-32B-NVFP4",
+            runtime="vllm",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8001,
+        )
+        (script_dir / "vllm_stop.sh").write_text("#!/bin/bash\necho stop\n")
+        (script_dir / "install_profiles.sh").write_text("#!/bin/bash\necho install\n")
+
+        result = _scan_script_names(script_dir)
+        assert result == {"local2.vllm.qwen332b": "vllm_qwen32b_start.sh"}
+
+    def test_multiple_scripts(self, script_dir):
+        _write_start_script(
+            script_dir, "vllm_qwen32b_start.sh",
+            profile_alias="local2.vllm.qwen332b",
+            device_id="local2", model_alias="qwen332b",
+            model_handle="nvidia/Qwen3-32B-NVFP4",
+            runtime="vllm",
+            container_image="img:v1",
+            port=8001,
+        )
+        _write_start_script(
+            script_dir, "trt_qwen32b_start.sh",
+            profile_alias="local2.trt.qwen332b",
+            device_id="local2", model_alias="qwen332b",
+            model_handle="nvidia/Qwen3-32B-NVFP4",
+            runtime="trt",
+            container_image="trt:v1",
+            port=8002,
+        )
+        result = _scan_script_names(script_dir)
+        assert result == {
+            "local2.vllm.qwen332b": "vllm_qwen32b_start.sh",
+            "local2.trt.qwen332b":  "trt_qwen32b_start.sh",
+        }
+
+    def test_malformed_script_silently_skipped(self, script_dir):
+        """Scripts with parse errors are sync-profiles' concern, not ours."""
+        (script_dir / "broken_start.sh").write_text(
+            "#!/bin/bash\n# ┌─ GEPETTO PROFILE METADATA ─\n# bad: [\n# └──\nMODEL=\"x\"\nPORT=8001\n",
+            encoding="utf-8",
+        )
+        assert _scan_script_names(script_dir) == {}
+
+
+class TestBuildSpecDict:
+
+    def test_profile_section_from_instance_columns(self, store):
+        _seed_device(store)
+        _seed_profile_with_spec(store)
+        inst = store.get_instance_with_profile("local2.vllm.qwen332b")
+        assert inst is not None
+
+        spec = _build_spec_dict(inst, script_name="vllm_qwen32b_start.sh")
+
+        assert spec["profile"]["id"] == "local2.vllm.qwen332b"
+        assert spec["profile"]["runtime"] == "vllm"
+        assert spec["profile"]["runtime_version"] == "26.03.post1"
+        assert spec["profile"]["model"] == "nvidia/Qwen3-32B-NVFP4"
+        assert spec["profile"]["image"] == "nvcr.io/nvidia/vllm:26.03.post1-py3"
+        assert spec["profile"]["port"] == 8001
+
+    def test_aliases_normalized_drops_legacy(self, store):
+        """Legacy aliases in agent_spec MUST NOT leak into output.
+
+        This is the core AP-b5 contract: aliases -> [profile_alias] only.
+        """
+        _seed_device(store)
+        _seed_profile_with_spec(store)   # Canonical spec carries legacy IDs
+        inst = store.get_instance_with_profile("local2.vllm.qwen332b")
+
+        spec = _build_spec_dict(inst, script_name=None)
+
+        assert spec["profile"]["aliases"] == ["local2.vllm.qwen332b"]
+        # Defensive: the legacy values from _CANONICAL_AGENT_SPEC must be absent.
+        assert "vllm-qwen32b-fp4" not in spec["profile"]["aliases"]
+        assert "old-legacy-id" not in spec["profile"]["aliases"]
+
+    def test_exec_template_merges_script_name(self, store):
+        _seed_device(store)
+        _seed_profile_with_spec(store)
+        inst = store.get_instance_with_profile("local2.vllm.qwen332b")
+
+        spec = _build_spec_dict(inst, script_name="vllm_qwen32b_start.sh")
+
+        assert spec["exec_template"]["argv"] == [
+            "{kv_cache_budget}", "{max_context}", "{kv_cache_dtype}",
+        ]
+        assert spec["exec_template"]["env"] == {"HF_TOKEN": "${HF_TOKEN}"}
+        assert spec["exec_template"]["script_name"] == "vllm_qwen32b_start.sh"
+
+    def test_exec_template_without_script_name(self, store):
+        """script_name=None omits the field (test-only scenario)."""
+        _seed_device(store)
+        _seed_profile_with_spec(store)
+        inst = store.get_instance_with_profile("local2.vllm.qwen332b")
+
+        spec = _build_spec_dict(inst, script_name=None)
+
+        assert "script_name" not in spec["exec_template"]
+        assert "argv" in spec["exec_template"]
+
+    def test_passthrough_sections(self, store):
+        """defaults / overridables / constraints / expansion / metadata."""
+        _seed_device(store)
+        _seed_profile_with_spec(store)
+        inst = store.get_instance_with_profile("local2.vllm.qwen332b")
+
+        spec = _build_spec_dict(inst, script_name="x_start.sh")
+
+        assert spec["schema_version"] == "1.1"
+        assert spec["defaults"]["kv_cache_budget"] == 0.85
+        assert spec["overridables"] == [
+            "kv_cache_budget", "max_context", "kv_cache_dtype",
+        ]
+        assert spec["constraints"]["max_context"]["allowed"] == [2048, 8192, 32768]
+        assert spec["expansion"]["vllm"]["gpu_memory_utilization"] == "{kv_cache_budget}"
+        assert spec["metadata"]["role"] == "Worker Heavy"
+
+    def test_raises_when_agent_spec_missing(self, store):
+        _seed_device(store)
+        _seed_profile_no_spec(store)
+        inst = store.get_instance_with_profile("local2.ollama.qwen2532b")
+        with pytest.raises(ValueError, match="no agent_spec"):
+            _build_spec_dict(inst, script_name=None)
+
+
+class TestGenerateSpecForInstance:
+
+    def test_returns_filename_and_valid_yaml_content(self, store):
+        _seed_device(store)
+        _seed_profile_with_spec(store)
+        inst = store.get_instance_with_profile("local2.vllm.qwen332b")
+
+        filename, content = generate_spec_for_instance(
+            inst, script_name="vllm_qwen32b_start.sh",
+        )
+
+        assert filename == "local2.vllm.qwen332b.yaml"
+        assert content.startswith("# Profile Spec: local2.vllm.qwen332b")
+
+        # Parse the YAML body (strip header comments).
+        parsed = yaml.safe_load(content)
+        assert parsed["profile"]["id"] == "local2.vllm.qwen332b"
+        assert parsed["exec_template"]["script_name"] == "vllm_qwen32b_start.sh"
 
 
 # =====================================================================
-# 2. Batch generation
+# B. End-to-end: generate_specs_for_device
 # =====================================================================
 
-class TestGenerateSpecs:
-    """Tests for generate_specs (batch)."""
 
-    def test_generates_only_instances_with_spec(self, store, tmp_path):
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        results = generate_specs(store, out_dir)
-        # Only vllm_qwen32b has a spec; ollama does not
-        assert len(results) == 1
-        assert results[0].success
-        assert results[0].filename == "vllm_qwen32b.yaml"
-        assert (out_dir / "vllm_qwen32b.yaml").exists()
+class TestGenerateSpecsForDevice:
 
-    def test_creates_output_dir(self, store, tmp_path):
-        _seed_store(store)
-        out_dir = tmp_path / "new" / "nested" / "dir"
-        results = generate_specs(store, out_dir)
-        assert out_dir.exists()
-        assert len(results) == 1
+    def test_writes_one_yaml_per_instance(self, store, output_dir, script_dir):
+        _seed_device(store)
+        _seed_profile_with_spec(
+            store,
+            profile_alias="local2.vllm.qwen332b",
+            model_alias="qwen332b",
+        )
+        _seed_profile_with_spec(
+            store,
+            profile_alias="local2.vllm.qwen314b",
+            model_alias="qwen314b",
+            model_handle="Qwen/Qwen3-14B",
+            port=8002,
+        )
+        _write_start_script(
+            script_dir, "vllm_qwen32b_start.sh",
+            profile_alias="local2.vllm.qwen332b",
+            device_id="local2", model_alias="qwen332b",
+            model_handle="nvidia/Qwen3-32B-NVFP4",
+            runtime="vllm",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8001,
+        )
+        _write_start_script(
+            script_dir, "vllm_qwen14b_start.sh",
+            profile_alias="local2.vllm.qwen314b",
+            device_id="local2", model_alias="qwen314b",
+            model_handle="Qwen/Qwen3-14B",
+            runtime="vllm",
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8002,
+        )
 
-    def test_overwrite_true(self, store, tmp_path):
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        generate_specs(store, out_dir)
-        # Overwrite should succeed
-        results = generate_specs(store, out_dir, overwrite=True)
-        assert results[0].success
+        results = generate_specs_for_device(
+            store, "local2", output_dir, script_dir=script_dir,
+        )
 
-    def test_overwrite_false_blocks(self, store, tmp_path):
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        generate_specs(store, out_dir)
-        results = generate_specs(store, out_dir, overwrite=False)
-        assert not results[0].success
-        assert "overwrite" in results[0].error.lower()
-
-    def test_empty_db_returns_empty(self, store, tmp_path):
-        out_dir = tmp_path / "specs"
-        results = generate_specs(store, out_dir)
-        assert len(results) == 0
-
-    def test_multiple_instances_with_spec(self, store, tmp_path):
-        model = _make_model()
-        store.add_model(model)
-        store.add_instance(_make_instance(profile_id="vllm_qwen32b"))
-        store.add_instance(_make_instance(
-            profile_id="trt_qwen32b",
-            runtime="tensorrt",
-        ))
-        out_dir = tmp_path / "specs"
-        results = generate_specs(store, out_dir)
         assert len(results) == 2
         assert all(r.success for r in results)
+        assert {r.filename for r in results} == {
+            "local2.vllm.qwen332b.yaml",
+            "local2.vllm.qwen314b.yaml",
+        }
 
-    def test_generated_files_are_valid_yaml(self, store, tmp_path):
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        generate_specs(store, out_dir)
-        for f in out_dir.glob("*.yaml"):
-            data = yaml.safe_load(f.read_text(encoding="utf-8"))
-            assert "profile" in data
+        # Files actually written.
+        assert (output_dir / "local2.vllm.qwen332b.yaml").exists()
+        assert (output_dir / "local2.vllm.qwen314b.yaml").exists()
 
-    def test_result_includes_profile_id(self, store, tmp_path):
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        results = generate_specs(store, out_dir)
-        assert results[0].runtime_profile_id == "vllm_qwen32b"
+        # Content sanity: script_name wired through.
+        qwen32b_parsed = yaml.safe_load(
+            (output_dir / "local2.vllm.qwen332b.yaml").read_text()
+        )
+        assert qwen32b_parsed["exec_template"]["script_name"] == "vllm_qwen32b_start.sh"
 
+    def test_skips_profiles_without_agent_spec(self, store, output_dir, script_dir):
+        """Ollama profiles (agent_spec=NULL) produce no YAML file."""
+        _seed_device(store)
+        _seed_profile_with_spec(store)           # Heavy
+        _seed_profile_no_spec(store)             # Ollama
 
-# =====================================================================
-# 3. Verify / round-trip
-# =====================================================================
+        results = generate_specs_for_device(
+            store, "local2", output_dir, script_dir=script_dir,
+        )
 
-class TestVerifySpecs:
-    """Tests for verify_specs."""
-
-    def test_verify_match_roundtrip(self, store, tmp_path):
-        """Generate, then verify against self — should match."""
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        generate_specs(store, out_dir)
-        results = verify_specs(store, out_dir)
         assert len(results) == 1
-        assert results[0].match
-        assert results[0].differences == []
+        assert results[0].profile_alias == "local2.vllm.qwen332b"
+        assert not (output_dir / "local2.ollama.qwen2532b.yaml").exists()
 
-    def test_verify_detects_missing_reference(self, store, tmp_path):
-        _seed_store(store)
-        empty_dir = tmp_path / "empty"
-        empty_dir.mkdir()
-        results = verify_specs(store, empty_dir)
-        assert len(results) == 1
-        assert not results[0].match
-        assert "No reference spec found" in results[0].differences[0]
+    def test_empty_device_produces_no_files(self, store, output_dir, script_dir):
+        _seed_device(store)    # Device but no profiles
+        results = generate_specs_for_device(
+            store, "local2", output_dir, script_dir=script_dir,
+        )
+        assert results == []
+        # Output dir is created but empty.
+        assert output_dir.is_dir()
+        assert list(output_dir.glob("*.yaml")) == []
 
-    def test_verify_detects_content_difference(self, store, tmp_path):
-        """Modify a generated file, verify should detect difference."""
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        generate_specs(store, out_dir)
-        # Modify the generated file
-        spec_file = out_dir / "vllm_qwen32b.yaml"
-        data = yaml.safe_load(spec_file.read_text(encoding="utf-8"))
-        data["defaults"]["kv_cache_budget"] = 0.99  # Changed
-        spec_file.write_text(yaml.dump(data), encoding="utf-8")
-        results = verify_specs(store, out_dir)
-        assert not results[0].match
-        assert any("defaults" in d for d in results[0].differences)
+    def test_missing_script_dir_still_writes_but_without_script_name(
+        self, store, output_dir, tmp_path,
+    ):
+        """script_dir=None (or nonexistent) degrades gracefully."""
+        _seed_device(store)
+        _seed_profile_with_spec(store)
 
-    def test_verify_ignores_instances_without_spec(self, store, tmp_path):
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        generate_specs(store, out_dir)
-        results = verify_specs(store, out_dir)
-        # Only 1 instance has spec
-        assert len(results) == 1
+        results = generate_specs_for_device(
+            store, "local2", output_dir, script_dir=None,
+        )
+        assert len(results) == 1 and results[0].success
 
-    def test_verify_detects_profile_difference(self, store, tmp_path):
-        """Different profile.image should be detected at field level."""
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        generate_specs(store, out_dir)
-        spec_file = out_dir / "vllm_qwen32b.yaml"
-        data = yaml.safe_load(spec_file.read_text(encoding="utf-8"))
-        data["profile"]["image"] = "changed:image"
-        spec_file.write_text(yaml.dump(data), encoding="utf-8")
-        results = verify_specs(store, out_dir)
-        assert not results[0].match
-        assert any("profile.image" in d for d in results[0].differences)
+        parsed = yaml.safe_load(
+            (output_dir / "local2.vllm.qwen332b.yaml").read_text()
+        )
+        # argv/env are preserved; script_name is absent.
+        assert "argv" in parsed["exec_template"]
+        assert "script_name" not in parsed["exec_template"]
 
-    def test_verify_detects_constraints_difference(self, store, tmp_path):
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        generate_specs(store, out_dir)
-        spec_file = out_dir / "vllm_qwen32b.yaml"
-        data = yaml.safe_load(spec_file.read_text(encoding="utf-8"))
-        data["constraints"]["kv_cache_budget"]["step"] = 0.10  # Changed
-        spec_file.write_text(yaml.dump(data), encoding="utf-8")
-        results = verify_specs(store, out_dir)
-        assert not results[0].match
-
-    def test_verify_multiple_specs(self, store, tmp_path):
-        model = _make_model()
-        store.add_model(model)
-        store.add_instance(_make_instance(profile_id="vllm_qwen32b"))
-        store.add_instance(_make_instance(
-            profile_id="trt_qwen32b", runtime="tensorrt",
+    def test_device_scoping_ignores_other_devices(self, store, output_dir, script_dir):
+        """Profiles on other devices must not leak into this device's output."""
+        _seed_device(store, device_id="local2")
+        store.add_device(Device(
+            device_id="local1",
+            display_name="ProArt",
+            host="127.0.0.1",
+            port=9000,
+            type="local",
+            registered_at=_now(),
         ))
-        out_dir = tmp_path / "specs"
-        generate_specs(store, out_dir)
-        results = verify_specs(store, out_dir)
-        assert len(results) == 2
-        assert all(r.match for r in results)
+        _seed_profile_with_spec(
+            store, profile_alias="local2.vllm.qwen332b", model_alias="qwen332b",
+        )
+        _seed_profile_with_spec(
+            store,
+            profile_alias="local1.vllm.qwen38b",
+            device_id="local1",
+            model_alias="qwen38b",
+            model_handle="Qwen/Qwen3-8B",
+            port=9001,
+        )
 
-    def test_verify_schema_version_difference(self, store, tmp_path):
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        generate_specs(store, out_dir)
-        spec_file = out_dir / "vllm_qwen32b.yaml"
-        data = yaml.safe_load(spec_file.read_text(encoding="utf-8"))
-        data["schema_version"] = "2.0"
-        spec_file.write_text(yaml.dump(data), encoding="utf-8")
-        results = verify_specs(store, out_dir)
-        assert not results[0].match
+        results = generate_specs_for_device(
+            store, "local2", output_dir, script_dir=script_dir,
+        )
 
-    def test_verify_expansion_difference(self, store, tmp_path):
-        _seed_store(store)
-        out_dir = tmp_path / "specs"
-        generate_specs(store, out_dir)
-        spec_file = out_dir / "vllm_qwen32b.yaml"
-        data = yaml.safe_load(spec_file.read_text(encoding="utf-8"))
-        data["expansion"]["vllm"]["gpu_memory_utilization"] = "changed"
-        spec_file.write_text(yaml.dump(data), encoding="utf-8")
-        results = verify_specs(store, out_dir)
-        assert not results[0].match
+        aliases = {r.profile_alias for r in results}
+        assert aliases == {"local2.vllm.qwen332b"}
+        assert not (output_dir / "local1.vllm.qwen38b.yaml").exists()
 
 
 # =====================================================================
-# 4. Edge cases
+# C. Agent-contract preservation (ChatGPT Zusatzregel 2)
 # =====================================================================
 
-class TestSpecEdgeCases:
 
-    def test_no_container_image(self):
-        """Instance without container_image should omit it in profile."""
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
-        inst = RuntimeInstance(
-            runtime_profile_id="test_bare",
-            model_id="test/model",
-            runtime="vllm",
-            device="spark",
-            last_updated=now,
-            registered_at=now,
-            agent_spec=_make_agent_spec(),
-        )
-        spec = _build_spec_dict(inst)
-        assert "image" not in spec["profile"]
+class TestAgentContractPreservation:
+    """Semantic diff against the pre-BL-032 YAML baseline.
 
-    def test_no_port(self):
-        """Instance without port should omit it in profile."""
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
-        inst = RuntimeInstance(
-            runtime_profile_id="test_no_port",
-            model_id="test/model",
-            runtime="vllm",
-            device="spark",
-            last_updated=now,
-            registered_at=now,
-            agent_spec=_make_agent_spec(),
-        )
-        spec = _build_spec_dict(inst)
-        assert "port" not in spec["profile"]
+    Ensures the restructured generator still emits YAML that the Spark
+    Agent's spec_loader would accept. Expected differences (renamed id,
+    normalized aliases) are explicitly whitelisted; all other sections
+    must match the legacy baseline.
+    """
 
-    def test_no_start_script_no_script_name(self):
-        """No start_script → no script_name in exec_template."""
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
-        inst = RuntimeInstance(
-            runtime_profile_id="test_no_script",
-            model_id="test/model",
-            runtime="vllm",
-            device="spark",
-            last_updated=now,
-            registered_at=now,
-            agent_spec=_make_agent_spec(),
-        )
-        spec = _build_spec_dict(inst)
-        assert "script_name" not in spec["exec_template"]
-
-    def test_empty_aliases_not_included(self):
-        """Empty aliases list should not appear in profile."""
-        spec_json = json.dumps({
+    def test_semantic_diff_vs_legacy_baseline(self, store, output_dir, script_dir):
+        # The legacy baseline spec for vllm-qwen32b-fp4 (extracted from the
+        # repo's Spark/agent/specs/vllm-qwen32b-fp4.yaml committed before
+        # AP-b5). Only the sections we intend to preserve.
+        legacy = {
             "schema_version": "1.1",
-            "aliases": [],
-            "defaults": {"k": 1},
-            "overridables": [],
-            "constraints": {},
-            "exec_template": {"argv": []},
-            "expansion": {},
-            "metadata": {},
-        })
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
-        inst = RuntimeInstance(
-            runtime_profile_id="test_empty_aliases",
-            model_id="test/model",
-            runtime="vllm",
-            device="spark",
-            last_updated=now,
-            registered_at=now,
-            agent_spec=spec_json,
-        )
-        spec = _build_spec_dict(inst)
-        assert "aliases" not in spec["profile"]
+            "profile": {
+                "id": "vllm-qwen32b-fp4",                      # -> renamed
+                "aliases": ["vllm-qwen32b-fp4"],               # -> normalized
+                "runtime": "vllm",
+                "runtime_version": "26.03.post1",
+                "model": "nvidia/Qwen3-32B-NVFP4",
+                "image": "nvcr.io/nvidia/vllm:26.03.post1-py3",
+                "port": 8001,
+            },
+            "defaults": {
+                "kv_cache_budget": 0.85,
+                "max_context": 32768,
+                "kv_cache_dtype": "fp8",
+            },
+            "overridables": ["kv_cache_budget", "max_context", "kv_cache_dtype"],
+            "constraints": {
+                "max_context": {"type": "values", "allowed": [2048, 8192, 32768]},
+            },
+            "exec_template": {
+                "argv": ["{kv_cache_budget}", "{max_context}", "{kv_cache_dtype}"],
+                "env": {"HF_TOKEN": "${HF_TOKEN}"},
+                "script_name": "vllm_qwen32b_start.sh",
+            },
+            "expansion": {"vllm": {"gpu_memory_utilization": "{kv_cache_budget}"}},
+            "metadata": {"vram_estimate": "~84 GB", "role": "Worker Heavy"},
+        }
 
-    def test_minimal_agent_spec(self):
-        """Minimal agent_spec with just schema_version should work."""
-        spec_json = json.dumps({
-            "schema_version": "1.1",
-        })
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
-        inst = RuntimeInstance(
-            runtime_profile_id="test_minimal",
-            model_id="test/model",
+        _seed_device(store)
+        _seed_profile_with_spec(store)
+        _write_start_script(
+            script_dir, "vllm_qwen32b_start.sh",
+            profile_alias="local2.vllm.qwen332b",
+            device_id="local2", model_alias="qwen332b",
+            model_handle="nvidia/Qwen3-32B-NVFP4",
             runtime="vllm",
-            device="spark",
-            last_updated=now,
-            registered_at=now,
-            start_script="test_start.sh",
-            agent_spec=spec_json,
+            container_image="nvcr.io/nvidia/vllm:26.03.post1-py3",
+            port=8001,
         )
-        spec = _build_spec_dict(inst)
-        assert spec["schema_version"] == "1.1"
-        assert spec["profile"]["id"] == "test_minimal"
-        # Optional sections should be absent
-        assert "defaults" not in spec
-        assert "constraints" not in spec
+
+        generate_specs_for_device(store, "local2", output_dir, script_dir=script_dir)
+        generated = yaml.safe_load(
+            (output_dir / "local2.vllm.qwen332b.yaml").read_text()
+        )
+
+        # --- Expected differences (whitelisted) ---
+        assert generated["profile"]["id"] == "local2.vllm.qwen332b"
+        assert generated["profile"]["aliases"] == ["local2.vllm.qwen332b"]
+
+        # --- Everything else must match structurally ---
+        # profile: runtime + tech fields
+        for key in ("runtime", "runtime_version", "model", "image", "port"):
+            assert generated["profile"][key] == legacy["profile"][key], (
+                f"profile.{key} diverged from legacy baseline"
+            )
+
+        # Top-level sections
+        assert generated["schema_version"] == legacy["schema_version"]
+        assert generated["defaults"] == legacy["defaults"]
+        assert generated["overridables"] == legacy["overridables"]
+        assert generated["constraints"] == legacy["constraints"]
+        assert generated["exec_template"] == legacy["exec_template"]
+        assert generated["expansion"] == legacy["expansion"]
+        assert generated["metadata"] == legacy["metadata"]
+
+    def test_aliases_field_contains_only_profile_alias(
+        self, store, output_dir, script_dir,
+    ):
+        """Explicit lock: no legacy IDs may appear in the aliases list."""
+        _seed_device(store)
+        _seed_profile_with_spec(store)
+        generate_specs_for_device(store, "local2", output_dir, script_dir=script_dir)
+
+        parsed = yaml.safe_load(
+            (output_dir / "local2.vllm.qwen332b.yaml").read_text()
+        )
+        aliases = parsed["profile"]["aliases"]
+        assert aliases == ["local2.vllm.qwen332b"]
+        # Negative assertions against the known legacy IDs from the fixture.
+        assert "vllm-qwen32b-fp4" not in aliases
+        assert "old-legacy-id" not in aliases

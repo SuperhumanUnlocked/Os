@@ -11,45 +11,62 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Generate Agent Spec YAML files from Registry DB data."
+# Summary: "Generate Agent Spec YAML files from Registry DB (BL-032 AP-b5): device-scoped, schema-v2, aliases-normalized."
 # DocID: "a1b2c3d4e5f6789012345678901abcd1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
 # DependsOn: ["pip:pyyaml@6.0"]
 # ---
 """
-S0 Spec Generator — Registry → Agent Spec YAML.
+S0 Spec Generator (BL-032 AP-b5).
 
-Generates one YAML file per runtime_instance with agent_spec != NULL.
-Data assembly:
-  - profile.id, profile.model, profile.runtime, profile.image,
-    exec_template.script_name from INSTANCE COLUMNS (single source)
-  - defaults, constraints, overridables, expansion, metadata
-    from AGENT_SPEC JSON (single source)
+Generates one YAML file per profile with `runtime_instance.agent_spec != NULL`.
 
-The generated YAML is a derived artifact. Spark Agent reads it
-via spec_loader.py — no code changes on Spark side.
+Schema-v2 assembly:
+  - Identity + technical config    <- Profile (model_handle, container_image,
+                                     port, runtime, runtime_version)
+  - Runtime state                  <- RuntimeInstance
+  - Full spec (defaults, constraints,
+    exec_template.argv/env, expansion,
+    metadata, schema_version)      <- RuntimeInstance.agent_spec JSON
+  - exec_template.script_name      <- Filesystem scan (Option 4b,
+                                     "script-is-truth" principle)
+  - aliases                        <- Normalized to [profile_alias]
+                                     (BL-043 follow-up: field may be
+                                     removed entirely after Agent
+                                     compatibility is re-confirmed)
+
+The Spark Agent reads the emitted YAML via spec_loader.py unchanged -
+this module does not touch Agent-side code (per WP section 9 scope boundary).
+
+Filenames are derived from profile_alias directly:
+    local2.vllm.qwen332b  ->  local2.vllm.qwen332b.yaml
 
 Usage (standalone):
-    from Gepetto.EC.registry.spec_generator import generate_specs
-    results = generate_specs(store, output_dir)
+    from Gepetto.EC.registry.spec_generator import generate_specs_for_device
+    results = generate_specs_for_device(store, "local2", output_dir, script_dir)
 
 Usage (via admin CLI):
-    python -m Gepetto.EC.registry.admin generate-specs --output D:\\Lab\\Spark\\agent\\specs\\
+    python -m Gepetto.EC.registry.admin generate-specs --device local2
+    python -m Gepetto.EC.registry.admin generate-specs --all
+    python -m Gepetto.EC.registry.admin generate-specs --device local2 --output <path>
 """
 from __future__ import annotations
 
-import json
 import logging
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
 import yaml
 
-from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.registry.models import InstanceWithProfile
 from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.sync_parser import (
+    SyncError,
+    is_profile_script,
+    parse_profile_script,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,100 +75,140 @@ logger = logging.getLogger(__name__)
 # Result types
 # =====================================================================
 
-@dataclass
-class SpecResult:
-    """Result of generating a single spec file."""
 
-    runtime_profile_id: str
+@dataclass(frozen=True)
+class SpecResult:
+    """Result of generating a single spec file.
+
+    On success: `filename` is set, `error` is None.
+    On failure: `error` carries the reason; `filename` may still be set
+    if the failure was post-filename-derivation (e.g., write error).
+    """
+
+    profile_alias: str
     filename: str
     success: bool
     error: Optional[str] = None
 
 
-@dataclass
-class VerifyResult:
-    """Result of verifying a generated spec against an existing file."""
-
-    runtime_profile_id: str
-    filename: str
-    match: bool
-    differences: list[str]
-
-
 # =====================================================================
-# YAML generation
+# Public API
 # =====================================================================
 
-def _build_spec_dict(instance: RuntimeInstance) -> dict[str, Any]:
-    """Build a spec dictionary from a RuntimeInstance.
 
-    Assembles the YAML structure from:
-      - Instance columns: profile.id, model, runtime, image, port, script_name
-      - agent_spec JSON: schema_version, aliases, defaults, overridables,
-        constraints, exec_template, expansion, metadata
+def _derive_filename(profile_alias: str) -> str:
+    """Derive the YAML filename from profile_alias.
+
+    After BL-032: filename stem == profile_alias (no more PK vs filename
+    mismatch, no more alias fallback needed in the Agent).
     """
-    spec_data = instance.agent_spec_dict
+    return f"{profile_alias}.yaml"
+
+
+def _scan_script_names(script_dir: Path) -> dict[str, str]:
+    """Scan script_dir and return {profile_alias: script_filename}.
+
+    Uses sync_parser to reliably extract the profile_alias from each
+    start-script's metadata block (same contract as AP-b3 sync-profiles).
+    Scripts without a block or with a parse error are silently skipped -
+    they are generator-input, not generator-output.
+
+    Option 4b rationale: "script-is-truth". The YAML's
+    exec_template.script_name is always in sync with the actual filename
+    on disk, because we derive it from the filesystem at generation time
+    rather than caching it in the DB.
+    """
+    result: dict[str, str] = {}
+    for path in sorted(script_dir.glob("*.sh")):
+        if not is_profile_script(path):
+            continue
+        try:
+            meta = parse_profile_script(path)
+        except SyncError:
+            # Malformed scripts are the province of sync-profiles, not us.
+            continue
+        if meta is None:
+            continue
+        result[meta.profile_alias] = path.name
+    return result
+
+
+def _build_spec_dict(
+    inst: InstanceWithProfile,
+    script_name: Optional[str],
+) -> dict[str, Any]:
+    """Build the YAML-bound spec dict for one instance.
+
+    Assembly sources (by section):
+      profile.*               <- InstanceWithProfile columns (identity + tech)
+      profile.aliases         <- Normalized: [profile_alias] only
+      schema_version          <- agent_spec.schema_version
+      defaults                <- agent_spec.defaults
+      overridables            <- agent_spec.overridables
+      constraints             <- agent_spec.constraints
+      exec_template.argv+env  <- agent_spec.exec_template
+      exec_template.script_name <- filesystem scan (None if not found)
+      expansion               <- agent_spec.expansion
+      metadata                <- agent_spec.metadata
+
+    Raises ValueError if agent_spec is absent - the caller is expected
+    to filter these out beforehand.
+    """
+    spec_data = inst.agent_spec_dict
     if spec_data is None:
         raise ValueError(
-            f"Instance '{instance.runtime_profile_id}' has no agent_spec"
+            f"Instance {inst.profile_alias!r} has no agent_spec"
         )
 
-    # Profile section: from instance columns + spec aliases
+    # --- profile section (from InstanceWithProfile columns) ---
     profile: dict[str, Any] = {
-        "id": instance.runtime_profile_id,
+        "id": inst.profile_alias,
+        # BL-032 AP-b5: aliases is normalized to [profile_alias].
+        # Legacy IDs like "vllm-qwen32b-fp4" are intentionally dropped.
+        # See BL-043 for the open question of whether the field should
+        # be removed entirely in a future cleanup.
+        "aliases": [inst.profile_alias],
+        "runtime": inst.runtime,
     }
-    if spec_data.get("aliases"):
-        profile["aliases"] = spec_data["aliases"]
-    profile["runtime"] = instance.runtime
-    if instance.runtime_version:
-        profile["runtime_version"] = instance.runtime_version
-    profile["model"] = instance.model_id
-    if instance.container_image:
-        profile["image"] = instance.container_image
-    if instance.port is not None:
-        profile["port"] = instance.port
+    if inst.runtime_version:
+        profile["runtime_version"] = inst.runtime_version
+    profile["model"] = inst.model_handle
+    if inst.container_image:
+        profile["image"] = inst.container_image
+    if inst.port is not None:
+        profile["port"] = inst.port
 
-    # exec_template: merge script_name from instance column with
-    # argv/env from agent_spec (script_name is single-sourced on instance)
+    # --- exec_template: merge agent_spec template with filesystem-derived
+    #     script_name (Option 4b) ---
     exec_tmpl = dict(spec_data.get("exec_template", {}))
-    if instance.start_script:
-        exec_tmpl["script_name"] = instance.start_script
+    if script_name is not None:
+        exec_tmpl["script_name"] = script_name
 
-    # Build the full spec
-    spec: dict[str, Any] = {}
-    spec["schema_version"] = spec_data.get("schema_version", "1.1")
-    spec["profile"] = profile
-
-    # Optional sections — only include if present
-    if spec_data.get("defaults"):
-        spec["defaults"] = spec_data["defaults"]
-
-    if spec_data.get("overridables"):
-        spec["overridables"] = spec_data["overridables"]
-
-    if spec_data.get("constraints"):
-        spec["constraints"] = spec_data["constraints"]
-
+    # --- assemble final spec (section order = agent-compatible layout) ---
+    spec: dict[str, Any] = {
+        "schema_version": spec_data.get("schema_version", "1.1"),
+        "profile": profile,
+    }
+    # Optional top-level sections: include only if present in agent_spec.
+    for key in ("defaults", "overridables", "constraints"):
+        if spec_data.get(key) is not None:
+            spec[key] = spec_data[key]
     if exec_tmpl:
         spec["exec_template"] = exec_tmpl
-
-    if spec_data.get("expansion"):
-        spec["expansion"] = spec_data["expansion"]
-
-    if spec_data.get("metadata"):
-        spec["metadata"] = spec_data["metadata"]
+    for key in ("expansion", "metadata"):
+        if spec_data.get(key) is not None:
+            spec[key] = spec_data[key]
 
     return spec
 
 
-def _spec_to_yaml(spec: dict[str, Any], runtime_profile_id: str) -> str:
-    """Render a spec dictionary to YAML string with header comment."""
-    # Header comment matching existing Spark spec format
+def _spec_to_yaml(spec: dict[str, Any], profile_alias: str) -> str:
+    """Render spec dict to YAML with a human-friendly header comment."""
     profile = spec.get("profile", {})
     header = (
-        f"# Profile Spec: {runtime_profile_id}\n"
+        f"# Profile Spec: {profile_alias}\n"
         f"# Schema Version: {spec.get('schema_version', '1.1')}\n"
-        f"# Generated from S0 Registry\n"
+        f"# Generated from S0 Registry (BL-032)\n"
         f"# Description: {profile.get('runtime', 'unknown')} runtime "
         f"for {profile.get('model', 'unknown')}\n"
         "\n"
@@ -166,253 +223,91 @@ def _spec_to_yaml(spec: dict[str, Any], runtime_profile_id: str) -> str:
     return header + body
 
 
-def _derive_filename(runtime_profile_id: str) -> str:
-    """Derive the YAML filename from runtime_profile_id.
+def generate_spec_for_instance(
+    inst: InstanceWithProfile,
+    script_name: Optional[str],
+) -> tuple[str, str]:
+    """Pure function: (filename, yaml_content) for one instance.
 
-    Convention: Registry PK used directly as filename, .yaml extension.
-    Examples:
-      vllm-qwen32b-fp4 → vllm-qwen32b-fp4.yaml
-      trt-llama70b-fp4 → trt-llama70b-fp4.yaml
-      ollama-qwen2.5:32b → ollama-qwen2.5:32b.yaml  (won't be generated, agent_spec=NULL)
-
-    After WP 3.4 harmonization, Registry PK = profile.id = filename stem.
-    The old dual-convention (underscores in specs, hyphens in runtimes.yaml)
-    is eliminated.
+    No filesystem writes. Caller is expected to have already filtered
+    out instances without agent_spec.
     """
-    return runtime_profile_id + ".yaml"
-
-
-# =====================================================================
-# Public API
-# =====================================================================
-
-def generate_spec(instance: RuntimeInstance) -> tuple[str, str]:
-    """Generate YAML content for a single instance.
-
-    Returns (filename, yaml_content).
-    Raises ValueError if instance has no agent_spec.
-    """
-    spec_dict = _build_spec_dict(instance)
-    filename = _derive_filename(instance.runtime_profile_id)
-    content = _spec_to_yaml(spec_dict, instance.runtime_profile_id)
+    spec_dict = _build_spec_dict(inst, script_name)
+    filename = _derive_filename(inst.profile_alias)
+    content = _spec_to_yaml(spec_dict, inst.profile_alias)
     return filename, content
 
 
-def generate_specs(
+def generate_specs_for_device(
     store: RegistryStore,
+    device_id: str,
     output_dir: Path,
-    *,
-    overwrite: bool = True,
+    script_dir: Optional[Path] = None,
 ) -> list[SpecResult]:
-    """Generate Agent Spec YAML files for all instances with agent_spec.
+    """Generate Agent Spec YAMLs for all Heavy profiles on one device.
+
+    Only profiles with a non-NULL `agent_spec` produce output. Ollama
+    profiles (agent_spec=NULL by design) are silently skipped.
 
     Args:
-        store: Registry store to read from
-        output_dir: Directory to write YAML files to
-        overwrite: If True, overwrite existing files (default True)
+        store:        Open RegistryStore
+        device_id:    Device to scope generation to
+        output_dir:   Target directory (created if missing)
+        script_dir:   Optional - if given, scanned for start-scripts to
+                      populate exec_template.script_name. When None,
+                      generated YAMLs omit script_name (will break Agent;
+                      only useful for tests that don't exercise Agent).
 
     Returns:
-        List of SpecResult for each instance processed
+        list[SpecResult] - one per emitted profile (or attempted emission).
     """
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    instances = store.list_instances()
+    # Filesystem-derived script-name map (Option 4b).
+    script_map: dict[str, str] = {}
+    if script_dir is not None and script_dir.is_dir():
+        script_map = _scan_script_names(script_dir)
+
+    instances = store.list_instances_with_profiles_for_device(device_id)
     results: list[SpecResult] = []
 
     for inst in instances:
         if inst.agent_spec is None:
+            # Ollama / uncontrolled runtimes - not our concern.
             continue
 
+        filename = _derive_filename(inst.profile_alias)
         try:
-            filename, content = generate_spec(inst)
-            out_path = output_dir / filename
-
-            if out_path.exists() and not overwrite:
-                results.append(SpecResult(
-                    runtime_profile_id=inst.runtime_profile_id,
-                    filename=filename,
-                    success=False,
-                    error="File exists (overwrite=False)",
-                ))
-                continue
-
-            out_path.write_text(content, encoding="utf-8")
+            script_name = script_map.get(inst.profile_alias)  # may be None
+            _, content = generate_spec_for_instance(inst, script_name)
+        except Exception as e:
             results.append(SpecResult(
-                runtime_profile_id=inst.runtime_profile_id,
+                profile_alias=inst.profile_alias,
                 filename=filename,
-                success=True,
-            ))
-            logger.info("Generated: %s", filename)
-        except Exception as e:
-            results.append(SpecResult(
-                runtime_profile_id=inst.runtime_profile_id,
-                filename=_derive_filename(inst.runtime_profile_id),
                 success=False,
-                error=str(e),
+                error=f"assembly failed: {e}",
             ))
-            logger.error("Failed to generate %s: %s", inst.runtime_profile_id, e)
+            logger.error("Failed to assemble %s: %s", inst.profile_alias, e)
+            continue
+
+        out_path = output_dir / filename
+        try:
+            out_path.write_text(content, encoding="utf-8")
+        except OSError as e:
+            results.append(SpecResult(
+                profile_alias=inst.profile_alias,
+                filename=filename,
+                success=False,
+                error=f"write failed: {e}",
+            ))
+            logger.error("Failed to write %s: %s", filename, e)
+            continue
+
+        results.append(SpecResult(
+            profile_alias=inst.profile_alias,
+            filename=filename,
+            success=True,
+        ))
+        logger.info("Generated: %s", filename)
 
     return results
-
-
-def verify_specs(
-    store: RegistryStore,
-    reference_dir: Path,
-) -> list[VerifyResult]:
-    """Compare generated specs against existing reference specs.
-
-    For each instance with agent_spec:
-      1. Generate the spec YAML in memory
-      2. Find the reference YAML by scanning reference_dir for a file
-         whose profile.id or aliases match the runtime_profile_id
-      3. Compare the parsed structures (ignoring comments)
-
-    The alias-based matching handles the filename convention mismatch:
-    Registry PKs are like 'vllm-qwen32b-fp4' but existing Spark spec
-    filenames use 'vllm_qwen32b.yaml' (based on original profile.id).
-
-    Returns list of VerifyResult with match status and differences.
-    """
-    # Build index: alias/profile.id → (filename, parsed data)
-    ref_index = _build_reference_index(reference_dir)
-
-    instances = store.list_instances()
-    results: list[VerifyResult] = []
-
-    for inst in instances:
-        if inst.agent_spec is None:
-            continue
-
-        gen_filename = _derive_filename(inst.runtime_profile_id)
-
-        # Find reference by: runtime_profile_id, or any alias in agent_spec
-        ref_match = ref_index.get(inst.runtime_profile_id)
-        if not ref_match and inst.agent_spec_dict:
-            for alias in inst.agent_spec_dict.get("aliases", []):
-                ref_match = ref_index.get(alias)
-                if ref_match:
-                    break
-
-        if not ref_match:
-            results.append(VerifyResult(
-                runtime_profile_id=inst.runtime_profile_id,
-                filename=gen_filename,
-                match=False,
-                differences=[
-                    f"No reference spec found for '{inst.runtime_profile_id}' "
-                    f"in {reference_dir}"
-                ],
-            ))
-            continue
-
-        ref_filename, ref_data = ref_match
-        try:
-            spec_dict = _build_spec_dict(inst)
-            diffs = _compare_specs(spec_dict, ref_data, ref_filename)
-            results.append(VerifyResult(
-                runtime_profile_id=inst.runtime_profile_id,
-                filename=ref_filename,
-                match=len(diffs) == 0,
-                differences=diffs,
-            ))
-        except Exception as e:
-            results.append(VerifyResult(
-                runtime_profile_id=inst.runtime_profile_id,
-                filename=ref_filename,
-                match=False,
-                differences=[f"Error during verification: {e}"],
-            ))
-
-    return results
-
-
-def _build_reference_index(
-    reference_dir: Path,
-) -> dict[str, tuple[str, dict[str, Any]]]:
-    """Build an index of reference specs by profile.id and aliases.
-
-    Returns dict: key (profile.id or alias) → (filename, parsed_data).
-    """
-    index: dict[str, tuple[str, dict[str, Any]]] = {}
-    if not reference_dir.exists():
-        return index
-
-    for f in sorted(reference_dir.glob("*.yaml")):
-        try:
-            data = yaml.safe_load(f.read_text(encoding="utf-8"))
-            if not data or "profile" not in data:
-                continue
-            profile = data["profile"]
-            pid = profile.get("id", "")
-            aliases = profile.get("aliases", [])
-            for key in [pid] + aliases:
-                if key:
-                    index[key] = (f.name, data)
-        except Exception:
-            continue
-
-    return index
-
-
-def _compare_specs(
-    generated: dict[str, Any],
-    reference: dict[str, Any],
-    filename: str,
-) -> list[str]:
-    """Deep-compare two spec dictionaries. Returns list of differences.
-
-    Compares key sections: profile, defaults, overridables, constraints,
-    exec_template, expansion, metadata. Ignores comment differences
-    (YAML comments are not preserved in parsed data).
-
-    The 'profile' section is compared field-by-field so that expected
-    differences (e.g., profile.id = Registry PK vs original) are
-    reported individually rather than masking real data bugs.
-    """
-    diffs: list[str] = []
-
-    # Profile: field-level comparison (not monolithic)
-    gen_profile = generated.get("profile", {})
-    ref_profile = reference.get("profile", {})
-    all_profile_keys = set(gen_profile) | set(ref_profile)
-    for key in sorted(all_profile_keys):
-        gv = gen_profile.get(key)
-        rv = ref_profile.get(key)
-        if gv != rv:
-            diffs.append(
-                f"{filename}: profile.{key} differs — "
-                f"generated={_truncate(gv)} vs reference={_truncate(rv)}"
-            )
-
-    # All other sections: monolithic comparison
-    sections = [
-        "schema_version", "defaults", "overridables",
-        "constraints", "exec_template", "expansion", "metadata",
-    ]
-
-    for section in sections:
-        gen_val = generated.get(section)
-        ref_val = reference.get(section)
-
-        if gen_val is None and ref_val is None:
-            continue
-        if gen_val is None and ref_val is not None:
-            diffs.append(f"{filename}: section '{section}' missing in generated")
-            continue
-        if gen_val is not None and ref_val is None:
-            diffs.append(f"{filename}: section '{section}' extra in generated")
-            continue
-
-        if gen_val != ref_val:
-            diffs.append(
-                f"{filename}: section '{section}' differs — "
-                f"generated={_truncate(gen_val)} vs reference={_truncate(ref_val)}"
-            )
-
-    return diffs
-
-
-def _truncate(val: Any, max_len: int = 80) -> str:
-    """Truncate a value representation for diff messages."""
-    s = repr(val)
-    return s if len(s) <= max_len else s[:max_len] + "..."
