@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.19.0  
-**Date:** 2026-04-12  
+**Version:** v0.20.0  
+**Date:** 2026-04-19  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -122,6 +122,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-029 | Domain restructuring: EC Router→M2, Spark Agent→EC? | CROSS | — | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
 | BL-041 | EC/Router rework: streaming, direct connect, discovery | EC | S2 | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
+| BL-043 | Agent reads Registry directly (eliminate YAML spec files) | CROSS | — | RESEARCH | ARCH | XL | IDEA | 2026-04-19 |
 
 ### Cluster F — Infrastructure, Data & Services
 
@@ -339,6 +340,35 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 - **Goal:** Integrate ChatGPT as client. `chatgpt_desktop` exists in `clients.yaml` as forward reservation (kept during BL-011 cleanup). This would bring it to life.
 - **Why IDEA:** ChatGPT MCP support status unknown. Research needed.
+
+
+---
+
+### BL-043 — Agent reads Registry directly (eliminate YAML spec files)
+
+**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-04-19
+
+- **Topic:** Evaluate replacing the file-based YAML spec pipeline (Registry → `spec_generator.py` → `Spark/agent/specs/*.yaml` → Spark Agent `spec_loader.py`) with direct Registry reads from device-local Agents.
+- **Motivation:** After BL-032, the Registry is the single source of truth for profile metadata. The YAML files are a derived artifact that must be regenerated, committed to Git, and pulled on every device — introducing a drift window and an operational step that adds no information. Direct reads would eliminate (a) the `generate-specs` step, (b) the `aliases` field legacy from pre-Registry times, (c) any possibility of file-vs-DB drift, and (d) one entire class of deployment work.
+- **Expected Output Format:** RESEARCH document comparing design options and their trade-offs, with a recommendation and a clear non-recommendation if blockers are found.
+- **Design Options to Evaluate:**
+  - (A) Registry exposes HTTP read-endpoint; Agents call on each `/resolve`.
+  - (B) Registry exposes HTTP read-endpoint; Agents pull + cache, invalidate via push-notify or TTL.
+  - (C) Agent has direct SQLite read-access via shared filesystem (network mount / rsync) — hybrid.
+  - (D) Registry publishes a compact JSON/Protobuf snapshot on changes; Agents consume snapshots (event-driven).
+- **Key Design Questions (non-exhaustive):**
+  - **Topology:** Current direction is Windows → Spark (Windows pulls state). Option A/B reverses it (Spark pulls from Windows). Network/firewall implications?
+  - **Offline resilience:** Spark currently operates independently if Windows is offline (files are local). What is the acceptable degradation under Registry unavailability?
+  - **Caching & invalidation:** On-every-request reads would add HTTP latency to `/resolve`. Cache-invalidation strategy needed.
+  - **Multi-device:** How does this scale when ProArt becomes its own agent in Phase 4.1.3?
+  - **Security:** Registry-read endpoint requires auth/network scoping. What policy?
+- **Solves/Subsumes:** The abandoned "Option B — remove `aliases` field from YAML" (redundancy from pre-Registry era) becomes moot if files go away entirely.
+- **Blocker Check:** Solving offline/resilience and topology-reversal are non-trivial and likely require their own mini-spikes inside this research.
+- **Dependencies:** Hard dependency on BL-032 completion (Registry-as-truth). Soft dependency on BL-036 (Multi-device — the cost/benefit shifts when multiple devices exist).
+- **Out of Scope for this item:** Any implementation. This is RESEARCH to decide whether and how.
+- **Why IDEA:** Identified during AP-b5 design (2026-04-19). Not evaluated yet; above options are the starting set, not a complete analysis.
+
+---
 
 
 ## 4. Icebox
