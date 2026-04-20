@@ -4,7 +4,7 @@
 **Datum:** 2026-04-18
 **Parent WP:** 4.1.1 Assessment Center (Breakout)
 **Naming:** Phase 4.1.1x (x-Suffix per Master.md §6 Breakout-Konvention)
-**Status:** Approved — AP-a0/a1 complete, AP-a2 ready for execution
+**Status:** Approved — AP-a (complete), AP-b (complete), AP-c1a (complete, 2026-04-20), AP-c1b ready for execution
 **Branch:** `feature/bl-032-source-of-truth`
 **Vorgänger-Dokumente:**
 - BL-032 Anlage (Chat 5 — 14-Layer-Inventar)

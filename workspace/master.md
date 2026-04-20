@@ -389,7 +389,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 **Phase 4 Framework:** `workspace/Phase4_Strategic_Framework.md` (v0.5) — Cognitive Architecture  
 **Phase 4.1 WP:** `workspace/WP_4.1_Second_Node.md` — Infrastructure ready, assessment center + spike execution next  
 **Phase 4.1.1 Konzept:** `workspace/WP_4.1.1_Assessment_Center.md` (v0.5, APPROVED) — Epoptis/Assessment als erster Bewohner  
-**Phase 4.1.1x Breakout:** `workspace/WP_BL-032.md` (v1.2.1, in execution) — Profile/Model Source of Truth. AP-a + AP-b complete; AP-c1 concept APPROVED in `workspace/WP_BL-032_AP-c1_Concept.md` (v1.0.0, Triangle R1+R2 PASS); AP-c1a ready to start  
+**Phase 4.1.1x Breakout:** `workspace/WP_BL-032.md` (v1.2.1, in execution) — Profile/Model Source of Truth. AP-a + AP-b + AP-c1a complete; AP-c1 concept in `workspace/WP_BL-032_AP-c1_Concept.md` (v1.0.0, APPROVED) — AP-c1b (S5 migration) ready for execution  
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target)  
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
