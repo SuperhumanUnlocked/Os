@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.48.0  
-**Date:** 2026-04-17  
+**Version:** v1.49.0  
+**Date:** 2026-04-20  
 **Maintainer:** Mirko Kubin
 
 ---
@@ -381,9 +381,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** Phase 4.1.1x Execution — AP-a (Schema+Migration) + AP-b (Sync+Spec-Gen) durch (AP-a0/a1/a2/a3/a4, AP-b1/b2/b3/b4/b5, 10 Commits auf `feature/bl-032-source-of-truth`). Schema v2 live (22 Profile migriert), sync_parser grün (54 Tests), admin CLI voll erweitert (sync-profiles/add/update/delete-profile/generate-specs), spec_generator auf profile_alias-Filenames + Agent-Contract via Semantic-Diff bestätigt. AP-c1 Konzept v1.0.0 Triangle R1+R2 PASS, persistiert als `workspace/WP_BL-032_AP-c1_Concept.md`.
-**Next:** Phase 4.1.1x AP-c1a (M²-Migration) — Pre-Check Step 0 (`get_running_heavy_instance`-Signatur v2-verify), dann governance_bundle/execution_router/service/audit_logger-Rewrite auf profile_alias + Dreifach-AND Worker-Gate. Gemäß Konzept §7.c1a.
-**Previous:** Spark Runtime-Validierung: vLLM 26.03.post1 (14/14 Qwen3-32B), TRT rc11 (10/11), vLLM Scout (13/14). Assessment Runner Fix (FC-skip). ProArt Catalog komplett (7 Modelle).
+**Last Completed:** Phase 4.1.1x AP-c1a — M²-Migration auf `profile_alias`-basiertes Routing durch. `service.py`/`execution_router`/`governance_bundle`/`audit_logger` neu geschrieben (Dreifach-AND Worker-Gate, Context-Enum §3.7, `X-Client-Id`-Header für Deny-Path). `worker_governance.yaml` DEPRECATED (physisch in AP-c5), Temperature in `worker_policy.defaults` migriert. `/api/worker/models`-Endpoint entfernt. Test-Migration: 4 Dateien migriert (dynamic_endpoint, profiles_api, profiles_registry, worker_audit), 1 gelöscht (worker_discovery), 15 neue Tests aus Skeleton-Aktivierung (TestExecuteEndpoint + TestWorkerInstructionsLoading + TestExecuteOllamaPath). M²-Baseline **182 passed**, Registry 339 passed (keine Regression). BL-045 (Client Identity Abstraction) ins Backlog gelegt. 2 Commits auf `feature/bl-032-source-of-truth`.
+**Next:** Phase 4.1.1x AP-c1b (S5-Migration) — `http_adapter`/`preflight`/`worker_loop`/`result_envelope` auf `profile_alias` + `model_handle`. Startup-Cache aus Registry, `execution_profiles.yaml`-Loader entfernen (DEPRECATED-Header), Context-Enum-Check + Cross-Check in `preflight.py` neu schreiben. Gemäß Konzept §7.c1b.
+**Previous:** Phase 4.1.1x AP-a (Schema+Migration) + AP-b (Sync+Spec-Gen) — Schema v2 live (22 Profile migriert), sync_parser grün (54 Tests), admin CLI voll erweitert, spec_generator auf profile_alias-Filenames. AP-c1 Konzept v1.0.0 Triangle R1+R2 PASS, persistiert als `workspace/WP_BL-032_AP-c1_Concept.md`.
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
 **Phase 4 Framework:** `workspace/Phase4_Strategic_Framework.md` (v0.5) — Cognitive Architecture  
@@ -409,11 +409,11 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-032 AP-c1a | 2026-04-20 | M² → profile_alias routing. service.py/execution_router/governance_bundle/audit_logger rewritten. Triple-AND worker gate (profile.worker_capable + client.worker_authorized + capabilities.tools + s5_online). Context Enum model (`context_requested` ∈ `context_allowed`). X-Client-Id header for deny-path. worker_governance.yaml DEPRECATED (physical deletion in AP-c5). Temperature moved to worker_policy.defaults. /api/worker/models removed. 4 test files migrated, 1 deleted, 15 new tests. M² 182 passed, Registry 339 passed (no regression). BL-045 (Client Identity Abstraction) added to backlog. 2 commits. |
 | BL-044 | 2026-04-12 | Factsheets Update. All 9 component fact sheets created or updated: S1 v2.0.0, S2 v2.0.0, UI v3.0.0, S0 v1.0.0 (new), M² v1.0.0 (new), S5 v1.0.0 (new), Spark Agent v1.0.0 (new), Config v1.0.0 (new). Caddy README sufficient. |
 | RT-Refactor | 2026-04-12 | RuntimeManager Refactoring. Split runtime_manager.py (1000 LOC) into 3 files: _agent_helpers.py (Agent2 HTTP, resolve, failure reporting), _health.py (health polling, warmup, alive-guard), runtime_manager.py (~730 LOC orchestrator). load_profile() decomposed from 216-line monolith into 40-line orchestrator + 5 phase methods. Triangle-approved, BL-003 explicitly excluded. 4 commits. |
 | BL-009 | 2026-04-11 | Tab-switch DOM caching. ServiceHub hides/shows panel wrappers instead of destroying DOM (innerHTML=''). ChatView skips renderMessages() on re-activation. Worker state, chat messages, and execution progress survive tab switches. 1 commit, 2 files. |
 | BL-002 | 2026-04-11 | S2 Live Registry Reads. RuntimeManager reads Heavy profiles per-request from fresh RegistryStore (WAL-safe). Dead YAML fallback + singleton cache deleted (-165 LOC net). 3 commits, no feature branch. 1036 tests. |
-| 3.4.1 | 2026-04-08 | Unified Runtime Management. Agent2 device-local agent (AD-3.18). Ollama lifecycle via Agent2 (start/stop/status/models). Unified ChatView (replaces segment switch). Messages passthrough with history sanitization. Runtime badge (IC-6). S0 auto-sync. 14 APs across 6 chats. 1040 tests. |
 
 ### Blockers
 
@@ -423,6 +423,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Backlog
 
-**Document:** `Workspace/BacklogMaster.md` (v0.19.0, 19 items, 7 clusters)  
+**Document:** `Workspace/BacklogMaster.md` (v0.21.0, 20 items, 7 clusters)  
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested (e.g., phase planning, backlog triage, WP selection).  
-**Summary:** 0 READY, 7 INSUFFICIENT, 12 IDEA. Triage: Cluster C (4 deleted), Cluster F (BL-003/038/043 deleted, BL-034 resolved removed).
+**Summary:** 0 READY, 7 INSUFFICIENT, 13 IDEA. Recent: BL-045 (Client Identity Abstraction, RESEARCH) added post-AP-c1a.
