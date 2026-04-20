@@ -70,26 +70,30 @@ def check_registry(db_path: Path | None = None) -> bool:
         return False
 
     # 2. DB has data?
+    #
+    # Post-AP-a2 schema: profiles + runtime_instances (not models + instances).
+    # count_models() intentionally returns 0 on v2 DBs (see store.py) — use
+    # count_profiles() as the v2 primary-entity check.
     try:
         with RegistryStore(db_path) as store:
-            n_models = store.count_models()
+            n_profiles = store.count_profiles()
             n_instances = store.count_instances()
             schema_v = store.get_schema_version()
     except Exception as e:
         logger.error("Registry DB corrupt or unreadable: %s — %s", db_path, e)
         return False
 
-    if n_models == 0 or n_instances == 0:
+    if n_profiles == 0 or n_instances == 0:
         logger.error(
-            "Registry DB is empty (models=%d, instances=%d). "
+            "Registry DB is empty (profiles=%d, instances=%d). "
             "Run migration first.",
-            n_models, n_instances,
+            n_profiles, n_instances,
         )
         return False
 
     logger.info(
-        "Registry OK: %d models, %d instances (schema v%d)",
-        n_models, n_instances, schema_v,
+        "Registry OK: %d profiles, %d instances (schema v%d)",
+        n_profiles, n_instances, schema_v,
     )
 
     # 3. Backup staleness warning
