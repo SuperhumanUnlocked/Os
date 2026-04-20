@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.49.1  
+**Version:** v1.49.2  
 **Date:** 2026-04-20  
 **Maintainer:** Mirko Kubin
 
@@ -381,15 +381,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** Phase 4.1.1x AP-c1b — S5-Migration auf `profile_alias` + `model_handle` durchgezogen. `http_adapter`/`preflight`/`worker_loop`/`result_envelope` neu geschrieben: 11-Feld ProfileInfo (`selected_context_limit` + `context_allowed`), Startup-Cache `app.state.profiles_by_alias` aus `RegistryStore.list_profiles()`, Context-Enum-Check + Cross-Check (Concept §3.7 two-invariant defense-in-depth) in `preflight.py` neu, `execution_profiles.py` + `profiles/execution_profiles.yaml` physisch gelöscht (AP-c4 damit leer), `check_bootstrap_budget` bleibt exportiert (außerhalb `run_preflight`). Test-Migration: 5 Dateien migriert (result_envelope, preflight, http_adapter, run_request_endpoint, worker_loop), 1 gelöscht (test_execution_profiles). S5-Baseline **163 passed**, M² 182 + Registry 339 (keine Regression). 1 Commit auf `feature/bl-032-source-of-truth` (Chat 8 + Chat 9 zusammen).
-**Next:** Phase 4.1.1x AP-c1c (Integration + Live-DoD) — `EC/workerbee/tests/integration/test_e2e.py` auf neue Fixtures migrieren (`InstanceWithProfile` + `profile_alias`). Live-Smoke: Worker-Green (`spark_llm`), Worker-Deny (`claude_desktop` → S2 Chat), Chat-Heavy, Chat-Ollama, Context-Not-Allowed (HTTP 400), Audit-Log-Spot-Check (5 Zeilen mit `profile_alias` + `model_handle`). Gemäß Konzept §7.c1c + §8 Testing Checklist.
-**Previous:** Phase 4.1.1x AP-c1a — M²-Migration auf `profile_alias`-basiertes Routing. Dreifach-AND Worker-Gate, Context-Enum §3.7, `worker_governance.yaml` DEPRECATED (physisch in AP-c5), Temperature in `worker_policy.defaults` migriert. M²-Baseline 182 passed. BL-045 ins Backlog. 2 Commits.
+**Last Completed:** Phase 4.1.1x AP-c1c + Concept-Revision v1.1.0 — Integration-Tests (`test_e2e.py`) auf `InstanceWithProfile` + `profile_alias` migriert: 18 Tests grün (6 Klassen: Config, ModuleImports, M2ToS5Flow, M2ToS2Flow, WorkerUnavailable, ThinRouterBoundary). Zwei AP-a2-Fallout-Issues während Phase-D-Versuch entdeckt: (1) `registry/bootstrap.py` rief `count_models()` — v2-DB liefert 0 → Startup-Fatal. Fix: → `count_profiles()` (separater Commit). (2) pytest-Cleanup-Bug auf Python 3.14 + Windows → Workaround via `--basetemp=C:\Temp\pytest-gepetto`. Stack-Start zeigte zusätzlich: S2 Router nutzt `list_instances_with_models()` + 8+ `InstanceWithModel`-Felder → Router ist v1-stuck. Concept v1.0.0 → v1.1.0 revidiert: AP-c1 absorbiert AP-c3 (Router) als c1d, AP-c2 (UI) als c1e; Live-DoD verschiebt sich als c1f ans Ende. Triangle skipped per Mirko-Direct-Approval (Reihenfolge-Änderung, keine Design-Änderung). 3 Commits auf `feature/bl-032-source-of-truth`: fix(registry) bootstrap, test(workerbee) c1c, docs(workspace) v1.1.0.
+**Next:** Phase 4.1.1x AP-c1d (Router-Migration) — `EC/router/config/runtimes_loader.py` + `core/runtime_manager.py` auf `list_instances_with_profiles()` + `profile_alias` + `model_handle` umstellen. Pre-Check Step 0: Feld-Mapping `InstanceWithProfile` vs. alte `InstanceWithModel`-Felder (`health_url`, `container_name`, `start_script`, `stop_script`, `warmup_*`, `max_seq_len`, `capabilities`). `tests/test_s2_registry.py` komplett neu analog `M2/tests/test_execution_router.py` (c1a-Pattern). Scope: ~150 LOC + Tests. Commit: `feat(router): migrate to profile_alias-based config loader (BL-032 AP-c1d)`.
+**Previous:** Phase 4.1.1x AP-c1b — S5-Migration auf `profile_alias` + `model_handle`. 11-Feld ProfileInfo, Startup-Cache `app.state.profiles_by_alias`, Context-Enum-Check + Cross-Check (Defense-in-Depth). 5 Testdateien migriert. S5-Baseline 163 passed, M² 182 + Registry 339 (keine Regression). 1 Commit.
 **Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
 **Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
 **Phase 4 Framework:** `workspace/Phase4_Strategic_Framework.md` (v0.5) — Cognitive Architecture  
 **Phase 4.1 WP:** `workspace/WP_4.1_Second_Node.md` — Infrastructure ready, assessment center + spike execution next  
 **Phase 4.1.1 Konzept:** `workspace/WP_4.1.1_Assessment_Center.md` (v0.5, APPROVED) — Epoptis/Assessment als erster Bewohner  
-**Phase 4.1.1x Breakout:** `workspace/WP_BL-032.md` (v1.2.1, in execution) — Profile/Model Source of Truth. AP-a + AP-b + AP-c1a complete; AP-c1 concept in `workspace/WP_BL-032_AP-c1_Concept.md` (v1.0.0, APPROVED) — AP-c1b (S5 migration) ready for execution  
+**Phase 4.1.1x Breakout:** `workspace/WP_BL-032.md` (v1.2.1, in execution) — Profile/Model Source of Truth. AP-a + AP-b complete; AP-c1 concept in `workspace/WP_BL-032_AP-c1_Concept.md` (v1.1.0, APPROVED) — c1a + c1b + c1c done; c1d (Router) next, then c1e (UI), then c1f (Live-DoD)  
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target)  
 
 **Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
@@ -409,11 +409,12 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-032 AP-c1c + v1.1.0 | 2026-04-20 | Integration-Tests Migration + Concept-Revision + discovered fixes. test_e2e.py komplett neu (18 Tests, 6 Klassen). AP-a2-Fallout-Issues: bootstrap.py count_models→count_profiles (separater fix commit), pytest --basetemp Workaround für Windows+Python-3.14 Symlink-Bug. Live-DoD-Versuch zeigte Router-Code ist v1-stuck (InstanceWithModel + list_instances_with_models + 8+ stale Felder). Concept v1.0.0→v1.1.0: AP-c2 (UI) + AP-c3 (Router) als c1e/c1d absorbiert; Live-DoD als c1f ans Ende. Triangle skipped per Mirko-direct-approval. 3 Commits: fix(registry), test(workerbee), docs(workspace). |
 | BL-032 AP-c1b | 2026-04-20 | S5 → profile_alias execution. http_adapter/preflight/worker_loop/result_envelope rewritten: 11-field ProfileInfo (selected_context_limit + context_allowed), startup cache from RegistryStore.list_profiles(), two-invariant context budget check (enum + cross-check per Concept §3.7), execution_profiles.py/yaml physically deleted (AP-c4 now empty). 5 test files migrated, 1 deleted. S5 163 passed, M² 182 + Registry 339 (no regression). 1 commit (Chat 8 + Chat 9). |
 | BL-032 AP-c1a | 2026-04-20 | M² → profile_alias routing. service.py/execution_router/governance_bundle/audit_logger rewritten. Triple-AND worker gate (profile.worker_capable + client.worker_authorized + capabilities.tools + s5_online). Context Enum model (`context_requested` ∈ `context_allowed`). X-Client-Id header for deny-path. worker_governance.yaml DEPRECATED (physical deletion in AP-c5). Temperature moved to worker_policy.defaults. /api/worker/models removed. 4 test files migrated, 1 deleted, 15 new tests. M² 182 passed, Registry 339 passed (no regression). BL-045 (Client Identity Abstraction) added to backlog. 2 commits. |
 | BL-044 | 2026-04-12 | Factsheets Update. All 9 component fact sheets created or updated: S1 v2.0.0, S2 v2.0.0, UI v3.0.0, S0 v1.0.0 (new), M² v1.0.0 (new), S5 v1.0.0 (new), Spark Agent v1.0.0 (new), Config v1.0.0 (new). Caddy README sufficient. |
 | RT-Refactor | 2026-04-12 | RuntimeManager Refactoring. Split runtime_manager.py (1000 LOC) into 3 files: _agent_helpers.py (Agent2 HTTP, resolve, failure reporting), _health.py (health polling, warmup, alive-guard), runtime_manager.py (~730 LOC orchestrator). load_profile() decomposed from 216-line monolith into 40-line orchestrator + 5 phase methods. Triangle-approved, BL-003 explicitly excluded. 4 commits. |
-| BL-009 | 2026-04-11 | Tab-switch DOM caching. ServiceHub hides/shows panel wrappers instead of destroying DOM (innerHTML=''). ChatView skips renderMessages() on re-activation. Worker state, chat messages, and execution progress survive tab switches. 1 commit, 2 files. |
+
 
 ### Blockers
 

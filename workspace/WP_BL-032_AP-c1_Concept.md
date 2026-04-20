@@ -1,522 +1,335 @@
-# WP BL-032 AP-c1 Konzept — S5 + M² auf `profile_alias`
+# WP BL-032 AP-c1 Konzept — S0-Consumer auf `profile_alias`
 
-**Version:** v1.0.0 (Triangle R1 + R2 integriert, APPROVED)
-**Datum:** 2026-04-19
+**Version:** v1.1.0 (Revision: AP-c1 absorbiert UI + Router, Live-DoD ans Ende)
+**Datum:** 2026-04-20
 **Parent WP:** `workspace/WP_BL-032.md` v1.2.1 §3 AP-c1
-**Status:** APPROVED — ready to persist als `workspace/WP_BL-032_AP-c1_Concept.md`
-**Branch:** `feature/bl-032-source-of-truth` (AP-b5 committed, clean)
+**Vorgänger:** v1.0.0 (APPROVED 2026-04-19)
+**Status:** APPROVED — Mirko direct-approval (Triangle skipped, siehe §11)
+**Branch:** `feature/bl-032-source-of-truth` (c1a + c1b + c1c + bootstrap-fix committed)
 
 ---
 
 ## 0. Changelog
 
-### v0.2.0 → v1.0.0 (Triangle R2 Integration — Final Polish)
+### v1.0.0 → v1.1.0 (2026-04-20, Chat 10 discovery)
 
-ChatGPT + Gemini beide PASS. ChatGPT letzte zwei inhaltliche Schärfungen integriert, danach approval-ready.
+Grund für die Revision: Chat 10 hat beim Versuch der Live-DoD gemerkt, dass v1.0.0 eine Annahme hatte, die bei der Ausführung nicht haltbar war — "Migrations-Switch-fertig → Live-DoD möglich". Tatsächlich setzt Live-DoD einen komplett migrierten Stack voraus, und AP-c2 (UI) + AP-c3 (Router) sind in v1.0.0 als "separat, parallel zu c1" deklariert. Ergebnis: halb migrierter Stack, S2 Router crasht beim Startup, Chat-Pfade nicht live testbar.
 
-| # | Änderung | Quelle |
+Die Umstellung ist **operational**, nicht architektonisch. Die Ziel-Architektur (§3) bleibt vollständig wie in v1.0.0. Geändert wird die **Reihenfolge** der Umsetzung und der **Scope** von AP-c1.
+
+| # | Änderung | Motivation |
 |---|---|---|
-| R2-1 | `context_limit` → `selected_context_limit` (sprachliche Präzision: Whitelist vs. aktiv gewählter Wert) | ChatGPT R2 Pt. 1 |
-| R2-2 | `max_tokens` semantisch von `selected_context_limit` entkoppelt — keine "capped at"-Formulierung, zwei separate Dimensionen (Input-Window vs. Generation-Cap) | ChatGPT R2 Pt. 2 |
-| R2-3 | `worker_ready` explizit als *derived state*, nicht Stammdatum; kein Rückschreiben in DB (§3.8 Hinweis) | ChatGPT R2 Hinweis |
+| R-1 | AP-c1 absorbiert AP-c2 (UI) und AP-c3 (Router) als c1d + c1e | Kein semi-migrierter Stack; Debugging auf halbem Fundament ist Zeitverschwendung |
+| R-2 | Live-DoD (war c1c) verschiebt sich nach hinten als c1f; Test-Migration (was c1c war) als c1c isoliert | Live-DoD braucht kompletten Stack. Test-Migration war das einzig Sinnvolle was in halbem Zustand machbar war |
+| R-3 | c1a/c1b/c1c behalten ihre Commit-Messages; Erweiterung ist c1d/c1e/c1f | History-Kontinuität |
+| R-4 | §2 erweitert um §2.5 Router-IST + §2.6 UI-IST | Vollständiges Breakage-Inventar nun transparent |
+| R-5 | Bootstrap-Fix (`bootstrap.py count_models → count_profiles`) als "discovered issue" dokumentiert; bereits committed | AP-a2-Fallout, kein c1-Design, aber Blocker für Stack-Startup |
+| R-6 | §8 Testing Checklist neu strukturiert: "Static DoD" (Tests grün) + "Live DoD" (Smokes) — beide am c1-Ende verifiziert | Klarere Trennung, weniger Mehrdeutigkeit |
+| R-7 | Triangle Review für v1.1.0 **skipped** — Mirko direct-approves | Struktur-Änderung ohne Design-Invarianz-Änderung. Siehe §11 |
 
-### v0.1.0 → v0.2.0 (Triangle R1 Integration)
+### v0.2.0 → v1.0.0 (Triangle R2)
 
-ChatGPT + Gemini beide PASS. Alle 7 offenen Fragen entschieden (§4). Ein echter Design-Fehler (Kontextlogik-Inkonsistenz zwischen §3.4 `min()` und §3.5 `∈ allowed`) von ChatGPT identifiziert und behoben durch Enum-Modell (§3.7).
+*(unchanged, siehe v1.0.0 für Details)*
 
-| # | Änderung | Quelle |
-|---|---|---|
-| 1 | Q1 Temperature → Option A (worker_policy default) RESOLVED | beide |
-| 2 | Q2 S5-Cache → Startup-Cache ohne /admin/reload RESOLVED | beide |
-| 3 | Q3 Chat-vs-Error → Graceful Degradation außer fehlende Runtime RESOLVED | beide |
-| 4 | Q4 Hard Break → kein model_id-Fallback RESOLVED | beide |
-| 5 | Q5 Splitting → c1a/c1b/c1c RESOLVED | beide |
-| 6 | Q6 Ollama → `worker_capable=false` explizit in `worker_ready` RESOLVED | beide |
-| 7 | Q7 Tests → pragmatisch migrieren, neu nur wo Semantik neu RESOLVED | Synthese |
-| 8 | **Kontextlogik Enum-Modell (neu §3.7)** — behebt widersprüchliche §3.4/§3.5 | ChatGPT Fund |
-| 9 | `execution_profiles.py` in c1b ersatzlos aus Imports entfernt + DEPRECATED-Marker (physische Löschung erst AP-c4) | ChatGPT A |
-| 10 | `worker_governance.yaml` DEPRECATED-Header in c1a ergänzen | ChatGPT B |
-| 11 | Risiko #7 (`get_running_heavy_instance`-Signatur) als Pre-Check Step 0 vor c1a hochgezogen | Gemini |
+### v0.1.0 → v0.2.0 (Triangle R1)
+
+*(unchanged, siehe v1.0.0 für Details)*
 
 ---
 
 ## 1. Kontext
 
-AP-c1 ist der **erste Consumer-Migrations-AP** nach der Big-Bang-Schema-Migration in AP-a2. Seit AP-a2 sind `worker_governance.yaml`-Joins auf `model_id` und `InstanceWithModel`-Signaturen im Code **strukturell kaputt** — die DB liefert diese Typen und Join-Keys nicht mehr. M² und S5 können aktuell nicht starten.
+AP-c1 ist der **Full Consumer Migration Sprint** nach der Big-Bang-Schema-Migration in AP-a2. Seit AP-a2 sind `worker_governance.yaml`-Joins auf `model_id` und `InstanceWithModel`-Signaturen in allen Consumern strukturell kaputt. M² und S5 sind seit c1a/c1b migriert. S2 Router und UI waren in v1.0.0 als AP-c3 / AP-c2 separat — das hat sich als nicht-praktikabel erwiesen (siehe §0 R-1).
 
-Der AP hat gemäß WP §3 AP-c1 einen **dreifachen DoD**:
-1. **Worker-Pfad:** Client `spark_llm` → M² → S5 → vLLM, Green-Path und Deny-Path (worker_authorized=false)
-2. **Chat-Pfad:** Client → M² → S2 → Endpoint, Ollama und Heavy
-3. **Audit-Felder:** `profile_alias` + `model_handle` als Kontext in 5 Spot-Checked Audit-Zeilen
+AP-c1 hat nun gemäß dieser Revision einen vierfachen DoD:
+1. **Static DoD:** Alle Unit- und Integration-Tests grün auf allen migrierten Komponenten (M² + S5 + Router).
+2. **Worker-Pfad live:** Client `spark_llm` → M² → S5 → vLLM, Green-Path und Deny-Path (worker_authorized=false).
+3. **Chat-Pfad live:** Client → M² → S2 → Endpoint, Ollama und Heavy.
+4. **Audit-Felder:** `profile_alias` + `model_handle` als Kontext in 5 Spot-Checked Audit-Zeilen.
 
-Scope-Grenze: Router (AP-c3), UI (AP-c2), Löschen von `worker_governance.yaml` (AP-c5), Löschen von `execution_profiles.yaml` (AP-c4) sind **explizit nicht Teil von AP-c1**. AP-c1 macht den **inhaltlichen Switch**; AP-c4/c5 räumen die toten Dateien ab.
+Scope-Grenze: **Cleanup-APs** (`worker_governance.yaml` delete = c5, `migrate.py` prune = c7) bleiben **explizit nicht Teil von c1**. c4 (execution_profiles delete) ist bereits leer — Dateien wurden in c1b physisch gelöscht. AP-c1 macht den inhaltlichen Switch für alle Consumer plus Live-Verify; c5/c7 räumen danach die toten Dateien ab.
 
 ---
 
 ## 2. IST-Analyse (Breakage-Inventar)
 
-### 2.1 M² — bricht aktuell in 4 Bereichen
+### 2.1 M² — DONE (c1a)
+
+*Siehe v1.0.0 §2.1. Komplett migriert in c1a-Commit `7013da0`. Test-Baseline 182 passed, keine Regression.*
+
+### 2.2 S5 — DONE (c1b)
+
+*Siehe v1.0.0 §2.2. Komplett migriert in c1b-Commit `c0241aa`. Test-Baseline 163 passed, keine Regression.*
+
+### 2.3 M² + S5 Tests — DONE (c1a für M², c1b für S5, c1c für Integration)
+
+*Siehe v1.0.0 §2.3. Plus c1c-Commit `test(workerbee): migrate integration e2e to profile_alias (BL-032 AP-c1c.1)` (18 Tests, alle grün).*
+
+### 2.4 Was v2-bereit war und blieb
+
+*Unverändert ggü. v1.0.0 §2.4.*
+
+### 2.5 S2 Router — bricht in 3 Bereichen (neu in v1.1.0)
 
 | Stelle | Aktueller Code | v2-Status |
 |---|---|---|
-| `service.py` lifespan | `store.list_models()` + D-9 `known_models = {m.model_id …}` | `list_models` existiert nicht mehr in v2 |
-| `service.py` lifespan | Lädt `worker_governance.yaml`, validiert gegen models | worker_governance wird in AP-c5 gelöscht; in AP-c1 **nicht mehr lesen** |
-| `service.py` `_resolve_llm_endpoint` | `store.get_running_heavy_instance("spark")` | Methode + Device-Name beide obsolet |
-| `service.py` `/execute` | `store.get_instances_by_model_id(req.model_id)` | Methode existiert nicht mehr |
-| `service.py` `/api/profiles` `_build_profiles_from_registry` | `store.list_instances_with_models()`, `inst.runtime_profile_id`, `InstanceWithModel` | Alle drei existieren nicht mehr |
-| `flow/execution_router.py` `decide_route(s0_instance: InstanceWithModel\|None, worker_governance: dict, …)` | Join auf `worker_governance[s0_instance.model_id]` | Typ + Keying beide tot |
-| `policy/governance_bundle.py` `assemble_governance_bundle(s0_instance: InstanceWithModel, gov_entry, …)` | Merged `gov_entry.max_tokens/context_limit/temperature` | Quelle tot; Daten wandern in Profile + worker_policy |
+| `router/config/runtimes_loader.py:165` | `store.list_instances_with_models()` | Methode existiert nicht mehr — heißt jetzt `list_instances_with_profiles()` |
+| `runtimes_loader.py:212` | `OllamaModelConfig(id=inst.model_id, …)` | `model_id` entfällt auf `InstanceWithProfile`; neu: `model_handle` |
+| `runtimes_loader.py:254` | Docstring "InstanceWithModel" | Stale reference |
+| `runtimes_loader.py:279` | `id=inst.runtime_profile_id` | `runtime_profile_id` entfällt; neu: `profile_alias` |
+| `runtimes_loader.py:282` | `model_name=inst.model_id` | Siehe oben |
+| `runtimes_loader.py:300` | `inst.runtime_profile_id, e` (log) | Siehe oben |
+| `router/core/runtime_manager.py:151,250` | `runtime_profile_id`, `list_instances_with_models()` | Siehe oben |
 
-### 2.2 S5 — bricht in 2 Bereichen
+**Zusätzlich unbekannt (muss zu Beginn von c1d verifiziert werden):**
+- `inst.health_url`, `inst.container_name`, `inst.start_script`, `inst.stop_script`, `inst.warmup_prompt/max_tokens/timeout_sec`, `inst.max_seq_len`, `inst.capabilities` (als JSON-String) — wurden in v1 von `_instance_to_profile()` gelesen. Ob und wie diese auf `InstanceWithProfile` abgebildet sind, klärt §6.3 c1d-Step 0.
 
-| Stelle | Aktueller Code | v2-Status |
+### 2.6 UI — bricht in 4 Files (neu in v1.1.0)
+
+| Datei | Stellen | Typ |
 |---|---|---|
-| `http_adapter.py` lifespan | `load_execution_profiles()` aus YAML | YAML wird obsolet; Quelle ist jetzt S0 |
-| `http_adapter.py` `RunRequest` | `model_id: str` als Lookup-Key | Identity-Key wird `profile_alias`; `model_handle` bleibt für OpenAI-API |
-| `preflight.py` `check_execution_profile(model_id, profiles)` | Key ist `model_id` | Key wird `profile_alias` |
-| `preflight.py` `check_context_budget(…)` | Extrahiert `--max-model-len` aus `vllm_flags` in `ExecutionProfile` | Jetzt: Enum-Check `requested ∈ context_allowed` + Cross-Check `max(allowed) ≤ runtime_max_model_len` |
-| `execution_profiles.py` / `execution_profiles.yaml` | YAML-Loader | In AP-c1b **ersatzlos aus Imports entfernen**; Datei + YAML-Löschung in AP-c4 |
+| `ui/js/services/m2-client.js` | Z. 35 (docstring), Z. 59 (`body.model_id = modelId`), Z. 91 (docstring) | **Request-Payload zu M²** — Hard-Break wenn nicht migriert (M² 422) |
+| `ui/js/panels/chat-view-worker.js` | Z. 134, 202 | Display von Worker-Result (`result.model_id`) |
+| `ui/js/panels/chat-view.js` | Z. 278, 285, 288 | Resolution-Logik `runtime_profile_id → model_id` für Chat-Header |
+| `ui/js/panels/runtime-launch-panel.js` | Z. 87, 890, 897, 901 | `model_id`-Keying + Resolution in Profile-Karten |
 
-### 2.3 Tests — wie viel ist rot?
+**Grep-Evidenz:** 11 `model_id`-Refs gesamt, 0 `profile_alias`-Refs. UI ist komplett pre-c1a.
 
-Import-Grep: `InstanceWithModel` wird **aktiv verwendet** in `M2/flow/execution_router.py`, `M2/policy/governance_bundle.py`, `M2/tests/test_ap10_m2_routing.py`, `M2/tests/test_execution_router.py`, `M2/tests/test_governance_bundle.py`, `EC/workerbee/tests/integration/test_e2e.py`.
+**Feld-Mapping-Strategie für UI (c1e):**
+- `model_id` → `model_handle` (JavaScript-seitig umschlüsseln; M² sendet das im `/api/profiles`-Response und in `/execute`-Result)
+- `runtime_profile_id` → `profile_alias`
+- Alle UI-Features die "Canonical Model ID" bezeichnen sind konzeptuell `profile_alias` (Primary) + `model_handle` (HF-Kontext) — UI muss entscheiden welcher Kontext welcher ist
 
-Plus vermutlich: `test_profiles_api.py`, `test_profiles_registry.py`, `test_worker_audit.py`, `test_worker_discovery.py`, `test_dynamic_endpoint.py`, `test_execution_profiles.py`, `test_preflight.py`, `test_http_adapter.py`, `test_run_request_endpoint.py`, `test_worker_loop.py`, `test_tool_schema.py`.
+### 2.7 Discovered Infrastructure Issues (gefunden in Chat 10)
 
-Nicht betroffen: `M2/identity/tests/*`, `M2/boundary/tests/*`, `M2/flow/tests/test_confirmation_hub.py`, `M2/policy/tests/test_policy_engine.py`, `M2/policy/tests/test_granular_actions.py`, `EC/workerbee/tests/test_stagnation.py`, `test_result_envelope.py`.
-
-**Tatsächliche Rot-Zone:** ~15–20 Test-Dateien. Migrations-Philosophie siehe §4 Q7 RESOLVED.
-
-### 2.4 Was v2-bereit ist und bleibt
-
-- `clients_policy.py` (AP-a3): `is_worker_authorized(clients, client_id)` fail-closed korrekt. Nur in Routing-Logik einbauen.
-- `worker_policy.py` / `worker_policy.yaml`: keyed auf `client_id`, orthogonal zu model-Identity. Bleibt — wird in c1a um `defaults.temperature` ergänzt (§4 Q1).
-- Alle S1 (File-Service) Pfade: unberührt.
+| # | Issue | Status | Fix |
+|---|---|---|---|
+| 1 | `pytest-current`-Symlink-Bug auf Windows + Python 3.14 verursacht `PermissionError` beim Cleanup | Umgehen via `--basetemp=C:\Temp\pytest-gepetto` | Ops-Dokumentation — master.md §3 könnte ergänzt werden (nicht Teil von c1) |
+| 2 | `registry/bootstrap.py` ruft `count_models()` — gibt auf v2-DB 0 zurück → Fatal-Fail bei `Start_Gepetto_Workbench.ps1` | Fix committed: `count_models` → `count_profiles` | Commit `fix(registry): bootstrap check uses count_profiles post-AP-a2 (BL-032)` — bereits auf Branch |
 
 ---
 
 ## 3. Ziel-Architektur nach AP-c1
 
-### 3.1 Neue Routing-Wahrheit: dreifaches AND
+*Unverändert ggü. v1.0.0. §3.1 Dreifaches AND, §3.2 ExecuteRequest, §3.3 S5 /run-Payload, §3.4 GovernanceBundle-ProfileInfo, §3.5 S5 Execution-Profile-Quelle (Startup-Cache), §3.6 Temperature-Home, §3.7 Kontextlogik-Enum-Modell, §3.8 /api/profiles, §3.9 Audit-Logger-Schema, §3.10 RegistryStore-API, §3.11 Exklusiv-Slot-Semantik — alle wie v1.0.0.*
 
-```
-            Worker-Eligibility (neu)
-            ─────────────────────────
-                  profile.worker_capable == True        (authored technical)
-              AND client.worker_authorized == True      (MK gate)
-              AND profile.capabilities.tools == True    (S0 capability fact)
-              AND s5_online == True                     (runtime check)
-              ────────────────────────────────────────
-              → S5 Worker mit Bundle
-
-Fallback bei jedem AND-False (außer fehlende Runtime) → S2 Chat (nicht Error)
-Fallback bei fehlender Running-Instance → 404 Error
-```
-
-`worker_governance.yaml` als Entity entfällt. "Paused"-Status der alten Welt wird in v2 abgebildet durch `admin update-profile <alias> --worker_capable=false`.
-
-### 3.2 ExecuteRequest-Payload (M² Eingangs-API)
-
-```python
-class ExecuteRequest(BaseModel):
-    message: str
-    profile_alias: str                # NEU, Pflicht (hard break)
-    correlation_id: str = ""
-    max_tokens: int | None = None
-    context_requested: int | None = None   # NEU: Optional; ∈ profile.context_allowed, default=max(allowed)
-    messages: list[dict] | None = None
-
-    # DEPRECATED, intentionally removed in AP-c1:
-    # model_id: str — use profile_alias instead
-```
-
-**Entscheidung (Q4 RESOLVED):** Kein legacy `model_id`-Fallback. Fehlende `profile_alias` → HTTP 422. Begründung: Big-Bang-Philosophie §2.4, UI-Migration in AP-c2 folgt unmittelbar.
-
-### 3.3 S5 /run-Payload (intern, M² → S5)
-
-```python
-class RunRequest(BaseModel):
-    task: str
-    profile_alias: str                # NEU: primärer Lookup-Key
-    model_handle: str                 # NEU: HF-Handle für OpenAI /v1 'model' field
-    correlation_id: str
-    governance_bundle: GovernanceBundleModel   # enthält selected_context_limit + context_allowed
-    bootstrap: BootstrapModel
-    llm_endpoint: str | None = None   # unchanged from AP-5
-
-    # DEPRECATED: model_id entfällt (war Doppel-Rolle aus Lookup+Identity)
-```
-
-S5 nutzt `profile_alias` für: (a) Execution-Profile-Lookup in seinem Registry-Cache, (b) Preflight-Meldungen, (c) Audit-Attribution.
-S5 nutzt `model_handle` für: OpenAI-kompatibler `"model": "..."` Body-Feld gegen vLLM.
-
-### 3.4 GovernanceBundle-ProfileInfo — neue Form
-
-```python
-@dataclass(frozen=True)
-class ProfileInfo:
-    profile_alias: str              # NEU, Primärkey
-    display_name: str
-    runtime: str
-    model_handle: str               # Umbenannt von model_id
-    model_alias: str                # NEU (für UI/Audit-Gruppierung)
-    device_id: str                  # NEU (für Audit/Debug)
-    capabilities: list[str]         # Semantic: ["chat", "worker"] | ["chat"]
-    selected_context_limit: int     # Aktiv gewählter Wert aus context_allowed (M² validiert)
-    context_allowed: list[int]      # Whitelist aus Profile (Defense-in-Depth in S5-Preflight)
-    max_tokens: int                 # Generation-Cap (getrennte Dimension von context, siehe §3.7)
-    temperature: float              # worker_policy default (§4 Q1)
-```
-
-**Namensgebung (ChatGPT R2 Pt. 1):** `selected_context_limit` statt `context_limit`. Drückt aus, dass dies der **aktiv gewählte Wert aus der Whitelist** ist, nicht eine unspezifische Grenze. Verhindert Verwechslungen zwischen Whitelist (`context_allowed`), Maximum (`max(context_allowed)`), aktivem Wert (`selected_context_limit`) und Request-Override (`context_requested`).
-
-**Semantische Trennung (ChatGPT R2 Pt. 2):** `max_tokens` und `selected_context_limit` sind **zwei unabhängige Dimensionen**:
-- `selected_context_limit` = wie viel Input-Kontext das Modell sehen darf (Input-Window)
-- `max_tokens` = wie viel Output das Modell maximal erzeugen darf (Generation-Cap)
-
-Keine `capped at`-Kopplung zwischen beiden. Validierungsregeln sind **getrennt**:
-- `selected_context_limit ∈ context_allowed` (§3.7)
-- `max_tokens` unterliegt nur worker_policy/profile.max_tokens_default, kein automatisches Clamp gegen context_limit
-
-Dass beide **operativ** zusammenhängen (ein Modell mit 32k Kontext hat oft auch höhere Token-Budgets), ist eine Laufzeit-Beobachtung, keine Design-Invariante.
-
-Umbenennung bricht den aktuellen S5-Loop (`model_id` → `model_handle`). Update-Punkte werden in Implementation-Schritt c1b.1 dokumentiert.
-
-### 3.5 S5 Execution-Profile-Quelle — Startup-Cache (Q2 RESOLVED)
-
-```python
-# neu (in AP-c1b, direkt in http_adapter.py lifespan)
-with RegistryStore() as store:
-    all_profiles = store.list_profiles()
-    app.state.profiles_by_alias = {p.profile_alias: p for p in all_profiles}
-```
-
-**Entschieden:** Startup-Cache. Kein `/admin/reload` MVP. `admin update-profile` erfordert S5-Restart — dokumentierte Ops-Bedingung, akzeptabel weil Profile-Änderungen selten. Spart SQLite-Reads pro /run-Call.
-
-### 3.6 Temperature-Home (Q1 RESOLVED)
-
-Temperature wohnt in `worker_policy.yaml`:
-
-```yaml
-worker_policy:
-  defaults:
-    temperature: 0            # NEU in AP-c1a — war vorher in worker_governance
-  safety_limits:
-    ...
-  tool_permissions:
-    ...
-```
-
-Zugriff via `evaluate_defaults(worker_policy) -> WorkerDefaults` (analog zu `evaluate_limits`). M² packt `temperature` in `ProfileInfo.temperature` beim Bundle-Assembly. UI kann per-Request overriden (zukünftig — MVP: nur Default).
-
-Keine Temperature-Spalte in `profiles`-Tabelle. Begründung: Temperature ist Policy-Default, keine technische Profile-Eigenschaft.
-
-### 3.7 Kontextlogik — Enum-Modell (behebt §3.4-vs-§3.5-Widerspruch aus v0.1.0)
-
-**Problem (v0.1.0 Inkonsistenz, von ChatGPT gefunden):**
-> §3.4 alt: `context_limit = min(requested, max(context_allowed_json))`
-> §3.5 alt: `Budget-Verify = angefragt ∈ allowed`
-> Bei `allowed=[2048,8192,32768]` und `request=10000` liefert `min()`=10000, aber 10000∉allowed → widersprüchlich.
-
-**Lösung:** Enum-Modell. BL-025 sagt: `context_allowed_json` ist eine diskrete Liste von Stufen, die der Operator bewusst wählt (entsprechen vLLM-Container-Allokationen beim Start). Zwischenwerte sind semantisch **ungültig**.
-
-**M² Validierung in `/execute`:**
-
-```python
-profile = store.get_profile_by_alias(req.profile_alias)
-allowed: list[int] = json.loads(profile.context_allowed_json)
-
-if req.context_requested is None:
-    selected_context_limit = max(allowed)           # Default: größter verfügbarer
-elif req.context_requested in allowed:
-    selected_context_limit = req.context_requested  # Gültige Wahl
-else:
-    return HTTP 400 {
-        "error": "context_not_allowed",
-        "requested": req.context_requested,
-        "allowed": allowed,
-    }
-
-# max_tokens separat behandeln — keine Kopplung an selected_context_limit
-max_tokens = req.max_tokens if req.max_tokens is not None else profile.max_tokens_default
-```
-
-**S5 Preflight — zwei Invarianten (Defense-in-Depth):**
-
-1. **Enum-Check** (redundant zu M², schützt gegen fehlerhafte Bundle-Konstruktion):
-   `bundle.profile.selected_context_limit ∈ bundle.profile.context_allowed`
-2. **Cross-Check** gegen Runtime:
-   `max(bundle.profile.context_allowed) ≤ parsed_max_model_len(profile.cli_flags_json)`
-   Schützt gegen Profil-Script-Drift: wenn Operator `context_allowed=[...,65536]` setzt, aber der Start-Script-`--max-model-len 32768` nie angepasst hat, fängt es hier.
-
-**Rollenverteilung (ChatGPT R2 bestätigt):**
-- M² = Flow + Policy: **wählt** den konkreten Wert
-- S5 = Execution + Preflight: **verifiziert** nur noch, dass der Wert erlaubt ist
-- Kein Doppelhirn, keine zweite Auswahl-Logik in S5
-
-### 3.8 /api/profiles — unifizierte Sicht mit Device-Filter
-
-Signatur: `GET /api/profiles?device_id=<id>` (optional).
-
-```jsonc
-[
-  {
-    "profile_alias": "local2.vllm.qwen332b",
-    "device_id": "local2",
-    "display_name": "Qwen3 32B (NVFP4, Spark)",
-    "runtime": "vllm",
-    "model_handle": "nvidia/Qwen3-32B-NVFP4",
-    "model_alias": "qwen332b",
-    "runtime_status": "idle",
-    "context_allowed": [2048, 8192, 32768],
-    "capabilities": ["chat", "worker"],
-    "worker_capable": true,
-    "worker_ready": true
-  }
-]
-```
-
-**`worker_ready`-Berechnung (Q6 RESOLVED, Defense-in-Depth):**
-
-```python
-worker_ready = (
-    profile.worker_capable is True
-    and "worker" in semantic_capabilities     # == profile.capabilities.tools True
-    and s5_online
-)
-```
-
-Explizit `worker_capable` prüfen, nicht nur via `capabilities`. Schützt gegen DB-Inkonsistenzen (manuell gesetzte Flags).
-
-**`worker_ready` ist derived state, nicht Stammdatum (ChatGPT R2 Hinweis):** Das Feld wird **on-the-fly** bei jedem `/api/profiles`-Call aus DB-Daten + S5-Health berechnet. Wird **niemals** in die DB zurückgeschrieben, niemals gecacht über Request-Grenzen hinweg, niemals als Entscheidungsgrundlage für interne Zustandsübergänge verwendet. Primär UI-Hint. Wenn zukünftige UI-Badges oder Backend-Logiken den Wert "benutzen" wollen, sollen sie die zugrundeliegenden Felder (`worker_capable`, `capabilities`, S5-Health) direkt prüfen.
-
-**Entfernt gegenüber heute:** `governance_status`, `max_seq_len` (→ `context_allowed`), `max_tokens` (wandert aus Response oder kommt aus profile.max_tokens_default).
-
-Ollama-Profile erscheinen mit `worker_capable=false, capabilities=["chat"], worker_ready=false`.
-
-**Ollama-Sync:** `store.sync_ollama_instances(model_ids)` (in AP-a2 umgebaut) wird unverändert aus `/api/profiles`-Handler aufgerufen.
-
-### 3.9 Audit-Logger-Schema
-
-```python
-def log_worker_event(
-    event_type: str,
-    correlation_id: str,
-    profile_alias: str,        # NEU primär
-    model_handle: str,         # NEU zusätzlich (Kontext, nicht primär)
-    result: str,
-    # … alles andere unverändert
-)
-```
-
-Feld `model_id` entfällt. `profile_alias` = primärer Identifier; `model_handle` = Kontext-Feld für Analytik.
-
-### 3.10 RegistryStore-API — benötigte Methoden
-
-| Zweck | Methode | Existiert? |
-|---|---|---|
-| Worker-Pfad: Profil-Lookup per Alias | `get_profile_by_alias(profile_alias)` | ✅ |
-| Chat-Pfad Heavy: Running-Instance auf Device | `get_running_heavy_instance(device_id)` | 🟡 **Pre-Check Step 0 (siehe §7.c1a.0)** |
-| /api/profiles: alle Profile eines Devices | `list_profiles_by_device(device_id)` | ✅ |
-| S5-Cache + /api/profiles ohne Filter | `list_profiles()` | ✅ |
-| Ollama-Sync | `sync_ollama_instances(model_ids)` | ✅ |
-| Instance + Profile Join | `get_instance_with_profile(alias)` + `list_instances_with_profiles_for_device(device_id)` | ✅ |
-
-### 3.11 Exklusiv-Slot-Semantik (Quer-Check)
-
-Store v2 enforct "max 1 running Heavy per device via JOIN on profiles.device_id". M²'s `_resolve_llm_endpoint` fragt nur das aktuelle Running-Heavy ab — Alleinstellung ist DB-seitig garantiert. Kein zusätzlicher Code in M² nötig.
+**Ergänzung v1.1.0:** Die Ziel-Architektur wird durch das Umschneiden der AP-Reihenfolge NICHT verändert. Was sich ändert ist lediglich der **Pfad** der Implementation.
 
 ---
 
-## 4. Triangle Review Decisions (R1 RESOLVED)
+## 4. Triangle Review Decisions (R1 RESOLVED in v0.2.0)
 
-Alle 7 Fragen beidseitig PASS.
+*Unverändert ggü. v1.0.0. Alle 7 Fragen beidseitig PASS.*
 
-| # | Frage | Entscheidung | Konsens |
-|---|---|---|---|
-| Q1 | Temperature-Home | **Option A** — `worker_policy.yaml` als Default | beide |
-| Q2 | S5-Cache-Strategie | **Startup-Cache**, kein `/admin/reload` MVP | beide |
-| Q3 | Chat-vs-Error | **Graceful Degradation** außer bei fehlender Running-Instance (→ Error) | beide |
-| Q4 | ExecuteRequest-Hard-Break | **Kein `model_id`-Fallback** | beide |
-| Q5 | AP-Splitting | **c1a / c1b / c1c** | beide |
-| Q6 | Ollama in `/api/profiles` | **`worker_capable=false` explizit in `worker_ready`** | beide |
-| Q7 | Tests-Migrationsstrategie | **Pragmatisch migrieren; neu nur wo Semantik neu** | Synthese |
-
-### Q7 Synthese (Tests-Migration)
-
-ChatGPT: pragmatisch migrieren (Fixtures umstellen, Assertions anpassen, nur semantisch Neues komplett neu). Gemini: komplett neu. **Entscheidung**: ChatGPTs Linie als Default.
-
-Regel:
-- **Neu geschrieben** (Boilerplate verworfen): Tests für neues Verhalten — Dreifach-AND, `worker_authorized=false`-Deny-Path, ExecuteRequest-Hard-Break, context_not_allowed-400-Response, ProfileInfo-Schema.
-- **Migriert** (Fixture+Assertion-Update): Tests für stabiles Verhalten — z.B. "decide_route leitet Ollama zu S2 Chat", "context_limit wird korrekt an S5 weitergereicht", "correlation_id propagiert", Timeout-Handling, S5-Health-Check-Logik.
-- **Entfernt**: Tests für Verhalten, das jetzt anders heißt oder nicht mehr existiert (`test_execution_profiles.py` komplett, falls der Loader in c1b aus Imports verschwindet).
-
-Bauchgefühl-Verteilung nach IST: ~40% neu, ~60% migriert, <5% entfernt.
+**v1.1.0-Anmerkung:** Die neu hinzugekommenen Arbeitsblöcke c1d (Router) und c1e (UI) fallen unter bereits entschiedene Prinzipien: Dreifach-AND (Q1), Hard-Break ohne `model_id`-Fallback (Q4), Test-Migrationsstrategie "migrate, not rewrite" (Q7). Keine neuen Design-Fragen.
 
 ---
 
 ## 5. Risiken & Fallbacks
 
+Ergänzt um c1d/c1e-spezifische Risiken.
+
 | # | Risiko | Wahrsch. | Impact | Fallback |
 |---|---|---|---|---|
-| 1 | S5-Cache stale nach `admin update-profile` | M | Niedrig | S5-Restart dokumentiert; `/admin/reload` bewusst out-of-scope |
-| 2 | `worker_policy.yaml temperature`-Struktur kollidiert mit bestehendem Schema | N | Niedrig | `defaults`-Subsection ist additiv; Tests für Loader erweitern |
-| 3 | ProfileInfo-Umbenennung bricht viele S5-Tests silent | M | Mittel | Dataclass-Umbenennung → Linter fängt alle Fehlstellen (Pyright/Mypy falls aktiv) |
-| 4 | Dreifach-AND Edge-Case: Ollama mit tools=false + worker_capable=true (theoretisch setzbar) | N | Niedrig | §3.8 Defense-in-Depth-Berechnung von `worker_ready` |
-| 5 | /api/profiles-Schema-Change bricht UI bevor AP-c2 durch | H | Niedrig | UI ist im Branch sowieso rot bis AP-c2 (§2.4 Branch-Disziplin) |
-| 6 | AP-c1 trotz Split zu groß für einen Chat (Token-Budget) | M | Mittel | c1a/c1b/c1c jeweils ein Chat; Notfall: weitere Aufteilung c1bi/c1bii möglich |
-| 7 | **`get_running_heavy_instance("local2")` Signatur oder Device-Keying nicht v2-kompatibel** | M | **Hoch** | **Pre-Check Step 0 vor c1a-Start** (§7.c1a.0). Falls nötig: Store-Helper in c1a ergänzen (analog AP-b3 Precedent) |
-| 8 | Kontextlogik-Enum-Modell in Preflight verwirrt bestehende Test-Fixtures | M | Niedrig | `check_context_budget` komplett neu schreiben (ist semantisch neu, Q7-Kategorie "neu") |
+| 1 | S5-Cache stale nach `admin update-profile` | M | Niedrig | S5-Restart dokumentiert |
+| 2 | `worker_policy.yaml temperature`-Struktur kollidiert | N | Niedrig | Additiv |
+| 3 | ProfileInfo-Umbenennung bricht silent | M | Mittel | Linter |
+| 4 | Dreifach-AND Edge-Case Ollama | N | Niedrig | §3.8 Defense-in-Depth |
+| 5 | /api/profiles Schema bricht UI vor c1e | — | — | **Obsolet durch v1.1.0** (UI ist jetzt Teil von c1) |
+| 6 | AP zu groß für einen Chat | M | Mittel | c1d, c1e, c1f je eigener Chat — Split auf Sub-APs bei Bedarf |
+| 7 | `get_running_heavy_instance` Signatur v2-inkompat | — | — | **Gelöst in c1a** |
+| 8 | Kontextlogik-Enum-Modell bricht Test-Fixtures | — | — | **Gelöst in c1b** |
+| **9 (neu v1.1.0)** | `InstanceWithProfile` hat weniger Felder als `InstanceWithModel` — Router liest `health_url`, `container_name`, `warmup_*` etc. die evtl. weg sind | **H** | **H** | c1d Step 0 Pre-Check: Feld-Mapping dokumentieren. Falls Felder weg: auf `runtime.json` oder Profile-Skripte umleiten. Wenn umfangreich → c1d splittet |
+| **10 (neu v1.1.0)** | UI-Migration hat keine Auto-Tests — Regressionen werden erst beim Live-Test sichtbar | **M** | Mittel | c1e-Verification ist manueller Browser-Test gegen 3 UI-Flows (Chat-Send, Profile-Badge, Worker-Card). Dokumentiert als UI-Smoke-Checklist |
+| **11 (neu v1.1.0)** | Live-DoD (c1f) legt noch weitere AP-a2-Fallout-Bugs frei | M | Mittel | Pattern etabliert in Chat 10: separater Commit mit `fix(…): post-AP-a2 …`, nicht in c1-Commits vermengen. §2.7 wird fortgeschrieben |
 
 ---
 
 ## 6. Betroffene Dateien (Implementation-Checkliste)
 
-### 6.1 M² (Block c1a)
+### 6.1 M² (Block c1a) — ✅ DONE
+
+*Alle Dateien gemäß v1.0.0 §6.1 migriert. Commit `7013da0`.*
+
+### 6.2 S5 (Block c1b) — ✅ DONE
+
+*Alle Dateien gemäß v1.0.0 §6.2 migriert. Commit `c0241aa`.*
+
+### 6.2b Integration-Tests (Block c1c) — ✅ DONE
+
+- `EC/workerbee/tests/integration/test_e2e.py` komplett neu (18 Tests grün)
+- Commit `test(workerbee): migrate integration e2e to profile_alias (BL-032 AP-c1c.1)`
+
+### 6.3 Router (Block c1d) — NEW, TO DO
+
+**Pre-Check Step 0:** Feld-Mapping `InstanceWithProfile` vs. `InstanceWithModel`. Verifizieren welche v1-Felder (siehe §2.5) auf v2 abgebildet werden und wie. Analog zum c1a Step 0.
 
 | Datei | Art der Änderung | Schätzung LOC |
 |---|---|---|
-| `M2/service.py` | ExecuteRequest-Rewrite (+ context_requested), `_resolve_llm_endpoint`-Device-Fix, `/api/profiles`-Rewrite, Lifespan-D-9-Entfernung, worker_governance-Load entfernen | ~160 changed |
-| `M2/flow/execution_router.py` | `decide_route`-Signatur: nimmt Profile+Instance, Dreifach-AND; Bundle-Call anpassen | ~80 changed |
-| `M2/policy/governance_bundle.py` | `assemble_governance_bundle`-Rewrite: S0 Profile+Instance + context_validated + worker_policy.defaults | ~70 changed |
-| `M2/policy/worker_policy.py` | Neue `evaluate_defaults(worker_policy) -> WorkerDefaults` inkl. `temperature` | ~20 new |
-| `MK/policies/worker_policy.yaml` | `defaults.temperature: 0` ergänzen | ~5 new |
-| **`MK/policies/worker_governance.yaml`** | **DEPRECATED-Header-Kommentar** (Löschung in AP-c5) | ~3 new |
-| `M2/audit_logger.py` | `log_worker_event`-Signatur: `profile_alias` primär, `model_handle` zusätzlich | ~30 changed |
-| `M2/tests/test_execution_router.py` | Fixtures auf `InstanceWithProfile`, Dreifach-AND-Fälle | ~150 changed |
-| `M2/tests/test_governance_bundle.py` | Fixtures, assemble-Tests | ~100 changed |
-| `M2/tests/test_ap10_m2_routing.py` | Routing-Fixtures + Assertions | ~100 changed |
-| `M2/tests/test_profiles_api.py` | /api/profiles-Schema-Test | ~80 changed |
-| `M2/tests/test_profiles_registry.py` | Store-Integration | ~50 changed |
-| `M2/tests/test_worker_audit.py` | Audit-Felder | ~40 changed |
-| `M2/tests/test_dynamic_endpoint.py` | `_resolve_llm_endpoint`-Test | ~30 changed |
+| `EC/router/config/runtimes_loader.py` | `list_instances_with_models` → `list_instances_with_profiles`, `model_id` → `model_handle`, `runtime_profile_id` → `profile_alias`, `_instance_to_profile` Feld-Mapping überarbeiten | ~40 changed |
+| `EC/router/core/runtime_manager.py` | Gleiches Pattern an 2 Stellen (Z. 151, 250) | ~10 changed |
+| `EC/router/tests/test_s2_registry.py` | Tests verwenden alte `Model`-Klasse + `add_model` + `runtime_profile_id`/`model_id` — **komplett neu** analog Pattern in `M2/tests/test_execution_router.py` (c1a) | ~100 changed |
+| Ggf. weitere Router-Tests | Break-Audit zu Beginn von c1d | TBD |
 
-**M² Zwischensumme:** ~920 LOC, c1a-Scope.
+**Zwischensumme c1d:** ~150 LOC. Commit: `feat(router): migrate to profile_alias-based config loader (BL-032 AP-c1d)`
 
-### 6.2 S5 (Block c1b)
+### 6.4 UI (Block c1e) — NEW, TO DO
+
+**Pre-Check Step 0:** `/api/profiles`-Response-Schema bestätigen (post-c1a), Feldnamen die die UI jetzt konsumieren soll verifizieren (`profile_alias`, `model_handle`, `model_alias`, `worker_ready`, `capabilities`, `context_allowed` siehe v1.0.0 §3.8).
 
 | Datei | Art der Änderung | Schätzung LOC |
 |---|---|---|
-| `EC/workerbee/result_envelope.py` | `ProfileInfo`-Rewrite (Felder neu + context_allowed) | ~30 changed |
-| `EC/workerbee/http_adapter.py` | RunRequest um `profile_alias`+`model_handle`, Registry-Cache in Lifespan, `load_execution_profiles()`-Import entfernen | ~80 changed |
-| `EC/workerbee/preflight.py` | `check_execution_profile(alias, profiles_by_alias)`, `check_context_budget` **komplett neu** (Enum-Check + Cross-Check) | ~100 changed |
-| `EC/workerbee/worker_loop.py` | `model_id` → `model_handle` für vLLM-Calls; Traces | ~40 changed |
-| `EC/workerbee/execution_profiles.py` | **DEPRECATED-Header + ersatzlos aus Imports entfernen** (Body bleibt bis AP-c4-Löschung) | ~5 changed |
-| `EC/workerbee/profiles/execution_profiles.yaml` | Unverändert (Löschung in AP-c4) | — |
-| `EC/workerbee/tests/test_execution_profiles.py` | **Entfernt oder in c1b auf Registry-Cache umgeschrieben** — Entscheidung bei Implementation | TBD |
-| `EC/workerbee/tests/test_preflight.py` | Enum-Check + Cross-Check neu; alte Tests migriert | ~120 changed |
-| `EC/workerbee/tests/test_http_adapter.py` | RunRequest-Schema, Profile-Cache | ~60 changed |
-| `EC/workerbee/tests/test_run_request_endpoint.py` | End-to-End Payload-Schema | ~40 changed |
-| `EC/workerbee/tests/test_worker_loop.py` | model_handle-Assertion | ~40 changed |
+| `EC/ui/js/services/m2-client.js` | Z. 59: POST body `model_id: modelId` → `profile_alias: profileAlias`. Docstrings (Z. 35, 91) aktualisieren | ~15 changed |
+| `EC/ui/js/panels/chat-view-worker.js` | Z. 134, 202: `result.model_id` → `result.model_handle` (Display) | ~10 changed |
+| `EC/ui/js/panels/chat-view.js` | Z. 278-288: Resolution-Logik umbauen; `active_profile_id`/`profile_id` aus `lastStatus` ist vermutlich schon `profile_alias` | ~30 changed |
+| `EC/ui/js/panels/runtime-launch-panel.js` | Z. 87, 890-901: `unifiedProfiles` keyed by `profile_alias` statt `model_id`; `getWorkerInfo()` angepasst | ~50 changed |
+| Ggf. weitere Panel-Files | Grep-Scan am c1e-Anfang | TBD |
 
-**S5 Zwischensumme:** ~515 LOC, c1b-Scope.
+**Zwischensumme c1e:** ~100-150 LOC. Verifikation manuell: Browser-DevTools, 3-Flow-Smoke (Chat, Badge, Worker-Card). Commit: `feat(ui): migrate client-side to profile_alias (BL-032 AP-c1e)`
 
-### 6.3 Integration (Block c1c)
+### 6.5 Live-DoD (Block c1f) — NEW, TO DO
 
-| Datei | Art |
-|---|---|
-| `EC/workerbee/tests/integration/test_e2e.py` | Fixtures (InstanceWithProfile), Full-Path-Smoke |
-| Smoke-Test-Skript (ephemer, nicht committed) | Worker-Pfad, Chat-Pfad Heavy, Chat-Pfad Ollama, 5 Audit-Zeilen |
+Keine Code-Änderungen. Durchführung der 5 Smokes + Audit-Spot-Check gemäß §8. Danach Commit: `verify(e2e): AP-c1 live DoD on full stack (BL-032 AP-c1f)`.
 
-### 6.4 Außerhalb Scope
+### 6.6 Bootstrap-Fix — ✅ DONE (discovered)
 
-- `EC/router/*` — AP-c3
-- `EC/ui/*` — AP-c2
+- `EC/registry/bootstrap.py` — `count_models` → `count_profiles` (3 Zeilen)
+- Commit `fix(registry): bootstrap check uses count_profiles post-AP-a2 (BL-032)` — bereits auf Branch
+
+### 6.7 Außerhalb Scope (bleiben für c5/c7)
+
 - Physische Löschung `MK/policies/worker_governance.yaml` — AP-c5
-- Physische Löschung `EC/workerbee/execution_profiles.py` + `.yaml` — AP-c4
+- Legacy `EC/registry/migrate.py`-Cleanup — AP-c7
 
 ---
 
 ## 7. Implementation Order
 
-### Block c1a — M²-Migration
+### Gesamtsequenz
 
-**Step 0 (PRE-CHECK vor Code)** — Gemini-Empfehlung: store.py-Signatur-Verify für `get_running_heavy_instance(device_id)`:
-- Prüfen: Methode existiert mit aktuellem Namen
-- Prüfen: Parameter ist `device_id: str` (nicht `device: str` mit altem "spark"-Wert)
-- Prüfen: JOIN auf `profiles.device_id` (nicht mehr `runtime_instances.device`)
-- Falls Signatur abweicht: Store-Helper in c1a-Step-1 ergänzen (WP-präzedent AP-b3)
-- **Kein Code-Change in c1a bevor dieser Check durch**
+```
+c1a (M²)            DONE  ─ commit 7013da0
+c1b (S5)            DONE  ─ commit c0241aa
+c1c (Tests Integ)   DONE  ─ commit test(workerbee): … c1c.1
+BOOTSTRAP-FIX       DONE  ─ commit fix(registry): count_profiles
+c1d (Router)        TODO  ◄── hier geht's weiter
+c1e (UI)            TODO
+c1f (Live-DoD)      TODO
+c5 / c7 (Cleanup)   later, separate APs
+```
 
-Dann:
-1. `governance_bundle.py`-Rewrite auf Profile+Instance (+ context + defaults)
-2. `worker_policy.py` + yaml-Erweiterung für defaults.temperature
-3. `execution_router.py`-Rewrite (Dreifach-AND, Bundle-Call)
-4. `service.py`-Rewrite (ExecuteRequest inkl. context_requested, `_resolve_llm_endpoint`, `/execute`, `/api/profiles`, Lifespan)
-5. `audit_logger.py`-Signatur-Rewrite
-6. `worker_governance.yaml` DEPRECATED-Header
-7. M²-Tests anpassen (7 Dateien, Q7-Strategie)
-8. **Commit:** `feat(m2): migrate to profile_alias-based routing (BL-032 AP-c1a)`
+### Block c1d — Router-Migration (NEXT)
 
-### Block c1b — S5-Migration
+**Step 0 (PRE-CHECK):** `InstanceWithProfile` Feld-Inventar vs. aktuelle Nutzung in `runtimes_loader.py` + `runtime_manager.py`. Liefert entweder (a) klares Mapping oder (b) Liste toter v1-Felder mit Umleitungsstrategie.
 
-1. `result_envelope.py`-Rewrite (`ProfileInfo` neu inkl. context_allowed)
-2. `http_adapter.py`-Rewrite (RunRequest, Registry-Cache, Lifespan ohne YAML-Loader)
-3. `preflight.py`-Rewrite (Enum-Check + Cross-Check neu)
-4. `worker_loop.py`-Rewrite (model_handle für vLLM)
-5. `execution_profiles.py` DEPRECATED-Header + Import-Ausbau
-6. S5-Tests anpassen (Q7-Strategie)
-7. **Commit:** `feat(workerbee): migrate to profile_alias-based execution (BL-032 AP-c1b)`
+1. `runtimes_loader.py` Rewrite: Methoden-Umbenennung + Feld-Mapping
+2. `runtime_manager.py` Rewrite: 2 Stellen analog
+3. `test_s2_registry.py` komplett neu (Pattern aus `M2/tests/test_execution_router.py`)
+4. Ggf. weitere betroffene Router-Tests migrieren
+5. Unit-Tests grün (Router-Baseline vor c1d evaluieren + danach verifizieren — keine Regression in Registry-Tests oder anderen)
+6. **Commit:** `feat(router): migrate to profile_alias-based config loader (BL-032 AP-c1d)`
 
-### Block c1c — Integration + DoD
+### Block c1e — UI-Migration
 
-1. `test_e2e.py`-Rewrite (Integration-Smoke)
-2. Smoke-Test live: Worker-Pfad Green + Deny-Path
-3. Smoke-Test live: Chat-Heavy
-4. Smoke-Test live: Chat-Ollama
-5. Audit-Log-Spot-Check (5 Zeilen mit profile_alias + model_handle)
-6. **Commit:** `feat(m2,workerbee): verify AP-c1 triple DoD (BL-032 AP-c1c)`
+**Step 0 (PRE-CHECK):** `curl http://127.0.0.1:8200/api/profiles` gegen laufenden M² (Router muss für das nicht laufen!), Response-Schema inspizieren, Feldnamen für UI-Umstellung fixieren.
+
+1. `m2-client.js` Rewrite: Request-Payload `profile_alias` statt `model_id`
+2. `chat-view-worker.js`: Display auf `model_handle`
+3. `chat-view.js`: Resolution-Logik auf `profile_alias`
+4. `runtime-launch-panel.js`: Keying + getWorkerInfo-API
+5. Manual Browser-Smoke (3 Flows): Chat-Send, Profile-Badge-Anzeige, Worker-Result-Card
+6. **Commit:** `feat(ui): migrate client-side to profile_alias (BL-032 AP-c1e)`
+
+### Block c1f — Live-DoD (5 Smokes + Audit + Close)
+
+**Voraussetzung:** c1d + c1e durch. Kompletter Stack startet fehlerfrei (`Start_Gepetto_Workbench.ps1 -NoBrowser` läuft durch; alle 5 Health-Endpoints 200).
+
+1. Worker-Green: `spark_llm` + worker-capable Profil → S5 → vLLM. HTTP 200, `final_answer` vorhanden, `total_tool_calls >= 1`.
+2. Worker-Deny: `claude_desktop` (worker_authorized=false) + gleiches Profil → Graceful Degradation zu S2 Chat.
+3. Chat-Heavy: Profil `worker_capable=false` → S2 Heavy.
+4. Chat-Ollama: Ollama-Profil → S2 forward_to_s2_ollama.
+5. Context-Not-Allowed: `context_requested=10000` bei `allowed=[2048,8192,32768]` → HTTP 400 `context_not_allowed`.
+6. Audit-Spot-Check: 5 Zeilen mit `profile_alias` + `model_handle` non-null.
+7. master.md §6 "Current Ops" Update: AP-c1 als Ganzes complete.
+8. **Commit:** `verify(e2e): AP-c1 live DoD on full stack (BL-032 AP-c1f)`
 
 ---
 
 ## 8. Testing Checklist
 
-- [ ] `M2/tests/` alle grün
-- [ ] `EC/workerbee/tests/` alle grün
-- [ ] Registry-Tests weiter 273 grün (keine Regression)
-- [ ] Smoke **Worker Green:** `spark_llm` → /execute → S5 → erfolgreich ausgeführt
-- [ ] Smoke **Worker Deny:** `claude_desktop` (worker_authorized=false) → /execute mit Worker-Profil → route zu S2 Chat
-- [ ] Smoke **Chat Heavy:** Anfrage mit tools-fähigem Profil aber `worker_capable=false` → S2 Heavy
-- [ ] Smoke **Chat Ollama:** Anfrage auf Ollama-Profil → S2 Ollama
-- [ ] **Context-Not-Allowed:** request mit `context_requested=10000` wenn `allowed=[2048,8192,32768]` → HTTP 400
-- [ ] Audit-Spot-Check: 5 Entries mit `profile_alias` + `model_handle`
+### 8.1 Static DoD (nach c1d + c1e)
+
+- [x] M²-Unit-Tests grün (182) — c1a
+- [x] S5-Unit-Tests grün (163) — c1b
+- [x] Registry-Tests grün (339/341) — unchanged
+- [x] Integration-Tests grün (18) — c1c
+- [ ] Router-Unit-Tests grün — c1d
+- [ ] UI: keine Auto-Tests — manueller Browser-Smoke dokumentiert
+
+### 8.2 Stack-Start-DoD (nach c1d, vor c1f)
+
+- [ ] `Start_Gepetto_Workbench.ps1 -NoBrowser` läuft fehlerfrei durch
+- [ ] Alle 5 Health-Endpoints HTTP 200:
+  - [ ] S1 Access (8100)
+  - [ ] S2 Router (8000)
+  - [ ] S5 Worker (8300)
+  - [ ] M² (8200)
+  - [ ] Caddy (8080)
+- [ ] `/api/profiles` liefert 22 Profile mit `profile_alias` + `model_handle`-Feldern
+
+### 8.3 Live DoD (c1f)
+
+- [ ] Smoke Worker-Green — HTTP 200, `termination=final_answer`
+- [ ] Smoke Worker-Deny — Graceful Degradation (keine 4xx)
+- [ ] Smoke Chat-Heavy — S2 Heavy-Pfad
+- [ ] Smoke Chat-Ollama — S2 Ollama-Pfad
+- [ ] Smoke Context-Not-Allowed — HTTP 400 exakt spezifiziertes Error-Format
+- [ ] Audit-Spot-Check: 5 Einträge, `profile_alias` + `model_handle` non-null, `correlation_id` propagiert
 
 ---
 
 ## 9. Handoff-Info
 
-- **Vorgänger-Commit:** `29b369b` (AP-b5 spec_generator)
-- **Erwartete Commits nach c1:** 3 (c1a, c1b, c1c)
-- **Test-Baseline vor c1:** ~1109+ passed (Main), 273 (Registry)
-- **Test-Baseline nach c1:** ~1130+ passed (Main), 273 (Registry)
-- **Nächster AP nach c1:** c2 (UI) oder c3 (Router). Beide parallel zu c1 möglich; c4/c5 Cleanup erst nach c1.
+- **Vorgänger-Commit (vor c1):** `29b369b` (AP-b5 spec_generator)
+- **Commits bis jetzt:** c1a `7013da0`, c1b `c0241aa`, c1c `<latest>`, bootstrap-fix `<latest>`, plus docs-ops updates
+- **Erwartete Commits bis c1-Ende:** +3 (c1d, c1e, c1f) = insgesamt 6-7
+- **Test-Baseline vor c1:** ~1109+ passed (Main), 339 (Registry)
+- **Test-Baseline nach c1:** ~1130+ passed (Main), 339 (Registry), 18 (Integration), + Router-Tests vollständig
+- **Nächster AP nach c1:** c5 (worker_governance.yaml delete) + c7 (migrate.py cleanup). Beide trivial und unabhängig.
 
 ---
 
 ## 10. Änderungen gegenüber WP §3 AP-c1 (normativ)
 
-Dieses Konzept **erweitert** die WP-Beschreibung:
+Dieses Konzept **erweitert und neu-schneidet** die WP-Beschreibung:
 
-| # | WP §3 AP-c1 | Dieses Konzept | Begründung |
+| # | WP §3 AP-c1 | Dieses Konzept v1.1.0 | Begründung |
 |---|---|---|---|
-| 1 | "M² … `_check_worker_eligibility(profile_alias, client_id)` neu" | Dreifach-AND inkl. `capabilities.tools` | Defense-in-Depth gegen DB-Inkonsistenzen |
-| 2 | "Audit loggt profile_alias, HF-Handle als Kontext" | Signatur-Umbau `log_worker_event(profile_alias, model_handle, …)` | Typ-System fängt Fehlstellen |
-| 3 | (nicht erwähnt) | ExecuteRequest: kein `model_id`-Fallback | §2.4 Big-Bang |
-| 4 | (nicht erwähnt) | AP-Splitting c1a/c1b/c1c | AP-Granularität + Token-Budget |
-| 5 | (nicht erwähnt) | Temperature in `worker_policy.yaml` | WP-Lücke; Q1 RESOLVED |
-| 6 | "S5 In-Memory-Cache" | Startup-Cache, kein `/admin/reload` | Q2 RESOLVED |
-| 7 | "Validiert gegen profile.context_allowed" | **Enum-Check + Cross-Check (Defense-in-Depth)** + M²-Level-Validierung | §3.7, behebt inkonsistente `min()`-Logik des v0.1.0-Entwurfs |
-| 8 | (nicht erwähnt) | `ExecuteRequest.context_requested` als Request-Parameter | §3.7 BL-025-Enum braucht Request-Parameter für Auswahl |
-| 9 | (nicht erwähnt) | `worker_policy.yaml` um `defaults`-Sektion erweitert | Temperature-Home Q1 |
+| 1 | M² + S5 Migration, DoD 3-fach | Full Consumer Migration (M² + S5 + Router + UI), DoD 4-fach | v1.0.0-Reihenfolge in Chat 10 als nicht-praktikabel erkannt |
+| 2 | "Audit loggt profile_alias, HF-Handle als Kontext" | Signatur-Umbau | Typ-System |
+| 3 | — | ExecuteRequest: kein `model_id`-Fallback | §2.4 Big-Bang |
+| 4 | — | AP-Splitting c1a/c1b/c1c/c1d/c1e/c1f | AP-Granularität + Token-Budget |
+| 5 | — | Temperature in `worker_policy.yaml` | Q1 |
+| 6 | "S5 In-Memory-Cache" | Startup-Cache | Q2 |
+| 7 | "Validiert gegen profile.context_allowed" | Enum + Cross-Check | §3.7 |
+| 8 | — | `ExecuteRequest.context_requested` | §3.7 |
+| 9 | — | `worker_policy.yaml` um `defaults`-Sektion | Q1 |
+| **10 (neu v1.1.0)** | — | **AP-c2 (UI) und AP-c3 (Router) sind Teile von AP-c1**, nicht parallele APs | Debugging-Reihenfolge |
+| **11 (neu v1.1.0)** | — | Bootstrap-Fix `count_profiles` als Discovered-Issue dokumentiert | AP-a2-Fallout, stack-startup-blocker |
 
 ---
 
 ## 11. Prozess zum Go
 
-1. ✅ Triangle R1: ChatGPT + Gemini beide PASS, 7 Fragen entschieden, Kontextlogik-Fix identifiziert
-2. ✅ Triangle R2: ChatGPT + Gemini beide PASS. Enum-Modell bestätigt. ChatGPT zwei finale Schärfungen (`selected_context_limit`-Rename, `max_tokens`-Semantik-Trennung, `worker_ready`-derived-state) in v1.0.0 integriert. Gemini ohne weitere Einwände.
-3. **Persist** v1.0.0 als `workspace/WP_BL-032_AP-c1_Concept.md` (Claude liefert Commit-Command, Mirko committed)
-4. Implementation in neuen Chat(s) gemäß c1a/c1b/c1c
-5. Pro Block: Pre-Check (nur c1a Step 0) → Code → Tests → Commit
+1. ✅ Triangle R1 (v0.2.0) — beide PASS, 7 Fragen entschieden
+2. ✅ Triangle R2 (v1.0.0) — beide PASS, finale Schärfungen integriert
+3. ⏭️ **Triangle v1.1.0 — SKIPPED per Mirko-Direct-Approval**
+   - Begründung: v1.1.0 ändert die **Reihenfolge** der APs und den **Scope** von c1 (Absorption von c2 + c3), keine **Design-Invarianten**. Alle Architektur-Entscheidungen aus v1.0.0 (§3, §4) bleiben unverändert. Triangle-Wert liegt in Design-Review, nicht in Ops-Planung. Ops-Dringlichkeit: "Stack aktuell nicht lauffähig" überwiegt Review-Overhead.
+   - Mit Mirko-Approval: v1.1.0 wird direkt persistiert als `workspace/WP_BL-032_AP-c1_Concept.md` (überschreibt v1.0.0).
+4. **Persist** v1.1.0 (Mirko approved → Claude schreibt, Mirko committed: `docs(workspace): revise WP_BL-032_AP-c1_Concept to v1.1.0`)
+5. **Handoff Chat 10 → Chat 11** schreiben: Fokus c1d (Router).
+6. **Implementation in neuen Chats** gemäß c1d → c1e → c1f.
 
-**END OF CONCEPT v1.0.0 — APPROVED**
+---
+
+**END OF CONCEPT v1.1.0 — APPROVED (Mirko direct, 2026-04-20)**
