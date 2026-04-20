@@ -11,9 +11,10 @@
 # Maturity: "2 - Draft"
 # Status: "Draft"
 # Summary: >
-#   Unit tests for governance bundle assembly (WP 3.4x):
-#   S0 identity + MK governance overlay merge, semantic capabilities,
-#   context_limit capping, default values.
+#   Unit tests for governance bundle assembly (BL-032 AP-c1a):
+#   InstanceWithProfile merge, semantic capabilities, pass-through
+#   semantics for pre-validated context and max_tokens, temperature from
+#   worker_policy.defaults, display_name fallback.
 # DocID: "m2-test-govbundle-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,12 +25,21 @@
 # ---
 
 """
-Tests for WP 3.4x — Governance Bundle Assembly (S0 + MK merge)
+Tests for BL-032 AP-c1a — Governance Bundle Assembly.
+
+Caller-responsibility split (Concept §3.7):
+  - M²/service validates context_requested against profile.context_allowed
+    (Enum-Model) before calling assemble_governance_bundle.
+  - M²/service resolves max_tokens from request or profile.max_tokens_default.
+  - assemble_governance_bundle merges identity + pre-resolved limits +
+    worker_policy overlay. No clamping, no lookup logic.
+
+TestEvaluatePermissions and TestEvaluateLimits are kept co-located with
+their consumer (assemble_governance_bundle). TestEvaluateDefaults lives
+separately in M2/policy/tests/test_worker_policy.py.
 """
 
-import pytest
-
-from Gepetto.EC.registry.models import InstanceWithModel
+from Gepetto.EC.registry.models import InstanceWithProfile
 from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle
 from Gepetto.M2.policy.worker_policy import (
     WorkerLimits,
@@ -43,50 +53,59 @@ from Gepetto.M2.policy.worker_policy import (
 # Fixtures
 # ============================================================================
 
-def _s0_worker_instance(**overrides) -> InstanceWithModel:
-    """S0 instance with tools:true."""
+
+def _instance_worker(**overrides) -> InstanceWithProfile:
+    """Running Heavy worker-capable instance (tools:true)."""
     defaults = dict(
-        runtime_profile_id="vllm-qwen8b-fp4",
-        model_id="nvidia/Qwen3-8B-FP4",
-        runtime="vllm",
-        device="spark",
-        last_updated="2026-03-22T00:00:00Z",
-        registered_at="2026-03-22T00:00:00Z",
+        # Instance fields (required)
+        profile_id=1,
+        last_updated="2026-04-19T00:00:00Z",
+        registered_at="2026-04-19T00:00:00Z",
+        # Instance fields (optional, but meaningful here)
         endpoint="http://127.0.0.1:8001",
-        max_seq_len=32768,
-        capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
         runtime_status="running",
-        display_name="Qwen3-8B-FP4 (NVFP4)",
+        # Profile fields (joined)
+        profile_alias="local2.vllm.qwen332b",
+        profile_registered_at="2026-04-19T00:00:00Z",
+        device_id="local2",
+        model_alias="qwen332b",
+        model_handle="nvidia/Qwen3-32B-NVFP4",
+        runtime="vllm",
+        display_name="Qwen3 32B (NVFP4, Spark)",
+        capabilities_json='{"openai_chat": true, "tools": true}',
+        context_allowed_json="[2048, 8192, 32768]",
+        worker_capable=True,
     )
     defaults.update(overrides)
-    return InstanceWithModel(**defaults)
+    return InstanceWithProfile(**defaults)
 
 
-def _s0_chat_instance(**overrides) -> InstanceWithModel:
-    """S0 instance with tools:false."""
+def _instance_chat(**overrides) -> InstanceWithProfile:
+    """Chat-only instance (tools:false; Ollama-like)."""
     defaults = dict(
-        runtime_profile_id="ollama-qwen25-32b",
-        model_id="qwen2.5:32b",
+        profile_id=2,
+        last_updated="2026-04-19T00:00:00Z",
+        registered_at="2026-04-19T00:00:00Z",
+        runtime_status="idle",
+        profile_alias="local2.ollama.qwen25",
+        profile_registered_at="2026-04-19T00:00:00Z",
+        device_id="local2",
+        model_alias="qwen25",
+        model_handle="qwen2.5:32b",
         runtime="ollama",
-        device="spark",
-        last_updated="2026-03-22T00:00:00Z",
-        registered_at="2026-03-22T00:00:00Z",
-        capabilities='{"openai_chat": true, "tools": false}',
-        runtime_status="running",
-        display_name="Qwen2.5-32B (Ollama)",
+        display_name="Qwen2.5 32B (Ollama)",
+        capabilities_json='{"openai_chat": true, "tools": false}',
+        context_allowed_json="[]",
+        worker_capable=False,
     )
     defaults.update(overrides)
-    return InstanceWithModel(**defaults)
+    return InstanceWithProfile(**defaults)
 
-
-GOV_ENTRY = {
-    "status": "recommended",
-    "max_tokens": 4096,
-    "temperature": 0,
-    "context_limit": 32768,
-}
 
 WORKER_POLICY = {
+    "defaults": {
+        "temperature": 0,
+    },
     "safety_limits": {
         "max_turns": 15,
         "max_single_tool_result_chars": 12000,
@@ -109,7 +128,7 @@ WORKER_POLICY = {
 
 
 # ============================================================================
-# Worker Policy Evaluation (unchanged from WP 3.3)
+# Worker Policy Evaluation (unchanged — co-located with consumer)
 # ============================================================================
 
 
@@ -147,79 +166,200 @@ class TestEvaluateLimits:
 
 
 # ============================================================================
-# Governance Bundle Assembly (WP 3.4x — S0 + MK merge)
+# Governance Bundle Assembly (BL-032 AP-c1a)
 # ============================================================================
 
 
-class TestAssembleBundle:
+class TestBundleStructure:
+    """Top-level bundle shape and key invariants."""
 
-    def test_worker_profile_bundle(self):
-        """S0 identity + MK governance → complete bundle."""
+    def test_top_level_keys_are_exact(self):
         bundle = assemble_governance_bundle(
-            _s0_worker_instance(), GOV_ENTRY, WORKER_POLICY
+            _instance_worker(),
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
         )
-        assert bundle is not None
-
-        # Profile — identity from S0, governance from MK
-        assert bundle["profile"]["display_name"] == "Qwen3-8B-FP4 (NVFP4)"
-        assert bundle["profile"]["runtime"] == "vllm"
-        assert bundle["profile"]["model_id"] == "nvidia/Qwen3-8B-FP4"
-        assert bundle["profile"]["context_limit"] == 32768
-        assert bundle["profile"]["max_tokens"] == 4096
-        assert bundle["profile"]["temperature"] == 0
-        assert bundle["profile"]["status"] == "recommended"
-
-        # Permissions
-        assert "access_list" in bundle["permissions"]["allowed_tools"]
-        assert "access_write" in bundle["permissions"]["denied_tools"]
-
-        # Limits
-        assert bundle["limits"]["max_turns"] == 15
-        assert bundle["limits"]["max_single_tool_result_chars"] == 12000
-
-    def test_capabilities_are_semantic(self):
-        """Capabilities should be semantic ['chat', 'worker'], not raw S0 keys."""
-        bundle = assemble_governance_bundle(
-            _s0_worker_instance(), GOV_ENTRY, WORKER_POLICY
-        )
-        assert bundle["profile"]["capabilities"] == ["chat", "worker"]
-
-    def test_chat_only_capabilities(self):
-        """tools:false instance → capabilities = ['chat'] only."""
-        bundle = assemble_governance_bundle(
-            _s0_chat_instance(), GOV_ENTRY, WORKER_POLICY
-        )
-        assert bundle["profile"]["capabilities"] == ["chat"]
-
-    def test_context_limit_capped_by_s0(self):
-        """MK context_limit > S0 max_seq_len → capped at S0."""
-        gov = {**GOV_ENTRY, "context_limit": 65536}
-        bundle = assemble_governance_bundle(
-            _s0_worker_instance(max_seq_len=32768), gov, WORKER_POLICY
-        )
-        assert bundle["profile"]["context_limit"] == 32768
-
-    def test_context_limit_mk_wins_when_lower(self):
-        """MK context_limit < S0 max_seq_len → MK wins."""
-        gov = {**GOV_ENTRY, "context_limit": 16384}
-        bundle = assemble_governance_bundle(
-            _s0_worker_instance(max_seq_len=32768), gov, WORKER_POLICY
-        )
-        assert bundle["profile"]["context_limit"] == 16384
-
-    def test_default_max_tokens(self):
-        """No max_tokens in gov entry → default 4096."""
-        gov = {"status": "supported", "temperature": 0, "context_limit": 32768}
-        bundle = assemble_governance_bundle(
-            _s0_worker_instance(), gov, WORKER_POLICY
-        )
-        assert bundle["profile"]["max_tokens"] == 4096
+        assert set(bundle.keys()) == {"profile", "permissions", "limits"}
 
     def test_no_bootstrap_in_bundle(self):
-        """governance_bundle must not contain bootstrap fields."""
+        """Bundle must not contain bootstrap/system_prompt fields."""
         bundle = assemble_governance_bundle(
-            _s0_worker_instance(), GOV_ENTRY, WORKER_POLICY
+            _instance_worker(),
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
         )
         assert "bootstrap" not in bundle
         assert "system_prompt" not in bundle
-        assert set(bundle.keys()) == {"profile", "permissions", "limits"}
+
+
+class TestProfileIdentity:
+    """Profile sub-dict carries identity + technical config from the instance."""
+
+    def test_identity_fields_propagated(self):
+        bundle = assemble_governance_bundle(
+            _instance_worker(),
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
+        )
+        prof = bundle["profile"]
+        assert prof["profile_alias"] == "local2.vllm.qwen332b"
+        assert prof["model_handle"] == "nvidia/Qwen3-32B-NVFP4"
+        assert prof["model_alias"] == "qwen332b"
+        assert prof["device_id"] == "local2"
+        assert prof["runtime"] == "vllm"
+        assert prof["display_name"] == "Qwen3 32B (NVFP4, Spark)"
+
+    def test_display_name_falls_back_to_alias_when_none(self):
+        """If profile.display_name is None, use profile_alias."""
+        inst = _instance_worker(display_name=None)
+        bundle = assemble_governance_bundle(
+            inst,
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
+        )
+        assert bundle["profile"]["display_name"] == "local2.vllm.qwen332b"
+
+    def test_legacy_field_names_are_gone(self):
+        """model_id, context_limit, status must NOT appear in the bundle."""
+        bundle = assemble_governance_bundle(
+            _instance_worker(),
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
+        )
+        prof = bundle["profile"]
+        assert "model_id" not in prof
+        assert "context_limit" not in prof  # renamed to selected_context_limit
+        assert "status" not in prof          # worker_governance concept, gone
+
+
+class TestCapabilities:
+    """Semantic capabilities derived from profile.capabilities."""
+
+    def test_worker_instance_has_chat_and_worker(self):
+        bundle = assemble_governance_bundle(
+            _instance_worker(),
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
+        )
+        assert bundle["profile"]["capabilities"] == ["chat", "worker"]
+
+    def test_chat_only_instance_has_chat(self):
+        bundle = assemble_governance_bundle(
+            _instance_chat(),
+            selected_context_limit=8192,
+            max_tokens=2048,
+            worker_policy=WORKER_POLICY,
+        )
+        assert bundle["profile"]["capabilities"] == ["chat"]
+
+
+class TestContextAndMaxTokensPassThrough:
+    """Caller pre-validates; this module does not clamp or choose."""
+
+    def test_selected_context_limit_passes_through_verbatim(self):
+        """Whatever M² selected, the bundle carries that value."""
+        bundle = assemble_governance_bundle(
+            _instance_worker(),
+            selected_context_limit=8192,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
+        )
+        assert bundle["profile"]["selected_context_limit"] == 8192
+
+    def test_max_tokens_passes_through_verbatim(self):
+        """max_tokens is a separate dimension; no clamping against context."""
+        bundle = assemble_governance_bundle(
+            _instance_worker(),
+            selected_context_limit=2048,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
+        )
+        # Note: max_tokens > selected_context_limit is allowed — separate
+        # dimensions (Concept v1.0.0 §3.4 R2). This module does NOT couple.
+        assert bundle["profile"]["max_tokens"] == 4096
+
+    def test_context_allowed_propagated_from_profile(self):
+        """S5 needs the whitelist for Defense-in-Depth preflight (Concept §3.7)."""
+        bundle = assemble_governance_bundle(
+            _instance_worker(),
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
+        )
+        assert bundle["profile"]["context_allowed"] == [2048, 8192, 32768]
+
+    def test_context_allowed_empty_for_chat_only_profile(self):
+        """Ollama-style profiles may carry an empty whitelist."""
+        bundle = assemble_governance_bundle(
+            _instance_chat(),
+            selected_context_limit=8192,
+            max_tokens=2048,
+            worker_policy=WORKER_POLICY,
+        )
+        assert bundle["profile"]["context_allowed"] == []
+
+
+class TestTemperatureSource:
+    """Temperature home migrated from worker_governance → worker_policy.defaults."""
+
+    def test_temperature_from_defaults_section(self):
+        policy = {**WORKER_POLICY, "defaults": {"temperature": 0.5}}
+        bundle = assemble_governance_bundle(
+            _instance_worker(),
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=policy,
+        )
+        assert bundle["profile"]["temperature"] == 0.5
+
+    def test_temperature_falls_back_to_zero_without_defaults_section(self):
+        policy = {k: v for k, v in WORKER_POLICY.items() if k != "defaults"}
+        bundle = assemble_governance_bundle(
+            _instance_worker(),
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=policy,
+        )
+        assert bundle["profile"]["temperature"] == 0.0
+
+
+class TestPermissionsAndLimits:
+    """Permissions + limits come through evaluate_* helpers unchanged."""
+
+    def test_permissions_for_known_client(self):
+        bundle = assemble_governance_bundle(
+            _instance_worker(),
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
+            client_id="spark_llm",
+        )
+        assert "access_list" in bundle["permissions"]["allowed_tools"]
+        assert "access_write" in bundle["permissions"]["denied_tools"]
+
+    def test_permissions_empty_for_unknown_client(self):
+        bundle = assemble_governance_bundle(
+            _instance_worker(),
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
+            client_id="unknown_client",
+        )
+        assert bundle["permissions"]["allowed_tools"] == []
+        assert bundle["permissions"]["denied_tools"] == []
+
+    def test_limits_propagated(self):
+        bundle = assemble_governance_bundle(
+            _instance_worker(),
+            selected_context_limit=32768,
+            max_tokens=4096,
+            worker_policy=WORKER_POLICY,
+        )
+        assert bundle["limits"]["max_turns"] == 15
+        assert bundle["limits"]["max_single_tool_result_chars"] == 12000

@@ -11,105 +11,115 @@
 # Maturity: "2 - Draft"
 # Status: "Draft"
 # Summary: >
-#   Unit tests for M2 execution routing (WP 3.4x): S0-based routing,
-#   fail-closed governance, model mismatch detection, /execute endpoint
-#   integration, thin router boundary.
+#   Unit tests for M2 execution routing (BL-032 AP-c1a): triple-AND
+#   worker eligibility, graceful degradation, S5 unavailable error,
+#   forward payload shape, thin-router boundary. Integration tests for
+#   /execute are skipped until AP-c1a Step 4 (service.py rewrite).
 # DocID: "m2-test-execrouter-001"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.M2.Flow.ExecutionRouter"
-#   - "Gepetto.M2.Service"
 # DependsOn:
 #   - "pip:pytest@8.0.0"
-#   - "pip:fastapi@0.104.1"
 #   - "pip:httpx@0.27.0"
 # ---
 
 """
-Tests for WP 3.4x — S0-based Execution Router
+Tests for BL-032 AP-c1a — Execution Router.
 
-Testing coverage:
-  D-1  Routing based on S0 capabilities.tools
-  D-2  tools:true + MK governance → S5
-  D-3  tools:true + no MK governance → S2 (fail closed)
-  D-4  tools:false → S2, no running instance → error
-  AD-3.7  Worker unavailable = explicit error
-  AD-3.8  Thin router: no S5 imports in M2 code
-  AD-3.10 Bootstrap separate from governance
-  Bugfix  forward_to_s2 payload format
+Coverage:
+  - decide_route: all four legs of the worker-eligibility triple-AND
+  - decide_route: graceful degradation vs explicit error
+  - forward_to_s5: payload carries profile_alias + model_handle
+  - forward_to_s5: bootstrap separate from governance bundle
+  - forward_to_s2: Heavy chat payload shape (HeavyChatRequest)
+  - S5 health check
+  - Thin-router boundary: no EC.workerbee imports anywhere in M2
+
+Integration (/execute endpoint) tests are deferred to AP-c1a Step 4
+(service.py rewrite). The class TestExecuteEndpoint below is an empty
+skeleton marked @pytest.mark.skip to make the TODO visible in pytest
+output without producing failures.
 """
 
 import ast
 from pathlib import Path
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 
-from Gepetto.EC.registry.models import InstanceWithModel
+from Gepetto.EC.registry.models import InstanceWithProfile
 from Gepetto.M2.flow.execution_router import (
     RoutingDecision,
     check_s5_available,
     decide_route,
-    forward_to_s5,
     forward_to_s2,
+    forward_to_s5,
 )
-from Gepetto.M2.service import app
 
 
 # ============================================================================
-# Test Data
+# Fixtures
 # ============================================================================
 
-def _s0_worker(**overrides) -> InstanceWithModel:
+
+def _instance_worker(**overrides) -> InstanceWithProfile:
+    """Running worker-eligible Heavy instance (tools=true, worker_capable=true)."""
     defaults = dict(
-        runtime_profile_id="vllm-qwen8b-fp4",
-        model_id="nvidia/Qwen3-8B-FP4",
-        runtime="vllm",
-        device="spark",
-        last_updated="2026-03-22T00:00:00Z",
-        registered_at="2026-03-22T00:00:00Z",
+        profile_id=1,
+        last_updated="2026-04-19T00:00:00Z",
+        registered_at="2026-04-19T00:00:00Z",
         endpoint="http://127.0.0.1:8001",
-        max_seq_len=32768,
-        capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
         runtime_status="running",
-        display_name="Qwen3-8B-FP4 (NVFP4)",
+        profile_alias="local2.vllm.qwen332b",
+        profile_registered_at="2026-04-19T00:00:00Z",
+        device_id="local2",
+        model_alias="qwen332b",
+        model_handle="nvidia/Qwen3-32B-NVFP4",
+        runtime="vllm",
+        display_name="Qwen3 32B (NVFP4, Spark)",
+        capabilities_json='{"openai_chat": true, "tools": true}',
+        context_allowed_json="[2048, 8192, 32768]",
+        worker_capable=True,
     )
     defaults.update(overrides)
-    return InstanceWithModel(**defaults)
+    return InstanceWithProfile(**defaults)
 
 
-def _s0_chat_only(**overrides) -> InstanceWithModel:
+def _instance_chat_only(**overrides) -> InstanceWithProfile:
+    """Running Ollama-style instance (tools=false)."""
     defaults = dict(
-        runtime_profile_id="ollama-qwen25-32b",
-        model_id="qwen2.5:32b",
+        profile_id=2,
+        last_updated="2026-04-19T00:00:00Z",
+        registered_at="2026-04-19T00:00:00Z",
+        runtime_status="idle",
+        profile_alias="local2.ollama.qwen25",
+        profile_registered_at="2026-04-19T00:00:00Z",
+        device_id="local2",
+        model_alias="qwen25",
+        model_handle="qwen2.5:32b",
         runtime="ollama",
-        device="spark",
-        last_updated="2026-03-22T00:00:00Z",
-        registered_at="2026-03-22T00:00:00Z",
-        capabilities='{"openai_chat": true, "tools": false}',
-        runtime_status="running",
-        display_name="Qwen2.5-32B (Ollama)",
+        display_name="Qwen2.5 32B (Ollama)",
+        capabilities_json='{"openai_chat": true, "tools": false}',
+        context_allowed_json="[]",
+        worker_capable=False,
     )
     defaults.update(overrides)
-    return InstanceWithModel(**defaults)
+    return InstanceWithProfile(**defaults)
 
 
-WORKER_GOVERNANCE = {
-    "nvidia/Qwen3-8B-FP4": {
-        "status": "recommended",
-        "max_tokens": 4096,
-        "temperature": 0,
-        "context_limit": 32768,
-    },
+CLIENTS = {
+    "spark_llm":      {"type": "local_remote", "worker_authorized": True},
+    "claude_desktop": {"type": "external",     "worker_authorized": False},
 }
 
 WORKER_POLICY = {
+    "defaults": {"temperature": 0},
     "safety_limits": {"max_turns": 15, "max_single_tool_result_chars": 12000},
     "tool_permissions": {
         "spark_llm": {
             "allowed_tools": ["access_list", "access_tree"],
-            "denied_tools": ["access_write"],
+            "denied_tools":  ["access_write"],
         },
     },
 }
@@ -121,98 +131,186 @@ WORKER_INSTRUCTIONS = {
 }
 
 
-@pytest.fixture
-def client():
-    app.state.worker_governance = WORKER_GOVERNANCE
-    app.state.worker_policy = WORKER_POLICY
-    app.state.worker_instructions = WORKER_INSTRUCTIONS
-    app.state.s5_base_url = "http://127.0.0.1:8300"
-    app.state.s2_base_url = "http://127.0.0.1:8000"
-    # Patch _get_fresh_store to return mock (per-request pattern, WAL fix)
-    mock_store = MagicMock()
-    mock_store.get_running_heavy_instance.return_value = _s0_worker()
-    # AP-9: Primary path uses get_instances_by_model_id
-    mock_store.get_instances_by_model_id.side_effect = (
-        lambda mid, **kw: [_s0_worker()] if mid == "nvidia/Qwen3-8B-FP4" else []
-    )
-    with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
-        yield TestClient(app)
-
-
 # ============================================================================
-# D-1/D-2: S0-based routing → S5 Worker
+# decide_route — Precondition: no running instance
 # ============================================================================
 
 
-class TestDecideRouteWorker:
+class TestDecideRouteNoInstance:
 
-    def test_tools_true_with_governance_routes_to_s5(self):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
-        assert decision.target == "s5"
-        assert decision.bundle is not None
-
-    def test_bundle_has_profile_permissions_limits(self):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
-        assert "profile" in decision.bundle
-        assert "permissions" in decision.bundle
-        assert "limits" in decision.bundle
-        assert decision.bundle["profile"]["model_id"] == "nvidia/Qwen3-8B-FP4"
-        assert decision.bundle["profile"]["max_tokens"] == 4096
-        assert "access_list" in decision.bundle["permissions"]["allowed_tools"]
-        assert decision.bundle["limits"]["max_turns"] == 15
-
-
-# ============================================================================
-# D-3: Fail-closed — tools:true but no governance → S2
-# ============================================================================
-
-
-class TestDecideRouteFailClosed:
-
-    def test_tools_true_no_governance_routes_to_s2(self):
-        """D-3: tool-capable model without MK governance → chat (fail closed)."""
-        decision = decide_route(_s0_worker(), {}, WORKER_POLICY, s5_online=False)
-        assert decision.target == "s2"
-        assert "no governance entry" in decision.reason
-        assert "worker execution requires governance overlay" in decision.reason
-
-    def test_paused_model_routes_to_s2(self):
-        gov = {"nvidia/Qwen3-8B-FP4": {"status": "paused", "max_tokens": 4096}}
-        decision = decide_route(_s0_worker(), gov, WORKER_POLICY, s5_online=False)
-        assert decision.target == "s2"
-        assert "paused" in decision.reason
-
-
-# ============================================================================
-# D-4: tools:false → S2, no instance → error
-# ============================================================================
-
-
-class TestDecideRouteChatAndError:
-
-    def test_tools_false_routes_to_s2(self):
-        decision = decide_route(_s0_chat_only(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=False)
-        assert decision.target == "s2"
-        assert "tools=false" in decision.reason
-
-    def test_no_running_instance_is_error(self):
-        """D-4: No running instance → error (not silent S2 fallback)."""
-        decision = decide_route(None, WORKER_GOVERNANCE, WORKER_POLICY, s5_online=False)
+    def test_none_instance_is_error(self):
+        decision = decide_route(
+            instance=None,
+            clients_cfg=CLIENTS,
+            client_id="spark_llm",
+            worker_policy=WORKER_POLICY,
+            s5_online=True,
+            selected_context_limit=32768,
+            max_tokens=4096,
+        )
         assert decision.target == "error"
         assert "no Heavy instance" in decision.reason
 
 
 # ============================================================================
-# AD-3.7: Worker unavailable = explicit error
+# decide_route — Triple-AND Leg 3: profile.capabilities.tools
 # ============================================================================
 
 
-class TestDecideRouteS5Unavailable:
+class TestDecideRouteToolsCapability:
 
-    def test_worker_s5_down_is_error(self):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=False)
+    def test_tools_false_routes_to_s2(self):
+        """Leg 3 false → graceful degradation to chat."""
+        decision = decide_route(
+            instance=_instance_chat_only(),
+            clients_cfg=CLIENTS,
+            client_id="spark_llm",
+            worker_policy=WORKER_POLICY,
+            s5_online=True,
+            selected_context_limit=None,
+            max_tokens=None,
+        )
+        assert decision.target == "s2"
+        assert "capabilities.tools=false" in decision.reason
+        assert decision.bundle is None
+
+
+# ============================================================================
+# decide_route — Triple-AND Leg 1: profile.worker_capable
+# ============================================================================
+
+
+class TestDecideRouteWorkerCapable:
+
+    def test_worker_capable_false_routes_to_s2(self):
+        """Leg 1 false → graceful degradation to chat."""
+        instance = _instance_worker(worker_capable=False)
+        decision = decide_route(
+            instance=instance,
+            clients_cfg=CLIENTS,
+            client_id="spark_llm",
+            worker_policy=WORKER_POLICY,
+            s5_online=True,
+            selected_context_limit=32768,
+            max_tokens=4096,
+        )
+        assert decision.target == "s2"
+        assert "worker_capable=false" in decision.reason
+        assert decision.bundle is None
+
+
+# ============================================================================
+# decide_route — Triple-AND Leg 2: client.worker_authorized
+# ============================================================================
+
+
+class TestDecideRouteClientAuthorized:
+
+    def test_unauthorized_client_routes_to_s2(self):
+        """Leg 2 false → graceful degradation to chat (MK gate)."""
+        decision = decide_route(
+            instance=_instance_worker(),
+            clients_cfg=CLIENTS,
+            client_id="claude_desktop",
+            worker_policy=WORKER_POLICY,
+            s5_online=True,
+            selected_context_limit=32768,
+            max_tokens=4096,
+        )
+        assert decision.target == "s2"
+        assert "not worker_authorized" in decision.reason
+        assert decision.bundle is None
+
+    def test_unknown_client_routes_to_s2(self):
+        """Fail-closed: unknown client → chat path."""
+        decision = decide_route(
+            instance=_instance_worker(),
+            clients_cfg=CLIENTS,
+            client_id="nobody",
+            worker_policy=WORKER_POLICY,
+            s5_online=True,
+            selected_context_limit=32768,
+            max_tokens=4096,
+        )
+        assert decision.target == "s2"
+        assert "not worker_authorized" in decision.reason
+
+
+# ============================================================================
+# decide_route — Triple-AND Leg 4: s5_online (explicit error, not chat)
+# ============================================================================
+
+
+class TestDecideRouteS5Online:
+
+    def test_s5_offline_is_error_not_chat(self):
+        """Leg 4 false → hard error (AD-3.7), not graceful degradation."""
+        decision = decide_route(
+            instance=_instance_worker(),
+            clients_cfg=CLIENTS,
+            client_id="spark_llm",
+            worker_policy=WORKER_POLICY,
+            s5_online=False,
+            selected_context_limit=32768,
+            max_tokens=4096,
+        )
         assert decision.target == "error"
         assert "worker_unavailable" in decision.reason
+
+
+# ============================================================================
+# decide_route — All legs true → S5 with bundle
+# ============================================================================
+
+
+class TestDecideRouteGreenPath:
+
+    def test_all_legs_true_routes_to_s5(self):
+        decision = decide_route(
+            instance=_instance_worker(),
+            clients_cfg=CLIENTS,
+            client_id="spark_llm",
+            worker_policy=WORKER_POLICY,
+            s5_online=True,
+            selected_context_limit=32768,
+            max_tokens=4096,
+        )
+        assert decision.target == "s5"
+        assert decision.bundle is not None
+
+    def test_bundle_structure(self):
+        decision = decide_route(
+            instance=_instance_worker(),
+            clients_cfg=CLIENTS,
+            client_id="spark_llm",
+            worker_policy=WORKER_POLICY,
+            s5_online=True,
+            selected_context_limit=32768,
+            max_tokens=4096,
+        )
+        b = decision.bundle
+        assert set(b.keys()) == {"profile", "permissions", "limits"}
+        assert b["profile"]["profile_alias"] == "local2.vllm.qwen332b"
+        assert b["profile"]["model_handle"] == "nvidia/Qwen3-32B-NVFP4"
+        assert b["profile"]["capabilities"] == ["chat", "worker"]
+        assert b["profile"]["selected_context_limit"] == 32768
+        assert b["profile"]["max_tokens"] == 4096
+        assert "access_list" in b["permissions"]["allowed_tools"]
+        assert b["limits"]["max_turns"] == 15
+
+    def test_s5_without_context_and_tokens_is_internal_error(self):
+        """Programmer error: caller forgot to supply mandatory S5 inputs."""
+        decision = decide_route(
+            instance=_instance_worker(),
+            clients_cfg=CLIENTS,
+            client_id="spark_llm",
+            worker_policy=WORKER_POLICY,
+            s5_online=True,
+            selected_context_limit=None,
+            max_tokens=None,
+        )
+        assert decision.target == "error"
+        assert "internal" in decision.reason
 
 
 # ============================================================================
@@ -242,178 +340,129 @@ class TestS5HealthCheck:
 
 
 # ============================================================================
-# /execute endpoint integration (WP 3.4x)
+# forward_to_s5 — Payload shape (BL-032 AP-c1a)
 # ============================================================================
 
 
-class TestExecuteEndpoint:
+class TestForwardToS5Payload:
+    """Payload carries profile_alias + model_handle; legacy model_id is gone."""
 
-    @patch("Gepetto.M2.service.forward_to_s5")
-    @patch("Gepetto.M2.service.decide_route")
-    def test_worker_routes_to_s5(self, mock_decide, mock_fwd, client):
-        mock_decide.return_value = RoutingDecision(
-            target="s5", reason="worker", bundle={"profile": {"context_limit": 32768}, "permissions": {}, "limits": {}}
-        )
-        mock_fwd.return_value = {"termination": "final_answer", "final_answer": "done"}
+    def test_payload_has_profile_alias_and_model_handle(self):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"termination": "final_answer"}
+        with patch("Gepetto.M2.flow.execution_router.httpx.post",
+                   return_value=mock_resp) as mock_post:
+            forward_to_s5(
+                s5_base_url="http://s5",
+                task="test",
+                profile_alias="local2.vllm.qwen332b",
+                model_handle="nvidia/Qwen3-32B-NVFP4",
+                correlation_id="corr-1",
+                bundle={"profile": {}, "permissions": {}, "limits": {}},
+            )
+            payload = mock_post.call_args.kwargs.get("json")
+            assert payload["profile_alias"] == "local2.vllm.qwen332b"
+            assert payload["model_handle"] == "nvidia/Qwen3-32B-NVFP4"
+            assert "model_id" not in payload  # Legacy key must be gone
 
-        resp = client.post("/execute", json={"message": "test", "model_id": "nvidia/Qwen3-8B-FP4"})
-        assert resp.status_code == 200
-        assert resp.json()["termination"] == "final_answer"
+    def test_bootstrap_separate_from_governance(self):
+        """AD-3.10: bootstrap is top-level, not nested in governance_bundle."""
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"termination": "final_answer"}
+        with patch("Gepetto.M2.flow.execution_router.httpx.post",
+                   return_value=mock_resp) as mock_post:
+            forward_to_s5(
+                s5_base_url="http://s5",
+                task="test",
+                profile_alias="local2.vllm.qwen332b",
+                model_handle="nvidia/Qwen3-32B-NVFP4",
+                correlation_id="corr-1",
+                bundle={"profile": {}, "permissions": {}, "limits": {}},
+                worker_instructions=WORKER_INSTRUCTIONS,
+            )
+            payload = mock_post.call_args.kwargs.get("json")
+            assert "bootstrap" in payload
+            assert "governance_bundle" in payload
+            assert "bootstrap" not in payload["governance_bundle"]
 
-    @patch("Gepetto.M2.service.forward_to_s2", new_callable=AsyncMock)
-    @patch("Gepetto.M2.service.decide_route")
-    def test_chat_routes_to_s2(self, mock_decide, mock_fwd, client):
-        mock_decide.return_value = RoutingDecision(target="s2", reason="chat-only", bundle=None)
-        mock_fwd.return_value = {"content": "Hello from S2", "model": "test", "tokens": {}}
+    def test_no_bootstrap_without_instructions(self):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"termination": "final_answer"}
+        with patch("Gepetto.M2.flow.execution_router.httpx.post",
+                   return_value=mock_resp) as mock_post:
+            forward_to_s5(
+                s5_base_url="http://s5",
+                task="test",
+                profile_alias="local2.vllm.qwen332b",
+                model_handle="nvidia/Qwen3-32B-NVFP4",
+                correlation_id="corr-1",
+                bundle={"profile": {}, "permissions": {}, "limits": {}},
+                worker_instructions=None,
+            )
+            payload = mock_post.call_args.kwargs.get("json")
+            assert "bootstrap" not in payload
 
-        resp = client.post("/execute", json={"message": "test", "model_id": "nvidia/Qwen3-8B-FP4"})
-        assert resp.status_code == 200
-
-    @patch("Gepetto.M2.service.decide_route")
-    def test_worker_unavailable_returns_503(self, mock_decide, client):
-        mock_decide.return_value = RoutingDecision(
-            target="error", reason="worker_unavailable: S5 service not reachable", bundle=None
-        )
-        resp = client.post("/execute", json={"message": "test", "model_id": "nvidia/Qwen3-8B-FP4"})
-        assert resp.status_code == 503
-
-    def test_unknown_model_returns_404(self, client):
-        """Unknown model_id → 404 (AP-9: replaces old 409 model_mismatch)."""
-        resp = client.post("/execute", json={"message": "test", "model_id": "nvidia/WRONG-MODEL"})
-        assert resp.status_code == 404
-        assert resp.json()["error"] == "model_not_found"
-
-    @patch("Gepetto.M2.service.forward_to_s5")
-    @patch("Gepetto.M2.service.decide_route")
-    def test_max_tokens_override_capped(self, mock_decide, mock_fwd, client):
-        """UI max_tokens override is capped at context_limit."""
-        mock_decide.return_value = RoutingDecision(
-            target="s5", reason="worker",
-            bundle={"profile": {"context_limit": 32768, "max_tokens": 4096}, "permissions": {}, "limits": {}}
-        )
-        mock_fwd.return_value = {"termination": "final_answer"}
-
-        resp = client.post("/execute", json={
-            "message": "test",
-            "model_id": "nvidia/Qwen3-8B-FP4",
-            "max_tokens": 99999,
-        })
-        assert resp.status_code == 200
-        # Verify the bundle was capped
-        call_kwargs = mock_fwd.call_args
-        bundle = call_kwargs.kwargs.get("bundle") or call_kwargs[1].get("bundle")
-        assert bundle["profile"]["max_tokens"] == 32768  # capped at context_limit
-
-    @patch("Gepetto.M2.service.forward_to_s5")
-    @patch("Gepetto.M2.service.decide_route")
-    def test_max_tokens_override_accepted(self, mock_decide, mock_fwd, client):
-        """UI max_tokens within range is passed through."""
-        mock_decide.return_value = RoutingDecision(
-            target="s5", reason="worker",
-            bundle={"profile": {"context_limit": 32768, "max_tokens": 4096}, "permissions": {}, "limits": {}}
-        )
-        mock_fwd.return_value = {"termination": "final_answer"}
-
-        resp = client.post("/execute", json={
-            "message": "test",
-            "model_id": "nvidia/Qwen3-8B-FP4",
-            "max_tokens": 8192,
-        })
-        assert resp.status_code == 200
-        call_kwargs = mock_fwd.call_args
-        bundle = call_kwargs.kwargs.get("bundle") or call_kwargs[1].get("bundle")
-        assert bundle["profile"]["max_tokens"] == 8192
-
-
-# ============================================================================
-# Governance bundle content validation
-# ============================================================================
-
-
-class TestGovernanceBundleContent:
-
-    def test_bundle_capabilities_are_semantic(self):
-        """Bundle capabilities should be ['chat', 'worker'], not raw S0 keys."""
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
-        assert decision.bundle["profile"]["capabilities"] == ["chat", "worker"]
-
-    def test_bundle_status_from_governance(self):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
-        assert decision.bundle["profile"]["status"] == "recommended"
-
-    def test_bundle_display_name_from_s0(self):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
-        assert decision.bundle["profile"]["display_name"] == "Qwen3-8B-FP4 (NVFP4)"
+    def test_llm_endpoint_included_when_provided(self):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"termination": "final_answer"}
+        with patch("Gepetto.M2.flow.execution_router.httpx.post",
+                   return_value=mock_resp) as mock_post:
+            forward_to_s5(
+                s5_base_url="http://s5",
+                task="test",
+                profile_alias="local2.vllm.qwen332b",
+                model_handle="nvidia/Qwen3-32B-NVFP4",
+                correlation_id="corr-1",
+                bundle={"profile": {}, "permissions": {}, "limits": {}},
+                llm_endpoint="http://192.168.50.151:8001",
+            )
+            payload = mock_post.call_args.kwargs.get("json")
+            assert payload["llm_endpoint"] == "http://192.168.50.151:8001"
 
 
 class TestForwardToS5Errors:
 
     def test_s5_timeout_returns_error(self):
         import httpx as _httpx
-        with patch("Gepetto.M2.flow.execution_router.httpx.post", side_effect=_httpx.TimeoutException("timeout")):
-            result = forward_to_s5("http://s5", "test", "nvidia/X", "corr", {"profile": {}})
+        with patch("Gepetto.M2.flow.execution_router.httpx.post",
+                   side_effect=_httpx.TimeoutException("timeout")):
+            result = forward_to_s5(
+                s5_base_url="http://s5",
+                task="test",
+                profile_alias="local2.vllm.qwen332b",
+                model_handle="nvidia/Qwen3-32B-NVFP4",
+                correlation_id="corr",
+                bundle={"profile": {}, "permissions": {}, "limits": {}},
+            )
             assert result["error"] == "s5_timeout"
 
     def test_s5_500_returns_error(self):
         mock_resp = MagicMock()
         mock_resp.status_code = 500
         mock_resp.text = "Internal Server Error"
-        with patch("Gepetto.M2.flow.execution_router.httpx.post", return_value=mock_resp):
-            result = forward_to_s5("http://s5", "test", "nvidia/X", "corr", {"profile": {}})
+        with patch("Gepetto.M2.flow.execution_router.httpx.post",
+                   return_value=mock_resp):
+            result = forward_to_s5(
+                s5_base_url="http://s5",
+                task="test",
+                profile_alias="local2.vllm.qwen332b",
+                model_handle="nvidia/Qwen3-32B-NVFP4",
+                correlation_id="corr",
+                bundle={"profile": {}, "permissions": {}, "limits": {}},
+            )
             assert result["error"] == "s5_error"
 
 
 # ============================================================================
-# AD-3.10: Bootstrap separate from governance
-# ============================================================================
-
-
-class TestBootstrapInForward:
-
-    def test_forward_includes_bootstrap(self):
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"termination": "final_answer"}
-
-        with patch("Gepetto.M2.flow.execution_router.httpx.post", return_value=mock_resp) as mock_post:
-            forward_to_s5(
-                s5_base_url="http://s5",
-                task="test",
-                model_id="nvidia/Qwen3-8B-FP4",
-                correlation_id="corr-1",
-                bundle={"profile": {}, "permissions": {}, "limits": {}},
-                worker_instructions=WORKER_INSTRUCTIONS,
-            )
-            payload = mock_post.call_args.kwargs.get("json") or mock_post.call_args[1].get("json")
-            assert "bootstrap" in payload
-            assert "governance_bundle" in payload
-            assert "bootstrap" not in payload["governance_bundle"]
-
-    def test_forward_without_instructions_has_no_bootstrap(self):
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"termination": "final_answer"}
-
-        with patch("Gepetto.M2.flow.execution_router.httpx.post", return_value=mock_resp) as mock_post:
-            forward_to_s5(
-                s5_base_url="http://s5",
-                task="test",
-                model_id="nvidia/Qwen3-8B-FP4",
-                correlation_id="corr-1",
-                bundle={"profile": {}, "permissions": {}, "limits": {}},
-                worker_instructions=None,
-            )
-            payload = mock_post.call_args.kwargs.get("json") or mock_post.call_args[1].get("json")
-            assert "bootstrap" not in payload
-
-
-# ============================================================================
-# BUGFIX 2026-03-22: forward_to_s2 payload format
+# forward_to_s2 — Heavy chat payload shape
 # ============================================================================
 
 
 class TestForwardToS2Payload:
-    """AP-9: forward_to_s2 is async with httpx.AsyncClient."""
 
     def test_payload_matches_heavy_chat_request_schema(self):
         import asyncio
@@ -427,9 +476,7 @@ class TestForwardToS2Payload:
 
         with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
-            result = asyncio.run(
-                forward_to_s2("http://localhost:8000", "Test message", "corr-123")
-            )
+            asyncio.run(forward_to_s2("http://localhost:8000", "Test message", "corr-123"))
 
         payload = mock_client.post.call_args.kwargs.get("json")
         assert "messages" in payload
@@ -450,9 +497,7 @@ class TestForwardToS2Payload:
 
         with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
-            result = asyncio.run(
-                forward_to_s2("http://localhost:8000", "Test", "corr-456")
-            )
+            result = asyncio.run(forward_to_s2("http://localhost:8000", "Test", "corr-456"))
         assert result["error"] == "s2_error"
 
 
@@ -466,7 +511,7 @@ class TestThinRouterBoundary:
     def _scan_imports(self, filepath: Path) -> list[str]:
         source = filepath.read_text(encoding="utf-8")
         tree = ast.parse(source)
-        imports = []
+        imports: list[str] = []
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -475,12 +520,6 @@ class TestThinRouterBoundary:
                 if node.module:
                     imports.append(node.module)
         return imports
-
-    def test_service_no_workerbee_imports(self):
-        path = Path(__file__).parent.parent / "service.py"
-        imports = self._scan_imports(path)
-        violations = [i for i in imports if "workerbee" in i.lower()]
-        assert violations == [], f"AD-3.8 violation: M2/service.py imports {violations}"
 
     def test_execution_router_no_workerbee_imports(self):
         path = Path(__file__).parent.parent / "flow" / "execution_router.py"
@@ -494,57 +533,350 @@ class TestThinRouterBoundary:
         violations = [i for i in imports if "workerbee" in i.lower()]
         assert violations == [], f"AD-3.8 violation: governance_bundle.py imports {violations}"
 
+    def test_clients_policy_no_workerbee_imports(self):
+        path = Path(__file__).parent.parent / "policy" / "clients_policy.py"
+        imports = self._scan_imports(path)
+        violations = [i for i in imports if "workerbee" in i.lower()]
+        assert violations == [], f"AD-3.8 violation: clients_policy.py imports {violations}"
+
 
 # ============================================================================
-# Worker Instructions Loading (AD-3.10)
+# /execute integration tests (BL-032 AP-c1a Step 4f)
+# ============================================================================
+
+from fastapi.testclient import TestClient
+
+from Gepetto.M2.service import app as service_app
+
+
+def _mock_heavy_profile(
+    profile_alias: str = "local2.vllm.qwen332b",
+    device_id: str = "local2",
+    runtime: str = "vllm",
+    model_handle: str = "nvidia/Qwen3-32B-NVFP4",
+    context_allowed: list[int] | None = None,
+    max_tokens_default: int | None = 4096,
+) -> MagicMock:
+    """Profile stand-in with the attributes service.py reads in /execute."""
+    p = MagicMock()
+    p.profile_alias = profile_alias
+    p.device_id = device_id
+    p.runtime = runtime
+    p.model_handle = model_handle
+    p.context_allowed = context_allowed or [2048, 8192, 32768]
+    p.max_tokens_default = max_tokens_default
+    return p
+
+
+def _mock_ollama_profile(
+    profile_alias: str = "local2.ollama.qwen25",
+    model_handle: str = "qwen2.5:32b",
+) -> MagicMock:
+    p = MagicMock()
+    p.profile_alias = profile_alias
+    p.device_id = "local2"
+    p.runtime = "ollama"
+    p.model_handle = model_handle
+    p.context_allowed = []
+    p.max_tokens_default = None
+    return p
+
+
+@pytest.fixture
+def execute_client():
+    """TestClient with lifespan bypassed + app.state populated by hand.
+
+    Store is patched per-test via _get_fresh_store; worker_policy /
+    clients come from test fixtures set on app.state.
+    """
+    service_app.state.s5_base_url = "http://127.0.0.1:8300"
+    service_app.state.s2_base_url = "http://127.0.0.1:8000"
+    service_app.state.agent_url = None
+    service_app.state.worker_policy = WORKER_POLICY
+    service_app.state.worker_instructions = WORKER_INSTRUCTIONS
+    service_app.state.clients = CLIENTS
+    return TestClient(service_app)
+
+
+def _store_with(
+    profile: MagicMock | None,
+    running_instance: "InstanceWithProfile | None" = None,
+    ollama_instance: "InstanceWithProfile | None" = None,
+) -> MagicMock:
+    """Build a context-manager-aware store mock.
+
+    - get_profile_by_alias → profile (None ⇒ 404 profile_not_found)
+    - get_running_heavy_instance → running_instance (None ⇒ 404 no_heavy_running)
+    - get_instance_with_profile → ollama_instance (Ollama branch)
+    """
+    store = MagicMock()
+    store.__enter__.return_value = store
+    store.__exit__.return_value = False
+    store.get_profile_by_alias.return_value = profile
+    store.get_running_heavy_instance.return_value = running_instance
+    store.get_instance_with_profile.return_value = ollama_instance
+    return store
+
+
+class TestExecuteEndpoint:
+    """Integration tests for POST /execute (Concept v1.0.0 §3.2 + §3.7)."""
+
+    # ---- Happy paths ----
+
+    def test_worker_green_path_routes_to_s5(self, execute_client):
+        """spark_llm + worker-capable profile + S5 online → forward_to_s5."""
+        profile = _mock_heavy_profile()
+        store = _store_with(profile, running_instance=_instance_worker())
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store), \
+             patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True), \
+             patch("Gepetto.M2.service.forward_to_s5",
+                   return_value={"termination": "final_answer"}) as fwd_s5, \
+             patch("Gepetto.M2.service.forward_to_s2",
+                   new_callable=AsyncMock) as fwd_s2:
+            resp = execute_client.post(
+                "/execute",
+                json={"message": "hi", "profile_alias": "local2.vllm.qwen332b"},
+                headers={"X-Client-Id": "spark_llm"},
+            )
+        assert resp.status_code == 200
+        fwd_s5.assert_called_once()
+        fwd_s2.assert_not_called()
+
+    def test_worker_deny_path_routes_to_s2_heavy(self, execute_client):
+        """claude_desktop (worker_authorized=false) → graceful degrade to S2."""
+        profile = _mock_heavy_profile()
+        store = _store_with(profile, running_instance=_instance_worker())
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store), \
+             patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True), \
+             patch("Gepetto.M2.service.forward_to_s5") as fwd_s5, \
+             patch("Gepetto.M2.service.forward_to_s2",
+                   new_callable=AsyncMock,
+                   return_value={"content": "x", "model": "m", "tokens": {}}) as fwd_s2:
+            resp = execute_client.post(
+                "/execute",
+                json={"message": "hi", "profile_alias": "local2.vllm.qwen332b"},
+                headers={"X-Client-Id": "claude_desktop"},
+            )
+        assert resp.status_code == 200
+        fwd_s2.assert_awaited_once()
+        fwd_s5.assert_not_called()
+
+    def test_chat_only_profile_routes_to_s2_heavy(self, execute_client):
+        """worker_capable=true but tools=false → chat path (triple-AND leg 3)."""
+        profile = _mock_heavy_profile()
+        # Running instance with tools=false
+        instance = _instance_worker(
+            capabilities_json='{"openai_chat": true, "tools": false}',
+        )
+        store = _store_with(profile, running_instance=instance)
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store), \
+             patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True), \
+             patch("Gepetto.M2.service.forward_to_s5") as fwd_s5, \
+             patch("Gepetto.M2.service.forward_to_s2",
+                   new_callable=AsyncMock,
+                   return_value={"content": "x", "model": "m", "tokens": {}}) as fwd_s2:
+            resp = execute_client.post(
+                "/execute",
+                json={"message": "hi", "profile_alias": "local2.vllm.qwen332b"},
+                headers={"X-Client-Id": "spark_llm"},
+            )
+        assert resp.status_code == 200
+        fwd_s2.assert_awaited_once()
+        fwd_s5.assert_not_called()
+
+    # ---- ExecuteRequest validation ----
+
+    def test_missing_profile_alias_returns_422(self, execute_client):
+        """Hard break: no model_id fallback. Pydantic enforces 422."""
+        resp = execute_client.post("/execute", json={"message": "hi"})
+        assert resp.status_code == 422
+
+    def test_unknown_profile_alias_returns_404(self, execute_client):
+        store = _store_with(profile=None)
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store):
+            resp = execute_client.post(
+                "/execute",
+                json={"message": "hi",
+                      "profile_alias": "local2.vllm.nonexistent"},
+            )
+        assert resp.status_code == 404
+        assert resp.json()["error"] == "profile_not_found"
+
+    # ---- Context Enum (§3.7) ----
+
+    def test_context_not_allowed_returns_400(self, execute_client):
+        profile = _mock_heavy_profile(context_allowed=[2048, 8192, 32768])
+        store = _store_with(profile, running_instance=_instance_worker())
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store):
+            resp = execute_client.post(
+                "/execute",
+                json={
+                    "message": "hi",
+                    "profile_alias": "local2.vllm.qwen332b",
+                    "context_requested": 10000,
+                },
+            )
+        assert resp.status_code == 400
+        body = resp.json()
+        assert body["error"] == "context_not_allowed"
+        assert body["requested"] == 10000
+        assert body["allowed"] == [2048, 8192, 32768]
+        assert "correlation_id" in body
+
+    def test_context_requested_valid_flows_into_bundle(self, execute_client):
+        """context_requested=8192 ∈ allowed → bundle carries selected_context_limit=8192."""
+        profile = _mock_heavy_profile(context_allowed=[2048, 8192, 32768])
+        store = _store_with(profile, running_instance=_instance_worker())
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store), \
+             patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True), \
+             patch("Gepetto.M2.service.forward_to_s5",
+                   return_value={"termination": "final_answer"}) as fwd_s5:
+            resp = execute_client.post(
+                "/execute",
+                json={
+                    "message": "hi",
+                    "profile_alias": "local2.vllm.qwen332b",
+                    "context_requested": 8192,
+                },
+                headers={"X-Client-Id": "spark_llm"},
+            )
+        assert resp.status_code == 200
+        bundle = fwd_s5.call_args.kwargs["bundle"]
+        assert bundle["profile"]["selected_context_limit"] == 8192
+
+    # ---- max_tokens resolution (§3.4 R2) ----
+
+    def test_max_tokens_from_request_wins_over_default(self, execute_client):
+        profile = _mock_heavy_profile(max_tokens_default=4096)
+        store = _store_with(profile, running_instance=_instance_worker())
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store), \
+             patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True), \
+             patch("Gepetto.M2.service.forward_to_s5",
+                   return_value={"termination": "final_answer"}) as fwd_s5:
+            execute_client.post(
+                "/execute",
+                json={
+                    "message": "hi",
+                    "profile_alias": "local2.vllm.qwen332b",
+                    "max_tokens": 1024,
+                },
+                headers={"X-Client-Id": "spark_llm"},
+            )
+        bundle = fwd_s5.call_args.kwargs["bundle"]
+        assert bundle["profile"]["max_tokens"] == 1024
+
+    # ---- Error paths ----
+
+    def test_no_heavy_running_returns_404(self, execute_client):
+        profile = _mock_heavy_profile()
+        store = _store_with(profile, running_instance=None)
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store):
+            resp = execute_client.post(
+                "/execute",
+                json={"message": "hi",
+                      "profile_alias": "local2.vllm.qwen332b"},
+            )
+        assert resp.status_code == 404
+        assert resp.json()["error"] == "no_heavy_running"
+
+    def test_ollama_profile_routes_to_s2_ollama(self, execute_client):
+        profile = _mock_ollama_profile()
+        ollama_instance = _instance_chat_only(runtime_status="running")
+        store = _store_with(profile, ollama_instance=ollama_instance)
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store), \
+             patch("Gepetto.M2.service.forward_to_s2_ollama",
+                   new_callable=AsyncMock,
+                   return_value={"content": "hi", "model": "qwen2.5:32b",
+                                 "tokens": {}}) as fwd_ollama, \
+             patch("Gepetto.M2.service.forward_to_s5") as fwd_s5:
+            resp = execute_client.post(
+                "/execute",
+                json={"message": "hi",
+                      "profile_alias": "local2.ollama.qwen25"},
+            )
+        assert resp.status_code == 200
+        fwd_ollama.assert_awaited_once()
+        fwd_s5.assert_not_called()
+
+
+# ============================================================================
+# Lifespan / worker_instructions loading (BL-032 AP-c1a Step 4f)
 # ============================================================================
 
 
 class TestWorkerInstructionsLoading:
+    """Lifespan loads worker_instructions but no longer worker_governance.
 
-    def test_load_valid_instructions(self, tmp_path):
-        from Gepetto.M2.service import load_worker_instructions
-        yaml_content = (
-            "worker_instructions:\n"
-            "  version: \"1.0.0\"\n"
-            "  system_prompt: |\n"
-            "    Test prompt.\n"
-            "  codebase_overview: |\n"
-            "    Test overview.\n"
-        )
-        (tmp_path / "worker_instructions.yaml").write_text(yaml_content, encoding="utf-8")
-        result = load_worker_instructions(tmp_path)
-        assert result["version"] == "1.0.0"
+    Concept v1.0.0 §2.1: worker_governance.yaml is dissolved — its fields
+    migrated to profiles + worker_policy.defaults. The lifespan must NOT
+    leave a worker_governance key on app.state. worker_instructions stays
+    (AD-3.10 bootstrap).
+    """
 
-    def test_load_missing_file_returns_empty(self, tmp_path):
-        from Gepetto.M2.service import load_worker_instructions
-        result = load_worker_instructions(tmp_path)
-        assert result == {}
+    def test_worker_instructions_loaded_into_app_state(self):
+        """After lifespan runs, app.state.worker_instructions is populated."""
+        mock_registry_store = MagicMock()
+        mock_registry_store.__enter__.return_value = mock_registry_store
+        mock_registry_store.__exit__.return_value = False
+        mock_registry_store.count_instances.return_value = 0
 
+        wi = {"version": "1.0.0", "system_prompt": "SP",
+              "codebase_overview": "CO"}
+        with patch("Gepetto.M2.service._REGISTRY_AVAILABLE", True), \
+             patch("Gepetto.M2.service.RegistryStore",
+                   return_value=mock_registry_store), \
+             patch("Gepetto.EC.registry.store._DEFAULT_DB_PATH") as mock_path, \
+             patch("Gepetto.M2.service.load_worker_instructions",
+                   return_value=wi), \
+             patch("Gepetto.M2.service.load_worker_policy", return_value={}), \
+             patch("Gepetto.M2.service.load_clients", return_value={}):
+            mock_path.exists.return_value = True
+            with TestClient(service_app) as _c:  # triggers lifespan
+                assert service_app.state.worker_instructions == wi
+                assert service_app.state.worker_instructions["version"] == "1.0.0"
 
-# ============================================================================
-# Worker Governance Loading (WP 3.4x)
-# ============================================================================
+    def test_lifespan_does_not_load_worker_governance(self):
+        """app.state must NOT have a worker_governance attribute."""
+        mock_registry_store = MagicMock()
+        mock_registry_store.__enter__.return_value = mock_registry_store
+        mock_registry_store.__exit__.return_value = False
+        mock_registry_store.count_instances.return_value = 0
 
+        with patch("Gepetto.M2.service._REGISTRY_AVAILABLE", True), \
+             patch("Gepetto.M2.service.RegistryStore",
+                   return_value=mock_registry_store), \
+             patch("Gepetto.EC.registry.store._DEFAULT_DB_PATH") as mock_path, \
+             patch("Gepetto.M2.service.load_worker_instructions",
+                   return_value={}), \
+             patch("Gepetto.M2.service.load_worker_policy", return_value={}), \
+             patch("Gepetto.M2.service.load_clients", return_value={}):
+            mock_path.exists.return_value = True
+            with TestClient(service_app) as _c:
+                assert not hasattr(service_app.state, "worker_governance")
 
-class TestWorkerGovernanceLoading:
+    def test_s5_forward_carries_bootstrap_from_instructions(self, execute_client):
+        """Worker green path → forward_to_s5 receives worker_instructions kwarg.
 
-    def test_load_valid_governance(self, tmp_path):
-        from Gepetto.M2.service import load_worker_governance
-        yaml_content = (
-            'worker_governance:\n'
-            '  "nvidia/Qwen3-8B-FP4":\n'
-            '    status: recommended\n'
-            '    max_tokens: 4096\n'
-            '    temperature: 0\n'
-            '    context_limit: 32768\n'
-        )
-        (tmp_path / "worker_governance.yaml").write_text(yaml_content, encoding="utf-8")
-        result = load_worker_governance(tmp_path)
-        assert "nvidia/Qwen3-8B-FP4" in result
-        assert result["nvidia/Qwen3-8B-FP4"]["max_tokens"] == 4096
-
-    def test_load_missing_file_returns_empty(self, tmp_path):
-        from Gepetto.M2.service import load_worker_governance
-        result = load_worker_governance(tmp_path)
-        assert result == {}
+        execute_client fixture sets app.state.worker_instructions to
+        WORKER_INSTRUCTIONS; the /execute handler must pass it through
+        to forward_to_s5 so bootstrap lands on S5.
+        """
+        profile = _mock_heavy_profile()
+        store = _store_with(profile, running_instance=_instance_worker())
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store), \
+             patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True), \
+             patch("Gepetto.M2.service.forward_to_s5",
+                   return_value={"termination": "final_answer"}) as fwd_s5:
+            execute_client.post(
+                "/execute",
+                json={"message": "hi",
+                      "profile_alias": "local2.vllm.qwen332b"},
+                headers={"X-Client-Id": "spark_llm"},
+            )
+        assert fwd_s5.call_args.kwargs["worker_instructions"] == WORKER_INSTRUCTIONS

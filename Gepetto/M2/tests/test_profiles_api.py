@@ -9,364 +9,374 @@
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
-# Status: "Draft"
+# Status: "Active"
 # Summary: >
-#   Unit tests for M2 GET /api/profiles — unified profile view (WP 3.4x).
-#   Tests Registry + MK governance merge, 3 coverage states, capabilities
-#   from S0, worker readiness, sorted output, not_deployed handling.
-#   BL-030: s5_online passed as bool (caller does async check).
-# DocID: "m2-test-profiles-001"
+#   Tests for M2 GET /api/profiles — unified profile view (BL-032 AP-c1a
+#   Concept v1.0.0 §3.8). Two layers: pure-function tests on
+#   _build_profiles_response + integration tests on the endpoint with
+#   TestClient (store mocked, lifespan bypassed).
+# DocID: "m2-test-profiles-002"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.M2.Service._build_profiles_from_registry"
+#   - "Gepetto.M2.Service._build_profiles_response"
+#   - "Gepetto.M2.Service.get_profiles"
 # DependsOn:
 #   - "pip:pytest@8.0.0"
+#   - "pip:fastapi@0.104.1"
 # ---
 
 """
-Tests for WP 3.4x — Unified Profiles API (Registry-backed)
+Tests for BL-032 AP-c1a — Unified Profiles API.
 
-Testing checklist:
-  - Registry instances shown with S0-derived capabilities
-  - MK governance overlay applies status, context_limit, max_tokens
-  - MK model not in Registry → not_deployed
-  - Registry model without MK → chat-only, no governance
-  - Worker readiness = tools:true + governed + S5 online
-  - Result sorted by model_id
+Coverage split in two layers:
+
+  TestBuildProfilesResponse — pure-function, no HTTP:
+    - Response schema matches Concept §3.8 exactly (pflichtfelder + absent
+      legacy fields)
+    - worker_ready triple-AND: worker_capable + capabilities.tools + s5_online
+    - Ollama entries: chat-only, worker_capable=false, worker_ready=false
+    - Sorting by (device_id, profile_alias)
+    - Empty input
+
+  TestProfilesEndpoint — TestClient with lifespan bypassed:
+    - GET /api/profiles returns 200 + list
+    - ?device_id=... calls list_instances_with_profiles_for_device
+    - No query param calls list_instances_with_profiles
+    - check_s5_available result flows into worker_ready
+    - Ollama sync invoked only when agent_url configured
+    - Registry-unavailable → 503
+
+Legacy behaviour intentionally removed (Concept §2 + §4 Q7 "Entfernt"):
+  governance_status, max_seq_len, max_tokens (root-level), MK-only
+  'not_deployed' ghost entries — all gone with worker_governance.yaml.
 """
 
 import json
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
-from unittest.mock import MagicMock
+from fastapi.testclient import TestClient
 
-from Gepetto.EC.registry.models import InstanceWithModel
-from Gepetto.M2.service import _build_profiles_from_registry
+from Gepetto.EC.registry.models import InstanceWithProfile
+from Gepetto.M2.service import _build_profiles_response, app
 
 
-# ============================================================================
-# Test Data — S0 Registry Instances
-# ============================================================================
+# =====================================================================
+# Fixtures
+# =====================================================================
 
-def _inst(
-    runtime_profile_id: str,
-    model_id: str,
+TS = "2026-04-19T00:00:00Z"
+
+
+def _make_heavy(
+    profile_alias: str = "local2.vllm.qwen332b",
+    device_id: str = "local2",
+    model_alias: str = "qwen332b",
+    model_handle: str = "nvidia/Qwen3-32B-NVFP4",
     runtime: str = "vllm",
-    display_name: str = "",
-    max_seq_len: int = 32768,
-    tools: bool = True,
+    display_name: str | None = "Qwen3 32B (NVFP4, Spark)",
     runtime_status: str = "idle",
-) -> InstanceWithModel:
-    """Helper to build InstanceWithModel for tests."""
-    caps = {"openai_chat": True, "tools": tools, "json_mode": tools}
-    return InstanceWithModel(
-        runtime_profile_id=runtime_profile_id,
-        model_id=model_id,
-        runtime=runtime,
-        device="spark",
-        last_updated="2026-03-22T00:00:00Z",
-        registered_at="2026-03-22T00:00:00Z",
-        endpoint="http://127.0.0.1:8001" if runtime != "ollama" else None,
-        max_seq_len=max_seq_len,
-        capabilities=json.dumps(caps),
+    tools: bool = True,
+    worker_capable: bool = True,
+    context_allowed: tuple[int, ...] = (2048, 8192, 32768),
+    **overrides,
+) -> InstanceWithProfile:
+    """Build a Heavy (vllm/trt) InstanceWithProfile with worker fields set."""
+    defaults = dict(
+        profile_id=1,
+        last_updated=TS,
+        registered_at=TS,
+        endpoint="http://127.0.0.1:8001",
         runtime_status=runtime_status,
-        display_name=display_name or model_id,
+        profile_alias=profile_alias,
+        profile_registered_at=TS,
+        device_id=device_id,
+        model_alias=model_alias,
+        model_handle=model_handle,
+        runtime=runtime,
+        display_name=display_name,
+        capabilities_json=json.dumps({"openai_chat": True, "tools": tools}),
+        context_allowed_json=json.dumps(list(context_allowed)),
+        worker_capable=worker_capable,
     )
-
-
-REGISTRY_INSTANCES = [
-    _inst("vllm-qwen8b-fp4", "nvidia/Qwen3-8B-FP4",
-          display_name="Qwen3-8B-FP4 (NVFP4)", tools=True),
-    _inst("vllm-qwen32b-fp4", "nvidia/Qwen3-32B-FP4",
-          display_name="Qwen3-32B-FP4 (NVFP4)", tools=True),
-    _inst("trt-llama70b-fp4", "nvidia/Llama-3.3-70B-Instruct-FP4",
-          runtime="tensorrt", display_name="TRT Llama 70B", tools=False),
-    _inst("ollama-qwen25-32b", "qwen2.5:32b",
-          runtime="ollama", display_name="Qwen2.5-32B (Ollama)", tools=False),
-]
-
-
-# ============================================================================
-# Test Data — MK Governance (new format, keyed by model_id)
-# ============================================================================
-
-WORKER_GOVERNANCE = {
-    "nvidia/Qwen3-8B-FP4": {
-        "status": "recommended",
-        "max_tokens": 4096,
-        "temperature": 0,
-        "context_limit": 32768,
-    },
-    # Nemotron not in Registry → should show as not_deployed
-    "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8": {
-        "status": "experimental",
-        "max_tokens": 4096,
-        "temperature": 0,
-        "context_limit": 32768,
-    },
-}
-
-
-# ============================================================================
-# Helpers
-# ============================================================================
-
-def _make_store(instances=None):
-    """Create a mock RegistryStore."""
-    store = MagicMock()
-    store.list_instances_with_models.return_value = instances or []
-    return store
-
-
-def _find(profiles, model_id):
-    """Find profile by model_id in result list."""
-    for p in profiles:
-        if p["model_id"] == model_id:
-            return p
-    return None
-
-
-# ============================================================================
-# Core merge: 3 coverage states
-# ============================================================================
-
-
-class TestBuildProfilesMerge:
-
-    def test_full_stack_profile(self):
-        """Registry + MK governance → governance overlay applied."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p is not None
-        assert p["governance_status"] == "recommended"
-        assert p["max_tokens"] == 4096
-        assert p["context_limit"] == 32768
-        assert p["runtime_profile_id"] == "vllm-qwen8b-fp4"
-
-    def test_registry_only_no_governance(self):
-        """Registry model without MK → no governance overlay."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-
-        p = _find(result, "nvidia/Qwen3-32B-FP4")
-        assert p is not None
-        assert p["governance_status"] is None
-        assert p["max_tokens"] is None
-        assert p["worker_ready"] is False
-
-    def test_mk_only_not_deployed(self):
-        """MK model not in Registry → visible as not_deployed."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-
-        p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
-        assert p is not None
-        assert p["runtime_status"] == "not_deployed"
-        assert p["runtime_profile_id"] is None
-        assert p["governance_status"] == "experimental"
-        assert p["worker_ready"] is False
-
-    def test_result_sorted_by_model_id(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-        ids = [p["model_id"] for p in result]
-        assert ids == sorted(ids)
-
-
-# ============================================================================
-# Capabilities from S0 (not MK)
-# ============================================================================
-
-
-class TestCapabilitiesFromS0:
-
-    def test_tools_true_gets_worker_capability(self):
-        """S0 tools:true → capabilities includes 'worker'."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert "worker" in p["capabilities"]
-        assert "chat" in p["capabilities"]
-
-    def test_tools_false_chat_only(self):
-        """S0 tools:false → capabilities is ['chat'] only."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-
-        p = _find(result, "nvidia/Llama-3.3-70B-Instruct-FP4")
-        assert p["capabilities"] == ["chat"]
-
-        p2 = _find(result, "qwen2.5:32b")
-        assert p2["capabilities"] == ["chat"]
-
-
-# ============================================================================
-# Worker readiness
-# ============================================================================
-
-
-class TestWorkerReadiness:
-
-    def test_worker_ready_when_governed_and_s5_online(self):
-        """tools:true + governed + S5 online → worker_ready True."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=True)
-
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["worker_ready"] is True
-
-    def test_worker_not_ready_when_s5_offline(self):
-        """tools:true + governed + S5 offline → worker_ready False."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["worker_ready"] is False
-
-    def test_tools_true_no_governance_not_worker_ready(self):
-        """tools:true but no governance → worker_ready False (fail-closed)."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=True)
-
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["worker_ready"] is False
-
-    def test_chat_only_never_worker_ready(self):
-        """tools:false → worker_ready always False."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=True)
-
-        p = _find(result, "qwen2.5:32b")
-        assert p["worker_ready"] is False
-
-
-# ============================================================================
-# Display name from S0
-# ============================================================================
-
-
-class TestDisplayName:
-
-    def test_display_name_from_s0(self):
-        """Display name comes from S0 Registry, not MK."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["display_name"] == "Qwen3-8B-FP4 (NVFP4)"
-
-    def test_mk_only_display_name_is_model_id(self):
-        """MK-only model (not in Registry) uses model_id as display_name."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-
-        p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
-        assert p["display_name"] == "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8"
-
-
-# ============================================================================
-# Runtime status from Registry
-# ============================================================================
-
-
-class TestRuntimeStatus:
-
-    def test_idle_by_default(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["runtime_status"] == "idle"
-
-    def test_running_from_registry(self):
-        running_inst = _inst("vllm-qwen8b-fp4", "nvidia/Qwen3-8B-FP4",
-                            display_name="Qwen3-8B-FP4 (NVFP4)", runtime_status="running")
-        store = _make_store([running_inst])
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["runtime_status"] == "running"
-
-    def test_not_deployed_for_mk_only(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-        p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
-        assert p["runtime_status"] == "not_deployed"
-
-
-# ============================================================================
-# Ollama handling
-# ============================================================================
-
-
-class TestOllamaHandling:
-
-    def test_ollama_appears_in_profiles(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-        p = _find(result, "qwen2.5:32b")
-        assert p is not None
-        assert p["runtime"] == "ollama"
-
-    def test_ollama_chat_only(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-        p = _find(result, "qwen2.5:32b")
-        assert p["capabilities"] == ["chat"]
-        assert p["worker_ready"] is False
-
-    def test_ollama_never_worker_ready_even_s5_online(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=True)
-        p = _find(result, "qwen2.5:32b")
-        assert p["worker_ready"] is False
-
-
-# ============================================================================
-# Empty registry degradation
-# ============================================================================
-
-
-class TestEmptyRegistryDegradation:
-
-    def test_governance_entries_show_as_not_deployed(self):
-        """No Registry data → governance models appear as not_deployed."""
-        store = _make_store([])
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-        assert len(result) == 2
-        for p in result:
-            assert p["runtime_status"] == "not_deployed"
-            assert p["runtime_profile_id"] is None
-
-    def test_nemotron_visible_without_registry(self):
-        store = _make_store([])
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-        p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
-        assert p is not None
-        assert p["governance_status"] == "experimental"
-
-
-# ============================================================================
-# Edge cases
-# ============================================================================
-
-
-class TestEdgeCases:
-
-    def test_empty_registry_and_governance(self):
-        store = _make_store([])
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-        assert result == []
-
-    def test_sorted_by_model_id(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-        ids = [p["model_id"] for p in result]
-        assert ids == sorted(ids)
-
-    def test_max_seq_len_used_as_default_context_limit(self):
-        """Without governance, context_limit defaults to S0 max_seq_len."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["context_limit"] == 32768  # from S0 max_seq_len
+    defaults.update(overrides)
+    return InstanceWithProfile(**defaults)
+
+
+def _make_ollama(
+    profile_alias: str = "local2.ollama.qwen25",
+    device_id: str = "local2",
+    model_alias: str = "qwen25",
+    model_handle: str = "qwen2.5:32b",
+    display_name: str | None = "Qwen2.5 32B (Ollama)",
+    **overrides,
+) -> InstanceWithProfile:
+    """Build an Ollama InstanceWithProfile (chat-only by contract)."""
+    defaults = dict(
+        profile_id=2,
+        last_updated=TS,
+        registered_at=TS,
+        endpoint=None,
+        runtime_status="idle",
+        profile_alias=profile_alias,
+        profile_registered_at=TS,
+        device_id=device_id,
+        model_alias=model_alias,
+        model_handle=model_handle,
+        runtime="ollama",
+        display_name=display_name,
+        capabilities_json=json.dumps({"openai_chat": True, "tools": False}),
+        context_allowed_json="[]",
+        worker_capable=False,
+    )
+    defaults.update(overrides)
+    return InstanceWithProfile(**defaults)
+
+
+# =====================================================================
+# TestBuildProfilesResponse — pure function (Concept §3.8)
+# =====================================================================
+
+
+class TestBuildProfilesResponse:
+    """Unit-test the pure transformation InstanceWithProfile -> dict."""
+
+    REQUIRED_FIELDS = {
+        "profile_alias", "device_id", "display_name", "runtime",
+        "model_handle", "model_alias", "runtime_status",
+        "context_allowed", "capabilities", "worker_capable", "worker_ready",
+    }
+
+    # --- Schema ---
+
+    def test_all_required_fields_present(self):
+        rows = [_make_heavy()]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert set(out[0].keys()) == self.REQUIRED_FIELDS
+
+    def test_no_legacy_governance_status_field(self):
+        rows = [_make_heavy()]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert "governance_status" not in out[0]
+
+    def test_no_legacy_max_seq_len_field(self):
+        rows = [_make_heavy()]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert "max_seq_len" not in out[0]
+
+    def test_no_legacy_max_tokens_root_field(self):
+        """max_tokens no longer at root (Concept §3.8 'Entfernt')."""
+        rows = [_make_heavy()]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert "max_tokens" not in out[0]
+
+    def test_context_allowed_passed_through_as_list(self):
+        rows = [_make_heavy(context_allowed=(2048, 8192, 32768))]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert out[0]["context_allowed"] == [2048, 8192, 32768]
+
+    # --- worker_ready triple-AND (Concept §3.8 derived state) ---
+
+    def test_worker_ready_true_when_all_three_true(self):
+        rows = [_make_heavy(worker_capable=True, tools=True)]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert out[0]["worker_ready"] is True
+
+    def test_worker_ready_false_when_s5_offline(self):
+        rows = [_make_heavy(worker_capable=True, tools=True)]
+        out = _build_profiles_response(rows, s5_online=False)
+        assert out[0]["worker_ready"] is False
+
+    def test_worker_ready_false_when_worker_capable_false(self):
+        """Defence-in-depth: operator may have paused via update-profile."""
+        rows = [_make_heavy(worker_capable=False, tools=True)]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert out[0]["worker_ready"] is False
+
+    def test_worker_ready_false_when_tools_capability_false(self):
+        rows = [_make_heavy(worker_capable=True, tools=False)]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert out[0]["worker_ready"] is False
+
+    # --- Ollama handling (Concept §3.8 footnote) ---
+
+    def test_ollama_capabilities_chat_only(self):
+        rows = [_make_ollama()]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert out[0]["capabilities"] == ["chat"]
+
+    def test_ollama_worker_capable_false(self):
+        rows = [_make_ollama()]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert out[0]["worker_capable"] is False
+
+    def test_ollama_worker_ready_false_even_when_s5_online(self):
+        rows = [_make_ollama()]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert out[0]["worker_ready"] is False
+
+    # --- Semantic capabilities (consistent with governance_bundle) ---
+
+    def test_heavy_worker_has_chat_and_worker_capabilities(self):
+        rows = [_make_heavy(tools=True)]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert out[0]["capabilities"] == ["chat", "worker"]
+
+    def test_heavy_chat_only_has_only_chat_capability(self):
+        rows = [_make_heavy(tools=False)]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert out[0]["capabilities"] == ["chat"]
+
+    # --- Sorting (Concept §3.8 stable ordering) ---
+
+    def test_sorted_by_device_then_alias(self):
+        rows = [
+            _make_heavy(profile_alias="local2.vllm.b", device_id="local2"),
+            _make_heavy(profile_alias="local1.vllm.a", device_id="local1"),
+            _make_heavy(profile_alias="local2.vllm.a", device_id="local2"),
+        ]
+        out = _build_profiles_response(rows, s5_online=True)
+        keys = [(p["device_id"], p["profile_alias"]) for p in out]
+        assert keys == [
+            ("local1", "local1.vllm.a"),
+            ("local2", "local2.vllm.a"),
+            ("local2", "local2.vllm.b"),
+        ]
+
+    # --- Display name fallback ---
+
+    def test_display_name_falls_back_to_profile_alias(self):
+        rows = [_make_heavy(display_name=None)]
+        out = _build_profiles_response(rows, s5_online=True)
+        assert out[0]["display_name"] == out[0]["profile_alias"]
+
+    # --- Empty input ---
+
+    def test_empty_rows_returns_empty_list(self):
+        assert _build_profiles_response([], s5_online=True) == []
+
+
+# =====================================================================
+# TestProfilesEndpoint — TestClient, lifespan bypassed
+# =====================================================================
+
+
+@pytest.fixture
+def client_and_store():
+    """TestClient with lifespan bypassed.
+
+    TestClient(app) without the `with` context does NOT invoke lifespan
+    — app.state must be populated directly. _get_fresh_store is patched
+    to a MagicMock (context-manager-aware) so we can verify store method
+    calls. check_s5_available is patched per-test.
+    """
+    # Populate app.state as lifespan would have
+    app.state.s5_base_url = "http://127.0.0.1:8300"
+    app.state.s2_base_url = "http://127.0.0.1:8000"
+    app.state.agent_url = None  # Ollama sync disabled unless a test sets it
+
+    mock_store = MagicMock()
+    mock_store.__enter__.return_value = mock_store
+    mock_store.__exit__.return_value = False
+    mock_store.list_instances_with_profiles.return_value = []
+    mock_store.list_instances_with_profiles_for_device.return_value = []
+
+    with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
+        yield TestClient(app), mock_store
+
+
+class TestProfilesEndpoint:
+    """Integration tests for GET /api/profiles."""
+
+    def test_returns_200_with_profile_list(self, client_and_store):
+        client, store = client_and_store
+        store.list_instances_with_profiles.return_value = [_make_heavy()]
+        with patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True):
+            resp = client.get("/api/profiles")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert isinstance(body, list)
+        assert len(body) == 1
+        assert body[0]["profile_alias"] == "local2.vllm.qwen332b"
+
+    def test_device_id_filter_routes_to_filtered_store_method(self, client_and_store):
+        """?device_id=local2 → list_instances_with_profiles_for_device('local2')."""
+        client, store = client_and_store
+        store.list_instances_with_profiles_for_device.return_value = [_make_heavy()]
+        with patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True):
+            resp = client.get("/api/profiles?device_id=local2")
+        assert resp.status_code == 200
+        store.list_instances_with_profiles_for_device.assert_called_once_with("local2")
+        store.list_instances_with_profiles.assert_not_called()
+
+    def test_no_device_id_uses_unfiltered_store_method(self, client_and_store):
+        """Without query param → list_instances_with_profiles()."""
+        client, store = client_and_store
+        with patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True):
+            resp = client.get("/api/profiles")
+        assert resp.status_code == 200
+        store.list_instances_with_profiles.assert_called_once()
+        store.list_instances_with_profiles_for_device.assert_not_called()
+
+    def test_s5_online_reflected_in_worker_ready(self, client_and_store):
+        client, store = client_and_store
+        store.list_instances_with_profiles.return_value = [_make_heavy()]
+        with patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True):
+            resp = client.get("/api/profiles")
+        assert resp.json()[0]["worker_ready"] is True
+
+    def test_s5_offline_makes_worker_ready_false(self, client_and_store):
+        client, store = client_and_store
+        store.list_instances_with_profiles.return_value = [_make_heavy()]
+        with patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=False):
+            resp = client.get("/api/profiles")
+        assert resp.json()[0]["worker_ready"] is False
+
+    def test_ollama_sync_invoked_when_agent_url_set(self, client_and_store):
+        """With agent_url configured, the sync helper is awaited."""
+        client, store = client_and_store
+        app.state.agent_url = "http://spark:8000"
+        sync_mock = AsyncMock()
+        with patch("Gepetto.M2.service._sync_ollama_instances_best_effort",
+                   sync_mock), \
+             patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True):
+            resp = client.get("/api/profiles")
+        assert resp.status_code == 200
+        sync_mock.assert_awaited_once()
+        # Reset for other tests
+        app.state.agent_url = None
+
+    def test_ollama_sync_skipped_when_no_agent_url(self, client_and_store):
+        """Without agent_url, sync helper is still called but returns early.
+
+        _sync_ollama_instances_best_effort is unconditionally awaited; the
+        no-agent-url check lives *inside* it. We assert the early-return by
+        verifying the httpx path is never exercised.
+        """
+        client, store = client_and_store
+        # agent_url remains None (fixture default)
+        with patch("Gepetto.M2.service.httpx.AsyncClient") as MockAC, \
+             patch("Gepetto.M2.service.check_s5_available",
+                   new_callable=AsyncMock, return_value=True):
+            resp = client.get("/api/profiles")
+        assert resp.status_code == 200
+        MockAC.assert_not_called()  # No HTTP traffic when agent_url is None
+
+
+class TestProfilesEndpointRegistryUnavailable:
+    """Registry DB absent → 503 (service.py get_profiles error path)."""
+
+    def test_returns_503_when_store_is_none(self):
+        app.state.s5_base_url = "http://127.0.0.1:8300"
+        app.state.agent_url = None
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=None):
+            client = TestClient(app)
+            resp = client.get("/api/profiles")
+        assert resp.status_code == 503
+        assert "Registry" in resp.json()["error"]

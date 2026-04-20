@@ -31,6 +31,13 @@
 
 worker_policy:
 
+  # --- Defaults (BL-032 AP-c1a) ---
+  # Home for governance defaults previously keyed per-model in
+  # worker_governance.yaml (now dissolved). Orthogonal to client identity;
+  # applied uniformly unless overridden per-request (not wired in MVP).
+  defaults:
+    temperature: 0
+
   # --- Safety Limits ---
   # >15 turns = probably wrong task or model
   safety_limits:

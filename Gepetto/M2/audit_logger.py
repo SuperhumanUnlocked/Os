@@ -110,7 +110,8 @@ class AuditLogger:
         self,
         event_type: str,
         correlation_id: str,
-        model_id: str,
+        profile_alias: str,
+        model_handle: str,
         result: str,
         task_id: Optional[str] = None,
         termination: Optional[str] = None,
@@ -130,10 +131,17 @@ class AuditLogger:
           - worker_route_chat: Routed to S2 (chat-only profile)
           - worker_unavailable: S5 not reachable (AD-3.7)
 
+        BL-032 AP-c1a: primary identity is profile_alias (S0 key, replaces
+        the former model_id). model_handle is kept as a secondary analytics
+        field carrying the HF-style handle used by the OpenAI-compatible
+        runtime APIs. Both are emitted on every worker event.
+
         Args:
             event_type: One of the event types above.
             correlation_id: Request correlation ID.
-            model_id: Canonical model identifier.
+            profile_alias: Primary S0 profile identifier (e.g. local2.vllm.qwen32b).
+            model_handle: HF-style model handle for analytics context
+                (e.g. nvidia/Qwen3-32B-NVFP4).
             result: Outcome (started, completed, failed, routed_chat, unavailable).
             task_id: Worker task ID (from S5 response).
             termination: WorkerResult termination reason.
@@ -147,7 +155,8 @@ class AuditLogger:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "event_type": event_type,
             "correlation_id": correlation_id,
-            "model_id": model_id,
+            "profile_alias": profile_alias,
+            "model_handle": model_handle,
             "result": result,
         }
 

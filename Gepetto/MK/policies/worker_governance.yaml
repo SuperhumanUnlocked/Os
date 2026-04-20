@@ -1,3 +1,21 @@
+# ============================================================================
+# DEPRECATED — BL-032 AP-c1a (2026-04-20)
+#
+# This file is no longer loaded by any service. Its former contents have
+# been migrated to:
+#   - max_tokens      → profiles.max_tokens_default (per-profile, S0 DB)
+#   - context_limit   → profiles.context_allowed_json (per-profile enum, S0 DB)
+#   - temperature     → worker_policy.yaml : worker_policy.defaults.temperature
+#   - status          → profiles.worker_capable (authored technical assessment)
+#
+# Worker eligibility is now computed at /execute time by the triple-AND in
+# M2/flow/execution_router.decide_route (profile.worker_capable AND
+# client.worker_authorized AND profile.capabilities.tools AND s5_online).
+#
+# The file will be physically deleted in AP-c5. Kept until then for git
+# blame context.
+# ============================================================================
+
 # ---
 # Header_Standard: "V1.4"
 # Title: "Worker Governance (MK Policy Overlay)"

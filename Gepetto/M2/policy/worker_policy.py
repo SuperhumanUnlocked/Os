@@ -22,15 +22,21 @@
 # ---
 
 """
-Worker Policy Evaluation (WP 3.3 Step 11)
+Worker Policy Evaluation (WP 3.3 Step 11 + BL-032 AP-c1a)
 
-Evaluates tool permissions and safety limits from MK worker_policy.yaml.
-M2 reads these policies at startup and evaluates per request.
+Evaluates tool permissions, safety limits, and governance defaults from
+MK worker_policy.yaml. M2 reads these policies at startup and evaluates
+per request.
 
 Design:
   - MK owns the policy files, M2 reads only (Prohibition #1).
-  - Returns structured permissions + limits for governance bundle assembly.
+  - Returns structured permissions + limits + defaults for governance
+    bundle assembly.
   - Default client is "spark_llm" for Phase 3.
+
+BL-032 AP-c1a:
+  - Added WorkerDefaults + evaluate_defaults. Temperature migrates here
+    from the dissolved worker_governance.yaml (Concept v1.0.0 §3.6).
 """
 
 from __future__ import annotations
@@ -52,6 +58,17 @@ class WorkerLimits:
     max_turns: int
     max_single_tool_result_chars: int
     max_write_ops_per_task: int = 10
+
+
+@dataclass(frozen=True)
+class WorkerDefaults:
+    """Evaluated governance defaults (BL-032 AP-c1a).
+
+    Home for values that were previously keyed per-model in
+    worker_governance.yaml. Orthogonal to client identity; applied
+    uniformly unless overridden per-request (not wired in MVP).
+    """
+    temperature: float = 0.0
 
 
 def evaluate_permissions(
@@ -93,4 +110,21 @@ def evaluate_limits(worker_policy: dict[str, Any]) -> WorkerLimits:
         max_turns=safety.get("max_turns", 15),
         max_single_tool_result_chars=safety.get("max_single_tool_result_chars", 12000),
         max_write_ops_per_task=bounds.get("max_write_ops_per_task", 10),
+    )
+
+
+def evaluate_defaults(worker_policy: dict[str, Any]) -> WorkerDefaults:
+    """
+    Evaluate governance defaults from MK policy (BL-032 AP-c1a).
+
+    Args:
+        worker_policy: Loaded worker_policy dict.
+
+    Returns:
+        WorkerDefaults with temperature. Falls back to safe defaults if
+        the "defaults" section is missing or incomplete.
+    """
+    defaults = worker_policy.get("defaults", {})
+    return WorkerDefaults(
+        temperature=defaults.get("temperature", 0.0),
     )

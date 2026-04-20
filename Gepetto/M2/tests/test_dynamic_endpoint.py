@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "AP-5 Dynamic LLM Endpoint Tests (M2 side)"
+# Title: "M2 Dynamic LLM Endpoint Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.M2.Tests.DynamicEndpoint"
@@ -11,43 +11,42 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Tests for AP-5: Dynamic LLM endpoint resolution from Registry.
-#   Verifies _resolve_llm_endpoint and forward_to_s5 payload.
-#   NOTE: S5 RunRequest tests live in EC/workerbee/tests/ (AD-3.8).
-# DocID: "m2-test-dynendpoint-001"
+#   Tests for M2 dynamic LLM endpoint resolution (BL-032 AP-c1a).
+#   _resolve_llm_endpoint is a pure function of InstanceWithProfile —
+#   no Registry coupling. _get_spark_host covers ENV and runtime.json.
+#   forward_to_s5 payload shape moved to test_execution_router.py.
+# DocID: "m2-test-dynendpoint-002"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.M2.Service._resolve_llm_endpoint"
-#   - "Gepetto.M2.Flow.ExecutionRouter.forward_to_s5"
-#   - "Gepetto.EC.Registry"
+#   - "Gepetto.M2.Service._get_spark_host"
 # DependsOn:
 #   - "pip:pytest@8.0.0"
 # ---
 
 """
-Tests for AP-5: Dynamic LLM Endpoint (M2 side).
+Tests for M2 dynamic LLM endpoint resolution (BL-032 AP-c1a).
 
-Key verifications:
-  - _resolve_llm_endpoint: running Heavy → endpoint + /v1
-  - _resolve_llm_endpoint: no running Heavy → None
-  - _resolve_llm_endpoint: no store → None
-  - _resolve_llm_endpoint: exception → None (fire-and-forget)
-  - _resolve_llm_endpoint: endpoint with trailing slash → normalized
-  - forward_to_s5: llm_endpoint included in payload when provided
-  - forward_to_s5: llm_endpoint absent when None
-  - Exclusive Slot: only the running instance endpoint is returned
+Coverage:
+  - _resolve_llm_endpoint: pure function over InstanceWithProfile
+      * None instance → None
+      * Instance with null/empty endpoint → None
+      * No Spark host override → pass-through (endpoint + /v1)
+      * With GEPETTO_SPARK_HOST → host substitution, port preserved
+      * TRT (port 8002) host substitution preserves port
+      * Trailing slash on endpoint → normalized
+      * Malformed endpoint → None (fire-and-forget)
+  - _get_spark_host: ENV > runtime.json > None
 
-S5 RunRequest model tests are in EC/workerbee/tests/test_run_request_endpoint.py
-(AD-3.8: M2 must not import EC.workerbee).
+forward_to_s5 payload tests (llm_endpoint inclusion) live in
+test_execution_router.py::TestForwardToS5Payload — single source of truth.
 """
 
-import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import mock_open, patch
 
 import pytest
 
-from Gepetto.EC.registry.models import Model, RuntimeInstance
-from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.models import InstanceWithProfile
 from Gepetto.M2.service import _get_spark_host, _resolve_llm_endpoint
 
 
@@ -55,218 +54,123 @@ from Gepetto.M2.service import _get_spark_host, _resolve_llm_endpoint
 # Fixtures
 # =====================================================================
 
-TS = "2026-03-22T12:00:00+00:00"
+TS = "2026-04-19T00:00:00Z"
 
 
-@pytest.fixture
-def store(tmp_path):
-    s = RegistryStore(tmp_path / "test.db")
-    yield s
-    s.close()
+def _make_instance(
+    endpoint: str | None = "http://127.0.0.1:8001",
+    **overrides,
+) -> InstanceWithProfile:
+    """Construct a minimal running Heavy InstanceWithProfile for endpoint tests.
 
-
-def _add_model(store, model_id, display_name):
-    store.add_model(Model(
-        model_id=model_id,
-        display_name=display_name,
-        registered_at=TS,
-    ))
-
-
-def _add_instance(store, pid, model_id, runtime="vllm", endpoint="http://127.0.0.1:8001", **kw):
-    store.add_instance(RuntimeInstance(
-        runtime_profile_id=pid,
-        model_id=model_id,
-        runtime=runtime,
-        device=kw.pop("device", "spark"),
-        endpoint=endpoint,
+    Only fields _resolve_llm_endpoint actually reads are meaningful; the rest
+    satisfy the dataclass contract.
+    """
+    defaults = dict(
+        profile_id=1,
         last_updated=TS,
         registered_at=TS,
-        **kw,
-    ))
-
-
-def _seed(store):
-    """Seed: 2 models, 2 heavy instances (vllm port 8001, trt port 8002), 1 ollama."""
-    _add_model(store, "nvidia/Qwen3-32B-FP4", "Qwen3-32B-FP4")
-    _add_model(store, "qwen2.5:32b", "Qwen 2.5 32B")
-
-    _add_instance(store, "vllm-qwen32b-fp4", "nvidia/Qwen3-32B-FP4",
-                  runtime="vllm", endpoint="http://127.0.0.1:8001")
-    _add_instance(store, "trt-qwen32b-fp4", "nvidia/Qwen3-32B-FP4",
-                  runtime="tensorrt", endpoint="http://127.0.0.1:8002")
-    _add_instance(store, "ollama-qwen2.5:32b", "qwen2.5:32b",
-                  runtime="ollama", endpoint=None)
+        endpoint=endpoint,
+        runtime_status="running",
+        profile_alias="local2.vllm.qwen332b",
+        profile_registered_at=TS,
+        device_id="local2",
+        model_alias="qwen332b",
+        model_handle="nvidia/Qwen3-32B-NVFP4",
+        runtime="vllm",
+    )
+    defaults.update(overrides)
+    return InstanceWithProfile(**defaults)
 
 
 # =====================================================================
 # _resolve_llm_endpoint
 # =====================================================================
 
+
 class TestResolveLlmEndpoint:
-    """Core endpoint resolution from Registry."""
+    """Pure-function resolution over InstanceWithProfile (BL-032 AP-c1a §3)."""
+
+    def test_none_instance_returns_none(self):
+        assert _resolve_llm_endpoint(None) is None
+
+    def test_instance_without_endpoint_returns_none(self):
+        inst = _make_instance(endpoint=None)
+        assert _resolve_llm_endpoint(inst) is None
+
+    def test_instance_with_empty_endpoint_returns_none(self):
+        inst = _make_instance(endpoint="")
+        assert _resolve_llm_endpoint(inst) is None
 
     @patch("Gepetto.M2.service._get_spark_host", return_value=None)
-    def test_running_vllm_no_spark_host(self, _mock, store):
-        """Without Spark host config, uses raw Registry endpoint."""
-        _seed(store)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        ep = _resolve_llm_endpoint(store)
-        assert ep == "http://127.0.0.1:8001/v1"
+    def test_without_spark_host_pass_through(self, _mock):
+        """No host override → endpoint pass-through, /v1 appended."""
+        inst = _make_instance(endpoint="http://127.0.0.1:8001")
+        assert _resolve_llm_endpoint(inst) == "http://127.0.0.1:8001/v1"
 
     @patch("Gepetto.M2.service._get_spark_host", return_value="192.168.50.151")
-    def test_running_vllm_with_spark_host(self, _mock, store):
-        """Spark host substitution: 127.0.0.1 → 192.168.50.151."""
-        _seed(store)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        ep = _resolve_llm_endpoint(store)
-        assert ep == "http://192.168.50.151:8001/v1"
+    def test_with_spark_host_substitutes(self, _mock):
+        """GEPETTO_SPARK_HOST substitutes 127.0.0.1 but preserves port."""
+        inst = _make_instance(endpoint="http://127.0.0.1:8001")
+        assert _resolve_llm_endpoint(inst) == "http://192.168.50.151:8001/v1"
 
     @patch("Gepetto.M2.service._get_spark_host", return_value="192.168.50.151")
-    def test_running_trt_port_preserved(self, _mock, store):
-        """Host substituted, port 8002 preserved."""
-        _seed(store)
-        store.update_status("trt-qwen32b-fp4", "loading")
-        store.update_status("trt-qwen32b-fp4", "running")
-        ep = _resolve_llm_endpoint(store)
-        assert ep == "http://192.168.50.151:8002/v1"
+    def test_trt_port_preserved(self, _mock):
+        """TRT endpoint on port 8002 keeps its port across host substitution."""
+        inst = _make_instance(endpoint="http://127.0.0.1:8002", runtime="trt")
+        assert _resolve_llm_endpoint(inst) == "http://192.168.50.151:8002/v1"
 
     @patch("Gepetto.M2.service._get_spark_host", return_value=None)
-    def test_no_running_heavy_returns_none(self, _mock, store):
-        _seed(store)
-        ep = _resolve_llm_endpoint(store)
-        assert ep is None
-
-    def test_no_store_returns_none(self):
-        ep = _resolve_llm_endpoint(None)
-        assert ep is None
-
-    @patch("Gepetto.M2.service._get_spark_host", return_value=None)
-    def test_endpoint_trailing_slash_normalized(self, _mock, store):
-        _add_model(store, "test/model", "Test")
-        _add_instance(store, "vllm-test", "test/model",
-                      runtime="vllm", endpoint="http://127.0.0.1:8001/")
-        store.update_status("vllm-test", "loading")
-        store.update_status("vllm-test", "running")
-        ep = _resolve_llm_endpoint(store)
-        assert ep == "http://127.0.0.1:8001/v1"
-
-    @patch("Gepetto.M2.service._get_spark_host", return_value=None)
-    def test_ollama_running_not_returned(self, _mock, store):
-        """Ollama instances are always-on but not returned as LLM endpoint."""
-        _seed(store)
-        ep = _resolve_llm_endpoint(store)
-        assert ep is None
+    def test_trailing_slash_normalized(self, _mock):
+        """Trailing slash on endpoint is stripped before appending /v1."""
+        inst = _make_instance(endpoint="http://127.0.0.1:8001/")
+        assert _resolve_llm_endpoint(inst) == "http://127.0.0.1:8001/v1"
 
     @patch("Gepetto.M2.service._get_spark_host", return_value="192.168.50.151")
-    def test_exclusive_slot_returns_correct_instance(self, _mock, store):
-        """After switching from vllm to trt, endpoint reflects trt."""
-        _seed(store)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8001/v1"
+    def test_malformed_endpoint_returns_none(self, _mock):
+        """Defective endpoint → None (fire-and-forget; see service.py try/except).
 
-        store.update_status("trt-qwen32b-fp4", "loading")
-        store.update_status("trt-qwen32b-fp4", "running")
-        assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8002/v1"
-
-        inst = store.get_instance("vllm-qwen32b-fp4")
-        assert inst.runtime_status == "idle"
-
-    def test_exception_returns_none(self, store):
-        """Store exception → None (fire-and-forget)."""
-        broken_store = MagicMock()
-        broken_store.get_running_heavy_instance.side_effect = Exception("DB locked")
-        ep = _resolve_llm_endpoint(broken_store)
-        assert ep is None
-
-    @patch("Gepetto.M2.service._get_spark_host", return_value=None)
-    def test_running_instance_no_endpoint_returns_none(self, _mock, store):
-        """Running instance with empty endpoint → None."""
-        _add_model(store, "test/model", "Test")
-        _add_instance(store, "vllm-test", "test/model",
-                      runtime="vllm", endpoint="")
-        ep = _resolve_llm_endpoint(store)
-        assert ep is None
+        ``urlsplit`` itself is remarkably tolerant, so we drive the failure
+        through a value that breaks the ``parsed._replace(netloc=...)`` path:
+        a non-string port already on the endpoint would crash. Simpler path:
+        patch ``urlsplit`` to raise, confirming the except-block catches.
+        """
+        with patch(
+            "Gepetto.M2.service.urlsplit",
+            side_effect=ValueError("malformed"),
+        ):
+            inst = _make_instance(endpoint="http://127.0.0.1:8001")
+            assert _resolve_llm_endpoint(inst) is None
 
 
 # =====================================================================
 # _get_spark_host
 # =====================================================================
 
+
 class TestGetSparkHost:
-    """Spark host resolution from ENV and runtime.json."""
+    """Spark host resolution precedence: ENV > runtime.json > None."""
 
     def test_env_override_takes_priority(self):
+        """GEPETTO_SPARK_HOST wins over any runtime.json content."""
         with patch.dict("os.environ", {"GEPETTO_SPARK_HOST": "10.0.0.1"}):
             assert _get_spark_host() == "10.0.0.1"
 
-    def test_no_env_no_config_returns_none(self, tmp_path):
-        with patch.dict("os.environ", {}, clear=True):
-            # Patch Path to avoid reading real runtime.json
-            with patch("Gepetto.M2.service.Path") as mock_path:
-                mock_path.return_value.parent.parent.__truediv__ = lambda *a: tmp_path / "nope.json"
-                mock_path.__truediv__ = lambda *a: tmp_path / "nope.json"
-                # Can't easily isolate — just verify ENV path
-                pass
+    def test_runtime_json_used_when_env_unset(self):
+        """Without ENV, runtime.json spark.endpoint provides the host."""
+        runtime_json = '{"spark": {"endpoint": "http://192.168.50.151:8000"}}'
+        with patch.dict("os.environ", {}, clear=True), \
+             patch("Gepetto.M2.service.Path") as MockPath:
+            MockPath.return_value.parent.parent.__truediv__.return_value \
+                .__truediv__.return_value.exists.return_value = True
+            with patch("builtins.open", mock_open(read_data=runtime_json)):
+                assert _get_spark_host() == "192.168.50.151"
 
-    def test_env_empty_string_skipped(self):
-        with patch.dict("os.environ", {"GEPETTO_SPARK_HOST": ""}):
-            # Empty string is falsy → falls through to runtime.json
-            # Just verify it doesn't return empty string
-            result = _get_spark_host()
-            assert result != ""
-
-
-# =====================================================================
-# forward_to_s5 payload
-# =====================================================================
-
-class TestForwardToS5Payload:
-    """forward_to_s5 includes llm_endpoint in payload when provided."""
-
-    @patch("Gepetto.M2.flow.execution_router.httpx.post")
-    def test_payload_includes_llm_endpoint(self, mock_post):
-        from Gepetto.M2.flow.execution_router import forward_to_s5
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"ok": True}
-        mock_post.return_value = mock_resp
-
-        forward_to_s5(
-            s5_base_url="http://fake:8300",
-            task="test",
-            model_id="test_profile",
-            correlation_id="corr-1",
-            bundle={"profile": {}, "permissions": {}, "limits": {}},
-            llm_endpoint="http://192.168.50.151:8001/v1",
-        )
-
-        call_kwargs = mock_post.call_args
-        payload = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
-        assert payload["llm_endpoint"] == "http://192.168.50.151:8001/v1"
-
-    @patch("Gepetto.M2.flow.execution_router.httpx.post")
-    def test_payload_omits_llm_endpoint_when_none(self, mock_post):
-        from Gepetto.M2.flow.execution_router import forward_to_s5
-
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"ok": True}
-        mock_post.return_value = mock_resp
-
-        forward_to_s5(
-            s5_base_url="http://fake:8300",
-            task="test",
-            model_id="test_profile",
-            correlation_id="corr-1",
-            bundle={"profile": {}, "permissions": {}, "limits": {}},
-            llm_endpoint=None,
-        )
-
-        call_kwargs = mock_post.call_args
-        payload = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
-        assert "llm_endpoint" not in payload
+    def test_no_env_no_config_returns_none(self):
+        """Fresh install (no ENV, no runtime.json) → None; callers fall back."""
+        with patch.dict("os.environ", {}, clear=True), \
+             patch("Gepetto.M2.service.Path") as MockPath:
+            # exists() returns False → runtime.json path skipped
+            MockPath.return_value.parent.parent.__truediv__.return_value \
+                .__truediv__.return_value.exists.return_value = False
+            assert _get_spark_host() is None
