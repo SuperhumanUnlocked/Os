@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.20.0  
-**Date:** 2026-04-19  
+**Version:** v0.21.0  
+**Date:** 2026-04-20  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -123,6 +123,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
 | BL-041 | EC/Router rework: streaming, direct connect, discovery | EC | S2 | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
 | BL-043 | Agent reads Registry directly (eliminate YAML spec files) | CROSS | — | RESEARCH | ARCH | XL | IDEA | 2026-04-19 |
+| BL-045 | Client identity abstraction (roles ↔ identity mapping) | CROSS | — | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
 
 ### Cluster F — Infrastructure, Data & Services
 
@@ -367,6 +368,30 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies:** Hard dependency on BL-032 completion (Registry-as-truth). Soft dependency on BL-036 (Multi-device — the cost/benefit shifts when multiple devices exist).
 - **Out of Scope for this item:** Any implementation. This is RESEARCH to decide whether and how.
 - **Why IDEA:** Identified during AP-b5 design (2026-04-19). Not evaluated yet; above options are the starting set, not a complete analysis.
+
+---
+
+
+### BL-045 — Client identity abstraction (roles ↔ identity mapping)
+
+**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-04-20
+
+- **Topic:** Two-layer client identification — abstract roles (`internal_client1`, `external_client1`, etc.) owned by policy files; concrete identities (hostname, cert, shared secret, auth token) mapped to roles via a resolver layer. Split routing/governance decisions (which operate on roles) from physical-client enumeration (which identifies the caller).
+- **Motivation:** Currently `clients.yaml` and `worker_policy.yaml` key directly on concrete client names (`spark_llm`, `claude_desktop`, `chatgpt_desktop`). Adding a new client — e.g., ProArt joining as a second internal worker — requires duplicating every policy tuple. Role-based keying makes policies stable across the physical client set and scales cleanly as new machines/clients are added.
+- **Expected Output Format:** RESEARCH document comparing design options, with a recommendation and sizing estimate for a follow-on implementation WP.
+- **Design Options to Evaluate:**
+  - (A) Static YAML mapping file (e.g. `MK/policies/client_identity.yaml`) with `{role: [identity1, identity2, ...]}` — simple, MK-owned, git-versioned.
+  - (B) DB-backed mapping in S0 or a new dedicated registry — queryable, supports runtime changes without restart.
+  - (C) Auth-mechanism-driven: role derived from cert CN, token claim, or host certificate — no separate mapping file, identity carries role.
+- **Key Design Questions:**
+  - **Authentication:** How does a concrete client prove identity to M²? mTLS cert? Shared secret header? Host fingerprint? Auth token?
+  - **Role granularity:** Flat role list (`internal_client1`, `external_client1`) vs. tiered (`trust_level=high/medium/low` × `origin=internal/external`)?
+  - **Migration path:** How to migrate existing `clients.yaml` + `worker_policy.yaml` entries from concrete names to role names without breaking running deployments? Phased rollout via alias layer?
+  - **Governance ownership:** MK owns role → policy mapping (`clients.yaml`). Who owns identity → role mapping? (Likely also MK.)
+- **Dependencies:** Soft dependency on BL-036 (Multi-device — the value multiplies when ≥2 concrete internal clients exist). Interacts with BL-042 (ChatGPT-as-client — should land as `external_client2` under the new scheme rather than as a new concrete name).
+- **Current Workaround (landed in BL-032 AP-c1a):** `/execute` extracts `client_id` from `X-Client-Id` request header; values remain concrete (`spark_llm`, `claude_desktop`, etc.) until this BL resolves. The header-extraction mechanism survives abstraction — only the value space changes.
+- **Out of Scope for this item:** Any implementation. This is RESEARCH to decide whether and how.
+- **Why IDEA:** Raised by Mirko on 2026-04-20 during BL-032 AP-c1a planning as target-state after AP-c1c completes. No analysis yet; options above are the starting set, not a complete survey.
 
 ---
 
