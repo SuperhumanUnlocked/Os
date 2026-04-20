@@ -15,6 +15,9 @@
 #   Data contracts for S5 Worker Bee: ToolResultEnvelope (with AD-3.3
 #   pipeline fields), WorkerResult, WorkerTaskRequest, GovernanceBundle,
 #   and error taxonomy. All domain types are frozen dataclasses.
+#   BL-032 AP-c1b: ProfileInfo migrated to profile_alias-based schema
+#   (11 fields). WorkerTaskRequest and WorkerResult now use
+#   profile_alias + model_handle instead of model_id.
 # DocID: "wb-resultenv-001"
 # Visibility: "Visible"
 # Calls: []
@@ -22,7 +25,7 @@
 # ---
 
 """
-Result Envelope and Error Types (WP 3.1 §3.2, §3.7, §3.8)
+Result Envelope and Error Types (WP 3.1 §3.2, §3.7, §3.8; BL-032 AP-c1b)
 
 Data contracts:
   - ToolResultEnvelope: uniform tool result with pipeline metadata (AD-3.3)
@@ -36,6 +39,8 @@ Rules:
   - Reserved pipeline fields are present with value None in Phase 1.
   - A non-null final_answer means the LLM explicitly terminated with stop.
   - Safety aborts return final_answer=None + diagnostic in error field.
+  - Identity: profile_alias = primary identifier (S0 Registry lookup key);
+    model_handle = OpenAI /v1 'model' field (HF-style handle).
 """
 
 from __future__ import annotations
@@ -191,17 +196,31 @@ def make_error_envelope(
 
 # ============================================================================
 # Governance Bundle (AD-3.6 — inline from M2)
+# BL-032 AP-c1b: ProfileInfo rewritten for profile_alias-based schema
 # ============================================================================
 
 
 @dataclass(frozen=True)
 class ProfileInfo:
-    """Model profile from governance (MK/M2)."""
+    """
+    Model profile from governance (M2 via S0 Registry).
+
+    BL-032 AP-c1b schema (Concept §3.4):
+      - profile_alias: primary identifier (S0 lookup key)
+      - model_handle: OpenAI /v1 'model' field (HF-style handle)
+      - selected_context_limit: active value, must be in context_allowed
+      - context_allowed: whitelist from profile; used by S5 preflight
+        (defense-in-depth Enum check + cross-check against cli_flags)
+    """
+    profile_alias: str              # Primary identifier (S0 lookup key)
     display_name: str
     runtime: str
-    model_id: str
-    capabilities: list[str]
-    context_limit: int
+    model_handle: str               # OpenAI 'model' field (was model_id)
+    model_alias: str                # UI/audit grouping (BL-032 AP-c1b)
+    device_id: str                  # Audit/debug (BL-032 AP-c1b)
+    capabilities: list[str]         # ["chat", "worker"] | ["chat"]
+    selected_context_limit: int     # Active value (was context_limit)
+    context_allowed: list[int]      # Whitelist (defense-in-depth in preflight)
     max_tokens: int
     temperature: float
 
@@ -250,6 +269,7 @@ class BootstrapSlots:
 
 # ============================================================================
 # Worker Task Request (S5 POST /run input)
+# BL-032 AP-c1b: model_id replaced by profile_alias + model_handle
 # ============================================================================
 
 
@@ -257,10 +277,15 @@ class BootstrapSlots:
 class WorkerTaskRequest:
     """
     Incoming task request from M2 via S5 POST /run.
-    Phase 3 minimal test contract (Appendix B.2).
+
+    BL-032 AP-c1b (Concept §3.3):
+      - profile_alias: primary lookup key (S0 Registry cache)
+      - model_handle: OpenAI 'model' field for vLLM calls
+    Both are mandatory — no legacy model_id fallback (Concept §2.4).
     """
     task: str
-    model_id: str
+    profile_alias: str
+    model_handle: str
     governance_bundle: GovernanceBundle
     correlation_id: str = ""
     bootstrap: BootstrapSlots = field(default_factory=BootstrapSlots)
@@ -275,6 +300,7 @@ class WorkerTaskRequest:
 
 # ============================================================================
 # Worker Result (WP 3.1 §3.7)
+# BL-032 AP-c1b: model_id replaced by profile_alias + model_handle
 # ============================================================================
 
 
@@ -283,13 +309,18 @@ class WorkerResult:
     """
     Final result envelope returned by the worker loop.
 
+    BL-032 AP-c1b (Concept §3.9):
+      - profile_alias: primary identifier for audit/analytics
+      - model_handle: analytics context (HF-style handle)
+
     termination = what happened (enum).
     error = why (diagnostic detail, free-form).
     final_answer is non-null ONLY when LLM terminated with finish_reason=stop.
     """
     task_id: str
     correlation_id: str
-    model_id: str
+    profile_alias: str                     # Primary identifier (was model_id)
+    model_handle: str                      # Analytics context (BL-032 AP-c1b)
     termination: str                       # Termination enum value
     total_turns: int
     total_tool_calls: int
@@ -322,7 +353,8 @@ def make_worker_result(
     return WorkerResult(
         task_id=task_id,
         correlation_id=request.correlation_id,
-        model_id=request.model_id,
+        profile_alias=request.profile_alias,
+        model_handle=request.model_handle,
         termination=termination.value,
         total_turns=total_turns,
         total_tool_calls=total_tool_calls,

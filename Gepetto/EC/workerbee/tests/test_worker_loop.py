@@ -14,10 +14,15 @@
 #   Unit tests for the worker loop: termination conditions, abort rules,
 #   think block extraction, context estimation, tool execution with mocked
 #   LLM and S1 services. Tests run offline (no real network calls).
+#   BL-032 AP-c1b: fixtures migrated to profile_alias-based schema
+#   (11-field ProfileInfo, profile_alias + model_handle in
+#   WorkerTaskRequest, run_worker_task now takes profiles_by_alias cache,
+#   PreflightResult uses .profile instead of .execution_profile).
 # DocID: "wb-test-workerloop-001"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.WorkerBee.WorkerLoop"
+#   - "Gepetto.EC.Registry.Models"
 # DependsOn:
 #   - "pip:pytest@8.0.0"
 # ---
@@ -36,7 +41,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from Gepetto.EC.workerbee.execution_profiles import ExecutionProfile
+from Gepetto.EC.registry.models import Profile
 from Gepetto.EC.workerbee.preflight import PreflightCheck, PreflightResult
 from Gepetto.EC.workerbee.result_envelope import (
     BootstrapSlots,
@@ -57,28 +62,58 @@ from Gepetto.EC.workerbee.worker_loop import (
 
 
 # ============================================================================
-# Helpers
+# Helpers (BL-032 AP-c1b: profile_alias-based schema)
 # ============================================================================
 
-_EXEC_PROFILE = ExecutionProfile(
-    model_id="nvidia/Qwen3-8B-FP4",
-    parser="hermes",
-    fc_capability="native",
-    vllm_flags=["--max-model-len 32768"],
-)
+
+def _make_profile(
+    profile_alias: str = "local2.vllm.qwen38b",
+    cli_flags_json: str = '["--max-model-len", "32768"]',
+    context_allowed_json: str = "[2048, 8192, 32768]",
+) -> Profile:
+    """Profile fixture — shape from S0 Registry (JSON-encoded fields)."""
+    return Profile(
+        profile_id=1,
+        profile_alias=profile_alias,
+        device_id="local2",
+        model_alias="qwen38b",
+        model_handle="nvidia/Qwen3-8B-FP4",
+        runtime="vllm",
+        registered_at="2026-04-20T00:00:00Z",
+        cli_flags_json=cli_flags_json,
+        context_allowed_json=context_allowed_json,
+    )
+
+
+def _profiles_cache(profile: Profile | None = None) -> dict[str, Profile]:
+    """Cache dict shape populated by http_adapter lifespan."""
+    p = profile if profile is not None else _make_profile()
+    return {p.profile_alias: p}
+
+
+def _profile_info(
+    profile_alias: str = "local2.vllm.qwen38b",
+    model_handle: str = "nvidia/Qwen3-8B-FP4",
+) -> ProfileInfo:
+    """11-field ProfileInfo for GovernanceBundle fixtures."""
+    return ProfileInfo(
+        profile_alias=profile_alias,
+        display_name="Qwen3-8B-FP4",
+        runtime="vllm",
+        model_handle=model_handle,
+        model_alias="qwen38b",
+        device_id="local2",
+        capabilities=["chat", "worker"],
+        selected_context_limit=32768,
+        context_allowed=[2048, 8192, 32768],
+        max_tokens=2048,
+        temperature=0,
+    )
 
 
 def _bundle(max_turns: int = 15) -> GovernanceBundle:
     return GovernanceBundle(
-        profile=ProfileInfo(
-            display_name="Qwen3-8B-FP4",
-            runtime="vllm",
-            model_id="nvidia/Qwen3-8B-FP4",
-            capabilities=["chat", "worker"],
-            context_limit=32768,
-            max_tokens=2048,
-            temperature=0,
-        ),
+        profile=_profile_info(),
         permissions=Permissions(
             allowed_tools=["access_list", "access_tree"],
             denied_tools=["access_write"],
@@ -90,7 +125,8 @@ def _bundle(max_turns: int = 15) -> GovernanceBundle:
 def _request(max_turns: int = 15) -> WorkerTaskRequest:
     return WorkerTaskRequest(
         task="Read M2 and explain",
-        model_id="nvidia/Qwen3-8B-FP4",
+        profile_alias="local2.vllm.qwen38b",
+        model_handle="nvidia/Qwen3-8B-FP4",
         governance_bundle=_bundle(max_turns),
         correlation_id="corr-test",
     )
@@ -100,7 +136,7 @@ def _preflight_pass() -> PreflightResult:
     return PreflightResult(
         passed=True,
         checks=[PreflightCheck("s1_health", True, "ok")],
-        execution_profile=_EXEC_PROFILE,
+        profile=_make_profile(),
     )
 
 
@@ -229,7 +265,10 @@ class TestFinalAnswer:
         mock_preflight.return_value = _preflight_pass()
         mock_llm.return_value = _llm_stop_response("The M2 architecture is modular.")
 
-        result = run_worker_task(_request(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "final_answer"
         assert result.final_answer == "The M2 architecture is modular."
@@ -249,7 +288,10 @@ class TestFinalAnswer:
         ]
         mock_httpx.return_value = _s1_success_response()
 
-        result = run_worker_task(_request(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "final_answer"
         assert result.final_answer == "M2 has policy, flow, identity."
@@ -270,7 +312,10 @@ class TestPreflightFailed:
     def test_preflight_fails(self, mock_preflight):
         mock_preflight.return_value = _preflight_fail("vLLM not reachable")
 
-        result = run_worker_task(_request(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "preflight_failed"
         assert result.final_answer is None
@@ -279,15 +324,19 @@ class TestPreflightFailed:
 
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     def test_context_budget_mismatch(self, mock_preflight):
+        """Preflight reports context_budget failure → worker termination maps it."""
         mock_preflight.return_value = PreflightResult(
             passed=False,
             checks=[PreflightCheck(
                 "context_budget", False,
-                "context_budget_mismatch: governance=32768 > runtime=16384"
+                "context_limit_not_in_allowed: selected=32768 allowed=[2048, 8192]"
             )],
         )
 
-        result = run_worker_task(_request(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "context_budget_mismatch"
         assert result.final_answer is None
@@ -310,7 +359,10 @@ class TestMaxTurns:
         mock_httpx.return_value = _s1_success_response()
 
         # Use max_turns=2 to keep test fast
-        result = run_worker_task(_request(max_turns=2), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request(max_turns=2), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "max_turns"
         assert result.final_answer is None
@@ -332,7 +384,10 @@ class TestLLMError:
         mock_preflight.return_value = _preflight_pass()
         mock_llm.return_value = _llm_error_response()
 
-        result = run_worker_task(_request(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "llm_error"
         assert result.final_answer is None
@@ -352,7 +407,10 @@ class TestFinishLength:
         mock_preflight.return_value = _preflight_pass()
         mock_llm.return_value = _llm_length_response()
 
-        result = run_worker_task(_request(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "finish_length"
         assert result.final_answer is None
@@ -375,7 +433,10 @@ class TestStagnation:
         mock_llm.return_value = _llm_tool_call_response("access_list", {"path": "M2/"})
         mock_httpx.return_value = _s1_success_response()
 
-        result = run_worker_task(_request(max_turns=10), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request(max_turns=10), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "stagnation"
         assert result.final_answer is None
@@ -405,7 +466,10 @@ class TestThinkBlocksInResult:
             "_wall_clock_ms": 500,
         }
 
-        result = run_worker_task(_request(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "final_answer"
         assert result.final_answer == "The answer."
@@ -430,7 +494,9 @@ class TestThinkBlocksInResult:
         }
 
         result = run_worker_task(
-            _request(), "http://s1", "http://vllm", debug_think_blocks=True
+            _request(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+            debug_think_blocks=True,
         )
 
         assert result.think_blocks is not None
@@ -448,7 +514,10 @@ class TestSafetyAbortContract:
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     def test_preflight_null_answer(self, mock_pf):
         mock_pf.return_value = _preflight_fail()
-        r = run_worker_task(_request(), "http://s1", "http://vllm")
+        r = run_worker_task(
+            _request(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
         assert r.final_answer is None
 
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
@@ -456,7 +525,10 @@ class TestSafetyAbortContract:
     def test_llm_error_null_answer(self, mock_llm, mock_pf):
         mock_pf.return_value = _preflight_pass()
         mock_llm.return_value = _llm_error_response()
-        r = run_worker_task(_request(), "http://s1", "http://vllm")
+        r = run_worker_task(
+            _request(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
         assert r.final_answer is None
 
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
@@ -464,7 +536,10 @@ class TestSafetyAbortContract:
     def test_length_null_answer(self, mock_llm, mock_pf):
         mock_pf.return_value = _preflight_pass()
         mock_llm.return_value = _llm_length_response()
-        r = run_worker_task(_request(), "http://s1", "http://vllm")
+        r = run_worker_task(
+            _request(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
         assert r.final_answer is None
 
 
@@ -476,15 +551,7 @@ class TestSafetyAbortContract:
 def _bundle_with_writes(max_turns: int = 15) -> GovernanceBundle:
     """Bundle with write tools allowed (AP-5 tests)."""
     return GovernanceBundle(
-        profile=ProfileInfo(
-            display_name="Qwen3-8B-FP4",
-            runtime="vllm",
-            model_id="nvidia/Qwen3-8B-FP4",
-            capabilities=["chat", "worker"],
-            context_limit=32768,
-            max_tokens=2048,
-            temperature=0,
-        ),
+        profile=_profile_info(),
         permissions=Permissions(
             allowed_tools=["access_list", "access_write", "access_edit", "access_delete"],
             denied_tools=[],
@@ -496,7 +563,8 @@ def _bundle_with_writes(max_turns: int = 15) -> GovernanceBundle:
 def _request_with_writes(max_turns: int = 15) -> WorkerTaskRequest:
     return WorkerTaskRequest(
         task="Write a test file",
-        model_id="nvidia/Qwen3-8B-FP4",
+        profile_alias="local2.vllm.qwen38b",
+        model_handle="nvidia/Qwen3-8B-FP4",
         governance_bundle=_bundle_with_writes(max_turns),
         correlation_id="corr-test-write",
     )
@@ -586,7 +654,10 @@ class TestBlockingPollForWrite:
         mock_post.return_value = _s1_202_response()
         mock_get.return_value = _poll_executed_response()
 
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request_with_writes(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "final_answer"
         assert result.total_tool_calls == 1
@@ -609,7 +680,10 @@ class TestBlockingPollForWrite:
         mock_post.return_value = _s1_202_response()
         mock_get.return_value = _poll_404_response()
 
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request_with_writes(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "final_answer"
         assert result.tool_call_log[0]["status"] == "success"
@@ -630,7 +704,10 @@ class TestBlockingPollForWrite:
         mock_post.return_value = _s1_202_response()
         mock_get.return_value = _poll_rejected_response("Policy violation")
 
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request_with_writes(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "final_answer"
         assert result.tool_call_log[0]["status"] == "error"
@@ -651,7 +728,10 @@ class TestBlockingPollForWrite:
         mock_post.return_value = _s1_202_response()
         mock_get.return_value = _poll_pending_response()  # Always pending
 
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request_with_writes(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "final_answer"
         assert result.tool_call_log[0]["status"] == "error"
@@ -676,7 +756,10 @@ class TestBlockingPollForWrite:
         resp_202_no_id.json.return_value = {"status": "pending_confirmation"}
         mock_post.return_value = resp_202_no_id
 
-        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+        result = run_worker_task(
+            _request_with_writes(), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
+        )
 
         assert result.termination == "final_answer"
         assert result.tool_call_log[0]["status"] == "error"
@@ -692,15 +775,7 @@ class TestBlockingPollForWrite:
 def _bundle_write_limit(max_write_ops: int = 3, max_turns: int = 15) -> GovernanceBundle:
     """Bundle with configurable write limit for AP-6 tests."""
     return GovernanceBundle(
-        profile=ProfileInfo(
-            display_name="Qwen3-8B-FP4",
-            runtime="vllm",
-            model_id="nvidia/Qwen3-8B-FP4",
-            capabilities=["chat", "worker"],
-            context_limit=32768,
-            max_tokens=2048,
-            temperature=0,
-        ),
+        profile=_profile_info(),
         permissions=Permissions(
             allowed_tools=["access_list", "access_write", "access_append",
                            "access_edit", "access_delete"],
@@ -717,7 +792,8 @@ def _bundle_write_limit(max_write_ops: int = 3, max_turns: int = 15) -> Governan
 def _request_write_limit(max_write_ops: int = 3, max_turns: int = 15) -> WorkerTaskRequest:
     return WorkerTaskRequest(
         task="Write multiple files",
-        model_id="nvidia/Qwen3-8B-FP4",
+        profile_alias="local2.vllm.qwen38b",
+        model_handle="nvidia/Qwen3-8B-FP4",
         governance_bundle=_bundle_write_limit(max_write_ops, max_turns),
         correlation_id="corr-test-limit",
     )
@@ -740,7 +816,8 @@ class TestWriteOpsCounter:
         mock_post.return_value = _s1_success_response()
 
         result = run_worker_task(
-            _request_write_limit(max_write_ops=3), "http://s1", "http://vllm"
+            _request_write_limit(max_write_ops=3), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
         )
 
         assert result.termination == "write_limit_exceeded"
@@ -764,7 +841,8 @@ class TestWriteOpsCounter:
         mock_post.return_value = _s1_success_response()
 
         result = run_worker_task(
-            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm"
+            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
         )
 
         assert result.termination == "final_answer"
@@ -786,7 +864,8 @@ class TestWriteOpsCounter:
         mock_post.return_value = error_resp
 
         result = run_worker_task(
-            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm"
+            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
         )
 
         assert result.termination == "final_answer"
@@ -806,7 +885,8 @@ class TestWriteOpsCounter:
         mock_post.return_value = _s1_success_response()
 
         result = run_worker_task(
-            _request_write_limit(max_write_ops=3), "http://s1", "http://vllm"
+            _request_write_limit(max_write_ops=3), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
         )
 
         assert result.termination == "final_answer"
@@ -827,7 +907,8 @@ class TestWriteOpsCounter:
         mock_get.return_value = _poll_executed_response()
 
         result = run_worker_task(
-            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm"
+            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
         )
 
         assert result.termination == "write_limit_exceeded"
@@ -848,7 +929,8 @@ class TestWriteOpsCounter:
         mock_post.return_value = _s1_success_response()
 
         result = run_worker_task(
-            _request_write_limit(max_write_ops=3), "http://s1", "http://vllm"
+            _request_write_limit(max_write_ops=3), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
         )
 
         assert result.termination == "write_limit_exceeded"
@@ -867,7 +949,8 @@ class TestWriteOpsCounter:
         mock_post.return_value = _s1_success_response()
 
         result = run_worker_task(
-            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm"
+            _request_write_limit(max_write_ops=1), "http://s1", "http://vllm",
+            profiles_by_alias=_profiles_cache(),
         )
 
         assert result.termination == "write_limit_exceeded"

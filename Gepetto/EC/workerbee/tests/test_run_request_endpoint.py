@@ -13,6 +13,8 @@
 # Summary: >
 #   Tests for AP-5: S5 RunRequest accepts optional llm_endpoint field.
 #   Separated from M2 tests to respect AD-3.8 import boundary.
+#   BL-032 AP-c1b: migrated to profile_alias + model_handle schema
+#   (11-field ProfileInfoModel in governance_bundle).
 # DocID: "s5-test-runreq-endpoint-001"
 # Visibility: "Visible"
 # Calls:
@@ -33,11 +35,15 @@ from Gepetto.EC.workerbee.http_adapter import RunRequest
 
 _MINIMAL_BUNDLE = {
     "profile": {
+        "profile_alias": "test.vllm.test",
         "display_name": "Test",
         "runtime": "vllm",
-        "model_id": "test/model",
+        "model_handle": "test/model",
+        "model_alias": "test",
+        "device_id": "test",
         "capabilities": ["chat"],
-        "context_limit": 32768,
+        "selected_context_limit": 32768,
+        "context_allowed": [32768],
         "max_tokens": 2048,
         "temperature": 0.7,
     },
@@ -52,7 +58,8 @@ class TestRunRequestLlmEndpoint:
     def test_default_llm_endpoint_is_none(self):
         req = RunRequest(
             task="test",
-            model_id="test",
+            profile_alias="test.vllm.test",
+            model_handle="test/model",
             governance_bundle=_MINIMAL_BUNDLE,
         )
         assert req.llm_endpoint is None
@@ -60,7 +67,8 @@ class TestRunRequestLlmEndpoint:
     def test_llm_endpoint_accepted(self):
         req = RunRequest(
             task="test",
-            model_id="test",
+            profile_alias="test.vllm.test",
+            model_handle="test/model",
             governance_bundle=_MINIMAL_BUNDLE,
             llm_endpoint="http://192.168.50.151:8002/v1",
         )
@@ -69,7 +77,8 @@ class TestRunRequestLlmEndpoint:
     def test_llm_endpoint_empty_string_accepted(self):
         req = RunRequest(
             task="test",
-            model_id="test",
+            profile_alias="test.vllm.test",
+            model_handle="test/model",
             governance_bundle=_MINIMAL_BUNDLE,
             llm_endpoint="",
         )
@@ -78,7 +87,8 @@ class TestRunRequestLlmEndpoint:
     def test_llm_endpoint_explicit_none(self):
         req = RunRequest(
             task="test",
-            model_id="test",
+            profile_alias="test.vllm.test",
+            model_handle="test/model",
             governance_bundle=_MINIMAL_BUNDLE,
             llm_endpoint=None,
         )

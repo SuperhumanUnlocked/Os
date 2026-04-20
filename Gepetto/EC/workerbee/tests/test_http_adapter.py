@@ -14,6 +14,9 @@
 #   Unit tests for S5 HTTP adapter: health endpoint, /run contract,
 #   error responses, Pydantic validation. Uses FastAPI TestClient
 #   with mocked worker loop (no real LLM or S1 calls).
+#   BL-032 AP-c1b: migrated to profile_alias-based schema
+#   (11-field ProfileInfoModel, profile_alias + model_handle in RunRequest
+#   and WorkerResult, app.state.profiles_by_alias cache).
 # DocID: "wb-test-httpadapter-001"
 # Visibility: "Visible"
 # Calls:
@@ -32,7 +35,6 @@ Testing checklist coverage:
   #17  S5 /health returns healthy
 """
 
-import json
 from unittest.mock import patch
 
 import pytest
@@ -46,25 +48,32 @@ from Gepetto.EC.workerbee.result_envelope import (
 
 
 # ============================================================================
-# Helpers
+# Helpers (BL-032 AP-c1b: profile_alias-based schema)
 # ============================================================================
 
 
 def _run_payload(
     task: str = "Read M2 and explain",
-    profile: str = "nvidia/Qwen3-8B-FP4",
+    profile_alias: str = "local2.vllm.qwen38b",
+    model_handle: str = "nvidia/Qwen3-8B-FP4",
 ) -> dict:
+    """Valid /run payload with 11-field ProfileInfoModel."""
     return {
         "task": task,
-        "model_id": profile,
+        "profile_alias": profile_alias,
+        "model_handle": model_handle,
         "correlation_id": "corr-http-test",
         "governance_bundle": {
             "profile": {
+                "profile_alias": profile_alias,
                 "display_name": "Qwen3-8B-FP4",
                 "runtime": "vllm",
-                "model_id": "nvidia/Qwen3-8B-FP4",
+                "model_handle": model_handle,
+                "model_alias": "qwen38b",
+                "device_id": "local2",
                 "capabilities": ["chat", "worker"],
-                "context_limit": 32768,
+                "selected_context_limit": 32768,
+                "context_allowed": [2048, 8192, 32768],
                 "max_tokens": 2048,
                 "temperature": 0,
             },
@@ -81,10 +90,12 @@ def _run_payload(
 
 
 def _mock_worker_result(**overrides) -> WorkerResult:
+    """WorkerResult fixture — BL-032 AP-c1b: profile_alias + model_handle."""
     defaults = dict(
         task_id="task-test123",
         correlation_id="corr-http-test",
-        model_id="nvidia/Qwen3-8B-FP4",
+        profile_alias="local2.vllm.qwen38b",
+        model_handle="nvidia/Qwen3-8B-FP4",
         termination=Termination.FINAL_ANSWER.value,
         total_turns=2,
         total_tool_calls=3,
@@ -101,8 +112,8 @@ def _mock_worker_result(**overrides) -> WorkerResult:
 
 @pytest.fixture
 def client():
-    """FastAPI TestClient with mocked startup state."""
-    app.state.execution_profiles = {}
+    """FastAPI TestClient with mocked startup state (no Lifespan)."""
+    app.state.profiles_by_alias = {}
     app.state.s1_base_url = "http://127.0.0.1:8100"
     app.state.vllm_base_url = "http://192.168.50.151:8001/v1"
     return TestClient(app)
@@ -123,7 +134,7 @@ class TestHealth:
         assert "profiles_loaded" in data
 
     def test_health_shows_profile_count(self, client):
-        app.state.execution_profiles = {"a": None, "b": None}
+        app.state.profiles_by_alias = {"a": None, "b": None}
         resp = client.get("/health")
         assert resp.json()["profiles_loaded"] == 2
 
@@ -172,7 +183,10 @@ class TestRunEndpoint:
         call_args = mock_run.call_args
         domain_req = call_args.kwargs.get("request") or call_args[0][0]
         assert domain_req.task == "Read M2 and explain"
-        assert domain_req.governance_bundle.profile.model_id == "nvidia/Qwen3-8B-FP4"
+        assert domain_req.profile_alias == "local2.vllm.qwen38b"
+        assert domain_req.model_handle == "nvidia/Qwen3-8B-FP4"
+        assert domain_req.governance_bundle.profile.model_handle == "nvidia/Qwen3-8B-FP4"
+        assert domain_req.governance_bundle.profile.profile_alias == "local2.vllm.qwen38b"
         assert "access_list" in domain_req.governance_bundle.permissions.allowed_tools
         assert domain_req.governance_bundle.limits.max_turns == 15
 
@@ -191,7 +205,11 @@ class TestValidation:
         assert resp.status_code == 422
 
     def test_missing_governance_bundle(self, client):
-        payload = {"task": "test", "model_id": "test"}
+        payload = {
+            "task": "test",
+            "profile_alias": "local2.vllm.qwen38b",
+            "model_handle": "nvidia/Qwen3-8B-FP4",
+        }
         resp = client.post("/run", json=payload)
         assert resp.status_code == 422
 

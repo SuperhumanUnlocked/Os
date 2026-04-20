@@ -17,12 +17,15 @@
 #   NOT exposed through Caddy — M2 is sole entry point (AD-3.2).
 #   Receives governance bundle inline from M2 (AD-3.6).
 #   AP-5: Accepts optional llm_endpoint from M2 (dynamic LLM endpoint).
+#   BL-032 AP-c1b: Profile source of truth is S0 Registry (not YAML).
+#   RunRequest uses profile_alias + model_handle (not model_id).
+#   Profiles cached at startup from RegistryStore.list_profiles().
 # DocID: "wb-httpadapter-001"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.WorkerBee.WorkerLoop"
 #   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.ExecutionProfiles"
+#   - "Gepetto.EC.Registry.Store"
 # DependsOn:
 #   - "pip:fastapi@0.104.1"
 #   - "pip:uvicorn@0.24.0"
@@ -42,10 +45,11 @@ Start:
 
 Design:
   - FastAPI + asynccontextmanager lifespan (matches S1 pattern)
-  - Execution profiles loaded at startup via app.state
+  - Profiles loaded at startup from S0 Registry (BL-032 AP-c1b)
   - Synchronous worker execution (Phase 3). Async deferred to Phase 3.x.
   - S1 and vLLM base URLs configurable via config/runtime.json
   - AP-5: llm_endpoint from M2 overrides vllm_base_url per-request
+  - Profile cache refresh requires S5 restart (Concept §3.5; no /admin/reload MVP)
 """
 
 from __future__ import annotations
@@ -53,7 +57,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
-import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -63,7 +66,8 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .execution_profiles import load_execution_profiles
+from Gepetto.EC.registry.store import RegistryStore
+
 from .result_envelope import (
     BootstrapSlots,
     GovernanceBundle,
@@ -117,15 +121,20 @@ def _load_urls_from_config() -> tuple[str, str]:
 
 # ============================================================================
 # Pydantic Models (API contract)
+# BL-032 AP-c1b: profile_alias-based schema (Concept §3.3 + §3.4)
 # ============================================================================
 
 
 class ProfileInfoModel(BaseModel):
+    profile_alias: str
     display_name: str
     runtime: str
-    model_id: str
+    model_handle: str
+    model_alias: str
+    device_id: str
     capabilities: list[str]
-    context_limit: int
+    selected_context_limit: int
+    context_allowed: list[int]
     max_tokens: int
     temperature: float
 
@@ -154,8 +163,15 @@ class BootstrapModel(BaseModel):
 
 
 class RunRequest(BaseModel):
+    """
+    S5 POST /run input (BL-032 AP-c1b).
+
+    profile_alias + model_handle are mandatory. No legacy model_id fallback
+    (Concept §2.4 hard break).
+    """
     task: str
-    model_id: str
+    profile_alias: str                # S0 Registry lookup key
+    model_handle: str                 # OpenAI /v1 'model' field
     correlation_id: str = ""
     governance_bundle: GovernanceBundleModel
     bootstrap: BootstrapModel = Field(default_factory=BootstrapModel)
@@ -175,11 +191,15 @@ def _to_domain(req: RunRequest) -> WorkerTaskRequest:
     """Convert Pydantic RunRequest to frozen domain WorkerTaskRequest."""
     bundle = GovernanceBundle(
         profile=ProfileInfo(
+            profile_alias=req.governance_bundle.profile.profile_alias,
             display_name=req.governance_bundle.profile.display_name,
             runtime=req.governance_bundle.profile.runtime,
-            model_id=req.governance_bundle.profile.model_id,
+            model_handle=req.governance_bundle.profile.model_handle,
+            model_alias=req.governance_bundle.profile.model_alias,
+            device_id=req.governance_bundle.profile.device_id,
             capabilities=list(req.governance_bundle.profile.capabilities),
-            context_limit=req.governance_bundle.profile.context_limit,
+            selected_context_limit=req.governance_bundle.profile.selected_context_limit,
+            context_allowed=list(req.governance_bundle.profile.context_allowed),
             max_tokens=req.governance_bundle.profile.max_tokens,
             temperature=req.governance_bundle.profile.temperature,
         ),
@@ -200,7 +220,8 @@ def _to_domain(req: RunRequest) -> WorkerTaskRequest:
     )
     return WorkerTaskRequest(
         task=req.task,
-        model_id=req.model_id,
+        profile_alias=req.profile_alias,
+        model_handle=req.model_handle,
         correlation_id=req.correlation_id,
         governance_bundle=bundle,
         bootstrap=bootstrap,
@@ -219,18 +240,25 @@ def _result_to_dict(result) -> dict[str, Any]:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Load execution profiles + config at startup."""
+    """
+    Load profiles from S0 Registry + URLs from config at startup.
+
+    BL-032 AP-c1b (Concept §3.5): Startup cache, no /admin/reload MVP.
+    Profile changes via `admin update-profile` require S5 restart.
+    """
     logger.info("S5 Worker Bee starting...")
     try:
-        app.state.execution_profiles = load_execution_profiles()
+        with RegistryStore() as store:
+            all_profiles = store.list_profiles()
+        app.state.profiles_by_alias = {p.profile_alias: p for p in all_profiles}
         logger.info(
-            "Loaded %d execution profiles: %s",
-            len(app.state.execution_profiles),
-            sorted(app.state.execution_profiles.keys()),
+            "Loaded %d profiles from S0 Registry: %s",
+            len(app.state.profiles_by_alias),
+            sorted(app.state.profiles_by_alias.keys()),
         )
     except Exception as e:
-        logger.error("Failed to load execution profiles: %s", e)
-        app.state.execution_profiles = {}
+        logger.error("Failed to load profiles from Registry: %s", e)
+        app.state.profiles_by_alias = {}
 
     s1_url, vllm_url = _load_urls_from_config()
     app.state.s1_base_url = s1_url
@@ -246,7 +274,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Gepetto S5 Worker Bee",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
 )
 
@@ -259,7 +287,7 @@ app = FastAPI(
 @app.get("/health")
 async def health():
     """Health check. Returns profile count for monitoring."""
-    profile_count = len(getattr(app.state, "execution_profiles", {}))
+    profile_count = len(getattr(app.state, "profiles_by_alias", {}))
     return {"status": "healthy", "profiles_loaded": profile_count}
 
 
@@ -270,6 +298,9 @@ async def run_task(req: RunRequest):
 
     Receives full governance bundle inline (AD-3.6).
     AP-5: Optional llm_endpoint overrides startup vLLM URL.
+    BL-032 AP-c1b: profile_alias is primary identifier; model_handle is
+    analytics/OpenAI context. No legacy model_id field.
+
     Returns WorkerResult as JSON.
     """
     # AP-5: Per-request vLLM URL override
@@ -281,8 +312,9 @@ async def run_task(req: RunRequest):
         )
 
     logger.info(
-        "POST /run — task=%s profile=%s corr=%s vllm=%s",
-        req.task[:80], req.model_id, req.correlation_id, effective_vllm_url,
+        "POST /run — task=%s profile_alias=%s model_handle=%s corr=%s vllm=%s",
+        req.task[:80], req.profile_alias, req.model_handle,
+        req.correlation_id, effective_vllm_url,
     )
 
     try:
@@ -298,7 +330,7 @@ async def run_task(req: RunRequest):
             request=domain_request,
             s1_base_url=app.state.s1_base_url,
             vllm_base_url=effective_vllm_url,
-            execution_profiles=app.state.execution_profiles,
+            profiles_by_alias=app.state.profiles_by_alias,
         )
     except Exception as e:
         logger.exception("Unexpected error in worker loop")

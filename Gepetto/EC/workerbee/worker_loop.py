@@ -17,6 +17,8 @@
 #   processes results through AD-3.3 pipeline, checks stagnation,
 #   returns WorkerResult. S5 speaks outbound to S1 (tools) and vLLM
 #   (LLM calls). Does NOT call back to M2 during execution.
+#   BL-032 AP-c1b: profile_alias + model_handle identity; Profile
+#   cache from S0 Registry (not YAML); call_llm uses model_handle.
 # DocID: "wb-workerloop-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,14 +26,14 @@
 #   - "Gepetto.EC.WorkerBee.ResultEnvelope"
 #   - "Gepetto.EC.WorkerBee.Stagnation"
 #   - "Gepetto.EC.WorkerBee.Preflight"
-#   - "Gepetto.EC.WorkerBee.ExecutionProfiles"
+#   - "Gepetto.EC.Registry.Models"
 #   - "Gepetto.EC.FileService.HttpAdapter"
 # DependsOn:
 #   - "pip:httpx@0.27.0"
 # ---
 
 """
-Worker Loop (WP 3.1 §3.3)
+Worker Loop (WP 3.1 §3.3; BL-032 AP-c1b)
 
 Core multi-turn agentic cycle:
   RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE
@@ -42,6 +44,7 @@ Design:
   - Governance fields (client_id) injected at tool execution, never in LLM
   - Think blocks extracted and tracked (metadata always, content debug-only)
   - All termination paths produce a WorkerResult
+  - Profile identity: profile_alias (primary) + model_handle (OpenAI 'model')
 """
 
 from __future__ import annotations
@@ -55,7 +58,8 @@ from typing import Any
 
 import httpx
 
-from .execution_profiles import ExecutionProfile
+from Gepetto.EC.registry.models import Profile
+
 from .preflight import check_bootstrap_budget, run_preflight
 from .result_envelope import (
     GovernanceBundle,
@@ -349,17 +353,21 @@ def call_llm(
     messages: list[dict],
     tools: list[dict],
     vllm_base_url: str,
-    model_id: str,
+    model_handle: str,
     temperature: float,
     max_tokens: int,
 ) -> dict[str, Any]:
     """
     Call the LLM via OpenAI-compatible chat/completions.
+
+    BL-032 AP-c1b: parameter is Gepetto's model_handle; the OpenAI-wire
+    body field "model" is populated from it at payload assembly.
+
     Returns the raw API response dict, or an error dict with 'error': True.
     """
     url = f"{vllm_base_url}/chat/completions"
     payload = {
-        "model": model_id,
+        "model": model_handle,  # OpenAI /v1 'model' body field
         "temperature": temperature,
         "max_tokens": max_tokens,
         "messages": messages,
@@ -403,17 +411,21 @@ def run_worker_task(
     request: WorkerTaskRequest,
     s1_base_url: str,
     vllm_base_url: str,
-    execution_profiles: dict[str, ExecutionProfile] | None = None,
+    profiles_by_alias: dict[str, Profile],
     debug_think_blocks: bool = False,
 ) -> WorkerResult:
     """
     Execute a worker task end-to-end.
 
+    BL-032 AP-c1b: profiles_by_alias is the S5 Registry cache (populated by
+    http_adapter lifespan). profile_alias is the primary lookup key;
+    model_handle is the OpenAI 'model' wire value.
+
     Args:
-        request: Task request with governance bundle (from M2).
+        request: Task request with governance bundle (from M²).
         s1_base_url: S1 Access Service base URL.
         vllm_base_url: vLLM OpenAI-compat base URL.
-        execution_profiles: Pre-loaded profiles. None = load from YAML.
+        profiles_by_alias: S5 profile cache from S0 Registry.
         debug_think_blocks: If True, include think block content in result.
 
     Returns:
@@ -423,20 +435,25 @@ def run_worker_task(
     start_time = time.time()
     bundle = request.governance_bundle
 
+    logger.info(
+        "Worker task starting: task_id=%s profile_alias=%s model_handle=%s corr=%s",
+        task_id, request.profile_alias, request.model_handle, request.correlation_id,
+    )
+
     # --- Preflight ---
     preflight_result = run_preflight(
         bundle=bundle,
         s1_base_url=s1_base_url,
         vllm_base_url=vllm_base_url,
-        execution_profiles=execution_profiles,
-        model_id=request.model_id,
+        profiles_by_alias=profiles_by_alias,
     )
     if not preflight_result.passed:
         logger.warning("Preflight failed: %s", preflight_result.failure_summary)
-        # Determine specific termination
+        # Determine specific termination — use check name, not detail substring
+        # (robust against detail-string wording changes, Concept §3.7)
         term = Termination.PREFLIGHT_FAILED
         for c in preflight_result.failed_checks:
-            if "context_budget_mismatch" in c.detail:
+            if c.name == "context_budget":
                 term = Termination.CONTEXT_BUDGET_MISMATCH
                 break
         return make_worker_result(
@@ -506,14 +523,17 @@ def run_worker_task(
     # --- Loop ---
     for turn in range(1, max_turns + 1):
         msgs_tokens = estimate_tokens(messages)
-        logger.info("Turn %d (≈%d tokens) — calling LLM", turn, msgs_tokens)
+        logger.info(
+            "Turn %d/%d (≈%d tokens, profile=%s) — calling LLM",
+            turn, max_turns, msgs_tokens, request.profile_alias,
+        )
 
         # Call LLM
         llm_response = call_llm(
             messages=messages,
             tools=tools,
             vllm_base_url=vllm_base_url,
-            model_id=bundle.profile.model_id,
+            model_handle=bundle.profile.model_handle,
             temperature=bundle.profile.temperature,
             max_tokens=bundle.profile.max_tokens,
         )

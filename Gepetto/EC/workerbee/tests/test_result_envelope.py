@@ -14,6 +14,7 @@
 #   Unit tests for result envelope and error types: envelope structure,
 #   pipeline fields (AD-3.3), frozen immutability, WorkerResult contract,
 #   GovernanceBundle, WorkerTaskRequest, error taxonomy completeness.
+#   BL-032 AP-c1b: fixtures migrated to profile_alias-based schema.
 # DocID: "wb-test-resultenv-001"
 # Visibility: "Visible"
 # Calls:
@@ -57,17 +58,21 @@ from Gepetto.EC.workerbee.result_envelope import (
 
 
 # ============================================================================
-# Helpers
+# Helpers (BL-032 AP-c1b: profile_alias-based schema)
 # ============================================================================
 
 
 def _sample_profile() -> ProfileInfo:
     return ProfileInfo(
+        profile_alias="local2.vllm.qwen38b",
         display_name="Qwen3-8B-FP4",
         runtime="vllm",
-        model_id="nvidia/Qwen3-8B-FP4",
+        model_handle="nvidia/Qwen3-8B-FP4",
+        model_alias="qwen38b",
+        device_id="local2",
         capabilities=["chat", "worker"],
-        context_limit=32768,
+        selected_context_limit=32768,
+        context_allowed=[2048, 8192, 32768],
         max_tokens=2048,
         temperature=0,
     )
@@ -87,7 +92,8 @@ def _sample_bundle() -> GovernanceBundle:
 def _sample_request() -> WorkerTaskRequest:
     return WorkerTaskRequest(
         task="Read M2 and explain",
-        model_id="nvidia/Qwen3-8B-FP4",
+        profile_alias="local2.vllm.qwen38b",
+        model_handle="nvidia/Qwen3-8B-FP4",
         governance_bundle=_sample_bundle(),
         correlation_id="corr-test-001",
     )
@@ -247,7 +253,8 @@ class TestWorkerResultFrozen:
         result = WorkerResult(
             task_id="t-001",
             correlation_id="corr-001",
-            model_id="nvidia/Qwen3-8B-FP4",
+            profile_alias="local2.vllm.qwen38b",
+            model_handle="nvidia/Qwen3-8B-FP4",
             termination=Termination.FINAL_ANSWER.value,
             total_turns=3,
             total_tool_calls=5,
@@ -280,7 +287,7 @@ class TestWorkerResultFrozen:
     def test_profile_info_immutable(self):
         profile = _sample_profile()
         with pytest.raises(AttributeError):
-            profile.context_limit = 999
+            profile.selected_context_limit = 999
 
 
 # ============================================================================
@@ -295,7 +302,8 @@ class TestSafetyAbort:
         result = WorkerResult(
             task_id="t-010",
             correlation_id="corr-010",
-            model_id="nvidia/Qwen3-8B-FP4",
+            profile_alias="local2.vllm.qwen38b",
+            model_handle="nvidia/Qwen3-8B-FP4",
             termination=Termination.STAGNATION.value,
             total_turns=5,
             total_tool_calls=9,
@@ -315,7 +323,8 @@ class TestSafetyAbort:
         result = WorkerResult(
             task_id="t-011",
             correlation_id="corr-011",
-            model_id="nvidia/Qwen3-8B-FP4",
+            profile_alias="local2.vllm.qwen38b",
+            model_handle="nvidia/Qwen3-8B-FP4",
             termination=Termination.PREFLIGHT_FAILED.value,
             total_turns=0,
             total_tool_calls=0,
@@ -334,7 +343,8 @@ class TestSafetyAbort:
         result = WorkerResult(
             task_id="t-012",
             correlation_id="corr-012",
-            model_id="nvidia/Qwen3-8B-FP4",
+            profile_alias="local2.vllm.qwen38b",
+            model_handle="nvidia/Qwen3-8B-FP4",
             termination=Termination.CONTEXT_BUDGET_MISMATCH.value,
             total_turns=0,
             total_tool_calls=0,
@@ -378,7 +388,8 @@ class TestGovernanceBundle:
 
     def test_bundle_fields(self):
         bundle = _sample_bundle()
-        assert bundle.profile.model_id == "nvidia/Qwen3-8B-FP4"
+        assert bundle.profile.profile_alias == "local2.vllm.qwen38b"
+        assert bundle.profile.model_handle == "nvidia/Qwen3-8B-FP4"
         assert "access_list" in bundle.permissions.allowed_tools
         assert "access_write" in bundle.permissions.denied_tools
         assert bundle.limits.max_turns == 15
@@ -399,7 +410,8 @@ class TestWorkerTaskRequest:
     def test_auto_generated_correlation_id(self):
         req = WorkerTaskRequest(
             task="test",
-            model_id="test_profile",
+            profile_alias="local2.vllm.qwen38b",
+            model_handle="nvidia/Qwen3-8B-FP4",
             governance_bundle=_sample_bundle(),
         )
         assert req.correlation_id.startswith("corr-")
@@ -441,7 +453,8 @@ class TestMakeWorkerResult:
         )
         assert result.task_id == "t-100"
         assert result.correlation_id == "corr-test-001"
-        assert result.model_id == "nvidia/Qwen3-8B-FP4"
+        assert result.profile_alias == "local2.vllm.qwen38b"
+        assert result.model_handle == "nvidia/Qwen3-8B-FP4"
         assert result.termination == "final_answer"
         assert result.total_turns == 3
         assert result.total_tool_calls == 5
