@@ -9,8 +9,8 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "1 - Stub"
-# Status: "Planned"
+# Maturity: "2 - Draft"
+# Status: "Active"
 # Summary: "MigrationRunner: discovers and applies pending SQL migrations in numeric order."
 # DocID: "a1b2c3d4e5f67890123456789abc0002"
 # Visibility: "Visible"
@@ -21,12 +21,414 @@
 MigrationRunner — custom minimal migration runner (stdlib sqlite3 only).
 
 Responsibilities:
-  - Discover NNN_<desc>.sql files in a migrations directory.
-  - Read current schema version from _schema_version (MAX(version); empty = 0).
+  - Discover ``NNN_<desc>.sql`` files in a migrations directory.
+  - Read current schema version from ``_schema_version``
+    (``MAX(version)``; empty or missing = 0).
   - Apply pending migrations in numeric order, one transaction per migration.
-  - Record each applied version with applied_at + description.
-  - Halt on error. No down-migrations, no branch revisions.
+  - Record each applied version with ``applied_at`` + ``description``.
+  - Halt on error.
 
-Implementation lands in AP-3.
+Non-responsibilities:
+  - No down-migrations. Downgrade is manual from backup.
+  - No branch revisions. Linear history only.
+  - No cross-database orchestration.
+
+Framework vs. domain split:
+  ``_schema_version`` is framework metadata, created by the runner on first
+  write. It is NOT part of any migration file. Migration files contain only
+  domain schema.
+
+Read/write split:
+  ``current_version()`` and ``discover_migrations()`` are strictly read-only;
+  they never create ``_schema_version`` and never create the DB file. This
+  lets ``bootstrap`` (AP-4) reuse them without violating its read-only
+  contract (Concept §3.6).
+
+Migration format restrictions:
+  - Plain DDL/DML only. No transaction control (``BEGIN``, ``COMMIT``,
+    ``ROLLBACK``, ``SAVEPOINT``, ``RELEASE``, ``END``); the runner wraps
+    each migration in a single transaction.
+  - No ``CREATE TRIGGER``. The simple statement splitter does not understand
+    trigger body ``BEGIN...END`` semantics.
+  - Other constructs — line/block comments, multi-line statements, string
+    literals containing semicolons — are handled correctly by
+    ``sqlite3.complete_statement()``.
+
+Design: ``workspace/BL-046_Slice0_Concept.md`` §3.2, §3.4.
 """
 from __future__ import annotations
+
+import logging
+import re
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+# Filename: NNN_<description>.sql  (NNN = 3-digit version, >= 001)
+_FILENAME_PATTERN = re.compile(r"^(\d{3})_([A-Za-z0-9_]+)\.sql$")
+
+# Framework-owned metadata table. Single CREATE TABLE IF NOT EXISTS so that
+# conn.execute() accepts it and it can run inside an open transaction.
+_SCHEMA_VERSION_DDL = """\
+CREATE TABLE IF NOT EXISTS _schema_version (
+    version     INTEGER PRIMARY KEY,
+    applied_at  TEXT    NOT NULL,
+    description TEXT    NOT NULL
+)"""
+
+# Leading "fluff" at the start of a statement: whitespace, line comments
+# (--), block comments (/* ... */). Used to find the first real keyword.
+_LEADING_FLUFF = r"(?:\s+|--[^\n]*(?:\n|$)|/\*.*?\*/)*"
+
+# Forbidden transaction-control statements. The runner owns transactions;
+# migrations must not issue their own.
+_TX_CONTROL_RE = re.compile(
+    rf"^{_LEADING_FLUFF}"
+    r"(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|END)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+# CREATE TRIGGER is rejected because trigger bodies use BEGIN...END, which
+# the naive statement splitter cannot parse.
+_CREATE_TRIGGER_RE = re.compile(
+    rf"^{_LEADING_FLUFF}"
+    r"CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+class MigrationError(RuntimeError):
+    """Raised when a migration operation fails."""
+
+
+@dataclass(frozen=True)
+class Migration:
+    """A single migration file.
+
+    Attributes:
+        version:     Numeric version parsed from the filename prefix (001 -> 1).
+        description: Human-readable slug parsed from the filename body.
+        path:        Absolute path to the ``.sql`` file.
+    """
+    version: int
+    description: str
+    path: Path
+
+    def read_sql(self) -> str:
+        """Return the file contents as UTF-8 text."""
+        return self.path.read_text(encoding="utf-8")
+
+
+def _now_iso() -> str:
+    """Return current UTC time as ISO-8601 string."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _split_sql(script: str) -> list[str]:
+    """Split a SQL script into complete statements.
+
+    Uses ``sqlite3.complete_statement()`` to respect string literals,
+    comments, and multi-line statements. Empty fragments are filtered out.
+    """
+    statements: list[str] = []
+    buffer = ""
+    for line in script.splitlines(keepends=True):
+        buffer += line
+        if sqlite3.complete_statement(buffer):
+            stmt = buffer.strip()
+            if stmt:
+                statements.append(stmt)
+            buffer = ""
+    tail = buffer.strip()
+    if tail:
+        # Incomplete trailing content. Let SQLite raise a clear error.
+        statements.append(tail)
+    return statements
+
+
+def _validate_migration_sql(statements: list[str]) -> None:
+    """Reject statements that would break the runner's transaction or splitter.
+
+    Raises:
+        MigrationError: on transaction control statements
+            (``BEGIN``, ``COMMIT``, ``ROLLBACK``, ``SAVEPOINT``, ``RELEASE``,
+            ``END``) or on ``CREATE TRIGGER``.
+    """
+    for idx, stmt in enumerate(statements, start=1):
+        tx = _TX_CONTROL_RE.match(stmt)
+        if tx:
+            keyword = tx.group(1).upper()
+            raise MigrationError(
+                f"Migration statement #{idx} uses forbidden transaction "
+                f"control '{keyword}'. The runner manages transactions; "
+                f"migrations must contain plain DDL/DML only."
+            )
+        if _CREATE_TRIGGER_RE.match(stmt):
+            raise MigrationError(
+                f"Migration statement #{idx} is a CREATE TRIGGER. "
+                f"The runner's simple statement splitter does not handle "
+                f"trigger body BEGIN...END semantics."
+            )
+
+
+class MigrationRunner:
+    """Discovers and applies SQL migrations against a SQLite database.
+
+    Usage:
+        runner = MigrationRunner(db_path, migrations_dir)
+        v = runner.current_version()                   # read-only
+        plan = runner.migrate_up(dry_run=True)         # inspect, no write
+        applied = runner.migrate_up()                  # apply all pending
+        applied = runner.migrate_up(target=3)          # apply up to v3
+
+    Raises ``MigrationError`` on invalid state or failed execution.
+    """
+
+    def __init__(self, db_path: str | Path, migrations_dir: str | Path):
+        self._db_path = Path(db_path)
+        self._migrations_dir = Path(migrations_dir)
+
+    # ------------------------------------------------------------------
+    # Properties
+    # ------------------------------------------------------------------
+
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
+
+    @property
+    def migrations_dir(self) -> Path:
+        return self._migrations_dir
+
+    # ------------------------------------------------------------------
+    # Discovery (read-only)
+    # ------------------------------------------------------------------
+
+    def discover_migrations(self) -> list[Migration]:
+        """Return all well-formed migrations in the directory, sorted ascending.
+
+        Raises:
+            MigrationError: missing directory, malformed filename, duplicate
+                            version, or version < 1.
+        """
+        if not self._migrations_dir.exists():
+            raise MigrationError(
+                f"Migrations directory not found: {self._migrations_dir}"
+            )
+        if not self._migrations_dir.is_dir():
+            raise MigrationError(
+                f"Migrations path is not a directory: {self._migrations_dir}"
+            )
+
+        by_version: dict[int, Migration] = {}
+        for path in sorted(self._migrations_dir.iterdir()):
+            if not path.is_file() or path.suffix.lower() != ".sql":
+                continue
+            match = _FILENAME_PATTERN.match(path.name)
+            if not match:
+                raise MigrationError(
+                    f"Malformed migration filename: {path.name!r} "
+                    f"(expected NNN_<desc>.sql)"
+                )
+            version = int(match.group(1))
+            if version < 1:
+                raise MigrationError(
+                    f"Migration version must be >= 1: {path.name}"
+                )
+            if version in by_version:
+                raise MigrationError(
+                    f"Duplicate migration version {version}: "
+                    f"{by_version[version].path.name} vs. {path.name}"
+                )
+            by_version[version] = Migration(
+                version=version,
+                description=match.group(2),
+                path=path,
+            )
+        return [by_version[v] for v in sorted(by_version)]
+
+    # ------------------------------------------------------------------
+    # Version state (read-only)
+    # ------------------------------------------------------------------
+
+    def current_version(self) -> int:
+        """Return current schema version.
+
+        Returns 0 if:
+          - the DB file does not exist,
+          - the DB exists but ``_schema_version`` table is missing, or
+          - ``_schema_version`` exists but is empty.
+
+        Strictly read-only: does NOT create the DB file (the existence check
+        precedes any sqlite3.connect call) and does NOT create
+        ``_schema_version``.
+        """
+        if not self._db_path.exists():
+            return 0
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT name FROM sqlite_schema "
+                "WHERE type='table' AND name='_schema_version'"
+            ).fetchone()
+            if row is None:
+                return 0
+            row = conn.execute(
+                "SELECT MAX(version) FROM _schema_version"
+            ).fetchone()
+            return int(row[0]) if row and row[0] is not None else 0
+
+    def pending_migrations(
+        self, target: int | None = None
+    ) -> list[Migration]:
+        """Return pending migrations up to ``target`` (or all if ``None``).
+
+        Target semantics:
+          - ``target is None``     -> apply everything pending.
+          - ``target <= current``  -> idempotent no-op; returns ``[]``.
+                                       (No down-migrations, but not an error.)
+          - ``target >  highest``  -> ``MigrationError``.
+
+        Raises:
+            MigrationError: target exceeds highest available migration, or a
+                            contiguity gap exists between ``current+1`` and
+                            ``target``.
+        """
+        all_migrations = self.discover_migrations()
+        current = self.current_version()
+
+        # Idempotent no-op for target at or below the current version.
+        if target is not None and target <= current:
+            return []
+
+        highest = all_migrations[-1].version if all_migrations else current
+        effective_target = highest if target is None else target
+
+        if effective_target > highest:
+            raise MigrationError(
+                f"Target version {effective_target} exceeds highest available "
+                f"migration ({highest})."
+            )
+
+        pending = [
+            m for m in all_migrations
+            if current < m.version <= effective_target
+        ]
+
+        # Strict contiguity: versions current+1 .. effective_target must all
+        # be present.
+        expected = list(range(current + 1, effective_target + 1))
+        actual = [m.version for m in pending]
+        if expected != actual:
+            missing = sorted(set(expected) - set(actual))
+            raise MigrationError(
+                f"Non-contiguous migration versions. "
+                f"Expected {expected}, got {actual}. Missing: {missing}"
+            )
+        return pending
+
+    # ------------------------------------------------------------------
+    # Execution (write)
+    # ------------------------------------------------------------------
+
+    def migrate_up(
+        self,
+        target: int | None = None,
+        dry_run: bool = False,
+    ) -> list[int]:
+        """Apply pending migrations up to ``target`` (or latest if ``None``).
+
+        Each migration runs in its own transaction. On error the current
+        migration is rolled back and no further migrations are applied.
+
+        Args:
+            target:  Highest version to apply. ``None`` = all pending.
+            dry_run: If ``True``, return the plan without applying anything
+                     and without creating the DB file.
+
+        Returns:
+            List of applied version numbers (or planned, if ``dry_run``).
+        """
+        pending = self.pending_migrations(target=target)
+        if dry_run or not pending:
+            return [m.version for m in pending]
+
+        # Create parent directory for fresh DB creation.
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+
+        applied: list[int] = []
+        for migration in pending:
+            self._apply_one(migration)
+            applied.append(migration.version)
+            logger.info(
+                "Applied migration %03d (%s)",
+                migration.version, migration.description,
+            )
+        return applied
+
+    # ------------------------------------------------------------------
+    # Internals
+    # ------------------------------------------------------------------
+
+    def _apply_one(self, migration: Migration) -> None:
+        """Execute one migration atomically.
+
+        Splits the file into individual statements, validates them against
+        the migration format restrictions, then runs version-table ensure +
+        all statements + version INSERT inside a single transaction. If any
+        step fails, ROLLBACK reverts ALL of the above — including creation
+        of ``_schema_version`` on the very first migration against a fresh
+        DB.
+        """
+        statements = _split_sql(migration.read_sql())
+        _validate_migration_sql(statements)
+        with closing(self._connect()) as conn:
+            try:
+                conn.execute("BEGIN")
+                self._ensure_version_table(conn)
+                for stmt in statements:
+                    conn.execute(stmt)
+                conn.execute(
+                    "INSERT INTO _schema_version "
+                    "(version, applied_at, description) VALUES (?, ?, ?)",
+                    (migration.version, _now_iso(), migration.description),
+                )
+                conn.execute("COMMIT")
+            except Exception as e:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                raise MigrationError(
+                    f"Migration {migration.version:03d} "
+                    f"({migration.description}) failed: {e}"
+                ) from e
+
+    def _connect(self) -> sqlite3.Connection:
+        """Open a connection in autocommit mode with FK enforcement.
+
+        isolation_level=None places sqlite3 in autocommit mode, where no
+        implicit BEGIN/COMMIT is issued. Transactions are controlled
+        explicitly by ``_apply_one`` via ``BEGIN``/``COMMIT``/``ROLLBACK``.
+        """
+        conn = sqlite3.connect(
+            str(self._db_path),
+            timeout=5.0,
+            isolation_level=None,
+        )
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    @staticmethod
+    def _ensure_version_table(conn: sqlite3.Connection) -> None:
+        """Create ``_schema_version`` if missing. Framework metadata.
+
+        Single ``CREATE TABLE IF NOT EXISTS`` executed via ``conn.execute()``
+        (not ``executescript``) so it participates in the caller's open
+        transaction. On ROLLBACK the table creation is reverted — no
+        empty-metatable leftover from a failed first migration.
+        """
+        conn.execute(_SCHEMA_VERSION_DDL)
