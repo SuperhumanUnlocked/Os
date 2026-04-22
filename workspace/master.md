@@ -1,15 +1,15 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.48.0  
-**Date:** 2026-04-17  
+**Version:** v1.50.0
+**Date:** 2026-04-22
 **Maintainer:** Mirko Kubin
 
 ---
 
 ## 0. Document Rules
 
-**Audience:** LLMs (Claude, ChatGPT, Gemini, local models) + Mirko  
-**Language:** English  
+**Audience:** LLMs (Claude, ChatGPT, Gemini, local models) + Mirko
+**Language:** English
 **Max Length:** 500 lines (strict)
 
 - Tables > Prose (always)
@@ -18,8 +18,8 @@
 - If it's not actionable → delete it
 - Section 6 is volatile (rewritten per phase). Sections 0–5 are stable.
 
-**Temporal Scope:**  
-This document is a bootstrap artifact for manual + LLM-assisted operation. It will be superseded by automated system memory (Epoptis, CORDIS, Agent curation). Optimization target = immediate usefulness, not longevity. Duplication and temporal coupling are acceptable. Refactoring means replacement, not cleanup.
+**Temporal Scope:**
+This document is a bootstrap artifact for manual + LLM-assisted operation. It will be superseded by automated system memory (Epoptis, CORDIS, Agent curation). Optimization target = immediate usefulness, not longevity.
 
 ---
 
@@ -29,11 +29,9 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 **Components:** Worker Bees (local LLM instances), Queens (cloud AIs: ChatGPT, Claude), CORDIS (knowledge base), Gateway (auth/governance), Access Service (filesystem governance), Router vNext (LLM routing), UI (Gepetto Workbench).
 
-**Target Architecture:** See `Workspace/Target_Architecture.md` (v1.0) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
+**Target Architecture:** See `Workspace/Target_Architecture.md` (v1.1) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
 
-**Phase 3 Strategic Plan:** See `Workspace/Phase3_Strategic_Plan.md` (v1.7.0) for the consolidated planning document covering knowledge architecture, spike results, workpackage plan, architectural decisions, and runtime landscape. This is the master reference for Phase 3 work.
-
-**Phase 4 Strategic Framework:** See `Workspace/Phase4_Strategic_Framework.md` (v0.5) for the Cognitive Architecture — Dual-Node Context Separation strategy. Covers second compute node (ProArt P16), memory/context management, and Architect/Executor protocol. Phase 4.1 ready for WP planning, Phases 4.2–4.3 intentionally deferred.
+**Phase 4 Strategic Framework:** See `Workspace/Phase4_Strategic_Framework.md` (v0.5) for the Cognitive Architecture — Dual-Node Context Separation strategy. Covers second compute node (ProArt P16), memory/context management, and Architect/Executor protocol.
 
 **Goal:** Autonomous, self-improving, locally anchored intelligences with controlled access to external models.
 
@@ -48,15 +46,15 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | Step | Activity | Who | Output |
 |------|----------|-----|--------|
 | **0. Handoff** | Previous chat creates handoff prompt with IST, decisions, open questions, relevant files | Claude + Mirko | Handoff artifact |
-| **1. Bootstrap** | New chat reads master.md (always first), then phase documents (Strategic Plan, Contracts) | Claude | Context established |
+| **1. Bootstrap** | New chat reads master.md (always first), then phase documents | Claude | Context established |
 | **2. Scope** | Scope discussion: What exactly are we building? What's in/out? Clarify open questions | Mirko + Claude | Scope agreement |
-| **2b. Gate** | Concept Justification Gate (see below). ≥1 concrete, evidenced YES required. Otherwise: PARTIAL (absorb), WEAK (Triangle first), or FAIL (reject). | Claude | Gate result |
-| **3. IST + Concept** | Claude analyzes codebase, creates development concept as **chat artifact** (NOT to repo!). The concept is Claude's design proposal — it may suggest architecture and scope refinements. The Triangle Review (Step 4) is the quality gate. | Claude | Concept artifact v0.1 |
+| **2b. Gate** | Concept Justification Gate (see below). ≥1 concrete, evidenced YES required. | Claude | Gate result |
+| **3. IST + Concept** | Claude analyzes codebase, creates development concept as **chat artifact** (NOT to repo!). | Claude | Concept artifact v0.1 |
 | **4. Triangle Review** | Concept sent to ChatGPT + Gemini. Integrate feedback. Iterate until all satisfied. | Mirko + all AIs | Concept vN (APPROVED) |
-| **5. Persist** | Only the final approved version (post Triangle Review) is written to `workspace/`. Feature branch opened. Intermediate versions must never be written to the repository. | Claude + Mirko | WP file in repo + branch |
+| **5. Persist** | Only the final approved version is written to `workspace/`. Feature branch opened. | Claude + Mirko | WP file in repo + branch |
 | **6. Execute** | Implementation in work packages (APs). Per AP: code → commit → next AP. | Claude (code) + Mirko (commits) | Commits on feature branch |
 | **7. Verify** | E2E smoke test on target environment | Mirko | Tests passed |
-| **8. Close** | Update docs (master.md, Strategic Plan), merge, tag, create handoff for next chat | Claude + Mirko | Merged + tagged + handoff |
+| **8. Close** | Update docs (master.md), merge, tag, create handoff for next chat | Claude + Mirko | Merged + tagged + handoff |
 
 ### Justification Gate (Step 2b)
 
@@ -68,17 +66,17 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | 4 | Does it **fix** a demonstrated problem? (cite evidence) |
 | 5 | Does it **resolve** a specific Target Architecture mismatch? (§ ref) |
 
-≥1 strong YES (concrete, evidenced, falsifiable) → PASS. Otherwise → PARTIAL / WEAK / FAIL. Applies to all WPs and breakout sessions. Self-assessed; Mirko intervenes if contested.
+≥1 strong YES (concrete, evidenced, falsifiable) → PASS. Otherwise → PARTIAL / WEAK / FAIL. Self-assessed; Mirko intervenes if contested.
 
 **Lifecycle Rules:**
 
 - **Artifact-first:** Concepts live as chat artifacts until Triangle-approved. Only the final approved version is persisted to the repo.
-- **Work Packages (APs):** Every concept is split into APs (AP-0 = branch, AP-1..n = implementation, AP-last = docs/merge). APs are token-safe — a chat can be interrupted after any completed AP. An AP is complete only when code is implemented, committed, and passes its defined checks.
-- **AP granularity:** APs must be small enough to be implemented in 1–2 AI responses. If an AP requires more, split it further. Never split a single AP across chats.
+- **Work Packages (APs):** Every concept is split into APs (AP-0 = branch, AP-1..n = implementation, AP-last = docs/merge). APs are token-safe — a chat can be interrupted after any completed AP.
+- **AP granularity:** APs must be small enough to be implemented in 1–2 AI responses. If more, split further.
 - **Token limits:** If a chat approaches token limits, the current AP must be completed and a handoff created before starting a new chat.
-- **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle (IST → Concept → Review → Execute), open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). A breakout is closed only when its result is integrated back into the parent WP and confirmed by handoff.
-- **Scope Escalation:** During execution, Claude may fix syntax and mechanical errors independently. Conceptual changes (scope, architecture, design) → consult Mirko first. No silent re-design.
-- **Git:** Claude provides ready-to-execute git commands. Mirko executes all commits. Feature branch for complex WPs. `--no-verify` standard — but test execution is explicitly covered in AP-N (verification step). Tests are never optional.
+- **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle, open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). Closed only when result is integrated back.
+- **Scope Escalation:** During execution, Claude may fix syntax and mechanical errors independently. Conceptual changes → consult Mirko first.
+- **Git:** Claude provides ready-to-execute git commands. Mirko executes all commits. Feature branch for complex WPs. `--no-verify` standard — but test execution is explicitly covered in AP-N.
 
 ### Roles
 
@@ -95,9 +93,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 |------|-----|------|
 | Web research (best practices, specs, alternatives) | Perplexity, Gemini | Claude drafts a research brief, Mirko sends it |
 | Implementation (code, tests, IST analysis) | Claude | Claude's token budget is reserved for operational work |
-| Claude web_search / web_fetch | **Forbidden for research tasks** | Only allowed for quick factual lookups during implementation (e.g., checking a PyPI version) |
-
-Claude NEVER uses web_search/web_fetch for exploratory research, competitive analysis, or best-practice surveys. These burn tokens that are needed for code work.
+| Claude web_search / web_fetch | **Forbidden for research tasks** | Only allowed for quick factual lookups during implementation |
 
 ### Git Workflow
 
@@ -117,7 +113,7 @@ Claude NEVER uses web_search/web_fetch for exploratory research, competitive ana
 
 ### Refactor Rule
 
-**Trigger:** Any source file exceeding ~1000 lines goes on the refactor list.  
+**Trigger:** Any source file exceeding ~1000 lines goes on the refactor list.
 **Process:** Refactoring is a separate project/WP — never mixed into feature work.
 
 ### Definition of Done (per Work Package)
@@ -137,7 +133,7 @@ Claude NEVER uses web_search/web_fetch for exploratory research, competitive ana
 
 | Repo | Local Path | Remote | Branch | Content |
 |------|-----------|--------|--------|---------|
-| Main | `D:\Lab` | `origin/master` | `master` | Design docs, specs (`Workspace/`), Gepetto application code (`Gepetto/`: EC, M2, MK, config) |
+| Main | `D:\Lab` | `origin/master` | `master` | Design docs, specs (`workspace/`), Gepetto application code (`Gepetto/`: EC, M2, MK, config) |
 | Spark (Deployment) | `D:\Lab\Spark` | `gepetto-spark` | `main` | Agent, Ollama configs, shell scripts, profiles |
 
 **Note:** `D:\Lab\Gepetto` is a subdirectory in the Main repo, NOT a separate repository. Spark is a sibling repo (`D:\Lab\Spark`).
@@ -147,35 +143,31 @@ Claude NEVER uses web_search/web_fetch for exploratory research, competitive ana
 | Path | Purpose |
 |------|---------|
 | `D:\Lab\Gepetto\Epoptis\assessment\` | LLM Assessment Center (WP 4.1.1) — erster Epoptis-Bewohner |
-| `D:\Lab\Workspace\` | Master.md, concepts, specs |
-| `D:\Lab\Gepetto\EC\file_service\` | Access/File Service (S1) — file_ops, write_executor, adapters |
+| `D:\Lab\workspace\` | Master.md, concepts, specs |
+| `D:\Lab\Gepetto\EC\file_service\` | Access/File Service (S1) |
 | `D:\Lab\Gepetto\EC\router\` | Router vNext (S2) |
-| `D:\Lab\Gepetto\EC\ui\` | Workbench UI (S3, HTML/JS/CSS) |
-| `D:\Lab\Gepetto\EC\workerbee\` | S5 Worker Bee (WP 3.3) — agentic loop, tool schema, preflight |
-| `D:\Lab\Gepetto\EC\registry\` | S0 Service Registry (WP 3.4) — SQLite DB, store, admin CLI, spec generator |
+| `D:\Lab\Gepetto\EC\ui\` | Workbench UI (S3) |
+| `D:\Lab\Gepetto\EC\workerbee\` | S5 Worker Bee |
+| `D:\Lab\Gepetto\EC\registry\` | S0 Service Registry |
 | `D:\Lab\Gepetto\EC\caddy\` | Caddy proxy + Caddyfile (S4) |
-| `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub, service.py (WP 3.3) |
+| `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub, service.py |
 | `D:\Lab\Gepetto\MK\policies\` | Policy configs (clients.yaml, zones.yaml, worker_policy.yaml, worker_governance.yaml) |
 | `D:\Lab\Gepetto\config\` | Config Layer (runtime.json, loader.py) |
 | `D:\Lab\Z_Archiv\` | Archived legacy code + old root files (gitignored) |
 | `D:\Lab\Spark\profiles\` | Shell scripts per runtime profile |
 | `D:\Lab\Spark\agent\` | Spark Agent (resolver, specs) |
-| `D:\Lab\Spark\agent\specs\` | YAML specs per profile |
 
 ### Golden Path: Setup (First Run / New Machine)
 
 ```powershell
 cd D:\Lab\Gepetto
 pwsh -ExecutionPolicy Bypass -File .\setup.ps1               # Bootstrap: checks tools, auto-installs via winget, creates venv
-pwsh -ExecutionPolicy Bypass -File .\setup.ps1 -CheckUpdates  # Also check for newer versions of installed tools
+pwsh -ExecutionPolicy Bypass -File .\setup.ps1 -CheckUpdates  # Also check for newer versions
 ```
 
 ### Golden Path: Start Gepetto (Windows)
 
 ```powershell
-# Recommended: Desktop shortcut → Start_Gepetto_Workbench.ps1
-# Shortcut Target: powershell.exe -ExecutionPolicy Bypass -File "D:\Lab\Gepetto\Start_Gepetto_Workbench.ps1"
-# Shortcut Start in: D:\Lab\Gepetto
 cd D:\Lab\Gepetto
 .\Start_Gepetto_Workbench.ps1             # Starts Access(8100) + Router(8000) + S5(8300) + M²(8200) + Caddy(8080), opens browser
 .\Start_Gepetto_Workbench.ps1 -NoBrowser  # Headless
@@ -201,15 +193,13 @@ curl http://127.0.0.1:8000/api/health        # Router vNext direct
 curl http://127.0.0.1:8300/health            # S5 Worker Bee direct
 curl http://127.0.0.1:8200/health            # M² Service direct
 curl http://127.0.0.1:8080/access/health     # Via Caddy (e2e)
-curl http://127.0.0.1:8080/router/api/health # Via Caddy (e2e)
-curl http://127.0.0.1:8080/m2/health         # Via Caddy (e2e)
 ```
 
 ### Golden Path: Run Tests
 
 ```powershell
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 -v
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 -v --basetemp=C:\Temp\pytest-gepetto
 ```
 
 ### Golden Path: Deploy to Spark
@@ -223,7 +213,7 @@ git push origin main
 ```
 
 ```bash
-# Step 2: Spark — pull (stash required: Spark has local env vars that differ from repo)
+# Step 2: Spark — pull (stash required)
 ssh gepetto@spark-509a
 cd ~/gepetto-spark
 git stash
@@ -234,7 +224,7 @@ git stash pop
 bash profiles/install_profiles.sh
 
 # Step 4: Restart & verify
-sudo systemctl restart spark-agent   # or specific service
+sudo systemctl restart spark-agent
 sudo systemctl status spark-agent
 curl http://127.0.0.1:8000/api/models | jq .
 ```
@@ -254,16 +244,19 @@ git push origin master   # or feature branch
 
 ### Component Registry
 
-| Component | Version | Status | Location |
-|-----------|---------|--------|----------|
-| S0 Service Registry (EC/registry) | v0.1.0 | Production-Ready (262 tests), SQLite DB + shared library | Windows |
-| Access Service (EC/file_service) | v1.8.0 | Production-Ready (315 tests) | Windows |
-| Router vNext (EC/router) | v1.2.0 | Stable (51 tests) | Windows |
-| UI (EC/ui) | v0.12.0 | Active | Windows |
-| M2 Governance | v1.0.0 | Production-Ready (82+55 tests), HTTP service (Port 8200) | Windows |
-| S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready (195 tests), HTTP service (Port 8300) | Windows |
-| Spark Agent | v0.5.0 | Active | Spark |
-| Ollama | v0.13.1 | Stable | Spark |
+Component details live in each module's Fact Sheet. Active components:
+
+| Component | Version | Status | Fact Sheet |
+|-----------|---------|--------|------------|
+| S0 Service Registry (EC/registry) | v0.1.0 | Production-Ready | `Gepetto/EC/registry/FACT_SHEET.md` |
+| S1 Access Service (EC/file_service) | v1.8.0 | Production-Ready | `workspace/FACT_SHEET_S1_AccessService.md` |
+| S2 Router vNext (EC/router) | v1.2.0 | Stable | `workspace/FACT_SHEET_S2_Router.md` |
+| S3 UI (EC/ui) | v0.12.0 | Active | `workspace/FACT_SHEET_S3_UI.md` |
+| M² Governance | v1.0.0 | Production-Ready | `workspace/FACT_SHEET_M2.md` |
+| S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready | `workspace/FACT_SHEET_S5_WorkerBee.md` |
+| Spark Agent | v0.5.0 | Active | `workspace/FACT_SHEET_SparkAgent.md` |
+| Config Layer | v1.0.0 | Stable | `workspace/FACT_SHEET_Config.md` |
+| Ollama | v0.13.1 | Stable | — |
 
 ### Services & Ports
 
@@ -279,41 +272,10 @@ git push origin master   # or feature branch
 
 ### Target Architecture Reference
 
-**Document:** `Workspace/Target_Architecture.md` (v1.0)  
-**Rule:** Read Target Architecture ONLY at final concept validation (Quality Gate). Do NOT read during concept development — focus on functionality first, validate structure last. This saves tokens and keeps development focused.
+**Document:** `workspace/Target_Architecture.md` (v1.1)
+**Rule:** Read Target Architecture ONLY at final concept validation (Quality Gate). Do NOT read during concept development — focus on functionality first, validate structure last.
 
-### Request Flow
-
-```
-UI → Caddy(8080) → Router vNext(8000) → Ollama(spark:11434)                               # Ollama (always-on): direct, no Agent
-UI → Caddy(8080) → Router vNext(8000) → Spark Agent(spark:8000) → Container(spark:8001/8002)  # Heavy (vLLM/TRT)
-UI → Caddy(8080) → M²(8200) /execute → S5(8300) → vLLM(spark:8001) + S1(8100) Tools       # Worker (WP 3.4x: S0 tools:true + MK governance)
-UI → Caddy(8080) → M²(8200) /execute → S2 Router(8000)                                     # Chat (WP 3.4x: S0 tools:false, no MK)
-```
-
-**Note:** Spark Agent is NOT an Ollama proxy. It only handles `/resolve` for Heavy profile validation.
-**Note:** M² `/execute` is S0-based router (WP 3.4x). S0 capabilities.tools drives routing, MK authorizes worker execution. S5 is NOT exposed through Caddy — M² is sole entry point.
-
-### S0 Service Registry (WP 3.4)
-
-SQLite DB + shared library. Single Source of Truth for model identity, runtime deployment, and agent spec data. All services on Windows access directly (no HTTP service). DB at `Gepetto/EC/registry/data/registry.db`.
-
-**Schema:** `models` (18 rows, identity + sedcard) + `runtime_instances` (22 rows, deployment + state + agent_spec JSON).
-**Key invariants:** Exclusive Slot (max 1 running Heavy per device, enforced atomically). Running Heavy must have endpoint. Status transitions validated.
-**Consumers:** S2 reads profiles at startup, writes status fire-and-forget. M² reads per-request (fresh connection, WAL cross-process fix) + resolves dynamic LLM endpoint. Admin CLI for management.
-**Agent Specs:** Generated from Registry via `admin generate-specs`, not hand-written. Spark Agent reads YAML from disk (unchanged).
-**AD-3.8 (amended):** M² may import `EC.registry` (shared infra). M² must NOT import `EC.workerbee` (lifecycle).
-
-**Admin CLI:**
-```powershell
-$env:PYTHONPATH = "D:\Lab"
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.admin list
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.admin show vllm-qwen32b-fp4
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.admin export --output backup.json
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.admin generate-specs --output D:\Lab\Spark\agent\specs\
-```
-
-### Portability & ENV Bridge (Phase 2.10)
+### Portability & ENV Bridge
 
 Machine-specific values live in `config/runtime.json` + `runtime.local.json` (gitignored). Start-Script exports as ENV.
 
@@ -331,15 +293,15 @@ Machine-specific values live in `config/runtime.json` + `runtime.local.json` (gi
 Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Spark/agent/specs/`. Profile details change frequently with container/runtime updates.
 
 **Source of Truth for model/runtime data:** S0 Registry DB (`EC/registry/data/registry.db`). Agent Specs generated from Registry.
-**Source of Truth for Spark deployment scripts:** `Spark/profiles/*.sh` (manual, unchanged)
-**Source of Truth for runtime capabilities:** Capability Store (`~/.cache/gepetto/capabilities/capability_store.json`)  
-**Source of Truth for runtime dependencies:** `Gepetto/requirements.txt` (main). Service-level requirements files are reference only.
+**Source of Truth for Spark deployment scripts:** `Spark/profiles/*.sh` (manual)
+**Source of Truth for runtime capabilities:** Capability Store (`~/.cache/gepetto/capabilities/capability_store.json`)
+**Source of Truth for runtime dependencies:** `Gepetto/requirements.txt`
 
 | Runtime | Current Container Image | Profiles | Notes |
 |---------|------------------------|----------|-------|
-| vLLM | `vllm:26.02-py3` (vLLM 0.15.1) | 9 profiles, 5 FC-enabled (Wave 1), all 32k (except GPT-OSS-120B: 16k) | Wave 1+2 complete (2026-03-20) |
-| TensorRT | `release:1.3.0rc7` | 6 profiles on rc7, 1 pinned to `1.3.0rc2`, all 32k | Wave 2 complete (2026-03-20) |
-| SGLang | `sglang:26.02-py3` | No profiles yet (Backlog) | Container downloaded, Spark Playbook confirmed support |
+| vLLM | `vllm:26.02-py3` (vLLM 0.15.1) | 9 profiles, 5 FC-enabled, all 32k (except GPT-OSS-120B: 16k) | Wave 1+2 complete |
+| TensorRT | `release:1.3.0rc7` | 6 profiles on rc7, 1 pinned to `1.3.0rc2`, all 32k | Wave 2 complete |
+| SGLang | `sglang:26.02-py3` | No profiles yet | Container downloaded |
 | Ollama | System service (always-on) | 6 engines (16B–72B) | Unchanged |
 
 ---
@@ -350,13 +312,10 @@ Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Spark/agent/s
 
 | Situation | Template | Location |
 |-----------|----------|----------|
-| New phase/feature | Concept Master | `Workspace/DevelopmentconceptMaster.md` |
-| Phase 3 planning context | Strategic Plan | `Workspace/Phase3_Strategic_Plan.md` |
-| Phase 4 strategic framework | Phase 4 Framework | `Workspace/Phase4_Strategic_Framework.md` |
-| Phase 4.1.1 Assessment Center | Assessment Konzept | `Workspace/WP_4.1.1_Assessment_Center.md` |
-| Component documentation | Fact Sheet | `Workspace/FACT_SHEET_TEMPLATE.md` |
-| Code/config files | V1.4 Header | `Workspace/Header_Template.md` |
-| MCP tool functions | MCP Tool Rules | `Workspace/MCP_Tool_Rules.md` |
+| New phase/feature | Concept Master | `workspace/DevelopmentconceptMaster.md` |
+| Component documentation | Fact Sheet | `workspace/FACT_SHEET_TEMPLATE.md` |
+| Code/config files | V1.4 Header | `workspace/Header_Template.md` |
+| MCP tool functions | MCP Tool Rules | `workspace/MCP_Tool_Rules.md` |
 
 ### Concept Master (Summary)
 
@@ -381,39 +340,23 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** Phase 4.1.1x Konzept-Phase abgeschlossen: BL-032 Profile/Model Source of Truth, Triangle Round 3 PASS (ChatGPT + Gemini), v1.1.0 persistiert als `Workspace/WP_BL-032.md`. Ist-Analyse aus Codebasis, drei Unterphasen (a/b/c) mit 16 APs.
-**Next:** Phase 4.1.1x Execution — Feature-Branch öffnen + AP-a0 (Design-Doc) + AP-a1 (Schema-Erweiterung) in Chat 1
-**Previous:** Spark Runtime-Validierung: vLLM 26.03.post1 (14/14 Qwen3-32B), TRT rc11 (10/11), vLLM Scout (13/14). Assessment Runner Fix (FC-skip). ProArt Catalog komplett (7 Modelle).
-**Contract:** `workspace/WP_3.1_Worker_Execution_Contract.md` (v0.6, historical)  
-**Architecture:** `workspace/Target_Architecture.md` (v1.1, APPROVED) — §3a Device-Local Agents added  
-**Phase 4 Framework:** `workspace/Phase4_Strategic_Framework.md` (v0.5) — Cognitive Architecture  
-**Phase 4.1 WP:** `workspace/WP_4.1_Second_Node.md` — Infrastructure ready, assessment center + spike execution next  
-**Phase 4.1.1 Konzept:** `workspace/WP_4.1.1_Assessment_Center.md` (v0.5, APPROVED) — Epoptis/Assessment als erster Bewohner  
-**Phase 4.1.1x Breakout:** `workspace/WP_BL-032.md` (v1.1.0, APPROVED) — Profile/Model Source of Truth, awaiting AP-a0 Execution  
-**Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target)  
+**Last Completed:** BL-046 Slice 0 Concept approved and persisted as `workspace/BL-046_Slice0_Concept.md` (v0.4). Three Triangle Review rounds with substantive revisions each round.
 
-**Naming convention:** Breakout sessions use parent WP number + `x` suffix (3.3ax, 3.3ay, 3.4x, etc.).
+**Next:** BL-046 Slice 0 execution — Session A (APs 1–9, additive, no production-path risk).
 
-### Strategic Sequence
+**Active WP:** `workspace/BL-046_Slice0_Concept.md` (v0.4, APPROVED) — Persistence Infrastructure. Parent Charter: `workspace/BL-046_Charter.md` (v0.6).
 
-**Completed:** WP 3.1 (Contract) → 3.3 (S5+M²) → 3.2 (Bootstrap) → 3.3a+ax (UI) → 3.3bx1 (Models+Cleanup) → 3.4 (S0 Registry, v3.4.0, 909 tests) → 3.4x (S0-Based Routing) → Step 5b (max_tokens UI + WAL fix) → 3.3b (Worker Write Access, v3.3b.0, 1000 tests) → 3.4.1 (Unified Runtime Management, v3.4.1.0, 1040 tests) → BL-002 (S2 Live Registry Reads, 1036 tests) → BL-009 (Tab-switch DOM caching) → BL-030/035/045 (UI Status Fixes, 1036 tests) → RuntimeManager Refactoring (1036 tests) → BL-044 (Factsheets Update). WP 3.3bx2 (Toolshop) DISSOLVED.
+**Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**MCP Tools (11 total):** `access_list`, `access_read_preview`, `access_read_tail`, `access_read_range`, `access_tree`, `access_read_multi`, `access_search_content`, `access_write`, `access_append`, `access_edit`, `access_delete`
+**Test Baseline:** Main 1036 passed. Spark 16 passed.
 
-**HTTP Endpoints (11 total, S1):** `/access_list`, `/access_read_preview`, `/access_read_tail`, `/access_read_range`, `/access_tree`, `/access_search_content`, `/access_read_multi`, `/access_write`, `/access_append`, `/access_edit`, `/access_delete`
-
-**Test baseline Main:** 1036 passed.
-**Test baseline Spark:** 16 passed.
-
-### Last Completed (recent 5 — full history in Phase3_Strategic_Plan.md)
+### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-044 | 2026-04-12 | Factsheets Update. All 9 component fact sheets created or updated: S1 v2.0.0, S2 v2.0.0, UI v3.0.0, S0 v1.0.0 (new), M² v1.0.0 (new), S5 v1.0.0 (new), Spark Agent v1.0.0 (new), Config v1.0.0 (new). Caddy README sufficient. |
-| RT-Refactor | 2026-04-12 | RuntimeManager Refactoring. Split runtime_manager.py (1000 LOC) into 3 files: _agent_helpers.py (Agent2 HTTP, resolve, failure reporting), _health.py (health polling, warmup, alive-guard), runtime_manager.py (~730 LOC orchestrator). load_profile() decomposed from 216-line monolith into 40-line orchestrator + 5 phase methods. Triangle-approved, BL-003 explicitly excluded. 4 commits. |
-| BL-009 | 2026-04-11 | Tab-switch DOM caching. ServiceHub hides/shows panel wrappers instead of destroying DOM (innerHTML=''). ChatView skips renderMessages() on re-activation. Worker state, chat messages, and execution progress survive tab switches. 1 commit, 2 files. |
-| BL-002 | 2026-04-11 | S2 Live Registry Reads. RuntimeManager reads Heavy profiles per-request from fresh RegistryStore (WAL-safe). Dead YAML fallback + singleton cache deleted (-165 LOC net). 3 commits, no feature branch. 1036 tests. |
-| 3.4.1 | 2026-04-08 | Unified Runtime Management. Agent2 device-local agent (AD-3.18). Ollama lifecycle via Agent2 (start/stop/status/models). Unified ChatView (replaces segment switch). Messages passthrough with history sanitization. Runtime badge (IC-6). S0 auto-sync. 14 APs across 6 chats. 1040 tests. |
+| BL-046 Slice 0 Concept | 2026-04-22 | Persistence Infrastructure concept approved. Custom migration runner, per-store schema versioning, strict-verify-only bootstrap, adoption path for existing `registry.db`, removal of duplicate registry-checks in Router and M². Session A additive, Session B activation. |
+| BL-046 Charter | 2026-04-20 | Gepetto Data Architecture Rebuild charter approved (v0.6). 18 binding Key Requirements. Absorbs BL-032 and BL-025; partially absorbs BL-041. Persistence Gate §9 blocks DB changes until Slice 0 delivers. |
+| BL-044 | 2026-04-12 | Factsheets Update. All 9 component fact sheets created or updated: S1 v2.0.0, S2 v2.0.0, UI v3.0.0, S0 v1.0.0 (new), M² v1.0.0 (new), S5 v1.0.0 (new), Spark Agent v1.0.0 (new), Config v1.0.0 (new). |
 
 ### Blockers
 
@@ -423,6 +366,5 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Backlog
 
-**Document:** `Workspace/BacklogMaster.md` (v0.19.0, 19 items, 7 clusters)  
-**Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested (e.g., phase planning, backlog triage, WP selection).  
-**Summary:** 0 READY, 7 INSUFFICIENT, 12 IDEA. Triage: Cluster C (4 deleted), Cluster F (BL-003/038/043 deleted, BL-034 resolved removed).
+**Document:** `workspace/BacklogMaster.md` (v0.20.0, 18 items, 7 clusters)
+**Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested.

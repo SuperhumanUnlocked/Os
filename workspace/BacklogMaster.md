@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.19.0  
-**Date:** 2026-04-12  
+**Version:** v0.20.0  
+**Date:** 2026-04-20  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -121,7 +121,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-014 | CORDIS rebuild (dialectical knowledge base) | CORDIS | — | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
 | BL-029 | Domain restructuring: EC Router→M2, Spark Agent→EC? | CROSS | — | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
-| BL-041 | EC/Router rework: streaming, direct connect, discovery | EC | S2 | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
+| BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
+| BL-046 | Gepetto Data Architecture Rebuild | CROSS | — | REF | ARCH | XL | READY | 2026-04-20 |
 
 ### Cluster F — Infrastructure, Data & Services
 
@@ -130,14 +131,12 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-006 | Git Service (Phase 2.9.5) | EC | — | NEW | CROSS | L | INSUFFICIENT | 2025-xx-xx |
 | BL-016 | Spark Wave 3: 14 new profiles | SPARK | Agent | OPS | LOCAL | L | INSUFFICIENT | 2026-03-20 |
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
-| BL-032 | S0 LLM database expansion + Admin CLI + Sync | EC | S0 | FEAT | CROSS | M | INSUFFICIENT | 2026-04-17 |
 | BL-042 | ChatGPT as client via MCP or HTTP | EC | S1 | FEAT | CROSS | M | IDEA | 2026-03-24 |
 
 ### Cluster G — Research & Spikes
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-025 | Worker capability verification + max context check | CROSS | — | BUG | CROSS | M | INSUFFICIENT | 2026-04-17 |
 | BL-028 | Research: alternative tool access for local LLMs (beyond HTTP) | EC | S1 | RESEARCH | CROSS | M | IDEA | 2026-03-24 |
 
 ---
@@ -232,23 +231,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-025 — Worker capability verification + max context check
-
-**Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-04-17
-
-- **Symptom:** UI erlaubt Context-Slider-Werte die das Modell nicht unterstützt. Beim Starten von GPT-OSS-120B schickt der RuntimeManager `max_context=32768` an Agent2, obwohl die Agent Spec nur `[2048, 4096, 8192, 16384]` erlaubt. Agent2 lehnt ab → Startfehler in der UI.
-- **Root Cause:** Architektonischer Disconnect — zwei Quellen definieren erlaubte Werte: S0 (`max_seq_len`) und Agent Spec (`allowed_values`). Die UI liest den Slider-Default nicht aus der Agent Spec, sondern nutzt einen globalen oder vom vorherigen Profil übernommenen Wert.
-- **Betroffene Komponenten:** UI (Context-Slider), RuntimeManager (sendet Overrides), Agent2 (validiert), S0 (speichert max_seq_len aber nicht allowed_values).
-- **Kurzfristiger Workaround:** Slider manuell auf 16384 setzen vor dem Start von GPT-OSS-120B.
-- **Langfristiger Fix:** UI muss `allowed_values` pro Profil kennen (entweder aus Agent Spec oder aus S0). Slider-Range dynamisch anpassen beim Profilwechsel. Drei Optionen:
-  - (A) S0 um `allowed_context_values` Feld erweitern → UI liest aus S0
-  - (B) UI fragt Agent2 `/resolve` Preview ab → zeigt nur erlaubte Werte
-  - (C) Agent Specs werden beim S2-Start geladen und im RuntimeManager gecacht
-- **Verwandt mit:** BL-032 (S0 database expansion), Phase 4.1.3 (S0 Multi-Device)
-- **Why INSUFFICIENT:** Fix-Option noch nicht evaluiert. Braucht Konzeptentscheidung wo die `allowed_values` leben sollen.
-
----
-
 ### BL-026 — System prompt / bootstrap visible + editable in UI
 
 **Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-04-12
@@ -277,26 +259,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 ---
 
 
-### BL-032 — S0 LLM database expansion + Admin CLI + Sync
-
-**Type:** `FEAT` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-04-17
-
-- **Goal:** S0 als echte Single Source of Truth für Modell-Metadaten, mit vollständiger Admin CLI und Sync-Logik.
-- **Konkrete Defizite (aus Chat 4 Housekeeping gefunden):**
-  - **Admin CLI fehlt `update` und `delete`:** Kein CLI-Befehl zum Ändern bestehender Einträge. Container-Version-Updates, Model-Handle-Umbenennungen etc. erfordern direkte SQL-Manipulation. Braucht: `admin update-instance`, `admin update-model`, `admin delete-instance`.
-  - **Kein Sync zwischen Profil-Scripts und S0:** Profile-Scripts und S0 werden separat gepflegt. Container-Upgrade in Scripts erfordert manuelles S0-Update. Kein Mechanismus erkennt Drift.
-  - **UI zeigt inkonsistente Modellnamen:** Runtime-Starter liest aus S0, Chat-Fenster liest aus LLM-API-Response (`model`-Feld). Unterschiedliche Quellen → unterschiedliche Anzeige nach Handle-Änderung.
-  - **`allowed_values` nicht in S0:** Agent Specs definieren erlaubte Parameter-Bereiche, S0 kennt nur `max_seq_len` als Einzelwert. UI kann nicht gegen erlaubte Werte validieren (→ BL-025).
-  - **Model-Handle-Änderungen brechen FK:** `model_id` ist PK in `models` und FK in `runtime_instances`. Umbenennung (FP4→NVFP4) erfordert neuen Model-Eintrag + Instance-Umhängung statt einfachem Update.
-- **Mögliche Lösungsrichtungen:**
-  - Admin CLI erweitern (S, kurzfristig)
-  - `admin sync-profiles` Befehl der Scripts parsed und S0 abgleicht (M)
-  - S0 Schema erweitern: `allowed_context_values`, `container_type`, `fc_parser` (M, → BL-025)
-- **Verwandt mit:** BL-025 (max context check), Phase 4.1.3 (S0 Multi-Device)
-- **Why INSUFFICIENT:** Umfang unklar. Admin CLI Extension ist S, Sync-Logik ist M, Schema-Erweiterung ist M-L. Muss geschnitten werden.
-
----
-
 ### BL-036 — Multi-device setup (second device, laptop workflow)
 
 **Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24 | `PROTECTED`
@@ -323,13 +285,34 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-041 — EC/Router rework: streaming, direct connect, discovery
+### BL-041 — EC/Router streaming (reduced scope)
 
-**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24 | `PROTECTED`
+**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-04-20 | `PROTECTED`
 
-- **Topic:** Streaming (SSE/WebSocket), direct connect (UI→LLM bypass Router), auto-discovery.
-- **Motivation:** Current request/response requires full response before display. Streaming improves UX.
-- **Dependencies:** Related to BL-002, BL-029, BL-036.
+- **Topic:** Streaming (SSE/WebSocket) for long-running LLM responses.
+- **Motivation:** Current request/response requires full response before display. Streaming improves UX for reasoning-heavy models.
+- **Scope reduction (2026-04-20):** The original scope covered three topics — streaming, direct UI-to-EC connect, and service discovery. The latter two are now **absorbed by BL-046** (Public-Safe-Discovery via direct EC endpoints with curated DTOs). BL-041 retains only the streaming aspect, which is a transport-layer question independent of BL-046's data architecture work.
+- **Dependencies:** Related to BL-036.
+
+---
+
+### BL-046 — Gepetto Data Architecture Rebuild
+
+**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-20 | `PROTECTED`
+
+- **Governing Document:** `workspace/BL-046_Charter.md` (v0.6, approved)
+- **Genesis:** Emerged from Phase 4.1.1x Breakout BL-032. During BL-032 execution, structural weaknesses in the profile/client/persistence architecture became apparent. Rather than patching, a full architecture alignment was concepted and approved (see Charter evolution history).
+- **Scope:** Five implementation slices, plus Slice 0 (Persistence Infrastructure) as binding precondition. See Charter §11.
+  - Slice 0: Persistence infrastructure (migration runner, seed sources, bootstrap logic)
+  - Slice 1: MK Governance DB + Client migration
+  - Slice 2: EC Registry schema consolidation
+  - Slice 3: Generator infrastructure
+  - Slice 4: Consumer migration + Read-Directness + DTO layer
+  - Slice 5: Live DoD
+- **Absorbs:** BL-032 (S0 LLM database expansion), BL-025 (Worker capability verification + max context). BL-041 partially absorbed (discovery + direct connect, streaming remains).
+- **Key Invariants (KR-1 through KR-18):** Two physically separated stores (MK governance + EC registry). Unidirectional data flow (DB as master, scripts as derived artifacts). Tooling split (Governance Tooling vs. Registry Tooling). Public-Safe Discovery bypasses M² with curated DTOs. UI is normal EC service, not admin. Ollama is explicit special case. Persistence gate before DB changes.
+- **Validated against:** Target_Architecture.md v1.1
+- **Why READY:** Charter approved, key requirements binding, slice sequence defined. Slice 0 concept is the next deliverable.
 
 ---
 
