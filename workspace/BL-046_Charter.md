@@ -1,0 +1,466 @@
+# Architecture Charter — Profiles, Clients, Execution
+
+**Version:** v0.6
+**Date:** 2026-04-20
+**Scope:** Target architecture for profiles, clients, and the execution layer across devices.
+**Validated against:** `Target_Architecture.md` v1.1
+**Governance:** Charter for BL-046 (Gepetto Data Architecture Rebuild)
+
+---
+
+## 1. Key Requirements (Binding Criteria)
+
+These requirements are **normative and binding**. Every subsequent section of this Charter must respect them. Every future architecture decision, concept, and implementation is measured against these criteria.
+
+### Device and Agent
+
+| KR | Requirement |
+|---|---|
+| **KR-1** | Each device runs stably through exactly one Agent. |
+| **KR-2** | Each Agent executes only locally available profiles per runtime and handles exclusively start/stop operations and lifecycle discovery. Agents are not on the inference path. |
+
+### Ollama Special Treatment
+
+| KR | Requirement |
+|---|---|
+| **KR-3** | Ollama is treated as a standalone service with its own logic, separate from vLLM / TensorRT / SGLang. Ollama lifecycle runs via service start/stop (systemctl), not container scripts. Ollama is never a target of the M² `/execute` worker path. |
+
+### Profiles as Single Source of Truth
+
+| KR | Requirement |
+|---|---|
+| **KR-4** | Profiles are the single source of truth for all profile-related data (identity, capabilities, execution configuration, execution binding). |
+| **KR-5** | A newly available model first runs through spike tests. No productive profile is created before a successful spike. |
+| **KR-6** | The profile is created from the spike results. |
+| **KR-7** | The profile defines the model's capabilities: worker eligibility, function-calling parser, allowed context sizes, runtime assignment, warmup configuration, quirks. |
+
+### Registration and System-Wide Visibility
+
+| KR | Requirement |
+|---|---|
+| **KR-8** | Once a profile exists, it is registered in the central LLM database (`EC/registry.db`). |
+| **KR-9** | The entire Gepetto system accesses this database exclusively for profile information. No local profile duplicates in service code. |
+| **KR-10** | Only the respective Agent of a device uses the physical profile artifacts (scripts). The profiles themselves are registered in the system database and visible there to all services. |
+
+### Zero-Impact Addition
+
+| KR | Requirement |
+|---|---|
+| **KR-11** | Adding a new profile triggers no further system adaptations (no code change, no restart, no config migration). |
+| **KR-12** | A new client must be explicitly registered in the governance database before use (identity + ACL entries). |
+
+### Service-Layer Neutrality
+
+| KR | Requirement |
+|---|---|
+| **KR-13** | M², Router, UI, S5, and all other service-layer components read exclusively neutral variables from the two stores and from `runtime.json`. No hardcoded model, client, device, or script names. |
+
+### Governance Architecture
+
+| KR | Requirement |
+|---|---|
+| **KR-14** | The database is the master for all persistent profile data, including execution configuration. The shell script on the device is a derived artifact, generated from the DB. Data flow is strictly unidirectional: Tooling → DB → Generator → Script. |
+| **KR-15** | Governance data (clients, ACL) and service-state data (profiles, runtime) are held in physically separated stores: `MK/governance.db` (MK-owned) and `EC/registry.db` (S0-owned). One tooling writes only one store. |
+| **KR-16** | Public system metadata (profile catalog, runtime status, Ollama models, health) is served directly by EC services and bypasses M². All operations on user workspace data, all commands, and all policy-relevant queries go through M². Discovery endpoints return curated DTOs, never raw store rows. |
+| **KR-17** | The UI (S3) is a normal EC service without privileged rights by virtue of being a frontend. Admin rights attach to the authenticated client, not the interface. Admin acts run through domain-specific local tooling (Governance Tooling or Registry Tooling), never via UI frontend or M². |
+
+### Persistence
+
+| KR | Requirement |
+|---|---|
+| **KR-18** | Persistent databases fall into two categories: **System databases** (system-critical, reconstructible from versioned sources) and **Knowledge databases** (continuously growing, not deterministically reconstructible). Both categories are treated differently. A system database without a secured rebuild path is a latent operational hazard. |
+
+---
+
+## 2. Layer Separation (Core Principle)
+
+*Fulfills: KR-4, KR-9, KR-14, KR-15*
+
+| Layer | Responsibility | Physical location | Master of |
+|---|---|---|---|
+| **Logical** | All persistent truths of the system | Two stores: **`MK/governance.db`** (Tier-1) and **`EC/registry.db`** (Tier-2) | MK: Clients, ACL, Policy. EC: Profile identity, capabilities, execution config, execution binding. |
+| **Physical** | Execution + transient runtime state | Device-local (generated scripts + containers + Agent) | **Nothing persistent** — scripts are generated artifacts; container runtime state is ephemeral |
+| **Service** | Request routing, governance enforcement, composition | M², Router, UI, S5 | Nothing persistent — only flow/policy execution |
+
+**Central Invariant:** Two persistent master stores, physically separated by governance ownership. Each store has **exactly one dedicated tooling** as writer:
+
+- **`MK/governance.db`** — Writer: **Governance Tooling**. HTTP reader: only M².
+- **`EC/registry.db`** — Writer: **Registry Tooling** (Assessment Center is a variant). Readers: all EC services + UI discovery (§4.1).
+
+**Rule:** Nothing in the "Master of" column may be hardcoded in service code.
+
+**Rule:** No tooling writes cross-domain. M² is the single dual-reader (via HTTP) and writes neither store.
+
+**Invariant "Operator Tooling outside EC Service Mesh":** Governance Tooling and Registry Tooling are **local operator functions** (CLI, in Phase 1 Marionette: the operator at the Windows host). They are **not EC HTTP routes** and **establish no precedent** for other forms of direct access to foreign-domain stores:
+
+- EC services must **never read `MK/governance.db` directly** — neither via HTTP nor via shared library imports. Only M² reads MK via HTTP.
+- The existence of local Governance Tooling **does not justify** exposing governance functionality later as an HTTP service to which other EC services bind. Such evolution, if ever desired, requires a separate Charter revision.
+- Local tooling is operator-to-DB, not service-to-service. The boundary remains intact.
+
+---
+
+## 3. Entities
+
+### 3.1 Device + Agent
+
+*Fulfills: KR-1, KR-2, KR-10*
+
+A Device is a physical or logical compute node. Exactly **one Agent per device**. Exactly **one script directory per device** (populated by generator output).
+
+Agent responsibilities: script execution (with path validation), container inspection, service lifecycle (Ollama/systemctl). **Not on the inference path** (TA §3a). Not a data owner — the Agent knows scripts only as names, services only as lifecycle targets, has no knowledge of models/clients/capabilities.
+
+### 3.2 Profile (Heavy)
+
+*Fulfills: KR-4, KR-7, KR-14*
+
+A Profile is an **atomic unit** of `(Model × Runtime × Device × Config-Variant)`. Runtime is one of: `vllm`, `trt`, `sglang`. **Ollama is explicitly not a profile** (see §7).
+
+A Profile exists primarily as a **row in `profiles`** (part of **EC/registry.db**, owned by S0 Service Registry). The row contains:
+
+- **Identity:** `profile_alias`, `model_handle`, `model_alias`, `device_id`, `runtime`
+- **Assessment Capabilities:** `worker_capable`, `fc_parser`, `context_allowed`, `quirks`
+- **Execution Config:** `container_image`, `port`, `cli_flags`, additional docker-run args
+- **Execution Binding:** `start_script` (filename of the generated script)
+- **Warmup Config:** `warmup_prompt`, `warmup_max_tokens`, `warmup_timeout_sec`
+- **Provenance:** `created_via` ∈ {`assessment`, `admin_bootstrap`, `admin_hotfix`, `migration`}, `created_by`, `created_at`
+
+The shell script on the device is a **derived artifact**, generated from the DB row. Hand edits are overwritten at regeneration.
+
+### 3.3 Client
+
+*Fulfills: KR-12, KR-17*
+
+A logical consumer of the system. Examples: `spark_llm`, `claude_desktop`, external integrations, `workbench_user` (human user at the Workbench UI), `policy_admin_cli` (separate governance operator), Assessment Service client.
+
+A Client lives as a **row in `clients`** in **MK/governance.db** (Tier-1, MK-owned). ACL mappings reside in `client_profile_acl`.
+
+The `clients` row contains at minimum:
+
+- `client_id` (primary key)
+- `display_name`
+- `ollama_authorized: bool`
+- `worker_authorized: bool`
+- `governance_authorized: bool` — may invoke Governance Tooling
+- `registry_authorized: bool` — may invoke Registry Tooling
+
+**Tooling Flag Semantics:** The flags `governance_authorized` and `registry_authorized` define **exclusively** whether a client may invoke local tooling of the respective domain. They **do not transfer ownership** over the respective store. That both flags reside in `MK/governance.db` is consistent with TA §6 (Identity + system permissions are MK's domain) — MK does not manage the registry itself, only the permission to execute Registry Tooling.
+
+**Design Intent of the two tooling flags:** Disjoint roles can be represented. Examples:
+- Operator client with full ops rights: both `true`
+- Future Assessment Service client: only `registry_authorized = true` (writes profiles, no policy)
+- Future Policy Admin client: only `governance_authorized = true` (ACL changes, no profile access)
+- Regular application clients (`spark_llm`, etc.): both `false`
+
+**Ownership:** Governance Tooling is the sole writer of `MK/governance.db`. M² reads only via HTTP.
+
+### 3.4 Assessment Center (Variant of Registry Tooling)
+
+*Fulfills: KR-5, KR-6*
+
+Assessment Center is **a variant of Registry Tooling** with additional spike capabilities: it runs spike tests against newly available LLMs and writes the results as `profiles` rows with `created_via = "assessment"` in `EC/registry.db`.
+
+Architecturally, the same write invariants apply as for Registry Tooling: writes exclusively to `EC/registry.db`, never to `MK/governance.db`. The service client under which Assessment Center runs has `registry_authorized = true`, `governance_authorized = false`.
+
+**Domain placement is NOT part of this Charter.** The current implementation resides under `Gepetto/Epoptis/assessment/` (per `master.md` §3), which may create tension with TA §8 Prohibition #3. Resolution is a separate WP. Through the tooling split, the tension is architecturally milder (Assessment ≈ Registry Tooling variant, not Epoptis intervention).
+
+---
+
+## 4. Source of Truth per Data Category
+
+*Fulfills: KR-4, KR-9, KR-14, KR-15*
+
+| Data Category | Master | Physical Store | Derived/Cached | Writer | Reader |
+|---|---|---|---|---|---|
+| Model Identity (`model_handle`, `model_alias`, `display_name`) | DB | **EC/registry.db** | — | Registry Tooling, Assessment Center | All services (via Discovery §4.1) |
+| Assessment Capabilities (`worker_capable`, `fc_parser`, `context_allowed`, `quirks`) | DB | **EC/registry.db** | — | Registry Tooling, Assessment Center (provenance-marked) | M², Router, UI (via Discovery §4.1) |
+| **Execution Config** (`container_image`, `port`, `cli_flags`) | DB | **EC/registry.db** | Script (generated) | Registry Tooling, Assessment Center | Generator; Router (UI display) |
+| **Execution Binding** (`start_script` filename) | DB | **EC/registry.db** | Script filename on device | Generator | Router, Agent (indirectly) |
+| Runtime State (`endpoint`, `runtime_status`) | Agent (live) | — (ephemeral) | EC/registry.db cache (fire-and-forget) | Router (write-back), Agent | M², UI (via Discovery §4.1) |
+| **Client Identity** + **ACL** + `governance_authorized` + `registry_authorized` | DB | **MK/governance.db** | — | Governance Tooling (operator) | **Only M² via HTTP. Governance Tooling locally for admin acts.** |
+| Ollama Models | Ollama service (live) | — | — | External via `ollama pull` | UI (via Agent shortcut, §4.1) |
+
+**Invariant "Unidirectional Data Flow" (KR-14):**
+```
+Registry Tooling / Assessment Center → EC/registry.db → Generator → Script (Device) → Agent → Container
+Governance Tooling (Operator)        → MK/governance.db
+```
+
+Scripts are not synchronized back. Any drift source is architecturally excluded.
+
+---
+
+## 5. Core Processes and Request Flow Invariants
+
+### 5.1 Public-Safe Discovery: System Metadata bypasses M²
+
+*Fulfills: KR-16*
+
+System metadata reads bypass M² and go directly to the respective EC service, **provided** they meet all six Public-Safe Gate Criteria:
+
+1. Return system inventory data (existing profiles, models, services, runtime state), not user content
+2. Are read-only and side-effect free
+3. Return identical answers for all requesting clients (not client-filtered)
+4. Contain no secrets, internal flags, sensitive paths, or template details
+5. No policy decision is part of the response
+6. Return exclusively curated read models (DTOs), never raw store rows
+
+**Criterion 6 in detail (Leak Prevention by Design):**
+
+Direct discovery endpoints return explicitly declared **public catalog DTOs**, not the dataclasses used internally. A dedicated **projection layer** separates internal schema from public view. New fields on the internal schema never appear automatically in the public endpoint. Leaks become deliberate acts, not schema-evolution side effects.
+
+**Everything else goes through M² — in particular:**
+
+- Any operation on **user workspace data** (file read, file write, directory listing), **regardless of HTTP method**
+- Any operation that Worker or UI performs **in the name of a user**
+- Any **client-specifically filtered** query
+- Any **action** (`/execute`, `/runtime/load`)
+- Any query that reflects **ACL decisions** in the response
+- Any query on **governance data** (client list, ACL entries)
+
+**Public Catalog Invariant:** Gepetto deliberately accepts that discovery reads return the **unfiltered system catalog**. Policy enforcement applies at actions, not at catalog visibility. Strict-need-to-know is not in scope.
+
+**Concrete Classification (with Read Model):**
+
+| Endpoint / Operation | Type | Via M²? | Read Model (DTO) |
+|---|---|---|---|
+| `GET /api/profiles` (profile catalog) | System metadata | No | `ProfileCatalogEntry` |
+| `GET /runtime/status` (heavy slot state) | System metadata | No | `RuntimeStatusView` |
+| `GET /runtime/ollama/models` | System metadata | No | `OllamaModelEntry` |
+| `GET /health` (per service) | System metadata | No | `HealthView` |
+| `GET /api/devices` (device inventory) | System metadata | No | `DeviceCatalogEntry` |
+| File read/write via Worker or UI | **User workspace action** | **Yes** | — |
+| Directory listing on user paths | **User workspace action** | **Yes** | — |
+| `POST /execute` (chat/worker) | Command | Yes | — |
+| `POST /runtime/load` | Command | Yes | — |
+| Client-specific session reads | ACL-relevant | Yes | — |
+| Queries on client list or ACL entries | MK policy | Yes | — |
+
+**Core rule:** The separation is **not GET vs. POST, but system metadata vs. everything else.** Public endpoints speak DTO language, never store language.
+
+### 5.2 UI Role and Tooling Delegation
+
+*Fulfills: KR-17*
+
+The UI (S3) is a normal EC service with no privileged rights by virtue of being a frontend. Rights derive from the `client_id` of the UI user.
+
+| UI Action | Path |
+|---|---|
+| Chat with LLM, trigger worker task | UI frontend → Caddy → M² → EC service |
+| Public-safe discovery | UI frontend → Caddy → EC service directly (§5.1) |
+| File access via chat/worker | UI frontend → Caddy → M² → S5 → S1 |
+| **Governance act** (create client, change ACL) | **Governance Tooling** local (CLI). NOT via UI frontend, NOT via M². |
+| **Registry act** (bootstrap profile, capability hotfix) | **Registry Tooling** local (CLI). NOT via UI frontend, NOT via M². |
+
+**Tooling Execution:** Both toolings run **locally on Windows** as CLI, access their respective DB directly, and use **no HTTP** (no M² routing). Legitimate because Governance Tooling in Phase 1 IS MK, and Registry Tooling IS S0 ops — no regulating layer above. See Invariant "Operator Tooling outside EC Service Mesh" in §2: local tooling's existence establishes no precedent for later HTTP exposition.
+
+**Flag Enforcement:** Minimal `if` check in the tooling CLI:
+```
+if not client.governance_authorized: raise PermissionError(...)
+```
+No policy decision engine, no token infrastructure.
+
+**Core rule:** **The UI is not admin. Admin rights attach to the client. Admin acts run through domain-specific tooling** (Governance or Registry).
+
+### 5.3 New Model Onboarding: Spike → EC-DB → Generator → Script
+
+*Fulfills: KR-5, KR-6, KR-7, KR-8, KR-11*
+
+**Normal path (via Assessment Center):**
+```
+1. Admin / Assessment Center: ollama/hf-pull model onto device
+2. Assessment Center: run spike tests
+3. Spike results → INSERT `profiles` row in EC/registry.db
+   (Provenance = "assessment", via Registry Tooling library)
+4. Trigger: profile row creation → Generator
+5. Generator deploys script to device
+6. Profile is productive — no code change, no restart required (KR-11)
+
+No write access to MK/governance.db in this flow.
+```
+
+**Admin paths (all via Registry Tooling, explicitly allowed):**
+- **Bootstrap** (`created_via = "admin_bootstrap"`): initial setup
+- **Migration** (`created_via = "migration"`): adoption of existing scripts
+- **Hotfix** (`created_via = "admin_hotfix"`): capability correction without re-spike
+
+### 5.4 Client Onboarding (via Governance Tooling)
+
+*Fulfills: KR-12*
+
+```
+1. Governance Tooling (operator client with governance_authorized=true):
+   INSERT clients in MK/governance.db
+2. Governance Tooling: INSERT client_profile_acl
+3. No code change, no restart — M² reads live from MK/governance.db
+```
+
+No write access to EC/registry.db in this flow.
+
+### 5.5 Request Routing (Heavy Action)
+
+```
+Client → M² (/execute, header X-Client-Id)
+  │
+  ├─→ MKStore.check_acl(client_id, profile_alias)      [reads MK/governance.db]
+  │     ↓ allow / deny
+  ├─→ RegistryStore.get_profile(profile_alias)         [reads EC/registry.db]
+  │     ↓ profile.endpoint, capabilities, runtime
+  └─→ M² routes: S5 (if capabilities.tools + client.worker_authorized)
+                 OR S2 (chat path)
+```
+
+M² is the only component with read access to both stores via HTTP.
+
+### 5.6 Request Routing (Ollama Shortcut)
+
+```
+Client → M² (/execute)
+  ├─→ MKStore.check_ollama_authorized(client_id)
+  └─→ M² forwards directly to Agent Ollama proxy
+```
+
+### 5.7 Discovery Request
+
+```
+UI / Client → Caddy → EC service → DTO-serialized catalog view
+       (no M², no raw store row leak)
+```
+
+---
+
+## 6. Zero-Impact Addition Rule
+
+*Fulfills: KR-11, KR-12*
+
+The system must allow these operations **without code changes**:
+
+| Operation | Store | Via Tooling |
+|---|---|---|
+| New profile | EC/registry.db | Assessment Center (Registry Tooling variant) |
+| Admin correction of profile | EC/registry.db | Registry Tooling |
+| Deactivate profile | EC/registry.db | Registry Tooling |
+| New client | MK/governance.db | Governance Tooling |
+| Change client flag | MK/governance.db | Governance Tooling |
+| Elevate client to operator | MK/governance.db | Governance Tooling |
+| Change ACL | MK/governance.db | Governance Tooling |
+| New Ollama model | — | Admin at device (`ollama pull`) |
+
+**Not** zero-impact:
+
+| Operation | Reason |
+|---|---|
+| New runtime type (e.g., SGLang productive) | Runtime strategy handler + generator template |
+| New device type behavior | Agent-side implementation + schema entry |
+| New governance aspect (e.g., rate limits) | MK schema + M² enforcement |
+| New public-safe discovery endpoint | New DTO + projection code (deliberately effortful, leak prevention) |
+| Graphical admin interface | New service |
+
+---
+
+## 7. Neutrality Rule (Service Layer)
+
+*Fulfills: KR-13*
+
+Code in M², Router, UI, S5 **must not know**:
+
+- Concrete model names — comes from EC/registry.db
+- Concrete client names — comes from MK/governance.db and request header
+- Concrete device hostnames or IPs — comes from `runtime.json` + EC/registry.db
+- Concrete script names — comes from EC/registry.db
+- Concrete container images or port numbers — comes from EC/registry.db
+- Concrete governance or registry operator identities — comes from client flags
+
+**May** know (because typed, not name-based):
+
+- Runtime types (`vllm`, `trt`, `sglang`, `ollama`) as enum
+- HTTP endpoint schemas
+- Strategy pattern dispatch per `runtime`
+- Public-safe gate criteria as code rule
+- DTO definitions for public-safe endpoints (explicit, versioned)
+
+---
+
+## 8. Ollama Special Rules
+
+*Fulfills: KR-3*
+
+1. Ollama models do **not** appear in the `profiles` table and are **not** assessed via spike tests (Ollama manages model availability itself).
+2. Ollama access is governed at **client level** (`client.ollama_authorized`) in MK/governance.db. Not per model.
+3. Ollama model discovery occurs **live** via Agent shortcut (`/runtime/ollama/models`) — directly, without M² (§5.1), via `OllamaModelEntry` DTO.
+4. Ollama execute requests go **with ACL check** through M² → Agent (no profile_alias resolution needed).
+5. **Ollama is never a target of the M² `/execute` worker path** (no tools, no file access, no MK governance bundle). S5-internal Ollama usage (e.g., intent scoring for RAG) remains permitted (TA §11).
+6. Ollama lifecycle (`start/stop`) is an Agent service call (`systemctl`), not a container script.
+
+**UX consequence:** New Ollama model = `ollama pull xyz` on device → immediately available in UI. No DB work, no profile creation.
+
+**Long-term consequence (explicit):** Ollama permanently shares no unified audit reporting with Heavy profiles and supports no per-model ACL. Re-integration is possible but not planned.
+
+---
+
+## 9. Persistence Gate
+
+*Fulfills: KR-18*
+
+**Binding before Slice 1 and Slice 2:** Before this Charter's changes to `EC/registry.db` or the creation of `MK/governance.db` are implemented, a **persistence concept** must be in place that specifies for system databases:
+
+- Where the canonical seed/migration source lives in Git
+- How bootstrap and recovery technically function
+- How the start process verifies that the DB is on the expected schema
+
+Rationale: The DB mismatch incident (v1 code against v2 DB file) during the rollback showed that system databases without a secured rebuild path are a latent operational hazard. A new database (`MK/governance.db`) or schema change to an existing one must not be made without this gate being passed.
+
+This gate applies exclusively to system databases (KR-18). Knowledge databases follow their own lifecycle rules, to be specified in a separate WP.
+
+---
+
+## 10. Non-Goals
+
+- No implementation plan, no AP structure
+- No backward-compatibility strategy (migration from current state in separate WP)
+- No UI specification (follows §5.1 / §5.2)
+- No Agent protocol redesign
+- No Assessment Center domain placement (§3.4)
+- No generator template syntax
+- No store schema DDL (only ownership + rough fields)
+- No graphical admin interface
+- No strict-need-to-know ACL filtering
+- No DTO definitions (implementation detail per endpoint)
+- No knowledge-database lifecycle specification (separate WP, see §9)
+
+---
+
+## 11. Implementation Slices (non-normative)
+
+**Proposed slice sequence:**
+
+0. **Slice 0 — Persistence Infrastructure (binding before Slice 1):** Implement system database categorization. Migration runner, seed source directory, bootstrap logic. Blocks Slice 1 and Slice 2.
+1. **Slice 1 — MK Governance DB + Client Migration:** New `MK/governance.db` with schema `clients` (including `governance_authorized` + `registry_authorized`) + `client_profile_acl`. Migrate data from YAML. New `MKStore` library for M². **Flag enforcement stays a minimal `if` check, no policy-engine expansion.**
+2. **Slice 2 — EC Registry Schema Consolidation:** `profiles` gets `container_image`, `port`, `cli_flags`, `start_script`, provenance fields. Ollama rows out. Migrate the existing scripts with `created_via = "migration"`. **Registry Tooling** as CLI library separate from Governance Tooling.
+3. **Slice 3 — Generator Infrastructure:** DB → Script Generator. Decide and implement deployment mechanism. Assessment Center becomes a Registry Tooling variant.
+4. **Slice 4 — Consumer Migration + Read Directness + DTO Layer:** Router + UI onto new field structure. UI discovery calls directly to EC services. **Public catalog DTOs explicitly defined and versioned.**
+5. **Slice 5 — Live DoD:** Full-stack smokes + audit verification.
+
+**Parallel breakouts:**
+- Assessment Center domain placement (separate WP)
+- Graphical admin interface (if ever desired)
+
+---
+
+## 12. Target-Architecture Compliance
+
+Validated against `Target_Architecture.md` v1.1, §16 Quality Gate.
+
+**Critical invariants preserved:**
+- TA §8 Prohibition #1 (M² does not define policy): Governance Tooling writes, M² reads only.
+- TA §8 Prohibition #2 (MK does not route): M² routes, MK defines.
+- TA §11 Forbidden: EC services never call MK directly — only M² reads MK via HTTP, Governance Tooling is local CLI.
+- TA §5 store ownership: MK store next to MK Synthesis Ledger; EC store as S0 Service Registry state.
+- TA §6 governance types: Clients + ACL = System (MK-defined, M²-enforced); profiles = Operational (S0-owned).
+
+**Open tension to resolve in separate WPs:**
+- Assessment Center's domain placement (currently under `Epoptis/`, see §3.4) vs. TA §8 Prohibition #3. Mitigated but not resolved by the tooling split.
+- MK governance DB's relationship to MK Synthesis Ledger (TA §5). Charter takes no prejudicial position.
+
+---
+
+**Evolution:** v0.1 (initial draft) → v0.2 (DB-as-master) → v0.3 (two stores, TA compliance) → v0.4 (read/write split, UI role) → v0.4.1 (tooling split, curated DTOs) → v0.5 (key requirements consolidation, language hardening) → v0.6 (English, persistence gate, trimmed process ballast)
