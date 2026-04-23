@@ -64,8 +64,8 @@ class TestLoadProfiles:
 
     def test_qwen3_8b_fp4_fields(self):
         profiles = load_execution_profiles(BUNDLED_YAML)
-        p = profiles["nvidia/Qwen3-8B-FP4"]
-        assert p.model_id == "nvidia/Qwen3-8B-FP4"
+        p = profiles["nvidia/Qwen3-8B-NVFP4"]
+        assert p.model_id == "nvidia/Qwen3-8B-NVFP4"
         assert p.parser == "hermes"
         assert p.fc_capability == "native"
         assert isinstance(p.vllm_flags, list)
@@ -76,7 +76,7 @@ class TestLoadProfiles:
 
     def test_quirks_populated(self):
         profiles = load_execution_profiles(BUNDLED_YAML)
-        p = profiles["nvidia/Qwen3-8B-FP4"]
+        p = profiles["nvidia/Qwen3-8B-NVFP4"]
         assert isinstance(p.quirks, list)
         assert len(p.quirks) > 0
         assert any("think_block" in q for q in p.quirks)
@@ -120,12 +120,12 @@ class TestMissingProfile:
 
     def test_get_valid_profile(self):
         profiles = load_execution_profiles(BUNDLED_YAML)
-        p = get_execution_profile("nvidia/Qwen3-8B-FP4", profiles)
-        assert p.model_id == "nvidia/Qwen3-8B-FP4"
+        p = get_execution_profile("nvidia/Qwen3-8B-NVFP4", profiles)
+        assert p.model_id == "nvidia/Qwen3-8B-NVFP4"
 
     def test_get_without_preloaded(self):
         """get_execution_profile loads from default YAML if no dict given."""
-        p = get_execution_profile("nvidia/Qwen3-8B-FP4")
+        p = get_execution_profile("nvidia/Qwen3-8B-NVFP4")
         assert p.parser == "hermes"
 
 
@@ -179,6 +179,6 @@ class TestFrozen:
 
     def test_immutable(self):
         profiles = load_execution_profiles(BUNDLED_YAML)
-        p = profiles["nvidia/Qwen3-8B-FP4"]
+        p = profiles["nvidia/Qwen3-8B-NVFP4"]
         with pytest.raises(AttributeError):
             p.parser = "modified"

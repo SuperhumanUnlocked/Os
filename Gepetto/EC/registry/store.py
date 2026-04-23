@@ -43,9 +43,6 @@ from Gepetto.EC.registry.models import InstanceWithModel, Model, RuntimeInstance
 _DEFAULT_DB_DIR = Path(__file__).parent / "data"
 _DEFAULT_DB_PATH = _DEFAULT_DB_DIR / "registry.db"
 
-# Schema version for future migrations
-SCHEMA_VERSION = 1
-
 # Valid status values and transitions
 VALID_STATUSES = {"idle", "running", "loading", "error"}
 VALID_TRANSITIONS = {
@@ -57,88 +54,6 @@ VALID_TRANSITIONS = {
 
 # Runtimes excluded from exclusive slot constraint
 ALWAYS_ON_RUNTIMES = {"ollama"}
-
-_SCHEMA_SQL = """\
--- ============================================================
--- Table 1: MODELS — Identity + Sedcard (1 row per model)
--- ============================================================
-CREATE TABLE IF NOT EXISTS models (
-    model_id            TEXT PRIMARY KEY,
-    display_name        TEXT NOT NULL,
-    model_family        TEXT,
-    parameter_count     TEXT,
-    quantization        TEXT,
-
-    -- Sedcard (populated later by E³, Epoptis, manual)
-    training_language   TEXT,
-    strengths           TEXT,
-    response_time_avg   REAL,
-    work_quality        REAL,
-    reasoning_depth     TEXT,
-    notes               TEXT,
-
-    registered_at       TEXT NOT NULL
-);
-
--- ============================================================
--- Table 2: RUNTIME_INSTANCES — Deployment + State + Agent Spec
--- ============================================================
-CREATE TABLE IF NOT EXISTS runtime_instances (
-    runtime_profile_id  TEXT PRIMARY KEY,
-    model_id            TEXT NOT NULL
-                        REFERENCES models(model_id),
-
-    -- Runtime identification
-    runtime             TEXT NOT NULL,
-    device              TEXT NOT NULL,
-    container_image     TEXT,
-    container_name      TEXT,
-    runtime_version     TEXT,
-
-    -- Network
-    endpoint            TEXT,
-    health_url          TEXT,
-    port                INTEGER,
-
-    -- Lifecycle scripts
-    start_script        TEXT,
-    stop_script         TEXT,
-
-    -- Capabilities
-    max_seq_len         INTEGER,
-    capabilities        TEXT DEFAULT '{}',
-
-    -- Warmup config
-    warmup_prompt       TEXT DEFAULT 'Hi',
-    warmup_max_tokens   INTEGER DEFAULT 8,
-    warmup_timeout_sec  INTEGER DEFAULT 30,
-
-    -- Agent Spec data (C3 resolver config, NULL for non-Agent-managed)
-    agent_spec          TEXT,
-
-    -- Runtime state (mutable, updated by S2)
-    runtime_status      TEXT DEFAULT 'idle',
-    last_updated        TEXT NOT NULL,
-
-    registered_at       TEXT NOT NULL
-);
-
--- ============================================================
--- Indices
--- ============================================================
-CREATE INDEX IF NOT EXISTS idx_ri_model_id ON runtime_instances(model_id);
-CREATE INDEX IF NOT EXISTS idx_ri_device ON runtime_instances(device);
-CREATE INDEX IF NOT EXISTS idx_ri_runtime ON runtime_instances(runtime);
-
--- ============================================================
--- Schema metadata
--- ============================================================
-CREATE TABLE IF NOT EXISTS _schema_meta (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-INSERT OR IGNORE INTO _schema_meta (key, value) VALUES ('schema_version', '1');
-"""
 
 # Column lists for dataclass construction
 _MODEL_COLUMNS = [
@@ -281,7 +196,6 @@ class RegistryStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
-        self._conn.executescript(_SCHEMA_SQL)
 
     # ------------------------------------------------------------------
     # Properties
@@ -322,13 +236,6 @@ class RegistryStore:
             (name,),
         )
         return cur.fetchone() is not None
-
-    def get_schema_version(self) -> int:
-        cur = self._conn.execute(
-            "SELECT value FROM _schema_meta WHERE key='schema_version'"
-        )
-        row = cur.fetchone()
-        return int(row["value"]) if row else 0
 
     def is_wal_mode(self) -> bool:
         cur = self._conn.execute("PRAGMA journal_mode")

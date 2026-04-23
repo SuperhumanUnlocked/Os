@@ -43,6 +43,7 @@ from Gepetto.EC.registry.spec_generator import (
     verify_specs,
 )
 from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.tests._helpers import apply_registry_migrations
 
 
 # =====================================================================
@@ -56,6 +57,7 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def store(db_path):
+    apply_registry_migrations(db_path)
     s = RegistryStore(db_path)
     yield s
     s.close()

@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.50.0
-**Date:** 2026-04-22
+**Version:** v1.51.0
+**Date:** 2026-04-23
 **Maintainer:** Mirko Kubin
 
 ---
@@ -199,7 +199,7 @@ curl http://127.0.0.1:8080/access/health     # Via Caddy (e2e)
 
 ```powershell
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 -v --basetemp=C:\Temp\pytest-gepetto
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests -v --basetemp=C:\Temp\pytest-gepetto
 ```
 
 ### Golden Path: Deploy to Spark
@@ -340,23 +340,23 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-046 Slice 0 Concept approved and persisted as `workspace/BL-046_Slice0_Concept.md` (v0.4). Three Triangle Review rounds with substantive revisions each round.
+**Last Completed:** BL-046 Slice 0 — Persistence Infrastructure delivered. Custom `Gepetto.persistence` module (runner, adopt, bootstrap, seed), live `registry.db` adopted at schema v=2, `RegistryStore.__init__` no longer auto-creates schema, PS1 preflight rewired to `python -m Gepetto.persistence status`, obsolete `EC/registry/bootstrap.py` deleted.
 
-**Next:** BL-046 Slice 0 execution — Session A (APs 1–9, additive, no production-path risk).
+**Next:** BL-046 Slice 1 — MK Governance DB + Client Migration.
 
-**Active WP:** `workspace/BL-046_Slice0_Concept.md` (v0.4, APPROVED) — Persistence Infrastructure. Parent Charter: `workspace/BL-046_Charter.md` (v0.6).
+**Active WP:** —
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Main 1036 passed. Spark 16 passed.
+**Test Baseline:** Main 1186 passed. Spark 16 passed.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-046 Slice 0 | 2026-04-23 | Persistence Infrastructure delivered. New `Gepetto.persistence` module (runner + adopt + bootstrap + seed). Live `registry.db` adopted at schema v=2. `RegistryStore.__init__` no longer auto-creates schema; test fixtures prepare DBs via `MigrationRunner`. PS1 preflight uses `python -m Gepetto.persistence status`. Duplicate registry-checks removed from Router/M². Obsolete `EC/registry/bootstrap.py` deleted. |
 | BL-046 Slice 0 Concept | 2026-04-22 | Persistence Infrastructure concept approved. Custom migration runner, per-store schema versioning, strict-verify-only bootstrap, adoption path for existing `registry.db`, removal of duplicate registry-checks in Router and M². Session A additive, Session B activation. |
 | BL-046 Charter | 2026-04-20 | Gepetto Data Architecture Rebuild charter approved (v0.6). 18 binding Key Requirements. Absorbs BL-032 and BL-025; partially absorbs BL-041. Persistence Gate §9 blocks DB changes until Slice 0 delivers. |
-| BL-044 | 2026-04-12 | Factsheets Update. All 9 component fact sheets created or updated: S1 v2.0.0, S2 v2.0.0, UI v3.0.0, S0 v1.0.0 (new), M² v1.0.0 (new), S5 v1.0.0 (new), Spark Agent v1.0.0 (new), Config v1.0.0 (new). |
 
 ### Blockers
 

@@ -140,18 +140,11 @@ async def lifespan(app: FastAPI):
     registry_store = None
     runtimes_config = None
 
-    # AP-7: Registry DB is mandatory (fail-fast, no YAML fallback)
-    from Gepetto.EC.registry.store import RegistryStore, _DEFAULT_DB_PATH
-
-    if not _DEFAULT_DB_PATH.exists():
-        logger.error(
-            "FATAL: Registry DB not found at %s. "
-            "Run: python -m Gepetto.EC.registry.migrate "
-            "--runtimes Gepetto/EC/router/config/runtimes.yaml.legacy "
-            "--specs D:\\Lab\\Spark\\agent\\specs\\",
-            _DEFAULT_DB_PATH,
-        )
-        raise RuntimeError(f"Registry DB not found: {_DEFAULT_DB_PATH}")
+    # Registry DB existence is preflight-checked by Start_Gepetto_Workbench.ps1
+    # via `python -m Gepetto.persistence status` (BL-046 Slice 0). Router does
+    # not duplicate the check — if the DB is missing at runtime, RegistryStore()
+    # below will fail with a clear exception.
+    from Gepetto.EC.registry.store import RegistryStore
 
     try:
         registry_store = RegistryStore()

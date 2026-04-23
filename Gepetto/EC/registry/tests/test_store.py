@@ -42,6 +42,7 @@ from Gepetto.EC.registry.store import (
     VALID_TRANSITIONS,
     RegistryStore,
 )
+from Gepetto.EC.registry.tests._helpers import apply_registry_migrations
 
 # =====================================================================
 # Fixtures
@@ -55,7 +56,8 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def store(db_path):
-    """Return a fresh RegistryStore."""
+    """Return a RegistryStore on a migration-prepared DB."""
+    apply_registry_migrations(db_path)
     s = RegistryStore(db_path)
     yield s
     s.close()
@@ -125,9 +127,6 @@ class TestSchemaInit:
     def test_runtime_instances_table_exists(self, store):
         assert store.table_exists("runtime_instances")
 
-    def test_schema_meta_table_exists(self, store):
-        assert store.table_exists("_schema_meta")
-
     def test_index_model_id(self, store):
         assert store.index_exists("idx_ri_model_id")
 
@@ -140,9 +139,6 @@ class TestSchemaInit:
     def test_wal_mode(self, store):
         assert store.is_wal_mode()
 
-    def test_schema_version(self, store):
-        assert store.get_schema_version() == 1
-
     def test_empty_on_init(self, store):
         assert store.count_models() == 0
         assert store.count_instances() == 0
@@ -152,13 +148,6 @@ class TestSchemaInit:
         s = RegistryStore(deep)
         assert deep.exists()
         s.close()
-
-    def test_idempotent_schema_creation(self, db_path):
-        s1 = RegistryStore(db_path)
-        s1.close()
-        s2 = RegistryStore(db_path)
-        assert s2.get_schema_version() == 1
-        s2.close()
 
 
 # =====================================================================
@@ -1029,6 +1018,7 @@ class TestEdgeCases:
         assert "日本語" in got.notes
 
     def test_store_close_and_reopen(self, db_path, ts):
+        apply_registry_migrations(db_path)
         s1 = RegistryStore(db_path)
         s1.add_model(_make_model(ts=ts))
         s1.close()
@@ -1043,6 +1033,7 @@ class TestEdgeCases:
 
 class TestConcurrency:
     def test_two_readers(self, db_path, ts):
+        apply_registry_migrations(db_path)
         s1 = RegistryStore(db_path)
         s1.add_model(_make_model(ts=ts))
         s2 = RegistryStore(db_path)
@@ -1051,6 +1042,7 @@ class TestConcurrency:
         s2.close()
 
     def test_reader_writer(self, db_path, ts):
+        apply_registry_migrations(db_path)
         s1 = RegistryStore(db_path)
         s2 = RegistryStore(db_path)
         s1.add_model(_make_model(ts=ts))
@@ -1060,6 +1052,7 @@ class TestConcurrency:
         s2.close()
 
     def test_wal_persists_across_connections(self, db_path, ts):
+        apply_registry_migrations(db_path)
         s1 = RegistryStore(db_path)
         assert s1.is_wal_mode()
         s1.close()

@@ -50,8 +50,12 @@ import yaml
 
 from Gepetto.EC.registry.models import Model, RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.persistence.runner import MigrationRunner
 
 logger = logging.getLogger(__name__)
+
+# Migrations dir relative to this file (sibling of store.py).
+_MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 # =====================================================================
 # Model metadata heuristics
@@ -360,6 +364,11 @@ def migrate(
             spec_tag = "✓ spec" if inst.agent_spec else "∅ no spec"
             logger.info("  Instance: %-30s [%s] %s", inst.runtime_profile_id, inst.runtime, spec_tag)
         return counts
+
+    # Prepare DB schema via migration runner. Post-BL-046 Slice 0 AP-11,
+    # RegistryStore no longer auto-creates schema on init; migrations must
+    # run first. Idempotent on an already-prepared DB.
+    MigrationRunner(db_path, _MIGRATIONS_DIR).migrate_up()
 
     with RegistryStore(db_path) as store:
         # Check if DB already has data
