@@ -66,6 +66,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from Gepetto.persistence._db import connect_read, connect_write
+
 logger = logging.getLogger(__name__)
 
 # Filename: NNN_<description>.sql  (NNN = 3-digit version, >= 001)
@@ -269,7 +271,9 @@ class MigrationRunner:
         """
         if not self._db_path.exists():
             return 0
-        with closing(self._connect()) as conn:
+        # Read-only inspection; use the read helper so this method is
+        # usable against pre-framework DBs that may not be FK-clean.
+        with closing(connect_read(self._db_path)) as conn:
             row = conn.execute(
                 "SELECT name FROM sqlite_schema "
                 "WHERE type='table' AND name='_schema_version'"
@@ -408,19 +412,13 @@ class MigrationRunner:
                 ) from e
 
     def _connect(self) -> sqlite3.Connection:
-        """Open a connection in autocommit mode with FK enforcement.
+        """Open a write connection via the shared helper.
 
-        isolation_level=None places sqlite3 in autocommit mode, where no
-        implicit BEGIN/COMMIT is issued. Transactions are controlled
-        explicitly by ``_apply_one`` via ``BEGIN``/``COMMIT``/``ROLLBACK``.
+        Autocommit mode (so ``_apply_one`` can control
+        ``BEGIN``/``COMMIT``/``ROLLBACK`` explicitly) with FK
+        enforcement ON. See ``Gepetto.persistence._db.connect_write``.
         """
-        conn = sqlite3.connect(
-            str(self._db_path),
-            timeout=5.0,
-            isolation_level=None,
-        )
-        conn.execute("PRAGMA foreign_keys=ON")
-        return conn
+        return connect_write(self._db_path)
 
     @staticmethod
     def _ensure_version_table(conn: sqlite3.Connection) -> None:

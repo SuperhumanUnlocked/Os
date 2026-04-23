@@ -31,6 +31,7 @@ Test classes:
   TestNormalization    : whitespace/semicolon tolerated, real diffs rejected
   TestIdempotency      : second adopt raises AdoptAlreadyError
   TestMultiVersion     : as_version>1 correctly aggregates migrations
+  TestAtomicity        : _record_adoption rolls back DDL + INSERT together
 """
 from __future__ import annotations
 
@@ -517,3 +518,105 @@ class TestMultiVersion:
         rows = _schema_version_rows(db_path)
         assert len(rows) == 1
         assert rows[0][0] == 2
+
+
+class TestAtomicity:
+    """Regression: ``_record_adoption`` rolls back atomically on failure.
+
+    Before FIX-1 the function opened a default-isolation connection and
+    issued ``CREATE TABLE IF NOT EXISTS`` followed by ``INSERT`` and
+    ``conn.commit()``. If the INSERT (or anything between it and the
+    commit) failed, the CREATE TABLE had already been executed outside
+    an explicit transaction and persisted — leaving an empty
+    ``_schema_version`` table behind. That orphan table then confuses
+    downstream bootstrap logic.
+
+    FIX-1 wraps DDL + INSERT in an explicit ``BEGIN``/``COMMIT``, with
+    ``ROLLBACK`` in the exception path — mirroring
+    ``runner._apply_one`` (Patch B from AP-3).
+    """
+
+    def test_record_adoption_rolls_back_ddl_when_insert_fails(
+        self, tmp_path, monkeypatch
+    ):
+        """DDL must be rolled back when INSERT-parameter prep raises.
+
+        Forces ``_now_iso`` to raise. Python evaluates arguments to
+        ``conn.execute`` before dispatching the INSERT, so the exception
+        fires after ``BEGIN`` and after ``CREATE TABLE IF NOT EXISTS``
+        but before the INSERT reaches SQLite. The exception path must
+        issue ROLLBACK, which discards the CREATE TABLE as well.
+        """
+        from Gepetto.persistence import adopt as adopt_module
+        from Gepetto.persistence.runner import MigrationRunner
+
+        # Pre-framework DB: domain tables only, no _schema_version.
+        db_path = tmp_path / "live.db"
+        _create_live_db(db_path, DOMAIN_SCHEMA_SQL)
+        assert "_schema_version" not in _table_names(db_path)
+
+        # Migration object with matching schema and version=1.
+        migrations_dir = tmp_path / "migrations"
+        _write_migration(migrations_dir, "001_base.sql", DOMAIN_SCHEMA_SQL)
+        migration = MigrationRunner(
+            db_path, migrations_dir
+        ).discover_migrations()[0]
+
+        def _boom() -> str:
+            raise RuntimeError("forced failure mid-record")
+
+        monkeypatch.setattr(adopt_module, "_now_iso", _boom)
+
+        with pytest.raises(RuntimeError, match="forced failure"):
+            adopt_module._record_adoption(db_path, migration)
+
+        # Both the CREATE TABLE and the (never-executed) INSERT were
+        # inside the explicit transaction; ROLLBACK discards both.
+        assert "_schema_version" not in _table_names(db_path)
+
+    def test_record_adoption_preserves_existing_rows_on_pk_collision(
+        self, tmp_path
+    ):
+        """A sqlite-side INSERT failure must not corrupt prior state.
+
+        This exercises a different failure mode than the previous test:
+        the INSERT actually reaches SQLite and fails there (primary-key
+        collision). The transaction wrapper must still roll back cleanly.
+
+        Note: this unit test calls the private ``_record_adoption``
+        directly. The public ``adopt()`` would refuse earlier via
+        ``_refuse_if_already_adopted``; that refusal is covered by
+        ``TestRefusalLayer``. Here we verify the atomicity contract of
+        the record-write itself.
+        """
+        from Gepetto.persistence import adopt as adopt_module
+        from Gepetto.persistence.runner import MigrationRunner
+
+        # DB already has _schema_version with one row.
+        db_path = tmp_path / "live.db"
+        _create_live_db(
+            db_path,
+            DOMAIN_SCHEMA_SQL
+            + "CREATE TABLE _schema_version ("
+            + "    version INTEGER PRIMARY KEY,"
+            + "    applied_at TEXT NOT NULL,"
+            + "    description TEXT NOT NULL);"
+            + "INSERT INTO _schema_version "
+            + "VALUES (1, '2026-01-01T00:00:00+00:00', 'pre-existing');",
+        )
+
+        migrations_dir = tmp_path / "migrations"
+        _write_migration(migrations_dir, "001_base.sql", DOMAIN_SCHEMA_SQL)
+        migration = MigrationRunner(
+            db_path, migrations_dir
+        ).discover_migrations()[0]
+
+        # Attempting to record version=1 again collides on the primary key.
+        with pytest.raises(sqlite3.IntegrityError):
+            adopt_module._record_adoption(db_path, migration)
+
+        # Original row must remain untouched.
+        rows = _schema_version_rows(db_path)
+        assert len(rows) == 1
+        assert rows[0][0] == 1
+        assert rows[0][2] == "pre-existing"

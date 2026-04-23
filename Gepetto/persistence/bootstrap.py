@@ -51,11 +51,12 @@ Design: ``workspace/BL-046_Slice0_Concept.md`` §3.6.
 """
 from __future__ import annotations
 
-import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+
+from Gepetto.persistence._db import connect_read
 
 # Prefix for recovery commands embedded in the result. Kept central so
 # that a CLI rename would only need to be changed here.
@@ -138,7 +139,7 @@ def check(
             db_name=db_name,
         )
 
-    with closing(sqlite3.connect(str(db_path))) as conn:
+    with closing(connect_read(db_path)) as conn:
         # Filter out SQLite's internal tables (sqlite_sequence, sqlite_stat1,
         # etc.) so an AUTOINCREMENT-created artifact in an otherwise empty
         # DB does not flip the state from DB_EMPTY to NEEDS_ADOPTION.

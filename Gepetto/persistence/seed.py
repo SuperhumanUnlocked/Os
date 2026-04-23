@@ -69,6 +69,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from Gepetto.persistence._db import connect_read, connect_write
 from Gepetto.persistence.bootstrap import BootstrapState, check as _bootstrap_check
 from Gepetto.persistence.runner import (
     _split_sql,
@@ -226,7 +227,7 @@ def _find_nonempty_domain_tables(db_path: Path) -> list[tuple[str, int]]:
     ``_schema_version``. Other ``_``-prefixed tables (including legacy
     ``_schema_meta``) are treated as domain data and DO count.
     """
-    with closing(sqlite3.connect(str(db_path))) as conn:
+    with closing(connect_read(db_path)) as conn:
         all_names = [
             row[0]
             for row in conn.execute(
@@ -279,10 +280,7 @@ def _apply_all_atomically(db_path: Path, seed_paths: list[Path]) -> None:
         plan.append((path.name, statements))
 
     # 2. Single transaction spanning all seeds.
-    with closing(
-        sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
-    ) as conn:
-        conn.execute("PRAGMA foreign_keys=ON")
+    with closing(connect_write(db_path)) as conn:
         try:
             conn.execute("BEGIN")
             for filename, statements in plan:

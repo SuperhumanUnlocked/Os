@@ -61,6 +61,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from Gepetto.persistence._db import connect_read, connect_write
 from Gepetto.persistence.runner import (
     Migration,
     MigrationRunner,
@@ -179,7 +180,7 @@ def _find_migration(
 
 def _refuse_if_already_adopted(db_path: Path, db_name: str) -> None:
     """Refuse adoption if ``_schema_version`` exists and is non-empty."""
-    with closing(_connect_readonly(db_path)) as conn:
+    with closing(connect_read(db_path)) as conn:
         row = conn.execute(
             "SELECT 1 FROM sqlite_schema "
             "WHERE type='table' AND name='_schema_version'"
@@ -231,20 +232,31 @@ def _verify_fingerprint(
 
 
 def _record_adoption(db_path: Path, migration: Migration) -> None:
-    """Insert the adoption marker row into ``_schema_version``.
+    """Insert the adoption marker row into ``_schema_version``, atomically.
 
-    The table is created (``CREATE TABLE IF NOT EXISTS``) if it does not
-    yet exist. The INSERT is then a single-row commit.
+    ``CREATE TABLE IF NOT EXISTS`` and the INSERT run inside a single
+    explicit transaction. If the INSERT fails (e.g. a primary-key
+    collision from a race), the framework-metadata table creation is
+    rolled back with it — no empty ``_schema_version`` table is left
+    behind. Mirrors the atomicity pattern of ``runner._apply_one``
+    (Patch B from AP-3).
     """
-    with closing(sqlite3.connect(str(db_path))) as conn:
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute(_SCHEMA_VERSION_DDL)
-        conn.execute(
-            "INSERT INTO _schema_version "
-            "(version, applied_at, description) VALUES (?, ?, ?)",
-            (migration.version, _now_iso(), migration.description),
-        )
-        conn.commit()
+    with closing(connect_write(db_path)) as conn:
+        try:
+            conn.execute("BEGIN")
+            conn.execute(_SCHEMA_VERSION_DDL)
+            conn.execute(
+                "INSERT INTO _schema_version "
+                "(version, applied_at, description) VALUES (?, ?, ?)",
+                (migration.version, _now_iso(), migration.description),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
 
 
 # ==========================================================================
@@ -261,7 +273,7 @@ def _dump_domain_schema(db_path: Path) -> list[str]:
 
     The result is ordered deterministically by (type, name).
     """
-    with closing(_connect_readonly(db_path)) as conn:
+    with closing(connect_read(db_path)) as conn:
         rows = conn.execute(
             "SELECT type, name, sql FROM sqlite_schema "
             "WHERE sql IS NOT NULL "
@@ -333,12 +345,6 @@ def _render_diff(expected: list[str], actual: list[str]) -> str:
 # ==========================================================================
 # Internals
 # ==========================================================================
-
-
-def _connect_readonly(db_path: Path) -> sqlite3.Connection:
-    """Open a connection for pure read queries. No PRAGMA foreign_keys so
-    that even a malformed DB with FK issues can still be inspected."""
-    return sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
 
 
 def _now_iso() -> str:
