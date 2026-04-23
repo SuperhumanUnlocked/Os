@@ -99,7 +99,6 @@ def _export_db(store: RegistryStore) -> dict[str, Any]:
     instances = store.list_instances()
 
     return {
-        "schema_version": store.get_schema_version(),
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "counts": {
             "models": len(models),

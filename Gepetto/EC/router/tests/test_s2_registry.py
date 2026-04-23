@@ -46,6 +46,7 @@ import pytest
 
 from Gepetto.EC.registry.models import Model, RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.tests._helpers import apply_registry_migrations
 from Gepetto.EC.router.config.runtimes_loader import (
     load_from_registry,
     _replace_url_host,
@@ -82,7 +83,9 @@ RUNTIME_JSON = {
 
 @pytest.fixture
 def store(tmp_path):
-    s = RegistryStore(tmp_path / "test.db")
+    db_path = tmp_path / "test.db"
+    apply_registry_migrations(db_path)
+    s = RegistryStore(db_path)
     yield s
     s.close()
 

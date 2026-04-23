@@ -74,7 +74,6 @@ def check_registry(db_path: Path | None = None) -> bool:
         with RegistryStore(db_path) as store:
             n_models = store.count_models()
             n_instances = store.count_instances()
-            schema_v = store.get_schema_version()
     except Exception as e:
         logger.error("Registry DB corrupt or unreadable: %s — %s", db_path, e)
         return False
@@ -88,8 +87,8 @@ def check_registry(db_path: Path | None = None) -> bool:
         return False
 
     logger.info(
-        "Registry OK: %d models, %d instances (schema v%d)",
-        n_models, n_instances, schema_v,
+        "Registry OK: %d models, %d instances",
+        n_models, n_instances,
     )
 
     # 3. Backup staleness warning

@@ -127,9 +127,6 @@ class TestSchemaInit:
     def test_runtime_instances_table_exists(self, store):
         assert store.table_exists("runtime_instances")
 
-    def test_schema_meta_table_exists(self, store):
-        assert store.table_exists("_schema_meta")
-
     def test_index_model_id(self, store):
         assert store.index_exists("idx_ri_model_id")
 
@@ -142,9 +139,6 @@ class TestSchemaInit:
     def test_wal_mode(self, store):
         assert store.is_wal_mode()
 
-    def test_schema_version(self, store):
-        assert store.get_schema_version() == 1
-
     def test_empty_on_init(self, store):
         assert store.count_models() == 0
         assert store.count_instances() == 0
@@ -154,13 +148,6 @@ class TestSchemaInit:
         s = RegistryStore(deep)
         assert deep.exists()
         s.close()
-
-    def test_idempotent_schema_creation(self, db_path):
-        s1 = RegistryStore(db_path)
-        s1.close()
-        s2 = RegistryStore(db_path)
-        assert s2.get_schema_version() == 1
-        s2.close()
 
 
 # =====================================================================

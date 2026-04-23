@@ -135,7 +135,6 @@ class TestExportImport:
     def test_export_structure(self, store):
         _seed_full(store)
         data = _export_db(store)
-        assert data["schema_version"] == 1
         assert "exported_at" in data
         assert data["counts"]["models"] == 1
         assert data["counts"]["instances"] == 2
