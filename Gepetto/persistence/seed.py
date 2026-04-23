@@ -73,7 +73,7 @@ from Gepetto.persistence._db import connect_read, connect_write
 from Gepetto.persistence.bootstrap import BootstrapState, check as _bootstrap_check
 from Gepetto.persistence.runner import (
     _split_sql,
-    _validate_migration_sql as _validate_sql,
+    _validate_sql,
 )
 
 logger = logging.getLogger(__name__)
@@ -272,7 +272,7 @@ def _apply_all_atomically(db_path: Path, seed_paths: list[Path]) -> None:
         sql = path.read_text(encoding="utf-8")
         statements = _split_sql(sql)
         try:
-            _validate_sql(statements)
+            _validate_sql(statements, kind="Seed statement")
         except Exception as e:
             raise SeedError(
                 f"Validation failed for seed {path.name!r}: {e}"

@@ -44,7 +44,7 @@ from Gepetto.persistence.runner import (
     MigrationError,
     MigrationRunner,
     _split_sql,
-    _validate_migration_sql,
+    _validate_sql,
 )
 
 # ==========================================================================
@@ -448,7 +448,7 @@ class TestValidation:
     def test_forbidden_tx_control_rejected(self, forbidden):
         sql = f"{forbidden}\nCREATE TABLE foo (x INTEGER);\n"
         with pytest.raises(MigrationError, match="forbidden transaction control"):
-            _validate_migration_sql(_split_sql(sql))
+            _validate_sql(_split_sql(sql))
 
     def test_create_trigger_rejected(self):
         sql = (
@@ -456,7 +456,7 @@ class TestValidation:
             "BEGIN INSERT INTO log VALUES (NEW.id); END;"
         )
         with pytest.raises(MigrationError, match="CREATE TRIGGER"):
-            _validate_migration_sql(_split_sql(sql))
+            _validate_sql(_split_sql(sql))
 
     @pytest.mark.parametrize("keyword", ["TEMP", "TEMPORARY"])
     def test_create_temp_trigger_rejected(self, keyword):
@@ -465,12 +465,12 @@ class TestValidation:
             f"BEGIN SELECT 1; END;"
         )
         with pytest.raises(MigrationError, match="CREATE TRIGGER"):
-            _validate_migration_sql(_split_sql(sql))
+            _validate_sql(_split_sql(sql))
 
     def test_case_insensitive_rejection(self):
         sql = "begin;\nCREATE TABLE foo (x INT);\n"
         with pytest.raises(MigrationError, match="forbidden transaction control"):
-            _validate_migration_sql(_split_sql(sql))
+            _validate_sql(_split_sql(sql))
 
     def test_forbidden_keyword_after_leading_comment(self):
         """Leading comments must not hide a forbidden keyword from validation."""
@@ -480,7 +480,7 @@ class TestValidation:
             "BEGIN;\n"
         )
         with pytest.raises(MigrationError, match="forbidden transaction control"):
-            _validate_migration_sql(_split_sql(sql))
+            _validate_sql(_split_sql(sql))
 
     def test_plain_ddl_accepted(self):
         sql = (
@@ -490,7 +490,7 @@ class TestValidation:
             "INSERT INTO foo VALUES (1);\n"
         )
         # Must not raise.
-        _validate_migration_sql(_split_sql(sql))
+        _validate_sql(_split_sql(sql))
 
     def test_runner_integration_rejects_forbidden(self, tmp_path):
         """migrate_up surfaces the validation error as MigrationError."""

@@ -152,27 +152,45 @@ def _split_sql(script: str) -> list[str]:
     return statements
 
 
-def _validate_migration_sql(statements: list[str]) -> None:
-    """Reject statements that would break the runner's transaction or splitter.
+def _validate_sql(
+    statements: list[str], *, kind: str = "Statement"
+) -> None:
+    """Reject statements that would break the caller's transaction or the splitter.
+
+    Shared validator used by both the migration runner (``_apply_one``)
+    and the seed applier (``seed._apply_all_atomically``). Both wrap
+    their SQL execution in a single explicit transaction and rely on
+    the simple statement splitter, so both must reject the same set of
+    constructs.
+
+    Args:
+        statements: Individual SQL statements, already split.
+        kind:       Human-readable noun used in error messages. Callers
+                    should pass e.g. ``"Migration statement"`` or
+                    ``"Seed statement"`` for context-rich errors; the
+                    default is the neutral ``"Statement"``.
 
     Raises:
         MigrationError: on transaction control statements
-            (``BEGIN``, ``COMMIT``, ``ROLLBACK``, ``SAVEPOINT``, ``RELEASE``,
-            ``END``) or on ``CREATE TRIGGER``.
+            (``BEGIN``, ``COMMIT``, ``ROLLBACK``, ``SAVEPOINT``,
+            ``RELEASE``, ``END``) or on ``CREATE TRIGGER``. The
+            exception class is named after the original caller
+            (migration runner); seed callers wrap it into
+            ``SeedError`` at their boundary.
     """
     for idx, stmt in enumerate(statements, start=1):
         tx = _TX_CONTROL_RE.match(stmt)
         if tx:
             keyword = tx.group(1).upper()
             raise MigrationError(
-                f"Migration statement #{idx} uses forbidden transaction "
-                f"control '{keyword}'. The runner manages transactions; "
-                f"migrations must contain plain DDL/DML only."
+                f"{kind} #{idx} uses forbidden transaction "
+                f"control '{keyword}'. The caller manages transactions; "
+                f"SQL files must contain plain DDL/DML only."
             )
         if _CREATE_TRIGGER_RE.match(stmt):
             raise MigrationError(
-                f"Migration statement #{idx} is a CREATE TRIGGER. "
-                f"The runner's simple statement splitter does not handle "
+                f"{kind} #{idx} is a CREATE TRIGGER. "
+                f"The simple statement splitter does not handle "
                 f"trigger body BEGIN...END semantics."
             )
 
@@ -388,7 +406,7 @@ class MigrationRunner:
         DB.
         """
         statements = _split_sql(migration.read_sql())
-        _validate_migration_sql(statements)
+        _validate_sql(statements, kind="Migration statement")
         with closing(self._connect()) as conn:
             try:
                 conn.execute("BEGIN")
