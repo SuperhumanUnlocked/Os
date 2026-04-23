@@ -88,7 +88,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-047 | Complete FP4→NVFP4 rename across tests and docs | CROSS | — | REF | LOCAL | S | READY | 2026-04-23 |
+| BL-047 | FP4→NVFP4 rename + promote registry test helper | CROSS | — | REF | LOCAL | M | READY | 2026-04-23 |
 
 ### Cluster B — UI/UX Polish
 
@@ -324,7 +324,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-047 — Complete FP4→NVFP4 rename across tests and docs
+### BL-047 — FP4→NVFP4 rename + promote registry test helper
 
 **Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-23
 
@@ -347,6 +347,14 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
     - `Gepetto/EC/workerbee/preflight.py` line 350 (inline comment)
     - `Gepetto/EC/router/config/runtimes_schema.py` line 183 (Pydantic Field description)
     - `Gepetto/M2/service.py` line 285 (Pydantic Field description)
+- **Additional scope — Cross-tree registry test helper (added 2026-04-23, originates from BL-046 Slice 0 AP-11b blast-radius fix):**
+  - **Current State:** `Gepetto/EC/registry/tests/_helpers.py` defines `apply_registry_migrations`. This helper is imported by 4 registry test files (expected) plus 3 non-registry test files (cross-tree dependency on a private, underscore-prefixed module, accepted as pragmatic debt during AP-11b):
+    - `Gepetto/M2/tests/test_profiles_registry.py`
+    - `Gepetto/M2/tests/test_dynamic_endpoint.py`
+    - `Gepetto/EC/router/tests/test_s2_registry.py`
+  - **Target State:** `apply_registry_migrations` lives at a non-test location within `Gepetto/EC/registry/` (candidate name TBD during execution). 7 import sites updated to the public path. `_helpers.py` deleted.
+  - **Rationale:** Cross-tree dependency on a private module is not a stable pattern. Promotion to a public, non-test module eliminates both the cross-tree asymmetry and the private-module awkwardness. Zero functional change.
+  - **Dependency:** None. Independent of the FP4 rename, but bundling is efficient because both touch overlapping test directories.
 - **Design decisions to resolve during execution:**
   1. Mixed-style labels like `"Qwen3-8B-FP4 (NVFP4)"` — keep as `"Qwen3-8B-NVFP4"` or drop the parenthetical entirely?
   2. `Qwen3-32B-FP4` references in `test_migrate.py` — is the 32B model also renamed to NVFP4? (History check needed.)
