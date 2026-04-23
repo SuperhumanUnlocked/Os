@@ -1,0 +1,21 @@
+-- ============================================================
+-- S0 Registry: Drop legacy _schema_meta table (v2)
+-- ============================================================
+-- Removes the pre-framework metadata table `_schema_meta`.
+-- Framework metadata is now owned by Gepetto.persistence via the
+-- `_schema_version` table (created framework-side by the runner
+-- on the first migration). `_schema_meta` has no active readers
+-- after Session B adoption and is retired here.
+--
+-- IF EXISTS rationale (mandatory, not just defensive):
+--   1. Against the live registry.db, `_schema_meta` exists
+--      (created by the pre-framework _SCHEMA_SQL in store.py).
+--      DROP succeeds.
+--   2. In adopt._compute_expected_schema, migrations 1..N are
+--      applied to a fresh temp DB. Migration 001 does not create
+--      `_schema_meta`, so when N >= 2, this DROP would raise
+--      without IF EXISTS, breaking fingerprint computation for
+--      every adoption at version >= 2.
+-- ============================================================
+
+DROP TABLE IF EXISTS _schema_meta;
