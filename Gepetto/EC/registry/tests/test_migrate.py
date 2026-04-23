@@ -41,6 +41,7 @@ from Gepetto.EC.registry.migrate import (
     migrate,
 )
 from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.tests._helpers import apply_registry_migrations
 
 
 # =====================================================================
@@ -460,6 +461,7 @@ class TestBootstrap:
         assert check_registry(db_path) is True
 
     def test_only_models_no_instances_fails(self, db_path):
+        apply_registry_migrations(db_path)
         store = RegistryStore(db_path)
         from Gepetto.EC.registry.models import Model
         store.add_model(Model(

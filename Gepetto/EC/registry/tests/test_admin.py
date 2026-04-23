@@ -47,6 +47,7 @@ from Gepetto.EC.registry.admin import (
 )
 from Gepetto.EC.registry.models import Model, RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.tests._helpers import apply_registry_migrations
 
 
 # =====================================================================
@@ -60,6 +61,7 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def store(db_path):
+    apply_registry_migrations(db_path)
     s = RegistryStore(db_path)
     yield s
     s.close()
@@ -170,6 +172,7 @@ class TestExportImport:
 
         # Import into fresh store
         new_db = tmp_path / "imported.db"
+        apply_registry_migrations(new_db)
         new_store = RegistryStore(new_db)
         try:
             counts = _import_db(new_store, data)
@@ -202,6 +205,7 @@ class TestExportImport:
         data = _export_db(store)
 
         new_db = tmp_path / "imported.db"
+        apply_registry_migrations(new_db)
         new_store = RegistryStore(new_db)
         try:
             _import_db(new_store, data)
@@ -229,6 +233,7 @@ class TestExportImport:
 
         # Import into fresh DB
         new_db = tmp_path / "cli_import.db"
+        apply_registry_migrations(new_db)
         rc = main(["--db", str(new_db), "import", "--source", str(out)])
         assert rc == 0
         s = RegistryStore(new_db)
@@ -607,6 +612,7 @@ class TestEdgeCases:
         data = _export_db(store)
         assert data["counts"]["models"] == 0
         new_db = tmp_path / "empty_import.db"
+        apply_registry_migrations(new_db)
         new_store = RegistryStore(new_db)
         try:
             counts = _import_db(new_store, data)
