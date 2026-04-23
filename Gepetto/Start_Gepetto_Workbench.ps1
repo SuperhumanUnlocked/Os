@@ -168,20 +168,17 @@ Write-StartupLog "Workspace:     $resolvedWorkspace"
 Write-StartupLog "Python:        $VenvPython"
 
 # ============================================================================
-# Registry Bootstrap Check (AP-7: fail-fast if DB missing)
+# Registry Preflight (BL-046 Slice 0: single source of truth via persistence CLI)
 # ============================================================================
 
 $env:PYTHONPATH = $PythonPathParent
-$BootstrapResult = & $VenvPython -m Gepetto.EC.registry.bootstrap --check 2>&1
+$PreflightResult = & $VenvPython -m Gepetto.persistence status 2>&1
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "[FATAL] Registry bootstrap check failed:" -ForegroundColor Red
-    $BootstrapResult | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
-    Write-Host ""
-    Write-Host "Run migration first:" -ForegroundColor Yellow
-    Write-Host "  $VenvPython -m Gepetto.EC.registry.migrate --runtimes Gepetto\EC\router\config\runtimes.yaml.legacy --specs D:\Lab\Spark\agent\specs\" -ForegroundColor Yellow
+    Write-Host "[FATAL] Persistence preflight failed:" -ForegroundColor Red
+    $PreflightResult | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
     exit 1
 }
-Write-Host "[OK] Registry bootstrap check passed" -ForegroundColor Green
+Write-Host "[OK] Persistence preflight passed" -ForegroundColor Green
 Write-StartupLog "Registry:      OK"
 
 # Mode detection

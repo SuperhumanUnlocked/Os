@@ -90,12 +90,11 @@ from .flow.execution_router import (
     normalize_s2_response,  # AP-9 (IC-13)
 )
 
-# AP-3: Registry import (AD-3.8 amended — shared infra OK)
-try:
-    from Gepetto.EC.registry.store import RegistryStore
-    _REGISTRY_AVAILABLE = True
-except ImportError:
-    _REGISTRY_AVAILABLE = False
+# Registry import (AD-3.8 amended — shared infra OK). The registry module
+# is part of the same Python package deployment as M²; a missing module
+# would break imports elsewhere first, so the optional-import pattern
+# from earlier drafts has been removed (BL-046 Slice 0).
+from Gepetto.EC.registry.store import RegistryStore
 
 logging.basicConfig(
     level=logging.INFO,
@@ -262,11 +261,9 @@ def _get_fresh_store() -> "RegistryStore | None":
     S2 writes runtime_status changes that M2 must see on each request.
     Per-request instantiation guarantees a fresh WAL snapshot every time.
 
-    Returns None if Registry module is unavailable or DB cannot be opened.
-    Caller should use as context manager: with _get_fresh_store() as store:
+    Returns None if the DB cannot be opened. Caller should use as context
+    manager: with _get_fresh_store() as store:
     """
-    if not _REGISTRY_AVAILABLE:
-        return None
     try:
         return RegistryStore()
     except Exception as e:
@@ -329,25 +326,10 @@ async def lifespan(app: FastAPI):
     logger.info("S2 URL: %s", s2_url)
     logger.info("Agent URL: %s", agent_url or "(not configured)")
 
-    # AP-7: Registry DB is mandatory (fail-fast, no S2 fallback)
-    if not _REGISTRY_AVAILABLE:
-        logger.error(
-            "FATAL: EC.registry module not available. "
-            "Cannot start M2 without Registry DB."
-        )
-        raise RuntimeError("EC.registry module not available")
-
-    from Gepetto.EC.registry.store import _DEFAULT_DB_PATH
-    if not _DEFAULT_DB_PATH.exists():
-        logger.error(
-            "FATAL: Registry DB not found at %s. "
-            "Run: python -m Gepetto.EC.registry.migrate "
-            "--runtimes Gepetto/EC/router/config/runtimes.yaml.legacy "
-            "--specs D:\\Lab\\Spark\\agent\\specs\\",
-            _DEFAULT_DB_PATH,
-        )
-        raise RuntimeError(f"Registry DB not found: {_DEFAULT_DB_PATH}")
-
+    # Registry DB existence is preflight-checked by Start_Gepetto_Workbench.ps1
+    # via `python -m Gepetto.persistence status` (BL-046 Slice 0). M² does not
+    # duplicate the check — RegistryStore() below will fail with a clear
+    # exception if the DB is missing at runtime.
     # Validate DB is openable + D-9 governance check (then close — no long-lived singleton)
     try:
         with RegistryStore() as startup_store:
