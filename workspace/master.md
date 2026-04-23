@@ -340,11 +340,11 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-046 Slice 0 — Persistence Infrastructure delivered. Custom `Gepetto.persistence` module (runner, adopt, bootstrap, seed), live `registry.db` adopted at schema v=2, `RegistryStore.__init__` no longer auto-creates schema, PS1 preflight rewired to `python -m Gepetto.persistence status`, obsolete `EC/registry/bootstrap.py` deleted.
+**Last Completed:** BL-046 Slice 1 Concept v0.5 approved (2026-04-23). Slot-based client identifiers (7 fixed slots with `display_name` indirection), `active_profile_id` 1:1 binding replaces ACL table, Charter v0.7 amendment with §2 HTTP-reader clarification. Variant C: S1 `/ops/clients/{id}` retained, internally rewired to `GovernanceTooling`. 5 phases, 19 APs, concrete file list and test strategy.
 
-**Next:** BL-046 Slice 1 — MK Governance DB + Client Migration.
+**Next:** BL-046 Slice 1 execution — A-0 (feature branch).
 
-**Active WP:** —
+**Active WP:** BL-046 Slice 1 — MK Governance DB + Client Migration. Concept: `workspace/BL-046_Slice_1_Concept.md`. Charter: `workspace/BL-046_Charter.md` (v0.7).
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
@@ -354,9 +354,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-046 Slice 1 Concept | 2026-04-23 | Concept v0.5 approved after 2 Triangle rounds. Slot-based 7-client universe with `display_name` indirection; `active_profile_id` 1:1 replaces ACL table; S1 `/ops/clients/{id}` retained as UI governance transport (Variant C); `PolicyEngine` direct refactor (no bridge); 2-bool approval model collapses 5-way `confirmation.*`; 5-phase/19-AP execution plan. Slice-4 carry-over documented. |
+| BL-046 Charter v0.7 | 2026-04-23 | Structural amendment: slot-based client IDs with `display_name` indirection, `active_profile_id` replaces `client_profile_acl`, §2 HTTP-reader clause permits same-host in-process `MKStore` reads, ACL language purged, KR-12/KR-13 reworded. §5.2 and KR-17 untouched. |
 | BL-046 Slice 0 | 2026-04-23 | Persistence Infrastructure delivered. New `Gepetto.persistence` module (runner + adopt + bootstrap + seed). Live `registry.db` adopted at schema v=2. `RegistryStore.__init__` no longer auto-creates schema; test fixtures prepare DBs via `MigrationRunner`. PS1 preflight uses `python -m Gepetto.persistence status`. Duplicate registry-checks removed from Router/M². Obsolete `EC/registry/bootstrap.py` deleted. |
-| BL-046 Slice 0 Concept | 2026-04-22 | Persistence Infrastructure concept approved. Custom migration runner, per-store schema versioning, strict-verify-only bootstrap, adoption path for existing `registry.db`, removal of duplicate registry-checks in Router and M². Session A additive, Session B activation. |
-| BL-046 Charter | 2026-04-20 | Gepetto Data Architecture Rebuild charter approved (v0.6). 18 binding Key Requirements. Absorbs BL-032 and BL-025; partially absorbs BL-041. Persistence Gate §9 blocks DB changes until Slice 0 delivers. |
 
 ### Blockers
 
