@@ -68,9 +68,9 @@ class TestConfigIntegration:
     def test_worker_governance_yaml_loads(self):
         governance = load_worker_governance()
         assert len(governance) >= 1
-        assert "nvidia/Qwen3-8B-FP4" in governance
-        assert governance["nvidia/Qwen3-8B-FP4"]["status"] == "recommended"
-        assert governance["nvidia/Qwen3-8B-FP4"]["max_tokens"] == 4096
+        assert "nvidia/Qwen3-8B-NVFP4" in governance
+        assert governance["nvidia/Qwen3-8B-NVFP4"]["status"] == "recommended"
+        assert governance["nvidia/Qwen3-8B-NVFP4"]["max_tokens"] == 4096
 
     def test_worker_policy_yaml_loads(self):
         policy = load_worker_policy()

@@ -88,8 +88,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-
-*Cluster A complete — all items resolved.*
+| BL-047 | Complete FP4→NVFP4 rename across tests and docs | CROSS | — | REF | LOCAL | S | READY | 2026-04-23 |
 
 ### Cluster B — UI/UX Polish
 
@@ -322,6 +321,38 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 - **Goal:** Integrate ChatGPT as client. `chatgpt_desktop` exists in `clients.yaml` as forward reservation (kept during BL-011 cleanup). This would bring it to life.
 - **Why IDEA:** ChatGPT MCP support status unknown. Research needed.
+
+---
+
+### BL-047 — Complete FP4→NVFP4 rename across tests and docs
+
+**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-23
+
+- **Current State:** Commits `fe51c5f` ("fix(workerbee): update S5 execution profile keys to NVFP4 handles") and `164908e` ("fix(mk,workerbee): update governance and execution profile keys to NVFP4") renamed `nvidia/Qwen3-8B-FP4` to `nvidia/Qwen3-8B-NVFP4` in the production YAML files (`execution_profiles.yaml`, `worker_governance.yaml`). Both commits missed the corresponding test fixtures and docstring/comment references, leaving ~90 stale `Qwen3-8B-FP4` occurrences across the test suite plus a handful in production docstrings/comments. Some of these stale strings caused 6 failing tests that were fixed minimally during BL-046 Slice 0 FIX-3 (commit to follow); the remaining references are internally consistent (tests build mock strings and assert them) and currently do not fail, but they refer to a model ID that no longer exists anywhere in the system.
+- **Target State:** All references to `nvidia/Qwen3-8B-FP4` and display labels like `"Qwen3-8B-FP4"` / `"Qwen3-8B-FP4 (NVFP4)"` aligned with the NVFP4 naming used in the YAMLs. Mixed-style labels (e.g., `"Qwen3-8B-FP4 (NVFP4)"`) decided per-case: either `"Qwen3-8B-NVFP4"` (canonical) or dropped.
+- **Affected Files (by category):**
+  - **Test fixtures (consistent internally, currently green):**
+    - `Gepetto/EC/workerbee/tests/test_http_adapter.py` (5 occurrences)
+    - `Gepetto/EC/workerbee/tests/test_preflight.py` (12 occurrences)
+    - `Gepetto/EC/workerbee/tests/test_result_envelope.py` (8 occurrences)
+    - `Gepetto/EC/workerbee/tests/test_worker_loop.py` (12 occurrences)
+    - `Gepetto/M2/tests/test_ap10_m2_routing.py` (4 occurrences)
+    - `Gepetto/M2/tests/test_execution_router.py` (~18 occurrences, several with mixed-style labels)
+    - `Gepetto/M2/tests/test_governance_bundle.py` (4 occurrences, mixed-style labels)
+    - `Gepetto/M2/tests/test_profiles_api.py` (~15 occurrences, mixed-style labels)
+    - `Gepetto/EC/router/tests/test_s2_registry.py` (2 occurrences)
+    - `Gepetto/EC/registry/tests/test_migrate.py` (3 occurrences; note: also mentions `Qwen3-32B-FP4` — scope for separate verification)
+  - **Production-code docstrings/comments (not functional, informational only):**
+    - `Gepetto/EC/workerbee/execution_profiles.py` line 142 (docstring example)
+    - `Gepetto/EC/workerbee/preflight.py` line 350 (inline comment)
+    - `Gepetto/EC/router/config/runtimes_schema.py` line 183 (Pydantic Field description)
+    - `Gepetto/M2/service.py` line 285 (Pydantic Field description)
+- **Design decisions to resolve during execution:**
+  1. Mixed-style labels like `"Qwen3-8B-FP4 (NVFP4)"` — keep as `"Qwen3-8B-NVFP4"` or drop the parenthetical entirely?
+  2. `Qwen3-32B-FP4` references in `test_migrate.py` — is the 32B model also renamed to NVFP4? (History check needed.)
+  3. Production-code docstrings: include in this refactor (scope widening) or separate commit (clean-room isolation)?
+- **Why READY:** Concrete file list, concrete commands for find-and-replace, three documented design questions with clear resolution paths. No architectural implications. Fully LOCAL scope (no Triangle Review needed). Can be executed in a single 2-3 turn session once the three design decisions are clarified.
+- **Not urgent:** The current test suite is green at 1036 + 130 passed after FIX-3; these stale references do not cause active failures. Should be done before another contributor adds more FP4 references in new tests, but no hard deadline.
 
 
 ## 4. Icebox
