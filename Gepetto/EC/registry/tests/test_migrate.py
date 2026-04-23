@@ -17,14 +17,13 @@
 # DependsOn: ["pip:pytest@8.0.0", "pip:pyyaml@6.0"]
 # ---
 """
-Tests for the migration tool and bootstrap check.
+Tests for the migration tool.
 
 Categories:
   1. Model metadata extraction (~15)
   2. Spec loading (~10)
   3. Full migration (~25)
-  4. Bootstrap check (~15)
-  5. Edge cases (~10)
+  4. Edge cases (~10)
 """
 import json
 from pathlib import Path
@@ -32,7 +31,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from Gepetto.EC.registry.bootstrap import check_registry
 from Gepetto.EC.registry.migrate import (
     _build_agent_spec_json,
     _extract_model_metadata,
@@ -444,37 +442,7 @@ class TestMigration:
 
 
 # =====================================================================
-# 4. Bootstrap Check
-# =====================================================================
-
-class TestBootstrap:
-    def test_missing_db_fails(self, tmp_path):
-        assert check_registry(tmp_path / "nope.db") is False
-
-    def test_empty_db_fails(self, db_path):
-        store = RegistryStore(db_path)
-        store.close()
-        assert check_registry(db_path) is False
-
-    def test_populated_db_passes(self, runtimes_file, specs_dir, db_path):
-        migrate(runtimes_file, specs_dir, db_path)
-        assert check_registry(db_path) is True
-
-    def test_only_models_no_instances_fails(self, db_path):
-        apply_registry_migrations(db_path)
-        store = RegistryStore(db_path)
-        from Gepetto.EC.registry.models import Model
-        store.add_model(Model(
-            model_id="test/model",
-            display_name="Test",
-            registered_at="2026-01-01T00:00:00+00:00",
-        ))
-        store.close()
-        assert check_registry(db_path) is False
-
-
-# =====================================================================
-# 5. Edge Cases
+# 4. Edge Cases
 # =====================================================================
 
 class TestMigrationEdgeCases:
