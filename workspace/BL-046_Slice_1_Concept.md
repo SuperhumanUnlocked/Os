@@ -1,10 +1,10 @@
 # BL-046 Slice 1 — MK Governance DB + Client Migration
 
-**Concept Version:** v0.5 (READY for Triangle Review round 2)
-**Date:** 2026-04-23
+**Concept Version:** v0.5.1 (Approved — execution clarifications applied)
+**Date:** 2026-04-23 (v0.5.1 update)
 **Author:** Claude (for Mirko)
-**Supersedes:** v0.4 (over-corrected to M²-endpoint), v0.3 (Triangle round 1 integrated), v0.2 (slot indirection), v0.1 (initial)
-**Related:** `BL-046_Charter.md` v0.7 amendment (pending approval, separate artifact)
+**Supersedes:** v0.5 (seed/migrate split left ambiguous), v0.4 (over-corrected to M²-endpoint), v0.3 (Triangle round 1 integrated), v0.2 (slot indirection), v0.1 (initial)
+**Related:** `BL-046_Charter.md` v0.7 (approved)
 
 **Critical change in v0.5 vs. v0.4:** The S1 `/ops/clients/{id}` endpoint **stays**. It gets re-pointed internally from `access.db.client_settings` to `GovernanceTooling` against `governance.db`. No new M² endpoint, no UI rewiring, no CLI exile. This is a data migration, not a workflow redesign.
 
@@ -17,6 +17,14 @@ Why v0.5: Triangle round 1 argued S1 writes to governance data violate the Chart
 - Risk "M² new attack surface" removed
 - Charter amendment reduced accordingly: §5.2 and KR-17 no longer touched
 - **AP structure reorganized into 5 explicit phases (A–E), 19 APs, each AP a single thematic commit**
+
+**Changes v0.5 → v0.5.1 (execution clarifications, no architectural change):**
+- §3.6 rewritten: explicit seed / `migrate-from-yaml` split with a concrete per-slot seed-values table
+- §3.1 table column semantics clarified: `display_name` shows the end-state after Slice 1; structural columns show seed values directly
+- `internal_0.registry_authorized = 1` added to seed mandate (Charter v0.7 §3.3 compliance; v0.5 §3.6 omitted it)
+- `internal_0.display_name = "Gepetto_UI"` added to seed (Bootstrap-Admin identity consistency)
+- §9 / §10 mismatch resolved: `test_slots.py` is officially delivered in A-2, not A-1
+- A-6 note added: idempotent handling required for `internal_0.display_name`
 
 ---
 
@@ -105,6 +113,8 @@ Aligned with Charter v0.7 amendment. Relevant amendment content:
 | `internal_2` | `Spark` | internal | 1 | 0 | 1 | Was `spark_llm`; also Assessment Center today |
 | `internal_3` | NULL | internal | 0 | 0 | 0 | Reserved |
 
+**Column semantics (v0.5.1 clarification).** The `display_name` column shows the **end-state after Slice 1 completes** (seed + `migrate-from-yaml`). `internal_0.display_name = "Gepetto_UI"` is seeded directly; the other named values (`Claude`, `ChatGPT`, `Spark`) are populated by `migrate-from-yaml` (A-6). Structural columns (`type`, `visible_in_ui`, `governance_authorized`, `worker_authorized`, and `registry_authorized` for `internal_0`) are populated by the seed itself. See §3.6 for the precise seed / migrate split.
+
 ### 3.2 Interface ≠ Client (unchanged)
 
 Admin authority attaches to the authenticated client, never to a user interface. UI is transport. `internal_0.governance_authorized=1` is the authority — UI merely carries requests on its behalf.
@@ -186,9 +196,39 @@ CREATE TABLE clients (
 CREATE INDEX idx_clients_visible ON clients(visible_in_ui) WHERE visible_in_ui = 1;
 ```
 
-### 3.6 Seed — all 7 slots pre-created (unchanged from v0.4)
+### 3.6 Seed — 7-slot structural bootstrap (revised v0.5.1)
 
-Same as v0.4 §3.6. `internal_0` seeded with `governance_authorized=1` and `worker_authorized=1`. Other occupied slots populated by `migrate-from-yaml`.
+The seed creates all 7 slot rows with their **structural slot truth**. Slice 1 defines a strict division between what the seed sets and what `migrate-from-yaml` (A-6) sets afterward:
+
+| Seed sets (structural) | `migrate-from-yaml` sets (mutable occupant data) |
+|---|---|
+| `client_id` (the 7 fixed slot IDs) | `display_name` for `external_1..3`, `internal_1..3` |
+| `client_type` | `read_auto_approve`, `write_auto_approve` |
+| `visible_in_ui` per §3.1 | `max_lines`, `max_bytes`, `allow_full_file` |
+| `governance_authorized`, `registry_authorized`, `worker_authorized`, `ollama_authorized` | `description` (if present in YAML source) |
+| `internal_0.display_name = "Gepetto_UI"` (Bootstrap-Admin identity) | updates `updated_at`, `updated_by` |
+| `active_profile_id = NULL` (Slice 2 binds) | |
+| `created_at`, `updated_at`, `updated_by = 'seed'` | |
+
+**Rationale.** Structural columns describe what a slot *is* (admin, worker, external/internal, visible) — these belong to the schema bootstrap and exist independent of whether the slot currently has an occupant. Occupant data describes what a slot *currently holds* (which real client, with which approvals) — these come from live `clients.yaml` + `client_settings.db` during A-6.
+
+**Concrete per-slot seed values:**
+
+| Slot | `client_type` | `display_name` | `visible_in_ui` | `gov_auth` | `registry_auth` | `worker_auth` | `ollama_auth` |
+|---|---|---|---|---|---|---|---|
+| `external_1` | `external` | NULL | 1 | 0 | 0 | 0 | 0 |
+| `external_2` | `external` | NULL | 1 | 0 | 0 | 0 | 0 |
+| `external_3` | `external` | NULL | 0 | 0 | 0 | 0 | 0 |
+| `internal_0` | `internal` | **`Gepetto_UI`** | 0 | **1** | **1** | **1** | 0 |
+| `internal_1` | `internal` | NULL | 1 | 0 | 0 | 0 | 0 |
+| `internal_2` | `internal` | NULL | 1 | 0 | 0 | **1** | 0 |
+| `internal_3` | `internal` | NULL | 0 | 0 | 0 | 0 | 0 |
+
+All other columns (`active_profile_id`, `max_*`, approvals, `description`) take the schema defaults (`NULL` or `0`).
+
+**Charter cross-reference.** The admin-identity seeding for `internal_0` — `governance_authorized = 1` and `registry_authorized = 1` — is mandated by Charter v0.7 §3.3. Seeding `internal_0.display_name = "Gepetto_UI"` in A-2 keeps that identity observable from Slice 1 onwards without waiting for A-6.
+
+**Idempotency note for A-6.** Because the seed pre-populates `internal_0.display_name = "Gepetto_UI"`, `migrate-from-yaml` must either skip `display_name` for `internal_0` or apply an idempotent UPDATE (same value → no-op). Concrete handling is decided in A-6.
 
 ### 3.7 YAML Migration Mapping (unchanged from v0.4)
 
@@ -463,6 +503,10 @@ Each AP is a single thematic commit. Phases mark explicit operational state tran
 | **A-6** | `GovernanceTooling.migrate_from_yaml` method + `client_settings.db` absorption logic + `migrate-from-yaml` CLI subcommand + migration tests |
 | **A-7** | UI-source IST analysis: scan `EC/ui/js/` for header strings and client-ID literals; document findings as addendum to Concept for C-5 reference |
 
+**Phase A notes (v0.5.1):**
+- **A-1 / A-2 test split.** §10 originally listed `test_slots.py` under A-1, but §9 A-1 describes a skeleton-only AP. Execution bundles `test_slots.py` with A-2 (the test-heavy persistence AP): A-1 delivers compilable stubs without tests; A-2 delivers slot tests alongside integration tests. §10 corrected accordingly.
+- **A-6 idempotency.** `migrate-from-yaml` must handle `internal_0.display_name` idempotently — the seed sets `"Gepetto_UI"` directly (see §3.6). Concrete handling is decided in A-6.
+
 ### Phase B — Data migration (Gepetto operational; new DB populated but unconsumed)
 
 | AP | Title |
@@ -502,7 +546,7 @@ Each AP is a single thematic commit. Phases mark explicit operational state tran
 
 ### Unit (new, delivered in Phase A)
 
-- `test_slots.py` (A-1), `test_store.py` (A-3), `test_tooling.py` (A-4), `test_cli.py` (A-5), `test_yaml_migration.py` (A-6), `test_persistence_integration.py` (A-2)
+- `test_slots.py` (**A-2** — corrected from A-1, v0.5.1), `test_store.py` (A-3), `test_tooling.py` (A-4), `test_cli.py` (A-5), `test_yaml_migration.py` (A-6), `test_persistence_integration.py` (A-2)
 
 ### Regression (rewritten in Phase C)
 
