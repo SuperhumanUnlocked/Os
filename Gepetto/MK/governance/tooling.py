@@ -9,42 +9,140 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "1 - Concept"
-# Status: "Draft"
+# Maturity: "2 - Draft"
+# Status: "Active"
 # Summary: >
-#   Sole writer for MK/governance.db. All state changes funnel through this
-#   class (single-writer invariant, Charter v0.7 §2 / KR-15). Callers:
-#   governance CLI (A-5), S1 /ops/clients handler (C-3), migration CLI
-#   (A-6). STUB — setter impls in A-4, migrate_from_yaml in A-6.
+#   Sole writer for MK/governance.db (Charter v0.7 §2 / KR-15). Six typed
+#   setters update the seven seeded client rows; actor identity is a
+#   mandatory per-call kwarg so updated_by reflects the true caller.
+#   migrate_from_yaml is still a stub — implemented in AP A-6.
 # DocID: "bca6510a040000000000000000000000"
 # Visibility: "Visible"
-# Calls: []
+# Calls:
+#   - "Gepetto.MK.Governance.Slots"
+#   - "Gepetto.Persistence"
 # DependsOn: []
 # ---
 
-"""GovernanceTooling — sole writer for MK/governance.db (BL-046 Slice 1).
+"""GovernanceTooling — sole writer for MK/governance.db (BL-046 Slice 1 A-4).
 
-STUB: signatures per Concept §3.9. Setter implementations in AP A-4;
-``migrate_from_yaml`` in AP A-6.
+Implementation per Concept v0.5.1 §3.9 with execution-level refinements
+recorded in the Slice 1 Progress Tracker:
+
+- ``clear_slot`` is implemented and resets occupant data (display_name,
+  active_profile_id, approvals, limits, description) to seed defaults
+  while preserving structural columns (client_type, visible_in_ui, the
+  four authz flags). ``internal_0`` — the designated Bootstrap-Admin
+  slot (Charter v0.7 §3.3) — is rejected with ``ValueError``; it must
+  not end up in a half-empty state.
+- ``actor`` is a mandatory per-call keyword argument on every setter.
+  An empty or whitespace-only actor is rejected as ``ValueError``
+  (garbage-in/garbage-out for the audit trail is not acceptable).
+- ``set_display_name`` and ``set_active_profile`` accept ``None`` as
+  a deliberate clear; they reject empty and whitespace-only strings
+  with ``ValueError``. Ambiguous values never silently reach the DB.
+- ``set_authz_flag`` uses a whitelist for the flag column — SQL
+  identifiers cannot be parameterised, so membership check is the
+  only safe path.
+- ``set_approval`` / ``set_limits`` reject all-``None`` calls with
+  ``ValueError``. Partial updates are legitimate (CLI path:
+  ``client set-approval internal_2 --write on``); empty updates are
+  caller bugs and must fail loudly rather than silently no-op.
+- ``set_limits`` rejects negative ``max_lines`` / ``max_bytes``. Zero
+  remains valid — its policy semantics (unlimited vs. deny) are
+  defined by the policy engine, not by this layer.
+
+Single-statement UPDATEs rely on SQLite autocommit (inherited from
+``connect_write``); no explicit ``BEGIN``/``COMMIT`` is issued.
+
+Every successful setter records ``updated_at = datetime('now')`` and
+``updated_by = actor`` as part of the same UPDATE, so the audit trail
+in ``governance.db`` remains truthful regardless of caller.
+
+Threading: not thread-safe beyond SQLite's own guarantees. Each setter
+call opens, uses, and closes a fresh connection. Callers must not
+share a single ``GovernanceTooling`` instance's in-flight state across
+threads.
 """
+from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 from typing import Optional
 
+from Gepetto.persistence._db import connect_write
+
+from .slots import is_valid_slot
+
+
+# Whitelist of columns writable via ``set_authz_flag``. SQL identifiers
+# cannot be parameterised by sqlite3, so membership check followed by
+# safe interpolation is the only defensible path.
+_AUTHZ_FLAGS: frozenset[str] = frozenset({
+    "ollama_authorized",
+    "worker_authorized",
+    "governance_authorized",
+    "registry_authorized",
+})
+
 
 class GovernanceTooling:
-    """Sole writer for MK/governance.db.
+    """Sole writer for MK/governance.db (Charter v0.7 §2 / KR-15).
 
-    All state-changing operations on governance data route through this
-    class (single-writer invariant, Charter v0.7 §2 / KR-15). No other
-    code path writes SQL to ``governance.db`` directly.
+    All state-changing operations on governance data funnel through
+    this class. No other code path writes SQL to ``governance.db``
+    directly. Callers: governance CLI (A-5), S1 ``/ops/clients``
+    handler (C-3), migration CLI (A-6).
     """
 
     def __init__(self, db_path: Path) -> None:
-        raise NotImplementedError("A-4")
+        path = Path(db_path)
+        if not path.exists():
+            raise FileNotFoundError(
+                f"MK governance DB not found at {path}. "
+                f"Bootstrap with: "
+                f"python -m Gepetto.persistence migrate up --db governance "
+                f"&& python -m Gepetto.persistence seed --db governance"
+            )
+        self._db_path = path
 
-    def set_display_name(self, slot: str, name: Optional[str]) -> None:
-        raise NotImplementedError("A-4")
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
+
+    # ------------------------------------------------------------------
+    # Setters
+    # ------------------------------------------------------------------
+
+    def set_display_name(
+        self,
+        slot: str,
+        name: Optional[str],
+        *,
+        actor: str,
+    ) -> None:
+        """Set the ``display_name`` for a slot. ``None`` clears it.
+
+        ``None`` is the canonical value for reserved/empty slots per
+        the seed (``external_3``, ``internal_1``, ``internal_3``).
+        Empty or whitespace-only strings are rejected with
+        ``ValueError`` — they are ambiguous between "unset" and
+        "typo" and must not silently reach the DB.
+        """
+        self._require_nonempty_actor(actor)
+        if name is not None and not name.strip():
+            raise ValueError(
+                "display_name must be a non-empty, non-whitespace string; "
+                "use None to clear"
+            )
+        self._require_valid_slot(slot)
+        self._execute_update(
+            "UPDATE clients SET display_name = ?, "
+            "updated_at = datetime('now'), updated_by = ? "
+            "WHERE client_id = ?",
+            (name, actor, slot),
+            slot=slot,
+        )
 
     def set_approval(
         self,
@@ -52,11 +150,70 @@ class GovernanceTooling:
         *,
         read: Optional[bool] = None,
         write: Optional[bool] = None,
+        actor: str,
     ) -> None:
-        raise NotImplementedError("A-4")
+        """Update ``read_auto_approve`` / ``write_auto_approve`` flags.
 
-    def set_active_profile(self, slot: str, profile_id: Optional[str]) -> None:
-        raise NotImplementedError("A-4")
+        Partial updates are supported — the CLI path typically sets
+        only one of the two (``--read on`` or ``--write on``). An
+        all-``None`` call is a caller bug (CLI argparse fault, empty
+        HTTP body, test typo) and raises ``ValueError``.
+        """
+        self._require_nonempty_actor(actor)
+        if read is None and write is None:
+            raise ValueError(
+                "set_approval requires at least one of read/write to be set"
+            )
+        self._require_valid_slot(slot)
+
+        assignments: list[str] = []
+        params: list[object] = []
+        if read is not None:
+            assignments.append("read_auto_approve = ?")
+            params.append(1 if read else 0)
+        if write is not None:
+            assignments.append("write_auto_approve = ?")
+            params.append(1 if write else 0)
+        assignments.append("updated_at = datetime('now')")
+        assignments.append("updated_by = ?")
+        params.append(actor)
+        params.append(slot)
+
+        sql = (
+            f"UPDATE clients SET {', '.join(assignments)} "
+            f"WHERE client_id = ?"
+        )
+        self._execute_update(sql, tuple(params), slot=slot)
+
+    def set_active_profile(
+        self,
+        slot: str,
+        profile_id: Optional[str],
+        *,
+        actor: str,
+    ) -> None:
+        """Bind (or clear) the active profile for a slot.
+
+        ``profile_id`` is NOT validated against ``EC/registry.db``:
+        cross-database referential integrity is a Slice 2 concern.
+        This layer persists whatever the caller supplies. Empty or
+        whitespace-only strings are rejected (``ValueError``); use
+        ``None`` explicitly to clear a binding.
+        """
+        self._require_nonempty_actor(actor)
+        if profile_id is not None and not profile_id.strip():
+            raise ValueError(
+                "profile_id must be a non-empty, non-whitespace string; "
+                "use None to clear"
+            )
+        self._require_valid_slot(slot)
+        self._execute_update(
+            "UPDATE clients SET active_profile_id = ?, "
+            "updated_at = datetime('now'), updated_by = ? "
+            "WHERE client_id = ?",
+            (profile_id, actor, slot),
+            slot=slot,
+        )
 
     def set_limits(
         self,
@@ -65,14 +222,136 @@ class GovernanceTooling:
         max_lines: Optional[int] = None,
         max_bytes: Optional[int] = None,
         allow_full_file: Optional[bool] = None,
+        actor: str,
     ) -> None:
-        raise NotImplementedError("A-4")
+        """Update output limits.
 
-    def set_authz_flag(self, slot: str, flag: str, value: bool) -> None:
-        raise NotImplementedError("A-4")
+        At least one kwarg must be non-``None`` — otherwise
+        ``ValueError``. Negative ``max_lines`` or ``max_bytes`` are
+        rejected (policy-undefined, always caller error). ``0``
+        remains valid; its interpretation lives in the policy engine.
+        """
+        self._require_nonempty_actor(actor)
+        if (
+            max_lines is None
+            and max_bytes is None
+            and allow_full_file is None
+        ):
+            raise ValueError(
+                "set_limits requires at least one of "
+                "max_lines/max_bytes/allow_full_file to be set"
+            )
+        if max_lines is not None and max_lines < 0:
+            raise ValueError(f"max_lines must be >= 0, got {max_lines}")
+        if max_bytes is not None and max_bytes < 0:
+            raise ValueError(f"max_bytes must be >= 0, got {max_bytes}")
+        self._require_valid_slot(slot)
 
-    def clear_slot(self, slot: str) -> None:
-        raise NotImplementedError("A-4")
+        assignments: list[str] = []
+        params: list[object] = []
+        if max_lines is not None:
+            assignments.append("max_lines = ?")
+            params.append(max_lines)
+        if max_bytes is not None:
+            assignments.append("max_bytes = ?")
+            params.append(max_bytes)
+        if allow_full_file is not None:
+            assignments.append("allow_full_file = ?")
+            params.append(1 if allow_full_file else 0)
+        assignments.append("updated_at = datetime('now')")
+        assignments.append("updated_by = ?")
+        params.append(actor)
+        params.append(slot)
+
+        sql = (
+            f"UPDATE clients SET {', '.join(assignments)} "
+            f"WHERE client_id = ?"
+        )
+        self._execute_update(sql, tuple(params), slot=slot)
+
+    def set_authz_flag(
+        self,
+        slot: str,
+        flag: str,
+        value: bool,
+        *,
+        actor: str,
+    ) -> None:
+        """Set one of the four authorisation flags on a slot.
+
+        ``flag`` must be a member of ``_AUTHZ_FLAGS``. The whitelist
+        exists because sqlite3 cannot parameterise column identifiers;
+        any non-whitelisted name raises ``ValueError`` before SQL is
+        constructed.
+        """
+        self._require_nonempty_actor(actor)
+        if flag not in _AUTHZ_FLAGS:
+            raise ValueError(
+                f"unknown authz flag {flag!r}; "
+                f"must be one of {sorted(_AUTHZ_FLAGS)}"
+            )
+        self._require_valid_slot(slot)
+        # flag is whitelisted → safe to interpolate into the SQL text.
+        sql = (
+            f"UPDATE clients SET {flag} = ?, "
+            f"updated_at = datetime('now'), updated_by = ? "
+            f"WHERE client_id = ?"
+        )
+        self._execute_update(
+            sql,
+            (1 if value else 0, actor, slot),
+            slot=slot,
+        )
+
+    def clear_slot(self, slot: str, *, actor: str) -> None:
+        """Reset occupant data for a slot while preserving structure.
+
+        Occupant columns reset to seed defaults:
+          ``display_name``         → NULL
+          ``active_profile_id``    → NULL
+          ``read_auto_approve``    → 0
+          ``write_auto_approve``   → 0
+          ``max_lines``            → 0
+          ``max_bytes``            → 0
+          ``allow_full_file``      → 0
+          ``description``          → NULL
+
+        Structural columns are untouched: ``client_type``,
+        ``visible_in_ui``, and the four authz flags.
+
+        ``internal_0`` is the Bootstrap-Admin slot (Charter v0.7 §3.3)
+        and is rejected with ``ValueError`` — clearing it would leave
+        a privileged slot in a half-empty state. Individual setters
+        must be used if a specific field on ``internal_0`` really
+        needs to change.
+        """
+        self._require_nonempty_actor(actor)
+        if slot == "internal_0":
+            raise ValueError(
+                "internal_0 is the Bootstrap-Admin slot and cannot be cleared; "
+                "use individual setters for targeted changes"
+            )
+        self._require_valid_slot(slot)
+        self._execute_update(
+            "UPDATE clients SET "
+            "display_name = NULL, "
+            "active_profile_id = NULL, "
+            "read_auto_approve = 0, "
+            "write_auto_approve = 0, "
+            "max_lines = 0, "
+            "max_bytes = 0, "
+            "allow_full_file = 0, "
+            "description = NULL, "
+            "updated_at = datetime('now'), "
+            "updated_by = ? "
+            "WHERE client_id = ?",
+            (actor, slot),
+            slot=slot,
+        )
+
+    # ------------------------------------------------------------------
+    # Migration (A-6 stub)
+    # ------------------------------------------------------------------
 
     def migrate_from_yaml(
         self,
@@ -82,4 +361,63 @@ class GovernanceTooling:
         force: bool = False,
         actor: str = "migration",
     ) -> dict:
+        """Import ``clients.yaml`` + ``client_settings.db`` into governance.db.
+
+        Deliberately unimplemented in A-4 — full implementation lives
+        in AP A-6 (Concept v0.5.1 §9). The signature is frozen here so
+        callers compiling against A-4 will not break at A-6.
+        """
         raise NotImplementedError("A-6")
+
+    # ------------------------------------------------------------------
+    # Internals
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _require_nonempty_actor(actor: str) -> None:
+        """Reject empty or whitespace-only actor strings.
+
+        Garbage-in/garbage-out for the audit trail (``updated_by``) is
+        not acceptable. Type is enforced only by the signature hint —
+        passing a non-string will raise ``AttributeError`` from the
+        subsequent ``.strip()`` call, which is acceptable given that
+        ``actor`` is typed as ``str``.
+        """
+        if not actor or not actor.strip():
+            raise ValueError(
+                "actor must be a non-empty, non-whitespace string"
+            )
+
+    @staticmethod
+    def _require_valid_slot(slot: str) -> None:
+        """Reject unknown slot strings early, before any SQL is built."""
+        if not is_valid_slot(slot):
+            raise ValueError(
+                f"unknown slot {slot!r}; "
+                f"must be a member of the 7-slot universe"
+            )
+
+    def _execute_update(
+        self,
+        sql: str,
+        params: tuple,
+        *,
+        slot: str,
+    ) -> None:
+        """Execute a single-row UPDATE; raise if no row was matched.
+
+        ``rowcount`` in sqlite3 reflects rows *matched* by the WHERE
+        clause, not rows whose values changed. Setting a column to
+        its current value therefore still returns ``rowcount == 1``
+        — idempotent writes are safe. A zero-rowcount result implies
+        a DB-integrity break (the seed guarantees all seven slot rows
+        exist). Surfacing it as ``RuntimeError`` prevents silent
+        no-ops from masking a corrupted database.
+        """
+        with closing(connect_write(self._db_path)) as conn:
+            cur = conn.execute(sql, params)
+            if cur.rowcount == 0:
+                raise RuntimeError(
+                    f"UPDATE matched zero rows for slot {slot!r} — "
+                    f"governance.db may be missing seed rows"
+                )
