@@ -1,7 +1,7 @@
 # Architecture Charter — Profiles, Clients, Execution
 
-**Version:** v0.7
-**Date:** 2026-04-23
+**Version:** v0.7.1
+**Date:** 2026-04-24
 **Scope:** Target architecture for profiles, clients, and the execution layer across devices.
 **Validated against:** `Target_Architecture.md` v1.1
 **Governance:** Charter for BL-046 (Gepetto Data Architecture Rebuild)
@@ -47,7 +47,7 @@ These requirements are **normative and binding**. Every subsequent section of th
 | KR | Requirement |
 |---|---|
 | **KR-11** | Adding a new profile triggers no further system adaptations (no code change, no restart, no config migration). |
-| **KR-12** | A new client must be explicitly registered in the governance database before use (identity + approvals + active profile binding). |
+| **KR-12** | A new client must be explicitly registered in the governance database before use (identity + approvals + active profile binding + policy role). |
 
 ### Service-Layer Neutrality
 
@@ -148,6 +148,7 @@ The `clients` row contains at minimum:
 - `client_id` (PK, ∈ 7-slot universe)
 - `display_name` (nullable)
 - `client_type: 'external' | 'internal'`
+- `policy_role: 'external' | 'local_remote' | 'admin'` (nullable — NULL for reserved/empty slots)
 - `visible_in_ui: bool`
 - `active_profile_id` — pointer to the active profile for this slot (see profile binding below)
 - `read_auto_approve: bool`, `write_auto_approve: bool` — two-bool approval model
@@ -162,6 +163,14 @@ Slot `internal_0` is the designated admin identity, bound to the Workbench UI se
 Current slot occupancy: `external_1=Claude`, `external_2=ChatGPT`, `external_3=reserved` (future Gemini), `internal_0=Gepetto_UI`, `internal_1=reserved` (future ProArt node), `internal_2=Spark`, `internal_3=reserved`.
 
 **Profile binding (1:1).** Each client slot has at most one active profile at a time, represented by the `active_profile_id` column on the client row. Swapping which profile a slot uses is a single `UPDATE`. There is no separate ACL table. Rationale: the current system has no n:m requirement (internal slots host exactly one running profile; external slots, if bound, route through one nominated profile). The simpler model removes a table, FK maintenance, and an entire category of dangling-row failure modes.
+
+**Three orthogonal dimensions.** The client schema separates three independent concerns that were conflated in the pre-BL-046 YAML model:
+
+1. **Origin/locality** — `client_type ∈ {external, internal}`: where the client runs.
+2. **Zone-policy classification** — `policy_role ∈ {external, local_remote, admin}`: which policy row is looked up in `zones.yaml` for file/workspace access decisions.
+3. **Tooling permissions** — authz flags (`governance_authorized`, `registry_authorized`, `worker_authorized`, `ollama_authorized`): which local operator tooling the client may invoke.
+
+These dimensions correlate for current occupants (e.g. `internal_0` = `internal` + `admin` + `governance/registry-authorized`) but are not logically coupled. A future configuration could legitimately have `client_type='external', policy_role='admin'` (a trusted external operator) or `client_type='internal', policy_role='local_remote', governance_authorized=true` (a policy-bot with no workspace-admin rights). Model each dimension as data, never as inferred logic.
 
 **Tooling Flag Semantics:** The flags `governance_authorized` and `registry_authorized` define **exclusively** whether a client may invoke local tooling of the respective domain. They **do not transfer ownership** over the respective store. That both flags reside in `MK/governance.db` is consistent with TA §6 (Identity + system permissions are MK's domain) — MK does not manage the registry itself, only the permission to execute Registry Tooling.
 
@@ -196,7 +205,7 @@ Architecturally, the same write invariants apply as for Registry Tooling: writes
 | **Execution Config** (`container_image`, `port`, `cli_flags`) | DB | **EC/registry.db** | Script (generated) | Registry Tooling, Assessment Center | Generator; Router (UI display) |
 | **Execution Binding** (`start_script` filename) | DB | **EC/registry.db** | Script filename on device | Generator | Router, Agent (indirectly) |
 | Runtime State (`endpoint`, `runtime_status`) | Agent (live) | — (ephemeral) | EC/registry.db cache (fire-and-forget) | Router (write-back), Agent | M², UI (via Discovery §5.1) |
-| **Client Identity** (slot, display_name, type, visible) + **active_profile_id** + **approvals** + **authz flags** | DB | **MK/governance.db** | — | Governance Tooling (operator) | **M² via HTTP; same-host EC services via in-process `MKStore`. Governance Tooling locally for admin acts.** |
+| **Client Identity** (slot, display_name, client_type, policy_role, visible) + **active_profile_id** + **approvals** + **authz flags** | DB | **MK/governance.db** | — | Governance Tooling (operator) | **M² via HTTP; same-host EC services via in-process `MKStore`. Governance Tooling locally for admin acts.** |
 | Ollama Models | Ollama service (live) | — | — | External via `ollama pull` | UI (via Agent shortcut, §5.1) |
 
 **Invariant "Unidirectional Data Flow" (KR-14):**
@@ -309,9 +318,10 @@ No write access to MK/governance.db in this flow.
 
 ```
 1. Operator: python -m Gepetto.MK.governance.cli client set-name <slot> "<Real Name>"
-2. Operator: python -m Gepetto.MK.governance.cli client set-profile <slot> <profile_alias>
-3. Operator: python -m Gepetto.MK.governance.cli client set-approval <slot> [--read on|off] [--write on|off]
-4. No code change, no restart — all consumers read live from MK/governance.db via MKStore.
+2. Operator: python -m Gepetto.MK.governance.cli client set-policy-role <slot> external|local_remote|admin
+3. Operator: python -m Gepetto.MK.governance.cli client set-profile <slot> <profile_alias>
+4. Operator: python -m Gepetto.MK.governance.cli client set-approval <slot> [--read on|off] [--write on|off]
+5. No code change, no restart — all consumers read live from MK/governance.db via MKStore.
 ```
 
 No write access to EC/registry.db in this flow.
@@ -359,7 +369,7 @@ The system must allow these operations **without code changes**:
 | New profile | EC/registry.db | Assessment Center (Registry Tooling variant) |
 | Admin correction of profile | EC/registry.db | Registry Tooling |
 | Deactivate profile | EC/registry.db | Registry Tooling |
-| Activate client slot (set display_name, profile, approvals) | MK/governance.db | Governance Tooling |
+| Activate client slot (set display_name, policy_role, profile, approvals) | MK/governance.db | Governance Tooling |
 | Change approval flag | MK/governance.db | Governance Tooling |
 | Elevate client to operator (governance/registry flag) | MK/governance.db | Governance Tooling |
 | Rebind active profile | MK/governance.db | Governance Tooling |
@@ -485,4 +495,4 @@ Validated against `Target_Architecture.md` v1.1, §16 Quality Gate.
 
 ---
 
-**Evolution:** v0.1 (initial draft) → v0.2 (DB-as-master) → v0.3 (two stores, TA compliance) → v0.4 (read/write split, UI role) → v0.4.1 (tooling split, curated DTOs) → v0.5 (key requirements consolidation, language hardening) → v0.6 (English, persistence gate, trimmed process ballast) → v0.7 (slot-based client identifiers, 1:1 profile binding via `active_profile_id`, HTTP-reader clause permits same-host in-process reads)
+**Evolution:** v0.1 (initial draft) → v0.2 (DB-as-master) → v0.3 (two stores, TA compliance) → v0.4 (read/write split, UI role) → v0.4.1 (tooling split, curated DTOs) → v0.5 (key requirements consolidation, language hardening) → v0.6 (English, persistence gate, trimmed process ballast) → v0.7 (slot-based client identifiers, 1:1 profile binding via `active_profile_id`, HTTP-reader clause permits same-host in-process reads) → v0.7.1 (separate `policy_role` column for zone-policy classification, orthogonal to `client_type` — minor amendment)
