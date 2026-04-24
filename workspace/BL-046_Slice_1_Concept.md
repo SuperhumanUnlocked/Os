@@ -47,7 +47,7 @@ Why v0.5: Triangle round 1 argued S1 writes to governance data violate the Chart
 - §3.6 seed tables updated: `policy_role` enters the seed/migrate split (`internal_0` = `'admin'` via Migration 002; `external_1/2`, `internal_2` via migrate-from-yaml).
 - §3.7 YAML migration mapping: YAML `type` field migrates to `policy_role` (not `client_type`); `client_type` derived from slot category.
 - §3.8 `MKStore.Client`: `policy_role: Optional[str]` field added.
-- §3.9 `GovernanceTooling`: `set_policy_role` setter added; `migrate_from_yaml` extended; `clear_slot` also resets `policy_role`.
+- §3.9 `GovernanceTooling`: `set_policy_role` setter added; `migrate_from_yaml` extended. `clear_slot` intentionally does NOT reset `policy_role` — `policy_role` is structural slot truth (like `client_type`), not occupant data, so a cleared slot preserves its zone-policy classification and only `set_policy_role` (or Migration 002) ever writes it.
 - §3.10 CLI: `client set-policy-role <slot> <role>` subcommand; `list/show` output extended.
 - §3.12 PolicyEngine refactor: zone lookup key is `client.policy_role` (not `client.client_type`); NULL `policy_role` → deny.
 - §5 affected files: Migration 002 SQL file added under "New".
@@ -354,7 +354,7 @@ class GovernanceTooling:
     def migrate_from_yaml(self, yaml_path: Path, *, access_db: Path | None = None, dry_run: bool = False, actor: str = "migration") -> dict: ...
 ```
 
-`set_policy_role` validates `role ∈ POLICY_ROLES ∪ {None}` (Python-layer enum check). `clear_slot` also resets `policy_role` to `NULL` (for the three re-migratable slots); `internal_0` stays protected — `clear_slot` refuses `internal_0` (consistent with existing `display_name` protection for the Bootstrap-Admin identity).
+`set_policy_role` validates `role ∈ POLICY_ROLES ∪ {None}` (Python-layer enum check). `clear_slot` is **not** extended — it preserves `policy_role` alongside the other structural columns (`client_type`, `visible_in_ui`, authz flags). Rationale: `policy_role` is structural slot truth, not occupant data. A cleared `internal_2` remains `local_remote`; a cleared `external_1` remains `external` — the re-migration in B-1c confirms rather than restores these values. `internal_0` stays protected — `clear_slot` refuses `internal_0` entirely (consistent with existing `display_name` protection for the Bootstrap-Admin identity).
 
 Called by: governance CLI (operator), S1 `/ops/clients/{id}` handler (UI-triggered), migration CLI.
 
@@ -601,7 +601,7 @@ Each AP is a single thematic commit. Phases mark explicit operational state tran
 | **A-5** | Governance CLI (`python -m Gepetto.MK.governance.cli` with all non-migration subcommands) + CLI tests |
 | **A-6** | `GovernanceTooling.migrate_from_yaml` method + `access.db.client_settings` absorption logic + `migrate-from-yaml` CLI subcommand + migration tests |
 | **A-7** | UI-source IST analysis: scan `EC/ui/js/` for header strings and client-ID literals; document findings as addendum to Concept for C-5 reference |
-| **A-8** | `policy_role` introduction: Migration `002_add_policy_role.sql` (ALTER TABLE ADD COLUMN + backfill `internal_0.policy_role='admin'`); `MKStore.Client` field; `GovernanceTooling.set_policy_role` + `clear_slot` reset + `migrate_from_yaml` extension (YAML `type` → `policy_role`); CLI `set-policy-role` subcommand; `client list/show` output tokens; new tests (`test_policy_role.py`, extensions to `test_yaml_migration.py`, `test_cli.py`). |
+| **A-8** | `policy_role` introduction: Migration `002_add_policy_role.sql` (ALTER TABLE ADD COLUMN + backfill `internal_0.policy_role='admin'`); `MKStore.Client` field; `GovernanceTooling.set_policy_role` + `migrate_from_yaml` extension (YAML `type` → `policy_role`); `clear_slot` deliberately unchanged (policy_role is structural, preserved on clear); CLI `set-policy-role` subcommand; `client list/show` output tokens; new tests (`test_policy_role.py`, extensions to `test_yaml_migration.py`, `test_cli.py`). |
 
 **Phase A notes:**
 - **A-1 / A-2 test split (v0.5.1).** Execution bundles `test_slots.py` with A-2 (the test-heavy persistence AP); A-1 delivers compilable stubs without tests.
