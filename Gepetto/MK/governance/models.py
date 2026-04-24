@@ -39,6 +39,7 @@ class Client:
     client_id: str
     display_name: Optional[str]
     client_type: str
+    policy_role: Optional[str]
     visible_in_ui: bool
     active_profile_id: Optional[str]
     max_lines: Optional[int]

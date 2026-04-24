@@ -64,7 +64,7 @@ def seeded_db_path(tmp_path):
     apply_seeds(
         db_path,
         seeds_dir=_GOVERNANCE_DIR / "seeds",
-        expected_version=1,
+        expected_version=2,
         force=False,
         db_name="governance",
     )
@@ -168,6 +168,21 @@ class TestClientList:
         assert "reg" in internal_0_line
         assert "Gepetto_UI" in internal_0_line
 
+    def test_list_line_contains_policy_role_token(self, invoke):
+        """list output includes `role=<value>` after client_type."""
+        rc, out, _ = invoke(["client", "list"])
+        assert rc == 0
+        # internal_0.policy_role = 'admin' (Migration 002)
+        internal_0_line = next(
+            line for line in out.splitlines() if line.startswith("internal_0")
+        )
+        assert "role=admin" in internal_0_line
+        # external_1.policy_role = NULL (post-seed, pre-B-1c) → renders as '-'
+        external_1_line = next(
+            line for line in out.splitlines() if line.startswith("external_1")
+        )
+        assert "role=-" in external_1_line
+
     def test_empty_display_name_renders_as_empty_token(self, invoke):
         rc, out, _ = invoke(["client", "list"])
         # external_1 has no display_name per seed (migrate-from-yaml sets it)
@@ -192,6 +207,7 @@ class TestClientShow:
         assert "client_id:" in out
         assert "display_name:           Gepetto_UI" in out
         assert "client_type:            internal" in out
+        assert "policy_role:            admin" in out
         assert "governance_authorized:  1" in out
 
     def test_show_unknown_slot_exits_1(self, invoke):
@@ -248,6 +264,64 @@ class TestClientSetName:
         rc, _, err = invoke(["client", "set-name", "external_1", "   "])
         assert rc == 1
         assert "display_name must be" in err
+
+
+# ==========================================================================
+# TestClientSetPolicyRole
+# ==========================================================================
+
+
+class TestClientSetPolicyRole:
+    """`client set-policy-role` subcommand.
+
+    Mirrors the set-name / set-profile mutex pattern. argparse ``choices``
+    restricts positional <role> to the 3 valid values; the tooling layer
+    re-validates.
+    """
+
+    def test_set_policy_role_writes_value(self, invoke, store):
+        rc, _, err = invoke([
+            "client", "set-policy-role", "external_1", "external",
+            "--actor", "alice",
+        ])
+        assert rc == 0
+        assert err == ""
+        assert store.get_client("external_1").policy_role == "external"
+
+    def test_set_policy_role_clear(self, invoke, store, tooling):
+        tooling.set_policy_role("external_1", "external", actor="seed")
+        rc, _, _ = invoke([
+            "client", "set-policy-role", "external_1", "--clear",
+        ])
+        assert rc == 0
+        assert store.get_client("external_1").policy_role is None
+
+    def test_set_policy_role_both_role_and_clear_is_usage_error(self, invoke):
+        rc, _, err = invoke([
+            "client", "set-policy-role", "external_1", "external", "--clear",
+        ])
+        assert rc == 2
+        assert "cannot combine" in err
+
+    def test_set_policy_role_neither_is_usage_error(self, invoke):
+        rc, _, err = invoke(["client", "set-policy-role", "external_1"])
+        assert rc == 2
+        assert "must provide either" in err
+
+    def test_set_policy_role_invalid_role_is_argparse_error(self, invoke):
+        """argparse choices rejects unknown role values with exit 2."""
+        with pytest.raises(SystemExit) as exc:
+            invoke(["client", "set-policy-role", "external_1", "cloud"])
+        assert exc.value.code == 2
+
+    def test_set_policy_role_overwrites_internal_0(self, invoke, store):
+        """Unlike clear / set-name, set-policy-role has no internal_0 guard."""
+        assert store.get_client("internal_0").policy_role == "admin"
+        rc, _, _ = invoke([
+            "client", "set-policy-role", "internal_0", "local_remote",
+        ])
+        assert rc == 0
+        assert store.get_client("internal_0").policy_role == "local_remote"
 
 
 # ==========================================================================
@@ -639,7 +713,7 @@ class TestMigrateFromYaml:
         ext1_header = next(
             line for line in out.splitlines() if line.startswith("external_1")
         )
-        assert "7 column(s)" in ext1_header
+        assert "8 column(s)" in ext1_header
 
     def test_real_run_writes_and_reports(
         self, invoke, store, migrate_yaml_path, migrate_access_db_path
