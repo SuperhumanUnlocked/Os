@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.51.0
-**Date:** 2026-04-23
+**Version:** v1.51.1
+**Date:** 2026-04-24
 **Maintainer:** Mirko Kubin
 
 ---
@@ -340,23 +340,23 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-046 Slice 1 Concept v0.5 approved (2026-04-23). Slot-based client identifiers (7 fixed slots with `display_name` indirection), `active_profile_id` 1:1 binding replaces ACL table, Charter v0.7 amendment with §2 HTTP-reader clarification. Variant C: S1 `/ops/clients/{id}` retained, internally rewired to `GovernanceTooling`. 5 phases, 19 APs, concrete file list and test strategy.
+**Last Completed:** BL-046 Slice 1 Phase A + B complete (2026-04-24). A-8 (`policy_role` column) committed: Migration 002 + Seed 001 extended for dual-path install (fresh-install via seed, live-DB upgrade via UPDATE-backfill for `internal_0`); `MKStore.Client.policy_role: Optional[str]`; `GovernanceTooling.set_policy_role` + `migrate_from_yaml` YAML `type` → `policy_role` extension; `clear_slot` preserves `policy_role` (structural, not occupant data); CLI `set-policy-role` subcommand + `role=` token in `list` / `policy_role:` line in `show`. B-1c live run successful: `governance.db` v=2, all 4 occupied slots populated with correct `policy_role` (external_1/2 = external, internal_0 = admin, internal_2 = local_remote).
 
-**Next:** BL-046 Slice 1 execution — A-0 (feature branch).
+**Next:** BL-046 Slice 1 Phase C — C-1 (PolicyEngine refactor: `dict` → `MKStore`, zone lookup via `client.policy_role`, 5-way → 2-way confirmation collapse). **Gepetto goes DOWN at C-1 commit until D-2 GATE passes.**
 
-**Active WP:** BL-046 Slice 1 — MK Governance DB + Client Migration. Concept: `workspace/BL-046_Slice_1_Concept.md`. Charter: `workspace/BL-046_Charter.md` (v0.7).
+**Active WP:** BL-046 Slice 1 — MK Governance DB + Client Migration. Concept: `workspace/BL-046_Slice_1_Concept.md` (v0.6.0 + post-A-8 structural-preservation correction). Charter: `workspace/BL-046_Charter.md` (v0.7.1).
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Main 1186 passed. Spark 16 passed.
+**Test Baseline:** Main 1490 passed (post-A-8). Spark 16 passed.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-046 Slice 1 A-8 + B-1c | 2026-04-24 | `policy_role` as third orthogonal client dimension (Charter v0.7.1 §3.3). Dual-path install: Seed 001 extended with `policy_role` column for fresh installs (`internal_0='admin'`, rest NULL); Migration 002 `ALTER TABLE ADD COLUMN` + UPDATE-backfill of `internal_0` for existing live DBs. `MKStore.Client.policy_role`, `GovernanceTooling.set_policy_role`, YAML `type` → `policy_role` in `migrate_from_yaml` (seed wins for `internal_0`), CLI `set-policy-role` subcommand. `clear_slot` preserves `policy_role` (structural slot truth, not occupant data) — locked by test. +43 tests (1490 total, no regressions). B-1c live run confirmed all 4 occupied slots carry correct `policy_role`. |
+| BL-046 Slice 1 Concept v0.6.0 + Charter v0.7.1 | 2026-04-24 | `policy_role` column introduced as third orthogonal dimension (origin/locality / zone-policy / authz). Resolves zones.yaml 3-way vs. MKStore 2-way taxonomy mismatch discovered during C-1 IST-scan. Concept structural-preservation correction (`clear_slot` deliberately does NOT reset `policy_role`) committed as follow-up to initial v0.6.0. |
 | BL-046 Slice 1 Concept | 2026-04-23 | Concept v0.5 approved after 2 Triangle rounds. Slot-based 7-client universe with `display_name` indirection; `active_profile_id` 1:1 replaces ACL table; S1 `/ops/clients/{id}` retained as UI governance transport (Variant C); `PolicyEngine` direct refactor (no bridge); 2-bool approval model collapses 5-way `confirmation.*`; 5-phase/19-AP execution plan. Slice-4 carry-over documented. |
-| BL-046 Charter v0.7 | 2026-04-23 | Structural amendment: slot-based client IDs with `display_name` indirection, `active_profile_id` replaces `client_profile_acl`, §2 HTTP-reader clause permits same-host in-process `MKStore` reads, ACL language purged, KR-12/KR-13 reworded. §5.2 and KR-17 untouched. |
-| BL-046 Slice 0 | 2026-04-23 | Persistence Infrastructure delivered. New `Gepetto.persistence` module (runner + adopt + bootstrap + seed). Live `registry.db` adopted at schema v=2. `RegistryStore.__init__` no longer auto-creates schema; test fixtures prepare DBs via `MigrationRunner`. PS1 preflight uses `python -m Gepetto.persistence status`. Duplicate registry-checks removed from Router/M². Obsolete `EC/registry/bootstrap.py` deleted. |
 
 ### Blockers
 
