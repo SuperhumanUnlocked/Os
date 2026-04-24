@@ -1,9 +1,9 @@
 # BL-046 Slice 1 — MK Governance DB + Client Migration
 
-**Concept Version:** v0.5.2 (A-6 execution details locked)
-**Date:** 2026-04-24 (v0.5.2 update)
+**Concept Version:** v0.5.3 (A-7 UI findings applied)
+**Date:** 2026-04-24 (v0.5.3 update)
 **Author:** Claude (for Mirko)
-**Supersedes:** v0.5 (seed/migrate split left ambiguous), v0.4 (over-corrected to M²-endpoint), v0.3 (Triangle round 1 integrated), v0.2 (slot indirection), v0.1 (initial)
+**Supersedes:** v0.5.2 (A-6 execution lock), v0.5.1 (seed/migrate execution clarifications), v0.5 (seed/migrate split left ambiguous), v0.4 (over-corrected to M²-endpoint), v0.3 (Triangle round 1 integrated), v0.2 (slot indirection), v0.1 (initial)
 **Related:** `BL-046_Charter.md` v0.7 (approved)
 
 **Critical change in v0.5 vs. v0.4:** The S1 `/ops/clients/{id}` endpoint **stays**. It gets re-pointed internally from `access.db.client_settings` to `GovernanceTooling` against `governance.db`. No new M² endpoint, no UI rewiring, no CLI exile. This is a data migration, not a workflow redesign.
@@ -32,6 +32,12 @@ Why v0.5: Triangle round 1 argued S1 writes to governance data violate the Chart
 - `clients.yaml` gains a `display_name:` field per client; §3.9 behavior documents the source (required for migration-populated slots; seed value wins for `internal_0`).
 - §7 risk-mitigation for "migrate against populated DB" rewritten: occupied-slot guard replaces `--force` mechanism.
 - §9 A-6 description cosmetic fix: `client_settings.db` → `access.db.client_settings`.
+
+**Changes v0.5.2 → v0.5.3 (A-7 UI IST-scan findings, no architectural change):**
+- §2.2 UI row rewritten: primary migration point is `config.js` (not `access-client.js`). Header is `X-Client-Id` (not `X-Access-Client-Id`), set in `api-client.js:23` and derived from `GEPETTO_CONFIG.clientId`.
+- §3.14 migration table expanded into concrete per-file site list per A-7 findings: `config.js` (primary), three service clients (fallback literals), `governance-panel.js` (`getClientType()` helper — Option A/B decision to be locked before C-5).
+- §3.15 site count split: C-4 backend ~13 sites, C-5 UI 5 code sites (per A-7 Addendum). JSDoc examples are optional polish.
+- Reference to A-7 Addendum (`workspace/BL-046_Slice_1_A7_UI_IST_Scan.md`) added as canonical C-5 checklist.
 
 ---
 
@@ -89,7 +95,7 @@ Aligned with Charter v0.7 amendment. Relevant amendment content:
 | `Epoptis/assessment/config.py` | `"spark_llm"` | `"internal_2"` |
 | `M2/policy/governance_bundle.py` default | `"spark_llm"` | `"internal_2"` |
 | `M2/policy/worker_policy.py` default | `"spark_llm"` | `"internal_2"` |
-| `EC/ui/js/services/access-client.js` (header) | session-managed (likely `gepetto_ui`) | `internal_0` |
+| `EC/ui/config.js` (primary) + 3 service-client fallback literals (`heavy-client.js`, `m2-client.js`, `router-client.js`) + `governance-panel.js` helper | `"gepetto_ui"` | `"internal_0"` (see A-7 Addendum for exact lines) |
 | S1 tests, Worker Bee e2e tests, M² tests | 4 literal names | 4 slot IDs |
 
 ### 2.3 Consumer Map After Slice 1
@@ -395,19 +401,21 @@ async def update_client(client_id: str, body: UpdateClientSettingsRequest, reque
 
 The UI already calls `GET /ops/clients` and `PUT /ops/clients/{id}` today. That does not change.
 
-**What changes:**
+**What changes** (full list in A-7 Addendum, `workspace/BL-046_Slice_1_A7_UI_IST_Scan.md`):
 
 | File | Change |
 |---|---|
-| `Gepetto/EC/ui/js/services/access-client.js` | `X-Access-Client-Id` header value: whatever maps to `gepetto_ui` today → `internal_0` |
+| `Gepetto/EC/ui/config.js` (line 8) | `clientId: "gepetto_ui"` → `"internal_0"`. Single authoritative source. Header `X-Client-Id` (set in `api-client.js:23`, value = `this.clientId`) flows through correctly — no source change needed in `api-client.js`. |
+| `Gepetto/EC/ui/js/services/heavy-client.js`, `m2-client.js`, `router-client.js` | Fallback literals `\|\| "gepetto_ui"` → `\|\| "internal_0"`. Defense-in-depth only, reached if `GEPETTO_CONFIG.clientId` is missing. |
+| `Gepetto/EC/ui/js/panels/governance-panel.js` (lines 607–614) | Legacy-ID mapping in `getClientType()` helper. Option A: mechanical slot-ID swap. Option B (recommended, per A-7): remove helper, read `client_type` from `/ops/clients` DTO (single source of truth). Locked before C-5. |
 | UI display list | Consumes `display_name` from `GET /ops/clients` response (DTOs include it). For empty slots (no `display_name`), UI either hides or shows "(empty)" |
 | UI identifiers used in PUT requests | Use slot IDs (e.g. `PUT /ops/clients/external_1`) instead of `claude_desktop`. The UI gets the slot from the GET response, so this is mostly transparent |
 
 **No new endpoint calls. No new auth flow. No new state.**
 
-### 3.15 Hardcoded-Identity Migration (~18 sites)
+### 3.15 Hardcoded-Identity Migration
 
-Mechanical string replacement in C-4 (backend) + C-5 (UI). Grep-gate in D-1.
+Mechanical string replacement in C-4 (backend, ~13 sites per §2.2) + C-5 (UI, 5 code sites per A-7 Addendum; 3 JSDoc examples are optional polish). Grep-gate in D-1.
 
 ---
 
