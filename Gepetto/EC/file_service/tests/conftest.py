@@ -29,6 +29,7 @@ from unittest.mock import patch
 
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
+from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
 @pytest.fixture(autouse=True)
@@ -90,37 +91,35 @@ def temp_workspace(tmp_path):
     with open(config_dir / 'service.yaml', 'w') as f:
         yaml.dump(service_config, f)
     
-    # clients.yaml
-    clients_config = {
-        'clients': {
-            'claude_desktop': {
-                'type': 'external',
-                'limits': {
-                    'max_lines': 10,
-                    'max_bytes': 1000,
-                    'allow_full_file': False
-                },
-                'confirmation': {
-                    'read': 'always',
-                    'write': 'always'
-                }
-            },
-            'local_client': {
-                'type': 'local_remote',
-                'limits': {
-                    'max_lines': 0,
-                    'max_bytes': 0,
-                    'allow_full_file': True
-                },
-                'confirmation': {
-                    'read': 'auto',
-                    'write': 'require'
-                }
-            }
-        }
-    }
-    with open(policies_dir / 'clients.yaml', 'w') as f:
-        yaml.dump(clients_config, f)
+    # BL-046 Slice 1 C-2: clients.yaml replaced by governance.db.
+    # Build an ephemeral governance.db with slot activations that
+    # mirror the legacy conftest client fixtures:
+    #   claude_desktop -> external_1 (limits 10/1000, no auto-approve)
+    #   local_client   -> internal_2 (unlimited, read=auto, write=require)
+    # NOTE: some EC/file_service tests still assert against legacy IDs
+    # like 'claude_desktop'. Those are C-4 territory (grep-gated string
+    # replacement). Here we seed slot IDs; legacy-ID assertions will
+    # fail until C-4 rewrites them. This is the DR-1 Kat-B deferred
+    # corridor.
+    governance_db = make_test_governance_db(
+        tmp_path,
+        activate=[
+            SlotActivation(
+                slot="external_1",
+                display_name="Claude",
+                policy_role="external",
+                read_auto_approve=False,
+                write_auto_approve=False,
+            ),
+            SlotActivation(
+                slot="internal_2",
+                display_name="Spark",
+                policy_role="local_remote",
+                read_auto_approve=True,
+                write_auto_approve=False,
+            ),
+        ],
+    )
     
     # zones.yaml
     zones_config = {
@@ -151,6 +150,7 @@ def temp_workspace(tmp_path):
         'config_dir': config_dir,
         'policies_dir': policies_dir,
         'audit_file': audit_file,
+        'governance_db': governance_db,
     }
 
 
@@ -158,18 +158,26 @@ def temp_workspace(tmp_path):
 def mcp_adapter(temp_workspace):
     """Create MCPAdapter instance with test config.
     
-    Returns adapter configured for claude_desktop client.
+    Returns adapter configured for the external_1 slot (formerly the
+    'claude_desktop' fixture client, now seeded as slot external_1
+    with display_name='Claude' by make_test_governance_db).
+    
+    NOTE: tests that instantiate MCPAdapter with the legacy string
+    'claude_desktop' will fail with 'Unknown or unoccupied client_id'
+    — those tests are part of C-4 (grep-gated legacy-ID migration).
     """
     env_patch = {
-        'ACCESS_CLIENT_ID': 'test_client',
-        'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir'])
+        'ACCESS_CLIENT_ID': 'external_1',
+        'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir']),
+        'GEPETTO_WORKSPACE_ROOT': str(temp_workspace['workspace']),
     }
     with patch.dict('os.environ', env_patch):
         with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
             mock_path.return_value.parent.parent = temp_workspace['workspace']
             adapter = MCPAdapter(
-                'claude_desktop',
-                audit_log_path=temp_workspace['audit_file']
+                'external_1',
+                audit_log_path=temp_workspace['audit_file'],
+                mk_db_path=temp_workspace['governance_db'],
             )
     return adapter
 
@@ -184,4 +192,6 @@ def create_session(adapter):
         session_id string
     """
     rev = adapter.access_service.session_store.get_current_root_revision()
-    return adapter.access_service.session_manager.create_session('claude_desktop', rev)
+    return adapter.access_service.session_manager.create_session(
+        adapter.client_id, rev
+    )

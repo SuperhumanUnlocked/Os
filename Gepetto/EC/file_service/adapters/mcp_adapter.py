@@ -87,30 +87,43 @@ class MCPAdapter:
     WRITE_POLL_INTERVAL = 5     # seconds between polls
     WRITE_POLL_MAX = 45         # max wait time
     
-    def __init__(self, client_id: str, audit_log_path: Optional[Path] = None):
+    def __init__(
+        self,
+        client_id: str,
+        audit_log_path: Optional[Path] = None,
+        mk_db_path: Optional[Path] = None,
+    ):
         """
         Initialize MCP Adapter.
         
         Args:
-            client_id: Client identifier from ACCESS_CLIENT_ID env var
+            client_id:      Client identifier from ACCESS_CLIENT_ID env var
             audit_log_path: Optional path for audit log (for testing)
+            mk_db_path:     Optional path to MK/governance.db. If None, the
+                            AccessService resolves to the repo-relative
+                            default (BL-046 Slice 1 C-2). Tests pass an
+                            ephemeral governance.db built by
+                            ``make_test_governance_db``.
         """
         self.client_id = client_id
         
         # Load configuration
         config_path = Path(__file__).parent.parent / "config"
-        self.access_service = AccessService(config_path)
+        self.access_service = AccessService(config_path, mk_db_path=mk_db_path)
         
         # JIT config freshness tracking (Phase 2.10d)
         self._config_yaml_path = config_path / "service.yaml"
         self._last_config_sig = self._get_config_signature()
         
-        # Get client configuration
-        self.client_config = self.access_service.config.clients.get(client_id)
-        if not self.client_config:
-            raise ValueError(f"Unknown client_id: {client_id}")
+        # Get client via MKStore (BL-046 Slice 1 C-2).
+        # self.access_service.config.clients was removed along with the
+        # clients_config namespace hack; we read the Client snapshot
+        # directly from governance.db.
+        self.client = self.access_service.mk_store.get_client(client_id)
+        if self.client is None or self.client.display_name is None:
+            raise ValueError(f"Unknown or unoccupied client_id: {client_id}")
         
-        self.client_type = self.client_config.get("type", "external")
+        self.client_type = self.client.client_type
         
         # Get client limits via central method (Step 0 refactor)
         self.client_limits = self.access_service.get_client_limits(client_id)
@@ -129,7 +142,11 @@ class MCPAdapter:
         self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
         
         # Check if we should store absolute paths in audit
-        self.audit_store_absolute = self.access_service.config.raw.get("logging", {}).get("audit", {}).get("store_absolute_paths", False)
+        # BL-046 Slice 1 C-2: direct access to service_config (the
+        # config.raw namespace hack was removed).
+        self.audit_store_absolute = self.access_service.service_config.get(
+            "logging", {}
+        ).get("audit", {}).get("store_absolute_paths", False)
     
     # ========================================================================
     # JIT Config Freshness (Phase 2.10d)
@@ -166,11 +183,11 @@ class MCPAdapter:
                 self.access_service.reload_config()
                 
                 # Refresh ALL cached references.
-                # MCPAdapter caches exactly: file_ops, client_limits, client_config.
+                # MCPAdapter caches exactly: file_ops, client_limits, client.
                 # No other AccessService refs are held locally.
                 self.file_ops = self.access_service.file_ops
                 self.client_limits = self.access_service.get_client_limits(self.client_id)
-                self.client_config = self.access_service.config.clients.get(self.client_id)
+                self.client = self.access_service.mk_store.get_client(self.client_id)
                 
                 self._last_config_sig = current_sig
                 

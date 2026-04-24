@@ -36,6 +36,7 @@ from pathlib import Path
 import yaml
 
 from Gepetto.EC.file_service.access_service import AccessService
+from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
 # =============================================================================
@@ -82,19 +83,28 @@ def create_test_service():
         'logging': {'audit_log_path': 'data/audit.jsonl'}
     }
     
-    # clients.yaml
-    clients_config = {
-        'clients': {
-            'test_client': {
-                'type': 'local_remote',
-                'confirmation': {'read': 'auto', 'write': 'always'}
-            },
-            'admin': {
-                'type': 'admin',
-                'confirmation': {'read': 'auto', 'write': 'auto'}
-            }
-        }
-    }
+    # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+    # Legacy-ID → slot mapping for this helper:
+    #   test_client → internal_2 (local_remote, read auto, write pending)
+    #   admin       → internal_0 (admin, both auto; seed-default identity)
+    governance_db = make_test_governance_db(
+        workspace.parent,
+        activate=[
+            SlotActivation(
+                slot="internal_2",
+                display_name="Spark",
+                policy_role="local_remote",
+                read_auto_approve=True,
+                write_auto_approve=False,
+            ),
+            SlotActivation(
+                slot="internal_0",
+                read_auto_approve=True,
+                write_auto_approve=True,
+            ),
+        ],
+        filename="governance_workspace_mgmt.db",
+    )
     
     # zones.yaml
     zones_config = {
@@ -115,12 +125,14 @@ def create_test_service():
     
     with open(config_dir / 'service.yaml', 'w') as f:
         yaml.dump(service_config, f)
-    with open(policies_dir / 'clients.yaml', 'w') as f:
-        yaml.dump(clients_config, f)
     with open(policies_dir / 'zones.yaml', 'w') as f:
         yaml.dump(zones_config, f)
     
-    return AccessService(config_dir=str(config_dir), policies_dir=str(policies_dir))
+    return AccessService(
+        config_dir=str(config_dir),
+        policies_dir=str(policies_dir),
+        mk_db_path=str(governance_db),
+    )
 
 
 def create_temp_workspace():

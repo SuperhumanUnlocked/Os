@@ -53,6 +53,10 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).parent.parent))
     from adapters.http_adapter import create_app
 
+# BL-046 Slice 1 C-2: test governance.db factory
+from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.tooling import GovernanceTooling
+
 
 class TestHTTPAdapter:
     """Test HTTP Adapter endpoints using create_app() factory"""
@@ -80,8 +84,42 @@ class TestHTTPAdapter:
         # Create minimal configs
         self._create_test_configs()
         
-        # Create app using the REAL adapter factory (with DI for policies_dir)
-        self.app = create_app(self.config_dir, policies_dir=self.policies_dir)
+        # BL-046 Slice 1 C-2: build ephemeral governance.db.
+        # Legacy-ID → slot mapping (identical to migrate_from_yaml):
+        #   spark_llm   → internal_2 (local_remote, read auto)
+        #   gepetto_ui  → internal_0 (admin, both auto)
+        # NOTE: tests in this file still send 'spark_llm' / 'gepetto_ui'
+        # as client_id in request bodies — those assertions break at C-2
+        # and are fixed by C-4 (grep-gated legacy-ID → slot-ID rewrite).
+        self.governance_db = make_test_governance_db(
+            self.workspace,
+            activate=[
+                SlotActivation(
+                    slot="internal_2",
+                    display_name="Spark",
+                    policy_role="local_remote",
+                    read_auto_approve=True,
+                    write_auto_approve=False,
+                ),
+                # internal_0 is already seeded with display_name='Gepetto_UI'
+                # and policy_role='admin' (Seed 001 + Migration 002). We
+                # only need to toggle auto-approve flags for test behaviour.
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+            ],
+            filename="governance.db",
+        )
+        
+        # Create app using the REAL adapter factory (with DI for
+        # policies_dir AND governance DB — BL-046 Slice 1 C-2)
+        self.app = create_app(
+            self.config_dir,
+            policies_dir=self.policies_dir,
+            mk_db_path=self.governance_db,
+        )
         self.client = TestClient(self.app)
     
     def teardown_method(self):
@@ -156,36 +194,9 @@ class TestHTTPAdapter:
         with open(self.policies_dir / "zones.yaml", 'w') as f:
             yaml.dump(zones_config, f)
         
-        # clients.yaml
-        clients_config = {
-            "clients": {
-                "spark_llm": {
-                    "type": "local_remote",
-                    "description": "Spark-based LLMs",
-                    "limits": {
-                        "max_lines": 1000,
-                        "max_bytes": 10485760,
-                        "allow_full_file": False
-                    },
-                    "confirmation": {
-                        "read": "auto",
-                        "write": "always"
-                    }
-                },
-                "gepetto_ui": {
-                    "type": "admin",
-                    "description": "Gepetto Workbench UI",
-                    "limits": {
-                        "max_lines": 0,
-                        "max_bytes": 0,
-                        "allow_full_file": True
-                    }
-                }
-            }
-        }
-        
-        with open(self.policies_dir / "clients.yaml", 'w') as f:
-            yaml.dump(clients_config, f)
+        # BL-046 Slice 1 C-2: clients.yaml no longer written here.
+        # Client data is now seeded directly into the ephemeral
+        # governance.db by setup_method() via make_test_governance_db.
     
     # ============================================
     # Tests
@@ -464,23 +475,51 @@ zones:
         """
         (policies_dir / "zones.yaml").write_text(zones_content)
         
-        # Create clients.yaml (Dict format - PolicyEngine expects clients.get(client_id))
-        clients_content = """
-clients:
-  gepetto_ui:
-    type: local_remote
-  claude_desktop:
-    type: external
-        """
-        (policies_dir / "clients.yaml").write_text(clients_content)
+        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+        # Legacy-ID → slot mapping mirrors the canonical C-2 translation:
+        #   gepetto_ui     → internal_0 (admin, both auto)
+        #   claude_desktop → external_1 (external, no auto)
+        #   hidden_client  → external_2 (external, no auto) — defensive
+        #                    activation to match ip_client_binding above;
+        #                    unused by test_ops_routes_mounted_when_enabled,
+        #                    but keeps the fixture reusable.
+        governance_db = make_test_governance_db(
+            tmp_path,
+            activate=[
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+                SlotActivation(
+                    slot="external_1",
+                    display_name="Claude",
+                    policy_role="external",
+                    read_auto_approve=False,
+                    write_auto_approve=False,
+                ),
+                SlotActivation(
+                    slot="external_2",
+                    display_name="Hidden",
+                    policy_role="external",
+                    read_auto_approve=False,
+                    write_auto_approve=False,
+                ),
+            ],
+            filename="governance_ops_enabled.db",
+        )
         
-        return config_dir, policies_dir
+        return config_dir, policies_dir, governance_db
     
     def test_ops_routes_mounted_when_enabled(self, config_with_ops_enabled):
         """[SEMANTIC] All 5 Ops routes are mounted when ops.enabled: true."""
-        config_dir, policies_dir = config_with_ops_enabled
+        config_dir, policies_dir, governance_db = config_with_ops_enabled
         
-        app = create_app(config_dir, policies_dir=policies_dir)
+        app = create_app(
+            config_dir,
+            policies_dir=policies_dir,
+            mk_db_path=governance_db,
+        )
         
         # Collect all route paths
         route_paths = [route.path for route in app.routes]
@@ -566,9 +605,27 @@ zones:
         append: allow
         """
         (policies_dir / "zones.yaml").write_text(zones_content)
-        (policies_dir / "clients.yaml").write_text("clients:\n  gepetto_ui:\n    type: local_remote\n")
         
-        app = create_app(config_dir, policies_dir=policies_dir)
+        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+        # This test only checks route mounting; gepetto_ui (→ internal_0)
+        # is activated so AccessService can start cleanly.
+        governance_db = make_test_governance_db(
+            tmp_path,
+            activate=[
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+            ],
+            filename="governance_ops_disabled.db",
+        )
+        
+        app = create_app(
+            config_dir,
+            policies_dir=policies_dir,
+            mk_db_path=governance_db,
+        )
         
         # Collect all route paths
         route_paths = [route.path for route in app.routes]
@@ -670,19 +727,42 @@ zones:
         """
         (policies_dir / "zones.yaml").write_text(zones_content)
         
-        # Clients (Dict format - PolicyEngine expects clients.get(client_id))
-        clients_content = """
-clients:
-  gepetto_ui:
-    type: local_remote
-  claude_desktop:
-    type: external
-  hidden_client:
-    type: external
-        """
-        (policies_dir / "clients.yaml").write_text(clients_content)
+        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+        # Legacy-ID → slot mapping for this fixture:
+        #   gepetto_ui     → internal_0 (admin, both auto)
+        #   claude_desktop → external_1 (external, no auto)
+        #   hidden_client  → external_2 (external, no auto)
+        governance_db = make_test_governance_db(
+            tmp_path,
+            activate=[
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+                SlotActivation(
+                    slot="external_1",
+                    display_name="Claude",
+                    policy_role="external",
+                    read_auto_approve=False,
+                    write_auto_approve=False,
+                ),
+                SlotActivation(
+                    slot="external_2",
+                    display_name="Hidden",
+                    policy_role="external",
+                    read_auto_approve=False,
+                    write_auto_approve=False,
+                ),
+            ],
+            filename="governance_ops_read.db",
+        )
         
-        app = create_app(config_dir, policies_dir=policies_dir)
+        app = create_app(
+            config_dir,
+            policies_dir=policies_dir,
+            mk_db_path=governance_db,
+        )
         client = TestClient(app)
         
         # Create test file for append (append requires existing file)
@@ -793,9 +873,27 @@ zones:
         read: allow
         write: allow
 """)
-        (policies_dir / "clients.yaml").write_text("clients:\n  gepetto_ui:\n    type: local_remote")
         
-        app = create_app(config_dir, policies_dir=policies_dir)
+        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+        # This test verifies /ops/pending returns empty list; gepetto_ui
+        # (→ internal_0) is the admin slot issuing the ops call.
+        governance_db = make_test_governance_db(
+            tmp_path,
+            activate=[
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+            ],
+            filename="governance_ops_empty.db",
+        )
+        
+        app = create_app(
+            config_dir,
+            policies_dir=policies_dir,
+            mk_db_path=governance_db,
+        )
         client = TestClient(app)
         
         response = client.get(
@@ -954,16 +1052,45 @@ zones:
 """)
     
     # clients.yaml
-    (policies_dir / "clients.yaml").write_text("""
-clients:
-  gepetto_ui:
-    type: local_remote
-  claude_desktop:
-    type: local_remote
-""")
+    # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+    # Legacy-ID → slot mapping for this fixture (note: claude_desktop
+    # is local_remote here, NOT external — this fixture tests non-external
+    # client behaviour for write approval; see TestOpsActionEndpoints):
+    #   gepetto_ui     → internal_0 (admin, both auto)
+    #   claude_desktop → internal_2 (local_remote, read auto, write pending)
+    #   hidden_client  → external_2 (needed by T5/T6: not_visible tests)
+    governance_db = make_test_governance_db(
+        tmp_path,
+        activate=[
+            SlotActivation(
+                slot="internal_0",
+                read_auto_approve=True,
+                write_auto_approve=True,
+            ),
+            SlotActivation(
+                slot="internal_2",
+                display_name="Claude",
+                policy_role="local_remote",
+                read_auto_approve=True,
+                write_auto_approve=False,
+            ),
+            SlotActivation(
+                slot="external_2",
+                display_name="Hidden",
+                policy_role="external",
+                read_auto_approve=False,
+                write_auto_approve=False,
+            ),
+        ],
+        filename="governance_ops_action.db",
+    )
     
     # Create app
-    app = create_app(config_dir, policies_dir=policies_dir)
+    app = create_app(
+        config_dir,
+        policies_dir=policies_dir,
+        mk_db_path=governance_db,
+    )
     client = TestClient(app)
     
     # Create test file for append (append requires existing file)
@@ -1051,13 +1178,12 @@ class TestOpsActionEndpoints:
         """Approve request from hidden_client returns 404 (no leak)."""
         app, client, request_ids = app_with_pending
         
-        # Add hidden_client to IP binding AND client config
+        # IP binding mutation: allow hidden_client to send requests from
+        # the TestClient IP. (Governance registration of hidden_client as
+        # external_2 happens in the app_with_pending fixture; BL-046
+        # Slice 1 C-2 removed the clients_config mutation that used to
+        # live here.)
         app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')
-        # Also register as valid client (but NOT in visible_client_ids)
-        app.state.access_service.clients_config['clients']['hidden_client'] = {
-            'type': 'local_remote',
-            'limits': {'max_lines': 1000, 'max_bytes': 10485760, 'allow_full_file': False}
-        }
         
         # Create pending from hidden_client
         response_hidden = client.post(
@@ -1189,13 +1315,12 @@ class TestOpsActionEndpoints:
         """Reject request from hidden_client returns 404 (no leak)."""
         app, client, request_ids = app_with_pending
         
-        # Add hidden_client to IP binding AND client config
+        # IP binding mutation: allow hidden_client to send requests from
+        # the TestClient IP. (Governance registration of hidden_client as
+        # external_2 happens in the app_with_pending fixture; BL-046
+        # Slice 1 C-2 removed the clients_config mutation that used to
+        # live here.)
         app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')
-        # Also register as valid client (but NOT in visible_client_ids)
-        app.state.access_service.clients_config['clients']['hidden_client'] = {
-            'type': 'local_remote',
-            'limits': {'max_lines': 1000, 'max_bytes': 10485760, 'allow_full_file': False}
-        }
         
         # Create pending from hidden_client
         response_hidden = client.post(
