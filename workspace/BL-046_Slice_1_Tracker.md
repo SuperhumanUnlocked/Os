@@ -1,0 +1,422 @@
+# BL-046 Slice 1 — Progress Tracker
+
+**Last updated:** 2026-04-24 (C-2 committed — Gepetto weiterhin DOWN, entering C-3)
+**Branch:** `feature/bl046-slice1-mk-governance` (16 Commits seit master: 15 aus Vor-Chat + 1 C-2)
+**Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ → **Next:** C-3 (S1 /ops/clients handler)
+**Gepetto state:** **DOWN** ab C-1-Commit `d89874e`. Bleibt DOWN bis D-2 GATE PASS.
+**Point of No Return:** E-1 (noch weit entfernt)
+**Test-Baseline:** 1428 passed / 74 failed / 16 errors. Alle 90 Failures scope-klassifiziert (C-4a–h). Null Failures in Kat D (unbekannt).
+
+---
+
+## Bootstrap für einen neuen Chat
+
+**Dieser Chat hat C-2 abgeschlossen. Ein neuer Chat könnte direkt mit Design-Lock + Code-Generation für C-3 starten.**
+
+1. `workspace/master.md` — §6 (aktueller Stand, ggf. noch nicht auf C-2 aktualisiert)
+2. `workspace/BL-046_Slice_1_Concept.md` — **v0.6.0** mit Post-A-8-Korrektur
+3. `workspace/BL-046_Charter.md` — **v0.7.1** (policy_role Amendment)
+4. `workspace/BL-046_Slice_1_A7_UI_IST_Scan.md` — C-5 Referenz (noch nicht dran, wichtig für UI-Migration)
+5. `workspace/BacklogMaster.md` — BL-048 ist der Confirmation-Flow-Follow-up aus C-1 DR-2
+6. **Diese Datei** — komplette Design-Lock-Details für C-3 in Sektion "Nächste Aktion — C-3"
+7. Git-Verifikation:
+   ```powershell
+   cd D:\Lab
+   git log --oneline master..HEAD
+   # Erwartet: 16 Commits, HEAD = b920022 (C-2)
+   ```
+8. Live-State-Verifikation:
+   ```powershell
+   .\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence status
+   # Erwartet: governance | ok | current=2 | expected=2
+
+   .\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance client list
+   # Erwartet: 7 Zeilen, 4 populated wie zum Ende B-1c.
+   ```
+9. Test-State-Verifikation:
+   ```powershell
+   .\Gepetto\venv\Scripts\python.exe -m pytest Gepetto/ --basetemp=C:\Temp\pytest-gepetto --tb=no -q
+   # Erwartet: 1428 passed / 74 failed / 16 errors — alle 90 Failures in C-4-Korridor
+   ```
+10. Resume beim ersten `⏳` in der AP-Matrix — C-3.
+
+### Was ein Replacement-Chat als erstes tun muss
+
+C-2 ist abgeschlossen und die Failure-Klassifikation ist vollständig. C-3 hat noch **keinen** Design-Lock — ein neuer Chat muss IST-Scan auf `/ops/clients`-Endpoint durchführen und Design-Fragen klären (siehe Sektion "Nächste Aktion — C-3" unten).
+
+Reihenfolge für den neuen Chat:
+1. Diese Datei lesen — insbesondere "Chat 6 Hintergrund — C-2 Execution" und "Nächste Aktion — C-3"
+2. IST-Scan: `http_endpoints_ops_clients.py` + `governance-panel.js` (A-7-Addendum)
+3. Design-Lock als Memo → optional Cross-Review ChatGPT/Gemini falls Auth-Semantik unklar
+4. Code-Generation
+
+---
+
+## Chat 5 Hintergrund — C-1 Execution (2026-04-24)
+
+### Design-Lock-Verlauf
+
+Drei-Wege-Diskussion Claude/ChatGPT/Gemini über Q1/Q2 (3-way vs. 2-way Return von `PolicyEngine.evaluate`):
+- **ChatGPT:** 2-way mit `require_confirmation → allow`-Collapse.
+- **Gemini (Veto):** 3-way behalten, Elevation **innerhalb PolicyEngine** mit Client-Flag-Check.
+- **Endanalyse (Claude):** Gemini-Variante gewählt — zukunftsfester.
+
+### Scope-Entscheidung Mirko
+
+1. `append` → `write`-Collapse bestätigt. `zones.yaml append:`-Zellen werden dead config (Slice-2 Cleanup).
+2. Option M für C-1-Scope: Code + Tests + Löschung `handle_request`/`_log_request`. AccessService-Konstruktor-Fix blieb C-2.
+
+### C-1 Commit
+
+| Commit | Beschreibung |
+|---|---|
+| `d89874e` | feat(bl046-slice1 C-1): PolicyEngine MKStore-backed, 3-way return |
+
+---
+
+## Chat 6 Hintergrund — C-2 Execution (2026-04-24)
+
+### Option-Entscheidung Mirko (pre-code)
+
+**Option A** (strenger C-2-Scope, kein `activate_legacy_clients`-Helper) gegenüber Option B (Translation-Helper für Legacy-IDs). Begründung: Legacy-ID-Rewrites gehören architektonisch zu C-4, nicht C-2. Helper wäre Zwischen-Abstraktion ohne Dauerwert.
+
+### Umbau-Reihenfolge
+
+Leicht-vor-schwer: T2 → T4 → T5 → T6 → T1 → T3 → B1 → B2. Eingehalten.
+
+### Scope-Entdeckung während Verifikations-Run
+
+Post-C-2-Verifikation zeigte, dass das ursprüngliche C-4-Scope-Verständnis **drei weitere Sub-Scopes** enthalten muss, die bei der Konzeption nicht gesehen wurden. Dokumentation in Sektion "C-4 Sub-Scopes (erweitert)" unten. Null echter Bugs im Verifikations-Run — alle 90 Failures scope-bedingt.
+
+### C-2 Commit
+
+| Commit | Beschreibung |
+|---|---|
+| `b920022` | refactor(BL-046 C-2): replace clients.yaml with MKStore in AccessService + tests (+775/-404, 8 files) |
+
+### Geänderte Dateien
+
+| Datei | Version | Änderung |
+|---|---|---|
+| `Gepetto/MK/governance/testing.py` | v1.0.0 NEU | `make_test_governance_db` + `SlotActivation`. Nutzt `MigrationRunner` + `apply_seeds` direkt. |
+| `Gepetto/EC/file_service/access_service.py` | v2.0.0 | MKStore im `__init__`. Legacy-Methoden entfernt (`update_client_settings`, `get_all_client_settings`, `_get_read_auto_approve`, `_get_write_auto_approve`, `_init_client_settings`). `clients.yaml` nicht mehr geladen. |
+| `Gepetto/EC/file_service/adapters/http_adapter.py` | — | `create_app()` um `mk_db_path`-Parameter erweitert, wird an AccessService durchgereicht (für Test-Fixtures mit ephemerer governance.db). |
+| `Gepetto/EC/file_service/adapters/mcp_adapter.py` | v0.3.0 | `mk_db_path`-Parameter, MKStore-Zugriff statt `config.clients` (dict → Client dataclass). |
+| `Gepetto/EC/file_service/tests/conftest.py` | v0.1.0 | `make_test_governance_db`, seeded `external_1` + `internal_2`. |
+| `Gepetto/EC/file_service/tests/test_http_adapter.py` | — | 7 Stellen umgebaut (T1–T6). |
+| `Gepetto/M2/boundary/tests/test_root_enforcement.py` | — | B1.1 + B1.2 umgebaut. Tuple erweitert auf `(config_dir, policies_dir, governance_db)`. |
+| `Gepetto/M2/boundary/tests/test_workspace_management.py` | — | B2 umgebaut. Helper `create_test_service()` kapselt DB. |
+
+### Umbau-Details (Tests-Stellen)
+
+| ID | Stelle | Typ | Status |
+|---|---|---|---|
+| T1 | `test_http_adapter.py` Fixture `config_with_ops_enabled` | eigene clients.yaml (3 IDs) | ✅ |
+| T2 | `test_http_adapter.py` `test_ops_routes_not_mounted_when_disabled` | inline clients.yaml | ✅ |
+| T3.1 | `test_http_adapter.py` `TestOpsReadEndpoints.app_with_pending` | eigene clients.yaml | ✅ |
+| T3.2 | `test_http_adapter.py` Modul-Level `app_with_pending` | clients.yaml, local_remote-Variante | ✅ |
+| T4 | `test_http_adapter.py` `test_ops_pending_list_empty_when_no_requests` | inline clients.yaml | ✅ |
+| T5 | `test_http_adapter.py` `test_ops_approve_request_not_visible` | Mutation-Hack `hidden_client` | ✅ |
+| T6 | `test_http_adapter.py` `test_ops_reject_request_not_visible` | Mutation-Hack identisch T5 | ✅ |
+| B1.1 | `test_root_enforcement.py` Fixture `temp_config` | Tuple erweitert | ✅ |
+| B1.2 | `test_root_enforcement.py` `test_windows_drive_boundary` | Self-contained DB auf D: | ✅ |
+| B2 | `test_workspace_management.py` Helper `create_test_service()` | Kein Tuple-Umbau, Helper kapselt | ✅ |
+
+---
+
+## AP-Matrix
+
+Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
+
+### Phase A — Infrastructure ✅
+
+| AP | Titel | Status | Was liefert es |
+|---|---|---|---|
+| A-0 bis A-7 | (Details in Git-Log) | ✅ | Branch, Package-Skeleton, Schema-Migration 001, Seed 001, MKStore, GovernanceTooling, CLI, migrate-from-yaml, A-7 UI-IST-Scan |
+| A-8 | `policy_role` introduction | ✅ | Migration 002 + Seed 001 erweitert, `MKStore.Client.policy_role`, `set_policy_role`-API, `clear_slot` preserves `policy_role`, CLI `set-policy-role`. +43 Tests. |
+
+### Phase B — Migration ✅
+
+| AP | Titel | Status | Was liefert es |
+|---|---|---|---|
+| B-1a | Live-Bootstrap | ✅ | `migrate up --db governance` + `seed --db governance`. |
+| B-1b | migrate-from-yaml initial live run | ✅ | 4 Slots befüllt (ohne `policy_role`). |
+| B-1c | Re-Run nach A-8 | ✅ | `governance.db` v=2, alle 4 populated Slots haben korrekte `policy_role`. |
+
+### Phase C — Rewire (Gepetto DOWN ⚠)
+
+| AP | Titel | Status | Was liefert es |
+|---|---|---|---|
+| **C-1** | PolicyEngine refactor | ✅ | `dict` → `MKStore`, Zone-Lookup via `client.policy_role`, 3-way Return mit Gemini-Elevation. `append → write` Collapse. Legacy `handle_request`/`_log_request` entfernt. 45 neue Tests. Commit `d89874e`. |
+| **C-2** | S1 config/init rewire | ✅ | MKStore in `AccessService.__init__`. 5 Legacy-Methoden entfernt. Test-Helper `make_test_governance_db` in `Gepetto/MK/governance/testing.py`. conftest + http_adapter + M² boundary umgebaut. 1428 passed, 90 scope-klassifizierte Failures, 0 echte Bugs. |
+| **C-3** | S1 /ops/clients handler | ⏳ | GET delegiert an `MKStore.list_clients()`, PUT an `GovernanceTooling.set_approval()`. `governance_authorized`-Check in `extract_and_validate_ops_client`. |
+| **C-4** | Backend + Test hardcoded-ID migration (erweitert — siehe unten) | ⏳ | ~13 Backend-Sites + ~90 Tests. Vier Sub-Scopes (Legacy-IDs, abgeschaffte APIs, obsolete Tabelle, test-lokale IDs). |
+| **C-5** | UI hardcoded-ID migration | ⏳ | 5 Code-Sites laut A-7 Addendum. Option A/B-Lock für `governance-panel.js` vor C-5. |
+
+### Phase D — Validation (GATE)
+
+| AP | Titel | Status | Was liefert es |
+|---|---|---|---|
+| D-1 | Test cleanup + grep-gate | ⏳ | Altnamen auf 0 im aktiven Code. `require_confirmation`-Retour durchreichen (Teil von C-2 oder separat — siehe DR-2). |
+| D-2 | Full-stack smoke | ⏳ | **GATE** — PASS → Phase E; FAIL → debug oder `git checkout master`. |
+
+### Phase E — Cleanup (Gepetto UP)
+
+| AP | Titel | Status | Was liefert es |
+|---|---|---|---|
+| E-1 | Physical delete | ⏳ | **Point of No Return** — `rm clients.yaml` + `DROP TABLE client_settings`. |
+| E-2 | Docs | ⏳ | FACT_SHEET + master.md §3/§4/§6 + .gitignore. |
+| E-3 | Merge + tag + handoff | ⏳ | Tag `v1.52.0`, Handoff für Slice 2. |
+
+---
+
+## Migrations-Meilensteine
+
+| Stand | Bedeutung | Rollback |
+|---|---|---|
+| B-1c ✅ | Daten vollständig migriert inkl. `policy_role`. `governance.db` bereit für C-Konsum. | `git checkout master` — trivial. |
+| C-1 ✅ | PolicyEngine MKStore-ready, aber AccessService-Konstruktor noch `dict`-basiert. | `git checkout master` — trivial. |
+| **C-2 ✅** | **S1 liest MKStore. `clients.yaml` wird nicht mehr geladen. `client_settings`-DB-Seed-Logic entfernt, aber DB-Datei + Tabelle noch physisch da.** | `git checkout master` — trivial. Branch hat DB + Code, master hat YAML-Welt. |
+| C-3 committed | `/ops/clients` HTTP-Endpoint funktioniert wieder (MKStore-backed). | `git checkout master` — trivial. |
+| C-4 committed | Backend + Test Legacy-IDs weg. Tests grün. | `git checkout master` — trivial. |
+| D-2 PASS | Full-Stack-Smoke OK. YAML + `client_settings` existieren noch, ungenutzt. | `git checkout master` noch möglich. |
+| E-1 executed | `clients.yaml` gelöscht, `DROP TABLE client_settings`. **Point of No Return.** | Nur Git-History. |
+| E-3 | Merge + Tag `v1.52.0`. Slice 1 geschlossen. | — |
+
+---
+
+## Aktive Konventionen
+
+- **Ein Commit pro AP** — Code + Tests gemeinsam
+- **Full-Suite-Gate pro AP-Commit** (nicht nur Fokus-Run). Nicht bei reinen Doku-Commits. **Achtung Phase C:** Full-Suite ist rot bis D-2. Verlangt werden dokumentierte Failure-Muster innerhalb des erwarteten Korridors, nicht Null-Failures.
+- **Fachfremde Fixes: eigener Commit vor AP-Commit** — bisect-safe
+- **Seed-Dateien sind Git-Wahrheit für Fresh Installs** (Lektion aus A-8). Live-DB-Upgrade läuft über Migration-UPDATEs parallel dazu.
+- **Scope-Contract-Regel** (Lektion aus A-8): Exakt der Mirko-definierte Scope. Zusätzliche Checks nur bei konkretem Widerspruch.
+- **Design-Lock vor Code** (C-1-Lektion): Bei semantisch geladenen Refactors zuerst IST-Scan und Design-Lock als Memo, danach Cross-Review wenn Sicherheit betroffen, dann Code.
+
+---
+
+## Nächste Aktion — C-3 S1 /ops/clients Handler
+
+**Status Stand 2026-04-24:** C-2 committed. C-3 hat **keinen** Design-Lock. IST-Scan steht aus.
+
+### Zu klärende Fragen (vor Code-Generation)
+
+| Q | Thema |
+|---|---|
+| Q1 | IST-Scan: Was machen GET / PUT `/ops/clients/*` heute exakt? Welche Felder werden in der Response exposed? Vergleich zu aktueller `MKStore.Client`-Schnittstelle. |
+| Q2 | DTO-Design: Soll der Response-Body eine curated DTO sein (Charter §5.1 Kriterium 6), oder reicht die rohe `Client`-Projektion? Hintergrund: Charter sagt "curated DTO für Public-Safe", aber `/ops/clients` ist **explizit nicht Public-Safe** (MK-Governance via M² bzw. durch S1 als UI-Transport, Variant C). |
+| Q3 | Auth-Check: Wo genau setzt `governance_authorized` an? In `extract_and_validate_ops_client` oder im Endpoint-Handler selbst? |
+| Q4 | PUT-Semantik: Nur Approvals togglen oder auch display_name / policy_role schreibbar? (Charter §3.3 erlaubt beides via GovernanceTooling, aber C-3 soll HTTP-Subset definieren.) |
+
+### Relevante Dateien
+
+| Datei | Rolle |
+|---|---|
+| `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` | Endpoint-Handler (bricht nach C-2 auf Zeile 92 + 150 wegen gelöschter `get_all_client_settings` + `update_client_settings`) |
+| `Gepetto/EC/file_service/adapters/http_endpoint_helpers.py` | `extract_and_validate_ops_client` (Auth-Entry-Point) |
+| `Gepetto/MK/governance/store.py` | `MKStore.list_clients()` / `get_client()` |
+| `Gepetto/MK/governance/tooling.py` | `GovernanceTooling.set_approval()`, `set_display_name()`, `set_policy_role()` |
+
+### Commit-Plan (vorläufig, post-Design-Lock)
+
+1. IST-Scan http_endpoints_ops_clients.py + Helper
+2. Design-Memo schreiben (Q1–Q4 locked)
+3. Optional Cross-Review bei Auth-Semantik-Unklarheit
+4. Code + Tests schreiben
+5. Full-Suite-Run, Failure-Klassifikation
+6. Commit
+
+---
+
+## C-4 Sub-Scopes (erweitert, post-C-2-Analyse)
+
+Ursprünglicher C-4-Scope war "Legacy-IDs → Slot-IDs" (~13 Backend-Sites). Die C-2-Verifikation hat **drei weitere Sub-Scopes** aufgedeckt, die im gleichen C-4-AP adressiert werden müssen, weil dieselben Tests betroffen sind.
+
+### C-4a — Legacy-IDs in Request-Bodies/Headers (ursprünglicher Scope)
+
+Tests senden `claude_desktop` / `local_client` etc. direkt. MKStore antwortet `None` → `ValueError: Unknown or unoccupied client_id`.
+
+| Count | Test-Beispiele |
+|---|---|
+| 7 | `test_mcp_delete::test_delete_zone_deny`, `test_mcp_edit::test_edit_zone_deny`, `test_mcp_governance::TestMCPZoneDeny::*` (2), `test_mcp_writes::test_access_write_admin_client_also_pending` |
+| 2 | `test_mcp_governance::test_adapter_initialization`, `TestMCPPathAndAudit::test_audit_log_written` (assert `'external_1' == 'claude_desktop'`) |
+
+Plus: **~13 Backend-Sites** in Worker Bee, Assessment, M² defaults. Per A-7 dokumentiert.
+
+### C-4b — Abgeschaffte AccessService-APIs (NEU)
+
+Tests rufen in v2.0.0 entfernte Methoden. Muss auf `GovernanceTooling` / `MKStore`-Direktzugriff umgeschrieben werden.
+
+| Count | Aufgerufene Methode | Neue Zielschnittstelle |
+|---|---|---|
+| 18 | `update_client_settings(client_id, read_auto_approve=..., write_auto_approve=...)` | `GovernanceTooling(db).set_approval(slot_id, read=..., write=...)` |
+| 3 | `get_all_client_settings()` | `MKStore(db).list_slots()` + Attribut-Zugriff |
+| 3 | `_get_read_auto_approve(client_id)` / `_get_write_auto_approve(client_id)` | `MKStore.get_client(slot_id).read_auto_approve` / `.write_auto_approve` |
+
+Betroffen: `test_client_settings.py::TestSeedOnce`, `TestApprovalGetters`, `TestReadAutoApproveBypass`, `TestClientSettingsCRUD`, `TestOpsClientsAPI` (~21 Tests); `test_mcp_governance.py::TestMCPWriteAutoApprove` (5 Tests).
+
+### C-4c — Obsolete DB-Schema-Erwartungen (NEU)
+
+Tests queryen direkt die `client_settings`-Tabelle (WP 3.3b-Artefakt). Tabelle existiert in MK-Governance-DB nicht mehr — Daten liegen in `devices` + `profiles` + `runtime_instances` (BL-032-Schema).
+
+| Count | Symptom | Empfehlung |
+|---|---|---|
+| 4 | `sqlite3.OperationalError: no such table: client_settings` | `TestClientSettingsDB`-Klasse ersatzlos streichen. Äquivalente Tests existieren in `MK/governance/tests/`. |
+
+### C-4d — Test-lokale Legacy-IDs (NEU, größter Sub-Scope)
+
+Tests mit inline `clients.yaml`-Fixtures (`ext_client`, `auto_client`, `confirm_client`). Diese IDs existieren **nicht** in C-2-conftest.py → default-deny.
+
+| Count | Symptom | Test-Bereiche |
+|---|---|---|
+| ~37 | `assert 'denied' == 'allow'` / `'pending_confirmation'` | `test_client_settings::TestCheckAccessStep4`, `TestZoneDenyOverridesAuto`, `TestDualPathWriteEndpoints`, `TestReadAutoApproveBypass` (Teil) |
+| — | `assert 403 == 200/202` | `test_http_adapter::TestHTTPAdapter::*` (~8), `test_client_settings::TestDualPathWriteEndpoints::*` (~10) |
+| — | `assert 'unknown_client' == 'policy_deny'` | `test_client_settings::TestZoneDenyOverridesAuto`, `M2/policy::test_granular_actions` |
+| 16 | Setup-Error: `assert 403 == 202` (IP-Binding fails, client_id nicht in MKStore) | `test_http_adapter::TestOpsReadEndpoints/TestOpsActionEndpoints` |
+| 5 | Diverse (M2-Ebene) | `M2/boundary::test_check_access_valid_path_continues_to_policy`, `test_component_roots_updated_after_workspace_change`; `M2/policy/test_granular_actions::*` (3) |
+
+**Umbau-Muster:** Inline `clients.yaml` → `SlotActivation` mit Test-lokalem Namen als `display_name`. Beispiel:
+
+```python
+# Vorher
+clients = {"clients": {"auto_client": {"type": "local_remote", "confirmation": {...}}}}
+
+# Nachher
+governance_db = make_test_governance_db(tmp_path, activate=[
+    SlotActivation(slot="internal_2", display_name="auto_client",
+                   policy_role="local_remote", read_auto_approve=True, write_auto_approve=True),
+])
+```
+
+### C-4 Risiko — Slot-Universum-Konflikt
+
+**Achtung:** C-4d hat einen latenten Blocker. Das Slot-Universum hat nur **drei** `internal_*`-Slots (`internal_0`, `internal_2`, `internal_3` populated; `internal_1` reserviert). Tests, die mehrere test-lokale `local_remote`-Clients **gleichzeitig** brauchen (z.B. `auto_client` UND `confirm_client`), passen nicht 1:1 auf dieses Universum. Mögliche Strategien:
+
+- **(a)** Test-Redesign: Szenarien auf einen einzigen Slot pro Test reduzieren, `SlotActivation` pro Test-Methode wechseln
+- **(b)** Mehrfach-Nutzung: `external_1` und `external_3` missbrauchen für `local_remote`-Semantik (widerspricht aber slot-Kategorie)
+- **(c)** Tests zusammenführen: zwei Tests mit unterschiedlichen read/write-Flags → ein Test mit `set_approval` zwischendurch
+
+Zu entscheiden im C-4-Design-Lock.
+
+### C-4 Geschätzter Umfang
+
+| Datei | Betroffene Tests | Dominanter Sub-Scope |
+|---|---|---|
+| `EC/file_service/tests/test_client_settings.py` | ~65 | C-4b + C-4c + C-4d |
+| `EC/file_service/tests/test_http_adapter.py` | ~8 + 16 errors | C-4d |
+| `EC/file_service/tests/test_mcp_governance.py` | ~7 | C-4a + C-4b |
+| `EC/file_service/tests/test_mcp_delete.py` | 1 | C-4a |
+| `EC/file_service/tests/test_mcp_edit.py` | 1 | C-4a |
+| `EC/file_service/tests/test_mcp_writes.py` | 1 | C-4a |
+| `M2/boundary/tests/test_root_enforcement.py` | 1 | C-4d |
+| `M2/boundary/tests/test_workspace_management.py` | 1 | C-4d |
+| `M2/policy/tests/test_granular_actions.py` | 3 | C-4d |
+| Backend-Sites (Worker Bee, Assessment, M² defaults) | ~13 | C-4a |
+| **Gesamt** | **~103** | |
+
+---
+
+## Canonical Legacy-ID → Slot-Mapping (Referenz für C-4)
+
+| Legacy-ID | Slot-ID | `display_name` | `policy_role` | `read_auto` | `write_auto` | Herkunft |
+|---|---|---|---|---|---|---|
+| `claude_desktop` | `external_1` | `Claude` | `external` | `False` | `False` | kanonisch |
+| `claude_desktop`* | `internal_2` | `Claude` | `local_remote` | `True` | `False` | *nur T3.2 |
+| `spark_llm` | `internal_2` | `Spark` | `local_remote` | `True` | `False` | kanonisch |
+| `gepetto_ui` | `internal_0` | `Gepetto_UI` | `admin` | `True` | `True` | kanonisch |
+| `test_client` | `internal_2` | `Spark` | `local_remote` | `True` | `False` | für B1/B2 |
+| `admin` | `internal_0` | `Gepetto_UI` | `admin` | `True` | `True` | für B1/B2 |
+| `hidden_client` | `external_2` | `Hidden` | `external` | `False` | `False` | kanonisch |
+| `local_client` | `internal_2` | (test-spezifisch) | `local_remote` | — | — | aus `test_mcp_writes` |
+| `ext_client` | `external_1` | `ext_client` | `external` | Test-abhängig | — | test-lokal (C-4d) |
+| `auto_client` | `internal_2` | `auto_client` | `local_remote` | `True` | `True` | test-lokal (C-4d) |
+| `confirm_client` | `internal_2` | `confirm_client` | `local_remote` | `True` | `False` | test-lokal (C-4d) |
+
+---
+
+## Failure-Klassifikation (Stand post-C-2)
+
+| Kategorie | Count | Symptom | Auflösung |
+|---|---|---|---|
+| **C-4a** | 7 | `ValueError: Unknown or unoccupied client_id` | C-4 löst |
+| **C-4a** | 2 | `assert 'external_1' == 'claude_desktop'` | C-4 löst |
+| **C-4b** | 24 | `AttributeError: no attribute 'update_client_settings' / 'get_all_client_settings' / '_get_*_auto_approve'` | C-4 löst |
+| **C-4c** | 4 | `no such table: client_settings` | C-4 löst (Tests streichen) |
+| **C-4d** | ~37 | `assert 'denied' == 'allow'` / test-lokale IDs | C-4 löst |
+| **C-4d** | 16 | `assert 403 == 202` (Setup-Error IP-Binding) | C-4 löst |
+| **E** (Endpoint) | — | `/ops/clients` HTTP-Endpoint broken | **C-3 löst** |
+| **D** (unbekannt) | **0** | — | — |
+| **Gesamt** | **90** | (74 failed + 16 errors) | |
+
+**Gate-Check:** Null Failures in Kat D. C-2-Commit-Bedingung erfüllt.
+
+---
+
+## Decisions Recorded
+
+### DR-1 — C-2/C-4 getrennt halten (bestätigt post-C-2)
+
+Separate Commits eingehalten. Pragmatik-Klausel wurde nicht genutzt — C-2 blieb streng auf Fixture-Infrastruktur beschränkt, alle Legacy-ID-Rewrites bleiben C-4.
+
+### DR-2 — `require_confirmation` in C-2 nicht neu verdrahten (bestätigt)
+
+C-2 bewahrt pre-C-1-Verhalten bit-für-bit. Follow-up als BL-048 im Backlog.
+
+### DR-3 — C-4 Scope-Erweiterung (NEU, post-C-2)
+
+C-4 adressiert nicht nur Legacy-IDs (ursprünglicher Scope), sondern **vier Sub-Scopes**: a) Legacy-IDs in Request-Bodies, b) Abgeschaffte AccessService-APIs, c) Obsolete `client_settings`-Tabelle, d) Test-lokale Legacy-IDs. Alle vier betreffen dieselben ~90 Tests, daher ein gemeinsamer AP.
+
+### Backlog Carry-Out — BL-048 Confirmation Flow Normalization
+
+**Trigger:** Nach BL-046 Slice 1 Close-Out (E-3 Merge).
+**Scope:** `require_confirmation` aus PolicyEngine explizit auf `AccessDecision(status="pending_confirmation", ...)` mappen. Read-Path + Write-Path separat. Confirmation-Hub-Integration prüfen.
+**Nicht in Scope:** S1-Endpoint-Retirement (Slice 4), Confirmation-Workflow-Redesign.
+
+---
+
+## Watch-Items (global, bis Slice 1 Ende)
+
+| Item | Handhabung |
+|---|---|
+| Charter §5.2 Textkommentar (ChatGPT R2) | Kein Edit. Ggf. in Slice 2. |
+| **Option A/B-Lock für `governance-panel.js` (A-7)** | Vor C-5 entscheiden: (A) mechanischer Slot-ID-Swap vs. (B) Helper entfernen, `client_type` aus DTO. A-7 empfiehlt B. |
+| Slice-4-Carry-over (S1-Endpoint-Retirement) | In Slice 1 nicht anfassen. |
+| `internal_2` = Spark + Assessment Konfliation | Phase 4.1 löst auf. |
+| `internal_1` reserviert für ProArt | Bleibt `NULL` während BL-046. Phase 4.1.1 setzt `display_name = "ProArt"` per CLI. |
+| `internal_0` partial-merge | Bestätigt in B-1c live: `display_name='Gepetto_UI'` + `policy_role='admin'` bleiben seed/Migration-owned. |
+| **pytest.ini scope** | Kein `testpaths`/`norecursedirs`. Full-Suite immer mit `pytest Gepetto/`. |
+| **C-4d Slot-Universum-Konflikt** (NEU) | Im C-4-Design-Lock entscheiden: Test-Redesign, Slot-Missbrauch, oder Test-Zusammenführung. |
+
+---
+
+## Rollback-Grenzen
+
+| Zustand | Rollback |
+|---|---|
+| Phase A, B-1a, B-1b, B-1c, C-1, **C-2** | `git checkout master` — trivial. DB bleibt auf Disk, ungenutzt. |
+| Phase C ab C-3 in Bearbeitung | `git checkout master` — YAML + `client_settings` noch authoritative auf master. |
+| D-2 FAIL | Debug on branch oder `git checkout master` |
+| E-1 executed | **Point of no return** — Recovery nur via Git-History |
+
+---
+
+## Lektionen
+
+### Aus C-1 (unverändert)
+
+1. **Drei-Wege-Cross-Review funktioniert bei scharfer Fragestellung.** Zeit-Invest ~1h, spart Refactor-Schulden.
+2. **`require_confirmation` war nie toter Rückgabewert — nur nicht konsumiert.** Semantische Präzision: "toter Pfad" ≠ "tote Information".
+3. **Option M (medium scope) war der richtige Call.** Scope-Disziplin: was gehört zusammen, was gehört getrennt?
+4. **Test-Fixtures können komplett neu geschrieben werden.** Keine Migration alter Tests bei strukturellem Bruch.
+5. **Failure-Count = Corridor-Check, nicht Panic-Signal.** Kriterium: "alle Failures im vorhergesagten Scope", nicht "Null Failures".
+
+### Aus C-2 (NEU)
+
+6. **Scope-Definitionen können während der Execution erweitert werden müssen.** Das ursprüngliche C-4-Verständnis war zu eng — die post-C-2-Verifikation deckte drei zusätzliche Sub-Scopes auf. Das ist kein Planungsfehler, sondern normaler Architektur-Discovery-Prozess. Wichtig: scope-changes explizit dokumentieren (DR-3), nicht stillschweigend ausweiten.
+
+7. **Eine saubere Failure-Klassifikation ist selbst ein Commit-Artefakt.** Die 90 Failures in vier Kategorien einzuordnen dauerte ~20 Minuten, macht aber den Commit auditable und die C-4-Arbeit planbar. Ohne diese Klassifikation wäre C-4 ein amorphes "fix the tests"-AP.
+
+8. **Test-Helper im Produktions-Package (nicht Test-Tree) ist der richtige Ort für fixture-fabrics.** `Gepetto/MK/governance/testing.py` statt `Gepetto/MK/governance/tests/_helpers.py`. Rationale: cross-tree-Imports von `_helpers`-Modulen sind keine stabile Foundation. Pattern wird für BL-047 Registry übernommen.
+
+9. **PowerShell `Tee-Object` + pytest-ANSI-Codes: zwei Schritte.** Konsole mit Farben, Datei post-processing mit `-replace "`e\[[0-9;]*m"`. Sonst entweder Datei unlesbar (Raw-ANSI) oder Konsole farblos. Convenience-Wrapper sparen 30 Sekunden pro Testlauf.
