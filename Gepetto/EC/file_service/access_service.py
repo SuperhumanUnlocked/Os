@@ -51,7 +51,6 @@ Example:
 import yaml
 import os
 import sys
-import json
 import sqlite3
 from pathlib import Path
 from datetime import datetime
@@ -906,110 +905,6 @@ class AccessService:
             max_bytes=limits_config.get('max_bytes', 15000),
             allow_full_file=limits_config.get('allow_full_file', False)
         )
-    
-    # ========================================================================
-    # Legacy Request Handler (kept for backward compatibility)
-    # ========================================================================
-    
-    def handle_request(
-        self,
-        client_id: str,
-        action: str,
-        path: str
-    ) -> Tuple[str, Optional[Dict]]:
-        """
-        Handle access request with session-gate and policy evaluation
-        
-        Args:
-            client_id: Client identifier
-            action: Action type ("read", "write", "append")
-            path: Relative path from workspace_root
-            
-        Returns:
-            Tuple of (decision, metadata)
-            decision: "allow", "deny", "require_confirmation", "session_required"
-            metadata: Additional info (session_id, reason, etc.)
-        """
-        # Get client type
-        client = self.clients_config['clients'].get(client_id)
-        if not client:
-            self._log_request(client_id, action, path, "denied", "unknown_client")
-            return ("deny", {"reason": "Unknown client"})
-        
-        client_type = client['type']
-        
-        # Session-Gate: Check if external client requires session for read
-        if action == "read" and self.session_manager.requires_session(client_type):
-            current_revision = self.session_store.get_current_root_revision()
-            session_id = self.session_manager.check_session(client_id, current_revision)
-            
-            if not session_id:
-                # Create pending session
-                new_session_id = self.session_manager.create_session(client_id, current_revision)
-                self._log_request(client_id, action, path, "session_required", new_session_id)
-                
-                return ("session_required", {
-                    "session_id": new_session_id,
-                    "message": "Read session required. Awaiting admin approval.",
-                    "client_id": client_id
-                })
-            
-            # Refresh session activity
-            self.session_manager.refresh_session(client_id)
-        
-        # Evaluate policy
-        decision = self.policy_engine.evaluate(client_id, action, path)
-        
-        # Log request
-        self._log_request(client_id, action, path, decision, None)
-        
-        # Return decision
-        if decision == "deny":
-            return ("deny", {"reason": "Policy denied access", "path": path, "action": action})
-        elif decision == "require_confirmation":
-            return ("require_confirmation", {
-                "message": f"{action.capitalize()} operation requires confirmation",
-                "path": path,
-                "action": action
-            })
-        else:
-            return ("allow", {"path": path, "action": action})
-    
-    def _log_request(
-        self,
-        client_id: str,
-        action: str,
-        path: str,
-        result: str,
-        metadata: Optional[str]
-    ) -> None:
-        """
-        Log request to audit log
-        
-        Args:
-            client_id: Client identifier
-            action: Action type
-            path: Requested path
-            result: Request result
-            metadata: Additional metadata (session_id, etc.)
-        """
-        log_entry = {
-            "timestamp": datetime.now().isoformat(),
-            "client_id": client_id,
-            "action": action,
-            "path": path,
-            "result": result
-        }
-        
-        if metadata:
-            log_entry["metadata"] = metadata
-        
-        # Append to JSONL log
-        try:
-            with open(self.audit_log_path, 'a', encoding='utf-8') as f:
-                f.write(json.dumps(log_entry) + '\n')
-        except Exception as e:
-            print(f"ERROR: Failed to write audit log: {e}", file=sys.stderr)
     
     def get_workspace_root(self) -> str:
         """Get current workspace root"""
