@@ -189,7 +189,7 @@ def m2_client():
 class TestM2ToS5Flow:
     """M2 /execute → S5 /run with governance bundle (S0-based routing)."""
 
-    @patch("Gepetto.M2.flow.execution_router.check_s5_available", return_value=True)
+    @patch("Gepetto.M2.service.check_s5_available", new_callable=AsyncMock, return_value=True)
     @patch("Gepetto.M2.flow.execution_router.httpx.post")
     def test_execute_worker_forwards_to_s5(self, mock_post, mock_s5, m2_client):
         s5_response = MagicMock()
