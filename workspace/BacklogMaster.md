@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.20.0  
-**Date:** 2026-04-20  
+**Version:** v0.21.0  
+**Date:** 2026-04-24  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -101,6 +101,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-037 | Security audit for Gepetto OS | CROSS | — | SPIKE | CROSS | M | IDEA | 2026-03-24 |
+| BL-048 | Normalize AccessService confirmation flow after MK governance migration | EC | S1 | REF | LOCAL | S | READY | 2026-04-24 |
 
 ### Cluster D — Spark Housekeeping
 
@@ -362,6 +363,30 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why READY:** Concrete file list, concrete commands for find-and-replace, three documented design questions with clear resolution paths. No architectural implications. Fully LOCAL scope (no Triangle Review needed). Can be executed in a single 2-3 turn session once the three design decisions are clarified.
 - **Not urgent:** The current test suite is green at 1036 + 130 passed after FIX-3; these stale references do not cause active failures. Should be done before another contributor adds more FP4 references in new tests, but no hard deadline.
 
+
+### BL-048 — Normalize AccessService confirmation flow after MK governance migration
+
+**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-24
+
+- **Trigger:** After BL-046 Slice 1 close-out (E-3 merge). Created during BL-046 Slice 1 C-1 execution as deliberate carry-out — see `BL-046_Slice_1_Progress_Tracker.md` DR-2.
+- **Current State:** BL-046 Slice 1 C-1 (commit `d89874e`) refactored `PolicyEngine` to return a clean 3-way decision (`allow` | `deny` | `require_confirmation`) with in-engine `require_confirmation → allow` elevation when the relevant `*_auto_approve` flag is True (Gemini lock). `AccessService.check_access()` still ignores the `require_confirmation` return value as it did before C-1: only `deny` blocks hard, everything else falls through to the write-gate (via `write_auto_approve`) or read-gate (via `read_auto_approve` / session workflow). The decision was consciously made in C-1 to preserve bit-identical behaviour during the data migration — Slice 1 migrates the storage backend, not the user-facing flow. D-2 smoke validates bit-compatibility, so C-1/C-2 must not alter semantics.
+- **Target State:** `check_access` maps PolicyEngine's `require_confirmation` explicitly to `AccessDecision(status="pending_confirmation", ...)` for write-family actions (where the write-gate today reaches the same status via a different path) and — newly — for read-family actions (where today's fallthrough lets requests go to `allow` when the client has `read_auto_approve=True` despite a zone `require_confirmation` cell; today this is a dead path because no zone in `zones.yaml` declares `read: require_confirmation` for occupied clients, but it becomes a live correctness question once such a zone exists). After this WP, PolicyEngine's 3-way return is consumed honestly at the caller.
+- **Affected Files:**
+  - `Gepetto/EC/file_service/access_service.py` — `check_access` read-path and write-path
+  - `Gepetto/EC/file_service/tests/test_client_settings.py` — new test cases for `require_confirmation` as first-class decision
+  - Possibly `Gepetto/EC/file_service/adapters/mcp_adapter.py` and `Gepetto/EC/file_service/adapters/http_adapter.py` if they contain status-handling that assumes today's fallthrough behaviour
+- **Design decisions to resolve during execution:**
+  1. Read-path with zone `require_confirmation` + client `read_auto_approve=False`: today's code hits the read-gate at step 3 and returns `session_required` (external) or `denied` (internal) before PolicyEngine is called. Does the sauberer mapping need to touch this at all, or is the read-gate semantically the "correct" pre-filter? Likely: no change needed, read-gate stays, mapping only applies to write-path and to the edge case where read-gate is passed but zone insists on confirmation.
+  2. ConfirmationHub integration: today `pending_confirmation` for writes creates a pending entry in the queue file. If reads ever reach `pending_confirmation`, does the Hub need to handle read-requests? Probably not — reads should resolve at session-level, not per-request. The mapping might return `denied` with reason `"zone_requires_confirmation_no_auto_approve"` for reads, leaving write-path to Hub as today.
+- **Why READY:** Scope is clear, target state is precise, three documented design questions with concrete answers. LOCAL scope (one service, well-defined call-sites). Small (S) because PolicyEngine already delivers the right value — this WP only rewires the consumer.
+- **Risk:** Low. Behaviour change is in previously dead or semantically-unclear paths. Biggest risk is test fixtures that unconsciously asserted on the old fallthrough behaviour — discoverable via grep for `pending_confirmation` and `require_confirmation` in tests before editing production code.
+- **Dependencies:** BL-046 Slice 1 fully merged and tagged (`v1.52.0`). MKStore and `PolicyEngine` v2.0.0 active on master. No dependency on Slice 2/3/4/5.
+- **Not in scope:**
+  - S1 `/ops/clients/*` endpoint retirement (Slice 4 carry-over)
+  - Confirmation-workflow UX redesign (separate FEAT if ever needed)
+  - PolicyEngine return-type changes (C-1 locked the 3-way contract)
+
+---
 
 ## 4. Icebox
 
