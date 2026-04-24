@@ -1,7 +1,7 @@
 # BL-046 Slice 1 — MK Governance DB + Client Migration
 
-**Concept Version:** v0.5.1 (Approved — execution clarifications applied)
-**Date:** 2026-04-23 (v0.5.1 update)
+**Concept Version:** v0.5.2 (A-6 execution details locked)
+**Date:** 2026-04-24 (v0.5.2 update)
 **Author:** Claude (for Mirko)
 **Supersedes:** v0.5 (seed/migrate split left ambiguous), v0.4 (over-corrected to M²-endpoint), v0.3 (Triangle round 1 integrated), v0.2 (slot indirection), v0.1 (initial)
 **Related:** `BL-046_Charter.md` v0.7 (approved)
@@ -25,6 +25,13 @@ Why v0.5: Triangle round 1 argued S1 writes to governance data violate the Chart
 - `internal_0.display_name = "Gepetto_UI"` added to seed (Bootstrap-Admin identity consistency)
 - §9 / §10 mismatch resolved: `test_slots.py` is officially delivered in A-2, not A-1
 - A-6 note added: idempotent handling required for `internal_0.display_name`
+
+**Changes v0.5.1 → v0.5.2 (A-6 design lock, no architectural change):**
+- §3.6 Idempotency note expanded into concrete guard specification (`display_name IS NOT NULL` check on `external_1`, `external_2`, `internal_2`; `internal_0` excluded).
+- §3.9 `migrate_from_yaml` signature updated: `client_settings_db` → `access_db`, `force` parameter removed, `dry_run` added; path-resolution semantics documented.
+- `clients.yaml` gains a `display_name:` field per client; §3.9 behavior documents the source (required for migration-populated slots; seed value wins for `internal_0`).
+- §7 risk-mitigation for "migrate against populated DB" rewritten: occupied-slot guard replaces `--force` mechanism.
+- §9 A-6 description cosmetic fix: `client_settings.db` → `access.db.client_settings`.
 
 ---
 
@@ -228,7 +235,13 @@ All other columns (`active_profile_id`, `max_*`, approvals, `description`) take 
 
 **Charter cross-reference.** The admin-identity seeding for `internal_0` — `governance_authorized = 1` and `registry_authorized = 1` — is mandated by Charter v0.7 §3.3. Seeding `internal_0.display_name = "Gepetto_UI"` in A-2 keeps that identity observable from Slice 1 onwards without waiting for A-6.
 
-**Idempotency note for A-6.** Because the seed pre-populates `internal_0.display_name = "Gepetto_UI"`, `migrate-from-yaml` must either skip `display_name` for `internal_0` or apply an idempotent UPDATE (same value → no-op). Concrete handling is decided in A-6.
+**Idempotency for A-6 (locked).** `migrate-from-yaml` is destructive by design — it writes YAML + `access.db.client_settings` values into `governance.db` unconditionally. Safety against accidental re-runs comes from an **occupied-slot guard**, not from per-UPDATE idempotency checks:
+
+Before applying any writes, `migrate_from_yaml` queries the three migration-populated slots (`external_1`, `external_2`, `internal_2`) and aborts with `RuntimeError` if any of them has `display_name IS NOT NULL`. The abort message lists the occupied slots and instructs the operator to use `governance.cli client clear <slot>` to explicitly opt in to re-migration.
+
+`internal_0` is **excluded** from the guard. Its `display_name = "Gepetto_UI"` is seeded directly (not migrated), so the guard would misclassify every fresh DB as "already migrated". For `internal_0`, migration updates all fields *except* `display_name` — the seed's value wins.
+
+This design means: fresh seed → migration runs cleanly. Migrated once → second run is refused until an operator clears the relevant slots. UI has since edited an approval → same refusal; data is safe.
 
 ### 3.7 YAML Migration Mapping (unchanged from v0.4)
 
@@ -275,12 +288,22 @@ class GovernanceTooling:
     def set_limits(self, slot: str, *, max_lines: int | None = None, max_bytes: int | None = None, allow_full_file: bool | None = None) -> None: ...
     def set_authz_flag(self, slot: str, flag: str, value: bool) -> None: ...
     def clear_slot(self, slot: str) -> None: ...
-    def migrate_from_yaml(self, yaml_path: Path, *, client_settings_db: Path | None = None, force: bool = False, actor: str = "migration") -> dict: ...
+    def migrate_from_yaml(self, yaml_path: Path, *, access_db: Path | None = None, dry_run: bool = False, actor: str = "migration") -> dict: ...
 ```
 
 Called by: governance CLI (operator), S1 `/ops/clients/{id}` handler (UI-triggered), migration CLI.
 
 **Single-writer invariant holds:** no code path writes SQL to `governance.db` directly — everything goes through `GovernanceTooling`.
+
+**`migrate_from_yaml` behavior (v0.5.2 lock).**
+
+- `yaml_path` (required): path to `clients.yaml`. Missing file → `FileNotFoundError`.
+- `access_db` (optional): path to S1's `access.db`. If `None`, YAML-only migration (library-level escape hatch for unit tests); the CLI never passes `None`. If the path is provided but the file is missing, or the file exists but lacks the `client_settings` table, migration aborts with `FileNotFoundError` / `RuntimeError` respectively — no silent fallback. This preserves UI-driven overrides that live in `client_settings` but not in YAML.
+- `dry_run`: when `True`, the method computes the full plan (including guard check), returns it as a dict, and writes nothing to `governance.db`.
+- Confirmation value parser: accepts `auto`, `always`, `require`; any other value raises `ValueError`.
+- `display_name` source: read from the YAML `display_name` field per client. Required for every migration-populated slot (`external_1`, `external_2`, `internal_2`); missing, empty, or non-string values raise `ValueError`. For `internal_0`, any YAML-supplied `display_name` is silently ignored — the seed value `"Gepetto_UI"` wins (Q10).
+- YAML client-key mapping is hardcoded (not configurable): `claude_desktop → external_1`, `chatgpt_desktop → external_2`, `spark_llm → internal_2`, `gepetto_ui → internal_0`. An unknown top-level YAML key raises `ValueError`.
+- Transaction model: all updates for all four slots happen inside a single explicit `BEGIN IMMEDIATE` / `COMMIT` block. This is a deliberate exception to the "Setter methods wrap autocommit" pattern used elsewhere in `GovernanceTooling`, justified by the atomicity requirement (the four YAML clients must land as a unit or not at all). Documented in the method's docstring and the A-6 commit message.
 
 ### 3.10 CLI Surface (unchanged)
 
@@ -467,7 +490,7 @@ Mechanical string replacement in C-4 (backend) + C-5 (UI). Grep-gate in D-1.
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
 | Test suite regressions during Phase C | High | Medium | Expected — planned downtime. D-2 smoke is gate. |
-| `migrate-from-yaml` run against already-populated DB | Low | High | Idempotency check (occupied slots present? → refuse without `--force`) |
+| `migrate-from-yaml` run against already-populated DB | Low | High | Occupied-slot guard (see §3.6): aborts if `external_1/2` or `internal_2` have `display_name IS NOT NULL`. Operator uses `client clear <slot>` to explicitly opt in to re-migration. No `--force` flag. |
 | Rollback needed after D-2 failure | Low | High | `clients.yaml` + `client_settings` preserved until E-1 — rollback = `git checkout master`, live state intact |
 | `internal_2` conflation bug | Medium | Low | Time-boxed to Phase 4.1 |
 | Slot-ID mismatch between UI and backend | Medium | Medium | C-5 includes UI header update; D-2 smoke verifies round-trip |
@@ -500,7 +523,7 @@ Each AP is a single thematic commit. Phases mark explicit operational state tran
 | **A-3** | `MKStore` read API complete + unit tests |
 | **A-4** | `GovernanceTooling` write API complete (all setters, `clear_slot`, but no `migrate_from_yaml` yet) + unit tests |
 | **A-5** | Governance CLI (`python -m Gepetto.MK.governance.cli` with all non-migration subcommands) + CLI tests |
-| **A-6** | `GovernanceTooling.migrate_from_yaml` method + `client_settings.db` absorption logic + `migrate-from-yaml` CLI subcommand + migration tests |
+| **A-6** | `GovernanceTooling.migrate_from_yaml` method + `access.db.client_settings` absorption logic + `migrate-from-yaml` CLI subcommand + migration tests |
 | **A-7** | UI-source IST analysis: scan `EC/ui/js/` for header strings and client-ID literals; document findings as addendum to Concept for C-5 reference |
 
 **Phase A notes (v0.5.1):**

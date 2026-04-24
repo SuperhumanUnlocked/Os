@@ -8,13 +8,14 @@ clients:
   
   claude_desktop:
     type: external
+    display_name: "Claude"
     description: "Claude via MCP (Anthropic)"
     
     # Output limits for external clients
     limits:
-      max_lines: 150          # Primary limit for text output
-      max_bytes: 15000        # Hard ceiling (overrides max_lines)
-      allow_full_file: false  # Never return complete files
+      max_lines: 0            # 0 = unlimited
+      max_bytes: 0            # 0 = unlimited
+      allow_full_file: true
     
     # Confirmation requirements
     confirmation:
@@ -26,12 +27,13 @@ clients:
     
   chatgpt_desktop:
     type: external
+    display_name: "ChatGPT"
     description: "ChatGPT via MCP (OpenAI)"
     
     limits:
-      max_lines: 180
-      max_bytes: 20000
-      allow_full_file: false
+      max_lines: 0            # 0 = unlimited
+      max_bytes: 0            # 0 = unlimited
+      allow_full_file: true
     
     confirmation:
       read: auto
@@ -46,6 +48,7 @@ clients:
   
   spark_llm:
     type: local_remote
+    display_name: "Spark"
     description: "Local LLMs on Spark via HTTP"
     
     # No limits for local clients
@@ -67,6 +70,7 @@ clients:
   
   gepetto_ui:
     type: admin
+    display_name: "Gepetto_UI"
     description: "Gepetto Workbench UI (Admin)"
     
     limits:

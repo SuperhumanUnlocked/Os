@@ -13,9 +13,10 @@
 # Status: "Active"
 # Summary: >
 #   Unit tests for GovernanceTooling write API (BL-046 Slice 1 A-4).
-#   Covers init, the six setters, migrate_from_yaml stub, actor
-#   validation, provenance write-through, structural preservation in
-#   clear_slot, and SQLite rowcount semantics for idempotent updates.
+#   Covers init, the six setters, actor validation, provenance
+#   write-through, structural preservation in clear_slot, and SQLite
+#   rowcount semantics for idempotent updates. migrate_from_yaml tests
+#   live in test_yaml_migration.py (A-6).
 # DocID: "bca6510a090000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -450,21 +451,6 @@ class TestProvenance:
         assert read_row("external_1")["updated_by"] == "bob"
         tooling.clear_slot("external_1", actor="clearer")
         assert read_row("external_1")["updated_by"] == "clearer"
-
-
-# ==========================================================================
-# TestMigrateFromYamlStub
-# ==========================================================================
-
-
-class TestMigrateFromYamlStub:
-    """``migrate_from_yaml`` is a stub in A-4; implementation lives in A-6."""
-
-    def test_raises_not_implemented(self, tooling, tmp_path):
-        yaml_path = tmp_path / "clients.yaml"
-        yaml_path.write_text("# placeholder\n")
-        with pytest.raises(NotImplementedError, match="A-6"):
-            tooling.migrate_from_yaml(yaml_path)
 
 
 # ==========================================================================

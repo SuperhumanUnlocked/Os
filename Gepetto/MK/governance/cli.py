@@ -15,7 +15,8 @@
 #   Operator CLI for MK/governance.db. Subcommands: client list/show
 #   (read, via MKStore) and client set-name/set-approval/set-profile/
 #   set-limits/set-authz/clear (write, via GovernanceTooling).
-#   migrate-from-yaml lives in A-6.
+#   Top-level migrate-from-yaml imports clients.yaml +
+#   access.db.client_settings atomically (A-6).
 # DocID: "bca6510a0a0000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -27,7 +28,7 @@
 
 """MK Governance CLI — ``python -m Gepetto.MK.governance <group> <command> ...``.
 
-Subcommands (Concept §3.10 + A-4/A-5 execution decisions):
+Subcommands (Concept §3.10 + A-4/A-5/A-6 execution decisions):
 
   client list [--visible-only]
   client show <slot>
@@ -37,6 +38,8 @@ Subcommands (Concept §3.10 + A-4/A-5 execution decisions):
   client set-limits   <slot> [--max-lines N] [--max-bytes N] [--allow-full-file on|off]  [--actor NAME]
   client set-authz    <slot> <flag> <on|off>  [--actor NAME]
   client clear        <slot>  [--actor NAME]
+
+  migrate-from-yaml   [--yaml PATH] [--access-db PATH] [--dry-run]  [--actor NAME]
 
 Global: ``--db-path PATH`` (default: ``<module>/data/governance.db``).
 
@@ -92,6 +95,18 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 # The live DB sits at <repo>/Gepetto/MK/governance/data/governance.db.
 _MODULE_DIR = Path(__file__).resolve().parent
 _DEFAULT_DB_PATH = _MODULE_DIR / "data" / "governance.db"
+
+# migrate-from-yaml operator defaults (A-6 / Q8). Both paths resolve
+# relative to the repository root so the CLI behaves identically
+# regardless of the operator's CWD. Either can be overridden with
+# --yaml / --access-db.
+_REPO_ROOT = _MODULE_DIR.parent.parent.parent  # .../governance -> .../MK -> Gepetto -> repo
+_DEFAULT_YAML_PATH = (
+    _REPO_ROOT / "Gepetto" / "MK" / "policies" / "clients.yaml"
+)
+_DEFAULT_ACCESS_DB_PATH = (
+    _REPO_ROOT / "Gepetto" / "EC" / "file_service" / "data" / "access.db"
+)
 
 
 # ==========================================================================
@@ -320,6 +335,75 @@ def cmd_client_clear(
     return 0
 
 
+def cmd_migrate_from_yaml(
+    args: argparse.Namespace, tooling: GovernanceTooling
+) -> int:
+    """Migrate clients.yaml + access.db.client_settings into governance.db (A-6).
+
+    Defaults are resolved to repo-relative paths so the CLI behaves
+    identically regardless of the operator's CWD. Pass ``--yaml`` /
+    ``--access-db`` to override.
+
+    Error handling is delegated to the tooling layer: missing files,
+    missing ``client_settings`` table, occupied-slot guard, YAML schema
+    violations, etc. all surface as exceptions caught in ``main``'s
+    try block and formatted as ``error: <message>`` on stderr.
+    """
+    yaml_path = (
+        Path(args.yaml) if args.yaml else _DEFAULT_YAML_PATH
+    )
+    access_db = (
+        Path(args.access_db) if args.access_db else _DEFAULT_ACCESS_DB_PATH
+    )
+    result = tooling.migrate_from_yaml(
+        yaml_path,
+        access_db=access_db,
+        dry_run=args.dry_run,
+        actor=args.actor,
+    )
+    _print_migration_result(result)
+    return 0
+
+
+def _print_migration_result(result: dict) -> None:
+    """Render the migrate_from_yaml return-value dict as human-readable text.
+
+    Dry-run and real-run share one layout (Q13): a status header, the
+    resolved input paths, and a per-slot block listing every column
+    the migration would set (dry-run) or has set (real run). The per-
+    slot block mirrors ``client show``'s colon-aligned style.
+
+    An empty plan / applied section is rendered with an explicit
+    ``(no slots to update)`` marker rather than silent blanks, so the
+    operator never wonders whether the tool swallowed output.
+    """
+    if result["dry_run"]:
+        print("DRY RUN — no changes written to governance.db")
+        verb = "would update"
+    else:
+        print("Migration applied")
+        verb = "updated"
+
+    print(f"  yaml_path:   {result['yaml_path']}")
+    print(f"  access_db:   {result.get('access_db') or '-'}")
+    print()
+
+    changes = (
+        result.get("plan") if result["dry_run"] else result.get("applied")
+    )
+    changes = changes or {}
+    if not changes:
+        print("(no slots to update)")
+        return
+
+    for slot in sorted(changes.keys()):
+        entry = changes[slot]
+        print(f"{slot} — {verb} {len(entry)} column(s):")
+        for col in sorted(entry.keys()):
+            print(f"  {col:<22} {entry[col]}")
+        print()
+
+
 # ==========================================================================
 # Argparse
 # ==========================================================================
@@ -521,6 +605,51 @@ def _build_parser() -> argparse.ArgumentParser:
     p_clear.add_argument("slot", help="Slot ID.")
     _add_actor_arg(p_clear)
 
+    # ----------------------------------------------------------------------
+    # Top-level: migrate-from-yaml (A-6) — no sub-subcommands
+    # ----------------------------------------------------------------------
+    p_migrate = group_subs.add_parser(
+        "migrate-from-yaml",
+        help=(
+            "Import clients.yaml + access.db.client_settings into "
+            "governance.db (one-time, Slice 1)."
+        ),
+        description=(
+            "Import the 4 legacy clients declared in clients.yaml into "
+            "the 7-slot governance.db, letting access.db.client_settings "
+            "win over YAML for read/write auto-approve. All four UPDATEs "
+            "happen inside one BEGIN IMMEDIATE/COMMIT block. Use "
+            "--dry-run to preview the plan without writing."
+        ),
+    )
+    p_migrate.add_argument(
+        "--yaml",
+        default=None,
+        metavar="PATH",
+        help=(
+            f"Path to clients.yaml (default: {_DEFAULT_YAML_PATH})."
+        ),
+    )
+    p_migrate.add_argument(
+        "--access-db",
+        default=None,
+        metavar="PATH",
+        help=(
+            f"Path to S1 access.db (default: {_DEFAULT_ACCESS_DB_PATH}). "
+            f"If missing or lacking the client_settings table, migration "
+            f"aborts — no silent fallback."
+        ),
+    )
+    p_migrate.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "Compute the migration plan (including the occupied-slot "
+            "guard check) and print it; write nothing to governance.db."
+        ),
+    )
+    _add_actor_arg(p_migrate)
+
     return parser
 
 
@@ -559,6 +688,12 @@ def main(
     _READ_COMMANDS = {"list", "show"}
 
     try:
+        # Top-level groups without sub-subcommands dispatch on args.group.
+        if args.group == "migrate-from-yaml":
+            t = tooling if tooling is not None else GovernanceTooling(db_path)
+            return cmd_migrate_from_yaml(args, t)
+
+        # args.group == "client" (only other registered group).
         if args.command in _READ_COMMANDS:
             s = store if store is not None else MKStore(db_path)
             if args.command == "list":
