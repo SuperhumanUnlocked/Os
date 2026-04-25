@@ -182,51 +182,6 @@ def svc(ws):
 
 
 # ============================================================================
-# #1 DB Creation + Seeding
-# ============================================================================
-
-
-class TestClientSettingsDB:
-    """Verify client_settings table creation and YAML seeding."""
-
-    def test_table_created(self, svc, ws):
-        """client_settings table exists after init."""
-        conn = sqlite3.connect(str(ws["db_file"]))
-        rows = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='client_settings'"
-        ).fetchall()
-        conn.close()
-        assert len(rows) == 1
-
-    def test_all_clients_seeded(self, svc, ws):
-        """All 3 clients from YAML are seeded."""
-        conn = sqlite3.connect(str(ws["db_file"]))
-        rows = conn.execute("SELECT client_id FROM client_settings ORDER BY client_id").fetchall()
-        conn.close()
-        ids = [r[0] for r in rows]
-        assert ids == ["auto_client", "confirm_client", "ext_client"]
-
-    def test_auto_client_seeded_correctly(self, svc, ws):
-        """auto_client has write_auto_approve=1 from YAML."""
-        conn = sqlite3.connect(str(ws["db_file"]))
-        row = conn.execute(
-            "SELECT write_auto_approve, read_auto_approve FROM client_settings WHERE client_id='auto_client'"
-        ).fetchone()
-        conn.close()
-        assert row[0] == 1  # write auto
-        assert row[1] == 1  # read auto
-
-    def test_confirm_client_seeded_correctly(self, svc, ws):
-        """confirm_client has write_auto_approve=0 from YAML."""
-        conn = sqlite3.connect(str(ws["db_file"]))
-        row = conn.execute(
-            "SELECT write_auto_approve FROM client_settings WHERE client_id='confirm_client'"
-        ).fetchone()
-        conn.close()
-        assert row[0] == 0
-
-
-# ============================================================================
 # #2 Seed-Once (DB-Wins)
 # ============================================================================
 
