@@ -220,7 +220,7 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 | Q1 | Response-DTO Felder | Drin: `client_id, display_name, client_type, policy_role, visible_in_ui, description, read_auto_approve, write_auto_approve, ollama_authorized, worker_authorized, governance_authorized, registry_authorized`. Draußen: `active_profile_id, max_lines, max_bytes, allow_full_file` (→ BL-032 Runtime-Domäne). | UI-Governance-Panel braucht Identity + Authz + Approvals. Runtime-Felder gehören semantisch zu devices/profiles/runtime_instances. |
 | Q1b | Filter | **Kein** Filter — alle 7 Slots werden ausgeliefert. `visible_client_ids`-Filter aus dem GET-Handler ersatzlos entfernt. `visible_in_ui` bleibt als Frontend-Hint im DTO. | `visible_client_ids` war billige YAML-Welt-Authz. Bei Q3-B ersetzt durch `governance_authorized`-Gate. Admin-Panel braucht auch leere Slots (A-7). |
 | Q2 | DTO-Typ | Pydantic `ClientResponseDTO` im File (parallel zu `UpdateClientSettingsRequest`). | OpenAPI-Doku for free, konsistent mit bestehender Request-DTO-Konvention. |
-| Q3 | Authz-Scope | **Q3-B systemweit:** `governance_authorized`-Check in `extract_and_validate_ops_client`. Wirkt auf **alle** `/ops/*`-Routen (`/ops/clients`, `/ops/pending`, `/ops/approve`, `/ops/reject`). Siehe "Q3-B Authorization Decision" unten für 6 Bedingungen. | Alle `/ops/*` sind MK-Governance-Ops. Single Source of Truth = MKStore. `approve_client_ids` wird Dead Config. |
+| Q3 | Authz-Scope | **Q3-B systemweit:** `governance_authorized`-Check in `extract_and_validate_ops_client`. Wirkt automatisch auf **alle 4 Ops-Router** mit insgesamt 18 Call-Sites: `/ops/clients/*` (EC), `/ops/pending/*` inkl. approve/reject (M2/flow), `/ops/workspace/*` (M2/boundary), `/ops/sessions/*` (M2/identity). Siehe "Q3-B Authorization Decision" unten für 6 Bedingungen. | Alle Ops-Routen sind MK-Governance-Ops. Single Source of Truth = MKStore. `approve_client_ids` wird Dead Config. Zentrale Authz im Helper = kein Feature-Flag-Umweg. |
 | Q4 | PUT-Semantik | Nur `read_auto_approve` + `write_auto_approve` schreibbar. `display_name`/`policy_role` bleiben out-of-scope (eigene Endpoints später, wenn UI-Bedarf entsteht). Parameter-Name `slot_id` (nicht `target_client_id`). | Minimaler C-3-Scope, matcht heutiges Verhalten bit-für-bit. Erweiterung jederzeit möglich, keine Einbahnstraße. |
 | Q5 | `actor` für `set_approval` | Aufrufender `client_id` aus Header wird als `actor` an `GovernanceTooling.set_approval(slot, read=..., write=..., actor=caller)` durchgereicht. Landet in `updated_by`-Spalte. | Canonical per `tooling.py`-Signatur. |
 
@@ -234,7 +234,7 @@ Dies ist eine bewusste Authorization-Semantik-Änderung für alle `/ops/*`-Route
 | B2 | Unknown client, unoccupied slot (`display_name is None`), oder `governance_authorized=False` → 403 | Drei Returns mit distinktiven `reason`-Strings: `unknown_client`, `unoccupied_slot`, `not_governance_authorized`. |
 | B3 | Actor≠Actor bleibt separat erhalten | `check_ops_authorization` wird umbenannt zu `check_actor_non_identity`, `approve_client_ids`-Teil entfernt. Einzeiler: `if approving == requesting → 403`. Weiter aktiv für `/ops/approve` + `/ops/reject`. |
 | B4 | `approve_client_ids` als Dead Config markieren | Kommentar-Block in `service.yaml` + Note in `access_service.py` + DR-4 im Tracker. E-1-Kandidat (kann in Slice 1 Cleanup raus). |
-| B5 | Vollständige Authz-Test-Matrix für alle 4 `/ops/*`-Routen | 7 neue Tests (siehe "Test-Plan" unten). |
+| B5 | Vollständige Authz-Test-Matrix für alle 4 Ops-Router-Familien | 11 neue Tests (siehe "Test-Plan" unten). |
 | B6 | DB-Fehler → Fail-closed | Exception propagiert → FastAPI 500. Bewusste Entscheidung: 500 = ehrliches "kaputt"-Signal, nicht artifizielles 403. Dokumentiert als DR-5. |
 
 ### Betroffene Dateien
@@ -243,10 +243,14 @@ Dies ist eine bewusste Authorization-Semantik-Änderung für alle `/ops/*`-Route
 |---|---|
 | `Gepetto/EC/file_service/adapters/http_common.py` | `extract_and_validate_ops_client` erweitert um Layer 3 (MKStore-Lookup + `governance_authorized`-Check). `check_ops_authorization` umbenannt zu `check_actor_non_identity`, `approve_client_ids`-Branch entfernt. |
 | `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` | Kompletter Rewrite. Neues Pydantic `ClientResponseDTO`. GET → `MKStore.list_clients()` + Projektion. PUT → `GovernanceTooling.set_approval()`. `visible_client_ids`-Filter entfernt. Pfad-Param `{slot_id}` statt `{target_client_id}`. |
-| `Gepetto/EC/file_service/adapters/http_endpoints_pending.py` (falls existent) | Umstellung auf neuen Helper `check_actor_non_identity`. Falls nicht existent: andere Datei mit `/ops/pending\|approve\|reject`-Handlern muss identifiziert + gleich umgebaut werden. |
+| `Gepetto/M2/flow/http_endpoints_ops_pending.py` | Nutzt zentralen Helper automatisch. Aufrufer von `check_ops_authorization` → `check_actor_non_identity` umbenennen (siehe Call-Site-Liste unten). |
+| `Gepetto/M2/boundary/http_endpoints_ops_workspace.py` | Nutzt zentralen Helper automatisch. Keine direkte Code-Änderung nötig, außer ggf. `check_ops_authorization`-Aufrufe. |
+| `Gepetto/M2/identity/http_endpoints_ops_sessions.py` | Nutzt zentralen Helper automatisch. Keine direkte Code-Änderung nötig, außer ggf. `check_ops_authorization`-Aufrufe. |
 | `Gepetto/EC/file_service/config/service.yaml` | Deprecation-Kommentar über `approve_client_ids`. |
 | `Gepetto/EC/file_service/access_service.py` | Einzeiliger Kommentar im bestehenden "Client Settings removed in C-2"-Block: verweist auf Q3-B als Ops-Authz-Source. |
-| `Gepetto/EC/file_service/tests/test_http_adapter.py` | Fixture-Anpassung für `governance_authorized`-Seed in conftest (oder im Test-Helper). ~3 Stellen für `/ops/pending\|approve\|reject`-Tests (C-4d-Vorgriff, siehe unten). |
+| `Gepetto/EC/file_service/tests/test_http_adapter.py` | Fixture-Anpassung für `governance_authorized`-Seed in conftest. Neue Tests für alle 4 Router-Familien. |
+
+**Cross-Domain-Note:** Drei der vier Router leben in `Gepetto/M2/` (Governance-Domain), nicht in `Gepetto/EC/file_service/`. Sie importieren `extract_and_validate_ops_client` aus dem EC-Helper — das ist bestehendes Pattern, keine neue Cross-Domain-Kopplung. Q3-B ist damit eine cross-domain-wirksame Authz-Änderung ohne Code-Mehrarbeit in M2.
 
 ### Test-Plan (B5)
 
@@ -258,18 +262,33 @@ Dies ist eine bewusste Authorization-Semantik-Änderung für alle `/ops/*`-Route
 | 4 | `test_ops_clients_put_unauthorized` | PUT `/ops/clients/internal_2` | `governance_authorized=0` → 403 |
 | 5 | `test_ops_clients_unknown_client` | GET oder PUT | Header-Client-ID existiert nicht in MKStore → 403, reason=`unknown_client` |
 | 6 | `test_ops_clients_unoccupied_slot` | GET oder PUT | Header-Client-ID ist reservierter Slot (`display_name IS NULL`) → 403, reason=`unoccupied_slot` |
-| 7 | `test_ops_actor_non_identity_still_enforced` | POST `/ops/approve/{id}` | Slot approved eigene Request → 403, reason enthält `Actor≠Actor` (Regression-Test, nicht C-3-Feature aber durch Umbenennung gefährdet) |
+| 7 | `test_ops_pending_authz_enforced` | GET `/ops/pending` | `governance_authorized=0` → 403 (Router-Familie M2/flow abgedeckt) |
+| 8 | `test_ops_approve_actor_non_identity_still_enforced` | POST `/ops/pending/{id}/approve` | Slot approved eigene Request → 403, reason enthält `Actor≠Actor` (Regression-Test, nicht C-3-Feature aber durch Umbenennung gefährdet) |
+| 9 | `test_ops_workspace_authz_enforced` | GET `/ops/workspace/*` | `governance_authorized=0` → 403 (Router-Familie M2/boundary abgedeckt) |
+| 10 | `test_ops_sessions_authz_enforced` | GET `/ops/sessions/*` | `governance_authorized=0` → 403 (Router-Familie M2/identity abgedeckt) |
+| 11 | `test_ops_all_routers_authorized_happy_path` | Je 1 GET pro Router | Authorized Client kommt durch alle 4 Router-Familien → 2xx |
 
-**C-4d-Vorgriff:** `/ops/pending\|approve\|reject`-Tests in `test_http_adapter.py::TestOpsReadEndpoints/TestOpsActionEndpoints` (~16 errors im aktuellen Failure-Korridor) müssen durch C-3 neu getestet werden — aber ihre `governance_authorized`-Seed-Anpassung **passiert in C-3**, nicht in C-4d. Das reduziert den C-4d-Umfang um ~16 errors.
+**Test-Strategie:** Tests 7–11 sind bewusst knapp — sie verifizieren nur, dass der zentrale Helper auch für die anderen Router greift. Eine vollständige Endpoint-Matrix für workspace/sessions gehört zu den jeweiligen Feature-Tests, nicht zum Authz-Gate.
+
+**Call-Site-Liste für `check_ops_authorization` → `check_actor_non_identity` Umbenennung:**
+
+| Datei | Zeile | Aktion |
+|---|---|---|
+| `http_common.py` | 271 | Funktion umbenennen, `approve_client_ids`-Branch raus, Signatur auf `(approving_client_id, requesting_client_id) → Optional[JSONResponse]` reduzieren |
+| `http_adapter.py` | 77 | Import-Name anpassen |
+| `http_endpoints_ops_pending.py` | 44, 287, 432 | Import + 2 Call-Sites (approve + reject) |
+
+**Gesamt: 5 Call-Sites in 3 Dateien.** Weniger als befürchtet.
 
 ### Commit-Plan
 
-1. Tracker-Update committen (dieser Edit, Doku-only — `--no-verify`, kein Full-Suite-Gate)
-2. Code schreiben: `http_common.py` erweitern, `http_endpoints_ops_clients.py` rewriten, `service.yaml` Kommentar, `access_service.py` Kommentar
-3. Tests schreiben: 7 neue Tests + Fixture-Anpassung für `/ops/pending\|approve\|reject`-Tests
-4. Full-Suite-Run, Failure-Klassifikation (erwartet: ~16 errors weniger, restlicher C-4-Korridor stabil)
-5. Commit `feat(BL-046 C-3): /ops/clients MKStore-backed + /ops/* governance_authorized gate`
-6. Tracker nachziehen (C-3 ✅, DR-4/DR-5 dokumentieren Status)
+1. ~~Tracker-Update committen (Doku-only — `--no-verify`, kein Full-Suite-Gate)~~ ✅ Commit `(tbd)` — Design-Lock
+2. ~~Tracker-Nachbesserung: Q3-B Scope auf alle 4 Router-Familien + Call-Site-Liste~~ ✅ Dieser Edit — committen als Doku-Amendment
+3. Code schreiben: `http_common.py` erweitern (Layer 3 + Umbenennung), `http_endpoints_ops_clients.py` rewriten, M2-Imports + Call-Sites in `ops_pending.py`/`http_adapter.py` anpassen, `service.yaml` Kommentar, `access_service.py` Kommentar
+4. Tests schreiben: 11 neue Tests + Fixture-Anpassung für `governance_authorized`-Seed
+5. Full-Suite-Run, Failure-Klassifikation (erwartet: ~16 errors weniger durch behobene `/ops/pending`-Setup-Errors, restlicher C-4-Korridor stabil)
+6. Commit `feat(BL-046 C-3): /ops/clients MKStore-backed + /ops/* governance_authorized gate`
+7. Tracker nachziehen (C-3 ✅, DR-4/DR-5 Status aktualisieren)
 
 ---
 
@@ -413,7 +432,7 @@ C-4 adressiert nicht nur Legacy-IDs (ursprünglicher Scope), sondern **vier Sub-
 
 ### DR-4 — Q3-B `/ops/*` Authorization via `governance_authorized` (C-3 Design-Lock)
 
-**Entscheidung:** Alle `/ops/*`-Routen (clients, pending, approve, reject) werden durch `extract_and_validate_ops_client` gemäß `MKStore.governance_authorized` authorisiert. `approve_client_ids` in `service.yaml` wird Dead Config und ist E-1/Slice-2-Kandidat für Entfernung.
+**Entscheidung:** Alle 4 Ops-Router-Familien mit 18 Call-Sites werden durch `extract_and_validate_ops_client` gemäß `MKStore.governance_authorized` authorisiert: `/ops/clients/*` (EC), `/ops/pending/*` inkl. approve/reject (M2/flow), `/ops/workspace/*` (M2/boundary), `/ops/sessions/*` (M2/identity). `approve_client_ids` in `service.yaml` wird Dead Config und ist E-1/Slice-2-Kandidat für Entfernung.
 
 **Cross-Review:** ChatGPT-Analyse dokumentiert und 6 Bedingungen integriert (siehe "Q3-B Authorization Decision" oben). Kein weiterer Review vor Code.
 
