@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.51.2
+**Version:** v1.51.3
 **Date:** 2026-04-24
 **Maintainer:** Mirko Kubin
 
@@ -340,23 +340,23 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-046 Slice 1 C-2 committed 2026-04-24 (commit `b920022`, +775/-404, 8 files). AccessService v2.0.0 MKStore-backed: `clients.yaml` no longer loaded; 5 legacy methods removed (`update_client_settings`, `get_all_client_settings`, `_get_read_auto_approve`, `_get_write_auto_approve`, `_init_client_settings`). New test-DB fabric `Gepetto/MK/governance/testing.py` (v1.0.0) exposes `make_test_governance_db` + `SlotActivation`; uses canonical `MigrationRunner` + `apply_seeds` (no parallel migration logic). `http_adapter.create_app()` + `mcp_adapter` accept `mk_db_path` for test injection. conftest + http_adapter tests + M² boundary tests rewired to ephemeral governance.db. Test baseline: 1428 passed, 74 failed + 16 errors — all 90 failures scope-classified in C-4 territory (4 sub-scopes: legacy-IDs in bodies, deprecated AccessService APIs, obsolete `client_settings` table, test-local legacy IDs). Zero category-D (unknown) failures.
+**Last Completed:** BL-046 Slice 1 C-4b committed 2026-04-24 (commit `3d7c513`, +3/-224, 1 file). Reine Streichung von 4 obsoleten Test-Klassen aus `test_client_settings.py`: `TestSeedOnce` (1 Test, DB-wins-on-reinit nicht mehr existent), `TestApprovalGetters` (3 Tests, private Helper entfernt), `TestClientSettingsCRUD` (5 Tests, CRUD-API entfernt), `TestOpsClientsAPI` (4 Tests, redundant zu `test_ops_authz.py`). ChatGPT-Cross-Review approved unter Bedingung dass `test_ops_authz.py` GET+PUT-Authz-Coverage hat (verifiziert: 4 dedizierte Tests). DR-7 lockt Sub-Scope-Re-Cut: `TestReadAutoApproveBypass` → C-4d (Slot-Universum-Konflikt), `TestMCPWriteAutoApprove` → C-4a (Legacy-ID-Sub mehr als API-Sub). Test-Baseline: 1438 passed / 58 failed / 16 errors — Reduktion = 13 (klassen-genau, exakt vorhergesagt). Pass-Count unverändert (null Kollateralschaden). Doku-Commit `acf4078` persistiert C-4b-Memo + Tracker-Update.
 
-**Next:** BL-046 Slice 1 Phase C — C-3 (S1 /ops/clients handler: GET delegates to `MKStore.list_clients()`, PUT to `GovernanceTooling.set_approval()`; `governance_authorized`-check in `extract_and_validate_ops_client`). No design-lock yet; IST-scan on `http_endpoints_ops_clients.py` is first step. **Gepetto remains DOWN until D-2 GATE passes.**
+**Next:** BL-046 Slice 1 Phase C — C-4a (Legacy-IDs in Test-Bodies/Headers + ~13 Backend-Sites in Worker Bee, Assessment, M² defaults). Plus DR-7-Verschiebung: `TestMCPWriteAutoApprove`-Klassen-Umbau (`claude_desktop` → `external_1`). Mechanischer Refactor mit kanonischem Slot-Mapping aus Tracker. **Gepetto remains DOWN until D-2 GATE passes.**
 
-**Active WP:** BL-046 Slice 1 — MK Governance DB + Client Migration. Concept: `workspace/BL-046_Slice_1_Concept.md` (v0.6.0). Charter: `workspace/BL-046_Charter.md` (v0.7.1). Tracker: `workspace/BL-046_Slice_1_Tracker.md` (post-C-2, authoritative for current AP state and C-4 sub-scope expansion).
+**Active WP:** BL-046 Slice 1 — MK Governance DB + Client Migration. Concept: `workspace/BL-046_Slice_1_Concept.md` (v0.6.0). Charter: `workspace/BL-046_Charter.md` (v0.7.1). Tracker: `workspace/BL-046_Slice_1_Tracker.md` (post-C-4b, authoritative for current AP state and DR-7 sub-scope re-cut). C-4b Memo: `workspace/BL-046_Slice_1_C4b_IST_Scan.md`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Main 1428 passed / 74 failed / 16 errors — all failures scope-classified as C-4. Spark 16 passed.
+**Test Baseline:** Main 1438 passed / 58 failed / 16 errors — alle 74 Failures scope-klassifiziert als C-4a/d. Spark 16 passed.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-046 Slice 1 C-2 | 2026-04-24 | AccessService v2.0.0 MKStore-backed (commit `b920022`). `clients.yaml` no longer loaded; 5 legacy methods removed. New test-DB fabric `Gepetto/MK/governance/testing.py` exposes `make_test_governance_db` + `SlotActivation`. `http_adapter.create_app()` + `mcp_adapter` accept `mk_db_path`. Test rewire: conftest + test_http_adapter (T1–T6) + M² boundary tests (B1/B2). 1428 passed, 90 failures all scope-classified in C-4 territory (4 sub-scopes), zero category-D failures. |
-| BL-046 Slice 1 C-1 | 2026-04-24 | PolicyEngine v2.0.0 MKStore-backed (commit `d89874e`). Signature `(zones, mk_store, workspace_root)`; zone-key = `client.policy_role`; 3-way return `{allow, deny, require_confirmation}` with Gemini-elevation (client-flag check inside PolicyEngine); `append → write` collapse; NULL-guards terminal. +45 new tests with fake MKStore test-double. Legacy `handle_request` / `_log_request` removed (grep: 0 call-sites). **Gepetto DOWN since this commit.** |
-| BL-046 Slice 1 A-8 + B-1c | 2026-04-24 | `policy_role` as third orthogonal client dimension (Charter v0.7.1 §3.3). Dual-path install: Seed 001 extended with `policy_role` column for fresh installs (`internal_0='admin'`, rest NULL); Migration 002 `ALTER TABLE ADD COLUMN` + UPDATE-backfill of `internal_0` for existing live DBs. `MKStore.Client.policy_role`, `GovernanceTooling.set_policy_role`, YAML `type` → `policy_role` in `migrate_from_yaml` (seed wins for `internal_0`), CLI `set-policy-role` subcommand. `clear_slot` preserves `policy_role` (structural slot truth, not occupant data) — locked by test. +43 tests (1490 total, no regressions). B-1c live run confirmed all 4 occupied slots carry correct `policy_role`. |
+| BL-046 Slice 1 C-4b | 2026-04-24 | 4 obsolete Test-Klassen aus `test_client_settings.py` ersatzlos gestrichen (Commit `3d7c513`). DR-7 verschiebt 2 Klassen in andere Sub-Scopes. ChatGPT-Cross-Review approved + Bedingung verifiziert. Drift exakt vorhergesagt: 71→58 failed (-13). 4 neue Lektionen (17–20) im Tracker. |
+| BL-046 Slice 1 C-4c | 2026-04-24 | `TestClientSettingsDB` ersatzlos gestrichen (Commit `0670e2b`) — obsolete `client_settings`-Tabelle existiert nicht mehr in MK-Governance-DB. Eröffnung der C-4-Sub-Scope-Sequenz (DR-6: c→b→a→d). |
+| BL-046 Slice 1 C-3 | 2026-04-24 | S1 `/ops/clients` HTTP-Endpoint MKStore-backed (Commit `9207332`). Layer-3-Authz `governance_authorized` in `extract_and_validate_ops_client` wirkt systemweit auf 4 Router-Familien (clients, pending, workspace, sessions). 11 neue Tests in `test_ops_authz.py`. `approve_client_ids`/`visible_client_ids` als Dead Config markiert. |
 
 ### Blockers
 
