@@ -94,19 +94,23 @@ class SlotActivation:
     setter surface; each field maps to one setter invocation if non-None.
 
     Attributes:
-        slot:               Slot ID (e.g. ``"external_1"``, ``"internal_2"``).
-                            Must be one of the 7 fixed slot identifiers.
-        display_name:       Sets ``display_name`` via
-                            :meth:`GovernanceTooling.set_display_name`. Use
-                            ``None`` to skip (slot stays at seed default).
-        policy_role:        Sets ``policy_role`` via
-                            :meth:`GovernanceTooling.set_policy_role`. One of
-                            ``"external" | "local_remote" | "admin"`` or
-                            ``None`` to skip.
-        read_auto_approve:  If not ``None``, sets the ``read_auto_approve``
-                            Boolean via :meth:`GovernanceTooling.set_approval`.
-        write_auto_approve: If not ``None``, sets the ``write_auto_approve``
-                            Boolean via :meth:`GovernanceTooling.set_approval`.
+        slot:                  Slot ID (e.g. ``"external_1"``, ``"internal_2"``).
+                               Must be one of the 7 fixed slot identifiers.
+        display_name:          Sets ``display_name`` via
+                               :meth:`GovernanceTooling.set_display_name`. Use
+                               ``None`` to skip (slot stays at seed default).
+        policy_role:           Sets ``policy_role`` via
+                               :meth:`GovernanceTooling.set_policy_role`. One of
+                               ``"external" | "local_remote" | "admin"`` or
+                               ``None`` to skip.
+        read_auto_approve:     If not ``None``, sets the ``read_auto_approve``
+                               Boolean via :meth:`GovernanceTooling.set_approval`.
+        write_auto_approve:    If not ``None``, sets the ``write_auto_approve``
+                               Boolean via :meth:`GovernanceTooling.set_approval`.
+        governance_authorized: If not ``None``, sets the ``governance_authorized``
+                               Boolean via :meth:`GovernanceTooling.set_authz_flag`.
+                               Required for /ops/* endpoint test fixtures since
+                               BL-046 Slice 1 C-3 (Q3-B / DR-4).
     """
 
     slot: str
@@ -114,6 +118,7 @@ class SlotActivation:
     policy_role: Optional[str] = None
     read_auto_approve: Optional[bool] = None
     write_auto_approve: Optional[bool] = None
+    governance_authorized: Optional[bool] = None
 
 
 def make_test_governance_db(
@@ -265,5 +270,12 @@ def _apply_activation(
             activation.slot,
             read=activation.read_auto_approve,
             write=activation.write_auto_approve,
+            actor=actor,
+        )
+    if activation.governance_authorized is not None:
+        tooling.set_authz_flag(
+            activation.slot,
+            "governance_authorized",
+            activation.governance_authorized,
             actor=actor,
         )

@@ -74,8 +74,10 @@ from .http_common import (
     normalize_path,
     extract_and_validate_ops_client,
     check_ops_visibility,
-    check_ops_authorization
 )
+# Note: check_actor_non_identity (formerly check_ops_authorization) is
+# imported directly by the M2/flow router that needs it. http_adapter does
+# not call it (BL-046 Slice 1 C-3).
 from .http_endpoints_fileops import router as fileops_router
 from .http_endpoints_ops_clients import router as ops_clients_router
 

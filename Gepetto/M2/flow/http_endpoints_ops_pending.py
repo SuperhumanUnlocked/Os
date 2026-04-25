@@ -41,7 +41,7 @@ from Gepetto.EC.file_service.adapters.http_common import (
     normalize_path,
     extract_and_validate_ops_client,
     check_ops_visibility,
-    check_ops_authorization
+    check_actor_non_identity,
 )
 from Gepetto.EC.file_service.adapters.http_deps import get_access_service
 
@@ -282,15 +282,14 @@ async def approve_request(request: Request, request_id: str):
         )
         return error_resp
     
-    # Layer 5+6: Authorization + Actor≠Actor
+    # Layer 5: Actor≠Actor invariant (BL-046 C-3 / DR-4: Ops-authz now in helper)
     requesting_client_id = pending.get('client_id')
-    error_resp = check_ops_authorization(
+    error_resp = check_actor_non_identity(
         approving_client_id=client_id,
         requesting_client_id=requesting_client_id,
-        ops_config=ops_config
     )
     if error_resp:
-        # Not authorized or Actor≠Actor → 403
+        # Actor≠Actor violated → 403
         audit_logger.log_with_context(
             client_id=client_id,
             action="ops_approve",
@@ -427,15 +426,14 @@ async def reject_request(request: Request, request_id: str):
         )
         return error_resp
     
-    # Layer 5+6: Authorization + Actor≠Actor
+    # Layer 5: Actor≠Actor invariant (BL-046 C-3 / DR-4: Ops-authz now in helper)
     requesting_client_id = pending.get('client_id')
-    error_resp = check_ops_authorization(
+    error_resp = check_actor_non_identity(
         approving_client_id=client_id,
         requesting_client_id=requesting_client_id,
-        ops_config=ops_config
     )
     if error_resp:
-        # Not authorized or Actor≠Actor → 403
+        # Actor≠Actor violated → 403
         audit_logger.log_with_context(
             client_id=client_id,
             action="ops_reject",

@@ -560,6 +560,13 @@ class AccessService:
     # (http_endpoints_ops_clients.py) break intentionally at C-2. They
     # are rewired to MKStore.list_clients() / GovernanceTooling.set_approval
     # in C-3.
+    #
+    # BL-046 Slice 1 C-3 (2026-04-24, DR-4): rewire complete. All /ops/*
+    # routes are additionally gated by MKStore.governance_authorized via
+    # extract_and_validate_ops_client. approve_client_ids in service.yaml
+    # is dead config (Slice 2 E-1 cleanup). The Actor≠Actor invariant
+    # remains separately enforced via check_actor_non_identity in
+    # http_common.
     
     # ========================================================================
     # Core Gatekeeper (Step 0 - Central Access Control)
