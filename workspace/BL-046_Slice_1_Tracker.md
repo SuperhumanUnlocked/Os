@@ -1,11 +1,11 @@
 # BL-046 Slice 1 — Progress Tracker
 
-**Last updated:** 2026-04-24 (C-3 Design-Lock abgeschlossen — Q3-B angenommen mit 6 Bedingungen)
-**Branch:** `feature/bl046-slice1-mk-governance` (16 Commits seit master: 15 aus Vor-Chat + 1 C-2)
-**Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ → **Next:** C-3 (S1 /ops/clients handler)
+**Last updated:** 2026-04-24 (C-3 fertig — 1438 passed / 75 failed / 16 errors, alle 91 Failures im C-4-Korridor)
+**Branch:** `feature/bl046-slice1-mk-governance` (post-C-3-Code, post-Tests)
+**Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ | **C-3 ✅ (code+tests)** → **Next:** C-3 Commit + Tracker close-out, dann C-4
 **Gepetto state:** **DOWN** ab C-1-Commit `d89874e`. Bleibt DOWN bis D-2 GATE PASS.
 **Point of No Return:** E-1 (noch weit entfernt)
-**Test-Baseline:** 1428 passed / 74 failed / 16 errors. Alle 90 Failures scope-klassifiziert (C-4a–h). Null Failures in Kat D (unbekannt).
+**Test-Baseline:** 1438 passed / 75 failed / 16 errors. Alle 91 Failures scope-klassifiziert (C-4a–d). Null Failures in Kat D (unbekannt).
 
 ---
 
@@ -149,7 +149,7 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 |---|---|---|---|
 | **C-1** | PolicyEngine refactor | ✅ | `dict` → `MKStore`, Zone-Lookup via `client.policy_role`, 3-way Return mit Gemini-Elevation. `append → write` Collapse. Legacy `handle_request`/`_log_request` entfernt. 45 neue Tests. Commit `d89874e`. |
 | **C-2** | S1 config/init rewire | ✅ | MKStore in `AccessService.__init__`. 5 Legacy-Methoden entfernt. Test-Helper `make_test_governance_db` in `Gepetto/MK/governance/testing.py`. conftest + http_adapter + M² boundary umgebaut. 1428 passed, 90 scope-klassifizierte Failures, 0 echte Bugs. |
-| **C-3** | S1 /ops/clients handler + /ops/* Authz-Gate (Q3-B) | 🔧 Design-Lock done | GET delegiert an `MKStore.list_clients()`, PUT an `GovernanceTooling.set_approval()`. **Plus:** `governance_authorized`-Gate in `extract_and_validate_ops_client` wirkt systemweit auf alle `/ops/*`. `approve_client_ids` wird Dead Config. Actor≠Actor separat erhalten. Siehe DR-4 + DR-5. |
+| **C-3** | S1 /ops/clients handler + /ops/* Authz-Gate (Q3-B) | ✅ | GET delegiert an `MKStore.list_clients()`, PUT an `GovernanceTooling.set_approval()`. Layer-3-Authz `governance_authorized` in `extract_and_validate_ops_client` wirkt systemweit auf 4 Router-Familien (clients, pending, workspace, sessions). `check_ops_authorization` → `check_actor_non_identity` (Actor≠Actor isoliert). `approve_client_ids`/`visible_client_ids` als Dead Config markiert. 11 neue Tests in `test_ops_authz.py`, `SlotActivation.governance_authorized`-Field erweitert. Test-Baseline: 1438 passed (von 1427), 91 Failures alle in C-4-Korridor. |
 | **C-4** | Backend + Test hardcoded-ID migration (erweitert — siehe unten) | ⏳ | ~13 Backend-Sites + ~90 Tests. Vier Sub-Scopes (Legacy-IDs, abgeschaffte APIs, obsolete Tabelle, test-lokale IDs). |
 | **C-5** | UI hardcoded-ID migration | ⏳ | 5 Code-Sites laut A-7 Addendum. Option A/B-Lock für `governance-panel.js` vor C-5. |
 
@@ -398,21 +398,21 @@ Zu entscheiden im C-4-Design-Lock.
 
 ---
 
-## Failure-Klassifikation (Stand post-C-2)
+## Failure-Klassifikation (Stand post-C-3)
 
 | Kategorie | Count | Symptom | Auflösung |
 |---|---|---|---|
-| **C-4a** | 7 | `ValueError: Unknown or unoccupied client_id` | C-4 löst |
-| **C-4a** | 2 | `assert 'external_1' == 'claude_desktop'` | C-4 löst |
-| **C-4b** | 24 | `AttributeError: no attribute 'update_client_settings' / 'get_all_client_settings' / '_get_*_auto_approve'` | C-4 löst |
-| **C-4c** | 4 | `no such table: client_settings` | C-4 löst (Tests streichen) |
-| **C-4d** | ~37 | `assert 'denied' == 'allow'` / test-lokale IDs | C-4 löst |
-| **C-4d** | 16 | `assert 403 == 202` (Setup-Error IP-Binding) | C-4 löst |
-| **E** (Endpoint) | — | `/ops/clients` HTTP-Endpoint broken | **C-3 löst** |
+| **C-4a** (Legacy-IDs in Bodies/Headers) | 9 | `ValueError: Unknown or unoccupied client_id`, `assert 'external_1' == 'claude_desktop'` | C-4 löst |
+| **C-4b** (abgeschaffte AccessService-APIs) | 24 | `AttributeError: no attribute 'update_client_settings' / 'get_all_client_settings' / '_get_*_auto_approve'` | C-4 löst |
+| **C-4c** (obsolete `client_settings`-Tabelle) | 4 | `no such table: client_settings` | C-4 löst (Tests streichen) |
+| **C-4d** (test-lokale Legacy-IDs + Q3-B-Folge) | 38 | `assert 'denied' == 'allow'`, `assert 403 == 200/202`, `not_governance_authorized` für ungeseedete IDs | C-4 löst |
+| **C-4d** (Setup-Errors, IP-Binding/Slot-Mismatch) | 16 | Setup-Fehler beim Fixture-Build | C-4 löst |
 | **D** (unbekannt) | **0** | — | — |
-| **Gesamt** | **90** | (74 failed + 16 errors) | |
+| **Gesamt** | **91** | (75 failed + 16 errors) | |
 
-**Gate-Check:** Null Failures in Kat D. C-2-Commit-Bedingung erfüllt.
+**Q3-B-Drift gegenüber C-2:** +1 Failure netto. `test_ops_pending_list_empty_when_no_requests` schlägt jetzt mit `not_governance_authorized` statt `denied` fehl, weil `gepetto_ui` nicht in MKStore geseedet ist. Der Test war bereits in C-2 rot (test-lokale Legacy-ID); C-3 fügt nur einen zweiten Grund hinzu. C-4d-Sanierung der Fixture löst beide gleichzeitig.
+
+**Gate-Check:** Null Failures in Kat D. C-3-Commit-Bedingung erfüllt.
 
 ---
 
@@ -511,6 +511,16 @@ http:
 11. **`approve_client_ids` hatte Dual-Use-Semantik.** Ein einzelnes Config-Feld vermischte Authorization ("darf dieser Client Ops?") und Invariante ("nicht eigene Request approven"). Beim Umbau muss das explizit getrennt werden — sonst verschwindet entweder die Authz (wenn man den Actor≠Actor-Teil rausnimmt) oder die Invariante (wenn man die Liste pauschal entfernt).
 
 12. **Fail-closed heist nicht freundlich 403, sondern kein Request bedient.** 500 bei DB-Fehler ist das richtige Signal an Operator/Monitoring. Artifizielles 403 würde Defekte maskieren.
+
+### Lektionen aus C-3 Code
+
+13. **Tool-Signaturen muss man lesen, nicht raten.** Im ersten Test-Wurf habe ich `create_app(svc)` geschrieben statt `create_app(config_dir=..., policies_dir=..., mk_db_path=...)`. Folge: 9 Setup-Errors mit kryptischer pathlib-TypeError. Lesson: bei jedem Factory-Aufruf, dessen Signatur man nicht aktuell verifiziert hat, vorher in 30 Sekunden den Source lesen.
+
+14. **Test-Routes muss man verifizieren, nicht raten.** Im zweiten Wurf nahm ich an `/ops/workspace` und `/ops/sessions` seien nackte GET-Pfade — tatsächlich heißen sie `/ops/workspace/current` und `/ops/sessions/list`. Folge: 2 Tests scheiterten mit 404. Lesson: bei Cross-Domain-Routern vorher die `@router.get`-Decorators auflisten, bevor Tests geschrieben werden.
+
+15. **Drift-Vorhersage als Korridor-Disziplin funktioniert.** Vor dem Test-Run vorhergesagt: 1437 passed / 75 failed / 16 errors. Tatsächlich: 1438 / 75 / 16. Die +1 Differenz war ein zusätzlich seit C-2 grüner Test, den die Q3-B-Tests nicht erklären. Lesson: prediction-vs-actual als Routine — wenn die Differenz klein ist, ist der Code-Pfad sauber; wenn sie groß ist, gibt es einen unerwarteten Effekt zu erklären.
+
+16. **Test-Helper-Erweiterungen sollten im Produktions-Package landen, nicht in conftest.** `SlotActivation.governance_authorized` wurde direkt im `Gepetto.MK.governance.testing`-Modul ergänzt, nicht in einer test-lokalen Spezialisierung. Pattern aus C-2 Lektion 8 bestätigt sich für jeden weiteren AP, der Test-Daten-Achsen braucht.
 
 ### Aus C-2 (NEU)
 
