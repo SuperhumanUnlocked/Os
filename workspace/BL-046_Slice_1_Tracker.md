@@ -1,6 +1,6 @@
 # BL-046 Slice 1 — Progress Tracker
 
-**Last updated:** 2026-04-24 (C-2 committed — Gepetto weiterhin DOWN, entering C-3)
+**Last updated:** 2026-04-24 (C-3 Design-Lock abgeschlossen — Q3-B angenommen mit 6 Bedingungen)
 **Branch:** `feature/bl046-slice1-mk-governance` (16 Commits seit master: 15 aus Vor-Chat + 1 C-2)
 **Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ → **Next:** C-3 (S1 /ops/clients handler)
 **Gepetto state:** **DOWN** ab C-1-Commit `d89874e`. Bleibt DOWN bis D-2 GATE PASS.
@@ -149,7 +149,7 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 |---|---|---|---|
 | **C-1** | PolicyEngine refactor | ✅ | `dict` → `MKStore`, Zone-Lookup via `client.policy_role`, 3-way Return mit Gemini-Elevation. `append → write` Collapse. Legacy `handle_request`/`_log_request` entfernt. 45 neue Tests. Commit `d89874e`. |
 | **C-2** | S1 config/init rewire | ✅ | MKStore in `AccessService.__init__`. 5 Legacy-Methoden entfernt. Test-Helper `make_test_governance_db` in `Gepetto/MK/governance/testing.py`. conftest + http_adapter + M² boundary umgebaut. 1428 passed, 90 scope-klassifizierte Failures, 0 echte Bugs. |
-| **C-3** | S1 /ops/clients handler | ⏳ | GET delegiert an `MKStore.list_clients()`, PUT an `GovernanceTooling.set_approval()`. `governance_authorized`-Check in `extract_and_validate_ops_client`. |
+| **C-3** | S1 /ops/clients handler + /ops/* Authz-Gate (Q3-B) | 🔧 Design-Lock done | GET delegiert an `MKStore.list_clients()`, PUT an `GovernanceTooling.set_approval()`. **Plus:** `governance_authorized`-Gate in `extract_and_validate_ops_client` wirkt systemweit auf alle `/ops/*`. `approve_client_ids` wird Dead Config. Actor≠Actor separat erhalten. Siehe DR-4 + DR-5. |
 | **C-4** | Backend + Test hardcoded-ID migration (erweitert — siehe unten) | ⏳ | ~13 Backend-Sites + ~90 Tests. Vier Sub-Scopes (Legacy-IDs, abgeschaffte APIs, obsolete Tabelle, test-lokale IDs). |
 | **C-5** | UI hardcoded-ID migration | ⏳ | 5 Code-Sites laut A-7 Addendum. Option A/B-Lock für `governance-panel.js` vor C-5. |
 
@@ -198,34 +198,78 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 
 ## Nächste Aktion — C-3 S1 /ops/clients Handler
 
-**Status Stand 2026-04-24:** C-2 committed. C-3 hat **keinen** Design-Lock. IST-Scan steht aus.
+**Status Stand 2026-04-24:** C-3 Design-Lock abgeschlossen. Cross-Review ChatGPT durchlaufen und integriert (Q3-B-Bedingungen). IST-Scan auf `http_endpoints_ops_clients.py` + `http_common.py` + `access_service.py` erledigt.
 
-### Zu klärende Fragen (vor Code-Generation)
+### IST-Scan Ergebnisse
 
-| Q | Thema |
+| Befund | Quelle |
 |---|---|
-| Q1 | IST-Scan: Was machen GET / PUT `/ops/clients/*` heute exakt? Welche Felder werden in der Response exposed? Vergleich zu aktueller `MKStore.Client`-Schnittstelle. |
-| Q2 | DTO-Design: Soll der Response-Body eine curated DTO sein (Charter §5.1 Kriterium 6), oder reicht die rohe `Client`-Projektion? Hintergrund: Charter sagt "curated DTO für Public-Safe", aber `/ops/clients` ist **explizit nicht Public-Safe** (MK-Governance via M² bzw. durch S1 als UI-Transport, Variant C). |
-| Q3 | Auth-Check: Wo genau setzt `governance_authorized` an? In `extract_and_validate_ops_client` oder im Endpoint-Handler selbst? |
-| Q4 | PUT-Semantik: Nur Approvals togglen oder auch display_name / policy_role schreibbar? (Charter §3.3 erlaubt beides via GovernanceTooling, aber C-3 soll HTTP-Subset definieren.) |
+| `http_endpoints_ops_clients.py` bricht an zwei Stellen | GET-Handler Z.92 (`svc.get_all_client_settings()`), PUT-Handler Z.150 (`svc.update_client_settings(...)`). Beide Methoden in C-2 entfernt. |
+| `extract_and_validate_ops_client` lebt in `http_common.py` | NICHT `http_endpoint_helpers.py`. Korrektur zum Bootstrap-Prompt. |
+| Heute: Authz = IP-Binding (Layer 2) | `validate_client_id_for_ip` prüft `config.http.ip_client_binding`. Keine Rollen-/Flag-Prüfung. |
+| MKStore-Zugriff | `request.app.state.access_service.mk_store` (public attr, seit C-2). |
+| GovernanceTooling-Zugriff | `GovernanceTooling(svc.mk_db_path)` pro PUT-Call. |
+| `Client`-Dataclass Felder | 17 Felder inkl. `governance_authorized`, `visible_in_ui`, 4 authz-flags, approvals, limits. |
+| Heute-Response | Dict-List mit unklarer Field-Projection (`get_all_client_settings()` weg). |
+| `visible_client_ids`-Filter im GET-Handler | YAML-Welt-Artefakt, kein MKStore-Pendant nötig. |
 
-### Relevante Dateien
+### Design-Lock (Q1–Q5)
 
-| Datei | Rolle |
+| Q | Thema | Entscheidung | Rationale |
+|---|---|---|---|
+| Q1 | Response-DTO Felder | Drin: `client_id, display_name, client_type, policy_role, visible_in_ui, description, read_auto_approve, write_auto_approve, ollama_authorized, worker_authorized, governance_authorized, registry_authorized`. Draußen: `active_profile_id, max_lines, max_bytes, allow_full_file` (→ BL-032 Runtime-Domäne). | UI-Governance-Panel braucht Identity + Authz + Approvals. Runtime-Felder gehören semantisch zu devices/profiles/runtime_instances. |
+| Q1b | Filter | **Kein** Filter — alle 7 Slots werden ausgeliefert. `visible_client_ids`-Filter aus dem GET-Handler ersatzlos entfernt. `visible_in_ui` bleibt als Frontend-Hint im DTO. | `visible_client_ids` war billige YAML-Welt-Authz. Bei Q3-B ersetzt durch `governance_authorized`-Gate. Admin-Panel braucht auch leere Slots (A-7). |
+| Q2 | DTO-Typ | Pydantic `ClientResponseDTO` im File (parallel zu `UpdateClientSettingsRequest`). | OpenAPI-Doku for free, konsistent mit bestehender Request-DTO-Konvention. |
+| Q3 | Authz-Scope | **Q3-B systemweit:** `governance_authorized`-Check in `extract_and_validate_ops_client`. Wirkt auf **alle** `/ops/*`-Routen (`/ops/clients`, `/ops/pending`, `/ops/approve`, `/ops/reject`). Siehe "Q3-B Authorization Decision" unten für 6 Bedingungen. | Alle `/ops/*` sind MK-Governance-Ops. Single Source of Truth = MKStore. `approve_client_ids` wird Dead Config. |
+| Q4 | PUT-Semantik | Nur `read_auto_approve` + `write_auto_approve` schreibbar. `display_name`/`policy_role` bleiben out-of-scope (eigene Endpoints später, wenn UI-Bedarf entsteht). Parameter-Name `slot_id` (nicht `target_client_id`). | Minimaler C-3-Scope, matcht heutiges Verhalten bit-für-bit. Erweiterung jederzeit möglich, keine Einbahnstraße. |
+| Q5 | `actor` für `set_approval` | Aufrufender `client_id` aus Header wird als `actor` an `GovernanceTooling.set_approval(slot, read=..., write=..., actor=caller)` durchgereicht. Landet in `updated_by`-Spalte. | Canonical per `tooling.py`-Signatur. |
+
+### Q3-B Authorization Decision — 6 Bedingungen (Cross-Review-integriert)
+
+Dies ist eine bewusste Authorization-Semantik-Änderung für alle `/ops/*`-Routen, keine Seiteneffekt-Änderung von C-3.
+
+| # | Bedingung | Umsetzung in C-3 |
+|---|---|---|
+| B1 | `/ops/*` Authz läuft über `MKStore.governance_authorized` | `extract_and_validate_ops_client` holt Client via `svc.mk_store.get_client(client_id)`, prüft Flag. |
+| B2 | Unknown client, unoccupied slot (`display_name is None`), oder `governance_authorized=False` → 403 | Drei Returns mit distinktiven `reason`-Strings: `unknown_client`, `unoccupied_slot`, `not_governance_authorized`. |
+| B3 | Actor≠Actor bleibt separat erhalten | `check_ops_authorization` wird umbenannt zu `check_actor_non_identity`, `approve_client_ids`-Teil entfernt. Einzeiler: `if approving == requesting → 403`. Weiter aktiv für `/ops/approve` + `/ops/reject`. |
+| B4 | `approve_client_ids` als Dead Config markieren | Kommentar-Block in `service.yaml` + Note in `access_service.py` + DR-4 im Tracker. E-1-Kandidat (kann in Slice 1 Cleanup raus). |
+| B5 | Vollständige Authz-Test-Matrix für alle 4 `/ops/*`-Routen | 7 neue Tests (siehe "Test-Plan" unten). |
+| B6 | DB-Fehler → Fail-closed | Exception propagiert → FastAPI 500. Bewusste Entscheidung: 500 = ehrliches "kaputt"-Signal, nicht artifizielles 403. Dokumentiert als DR-5. |
+
+### Betroffene Dateien
+
+| Datei | Änderung |
 |---|---|
-| `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` | Endpoint-Handler (bricht nach C-2 auf Zeile 92 + 150 wegen gelöschter `get_all_client_settings` + `update_client_settings`) |
-| `Gepetto/EC/file_service/adapters/http_endpoint_helpers.py` | `extract_and_validate_ops_client` (Auth-Entry-Point) |
-| `Gepetto/MK/governance/store.py` | `MKStore.list_clients()` / `get_client()` |
-| `Gepetto/MK/governance/tooling.py` | `GovernanceTooling.set_approval()`, `set_display_name()`, `set_policy_role()` |
+| `Gepetto/EC/file_service/adapters/http_common.py` | `extract_and_validate_ops_client` erweitert um Layer 3 (MKStore-Lookup + `governance_authorized`-Check). `check_ops_authorization` umbenannt zu `check_actor_non_identity`, `approve_client_ids`-Branch entfernt. |
+| `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` | Kompletter Rewrite. Neues Pydantic `ClientResponseDTO`. GET → `MKStore.list_clients()` + Projektion. PUT → `GovernanceTooling.set_approval()`. `visible_client_ids`-Filter entfernt. Pfad-Param `{slot_id}` statt `{target_client_id}`. |
+| `Gepetto/EC/file_service/adapters/http_endpoints_pending.py` (falls existent) | Umstellung auf neuen Helper `check_actor_non_identity`. Falls nicht existent: andere Datei mit `/ops/pending\|approve\|reject`-Handlern muss identifiziert + gleich umgebaut werden. |
+| `Gepetto/EC/file_service/config/service.yaml` | Deprecation-Kommentar über `approve_client_ids`. |
+| `Gepetto/EC/file_service/access_service.py` | Einzeiliger Kommentar im bestehenden "Client Settings removed in C-2"-Block: verweist auf Q3-B als Ops-Authz-Source. |
+| `Gepetto/EC/file_service/tests/test_http_adapter.py` | Fixture-Anpassung für `governance_authorized`-Seed in conftest (oder im Test-Helper). ~3 Stellen für `/ops/pending\|approve\|reject`-Tests (C-4d-Vorgriff, siehe unten). |
 
-### Commit-Plan (vorläufig, post-Design-Lock)
+### Test-Plan (B5)
 
-1. IST-Scan http_endpoints_ops_clients.py + Helper
-2. Design-Memo schreiben (Q1–Q4 locked)
-3. Optional Cross-Review bei Auth-Semantik-Unklarheit
-4. Code + Tests schreiben
-5. Full-Suite-Run, Failure-Klassifikation
-6. Commit
+| # | Test | Endpoint | Ziel |
+|---|---|---|---|
+| 1 | `test_ops_clients_get_authorized` | GET `/ops/clients` | Slot mit `governance_authorized=1` → 200, alle 7 Slots in Response |
+| 2 | `test_ops_clients_get_unauthorized` | GET `/ops/clients` | Slot mit `governance_authorized=0` → 403, reason=`not_governance_authorized` |
+| 3 | `test_ops_clients_put_authorized` | PUT `/ops/clients/internal_2` | `governance_authorized=1` + valides payload → 200, `set_approval` wirkt |
+| 4 | `test_ops_clients_put_unauthorized` | PUT `/ops/clients/internal_2` | `governance_authorized=0` → 403 |
+| 5 | `test_ops_clients_unknown_client` | GET oder PUT | Header-Client-ID existiert nicht in MKStore → 403, reason=`unknown_client` |
+| 6 | `test_ops_clients_unoccupied_slot` | GET oder PUT | Header-Client-ID ist reservierter Slot (`display_name IS NULL`) → 403, reason=`unoccupied_slot` |
+| 7 | `test_ops_actor_non_identity_still_enforced` | POST `/ops/approve/{id}` | Slot approved eigene Request → 403, reason enthält `Actor≠Actor` (Regression-Test, nicht C-3-Feature aber durch Umbenennung gefährdet) |
+
+**C-4d-Vorgriff:** `/ops/pending\|approve\|reject`-Tests in `test_http_adapter.py::TestOpsReadEndpoints/TestOpsActionEndpoints` (~16 errors im aktuellen Failure-Korridor) müssen durch C-3 neu getestet werden — aber ihre `governance_authorized`-Seed-Anpassung **passiert in C-3**, nicht in C-4d. Das reduziert den C-4d-Umfang um ~16 errors.
+
+### Commit-Plan
+
+1. Tracker-Update committen (dieser Edit, Doku-only — `--no-verify`, kein Full-Suite-Gate)
+2. Code schreiben: `http_common.py` erweitern, `http_endpoints_ops_clients.py` rewriten, `service.yaml` Kommentar, `access_service.py` Kommentar
+3. Tests schreiben: 7 neue Tests + Fixture-Anpassung für `/ops/pending\|approve\|reject`-Tests
+4. Full-Suite-Run, Failure-Klassifikation (erwartet: ~16 errors weniger, restlicher C-4-Korridor stabil)
+5. Commit `feat(BL-046 C-3): /ops/clients MKStore-backed + /ops/* governance_authorized gate`
+6. Tracker nachziehen (C-3 ✅, DR-4/DR-5 dokumentieren Status)
 
 ---
 
@@ -367,6 +411,36 @@ C-2 bewahrt pre-C-1-Verhalten bit-für-bit. Follow-up als BL-048 im Backlog.
 
 C-4 adressiert nicht nur Legacy-IDs (ursprünglicher Scope), sondern **vier Sub-Scopes**: a) Legacy-IDs in Request-Bodies, b) Abgeschaffte AccessService-APIs, c) Obsolete `client_settings`-Tabelle, d) Test-lokale Legacy-IDs. Alle vier betreffen dieselben ~90 Tests, daher ein gemeinsamer AP.
 
+### DR-4 — Q3-B `/ops/*` Authorization via `governance_authorized` (C-3 Design-Lock)
+
+**Entscheidung:** Alle `/ops/*`-Routen (clients, pending, approve, reject) werden durch `extract_and_validate_ops_client` gemäß `MKStore.governance_authorized` authorisiert. `approve_client_ids` in `service.yaml` wird Dead Config und ist E-1/Slice-2-Kandidat für Entfernung.
+
+**Cross-Review:** ChatGPT-Analyse dokumentiert und 6 Bedingungen integriert (siehe "Q3-B Authorization Decision" oben). Kein weiterer Review vor Code.
+
+**Kritische Invarianten:**
+- Actor≠Actor bleibt separat erhalten (eigener Helper `check_actor_non_identity`)
+- Fail-closed: unknown/unoccupied/unauthorized → 403, DB-Fehler → 500 (siehe DR-5)
+- Test-Matrix deckt alle 4 Endpoints ab (authorized + unauthorized)
+
+**Was als Dead Config zurückbleibt:**
+
+```yaml
+# service.yaml (wird in C-3 mit Deprecation-Kommentar versehen)
+http:
+  ops:
+    approve_client_ids: [...]  # DEPRECATED seit BL-046 C-3. Authz läuft jetzt über MKStore.governance_authorized. Nicht mehr verwendet im Code. Entfernung in Slice 1 E-1 oder Slice 2 geplant.
+```
+
+### DR-5 — DB-Fehler im Ops-Authz-Pfad: 500 statt 403 (C-3 Design-Lock)
+
+**Entscheidung:** Wenn `svc.mk_store.get_client()` während Ops-Authz eine Exception wirft (DB-Datei fehlt, Connection-Fehler, Corruption), propagiert die Exception → FastAPI liefert 500.
+
+**Rationale:** Fail-closed heist nicht "freundlich 403", sondern "kein Request wird bedient". 500 ist ein ehrliches "kaputt"-Signal an Monitoring und Operator, kein vorgetäuschtes "verboten". Ein DB-Ausfall im Governance-Layer verdient Alarm, nicht Camouflage.
+
+**Alternative verworfen:** try/except in `extract_and_validate_ops_client` mit 403 + reason=`governance_unavailable` — würde DB-Defekte maskieren.
+
+**Konsequenz für Tests:** Kein expliziter DB-Fehler-Test in C-3. Falls bei D-2 Smoke-Verifikation ein DB-Ausfall produziert werden soll, separat prüfen.
+
 ### Backlog Carry-Out — BL-048 Confirmation Flow Normalization
 
 **Trigger:** Nach BL-046 Slice 1 Close-Out (E-3 Merge).
@@ -410,6 +484,14 @@ C-4 adressiert nicht nur Legacy-IDs (ursprünglicher Scope), sondern **vier Sub-
 3. **Option M (medium scope) war der richtige Call.** Scope-Disziplin: was gehört zusammen, was gehört getrennt?
 4. **Test-Fixtures können komplett neu geschrieben werden.** Keine Migration alter Tests bei strukturellem Bruch.
 5. **Failure-Count = Corridor-Check, nicht Panic-Signal.** Kriterium: "alle Failures im vorhergesagten Scope", nicht "Null Failures".
+
+### Lektionen aus C-3 Design-Lock
+
+10. **Security-Relevante Scope-Erweiterungen brauchen explizite Bedingungen, nicht nur Empfehlungen.** Q3-B war zunächst "architektonisch richtig"-Bauchgefühl. ChatGPT hat die sechs Bedingungen formuliert, die aus der Empfehlung eine auditable Entscheidung machen. Lesson: bei Security-Decisions immer Bedingungen und nicht nur Richtungen locken.
+
+11. **`approve_client_ids` hatte Dual-Use-Semantik.** Ein einzelnes Config-Feld vermischte Authorization ("darf dieser Client Ops?") und Invariante ("nicht eigene Request approven"). Beim Umbau muss das explizit getrennt werden — sonst verschwindet entweder die Authz (wenn man den Actor≠Actor-Teil rausnimmt) oder die Invariante (wenn man die Liste pauschal entfernt).
+
+12. **Fail-closed heist nicht freundlich 403, sondern kein Request bedient.** 500 bei DB-Fehler ist das richtige Signal an Operator/Monitoring. Artifizielles 403 würde Defekte maskieren.
 
 ### Aus C-2 (NEU)
 
