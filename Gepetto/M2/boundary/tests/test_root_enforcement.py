@@ -286,11 +286,11 @@ def test_symlink_resolution(service, temp_workspace):
 def test_check_access_enforces_boundary_before_policy(service):
     """check_access() hard denies operations outside workspace before policy check"""
     # Path inside workspace - should pass boundary check
-    decision = service.check_access("admin", "read", "test.md")
+    decision = service.check_access("internal_0", "read", "test.md")
     assert decision.status != "denied" or "boundary" not in decision.reason
     
     # Path outside workspace - hard deny before policy
-    decision = service.check_access("admin", "read", "../../etc/passwd")
+    decision = service.check_access("internal_0", "read", "../../etc/passwd")
     assert decision.status == "denied"
     assert "workspace_boundary_violation" in decision.reason
     assert "outside workspace" in decision.reason
@@ -298,7 +298,7 @@ def test_check_access_enforces_boundary_before_policy(service):
 
 def test_check_access_boundary_deny_does_not_lookup_client(service):
     """Boundary violations return 'unknown' client_type (no lookup performed)"""
-    decision = service.check_access("test_client", "read", "../../etc/passwd")
+    decision = service.check_access("internal_2", "read", "../../etc/passwd")
     
     assert decision.status == "denied"
     assert decision.client_type == "unknown"  # No client lookup performed
@@ -310,17 +310,17 @@ def test_check_access_boundary_applies_to_all_actions(service):
     outside_path = "../../etc/passwd"
     
     # Read
-    decision = service.check_access("admin", "read", outside_path)
+    decision = service.check_access("internal_0", "read", outside_path)
     assert decision.status == "denied"
     assert "workspace_boundary_violation" in decision.reason
     
     # Write
-    decision = service.check_access("admin", "write", outside_path)
+    decision = service.check_access("internal_0", "write", outside_path)
     assert decision.status == "denied"
     assert "workspace_boundary_violation" in decision.reason
     
     # Append
-    decision = service.check_access("admin", "append", outside_path)
+    decision = service.check_access("internal_0", "append", outside_path)
     assert decision.status == "denied"
     assert "workspace_boundary_violation" in decision.reason
 
@@ -328,12 +328,12 @@ def test_check_access_boundary_applies_to_all_actions(service):
 def test_check_access_valid_path_continues_to_policy(service):
     """Valid paths inside workspace continue to normal policy evaluation"""
     # Admin should be allowed to read
-    decision = service.check_access("admin", "read", "test.md")
+    decision = service.check_access("internal_0", "read", "test.md")
     assert decision.status == "allow"
     
     # Write: admin has write_auto_approve=true (from YAML 'auto'),
     # so check_access() returns allow (WP 3.3b policy-driven step 4)
-    decision = service.check_access("admin", "write", "test.md")
+    decision = service.check_access("internal_0", "write", "test.md")
     assert decision.status == "allow"
 
 

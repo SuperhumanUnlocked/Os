@@ -97,7 +97,7 @@ WORKER_POLICY = {
         "max_empty_turns": 2,
     },
     "tool_permissions": {
-        "spark_llm": {
+        "internal_2": {
             "allowed_tools": [
                 "access_list", "access_read_preview", "access_tree",
                 "access_search_content", "access_read_multi",
@@ -116,7 +116,7 @@ WORKER_POLICY = {
 class TestEvaluatePermissions:
 
     def test_known_client(self):
-        p = evaluate_permissions(WORKER_POLICY, "spark_llm")
+        p = evaluate_permissions(WORKER_POLICY, "internal_2")
         assert isinstance(p, WorkerPermissions)
         assert "access_list" in p.allowed_tools
         assert "access_write" in p.denied_tools
@@ -127,7 +127,7 @@ class TestEvaluatePermissions:
         assert p.denied_tools == []
 
     def test_empty_policy(self):
-        p = evaluate_permissions({}, "spark_llm")
+        p = evaluate_permissions({}, "internal_2")
         assert p.allowed_tools == []
         assert p.denied_tools == []
 

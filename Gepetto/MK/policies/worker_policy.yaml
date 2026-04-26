@@ -50,7 +50,8 @@ worker_policy:
 
   # --- Tool Permissions per Client ---
   tool_permissions:
-    spark_llm:
+    # BL-046 Slice 1 C-4a: was 'spark_llm' (legacy ID), now slot ID per canonical mapping
+    internal_2:
       allowed_tools:
         - access_list
         - access_read_preview

@@ -88,9 +88,8 @@ class TestHTTPAdapter:
         # Legacy-ID → slot mapping (identical to migrate_from_yaml):
         #   spark_llm   → internal_2 (local_remote, read auto)
         #   gepetto_ui  → internal_0 (admin, both auto)
-        # NOTE: tests in this file still send 'spark_llm' / 'gepetto_ui'
-        # as client_id in request bodies — those assertions break at C-2
-        # and are fixed by C-4 (grep-gated legacy-ID → slot-ID rewrite).
+        # BL-046 Slice 1 C-4a: bodies/headers now send slot IDs directly
+        # (internal_2 / internal_0). Comments preserved for traceability.
         self.governance_db = make_test_governance_db(
             self.workspace,
             activate=[
@@ -148,9 +147,9 @@ class TestHTTPAdapter:
                     "testclient"  # FastAPI TestClient uses this as IP
                 ],
                 "ip_client_binding": {
-                    "127.0.0.1": ["spark_llm", "gepetto_ui"],
-                    "192.168.50.197": ["spark_llm", "gepetto_ui"],
-                    "testclient": ["spark_llm", "gepetto_ui"]
+                    "127.0.0.1": ["internal_2", "internal_0"],
+                    "192.168.50.197": ["internal_2", "internal_0"],
+                    "testclient": ["internal_2", "internal_0"]
                 }
             },
             "logging": {
@@ -215,7 +214,7 @@ class TestHTTPAdapter:
         """Test that read_preview returns file content for local_remote"""
         response = self.client.post(
             "/access_read_preview",
-            json={"client_id": "spark_llm", "path": "test.txt", "lines": 10}
+            json={"client_id": "internal_2", "path": "test.txt", "lines": 10}
         )
         
         # Debug: print response on failure
@@ -234,7 +233,7 @@ class TestHTTPAdapter:
         response = self.client.post(
             "/access_write",
             json={
-                "client_id": "spark_llm",
+                "client_id": "internal_2",
                 "path": target_path,
                 "content": "Test content"
             }
@@ -267,8 +266,8 @@ class TestHTTPAdapter:
         """Test that mismatched header and body client_id is rejected"""
         response = self.client.post(
             "/access_read_preview",
-            headers={"X-Access-Client-Id": "spark_llm"},
-            json={"client_id": "gepetto_ui", "path": "test.txt", "lines": 10}
+            headers={"X-Access-Client-Id": "internal_2"},
+            json={"client_id": "internal_0", "path": "test.txt", "lines": 10}
         )
         
         assert response.status_code == 403
@@ -280,7 +279,7 @@ class TestHTTPAdapter:
         """Test that X-Access-Client-Id header alone is sufficient"""
         response = self.client.post(
             "/access_read_preview",
-            headers={"X-Access-Client-Id": "spark_llm"},
+            headers={"X-Access-Client-Id": "internal_2"},
             json={"path": "test.txt", "lines": 10}
         )
         
@@ -292,7 +291,7 @@ class TestHTTPAdapter:
         """Test that path traversal attempts are blocked"""
         response = self.client.post(
             "/access_read_preview",
-            json={"client_id": "spark_llm", "path": "../../../etc/passwd", "lines": 10}
+            json={"client_id": "internal_2", "path": "../../../etc/passwd", "lines": 10}
         )
         
         # Path traversal is caught by workspace boundary check → denied (403)
@@ -304,7 +303,7 @@ class TestHTTPAdapter:
         """Test directory listing"""
         response = self.client.post(
             "/access_list",
-            json={"client_id": "spark_llm", "path": ""}
+            json={"client_id": "internal_2", "path": ""}
         )
         
         assert response.status_code == 200
@@ -317,7 +316,7 @@ class TestHTTPAdapter:
         """Test that access_tree returns directory tree."""
         response = self.client.post(
             "/access_tree",
-            json={"client_id": "spark_llm", "path": "."}
+            json={"client_id": "internal_2", "path": "."}
         )
         assert response.status_code == 200
         data = response.json()
@@ -329,7 +328,7 @@ class TestHTTPAdapter:
         """Test that access_search_content finds text in files."""
         response = self.client.post(
             "/access_search_content",
-            json={"client_id": "spark_llm", "query": "Line 1", "path": "."}
+            json={"client_id": "internal_2", "query": "Line 1", "path": "."}
         )
         assert response.status_code == 200
         data = response.json()
@@ -340,7 +339,7 @@ class TestHTTPAdapter:
         """Test that access_read_multi returns multiple file contents."""
         response = self.client.post(
             "/access_read_multi",
-            json={"client_id": "spark_llm", "paths": ["test.txt"], "lines": 10}
+            json={"client_id": "internal_2", "paths": ["test.txt"], "lines": 10}
         )
         assert response.status_code == 200
         data = response.json()
@@ -354,7 +353,7 @@ class TestHTTPAdapter:
         response = self.client.post(
             "/access_read_multi",
             json={
-                "client_id": "spark_llm",
+                "client_id": "internal_2",
                 "paths": ["test.txt", "nonexistent.txt"],
                 "lines": 10
             }
@@ -377,7 +376,7 @@ class TestHTTPAdapter:
         """Test that search_content blocks path traversal."""
         response = self.client.post(
             "/access_search_content",
-            json={"client_id": "spark_llm", "query": "test", "path": "../../etc"}
+            json={"client_id": "internal_2", "query": "test", "path": "../../etc"}
         )
         assert response.status_code in [400, 403]
 
@@ -385,7 +384,7 @@ class TestHTTPAdapter:
         """Test that max_depth constraint is enforced by Pydantic."""
         response = self.client.post(
             "/access_tree",
-            json={"client_id": "spark_llm", "path": ".", "max_depth": 99}
+            json={"client_id": "internal_2", "path": ".", "max_depth": 99}
         )
         assert response.status_code == 422  # Pydantic validation
 
@@ -424,16 +423,16 @@ http:
     - "testclient"  # For FastAPI TestClient
   ip_client_binding:
     "testclient":  # TestClient uses "testclient" as IP
-      - "gepetto_ui"
-      - "claude_desktop"
-      - "hidden_client"
+      - "internal_0"
+      - "external_1"
+      - "external_2"
   ops:
     enabled: true
     visible_client_ids:
-      - "gepetto_ui"
-      - "claude_desktop"
+      - "internal_0"
+      - "external_1"
     approve_client_ids:
-      - "gepetto_ui"
+      - "internal_0"
 
 mcp:
   enabled: false
@@ -476,7 +475,7 @@ zones:
         (policies_dir / "zones.yaml").write_text(zones_content)
         
         # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
-        # Legacy-ID → slot mapping mirrors the canonical C-2 translation:
+        # Legacy-ID → slot mapping (post C-4a, bodies use slot IDs directly):
         #   gepetto_ui     → internal_0 (admin, both auto)
         #   claude_desktop → external_1 (external, no auto)
         #   hidden_client  → external_2 (external, no auto) — defensive
@@ -563,7 +562,7 @@ http:
     - "testclient"
   ip_client_binding:
     "testclient":
-      - "gepetto_ui"
+      - "internal_0"
   ops:
     enabled: false
 
@@ -678,15 +677,15 @@ http:
     - "testclient"
   ip_client_binding:
     "testclient":
-      - "gepetto_ui"
-      - "claude_desktop"
+      - "internal_0"
+      - "external_1"
   ops:
     enabled: true
     visible_client_ids:
-      - "gepetto_ui"
-      - "claude_desktop"
+      - "internal_0"
+      - "external_1"
     approve_client_ids:
-      - "gepetto_ui"
+      - "internal_0"
 
 mcp:
   enabled: false
@@ -728,7 +727,7 @@ zones:
         (policies_dir / "zones.yaml").write_text(zones_content)
         
         # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
-        # Legacy-ID → slot mapping for this fixture:
+        # Legacy-ID → slot mapping for this fixture (post C-4a, slot IDs in bodies):
         #   gepetto_ui     → internal_0 (admin, both auto)
         #   claude_desktop → external_1 (external, no auto)
         #   hidden_client  → external_2 (external, no auto)
@@ -769,19 +768,19 @@ zones:
         (tmp_path / "test2.txt").write_text("Existing content\n")
         
         # Create some pending requests
-        # Request 1: from claude_desktop (visible) — write
+        # Request 1: from external_1 (visible) — write
         response1 = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "claude_desktop"},
+            headers={"X-Access-Client-Id": "external_1"},
             json={"path": "test1.txt", "content": "Test content 1"}
         )
         assert response1.status_code == 202
         request_id_1 = response1.json()["request_id"]
         
-        # Request 2: from gepetto_ui (visible) — append (file must exist)
+        # Request 2: from internal_0 (visible) — append (file must exist)
         response2 = client.post(
             "/access_append",
-            headers={"X-Access-Client-Id": "gepetto_ui"},
+            headers={"X-Access-Client-Id": "internal_0"},
             json={"path": "test2.txt", "content": "Test content 2"}
         )
         assert response2.status_code == 202
@@ -795,7 +794,7 @@ zones:
         
         response = client.get(
             "/ops/pending",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 200
@@ -839,13 +838,13 @@ http:
     - "testclient"
   ip_client_binding:
     "testclient":
-      - "gepetto_ui"
+      - "internal_0"
   ops:
     enabled: true
     visible_client_ids:
-      - "gepetto_ui"
+      - "internal_0"
     approve_client_ids:
-      - "gepetto_ui"
+      - "internal_0"
 mcp:
   enabled: false
 sessions:
@@ -898,7 +897,7 @@ zones:
         
         response = client.get(
             "/ops/pending",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 200
@@ -913,7 +912,7 @@ zones:
         
         response = client.get(
             f"/ops/pending/{request_ids[0]}",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 200
@@ -922,7 +921,7 @@ zones:
         
         req = data["request"]
         assert req["request_id"] == request_ids[0]
-        assert req["client_id"] == "claude_desktop"
+        assert req["client_id"] == "external_1"
         assert req["action"] == "write"
         assert "path" in req
         assert "created_at" in req
@@ -936,7 +935,7 @@ zones:
         
         response = client.get(
             "/ops/pending/REQ-nonexistent",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 404
@@ -948,23 +947,23 @@ zones:
         """GET /ops/pending/{id} returns 404 if not visible (security - no leak)."""
         app, client, request_ids = app_with_pending
         
-        # Create request from hidden_client (not in visible_client_ids)
-        # First, we need to add hidden_client to IP binding for this test
-        app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')
+        # Create request from external_2 (not in visible_client_ids)
+        # First, we need to add external_2 to IP binding for this test
+        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
         
-        # Create pending from hidden_client
+        # Create pending from external_2
         response_hidden = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "hidden_client"},
+            headers={"X-Access-Client-Id": "external_2"},
             json={"path": "hidden.txt", "content": "Hidden content"}
         )
         assert response_hidden.status_code == 202
         hidden_request_id = response_hidden.json()["request_id"]
         
-        # Try to access as gepetto_ui
+        # Try to access as internal_0
         response = client.get(
             f"/ops/pending/{hidden_request_id}",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         # MUST return 404 (not 403) to avoid leaking existence
@@ -1015,14 +1014,14 @@ http:
     - "testclient"
   ip_client_binding:
     "testclient":
-      - "gepetto_ui"
-      - "claude_desktop"
+      - "internal_0"
+      - "internal_2"
   ops:
     enabled: true
     visible_client_ids:
-      - "claude_desktop"
+      - "internal_2"
     approve_client_ids:
-      - "gepetto_ui"
+      - "internal_0"
 mcp:
   enabled: false
 sessions:
@@ -1053,9 +1052,10 @@ zones:
     
     # clients.yaml
     # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
-    # Legacy-ID → slot mapping for this fixture (note: claude_desktop
-    # is local_remote here, NOT external — this fixture tests non-external
-    # client behaviour for write approval; see TestOpsActionEndpoints):
+    # Legacy-ID → slot mapping for this fixture (T3.2 variant, post C-4a):
+    # Bodies/headers send slot IDs directly. claude_desktop is mapped to
+    # internal_2 here (NOT external_1) because the test exercises the
+    # local_remote pending-approval path, not external Desktop semantics.
     #   gepetto_ui     → internal_0 (admin, both auto)
     #   claude_desktop → internal_2 (local_remote, read auto, write pending)
     #   hidden_client  → external_2 (needed by T5/T6: not_visible tests)
@@ -1099,19 +1099,19 @@ zones:
     # Create 2 pending requests
     request_ids = []
 
-    # Request 1: Write from claude_desktop
+    # Request 1: Write from internal_2 (local_remote, T3.2 variant)
     response1 = client.post(
         "/access_write",
-        headers={"X-Access-Client-Id": "claude_desktop"},
+        headers={"X-Access-Client-Id": "internal_2"},
         json={"path": "pending_write.txt", "content": "Test write content"}
         )
     assert response1.status_code == 202
     request_ids.append(response1.json()["request_id"])
 
-    # Request 2: Append from claude_desktop (file must exist)
+    # Request 2: Append from internal_2 (file must exist)
     response2 = client.post(
         "/access_append",
-        headers={"X-Access-Client-Id": "claude_desktop"},
+        headers={"X-Access-Client-Id": "internal_2"},
         json={"path": "pending_append.txt", "content": "Test append content"}
     )
     assert response2.status_code == 202
@@ -1131,10 +1131,10 @@ class TestOpsActionEndpoints:
         """Approve executes request and returns 200."""
         app, client, request_ids = app_with_pending
         
-        # Approve first pending request (claude_desktop write)
+        # Approve first pending request (internal_2 write)
         response = client.post(
             f"/ops/pending/{request_ids[0]}/approve",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 200
@@ -1148,10 +1148,10 @@ class TestOpsActionEndpoints:
         """Client not in approve_client_ids returns 403."""
         app, client, request_ids = app_with_pending
         
-        # Try to approve with claude_desktop (not in approve_client_ids)
+        # Try to approve with internal_2 (not in approve_client_ids)
         response = client.post(
             f"/ops/pending/{request_ids[0]}/approve",
-            headers={"X-Access-Client-Id": "claude_desktop"}
+            headers={"X-Access-Client-Id": "internal_2"}
         )
         
         assert response.status_code == 403
@@ -1166,7 +1166,7 @@ class TestOpsActionEndpoints:
         
         response = client.post(
             "/ops/pending/REQ-nonexistent/approve",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 404
@@ -1175,29 +1175,29 @@ class TestOpsActionEndpoints:
         assert data["error"] == "NotFound"
     
     def test_ops_approve_request_not_visible(self, app_with_pending):
-        """Approve request from hidden_client returns 404 (no leak)."""
+        """Approve request from external_2 returns 404 (no leak)."""
         app, client, request_ids = app_with_pending
         
-        # IP binding mutation: allow hidden_client to send requests from
-        # the TestClient IP. (Governance registration of hidden_client as
-        # external_2 happens in the app_with_pending fixture; BL-046
+        # IP binding mutation: allow external_2 to send requests from
+        # the TestClient IP. (Governance registration of external_2 as
+        # external slot happens in the app_with_pending fixture; BL-046
         # Slice 1 C-2 removed the clients_config mutation that used to
         # live here.)
-        app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')
+        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
         
-        # Create pending from hidden_client
+        # Create pending from external_2
         response_hidden = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "hidden_client"},
+            headers={"X-Access-Client-Id": "external_2"},
             json={"path": "hidden.txt", "content": "Hidden content"}
         )
         assert response_hidden.status_code == 202
         hidden_request_id = response_hidden.json()["request_id"]
         
-        # Try to approve as gepetto_ui (request not visible)
+        # Try to approve as internal_0 (request not visible)
         response = client.post(
             f"/ops/pending/{hidden_request_id}/approve",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         # MUST return 404 (not 403) to avoid leaking existence
@@ -1210,13 +1210,13 @@ class TestOpsActionEndpoints:
         """Client cannot approve own request (Actor≠Actor invariant)."""
         app, client, request_ids = app_with_pending
         
-        # Add gepetto_ui to visible list (so request is visible)
-        app.state.config['http']['ops']['visible_client_ids'].append('gepetto_ui')
+        # Add internal_0 to visible list (so request is visible)
+        app.state.config['http']['ops']['visible_client_ids'].append('internal_0')
         
-        # Create request from gepetto_ui
+        # Create request from internal_0
         response_create = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "gepetto_ui"},
+            headers={"X-Access-Client-Id": "internal_0"},
             json={"path": "self.txt", "content": "Self-created"}
         )
         assert response_create.status_code == 202
@@ -1225,7 +1225,7 @@ class TestOpsActionEndpoints:
         # Try to approve own request
         response = client.post(
             f"/ops/pending/{self_request_id}/approve",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         # MUST return 403 (Actor≠Actor)
@@ -1242,7 +1242,7 @@ class TestOpsActionEndpoints:
         # Get path of first pending request
         response_detail = client.get(
             f"/ops/pending/{request_ids[0]}",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         assert response_detail.status_code == 200
         pending_path = response_detail.json()["request"]["path"]
@@ -1250,7 +1250,7 @@ class TestOpsActionEndpoints:
         # Approve
         response_approve = client.post(
             f"/ops/pending/{request_ids[0]}/approve",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         assert response_approve.status_code == 200
         
@@ -1268,10 +1268,10 @@ class TestOpsActionEndpoints:
         """Reject removes request and returns 200."""
         app, client, request_ids = app_with_pending
         
-        # Reject second pending request (claude_desktop append)
+        # Reject second pending request (internal_2 append)
         response = client.post(
             f"/ops/pending/{request_ids[1]}/reject",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 200
@@ -1285,10 +1285,10 @@ class TestOpsActionEndpoints:
         """Client not in approve_client_ids returns 403."""
         app, client, request_ids = app_with_pending
         
-        # Try to reject with claude_desktop (not in approve_client_ids)
+        # Try to reject with internal_2 (not in approve_client_ids)
         response = client.post(
             f"/ops/pending/{request_ids[0]}/reject",
-            headers={"X-Access-Client-Id": "claude_desktop"}
+            headers={"X-Access-Client-Id": "internal_2"}
         )
         
         assert response.status_code == 403
@@ -1303,7 +1303,7 @@ class TestOpsActionEndpoints:
         
         response = client.post(
             "/ops/pending/REQ-nonexistent/reject",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 404
@@ -1312,29 +1312,29 @@ class TestOpsActionEndpoints:
         assert data["error"] == "NotFound"
     
     def test_ops_reject_request_not_visible(self, app_with_pending):
-        """Reject request from hidden_client returns 404 (no leak)."""
+        """Reject request from external_2 returns 404 (no leak)."""
         app, client, request_ids = app_with_pending
         
-        # IP binding mutation: allow hidden_client to send requests from
-        # the TestClient IP. (Governance registration of hidden_client as
-        # external_2 happens in the app_with_pending fixture; BL-046
+        # IP binding mutation: allow external_2 to send requests from
+        # the TestClient IP. (Governance registration of external_2 as
+        # external slot happens in the app_with_pending fixture; BL-046
         # Slice 1 C-2 removed the clients_config mutation that used to
         # live here.)
-        app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')
+        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
         
-        # Create pending from hidden_client
+        # Create pending from external_2
         response_hidden = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "hidden_client"},
+            headers={"X-Access-Client-Id": "external_2"},
             json={"path": "hidden.txt", "content": "Hidden content"}
         )
         assert response_hidden.status_code == 202
         hidden_request_id = response_hidden.json()["request_id"]
         
-        # Try to reject as gepetto_ui (request not visible)
+        # Try to reject as internal_0 (request not visible)
         response = client.post(
             f"/ops/pending/{hidden_request_id}/reject",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         # MUST return 404 (not 403) to avoid leaking existence
@@ -1347,13 +1347,13 @@ class TestOpsActionEndpoints:
         """Client cannot reject own request (Actor≠Actor invariant)."""
         app, client, request_ids = app_with_pending
         
-        # Add gepetto_ui to visible list
-        app.state.config['http']['ops']['visible_client_ids'].append('gepetto_ui')
+        # Add internal_0 to visible list
+        app.state.config['http']['ops']['visible_client_ids'].append('internal_0')
         
-        # Create request from gepetto_ui
+        # Create request from internal_0
         response_create = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "gepetto_ui"},
+            headers={"X-Access-Client-Id": "internal_0"},
             json={"path": "self.txt", "content": "Self-created"}
         )
         assert response_create.status_code == 202
@@ -1362,7 +1362,7 @@ class TestOpsActionEndpoints:
         # Try to reject own request
         response = client.post(
             f"/ops/pending/{self_request_id}/reject",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         # MUST return 403 (Actor≠Actor)
@@ -1379,14 +1379,14 @@ class TestOpsActionEndpoints:
         # Reject
         response_reject = client.post(
             f"/ops/pending/{request_ids[1]}/reject",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         assert response_reject.status_code == 200
         
         # Verify request is gone
         response_list = client.get(
             "/ops/pending",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         assert response_list.status_code == 200
         data = response_list.json()

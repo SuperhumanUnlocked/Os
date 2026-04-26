@@ -1,32 +1,32 @@
 # BL-046 Slice 1 — Progress Tracker
 
-**Last updated:** 2026-04-24 (C-4b fertig — 1438 passed / 58 failed / 16 errors, 74 Failures im C-4-Korridor; C-4 Sub-Scope-Reihenfolge gelockt; DR-7 lockt Re-Cut)
-**Branch:** `feature/bl046-slice1-mk-governance` (post-C-4b)
-**Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ | C-3 ✅ | **C-4 🔧 (c ✅ · b ✅ · a/d ⏳)** → **Next:** C-4a IST-Scan
+**Last updated:** 2026-04-26 (C-4a abgeschlossen — Code + Backend + Tests + Doku in einem Commit; Drift positiv erklärt durch Koppel-Block-Effekt)
+**Branch:** `feature/bl046-slice1-mk-governance` (post-C-4a)
+**Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ | C-3 ✅ | **C-4 🔧 (c ✅ · b ✅ · a ✅ · d ⏳)** → **Next:** C-4d IST-Scan + Code-Edit
 **Gepetto state:** **DOWN** ab C-1-Commit `d89874e`. Bleibt DOWN bis D-2 GATE PASS.
 **Point of No Return:** E-1 (noch weit entfernt)
-**Test-Baseline:** 1438 passed / 58 failed / 16 errors. Alle 74 Failures scope-klassifiziert (C-4a/d). Null Failures in Kat D (unbekannt).
+**Test-Baseline:** 1466 passed / 42 failed / 4 errors. C-4d-Korridor reduziert durch C-4a-Koppel-Block-Effekt (Lektion 21).
 
 ---
 
 ## Bootstrap für einen neuen Chat
 
-**Dieser Chat hat C-4b abgeschlossen. Ein neuer Chat resumiert mit C-4a IST-Scan.**
+**Dieser Chat hat C-4a abgeschlossen. Ein neuer Chat resumiert mit C-4d IST-Scan.**
 
-1. `workspace/master.md` — §6 (aktueller Stand, ggf. noch nicht auf C-4b aktualisiert)
+1. `workspace/master.md` — §6 (aktueller Stand, ggf. noch nicht auf C-4a aktualisiert)
 2. `workspace/BL-046_Slice_1_Concept.md` — **v0.6.0** mit Post-A-8-Korrektur
 3. `workspace/BL-046_Charter.md` — **v0.7.1** (policy_role Amendment)
 4. `workspace/BL-046_Slice_1_A7_UI_IST_Scan.md` — C-5 Referenz (noch nicht dran, wichtig für UI-Migration)
-5. `workspace/BL-046_Slice_1_C4b_IST_Scan.md` — C-4b-Memo mit Test-Cluster-Tabelle (cross-cutting für C-4a/d)
+5. `workspace/BL-046_Slice_1_C4b_IST_Scan.md` — C-4b-Memo mit Test-Cluster-Tabelle (cross-cutting für C-4d)
 6. `workspace/BacklogMaster.md` — BL-048 ist der Confirmation-Flow-Follow-up aus C-1 DR-2
-7. **Diese Datei** — Sub-Scope-Status + offene Fragen in Sektion "Nächste Aktion — C-4"
+7. **Diese Datei** — Sub-Scope-Status + Watch-Items für C-4d in Sektion "Nächste Aktion — C-4"
 8. Git-Verifikation:
    ```powershell
    cd D:\Lab
    git log --oneline -3
-   # Erwartet: HEAD = <c4b-doc-commit> docs(BL-046): tracker post-C-4b + DR-7 + persist C-4b memo
-   #          davor 3d7c513 test(BL-046 C-4b): drop obsolete client_settings test classes
-   #          davor d74d3fb docs(BL-046): tracker post-C-4c, lock C-4 sub-scope order (DR-6)
+   # Erwartet: HEAD = <c4a-commit> test(BL-046 C-4a): replace legacy client IDs with slot IDs in tests + backend defaults
+   #          davor ac4cf42 docs(master): §6 to post-C-4b state, v1.51.3
+   #          davor acf4078 docs(BL-046): tracker post-C-4b + DR-7 + persist C-4b memo
    ```
 9. Live-State-Verifikation:
    ```powershell
@@ -39,20 +39,21 @@
 10. Test-State-Verifikation:
     ```powershell
     .\Gepetto\venv\Scripts\python.exe -m pytest Gepetto/ --basetemp=C:\Temp\pytest-gepetto --tb=no -q
-    # Erwartet: 1438 passed / 58 failed / 16 errors — alle 74 Failures in C-4a/d-Korridor
+    # Erwartet: 1466 passed / 42 failed / 4 errors — alle Failures in C-4d-Korridor
     ```
-11. Resume bei C-4a — IST-Scan auf Legacy-IDs in Test-Bodies/Headers + ~13 Backend-Sites (Worker Bee, Assessment, M² defaults). Plus `TestMCPWriteAutoApprove` als verschobener Klassen-Umbau.
+11. Resume bei C-4d — IST-Scan auf Slot-Universum-Strategie für Tests mit mehreren `local_remote`-Clients gleichzeitig. Plus 4 verbleibende Setup-Errors in `TestOpsReadEndpoints::test_ops_pending_*` (visibility-Logik).
 
 ### Was ein Replacement-Chat als erstes tun muss
 
-C-4b ist abgeschlossen. Sub-Scope-Reihenfolge ist gelockt (DR-6: c → b → a → d). DR-7 hat zwei Klassen aus C-4b in andere Sub-Scopes verschoben (`TestReadAutoApproveBypass` → C-4d, `TestMCPWriteAutoApprove` → C-4a). C-4a hat noch **keinen** Design-Lock — ein neuer Chat muss IST-Scan auf Legacy-ID-Vorkommen in Test-Bodies/Headers + Backend-Sites durchführen.
+C-4a ist abgeschlossen. Sub-Scope-Reihenfolge gelockt (DR-6: c → b → a → d). **C-4d ist der letzte Sub-Scope** und hat den Slot-Universum-Konflikt als bekanntes Risiko. Ein neuer Chat muss IST-Scan auf die ~42 verbleibenden Failures + 4 Errors durchführen und entscheiden, welche Slot-Strategie pro Test-Klasse angewendet wird.
 
 Reihenfolge für den neuen Chat:
-1. Diese Datei lesen — insbesondere "Nächste Aktion — C-4", DR-6, DR-7 und "Canonical Legacy-ID → Slot-Mapping"
-2. `workspace/BL-046_Slice_1_C4b_IST_Scan.md` lesen — die Test-Cluster-Tabelle ist Cross-Cutting für C-4a (Legacy-ID-Klassifikation pro Datei)
-3. IST-Scan: grep über `claude_desktop`, `local_client`, `gepetto_ui`, `spark_llm` etc. in Tests + Backend-Code; klassifizieren pro Aufruf-Site
-4. Design-Lock-Memo: Mapping-Tabelle pro Site fixieren (verwendet kanonisches Legacy-ID → Slot-Mapping aus diesem Tracker)
-5. Code-Generation in Etappen, ein Commit am Ende für C-4a
+1. Diese Datei lesen — insbesondere "Nächste Aktion — C-4", DR-6, DR-7, Lektion 21, und "Watch-Items für C-4d"
+2. `workspace/BL-046_Slice_1_C4b_IST_Scan.md` — Test-Cluster-Tabelle bleibt cross-cutting nützlich
+3. IST-Scan: für jede der ~42 Failures + 4 Errors die Failure-Ursache klassifizieren (Slot-Universum-Konflikt, Q3-B-Folge, oder andere)
+4. Slot-Strategie-Lock: pro Test-Klasse Strategie (a) Test-Redesign, (c) Test-Zusammenführung, oder (b) Slot-Mehrfach-Nutzung wählen. Default-Empfehlung (a).
+5. Eventuelle Cross-Review für Slot-Universum-Strategie (DR-6 sagt: "vielleicht" — entscheiden post-IST-Scan)
+6. Code-Generation in Etappen, ein Commit am Ende für C-4d
 
 ---
 
@@ -210,8 +211,8 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 |---|---|---|---|---|
 | **C-4c** | `TestClientSettingsDB` ersatzlos streichen (obsolete `client_settings`-Tabelle) | 4 → 0 | ✅ | `0670e2b` |
 | **C-4b** | 4 Klassen aus `test_client_settings.py` ersatzlos streichen (`TestSeedOnce`, `TestApprovalGetters`, `TestClientSettingsCRUD`, `TestOpsClientsAPI`) | 13 → 0 | ✅ | `3d7c513` |
-| **C-4a** | Legacy-IDs in Test-Bodies/Headers austauschen + ~13 Backend-Sites (Worker Bee, Assessment, M² defaults). Plus `TestMCPWriteAutoApprove`-Umbau (DR-7). | 9 + Backend + ~6 (TestMCPWriteAutoApprove) | ⏳ | — |
-| **C-4d** | Test-lokale Legacy-IDs auf `SlotActivation`-Fixture umbauen + Q3-B-Folge. Plus `TestReadAutoApproveBypass`-Umbau (DR-7, Slot-Universum-Konflikt). | ~38 + 16 errors + 6 (TestReadAutoApproveBypass) | ⏳ | — |
+| **C-4a** | Legacy-IDs in Test-Bodies/Headers + 7 Backend-Sites (worker_loop, worker_policy.yaml, assessment/config, mcp_adapter FATAL-Help, M² defaults). Plus `TestMCPWriteAutoApprove`-Umbau (DR-7). Plus Doku-Sites (3 sessions-docstrings, conftest-Comments). | 9 + Backend + ~6 → 0 | ✅ | <c4a-commit> |
+| **C-4d** | Test-lokale Legacy-IDs auf `SlotActivation`-Fixture umbauen + Q3-B-Folge. Plus `TestReadAutoApproveBypass`-Umbau (DR-7, Slot-Universum-Konflikt). Plus 4 verbleibende `TestOpsReadEndpoints::test_ops_pending_*` Setup-Errors. | ~42 + 4 errors + 6 (TestReadAutoApproveBypass) | ⏳ | — |
 
 ### Reihenfolge-Rationale (DR-6)
 
@@ -239,20 +240,165 @@ Leicht-vor-schwer + Risiko-Minimierung:
 |---|---|---|---|---|
 | C-4c (✅) | 1438 | 71 | 16 | 87 |
 | C-4b (✅) | 1438 | 58 | 16 | 74 |
-| C-4a | 1438 + ~15 | ~43 | 16 | ~59 |
-| C-4d | 1438 + ~59 | ~0 | 0 | ~0 |
+| C-4a (✅) | **1466** | **42** | **4** | **46** |
+| C-4d | 1466 + ~46 | ~0 | 0 | ~0 |
 
-Hinweis: Pass-Counts nach a/d sind grobe Schätzungen unter Annahme, dass `TestReadAutoApproveBypass` (6 Tests) und `TestMCPWriteAutoApprove` (6 Tests) durch DR-7 in C-4a/d wieder grün werden. Die exakten Zahlen pro Sub-Scope-Run werden vor jedem Commit als Drift-Vorhersage formuliert.
+**C-4a-Drift-Outcome (positive Abweichung +11 passed / -12 errors):** Memo-Vorhersage war 1448–1455 / 41–48 / 16. Tatsache 1466 / 42 / 4. Erklärung: Der `test_http_adapter`-Koppel-Block-Edit (Q1=A) hat `TestOpsReadEndpoints` und `TestOpsActionEndpoints` vollständig saniert (Bodies + Headers + `ip_client_binding` + `ops.visible/approve_client_ids` + `hidden_client`-Mutationen in einem Edit). Damit wurden 12 der 16 ursprünglichen Setup-Errors als C-4a-Anteil erfasst, die zuvor C-4d zugeordnet waren. Verbleibend in C-4d: 4 `TestOpsReadEndpoints::test_ops_pending_*` Setup-Errors (visibility-Logik) plus die ~42 Body/Header-Failures. Lektion 21 dokumentiert das Pattern.
 
-### Nächster konkreter Schritt — C-4a IST-Scan
+C-4d-Drift-Vorhersage post-C-4a revidiert: ~46 → 0 (vs. ursprünglich ~59 → 0). Präemptive C-4d-Reduktion durch C-4a-Koppel-Block.
 
-1. `grep`-Audit über alle Tests + Backend-Code: welche Vorkommen der Legacy-IDs `claude_desktop`, `local_client`, `gepetto_ui`, `spark_llm`, `ext_client`, `auto_client`, `confirm_client` sind in C-4a-Scope (Bodies/Headers/Defaults) vs. C-4d-Scope (Fixture-Configs)?
-2. Mapping pro Site fixieren — verwendet kanonisches Legacy-ID → Slot-Mapping aus diesem Tracker
-3. `TestMCPWriteAutoApprove` Umbau-Plan (DR-7-Verschiebung): `claude_desktop` → `external_1`, `update_client_settings(...)` → `GovernanceTooling.set_approval(...)`, plus eventuell Header-Anpassung wenn MCP-Adapter `claude_desktop` als Header verwendet
-4. Design-Lock-Memo (kurz, im Tracker) — kein Cross-Review (mechanischer Refactor)
-5. Code: ein Commit für C-4a
+### C-4a Design-Lock (post-IST-Scan, 2026-04-26)
 
-### Watch-Items für C-4d (nicht jetzt, beim C-4d-IST-Scan dran)
+**Status:** IST-Scan abgeschlossen. Mirko-Antworten Q1=A (test_http_adapter als Koppel-Block), Q2=A (TestMCPWriteAutoApprove ID-Sub + API-Umbau in einem Edit), Q3=C (Tests + Backend parallel in einem Commit). Kein Cross-Review (DR-6).
+
+#### Test-Sites (Body/Header/Mock/Konstruktor) — alle Datei-Hits
+
+| Datei | Site | Vorher | Nachher | Slot |
+|---|---|---|---|---|
+| `test_mcp_governance.py` | `TestMCPGovernanceInit::test_adapter_initialization` (Z.49) | `assert mcp_adapter.client_id == 'claude_desktop'` | `assert mcp_adapter.client_id == 'external_1'` | external_1 |
+| `test_mcp_governance.py` | `TestMCPZoneDeny::test_access_write_denied_zone` (Z.95) | `MCPAdapter('claude_desktop', audit_log_path=...)` | `MCPAdapter('external_1', audit_log_path=..., mk_db_path=temp_workspace['governance_db'])` | external_1 |
+| `test_mcp_governance.py` | `TestMCPZoneDeny::test_access_append_denied_zone` (Z.131) | `MCPAdapter('claude_desktop', audit_log_path=...)` | `MCPAdapter('external_1', audit_log_path=..., mk_db_path=temp_workspace['governance_db'])` | external_1 |
+| `test_mcp_governance.py` | `TestMCPPathAndAudit::test_audit_log_written` (Z.158) | `assert last_entry['client_id'] == 'claude_desktop'` | `assert last_entry['client_id'] == 'external_1'` | external_1 |
+| `test_mcp_governance.py` | `TestMCPWriteAutoApprove` (5 Tests) | `mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)` | `GovernanceTooling(temp_workspace['governance_db']).set_approval("external_1", write=True, actor="test")` | external_1 |
+| `test_mcp_governance.py` | `TestMCPPolling::test_session_poll_timeout` (Z.286) | `Mock(client_id="claude_desktop", ...)` in `AccessDecision` | `Mock(client_id="external_1", ...)` | external_1 |
+| `test_mcp_governance.py` | `TestMCPPolling::test_no_polling_on_denied` (Z.395) | `Mock(client_id="claude_desktop", ...)` | `Mock(client_id="external_1", ...)` | external_1 |
+| `test_mcp_writes.py` | `test_access_write_admin_client_also_pending` (Z.55) | `MCPAdapter('local_client', audit_log_path=...)` | `MCPAdapter('internal_2', audit_log_path=..., mk_db_path=temp_workspace['governance_db'])` | internal_2 |
+| `test_mcp_delete.py` | `test_delete_zone_deny` (Z.118) | `MCPAdapter('claude_desktop', audit_log_path=...)` | `MCPAdapter('external_1', audit_log_path=..., mk_db_path=temp_workspace['governance_db'])` | external_1 |
+| `test_mcp_edit.py` | `test_edit_zone_deny` (Z.296) | `MCPAdapter('claude_desktop', audit_log_path=...)` | `MCPAdapter('external_1', audit_log_path=..., mk_db_path=temp_workspace['governance_db'])` | external_1 |
+| `test_root_enforcement.py` | 5 Hits in `test_check_access_*` | `service.check_access("admin", ...)` / `"test_client"` | `service.check_access("internal_0", ...)` / `"internal_2"` | internal_0, internal_2 |
+| `test_workspace_management.py` | `test_workspace_root_change_flow` (Z.151) | `create_session("test_client", ...)` + `check_session("test_client", ...)` | `create_session("internal_2", ...)` + `check_session("internal_2", ...)` | internal_2 |
+| `test_workspace_management.py` | `test_component_roots_updated_after_workspace_change` (Z.260, 268) | `service.check_access("test_client", ...)` 2× | `service.check_access("internal_2", ...)` 2× | internal_2 |
+| `test_governance_bundle.py` | `WORKER_POLICY` dict (Z.95) + 2 Tests | dict-Key `"spark_llm":` + `evaluate_permissions(WORKER_POLICY, "spark_llm")` | dict-Key `"internal_2":` + `evaluate_permissions(WORKER_POLICY, "internal_2")` | internal_2 |
+
+#### test_http_adapter.py — Koppel-Block (Q1=A)
+
+Bodies + Headers + service.yaml-Strings (`ip_client_binding`, `ops.visible_client_ids`, `ops.approve_client_ids`) müssen zusammen umgestellt werden, weil IP-Validierung sonst bricht.
+
+| Klasse | Sites | Mapping |
+|---|---|---|
+| `TestHTTPAdapter` (setup_method + alle Tests) | Bodies `client_id`-Felder + Headers `X-Access-Client-Id` + `ip_client_binding` | `spark_llm` → `internal_2`, `gepetto_ui` → `internal_0` |
+| `TestOpsEndpointsStubs.config_with_ops_enabled` (fixture) | `ip_client_binding` + `ops.visible_client_ids` + `ops.approve_client_ids` in YAML-String | `gepetto_ui` → `internal_0`, `claude_desktop` → `external_1`, `hidden_client` → `external_2` |
+| `TestOpsReadEndpoints.app_with_pending` (fixture) | dito + Bodies in 2 pending-Requests | dito |
+| `TestOpsActionEndpoints` (Modul-Level `app_with_pending` fixture) | dito + Bodies + `app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')` Mutationen + `ops.visible_client_ids.append('gepetto_ui')` | dito; `claude_desktop` hier `internal_2` (T3.2-Variante: local_remote-Kontext) |
+| `test_wrong_client_id_for_ip_returns_403` (Z.275) | `"unknown_client"` | bleibt `"unknown_client"` (testet Reject-Pfad) |
+
+**Spezialfall T3.2:** Im Modul-Level `app_with_pending` (Z.~1280) ist `claude_desktop` als `internal_2`/`local_remote` aktiviert (Tracker-Mapping `claude_desktop`* → `internal_2`). Der Body soll `"internal_2"` schicken, **nicht** `"external_1"`. Begründung: Test prüft Pending-Approval-Pfad für `local_remote`, nicht external Desktop-Semantik.
+
+#### Backend-Sites (Q3=C — parallel zu Tests in einem Commit)
+
+| # | Datei | Vorher | Nachher | Mapping |
+|---|---|---|---|---|
+| 1 | `EC/workerbee/worker_loop.py:79` | `ACCESS_CLIENT_ID = "spark_llm"` | `ACCESS_CLIENT_ID = "internal_2"` | spark_llm → internal_2 |
+| 2 | `MK/policies/worker_policy.yaml:50` | `tool_permissions:\n  spark_llm:` | `tool_permissions:\n  internal_2:` | spark_llm → internal_2 |
+| 3-N | TBD beim Edit (~11 weitere Sites laut A-7) | Lese inline während Edit | — | — |
+
+**TBD-Sites werden beim Edit gelesen:** `Epoptis/assessment/` (assessment runner ggf. mit `client_id`-Default), MCP-Adapter `EC/file_service/adapters/mcp_adapter.py` (möglicherweise `claude_desktop`-Default für ENV-Lookup), M² Defaults in `M2/service.py` oder `M2/policy/worker_policy.py`. Ich scanne diese inline beim Schreiben des Edits — sie sind alle Konstanten-Substitutionen ohne semantische Wahl.
+
+#### TestMCPWriteAutoApprove — Umbau-Detail (Q2=A)
+
+ID-Sub und API-Umbau in einem Edit pro Test. Konkret pro Test:
+
+Vorher:
+```python
+mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)
+```
+
+Nachher:
+```python
+GovernanceTooling(temp_workspace['governance_db']).set_approval(
+    "external_1", write=True, actor="test"
+)
+```
+
+**Import nötig:** `from Gepetto.MK.governance.tooling import GovernanceTooling` am Datei-Header (existiert in `test_http_adapter.py` bereits, in `test_mcp_governance.py` neu).
+
+#### Drift-Vorhersage post-C-4a (konservativ)
+
+| Metrik | Vor C-4a | Erwartet nach C-4a |
+|---|---|---|
+| Passed | 1438 | **+15** = 1453 (9 ursprüngliche C-4a-Failures + 6 TestMCPWriteAutoApprove) |
+| Failed | 58 | **~43** |
+| Errors | 16 | **16** (alle Setup-Errors sind C-4d) |
+
+Konservativer Korridor: 1448–1455 passed / 41–48 failed / 16 errors. Falls außerhalb: unerwarteter Effekt prüfen (C-3 Lektion 15).
+
+#### Watch-Items für den Edit
+
+| Item | Strategie |
+|---|---|
+| **MCP-Adapter ENV-Default** | Beim Edit prüfen: `MCPAdapter.__init__` oder `mcp_adapter.py`-Modul hat möglicherweise `claude_desktop`-Default für `ACCESS_CLIENT_ID`-ENV. Falls vorhanden: nach `external_1` migrieren. |
+| **Assessment Runner** | `Epoptis/assessment/runner.py` (oder `config.py`) — vermutlich nutzt der Assessment-Runner einen client_id-Default für S1-Aufrufe. Beim Edit prüfen + ggf. nach `internal_2` (= Spark-Slot) migrieren. |
+| **conftest.py-Comments** | Comments Z.93–96, Z.118–121, Z.131–135 verweisen auf `claude_desktop` als Legacy-ID. Comments aktualisieren auf Slot-IDs (sonst sind sie irreführend für künftige Reader). |
+| **TOC-Drift in geänderten Test-Dateien** | Lektion 20 aus C-4b: bei größeren Edits Datei-Header-TOC mitpflegen. C-4a ändert keine Klassen-Struktur, daher TOC-Drift unwahrscheinlich — trotzdem prüfen. |
+| **`unknown_client`-Test** | `test_http_adapter.py::test_wrong_client_id_for_ip_returns_403` (Z.275) nutzt `"unknown_client"` zum Test des Reject-Pfads. **Nicht** umstellen — bleibt `"unknown_client"` (testet semantisch "unbekannt"). |
+| **Mock-`Mock(client_id=...)`** | `test_mcp_governance.py::TestMCPPolling` hat 2 Mocks mit `client_id="claude_desktop"`. Sie sind reine String-Konstanten in `AccessDecision`-Returns — Substitution ist sicher mechanisch. |
+
+#### Edit-Reihenfolge (in einem Commit)
+
+1. **Test-Files** zuerst (Bodies/Headers/Konstruktor/Asserts):
+   - `test_mcp_governance.py` (8 Hits, davon 5 in TestMCPWriteAutoApprove mit API-Umbau)
+   - `test_mcp_writes.py` (1 Hit)
+   - `test_mcp_delete.py` (1 Hit)
+   - `test_mcp_edit.py` (1 Hit)
+   - `test_root_enforcement.py` (5 Hits)
+   - `test_workspace_management.py` (3 Hits)
+   - `test_governance_bundle.py` (3 Hits)
+   - `test_http_adapter.py` (Koppel-Block — größter Edit)
+2. **Backend-Code:**
+   - `worker_loop.py:79` (1 Konstante)
+   - `worker_policy.yaml:50` (1 dict-key)
+   - **TBD-Sites scannen + edit:** `Epoptis/assessment/`, `mcp_adapter.py`, M² Defaults
+3. **conftest.py-Comments aktualisieren** (kosmetisch)
+
+#### Commit-Plan
+
+```
+test(BL-046 C-4a): replace legacy client IDs with slot IDs
+
+Mechanical substitution per canonical mapping (Tracker §Canonical Legacy-ID → Slot-Mapping).
+
+- claude_desktop → external_1 (Desktop-Client semantics)
+- spark_llm     → internal_2
+- gepetto_ui    → internal_0
+- local_client  → internal_2
+- hidden_client → external_2
+- admin         → internal_0
+- test_client   → internal_2
+- claude_desktop → internal_2 (T3.2 only: local_remote pending-context)
+
+DR-7 follow-through: TestMCPWriteAutoApprove combines ID-sub +
+update_client_settings → GovernanceTooling.set_approval API rewrite
+in one edit per test method.
+
+Backend sites: ACCESS_CLIENT_ID in worker_loop.py, tool_permissions
+key in worker_policy.yaml, plus ~11 inline-discovered sites in
+Epoptis/assessment + mcp_adapter ENV defaults + M² constants.
+```
+
+#### Was nach C-4a noch offen bleibt
+
+- C-4d (~38 + 16 errors + 6 TestReadAutoApproveBypass) — `test_client_settings.py` Fixture-Refactor mit Slot-Universum-Strategie + `test_granular_actions.py` + diverse `test_http_adapter.py`-Klassen, sofern noch nicht im Koppel-Block-Edit erfasst
+- D-1/D-2/E-1/E-2/E-3 Phase-D + E
+
+---
+
+### Nächster konkreter Schritt — C-4d IST-Scan + Code-Edit
+
+C-4a ist abgeschlossen. C-4d ist der letzte Sub-Scope. Der nächste Chat:
+
+1. Test-Baseline-Verifikation (1466 / 42 / 4)
+2. IST-Scan: pro verbleibender Failure die Klasse + Slot-Universum-Anforderung dokumentieren. Hauptkluster:
+   - `test_client_settings::TestCheckAccessStep4`, `TestZoneDenyOverridesAuto`, `TestDualPathWriteEndpoints` (~30+ Failures): Test-lokale Fixture-Slot-Aktivierung
+   - `test_client_settings::TestReadAutoApproveBypass` (~6 Failures, aus DR-7): Fixture mit 3 `local_remote`-Clients gleichzeitig — hier trifft der Slot-Universum-Konflikt direkt
+   - `M2/policy/tests/test_granular_actions.py` (~3 Failures): Slot-IDs in Test-Setup
+   - `M2/boundary` Restbestände (~1–2 Failures): bereits durch C-4a-Koppel-Block fast leer
+   - `TestOpsReadEndpoints::test_ops_pending_*` (4 Errors): visibility-Logik mit `internal_2`-Slot-Mismatch
+3. Slot-Universum-Strategie pro Test-Klasse wählen (siehe "Watch-Items für C-4d" — Default (a) Test-Redesign, Fallback (c) Test-Zusammenführung)
+4. Bei nicht-trivialer Strategie: Cross-Review (DR-6 sagt "vielleicht")
+5. Code-Edit in Etappen, ein Commit am Ende für C-4d
+6. Nach C-4d: D-1 (test cleanup + grep-gate) und D-2 (full-stack smoke gate)
+
+### Watch-Items für C-4d (jetzt aktiv)
 
 | Item | Strategie-Optionen |
 |---|---|
@@ -367,21 +513,21 @@ Zu entscheiden im C-4-Design-Lock.
 
 ---
 
-## Failure-Klassifikation (Stand post-C-4b)
+## Failure-Klassifikation (Stand post-C-4a)
 
 | Kategorie | Count | Symptom | Auflösung |
 |---|---|---|---|
-| **C-4a** (Legacy-IDs in Bodies/Headers, plus `TestMCPWriteAutoApprove` via DR-7) | 9 + ~6 | `ValueError: Unknown or unoccupied client_id`, `assert 'external_1' == 'claude_desktop'`, `update_client_settings`-AttributeError in MCPWriteAutoApprove | C-4a löst |
-| **C-4b** (abgeschaffte AccessService-APIs in den 4 gestrichenen Klassen) | **0** ✅ | (war 13 vor `3d7c513`) | **Resolved** in Commit `3d7c513` (4 Klassen aus `test_client_settings.py` gestrichen — semantische Coverage in `MK/governance/tests/` + `test_ops_authz.py`). |
-| **C-4c** (obsolete `client_settings`-Tabelle) | **0** ✅ | (war 4: `no such table: client_settings`) | **Resolved** in Commit `0670e2b` (TestClientSettingsDB gestrichen — semantische Coverage in `MK/governance/tests/`). |
-| **C-4d** (test-lokale Legacy-IDs + Q3-B-Folge, plus `TestReadAutoApproveBypass` via DR-7) | ~38 + ~6 | `assert 'denied' == 'allow'`, `assert 403 == 200/202`, `not_governance_authorized` für ungeseedete IDs, plus `update_client_settings`-AttributeError in TestReadAutoApproveBypass | C-4d löst |
-| **C-4d** (Setup-Errors, IP-Binding/Slot-Mismatch) | 16 | Setup-Fehler beim Fixture-Build | C-4d löst |
+| **C-4a** (Legacy-IDs in Bodies/Headers, plus `TestMCPWriteAutoApprove` via DR-7, plus 7 Backend-Sites) | **0** ✅ | (war 9 + Backend + ~6 vor `<c4a-commit>`) | **Resolved** in `<c4a-commit>` |
+| **C-4b** (abgeschaffte AccessService-APIs in den 4 gestrichenen Klassen) | **0** ✅ | (war 13 vor `3d7c513`) | **Resolved** in Commit `3d7c513` |
+| **C-4c** (obsolete `client_settings`-Tabelle) | **0** ✅ | (war 4: `no such table: client_settings`) | **Resolved** in Commit `0670e2b` |
+| **C-4d** (test-lokale Legacy-IDs + Q3-B-Folge, plus `TestReadAutoApproveBypass` via DR-7) | ~42 | `assert 'denied' == 'allow'`, `assert 403 == 200/202`, `not_governance_authorized` für ungeseedete IDs, plus `update_client_settings`-AttributeError in TestReadAutoApproveBypass | C-4d löst |
+| **C-4d** (Setup-Errors, IP-Binding/Slot-Mismatch in `test_ops_pending_*` visibility) | 4 | Setup-Fehler beim Fixture-Build (`TestOpsReadEndpoints::test_ops_pending_*`) | C-4d löst |
 | **D** (unbekannt) | **0** | — | — |
-| **Gesamt** | **74** | (58 failed + 16 errors) | |
+| **Gesamt** | **46** | (42 failed + 4 errors) | |
 
-**C-4b-Drift-Verifikation:** Vor C-4b 71 failed; nach C-4b 58 failed. Reduktion = 13 (1+3+5+4 Tests aus 4 gestrichenen Klassen). Pass-Count exakt 1438 (unverändert) — keine Tests vorher grün, jetzt rot. Reine Streichung, null Kollateralschaden.
+**C-4a-Drift-Verifikation:** Vor C-4a 1438 / 58 / 16; nach C-4a 1466 / 42 / 4. Reduktion: +28 passed / -16 failed / -12 errors. Davon Vorhersage-Anteil: +15 passed (9 ursprung-C-4a + 6 TestMCPWriteAutoApprove). Surplus: +13 passed / -12 errors aus Koppel-Block-Effekt (TestOpsReadEndpoints + TestOpsActionEndpoints primär durch Body/Header-Sanierung gelöst, sekundär durch ip_client_binding-Konsistenz). Lektion 21 dokumentiert das.
 
-**Gate-Check:** Null Failures in Kat D. C-4b-Commit-Bedingung erfüllt.
+**Gate-Check:** Null Failures in Kat D. C-4a-Commit-Bedingung erfüllt.
 
 ---
 
@@ -462,6 +608,23 @@ http:
 - `claude_desktop` → `external_1` (kanonisch, Desktop-Client-Semantik)
 - `auto_client`/`ext_client`/`confirm_client` → wie in "Canonical Legacy-ID → Slot-Mapping"
 
+### DR-8 — C-4a Backend-Site-Count: 7 statt ~13 (post-C-4a IST-Scan)
+
+**Entscheidung:** Beim C-4a-IST-Scan wurden nur 7 reale Backend-Sites gefunden (statt der A-7-Memo-Schätzung "~13"):
+1. `EC/workerbee/worker_loop.py:79` `ACCESS_CLIENT_ID`
+2. `MK/policies/worker_policy.yaml:50` `tool_permissions`-Schlüssel
+3. `Epoptis/assessment/config.py` `ACCESS_CLIENT_ID`
+4. `EC/file_service/adapters/mcp_adapter.py` FATAL-Hilfetext (3 print-Statements als ein Edit)
+5. `M2/policy/worker_policy.py` `evaluate_permissions(client_id=...)` Default + Modul-Docstring
+6. `M2/policy/governance_bundle.py` `assemble_governance_bundle(client_id=...)` Default
+7. `M2/identity/http_endpoints_ops_sessions.py` Body-Beispiele in 3 Docstrings (als ein Edit)
+
+**Rationale:** EC/file_service Production-Code (`access_service.py`, `http_*.py`) war bereits post-C-2/C-3 vollständig slot-aware — keine weiteren Edits nötig. M² hat nur in den zwei genannten Files Legacy-Defaults; alle anderen M²-Files (admin.py, audit_logger.py, confirmation_hub.py, session_manager.py, http_endpoints_ops_*) lesen `client_id` aus Headers/Parameters ohne Defaults.
+
+**Konsequenz:** Lektion 19 bestätigt (Memo-Schätzungen sind unzuverlässig). Beim C-4a-Scan wurden Production-Files nach `*.py` durchsucht plus drei wahrscheinliche Verdachtskandidaten gelesen — `gepetto-access`-Content-Search war im Branch-DOWN-Mode nicht verfügbar (403-Forbidden), daher Lese-basierter Scan.
+
+**Folge für D-1:** Der `grep -r`-Gate in D-1 muss alle 7 kanonischen Legacy-IDs (`claude_desktop`, `local_client`, `gepetto_ui`, `spark_llm`, `admin`, `test_client`, `hidden_client`) gegen `Gepetto/` und `workspace/` prüfen — mit dokumentiertem Ausnahme-Whitelist (Tracker-Einträge, Concept-Mappings, Memo-Verweise sind keine Code-Sites).
+
 ### Backlog Carry-Out — BL-048 Confirmation Flow Normalization
 
 **Trigger:** Nach BL-046 Slice 1 Close-Out (E-3 Merge).
@@ -524,7 +687,15 @@ http:
 
 16. **Test-Helper-Erweiterungen sollten im Produktions-Package landen, nicht in conftest.** `SlotActivation.governance_authorized` wurde direkt im `Gepetto.MK.governance.testing`-Modul ergänzt, nicht in einer test-lokalen Spezialisierung. Pattern aus C-2 Lektion 8 bestätigt sich für jeden weiteren AP, der Test-Daten-Achsen braucht.
 
-### Aus C-4b (NEU)
+### Aus C-4a (NEU)
+
+21. **Koppel-Block-Edits können angrenzende Sub-Scope-Arbeit miterledigen, wenn die Grenze unscharf und die Edits interdependent sind.** Bei C-4a war im `test_http_adapter`-Koppel-Block (Q1=A) `ip_client_binding` nicht trennbar von Bodies/Headers — wenn nur Bodies migriert worden wären ohne `ip_client_binding`-Konsistenz, wären die Tests in einem Halb-zustand zerbrochen. Der Koppel-Block-Edit hat den C-4d-Anteil dieser Klassen (`TestOpsReadEndpoints` + `TestOpsActionEndpoints` Setup-Fixture-Konfiguration) präemptiv saniert, was sich in der positiven Drift (+11 passed / -12 errors) zeigte. **Lesson:** Bei künftigen Sub-Scope-Schnitten prüfen, ob Edits interdependent sind. Falls ja: Koppel-Block-Strategie als Default verwenden statt strikt zu trennen — das spart einen Commit-Zyklus und vermeidet Halb-Zustände im Working-Tree. Wichtig: Drift-Vorhersage muss den Koppel-Block-Effekt als Surplus-Korridor explizit erwähnen ("erwartet 1448–1455 passed primär aus C-4a-Anteil; Surplus von 0–12 passed möglich aus C-4d-Koppel-Effekt").
+
+22. **Lese-basierter Scan ist akzeptabler Fallback wenn Content-Grep-Tools im Branch-DOWN-Mode nicht verfügbar sind.** `gepetto-access` lieferte 403-Forbidden im DOWN-Branch (post-C-1). Stattdessen wurde der Scan via `fs-local:read_multiple_files` auf wahrscheinliche Verdachtsfälle (gefundene per `search_files`-Glob) durchgeführt. Für 12 M²-Production-Files in einem Lese-Call funktioniert das gut, für deutlich mehr Dateien wäre es ineffizient. **Lesson:** Bei DOWN-Branch-Scans Glob-basiertes File-Listing + Multi-Read als Fallback. Für größere Codebasen während DOWN-Phase: PowerShell-Native-Grep (`Select-String -Path Gepetto\*.py -Pattern "spark_llm"`) als Alternative — Mirko-ausgeführt, kein Tool-Call nötig.
+
+23. **Backend-Default-Edits sind Code-Pfade, nicht Doku.** `evaluate_permissions(client_id="spark_llm")` und `assemble_governance_bundle(client_id="spark_llm")` wurden als "sicher mechanisch" eingestuft, aber sie sind aufrufbare Defaults — wenn ein Test später `evaluate_permissions(WORKER_POLICY)` ohne expliziten `client_id` aufruft, würde der Default jetzt `internal_2`-Lookup machen statt `spark_llm`. Im aktuellen Test-Stand kein Aufrufer ohne expliziten `client_id`, aber der Test-Run nach den Default-Edits (1466/42/4 stabil) hat das verifiziert. **Lesson:** Backend-Defaults migrieren ist ein eigener semantischer Risikop-Punkt; Test-Run nach jedem Default-Edit bestätigt, dass kein impliziter Aufrufer betroffen ist. Mechanisch heisst nicht risikolos.
+
+### Aus C-4b
 
 17. **Cross-Review-Bedingungen sind aussagekräftiger als Cross-Review-Endorsements.** ChatGPT hat C-4b approved, aber mit einer prüfbaren Bedingung (`test_ops_authz.py` muss GET+PUT-Authz-Coverage haben). Eine Bedingung schlägt eine pauschale "sieht gut aus"-Antwort: sie zwingt zur Verifikation und macht den Review auditable. Lesson: bei Cross-Reviews um Bedingungen bitten, nicht um Approvals.
 

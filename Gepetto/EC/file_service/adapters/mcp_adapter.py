@@ -1492,9 +1492,11 @@ def main():
         print("FATAL: ACCESS_CLIENT_ID environment variable not set", file=sys.stderr)
         print("", file=sys.stderr)
         print("Configure in MCP server config:", file=sys.stderr)
-        print('  "env": { "ACCESS_CLIENT_ID": "claude_desktop" }', file=sys.stderr)
+        print('  "env": { "ACCESS_CLIENT_ID": "external_1" }', file=sys.stderr)
         print("", file=sys.stderr)
-        print("Valid client IDs: claude_desktop", file=sys.stderr)
+        print("Valid client IDs are slot IDs from MK governance:", file=sys.stderr)
+        print("  external_1, external_2, external_3 (external desktop clients)", file=sys.stderr)
+        print("  internal_0, internal_2, internal_3 (internal/local clients)", file=sys.stderr)
         sys.exit(1)
     
     # Initialize adapter

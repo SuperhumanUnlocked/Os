@@ -53,7 +53,7 @@ def assemble_governance_bundle(
     s0_instance: InstanceWithModel,
     gov_entry: dict[str, Any],
     worker_policy: dict[str, Any],
-    client_id: str = "spark_llm",
+    client_id: str = "internal_2",  # BL-046 Slice 1 C-4a: was "spark_llm"
 ) -> dict[str, Any] | None:
     """
     Assemble a complete governance bundle from S0 identity + MK governance overlay.

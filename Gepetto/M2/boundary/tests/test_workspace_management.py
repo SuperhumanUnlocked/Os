@@ -152,8 +152,8 @@ def test_workspace_root_change_flow():
     
     # Create session
     current_rev = service.session_store.get_current_root_revision()
-    session_id = service.session_manager.create_session("test_client", current_rev)
-    assert service.session_manager.check_session("test_client", current_rev) == session_id
+    session_id = service.session_manager.create_session("internal_2", current_rev)
+    assert service.session_manager.check_session("internal_2", current_rev) == session_id
     
     # Change root
     new_root = create_temp_workspace()
@@ -167,7 +167,7 @@ def test_workspace_root_change_flow():
     
     # Session revoked (revision changed, so old revision returns None)
     new_rev = service.session_store.get_current_root_revision()
-    assert service.session_manager.check_session("test_client", new_rev) is None
+    assert service.session_manager.check_session("internal_2", new_rev) is None
 
 
 def test_workspace_root_validation_errors():
@@ -292,14 +292,14 @@ def test_component_roots_updated_after_workspace_change():
 
     # 3. Behavioral: check_access() on OLD path must be DENIED
     # (Uses absolute path → boundary check catches it)
-    decision_old = service.check_access("test_client", "read_preview", str(old_file))
+    decision_old = service.check_access("internal_2", "read_preview", str(old_file))
     assert decision_old.status == "denied", \
         f"Old path still accessible after root change: {decision_old.reason}"
     assert "workspace_boundary" in decision_old.reason
 
     # 4. Behavioral: check_access() on NEW path must be ALLOWED
     # (local_remote client, read → no session required, policy allows)
-    decision_new = service.check_access("test_client", "read_preview", str(new_file))
+    decision_new = service.check_access("internal_2", "read_preview", str(new_file))
     assert decision_new.status == "allow", \
         f"New path not accessible after root change: {decision_new.reason}"
 

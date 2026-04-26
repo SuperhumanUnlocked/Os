@@ -96,11 +96,11 @@ def temp_workspace(tmp_path):
     # mirror the legacy conftest client fixtures:
     #   claude_desktop -> external_1 (limits 10/1000, no auto-approve)
     #   local_client   -> internal_2 (unlimited, read=auto, write=require)
-    # NOTE: some EC/file_service tests still assert against legacy IDs
-    # like 'claude_desktop'. Those are C-4 territory (grep-gated string
-    # replacement). Here we seed slot IDs; legacy-ID assertions will
-    # fail until C-4 rewrites them. This is the DR-1 Kat-B deferred
-    # corridor.
+    # BL-046 Slice 1 C-4a: test bodies/headers now carry slot IDs
+    # directly (e.g. 'external_1', 'internal_2') per canonical mapping
+    # in Tracker §"Canonical Legacy-ID -> Slot-Mapping". The legacy-ID
+    # rewrite has been completed; tests no longer assert against
+    # 'claude_desktop' / 'spark_llm' / etc.
     governance_db = make_test_governance_db(
         tmp_path,
         activate=[
@@ -162,9 +162,11 @@ def mcp_adapter(temp_workspace):
     'claude_desktop' fixture client, now seeded as slot external_1
     with display_name='Claude' by make_test_governance_db).
     
-    NOTE: tests that instantiate MCPAdapter with the legacy string
-    'claude_desktop' will fail with 'Unknown or unoccupied client_id'
-    — those tests are part of C-4 (grep-gated legacy-ID migration).
+    BL-046 Slice 1 C-4a: test bodies/headers carry slot IDs directly.
+    Tests now instantiate MCPAdapter with slot IDs ('external_1',
+    'internal_2') per canonical mapping. Legacy-ID instantiation
+    (e.g. 'claude_desktop') would fail with 'Unknown or unoccupied
+    client_id' — but no tests do this anymore post-C-4a.
     """
     env_patch = {
         'ACCESS_CLIENT_ID': 'external_1',
