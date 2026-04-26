@@ -1,7 +1,7 @@
 # Architecture Charter — Profiles, Clients, Execution
 
-**Version:** v0.7.1
-**Date:** 2026-04-24
+**Version:** v0.7.2
+**Date:** 2026-04-26
 **Scope:** Target architecture for profiles, clients, and the execution layer across devices.
 **Validated against:** `Target_Architecture.md` v1.1
 **Governance:** Charter for BL-046 (Gepetto Data Architecture Rebuild)
@@ -59,7 +59,7 @@ These requirements are **normative and binding**. Every subsequent section of th
 
 | KR | Requirement |
 |---|---|
-| **KR-14** | The database is the master for all persistent profile data, including execution configuration. The shell script on the device is a derived artifact, generated from the DB. Data flow is strictly unidirectional: Tooling → DB → Generator → Script. |
+| **KR-14** | The database is the master for all persistent profile data, including execution configuration. The shell script on the device is a derived artifact, generated from the DB. Data flow is strictly unidirectional: Tooling → DB → Generator → Script. **Transitional clause (until BL-050):** During the period between BL-046 Slice 2 completion and BL-050 (Profile Generator Infrastructure) execution, the script generator is not implemented. The operator manually maintains both the script on the device AND the corresponding DB row as two parallel steps. The DB remains the single source of truth for **reads** (Router, M², UI, Worker-Governance read exclusively from `EC/registry.db`). Drift Script ↔ DB is operator responsibility, documented in `master.md`. The full KR-14 norm is satisfied upon BL-050 completion. |
 | **KR-15** | Governance data (clients, approvals, active profile binding) and service-state data (profiles, runtime) are held in physically separated stores: `MK/governance.db` (MK-owned) and `EC/registry.db` (S0-owned). One tooling writes only one store. |
 | **KR-16** | Public system metadata (profile catalog, runtime status, Ollama models, health) is served directly by EC services and bypasses M². All operations on user workspace data, all commands, and all policy-relevant queries go through M². Discovery endpoints return curated DTOs, never raw store rows. |
 | **KR-17** | The UI (S3) is a normal EC service without privileged rights by virtue of being a frontend. Admin rights attach to the authenticated client, not the interface. Admin acts run through domain-specific local tooling (Governance Tooling or Registry Tooling), never via UI frontend or M². |
@@ -463,14 +463,17 @@ This gate applies exclusively to system databases (KR-18). Knowledge databases f
 
 ## 11. Implementation Slices (non-normative)
 
-**Proposed slice sequence:**
+**Proposed slice sequence (revised 2026-04-26):**
 
 0. **Slice 0 — Persistence Infrastructure (binding before Slice 1):** Implement system database categorization. Migration runner, seed source directory, bootstrap logic. Blocks Slice 1 and Slice 2.
 1. **Slice 1 — MK Governance DB + Client Migration:** New `MK/governance.db` with schema `clients` (7-slot fixed universe, `active_profile_id` for 1:1 profile binding, 4 authz flags, two-bool approval model). New `MKStore` library + `GovernanceTooling` library + governance CLI. S1 rewire and existing `/ops/clients/*` endpoint backed by `GovernanceTooling`.
-2. **Slice 2 — EC Registry Schema Consolidation:** `profiles` gets `container_image`, `port`, `cli_flags`, `start_script`, provenance fields. Ollama rows out. Migrate the existing scripts with `created_via = "migration"`. **Registry Tooling** as CLI library separate from Governance Tooling.
-3. **Slice 3 — Generator Infrastructure:** DB → Script Generator. Decide and implement deployment mechanism. Assessment Center becomes a Registry Tooling variant.
+2. **Slice 2 — EC Registry Schema Consolidation:** `profiles` gets `container_image`, `port`, `cli_flags`, `start_script`, provenance fields, `worker_capable`, `fc_parser`, `context_allowed`, `quirks`. Ollama rows out. Migrate the existing scripts with `created_via = "migration"`. **Registry Tooling** as CLI library separate from Governance Tooling. **Generator deferred to BL-050** (see KR-14 transitional clause). Operator manually maintains script + DB row in parallel during the transitional period.
+3. **Slice 3 — (vacated, see BL-050):** Originally "Generator Infrastructure". Deferred to backlog item BL-050 to reduce Slice-2 complexity. The Slice-3 slot is intentionally left vacant; no Charter-numbered Slice 3 will exist. Slice 4 follows directly after Slice 2.
 4. **Slice 4 — Consumer Migration + Read Directness + DTO Layer:** Router + UI onto new field structure. UI discovery calls directly to EC services. **Public catalog DTOs explicitly defined and versioned.**
 5. **Slice 5 — Live DoD:** Full-stack smokes + audit verification.
+
+**Backlog carry-out:**
+- **BL-050 — Profile Generator Infrastructure (DB → Script):** Originally Charter Slice 3. Will execute after BL-046 fully merged. Trigger: profile count > ~50 OR Multi-Device productive OR drift incidents recurring. Satisfies KR-14 in full upon completion.
 
 **Parallel breakouts:**
 - Assessment Center domain placement (separate WP)
@@ -495,4 +498,4 @@ Validated against `Target_Architecture.md` v1.1, §16 Quality Gate.
 
 ---
 
-**Evolution:** v0.1 (initial draft) → v0.2 (DB-as-master) → v0.3 (two stores, TA compliance) → v0.4 (read/write split, UI role) → v0.4.1 (tooling split, curated DTOs) → v0.5 (key requirements consolidation, language hardening) → v0.6 (English, persistence gate, trimmed process ballast) → v0.7 (slot-based client identifiers, 1:1 profile binding via `active_profile_id`, HTTP-reader clause permits same-host in-process reads) → v0.7.1 (separate `policy_role` column for zone-policy classification, orthogonal to `client_type` — minor amendment)
+**Evolution:** v0.1 (initial draft) → v0.2 (DB-as-master) → v0.3 (two stores, TA compliance) → v0.4 (read/write split, UI role) → v0.4.1 (tooling split, curated DTOs) → v0.5 (key requirements consolidation, language hardening) → v0.6 (English, persistence gate, trimmed process ballast) → v0.7 (slot-based client identifiers, 1:1 profile binding via `active_profile_id`, HTTP-reader clause permits same-host in-process reads) → v0.7.1 (separate `policy_role` column for zone-policy classification, orthogonal to `client_type` — minor amendment) → v0.7.2 (KR-14 transitional clause for the period until BL-050; §11 slice sequence revised: Slice 3 vacated, generator infrastructure deferred to backlog item BL-050)

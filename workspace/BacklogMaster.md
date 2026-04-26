@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.22.0  
+**Version:** v0.23.0  
 **Date:** 2026-04-26  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -124,6 +124,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
 | BL-046 | Gepetto Data Architecture Rebuild | CROSS | — | REF | ARCH | XL | READY | 2026-04-20 |
+| BL-050 | Profile Generator Infrastructure (DB → Script) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-26 |
 
 ### Cluster F — Infrastructure, Data & Services
 
@@ -386,6 +387,38 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - S1 `/ops/clients/*` endpoint retirement (Slice 4 carry-over)
   - Confirmation-workflow UX redesign (separate FEAT if ever needed)
   - PolicyEngine return-type changes (C-1 locked the 3-way contract)
+
+---
+
+### BL-050 — Profile Generator Infrastructure (DB → Script)
+
+**Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-04-26
+
+- **Trigger:** When profile count > ~50 OR Multi-Device (ProArt productive) OR drift incidents between Script and DB-Row become recurring. Originally Charter §11 Slice 3, deferred during BL-046 Slice 2 planning (2026-04-26) to reduce Slice-2 complexity.
+- **Vision:** Strategy-Pattern-Generator per Runtime (vLLM, TensorRT, SGLang). Reads a `profiles` row from `EC/registry.db`, produces a runnable shell script on the target device. Idempotent. Hand-edit detection (warns or overwrites — TBD).
+- **Charter Reference:** KR-14 ("unidirectional data flow: Tooling → DB → Generator → Script"). Charter §3.2: "The shell script on the device is a derived artifact, generated from the DB row. Hand edits are overwritten at regeneration."
+- **Slice-2 Übergangs-Klausel:** Until BL-050 is executed, operator manually maintains both Script (on device) AND DB-Row (in `EC/registry.db`) as two parallel steps. DB-Row is Single-Source-of-Truth for **reads** (Router, M², UI, Worker-Governance). Drift Script ↔ DB is operator responsibility.
+- **Scope:**
+  - Strategy-Handler per Runtime: `VllmGenerator`, `TrtGenerator`, `SGLangGenerator`. Each consumes the runtime-specific `cli_flags` JSON (validated via Pydantic schemas from BL-046 Slice 2 A-3) and produces the canonical `*.sh` template.
+  - Generator-Library: `Gepetto/EC/registry/generator/` with `base.py` (abstract Strategy), `vllm.py`, `trt.py`, `sglang.py`.
+  - CLI integration: `python -m Gepetto.EC.registry.cli generate-profile-script <profile_id> [--output <path>] [--verify]`.
+  - Deployment mechanism: Decision Push (Windows-Host → Device via SSH/SCP) vs. Pull (Device polls/pulls from shared mount). Multi-Device-relevant.
+  - Hand-edit detection: Hash-Compare. Operator-Warnung bei Drift. Optional: Force-Overwrite.
+  - Round-trip-Test: existing manually-curated scripts ↔ generator output. Initial 22 Profile als Verify-Set.
+- **Affected Components:** `EC/registry/` (generator package + tests), `Spark/profiles/` (deployment target), `ProArt/profiles/` (when multi-device active), `master.md` §3 (Golden Path: regenerate profile script).
+- **Why IDEA:**
+  - Generator-Templates noch nicht designt (per Runtime ein Jinja2-Template? Inline Python-String-Format?)
+  - Deployment-Mechanismus offen: Push vs. Pull. Multi-Device-Implikationen unklar.
+  - Hand-edit-Strategie offen: Hard-Overwrite (Charter-konform, aber Operator-feindlich) vs. Warn-and-skip vs. Three-way-Merge.
+  - Round-trip-Verifikation nötig: kann der Generator die heute manuell gepflegten Scripts byte-genau reproduzieren? Wenn nein, sind die Scripts oder die DB-Rows die richtige Quelle?
+- **Dependencies:**
+  - BL-046 Slice 2 fully merged (`v1.53.0`). Specifically: `cli_flags` JSON-Field + Pydantic-Schemas pro Runtime + `created_via` Provenance.
+  - BL-046 Slice 4 NOT a hard prerequisite, but recommended (Consumer-Migration entlastet die Generator-Tests vom "Konsumenten lesen alte Felder"-Risiko).
+- **Estimated Aufwand:** L. Vergleichbar zu Slice 1 oder Slice 2 (~2-3 Wochen wenn produktiv).
+- **Not in Scope:**
+  - UI-Edit-Workflow für Profile (eigenes FEAT)
+  - Auto-Profile-Discovery aus laufenden Containern (Reverse-Engineering)
+  - Multi-Tenant-Generator (mehrere `EC/registry.db` parallel)
 
 ---
 
