@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.21.0  
-**Date:** 2026-04-24  
+**Version:** v0.22.0  
+**Date:** 2026-04-26  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -102,6 +102,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-037 | Security audit for Gepetto OS | CROSS | — | SPIKE | CROSS | M | IDEA | 2026-03-24 |
 | BL-048 | Normalize AccessService confirmation flow after MK governance migration | EC | S1 | REF | LOCAL | S | READY | 2026-04-24 |
+| BL-049 | Normalize /ops/* authorization to MK governance (remove legacy YAML authz) | CROSS | S1+M² | REF | CROSS | M | READY | 2026-04-26 |
 
 ### Cluster D — Spark Housekeeping
 
@@ -385,6 +386,53 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - S1 `/ops/clients/*` endpoint retirement (Slice 4 carry-over)
   - Confirmation-workflow UX redesign (separate FEAT if ever needed)
   - PolicyEngine return-type changes (C-1 locked the 3-way contract)
+
+---
+
+### BL-049 — Normalize /ops/* authorization to MK governance (remove legacy YAML authz)
+
+**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-26
+
+- **Trigger:** After BL-046 Slice 1 close-out (E-3 merge). Created during BL-046 Slice 1 D-2 execution (post-Smoke) when cross-reading the M² endpoint files revealed that `approve_client_ids` and `visible_client_ids` are still actively consumed in M², despite Tracker DR-4 originally claiming they had become "Dead Config" since C-3. See `BL-046_Slice_1_Tracker.md` DR-4 (corrected) and DR-11.
+- **Current State (post-D-2 verification):** Two parallel authorization layers coexist on `/ops/*` routes:
+  - **Layer 3 (governance_authorized):** Active for ALL 4 ops router families. Implemented in `extract_and_validate_ops_client` (in `Gepetto/EC/file_service/adapters/http_common.py`). Reads from MKStore. Single source of truth. This is the C-3 deliverable.
+  - **Layer 4/5 (legacy YAML):** Still actively read in M². Two YAML fields in `service.yaml.ops`:
+    - `visible_client_ids` consumed in M²/flow:
+      - `Gepetto/M2/flow/http_endpoints_ops_pending.py:89,97` (server-side filter for pending list)
+      - `Gepetto/M2/flow/http_endpoints_ops_pending.py` approve/reject handlers (visibility check via `check_ops_visibility` — returns 404 no-leak if requesting client not in list)
+      - `Gepetto/EC/file_service/adapters/http_common.py:301,303` (the `check_ops_visibility` helper itself)
+    - `approve_client_ids` consumed in M²/boundary + M²/identity:
+      - `Gepetto/M2/boundary/http_endpoints_ops_workspace.py:154,156` (workspace/set authz)
+      - `Gepetto/M2/identity/http_endpoints_ops_sessions.py:156,158` (sessions/revoke authz)
+      - `Gepetto/M2/identity/http_endpoints_ops_sessions.py:287,289` (sessions/requests/approve authz)
+      - `Gepetto/M2/identity/http_endpoints_ops_sessions.py:398,400` (sessions/requests/deny authz)
+  - **Live verification:** D-2 Smoke Case 4 (Approve `req_c9667ce8b727` via `internal_0` → 200 executed) ran through `governance_authorized` AND `check_ops_visibility` AND `check_actor_non_identity` simultaneously. All three passed. No functional bug; just architectural redundancy.
+- **Target State:** `governance_authorized=True` is the sole authorization gate for all `/ops/*` actions. `approve_client_ids` and `visible_client_ids` removed from `service.yaml.ops`. `check_ops_visibility` helper removed (Single-User-Realität macht den Privacy-Filter redundant; siehe Note unten). `check_actor_non_identity` (Actor≠Actor invariant) bleibt unberührt — orthogonal zur Authz-Achse.
+- **Affected Files:**
+  - `Gepetto/EC/file_service/adapters/http_common.py` — remove `check_ops_visibility` helper (or redefine if multi-user is ever planned)
+  - `Gepetto/M2/flow/http_endpoints_ops_pending.py` — remove visibility filter from list endpoint, remove visibility check from approve/reject
+  - `Gepetto/M2/boundary/http_endpoints_ops_workspace.py` — remove `approve_client_ids` check from `/ops/workspace/set`
+  - `Gepetto/M2/identity/http_endpoints_ops_sessions.py` — remove `approve_client_ids` check from 3 sites (revoke, requests/approve, requests/deny)
+  - `Gepetto/EC/file_service/config/service.yaml.example` — remove `visible_client_ids` and `approve_client_ids` blocks under `http.ops`
+  - `Gepetto/EC/file_service/config/service.yaml.template` — same
+  - `Gepetto/EC/file_service/tests/test_ops_authz.py` — 4 dedicated tests for `approve_client_ids`-Authz must be rewritten as `governance_authorized` tests (Z.197/214/235/263); fixture YAML strings stripped of obsolete fields
+  - `Gepetto/EC/file_service/tests/test_http_adapter.py` — 4 fixtures with `visible_client_ids`/`approve_client_ids` (Z.431, 685, 858, 1035) stripped; 3 behavior asserts (Z.964, 1240, 1381) reviewed and either streichen or rewrite
+  - `Gepetto/EC/file_service/tests/test_client_settings.py` — fixture at Z.343-346 stripped of obsolete fields
+- **Design decisions to resolve during execution:**
+  1. **Privacy filter retention:** The `visible_client_ids` filter today does "server-side filter pending requests by requesting client_id". In Single-User-Gepetto (1 Mirko, 4 active slots), this collapses to identity-filter (Mirko's pending requests are all Mirko-via-some-slot). Decision: remove entirely (recommended) vs. keep as no-op for forward compatibility with multi-user. **Recommended: remove.** A future multi-user scope (BL-036 Multi-device or new BL) would design proper visibility from scratch, not inherit a single-string-list filter.
+  2. **Test-Suite drift:** Removing 4 `test_ops_authz.py` tests + reworking 3 `test_http_adapter.py` asserts will reduce passing test count by ~10–15. Drift corridor: −0 to −25. Acceptable, as they're testing now-removed code paths.
+  3. **Cross-Review:** Yes. Privacy-filter removal is semantically loaded — ChatGPT review on the Single-User-rationale before code edits.
+- **Why READY:** Concrete file list (~7 files), concrete test impact, three documented design questions with clear resolution paths, live D-2 verification confirms current behaviour. CROSS scope (S1 + M² + tests + configs).
+- **Risk:** Low–Medium. Functional risk is low (D-2 Smoke validates current behaviour, target behaviour is provably equivalent or stricter). Test-suite-disruption risk is medium (Drift-Korridor must be predicted and verified). 1512/0/0-Baseline asset must be preserved through the WP.
+- **Aufwand:** 2–4 h. Mostly mechanical: remove code blocks, strip YAML, rewrite tests. Cross-review for Privacy-decision is short.
+- **Dependencies:** BL-046 Slice 1 fully merged and tagged (`v1.52.0`). MKStore and `extract_and_validate_ops_client` v1.0+ active on master. No dependency on Slice 2/3/4/5 or BL-048.
+- **Not in scope:**
+  - UI migration (C-5, separate WP)
+  - MCP-Authz refactor
+  - Multi-User design (would be its own NEW backlog item)
+  - `/ops/clients/*` endpoint changes (already C-3-clean)
+  - Actor≠Actor invariant (`check_actor_non_identity`) — orthogonal, stays
+- **History note:** This BL was almost done in-line during BL-046 Slice 1 D-2. Briefly considered, then deferred via DR-11 because it would have destabilized the near-finished Slice 1 (1512 green tests asset) for a refactor whose rationale ("single user, no privacy filter needed") is best argued in its own concept document.
 
 ---
 
