@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.51.3
-**Date:** 2026-04-24
+**Version:** v1.51.4
+**Date:** 2026-04-26
 **Maintainer:** Mirko Kubin
 
 ---
@@ -340,23 +340,23 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-046 Slice 1 C-4b committed 2026-04-24 (commit `3d7c513`, +3/-224, 1 file). Reine Streichung von 4 obsoleten Test-Klassen aus `test_client_settings.py`: `TestSeedOnce` (1 Test, DB-wins-on-reinit nicht mehr existent), `TestApprovalGetters` (3 Tests, private Helper entfernt), `TestClientSettingsCRUD` (5 Tests, CRUD-API entfernt), `TestOpsClientsAPI` (4 Tests, redundant zu `test_ops_authz.py`). ChatGPT-Cross-Review approved unter Bedingung dass `test_ops_authz.py` GET+PUT-Authz-Coverage hat (verifiziert: 4 dedizierte Tests). DR-7 lockt Sub-Scope-Re-Cut: `TestReadAutoApproveBypass` → C-4d (Slot-Universum-Konflikt), `TestMCPWriteAutoApprove` → C-4a (Legacy-ID-Sub mehr als API-Sub). Test-Baseline: 1438 passed / 58 failed / 16 errors — Reduktion = 13 (klassen-genau, exakt vorhergesagt). Pass-Count unverändert (null Kollateralschaden). Doku-Commit `acf4078` persistiert C-4b-Memo + Tracker-Update.
+**Last Completed:** BL-046 Slice 1 C-4a committed 2026-04-26 (commit `abedf13`, 17 files). Mechanische Slot-ID-Substitution in 8 Test-Files (~52 Sites) plus 7 Backend-Sites: `worker_loop.py` ACCESS_CLIENT_ID, `worker_policy.yaml` tool_permissions-Key, `Epoptis/assessment/config.py` ACCESS_CLIENT_ID, `mcp_adapter.py` FATAL-Help, `M2/policy/worker_policy.py` + `governance_bundle.py` Defaults, `M2/identity/http_endpoints_ops_sessions.py` Docstring-Body-Beispiele. Plus `conftest.py`-Comments aktualisiert. DR-7 follow-through: `TestMCPWriteAutoApprove` mit ID-Sub + `update_client_settings`→`GovernanceTooling.set_approval` API-Rewrite in einem Edit. Drift positive: 1438→1466 passed, 58→42 failed, 16→4 errors (vorhergesagt 1448-1455 / 41-48 / 16). Erklärung: `test_http_adapter`-Koppel-Block-Edit hat C-4d-Anteil von TestOpsReadEndpoints/TestOpsActionEndpoints präemptiv saniert (Lektion 21). DR-8: 7 reale Backend-Sites statt Memo-Schätzung "~13" (Lektion 19 bestätigt).
 
-**Next:** BL-046 Slice 1 Phase C — C-4a (Legacy-IDs in Test-Bodies/Headers + ~13 Backend-Sites in Worker Bee, Assessment, M² defaults). Plus DR-7-Verschiebung: `TestMCPWriteAutoApprove`-Klassen-Umbau (`claude_desktop` → `external_1`). Mechanischer Refactor mit kanonischem Slot-Mapping aus Tracker. **Gepetto remains DOWN until D-2 GATE passes.**
+**Next:** BL-046 Slice 1 Phase C — **C-4d** (letzter C-4-Sub-Scope). Test-lokale Legacy-IDs auf `SlotActivation`-Fixture umbauen, Q3-B-Folge lösen, plus `TestReadAutoApproveBypass`-Umbau (DR-7). Bekanntes Risiko: Slot-Universum-Konflikt (Tests mit mehreren `local_remote`-Clients gleichzeitig). 4 verbleibende Setup-Errors in `TestOpsReadEndpoints::test_ops_pending_*` (visibility-Logik). DR-6 sagt: Cross-Review "vielleicht" — beim IST-Scan entscheiden. **Gepetto remains DOWN until D-2 GATE passes.**
 
-**Active WP:** BL-046 Slice 1 — MK Governance DB + Client Migration. Concept: `workspace/BL-046_Slice_1_Concept.md` (v0.6.0). Charter: `workspace/BL-046_Charter.md` (v0.7.1). Tracker: `workspace/BL-046_Slice_1_Tracker.md` (post-C-4b, authoritative for current AP state and DR-7 sub-scope re-cut). C-4b Memo: `workspace/BL-046_Slice_1_C4b_IST_Scan.md`.
+**Active WP:** BL-046 Slice 1 — MK Governance DB + Client Migration. Concept: `workspace/BL-046_Slice_1_Concept.md` (v0.6.0). Charter: `workspace/BL-046_Charter.md` (v0.7.1). Tracker: `workspace/BL-046_Slice_1_Tracker.md` (post-C-4a, authoritative for current AP state, DR-6/7/8, and Lektionen 21-23). C-4b Memo: `workspace/BL-046_Slice_1_C4b_IST_Scan.md` (cross-cutting nutzbar für C-4d).
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Main 1438 passed / 58 failed / 16 errors — alle 74 Failures scope-klassifiziert als C-4a/d. Spark 16 passed.
+**Test Baseline:** Main 1466 passed / 42 failed / 4 errors — alle 46 Failures scope-klassifiziert als C-4d. Null Failures in Kat D (unbekannt). Spark 16 passed.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-046 Slice 1 C-4b | 2026-04-24 | 4 obsolete Test-Klassen aus `test_client_settings.py` ersatzlos gestrichen (Commit `3d7c513`). DR-7 verschiebt 2 Klassen in andere Sub-Scopes. ChatGPT-Cross-Review approved + Bedingung verifiziert. Drift exakt vorhergesagt: 71→58 failed (-13). 4 neue Lektionen (17–20) im Tracker. |
+| BL-046 Slice 1 C-4a | 2026-04-26 | Slot-ID-Substitution in 8 Test-Files + 7 Backend-Sites + Doku (Commit `abedf13`, 17 files). DR-7 follow-through für `TestMCPWriteAutoApprove`. Drift positive durch Koppel-Block-Effekt: 1438→1466 passed, 16→4 errors. Präemptive C-4d-Reduktion. 3 neue Lektionen (21-23), DR-8 dokumentiert tatsächlichen Backend-Site-Count. |
+| BL-046 Slice 1 C-4b | 2026-04-24 | 4 obsolete Test-Klassen aus `test_client_settings.py` ersatzlos gestrichen (Commit `3d7c513`). DR-7 verschiebt 2 Klassen in andere Sub-Scopes. ChatGPT-Cross-Review approved + Bedingung verifiziert. Drift exakt vorhergesagt: 71→58 failed (-13). 4 neue Lektionen (17-20) im Tracker. |
 | BL-046 Slice 1 C-4c | 2026-04-24 | `TestClientSettingsDB` ersatzlos gestrichen (Commit `0670e2b`) — obsolete `client_settings`-Tabelle existiert nicht mehr in MK-Governance-DB. Eröffnung der C-4-Sub-Scope-Sequenz (DR-6: c→b→a→d). |
-| BL-046 Slice 1 C-3 | 2026-04-24 | S1 `/ops/clients` HTTP-Endpoint MKStore-backed (Commit `9207332`). Layer-3-Authz `governance_authorized` in `extract_and_validate_ops_client` wirkt systemweit auf 4 Router-Familien (clients, pending, workspace, sessions). 11 neue Tests in `test_ops_authz.py`. `approve_client_ids`/`visible_client_ids` als Dead Config markiert. |
 
 ### Blockers
 
