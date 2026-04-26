@@ -1,6 +1,6 @@
 # Architecture Charter — Profiles, Clients, Execution
 
-**Version:** v0.7.2
+**Version:** v0.7.4
 **Date:** 2026-04-26
 **Scope:** Target architecture for profiles, clients, and the execution layer across devices.
 **Validated against:** `Target_Architecture.md` v1.1
@@ -59,7 +59,7 @@ These requirements are **normative and binding**. Every subsequent section of th
 
 | KR | Requirement |
 |---|---|
-| **KR-14** | The database is the master for all persistent profile data, including execution configuration. The shell script on the device is a derived artifact, generated from the DB. Data flow is strictly unidirectional: Tooling → DB → Generator → Script. **Transitional clause (until BL-050):** During the period between BL-046 Slice 2 completion and BL-050 (Profile Generator Infrastructure) execution, the script generator is not implemented. The operator manually maintains both the script on the device AND the corresponding DB row as two parallel steps. The DB remains the single source of truth for **reads** (Router, M², UI, Worker-Governance read exclusively from `EC/registry.db`). Drift Script ↔ DB is operator responsibility, documented in `master.md`. The full KR-14 norm is satisfied upon BL-050 completion. |
+| **KR-14** | The database is the master for all persistent profile data, including execution configuration. The shell script on the device is a derived artifact, generated from the DB. Data flow is strictly unidirectional: Tooling → DB → Generator → Script. **Transitional clause (until BL-050):** During the period between BL-046 Slice 2 completion and BL-050 (Profile Generator Infrastructure) execution, the **script** generator is not implemented — the **spec generator** (`spec_generator.py`) remains active and continues to produce Spark-Agent spec YAMLs from DB rows. Three layers exist: (1) Spec YAML on Spark, generated from DB; (2) Shell script on device, manually maintained during the transitional period; (3) Registry DB row, single source of truth for reads. **Value-level overrides** from the UI (KV-cache, max-context, dtype) flow through the established pipeline UI → Spark-Agent Resolver → script argv — no script edit required. **Structural changes** to a profile (new overridable, new constraint, new argv slot, new default) require the operator to edit both the script and the DB row in parallel; the spec YAML is regenerated automatically. The DB remains the single source of truth for **reads** (Router, M², UI, Worker-Governance read exclusively from `EC/registry.db`). Drift Script ↔ DB is operator responsibility for structural changes only, documented in `master.md`. The full KR-14 norm is satisfied upon BL-050 completion. |
 | **KR-15** | Governance data (clients, approvals, active profile binding) and service-state data (profiles, runtime) are held in physically separated stores: `MK/governance.db` (MK-owned) and `EC/registry.db` (S0-owned). One tooling writes only one store. |
 | **KR-16** | Public system metadata (profile catalog, runtime status, Ollama models, health) is served directly by EC services and bypasses M². All operations on user workspace data, all commands, and all policy-relevant queries go through M². Discovery endpoints return curated DTOs, never raw store rows. |
 | **KR-17** | The UI (S3) is a normal EC service without privileged rights by virtue of being a frontend. Admin rights attach to the authenticated client, not the interface. Admin acts run through domain-specific local tooling (Governance Tooling or Registry Tooling), never via UI frontend or M². |
@@ -118,8 +118,9 @@ A Profile is an **atomic unit** of `(Model × Runtime × Device × Config-Varian
 A Profile exists primarily as a **row in `profiles`** (part of **EC/registry.db**, owned by S0 Service Registry). The row contains:
 
 - **Identity:** `profile_alias`, `model_handle`, `model_alias`, `device_id`, `runtime`
+- **Provider Binding:** `client_id` (FK → `clients.client_id` in MK/governance.db) — the LLM service-provider slot that hosts this profile. External slots typically bind one profile (their cloud API); internal slots bind N profiles (the LLMs the device serves). The operator slot `internal_0` cannot host profiles. Cross-DB FK is enforced by Registry Tooling at write time, not by SQL.
 - **Assessment Capabilities:** `worker_capable`, `fc_parser`, `context_allowed`, `quirks`
-- **Execution Config:** `container_image`, `port`, `cli_flags`, additional docker-run args
+- **Execution Config:** `container_image`, `port`, `cli_flags`, `launch_contract` (UI/Resolver/argv override contract)
 - **Execution Binding:** `start_script` (filename of the generated script)
 - **Warmup Config:** `warmup_prompt`, `warmup_max_tokens`, `warmup_timeout_sec`
 - **Provenance:** `created_via` ∈ {`assessment`, `admin_bootstrap`, `admin_hotfix`, `migration`}, `created_by`, `created_at`
@@ -130,7 +131,14 @@ The shell script on the device is a **derived artifact**, generated from the DB 
 
 *Fulfills: KR-12, KR-17*
 
-A logical consumer of the system.
+A Client is a slot identity in the system's request-flow graph. The name `client_id` is historical — the slot universe spans two distinct roles:
+
+| Role | Slots | Function |
+|---|---|---|
+| **Operator identity** | `internal_0` | Human via Workbench UI — the only true consumer in the system. Initiates requests, may invoke local tooling. |
+| **LLM service provider** | `external_1/2/3`, `internal_1/2/3` | Responds to requests routed by Gepetto. External slots represent cloud LLMs (Claude, ChatGPT, ...); internal slots represent local compute nodes (Spark, ProArt, ...) hosting profiles. |
+
+Providers do not act autonomously — they react to requests originating from the operator slot, optionally calling Gepetto services as support during a response. The naming `client_id` is preserved for code stability across BL-046; a future rename to `slot_id` is plausible but out of scope.
 
 A Client lives as a **row in `clients`** in **MK/governance.db** (Tier-1, MK-owned).
 
@@ -162,7 +170,7 @@ Slot `internal_0` is the designated admin identity, bound to the Workbench UI se
 
 Current slot occupancy: `external_1=Claude`, `external_2=ChatGPT`, `external_3=reserved` (future Gemini), `internal_0=Gepetto_UI`, `internal_1=reserved` (future ProArt node), `internal_2=Spark`, `internal_3=reserved`.
 
-**Profile binding (1:1).** Each client slot has at most one active profile at a time, represented by the `active_profile_id` column on the client row. Swapping which profile a slot uses is a single `UPDATE`. There is no separate ACL table. Rationale: the current system has no n:m requirement (internal slots host exactly one running profile; external slots, if bound, route through one nominated profile). The simpler model removes a table, FK maintenance, and an entire category of dangling-row failure modes.
+**Profile binding.** External provider slots bind 1:1 to a profile via `clients.active_profile_id` (their cloud API as a single profile). Internal provider slots host N profiles — the binding direction is reversed: profiles point to their hosting slot via `profiles.client_id` in EC/registry.db. The `active_profile_id` field is therefore meaningful for external slots and the operator slot's default routing; for internal provider slots it represents the currently active heavy-slot profile (runtime state) rather than ownership. The semantics of `active_profile_id` under the provider model is subject to refinement in a separate WP — BL-046 Slice 2 does not modify this field.
 
 **Three orthogonal dimensions.** The client schema separates three independent concerns that were conflated in the pre-BL-046 YAML model:
 
@@ -498,4 +506,4 @@ Validated against `Target_Architecture.md` v1.1, §16 Quality Gate.
 
 ---
 
-**Evolution:** v0.1 (initial draft) → v0.2 (DB-as-master) → v0.3 (two stores, TA compliance) → v0.4 (read/write split, UI role) → v0.4.1 (tooling split, curated DTOs) → v0.5 (key requirements consolidation, language hardening) → v0.6 (English, persistence gate, trimmed process ballast) → v0.7 (slot-based client identifiers, 1:1 profile binding via `active_profile_id`, HTTP-reader clause permits same-host in-process reads) → v0.7.1 (separate `policy_role` column for zone-policy classification, orthogonal to `client_type` — minor amendment) → v0.7.2 (KR-14 transitional clause for the period until BL-050; §11 slice sequence revised: Slice 3 vacated, generator infrastructure deferred to backlog item BL-050)
+**Evolution:** v0.1 (initial draft) → v0.2 (DB-as-master) → v0.3 (two stores, TA compliance) → v0.4 (read/write split, UI role) → v0.4.1 (tooling split, curated DTOs) → v0.5 (key requirements consolidation, language hardening) → v0.6 (English, persistence gate, trimmed process ballast) → v0.7 (slot-based client identifiers, 1:1 profile binding via `active_profile_id`, HTTP-reader clause permits same-host in-process reads) → v0.7.1 (separate `policy_role` column for zone-policy classification, orthogonal to `client_type` — minor amendment) → v0.7.2 (KR-14 transitional clause for the period until BL-050; §11 slice sequence revised: Slice 3 vacated, generator infrastructure deferred to backlog item BL-050) → v0.7.3 (KR-14 transitional clause refined: three-layer model spec/script/DB explicit; value-level overrides flow via UI → Resolver → argv without script edits; structural changes only require operator-side dual-edit during transition) → v0.7.4 (Profile.client_id provider binding added in §3.2; §3.3 client roles clarified — operator vs. LLM service provider; active_profile_id semantics flagged as subject to refinement under provider model)
