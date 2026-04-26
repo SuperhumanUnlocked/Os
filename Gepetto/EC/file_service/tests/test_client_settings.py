@@ -38,6 +38,8 @@ import pytest
 from pathlib import Path
 
 from Gepetto.EC.file_service.access_service import AccessService
+from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.tooling import GovernanceTooling
 
 
 # ============================================================================
@@ -54,7 +56,14 @@ def clean_env(monkeypatch):
 
 @pytest.fixture
 def ws(tmp_path):
-    """Create workspace with config for client settings tests."""
+    """Create workspace with config for client settings tests.
+    
+    BL-046 Slice 1 C-4d: clients.yaml replaced by ephemeral governance.db.
+    Legacy-ID -> slot mapping (canonical, see Tracker):
+      auto_client    -> internal_2 (local_remote, read+write auto)
+      confirm_client -> internal_3 (local_remote, read auto, write pending)
+      ext_client     -> external_1 (external, read auto, write pending)
+    """
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / "test.txt").write_text("hello\n")
@@ -80,47 +89,37 @@ def ws(tmp_path):
     }
     (config_dir / "service.yaml").write_text(yaml.dump(svc))
 
-    # clients.yaml — 3 clients with different confirmation profiles
-    clients = {
-        "clients": {
-            "auto_client": {
-                "type": "local_remote",
-                "limits": {"max_lines": 0, "max_bytes": 0, "allow_full_file": True},
-                "confirmation": {
-                    "read": "auto",
-                    "write": "auto",
-                    "append": "auto",
-                    "edit": "auto",
-                    "delete": "auto",
-                },
-            },
-            "confirm_client": {
-                "type": "local_remote",
-                "limits": {"max_lines": 0, "max_bytes": 0, "allow_full_file": True},
-                "confirmation": {
-                    "read": "auto",
-                    "write": "always",
-                    "append": "always",
-                    "edit": "always",
-                    "delete": "always",
-                },
-            },
-            "ext_client": {
-                "type": "external",
-                "limits": {"max_lines": 100, "max_bytes": 10000, "allow_full_file": False},
-                "confirmation": {
-                    "read": "auto",
-                    "write": "always",
-                    "append": "always",
-                    "edit": "always",
-                    "delete": "always",
-                },
-            },
-        }
-    }
-    (policies_dir / "clients.yaml").write_text(yaml.dump(clients))
+    # Build ephemeral governance.db with three slot activations.
+    # internal_3 used as second local_remote slot (no ProArt reservation;
+    # internal_1 stays NULL during BL-046 per Tracker).
+    governance_db = make_test_governance_db(
+        tmp_path,
+        activate=[
+            SlotActivation(
+                slot="internal_2",
+                display_name="auto_client",
+                policy_role="local_remote",
+                read_auto_approve=True,
+                write_auto_approve=True,
+            ),
+            SlotActivation(
+                slot="internal_3",
+                display_name="confirm_client",
+                policy_role="local_remote",
+                read_auto_approve=True,
+                write_auto_approve=False,
+            ),
+            SlotActivation(
+                slot="external_1",
+                display_name="ext_client",
+                policy_role="external",
+                read_auto_approve=True,
+                write_auto_approve=False,
+            ),
+        ],
+    )
 
-    # zones.yaml — allow all for local_remote, allow reads for external
+    # zones.yaml -- allow all for local_remote, allow reads for external
     zones = {
         "zones": [
             {
@@ -166,16 +165,29 @@ def ws(tmp_path):
         "config_dir": config_dir,
         "policies_dir": policies_dir,
         "db_file": workspace / "data" / "access.db",
+        "governance_db": governance_db,
     }
 
 
 @pytest.fixture
 def svc(ws):
-    """Create AccessService with test config."""
+    """Create AccessService with test config + governance.db."""
     return AccessService(
         config_dir=str(ws["config_dir"]),
         policies_dir=str(ws["policies_dir"]),
+        mk_db_path=ws["governance_db"],
     )
+
+
+@pytest.fixture
+def gov_tooling(ws):
+    """GovernanceTooling instance bound to the test governance.db.
+    
+    Used by tests that toggle approval flags at runtime (replaces the
+    legacy svc.update_client_settings() AccessService method removed in
+    BL-046 Slice 1 C-2).
+    """
+    return GovernanceTooling(ws["governance_db"])
 
 
 # ============================================================================
@@ -187,49 +199,49 @@ class TestCheckAccessStep4:
     """Verify check_access returns allow vs pending based on client settings."""
 
     def test_auto_approve_write(self, svc):
-        """auto_client with write_auto_approve=True → status allow."""
-        decision = svc.check_access("auto_client", "write", "test.txt")
+        """auto_client (internal_2) with write_auto_approve=True -> status allow."""
+        decision = svc.check_access("internal_2", "write", "test.txt")
         assert decision.status == "allow"
         assert decision.reason == "write_auto_approved"
 
     def test_pending_write(self, svc):
-        """confirm_client with write_auto_approve=False → pending_confirmation."""
-        decision = svc.check_access("confirm_client", "write", "test.txt")
+        """confirm_client (internal_3) with write_auto_approve=False -> pending_confirmation."""
+        decision = svc.check_access("internal_3", "write", "test.txt")
         assert decision.status == "pending_confirmation"
 
     def test_auto_approve_edit(self, svc):
-        decision = svc.check_access("auto_client", "edit", "test.txt")
+        decision = svc.check_access("internal_2", "edit", "test.txt")
         assert decision.status == "allow"
 
     def test_auto_approve_delete(self, svc):
-        decision = svc.check_access("auto_client", "delete", "test.txt")
+        decision = svc.check_access("internal_2", "delete", "test.txt")
         assert decision.status == "allow"
 
     def test_auto_approve_append(self, svc):
-        decision = svc.check_access("auto_client", "append", "test.txt")
+        decision = svc.check_access("internal_2", "append", "test.txt")
         assert decision.status == "allow"
 
     def test_pending_edit(self, svc):
-        decision = svc.check_access("confirm_client", "edit", "test.txt")
+        decision = svc.check_access("internal_3", "edit", "test.txt")
         assert decision.status == "pending_confirmation"
 
     def test_pending_delete(self, svc):
-        decision = svc.check_access("confirm_client", "delete", "test.txt")
+        decision = svc.check_access("internal_3", "delete", "test.txt")
         assert decision.status == "pending_confirmation"
 
     def test_read_still_allowed(self, svc):
         """Read operations still go through normal path (allow)."""
-        decision = svc.check_access("auto_client", "read_preview", "test.txt")
+        decision = svc.check_access("internal_2", "read_preview", "test.txt")
         assert decision.status == "allow"
 
-    def test_runtime_toggle(self, svc):
+    def test_runtime_toggle(self, svc, gov_tooling):
         """Toggling setting at runtime affects next check_access call."""
-        # Start: confirm_client write → pending
-        assert svc.check_access("confirm_client", "write", "test.txt").status == "pending_confirmation"
-        # Toggle to auto
-        svc.update_client_settings("confirm_client", write_auto_approve=True)
+        # Start: confirm_client (internal_3) write -> pending
+        assert svc.check_access("internal_3", "write", "test.txt").status == "pending_confirmation"
+        # Toggle to auto via GovernanceTooling
+        gov_tooling.set_approval("internal_3", write=True, actor="test")
         # Now: auto
-        assert svc.check_access("confirm_client", "write", "test.txt").status == "allow"
+        assert svc.check_access("internal_3", "write", "test.txt").status == "allow"
 
 
 # ============================================================================
@@ -241,21 +253,21 @@ class TestZoneDenyOverridesAuto:
     """INV-1: Zone denial is terminal, precedes approval policy."""
 
     def test_zone_deny_blocks_auto_approved_write(self, svc):
-        """Even with write_auto_approve=True, zone deny → denied."""
+        """Even with write_auto_approve=True, zone deny -> denied."""
         # subdir has zone deny for write
         (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
-        decision = svc.check_access("auto_client", "write", "subdir/blocked.txt")
+        decision = svc.check_access("internal_2", "write", "subdir/blocked.txt")
         assert decision.status == "denied"
         assert decision.reason == "policy_deny"
 
     def test_zone_deny_blocks_auto_approved_edit(self, svc):
         (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
-        decision = svc.check_access("auto_client", "edit", "subdir/blocked.txt")
+        decision = svc.check_access("internal_2", "edit", "subdir/blocked.txt")
         assert decision.status == "denied"
 
     def test_zone_deny_blocks_auto_approved_delete(self, svc):
         (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
-        decision = svc.check_access("auto_client", "delete", "subdir/blocked.txt")
+        decision = svc.check_access("internal_2", "delete", "subdir/blocked.txt")
         assert decision.status == "denied"
 
 
@@ -280,10 +292,36 @@ class TestDualPathWriteEndpoints:
 
         self._create_configs()
 
+        # BL-046 Slice 1 C-4d: clients.yaml replaced by ephemeral governance.db.
+        # Slot mapping: auto_client -> internal_2, confirm_client -> internal_3.
+        self.governance_db = make_test_governance_db(
+            self.workspace,
+            activate=[
+                SlotActivation(
+                    slot="internal_2",
+                    display_name="auto_client",
+                    policy_role="local_remote",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+                SlotActivation(
+                    slot="internal_3",
+                    display_name="confirm_client",
+                    policy_role="local_remote",
+                    read_auto_approve=True,
+                    write_auto_approve=False,
+                ),
+            ],
+        )
+
         from Gepetto.EC.file_service.adapters.http_adapter import create_app
         from fastapi.testclient import TestClient
 
-        self.app = create_app(self.config_dir, policies_dir=self.policies_dir)
+        self.app = create_app(
+            self.config_dir,
+            policies_dir=self.policies_dir,
+            mk_db_path=self.governance_db,
+        )
         self.client = TestClient(self.app)
 
     def teardown_method(self):
@@ -299,13 +337,13 @@ class TestDualPathWriteEndpoints:
                 "port": 8100,
                 "allowed_ips": ["127.0.0.1", "testclient"],
                 "ip_client_binding": {
-                    "127.0.0.1": ["auto_client", "confirm_client"],
-                    "testclient": ["auto_client", "confirm_client"],
+                    "127.0.0.1": ["internal_2", "internal_3"],
+                    "testclient": ["internal_2", "internal_3"],
                 },
                 "ops": {
                     "enabled": True,
-                    "visible_client_ids": ["auto_client", "confirm_client"],
-                    "approve_client_ids": ["auto_client"],
+                    "visible_client_ids": ["internal_2", "internal_3"],
+                    "approve_client_ids": ["internal_2"],
                 },
             },
             "sessions": {"timeout_minutes": 240},
@@ -317,27 +355,9 @@ class TestDualPathWriteEndpoints:
         }
         (self.config_dir / "service.yaml").write_text(yaml.dump(svc))
 
-        clients = {
-            "clients": {
-                "auto_client": {
-                    "type": "local_remote",
-                    "limits": {"max_lines": 0, "max_bytes": 0, "allow_full_file": True},
-                    "confirmation": {
-                        "read": "auto", "write": "auto", "append": "auto",
-                        "edit": "auto", "delete": "auto",
-                    },
-                },
-                "confirm_client": {
-                    "type": "local_remote",
-                    "limits": {"max_lines": 0, "max_bytes": 0, "allow_full_file": True},
-                    "confirmation": {
-                        "read": "auto", "write": "always", "append": "always",
-                        "edit": "always", "delete": "always",
-                    },
-                },
-            }
-        }
-        (self.policies_dir / "clients.yaml").write_text(yaml.dump(clients))
+        # BL-046 Slice 1 C-4d: clients.yaml no longer written here.
+        # Client data now seeded directly into ephemeral governance.db
+        # in setup_method() via make_test_governance_db.
 
         zones = {
             "zones": [
@@ -365,7 +385,7 @@ class TestDualPathWriteEndpoints:
         resp = self.client.post(
             "/access_write",
             json={"path": "new_file.txt", "content": "hello world"},
-            headers={"X-Access-Client-Id": "auto_client"},
+            headers={"X-Access-Client-Id": "internal_2"},
         )
         assert resp.status_code == 200
         assert resp.json()["status"] == "success"
@@ -375,7 +395,7 @@ class TestDualPathWriteEndpoints:
         resp = self.client.post(
             "/access_write",
             json={"path": "new_file.txt", "content": "hello"},
-            headers={"X-Access-Client-Id": "confirm_client"},
+            headers={"X-Access-Client-Id": "internal_3"},
         )
         assert resp.status_code == 202
         assert resp.json()["status"] == "pending_confirmation"
@@ -387,7 +407,7 @@ class TestDualPathWriteEndpoints:
         resp = self.client.post(
             "/access_append",
             json={"path": "test.txt", "content": "appended\n"},
-            headers={"X-Access-Client-Id": "auto_client"},
+            headers={"X-Access-Client-Id": "internal_2"},
         )
         assert resp.status_code == 200
         content = (self.workspace / "test.txt").read_text()
@@ -397,7 +417,7 @@ class TestDualPathWriteEndpoints:
         resp = self.client.post(
             "/access_append",
             json={"path": "test.txt", "content": "appended\n"},
-            headers={"X-Access-Client-Id": "confirm_client"},
+            headers={"X-Access-Client-Id": "internal_3"},
         )
         assert resp.status_code == 202
         assert resp.json()["status"] == "pending_confirmation"
@@ -411,7 +431,7 @@ class TestDualPathWriteEndpoints:
                 "path": "test.txt",
                 "edits": [{"old_text": "line two", "new_text": "line TWO"}],
             },
-            headers={"X-Access-Client-Id": "auto_client"},
+            headers={"X-Access-Client-Id": "internal_2"},
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -426,7 +446,7 @@ class TestDualPathWriteEndpoints:
                 "path": "test.txt",
                 "edits": [{"old_text": "line two", "new_text": "line TWO"}],
             },
-            headers={"X-Access-Client-Id": "confirm_client"},
+            headers={"X-Access-Client-Id": "internal_3"},
         )
         assert resp.status_code == 202
         data = resp.json()
@@ -444,7 +464,7 @@ class TestDualPathWriteEndpoints:
                 "edits": [{"old_text": "line two", "new_text": "REPLACED"}],
                 "dry_run": True,
             },
-            headers={"X-Access-Client-Id": "auto_client"},
+            headers={"X-Access-Client-Id": "internal_2"},
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -460,7 +480,7 @@ class TestDualPathWriteEndpoints:
                 "path": "test.txt",
                 "edits": [{"old_text": "nonexistent text", "new_text": "x"}],
             },
-            headers={"X-Access-Client-Id": "auto_client"},
+            headers={"X-Access-Client-Id": "internal_2"},
         )
         assert resp.status_code == 422
         assert resp.json()["error"] == "edit_validation_failed"
@@ -472,7 +492,7 @@ class TestDualPathWriteEndpoints:
                 "path": "ghost.txt",
                 "edits": [{"old_text": "x", "new_text": "y"}],
             },
-            headers={"X-Access-Client-Id": "auto_client"},
+            headers={"X-Access-Client-Id": "internal_2"},
         )
         # check_access returns denied for non-existent file
         assert resp.status_code in (400, 403)
@@ -485,7 +505,7 @@ class TestDualPathWriteEndpoints:
         resp = self.client.post(
             "/access_delete",
             json={"path": "to_delete.txt"},
-            headers={"X-Access-Client-Id": "auto_client"},
+            headers={"X-Access-Client-Id": "internal_2"},
         )
         assert resp.status_code == 200
         assert resp.json()["status"] == "success"
@@ -498,7 +518,7 @@ class TestDualPathWriteEndpoints:
         resp = self.client.post(
             "/access_delete",
             json={"path": "to_delete2.txt"},
-            headers={"X-Access-Client-Id": "confirm_client"},
+            headers={"X-Access-Client-Id": "internal_3"},
         )
         assert resp.status_code == 202
         assert resp.json()["status"] == "pending_confirmation"
@@ -510,7 +530,7 @@ class TestDualPathWriteEndpoints:
         resp = self.client.post(
             "/access_delete",
             json={"path": "ghost.txt"},
-            headers={"X-Access-Client-Id": "auto_client"},
+            headers={"X-Access-Client-Id": "internal_2"},
         )
         # check_access denies non-existent files before delete_file runs
         assert resp.status_code in (403, 404)
@@ -520,7 +540,7 @@ class TestDualPathWriteEndpoints:
         resp = self.client.post(
             "/access_delete",
             json={"path": "somedir"},
-            headers={"X-Access-Client-Id": "auto_client"},
+            headers={"X-Access-Client-Id": "internal_2"},
         )
         # check_access denies non-files; or delete_file raises IsADirectoryError
         assert resp.status_code in (400, 403)
@@ -535,72 +555,72 @@ class TestReadAutoApproveBypass:
     """Verify read_auto_approve bypasses session gate for external clients."""
 
     def test_external_read_auto_bypasses_session(self, svc):
-        """ext_client (external, read_auto_approve=True) reads without session."""
-        decision = svc.check_access("ext_client", "read_preview", "test.txt")
+        """ext_client (external_1, external, read_auto_approve=True) reads without session."""
+        decision = svc.check_access("external_1", "read_preview", "test.txt")
         assert decision.status == "allow"
 
     def test_external_list_auto_bypasses_session(self, svc):
-        """ext_client (external, read_auto_approve=True) lists without session."""
-        decision = svc.check_access("ext_client", "list", ".")
+        """ext_client (external_1) lists without session."""
+        decision = svc.check_access("external_1", "list", ".")
         assert decision.status == "allow"
 
     def test_external_tree_auto_bypasses_session(self, svc):
-        decision = svc.check_access("ext_client", "tree", ".")
+        decision = svc.check_access("external_1", "tree", ".")
         assert decision.status == "allow"
 
-    def test_external_read_no_auto_requires_session(self, svc):
-        """ext_client with read_auto_approve toggled off → session_required."""
-        svc.update_client_settings("ext_client", read_auto_approve=False)
-        decision = svc.check_access("ext_client", "read_preview", "test.txt")
+    def test_external_read_no_auto_requires_session(self, svc, gov_tooling):
+        """ext_client with read_auto_approve toggled off -> session_required."""
+        gov_tooling.set_approval("external_1", read=False, actor="test")
+        decision = svc.check_access("external_1", "read_preview", "test.txt")
         assert decision.status == "session_required"
 
-    def test_external_list_no_auto_requires_session(self, svc):
-        svc.update_client_settings("ext_client", read_auto_approve=False)
-        decision = svc.check_access("ext_client", "list", ".")
+    def test_external_list_no_auto_requires_session(self, svc, gov_tooling):
+        gov_tooling.set_approval("external_1", read=False, actor="test")
+        decision = svc.check_access("external_1", "list", ".")
         assert decision.status == "session_required"
 
     def test_local_read_auto_true_allows(self, svc):
-        """local_remote with read_auto_approve=True → reads allowed."""
-        decision = svc.check_access("auto_client", "read_preview", "test.txt")
+        """local_remote (internal_2) with read_auto_approve=True -> reads allowed."""
+        decision = svc.check_access("internal_2", "read_preview", "test.txt")
         assert decision.status == "allow"
 
-    def test_local_read_auto_false_denies(self, svc):
-        """local_remote with read_auto_approve=False → reads denied (INV-4)."""
-        svc.update_client_settings("auto_client", read_auto_approve=False)
-        decision = svc.check_access("auto_client", "read_preview", "test.txt")
+    def test_local_read_auto_false_denies(self, svc, gov_tooling):
+        """local_remote with read_auto_approve=False -> reads denied (INV-4)."""
+        gov_tooling.set_approval("internal_2", read=False, actor="test")
+        decision = svc.check_access("internal_2", "read_preview", "test.txt")
         assert decision.status == "denied"
         assert decision.reason == "read_not_auto_approved"
 
-    def test_local_list_auto_false_denies(self, svc):
-        """local_remote with read_auto=False → list denied."""
-        svc.update_client_settings("confirm_client", read_auto_approve=False)
-        decision = svc.check_access("confirm_client", "list", ".")
+    def test_local_list_auto_false_denies(self, svc, gov_tooling):
+        """local_remote with read_auto=False -> list denied."""
+        gov_tooling.set_approval("internal_3", read=False, actor="test")
+        decision = svc.check_access("internal_3", "list", ".")
         assert decision.status == "denied"
         assert decision.reason == "read_not_auto_approved"
 
-    def test_local_tree_auto_false_denies(self, svc):
-        svc.update_client_settings("auto_client", read_auto_approve=False)
-        decision = svc.check_access("auto_client", "tree", ".")
+    def test_local_tree_auto_false_denies(self, svc, gov_tooling):
+        gov_tooling.set_approval("internal_2", read=False, actor="test")
+        decision = svc.check_access("internal_2", "tree", ".")
         assert decision.status == "denied"
 
-    def test_local_write_unaffected_by_read_setting(self, svc):
+    def test_local_write_unaffected_by_read_setting(self, svc, gov_tooling):
         """Turning off read_auto does NOT affect write operations."""
-        svc.update_client_settings("auto_client", read_auto_approve=False)
-        decision = svc.check_access("auto_client", "write", "test.txt")
-        assert decision.status == "allow"  # write_auto is still True for auto_client
+        gov_tooling.set_approval("internal_2", read=False, actor="test")
+        decision = svc.check_access("internal_2", "write", "test.txt")
+        assert decision.status == "allow"  # write_auto is still True for internal_2
 
-    def test_runtime_toggle_read_auto_external(self, svc):
+    def test_runtime_toggle_read_auto_external(self, svc, gov_tooling):
         """Toggling read_auto_approve at runtime affects next read (external)."""
-        assert svc.check_access("ext_client", "read_preview", "test.txt").status == "allow"
-        svc.update_client_settings("ext_client", read_auto_approve=False)
-        assert svc.check_access("ext_client", "read_preview", "test.txt").status == "session_required"
-        svc.update_client_settings("ext_client", read_auto_approve=True)
-        assert svc.check_access("ext_client", "read_preview", "test.txt").status == "allow"
+        assert svc.check_access("external_1", "read_preview", "test.txt").status == "allow"
+        gov_tooling.set_approval("external_1", read=False, actor="test")
+        assert svc.check_access("external_1", "read_preview", "test.txt").status == "session_required"
+        gov_tooling.set_approval("external_1", read=True, actor="test")
+        assert svc.check_access("external_1", "read_preview", "test.txt").status == "allow"
 
-    def test_runtime_toggle_read_auto_local(self, svc):
+    def test_runtime_toggle_read_auto_local(self, svc, gov_tooling):
         """Toggling read_auto_approve at runtime affects next read (local)."""
-        assert svc.check_access("auto_client", "read_preview", "test.txt").status == "allow"
-        svc.update_client_settings("auto_client", read_auto_approve=False)
-        assert svc.check_access("auto_client", "read_preview", "test.txt").status == "denied"
-        svc.update_client_settings("auto_client", read_auto_approve=True)
-        assert svc.check_access("auto_client", "read_preview", "test.txt").status == "allow"
+        assert svc.check_access("internal_2", "read_preview", "test.txt").status == "allow"
+        gov_tooling.set_approval("internal_2", read=False, actor="test")
+        assert svc.check_access("internal_2", "read_preview", "test.txt").status == "denied"
+        gov_tooling.set_approval("internal_2", read=True, actor="test")
+        assert svc.check_access("internal_2", "read_preview", "test.txt").status == "allow"

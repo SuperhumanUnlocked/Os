@@ -107,7 +107,7 @@ WORKER_GOVERNANCE = {
 WORKER_POLICY = {
     "safety_limits": {"max_turns": 15, "max_single_tool_result_chars": 12000},
     "tool_permissions": {
-        "spark_llm": {
+        "internal_2": {
             "allowed_tools": ["access_list", "access_tree"],
             "denied_tools": ["access_write"],
         },

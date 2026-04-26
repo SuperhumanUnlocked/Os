@@ -678,11 +678,13 @@ http:
   ip_client_binding:
     "testclient":
       - "internal_0"
+      - "internal_2"
       - "external_1"
   ops:
     enabled: true
     visible_client_ids:
       - "internal_0"
+      - "internal_2"
       - "external_1"
     approve_client_ids:
       - "internal_0"
@@ -726,11 +728,12 @@ zones:
         """
         (policies_dir / "zones.yaml").write_text(zones_content)
         
-        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
-        # Legacy-ID → slot mapping for this fixture (post C-4a, slot IDs in bodies):
-        #   gepetto_ui     → internal_0 (admin, both auto)
-        #   claude_desktop → external_1 (external, no auto)
-        #   hidden_client  → external_2 (external, no auto)
+        # BL-046 Slice 1 C-4d: ephemeral governance.db.
+        # Slot mapping for this fixture:
+        #   internal_0 (admin, auto)    -- Ops caller (governance_authorized=1 by seed)
+        #   internal_2 (local_remote)   -- second pending source (write require_confirmation)
+        #   external_1 (external)       -- first pending source (write require_confirmation)
+        #   external_2 (external)       -- hidden client for visibility tests
         governance_db = make_test_governance_db(
             tmp_path,
             activate=[
@@ -740,17 +743,24 @@ zones:
                     write_auto_approve=True,
                 ),
                 SlotActivation(
+                    slot="internal_2",
+                    display_name="Spark",
+                    policy_role="local_remote",
+                    read_auto_approve=True,
+                    write_auto_approve=False,
+                ),
+                SlotActivation(
                     slot="external_1",
                     display_name="Claude",
                     policy_role="external",
-                    read_auto_approve=False,
+                    read_auto_approve=True,
                     write_auto_approve=False,
                 ),
                 SlotActivation(
                     slot="external_2",
                     display_name="Hidden",
                     policy_role="external",
-                    read_auto_approve=False,
+                    read_auto_approve=True,
                     write_auto_approve=False,
                 ),
             ],
@@ -768,7 +778,7 @@ zones:
         (tmp_path / "test2.txt").write_text("Existing content\n")
         
         # Create some pending requests
-        # Request 1: from external_1 (visible) — write
+        # Request 1: from external_1 (visible, external, write require_confirmation)
         response1 = client.post(
             "/access_write",
             headers={"X-Access-Client-Id": "external_1"},
@@ -777,10 +787,14 @@ zones:
         assert response1.status_code == 202
         request_id_1 = response1.json()["request_id"]
         
-        # Request 2: from internal_0 (visible) — append (file must exist)
+        # Request 2: from internal_2 (visible, local_remote, append require_confirmation).
+        # NOTE: internal_0 (admin) cannot be used as second source -- admin
+        # zone policy is 'allow', which would auto-execute the append (200)
+        # instead of yielding pending (202). Local_remote slot keeps the
+        # require_confirmation path active.
         response2 = client.post(
             "/access_append",
-            headers={"X-Access-Client-Id": "internal_0"},
+            headers={"X-Access-Client-Id": "internal_2"},
             json={"path": "test2.txt", "content": "Test content 2"}
         )
         assert response2.status_code == 202
@@ -1045,20 +1059,24 @@ zones:
         read: allow
         write: require_confirmation
         append: require_confirmation
+      external:
+        read: allow
+        write: require_confirmation
+        append: require_confirmation
       admin:
         read: allow
         write: allow
 """)
     
-    # clients.yaml
-    # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
-    # Legacy-ID → slot mapping for this fixture (T3.2 variant, post C-4a):
-    # Bodies/headers send slot IDs directly. claude_desktop is mapped to
-    # internal_2 here (NOT external_1) because the test exercises the
-    # local_remote pending-approval path, not external Desktop semantics.
-    #   gepetto_ui     → internal_0 (admin, both auto)
-    #   claude_desktop → internal_2 (local_remote, read auto, write pending)
-    #   hidden_client  → external_2 (needed by T5/T6: not_visible tests)
+    # BL-046 Slice 1 C-4d: ephemeral governance.db.
+    # Slot mapping for this fixture (Action endpoints):
+    #   internal_0 (admin, auto, governance_authorized=1 by seed)
+    #     -- Ops caller (approve/reject) and same-actor self-test source
+    #   internal_2 (local_remote, write pending, governance_authorized=1)
+    #     -- pending request source for both pending [write, append]
+    #     -- governance_authorized=1 enables Actor!=Actor self-tests
+    #        without colliding with admin's auto-approve zone policy.
+    #   external_2 (external) -- hidden client for visibility tests
     governance_db = make_test_governance_db(
         tmp_path,
         activate=[
@@ -1069,16 +1087,17 @@ zones:
             ),
             SlotActivation(
                 slot="internal_2",
-                display_name="Claude",
+                display_name="Spark",
                 policy_role="local_remote",
                 read_auto_approve=True,
                 write_auto_approve=False,
+                governance_authorized=True,
             ),
             SlotActivation(
                 slot="external_2",
                 display_name="Hidden",
                 policy_role="external",
-                read_auto_approve=False,
+                read_auto_approve=True,
                 write_auto_approve=False,
             ),
         ],
@@ -1099,7 +1118,7 @@ zones:
     # Create 2 pending requests
     request_ids = []
 
-    # Request 1: Write from internal_2 (local_remote, T3.2 variant)
+    # Request 1: Write from internal_2 (local_remote, write require_confirmation)
     response1 = client.post(
         "/access_write",
         headers={"X-Access-Client-Id": "internal_2"},
@@ -1145,20 +1164,22 @@ class TestOpsActionEndpoints:
         assert data["message"] == "Request approved and executed"
     
     def test_ops_approve_unauthorized_client(self, app_with_pending):
-        """Client not in approve_client_ids returns 403."""
+        """Client without governance_authorized returns 403 (Layer 3 authz, BL-046 C-3)."""
         app, client, request_ids = app_with_pending
         
-        # Try to approve with internal_2 (not in approve_client_ids)
+        # Mutate IP binding to allow external_2 (governance_authorized=0 by seed default)
+        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
+        
+        # Try to approve with external_2 (not governance_authorized)
         response = client.post(
             f"/ops/pending/{request_ids[0]}/approve",
-            headers={"X-Access-Client-Id": "internal_2"}
+            headers={"X-Access-Client-Id": "external_2"}
         )
         
         assert response.status_code == 403
         data = response.json()
         assert data["status"] == "denied"
-        assert data["error"] == "Forbidden"
-        assert "not authorized to approve" in data["reason"]
+        assert data["reason"] == "not_governance_authorized"
     
     def test_ops_approve_request_not_found(self, app_with_pending):
         """Approve non-existent request returns 404."""
@@ -1207,33 +1228,36 @@ class TestOpsActionEndpoints:
         assert data["error"] == "NotFound"
     
     def test_ops_approve_same_actor_denied(self, app_with_pending):
-        """Client cannot approve own request (Actor≠Actor invariant)."""
+        """Client cannot approve own request (Actor!=Actor invariant).
+        
+        Uses internal_2 (governance_authorized=True, local_remote) as both
+        request source and Ops caller. internal_0 (admin) cannot serve as
+        self-actor because admin zone policy 'allow' would auto-execute
+        the write (200) instead of yielding pending (202).
+        """
         app, client, request_ids = app_with_pending
         
-        # Add internal_0 to visible list (so request is visible)
-        app.state.config['http']['ops']['visible_client_ids'].append('internal_0')
-        
-        # Create request from internal_0
+        # Create request from internal_2 (already in visible_client_ids, governance_authorized)
         response_create = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "internal_0"},
+            headers={"X-Access-Client-Id": "internal_2"},
             json={"path": "self.txt", "content": "Self-created"}
         )
         assert response_create.status_code == 202
         self_request_id = response_create.json()["request_id"]
         
-        # Try to approve own request
+        # Try to approve own request as internal_2
         response = client.post(
             f"/ops/pending/{self_request_id}/approve",
-            headers={"X-Access-Client-Id": "internal_0"}
+            headers={"X-Access-Client-Id": "internal_2"}
         )
         
-        # MUST return 403 (Actor≠Actor)
+        # MUST return 403 (Actor!=Actor)
         assert response.status_code == 403
         data = response.json()
         assert data["status"] == "denied"
         assert data["error"] == "Forbidden"
-        assert "Actor≠Actor" in data["reason"]
+        assert "Actor\u2260Actor" in data["reason"]
     
     def test_ops_approve_writes_file(self, app_with_pending):
         """Approve actually executes the write operation."""
@@ -1282,20 +1306,22 @@ class TestOpsActionEndpoints:
         assert data["message"] == "Request rejected and removed"
     
     def test_ops_reject_unauthorized_client(self, app_with_pending):
-        """Client not in approve_client_ids returns 403."""
+        """Client without governance_authorized returns 403 (Layer 3 authz, BL-046 C-3)."""
         app, client, request_ids = app_with_pending
         
-        # Try to reject with internal_2 (not in approve_client_ids)
+        # Mutate IP binding to allow external_2 (governance_authorized=0 by seed default)
+        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
+        
+        # Try to reject with external_2 (not governance_authorized)
         response = client.post(
             f"/ops/pending/{request_ids[0]}/reject",
-            headers={"X-Access-Client-Id": "internal_2"}
+            headers={"X-Access-Client-Id": "external_2"}
         )
         
         assert response.status_code == 403
         data = response.json()
         assert data["status"] == "denied"
-        assert data["error"] == "Forbidden"
-        assert "not authorized to approve" in data["reason"]
+        assert data["reason"] == "not_governance_authorized"
     
     def test_ops_reject_request_not_found(self, app_with_pending):
         """Reject non-existent request returns 404."""
@@ -1344,33 +1370,35 @@ class TestOpsActionEndpoints:
         assert data["error"] == "NotFound"
     
     def test_ops_reject_same_actor_denied(self, app_with_pending):
-        """Client cannot reject own request (Actor≠Actor invariant)."""
+        """Client cannot reject own request (Actor!=Actor invariant).
+        
+        Uses internal_2 (governance_authorized=True, local_remote) as both
+        request source and Ops caller. See test_ops_approve_same_actor_denied
+        for rationale (admin's auto-approve zone policy precludes its use).
+        """
         app, client, request_ids = app_with_pending
         
-        # Add internal_0 to visible list
-        app.state.config['http']['ops']['visible_client_ids'].append('internal_0')
-        
-        # Create request from internal_0
+        # Create request from internal_2 (already in visible_client_ids, governance_authorized)
         response_create = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "internal_0"},
+            headers={"X-Access-Client-Id": "internal_2"},
             json={"path": "self.txt", "content": "Self-created"}
         )
         assert response_create.status_code == 202
         self_request_id = response_create.json()["request_id"]
         
-        # Try to reject own request
+        # Try to reject own request as internal_2
         response = client.post(
             f"/ops/pending/{self_request_id}/reject",
-            headers={"X-Access-Client-Id": "internal_0"}
+            headers={"X-Access-Client-Id": "internal_2"}
         )
         
-        # MUST return 403 (Actor≠Actor)
+        # MUST return 403 (Actor!=Actor)
         assert response.status_code == 403
         data = response.json()
         assert data["status"] == "denied"
         assert data["error"] == "Forbidden"
-        assert "Actor≠Actor" in data["reason"]
+        assert "Actor\u2260Actor" in data["reason"]
     
     def test_ops_reject_removes_request(self, app_with_pending):
         """Reject actually removes the pending request."""

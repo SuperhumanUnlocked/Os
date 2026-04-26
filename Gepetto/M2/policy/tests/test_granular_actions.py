@@ -42,6 +42,7 @@ import tempfile
 import os
 
 from Gepetto.EC.file_service.access_service import AccessService
+from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
 @pytest.fixture
@@ -83,15 +84,20 @@ logging:
   audit_log_path: data/access_log.jsonl
 """)
     
-    # clients.yaml (Phase 2.20: MK/policies/)
-    (policies_dir / "clients.yaml").write_text("""
-clients:
-  test_external:
-    type: external
-    limits:
-      max_lines: 100
-      max_bytes: 10000
-""")
+    # BL-046 Slice 1 C-4d: clients.yaml replaced by ephemeral governance.db.
+    # Legacy-ID test_external -> external_1 (kanonisch, external semantics).
+    governance_db = make_test_governance_db(
+        temp_workspace,
+        activate=[
+            SlotActivation(
+                slot="external_1",
+                display_name="test_external",
+                policy_role="external",
+                read_auto_approve=False,
+                write_auto_approve=False,
+            ),
+        ],
+    )
     
     # zones.yaml (Phase 2.20: MK/policies/)
     (policies_dir / "zones.yaml").write_text("""
@@ -106,7 +112,7 @@ zones:
         append: deny
 """)
     
-    service = AccessService(config_dir, policies_dir=policies_dir)
+    service = AccessService(config_dir, policies_dir=policies_dir, mk_db_path=governance_db)
     yield service
 
 
@@ -118,7 +124,7 @@ def test_list_missing_path_denied_no_session_request(access_service):
     
     # Call check_access with list on non-existent path
     decision = access_service.check_access(
-        client_id="test_external",
+        client_id="external_1",
         action="list",
         path="non_existent_dir"
     )
@@ -140,7 +146,7 @@ def test_list_on_file_denied(access_service):
     
     # Call check_access with list on a FILE
     decision = access_service.check_access(
-        client_id="test_external",
+        client_id="external_1",
         action="list",
         path="test_file.txt"
     )
@@ -162,7 +168,7 @@ def test_read_preview_missing_file_denied_no_session_request(access_service):
     
     # Call check_access with read_preview on non-existent file
     decision = access_service.check_access(
-        client_id="test_external",
+        client_id="external_1",
         action="read_preview",
         path="non_existent.txt"
     )
@@ -184,7 +190,7 @@ def test_read_preview_on_dir_denied(access_service):
     
     # Call check_access with read_preview on a DIRECTORY
     decision = access_service.check_access(
-        client_id="test_external",
+        client_id="external_1",
         action="read_preview",
         path="test_dir"
     )
@@ -206,7 +212,7 @@ def test_read_preview_no_session_creates_request(access_service):
     
     # Call check_access with read_preview on EXISTING file, NO session
     decision = access_service.check_access(
-        client_id="test_external",
+        client_id="external_1",
         action="read_preview",
         path="test_file.txt"
     )
@@ -226,35 +232,35 @@ def test_read_preview_with_session_allowed(access_service):
     # Workflow: Create session request -> Approve -> Session created
     # Step 1: Trigger session request creation
     decision_before = access_service.check_access(
-        client_id="test_external",
+        client_id="external_1",
         action="read_preview",
         path="test_file.txt"
     )
     assert decision_before.status == "session_required", "Should create session request"
     
     # Step 2: Approve the session request (simulates admin approval)
-    approved_request = access_service.session_request_store.approve("test_external")
+    approved_request = access_service.session_request_store.approve("external_1")
     assert approved_request is not None, "Session request should be approved"
     
     # Step 3: Create active session (simulates what admin CLI does)
     current_revision = access_service.session_store.get_current_root_revision()
-    session_id = access_service.session_manager.create_session("test_external", current_revision)
+    session_id = access_service.session_manager.create_session("external_1", current_revision)
     
     # Step 4: Set session to active (bypass pending state for test)
-    session = access_service.session_store.get("test_external")
+    session = access_service.session_store.get("external_1")
     assert session is not None, "Session should exist"
     
     # Mark as active by updating status in DB directly
     with access_service.session_store._connect() as conn:
         conn.execute(
             "UPDATE sessions SET status = 'active' WHERE client_id = ?",
-            ("test_external",)
+            ("external_1",)
         )
         conn.commit()
     
     # Step 5: Now check_access should allow
     decision = access_service.check_access(
-        client_id="test_external",
+        client_id="external_1",
         action="read_preview",
         path="test_file.txt"
     )
@@ -270,7 +276,7 @@ def test_append_requires_existing_file(access_service):
     
     # Call check_access with append on non-existent file
     decision = access_service.check_access(
-        client_id="test_external",
+        client_id="external_1",
         action="append",
         path="non_existent.txt"
     )
@@ -285,7 +291,7 @@ def test_unknown_action_denied(access_service):
     
     # Call check_access with unknown action
     decision = access_service.check_access(
-        client_id="test_external",
+        client_id="external_1",
         action="unknown_action",
         path="test_file.txt"
     )
@@ -300,7 +306,7 @@ def test_write_denied_zone_returns_denied(access_service):
     # zones.yaml has write: deny for external clients
     # Policy must be evaluated BEFORE pending_confirmation
     decision = access_service.check_access(
-        client_id="test_external",
+        client_id="external_1",
         action="write",
         path="test_file.txt"
     )
