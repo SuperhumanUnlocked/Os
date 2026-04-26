@@ -1,57 +1,56 @@
 # BL-046 Slice 1 — Progress Tracker
 
-**Last updated:** 2026-04-26 (D-2 PASS — Full-Stack Smoke grün; BL-049 als Slice-2-Carry-out gelockt)
-**Branch:** `feature/bl046-slice1-mk-governance` (post-D-2)
-**Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ | C-3 ✅ | C-4 ✅ | D-1 ✅ | **D-2 ✅** → **Next:** E-1 (Point of No Return)
-**Gepetto state:** **UP** seit D-2 PASS (2026-04-26).
-**Point of No Return:** E-1 (nächster Schritt).
-**Test-Baseline:** 1512 passed / 0 failed / 0 errors (unverändert post-D-2).
+**Last updated:** 2026-04-26 (E-1 committed — Point of No Return passed; YAML-Welt-Reste retired)
+**Branch:** `feature/bl046-slice1-mk-governance` (post-E-1)
+**Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ | C-3 ✅ | C-4 ✅ | D-1 ✅ | D-2 ✅ | **E-1 ✅** → **Next:** E-2 (Docs)
+**Gepetto state:** **UP** (post-E-1, MKStore alleinige SoT für Clients).
+**Point of No Return:** ✅ passed in E-1 commit `7bd9ed4`.
+**Test-Baseline:** 1512 passed / 0 failed / 0 errors (unverändert post-E-1).
 
 ---
 
 ## Bootstrap für einen neuen Chat
 
-**Dieser Chat hat D-2 PASS verifiziert. Ein neuer Chat resumiert mit E-1 (Point of No Return).**
+**Dieser Chat hat E-1 abgeschlossen. Ein neuer Chat resumiert mit E-2 (Docs).**
 
-1. `workspace/master.md` — §6 (aktueller Stand, post-D-2, v1.51.7)
+1. `workspace/master.md` — §6 (aktueller Stand, post-E-1, v1.51.8)
 2. `workspace/BL-046_Slice_1_Concept.md` — **v0.6.0** mit Post-A-8-Korrektur
 3. `workspace/BL-046_Charter.md` — **v0.7.1** (policy_role Amendment)
 4. `workspace/BacklogMaster.md` — BL-048 (Confirmation Flow Normalization) und **BL-049 (Normalize /ops/* authorization to MK governance)** sind beide als Slice-2-Carry-outs gelockt
-5. **Diese Datei** — Sub-Scope-Status + DR-4-Korrektur + DR-11 (BL-049 als Slice-2-Carry-out gelockt) + Sektion "Hintergrund — D-2 Smoke" + Sektion "Nächste Aktion — E-1"
+5. **Diese Datei** — Sub-Scope-Status + DR-4-Korrektur + DR-11 + "Hintergrund — E-1" + "Nächste Aktion — E-2"
 6. Git-Verifikation:
    ```powershell
    cd D:\Lab
    git log --oneline -5
-   # Erwartet: HEAD = <d2-doc-commit> docs(master): §6 to post-D-2 state, v1.51.7
-   #          davor <d2-tracker-commit> docs(BL-046): tracker post-D-2 + DR-4 correction + DR-11 + BL-049
+   # Erwartet: HEAD = <e1-doc-commit> docs(BL-046 E-1): tracker + master.md post-E-1
+   #          davor 7bd9ed4 feat(BL-046 E-1): drop clients.yaml + client_settings table
+   #          davor 96a6e2f docs(BL-046 D-2): E-1 path correction post-preflight + preflight scripts
+   #          davor 2f1e8f4 docs(BL-046 D-2): tracker post-D-2 PASS + DR-4 correction + DR-11 + BL-049
    #          davor <templates-commit> fix(BL-046 D-1): slot IDs in service.yaml templates + ops nesting fix
-   #          davor 1444325 test(BL-046 D-1): final legacy ID cleanup in service.yaml + 2 test WORKER_POLICY dicts
-   #          davor a25d2d0 docs(master): paragraph 6 to post-C-4d state, v1.51.5
    ```
 7. Live-State-Verifikation:
    ```powershell
    .\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence status
-   # Erwartet: governance | ok | current=2 | expected=2
+   # Erwartet: governance | ok | current=2 | expected=2 ; registry | ok | current=2 | expected=2
    ```
 8. Test-State-Verifikation:
     ```powershell
     .\Gepetto\venv\Scripts\python.exe -m pytest Gepetto/ --basetemp=C:\Temp\pytest-gepetto --tb=no -q
     # Erwartet: 1512 passed / 0 failed / 0 errors
     ```
-9. Resume bei E-1 — Point of No Return. `rm clients.yaml` + `DROP TABLE client_settings`. Nach E-1: nur Git-History für Recovery. Empfehlung vor E-1: Cross-Review von ChatGPT auf den Commit-Plan, weil "Point of No Return".
+9. Resume bei E-2 — Docs. Edits: `FACT_SHEET_S1_AccessService.md` (MKStore-backed, clients.yaml retired), evtl. `FACT_SHEET_M2.md`, `.gitignore`-Audit, BacklogMaster BL-048/BL-049 Detail-Cards verifizieren. Cleanup: Pre-flight + DROP-Scripts aus `workspace/` löschen (oder erst nach E-3). Danach E-3 (Merge nach master, Tag `v1.52.0`, Handoff für Slice 2).
 
 ### Was ein Replacement-Chat als erstes tun muss
 
-D-2 ist abgeschlossen, Full-Stack-Smoke grün (5/5 Cases PASS). Gepetto ist UP. BL-049 (Ops-Authz-Refactor) ist als Slice-2-Carry-out bestätigt (DR-11) — wird in Slice 1 nicht mehr angefasst.
+E-1 ist abgeschlossen. Point of No Return passed. `clients.yaml` weg, `client_settings`-Tabelle gedropt. MKStore in `MK/governance/data/governance.db` ist alleinige SoT für Clients. Live-Smoke 5/5 PASS verifiziert.
 
 Reihenfolge für den neuen Chat:
-1. Diese Datei lesen — insbesondere DR-4 (korrigiert), DR-11 (BL-049-Lock), "Hintergrund — D-2 Smoke", "Nächste Aktion — E-1"
+1. Diese Datei lesen — insbesondere "Hintergrund — E-1" und "Nächste Aktion — E-2"
 2. Bootstrap-Verifikation (Schritte 6–8 dieses Bootstraps)
-3. E-1-Plan formulieren: welche Files löschen, welche DB-Operations, welche Smoke-Cases nach E-1
-4. Cross-Review von ChatGPT auf E-1-Plan (Point-of-No-Return-Charakter)
-5. Mirko führt Löschungen aus, postet Outputs
-6. Post-E-1 Smoke (Cases 1–5 von D-2 wiederholen) → PASS → E-2 (Docs) → E-3 (Merge + Tag `v1.52.0`)
-7. FAIL nach E-1 → Recovery nur via Git-History (irreversibel)
+3. E-2-Plan formulieren: welche Doku-Files brauchen Update, in welcher Reihenfolge, in welchem Commit?
+4. Edits durchführen, ein Doku-Commit
+5. Pre-flight + DROP-Scripts cleanup-Entscheidung
+6. → E-3 (Merge + Tag `v1.52.0` + Handoff)
 
 ---
 
@@ -167,8 +166,8 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 
 | AP | Titel | Status | Was liefert es |
 |---|---|---|---|
-| E-1 | Physical delete | ⏳ | **Point of No Return** — `rm clients.yaml` + `DROP TABLE client_settings`. |
-| E-2 | Docs | ⏳ | FACT_SHEET + master.md §3/§4/§6 + .gitignore. |
+| **E-1** | Physical delete | ✅ | **Point of No Return passed** in commit `7bd9ed4`. `git rm Gepetto/MK/policies/clients.yaml` + `DROP TABLE client_settings` aus `access.db` (4 rows). Pre-flight grep bestätigte alle Refs als Comments/Migration-CLI. Post-DROP Test-Baseline 1512/0/0 unverändert. Live-Smoke 5/5 PASS. Backups in `Z_Archiv/BL-046_Slice_1_E1_backup/`. |
+| E-2 | Docs | ⏳ | FACT_SHEET_S1, master.md §3/§4 (in progress), .gitignore-Audit, BacklogMaster BL-048/BL-049 finalisieren. |
 | E-3 | Merge + tag + handoff | ⏳ | Tag `v1.52.0`, Handoff für Slice 2. |
 
 ---
@@ -182,8 +181,8 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 | C-2 ✅ | S1 liest MKStore. `clients.yaml` wird nicht mehr geladen. `client_settings`-DB-Seed-Logic entfernt, aber DB-Datei + Tabelle noch physisch da. | `git checkout master` — trivial. |
 | C-3 ✅ | `/ops/clients` HTTP-Endpoint funktioniert wieder (MKStore-backed). `governance_authorized`-Gate wirkt systemweit (alle 4 /ops/*-Router). M² hat zusätzliche Legacy-Authz-Schichten (siehe DR-4). | `git checkout master` — trivial. |
 | C-4 ✅ | Backend + Test Legacy-IDs weg. Tests grün. | `git checkout master` — trivial. |
-| **D-2 PASS ✅** | **Full-Stack-Smoke OK live verifiziert. Gepetto UP. YAML + `client_settings` existieren noch, ungenutzt.** | `git checkout master` noch möglich. |
-| E-1 executed | `clients.yaml` gelöscht, `DROP TABLE client_settings`. **Point of No Return.** | Nur Git-History. |
+| D-2 PASS ✅ | Full-Stack-Smoke OK live verifiziert. Gepetto UP. YAML + `client_settings` existieren noch, ungenutzt. | `git checkout master` noch möglich. |
+| **E-1 executed ✅** | **`clients.yaml` gelöscht (`git rm`), `client_settings`-Tabelle gedropt aus `access.db`. Point of No Return passed in commit `7bd9ed4`.** | Code-Rollback via `git checkout master` möglich. DB-Rollback braucht Backup aus E-1 Phase 2 (`access.db.pre-E1.*.bak` + `governance.db.pre-E1.*.bak` in `Z_Archiv/`). Praktisch reversibel solange Backup existiert. |
 | E-3 | Merge + Tag `v1.52.0`. Slice 1 geschlossen. | — |
 
 ---
@@ -199,49 +198,103 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 
 ---
 
-## Nächste Aktion — E-1 Point of No Return
+## Nächste Aktion — E-2 Docs
 
-**Status Stand 2026-04-26 post-D-2:** Full-Stack Smoke PASS. Gepetto UP. Bereit für E-1.
+**Status Stand 2026-04-26 post-E-1:** Point of No Return passed. MKStore alleinige Clients-SoT. Live-Smoke 5/5 PASS. Bereit für E-2.
 
-### E-1 Scope
+### E-2 Scope
 
-Irreversible Löschung der YAML-Welt-Reste:
-- `Gepetto/MK/policies/clients.yaml` → `git rm` (vom Repo) + Disk-Datei
-- `client_settings`-Tabelle aus `Gepetto/EC/file_service/data/access.db` → `DROP TABLE`
-  (NICHT aus `MK/governance/data/governance.db` — dort existiert die Tabelle nicht. Pre-flight 2026-04-26 hat bestätigt: MK-DB hat nur `_schema_version` + `clients`. `client_settings` lebt seit Pre-BL-046 in `access.db`, ungenutzt seit C-2.)
-- Optional: `client_profile_acl`-Tabelle prüfen, ob auch zu droppen — Pre-flight 2026-04-26 hat bestätigt: existiert weder in `governance.db` noch in `access.db`. **Kein DROP nötig**, war wahrscheinlich pre-A-8 schon migriert/entfernt.
+Dokumentations-Phase. Edits, die das post-E-1-System spiegeln und für E-3 (Merge + Tag) bereit machen.
 
-### E-1 Vor-Bedingungen
+| Item | Was zu tun |
+|---|---|
+| `master.md` §3 (Repo Map) | `clients.yaml` aus Liste entfernt ✅ (in dieser Doku-Runde mit-erledigt) |
+| `master.md` §6 (Current Ops) | E-1 als Last Completed, E-2 als Next ✅ (in dieser Doku-Runde) |
+| `master.md` Version | v1.51.7 → v1.51.8 ✅ |
+| `FACT_SHEET_S1_AccessService.md` | Update: "MKStore-backed; clients.yaml retired in BL-046 Slice 1 E-1 (2026-04-26)". Vermutlich auch Version-Bump und ggf. Hinweise auf entfernte Methoden. |
+| `FACT_SHEET_M2.md` | Prüfen, ob `clients.yaml`-Bezug existiert. Falls ja: aktualisieren. |
+| `.gitignore` | Audit: gibt es noch Einträge, die `clients.yaml` referenzieren? |
+| `BacklogMaster.md` BL-048 + BL-049 | Detail-Cards verifizieren — sollten beide bereits READY sein (im D-2-Doku-Commit so committed). Nur Sanity-Check. |
+| `workspace/E1_*.py` Forensics-Scripts | Cleanup-Entscheidung: jetzt löschen oder erst nach E-3? Header sagt "after E-3 merge". Empfehlung: behalten bis E-3, dann zusammen mit Branch-Merge löschen. |
 
-1. D-2 PASS verifiziert ✅ (5/5 Curl-Cases)
-2. Test-Baseline 1512/0/0 verifiziert ✅
-3. Cross-Review ChatGPT auf E-1-Commit-Plan empfohlen ("Point of No Return")
-4. Backup von `governance.db` vor `DROP TABLE` (Mirko-Hand)
+### E-2 Reihenfolge
 
-### E-1 Reihenfolge
+1. master.md + Tracker (dieser Commit) ✅
+2. Lese FACT_SHEET_S1_AccessService.md, FACT_SHEET_M2.md, `.gitignore` — identifiziere Edits
+3. Edits in einem zweiten Doku-Commit
+4. BacklogMaster Detail-Card-Sanity-Check (kein Edit erwartet, nur Verifikation)
+5. Test-Baseline-Verifikation 1512/0/0 (bei reinen Doku-Commits nicht nötig, aber harmlos)
+6. → E-3 (Merge + Tag + Handoff)
 
-1. Cross-Review-Iteration
-2. Mirko: Backup beider DBs (`governance.db` + `access.db`) nach `Z_Archiv/BL-046_Slice_1_E1_backup/` (`Z_Archiv` ist gitignored)
-3. Mirko: Pre-flight grep gegen `clients.yaml`-Loads und `client_settings`-Code-Refs (sollten leer sein — D-2 PASS hat das implizit verifiziert)
-4. Mirko: `DROP TABLE client_settings` aus `access.db` (NICHT `governance.db` — Tabelle lebt nicht dort)
-5. Mirko: `git rm Gepetto/MK/policies/clients.yaml`
-6. Mirko: Smoke-Re-Run (Cases 1–5 von D-2 wiederholen) → PASS muss halten
-7. Mirko: Test-Suite re-run → 1512/0/0 muss halten
-8. Commit: `feat(BL-046 E-1): drop clients.yaml + client_settings table (point of no return)`
-9. → E-2 (Docs)
-
-### E-1 Risiken
+### E-2 Risiken
 
 | Risiko | Mitigation |
 |---|---|
-| `client_settings` Drop bricht Test-Suite | Test-Run vor + nach DROP, falls FAIL: Recovery via Backup |
-| `clients.yaml` wird noch gelesen (versteckter Pfad) | grep-Gate vor E-1 wiederholen, alle Pfade abklappen |
-| BL-049-Carry-out (`approve_client_ids`/`visible_client_ids`) bleibt aktiv — Gepetto kann ohne diese Felder im YAML laufen? | E-1 berührt diese Felder NICHT (sind in `service.yaml`, nicht `clients.yaml`). Kein Konflikt. |
+| FACT_SHEET hat versteckte Code-Examples mit Legacy-IDs | Beim Lesen prüfen; falls vorhanden: korrigieren |
+| `.gitignore` ist gitignored — ein Eintrag macht eine Datei unsichtbar für Git, nicht löschbar | Audit ist nur Verifikation, kein Edit nötig falls clean |
+| BacklogMaster BL-048/BL-049 Detail-Cards driften gegen Realität | Sanity-Check — Ist-Stand vs. Card. Bei Drift: kleiner Fix. |
 
-### Was nach E-1 ansteht
+### Was nach E-2 ansteht
 
-- E-2: master.md §3/§4/§6 + FACT_SHEET + .gitignore + BacklogMaster (BL-048, BL-049 finalisieren)
-- E-3: Merge nach master, Tag `v1.52.0`, Handoff-Memo für Slice 2
+- E-3: Merge nach `master`, Tag `v1.52.0`, Handoff-Memo für Slice 2 (BL-046 Slice 2 = EC Registry schema consolidation)
+- Optional: Pre-flight + DROP-Scripts in `workspace/` löschen post-E-3
+- Optional: Backups in `Z_Archiv/BL-046_Slice_1_E1_backup/` behalten oder löschen — Empfehlung: behalten für 30+ Tage als Sicherheits-Reserve
+
+---
+
+## Hintergrund — E-1 Point of No Return (abgeschlossen, 2026-04-26)
+
+**Status:** YAML-Welt-Reste retired. MKStore alleinige Clients-SoT. Live-Smoke 5/5 PASS. Commit `7bd9ed4`.
+
+### E-1 Pre-flight-Befunde
+
+Vor dem destruktiven Schritt wurden zwei DBs identifiziert (initialer Tracker-Plan war auf einer DB, Realität hatte Tabelle in einer anderen):
+
+| DB | Tabellen | E-1-Aktion |
+|---|---|---|
+| `Gepetto/MK/governance/data/governance.db` | `_schema_version` (2), `clients` (7) | Kein DROP — die DB ist post-A-8 sauber. Nur Backup als Sicherheit. |
+| `Gepetto/EC/file_service/data/access.db` | `client_settings` (4 rows), `executed_requests`, `session_requests`, `sessions`, `workspace_config` | **`DROP TABLE client_settings`** — die Tabelle war seit C-2 ungenutzt. 4 Rows mit Legacy-IDs (claude_desktop, chatgpt_desktop, spark_llm, gepetto_ui), Stand 2026-04-08. |
+| `Gepetto/EC/registry/data/registry.db` | (S0 Service Registry) | Nicht berührt — BL-046-orthogonal. |
+
+### E-1 Pre-flight Code-References
+
+Rekursiver grep gegen `Gepetto/**/*.py` (excl. `venv`, `__pycache__`, `tests`, `conftest`) auf `clients\.yaml` und `client_settings\b`. Hits klassifiziert:
+
+| File | Hits | Kategorie |
+|---|---|---|
+| `EC/file_service/access_service.py` | 10 | Comments + Docstrings ("no longer loaded", "removed in C-2", "until E-1 drops it") |
+| `EC/file_service/file_ops.py` | 1 | Docstring für `ClientLimits`-Dataclass-Herkunft |
+| `EC/file_service/adapters/http_endpoints_ops_clients.py` | 11 | Funktionsname `get_client_settings`/`update_client_settings` + audit_log-action-Strings |
+| `MK/governance/cli.py` | 11 | `migrate-from-yaml` CLI (one-shot, in B-1c gelaufen) |
+| `MK/governance/tooling.py` | 14 | `migrate_from_yaml`-Funktionen (gleiche Kategorie wie cli.py) |
+
+**Befund:** Kein einziger Hit war aktiver lesender/schreibender Code-Pfad. Alles Whitelist (Comments, Docstrings, Funktionsnamen, Migration-CLI). Pre-flight clean.
+
+### E-1 Aktionen
+
+| Phase | Aktion | Outcome |
+|---|---|---|
+| 1 | Pre-flight greps | Clean (siehe oben) |
+| 2 | Backups in `Z_Archiv/BL-046_Slice_1_E1_backup/` | `governance.db.pre-E1.<ts>.bak` + `access.db.pre-E1.<ts>.bak` erstellt |
+| 3 | `DROP TABLE client_settings` aus `access.db` | 4 rows deleted; before/after-Verifikation (5→4 Tabellen) erfolgreich |
+| 4 | `git rm Gepetto/MK/policies/clients.yaml` | 1 deletion staged |
+| 5a | Test-Suite re-run | 1512/0/0 unverändert |
+| 5b | Live-Smoke (5 Cases analog D-2) | 5/5 PASS — Read internal_0 →200, Read internal_2 →200, Write internal_2 →202+req_id, Approve →200 executed, Re-Read →200+Content |
+| 6 | Commit `7bd9ed4` + push | Erfolgreich |
+
+### E-1 Befunde
+
+1. **Tracker-DB-Pfad-Korrektur war notwendig.** Initialer E-1-Plan referenzierte `governance.db` als DROP-Ziel. Pre-flight zeigte: `client_settings` lebt in `access.db`. Lektion 34.
+2. **`migrate-from-yaml` wird zu inert post-E-1.** Die Funktionen in `MK/governance/cli.py` + `tooling.py` sind weiterhin im Code, aber ohne `clients.yaml` und ohne `client_settings` als Inputs können sie nicht mehr ausgeführt werden. Cleanup-Frage für E-2 oder Slice 2.
+3. **Backup-Strategie hat sich gelohnt.** Z_Archiv-Pfad gewahrt Reproduzierbarkeit, falls Bug entdeckt wird.
+4. **Post-DROP Test-Suite blieb stabil.** Hat den C-2/C-3/C-4-Refactor bit-genau verifiziert: kein Test-Pfad las wirklich aus `client_settings`. Lektion 35.
+5. **Live-Smoke-Re-Run war wertvoll.** Test-Suite ist statisch; Smoke verifiziert dynamisch dass kein lazy-loaded Code-Pfad auf entfernte Strukturen stößt. Lektion 36.
+
+### E-1 Verdikt
+
+**PASS.** Phase E-1 abgeschlossen. Slice 1 ist kurz vor Schluss — nur noch E-2 (Docs) + E-3 (Merge + Tag).
+
+---
 
 ---
 
@@ -910,6 +963,16 @@ http:
 15. **Drift-Vorhersage als Korridor-Disziplin funktioniert.** Vor dem Test-Run vorhergesagt: 1437 passed / 75 failed / 16 errors. Tatsächlich: 1438 / 75 / 16. Die +1 Differenz war ein zusätzlich seit C-2 grüner Test, den die Q3-B-Tests nicht erklären. Lesson: prediction-vs-actual als Routine — wenn die Differenz klein ist, ist der Code-Pfad sauber; wenn sie groß ist, gibt es einen unerwarteten Effekt zu erklären.
 
 16. **Test-Helper-Erweiterungen sollten im Produktions-Package landen, nicht in conftest.** `SlotActivation.governance_authorized` wurde direkt im `Gepetto.MK.governance.testing`-Modul ergänzt, nicht in einer test-lokalen Spezialisierung. Pattern aus C-2 Lektion 8 bestätigt sich für jeden weiteren AP, der Test-Daten-Achsen braucht.
+
+### Aus E-1 (NEU)
+
+34. **Tracker-Aussagen über DB-Strukturen müssen mit Pre-flight verifiziert werden.** Initialer E-1-Plan im Tracker referenzierte `Gepetto/EC/file_service/data/governance.db` als DROP-Ziel für `client_settings`. Pre-flight (2026-04-26) zeigte: dieser Pfad existiert nicht; die Tabelle lebt in `access.db`, und die governance.db ist in `MK/governance/data/`. Tracker wurde post-Pre-flight korrigiert. **Lesson:** Bei destruktiven AP-Plänen mit DB-Operations gehört eine Pre-flight-Inspektion der DB-Struktur (Tabellen-Listing, Row-Counts) **vor** den Plan, nicht erst zur Ausführung. Das Pattern ist analog zu "Dead Config"-Claims (Lektion 33): Annahmen über Code-/DB-Status müssen mit dem tatsächlichen Stand abgeglichen werden.
+
+35. **Test-Suite-Stabilität nach destruktiver DB-Operation ist Bit-genaue Validierung der Refactor-Vollständigkeit.** Post-DROP `client_settings` blieb 1512/0/0 unverändert. Das ist mehr als "Tests sind grün" — es ist eine bit-genaue Bestätigung, dass C-2/C-3/C-4 wirklich alle Tabellen-Reads/Writes entfernt haben. Wenn auch nur ein Test versteckt aus `client_settings` gelesen hätte, hätte er gefailt. **Lesson:** Destruktive Aktionen sind selbst Test-Fälle. Die Stille der Test-Suite ist ein positives Signal, das wertvoller ist als jeder explizite Refactor-Coverage-Test.
+
+36. **Live-Smoke-Re-Run nach destruktiver Aktion ist nicht optional, sondern Pflicht-Komplement zur Test-Suite.** Test-Suite läuft mit Test-Fixtures und Test-DBs; sie deckt nicht alle lazy-loaded Code-Pfade des Live-Systems ab. Beispiel: Wenn ein Module-Level-Import aus `clients.yaml` gäbe (was es post-C-2 nicht mehr gibt), würde die Test-Suite es nicht sehen, aber der Live-Smoke beim Bring-up. **Lesson:** Smoke-Re-Run nach DROP/RM ist die einzige Verifikation, dass Initialisierungs-Pfade nicht stößen. Für künftige destruktive APs (Slice 2 BL-049 z.B.) als Pflicht-Schritt eintragen, nicht als Optional.
+
+---
 
 ### Aus D-2 (NEU)
 
