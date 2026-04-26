@@ -43,19 +43,24 @@ http:
     # - "192.168.x.x"    # ← Add your network IPs here
   
   # IP → Client-ID Binding (Layer 2 Security)
-  # Maps IP addresses to allowed client_ids
+  # Maps IP addresses to allowed client_ids (BL-046 Slice 1: slot IDs)
   # Request with client_id not in this mapping → denied
   # CRITICAL: access_admin client has been removed — admin ops only via UI
+  # Slot mapping (BL-046):
+  #   internal_0 = Gepetto_UI (admin)
+  #   internal_2 = Spark (local_remote)
+  #   external_1 = Claude (external)
+  #   external_2 = ChatGPT (external)
   ip_client_binding:
     "127.0.0.1":
-      - "spark_llm"        # For local testing
-      - "gepetto_ui"       # For UI approvals
+      - "internal_2"       # Spark — local testing
+      - "internal_0"       # Gepetto_UI — UI approvals
     "::1":
-      - "gepetto_ui"       # UI via Caddy proxy
-      - "claude_desktop"   # MCP via Caddy (if needed)
-      - "chatgpt_desktop"  # MCP via Caddy (if needed)
+      - "internal_0"       # Gepetto_UI via Caddy proxy
+      - "external_1"       # Claude via Caddy (if MCP enabled)
+      - "external_2"       # ChatGPT via Caddy (if MCP enabled)
     # "192.168.x.x":       # ← Add your Spark IP binding here
-    #   - "spark_llm"
+    #   - "internal_2"
   
   # Operations Endpoints (Phase 2.6 - WP-C1)
   # Management API for pending requests and audit logs
@@ -63,19 +68,23 @@ http:
   ops:
     enabled: true  # Enabled for UI Ops panel
     
-    # Clients whose pending requests are visible in /ops/pending
-    # UI will only see requests from these clients
-    # Server-side filtering (never client-side)
+    # BL-046 Slice 1 status (2026-04-26):
+    #   - In /ops/clients (S1): Dead Config since C-3 — authz now via
+    #     MKStore.governance_authorized in extract_and_validate_ops_client.
+    #   - In /ops/pending, /ops/workspace, /ops/sessions (M²): STILL LIVE
+    #     as fine-grained authz layer. Removed in Slice 2 (BL-049).
+    # visible_client_ids: server-side filter for /ops/pending list +
+    #   visibility check before approve/reject (404 no-leak if not visible).
     visible_client_ids:
-      - "claude_desktop"   # MCP requests from Claude
-      - "chatgpt_desktop"  # MCP requests from ChatGPT
-      - "spark_llm"        # Worker poll for pending writes (WP 3.3b)
+      - "external_1"       # Claude
+      - "external_2"       # ChatGPT
+      - "internal_2"       # Spark — pending writes (WP 3.3b)
     
-    # Clients allowed to approve/reject pending requests
-    # Governance Invariant: Approving Actor ≠ Requesting Actor
-    # Only these clients can finalize write operations
+    # approve_client_ids: clients allowed to call /ops/workspace/set,
+    #   /ops/sessions/revoke, /ops/sessions/requests/{approve,deny}.
+    #   Independent of governance_authorized and Actor≠Actor invariant.
     approve_client_ids:
-      - "gepetto_ui"       # Only UI can approve (for now)
+      - "internal_0"       # Gepetto_UI
 
 mcp:
   # MCP interface for Claude/ChatGPT (Phase 2.4 - ACCESS-2)

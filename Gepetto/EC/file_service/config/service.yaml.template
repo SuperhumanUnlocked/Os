@@ -41,25 +41,34 @@ http:
     # Add Spark IP here if needed, e.g.:
     # - 192.168.50.197
   ip_client_binding:
+    # BL-046 Slice 1: slot IDs (internal_0 = Gepetto_UI/admin,
+    # internal_2 = Spark, external_1 = Claude, external_2 = ChatGPT)
     "127.0.0.1":
-      - spark_llm
-      - gepetto_ui
+      - internal_2
+      - internal_0
     "::1":
-      - gepetto_ui
-      - claude_desktop
-      - chatgpt_desktop
+      - internal_0
+      - external_1
+      - external_2
     # Add Spark IP binding here if needed, e.g.:
     # "192.168.50.197":
-    #   - spark_llm
+    #   - internal_2
 
-ops:
-  enabled: true
-  visible_client_ids:
-    - claude_desktop
-    - chatgpt_desktop
-    - spark_llm
-  approve_client_ids:
-    - gepetto_ui
+  ops:
+    enabled: true
+    # BL-046 Slice 1 status (2026-04-26):
+    #   - approve_client_ids and visible_client_ids are Dead Config in /ops/clients
+    #     (S1) since C-3 — authz lives in MKStore.governance_authorized.
+    #   - In /ops/pending, /ops/workspace, /ops/sessions (M²) they are STILL LIVE:
+    #     visible_client_ids = server-side filter for pending list
+    #     approve_client_ids = fine-grained authz for workspace/sessions writes
+    #   - Slated for full removal in Slice 2 (see BacklogMaster BL-049).
+    visible_client_ids:
+      - external_1
+      - external_2
+      - internal_2
+    approve_client_ids:
+      - internal_0
 
 mcp:
   enabled: false
