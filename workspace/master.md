@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.51.5
+**Version:** v1.51.6
 **Date:** 2026-04-26
 **Maintainer:** Mirko Kubin
 
@@ -340,11 +340,11 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-046 Slice 1 C-4d committed 2026-04-26 (Phase C komplett). 4 Test-Files: `test_client_settings.py` (Fixtures auf `make_test_governance_db` mit `internal_2`/`internal_3`/`external_1`, Runtime-Toggles via `GovernanceTooling.set_approval`), `test_granular_actions.py` (`test_external` → `external_1`), `test_http_adapter.py` (Klassen-`app_with_pending` zweite Pending-Source `internal_0`→`internal_2` + Modul-Fixture mit `external` zone-policy + `internal_2.governance_authorized=True` für Self-Actor-Tests; 6 Action-Asserts auf C-3-Format), `test_execution_router::WORKER_POLICY` (DR-9 C-4a-Tail: `spark_llm`→`internal_2`). Drift exakt vorhergesagt: 1466/42/4 → 1512/0/0 (+46/-42/-4 Punkt-Treffer). Single thematischer Commit mit Tracker-Update (Lektion 24 "Edit-First", DR-9, Lektionen 25-26).
+**Last Completed:** BL-046 Slice 1 D-1 committed 2026-04-26 (Phase D-1 done, ready for D-2 GATE). Grep-Gate auf alle 7 kanonischen Legacy-IDs gegen `Gepetto/`-Code. 3 Code-Sites gefixt: `service.yaml` (`ip_client_binding` + `visible_client_ids` + `approve_client_ids` auf Slot-IDs; plus `chatgpt_desktop`→`external_2` als 8. Legacy-ID entdeckt), `test_ap10_m2_routing.py::WORKER_POLICY` (`spark_llm`→`internal_2`), `test_e2e.py::WORKER_POLICY_INTEG` (dito). ~250 Whitelist-Hits korrekt klassifiziert. DR-2 `require_confirmation`-Mapping geprüft: bit-kompatibel zu pre-C-1; BL-048 als Slice-2-Carry-out gelockt (DR-10). Test-Baseline 1512/0/0 unverändert. Lektionen 27–29 (Verifikations-Schritt-Charakter, Pseudo-Identitäten, 8. Legacy-ID `chatgpt_desktop`).
 
-**Next:** BL-046 Slice 1 Phase D — **D-1** (Test cleanup + grep-gate). Alle 7 kanonischen Legacy-IDs (`claude_desktop`, `local_client`, `gepetto_ui`, `spark_llm`, `admin`, `test_client`, `hidden_client`) müssen in aktivem Code auf 0 sein. Whitelist: `workspace/`-Tracker, Concept-Mappings, Memo-Verweise (DR-8). `require_confirmation`-Retour aus C-1 DR-2 prüfen. **Gepetto remains DOWN until D-2 GATE passes.**
+**Next:** BL-046 Slice 1 Phase D — **D-2** (Full-Stack Smoke GATE). **Erstes Mal seit C-1, dass Gepetto wieder UP geht.** `Start_Gepetto_Workbench.ps1` hochfahren, Health-Endpoints + Smoke-Cases (Read internal_0/internal_2, Write internal_2 → pending, Approve via internal_0). PASS → Phase E (Cleanup, **Point of No Return** bei E-1). FAIL → debug oder `git checkout master`.
 
-**Active WP:** BL-046 Slice 1 — MK Governance DB + Client Migration. Concept: `workspace/BL-046_Slice_1_Concept.md` (v0.6.0). Charter: `workspace/BL-046_Charter.md` (v0.7.1). Tracker: `workspace/BL-046_Slice_1_Tracker.md` (post-C-4d, authoritative for current AP state, DR-6/7/8/9, Lektionen 21-26).
+**Active WP:** BL-046 Slice 1 — MK Governance DB + Client Migration. Concept: `workspace/BL-046_Slice_1_Concept.md` (v0.6.0). Charter: `workspace/BL-046_Charter.md` (v0.7.1). Tracker: `workspace/BL-046_Slice_1_Tracker.md` (post-D-1, authoritative for current AP state, DR-6/7/8/9/10, Lektionen 21-29).
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
@@ -354,9 +354,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-046 Slice 1 C-4d | 2026-04-26 | 4 Test-Files Fixture-Umbau auf `make_test_governance_db` (`test_client_settings`, `test_granular_actions`, `test_http_adapter`) + DR-9 C-4a-Tail in `test_execution_router`. Drift exakt vorhergesagt 1466/42/4 → 1512/0/0 (+46/-42/-4 Punkt-Treffer). Phase C komplett grün. Lektion 24 "Edit-First" + Lektionen 25-26 zu Phantom-Risiko und Test-Logik-Defekten. |
+| BL-046 Slice 1 D-1 | 2026-04-26 | Grep-Gate clean nach 3 Code-Edits: `service.yaml` (4 IDs in `ip_client_binding`, plus 8. Legacy-ID `chatgpt_desktop`→`external_2` entdeckt), 2 Test-WORKER_POLICY-Dicts. ~250 Whitelist-Hits korrekt klassifiziert. DR-2/BL-048 als Slice-2-Carry-out gelockt (DR-10). Test-Baseline 1512/0/0 unverändert. Lektionen 27–29. |
+| BL-046 Slice 1 C-4d | 2026-04-26 | 4 Test-Files Fixture-Umbau auf `make_test_governance_db` (`test_client_settings`, `test_granular_actions`, `test_http_adapter`) + DR-9 C-4a-Tail in `test_execution_router`. Drift exakt vorhergesagt 1466/42/4 → 1512/0/0 (+46/-42/-4 Punkt-Treffer). Phase C komplett grün. Lektion 24 "Edit-First" + Lektionen 25-26. |
 | BL-046 Slice 1 C-4a | 2026-04-26 | Slot-ID-Substitution in 8 Test-Files + 7 Backend-Sites + Doku (Commit `abedf13`, 17 files). DR-7 follow-through für `TestMCPWriteAutoApprove`. Drift positive durch Koppel-Block-Effekt: 1438→1466 passed, 16→4 errors. Präemptive C-4d-Reduktion. 3 neue Lektionen (21-23), DR-8 dokumentiert tatsächlichen Backend-Site-Count. |
-| BL-046 Slice 1 C-4b | 2026-04-24 | 4 obsolete Test-Klassen aus `test_client_settings.py` ersatzlos gestrichen (Commit `3d7c513`). DR-7 verschiebt 2 Klassen in andere Sub-Scopes. ChatGPT-Cross-Review approved + Bedingung verifiziert. Drift exakt vorhergesagt: 71→58 failed (-13). 4 neue Lektionen (17-20) im Tracker. |
 
 ### Blockers
 

@@ -93,7 +93,7 @@ WORKER_GOV = {
 
 WORKER_POLICY = {
     "safety_limits": {"max_turns": 15, "max_single_tool_result_chars": 12000},
-    "tool_permissions": {"spark_llm": {"allowed_tools": ["access_list"]}},
+    "tool_permissions": {"internal_2": {"allowed_tools": ["access_list"]}},
 }
 
 

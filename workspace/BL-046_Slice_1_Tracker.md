@@ -1,58 +1,55 @@
 # BL-046 Slice 1 — Progress Tracker
 
-**Last updated:** 2026-04-26 (C-4d abgeschlossen — Phase C komplett; Drift exakt vorhergesagt; Lektion 24 "Edit-First" gelernt)
-**Branch:** `feature/bl046-slice1-mk-governance` (post-C-4d)
-**Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ | C-3 ✅ | **C-4 ✅ (a/b/c/d alle done)** → **Next:** D-1 (Test cleanup + grep-gate)
-**Gepetto state:** **DOWN** ab C-1-Commit `d89874e`. Bleibt DOWN bis D-2 GATE PASS.
-**Point of No Return:** E-1 (noch weit entfernt)
-**Test-Baseline:** 1512 passed / 0 failed / 0 errors. Phase C komplett grün.
+**Last updated:** 2026-04-26 (D-1 abgeschlossen — grep-Gate clean nach 3 Code-Edits; BL-048 Confirmation Flow bleibt Slice-2-Carry-out)
+**Branch:** `feature/bl046-slice1-mk-governance` (post-D-1)
+**Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ | C-3 ✅ | C-4 ✅ | **D-1 ✅** → **Next:** D-2 (Full-Stack Smoke GATE)
+**Gepetto state:** **DOWN** ab C-1-Commit `d89874e`. Bleibt DOWN bis D-2 GATE PASS — unmittelbar bevorstehend.
+**Point of No Return:** E-1 (post-D-2-PASS)
+**Test-Baseline:** 1512 passed / 0 failed / 0 errors (unverändert post-D-1).
 
 ---
 
 ## Bootstrap für einen neuen Chat
 
-**Dieser Chat hat C-4d abgeschlossen (Phase C komplett). Ein neuer Chat resumiert mit D-1.**
+**Dieser Chat hat D-1 abgeschlossen. Ein neuer Chat resumiert mit D-2 (Full-Stack Smoke GATE).**
 
-1. `workspace/master.md` — §6 (aktueller Stand, post-C-4d)
+1. `workspace/master.md` — §6 (aktueller Stand, post-D-1)
 2. `workspace/BL-046_Slice_1_Concept.md` — **v0.6.0** mit Post-A-8-Korrektur
 3. `workspace/BL-046_Charter.md` — **v0.7.1** (policy_role Amendment)
-4. `workspace/BL-046_Slice_1_A7_UI_IST_Scan.md` — C-5 Referenz (noch nicht dran, wichtig für UI-Migration)
-5. `workspace/BacklogMaster.md` — BL-048 ist der Confirmation-Flow-Follow-up aus C-1 DR-2
-6. **Diese Datei** — Sub-Scope-Status + Lektion 24 "Edit-First" + DR-9 (C-4a-Tail) + Sektion "Nächste Aktion — D-1"
-7. Git-Verifikation:
+4. `workspace/BacklogMaster.md` — BL-048 ist der Confirmation-Flow-Follow-up aus C-1 DR-2 (Slice-2-Carry-out bestätigt)
+5. **Diese Datei** — Sub-Scope-Status + DR-10 (BL-048 als Slice-2-Carry-out gelockt) + Sektion "Nächste Aktion — D-2 Full-Stack Smoke"
+6. Git-Verifikation:
    ```powershell
    cd D:\Lab
    git log --oneline -3
-   # Erwartet: HEAD = <c4d-doc-commit> docs(master): §6 to post-C-4d state, v1.51.5
-   #          davor <c4d-commit> test(BL-046 C-4d): replace test-local legacy IDs with slot activations
-   #          davor f8614cb docs(master): §6 to post-C-4a state, v1.51.4
+   # Erwartet: HEAD = <d1-doc-commit> docs(master): §6 to post-D-1 state, v1.51.6
+   #          davor <d1-commit> test(BL-046 D-1): final legacy ID cleanup in service.yaml + 2 test WORKER_POLICY dicts
+   #          davor a25d2d0 docs(master): paragraph 6 to post-C-4d state, v1.51.5
    ```
-8. Live-State-Verifikation:
+7. Live-State-Verifikation:
    ```powershell
    .\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence status
    # Erwartet: governance | ok | current=2 | expected=2
-
-   .\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance client list
-   # Erwartet: 7 Zeilen, 4 populated wie zum Ende B-1c.
    ```
-9. Test-State-Verifikation:
+8. Test-State-Verifikation:
     ```powershell
     .\Gepetto\venv\Scripts\python.exe -m pytest Gepetto/ --basetemp=C:\Temp\pytest-gepetto --tb=no -q
     # Erwartet: 1512 passed / 0 failed / 0 errors
     ```
-10. Resume bei D-1 — Test cleanup + grep-gate auf alle 7 kanonischen Legacy-IDs (`claude_desktop`, `local_client`, `gepetto_ui`, `spark_llm`, `admin`, `test_client`, `hidden_client`) gegen `Gepetto/`. Whitelist-Behandlung für Tracker/Concept/Memo-Verweise (DR-8).
+9. Resume bei D-2 — Full-Stack Smoke GATE. Caddy + S1 + S2 + S5 + M² hochfahren via `Start_Gepetto_Workbench.ps1`. Health-Endpoints prüfen. Smoke-Test: Read + Write von Gepetto-UI gegen MKStore-backed AccessService. **PASS** → Phase E (Cleanup, Point of No Return bei E-1). **FAIL** → debug oder `git checkout master`.
 
 ### Was ein Replacement-Chat als erstes tun muss
 
-C-4d ist abgeschlossen, Phase C komplett grün (1512/0/0). Ein neuer Chat startet D-1: grep-Gate auf alle 7 kanonischen Legacy-IDs in `Gepetto/`-Code. Plus `require_confirmation`-Retour aus C-1 DR-2 prüfen (BL-048-Carry-out, falls noch in Slice 1 sinnvoll).
+D-1 ist abgeschlossen, alle Code-Sites mit Legacy-IDs in `service.yaml` und 2 Test-WORKER_POLICY-Dicts gefixt. BL-048 (Confirmation Flow Normalization) ist als Slice-2-Carry-out bestätigt (DR-10) — wird in Slice 1 nicht mehr angefasst. D-2 ist das **erste Mal seit C-1**, dass Gepetto wieder UP geht.
 
 Reihenfolge für den neuen Chat:
-1. Diese Datei lesen — insbesondere DR-8, DR-9, Lektion 24, und "Nächste Aktion — D-1"
-2. Grep gegen `Gepetto/` auf alle 7 Legacy-IDs (Mirko-ausgeführt via PowerShell `Select-String` oder `gepetto-access:access_search_content` falls Branch-UP nach C-4d)
-3. Hits klassifizieren: Code-Site (zu fixen), Whitelist-Match (Tracker/Concept/Memo — ignorieren), Comment-Drift (kosmetisch fixen)
-4. Falls Code-Sites: in einem D-1-Commit fixen + Drift-Vorhersage formulieren
-5. Tracker-Update + master.md-Doku-Commit
-6. D-2 als nächster AP nach D-1 (full-stack smoke GATE)
+1. Diese Datei lesen — insbesondere DR-10, "Nächste Aktion — D-2", und Lektion 27 (zu D-1 Outcome)
+2. Bootstrap-Verifikation (Schritt 0 dieses Bootstraps)
+3. D-2 Smoke-Test-Plan formulieren (welche Endpoints, welche Read/Write-Cases)
+4. Mirko führt `Start_Gepetto_Workbench.ps1` aus, postet Health-Endpoint-Outputs
+5. Smoke-Cases durchgehen: Read aus internal_0, Write aus internal_2 (sollte pending), Approve via internal_0
+6. PASS → E-1 (Point of No Return: `clients.yaml` weg, `client_settings`-Tabelle DROP)
+7. FAIL → Stacktrace klassifizieren, debug oder Rollback-Entscheidung
 
 ---
 
@@ -161,7 +158,7 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 
 | AP | Titel | Status | Was liefert es |
 |---|---|---|---|
-| D-1 | Test cleanup + grep-gate | ⏳ | Altnamen auf 0 im aktiven Code. `require_confirmation`-Retour durchreichen (Teil von C-2 oder separat — siehe DR-2). |
+| D-1 | Test cleanup + grep-gate | ✅ | Grep auf alle 7 Legacy-IDs gegen `Gepetto/`-Code. 3 Code-Sites gefixt: `service.yaml` (`ip_client_binding` + Dead-Config-Listen `visible_client_ids`/`approve_client_ids` auf Slot-IDs), `test_ap10_m2_routing.py::WORKER_POLICY` (`spark_llm`→`internal_2`), `test_e2e.py::WORKER_POLICY_INTEG` (`spark_llm`→`internal_2`). ~250 Whitelist-Hits korrekt klassifiziert (workspace/-Doku, MK/policies/ Source-of-Truth, MK/governance/tests/ YAML-Migration-Tests, opaque-String-Tests in M2/identity/M2/flow/M2/tests, Slot-Mapping-Comments). DR-2 `require_confirmation`-Mapping bewusst auf Status quo gelassen (DR-10): bit-kompatibel zu pre-C-1, BL-048 Slice-2-Carry-out. Test-Baseline 1512/0/0 unverändert. |
 | D-2 | Full-stack smoke | ⏳ | **GATE** — PASS → Phase E; FAIL → debug oder `git checkout master`. |
 
 ### Phase E — Cleanup (Gepetto UP)
@@ -200,47 +197,94 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 
 ---
 
-## Nächste Aktion — D-1 Test cleanup + grep-gate
+## Nächste Aktion — D-2 Full-Stack Smoke GATE
 
-**Status Stand 2026-04-26 post-C-4d:** Phase C komplett grün (1512/0/0). C-4 alle Sub-Scopes done. Phase D startet mit D-1.
+**Status Stand 2026-04-26 post-D-1:** Phase C+D-1 komplett grün (1512/0/0). Alle aktiven Code-Pfade slot-aware. Bereit für D-2 Live-Bring-up.
 
-### D-1 Scope
+### D-2 Scope
 
-Grep-Gate auf alle 7 kanonischen Legacy-IDs gegen `Gepetto/`-Code (siehe DR-8). Whitelist: `workspace/`-Tracker, `workspace/`-Concept-Mappings, `workspace/`-Memo-Verweise. Plus `require_confirmation`-Retour aus C-1 DR-2 prüfen.
+**Erstes Mal seit C-1, dass Gepetto wieder UP geht.** Full-Stack Smoke gegen Live-System. Erfolg = PASS auf alle Smoke-Cases. Bei FAIL: debug auf Branch oder `git checkout master`.
 
-### D-1 Drift-Vorhersage
+### D-2 Smoke-Test-Plan
 
-Nach C-4d sollten alle aktiven Code-Sites bereits sauber sein. Erwartete Hits:
+1. **Service-Bring-up:** `Start_Gepetto_Workbench.ps1` (5 Services parallel: S1+S2+S5+M²+Caddy)
+2. **Health-Checks:** alle 5 Health-Endpoints + Caddy-E2E-Health grün
+3. **Smoke-Cases:**
+   - Read von `internal_0` (admin, beide auto) → erwartet 200 allow
+   - Read von `internal_2` (local_remote, read auto) → erwartet 200 allow
+   - Write von `internal_2` (local_remote, write pending) → erwartet 202 pending
+   - Approve via `internal_0` (governance_authorized=1) → erwartet 200 executed
+   - Read von `external_1` ohne Session → erwartet 401/403 session_required (falls aktiviert)
+4. **Persistenz-Check:** Approve-Action wird in audit log + DB festgehalten
+5. **Re-Read-Verifikation:** approved Write ist persistiert
 
-| Hit-Typ | Erwarteter Count | Behandlung |
+### D-2 Risiken
+
+| Risiko | Wahrscheinlichkeit | Mitigation |
 |---|---|---|
-| Code-Site (zu fixen) | 0–3 | Fixen, Test-Run |
-| Comment-Drift (kosmetisch) | 5–10 | Mit fixen |
-| Whitelist-Match (workspace/, Concept/Memo) | 30–60 | Ignorieren |
-| Test-Files mit Slot-Mappings in Commentary | 5–15 | Ignorieren falls semantisch korrekt, fixen falls irreführend |
+| `governance.db` Live-State driftet gegen Test-State | Niedrig | B-1c hat live-Migration durchgeführt; verifiziert via `client list` |
+| `service.yaml` IP-Bindings stimmen nicht mit Live-Slot-IDs | Niedrig (gerade in D-1 gefixt) | Health-Check + Read-Smoke deckt es auf |
+| MCP-Adapter (Claude Desktop) hat noch Legacy-ID-Erwartung | Mittel | MCP-Test ist optional in D-2; falls FAIL nicht-blockierend für Slice-1-Schluss |
+| `require_confirmation` 3-way Mapping (DR-2/BL-048) zeigt Edge-Case | Niedrig | Bit-kompatibel zu pre-C-1; falls Edge-Case: Slice-2-Bug |
 
-Konservativer Korridor: 0 Code-Sites (Best Case) bis 5 Code-Sites (Worst Case). Falls > 5 Code-Sites: überraschende Restbestände, Stacktrace und Klassifikation.
+### Was nach D-2 ansteht
 
-### D-1 Edit-Reihenfolge
+- **D-2 PASS** → E-1 (Point of No Return: `rm clients.yaml` + `DROP TABLE client_settings`)
+- **D-2 FAIL** → debug auf Branch oder `git checkout master` (kein E-1!)
 
-1. PowerShell-Grep auf alle 7 IDs in `Gepetto/`
-2. Hits klassifizieren (Code/Comment/Whitelist)
-3. Code-Sites in einem Commit fixen
-4. Comment-Drift in selbem Commit (kosmetisch) oder eigenem Doku-Commit
-5. Test-Run zur Drift-Verifikation
-6. Single thematischer Commit + master.md-Doku-Commit
+---
 
-### Was nach D-1 noch offen bleibt
+## Hintergrund — D-1 Test cleanup + grep-gate (abgeschlossen)
 
-- D-2: Full-Stack Smoke Gate (PASS → Phase E; FAIL → debug)
-- E-1: Physical delete (Point of No Return)
-- E-2/E-3: Docs + Merge + Tag
+**Status Stand 2026-04-26 post-D-1:** Grep-Gate auf alle 7 Legacy-IDs in `Gepetto/`-Code durchgeführt.
+
+### D-1 Outcome
+
+| Code-Site | Fix | Mapping |
+|---|---|---|
+| `Gepetto/EC/file_service/config/service.yaml` | `ip_client_binding` (4 IDs) + `visible_client_ids` (3 IDs) + `approve_client_ids` (1 ID) | `claude_desktop`→`external_1`, `chatgpt_desktop`→`external_2`, `spark_llm`→`internal_2`, `gepetto_ui`→`internal_0` |
+| `Gepetto/M2/tests/test_ap10_m2_routing.py:96` | `WORKER_POLICY` dict-Key | `spark_llm`→`internal_2` |
+| `Gepetto/EC/workerbee/tests/integration/test_e2e.py:148` | `WORKER_POLICY_INTEG` dict-Key | `spark_llm`→`internal_2` |
+
+### D-1 Whitelist (250+ Hits korrekt klassifiziert)
+
+| Kategorie | Beispiele | Begründung |
+|---|---|---|
+| `MK/policies/clients.yaml` + `zones.yaml` | Gesamte Source-of-Truth | Migration-Quelle, lebt bis E-1 |
+| `MK/governance/tests/test_yaml_migration.py` | 14 Hits `claude_desktop`/`gepetto_ui` etc. | Tests prüfen explizit YAML-Migration-Pfad |
+| `MK/governance/tooling.py:115-118` | `_YAML_TO_SLOT`-Mapping | Single Source of Truth für `migrate-from-yaml` |
+| Slot-Mapping-Comments | `# claude_desktop → external_1` in conftest, test_http_adapter | Doku, korrekt |
+| `M2/identity/tests/test_session_manager.py` (18 Hits) | `client_id="claude_desktop"` | Opaque-String-Tests, kein MKStore-Bezug |
+| `M2/flow/tests/test_confirmation_hub.py` (13 Hits `test_client`) | dito | dito |
+| `M2/identity/tests/test_session_request_store.py` | dito | dito |
+| `M2/tests/test_admin_cli.py` (4 Hits) | `client_id="claude_desktop"` | dito |
+| `M2/tests/test_worker_audit.py` (3 Hits `spark_llm`) | `audit_logger.log_sync(client_id="spark_llm", ...)` | Audit-Logger durchreicht String 1:1, kein MKStore-Lookup |
+| `access_service.py:50,453,583` | Docstrings + Audit-Pseudo-Identität "admin" | Docstring/String-Konstante; "admin" als Operator-Identität in Audit-Log ist semantisch separat von MKStore-Slot |
+| `M2/identity/stores/session_request_store.py` (5 Hits) | Docstrings/Beispiele | Doku |
+| `policy_role="admin"` (alle Vorkommen) | MKStore-Wert, nicht client_id | Korrekt |
+| `Slot-Mapping-Comments` in test-Files | dokumentierte Slot-Mappings | Korrekt |
+| `chatgpt_desktop` in `_YAML_TO_SLOT` (`tooling.py`) | Migration-Mapping (nicht im Initial-Grep-Pattern, beim Edit entdeckt) | Migration-Quelle |
+
+### D-1 DR-2 Prüfung
+
+`require_confirmation`-Mapping zwischen PolicyEngine und AccessDecision wurde geprüft. Befund:
+- **Write-Pfad**: `policy_decision`-Variable wird nach Schritt 3 nicht direkt konsumiert; binärer `client.write_auto_approve` entscheidet zwischen `allow` und `pending_confirmation`. Funktioniert bit-kompatibel zu pre-C-1.
+- **Read-Pfad**: dito mit `client.read_auto_approve`.
+- **Semantik-Frage**: Sicht A (Zone hat letztes Wort) vs. Sicht B (Client hat letztes Wort). Aktuelles System setzt Sicht B durch, was bit-kompatibel ist.
+
+**Entscheidung (DR-10):** BL-048 bleibt Slice-2-Carry-out. Status quo akzeptiert. Kein D-1-Code-Edit für DR-2.
+
+### D-1 Lessons (NEU)
+
+27. **Grep-Gate als Verifikations-Schritt, nicht Migrations-Schritt.** D-1 sollte mindestens 0 und maximal 5 Code-Sites finden — tatsächlich waren es 3 (1 Production-Config + 2 Test-Konstanten-Dicts). Das ist gesund: zeigt, dass C-4a/d die meiste Arbeit gemacht hat. **Lesson:** Verifikations-Schritte sollten vorhersagbar klein sein. Falls > 5 Hits: das ist kein D-1-Outcome, sondern verdeckter C-4-Restbestand und braucht eigene Klassifikation.
+
+28. **Pseudo-Identitäten in Audit-Logs sind semantisch separat von MKStore-Slots.** `access_service.py:453` setzt `client_id="admin"` im audit_logger.log_sync()-Call für workspace_root_change. "admin" ist hier ein semantischer Marker ("Operator-initiiert"), kein MKStore-Slot. Audit-Logger validiert nichts gegen MKStore. **Lesson:** Bei grep-Gates prüfen, ob ein Hit ein MKStore-Reference oder eine Pseudo-Identität ist. Pseudo-Identitäten sind Whitelist; MKStore-References sind Code-Sites.
+
+29. **`chatgpt_desktop` ist die 8. Legacy-ID.** Nicht im Initial-Grep-Pattern (war nicht in der Tracker-Liste der "7 kanonischen IDs"), aber im `_YAML_TO_SLOT`-Mapping in `tooling.py` enthalten. Beim D-1-Edit entdeckt und mit-migriert (`chatgpt_desktop` → `external_2`). **Lesson:** "7 kanonische IDs" war eine Tracker-Vereinfachung; das wahre Universum hat 8 Legacy-IDs (alle 4 in `MK/policies/clients.yaml` + 4 weitere im `service.yaml`-IP-Binding). Für D-2/E-1: ggf. das `_YAML_TO_SLOT`-Mapping als Single Source of Truth für Legacy-ID-Liste verwenden.
 
 ---
 
 ## Hintergrund — C-4 Backend + Test hardcoded-ID Migration (abgeschlossen)
-
-**Status Stand 2026-04-26 post-C-4d:** Sub-Scope-Reihenfolge gelockt (DR-6: c → b → a → d). Alle vier abgeschlossen.
 
 ### Sub-Scope-Status
 
@@ -650,6 +694,18 @@ http:
 **Slot-Mapping für verschobene Klassen:**
 - `claude_desktop` → `external_1` (kanonisch, Desktop-Client-Semantik)
 - `auto_client`/`ext_client`/`confirm_client` → wie in "Canonical Legacy-ID → Slot-Mapping"
+
+### DR-10 — BL-048 Confirmation Flow Normalization als Slice-2-Carry-out (post-D-1)
+
+**Entscheidung:** Die DR-2-Frage „`require_confirmation` aus PolicyEngine durchreichen?“ wird in Slice 1 nicht beantwortet. BL-048 (Confirmation Flow Normalization) bleibt Slice-2-Carry-out. Status quo akzeptiert.
+
+**Rationale:** Aktuelles `check_access` ist bit-kompatibel zu pre-C-1: `client.write_auto_approve`/`read_auto_approve` entscheiden binär zwischen `allow` und `pending_confirmation`/`session_required`. PolicyEngine returnt zwar 3-way (`allow`/`deny`/`require_confirmation`), aber `policy_decision` wird in Schritt 4 nicht direkt konsumiert. Das ist bewusste Sicht-B-Semantik („Client hat letztes Wort über Auto-Approval“) und funktioniert.
+
+**Aufwand-Schätzung volles BL-048:** 2–4 Stunden + Risiko Test-Suite-Drift bei Read-Path-Änderung. Das ist zu groß für D-1-Hygienezustand und braucht eigene Cross-Review. **Aufwand Quick-Fix nur Write-Pfad:** ~30 Min, aber ändert zone=allow + write_auto_approve=False Edge-Case (vorher pending, danach allow) — unnötige Verhaltensänderung in Slice 1.
+
+**Konsequenz:** DR-2 bleibt offen, BL-048 ist BacklogMaster-Eintrag mit Slice-2-Trigger. Dokumentations-Hint im PolicyEngine-Comment („C-2/C-3 debt“) bleibt korrekt — nur das Trigger-Slice verschiebt sich von Slice 1 nach Slice 2.
+
+**Lesson für Slice 2:** BL-048 benötigt explizite Sicht-A-vs-Sicht-B-Entscheidung **vor** Code. Beide Sichten sind defensible; der aktuelle Code setzt Sicht B durch. Falls Slice 2 Sicht A wählt, muss `check_access` Schritt 4 `policy_decision == "allow"` direkt konsumieren statt erst `write_auto_approve` zu fragen.
 
 ### DR-9 — C-4a-Tail in C-4d-Commit (post-C-4d, statt eigener Hotfix)
 
