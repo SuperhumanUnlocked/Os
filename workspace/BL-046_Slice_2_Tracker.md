@@ -1,6 +1,6 @@
 # BL-046 Slice 2 — Tracker
 
-**Status:** A-0 PASS · A-1 NEXT
+**Status:** A-2 PASS · A-3 NEXT
 **Branch:** `feature/bl-046`
 **Concept:** `workspace/BL-046_Slice_2_Concept.md` v1.0.0
 **Charter:** `workspace/BL-046_Charter.md` v0.7.5
@@ -13,9 +13,9 @@
 | Phase | AP | Title | Status | Date |
 |---|---|---|---|---|
 | A | A-0 | Branch + Persistence Gate | **PASS** | 2026-04-26 |
-| A | A-1 | Schema migration 003 | NEXT | — |
-| A | A-2 | Fresh-rebuild seed update | open | — |
-| A | A-3 | Dataclass + Pydantic schemas | open | — |
+| A | A-1 | Schema migration 003 | **PASS** | 2026-04-26 |
+| A | A-2 | Fresh-rebuild seed update | **PASS** | 2026-04-26 |
+| A | A-3 | Dataclass + Pydantic schemas | NEXT | — |
 | A | A-4 | RegistryStore API extension | open | — |
 | A | A-5 | RegistryTooling library | open | — |
 | B | B-1 | Live backup + migration | open | — |
@@ -84,3 +84,5 @@ Live-Test-Lauf gegen `Gepetto\EC\registry\tests\` ergibt **266 passed**. FactShe
 - Slice 1 hat die gesamte Persistence-Infrastruktur (`Gepetto/persistence/cli.py`, MigrationRunner, Schema-Version-Mechanik, governance-DB-Eintrag) bereits geliefert. Slice 2 erbt sie vollständig. Charter §9 ist für Slice 2 daher kein Aufbau- sondern ein Verifikations-Schritt.
 - Registry hat in der aktuellen Schema-Version (v2) **keine Seed-Files**. Befüllung erfolgt historisch über `migrate.py` aus `runtimes.yaml` + Spec YAMLs. Slice-2-Concept §A-2 ("Fresh-rebuild seed update") muss daher als "Migration 003 + ggf. begleitende Backfill-Logik" interpretiert werden, nicht als Seed-File-Update.
 - FactSheet-Drift (262 → 266) bestätigt den Wert der Verifikation: ohne A-0-Schritt 3 hätte die Drift unbemerkt im A-1-Test-Lauf zugeschlagen.
+- A-1: SQLite akzeptiert CHECK-Constraints in `ALTER TABLE ADD COLUMN` ohne Probleme. Sie erscheinen im `CREATE TABLE`-SQL als Tabellen-Constraints, sind aber funktional an die Spalte gebunden. Kein Pydantic-Fallback nötig für `worker_status` und `created_via` Enum-Validierung.
+- A-2: Reine Verifikation, kein Code-AP. Concept §A-2 ("Fresh-rebuild seed update") meinte technisch "Bestehende Code-Pfade müssen gegen Schema v3 weiter funktionieren". Verifiziert durch 266 passing tests gegen Live-DB. Funktioniert weil: (a) `add_model`/`add_instance` explizite Spaltenlisten verwenden (neue Spalten kriegen DB-Defaults), (b) `_row_to_*` Mapper greifen nur auf alte Spalten zu. Neue Felder sind im Code aktuell unsichtbar — das ist Aufgabe von A-3.
