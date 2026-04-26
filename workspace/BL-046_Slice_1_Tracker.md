@@ -1,29 +1,31 @@
 # BL-046 Slice 1 — Progress Tracker
 
-**Last updated:** 2026-04-26 (D-1 abgeschlossen — grep-Gate clean nach 3 Code-Edits; BL-048 Confirmation Flow bleibt Slice-2-Carry-out)
-**Branch:** `feature/bl046-slice1-mk-governance` (post-D-1)
-**Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ | C-3 ✅ | C-4 ✅ | **D-1 ✅** → **Next:** D-2 (Full-Stack Smoke GATE)
-**Gepetto state:** **DOWN** ab C-1-Commit `d89874e`. Bleibt DOWN bis D-2 GATE PASS — unmittelbar bevorstehend.
-**Point of No Return:** E-1 (post-D-2-PASS)
-**Test-Baseline:** 1512 passed / 0 failed / 0 errors (unverändert post-D-1).
+**Last updated:** 2026-04-26 (D-2 PASS — Full-Stack Smoke grün; BL-049 als Slice-2-Carry-out gelockt)
+**Branch:** `feature/bl046-slice1-mk-governance` (post-D-2)
+**Current AP:** A-0..A-8 ✅ | B-1a..B-1c ✅ | C-1 ✅ | C-2 ✅ | C-3 ✅ | C-4 ✅ | D-1 ✅ | **D-2 ✅** → **Next:** E-1 (Point of No Return)
+**Gepetto state:** **UP** seit D-2 PASS (2026-04-26).
+**Point of No Return:** E-1 (nächster Schritt).
+**Test-Baseline:** 1512 passed / 0 failed / 0 errors (unverändert post-D-2).
 
 ---
 
 ## Bootstrap für einen neuen Chat
 
-**Dieser Chat hat D-1 abgeschlossen. Ein neuer Chat resumiert mit D-2 (Full-Stack Smoke GATE).**
+**Dieser Chat hat D-2 PASS verifiziert. Ein neuer Chat resumiert mit E-1 (Point of No Return).**
 
-1. `workspace/master.md` — §6 (aktueller Stand, post-D-1)
+1. `workspace/master.md` — §6 (aktueller Stand, post-D-2, v1.51.7)
 2. `workspace/BL-046_Slice_1_Concept.md` — **v0.6.0** mit Post-A-8-Korrektur
 3. `workspace/BL-046_Charter.md` — **v0.7.1** (policy_role Amendment)
-4. `workspace/BacklogMaster.md` — BL-048 ist der Confirmation-Flow-Follow-up aus C-1 DR-2 (Slice-2-Carry-out bestätigt)
-5. **Diese Datei** — Sub-Scope-Status + DR-10 (BL-048 als Slice-2-Carry-out gelockt) + Sektion "Nächste Aktion — D-2 Full-Stack Smoke"
+4. `workspace/BacklogMaster.md` — BL-048 (Confirmation Flow Normalization) und **BL-049 (Normalize /ops/* authorization to MK governance)** sind beide als Slice-2-Carry-outs gelockt
+5. **Diese Datei** — Sub-Scope-Status + DR-4-Korrektur + DR-11 (BL-049 als Slice-2-Carry-out gelockt) + Sektion "Hintergrund — D-2 Smoke" + Sektion "Nächste Aktion — E-1"
 6. Git-Verifikation:
    ```powershell
    cd D:\Lab
-   git log --oneline -3
-   # Erwartet: HEAD = <d1-doc-commit> docs(master): §6 to post-D-1 state, v1.51.6
-   #          davor <d1-commit> test(BL-046 D-1): final legacy ID cleanup in service.yaml + 2 test WORKER_POLICY dicts
+   git log --oneline -5
+   # Erwartet: HEAD = <d2-doc-commit> docs(master): §6 to post-D-2 state, v1.51.7
+   #          davor <d2-tracker-commit> docs(BL-046): tracker post-D-2 + DR-4 correction + DR-11 + BL-049
+   #          davor <templates-commit> fix(BL-046 D-1): slot IDs in service.yaml templates + ops nesting fix
+   #          davor 1444325 test(BL-046 D-1): final legacy ID cleanup in service.yaml + 2 test WORKER_POLICY dicts
    #          davor a25d2d0 docs(master): paragraph 6 to post-C-4d state, v1.51.5
    ```
 7. Live-State-Verifikation:
@@ -36,20 +38,20 @@
     .\Gepetto\venv\Scripts\python.exe -m pytest Gepetto/ --basetemp=C:\Temp\pytest-gepetto --tb=no -q
     # Erwartet: 1512 passed / 0 failed / 0 errors
     ```
-9. Resume bei D-2 — Full-Stack Smoke GATE. Caddy + S1 + S2 + S5 + M² hochfahren via `Start_Gepetto_Workbench.ps1`. Health-Endpoints prüfen. Smoke-Test: Read + Write von Gepetto-UI gegen MKStore-backed AccessService. **PASS** → Phase E (Cleanup, Point of No Return bei E-1). **FAIL** → debug oder `git checkout master`.
+9. Resume bei E-1 — Point of No Return. `rm clients.yaml` + `DROP TABLE client_settings`. Nach E-1: nur Git-History für Recovery. Empfehlung vor E-1: Cross-Review von ChatGPT auf den Commit-Plan, weil "Point of No Return".
 
 ### Was ein Replacement-Chat als erstes tun muss
 
-D-1 ist abgeschlossen, alle Code-Sites mit Legacy-IDs in `service.yaml` und 2 Test-WORKER_POLICY-Dicts gefixt. BL-048 (Confirmation Flow Normalization) ist als Slice-2-Carry-out bestätigt (DR-10) — wird in Slice 1 nicht mehr angefasst. D-2 ist das **erste Mal seit C-1**, dass Gepetto wieder UP geht.
+D-2 ist abgeschlossen, Full-Stack-Smoke grün (5/5 Cases PASS). Gepetto ist UP. BL-049 (Ops-Authz-Refactor) ist als Slice-2-Carry-out bestätigt (DR-11) — wird in Slice 1 nicht mehr angefasst.
 
 Reihenfolge für den neuen Chat:
-1. Diese Datei lesen — insbesondere DR-10, "Nächste Aktion — D-2", und Lektion 27 (zu D-1 Outcome)
-2. Bootstrap-Verifikation (Schritt 0 dieses Bootstraps)
-3. D-2 Smoke-Test-Plan formulieren (welche Endpoints, welche Read/Write-Cases)
-4. Mirko führt `Start_Gepetto_Workbench.ps1` aus, postet Health-Endpoint-Outputs
-5. Smoke-Cases durchgehen: Read aus internal_0, Write aus internal_2 (sollte pending), Approve via internal_0
-6. PASS → E-1 (Point of No Return: `clients.yaml` weg, `client_settings`-Tabelle DROP)
-7. FAIL → Stacktrace klassifizieren, debug oder Rollback-Entscheidung
+1. Diese Datei lesen — insbesondere DR-4 (korrigiert), DR-11 (BL-049-Lock), "Hintergrund — D-2 Smoke", "Nächste Aktion — E-1"
+2. Bootstrap-Verifikation (Schritte 6–8 dieses Bootstraps)
+3. E-1-Plan formulieren: welche Files löschen, welche DB-Operations, welche Smoke-Cases nach E-1
+4. Cross-Review von ChatGPT auf E-1-Plan (Point-of-No-Return-Charakter)
+5. Mirko führt Löschungen aus, postet Outputs
+6. Post-E-1 Smoke (Cases 1–5 von D-2 wiederholen) → PASS → E-2 (Docs) → E-3 (Merge + Tag `v1.52.0`)
+7. FAIL nach E-1 → Recovery nur via Git-History (irreversibel)
 
 ---
 
@@ -158,8 +160,8 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 
 | AP | Titel | Status | Was liefert es |
 |---|---|---|---|
-| D-1 | Test cleanup + grep-gate | ✅ | Grep auf alle 7 Legacy-IDs gegen `Gepetto/`-Code. 3 Code-Sites gefixt: `service.yaml` (`ip_client_binding` + Dead-Config-Listen `visible_client_ids`/`approve_client_ids` auf Slot-IDs), `test_ap10_m2_routing.py::WORKER_POLICY` (`spark_llm`→`internal_2`), `test_e2e.py::WORKER_POLICY_INTEG` (`spark_llm`→`internal_2`). ~250 Whitelist-Hits korrekt klassifiziert (workspace/-Doku, MK/policies/ Source-of-Truth, MK/governance/tests/ YAML-Migration-Tests, opaque-String-Tests in M2/identity/M2/flow/M2/tests, Slot-Mapping-Comments). DR-2 `require_confirmation`-Mapping bewusst auf Status quo gelassen (DR-10): bit-kompatibel zu pre-C-1, BL-048 Slice-2-Carry-out. Test-Baseline 1512/0/0 unverändert. |
-| D-2 | Full-stack smoke | ⏳ | **GATE** — PASS → Phase E; FAIL → debug oder `git checkout master`. |
+| D-1 | Test cleanup + grep-gate | ✅ | Grep auf alle 7 Legacy-IDs gegen `Gepetto/`-Code. 3 Code-Sites gefixt: `service.yaml` (`ip_client_binding` + Dead-Config-Listen `visible_client_ids`/`approve_client_ids` auf Slot-IDs), `test_ap10_m2_routing.py::WORKER_POLICY` (`spark_llm`→`internal_2`), `test_e2e.py::WORKER_POLICY_INTEG` (`spark_llm`→`internal_2`). ~250 Whitelist-Hits korrekt klassifiziert. Templates-Fix als Folge-Commit (`service.yaml.example`, `.template`: Slot-IDs + `ops:`-Nesting unter `http:`). Test-Baseline 1512/0/0 unverändert. |
+| D-2 | Full-stack smoke | ✅ | **GATE PASS.** 5 Curl-Cases live verifiziert (siehe "Hintergrund — D-2 Smoke" unten): Read internal_0 → 200; Read internal_2 → 200; Write internal_2 → 202 + req_id; Approve via internal_0 → 200 executed; Re-Read → 200 + Content. Erstes Mal seit C-1, dass Gepetto UP ist. UI-403-Fehler als erwarteter C-5-Carry-out klassifiziert (DR-11/BL-049). |
 
 ### Phase E — Cleanup (Gepetto UP)
 
@@ -177,10 +179,10 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 |---|---|---|
 | B-1c ✅ | Daten vollständig migriert inkl. `policy_role`. `governance.db` bereit für C-Konsum. | `git checkout master` — trivial. |
 | C-1 ✅ | PolicyEngine MKStore-ready, aber AccessService-Konstruktor noch `dict`-basiert. | `git checkout master` — trivial. |
-| **C-2 ✅** | **S1 liest MKStore. `clients.yaml` wird nicht mehr geladen. `client_settings`-DB-Seed-Logic entfernt, aber DB-Datei + Tabelle noch physisch da.** | `git checkout master` — trivial. Branch hat DB + Code, master hat YAML-Welt. |
-| C-3 committed | `/ops/clients` HTTP-Endpoint funktioniert wieder (MKStore-backed). | `git checkout master` — trivial. |
-| C-4 committed | Backend + Test Legacy-IDs weg. Tests grün. | `git checkout master` — trivial. |
-| D-2 PASS | Full-Stack-Smoke OK. YAML + `client_settings` existieren noch, ungenutzt. | `git checkout master` noch möglich. |
+| C-2 ✅ | S1 liest MKStore. `clients.yaml` wird nicht mehr geladen. `client_settings`-DB-Seed-Logic entfernt, aber DB-Datei + Tabelle noch physisch da. | `git checkout master` — trivial. |
+| C-3 ✅ | `/ops/clients` HTTP-Endpoint funktioniert wieder (MKStore-backed). `governance_authorized`-Gate wirkt systemweit (alle 4 /ops/*-Router). M² hat zusätzliche Legacy-Authz-Schichten (siehe DR-4). | `git checkout master` — trivial. |
+| C-4 ✅ | Backend + Test Legacy-IDs weg. Tests grün. | `git checkout master` — trivial. |
+| **D-2 PASS ✅** | **Full-Stack-Smoke OK live verifiziert. Gepetto UP. YAML + `client_settings` existieren noch, ungenutzt.** | `git checkout master` noch möglich. |
 | E-1 executed | `clients.yaml` gelöscht, `DROP TABLE client_settings`. **Point of No Return.** | Nur Git-History. |
 | E-3 | Merge + Tag `v1.52.0`. Slice 1 geschlossen. | — |
 
@@ -197,40 +199,84 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 
 ---
 
-## Nächste Aktion — D-2 Full-Stack Smoke GATE
+## Nächste Aktion — E-1 Point of No Return
 
-**Status Stand 2026-04-26 post-D-1:** Phase C+D-1 komplett grün (1512/0/0). Alle aktiven Code-Pfade slot-aware. Bereit für D-2 Live-Bring-up.
+**Status Stand 2026-04-26 post-D-2:** Full-Stack Smoke PASS. Gepetto UP. Bereit für E-1.
 
-### D-2 Scope
+### E-1 Scope
 
-**Erstes Mal seit C-1, dass Gepetto wieder UP geht.** Full-Stack Smoke gegen Live-System. Erfolg = PASS auf alle Smoke-Cases. Bei FAIL: debug auf Branch oder `git checkout master`.
+Irreversible Löschung der YAML-Welt-Reste:
+- `Gepetto/MK/policies/clients.yaml` → `git rm` (vom Repo) + Disk-Datei
+- `client_settings`-Tabelle aus `Gepetto/EC/file_service/data/governance.db` → `DROP TABLE`
+- Optional: `client_profile_acl`-Tabelle prüfen, ob auch zu droppen (post-A-8 ersetzt durch `active_profile_id`)
 
-### D-2 Smoke-Test-Plan
+### E-1 Vor-Bedingungen
 
-1. **Service-Bring-up:** `Start_Gepetto_Workbench.ps1` (5 Services parallel: S1+S2+S5+M²+Caddy)
-2. **Health-Checks:** alle 5 Health-Endpoints + Caddy-E2E-Health grün
-3. **Smoke-Cases:**
-   - Read von `internal_0` (admin, beide auto) → erwartet 200 allow
-   - Read von `internal_2` (local_remote, read auto) → erwartet 200 allow
-   - Write von `internal_2` (local_remote, write pending) → erwartet 202 pending
-   - Approve via `internal_0` (governance_authorized=1) → erwartet 200 executed
-   - Read von `external_1` ohne Session → erwartet 401/403 session_required (falls aktiviert)
-4. **Persistenz-Check:** Approve-Action wird in audit log + DB festgehalten
-5. **Re-Read-Verifikation:** approved Write ist persistiert
+1. D-2 PASS verifiziert ✅ (5/5 Curl-Cases)
+2. Test-Baseline 1512/0/0 verifiziert ✅
+3. Cross-Review ChatGPT auf E-1-Commit-Plan empfohlen ("Point of No Return")
+4. Backup von `governance.db` vor `DROP TABLE` (Mirko-Hand)
 
-### D-2 Risiken
+### E-1 Reihenfolge
 
-| Risiko | Wahrscheinlichkeit | Mitigation |
+1. Cross-Review-Iteration
+2. Mirko: Backup `governance.db` (cp Datei)
+3. Mirko: `python -m Gepetto.persistence shell` oder `sqlite3 governance.db "DROP TABLE client_settings;"`
+4. Mirko: `git rm Gepetto/MK/policies/clients.yaml`
+5. Mirko: Smoke-Re-Run (Cases 1–5 von D-2 wiederholen) → PASS muss halten
+6. Mirko: Test-Suite re-run → 1512/0/0 muss halten
+7. Commit: `feat(BL-046 E-1): drop clients.yaml + client_settings table (point of no return)`
+8. → E-2 (Docs)
+
+### E-1 Risiken
+
+| Risiko | Mitigation |
+|---|---|
+| `client_settings` Drop bricht Test-Suite | Test-Run vor + nach DROP, falls FAIL: Recovery via Backup |
+| `clients.yaml` wird noch gelesen (versteckter Pfad) | grep-Gate vor E-1 wiederholen, alle Pfade abklappen |
+| BL-049-Carry-out (`approve_client_ids`/`visible_client_ids`) bleibt aktiv — Gepetto kann ohne diese Felder im YAML laufen? | E-1 berührt diese Felder NICHT (sind in `service.yaml`, nicht `clients.yaml`). Kein Konflikt. |
+
+### Was nach E-1 ansteht
+
+- E-2: master.md §3/§4/§6 + FACT_SHEET + .gitignore + BacklogMaster (BL-048, BL-049 finalisieren)
+- E-3: Merge nach master, Tag `v1.52.0`, Handoff-Memo für Slice 2
+
+---
+
+## Hintergrund — D-2 Full-Stack Smoke (abgeschlossen, 2026-04-26)
+
+**Status:** Full-Stack Smoke gegen Live-System gefahren. 5 Curl-Cases. **5/5 PASS.**
+
+### D-2 Setup
+
+| Service | Port | Health |
 |---|---|---|
-| `governance.db` Live-State driftet gegen Test-State | Niedrig | B-1c hat live-Migration durchgeführt; verifiziert via `client list` |
-| `service.yaml` IP-Bindings stimmen nicht mit Live-Slot-IDs | Niedrig (gerade in D-1 gefixt) | Health-Check + Read-Smoke deckt es auf |
-| MCP-Adapter (Claude Desktop) hat noch Legacy-ID-Erwartung | Mittel | MCP-Test ist optional in D-2; falls FAIL nicht-blockierend für Slice-1-Schluss |
-| `require_confirmation` 3-way Mapping (DR-2/BL-048) zeigt Edge-Case | Niedrig | Bit-kompatibel zu pre-C-1; falls Edge-Case: Slice-2-Bug |
+| S1 Access | 8100 | ✅ healthy |
+| S2 Router | 8000 | ⚠ unhealthy (Spark+Windows Ollama backends down) — erwartet, nicht D-2-blockierend |
+| S5 Worker | 8300 | ✅ healthy |
+| M² | 8200 | ✅ healthy (worker_governance_loaded=6) |
+| Caddy E2E | 8080 | ✅ healthy |
 
-### Was nach D-2 ansteht
+### D-2 Smoke-Cases
 
-- **D-2 PASS** → E-1 (Point of No Return: `rm clients.yaml` + `DROP TABLE client_settings`)
-- **D-2 FAIL** → debug auf Branch oder `git checkout master` (kein E-1!)
+| # | Case | Slot | HTTP | Verifikation |
+|---|---|---|---|---|
+| 1 | Read `workspace/master.md` | `internal_0` | 200 | C-2 IP-Binding + admin read_auto |
+| 2 | Read `workspace/master.md` | `internal_2` | 200 | dito für local_remote read_auto |
+| 3 | Write `workspace/d2_smoke_test.txt` | `internal_2` | 202 + req_id `req_c9667ce8b727` | C-1 PolicyEngine 3-way + ConfirmationHub Pending |
+| 4 | Approve `req_c9667ce8b727` | `internal_0` | 200 + executed (correlation_id `http_5f1db6c0`) | C-3 Q3-B `governance_authorized` + Actor≠Actor + WriteExecutor Disk-Write |
+| 5 | Re-Read `workspace/d2_smoke_test.txt` | `internal_2` | 200 + Content | End-to-End-Persistenz verifiziert |
+
+### D-2 Befunde
+
+1. **Backend-Pfade live verifiziert.** C-1 (3-way Return), C-2 (MKStore-backed AccessService), C-3 (governance_authorized Layer-3-Gate) wirken alle wie spezifiziert.
+2. **UI 403-Fehler beim Governance-Tab.** UI sendet `clientId="gepetto_ui"` (Legacy-ID aus `config.js:8`). IP-Binding `127.0.0.1` lehnt das ab → 403. Erwarteter C-5-Carry-out (A-7-Addendum). Nicht-blockierend für D-2 Backend-Gate.
+3. **DR-4-Erkenntnis:** Beim live-Test mit Cross-Lesen der M²-Endpoints aufgefallen: `approve_client_ids` und `visible_client_ids` werden in M²/flow, M²/boundary, M²/identity weiterhin aktiv konsumiert. Tracker-Aussage "Dead Config" war nur für S1 zutreffend. DR-4 wurde korrigiert (siehe unten), BL-049 als Slice-2-Carry-out angelegt.
+4. **PowerShell-JSON-Quoting-Quirk** beim ersten Curl-Versuch: Inline-Backslash-Escapes in `-d '{\"path\":...}'` werden von PowerShell verfälscht → 422 JSON-decode-Error. Workaround: `$body = '{...}'` Variable + `--data-raw $body`. Lektion 30.
+
+### D-2 Verdikt
+
+**PASS.** Backend-Smoke grün. Phase D abgeschlossen. Bereit für E-1.
 
 ---
 
@@ -634,22 +680,51 @@ C-4 adressiert nicht nur Legacy-IDs (ursprünglicher Scope), sondern **vier Sub-
 
 ### DR-4 — Q3-B `/ops/*` Authorization via `governance_authorized` (C-3 Design-Lock)
 
-**Entscheidung:** Alle 4 Ops-Router-Familien mit 18 Call-Sites werden durch `extract_and_validate_ops_client` gemäß `MKStore.governance_authorized` authorisiert: `/ops/clients/*` (EC), `/ops/pending/*` inkl. approve/reject (M2/flow), `/ops/workspace/*` (M2/boundary), `/ops/sessions/*` (M2/identity). `approve_client_ids` in `service.yaml` wird Dead Config und ist E-1/Slice-2-Kandidat für Entfernung.
+**Entscheidung (ursprünglich):** Alle 4 Ops-Router-Familien mit 18 Call-Sites werden durch `extract_and_validate_ops_client` gemäß `MKStore.governance_authorized` authorisiert: `/ops/clients/*` (EC), `/ops/pending/*` inkl. approve/reject (M2/flow), `/ops/workspace/*` (M2/boundary), `/ops/sessions/*` (M2/identity). `approve_client_ids` in `service.yaml` wird Dead Config und ist E-1/Slice-2-Kandidat für Entfernung.
 
-**Cross-Review:** ChatGPT-Analyse dokumentiert und 6 Bedingungen integriert (siehe "Q3-B Authorization Decision" oben). Kein weiterer Review vor Code.
+**Korrektur post-D-2 (2026-04-26):** Diese Aussage war nur für `/ops/clients` (S1) zutreffend. Beim D-2-Live-Test kam heraus, dass `approve_client_ids` und `visible_client_ids` in M² weiterhin aktiv konsumiert werden:
 
-**Kritische Invarianten:**
+| Endpoint | Layer-3-Gate via `governance_authorized` | Zusätzliche Legacy-Authz |
+|---|---|---|
+| `/ops/clients` GET/PUT (S1) | ✅ | keine (Dead Config) |
+| `/ops/pending` GET (M²/flow) | ✅ | `visible_client_ids`-Filter (Z.89, 97) |
+| `/ops/pending/{id}` GET (M²/flow) | ✅ | `check_ops_visibility` (404 no-leak) |
+| `/ops/pending/{id}/approve` (M²/flow) | ✅ | `check_ops_visibility` Layer 4 |
+| `/ops/pending/{id}/reject` (M²/flow) | ✅ | `check_ops_visibility` Layer 4 |
+| `/ops/workspace/set` (M²/boundary) | ✅ | `approve_client_ids`-Check Layer 5 |
+| `/ops/sessions/revoke` (M²/identity) | ✅ | `approve_client_ids`-Check Layer 5 |
+| `/ops/sessions/requests/approve` (M²/identity) | ✅ | `approve_client_ids`-Check Layer 5 |
+| `/ops/sessions/requests/deny` (M²/identity) | ✅ | `approve_client_ids`-Check Layer 5 |
+
+**Realitäts-Status:** `governance_authorized` ist Eintritts-Gate. M²-Endpoints haben **zusätzlich** fine-grained Authz/Privacy-Layer aus YAML-Config. Beide Schichten wirken; D-2 hat verifiziert, dass die Kombination funktional korrekt ist (Case 4 Approve läuft durch beide Schichten und liefert 200).
+
+**Konsequenz:** "Dead Config"-Aussage war prämature. Vollständige Migration zu `governance_authorized` als alleinige Authz-Achse ist substanzieller Refactor (~10 Code-Sites, mehrere Test-Bereiche, Privacy-Filter-Re-Definition) und gehört nicht mehr in Slice 1. Siehe DR-11 und BL-049.
+
+**Kritische Invarianten (bestätigt durch D-2):**
 - Actor≠Actor bleibt separat erhalten (eigener Helper `check_actor_non_identity`)
 - Fail-closed: unknown/unoccupied/unauthorized → 403, DB-Fehler → 500 (siehe DR-5)
 - Test-Matrix deckt alle 4 Endpoints ab (authorized + unauthorized)
 
-**Was als Dead Config zurückbleibt:**
+**Was nicht mehr stimmt aus dem ursprünglichen DR-4:**
 
 ```yaml
-# service.yaml (wird in C-3 mit Deprecation-Kommentar versehen)
+# service.yaml - vorherige Aussage:
 http:
   ops:
-    approve_client_ids: [...]  # DEPRECATED seit BL-046 C-3. Authz läuft jetzt über MKStore.governance_authorized. Nicht mehr verwendet im Code. Entfernung in Slice 1 E-1 oder Slice 2 geplant.
+    approve_client_ids: [...]  # DEPRECATED seit BL-046 C-3.
+```
+
+Ist falsch. Korrekte Aussage:
+
+```yaml
+http:
+  ops:
+    approve_client_ids: [...]  # Legacy authz layer for /ops/workspace +
+                                # /ops/sessions destructive ops. Active.
+                                # Scheduled for removal in BL-049.
+    visible_client_ids: [...]   # Legacy privacy filter for /ops/pending
+                                # list + approve/reject visibility check.
+                                # Active. Scheduled for removal in BL-049.
 ```
 
 ### DR-5 — DB-Fehler im Ops-Authz-Pfad: 500 statt 403 (C-3 Design-Lock)
@@ -733,11 +808,50 @@ http:
 
 **Folge für D-1:** Der `grep -r`-Gate in D-1 muss alle 7 kanonischen Legacy-IDs (`claude_desktop`, `local_client`, `gepetto_ui`, `spark_llm`, `admin`, `test_client`, `hidden_client`) gegen `Gepetto/` und `workspace/` prüfen — mit dokumentiertem Ausnahme-Whitelist (Tracker-Einträge, Concept-Mappings, Memo-Verweise sind keine Code-Sites).
 
-### Backlog Carry-Out — BL-048 Confirmation Flow Normalization
+### DR-11 — BL-049 (Ops-Authz-Refactor) als Slice-2-Carry-out (post-D-2)
+
+**Entscheidung:** Die vollständige Entfernung von `approve_client_ids` und `visible_client_ids` aus dem Code wird **nicht** in Slice 1 durchgezogen. Stattdessen separater AP **BL-049 — Normalize /ops/* authorization to MK governance** in Slice 2.
+
+**Rationale:**
+1. Slice 1 ist nahe Schluss (E-1 Point of No Return + E-2 Docs + E-3 Merge)
+2. Volle Migration ist substanziell: ~10 Code-Sites + mehrere Test-Bereiche + Privacy-Filter-Re-Definition + Drift-Vorhersage + Cross-Review
+3. Tests `test_http_adapter.py` (4 Fixtures + 3 Verhaltens-Asserts) und `test_ops_authz.py` (4 dedizierte Tests für `approve_client_ids`-Authz) müssten umgeschrieben werden
+4. 1512 grüne Tests sind ein wertvolles Asset; ein "kurzer Cleanup" wäre hier ein Risiko ohne Slice-1-Gewinn
+5. Single-User-Realität macht `visible_client_ids` zur Phantom-Komplexität, aber das Re-Design ("was sollen pending-Visibility-Regeln in single-user sein?") ist eine eigene Design-Frage für BL-049
+
+**Aufwand-Schätzung BL-049 (für Slice-2-Planung):**
+- Code-Edits: ~5–7 Files (3 M²-Endpoint-Files, http_common.py, 3 Tests)
+- Test-Updates: ~10–15 Tests (Streichung Visibility-Tests, Umschreiben Authz-Tests)
+- Drift-Korridor: −0 bis −25 Tests (Streichung dominiert; grüne Tests bleiben)
+- Cross-Review: ja (Privacy-Filter-Re-Design ist semantisch geladen)
+- Aufwand: 2–4 h
+
+**Status quo bis BL-049:**
+- Configs (`service.yaml.example`, `.template`): Comments dokumentieren "Legacy active, scheduled for BL-049"
+- Live `service.yaml`: bleibt unverändert (gitignored, maschinen-lokal)
+- Code: keine Änderung
+- D-2 PASS verifiziert, dass das aktuelle Hybrid-System funktional korrekt ist
+
+**Lesson:** "Dead Config"-Claims müssen durch grep-Verifikation gegen den Code geprüft werden, **bevor** sie im Tracker als Status festgehalten werden. Der C-3-IST-Scan hat das nur für S1 gemacht, nicht für M². Lektion 32.
+
+### Backlog Carry-Out — BL-048 Confirmation Flow Normalization (unverändert)
 
 **Trigger:** Nach BL-046 Slice 1 Close-Out (E-3 Merge).
 **Scope:** `require_confirmation` aus PolicyEngine explizit auf `AccessDecision(status="pending_confirmation", ...)` mappen. Read-Path + Write-Path separat. Confirmation-Hub-Integration prüfen.
 **Nicht in Scope:** S1-Endpoint-Retirement (Slice 4), Confirmation-Workflow-Redesign.
+
+### Backlog Carry-Out — BL-049 Normalize /ops/* authorization to MK governance (NEU)
+
+**Trigger:** Nach BL-046 Slice 1 Close-Out (E-3 Merge), als eigenes WP in Slice 2 oder dedizierter AP.
+**Scope:**
+- `approve_client_ids` Konsumenten in M² entfernen (4 Sites: workspace/set, sessions/revoke, sessions/requests/{approve,deny})
+- `visible_client_ids` Konsumenten in M² entfernen (4 Sites: pending list + 3 visibility checks)
+- `check_ops_visibility`-Helper aus `http_common.py` entfernen oder neu definieren (single-user pending-visibility = identity = no filter)
+- Configs: beide Felder aus `service.yaml.example` + `.template` entfernen
+- Tests: `test_ops_authz.py` (4 approve_client_ids-Tests umschreiben auf governance_authorized), `test_http_adapter.py` (4 Fixture-Strings entfernen, 3 Verhaltens-Asserts umschreiben)
+- Actor≠Actor (`check_actor_non_identity`) bleibt unberührt (orthogonal)
+**Ziel-Modell:** `governance_authorized=True` ⇒ darf alle /ops/*-Aktionen (modulo Actor≠Actor)
+**Nicht in Scope:** UI-Migration (C-5), MCP-Authz, Multi-User-Design
 
 ---
 
@@ -794,6 +908,23 @@ http:
 15. **Drift-Vorhersage als Korridor-Disziplin funktioniert.** Vor dem Test-Run vorhergesagt: 1437 passed / 75 failed / 16 errors. Tatsächlich: 1438 / 75 / 16. Die +1 Differenz war ein zusätzlich seit C-2 grüner Test, den die Q3-B-Tests nicht erklären. Lesson: prediction-vs-actual als Routine — wenn die Differenz klein ist, ist der Code-Pfad sauber; wenn sie groß ist, gibt es einen unerwarteten Effekt zu erklären.
 
 16. **Test-Helper-Erweiterungen sollten im Produktions-Package landen, nicht in conftest.** `SlotActivation.governance_authorized` wurde direkt im `Gepetto.MK.governance.testing`-Modul ergänzt, nicht in einer test-lokalen Spezialisierung. Pattern aus C-2 Lektion 8 bestätigt sich für jeden weiteren AP, der Test-Daten-Achsen braucht.
+
+### Aus D-2 (NEU)
+
+30. **PowerShell-JSON-Quoting-Quirk bei Curl-Smoke-Tests.** Inline-Backslash-Escapes für JSON-Strings (`-d '{\"path\":...}'`) werden von PowerShell verfälscht und führen zu 422-JSON-Decode-Errors auf Server-Seite. Workaround: Body in eine `$body`-Variable als single-quoted String, dann mit `--data-raw $body` schicken. Beispiel:
+   ```powershell
+   $body = '{"path": "workspace/master.md", "lines": 5}'
+   curl.exe -X POST http://127.0.0.1:8100/access_read_preview --data-raw $body
+   ```
+   Pattern für alle künftigen Curl-basierten Smoke-Tests in Windows-PowerShell-Umgebungen. Linux/macOS-Curl hat das Problem nicht.
+
+31. **Erwarteter Drift unterscheidet sich von Fehler.** Während D-2-Smoke produzierte das UI ~12 ungültige `/ops/*`-Calls/Minute mit 403-Forbidden, weil `config.js:8` noch `clientId="gepetto_ui"` schickt (C-5-Carry-out, vom A-7-Addendum vorhergesehen). Das ist **kein** D-2-Bug, sondern erwarteter Frontend-Drift. **Lesson:** Bei Smoke-Gates pre-flight die Liste der **erwarteten Drifts** dokumentieren — sonst wird jeder erwartete 403 zum Diskussions-Anlass und verlangsamt das Verdikt. Pre-D-2 hätte der Tracker ausweisen sollen: "UI 403 erwartet, weil C-5 nicht ausgeführt".
+
+32. **`service.yaml` ist `.gitignore`d — Templates sind Git-Wahrheit.** Bei D-1 wurde die live `service.yaml` als Code-Site editiert und in der Commit-Message benannt, aber nie staged/committed (weil seit `5211922` gitignored). Live wirkt der Edit (D-2 hat es verifiziert), aber bei Branch-Wechsel oder Maschinen-Wechsel ist der Edit nicht reproduzierbar. **Lesson:** Bei künftigen "alle aktiven Code-Pfade slot-aware"-Gates explizit auch `service.yaml.example` und `service.yaml.template` gegen die Slot-IDs prüfen — sonst zieht die nächste Maschine eine pre-D-1-Variante. Beim D-2-Doku-Update als Folge-Commit `<templates-commit>` adressiert.
+
+33. **"Dead Config"-Claims brauchen grep-Verifikation gegen den Code, nicht nur Memory-Annahme.** DR-4 (ursprünglich) hat behauptet, `approve_client_ids` sei Dead Config systemweit. Tatsächlich war es nur Dead in S1 — in M² (3 Endpoint-Familien) noch aktiv. Erst beim D-2-Live-Cross-Read der M²-Endpoints wurde das sichtbar. **Lesson:** Bei Behauptungen über Code-Status ("X wird nicht mehr gelesen", "Y ist tot") immer ein grep gegen den Code laufen lassen, bevor das im Tracker landet. Für BL-049: vollständige Dead-Config-Verifikation per `Select-String` als Pre-Edit-Schritt.
+
+---
 
 ### Aus C-4d (NEU)
 

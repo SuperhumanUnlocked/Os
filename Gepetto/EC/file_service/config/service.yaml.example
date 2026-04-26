@@ -68,21 +68,21 @@ http:
   ops:
     enabled: true  # Enabled for UI Ops panel
     
-    # BL-046 Slice 1 status (2026-04-26):
-    #   - In /ops/clients (S1): Dead Config since C-3 — authz now via
-    #     MKStore.governance_authorized in extract_and_validate_ops_client.
-    #   - In /ops/pending, /ops/workspace, /ops/sessions (M²): STILL LIVE
-    #     as fine-grained authz layer. Removed in Slice 2 (BL-049).
-    # visible_client_ids: server-side filter for /ops/pending list +
-    #   visibility check before approve/reject (404 no-leak if not visible).
+    # Legacy ops authorization fields. Still actively consumed by:
+    #   - /ops/pending: visible_client_ids = server-side filter for list,
+    #     visibility check before approve/reject (404 no-leak if not visible).
+    #   - /ops/workspace + /ops/sessions: approve_client_ids = fine-grained
+    #     authz for destructive ops (workspace/set, sessions/revoke,
+    #     sessions/requests/{approve,deny}).
+    # Coexists with MKStore.governance_authorized (gates ALL /ops/* at
+    # extract_and_validate_ops_client entry helper).
+    # Scheduled for full removal in BL-049 (Normalize /ops/* authorization
+    # to MK governance) — separate WP after Slice 1 close-out.
     visible_client_ids:
       - "external_1"       # Claude
       - "external_2"       # ChatGPT
       - "internal_2"       # Spark — pending writes (WP 3.3b)
     
-    # approve_client_ids: clients allowed to call /ops/workspace/set,
-    #   /ops/sessions/revoke, /ops/sessions/requests/{approve,deny}.
-    #   Independent of governance_authorized and Actor≠Actor invariant.
     approve_client_ids:
       - "internal_0"       # Gepetto_UI
 

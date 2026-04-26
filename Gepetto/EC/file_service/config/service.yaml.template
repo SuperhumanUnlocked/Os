@@ -56,13 +56,13 @@ http:
 
   ops:
     enabled: true
-    # BL-046 Slice 1 status (2026-04-26):
-    #   - approve_client_ids and visible_client_ids are Dead Config in /ops/clients
-    #     (S1) since C-3 — authz lives in MKStore.governance_authorized.
-    #   - In /ops/pending, /ops/workspace, /ops/sessions (M²) they are STILL LIVE:
-    #     visible_client_ids = server-side filter for pending list
-    #     approve_client_ids = fine-grained authz for workspace/sessions writes
-    #   - Slated for full removal in Slice 2 (see BacklogMaster BL-049).
+    # Legacy ops authorization fields.
+    # Still actively consumed by /ops/pending (visibility filter +
+    # 404 no-leak in approve/reject) and /ops/workspace + /ops/sessions
+    # (fine-grained authz layer). Coexists with MKStore.governance_authorized
+    # which gates all /ops/* at the entry helper extract_and_validate_ops_client.
+    # Scheduled for full removal in BL-049 (Normalize /ops/* authorization
+    # to MK governance) — separate WP after Slice 1 close-out.
     visible_client_ids:
       - external_1
       - external_2
