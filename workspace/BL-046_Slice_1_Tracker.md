@@ -207,8 +207,9 @@ Legende: ⏳ pending · 🔧 in progress · ✅ done · ⛔ blocked
 
 Irreversible Löschung der YAML-Welt-Reste:
 - `Gepetto/MK/policies/clients.yaml` → `git rm` (vom Repo) + Disk-Datei
-- `client_settings`-Tabelle aus `Gepetto/EC/file_service/data/governance.db` → `DROP TABLE`
-- Optional: `client_profile_acl`-Tabelle prüfen, ob auch zu droppen (post-A-8 ersetzt durch `active_profile_id`)
+- `client_settings`-Tabelle aus `Gepetto/EC/file_service/data/access.db` → `DROP TABLE`
+  (NICHT aus `MK/governance/data/governance.db` — dort existiert die Tabelle nicht. Pre-flight 2026-04-26 hat bestätigt: MK-DB hat nur `_schema_version` + `clients`. `client_settings` lebt seit Pre-BL-046 in `access.db`, ungenutzt seit C-2.)
+- Optional: `client_profile_acl`-Tabelle prüfen, ob auch zu droppen — Pre-flight 2026-04-26 hat bestätigt: existiert weder in `governance.db` noch in `access.db`. **Kein DROP nötig**, war wahrscheinlich pre-A-8 schon migriert/entfernt.
 
 ### E-1 Vor-Bedingungen
 
@@ -220,13 +221,14 @@ Irreversible Löschung der YAML-Welt-Reste:
 ### E-1 Reihenfolge
 
 1. Cross-Review-Iteration
-2. Mirko: Backup `governance.db` (cp Datei)
-3. Mirko: `python -m Gepetto.persistence shell` oder `sqlite3 governance.db "DROP TABLE client_settings;"`
-4. Mirko: `git rm Gepetto/MK/policies/clients.yaml`
-5. Mirko: Smoke-Re-Run (Cases 1–5 von D-2 wiederholen) → PASS muss halten
-6. Mirko: Test-Suite re-run → 1512/0/0 muss halten
-7. Commit: `feat(BL-046 E-1): drop clients.yaml + client_settings table (point of no return)`
-8. → E-2 (Docs)
+2. Mirko: Backup beider DBs (`governance.db` + `access.db`) nach `Z_Archiv/BL-046_Slice_1_E1_backup/` (`Z_Archiv` ist gitignored)
+3. Mirko: Pre-flight grep gegen `clients.yaml`-Loads und `client_settings`-Code-Refs (sollten leer sein — D-2 PASS hat das implizit verifiziert)
+4. Mirko: `DROP TABLE client_settings` aus `access.db` (NICHT `governance.db` — Tabelle lebt nicht dort)
+5. Mirko: `git rm Gepetto/MK/policies/clients.yaml`
+6. Mirko: Smoke-Re-Run (Cases 1–5 von D-2 wiederholen) → PASS muss halten
+7. Mirko: Test-Suite re-run → 1512/0/0 muss halten
+8. Commit: `feat(BL-046 E-1): drop clients.yaml + client_settings table (point of no return)`
+9. → E-2 (Docs)
 
 ### E-1 Risiken
 
@@ -877,7 +879,7 @@ http:
 | Phase A, B-1a, B-1b, B-1c, C-1, C-2, **C-3, C-4** | `git checkout master` — trivial. DB bleibt auf Disk, ungenutzt. |
 | Phase D in Bearbeitung | `git checkout master` — YAML + `client_settings` noch authoritative auf master. |
 | D-2 FAIL | Debug on branch oder `git checkout master` |
-| E-1 executed | **Point of no return** — Recovery nur via Git-History |
+| E-1 executed | Code-Rollback via `git checkout master` möglich. DB-Rollback braucht Backup aus E-1 Phase 2 (`access.db.pre-E1.*.bak` + `governance.db.pre-E1.*.bak` in `Z_Archiv/`). **Ohne Backup:** DB-State `client_settings`-Tabelle weg, aber `governance.db` mit MKStore-Daten bleibt unberührt; `clients.yaml`-Restore via Git-History; Re-Bootstrap der `client_settings`-Tabelle nicht nötig (Tabelle ist ungenutzt). | Praktisch reversibel solange Backup existiert. |
 
 ---
 
