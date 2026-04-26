@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.51.8
+**Version:** v1.51.9
 **Date:** 2026-04-26
 **Maintainer:** Mirko Kubin
 
@@ -340,11 +340,11 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-046 Slice 1 E-1 committed 2026-04-26 (Point of No Return passed). YAML-Welt-Reste retired: `git rm Gepetto/MK/policies/clients.yaml` + `DROP TABLE client_settings` aus `EC/file_service/data/access.db` (4 rows untouched seit C-2). Pre-flight rekursiver grep bestätigte: alle Code-Refs sind Comments oder migrate-from-yaml-CLI (one-shot, in B-1c gelaufen). Post-DROP Test-Baseline 1512/0/0 unverändert. Live-Smoke 5/5 PASS gegen post-E-1-System (Read internal_0 → 200, Read internal_2 → 200, Write internal_2 → 202+req_85d0b4f6e6c4, Approve via internal_0 → 200 executed+http_8f3ae641, Re-Read → 200+Content). MKStore in `MK/governance/data/governance.db` ist jetzt alleinige SoT für Clients. Backups in `Z_Archiv/BL-046_Slice_1_E1_backup/` (governance.db + access.db pre-E-1). DROP- und Pre-flight-Scripts in `workspace/` als Forensics-Artefakte (delete after E-3).
+**Last Completed:** BL-046 Slice 2 Concept v1.0.0 written 2026-04-26 (`workspace/BL-046_Slice_2_Concept.md`). Six iterations through internal review (Claude) and external review (ChatGPT). Architecture decisions locked (Q-1 through Q-9): one Profile table with denormalized sedcard, `Profile.client_id` as cross-DB FK to MK, KV-cache `*_max_technical`/`*_ui_max` pattern with persistent UI-driven configuration, worker governance fields integrated into Profile (worker_governance.yaml retired), Hybrid JSON schema with Pydantic validation, BL-047 absorbed into D-1, Spec constraint logic correction (`constraints.max = max_technical`), E-1 cleanup with per-structure gate. Charter v0.7.5 reflects Slice-2 schema. Backlog v0.23.0 has BL-050 (Profile Generator Infrastructure) as deferred Charter-Slice-3.
 
-**Next:** BL-046 Slice 1 Phase E — **E-2 (Docs)**. FACT_SHEET_S1 + master.md §3/§4 (in progress) + .gitignore audit + BacklogMaster BL-048/BL-049 finalisieren. Danach E-3 (Merge nach master, Tag `v1.52.0`, Handoff-Memo für Slice 2).
+**Next:** BL-046 Slice 1 Phase E continues — **E-2 (Docs)** → **E-3 (Merge nach master, Tag `v1.52.0`, Handoff-Memo)**. Danach: BL-046 Slice 2 starten mit A-0 (Branch `feature/bl046-slice2-registry-consolidation` + Persistence-Gate).
 
-**Active WP:** BL-046 Slice 1 — MK Governance DB + Client Migration. Concept: `workspace/BL-046_Slice_1_Concept.md` (v0.6.0). Charter: `workspace/BL-046_Charter.md` (v0.7.1). Tracker: `workspace/BL-046_Slice_1_Tracker.md` (post-E-1, authoritative for current AP state, DR-4-corrected, DR-6/7/8/9/10/11, Lektionen 21-33).
+**Active WP:** BL-046 Slice 1 (Closing) → BL-046 Slice 2 (Pending). Slice 2 Concept: `workspace/BL-046_Slice_2_Concept.md` (v1.0.0). Charter: `workspace/BL-046_Charter.md` (v0.7.5). Tracker (Slice 1): `workspace/BL-046_Slice_1_Tracker.md` (post-E-1, authoritative for current AP state).
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
@@ -354,9 +354,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-046 Slice 2 Concept | 2026-04-26 | Concept v1.0.0 written (`workspace/BL-046_Slice_2_Concept.md`). Architecture decisions locked through six iterations (internal + external review). Charter v0.7.5 reflects Slice-2 schema. BL-050 (Profile Generator) deferred as Charter-Slice-3 carry-out. |
 | BL-046 Slice 1 E-1 | 2026-04-26 | Point of No Return passed. `git rm clients.yaml` + `DROP TABLE client_settings` aus `access.db` (4 rows). Pre-flight rekursiver grep bestätigte alle Refs als Comments/Migration-CLI. Post-DROP Test-Baseline 1512/0/0 unverändert. Live-Smoke 5/5 PASS. MKStore alleinige Clients-SoT. Backups in `Z_Archiv/BL-046_Slice_1_E1_backup/`. |
 | BL-046 Slice 1 D-2 PASS | 2026-04-26 | Full-Stack Smoke 5/5 Curl-Cases grün live verifiziert. C-1/C-2/C-3 Backend-Pfade live OK. UI 403 als C-5-Carry-out klassifiziert. DR-4-Korrektur: M² konsumiert `approve_client_ids`/`visible_client_ids` weiterhin aktiv, **BL-049** als Slice-2-Carry-out gelockt. Templates-Fix mit-committed (slot-aware). Lektionen 30-33. |
-| BL-046 Slice 1 D-1 | 2026-04-26 | Grep-Gate clean nach 3 Code-Edits: `service.yaml` (4 IDs in `ip_client_binding`, plus 8. Legacy-ID `chatgpt_desktop`→`external_2` entdeckt), 2 Test-WORKER_POLICY-Dicts. ~250 Whitelist-Hits korrekt klassifiziert. DR-2/BL-048 als Slice-2-Carry-out gelockt (DR-10). Test-Baseline 1512/0/0 unverändert. Lektionen 27–29. |
 
 ### Blockers
 
@@ -366,5 +366,5 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md` (v0.22.0, 19 items, 7 clusters)
+**Document:** `workspace/BacklogMaster.md` (v0.23.0, 20 items, 7 clusters)
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested.
