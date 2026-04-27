@@ -1,6 +1,6 @@
 # BL-046 Slice 2 — Tracker
 
-**Status:** A-2 PASS · A-3 NEXT
+**Status:** A-2 PASS · A-3 IN PROGRESS (next chat)
 **Branch:** `feature/bl-046`
 **Concept:** `workspace/BL-046_Slice_2_Concept.md` v1.0.0
 **Charter:** `workspace/BL-046_Charter.md` v0.7.5
@@ -76,6 +76,37 @@ PASS — Recovery-Pfad nachgewiesen.
 ### Verifikation FactSheet Test-Count
 
 Live-Test-Lauf gegen `Gepetto\EC\registry\tests\` ergibt **266 passed**. FactSheet stand bei 262 — Drift von 4 Tests. Korrigiert in diesem AP (zwei Stellen im FactSheet S0).
+
+---
+
+## A-3 Plan (next chat)
+
+**Goal:** Make the 27 new schema-v3 columns visible in code (Dataclasses + Pydantic schemas).
+
+**Decision: Option A — Flat extension** (no nested grouping). Concept §3.1 lists fields flat; §3.A-3 calls for "Dataclass extension", not refactor. Slice 2 is data consolidation, not code-structure churn. Nested grouping (if ever) is Slice 4+.
+
+**Scope:**
+
+| Step | File | Change |
+|---|---|---|
+| 1 | `Gepetto/EC/registry/models.py` | Extend `RuntimeInstance` + `InstanceWithModel` with 27 new Optional fields, defaults matching DB defaults |
+| 2 | `Gepetto/EC/registry/store.py` | Extend `_INSTANCE_COLUMNS`, `_JOIN_SQL`, `_row_to_instance`, `_row_to_joined` to include new fields |
+| 3 | `Gepetto/EC/registry/schemas.py` (new) | Pydantic schemas: `RuntimeInstanceCreate`, `RuntimeInstanceUpdate`, with validators for `*_max_technical >= *_ui_max`, JSON parsing for `cli_flags`/`quirks`/`kv_cache_dtype_allowed`, enum validation echoing DB CHECKs |
+| 4 | `Gepetto/EC/registry/tests/test_models.py` (new or extend) | Cover new fields, Optional defaults |
+| 5 | `Gepetto/EC/registry/tests/test_schemas.py` (new) | Pydantic validators (max_technical/ui_max invariant, JSON parse, enum reject) |
+| 6 | `Gepetto/EC/registry/tests/test_store.py` | Verify `add_instance` round-trip preserves new fields when set; verify defaults when unset |
+
+**Out of scope for A-3:**
+- `add_instance` / `update_instance` API extension to *accept* new fields as kwargs — that is A-4 (Store API extension)
+- Cross-DB FK validation for `client_id` — that is A-5 (RegistryTooling)
+- Backfill from `models` table, governance.yaml, etc. — that is Phase B
+
+**Success criteria:**
+- 266 existing tests still green
+- New tests added (~30+) for new fields and Pydantic schemas
+- `RuntimeInstance(...)` constructible with only old fields (Optional defaults work)
+- `RuntimeInstance(...)` constructible with new fields explicitly set
+- `_row_to_instance(row)` maps all 48 fields correctly
 
 ---
 
