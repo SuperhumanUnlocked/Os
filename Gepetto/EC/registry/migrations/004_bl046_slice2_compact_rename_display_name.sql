@@ -1,0 +1,39 @@
+-- ============================================================
+-- S0 Registry: BL-046 Slice 2 Compact — Rename display_name (v4)
+-- ============================================================
+-- Renames the denormalized sedcard column `display_name` to
+-- `model_display_name` to disambiguate it from a potential
+-- profile-level display label.
+--
+-- Background:
+--   Triangle Review (ChatGPT, 2026-04-27) flagged that
+--   `display_name` is ambiguous in an operative profile table:
+--     - Model display:   "Qwen3-32B-FP4 (NVFP4)"
+--     - Profile display: "Spark vLLM Qwen3-32B 65k FP8"
+--   Compact-Concept resolves this by keeping a single column
+--   that holds the model display name explicitly, and composing
+--   the profile-level label at render time from
+--   model_display_name + device + runtime.
+--
+-- Concept reference: workspace/BL-046_Slice_2_Compact_Concept.md
+--   - §0 Decision Summary, last row
+--   - §3.1 (Sedcard block, Migration 003 inheritance)
+--   - §5 Phase 1, step 1.0 (this migration)
+--
+-- Operator decision: Option A (rename in DB) chosen 2026-04-27.
+--
+-- Data impact:
+--   The column is empty in the live database (Migration 003
+--   added it; backfill from `models.display_name` is performed
+--   by `pump_sedcard.py` in Phase 1 step 1.2). Therefore this
+--   rename does not move any data — it only changes the column
+--   name in the schema.
+--
+-- Constraint impact:
+--   No UNIQUE, no INDEX, no FOREIGN KEY references the column.
+--   `ALTER TABLE ... RENAME COLUMN` (SQLite >= 3.25) preserves
+--   existing constraints and is atomic.
+-- ============================================================
+
+ALTER TABLE runtime_instances
+  RENAME COLUMN display_name TO model_display_name;
