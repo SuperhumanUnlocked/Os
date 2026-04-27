@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.2 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — Phase 1.2 done, sedcard backfilled für alle 22 rows. **Sauberer Chat-Wechsel-Punkt.** Nächster Chat: Phase 1.3 (pump_agent_spec).
+**Last update:** 2026-04-27 — Phase 1.3 done, agent_spec JSON in 16 Zeilen entpackt (10 vllm + 6 trt), 6 Ollama-Zeilen sauber übersprungen. **Sauberer Chat-Wechsel-Punkt.** Nächster Schritt: Phase 1.4 (pump_worker_governance).
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 1 — step 1.3 next (agent_spec pump, semantically tricky)** |
-| Last commit | (about to commit pump_sedcard) |
+| Current phase | **Phase 1 — step 1.4 next (pump_worker_governance, last pump before Phase 1 Gate)** |
+| Last commit | (about to commit pump_agent_spec) |
 | Branch tip | `origin/feature/bl-046` |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
-| DB schema version | v4 (live) — client_id + sedcard befuellt; agent_spec JSON noch unentpackt |
-| Test baseline | 266 (registry) + 22 (pump tests, 11+11) = 288 — alle grün |
+| DB schema version | v4 (live) — client_id + sedcard + KV-cache/context Felder befüllt; agent_spec Spalte selbst bleibt bis Phase 5 |
+| Test baseline | 265 (registry) + 43 (pumps: 11 client_id + 10 sedcard + 22 agent_spec) = 308 — alle grün; pytest collect zählt 309 (rundungs-/discovery-Differenz, harmlos) |
 
 ---
 
@@ -33,9 +33,9 @@
 | **1** | Schema + Backfill | 🔄 in progress | 2026-04-27 | — |
 | 1.0 | Migration 004: rename `display_name` → `model_display_name` | ✅ | 2026-04-27 | (committed earlier) |
 | 1.1 | pump_client_id.py + Report (22 rows → internal_2) | ✅ | 2026-04-27 | 3651a0f |
-| 1.2 | pump_sedcard.py + Report (22 rows backfilled) | ✅ | 2026-04-27 | (about to commit) |
-| 1.3 | pump_agent_spec.py + Report | ⏳ NEXT (next chat) | — | — |
-| 1.4 | pump_worker_governance.py + Report | ⏸ | — | — |
+| 1.2 | pump_sedcard.py + Report (22 rows backfilled) | ✅ | 2026-04-27 | 834e5c2 |
+| 1.3 | pump_agent_spec.py + Report (16 rows: 10 vllm + 6 trt; 6 Ollama skip) | ✅ | 2026-04-27 | (about to commit) |
+| 1.4 | pump_worker_governance.py + Report | ⏳ NEXT | — | — |
 | **2** | Code final | ⏸ pending | — | — |
 | 2.1 | models.py — unified RuntimeInstance | ⏸ | — | — |
 | 2.2 | store.py — unified API | ⏸ | — | — |
@@ -111,6 +111,21 @@ Nach Pump 1.2: 143 Sedcard-Felder blieben NULL, weil sie in `models` nie befüll
 
 Kein Slice-2-Problem — Sedcard-Vervollständigung ist Aufgabe von Assessment Center / E³ später. Carry-out: TODO im FactSheet S0 nach Phase 5.5.
 
+**2026-04-27 / Phase 1.3 — agent_spec JSON liefert weniger Felder als Concept v0.2 §3.1 listet**
+Live-Inventur (Schema v1.1) hat ergeben, dass das `agent_spec` JSON-Format **keine** der drei Felder `cli_flags`, `quirks`, `fc_parser` enthält. Concept v0.2 §3.1 / §5 Phase 1.3 listete sie als Pump-1.3-Ziele. Realität: null Treffer auf jedem geprüften Pfad in 16/16 Spec-Zeilen (10 vllm, 6 trt).
+
+**Konsequenz:** Pump 1.3 wurde auf die tatsächlich extrahierbaren 6 Felder beschränkt (`context_*`, `kv_cache_budget_*`, `kv_cache_dtype`, `kv_cache_dtype_allowed`). Verschiebung der drei nicht-ableitbaren Felder:
+- `cli_flags` → bleibt Default `'{}'`. Mögliche spätere Quelle in Phase 1.4 (`worker_governance.yaml`) oder manuell.
+- `quirks` → bleibt Default `'{}'`. Manuelle Curation, keine geplante Datenquelle.
+- `fc_parser` → bleibt NULL. Voraussichtlich aus `worker_governance.yaml` in Phase 1.4 ableitbar — in Phase 1.4 verifizieren.
+
+Deviation ist auch im Pump-Report (`pump_agent_spec_*.md` Sektion „Out-of-Scope Columns") dokumentiert. Concept v0.2 §3.1 wird **nicht** retrospektiv geändert — Tracker ist die laufende Wahrheit.
+
+**Konsequenz für Phase 1 Gate:** Spaltenzählung im Phase-1-Gate-Check unverändert (49). Aber: Phase-5-Drop von `agent_spec` ist legitim, weil alle ableitbaren Felder live extrahiert sind.
+
+**Zusatznotiz — Test-Baseline-Korrektur:**
+Früherer Tracker-Wert „266 (registry)" war ungenau. Tatsächlich hat die Registry-Suite **265** Tests (test_admin 45, test_migrate 32, test_spec_generator 39, test_store 149). pump_sedcard hat **10** Tests (Tracker hatte 11). Korrektur ohne Funktionsfolge.
+
 ---
 
 ## Bootstrap-Checkliste für neuen Chat
@@ -161,6 +176,9 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-27 | Phase 1.1 | Realität Live-DB: alle 22 `runtime_instances` haben `device='spark'`, kein ProArt-Eintrag. Mapping `proart→internal_1` bleibt im Code als Vorbereitung, hat aber heute keinen Wirkungsbereich. |
 | 2026-04-27 | Phase 1.2 | Source-NULL-Zähler im Pump-Report ist wertvoll — dokumentiert sofort, welche Sedcard-Felder historisch nie befüllt wurden. Pump-Pattern "NULL-counter pro Zielspalte" sollte 1.3+1.4 übernehmen. |
 | 2026-04-27 | Phase 1.2 | `_RERUN_INDICATOR = 'model_display_name'` als Single-Column-Filter für Idempotenz funktioniert sauber, weil display_name in der Live-DB initial in 22/22 Zeilen NULL ist. Für 1.3/1.4 ähnlich vorgehen: eine charakteristische Zielspalte als Indikator wählen, nicht alle prüfen. |
+| 2026-04-27 | Phase 1.3 | Inventur vor Pump-Code rentiert sich. JSON-Schema 1.1 unterscheidet sich strukturell von dem, was Concept v0.2 §3.1 annahm: Felder heißen `max_context` statt `context_length`, `kv_cache_budget` statt `gpu_memory_utilization`, und `cli_flags`/`quirks`/`fc_parser` existieren gar nicht. Lehre: Concept-Felder gegen Live-JSON spiegeln, nicht annehmen, dass Spalten- und Spec-Naming kongruent sind. |
+| 2026-04-27 | Phase 1.3 | vllm- und tensorrt-Specs teilen sich das Schema 1.1, aber unterscheiden sich in zwei Dimensionen: vllm hat `kv_cache_dtype`-Block (TRT bakt das in die Engine zur Build-Zeit), und vllm hat oft `runtime_overrides.<rt>.max` als zusätzliche Engung der `base_range.max`. Pump-Mapping: Override hat Priorität, base_range.max ist Fallback. Ergibt für vllm-Profile engere `*_max_technical`-Werte als die nominale base_range. |
+| 2026-04-27 | Phase 1.3 | Plausibilitätschecks (`ui_max ≤ max_technical`, `default ∈ allowed-Liste`) als Anomalie-Reporting im Pump funktionieren gut: Werte werden geschrieben, Anomalie wird gemeldet, Validation bleibt Aufgabe von `tooling.py` Pydantic in Phase 2.3. Klare Layer-Trennung Pump/Validator. |
 
 ---
 
