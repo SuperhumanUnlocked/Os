@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.2 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — Phase 1.4 done, worker_governance.yaml in 6 Zeilen entpackt; 16 Zeilen ohne Match by design (`worker_capable=0`). **Phase 1 komplett — 4 Pumps fertig, jetzt Phase 1 Gate.** Nächster Schritt: Phase 1 Gate Verifikation, dann Phase 2 (Code final).
+**Last update:** 2026-04-27 — Phase 2.1+2.2 done als ein Commit (f845258). `models.py` auf unified `RuntimeInstance` (49 Felder, 5 Properties) umgestellt; `Model` und `InstanceWithModel` gelöscht. `store.py` auf einheitliche Instance-API konsolidiert; alle JOIN-Methoden + Model-CRUD weg; `_INSTANCE_COLUMNS` auf 49 erweitert; `add_instance` SQL aus Spaltenliste generiert; `sync_ollama_instances` als `NotImplementedError` (Decision Phase 4.4). Suite erwartet rot. Nächster Schritt: Phase 2.3 (`tooling.py` neu + `admin.py` → `cli.py`).
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 1 done — Phase 1 Gate next, then Phase 2.1 (models.py refactor)** |
-| Last commit | (about to commit pump_worker_governance) |
-| Branch tip | `origin/feature/bl-046` (Phase 1.3 pushed as 58c9fb3) |
+| Current phase | **Phase 2.1+2.2 done — Phase 2.3 next (tooling.py + cli.py)** |
+| Last commit | f845258 refactor(registry): unified RuntimeInstance, drop Model/InstanceWithModel/JOIN |
+| Branch tip | local 1 commit ahead of origin/feature/bl-046 (push optional, sammeln bis Phase 2 Gate) |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
 | DB schema version | v4 (live) — alle 4 Pump-Backfills durch; agent_spec/models/worker_governance.yaml unangetastet bis Phase 5 |
-| Test baseline | 265 (registry) + 72 (pumps: 11 client_id + 10 sedcard + 22 agent_spec + 29 worker_gov) = 337 — alle grün; pytest collect zählt 338 (rundungs-/discovery-Differenz, harmlos) |
+| Test baseline | 265 (registry) + 72 (pumps) = 337 — Registry-Tests jetzt erwartet rot bis Phase 2.4. Pump-Tests sollten unbeeinflusst bleiben. |
 
 ---
 
@@ -37,10 +37,9 @@
 | 1.3 | pump_agent_spec.py + Report (16 rows: 10 vllm + 6 trt; 6 Ollama skip) | ✅ | 2026-04-27 | 58c9fb3 |
 | 1.4 | pump_worker_governance.py + Report (6 matched rows; 16 by-design unmatched) | ✅ | 2026-04-27 | (about to commit) |
 | **1 Gate** | Phase 1 Gate Verifikation | ⏳ NEXT | — | — |
-| **2** | Code final | ⏸ pending | — | — |
-| 2.1 | models.py — unified RuntimeInstance | ⏸ | — | — |
-| 2.2 | store.py — unified API | ⏸ | — | — |
-| 2.3 | tooling.py + cli.py | ⏸ | — | — |
+| **2** | Code final | 🔄 in progress | 2026-04-27 | — |
+| 2.1+2.2 | models.py + store.py — unified RuntimeInstance & API (zusammengelegt) | ✅ | 2026-04-27 | f845258 |
+| 2.3 | tooling.py + cli.py | ⏳ NEXT | — | — |
 | 2.4 | Registry-Tests anpassen | ⏸ | — | — |
 | **3** | Konsumenten-Cut | ⏸ pending | — | — |
 | 3.1 | M² Resolver + Governance Bundle | ⏸ | — | — |
@@ -72,11 +71,11 @@
 ## Phase Gates
 
 ### Phase 1 Gate (vor Phase 2)
-- [ ] Vier Pump-Reports unter `Z_Archiv/BL-046_Slice2_Compact_backup/pump_reports/` operatorseitig akzeptiert
-- [ ] `PRAGMA integrity_check` → `ok`
-- [ ] Row-Count `runtime_instances` unverändert (22 Zeilen)
-- [ ] Schema-Introspection bestätigt 49 Spalten mit `model_display_name`
-- [ ] `models`, `agent_spec`, `worker_governance.yaml` unangetastet
+- [x] Vier Pump-Reports unter `Z_Archiv/BL-046_Slice2_Compact_backup/pump_reports/` operatorseitig akzeptiert
+- [x] `PRAGMA integrity_check` → `ok`
+- [x] Row-Count `runtime_instances` unverändert (22 Zeilen)
+- [x] Schema-Introspection bestätigt 49 Spalten mit `model_display_name`
+- [x] `models`, `agent_spec`, `worker_governance.yaml` unangetastet
 
 ### Phase 2 Gate (vor Phase 3)
 - [ ] `pytest Gepetto/EC/registry/tests` → grün
@@ -133,6 +132,18 @@ Nach Inventur von `worker_governance.yaml`: `fc_parser` ist auch dort nicht vert
 **Konsequenz:** `fc_parser` muss in Phase 2.3 (`tooling.py` + `cli.py`) als Operator-Set-Feld behandelt werden — Pydantic-Validator prüft Zulässigkeit (z.B. `hermes`, `qwen3_xml`), aber das Befüllen geschieht manuell pro Profil. Alternativ könnte ein späterer Spec-YAML-Pump (out of Slice 2 Scope) das automatisieren.
 
 Im Pump-Report `pump_worker_governance_*.md` Sektion „Out-of-Scope Columns" dokumentiert.
+
+**2026-04-27 / Phase 2.1+2.2 — Sub-Steps zusammengelegt**
+Bestandsaufnahme der Konsumenten innerhalb der Registry zeigte: `models.py` und `store.py` sind hart gekoppelt (Type-Hints, Return-Typen). Eine 2.1-only-Änderung würde `store.py` instant nicht mehr importierbar machen — d.h. kein einzelner Test wäre mehr collectable. Konsequenz: 2.1+2.2 in einen Commit zusammengelegt; saubere Atomicity statt strukturell defekter Zwischenstand. Drei statt vier Commits in Phase 2 (2.1+2.2 / 2.3 / 2.4).
+
+**2026-04-27 / Phase 2.1+2.2 — `sync_ollama_instances` als NotImplementedError-Stub**
+Methode existiert noch im Code-Pfad (Imports brechen nicht), aber jeder Aufruf raised mit klarer Phase-4.4-Referenz. Alternative wäre Vorgriff auf Concept-§7-Option-A (retire) gewesen — verworfen, weil Smoke 4.3 erst zeigen muss, ob noch Caller existieren. Falls ja: Entscheidung B/C in 4.4. Falls nein: dann erst retiren.
+
+**2026-04-27 / Phase 2.1+2.2 — SQL aus `_INSTANCE_COLUMNS` generiert**
+Bei 49 Spalten ist das alte Pattern (Tuple manuell synchron zur INSERT-SQL halten) zu fehleranfällig. Neu: `add_instance` baut INSERT-SQL aus `_INSTANCE_COLUMNS`-Liste. Spaltenliste ist die Wahrheit. Dataclass + Spaltenliste sind die zwei Stellen, an denen Spalten-Adds gepflegt werden müssen — nicht mehr drei.
+
+**2026-04-27 / Phase 2.1+2.2 — Bool→Int Coercion bei SQLite-Binding**
+SQLite akzeptiert Python-`bool` nicht direkt als Parameter. `worker_capable` (neu in Phase 1) braucht explizite `int(...)`-Konvertierung an zwei Stellen (`add_instance`, `update_instance`). Im alten Code nicht nötig, weil keine Bool-Spalte existierte.
 
 **2026-04-27 / Phase 1.4 — 16 von 22 Zeilen ohne worker-governance overlay (by design)**
 Die YAML enthält 6 Einträge, die DB hat 21 unique model_ids. Match-Lage: 6/22 Zeilen bekommen den Overlay (`worker_capable=1`), 16/22 bleiben bei DB-Default (`worker_capable=0`). Das ist Charter-konform: YAML-Präsenz IST das `worker_capable`-Signal.
@@ -219,6 +230,9 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-27 | Phase 1.4 | YAML-Pumps brauchen mehr Validation als JSON-Pumps (Type-Coercion, fehlende Required-Fields), aber das Pattern "validate_entry pure, run() integriert" bleibt sauber testbar. Test-Aufteilung in Pure-Function-Block + DB-Block + I/O-Block bewährt sich. |
 | 2026-04-27 | Phase 1.4 | Heredoc + Python-f-string mit Backslash-Escapes (`\"`) vermüllt PowerShell. Stattdessen `'{}'.format(...)` benutzen oder Variablen in lokale Names extrahieren. Re-Confirm der bekannten master.md-Regel "Forward-Slashes in Python-Strings, keine Raw-Strings mit Backslashes". |
 | 2026-04-27 | Phase 1.4 | YAML-Orphan-Detection mit `matched_keys`-Set funktioniert sauber, **aber** muss auch `already_set`-Zeilen als Match zählen — sonst werden bei Rerun auf einer schon-gepumpten DB alle YAML-Keys fälschlich als Orphans gemeldet. Im Code mit `if model_id in governance: matched_keys.add(model_id)` im already-set-Pfad gelöst. |
+| 2026-04-27 | Phase 2.1+2.2 | Bestandsaufnahme der Konsumenten **vor** dem Refactor (8 Patterns × Production + Tests via `Select-String`) hat klar gezeigt, wie eng `models.py` und `store.py` gekoppelt sind. Lesson: Bei Refactor mehrerer Module zuerst eine Cross-File-Pattern-Suche machen, dann entscheiden ob Sub-Steps zusammenfließen müssen. Das hat hier den Plan-Schnitt 4 → 3 Commits getrieben. |
+| 2026-04-27 | Phase 2.1+2.2 | SQL-Generierung aus Spaltenliste statt hardgecodet skaliert besser bei wachsenden Tabellen (49 Spalten). Trade-off: kleine Indirection beim Lesen, aber die 49-Spalten-INSERT händisch zu pflegen ist kein realistischer Maintainability-Pfad. |
+| 2026-04-27 | Phase 2.1+2.2 | `frozen=True` bleibt unproblematisch trotz `runtime_status`-Mutationen, weil die Mutation ausschließlich auf SQL-Ebene stattfindet. Das Dataclass ist ein Read-Only-Snapshot. Pre-Refactor-Verifikation hat das bestätigt. Concept §4.1 kann hier 1:1 übernommen werden. |
 
 ---
 
