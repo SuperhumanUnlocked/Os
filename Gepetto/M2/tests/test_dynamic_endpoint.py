@@ -46,7 +46,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from Gepetto.EC.registry.models import Model, RuntimeInstance
+from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.tests._helpers import apply_registry_migrations
 from Gepetto.M2.service import _get_spark_host, _resolve_llm_endpoint
@@ -64,16 +64,19 @@ def store(tmp_path):
     db_path = tmp_path / "test.db"
     apply_registry_migrations(db_path)
     s = RegistryStore(db_path)
+    # FK target: seed models table (Phase 2 convention; drops in Phase 5.2).
+    # display_name is NOT NULL in the legacy `models` schema, so it must be
+    # supplied even for stub rows; otherwise INSERT OR IGNORE silently drops
+    # the row and the runtime_instances FK insert fails.
+    for mid in ("nvidia/Qwen3-32B-NVFP4", "qwen2.5:32b", "test/model"):
+        s._conn.execute(
+            "INSERT OR IGNORE INTO models (model_id, display_name, registered_at) "
+            "VALUES (?, ?, ?)",
+            (mid, mid, TS),
+        )
+    s._conn.commit()
     yield s
     s.close()
-
-
-def _add_model(store, model_id, display_name):
-    store.add_model(Model(
-        model_id=model_id,
-        display_name=display_name,
-        registered_at=TS,
-    ))
 
 
 def _add_instance(store, pid, model_id, runtime="vllm", endpoint="http://127.0.0.1:8001", **kw):
@@ -90,13 +93,10 @@ def _add_instance(store, pid, model_id, runtime="vllm", endpoint="http://127.0.0
 
 
 def _seed(store):
-    """Seed: 2 models, 2 heavy instances (vllm port 8001, trt port 8002), 1 ollama."""
-    _add_model(store, "nvidia/Qwen3-32B-FP4", "Qwen3-32B-FP4")
-    _add_model(store, "qwen2.5:32b", "Qwen 2.5 32B")
-
-    _add_instance(store, "vllm-qwen32b-fp4", "nvidia/Qwen3-32B-FP4",
+    """Seed: 2 heavy instances (vllm port 8001, trt port 8002), 1 ollama."""
+    _add_instance(store, "vllm-qwen32b-nvfp4", "nvidia/Qwen3-32B-NVFP4",
                   runtime="vllm", endpoint="http://127.0.0.1:8001")
-    _add_instance(store, "trt-qwen32b-fp4", "nvidia/Qwen3-32B-FP4",
+    _add_instance(store, "trt-qwen32b-nvfp4", "nvidia/Qwen3-32B-NVFP4",
                   runtime="tensorrt", endpoint="http://127.0.0.1:8002")
     _add_instance(store, "ollama-qwen2.5:32b", "qwen2.5:32b",
                   runtime="ollama", endpoint=None)
@@ -113,8 +113,8 @@ class TestResolveLlmEndpoint:
     def test_running_vllm_no_spark_host(self, _mock, store):
         """Without Spark host config, uses raw Registry endpoint."""
         _seed(store)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
+        store.update_status("vllm-qwen32b-nvfp4", "loading")
+        store.update_status("vllm-qwen32b-nvfp4", "running")
         ep = _resolve_llm_endpoint(store)
         assert ep == "http://127.0.0.1:8001/v1"
 
@@ -122,8 +122,8 @@ class TestResolveLlmEndpoint:
     def test_running_vllm_with_spark_host(self, _mock, store):
         """Spark host substitution: 127.0.0.1 → 192.168.50.151."""
         _seed(store)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
+        store.update_status("vllm-qwen32b-nvfp4", "loading")
+        store.update_status("vllm-qwen32b-nvfp4", "running")
         ep = _resolve_llm_endpoint(store)
         assert ep == "http://192.168.50.151:8001/v1"
 
@@ -131,8 +131,8 @@ class TestResolveLlmEndpoint:
     def test_running_trt_port_preserved(self, _mock, store):
         """Host substituted, port 8002 preserved."""
         _seed(store)
-        store.update_status("trt-qwen32b-fp4", "loading")
-        store.update_status("trt-qwen32b-fp4", "running")
+        store.update_status("trt-qwen32b-nvfp4", "loading")
+        store.update_status("trt-qwen32b-nvfp4", "running")
         ep = _resolve_llm_endpoint(store)
         assert ep == "http://192.168.50.151:8002/v1"
 
@@ -148,7 +148,6 @@ class TestResolveLlmEndpoint:
 
     @patch("Gepetto.M2.service._get_spark_host", return_value=None)
     def test_endpoint_trailing_slash_normalized(self, _mock, store):
-        _add_model(store, "test/model", "Test")
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", endpoint="http://127.0.0.1:8001/")
         store.update_status("vllm-test", "loading")
@@ -167,15 +166,15 @@ class TestResolveLlmEndpoint:
     def test_exclusive_slot_returns_correct_instance(self, _mock, store):
         """After switching from vllm to trt, endpoint reflects trt."""
         _seed(store)
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
+        store.update_status("vllm-qwen32b-nvfp4", "loading")
+        store.update_status("vllm-qwen32b-nvfp4", "running")
         assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8001/v1"
 
-        store.update_status("trt-qwen32b-fp4", "loading")
-        store.update_status("trt-qwen32b-fp4", "running")
+        store.update_status("trt-qwen32b-nvfp4", "loading")
+        store.update_status("trt-qwen32b-nvfp4", "running")
         assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8002/v1"
 
-        inst = store.get_instance("vllm-qwen32b-fp4")
+        inst = store.get_instance("vllm-qwen32b-nvfp4")
         assert inst.runtime_status == "idle"
 
     def test_exception_returns_none(self, store):
@@ -188,7 +187,6 @@ class TestResolveLlmEndpoint:
     @patch("Gepetto.M2.service._get_spark_host", return_value=None)
     def test_running_instance_no_endpoint_returns_none(self, _mock, store):
         """Running instance with empty endpoint → None."""
-        _add_model(store, "test/model", "Test")
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", endpoint="")
         ep = _resolve_llm_endpoint(store)

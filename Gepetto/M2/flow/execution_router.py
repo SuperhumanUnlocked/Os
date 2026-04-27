@@ -26,11 +26,18 @@
 """
 Execution Router (WP 3.4x, AD-3.2, AD-3.8)
 
-S0-based routing:
-  D-1: Route on S0 capabilities_dict["tools"]
-  D-2: tools:true + MK governance entry → S5 Worker
-  D-3: tools:true + no MK governance → S2 Chat (fail closed)
-  D-4: tools:false → S2 Chat. No running instance → error.
+S0-based routing (BL-046 Slice 2 Compact Phase 3.1):
+  D-1: Route on RuntimeInstance.worker_capable + worker_status
+  D-2: Ollama runtime → always S2 chat (Charter §8.5: never a worker target)
+  D-3: worker_capable=False → S2 chat
+  D-4: worker_capable=True + worker_status='paused' → S2 chat
+  D-5: worker_capable=True + S5 unavailable → error
+  D-6: worker_capable=True + S5 online → S5 worker (assemble bundle)
+  D-7: No running instance → error
+
+Worker-governance fields (worker_status, default_max_tokens,
+default_temperature, worker_context_limit) are read directly from the
+RuntimeInstance columns; worker_governance.yaml retired.
 
 AP-5: Passes dynamic llm_endpoint from Registry to S5 /run payload.
 
@@ -51,7 +58,7 @@ from typing import Any
 
 import httpx
 
-from Gepetto.EC.registry.models import InstanceWithModel
+from Gepetto.EC.registry.models import RuntimeInstance
 
 from ..policy.governance_bundle import assemble_governance_bundle
 
@@ -96,20 +103,25 @@ async def check_s5_available(s5_base_url: str) -> bool:
 
 
 def decide_route(
-    s0_instance: InstanceWithModel | None,
-    worker_governance: dict[str, dict],
+    s0_instance: RuntimeInstance | None,
     worker_policy: dict,
     s5_online: bool,
 ) -> RoutingDecision:
     """
-    S0-based routing (WP 3.4x).
+    S0-based routing (BL-046 Slice 2 Compact Phase 3.1).
 
-    D-4: No running instance → error (can't chat or work without runtime)
-    D-4: tools:false → S2 Chat (direct, no MK)
-    D-3: tools:true + no MK governance → S2 Chat (fail closed)
-    D-2: tools:true + MK governance → S5 Worker
+    Worker-governance fields read directly from RuntimeInstance columns;
+    worker_governance.yaml retired.
+
+    Decision tree:
+      D-7: No running instance → error
+      D-2: Ollama runtime → S2 chat (Charter §8.5: never a worker target)
+      D-3: worker_capable=False → S2 chat
+      D-4: worker_status='paused' → S2 chat
+      D-5: worker_capable=True but S5 unavailable → error
+      D-6: worker_capable=True + S5 online → S5 worker
     """
-    # D-4: No running instance → error (can't chat or work without runtime)
+    # D-7: No running instance → error (can't chat or work without runtime)
     if s0_instance is None:
         return RoutingDecision(
             target="error",
@@ -117,39 +129,31 @@ def decide_route(
             bundle=None,
         )
 
-    caps = s0_instance.capabilities_dict
-    has_tools = caps.get("tools", False) is True
-
-    # D-4: No tool capability → Chat
-    if not has_tools:
+    # D-2: Ollama → always S2 (Charter §8.5)
+    if s0_instance.runtime == "ollama":
         return RoutingDecision(
             target="s2",
-            reason=f"model '{s0_instance.model_id}' has tools=false → chat path",
+            reason=f"model '{s0_instance.model_id}' is Ollama → chat path (never a worker target)",
             bundle=None,
         )
 
-    # D-3: Tool-capable but no MK governance → Chat (fail closed)
-    model_id = s0_instance.model_id
-    gov_entry = worker_governance.get(model_id)
-    if gov_entry is None:
+    # D-3: Not worker-capable → S2 chat
+    if not s0_instance.worker_capable:
         return RoutingDecision(
             target="s2",
-            reason=(
-                f"no governance entry for tool-capable model '{model_id}' "
-                "→ chat path (worker execution requires governance overlay)"
-            ),
+            reason=f"model '{s0_instance.model_id}' has worker_capable=False → chat path",
             bundle=None,
         )
 
-    # Paused models → Chat
-    if gov_entry.get("status") == "paused":
+    # D-4: Paused → S2 chat
+    if s0_instance.worker_status == "paused":
         return RoutingDecision(
             target="s2",
-            reason=f"model '{model_id}' governance status is 'paused' → chat path",
+            reason=f"model '{s0_instance.model_id}' worker_status is 'paused' → chat path",
             bundle=None,
         )
 
-    # S5 health check (AD-3.7: unavailable = hard error)
+    # D-5: S5 health check (AD-3.7: unavailable = hard error)
     if not s5_online:
         return RoutingDecision(
             target="error",
@@ -157,10 +161,9 @@ def decide_route(
             bundle=None,
         )
 
-    # D-2: tools:true + MK governance → assemble bundle → S5
+    # D-6: worker_capable + S5 online → assemble bundle → S5
     bundle = assemble_governance_bundle(
         s0_instance=s0_instance,
-        gov_entry=gov_entry,
         worker_policy=worker_policy,
     )
     if bundle is None:

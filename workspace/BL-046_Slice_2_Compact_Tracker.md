@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.3 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — **Phase 2 abgeschlossen + Phase 3 Plan-Update.** Spec-Generator (alt 3.7+3.8) auf BL-050 delegiert, Charter v0.7.6 + Concept v0.3 patched. Phase 3 schrumpft auf 6 Sub-Steps (3.1–3.6) reine Konsumenten-Migration M²/Router/UI. Test-Stand: 213 grün (141 registry + 72 pumps), getrennte Suite-Läufe verifiziert. Nächster Schritt: **Bestandsaufnahme der Konsumenten** (Pattern-Sweep M²/Router/UI), dann Phase 3.1.
+**Last update:** 2026-04-27 — **Phase 3.1+3.2 abgeschlossen.** M² Consumer-Cut live: governance_bundle, execution_router, service.py auf unified `RuntimeInstance` umgestellt; YAML-Loader retired; Sortier-Logik (running first, vllm > trt > sglang) in M² integriert; `app.state.worker_governance` weg. Test-Stand: 111 grün in M²-Suite. JS-Beifang `chat-view.js` + `m2-client.js` mit-erfasst (Field-Rename `display_name` → `model_display_name` auf Wire). Nächster Schritt: **Phase 3.3+3.4 (Router Consumer-Cut)** — Bestandsaufnahme zeigt 3 Code-Stellen in `runtimes_loader.py` + `runtime_manager.py` + Test-File-Rewrite `test_s2_registry.py`.
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 2 done — Phase 3 next (Konsumenten-Cut)** |
-| Last commit | (Phase 2.4 commit) test(registry): align tests with unified RuntimeInstance + drop migrate.py |
-| Branch tip | local 5 commits ahead of origin/feature/bl-046 (Push als nächster Schritt) |
-| Tag | `bl046-slice2-pre-bigbang` (pushed) — Phase-2-Done-Tag optional |
+| Current phase | **Phase 3.1+3.2 done — Phase 3.3+3.4 next (Router)** |
+| Last commit | (Phase 3.1+3.2 commit pending) refactor(m2): consumer cut to unified RuntimeInstance |
+| Branch tip | local ahead of origin/feature/bl-046 (Push als nächster Schritt) |
+| Tag | `bl046-slice2-pre-bigbang` (pushed) |
 | DB schema version | v4 (live) |
-| Test baseline | **141 (registry) + 72 (pumps) = 213 grün**. Reduktion von 265 Registry-Tests durch Removal von Model-CRUD/JOIN/GetByModelId/SpecGenerator-Tests (47%). |
+| Test baseline | **111 (M²) + 141 (registry) + 72 (pumps) = aktuell verifiziert.** Router-Suite blockiert durch Phase-2-Drift in `test_s2_registry.py` (collection error, wird in 3.3+3.4 gefixt). |
 
 ---
 
@@ -42,10 +42,10 @@
 | 2.3 | tooling.py + cli.py + spec_generator deferral | ✅ | 2026-04-27 | 63451d3 |
 | 2.4 | Registry-Tests + migrate.py removal | ✅ | 2026-04-27 | (Phase 2.4 commit) |
 | **2 Gate** | Phase 2 Gate verifiziert | ✅ | 2026-04-27 | — |
-| **3** | Konsumenten-Cut | ⏸ pending | — | — |
-| 3.1 | M² Resolver + Governance Bundle | ⏳ NEXT | — | — |
-| 3.2 | M²-Tests | ⏸ | — | — |
-| 3.3 | Router auf list_instances | ⏸ | — | — |
+| **3** | Konsumenten-Cut | 🔄 in progress | 2026-04-27 | — |
+| 3.1 | M² Resolver + Governance Bundle | ✅ | 2026-04-27 | (3.1+3.2 commit pending) |
+| 3.2 | M²-Tests | ✅ | 2026-04-27 | (3.1+3.2 commit pending) |
+| 3.3 | Router auf list_instances | ⏳ NEXT | — | — |
 | 3.4 | Router-Tests | ⏸ | — | — |
 | 3.5 | UI Discovery DTOs | ⏸ | — | — |
 | 3.6 | UI-Tests | ⏸ | — | — |
@@ -106,6 +106,44 @@ Operator-Entscheidung: `spec_generator.py` bleibt der `NotImplementedError`-Stub
 **Triangle-Review:** kein separates für v0.7.6/v0.3 — wird mit Charter v0.8.0 in Phase 5.5 zusammen reviewt.
 
 **Konsequenz für aktuelle Arbeit:** Phase-3-Gate wird einfacher (nur M²/Router/UI/Registry grün). Die 3 Sanity-Tests in `test_spec_generator.py` aus Phase 2.4 laufen weiter, sind aber kein Gate-Item. Smoke-Punkt 9 in Phase 4.3 wird skipped.
+
+**2026-04-27 / Phase 3.1+3.2 — M² Consumer-Cut: drei Files, ein Big-Bang-Commit**
+M² wurde in **einem kohärenten Sub-Phase-Lauf** umgestellt: `policy/governance_bundle.py`, `flow/execution_router.py`, `service.py` (~530 Zeilen). Plus zugehörige Tests in 5 Test-Files (`test_governance_bundle`, `test_execution_router`, `test_ap10_m2_routing`, `test_dynamic_endpoint`, `test_profiles_api`, `test_worker_discovery`). `test_profiles_registry.py` als Duplikat zu `test_profiles_api.py` gelöscht (Operator-Entscheidung Option A: Mock-Store-Tests reichen, kein echt-Store-Test nötig für reine Python-Transformation).
+
+**Zentrale Architektur-Entscheidungen:**
+- `app.state.worker_governance` und `load_worker_governance()` retired — worker-governance-Felder leben jetzt als Spalten auf `runtime_instances`, gelesen via `RegistryStore` zur Request-Zeit.
+- Sortier-Logik (`running first, vllm > trt/tensorrt > sglang, alphabetisch`) in M² `/execute` integriert (lokale `_runtime_priority`-Map + Sort-Lambda auf `list_instances_for_model`). Bewusste Abkehr vom alten `get_instances_by_model_id`-SQL-Pattern.
+- `/api/profiles` ohne YAML-Overlay: `_build_profiles_from_registry` liest direkt aus `RuntimeInstance`-Spalten. Ollama-Zeilen werden in der DB-Read-Schleife herausgefiltert (Charter §8: live von Agent, nicht aus DB).
+- `/api/worker/models`: filtert auf `worker_capable=True AND runtime != 'ollama'`. `worker_ready` reflektiert nur S5-Reachability (Filter hat schon worker_capable geprüft).
+
+**JS-Beifang in 3.1 mit-erfasst:**
+- `EC/ui/js/services/m2-client.js`: Field-Rename `display_name` → `model_display_name` auf der HTTP-Wire.
+- `EC/ui/js/panels/chat-view.js`: analoge Konsequenzen.
+- Charter ist konsistent: UI ist statisches Web-Asset (kein Python-Service), aber wenn ein DTO-Feld auf der Wire umbenannt wird, muss das JS das wissen. Kein eigener UI-Commit nötig.
+
+**Diagnose-Loop (3 Iterationen bis 111 grün):**
+1. Erste Smoke nach Test-Edits: 12 Failures. Cluster-Analyse zeigt: 8 Failures durch `FOREIGN KEY constraint failed` in `test_dynamic_endpoint.py`, 4 Failures durch alte App-State-Erwartungen in `test_worker_discovery.py`.
+2. Erste-Cluster-Fix: Test-Fixture in `test_dynamic_endpoint.py` seedete `models`-Stub-Zeilen ohne `display_name`. NOT-NULL-Constraint wurde durch `INSERT OR IGNORE` silent geschluckt → leere `models`-Tabelle → FK-Fehler beim `add_instance`. Fix: `display_name` mit-seeden (gleicher Wert wie `model_id` als Stub).
+3. Zweite-Cluster-Fix: `test_worker_discovery.py` war Phase-3.1-Drift-Carry-Over (im ursprünglichen Plan-Sweep nicht erfasst). Komplettes Rewrite mit `RegistryStore`-Mock und `RuntimeInstance`-Helper. Pattern übernommen aus `test_profiles_api.py`.
+
+**Diagnose-Lehre:** Beim ersten Trace-Lauf direkt einen einzelnen Test mit `--tb=long` laufen lassen ist effizienter als Schema-Archaeologie. Schema-Tabellen-Inspektion war 3 Tool-Calls Umweg — ein `pytest -v --tb=long` hätte das `display_name`-NOT-NULL-Symptom in einem Schritt sichtbar gemacht.
+
+**Out-of-Scope-Befunde, die im 3.1-Cut überlebt haben:**
+- `sync_ollama_instances` ist im Code-Pfad `/api/profiles` **nicht mehr aktiv aufgerufen** — `_build_profiles_from_registry` filtert Ollama in der DB-Schleife heraus, plus es gibt einen separaten `_build_ollama_profiles`-Pfad für Live-Agent-Discovery. Damit ist der Phase-2.3-Stub (`NotImplementedError`) effektiv nie erreicht. Kein Caller mehr in M². Phase-4.4-Entscheidung A (Retire) wird damit wahrscheinlicher.
+- Der `worker_governance.yaml`-File existiert noch im Repo (Phase-5.3-Drop), wird aber von keinem Code-Pfad in M² mehr gelesen.
+
+**2026-04-27 / Phase 3.2 — `test_profiles_registry.py` gelöscht (Operator-Entscheidung)**
+13 Test-Klassen-Duplikate gegen Mock-Store-Variante in `test_profiles_api.py`. Option A (Datei löschen) statt Option C (komplett migrieren) gewählt: Phase-2.4-Präzedenz erlaubt Löschung redundanter Tests bei Big-Bang. Echte Store-Integration ist durch `Gepetto/EC/registry/tests/test_store.py` und Pump-Tests bereits abgedeckt. `_build_profiles_from_registry` ist reine Python-Transformation, kein SQL-Verhalten zu integration-testen.
+
+**2026-04-27 / Phase 3.3 Vorbereitung — Router-Drift-Bestandsaufnahme**
+17-Pattern-Scan auf `Gepetto\EC\router\` zeigt drei echte Drift-Punkte (alle Phase-2-API-Carry-Over):
+- `config\runtimes_loader.py` Z.165: `store.list_instances_with_models()` → `store.list_instances()`. Plus `inst.display_name` → `inst.model_display_name` an mehreren Stellen.
+- `core\runtime_manager.py` Z.250: gleicher Pattern.
+- `tests\test_s2_registry.py`: import `Model` (existiert nicht mehr), `_add_model`-Helper, `store.add_model(Model(...))` — Kollektion-Error blockiert die ganze Router-Suite. Vermutlich Big-Bang-Rewrite analog `test_profiles_api.py`-Pattern.
+
+Falsche Treffer (kein Action): `class ModelsResponse` (Pydantic-Klasse ≠ Registry-Model), `async def get_models` (FastAPI-Route für Ollama).
+
+UI-Bestandsaufnahme: `Gepetto\EC\ui` enthält **keine .py-Files**. Phase 3.5+3.6 fallen damit konzeptionell weg — die UI-Wire-Field-Änderungen sind in 3.1 als JS-Beifang erfasst.
 
 ---
 
@@ -305,6 +343,12 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-27 | Phase 2.4 | 32-fails-mit-identischer-Ursache ist KEIN 32-fails-Diagnose-Aufwand. Erste Frage: "was haben sie gemeinsam?" Hier alle FK-IntegrityErrors auf models. Zweite Iteration: 16 fails alle mit `runtime_status extra_forbidden`. Dritte Iteration: 1 fail. Iterativer Diagnose-Loop schlägt big-bang-Test-Rewrite. |
 | 2026-04-27 | Phase 3 Planung | Charter §3.2 transitional clause war komplexer als nötig. Ein-Operator-Realität rechtfertigt einfachere Handarbeit-Variante (Spec-YAMLs auf Spark manuell wie Skripte). BL-050 vereint Skript- und Spec-YAML-Generator in einem Pass — Räumt beides gemeinsam auf, statt `spec_generator.py` jetzt zu reanimieren und in 3 Monaten erneut anzufassen. Saubere Delegation über Concept v0.3 + Charter v0.7.6 + BacklogMaster v0.24.0. |
 | 2026-04-27 | Bootstrap | Pytest collection-error bei kombiniertem Lauf von `Gepetto/EC/registry/tests` + `Gepetto/EC/registry/data_pumps/tests` zeigt 31 passed, 182 errors. Getrennt: 141 + 72 = 213 grün. Vermutete Ursache: conftest- oder Fixture-Namespace-Kollision zwischen den beiden Verzeichnissen. Nicht-blockierend für Phase 3. Carry-out: in Phase 4.1 (Full-Suite) über `--import-mode=importlib` oder gemeinsamen conftest lösen. |
+
+| 2026-04-27 | Phase 3.1+3.2 | `display_name`-NOT-NULL in legacy `models`-Tabelle ist ein versteckter Bug-Vector für Test-Fixtures: `INSERT OR IGNORE` schluckt NOT-NULL-Constraints — die Tabelle bleibt leer und der eigentliche FK-Insert auf `runtime_instances.model_id` schlägt fehl. Phase-2.4-Pattern muss `display_name` mit-seeden. Bei Test-Drift `_seed_models()` immer `model_id`, `display_name`, `registered_at` übergeben. |
+| 2026-04-27 | Phase 3.1+3.2 | Wenn der erste Pytest-Trace nicht ausreicht, ist der direkte nächste Reflex `pytest <ein-test> -v --tb=long`, **nicht** Schema-Archaeologie. Schema-Tabellen-Inspektion ist drei Tool-Calls teurer und liefert nicht den Beweis welche `model_id` welcher Test einfügt. |
+| 2026-04-27 | Phase 3.1+3.2 | YAML-Retirement über Code-Pfad-Abschneidung statt Datei-Löschung: `worker_governance.yaml` lebt noch im Repo, aber kein M²-Code liest sie mehr. Phase-5.3-`git rm` wird symbolisch. Saubere Trennung: Code-Pfade in 3.1 abschneiden, File-Deletion erst in Phase 5 nach Smoke. |
+| 2026-04-27 | Phase 3.1+3.2 | Mock-Store als Context-Manager (`__enter__` / `__exit__`) ist das richtige Mock-Pattern für `with RegistryStore() as s:`-Aufrufe in M²-Endpoints. Direkt `mock_store_cls.return_value = MagicMock()` reicht nicht — der Test bekommt dann ein Mock für den Context-Manager statt für den Store. |
+| 2026-04-27 | Phase 3.1+3.2 | Plan-Trennung 3.1 (Code) und 3.2 (Tests) als Convention bewusst aufgegeben: zwei aufeinanderfolgende sub-step-commits wären nur künstlich getrennt, weil M²-Tests gegen den geänderten Code laufen müssen — ein Code-Only-Commit wäre Pytest-rot. Big-Bang-Branch-Konvention: kein roter Zwischenzustand in der Suite, ein Commit für kohärente Sub-Step-Bündel. |
 
 ---
 

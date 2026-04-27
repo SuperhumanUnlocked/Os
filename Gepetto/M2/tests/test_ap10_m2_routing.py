@@ -31,7 +31,7 @@ from unittest.mock import patch, MagicMock, AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from Gepetto.EC.registry.models import InstanceWithModel
+from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.flow.execution_router import (
     normalize_s2_response,
     forward_to_s2_ollama,
@@ -44,26 +44,10 @@ from Gepetto.M2.service import app as m2_app
 # ============================================================================
 
 
-def _ollama_instance(**overrides) -> InstanceWithModel:
+def _ri_heavy(**overrides) -> RuntimeInstance:
     defaults = dict(
-        runtime_profile_id="ollama-qwen25-32b",
-        model_id="qwen2.5:32b",
-        runtime="ollama",
-        device="spark",
-        last_updated="2026-04-07T00:00:00Z",
-        registered_at="2026-04-07T00:00:00Z",
-        capabilities='{"openai_chat": true, "tools": false}',
-        runtime_status="registered",
-        display_name="Qwen2.5 32B",
-    )
-    defaults.update(overrides)
-    return InstanceWithModel(**defaults)
-
-
-def _heavy_instance(**overrides) -> InstanceWithModel:
-    defaults = dict(
-        runtime_profile_id="vllm-qwen8b-fp4",
-        model_id="nvidia/Qwen3-8B-FP4",
+        runtime_profile_id="vllm-qwen8b-nvfp4",
+        model_id="nvidia/Qwen3-8B-NVFP4",
         runtime="vllm",
         device="spark",
         last_updated="2026-04-07T00:00:00Z",
@@ -72,24 +56,17 @@ def _heavy_instance(**overrides) -> InstanceWithModel:
         max_seq_len=32768,
         capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
         runtime_status="running",
-        display_name="Qwen3-8B-FP4",
+        model_display_name="Qwen3-8B-NVFP4",
+        worker_capable=True,
+        worker_status="supported",
+        default_max_tokens=4096,
+        default_temperature=0.0,
+        worker_context_limit=32768,
+        context_ui_max=32768,
     )
     defaults.update(overrides)
-    return InstanceWithModel(**defaults)
+    return RuntimeInstance(**defaults)
 
-
-WORKER_GOV = {
-    "nvidia/Qwen3-8B-FP4": {
-        "status": "supported",
-        "max_tokens": 4096,
-        "temperature": 0,
-        "context_limit": 32768,
-    },
-    "qwen2.5:32b": {
-        "status": "supported",
-        "tools": False,
-    },
-}
 
 WORKER_POLICY = {
     "safety_limits": {"max_turns": 15, "max_single_tool_result_chars": 12000},
@@ -99,8 +76,7 @@ WORKER_POLICY = {
 
 @pytest.fixture
 def ap10_client():
-    """M2 TestClient with both Heavy and Ollama instances available."""
-    m2_app.state.worker_governance = WORKER_GOV
+    """M2 TestClient with a Heavy instance available via DB lookup."""
     m2_app.state.worker_policy = WORKER_POLICY
     m2_app.state.worker_instructions = {}
     m2_app.state.s5_base_url = "http://127.0.0.1:8300"
@@ -108,16 +84,14 @@ def ap10_client():
     m2_app.state.agent_url = "http://192.168.50.151:8000"
 
     mock_store = MagicMock()
-    mock_store.get_running_heavy_instance.return_value = _heavy_instance()
 
     def _lookup(mid, **kw):
-        if mid == "nvidia/Qwen3-8B-FP4":
-            return [_heavy_instance()]
-        if mid == "qwen2.5:32b":
-            return [_ollama_instance()]
+        if mid == "nvidia/Qwen3-8B-NVFP4":
+            return [_ri_heavy()]
         return []
 
-    mock_store.get_instances_by_model_id.side_effect = _lookup
+    mock_store.list_instances_for_model.side_effect = _lookup
+    mock_store.list_instances.return_value = [_ri_heavy()]
 
     with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
         yield TestClient(m2_app)
@@ -240,94 +214,21 @@ class TestForwardToS2Ollama:
 
 
 # ============================================================================
-# /api/profiles — Ollama sync (IC-5, IC-1)
-# ============================================================================
-
-
-class TestProfilesOllamaSync:
-    """Tests for Ollama auto-sync on GET /api/profiles."""
-
-    def test_agent_reachable_syncs_models(self):
-        """Agent2 reachable + Ollama reachable -> sync called with model_ids."""
-        mock_store = MagicMock()
-        mock_store.list_instances_with_models.return_value = []
-
-        agent_resp = MagicMock()
-        agent_resp.status_code = 200
-        agent_resp.json.return_value = {
-            "models": [{"name": "qwen2.5:32b"}, {"name": "llama3:8b"}],
-            "reachable": True,
-        }
-
-        m2_app.state.worker_governance = {}
-        m2_app.state.s5_base_url = "http://127.0.0.1:8300"
-        m2_app.state.agent_url = "http://192.168.50.151:8000"
-
-        mock_http = AsyncMock()
-        mock_http.get.return_value = agent_resp
-
-        with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store), \
-             patch("Gepetto.M2.service.httpx.AsyncClient") as MockAC:
-            MockAC.return_value.__aenter__.return_value = mock_http
-            client = TestClient(m2_app)
-            resp = client.get("/api/profiles")
-
-        assert resp.status_code == 200
-        mock_store.sync_ollama_instances.assert_called_once_with(["qwen2.5:32b", "llama3:8b"])
-
-    def test_agent_down_profiles_still_returned(self):
-        """Agent2 unreachable -> sync skipped, profiles still work (IC-1)."""
-        mock_store = MagicMock()
-        mock_store.list_instances_with_models.return_value = []
-
-        m2_app.state.worker_governance = {}
-        m2_app.state.s5_base_url = "http://127.0.0.1:8300"
-        m2_app.state.agent_url = "http://192.168.50.151:8000"
-
-        mock_http = AsyncMock()
-        mock_http.get.side_effect = ConnectionError("agent down")
-
-        with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store), \
-             patch("Gepetto.M2.service.httpx.AsyncClient") as MockAC:
-            MockAC.return_value.__aenter__.return_value = mock_http
-            client = TestClient(m2_app)
-            resp = client.get("/api/profiles")
-
-        assert resp.status_code == 200
-        mock_store.sync_ollama_instances.assert_not_called()
-
-    def test_no_agent_url_skips_sync(self):
-        """No agent_url configured -> sync skipped entirely."""
-        mock_store = MagicMock()
-        mock_store.list_instances_with_models.return_value = []
-
-        m2_app.state.worker_governance = {}
-        m2_app.state.s5_base_url = "http://127.0.0.1:8300"
-        m2_app.state.agent_url = None
-
-        with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
-            client = TestClient(m2_app)
-            resp = client.get("/api/profiles")
-
-        assert resp.status_code == 200
-        mock_store.sync_ollama_instances.assert_not_called()
-
-
-# ============================================================================
-# /execute — Ollama + Heavy paths (AP-9)
+# /execute — Ollama pass-through (Phase 3.1)
 # ============================================================================
 
 
 class TestExecuteOllamaPath:
-    """Tests for /execute with Ollama models."""
+    """Tests for /execute with runtime='ollama' (pass-through, no DB lookup)."""
 
     @patch("Gepetto.M2.service.forward_to_s2_ollama", new_callable=AsyncMock)
-    def test_ollama_model_routes_to_s2_ollama(self, mock_fwd, ap10_client):
-        """model_id for Ollama -> forward_to_s2_ollama path."""
+    def test_ollama_routes_to_s2_ollama(self, mock_fwd, ap10_client):
+        """runtime='ollama' → forward_to_s2_ollama, no DB lookup."""
         mock_fwd.return_value = {"content": "Ollama says hi", "model": "qwen2.5:32b", "tokens": {}}
 
         resp = ap10_client.post("/execute", json={
             "message": "Hello",
+            "runtime": "ollama",
             "model_id": "qwen2.5:32b",
         })
         assert resp.status_code == 200
@@ -343,51 +244,50 @@ class TestExecuteOllamaPath:
 
         ap10_client.post("/execute", json={
             "message": "Hello",
+            "runtime": "ollama",
             "model_id": "qwen2.5:32b",
             "max_tokens": 512,
         })
         call_kwargs = mock_fwd.call_args.kwargs
         assert call_kwargs["max_tokens"] == 512
 
-
-class TestExecuteHeavyFallback:
-    """Tests for /execute Heavy compatibility bridge."""
-
-    @patch("Gepetto.M2.service.check_s5_available", new_callable=AsyncMock, return_value=True)
-    @patch("Gepetto.M2.flow.execution_router.httpx.post")
-    def test_no_model_id_falls_back_to_heavy(self, mock_post, mock_s5, ap10_client):
-        """Empty model_id -> Heavy fallback via get_running_heavy_instance."""
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"termination": "final_answer", "final_answer": "done"}
-        mock_post.return_value = mock_resp
-
-        resp = ap10_client.post("/execute", json={"message": "Hello"})
-        assert resp.status_code == 200
-
-    def test_no_model_id_no_heavy_returns_404(self):
-        """No model_id + no Heavy running -> 404."""
-        mock_store = MagicMock()
-        mock_store.get_running_heavy_instance.return_value = None
-        mock_store.get_instances_by_model_id.return_value = []
-
-        m2_app.state.worker_governance = WORKER_GOV
-        m2_app.state.worker_policy = WORKER_POLICY
-        m2_app.state.worker_instructions = {}
-        m2_app.state.s5_base_url = "http://127.0.0.1:8300"
-        m2_app.state.s2_base_url = "http://127.0.0.1:8000"
-
-        with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
-            client = TestClient(m2_app)
-            resp = client.post("/execute", json={"message": "Hello"})
-        assert resp.status_code == 404
-        assert resp.json()["error"] == "no_instance_running"
-
-    def test_unknown_model_id_returns_404(self, ap10_client):
-        """Unknown model_id -> 404 model_not_found."""
+    def test_ollama_without_model_id_returns_400(self, ap10_client):
+        """runtime='ollama' without model_id → 400."""
         resp = ap10_client.post("/execute", json={
             "message": "Hello",
+            "runtime": "ollama",
+        })
+        assert resp.status_code == 400
+        assert resp.json()["error"] == "missing_model_id"
+
+
+# ============================================================================
+# /execute — Heavy lookup errors (Phase 3.1)
+# ============================================================================
+
+
+class TestExecuteHeavyLookup:
+    """Tests for /execute Heavy path (DB lookup)."""
+
+    def test_unknown_model_id_returns_404(self, ap10_client):
+        """Unknown Heavy model_id → 404 model_not_found."""
+        resp = ap10_client.post("/execute", json={
+            "message": "Hello",
+            "runtime": "vllm",
             "model_id": "nonexistent/model",
         })
         assert resp.status_code == 404
         assert resp.json()["error"] == "model_not_found"
+
+    def test_heavy_without_model_id_returns_400(self, ap10_client):
+        """runtime='vllm' without model_id → 400."""
+        resp = ap10_client.post("/execute", json={
+            "message": "Hello",
+            "runtime": "vllm",
+        })
+        assert resp.status_code == 400
+        assert resp.json()["error"] == "missing_model_id"
+
+
+# Phase 3.1: TestProfilesOllamaSync removed — sync_ollama_instances no longer
+# called from /api/profiles. Ollama is served live via Agent shortcut, no DB sync.

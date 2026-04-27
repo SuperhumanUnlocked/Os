@@ -29,7 +29,7 @@ Tests for WP 3.4x — Governance Bundle Assembly (S0 + MK merge)
 
 import pytest
 
-from Gepetto.EC.registry.models import InstanceWithModel
+from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle
 from Gepetto.M2.policy.worker_policy import (
     WorkerLimits,
@@ -43,11 +43,11 @@ from Gepetto.M2.policy.worker_policy import (
 # Fixtures
 # ============================================================================
 
-def _s0_worker_instance(**overrides) -> InstanceWithModel:
-    """S0 instance with tools:true."""
+def _ri_worker(**overrides) -> RuntimeInstance:
+    """RuntimeInstance: worker-capable vllm Heavy."""
     defaults = dict(
-        runtime_profile_id="vllm-qwen8b-fp4",
-        model_id="nvidia/Qwen3-8B-FP4",
+        runtime_profile_id="vllm-qwen8b-nvfp4",
+        model_id="nvidia/Qwen3-8B-NVFP4",
         runtime="vllm",
         device="spark",
         last_updated="2026-03-22T00:00:00Z",
@@ -56,14 +56,20 @@ def _s0_worker_instance(**overrides) -> InstanceWithModel:
         max_seq_len=32768,
         capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
         runtime_status="running",
-        display_name="Qwen3-8B-FP4 (NVFP4)",
+        model_display_name="Qwen3-8B-NVFP4",
+        worker_capable=True,
+        worker_status="recommended",
+        default_max_tokens=4096,
+        default_temperature=0.0,
+        worker_context_limit=32768,
+        context_ui_max=32768,
     )
     defaults.update(overrides)
-    return InstanceWithModel(**defaults)
+    return RuntimeInstance(**defaults)
 
 
-def _s0_chat_instance(**overrides) -> InstanceWithModel:
-    """S0 instance with tools:false."""
+def _ri_chat(**overrides) -> RuntimeInstance:
+    """RuntimeInstance: chat-only ollama (worker_capable=False)."""
     defaults = dict(
         runtime_profile_id="ollama-qwen25-32b",
         model_id="qwen2.5:32b",
@@ -73,18 +79,12 @@ def _s0_chat_instance(**overrides) -> InstanceWithModel:
         registered_at="2026-03-22T00:00:00Z",
         capabilities='{"openai_chat": true, "tools": false}',
         runtime_status="running",
-        display_name="Qwen2.5-32B (Ollama)",
+        model_display_name="Qwen2.5-32B (Ollama)",
+        worker_capable=False,
     )
     defaults.update(overrides)
-    return InstanceWithModel(**defaults)
+    return RuntimeInstance(**defaults)
 
-
-GOV_ENTRY = {
-    "status": "recommended",
-    "max_tokens": 4096,
-    "temperature": 0,
-    "context_limit": 32768,
-}
 
 WORKER_POLICY = {
     "safety_limits": {
@@ -154,16 +154,14 @@ class TestEvaluateLimits:
 class TestAssembleBundle:
 
     def test_worker_profile_bundle(self):
-        """S0 identity + MK governance → complete bundle."""
-        bundle = assemble_governance_bundle(
-            _s0_worker_instance(), GOV_ENTRY, WORKER_POLICY
-        )
+        """RuntimeInstance + worker_policy → complete bundle."""
+        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
         assert bundle is not None
 
-        # Profile — identity from S0, governance from MK
-        assert bundle["profile"]["display_name"] == "Qwen3-8B-FP4 (NVFP4)"
+        # Profile — identity + governance fields from RuntimeInstance columns
+        assert bundle["profile"]["display_name"] == "Qwen3-8B-NVFP4"
         assert bundle["profile"]["runtime"] == "vllm"
-        assert bundle["profile"]["model_id"] == "nvidia/Qwen3-8B-FP4"
+        assert bundle["profile"]["model_id"] == "nvidia/Qwen3-8B-NVFP4"
         assert bundle["profile"]["context_limit"] == 32768
         assert bundle["profile"]["max_tokens"] == 4096
         assert bundle["profile"]["temperature"] == 0
@@ -179,47 +177,40 @@ class TestAssembleBundle:
 
     def test_capabilities_are_semantic(self):
         """Capabilities should be semantic ['chat', 'worker'], not raw S0 keys."""
-        bundle = assemble_governance_bundle(
-            _s0_worker_instance(), GOV_ENTRY, WORKER_POLICY
-        )
+        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
         assert bundle["profile"]["capabilities"] == ["chat", "worker"]
 
     def test_chat_only_capabilities(self):
         """tools:false instance → capabilities = ['chat'] only."""
-        bundle = assemble_governance_bundle(
-            _s0_chat_instance(), GOV_ENTRY, WORKER_POLICY
-        )
+        bundle = assemble_governance_bundle(_ri_chat(), WORKER_POLICY)
         assert bundle["profile"]["capabilities"] == ["chat"]
 
-    def test_context_limit_capped_by_s0(self):
-        """MK context_limit > S0 max_seq_len → capped at S0."""
-        gov = {**GOV_ENTRY, "context_limit": 65536}
+    def test_context_limit_capped_by_container(self):
+        """worker_context_limit > context_ui_max → capped at context_ui_max."""
         bundle = assemble_governance_bundle(
-            _s0_worker_instance(max_seq_len=32768), gov, WORKER_POLICY
+            _ri_worker(worker_context_limit=65536, context_ui_max=32768),
+            WORKER_POLICY,
         )
         assert bundle["profile"]["context_limit"] == 32768
 
-    def test_context_limit_mk_wins_when_lower(self):
-        """MK context_limit < S0 max_seq_len → MK wins."""
-        gov = {**GOV_ENTRY, "context_limit": 16384}
+    def test_context_limit_worker_wins_when_lower(self):
+        """worker_context_limit < context_ui_max → worker wins."""
         bundle = assemble_governance_bundle(
-            _s0_worker_instance(max_seq_len=32768), gov, WORKER_POLICY
+            _ri_worker(worker_context_limit=16384, context_ui_max=32768),
+            WORKER_POLICY,
         )
         assert bundle["profile"]["context_limit"] == 16384
 
     def test_default_max_tokens(self):
-        """No max_tokens in gov entry → default 4096."""
-        gov = {"status": "supported", "temperature": 0, "context_limit": 32768}
+        """default_max_tokens=None on RuntimeInstance → fallback 4096."""
         bundle = assemble_governance_bundle(
-            _s0_worker_instance(), gov, WORKER_POLICY
+            _ri_worker(default_max_tokens=None), WORKER_POLICY,
         )
         assert bundle["profile"]["max_tokens"] == 4096
 
     def test_no_bootstrap_in_bundle(self):
         """governance_bundle must not contain bootstrap fields."""
-        bundle = assemble_governance_bundle(
-            _s0_worker_instance(), GOV_ENTRY, WORKER_POLICY
-        )
+        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
         assert "bootstrap" not in bundle
         assert "system_prompt" not in bundle
         assert set(bundle.keys()) == {"profile", "permissions", "limits"}

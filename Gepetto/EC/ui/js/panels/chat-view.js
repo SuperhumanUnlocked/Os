@@ -312,12 +312,13 @@ class ChatView {
     }
 
     try {
-      // Unified execution via M2 (AD-3.2)
-      // Messages passthrough: truncated history with sanitization
+      // Unified execution via M2 (AD-3.2, Phase 3.1)
+      // runtime is mandatory: UI is the single source of truth for runtime selection.
       const maxTokensEl = document.getElementById('chat-max-tokens');
       const maxTokens = maxTokensEl ? parseInt(maxTokensEl.value) : null;
       const history = this.truncateHistory();
-      const response = await this.m2Client.execute(message, modelId, { maxTokens, messages: history });
+      const runtime = this.lastStatus?.runtime;
+      const response = await this.m2Client.execute(message, modelId, { runtime, maxTokens, messages: history });
 
       this.removeLoadingMessage();
 

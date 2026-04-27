@@ -46,7 +46,7 @@ from unittest.mock import patch, MagicMock, AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from Gepetto.EC.registry.models import InstanceWithModel
+from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.flow.execution_router import (
     RoutingDecision,
     check_s5_available,
@@ -61,10 +61,10 @@ from Gepetto.M2.service import app
 # Test Data
 # ============================================================================
 
-def _s0_worker(**overrides) -> InstanceWithModel:
+def _ri_worker(**overrides) -> RuntimeInstance:
     defaults = dict(
-        runtime_profile_id="vllm-qwen8b-fp4",
-        model_id="nvidia/Qwen3-8B-FP4",
+        runtime_profile_id="vllm-qwen8b-nvfp4",
+        model_id="nvidia/Qwen3-8B-NVFP4",
         runtime="vllm",
         device="spark",
         last_updated="2026-03-22T00:00:00Z",
@@ -73,13 +73,20 @@ def _s0_worker(**overrides) -> InstanceWithModel:
         max_seq_len=32768,
         capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
         runtime_status="running",
-        display_name="Qwen3-8B-FP4 (NVFP4)",
+        model_display_name="Qwen3-8B-NVFP4",
+        worker_capable=True,
+        worker_status="recommended",
+        default_max_tokens=4096,
+        default_temperature=0.0,
+        worker_context_limit=32768,
+        context_ui_max=32768,
     )
     defaults.update(overrides)
-    return InstanceWithModel(**defaults)
+    return RuntimeInstance(**defaults)
 
 
-def _s0_chat_only(**overrides) -> InstanceWithModel:
+def _ri_chat_only(**overrides) -> RuntimeInstance:
+    """Ollama (worker_capable=False)."""
     defaults = dict(
         runtime_profile_id="ollama-qwen25-32b",
         model_id="qwen2.5:32b",
@@ -89,20 +96,12 @@ def _s0_chat_only(**overrides) -> InstanceWithModel:
         registered_at="2026-03-22T00:00:00Z",
         capabilities='{"openai_chat": true, "tools": false}',
         runtime_status="running",
-        display_name="Qwen2.5-32B (Ollama)",
+        model_display_name="Qwen2.5-32B (Ollama)",
+        worker_capable=False,
     )
     defaults.update(overrides)
-    return InstanceWithModel(**defaults)
+    return RuntimeInstance(**defaults)
 
-
-WORKER_GOVERNANCE = {
-    "nvidia/Qwen3-8B-FP4": {
-        "status": "recommended",
-        "max_tokens": 4096,
-        "temperature": 0,
-        "context_limit": 32768,
-    },
-}
 
 WORKER_POLICY = {
     "safety_limits": {"max_turns": 15, "max_single_tool_result_chars": 12000},
@@ -123,17 +122,14 @@ WORKER_INSTRUCTIONS = {
 
 @pytest.fixture
 def client():
-    app.state.worker_governance = WORKER_GOVERNANCE
     app.state.worker_policy = WORKER_POLICY
     app.state.worker_instructions = WORKER_INSTRUCTIONS
     app.state.s5_base_url = "http://127.0.0.1:8300"
     app.state.s2_base_url = "http://127.0.0.1:8000"
     # Patch _get_fresh_store to return mock (per-request pattern, WAL fix)
     mock_store = MagicMock()
-    mock_store.get_running_heavy_instance.return_value = _s0_worker()
-    # AP-9: Primary path uses get_instances_by_model_id
-    mock_store.get_instances_by_model_id.side_effect = (
-        lambda mid, **kw: [_s0_worker()] if mid == "nvidia/Qwen3-8B-FP4" else []
+    mock_store.list_instances_for_model.side_effect = (
+        lambda mid, **kw: [_ri_worker()] if mid == "nvidia/Qwen3-8B-NVFP4" else []
     )
     with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
         yield TestClient(app)
@@ -146,58 +142,51 @@ def client():
 
 class TestDecideRouteWorker:
 
-    def test_tools_true_with_governance_routes_to_s5(self):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
+    def test_worker_capable_routes_to_s5(self):
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
         assert decision.target == "s5"
         assert decision.bundle is not None
 
     def test_bundle_has_profile_permissions_limits(self):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
         assert "profile" in decision.bundle
         assert "permissions" in decision.bundle
         assert "limits" in decision.bundle
-        assert decision.bundle["profile"]["model_id"] == "nvidia/Qwen3-8B-FP4"
+        assert decision.bundle["profile"]["model_id"] == "nvidia/Qwen3-8B-NVFP4"
         assert decision.bundle["profile"]["max_tokens"] == 4096
         assert "access_list" in decision.bundle["permissions"]["allowed_tools"]
         assert decision.bundle["limits"]["max_turns"] == 15
 
 
 # ============================================================================
-# D-3: Fail-closed — tools:true but no governance → S2
+# Worker_capable=False or paused → S2
 # ============================================================================
 
 
-class TestDecideRouteFailClosed:
+class TestDecideRouteWorkerCapableFalse:
 
-    def test_tools_true_no_governance_routes_to_s2(self):
-        """D-3: tool-capable model without MK governance → chat (fail closed)."""
-        decision = decide_route(_s0_worker(), {}, WORKER_POLICY, s5_online=False)
+    def test_worker_capable_false_routes_to_s2(self):
+        """worker_capable=False → chat path."""
+        inst = _ri_worker(worker_capable=False)
+        decision = decide_route(inst, WORKER_POLICY, s5_online=False)
         assert decision.target == "s2"
-        assert "no governance entry" in decision.reason
-        assert "worker execution requires governance overlay" in decision.reason
+        assert "worker_capable=False" in decision.reason
 
     def test_paused_model_routes_to_s2(self):
-        gov = {"nvidia/Qwen3-8B-FP4": {"status": "paused", "max_tokens": 4096}}
-        decision = decide_route(_s0_worker(), gov, WORKER_POLICY, s5_online=False)
+        inst = _ri_worker(worker_status="paused")
+        decision = decide_route(inst, WORKER_POLICY, s5_online=False)
         assert decision.target == "s2"
         assert "paused" in decision.reason
 
-
-# ============================================================================
-# D-4: tools:false → S2, no instance → error
-# ============================================================================
-
-
-class TestDecideRouteChatAndError:
-
-    def test_tools_false_routes_to_s2(self):
-        decision = decide_route(_s0_chat_only(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=False)
+    def test_ollama_routes_to_s2(self):
+        """Ollama (Charter §8.5) → chat path, never worker."""
+        decision = decide_route(_ri_chat_only(), WORKER_POLICY, s5_online=True)
         assert decision.target == "s2"
-        assert "tools=false" in decision.reason
+        assert "Ollama" in decision.reason or "ollama" in decision.reason.lower()
 
     def test_no_running_instance_is_error(self):
-        """D-4: No running instance → error (not silent S2 fallback)."""
-        decision = decide_route(None, WORKER_GOVERNANCE, WORKER_POLICY, s5_online=False)
+        """No running instance → error (not silent S2 fallback)."""
+        decision = decide_route(None, WORKER_POLICY, s5_online=False)
         assert decision.target == "error"
         assert "no Heavy instance" in decision.reason
 
@@ -210,7 +199,7 @@ class TestDecideRouteChatAndError:
 class TestDecideRouteS5Unavailable:
 
     def test_worker_s5_down_is_error(self):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=False)
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=False)
         assert decision.target == "error"
         assert "worker_unavailable" in decision.reason
 
@@ -256,7 +245,7 @@ class TestExecuteEndpoint:
         )
         mock_fwd.return_value = {"termination": "final_answer", "final_answer": "done"}
 
-        resp = client.post("/execute", json={"message": "test", "model_id": "nvidia/Qwen3-8B-FP4"})
+        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4"})
         assert resp.status_code == 200
         assert resp.json()["termination"] == "final_answer"
 
@@ -266,7 +255,7 @@ class TestExecuteEndpoint:
         mock_decide.return_value = RoutingDecision(target="s2", reason="chat-only", bundle=None)
         mock_fwd.return_value = {"content": "Hello from S2", "model": "test", "tokens": {}}
 
-        resp = client.post("/execute", json={"message": "test", "model_id": "nvidia/Qwen3-8B-FP4"})
+        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4"})
         assert resp.status_code == 200
 
     @patch("Gepetto.M2.service.decide_route")
@@ -274,12 +263,12 @@ class TestExecuteEndpoint:
         mock_decide.return_value = RoutingDecision(
             target="error", reason="worker_unavailable: S5 service not reachable", bundle=None
         )
-        resp = client.post("/execute", json={"message": "test", "model_id": "nvidia/Qwen3-8B-FP4"})
+        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4"})
         assert resp.status_code == 503
 
     def test_unknown_model_returns_404(self, client):
-        """Unknown model_id → 404 (AP-9: replaces old 409 model_mismatch)."""
-        resp = client.post("/execute", json={"message": "test", "model_id": "nvidia/WRONG-MODEL"})
+        """Unknown model_id → 404 model_not_found."""
+        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/WRONG-MODEL"})
         assert resp.status_code == 404
         assert resp.json()["error"] == "model_not_found"
 
@@ -295,7 +284,8 @@ class TestExecuteEndpoint:
 
         resp = client.post("/execute", json={
             "message": "test",
-            "model_id": "nvidia/Qwen3-8B-FP4",
+            "runtime": "vllm",
+            "model_id": "nvidia/Qwen3-8B-NVFP4",
             "max_tokens": 99999,
         })
         assert resp.status_code == 200
@@ -316,7 +306,8 @@ class TestExecuteEndpoint:
 
         resp = client.post("/execute", json={
             "message": "test",
-            "model_id": "nvidia/Qwen3-8B-FP4",
+            "runtime": "vllm",
+            "model_id": "nvidia/Qwen3-8B-NVFP4",
             "max_tokens": 8192,
         })
         assert resp.status_code == 200
@@ -334,17 +325,16 @@ class TestGovernanceBundleContent:
 
     def test_bundle_capabilities_are_semantic(self):
         """Bundle capabilities should be ['chat', 'worker'], not raw S0 keys."""
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
         assert decision.bundle["profile"]["capabilities"] == ["chat", "worker"]
 
     def test_bundle_status_from_governance(self):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
         assert decision.bundle["profile"]["status"] == "recommended"
 
-    def test_bundle_display_name_from_s0(self):
-        decision = decide_route(_s0_worker(), WORKER_GOVERNANCE, WORKER_POLICY, s5_online=True)
-        assert decision.bundle["profile"]["display_name"] == "Qwen3-8B-FP4 (NVFP4)"
-
+    def test_bundle_display_name_from_runtime_instance(self):
+        decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
+        assert decision.bundle["profile"]["display_name"] == "Qwen3-8B-NVFP4"
 
 class TestForwardToS5Errors:
 
@@ -522,29 +512,5 @@ class TestWorkerInstructionsLoading:
         assert result == {}
 
 
-# ============================================================================
-# Worker Governance Loading (WP 3.4x)
-# ============================================================================
-
-
-class TestWorkerGovernanceLoading:
-
-    def test_load_valid_governance(self, tmp_path):
-        from Gepetto.M2.service import load_worker_governance
-        yaml_content = (
-            'worker_governance:\n'
-            '  "nvidia/Qwen3-8B-FP4":\n'
-            '    status: recommended\n'
-            '    max_tokens: 4096\n'
-            '    temperature: 0\n'
-            '    context_limit: 32768\n'
-        )
-        (tmp_path / "worker_governance.yaml").write_text(yaml_content, encoding="utf-8")
-        result = load_worker_governance(tmp_path)
-        assert "nvidia/Qwen3-8B-FP4" in result
-        assert result["nvidia/Qwen3-8B-FP4"]["max_tokens"] == 4096
-
-    def test_load_missing_file_returns_empty(self, tmp_path):
-        from Gepetto.M2.service import load_worker_governance
-        result = load_worker_governance(tmp_path)
-        assert result == {}
+# Phase 3.1: TestWorkerGovernanceLoading removed — worker_governance.yaml retired,
+# worker-governance fields are columns on runtime_instances.
