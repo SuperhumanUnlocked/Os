@@ -344,7 +344,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Next:** BL-046 Slice 2 Compact Phase 0 (Sicherung) — WAL-Checkpoint, `VACUUM INTO` Backup nach `Z_Archiv/BL-046_Slice2_Compact_backup/`, Tag `bl046-slice2-pre-bigbang`, Test-Baseline 266 dokumentieren. Danach Phase 1 (Migration 004 + vier Python-Pumps mit Reports).
 
-**Active WP:** BL-046 Slice 2 Compact. Concept: `workspace/BL-046_Slice_2_Compact_Concept.md` (v0.2, authoritative). Charter: `workspace/BL-046_Charter.md` (v0.7.5, wird in Phase 5 auf v0.8.0 gehoben). Branch: `feature/bl-046`.
+**Active WP:** BL-046 Slice 2 Compact. Concept: `workspace/BL-046_Slice_2_Compact_Concept.md` (v0.2, authoritative plan). Tracker: `workspace/BL-046_Slice_2_Compact_Tracker.md` (live status — **Pflicht-Read bei Chat-Wechsel**, vor Concept). Charter: `workspace/BL-046_Charter.md` (v0.7.5, wird in Phase 5 auf v0.8.0 gehoben). Branch: `feature/bl-046`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
