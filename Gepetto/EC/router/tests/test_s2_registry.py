@@ -44,7 +44,7 @@ import os
 
 import pytest
 
-from Gepetto.EC.registry.models import Model, RuntimeInstance
+from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.tests._helpers import apply_registry_migrations
 from Gepetto.EC.router.config.runtimes_loader import (
@@ -90,16 +90,31 @@ def store(tmp_path):
     s.close()
 
 
-def _add_model(store, model_id, display_name, **kw):
-    store.add_model(Model(
-        model_id=model_id,
-        display_name=display_name,
-        registered_at=TS,
-        **kw,
-    ))
+def _seed_models(store, model_ids):
+    """Seed legacy `models` table for FK targets (Phase 2 convention).
+
+    The `models` table drops in Phase 5.2; until then runtime_instances.model_id
+    has a SQL FK to it. `display_name` is NOT NULL in the legacy schema, so it
+    must be supplied — otherwise INSERT OR IGNORE silently drops the row and
+    the runtime_instances FK insert fails.
+    """
+    for mid in model_ids:
+        store._conn.execute(
+            "INSERT OR IGNORE INTO models (model_id, display_name, registered_at) "
+            "VALUES (?, ?, ?)",
+            (mid, mid, TS),
+        )
+    store._conn.commit()
 
 
 def _add_instance(store, pid, model_id, runtime="vllm", **kw):
+    """Insert a RuntimeInstance row with sensible test defaults.
+
+    `model_display_name` defaults to `model_id` when not given — keeps tests
+    that rely on the ProfileConfig.display field happy without forcing every
+    call site to supply it.
+    """
+    kw.setdefault("model_display_name", model_id)
     store.add_instance(RuntimeInstance(
         runtime_profile_id=pid,
         model_id=model_id,
@@ -115,10 +130,11 @@ def _add_instance(store, pid, model_id, runtime="vllm", **kw):
 
 def _seed(store):
     """Seed: 3 models, 3 heavy instances (2 vllm + 1 trt), 1 ollama."""
-    _add_model(store, "nvidia/Qwen3-32B-FP4", "Qwen3-32B-FP4",
-               model_family="Qwen3", parameter_count="32B", quantization="FP4")
-    _add_model(store, "nvidia/Qwen3-8B-FP4", "Qwen3-8B-FP4")
-    _add_model(store, "qwen2.5:32b", "Qwen 2.5 32B")
+    _seed_models(store, [
+        "nvidia/Qwen3-32B-FP4",
+        "nvidia/Qwen3-8B-FP4",
+        "qwen2.5:32b",
+    ])
 
     _add_instance(store, "vllm-qwen32b-fp4", "nvidia/Qwen3-32B-FP4",
                   runtime="vllm",
@@ -131,7 +147,11 @@ def _seed(store):
                   capabilities='{"openai_chat": true, "tools": true}',
                   warmup_prompt="Hello",
                   warmup_max_tokens=16,
-                  warmup_timeout_sec=45)
+                  warmup_timeout_sec=45,
+                  model_display_name="Qwen3-32B-FP4",
+                  model_family="Qwen3",
+                  parameter_count="32B",
+                  quantization="FP4")
     _add_instance(store, "trt-qwen32b-fp4", "nvidia/Qwen3-32B-FP4",
                   runtime="tensorrt",
                   endpoint="http://127.0.0.1:8002",
@@ -139,7 +159,8 @@ def _seed(store):
                   container_name="trt_qwen32b",
                   start_script="trt_qwen32b_start.sh",
                   stop_script="trt_stop.sh",
-                  max_seq_len=32768)
+                  max_seq_len=32768,
+                  model_display_name="Qwen3-32B-FP4")
     _add_instance(store, "vllm-qwen8b-fp4", "nvidia/Qwen3-8B-FP4",
                   runtime="vllm",
                   endpoint="http://127.0.0.1:8001",
@@ -147,11 +168,13 @@ def _seed(store):
                   container_name="vllm_qwen8b",
                   start_script="vllm_qwen8b_start.sh",
                   stop_script="vllm_stop.sh",
-                  max_seq_len=32768)
+                  max_seq_len=32768,
+                  model_display_name="Qwen3-8B-FP4")
     _add_instance(store, "ollama-qwen2.5:32b", "qwen2.5:32b",
                   runtime="ollama",
                   endpoint=None,
-                  health_url=None)
+                  health_url=None,
+                  model_display_name="Qwen 2.5 32B")
 
 
 def _find_profile(config: RuntimesConfig, profile_id: str) -> ProfileConfig | None:
@@ -268,7 +291,7 @@ class TestHeavyProfileFields:
 
     def test_max_seq_len_default(self, store):
         """Instance with no max_seq_len gets default 8192."""
-        _add_model(store, "test/model", "Test")
+        _seed_models(store, ["test/model"])
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
                       stop_script="stop.sh", max_seq_len=None)
@@ -302,7 +325,7 @@ class TestCapabilitiesParsing:
 
     def test_invalid_capabilities_json(self, store):
         """Malformed JSON falls back to defaults."""
-        _add_model(store, "test/model", "Test")
+        _seed_models(store, ["test/model"])
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
                       stop_script="stop.sh", capabilities="INVALID_JSON")
@@ -552,7 +575,7 @@ class TestLiveRegistryReads:
         mgr = self._make_manager(store)
         assert len(mgr.get_profiles()) == 3
 
-        _add_model(store, "test/new-model", "New Model")
+        _seed_models(store, ["test/new-model"])
         _add_instance(store, "vllm-new", "test/new-model",
                       runtime="vllm", container_name="c",
                       start_script="s.sh", stop_script="stop.sh")
@@ -568,7 +591,7 @@ class TestLiveRegistryReads:
         mgr = self._make_manager(store)
         assert mgr._find_profile("vllm-new") is None
 
-        _add_model(store, "test/new-model", "New Model")
+        _seed_models(store, ["test/new-model"])
         _add_instance(store, "vllm-new", "test/new-model",
                       runtime="vllm", container_name="c",
                       start_script="s.sh", stop_script="stop.sh")

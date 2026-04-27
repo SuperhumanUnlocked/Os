@@ -247,7 +247,7 @@ class RuntimeManager:
         env_spark_host = os.environ.get("GEPETTO_SPARK_HOST")
         try:
             with RegistryStore() as store:
-                all_instances = store.list_instances_with_models()
+                all_instances = store.list_instances()
         except Exception as e:
             logger.warning("Registry DB unavailable for profile read: %s", e)
             return []

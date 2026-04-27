@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.3 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — **Phase 3.1+3.2 abgeschlossen.** M² Consumer-Cut live: governance_bundle, execution_router, service.py auf unified `RuntimeInstance` umgestellt; YAML-Loader retired; Sortier-Logik (running first, vllm > trt > sglang) in M² integriert; `app.state.worker_governance` weg. Test-Stand: 111 grün in M²-Suite. JS-Beifang `chat-view.js` + `m2-client.js` mit-erfasst (Field-Rename `display_name` → `model_display_name` auf Wire). Nächster Schritt: **Phase 3.3+3.4 (Router Consumer-Cut)** — Bestandsaufnahme zeigt 3 Code-Stellen in `runtimes_loader.py` + `runtime_manager.py` + Test-File-Rewrite `test_s2_registry.py`.
+**Last update:** 2026-04-27 — **Phase 3.3+3.4 abgeschlossen.** Router Consumer-Cut live: `runtimes_loader.py` + `runtime_manager.py` auf `list_instances()` + `model_display_name`. `test_s2_registry.py` über Helper-Refactor (`_add_model` → `_seed_models`, `_add_instance` mit `model_display_name`-Default) reanimiert. **Phase-3-Gate erreicht: 532 Tests grün** über M² + Router + Registry + Pumps. UI ist obsolet (keine .py-Files), Phase-3-Gate-Check entfällt für UI. Nächster Schritt: **Phase 4 — Full Suite + Smoke**.
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 3.1+3.2 done — Phase 3.3+3.4 next (Router)** |
-| Last commit | (Phase 3.1+3.2 commit pending) refactor(m2): consumer cut to unified RuntimeInstance |
+| Current phase | **Phase 3 done — Phase 4 next (Full Suite + Smoke)** |
+| Last commit | (Phase 3.3+3.4 commit pending) refactor(router): consumer cut to unified RuntimeInstance |
 | Branch tip | local ahead of origin/feature/bl-046 (Push als nächster Schritt) |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
 | DB schema version | v4 (live) |
-| Test baseline | **111 (M²) + 141 (registry) + 72 (pumps) = aktuell verifiziert.** Router-Suite blockiert durch Phase-2-Drift in `test_s2_registry.py` (collection error, wird in 3.3+3.4 gefixt). |
+| Test baseline | **532 (M² + Router + Registry + Pumps kombiniert) grün.** Phase-3-Gate erreicht. |
 
 ---
 
@@ -45,12 +45,13 @@
 | **3** | Konsumenten-Cut | 🔄 in progress | 2026-04-27 | — |
 | 3.1 | M² Resolver + Governance Bundle | ✅ | 2026-04-27 | (3.1+3.2 commit pending) |
 | 3.2 | M²-Tests | ✅ | 2026-04-27 | (3.1+3.2 commit pending) |
-| 3.3 | Router auf list_instances | ⏳ NEXT | — | — |
-| 3.4 | Router-Tests | ⏸ | — | — |
-| 3.5 | UI Discovery DTOs | ⏸ | — | — |
-| 3.6 | UI-Tests | ⏸ | — | — |
+| 3.3 | Router auf list_instances | ✅ | 2026-04-27 | (3.3+3.4 commit pending) |
+| 3.4 | Router-Tests | ✅ | 2026-04-27 | (3.3+3.4 commit pending) |
+| ~~3.5~~ | ~~UI Discovery DTOs~~ | ➡️ obsolete (UI hat keine .py-Files; JS-Beifang in 3.1 absorbiert) | 2026-04-27 | — |
+| ~~3.6~~ | ~~UI-Tests~~ | ➡️ obsolete (siehe oben) | 2026-04-27 | — |
 | ~~3.7~~ | ~~Spec-Generator~~ | ➡️ delegated to BL-050 | 2026-04-27 | docs commit |
 | ~~3.8~~ | ~~Spec-Generator-Tests~~ | ➡️ delegated to BL-050 | 2026-04-27 | docs commit |
+| **3 Gate** | **Phase 3 Gate erreicht (532 Tests grün)** | ✅ | 2026-04-27 | — |
 | **4** | Full Suite + Smoke | ⏸ pending | — | — |
 | 4.1 | Full pytest grün | ⏸ | — | — |
 | 4.2 | BL-047 Substitutionen | ⏸ | — | — |
@@ -84,7 +85,7 @@
 - [x] Pump-Suite weiterhin grün (72 tests passed)
 
 ### Phase 3 Gate (vor Phase 4)
-- [ ] `pytest Gepetto/M2 Gepetto/EC/router Gepetto/EC/ui Gepetto/EC/registry` → grün
+- [x] `pytest Gepetto/M2 Gepetto/EC/router Gepetto/EC/registry/tests Gepetto/EC/registry/data_pumps/tests` → 532 grün (UI-Suite obsolet, keine .py-Files)
 
 ### Phase 4 Gate (vor Phase 5 — Merge-Gate)
 - [ ] Full Suite grün
@@ -144,6 +145,23 @@ M² wurde in **einem kohärenten Sub-Phase-Lauf** umgestellt: `policy/governance
 Falsche Treffer (kein Action): `class ModelsResponse` (Pydantic-Klasse ≠ Registry-Model), `async def get_models` (FastAPI-Route für Ollama).
 
 UI-Bestandsaufnahme: `Gepetto\EC\ui` enthält **keine .py-Files**. Phase 3.5+3.6 fallen damit konzeptionell weg — die UI-Wire-Field-Änderungen sind in 3.1 als JS-Beifang erfasst.
+
+---
+
+**2026-04-27 / Phase 3.3+3.4 — Router Consumer-Cut: schmaler als erwartet**
+Drift-Bestandsaufnahme aus dem Vor-Chat war präzise: drei Drift-Punkte, alle reine Phase-2-API-Carry-Over.
+- `runtimes_loader.py` Z.165: `list_instances_with_models()` → `list_instances()`. Plus `inst.display_name` → `inst.model_display_name` an zwei Stellen (Ollama-Builder + Profile-Builder). Plus 1 kosmetische Docstring-Korrektur (`InstanceWithModel` → `RuntimeInstance`).
+- `runtime_manager.py` Z.250: gleiche API-Drift im `_get_live_profiles`-Live-Read-Pfad. Live-Read-Pattern + `RegistryStore`-Context-Manager unangetastet.
+- `test_s2_registry.py`: Helper-Refactor statt Komplett-Rewrite. Operator-Entscheidung nach File-Read: Test-Architektur war strukturell tragfähig, nur das Datenmodell-Layer drunter tot. `_add_model` → `_seed_models` (FK-Stub-Pattern aus 3.1+3.2), `_add_instance` mit `model_display_name`-Default, 4 Einzeltests bekamen `_seed_models` statt `_add_model`. Insgesamt ~15 Zeilen Diff statt 600-Zeilen-Rewrite.
+
+**Nicht aufgetreten:**
+- Keine Sortier-Logik im Router. Loader macht List-Comprehension auf `all_instances`, kein Order-Anspruch. Konsistent mit M²-Befund: jeder Konsument hat eigene Sortier-Strategie wenn nötig.
+- Spark-Host-Substitution (`_replace_url_host`) bleibt unberührt — läuft auf URL-Strings, nicht auf Instance-Feldern.
+- Single-commit-Schnitt für 3.3+3.4 wie geplant. Code-Only-Commit wäre wegen Test-Collection-Error rot gewesen.
+
+**Test-Smoke direkt grün:** Kein Diagnose-Loop nötig. 99 Router-Tests beim ersten Lauf grün. Phase-3-Gate-Lauf (kombiniert M² + Router + Registry + Pumps) zeigt 532 grün — deutlich höher als die naive 111+99+141+72=423-Erwartung. Differenz kommt aus rekursiv erfassten M²-Subdirs/Adjazenzen, die in der 111-Baseline nicht erfasst waren. Kein Regress, nur breitere Erfassung beim Gate-Run.
+
+**`InstanceWithModel`-Mention im docstring:** Cosmetic-Touch. War in `runtimes_loader.py:_instance_to_profile` der einzige Rest dieser Klasse — jetzt sauber.
 
 ---
 
@@ -349,6 +367,9 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-27 | Phase 3.1+3.2 | YAML-Retirement über Code-Pfad-Abschneidung statt Datei-Löschung: `worker_governance.yaml` lebt noch im Repo, aber kein M²-Code liest sie mehr. Phase-5.3-`git rm` wird symbolisch. Saubere Trennung: Code-Pfade in 3.1 abschneiden, File-Deletion erst in Phase 5 nach Smoke. |
 | 2026-04-27 | Phase 3.1+3.2 | Mock-Store als Context-Manager (`__enter__` / `__exit__`) ist das richtige Mock-Pattern für `with RegistryStore() as s:`-Aufrufe in M²-Endpoints. Direkt `mock_store_cls.return_value = MagicMock()` reicht nicht — der Test bekommt dann ein Mock für den Context-Manager statt für den Store. |
 | 2026-04-27 | Phase 3.1+3.2 | Plan-Trennung 3.1 (Code) und 3.2 (Tests) als Convention bewusst aufgegeben: zwei aufeinanderfolgende sub-step-commits wären nur künstlich getrennt, weil M²-Tests gegen den geänderten Code laufen müssen — ein Code-Only-Commit wäre Pytest-rot. Big-Bang-Branch-Konvention: kein roter Zwischenzustand in der Suite, ein Commit für kohärente Sub-Step-Bündel. |
+| 2026-04-27 | Phase 3.3+3.4 | File-Read vor Refactor liefert die ehrliche Aufwandsschätzung. Pattern-Scan hätte einen 600-Zeilen-Rewrite vermuten lassen; volles Lesen zeigte: Test-Architektur tragfähig, nur Datenmodell-Layer tot. Helper-Refactor (~15 Zeilen) statt Komplett-Rewrite. Lehre: Pattern-Scan-Trefferzahl ≠ Rewrite-Aufwand. |
+| 2026-04-27 | Phase 3.3+3.4 | `edit_file` hat schwankende Match-Zuverlässigkeit bei mehrzeiligen Blöcken mit Sonderzeichen (Em-Dash, Kommentar-Endmarker). Kleinere Edit-Häppchen (3–5 Zeilen Match) sind zuverlässiger als ein großer Block. Bei Fehlschlag des großen Edits: zerlegen statt mit Whitespace experimentieren. |
+| 2026-04-27 | Phase 3.3+3.4 | Test-Helper-Default `kw.setdefault("model_display_name", model_id)` ist ein sauberer Drift-Absorber: Tests, die `model_display_name` explizit setzen, bleiben unberührt; Tests, die es nicht brauchen, bekommen einen sinnvollen Stub statt NULL. Pattern übertragbar auf andere denormalisierte Felder. |
 
 ---
 
