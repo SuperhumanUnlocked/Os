@@ -161,7 +161,24 @@ Drift-Bestandsaufnahme aus dem Vor-Chat war präzise: drei Drift-Punkte, alle re
 
 **Test-Smoke direkt grün:** Kein Diagnose-Loop nötig. 99 Router-Tests beim ersten Lauf grün. Phase-3-Gate-Lauf (kombiniert M² + Router + Registry + Pumps) zeigt 532 grün — deutlich höher als die naive 111+99+141+72=423-Erwartung. Differenz kommt aus rekursiv erfassten M²-Subdirs/Adjazenzen, die in der 111-Baseline nicht erfasst waren. Kein Regress, nur breitere Erfassung beim Gate-Run.
 
-**`InstanceWithModel`-Mention im docstring:** Cosmetic-Touch. War in `runtimes_loader.py:_instance_to_profile` der einzige Rest dieser Klasse — jetzt sauber.
+**2026-04-27 / Phase 3.3+3.4 — `InstanceWithModel`-Mention im docstring:** Cosmetic-Touch. War in `runtimes_loader.py:_instance_to_profile` der einzige Rest dieser Klasse — jetzt sauber.
+
+**2026-04-27 / Phase 4.1 Vorbefund — `test_e2e.py` Carry-out aus 3.1+3.2**
+Erster Full-Suite-Lauf nach Phase 3.3+3.4-Push wirft Collection-Error in `Gepetto/EC/workerbee/tests/integration/test_e2e.py`:
+```
+ImportError: cannot import name 'load_worker_governance' from 'Gepetto.M2.service'
+```
+Datei wurde im 3.1+3.2-Plan-Sweep übersehen, analog zu `test_worker_discovery.py` damals. Strukturell hängt sie an drei retired-Bestandteilen: `load_worker_governance` (Import + 4 Tests), `app.state.worker_governance` (Fixture), `InstanceWithModel`/`display_name`/`get_instances_by_model_id` (5 Tests).
+
+**Funktionsfähig bleiben:** `TestModuleImports` (10), `TestThinRouterBoundaryComprehensive` (AST-Scan), `test_runtime_json_has_m2_and_workerbee`, `test_worker_policy_yaml_loads`.
+
+**Strukturell tot:** `test_worker_governance_yaml_loads`, `test_ollama_in_governance` (YAML-Loader retired); `TestM2ToS5Flow`, `TestM2ToS2Flow`, `TestM2WorkerUnavailable` (Architektur-/Fixture-Drift).
+
+**Operator-Entscheidung:** Komplett-Rewrite (Option A) statt Skip-Skeletons (Option B). Begründung: Skip wäre Test-Coverage-Verlust für den kritischsten M²-Pfad (`/execute`, `forward_to_s5`, `decide_route`), den die Tests bewusst prüfen sollen. Phase-2.4-Skip-Präzedenz galt für Code-Stub + Test-Stub gemeinsam; hier ist der getestete Code live in Production.
+
+**Konsequenz für Phase-3-Gate-Aussage:** Der "532 Tests grün"-Lauf war valide, aber unvollständig — Pytest hat `test_e2e.py` wegen Import-Error nicht collected. Phase-3-Gate bleibt erreicht (M²-Code-Pfade gehen durch Tests in 5 anderen M²-Test-Files), aber die Test-Erfassungsbreite war kleiner als die Zahl suggerierte.
+
+**Carry-out:** Phase-4.1.1 (Test-Rewrite analog `test_profiles_api.py`-Pattern) als erster Sub-Step in Phase 4.1, vor Full-Suite-Lauf. Pattern + Sub-Step-Schnitt im Handoff-Artefakt zum Phase-4-Chat dokumentiert.
 
 ---
 
