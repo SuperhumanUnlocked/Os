@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Dataclasses for S0 Registry: Model, RuntimeInstance, InstanceWithModel."
+# Summary: "Unified RuntimeInstance dataclass for S0 Registry."
 # DocID: "b1c2d3e4f5a6789012345678901bcdef"
 # Visibility: "Visible"
 # Calls: []
@@ -20,130 +20,144 @@
 """
 S0 Registry Data Models.
 
-Dataclasses representing the two normalized tables:
-  - Model: identity + sedcard (1 per model)
-  - RuntimeInstance: deployment + state + agent_spec (N per model)
-  - InstanceWithModel: joined view for consumers (M², S2)
+Unified dataclass for the runtime_instances table after BL-046 Slice 2 Compact:
+  - RuntimeInstance: identity + provider binding + container + network + lifecycle
+    + capabilities + KV-cache + worker governance + runtime extras + sedcard
+    (denormalized) + warmup + state + provenance (49 columns).
+
+The previous Model + InstanceWithModel split is gone. The models table is
+deferred to Phase 5 drop; until then it remains in DB but is not read through
+this module.
 """
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Optional
 
 
 @dataclass(frozen=True)
-class Model:
-    """Identity + Sedcard for a unique model. PK: model_id."""
-
-    model_id: str                           # "nvidia/Qwen3-32B-FP4"
-    display_name: str                       # "Qwen3-32B-FP4 (NVFP4)"
-    registered_at: str                      # ISO timestamp
-
-    # Classification
-    model_family: Optional[str] = None      # "Qwen3"
-    parameter_count: Optional[str] = None   # "32B"
-    quantization: Optional[str] = None      # "FP4" | "FP8" | "native"
-
-    # Sedcard (populated later by E³, Epoptis, manual)
-    training_language: Optional[str] = None
-    strengths: Optional[str] = None         # JSON array string
-    response_time_avg: Optional[float] = None
-    work_quality: Optional[float] = None
-    reasoning_depth: Optional[str] = None
-    notes: Optional[str] = None
-
-
-@dataclass(frozen=True)
 class RuntimeInstance:
-    """Deployment + State + Agent Spec for a runtime profile. PK: runtime_profile_id."""
+    """Single source of truth for a runtime profile row.
 
-    runtime_profile_id: str                 # "vllm-qwen32b-fp4"
-    model_id: str                           # FK → models.model_id
+    PK: runtime_profile_id. Frozen by design — mutations to runtime_status
+    happen at the SQL layer (see RegistryStore.update_status), the dataclass
+    is a read-only snapshot of DB state.
+
+    Field count matches runtime_instances live schema v4 (49 columns).
+    """
+
+    # --- Identity -----------------------------------------------------
+    runtime_profile_id: str                 # PK, e.g. "vllm-qwen32b-fp4"
+    model_id: str                           # denormalized handle (no SQL FK after Phase 5)
     runtime: str                            # "vllm" | "tensorrt" | "ollama" | "sglang"
-    device: str                             # "spark"
+    device: str                             # "spark" | "proart" | ...
     last_updated: str                       # ISO timestamp
     registered_at: str                      # ISO timestamp
 
-    # Container
+    # --- Provider Binding (semantically required, technically nullable
+    #     until Phase 5 table-rebuild enforces NOT NULL) -----------------
+    client_id: Optional[str] = None         # FK → MK clients.client_id (cross-DB, validated in tooling)
+
+    # --- Container ----------------------------------------------------
     container_image: Optional[str] = None
     container_name: Optional[str] = None
     runtime_version: Optional[str] = None
 
-    # Network
-    endpoint: Optional[str] = None          # "http://127.0.0.1:8001"
-    health_url: Optional[str] = None
-    port: Optional[int] = None
-
-    # Lifecycle scripts
-    start_script: Optional[str] = None
-    stop_script: Optional[str] = None
-
-    # Capabilities
-    max_seq_len: Optional[int] = None
-    capabilities: str = "{}"                # JSON string
-
-    # Warmup
-    warmup_prompt: str = "Hi"
-    warmup_max_tokens: int = 8
-    warmup_timeout_sec: int = 30
-
-    # Agent Spec (C3 resolver config, NULL for Ollama)
-    agent_spec: Optional[str] = None        # JSON string
-
-    # Runtime state (mutable)
-    runtime_status: str = "idle"            # idle | running | loading | error
-
-    @property
-    def capabilities_dict(self) -> dict[str, Any]:
-        """Parse capabilities JSON to dict."""
-        return json.loads(self.capabilities) if self.capabilities else {}
-
-    @property
-    def agent_spec_dict(self) -> Optional[dict[str, Any]]:
-        """Parse agent_spec JSON to dict, or None."""
-        return json.loads(self.agent_spec) if self.agent_spec else None
-
-
-@dataclass(frozen=True)
-class InstanceWithModel:
-    """Joined view: RuntimeInstance + Model data. For M² /api/profiles, S2 lifecycle."""
-
-    # Instance fields
-    runtime_profile_id: str
-    model_id: str
-    runtime: str
-    device: str
-    last_updated: str
-    registered_at: str
-    container_image: Optional[str] = None
-    container_name: Optional[str] = None
-    runtime_version: Optional[str] = None
+    # --- Network ------------------------------------------------------
     endpoint: Optional[str] = None
     health_url: Optional[str] = None
     port: Optional[int] = None
+
+    # --- Lifecycle scripts --------------------------------------------
     start_script: Optional[str] = None
     stop_script: Optional[str] = None
-    max_seq_len: Optional[int] = None
-    capabilities: str = "{}"
-    warmup_prompt: str = "Hi"
-    warmup_max_tokens: int = 8
-    warmup_timeout_sec: int = 30
-    agent_spec: Optional[str] = None
-    runtime_status: str = "idle"
 
-    # Model fields (from JOIN)
-    display_name: str = ""
+    # --- Capabilities -------------------------------------------------
+    max_seq_len: Optional[int] = None
+    capabilities: str = "{}"                # JSON string
+    worker_capable: bool = False
+    fc_parser: Optional[str] = None         # operator-set: hermes | qwen3_xml | ...
+
+    # --- KV-cache + Profile-Start -------------------------------------
+    context_max_technical: Optional[int] = None
+    context_ui_max: Optional[int] = None
+    kv_cache_budget_max_technical: Optional[float] = None
+    kv_cache_budget_ui_max: Optional[float] = None
+    kv_cache_dtype: Optional[str] = None
+    kv_cache_dtype_allowed: str = "[]"      # JSON array string
+
+    # --- Worker Governance --------------------------------------------
+    worker_status: Optional[str] = None     # recommended|supported|experimental|paused
+    default_max_tokens: Optional[int] = None
+    default_temperature: Optional[float] = None
+    worker_context_limit: Optional[int] = None
+
+    # --- Runtime extras -----------------------------------------------
+    cli_flags: str = "{}"                   # JSON object string
+    quirks: str = "{}"                      # JSON object string
+
+    # --- Sedcard (denormalized from former models table) --------------
+    model_display_name: Optional[str] = None
     model_family: Optional[str] = None
     parameter_count: Optional[str] = None
     quantization: Optional[str] = None
+    training_language: Optional[str] = None
+    strengths: Optional[str] = None         # JSON array string when populated
+    reasoning_depth: Optional[str] = None
+    notes: Optional[str] = None
+    work_quality: Optional[float] = None
+    response_time_avg: Optional[float] = None
+
+    # --- Warmup -------------------------------------------------------
+    warmup_prompt: str = "Hi"
+    warmup_max_tokens: int = 8
+    warmup_timeout_sec: int = 30
+
+    # --- Runtime state (mutated via SQL only, see update_status) ------
+    runtime_status: str = "idle"            # idle | running | loading | error
+
+    # --- Provenance ---------------------------------------------------
+    created_via: str = "migration"          # assessment|admin_bootstrap|admin_hotfix|migration
+    created_by: Optional[str] = None
+    created_at: Optional[str] = None
+
+    # ------------------------------------------------------------------
+    # JSON-typed properties
+    # ------------------------------------------------------------------
 
     @property
     def capabilities_dict(self) -> dict[str, Any]:
-        """Parse capabilities JSON to dict."""
+        """Parse capabilities JSON to dict. Empty string treated as {}."""
         return json.loads(self.capabilities) if self.capabilities else {}
 
     @property
-    def agent_spec_dict(self) -> Optional[dict[str, Any]]:
-        """Parse agent_spec JSON to dict, or None."""
-        return json.loads(self.agent_spec) if self.agent_spec else None
+    def cli_flags_dict(self) -> dict[str, Any]:
+        """Parse cli_flags JSON to dict. Empty string treated as {}."""
+        return json.loads(self.cli_flags) if self.cli_flags else {}
+
+    @property
+    def quirks_dict(self) -> dict[str, Any]:
+        """Parse quirks JSON to dict. Empty string treated as {}."""
+        return json.loads(self.quirks) if self.quirks else {}
+
+    @property
+    def kv_cache_dtype_allowed_list(self) -> list[str]:
+        """Parse kv_cache_dtype_allowed JSON array to list. Empty string → []."""
+        return json.loads(self.kv_cache_dtype_allowed) if self.kv_cache_dtype_allowed else []
+
+    # ------------------------------------------------------------------
+    # Composed display
+    # ------------------------------------------------------------------
+
+    @property
+    def profile_display(self) -> str:
+        """Composed profile label for logs/debug.
+
+        UI presents model_display_name in stage 3; this composed string is for
+        log lines and admin tooling. Falls back to runtime_profile_id when
+        model_display_name is missing (e.g. on freshly-bootstrapped rows).
+        """
+        if self.model_display_name:
+            return f"{self.model_display_name} on {self.device} ({self.runtime})"
+        return f"{self.runtime_profile_id} on {self.device} ({self.runtime})"
