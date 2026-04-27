@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.2 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — Phase 2.3 done als Commit 63451d3. `tooling.py` neu mit `RegistryTooling`-Facade + Pydantic-Validation (`InstanceWriteModel`, 6 Regeln) + reduzierter Auto-Backup (nur pre_import + pre_delete) + Cross-DB-FK über duck-typed MKStore. `cli.py` neu mit 7 Subcommands (`list`, `show`, `add-instance`, `update-instance`, `delete-instance`, `export`, `import`); `add-model` und `generate-specs` weg. `admin.py` als 5-Zeilen-Compat-Stub. `spec_generator.py` Public-Funktionen raisen `NotImplementedError`, Helper bleiben (deferred to Phase 3.7). **Phase-2-Gate-Smoke 2 vorab verifiziert:** `cli list` liefert alle 22 Live-Profile gruppiert, mit korrektem `client_id`/Worker-Tagging. Suite weiterhin rot — jetzt Phase 2.4 (Test-Reparatur + Migrate-Cleanup).
+**Last update:** 2026-04-27 — **Phase 2 abgeschlossen.** Phase 2.4 done als Commit (Test-Reparatur + migrate.py-Removal). Registry-Suite + Pump-Suite grün (213 passed). Phase-2-Gate verifiziert: `pytest Gepetto/EC/registry/tests` grün + `cli list` produziert Output (22 Profile). Nächster Schritt: **Phase 3 — Konsumenten-Cut** (M² Resolver, Router, UI, Spec-Generator). Empfohlen: Handoff-Dokument für Phase-3-Start in neuem Chat.
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 2.3 done — Phase 2.4 next (Test-Reparatur + migrate.py-Removal)** |
-| Last commit | 63451d3 feat(registry): tooling library + cli + spec_generator deferral |
-| Branch tip | local 3 commits ahead of origin/feature/bl-046 (push nach Phase 2 Gate) |
-| Tag | `bl046-slice2-pre-bigbang` (pushed) |
+| Current phase | **Phase 2 done — Phase 3 next (Konsumenten-Cut)** |
+| Last commit | (Phase 2.4 commit) test(registry): align tests with unified RuntimeInstance + drop migrate.py |
+| Branch tip | local 5 commits ahead of origin/feature/bl-046 (Push als nächster Schritt) |
+| Tag | `bl046-slice2-pre-bigbang` (pushed) — Phase-2-Done-Tag optional |
 | DB schema version | v4 (live) |
-| Test baseline | 265 (registry) + 72 (pumps) = 337. Pumps weiterhin alle grün (72/72). Registry-Suite: **4 collection errors** (test_admin/test_migrate/test_spec_generator/test_store), keine Tests collectable bis Imports geheilt sind. |
+| Test baseline | **141 (registry) + 72 (pumps) = 213 grün**. Reduktion von 265 Registry-Tests durch Removal von Model-CRUD/JOIN/GetByModelId/SpecGenerator-Tests (47%). |
 
 ---
 
@@ -37,10 +37,11 @@
 | 1.3 | pump_agent_spec.py + Report (16 rows: 10 vllm + 6 trt; 6 Ollama skip) | ✅ | 2026-04-27 | 58c9fb3 |
 | 1.4 | pump_worker_governance.py + Report (6 matched rows; 16 by-design unmatched) | ✅ | 2026-04-27 | (about to commit) |
 | **1 Gate** | Phase 1 Gate Verifikation | ⏳ NEXT | — | — |
-| **2** | Code final | 🔄 in progress | 2026-04-27 | — |
+| **2** | Code final | ✅ done | 2026-04-27 | — |
 | 2.1+2.2 | models.py + store.py — unified RuntimeInstance & API (zusammengelegt) | ✅ | 2026-04-27 | f845258 |
 | 2.3 | tooling.py + cli.py + spec_generator deferral | ✅ | 2026-04-27 | 63451d3 |
-| 2.4 | Registry-Tests anpassen + migrate.py removal | ⏳ NEXT | — | — |
+| 2.4 | Registry-Tests + migrate.py removal | ✅ | 2026-04-27 | (Phase 2.4 commit) |
+| **2 Gate** | Phase 2 Gate verifiziert | ✅ | 2026-04-27 | — |
 | **3** | Konsumenten-Cut | ⏸ pending | — | — |
 | 3.1 | M² Resolver + Governance Bundle | ⏸ | — | — |
 | 3.2 | M²-Tests | ⏸ | — | — |
@@ -78,8 +79,9 @@
 - [x] `models`, `agent_spec`, `worker_governance.yaml` unangetastet
 
 ### Phase 2 Gate (vor Phase 3)
-- [ ] `pytest Gepetto/EC/registry/tests` → grün
-- [ ] `python -m Gepetto.EC.registry.cli list` produziert Output
+- [x] `pytest Gepetto/EC/registry/tests` → grün (141 tests passed)
+- [x] `python -m Gepetto.EC.registry.cli list` produziert Output (22 Profile)
+- [x] Pump-Suite weiterhin grün (72 tests passed)
 
 ### Phase 3 Gate (vor Phase 4)
 - [ ] `pytest Gepetto/M2 Gepetto/EC/router Gepetto/EC/ui Gepetto/EC/registry` → grün
@@ -144,6 +146,18 @@ Bei 49 Spalten ist das alte Pattern (Tuple manuell synchron zur INSERT-SQL halte
 
 **2026-04-27 / Phase 2.1+2.2 — Bool→Int Coercion bei SQLite-Binding**
 SQLite akzeptiert Python-`bool` nicht direkt als Parameter. `worker_capable` (neu in Phase 1) braucht explizite `int(...)`-Konvertierung an zwei Stellen (`add_instance`, `update_instance`). Im alten Code nicht nötig, weil keine Bool-Spalte existierte.
+
+**2026-04-27 / Phase 2.4 — Test-Reparatur und migrate.py-Removal abgeschlossen**
+`test_admin.py` (579 Zeilen, 45 Tests) → `test_cli.py` (~620 Zeilen, 46 Tests). `test_store.py` (1037 Zeilen, ~149 Tests) → ~770 Zeilen, ~80 Tests. `test_spec_generator.py` (490 Zeilen, ~39 Tests) → ~50 Zeilen, 3 Sanity-Tests. `migrate.py` + `test_migrate.py` gelöscht.
+
+**Resultat:** 141 Registry + 72 Pump = 213 Tests grün. CLI-Smoke OK.
+
+**Drei Iterationen waren nötig** in der Diagnose-Schleife:
+1. Erste Smoke: 32 fails wegen FK-Constraints. Fix: `_seed_models()`-Helper in beide Test-Files, INSERT OR IGNORE in models-Tabelle vor add_instance.
+2. Zweite Smoke: 16 fails wegen Pydantic `extra="forbid"` lehnt `runtime_status` ab. Fix in tooling.py: `runtime_status` zum InstanceWriteModel hinzugefügt + lazy-Import VALID_STATUSES + `update_instance()` raised explizit bei runtime_status (use update_status). Saubere Schichttrennung Pydantic/Authorization.
+3. Dritte Smoke: 1 fail im import-roundtrip wegen Reihenfolge (Models-Seed war NACH dem Import, muss aber davor sein). Fix: Models-Seed vor CLI-import.
+
+**Diagnose-Loop-Pattern bestätigt:** Bei einem 32-Fail-Smoke ist die erste Fragestellung "was haben sie GEMEINSAM", nicht "welcher Test war's". 32 fails → 1 Bug, 16 fails → 1 Bug, 1 fail → 1 Bug. Geht schneller als test-by-test.
 
 **2026-04-27 / Phase 2.3 — Spec-Generator deferred statt umgestellt**
 Konzept-Inventur ergab: `spec_generator.py` baut praktisch alle YAML-Felder aus dem `agent_spec`-JSON-Blob zusammen (`overridables`, `exec_template.argv`, `expansion`, `metadata`). Phase 1.3 hat **nur den strukturierbaren Teil** entpackt (KV-cache, Context). Die anderen Felder haben **keine saubere Source in der neuen Spaltenwelt**. Eine vollständige Umstellung in 2.3 würde Datenmodell-Entscheidungen erzwingen (neue Spalte `extras_json`? aus `cli_flags`/`quirks` ableiten? eigenes Feld für `argv`?), die konzeptionell nach Phase 3.7 gehören. Konsequenz: `_build_spec_dict`, `generate_spec`, `generate_specs`, `verify_specs` raisen `NotImplementedError` mit Phase-3.7-Verweis. Helper-Funktionen + Result-Dataclasses bleiben für Wiederverwendung erhalten.
@@ -270,6 +284,9 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-27 | Phase 2.3 | Cross-DB FK über Duck-Typing (`mk_store: Any = None`) statt hartem Import vermeidet zirkuläre Abhängigkeiten zwischen EC und MK. Erlaubt Tooling-Tests ohne MK-Setup; CLI nutzt es bewusst nicht (Operator-Vertrauen); M² wird später MKStore mitbringen. Optional-Pattern statt Pflicht-Dependency ist hier richtige Architektur. |
 | 2026-04-27 | Phase 2.3 | Spec-Generator-Stilllegung (`NotImplementedError`) ist ehrlicher als ein Half-Baked-Refactor: die Datenmodell-Frage für `overridables`/`exec_template`/`expansion`/`metadata` gehört nach Phase 3.7 mit Concept-Update, nicht in 2.3 als Beifang. Helper bleiben für spätere Wiederverwendung erhalten. |
 | 2026-04-27 | Phase 2.4-Vorbereitung | Vor Code-Änderungen einen Diagnose-Pytest-Lauf machen ist Pflicht. Hat sofort gezeigt: nicht 200 kaputte Tests, sondern 4 Collection-Errors — deutlich schlankere Reparaturlage als befürchtet. Plus: hat `migrate.py` als fünften Production-Code-Bruchpunkt aufgedeckt, der bei reinem Test-Fokus übersehen worden wäre. Diagnose-Lauf ist in Big-Bang-Refactor-Branches kein Luxus. |
+| 2026-04-27 | Phase 2.4 | `_seed_models()`-Pattern in jedem Test-File (statt zentraler conftest.py) ist hier richtig: kein Test-File-File-Coupling, jeder Test-Block bringt seine eigenen FK-Targets mit, INSERT OR IGNORE macht es idempotent. Konvention bleibt bis Phase 5.2 gültig (DROP TABLE models). |
+| 2026-04-27 | Phase 2.4 | Pydantic `extra="forbid"` ist Schema-Validation, nicht Authorization. `runtime_status` MUSS in InstanceWriteModel sein für add/import-Pfade (volle Zeile validiert), aber tooling.update_instance() filtert es **eine Schicht höher** raus. Saubere Schichttrennung: Pydantic = Schema, Tooling = Operation-Authorization. |
+| 2026-04-27 | Phase 2.4 | 32-fails-mit-identischer-Ursache ist KEIN 32-fails-Diagnose-Aufwand. Erste Frage: "was haben sie gemeinsam?" Hier alle FK-IntegrityErrors auf models. Zweite Iteration: 16 fails alle mit `runtime_status extra_forbidden`. Dritte Iteration: 1 fail. Iterativer Diagnose-Loop schlägt big-bang-Test-Rewrite. |
 
 ---
 
