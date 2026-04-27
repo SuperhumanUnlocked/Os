@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.2 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — Tracker created, ready to start Phase 0
+**Last update:** 2026-04-27 — Phase 0 in progress; Realitätsabgleich: Schema v3 enthält bereits `client_id` und `display_name`, Concept v0.2 entsprechend angepasst
 
 ---
 
@@ -10,10 +10,10 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 0 — ready to start** |
-| Last commit | (Tracker creation commit, see git log) |
+| Current phase | **Phase 0 — in progress (0.1–0.4 done)** |
+| Last commit | docs(bl-046): add slice 2 compact tracker |
 | Branch tip | `origin/feature/bl-046` |
-| DB schema version | v3 (live) |
+| DB schema version | v3 (live) — enthält bereits `client_id` (nullable) und `display_name` |
 | Test baseline | 266 (registry tests) / 1512 (full suite) |
 
 ---
@@ -22,14 +22,15 @@
 
 | Phase | Step | Status | Date | Commit |
 |---|---|---|---|---|
-| **0** | Sicherung | ⏳ NEXT | — | — |
-| 0.1 | WAL-Checkpoint | ⏸ | — | — |
-| 0.2 | VACUUM INTO Backup | ⏸ | — | — |
-| 0.3 | Schema-Dump | ⏸ | — | — |
-| 0.4 | Tag `bl046-slice2-pre-bigbang` | ⏸ | — | — |
-| 0.5 | Test-Baseline dokumentieren | ⏸ | — | — |
+| **0** | Sicherung | 🔄 in progress | 2026-04-27 | — |
+| 0.1 | WAL-Checkpoint | ✅ | 2026-04-27 | (no commit — ops) |
+| 0.2 | Backup-Verzeichnis | ✅ | 2026-04-27 | (no commit — ops) |
+| 0.3 | VACUUM INTO Backup (77824 bytes) | ✅ | 2026-04-27 | (no commit — ops) |
+| 0.4 | Schema-Dump | ✅ | 2026-04-27 | (no commit — ops) |
+| 0.5 | Tag `bl046-slice2-pre-bigbang` | ⏳ NEXT | — | — |
+| 0.6 | Test-Baseline dokumentieren | ⏸ | — | — |
 | **1** | Schema + Backfill | ⏸ pending | — | — |
-| 1.0 | Migration 004 (client_id Spalte) | ⏸ | — | — |
+| 1.0 | Migration 004: rename `display_name` → `model_display_name` | ⏸ | — | — |
 | 1.1 | pump_client_id.py + Report | ⏸ | — | — |
 | 1.2 | pump_sedcard.py + Report | ⏸ | — | — |
 | 1.3 | pump_agent_spec.py + Report | ⏸ | — | — |
@@ -72,7 +73,7 @@
 - [ ] Vier Pump-Reports unter `Z_Archiv/BL-046_Slice2_Compact_backup/pump_reports/` operatorseitig akzeptiert
 - [ ] `PRAGMA integrity_check` → `ok`
 - [ ] Row-Count `runtime_instances` unverändert (22 Zeilen)
-- [ ] Schema-Introspection bestätigt 50 Spalten
+- [ ] Schema-Introspection bestätigt 49 Spalten mit `model_display_name`
 - [ ] `models`, `agent_spec`, `worker_governance.yaml` unangetastet
 
 ### Phase 2 Gate (vor Phase 3)
@@ -91,7 +92,14 @@
 
 ## Open Issues / Deviations from Concept
 
-(keine)
+**2026-04-27 / Phase 0 — Schema v3 Realitätsabgleich**
+Migration 003 (alter Plan A-1) hatte die `client_id`-Spalte und `display_name`-Spalte bereits mitgebracht. Compact-Concept v0.1/v0.2 ging fälschlich davon aus, `client_id` wäre neu hinzuzufügen (Migration 004). Tatsächlich existieren beide Spalten in Schema v3, `client_id` ist nullable und leer.
+
+**Konsequenz für den Plan:**
+- Migration 004 ist jetzt: `ALTER TABLE runtime_instances RENAME COLUMN display_name TO model_display_name` (Operator-Wahl Option A).
+- `pump_client_id.py` (Phase 1.1) befüllt die existierende leere `client_id`-Spalte, kein Schema-Change.
+- Spaltenzählung im Concept v0.2 angepasst: 49 → 49 (kein Übergangs-50) → 48 nach `agent_spec`-Drop.
+- Concept v0.2 entsprechend geändert (Decision Summary, §3.1, §3.2, §5 Phase 1).
 
 ---
 

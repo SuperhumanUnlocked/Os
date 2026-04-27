@@ -25,7 +25,7 @@ This concept replaces the original five-phase Slice 2 plus separate Slice 4 with
 | BL-047 (NVFP4-Strings) | absorbiert (Phase 4) |
 | Triangle-Review für v0.2 | skipped (v0.1 reviewed, v0.2 nur Korrekturen) |
 | Pydantic-Lokation | lokal in `tooling.py`. Kein eigenes Validation-Modul. Bei > 150 Zeilen später aufsplitten. |
-| `display_name` Lösung | `model_display_name` als einzige Spalte (modellbezogen). Profil-Anzeige zur Render-Zeit zusammengesetzt aus `model_display_name + device + runtime`. |
+| `display_name` Lösung | Spalte heißt `display_name` in DB heute (aus Migration 003 übernommen). Wird in Migration 004 umbenannt zu `model_display_name`. Profil-Anzeige zur Render-Zeit zusammengesetzt aus `model_display_name + device + runtime`. |
 
 ---
 
@@ -83,20 +83,20 @@ warmup_prompt, warmup_max_tokens, warmup_timeout_sec,
 runtime_status
 ```
 
-**Neu — Provider-Binding (1):**
+**Neu in Migration 003 — Provider-Binding (1, bereits vorhanden):**
 ```
-client_id  TEXT  NOT NULL  -- final NOT NULL nach Phase 5 Tabellen-Rebuild
-                          -- temporär nullable während Backfill (Phase 1)
-                          -- Cross-DB FK auf clients.client_id, validiert in Tooling
+client_id  TEXT  -- final NOT NULL nach Phase 5 Tabellen-Rebuild
+                -- temporär nullable, in Migration 003 bereits angelegt
+                -- Cross-DB FK auf clients.client_id, validiert in Tooling
 ```
 
-**Neu — Capabilities (2):**
+**Neu in Migration 003 — Capabilities (2):**
 ```
 worker_capable  BOOLEAN  DEFAULT 0
 fc_parser       TEXT
 ```
 
-**Neu — KV-cache + Profile-Start (6):**
+**Neu in Migration 003 — KV-cache + Profile-Start (6):**
 ```
 context_max_technical            INTEGER
 context_ui_max                   INTEGER
@@ -106,7 +106,7 @@ kv_cache_dtype                   TEXT
 kv_cache_dtype_allowed           TEXT  DEFAULT '[]'
 ```
 
-**Neu — Worker-Governance (4):**
+**Neu in Migration 003 — Worker-Governance (4):**
 ```
 worker_status         TEXT  CHECK (worker_status IN ('recommended','supported','experimental','paused'))
 default_max_tokens    INTEGER
@@ -114,15 +114,15 @@ default_temperature   REAL
 worker_context_limit  INTEGER
 ```
 
-**Neu — Runtime-Extras (2):**
+**Neu in Migration 003 — Runtime-Extras (2):**
 ```
 cli_flags  TEXT  DEFAULT '{}'
 quirks     TEXT  DEFAULT '{}'
 ```
 
-**Neu — Sedcard denormalisiert (10):**
+**Neu in Migration 003 — Sedcard denormalisiert (10, bereits vorhanden):**
 ```
-model_display_name    TEXT     -- "Qwen3-32B-FP4 (NVFP4)" — modellbezogen
+display_name          TEXT     -- wird in Migration 004 umbenannt zu model_display_name
 model_family          TEXT
 parameter_count       TEXT
 quantization          TEXT
@@ -134,7 +134,7 @@ work_quality          REAL
 response_time_avg     REAL
 ```
 
-**Neu — Provenance (3):**
+**Neu in Migration 003 — Provenance (3):**
 ```
 created_via  TEXT  NOT NULL  DEFAULT 'migration'
              CHECK (created_via IN ('assessment','admin_bootstrap','admin_hotfix','migration'))
@@ -146,9 +146,9 @@ created_at   TEXT
 
 | Phase | Anzahl | Notiz |
 |---|---|---|
-| Vor Phase 1 (heute, Schema v3) | 49 | 22 alte (inkl. `agent_spec`) + 27 neue aus Migration 003 |
-| Nach Phase 1 (Migration 004) | 50 | + `client_id` |
-| Nach Phase 5 Cleanup | 49 | − `agent_spec` (Tabellen-Rebuild) |
+| Vor Phase 1 (heute, Schema v3) | 49 | 22 alte (inkl. `agent_spec`) + 27 neue aus Migration 003 (inkl. `client_id`, inkl. `display_name`) |
+| Nach Phase 1 (Migration 004) | 49 | Spalte `display_name` umbenannt zu `model_display_name`, kein Spaltenzuwachs |
+| Nach Phase 5 Cleanup | 48 | − `agent_spec` (Tabellen-Rebuild) |
 
 ### 3.2 Tabellen-Cleanup-Zeitpunkt
 
@@ -159,7 +159,8 @@ created_at   TEXT
 | `models` Tabelle | bleibt — wird gelesen für Sedcard-Pump | `DROP TABLE` |
 | `agent_spec` Spalte | bleibt — wird gelesen für Pump | `DROP COLUMN` via Tabellen-Rebuild |
 | `worker_governance.yaml` | bleibt — wird gelesen für Pump | `git rm` |
-| `client_id` nullable | nullable | Tabellen-Rebuild als NOT NULL |
+| `client_id` nullable | nullable (Status quo aus Migration 003) | Tabellen-Rebuild als NOT NULL |
+| `display_name` Spaltenname | wird in Migration 004 zu `model_display_name` umbenannt | (bereits in Phase 1 erledigt) |
 
 ### 3.3 Indices
 
@@ -372,8 +373,8 @@ Reports sind **Voraussetzung** für Phase-5-Drops — kein Drop ohne grünes Pum
 
 | # | Typ | Inhalt | Commit |
 |---|---|---|---|
-| 003 | (existiert) | 27 Spalten bereits angewendet | (kein neuer Commit) |
-| 004 | SQL | `client_id TEXT` Spalte hinzu (nullable für Backfill) | `feat(registry): add client_id column (nullable)` |
+| 003 | (existiert) | 27 neue Spalten bereits angewendet (inkl. `client_id`, inkl. `display_name`) | (kein neuer Commit) |
+| 004 | SQL | `ALTER TABLE runtime_instances RENAME COLUMN display_name TO model_display_name` | `feat(registry): rename display_name to model_display_name` |
 | 1.1 | Python | `pump_client_id.py` + Report. Validiert gegen MK-Slots. | `feat(registry): client_id backfill pump + report` |
 | 1.2 | Python | `pump_sedcard.py` + Report. JOIN aus `models`. | `feat(registry): sedcard backfill pump + report` |
 | 1.3 | Python | `pump_agent_spec.py` + Report. JSON entpacken. Bei JSON-Parse-Fehlern: Spec-YAML auf Spark als Fallback. | `feat(registry): agent_spec unpack pump + report` |
@@ -383,7 +384,7 @@ Reports sind **Voraussetzung** für Phase-5-Drops — kein Drop ohne grünes Pum
 - Alle vier Pump-Reports liegen vor und sind operatorseitig akzeptiert.
 - DB-Integrity: `PRAGMA integrity_check` → `ok`.
 - Row-Count `runtime_instances` unverändert (22 Zeilen, kein Daten-Verlust).
-- Schema-Introspection bestätigt 50 Spalten.
+- Schema-Introspection bestätigt 49 Spalten mit `model_display_name` statt `display_name`.
 - **`models`, `agent_spec`, `worker_governance.yaml` bleiben unangetastet** bis Phase 5.
 
 ### Phase 2 — Code final (2–3 Tage)
