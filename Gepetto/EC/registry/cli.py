@@ -1,0 +1,570 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "S0 Registry CLI"
+# DocType: "Code"
+# CodeType: "CLI"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Registry"
+# FilePath: "Gepetto/EC/registry/cli.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Operator CLI for S0 Registry: list, show, add-instance, update-instance, delete-instance, export, import."
+# DocID: "e4f5a6b7c8d9012345678901234ef012"
+# Visibility: "Visible"
+# Calls: ["Gepetto.EC.Registry"]
+# DependsOn: []
+# ---
+"""
+S0 Registry CLI — operator entry point for runtime_instances writes/reads.
+
+After BL-046 Slice 2 Compact this is the front door for all registry
+operations the operator runs by hand. Programmatic callers should use
+RegistryTooling directly.
+
+Subcommands:
+    list               — Tabular overview of all runtime_instances
+    show <profile_id>  — Detailed view of a single instance
+    add-instance       — Register a new runtime instance (with sedcard fields)
+    update-instance    — Update fields on an existing instance
+    delete-instance    — Remove an instance (auto pre-backup)
+    export             — Snapshot to JSON
+    import             — Restore from JSON snapshot (auto pre-backup, validated batch)
+
+Generate-specs is deferred to BL-046 Phase 3.7 — see spec_generator.py.
+
+Usage:
+    python -m Gepetto.EC.registry.cli list
+    python -m Gepetto.EC.registry.cli show vllm-qwen32b-fp4
+    python -m Gepetto.EC.registry.cli export --output backup.json
+    python -m Gepetto.EC.registry.cli import --source backup.json
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.tooling import (
+    ClientFKError,
+    RegistryTooling,
+    _instance_to_dict,
+)
+
+logger = logging.getLogger(__name__)
+
+
+# =====================================================================
+# Display helpers
+# =====================================================================
+
+def _format_list(store: RegistryStore) -> str:
+    """Tabular overview grouped by model_id.
+
+    Row layout: profile_id | runtime | device | client_id | status | worker | display_name
+    """
+    lines: list[str] = []
+    instances = store.list_instances()
+    lines.append(f"Instances: {len(instances)}")
+    lines.append("")
+
+    # Group by model_id (denormalized handle, no FK after Phase 5)
+    by_model: dict[str, list[RuntimeInstance]] = {}
+    for inst in instances:
+        by_model.setdefault(inst.model_id, []).append(inst)
+
+    for model_id in sorted(by_model):
+        insts = by_model[model_id]
+        # Pick a representative display_name (first non-null wins)
+        display = next(
+            (i.model_display_name for i in insts if i.model_display_name),
+            "(no display name)",
+        )
+        lines.append(f"  {model_id}  ({display})")
+        for inst in sorted(insts, key=lambda i: i.runtime_profile_id):
+            worker_tag = "worker" if inst.worker_capable else "chat"
+            client = inst.client_id or "(no client)"
+            lines.append(
+                f"    {inst.runtime_profile_id:32s} "
+                f"[{inst.runtime:10s}] "
+                f"{inst.device:8s} "
+                f"{client:12s} "
+                f"{inst.runtime_status:8s} "
+                f"{worker_tag}"
+            )
+    return "\n".join(lines)
+
+
+def _format_show(store: RegistryStore, profile_id: str) -> str:
+    """Detailed multi-section view of a single instance."""
+    inst = store.get_instance(profile_id)
+    if not inst:
+        return f"Instance not found: {profile_id}"
+
+    def line(label: str, value: Any) -> str:
+        rendered = "(none)" if value is None or value == "" else str(value)
+        return f"  {label:24s} {rendered}"
+
+    lines: list[str] = []
+    lines.append(f"Instance: {inst.runtime_profile_id}")
+    lines.append("")
+    lines.append("  -- Identity & Provider --")
+    lines.append(line("Model ID:", inst.model_id))
+    lines.append(line("Display name:", inst.model_display_name))
+    lines.append(line("Family:", inst.model_family))
+    lines.append(line("Parameters:", inst.parameter_count))
+    lines.append(line("Quantization:", inst.quantization))
+    lines.append(line("Runtime:", inst.runtime))
+    lines.append(line("Device:", inst.device))
+    lines.append(line("Client ID:", inst.client_id))
+    lines.append("")
+    lines.append("  -- State --")
+    lines.append(line("Status:", inst.runtime_status))
+    lines.append(line("Endpoint:", inst.endpoint))
+    lines.append(line("Health URL:", inst.health_url))
+    lines.append(line("Port:", inst.port))
+    lines.append("")
+    lines.append("  -- Container --")
+    lines.append(line("Image:", inst.container_image))
+    lines.append(line("Container:", inst.container_name))
+    lines.append(line("Version:", inst.runtime_version))
+    lines.append(line("Start script:", inst.start_script))
+    lines.append(line("Stop script:", inst.stop_script))
+    lines.append("")
+    lines.append("  -- Capabilities --")
+    lines.append(line("Worker capable:", inst.worker_capable))
+    lines.append(line("FC parser:", inst.fc_parser))
+    lines.append(line("Max seq len:", inst.max_seq_len))
+    lines.append(line("Capabilities:", inst.capabilities))
+    lines.append("")
+    lines.append("  -- KV-cache & Context --")
+    lines.append(line("Context max tech:", inst.context_max_technical))
+    lines.append(line("Context UI max:", inst.context_ui_max))
+    lines.append(line("KV-cache max tech:", inst.kv_cache_budget_max_technical))
+    lines.append(line("KV-cache UI max:", inst.kv_cache_budget_ui_max))
+    lines.append(line("KV-cache dtype:", inst.kv_cache_dtype))
+    lines.append(line("KV dtypes allowed:", inst.kv_cache_dtype_allowed))
+    lines.append("")
+    lines.append("  -- Worker Governance --")
+    lines.append(line("Worker status:", inst.worker_status))
+    lines.append(line("Default max tokens:", inst.default_max_tokens))
+    lines.append(line("Default temperature:", inst.default_temperature))
+    lines.append(line("Worker context lim:", inst.worker_context_limit))
+    lines.append("")
+    lines.append("  -- Runtime extras --")
+    lines.append(line("CLI flags:", inst.cli_flags))
+    lines.append(line("Quirks:", inst.quirks))
+    lines.append("")
+    lines.append("  -- Sedcard --")
+    lines.append(line("Training language:", inst.training_language))
+    lines.append(line("Strengths:", inst.strengths))
+    lines.append(line("Reasoning depth:", inst.reasoning_depth))
+    lines.append(line("Notes:", inst.notes))
+    lines.append(line("Work quality:", inst.work_quality))
+    lines.append(line("Response time:", inst.response_time_avg))
+    lines.append("")
+    lines.append("  -- Warmup --")
+    lines.append(line("Warmup prompt:", inst.warmup_prompt))
+    lines.append(line("Warmup max tokens:", inst.warmup_max_tokens))
+    lines.append(line("Warmup timeout:", inst.warmup_timeout_sec))
+    lines.append("")
+    lines.append("  -- Provenance --")
+    lines.append(line("Created via:", inst.created_via))
+    lines.append(line("Created by:", inst.created_by))
+    lines.append(line("Created at:", inst.created_at))
+    lines.append(line("Last updated:", inst.last_updated))
+    lines.append(line("Registered at:", inst.registered_at))
+
+    return "\n".join(lines)
+
+
+# =====================================================================
+# CLI command handlers
+# =====================================================================
+
+def cmd_list(args: argparse.Namespace) -> int:
+    with RegistryStore(args.db) as store:
+        print(_format_list(store))
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    with RegistryStore(args.db) as store:
+        print(_format_show(store, args.profile_id))
+    return 0
+
+
+def cmd_add_instance(args: argparse.Namespace) -> int:
+    """Add a new runtime instance with optional sedcard + capability fields.
+
+    No MKStore is wired in this CLI command — operator is trusted to supply
+    a valid client_id slot (e.g. internal_2 for Spark). FK validation can
+    be enabled later by wiring an MKStore, see RegistryTooling.__init__.
+    """
+    with RegistryStore(args.db) as store:
+        try:
+            now = datetime.now(timezone.utc).isoformat()
+            inst = RuntimeInstance(
+                # Identity (required positional via argparse)
+                runtime_profile_id=args.profile_id,
+                model_id=args.model_id,
+                runtime=args.runtime,
+                device=args.device or "spark",
+                last_updated=now,
+                registered_at=now,
+                # Provider
+                client_id=args.client_id,
+                # Container
+                container_image=args.image,
+                container_name=args.container_name,
+                runtime_version=args.runtime_version,
+                # Network
+                endpoint=args.endpoint,
+                health_url=args.health_url,
+                port=args.port,
+                # Lifecycle
+                start_script=args.start_script,
+                stop_script=args.stop_script,
+                # Capabilities
+                max_seq_len=args.max_seq_len,
+                worker_capable=args.worker_capable,
+                fc_parser=args.fc_parser,
+                # Sedcard
+                model_display_name=args.display_name,
+                model_family=args.family,
+                parameter_count=args.params,
+                quantization=args.quantization,
+                # Provenance
+                created_via=args.created_via,
+                created_by=args.created_by,
+                created_at=now,
+            )
+            tooling = RegistryTooling(store)
+            tooling.add_instance(inst)
+            print(f"Added instance: {inst.runtime_profile_id}")
+        except ClientFKError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 2
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+    return 0
+
+
+def cmd_update_instance(args: argparse.Namespace) -> int:
+    """Update one or more fields on an existing instance.
+
+    Field names map directly to RuntimeInstance attributes. Empty or
+    omitted flags are not sent in the patch — only explicitly set
+    fields are updated.
+    """
+    # Translate argparse Namespace → dict of fields to update
+    candidate_fields = {
+        "device": args.device,
+        "client_id": args.client_id,
+        "container_image": args.image,
+        "container_name": args.container_name,
+        "runtime_version": args.runtime_version,
+        "endpoint": args.endpoint,
+        "health_url": args.health_url,
+        "port": args.port,
+        "start_script": args.start_script,
+        "stop_script": args.stop_script,
+        "max_seq_len": args.max_seq_len,
+        "worker_capable": args.worker_capable,
+        "fc_parser": args.fc_parser,
+        "context_max_technical": args.context_max_technical,
+        "context_ui_max": args.context_ui_max,
+        "kv_cache_budget_max_technical": args.kv_cache_budget_max_technical,
+        "kv_cache_budget_ui_max": args.kv_cache_budget_ui_max,
+        "kv_cache_dtype": args.kv_cache_dtype,
+        "kv_cache_dtype_allowed": args.kv_cache_dtype_allowed,
+        "worker_status": args.worker_status,
+        "default_max_tokens": args.default_max_tokens,
+        "default_temperature": args.default_temperature,
+        "worker_context_limit": args.worker_context_limit,
+        "cli_flags": args.cli_flags,
+        "quirks": args.quirks,
+        "model_display_name": args.display_name,
+        "model_family": args.family,
+        "parameter_count": args.params,
+        "quantization": args.quantization,
+    }
+    fields = {k: v for k, v in candidate_fields.items() if v is not None}
+    if not fields:
+        print("No fields specified for update.", file=sys.stderr)
+        return 1
+
+    with RegistryStore(args.db) as store:
+        try:
+            tooling = RegistryTooling(store)
+            ok = tooling.update_instance(args.profile_id, **fields)
+            if not ok:
+                print(f"Instance not found: {args.profile_id}", file=sys.stderr)
+                return 1
+            print(f"Updated instance: {args.profile_id} ({len(fields)} fields)")
+        except ClientFKError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 2
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+    return 0
+
+
+def cmd_delete_instance(args: argparse.Namespace) -> int:
+    """Delete an instance with auto pre-backup."""
+    with RegistryStore(args.db) as store:
+        try:
+            tooling = RegistryTooling(store)
+            ok = tooling.delete_instance(args.profile_id)
+            if not ok:
+                print(f"Instance not found: {args.profile_id}", file=sys.stderr)
+                return 1
+            print(f"Deleted instance: {args.profile_id}")
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+    return 0
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    with RegistryStore(args.db) as store:
+        tooling = RegistryTooling(store)
+        snapshot = tooling.export_snapshot()
+        if args.output:
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(
+                json.dumps(snapshot, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            print(
+                f"Exported: {snapshot['count']} instances → {out_path}"
+            )
+        else:
+            print(json.dumps(snapshot, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    source = Path(args.source)
+    if not source.exists():
+        print(f"Source file not found: {source}", file=sys.stderr)
+        return 1
+
+    data = json.loads(source.read_text(encoding="utf-8"))
+    instances_data = data.get("instances", [])
+
+    # Reconstruct RuntimeInstance objects from the dict payloads.
+    # Unknown fields in the JSON are silently dropped; missing fields
+    # take dataclass defaults. Validation runs in tooling.import_instances.
+    valid_fields = set(_instance_to_dict(_minimal_instance()).keys())
+    instances: list[RuntimeInstance] = []
+    for d in instances_data:
+        kwargs = {k: v for k, v in d.items() if k in valid_fields}
+        try:
+            instances.append(RuntimeInstance(**kwargs))
+        except TypeError as e:
+            print(f"Error reconstructing instance from JSON: {e}", file=sys.stderr)
+            return 1
+
+    with RegistryStore(args.db) as store:
+        try:
+            tooling = RegistryTooling(store)
+            result = tooling.import_instances(instances, clear_first=True)
+            print(
+                f"Imported: {result['instances']} instances "
+                f"(cleared={result['cleared']}) from {source}"
+            )
+        except ClientFKError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 2
+        except Exception as e:
+            print(f"Error during import: {e}", file=sys.stderr)
+            return 1
+    return 0
+
+
+def _minimal_instance() -> RuntimeInstance:
+    """Construct a minimal RuntimeInstance solely to discover its field names.
+
+    Used by cmd_import to filter unknown JSON keys without hardcoding the
+    49-field list a second time.
+    """
+    return RuntimeInstance(
+        runtime_profile_id="_probe",
+        model_id="_probe",
+        runtime="vllm",
+        device="spark",
+        last_updated="",
+        registered_at="",
+    )
+
+
+# =====================================================================
+# Argument parser
+# =====================================================================
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="python -m Gepetto.EC.registry.cli",
+        description="S0 Registry CLI — operator tool for runtime_instances",
+    )
+    parser.add_argument(
+        "--db", type=Path, default=None,
+        help="Custom DB path (default: standard location)",
+    )
+    parser.add_argument(
+        "-v", "--verbose", action="store_true",
+        help="Verbose logging",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # --- list ---
+    subparsers.add_parser("list", help="List all runtime instances")
+
+    # --- show ---
+    show_p = subparsers.add_parser("show", help="Show instance detail")
+    show_p.add_argument("profile_id", help="runtime_profile_id to show")
+
+    # --- add-instance ---
+    ai_p = subparsers.add_parser("add-instance", help="Register a new runtime instance")
+    # Identity
+    ai_p.add_argument("profile_id", help="runtime_profile_id (e.g. vllm-qwen32b-fp4)")
+    ai_p.add_argument("model_id", help="Model handle (denormalized, e.g. nvidia/Qwen3-32B-FP4)")
+    ai_p.add_argument("runtime", help="Runtime: vllm | tensorrt | ollama | sglang")
+    ai_p.add_argument("--device", default="spark", help="Device (default: spark)")
+    # Provider
+    ai_p.add_argument("--client-id", dest="client_id",
+                      help="Client slot ID (e.g. internal_2 for Spark)")
+    # Container
+    ai_p.add_argument("--image", help="Container image")
+    ai_p.add_argument("--container-name", dest="container_name", help="Container name")
+    ai_p.add_argument("--runtime-version", dest="runtime_version", help="Runtime version")
+    # Network
+    ai_p.add_argument("--endpoint", help="Endpoint URL")
+    ai_p.add_argument("--health-url", dest="health_url", help="Health check URL")
+    ai_p.add_argument("--port", type=int, help="Port number")
+    # Lifecycle
+    ai_p.add_argument("--start-script", dest="start_script", help="Start script name")
+    ai_p.add_argument("--stop-script", dest="stop_script", help="Stop script name")
+    # Capabilities
+    ai_p.add_argument("--max-seq-len", dest="max_seq_len", type=int,
+                      help="Max sequence length")
+    ai_p.add_argument("--worker-capable", dest="worker_capable",
+                      action="store_true", default=False,
+                      help="Mark as worker-capable")
+    ai_p.add_argument("--fc-parser", dest="fc_parser",
+                      help="Function-calling parser (hermes|qwen3_xml|llama3_json|mistral|pythonic)")
+    # Sedcard
+    ai_p.add_argument("--display-name", dest="display_name", help="Model display name")
+    ai_p.add_argument("--family", help="Model family (e.g. Qwen3)")
+    ai_p.add_argument("--params", help="Parameter count (e.g. 32B)")
+    ai_p.add_argument("--quantization", help="Quantization (e.g. NVFP4)")
+    # Provenance
+    ai_p.add_argument("--created-via", dest="created_via", default="admin_bootstrap",
+                      choices=["assessment", "admin_bootstrap", "admin_hotfix", "migration"],
+                      help="Provenance marker (default: admin_bootstrap)")
+    ai_p.add_argument("--created-by", dest="created_by", help="Operator identifier")
+
+    # --- update-instance ---
+    up_p = subparsers.add_parser("update-instance",
+                                  help="Update fields on an existing instance")
+    up_p.add_argument("profile_id", help="runtime_profile_id to update")
+    # All updatable fields as optional flags. None = not in patch.
+    up_p.add_argument("--device")
+    up_p.add_argument("--client-id", dest="client_id")
+    up_p.add_argument("--image", dest="image")
+    up_p.add_argument("--container-name", dest="container_name")
+    up_p.add_argument("--runtime-version", dest="runtime_version")
+    up_p.add_argument("--endpoint")
+    up_p.add_argument("--health-url", dest="health_url")
+    up_p.add_argument("--port", type=int)
+    up_p.add_argument("--start-script", dest="start_script")
+    up_p.add_argument("--stop-script", dest="stop_script")
+    up_p.add_argument("--max-seq-len", dest="max_seq_len", type=int)
+    up_p.add_argument("--worker-capable", dest="worker_capable",
+                      type=lambda s: s.lower() in ("1", "true", "yes", "on"),
+                      help="Boolean as 1|true|yes|on or 0|false|no|off")
+    up_p.add_argument("--fc-parser", dest="fc_parser")
+    up_p.add_argument("--context-max-technical", dest="context_max_technical", type=int)
+    up_p.add_argument("--context-ui-max", dest="context_ui_max", type=int)
+    up_p.add_argument("--kv-cache-budget-max-technical",
+                      dest="kv_cache_budget_max_technical", type=float)
+    up_p.add_argument("--kv-cache-budget-ui-max",
+                      dest="kv_cache_budget_ui_max", type=float)
+    up_p.add_argument("--kv-cache-dtype", dest="kv_cache_dtype")
+    up_p.add_argument("--kv-cache-dtype-allowed", dest="kv_cache_dtype_allowed",
+                      help="JSON array literal, e.g. '[\"fp8_e5m2\",\"auto\"]'")
+    up_p.add_argument("--worker-status", dest="worker_status",
+                      choices=["recommended", "supported", "experimental", "paused"])
+    up_p.add_argument("--default-max-tokens", dest="default_max_tokens", type=int)
+    up_p.add_argument("--default-temperature", dest="default_temperature", type=float)
+    up_p.add_argument("--worker-context-limit", dest="worker_context_limit", type=int)
+    up_p.add_argument("--cli-flags", dest="cli_flags", help="JSON object literal")
+    up_p.add_argument("--quirks", dest="quirks", help="JSON object literal")
+    up_p.add_argument("--display-name", dest="display_name")
+    up_p.add_argument("--family")
+    up_p.add_argument("--params")
+    up_p.add_argument("--quantization")
+
+    # --- delete-instance ---
+    del_p = subparsers.add_parser("delete-instance",
+                                   help="Delete an instance (auto pre-backup)")
+    del_p.add_argument("profile_id", help="runtime_profile_id to delete")
+
+    # --- export ---
+    exp_p = subparsers.add_parser("export", help="Export Registry to JSON")
+    exp_p.add_argument("--output", help="Output file path (default: stdout)")
+
+    # --- import ---
+    imp_p = subparsers.add_parser("import", help="Import Registry from JSON (clears existing)")
+    imp_p.add_argument("--source", required=True, help="Source JSON file")
+
+    return parser
+
+
+# =====================================================================
+# Main entry point
+# =====================================================================
+
+def main(argv: Optional[list[str]] = None) -> int:
+    """Main CLI entry point. Returns process exit code."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(levelname)s: %(message)s",
+    )
+
+    dispatch = {
+        "list": cmd_list,
+        "show": cmd_show,
+        "add-instance": cmd_add_instance,
+        "update-instance": cmd_update_instance,
+        "delete-instance": cmd_delete_instance,
+        "export": cmd_export,
+        "import": cmd_import,
+    }
+
+    handler = dispatch.get(args.command)
+    if handler is None:
+        parser.print_help()
+        return 1
+
+    return handler(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
