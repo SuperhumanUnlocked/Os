@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.2 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — Phase 1.3 done, agent_spec JSON in 16 Zeilen entpackt (10 vllm + 6 trt), 6 Ollama-Zeilen sauber übersprungen. **Sauberer Chat-Wechsel-Punkt.** Nächster Schritt: Phase 1.4 (pump_worker_governance).
+**Last update:** 2026-04-27 — Phase 1.4 done, worker_governance.yaml in 6 Zeilen entpackt; 16 Zeilen ohne Match by design (`worker_capable=0`). **Phase 1 komplett — 4 Pumps fertig, jetzt Phase 1 Gate.** Nächster Schritt: Phase 1 Gate Verifikation, dann Phase 2 (Code final).
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 1 — step 1.4 next (pump_worker_governance, last pump before Phase 1 Gate)** |
-| Last commit | (about to commit pump_agent_spec) |
-| Branch tip | `origin/feature/bl-046` |
+| Current phase | **Phase 1 done — Phase 1 Gate next, then Phase 2.1 (models.py refactor)** |
+| Last commit | (about to commit pump_worker_governance) |
+| Branch tip | `origin/feature/bl-046` (Phase 1.3 pushed as 58c9fb3) |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
-| DB schema version | v4 (live) — client_id + sedcard + KV-cache/context Felder befüllt; agent_spec Spalte selbst bleibt bis Phase 5 |
-| Test baseline | 265 (registry) + 43 (pumps: 11 client_id + 10 sedcard + 22 agent_spec) = 308 — alle grün; pytest collect zählt 309 (rundungs-/discovery-Differenz, harmlos) |
+| DB schema version | v4 (live) — alle 4 Pump-Backfills durch; agent_spec/models/worker_governance.yaml unangetastet bis Phase 5 |
+| Test baseline | 265 (registry) + 72 (pumps: 11 client_id + 10 sedcard + 22 agent_spec + 29 worker_gov) = 337 — alle grün; pytest collect zählt 338 (rundungs-/discovery-Differenz, harmlos) |
 
 ---
 
@@ -34,8 +34,9 @@
 | 1.0 | Migration 004: rename `display_name` → `model_display_name` | ✅ | 2026-04-27 | (committed earlier) |
 | 1.1 | pump_client_id.py + Report (22 rows → internal_2) | ✅ | 2026-04-27 | 3651a0f |
 | 1.2 | pump_sedcard.py + Report (22 rows backfilled) | ✅ | 2026-04-27 | 834e5c2 |
-| 1.3 | pump_agent_spec.py + Report (16 rows: 10 vllm + 6 trt; 6 Ollama skip) | ✅ | 2026-04-27 | (about to commit) |
-| 1.4 | pump_worker_governance.py + Report | ⏳ NEXT | — | — |
+| 1.3 | pump_agent_spec.py + Report (16 rows: 10 vllm + 6 trt; 6 Ollama skip) | ✅ | 2026-04-27 | 58c9fb3 |
+| 1.4 | pump_worker_governance.py + Report (6 matched rows; 16 by-design unmatched) | ✅ | 2026-04-27 | (about to commit) |
+| **1 Gate** | Phase 1 Gate Verifikation | ⏳ NEXT | — | — |
 | **2** | Code final | ⏸ pending | — | — |
 | 2.1 | models.py — unified RuntimeInstance | ⏸ | — | — |
 | 2.2 | store.py — unified API | ⏸ | — | — |
@@ -126,6 +127,42 @@ Deviation ist auch im Pump-Report (`pump_agent_spec_*.md` Sektion „Out-of-Scop
 **Zusatznotiz — Test-Baseline-Korrektur:**
 Früherer Tracker-Wert „266 (registry)" war ungenau. Tatsächlich hat die Registry-Suite **265** Tests (test_admin 45, test_migrate 32, test_spec_generator 39, test_store 149). pump_sedcard hat **10** Tests (Tracker hatte 11). Korrektur ohne Funktionsfolge.
 
+**2026-04-27 / Phase 1.4 — fc_parser hat keine Datenquelle in Phase 1**
+Nach Inventur von `worker_governance.yaml`: `fc_parser` ist auch dort nicht vertreten (Hypothese aus 1.3 widerlegt). Damit hat `fc_parser` **keine Phase-1-Datenquelle** und bleibt in allen 22 Zeilen NULL.
+
+**Konsequenz:** `fc_parser` muss in Phase 2.3 (`tooling.py` + `cli.py`) als Operator-Set-Feld behandelt werden — Pydantic-Validator prüft Zulässigkeit (z.B. `hermes`, `qwen3_xml`), aber das Befüllen geschieht manuell pro Profil. Alternativ könnte ein späterer Spec-YAML-Pump (out of Slice 2 Scope) das automatisieren.
+
+Im Pump-Report `pump_worker_governance_*.md` Sektion „Out-of-Scope Columns" dokumentiert.
+
+**2026-04-27 / Phase 1.4 — 16 von 22 Zeilen ohne worker-governance overlay (by design)**
+Die YAML enthält 6 Einträge, die DB hat 21 unique model_ids. Match-Lage: 6/22 Zeilen bekommen den Overlay (`worker_capable=1`), 16/22 bleiben bei DB-Default (`worker_capable=0`). Das ist Charter-konform: YAML-Präsenz IST das `worker_capable`-Signal.
+
+Unmatched Zeilen sind Chat-only (Ollama, oder Heavy-Profiles ohne Spike-Worker-Test):
+- alle 6 Ollama-Modelle außer `qwen2.5:32b`
+- 10 Heavy-Profiles (Llama-Familien, Phi-4, GPT-OSS, Qwen3-30B-MoE, Qwen3-32B-FP4 — nicht zu verwechseln mit `Qwen3-32B-NVFP4` der gematcht ist).
+
+Kein Slice-2-Problem. Worker-Eligibility wird durch spätere Spike-Tests (E³ / Assessment Center) erweitert. Carry-out: kein TODO, das ist normaler Betrieb.
+
+**2026-04-27 / Phase 1 abgeschlossen — Gate-Vorbereitung**
+Alle vier Pumps live verifiziert. DB-Stand:
+- 22 rows in `runtime_instances`
+- `client_id`: 22/22 gefüllt (alle `internal_2`)
+- `model_display_name` + 9 Sedcard-Felder: gefüllt wo Source vorhanden (143 NULLs dokumentiert in 1.2 Open-Issue)
+- `context_*`, `kv_cache_budget_*`: 16/22 gefüllt (6 Ollama by design NULL)
+- `kv_cache_dtype`, `kv_cache_dtype_allowed`: 10/22 gefüllt (vllm only, by design)
+- `worker_status`, `default_*`, `worker_context_limit`: 6/22 gefüllt (worker-eligible only)
+- `worker_capable`: 6/22 = 1, 16/22 = 0
+- `cli_flags`, `quirks`: alle 22 = `'{}'` (Default, by design)
+- `fc_parser`: alle 22 = NULL (no Phase-1 source, deferred to Phase 2.3)
+- `agent_spec` (JSON-Spalte) + `models`-Tabelle + `worker_governance.yaml`: unangetastet, gehen in Phase 5 weg.
+
+Phase 1 Gate Items zu verifizieren:
+- [ ] Vier Pump-Reports unter `Z_Archiv/.../pump_reports/` operatorseitig akzeptiert
+- [ ] `PRAGMA integrity_check` → `ok`
+- [ ] Row-Count `runtime_instances` unverändert (22)
+- [ ] Schema-Introspection: 49 Spalten, davon `model_display_name` (nicht `display_name`)
+- [ ] `models`, `agent_spec`, `worker_governance.yaml` unangetastet
+
 ---
 
 ## Bootstrap-Checkliste für neuen Chat
@@ -179,6 +216,9 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-27 | Phase 1.3 | Inventur vor Pump-Code rentiert sich. JSON-Schema 1.1 unterscheidet sich strukturell von dem, was Concept v0.2 §3.1 annahm: Felder heißen `max_context` statt `context_length`, `kv_cache_budget` statt `gpu_memory_utilization`, und `cli_flags`/`quirks`/`fc_parser` existieren gar nicht. Lehre: Concept-Felder gegen Live-JSON spiegeln, nicht annehmen, dass Spalten- und Spec-Naming kongruent sind. |
 | 2026-04-27 | Phase 1.3 | vllm- und tensorrt-Specs teilen sich das Schema 1.1, aber unterscheiden sich in zwei Dimensionen: vllm hat `kv_cache_dtype`-Block (TRT bakt das in die Engine zur Build-Zeit), und vllm hat oft `runtime_overrides.<rt>.max` als zusätzliche Engung der `base_range.max`. Pump-Mapping: Override hat Priorität, base_range.max ist Fallback. Ergibt für vllm-Profile engere `*_max_technical`-Werte als die nominale base_range. |
 | 2026-04-27 | Phase 1.3 | Plausibilitätschecks (`ui_max ≤ max_technical`, `default ∈ allowed-Liste`) als Anomalie-Reporting im Pump funktionieren gut: Werte werden geschrieben, Anomalie wird gemeldet, Validation bleibt Aufgabe von `tooling.py` Pydantic in Phase 2.3. Klare Layer-Trennung Pump/Validator. |
+| 2026-04-27 | Phase 1.4 | YAML-Pumps brauchen mehr Validation als JSON-Pumps (Type-Coercion, fehlende Required-Fields), aber das Pattern "validate_entry pure, run() integriert" bleibt sauber testbar. Test-Aufteilung in Pure-Function-Block + DB-Block + I/O-Block bewährt sich. |
+| 2026-04-27 | Phase 1.4 | Heredoc + Python-f-string mit Backslash-Escapes (`\"`) vermüllt PowerShell. Stattdessen `'{}'.format(...)` benutzen oder Variablen in lokale Names extrahieren. Re-Confirm der bekannten master.md-Regel "Forward-Slashes in Python-Strings, keine Raw-Strings mit Backslashes". |
+| 2026-04-27 | Phase 1.4 | YAML-Orphan-Detection mit `matched_keys`-Set funktioniert sauber, **aber** muss auch `already_set`-Zeilen als Match zählen — sonst werden bei Rerun auf einer schon-gepumpten DB alle YAML-Keys fälschlich als Orphans gemeldet. Im Code mit `if model_id in governance: matched_keys.add(model_id)` im already-set-Pfad gelöst. |
 
 ---
 
