@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.2 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — Phase 0 in progress; Realitätsabgleich: Schema v3 enthält bereits `client_id` und `display_name`, Concept v0.2 entsprechend angepasst
+**Last update:** 2026-04-27 — Phase 1.1 done, 22 rows backfilled to `internal_2`. Bereit für 1.2 (sedcard pump).
 
 ---
 
@@ -10,11 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 0 — in progress (0.1–0.4 done)** |
-| Last commit | docs(bl-046): add slice 2 compact tracker |
+| Current phase | **Phase 1 — step 1.2 next (sedcard pump)** |
+| Last commit | (about to commit pump_client_id) |
 | Branch tip | `origin/feature/bl-046` |
-| DB schema version | v3 (live) — enthält bereits `client_id` (nullable) und `display_name` |
-| Test baseline | 266 (registry tests) / 1512 (full suite) |
+| Tag | `bl046-slice2-pre-bigbang` (pushed) |
+| DB schema version | v4 (live) — `model_display_name` (renamed), `client_id` populated for all 22 rows |
+| Test baseline | 266 (registry) + 11 (pump tests) = 277, all green |
 
 ---
 
@@ -22,17 +23,17 @@
 
 | Phase | Step | Status | Date | Commit |
 |---|---|---|---|---|
-| **0** | Sicherung | 🔄 in progress | 2026-04-27 | — |
-| 0.1 | WAL-Checkpoint | ✅ | 2026-04-27 | (no commit — ops) |
-| 0.2 | Backup-Verzeichnis | ✅ | 2026-04-27 | (no commit — ops) |
-| 0.3 | VACUUM INTO Backup (77824 bytes) | ✅ | 2026-04-27 | (no commit — ops) |
-| 0.4 | Schema-Dump | ✅ | 2026-04-27 | (no commit — ops) |
-| 0.5 | Tag `bl046-slice2-pre-bigbang` | ⏳ NEXT | — | — |
-| 0.6 | Test-Baseline dokumentieren | ⏸ | — | — |
-| **1** | Schema + Backfill | ⏸ pending | — | — |
-| 1.0 | Migration 004: rename `display_name` → `model_display_name` | ⏸ | — | — |
-| 1.1 | pump_client_id.py + Report | ⏸ | — | — |
-| 1.2 | pump_sedcard.py + Report | ⏸ | — | — |
+| **0** | Sicherung | ✅ DONE | 2026-04-27 | aa59311 |
+| 0.1 | WAL-Checkpoint | ✅ | 2026-04-27 | (ops) |
+| 0.2 | Backup-Verzeichnis | ✅ | 2026-04-27 | (ops) |
+| 0.3 | VACUUM INTO Backup (77824 bytes) | ✅ | 2026-04-27 | (ops) |
+| 0.4 | Schema-Dump | ✅ | 2026-04-27 | (ops) |
+| 0.5 | Tag `bl046-slice2-pre-bigbang` | ✅ | 2026-04-27 | (tag pushed) |
+| 0.6 | Test-Baseline 266 bestätigt | ✅ | 2026-04-27 | (verified) |
+| **1** | Schema + Backfill | 🔄 in progress | 2026-04-27 | — |
+| 1.0 | Migration 004: rename `display_name` → `model_display_name` | ✅ | 2026-04-27 | (committed earlier) |
+| 1.1 | pump_client_id.py + Report (22 rows → internal_2) | ✅ | 2026-04-27 | (about to commit) |
+| 1.2 | pump_sedcard.py + Report | ⏳ NEXT | — | — |
 | 1.3 | pump_agent_spec.py + Report | ⏸ | — | — |
 | 1.4 | pump_worker_governance.py + Report | ⏸ | — | — |
 | **2** | Code final | ⏸ pending | — | — |
@@ -147,6 +148,8 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-26 | (alter Plan A-1) | SQLite akzeptiert CHECK-Constraints in `ALTER TABLE ADD COLUMN`. Funktional an Spalte gebunden. |
 | 2026-04-26 | (alter Plan A-2) | Schema-Erweiterung ohne Code-Anpassung läuft, weil Mapper nur alte Spalten lesen — neue Spalten werden mit DB-Defaults befüllt. |
 | 2026-04-26 | (alter Plan A-0) | FactSheet-Drift bei Live-Test entdeckt (262→266). Verifikation gegen Live-State immer wertvoller als gegen Doku. |
+| 2026-04-27 | Phase 1.1 | Pump-Tests gegen MK-DB müssen `make_test_governance_db` aus `Gepetto.MK.governance.testing` nutzen, nicht inline-Schema. `MKStore._row_to_client` verlangt alle 17+ Spalten der `clients`-Tabelle, ein minimales 3-Spalten-Schema schlägt mit `IndexError: No item with that key` fehl. |
+| 2026-04-27 | Phase 1.1 | Realität Live-DB: alle 22 `runtime_instances` haben `device='spark'`, kein ProArt-Eintrag. Mapping `proart→internal_1` bleibt im Code als Vorbereitung, hat aber heute keinen Wirkungsbereich. |
 
 ---
 
