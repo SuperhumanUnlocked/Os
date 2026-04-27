@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.52.0
+**Version:** v1.53.0
 **Date:** 2026-04-27
 **Maintainer:** Mirko Kubin
 
@@ -340,15 +340,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-046 Slice 2 Compact Concept v0.2 persisted 2026-04-27 (`workspace/BL-046_Slice_2_Compact_Concept.md`). Replaces previous v1.0.0 (now in `workspace/Finished/`). Big-Bang rebuild on `feature/bl-046`: Slice 4 (consumer cut) absorbed into Slice 2; one unified `RuntimeInstance` dataclass replacing `Model` + `InstanceWithModel`; Python data-pumps for YAML/JSON backfill; destructive drops (`models` table, `agent_spec` column, `worker_governance.yaml`) deferred to Phase 5 after smoke verification. Triangle Review on v0.1 (ChatGPT + Gemini) integrated into v0.2.
+**Last Completed:** **BL-046 Slice 2 Compact Phase 2 abgeschlossen** 2026-04-27 (Code final). `models.py` + `store.py` auf unified `RuntimeInstance` (49 Felder, 5 Properties). `tooling.py` neu mit `RegistryTooling`-Facade + Pydantic-Validation. `cli.py` neu mit 7 Subcommands. `admin.py` als Compat-Stub. `spec_generator.py` deferred to Phase 3.7. `migrate.py` + `test_migrate.py` rausgelöscht. **Phase-2-Gate verifiziert: 213 Tests grün (141 registry + 72 pumps), `cli list` produziert Output (22 Profile).** Branch `feature/bl-046` ist auf `origin` gepusht (5 Commits seit `bl046-slice2-pre-bigbang`).
 
-**Next:** BL-046 Slice 2 Compact Phase 0 (Sicherung) — WAL-Checkpoint, `VACUUM INTO` Backup nach `Z_Archiv/BL-046_Slice2_Compact_backup/`, Tag `bl046-slice2-pre-bigbang`, Test-Baseline 266 dokumentieren. Danach Phase 1 (Migration 004 + vier Python-Pumps mit Reports).
+**Next:** BL-046 Slice 2 Compact **Phase 3 — Konsumenten-Cut**. M² Resolver + Governance Bundle, Router auf `list_instances`, UI Discovery DTOs, Spec-Generator-Refactor (3.7 mit Concept-Update zu `overridables`/`exec_template`/`expansion`/`metadata`). Benötigt eigene Bestandsaufnahme der heutigen Konsumenten in `Gepetto/M2/`, `Gepetto/EC/router/`, `Gepetto/EC/ui/`. Empfohlen: neuer Chat mit Phase-3-Handoff-Dokument.
 
 **Active WP:** BL-046 Slice 2 Compact. Concept: `workspace/BL-046_Slice_2_Compact_Concept.md` (v0.2, authoritative plan). Tracker: `workspace/BL-046_Slice_2_Compact_Tracker.md` (live status — **Pflicht-Read bei Chat-Wechsel**, vor Concept). Charter: `workspace/BL-046_Charter.md` (v0.7.5, wird in Phase 5 auf v0.8.0 gehoben). Branch: `feature/bl-046`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Main 1512 passed / 0 failed / 0 errors (pre-Big-Bang). Registry-Tests 266. Spark 16 passed. Phase 4.1 wird die Suite neu kalibrieren.
+**Test Baseline:** Registry-Tests 141 (von 265 reduziert durch Removal von Model-CRUD/JOIN/GetByModelId/SpecGenerator-Tests). Pump-Tests 72. Phase-3-Gate wird M²/Router/UI-Suiten dazu nehmen, Phase 4.1 kalibriert die Full-Suite neu.
 
 **Known Issue:** UI- und MCP-Zugriff (`gepetto-access`) waren beim Big-Bang-Auslöser nicht funktional. Auflösung erwartet durch Phase-3-Konsumenten-Cut, verifiziert in Smoke-Punkten 3 + 7.
 
@@ -356,9 +356,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-046 Slice 2 Compact Phase 2 (Code final) | 2026-04-27 | 5 Commits auf `feature/bl-046`. `models.py` + `store.py` auf unified `RuntimeInstance` (49 Felder); `tooling.py` neu mit Pydantic-Validation + Cross-DB-FK; `cli.py` neu mit 7 Subcommands; `admin.py` Compat-Stub; `spec_generator.py` deferred to Phase 3.7; `migrate.py` + Tests gelöscht. 213 Tests grün, CLI-Smoke OK. Phase-2-Gate verifiziert. |
+| BL-046 Slice 2 Compact Phase 1 (Backfill) | 2026-04-27 | Migration 004 (rename `display_name` → `model_display_name`) + vier Python-Pumps live: `pump_client_id` (22 rows), `pump_sedcard` (22 rows), `pump_agent_spec` (16 rows: 10 vllm + 6 trt), `pump_worker_governance` (6 worker-eligible). 72 Pump-Tests grün. Pump-Reports unter `Z_Archiv/BL-046_Slice2_Compact_backup/pump_reports/`. |
 | BL-046 Slice 2 Compact Concept | 2026-04-27 | Concept v0.2 persisted. Big-Bang plan supersedes phased Slice 2 + separate Slice 4. Old docs moved to `workspace/Finished/`. Triangle Review on v0.1 done; eight unstrittige Korrekturen + drei Operator-Entscheidungen integrated. |
-| BL-046 Slice 2 (alter Plan) A-0/A-1/A-2 | 2026-04-26 | Schema-Migration 003 (27 neue Spalten) angewendet, Schema v3 live. Persistence Gate per Charter §9 verifiziert. 266 Tests grün gegen v3. Diese APs sind im Big-Bang-Plan absorbiert; Schema v3 ist Ausgangspunkt für Phase 1. |
-| BL-046 Slice 1 E-1 | 2026-04-26 | Point of No Return passed. `git rm clients.yaml` + `DROP TABLE client_settings` aus `access.db` (4 rows). Pre-flight rekursiver grep bestätigte alle Refs als Comments/Migration-CLI. Post-DROP Test-Baseline 1512/0/0 unverändert. Live-Smoke 5/5 PASS. MKStore alleinige Clients-SoT. Backups in `Z_Archiv/BL-046_Slice_1_E1_backup/`. |
 
 ### Blockers
 
