@@ -197,7 +197,7 @@ def make_error_envelope(
 @dataclass(frozen=True)
 class ProfileInfo:
     """Model profile from governance (MK/M2)."""
-    display_name: str
+    model_display_name: str
     runtime: str
     model_id: str
     capabilities: list[str]

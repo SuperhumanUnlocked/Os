@@ -91,7 +91,7 @@ def assemble_governance_bundle(
 
     return {
         "profile": {
-            "display_name": s0_instance.model_display_name,
+            "model_display_name": s0_instance.model_display_name,
             "runtime": s0_instance.runtime,
             "model_id": s0_instance.model_id,
             "capabilities": semantic_caps,

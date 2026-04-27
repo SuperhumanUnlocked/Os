@@ -63,7 +63,7 @@ from Gepetto.EC.workerbee.result_envelope import (
 
 def _sample_profile() -> ProfileInfo:
     return ProfileInfo(
-        display_name="Qwen3-8B-FP4",
+        model_display_name="Qwen3-8B-FP4",
         runtime="vllm",
         model_id="nvidia/Qwen3-8B-FP4",
         capabilities=["chat", "worker"],

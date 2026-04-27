@@ -17,13 +17,9 @@
 #   Also serves worker discovery (/api/worker/models) and health.
 #   M2 is sole entry point for worker execution — S5 not Caddy-exposed.
 #   Coexists with existing library usage by S1 (file_service imports M2).
-#   AP-3: Registry-backed /api/profiles (fail-fast if DB missing).
-#   AP-5: Dynamic LLM endpoint from Registry → S5 /run payload.
-#   AP-7: YAML/S2 fallback removed. Registry DB is mandatory.
-#   BL-046 Slice 2 Compact Phase 3.1: Worker-governance fields read directly
-#   from RuntimeInstance columns; worker_governance.yaml retired. Ollama
-#   profiles served live from Agent (Charter §8.3); no DB-side Ollama rows
-#   in /api/profiles output.
+#   Worker-governance fields are read directly from RuntimeInstance columns.
+#   Ollama profiles served live from Agent (Charter §8.3); no DB-side Ollama
+#   rows in /api/profiles output.
 # DocID: "m2-service-001"
 # Visibility: "Visible"
 # Calls:
@@ -122,10 +118,6 @@ MK_POLICIES_DIR = Path(__file__).parent.parent / "MK" / "policies"
 
 # ============================================================================
 # MK Policy Loaders (M2 reads, MK owns)
-#
-# BL-046 Slice 2 Compact Phase 3.1: load_worker_governance() retired.
-# Worker-governance fields now live as columns on runtime_instances and are
-# read directly via the RegistryStore at request time.
 # ============================================================================
 
 

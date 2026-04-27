@@ -332,9 +332,9 @@ class TestGovernanceBundleContent:
         decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
         assert decision.bundle["profile"]["status"] == "recommended"
 
-    def test_bundle_display_name_from_runtime_instance(self):
+    def test_bundle_model_display_name_from_runtime_instance(self):
         decision = decide_route(_ri_worker(), WORKER_POLICY, s5_online=True)
-        assert decision.bundle["profile"]["display_name"] == "Qwen3-8B-NVFP4"
+        assert decision.bundle["profile"]["model_display_name"] == "Qwen3-8B-NVFP4"
 
 class TestForwardToS5Errors:
 

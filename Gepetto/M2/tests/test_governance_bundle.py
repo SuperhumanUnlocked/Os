@@ -159,7 +159,7 @@ class TestAssembleBundle:
         assert bundle is not None
 
         # Profile — identity + governance fields from RuntimeInstance columns
-        assert bundle["profile"]["display_name"] == "Qwen3-8B-NVFP4"
+        assert bundle["profile"]["model_display_name"] == "Qwen3-8B-NVFP4"
         assert bundle["profile"]["runtime"] == "vllm"
         assert bundle["profile"]["model_id"] == "nvidia/Qwen3-8B-NVFP4"
         assert bundle["profile"]["context_limit"] == 32768

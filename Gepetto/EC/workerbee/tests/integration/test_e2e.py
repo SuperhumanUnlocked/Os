@@ -12,11 +12,7 @@
 # Status: "Draft"
 # Summary: >
 #   Integration tests for M2 -> S5/S2 routing flow.
-#   BL-046 Slice 2 Compact Phase 4.1.1: Rewritten for unified RuntimeInstance
-#   schema (model_display_name + worker_capable + worker_status columns).
-#   load_worker_governance retired (worker_governance.yaml dropped from
-#   M2 read paths in Phase 3.1). Charter section 8 runtime-first request
-#   contract: req.runtime is mandatory.
+#   Charter section 8 runtime-first request contract: req.runtime is mandatory.
 # DocID: "wb-test-integ-e2e-001"
 # Visibility: "Visible"
 # Calls:

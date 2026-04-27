@@ -60,7 +60,7 @@ def _run_payload(
         "correlation_id": "corr-http-test",
         "governance_bundle": {
             "profile": {
-                "display_name": "Qwen3-8B-FP4",
+                "model_display_name": "Qwen3-8B-FP4",
                 "runtime": "vllm",
                 "model_id": "nvidia/Qwen3-8B-FP4",
                 "capabilities": ["chat", "worker"],

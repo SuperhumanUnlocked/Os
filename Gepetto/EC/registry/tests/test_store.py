@@ -19,13 +19,6 @@
 """
 Unit tests for RegistryStore.
 
-After BL-046 Slice 2 Compact Phase 2.1+2.2:
-  - Model + InstanceWithModel are gone
-  - JOIN-based methods are gone
-  - get_instances_by_model_id is gone
-  - sync_ollama_instances raises NotImplementedError
-  - RuntimeInstance carries 49 fields including denormalized sedcard
-
 Categories:
   1. Schema & Init
   2. Instance CRUD (Add / Get / List / Update / Delete)
@@ -730,7 +723,7 @@ class TestRunningHeavyQuery:
         assert got.runtime_profile_id == "vllm-qwen32b-fp4"
 
     def test_returns_runtime_instance_type(self, store, ts):
-        """After Phase 2.1+2.2 returns RuntimeInstance, not InstanceWithModel."""
+        """get_running_heavy_instance returns RuntimeInstance."""
         store.add_instance(_make_instance(ts=ts))
         store.update_status("vllm-qwen32b-fp4", "loading")
         store.update_status("vllm-qwen32b-fp4", "running")

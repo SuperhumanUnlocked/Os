@@ -20,10 +20,9 @@
 """
 S0 RegistryStore — SQLite database for runtime instance data.
 
-Single Source of Truth for all profile rows in Gepetto OS after BL-046
-Slice 2 Compact. The previous Model + InstanceWithModel split is gone;
-RuntimeInstance carries identity + provider binding + capabilities +
-KV-cache + worker governance + denormalized sedcard + provenance.
+Single Source of Truth for all profile rows in Gepetto OS. RuntimeInstance
+carries identity + provider binding + capabilities + KV-cache + worker
+governance + denormalized sedcard + provenance.
 
 Key invariants:
   - Exclusive Slot: max 1 running Heavy per device (atomically enforced)
@@ -323,11 +322,8 @@ class RegistryStore:
     def list_instances_for_model(self, model_id: str) -> list[RuntimeInstance]:
         """Return all instances for a given model_id, alphabetically by profile_id.
 
-        NOTE on M² consumer migration: callers that previously used
-        get_instances_by_model_id() (running-first + runtime-priority sort)
-        must perform that ordering on the result of this method. The store
-        no longer encodes routing-priority in SQL — that semantics belongs
-        to M² (resolver), not to the data layer.
+        Routing-priority ordering (running-first, runtime-priority) is the
+        responsibility of consumers (e.g. M² resolver), not the data layer.
         """
         cur = self._conn.execute(
             "SELECT * FROM runtime_instances WHERE model_id = ? "

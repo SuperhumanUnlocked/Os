@@ -33,7 +33,7 @@ from Gepetto.EC.workerbee.http_adapter import RunRequest
 
 _MINIMAL_BUNDLE = {
     "profile": {
-        "display_name": "Test",
+        "model_display_name": "Test",
         "runtime": "vllm",
         "model_id": "test/model",
         "capabilities": ["chat"],

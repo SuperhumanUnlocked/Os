@@ -20,14 +20,10 @@
 """
 S0 Registry Data Models.
 
-Unified dataclass for the runtime_instances table after BL-046 Slice 2 Compact:
+Unified dataclass for the runtime_instances table:
   - RuntimeInstance: identity + provider binding + container + network + lifecycle
     + capabilities + KV-cache + worker governance + runtime extras + sedcard
     (denormalized) + warmup + state + provenance (49 columns).
-
-The previous Model + InstanceWithModel split is gone. The models table is
-deferred to Phase 5 drop; until then it remains in DB but is not read through
-this module.
 """
 from __future__ import annotations
 
