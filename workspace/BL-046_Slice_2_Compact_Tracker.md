@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.2 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — Phase 2.1+2.2 done als ein Commit (f845258). `models.py` auf unified `RuntimeInstance` (49 Felder, 5 Properties) umgestellt; `Model` und `InstanceWithModel` gelöscht. `store.py` auf einheitliche Instance-API konsolidiert; alle JOIN-Methoden + Model-CRUD weg; `_INSTANCE_COLUMNS` auf 49 erweitert; `add_instance` SQL aus Spaltenliste generiert; `sync_ollama_instances` als `NotImplementedError` (Decision Phase 4.4). Suite erwartet rot. Nächster Schritt: Phase 2.3 (`tooling.py` neu + `admin.py` → `cli.py`).
+**Last update:** 2026-04-27 — Phase 2.3 done als Commit 63451d3. `tooling.py` neu mit `RegistryTooling`-Facade + Pydantic-Validation (`InstanceWriteModel`, 6 Regeln) + reduzierter Auto-Backup (nur pre_import + pre_delete) + Cross-DB-FK über duck-typed MKStore. `cli.py` neu mit 7 Subcommands (`list`, `show`, `add-instance`, `update-instance`, `delete-instance`, `export`, `import`); `add-model` und `generate-specs` weg. `admin.py` als 5-Zeilen-Compat-Stub. `spec_generator.py` Public-Funktionen raisen `NotImplementedError`, Helper bleiben (deferred to Phase 3.7). **Phase-2-Gate-Smoke 2 vorab verifiziert:** `cli list` liefert alle 22 Live-Profile gruppiert, mit korrektem `client_id`/Worker-Tagging. Suite weiterhin rot — jetzt Phase 2.4 (Test-Reparatur + Migrate-Cleanup).
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 2.1+2.2 done — Phase 2.3 next (tooling.py + cli.py)** |
-| Last commit | f845258 refactor(registry): unified RuntimeInstance, drop Model/InstanceWithModel/JOIN |
-| Branch tip | local 1 commit ahead of origin/feature/bl-046 (push optional, sammeln bis Phase 2 Gate) |
+| Current phase | **Phase 2.3 done — Phase 2.4 next (Test-Reparatur + migrate.py-Removal)** |
+| Last commit | 63451d3 feat(registry): tooling library + cli + spec_generator deferral |
+| Branch tip | local 3 commits ahead of origin/feature/bl-046 (push nach Phase 2 Gate) |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
-| DB schema version | v4 (live) — alle 4 Pump-Backfills durch; agent_spec/models/worker_governance.yaml unangetastet bis Phase 5 |
-| Test baseline | 265 (registry) + 72 (pumps) = 337 — Registry-Tests jetzt erwartet rot bis Phase 2.4. Pump-Tests sollten unbeeinflusst bleiben. |
+| DB schema version | v4 (live) |
+| Test baseline | 265 (registry) + 72 (pumps) = 337. Pumps weiterhin alle grün (72/72). Registry-Suite: **4 collection errors** (test_admin/test_migrate/test_spec_generator/test_store), keine Tests collectable bis Imports geheilt sind. |
 
 ---
 
@@ -39,8 +39,8 @@
 | **1 Gate** | Phase 1 Gate Verifikation | ⏳ NEXT | — | — |
 | **2** | Code final | 🔄 in progress | 2026-04-27 | — |
 | 2.1+2.2 | models.py + store.py — unified RuntimeInstance & API (zusammengelegt) | ✅ | 2026-04-27 | f845258 |
-| 2.3 | tooling.py + cli.py | ⏳ NEXT | — | — |
-| 2.4 | Registry-Tests anpassen | ⏸ | — | — |
+| 2.3 | tooling.py + cli.py + spec_generator deferral | ✅ | 2026-04-27 | 63451d3 |
+| 2.4 | Registry-Tests anpassen + migrate.py removal | ⏳ NEXT | — | — |
 | **3** | Konsumenten-Cut | ⏸ pending | — | — |
 | 3.1 | M² Resolver + Governance Bundle | ⏸ | — | — |
 | 3.2 | M²-Tests | ⏸ | — | — |
@@ -145,6 +145,38 @@ Bei 49 Spalten ist das alte Pattern (Tuple manuell synchron zur INSERT-SQL halte
 **2026-04-27 / Phase 2.1+2.2 — Bool→Int Coercion bei SQLite-Binding**
 SQLite akzeptiert Python-`bool` nicht direkt als Parameter. `worker_capable` (neu in Phase 1) braucht explizite `int(...)`-Konvertierung an zwei Stellen (`add_instance`, `update_instance`). Im alten Code nicht nötig, weil keine Bool-Spalte existierte.
 
+**2026-04-27 / Phase 2.3 — Spec-Generator deferred statt umgestellt**
+Konzept-Inventur ergab: `spec_generator.py` baut praktisch alle YAML-Felder aus dem `agent_spec`-JSON-Blob zusammen (`overridables`, `exec_template.argv`, `expansion`, `metadata`). Phase 1.3 hat **nur den strukturierbaren Teil** entpackt (KV-cache, Context). Die anderen Felder haben **keine saubere Source in der neuen Spaltenwelt**. Eine vollständige Umstellung in 2.3 würde Datenmodell-Entscheidungen erzwingen (neue Spalte `extras_json`? aus `cli_flags`/`quirks` ableiten? eigenes Feld für `argv`?), die konzeptionell nach Phase 3.7 gehören. Konsequenz: `_build_spec_dict`, `generate_spec`, `generate_specs`, `verify_specs` raisen `NotImplementedError` mit Phase-3.7-Verweis. Helper-Funktionen + Result-Dataclasses bleiben für Wiederverwendung erhalten.
+
+**2026-04-27 / Phase 2.3 — Auto-Backup-Mechanik reduziert**
+Alte `admin.py` machte Auto-Backup-JSON nach **jeder** mutierenden Operation (add-model, add-instance, import). Überlappt funktional mit Provenance-Spalten (`created_via`, `created_by`, `created_at`, `last_updated`) und der Phase-0-`VACUUM-INTO`-Sicherung. Im neuen `tooling.py` reduziert auf **echte Disaster-Recovery-Trigger**: `pre_import` und `pre_delete`. INSERT/UPDATE laufen ohne Backup — Provenance + `last_updated` reichen. `cli import` ruft Tooling, das macht Pre-Backup; `cli delete-instance` ebenfalls.
+
+**2026-04-27 / Phase 2.3 — add-model Subcommand entfernt, Sedcard wandert in add-instance**
+Nach Big-Bang gibt es keine `models`-Tabelle als Schreibtarget mehr (Drop in Phase 5.2). Sedcard-Felder (`display_name`, `family`, `params`, `quantization`) wandern als optionale Flags in `cli add-instance`. `cli.py` hat 7 Subcommands (`list`, `show`, `add-instance`, `update-instance`, `delete-instance`, `export`, `import`); `update-instance` ist neu und exposed alle 28 mutablen Felder.
+
+**2026-04-27 / Phase 2.3 — MKStore nicht hart importiert in tooling.py**
+Concept §4.3 sagt "Cross-DB FK-Validierung gegen MKStore". Implementiert als Duck-Type: `RegistryTooling(store, mk_store=None)`. CLI öffnet keinen MKStore — `cli add-instance --client-id internal_2` validiert NICHT gegen MK heute. Begründung: CLI ist Operator-Tool, Operator wird vertraut; M² als späterer Konsument bringt MKStore mit. Saubere Trennung, kein zirkulärer Import zwischen EC und MK.
+
+**2026-04-27 / Phase 2.4-Vorbereitung — 4 Collection-Errors statt Test-Failures**
+Pytest-Lauf zeigt: `test_admin.py`, `test_migrate.py`, `test_spec_generator.py`, `test_store.py` haben **alle Collection-Errors** — die Module lassen sich nicht mal importieren wegen `from Gepetto.EC.registry.models import Model, InstanceWithModel`. Bedeutet: 4 Reparaturpunkte für Imports, **keine** 200 individuellen Test-Reparaturen erstmal. Erst nach Imports-Heilung sehen wir die echte Schadenslage.
+
+**Pattern-Hits in Tests:**
+- `Model(`-Konstruktor: nur `test_admin.py` (5 Stellen) und `test_store.py` (vermutlich 30+)
+- `InstanceWithModel`: nur `test_store.py` (4-5 Stellen Z. 841/859/915/1087)
+- `agent_spec`-Verwendung: nur `test_admin.py`
+- `add_model`/`get_model`/`update_model`/`delete_model`: dominiert in `test_admin.py` + `test_store.py`
+- `list_instances_with_models` / `get_instance_with_model` / `get_instances_by_model_id`: in `test_store.py` (40+) und `test_migrate.py` (1 Stelle Z. 428)
+- `_helpers.py` (41 Zeilen): **clean**, kein Touch nötig (nur `MigrationRunner`-Import)
+
+**2026-04-27 / Phase 2.4-Vorbereitung — migrate.py ist obsolete, wird gelöscht**
+Inventur von `migrate.py` (379 Zeilen) ergab: 48 `Model`-Hits + 14 `agent_spec`-Hits + 1 `add_model`-Hit. Strukturell auf altem Datenmodell gebaut.
+
+Aber: `migrate.py` ist **One-Time-Migration** (laut Docstring): "runtimes.yaml + Agent Spec YAMLs → Registry DB". Hat seinen Job einmal erledigt, DB ist gefüllt + erweitert. Phase-1-Pumps haben sogar darüber hinaus befillt. Kein laufender Production-Pfad. Wird in Phase 5.4 (FactSheet-Update) ohnehin obsolet.
+
+Dazu: Die 14 `agent_spec`-Stellen in `migrate.py` sind genau die Logik die `pump_agent_spec.py` (Phase 1.3) ablöst — Verpacken statt Entpacken. Doppelt obsolete Funktion.
+
+**Entscheidung:** `migrate.py` und `test_migrate.py` werden in Phase 2.4 **gelöscht** (`git rm`), nicht refaktoriert oder deferred. Operator-Bestimmt nach Empfehlung. Falls je Re-Bootstrap nötig: Phase-0-Backup, `cli import`, oder die Pumps re-runnen.
+
 **2026-04-27 / Phase 1.4 — 16 von 22 Zeilen ohne worker-governance overlay (by design)**
 Die YAML enthält 6 Einträge, die DB hat 21 unique model_ids. Match-Lage: 6/22 Zeilen bekommen den Overlay (`worker_capable=1`), 16/22 bleiben bei DB-Default (`worker_capable=0`). Das ist Charter-konform: YAML-Präsenz IST das `worker_capable`-Signal.
 
@@ -233,6 +265,11 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-27 | Phase 2.1+2.2 | Bestandsaufnahme der Konsumenten **vor** dem Refactor (8 Patterns × Production + Tests via `Select-String`) hat klar gezeigt, wie eng `models.py` und `store.py` gekoppelt sind. Lesson: Bei Refactor mehrerer Module zuerst eine Cross-File-Pattern-Suche machen, dann entscheiden ob Sub-Steps zusammenfließen müssen. Das hat hier den Plan-Schnitt 4 → 3 Commits getrieben. |
 | 2026-04-27 | Phase 2.1+2.2 | SQL-Generierung aus Spaltenliste statt hardgecodet skaliert besser bei wachsenden Tabellen (49 Spalten). Trade-off: kleine Indirection beim Lesen, aber die 49-Spalten-INSERT händisch zu pflegen ist kein realistischer Maintainability-Pfad. |
 | 2026-04-27 | Phase 2.1+2.2 | `frozen=True` bleibt unproblematisch trotz `runtime_status`-Mutationen, weil die Mutation ausschließlich auf SQL-Ebene stattfindet. Das Dataclass ist ein Read-Only-Snapshot. Pre-Refactor-Verifikation hat das bestätigt. Concept §4.1 kann hier 1:1 übernommen werden. |
+| 2026-04-27 | Phase 2.3 | Reduzierte Auto-Backup-Strategie ist sauberer als 1:1-Übernahme: Provenance-Spalten + `last_updated` decken INSERT/UPDATE-Recovery ab; Phase-0-`VACUUM-INTO` deckt strukturelle Eingriffe ab; explizites Pre-Backup nur wo es wirklich destruktiv ist (`import` mit `clear_first`, `delete-instance`). Spart Backup-Flut und Code, ohne Sicherheit zu verlieren. |
+| 2026-04-27 | Phase 2.3 | Pydantic-Validatoren lokal im Modul (Concept-konform §4.3) ist YAGNI-konform: 6 Regeln, ~150 Zeilen — kein eigenes `validation.py` nötig. Falls > 150 Zeilen werden: trivialer Später-Refactor. Gleicher Pattern wie Pumps haben gezeigt: kleine Module mit klarer Verantwortung schlagen vorgezogene Modularisierung. |
+| 2026-04-27 | Phase 2.3 | Cross-DB FK über Duck-Typing (`mk_store: Any = None`) statt hartem Import vermeidet zirkuläre Abhängigkeiten zwischen EC und MK. Erlaubt Tooling-Tests ohne MK-Setup; CLI nutzt es bewusst nicht (Operator-Vertrauen); M² wird später MKStore mitbringen. Optional-Pattern statt Pflicht-Dependency ist hier richtige Architektur. |
+| 2026-04-27 | Phase 2.3 | Spec-Generator-Stilllegung (`NotImplementedError`) ist ehrlicher als ein Half-Baked-Refactor: die Datenmodell-Frage für `overridables`/`exec_template`/`expansion`/`metadata` gehört nach Phase 3.7 mit Concept-Update, nicht in 2.3 als Beifang. Helper bleiben für spätere Wiederverwendung erhalten. |
+| 2026-04-27 | Phase 2.4-Vorbereitung | Vor Code-Änderungen einen Diagnose-Pytest-Lauf machen ist Pflicht. Hat sofort gezeigt: nicht 200 kaputte Tests, sondern 4 Collection-Errors — deutlich schlankere Reparaturlage als befürchtet. Plus: hat `migrate.py` als fünften Production-Code-Bruchpunkt aufgedeckt, der bei reinem Test-Fokus übersehen worden wäre. Diagnose-Lauf ist in Big-Bang-Refactor-Branches kein Luxus. |
 
 ---
 
