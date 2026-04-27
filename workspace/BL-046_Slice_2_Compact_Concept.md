@@ -1,12 +1,12 @@
 # BL-046 Slice 2 Compact — Concept
 
-**Version:** v0.2
+**Version:** v0.3
 **Date:** 2026-04-27
-**Status:** Approved (operator decision after v0.1 Triangle Review by ChatGPT + Gemini)
+**Status:** Approved (operator decision 2026-04-27 — Spec-Generator delegated to BL-050)
 **Branch:** `feature/bl-046` (existing)
 **Predecessor:** Slice 1 (MK Governance + Client Migration, internally complete on `feature/bl-046`)
 **Supersedes:** `BL-046_Slice_2_Concept.md` v1.0.0 (phased plan with separate Slice 4 — moved to `finished/`)
-**Review history:** v0.1 reviewed by ChatGPT + Gemini. v0.2 incorporates eight unstrittige Korrekturen + drei Operator-Entscheidungen.
+**Review history:** v0.1 reviewed by ChatGPT + Gemini. v0.2 incorporated eight unstrittige Korrekturen + drei Operator-Entscheidungen. v0.3 delegates spec-generator to BL-050 (no Triangle — will be reviewed jointly with Charter v0.8.0 in Phase 5).
 
 ---
 
@@ -26,6 +26,7 @@ This concept replaces the original five-phase Slice 2 plus separate Slice 4 with
 | Triangle-Review für v0.2 | skipped (v0.1 reviewed, v0.2 nur Korrekturen) |
 | Pydantic-Lokation | lokal in `tooling.py`. Kein eigenes Validation-Modul. Bei > 150 Zeilen später aufsplitten. |
 | `display_name` Lösung | Spalte heißt `display_name` in DB heute (aus Migration 003 übernommen). Wird in Migration 004 umbenannt zu `model_display_name`. Profil-Anzeige zur Render-Zeit zusammengesetzt aus `model_display_name + device + runtime`. |
+| **Spec-Generator (`spec_generator.py`)** | **Delegated to BL-050.** Bleibt `NotImplementedError`-Stub aus Phase 2.3 bis BL-050. BL-050 vereint Spec-YAML- und Script-Generator in einem Pass. Begründung: ein-Operator-Realität rechtfertigt zweimaliges Reanimieren nicht; Phase 3 schrumpft auf reine Konsumenten-Migration. |
 
 ---
 
@@ -49,7 +50,7 @@ After this slice:
 - Schema-Konsolidierung in `runtime_instances`
 - Klassen-Konsolidierung (`RuntimeInstance` als einzige Dataclass)
 - Store-API-Konsolidierung
-- Konsumenten-Cut (M², Router, UI, Spec-Generator)
+- Konsumenten-Cut (M², Router, UI)
 - `RegistryTooling` library + CLI mit Pydantic-Validierung für Operator-Writes
 - Python Data-Pumps für YAML- und JSON-Backfill
 - YAML-Cleanup (`worker_governance.yaml`) **nach Verifikation**
@@ -58,6 +59,7 @@ After this slice:
 
 ### Out of Scope
 
+- **Spec-Generator-Refactor (`spec_generator.py`)** — delegated to BL-050. Bleibt `NotImplementedError`-Stub seit Phase 2.3.
 - Skript-Generator (DB → Shell-Skripte) — bleibt BL-050
 - Tabellenrename `runtime_instances` → `profiles`
 - `profile_display_name` als Spalte (Render-Zeit-Composition stattdessen)
@@ -351,7 +353,8 @@ Reports sind **Voraussetzung** für Phase-5-Drops — kein Drop ohne grünes Pum
 | M² Governance Bundle | `Gepetto/M2/...` (`assemble_governance_bundle`) | Liest `worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit` direkt aus `RuntimeInstance`. `worker_governance.yaml`-Loader entfernt. |
 | Router vNext | `Gepetto/EC/router/...` | `list_instances_with_models` → `list_instances`. DTO-Erzeugung passt Feldherkunft an. |
 | UI Discovery (`/api/profiles`) | `Gepetto/EC/ui/...` oder Router-Routen | DTO-Felder kommen jetzt aus `RuntimeInstance` direkt, kein JOIN. UI-Stufe-3-Anzeige nutzt `model_display_name`. |
-| Spec-Generator | `Gepetto/EC/registry/spec_generator.py` | Liest neue strukturierte Felder. **Critical:** `defaults.X = X_ui_max`, `constraints.X.max = X_max_technical`. JSON-Felder (`cli_flags`, `quirks`) werden geparsed und ins Spec-YAML übersetzt. |
+
+**Spec-Generator delegated to BL-050:** `spec_generator.py` bleibt der `NotImplementedError`-Stub aus Phase 2.3. Nicht Teil des Konsumenten-Cuts. BL-050 vereint Spec-YAML und Script-Generator in einem Pass.
 
 ---
 
@@ -400,7 +403,7 @@ Reports sind **Voraussetzung** für Phase-5-Drops — kein Drop ohne grünes Pum
 - `pytest Gepetto/EC/registry/tests` → grün.
 - `python -m Gepetto.EC.registry.cli list` produziert Output (Smoke der CLI).
 
-### Phase 3 — Konsumenten-Cut (2–3 Tage)
+### Phase 3 — Konsumenten-Cut (1–2 Tage)
 
 | Schritt | Inhalt | Commit |
 |---|---|---|
@@ -410,8 +413,8 @@ Reports sind **Voraussetzung** für Phase-5-Drops — kein Drop ohne grünes Pum
 | 3.4 | Router-Tests anpassen | `test(router): align with unified schema` |
 | 3.5 | UI-Discovery-DTOs neu definieren | `refactor(ui): instance DTOs` |
 | 3.6 | UI-Tests anpassen | `test(ui): align with unified schema` |
-| 3.7 | Spec-Generator: typisierte Feld-Reads, korrekte Constraint-Logik (`constraints.X.max = X_max_technical`) | `refactor(specgen): typed fields, correct constraints` |
-| 3.8 | Spec-Generator-Tests anpassen | `test(specgen): align with unified schema` |
+
+**Spec-Generator (alt 3.7+3.8): delegated to BL-050.** `spec_generator.py` bleibt `NotImplementedError`-Stub aus Phase 2.3. Die 3 Sanity-Tests in `test_spec_generator.py` laufen weiter, sind aber kein Phase-3-Gate-Item.
 
 **Phase 3 Gate (vor Phase 4):**
 - `pytest Gepetto/M2 Gepetto/EC/router Gepetto/EC/ui Gepetto/EC/registry` → grün.
@@ -457,7 +460,7 @@ Pflicht-Smoke vor Phase 5. Wenn ein Punkt rot ist: Branch bleibt offen.
 | 6 | Ein S5/Worker-Request über M² | Response kommt zurück |
 | 7 | MCP-Tool-Aufruf über `gepetto-access` | Funktioniert wieder (war Auslöser des Big-Bangs) |
 | 8 | Registry CLI `list` / `show <profile>` | Output strukturiert korrekt |
-| 9 | Spec-Generator `generate-specs --verify` | Round-Trip gegen 16 existierende Spec-YAMLs grün |
+| 9 | Spec-Generator `generate-specs --verify` | **Skipped** — delegated to BL-050. `spec_generator.py` ist `NotImplementedError`-Stub. |
 | 10 | M² Governance-Bundle für ein Worker-Profil | `worker_status`, `default_*`, `worker_context_limit` korrekt aus DB |
 | 11 | Spark-Profile-Start (optional, falls verfügbar) | `start_script` läuft, Container kommt hoch, Health-Check grün |
 
@@ -516,10 +519,11 @@ DB-Backup-Pfad: `D:\Lab\Z_Archiv\BL-046_Slice2_Compact_backup\registry.db.pre-bi
 - `worker_governance.yaml` aus Repo entfernt
 - `RuntimeInstance` ist einzige Profile-Dataclass; `Model` + `InstanceWithModel` gelöscht
 - `tooling.py` + `cli.py` produktiv
-- Alle Konsumenten lesen aus `RuntimeInstance`
+- Alle Konsumenten (M², Router, UI) lesen aus `RuntimeInstance`
+- `spec_generator.py` bleibt `NotImplementedError`-Stub (BL-050-Delegation)
 - Vier Pump-Reports liegen unter `Z_Archiv/BL-046_Slice2_Compact_backup/pump_reports/` und sind operatorseitig akzeptiert
 - Test-Baseline grün (Erwartung ~1500+ Tests)
-- Live-Smoke alle 11 Punkte PASS
+- Live-Smoke 10 Punkte PASS (Smoke-Punkt 9 Spec-Generator skipped)
 - `master.md` + FactSheet aktualisiert, Charter v0.8.0
 - Tag `v1.53.0` auf master
 
@@ -550,4 +554,4 @@ Als die alten APs A-0/A-1/A-2 ausgeführt wurden, sind drei Lessons entstanden, 
 
 ---
 
-**End of Concept v0.2.**
+**End of Concept v0.3.**

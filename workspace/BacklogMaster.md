@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.23.0  
-**Date:** 2026-04-26  
+**Version:** v0.24.0  
+**Date:** 2026-04-27  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -124,7 +124,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
 | BL-046 | Gepetto Data Architecture Rebuild | CROSS | — | REF | ARCH | XL | READY | 2026-04-20 |
-| BL-050 | Profile Generator Infrastructure (DB → Script) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-26 |
+| BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-27 |
 
 ### Cluster F — Infrastructure, Data & Services
 
@@ -390,31 +390,35 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-050 — Profile Generator Infrastructure (DB → Script)
+### BL-050 — Profile Generator Infrastructure (DB → Script + Spec-YAML)
 
-**Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-04-26
+**Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-04-27
 
-- **Trigger:** When profile count > ~50 OR Multi-Device (ProArt productive) OR drift incidents between Script and DB-Row become recurring. Originally Charter §11 Slice 3, deferred during BL-046 Slice 2 planning (2026-04-26) to reduce Slice-2 complexity.
-- **Vision:** Strategy-Pattern-Generator per Runtime (vLLM, TensorRT, SGLang). Reads a `profiles` row from `EC/registry.db`, produces a runnable shell script on the target device. Idempotent. Hand-edit detection (warns or overwrites — TBD).
-- **Charter Reference:** KR-14 ("unidirectional data flow: Tooling → DB → Generator → Script"). Charter §3.2: "The shell script on the device is a derived artifact, generated from the DB row. Hand edits are overwritten at regeneration."
-- **Slice-2 Übergangs-Klausel (refined v0.7.3):** Until BL-050 is executed, three layers coexist: (1) Spec YAML on Spark, generated from DB rows by `spec_generator.py`; (2) Shell script on device, manually maintained; (3) Registry DB row, single source of truth for reads. Value-level overrides (KV-cache, max-context, dtype) flow via UI → Spark-Agent Resolver → script argv — no script edit needed. Structural changes (new overridable, new constraint, new argv slot, new default) require operator to edit script + DB row in parallel; spec YAML regenerates automatically. Drift risk applies only to structural changes during the transitional period. BL-050 eliminates this remaining risk.
+- **Trigger:** When profile count > ~50 OR Multi-Device (ProArt productive) OR drift incidents between Script/Spec and DB-Row become recurring. Originally Charter §11 Slice 3, deferred during BL-046 Slice 2 planning (2026-04-26) to reduce Slice-2 complexity. **Scope expanded 2026-04-27** to include Spec-YAML generation — see Charter v0.7.6 KR-14 transitional clause.
+- **Vision:** Strategy-Pattern-Generator per Runtime (vLLM, TensorRT, SGLang). Reads a `runtime_instances` row from `EC/registry.db`, produces **two outputs in a single pass**: (1) a runnable shell script on the target device, (2) a Spark-Agent spec-YAML for the resolver. Idempotent. Hand-edit detection (warns or overwrites — TBD).
+- **Why two outputs in one generator:** Both are derived artifacts from the same DB row, both consume the same runtime-specific configuration (`cli_flags`, `quirks`, KV-cache fields, context bounds). Splitting into two generators would duplicate the runtime-strategy dispatch and the DB-read path. Single Profile-Generator with two output emitters per runtime keeps the responsibility unified.
+- **Charter Reference:** KR-14 ("unidirectional data flow: Tooling → DB → Generator → Script + Spec-YAML"). Charter §3.2: "The shell script on the device and the Spark-Agent spec YAML are derived artifacts in the target state, generated from the DB row by BL-050's Profile-Generator."
+- **Slice-2-Übergangs-Klausel (refined v0.7.6):** Until BL-050 is executed, three layers coexist: (1) Spec YAML on Spark, **manually maintained**; (2) Shell script on device, **manually maintained**; (3) Registry DB row, single source of truth for reads. Value-level overrides (KV-cache, max-context, dtype) flow via UI → Spark-Agent Resolver → script argv — no script edit needed, no spec-YAML edit needed. Structural changes (new overridable, new constraint, new argv slot, new default) require operator to edit script + spec-YAML + DB row in parallel during the transitional period. BL-050 eliminates this remaining risk.
 - **Scope:**
-  - Strategy-Handler per Runtime: `VllmGenerator`, `TrtGenerator`, `SGLangGenerator`. Each consumes the runtime-specific `cli_flags` JSON (validated via Pydantic schemas from BL-046 Slice 2 A-3) and produces the canonical `*.sh` template.
-  - Generator-Library: `Gepetto/EC/registry/generator/` with `base.py` (abstract Strategy), `vllm.py`, `trt.py`, `sglang.py`.
-  - CLI integration: `python -m Gepetto.EC.registry.cli generate-profile-script <profile_id> [--output <path>] [--verify]`.
+  - Strategy-Handler per Runtime: `VllmGenerator`, `TrtGenerator`, `SGLangGenerator`. Each consumes the runtime-specific `cli_flags` JSON (validated via Pydantic schemas from BL-046 Slice 2 — already in `tooling.py`) and produces **both** the canonical `*.sh` script template **and** the canonical `*.yaml` spec template.
+  - Generator-Library: `Gepetto/EC/registry/generator/` with `base.py` (abstract Strategy with two emit methods: `emit_script()` and `emit_spec()`), `vllm.py`, `trt.py`, `sglang.py`.
+  - Resurrection of `spec_generator.py` logic: helper functions + result-dataclasses preserved during Phase 2.3 are reused in the spec emitter. The Phase-2.3 `NotImplementedError` stubs in `generate_spec`, `generate_specs`, `verify_specs` get reactivated, possibly via the new generator package.
+  - **Concept-Frage offen:** `overridables`, `exec_template.argv`, `expansion`, `metadata` from the old `agent_spec` JSON — wo leben die in der Spaltenwelt? Drei Optionen (siehe BL-046 Slice 2 Compact Concept v0.3 Phase 3.7 historical note before deletion): (a) neue Spalte `extras_json` als Catch-all, (b) aus `cli_flags`/`quirks` strukturell ableiten + neue Spalte für `argv`, (c) drei separate neue Spalten. Triangle-Review-pflichtig.
+  - CLI integration: `python -m Gepetto.EC.registry.cli generate-profile <runtime_profile_id> [--output-script <path>] [--output-spec <path>] [--verify]`. Default deploys both into the corresponding `Spark/profiles/` and `Spark/agent/specs/` directories.
   - Deployment mechanism: Decision Push (Windows-Host → Device via SSH/SCP) vs. Pull (Device polls/pulls from shared mount). Multi-Device-relevant.
   - Hand-edit detection: Hash-Compare. Operator-Warnung bei Drift. Optional: Force-Overwrite.
-  - Round-trip-Test: existing manually-curated scripts ↔ generator output. Initial 22 Profile als Verify-Set.
-- **Affected Components:** `EC/registry/` (generator package + tests), `Spark/profiles/` (deployment target), `ProArt/profiles/` (when multi-device active), `master.md` §3 (Golden Path: regenerate profile script).
+  - Round-trip-Test: existing manually-curated scripts + spec-YAMLs ↔ generator output. Initial 22 Profile als Verify-Set für beide Outputs.
+- **Affected Components:** `EC/registry/` (generator package + tests), `Spark/profiles/` (script deployment target), `Spark/agent/specs/` (spec-YAML deployment target), `ProArt/profiles/` (when multi-device active), `master.md` §3 (Golden Path: regenerate profile script + spec).
 - **Why IDEA:**
-  - Generator-Templates noch nicht designt (per Runtime ein Jinja2-Template? Inline Python-String-Format?)
+  - Generator-Templates noch nicht designt (per Runtime ein Jinja2-Template? Inline Python-String-Format? Zwei Templates pro Runtime?)
+  - Datenmodell-Frage für `overridables`/`exec_template`/`expansion`/`metadata` offen (siehe oben).
   - Deployment-Mechanismus offen: Push vs. Pull. Multi-Device-Implikationen unklar.
   - Hand-edit-Strategie offen: Hard-Overwrite (Charter-konform, aber Operator-feindlich) vs. Warn-and-skip vs. Three-way-Merge.
-  - Round-trip-Verifikation nötig: kann der Generator die heute manuell gepflegten Scripts byte-genau reproduzieren? Wenn nein, sind die Scripts oder die DB-Rows die richtige Quelle?
+  - Round-trip-Verifikation nötig: kann der Generator die heute manuell gepflegten Scripts + Spec-YAMLs byte-genau reproduzieren? Wenn nein, sind die Artefakte oder die DB-Rows die richtige Quelle?
 - **Dependencies:**
-  - BL-046 Slice 2 fully merged (`v1.53.0`). Specifically: `cli_flags` JSON-Field + Pydantic-Schemas pro Runtime + `created_via` Provenance.
+  - BL-046 Slice 2 fully merged (`v1.53.0`). Specifically: `cli_flags` JSON-Field + Pydantic-Schemas pro Runtime + `created_via` Provenance + helper functions in `spec_generator.py` (preserved during Phase 2.3 stub).
   - BL-046 Slice 4 NOT a hard prerequisite, but recommended (Consumer-Migration entlastet die Generator-Tests vom "Konsumenten lesen alte Felder"-Risiko).
-- **Estimated Aufwand:** L. Vergleichbar zu Slice 1 oder Slice 2 (~2-3 Wochen wenn produktiv).
+- **Estimated Aufwand:** L. Vergleichbar zu Slice 1 oder Slice 2 (~2-3 Wochen wenn produktiv). Scope-Erweiterung von 2026-04-27 (Spec-YAML zusätzlich zu Script) addiert moderaten Aufwand — die Strategy-Skeletons existieren ohnehin pro Runtime, Spec-Emitter ist eine zusätzliche Methode pro Strategy.
 - **Not in Scope:**
   - UI-Edit-Workflow für Profile (eigenes FEAT)
   - Auto-Profile-Discovery aus laufenden Containern (Reverse-Engineering)

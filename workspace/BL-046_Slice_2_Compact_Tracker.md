@@ -1,8 +1,8 @@
 # BL-046 Slice 2 Compact — Tracker
 
-**Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.2 (authoritative plan)
+**Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.3 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — **Phase 2 abgeschlossen.** Phase 2.4 done als Commit (Test-Reparatur + migrate.py-Removal). Registry-Suite + Pump-Suite grün (213 passed). Phase-2-Gate verifiziert: `pytest Gepetto/EC/registry/tests` grün + `cli list` produziert Output (22 Profile). Nächster Schritt: **Phase 3 — Konsumenten-Cut** (M² Resolver, Router, UI, Spec-Generator). Empfohlen: Handoff-Dokument für Phase-3-Start in neuem Chat.
+**Last update:** 2026-04-27 — **Phase 2 abgeschlossen + Phase 3 Plan-Update.** Spec-Generator (alt 3.7+3.8) auf BL-050 delegiert, Charter v0.7.6 + Concept v0.3 patched. Phase 3 schrumpft auf 6 Sub-Steps (3.1–3.6) reine Konsumenten-Migration M²/Router/UI. Test-Stand: 213 grün (141 registry + 72 pumps), getrennte Suite-Läufe verifiziert. Nächster Schritt: **Bestandsaufnahme der Konsumenten** (Pattern-Sweep M²/Router/UI), dann Phase 3.1.
 
 ---
 
@@ -43,14 +43,14 @@
 | 2.4 | Registry-Tests + migrate.py removal | ✅ | 2026-04-27 | (Phase 2.4 commit) |
 | **2 Gate** | Phase 2 Gate verifiziert | ✅ | 2026-04-27 | — |
 | **3** | Konsumenten-Cut | ⏸ pending | — | — |
-| 3.1 | M² Resolver + Governance Bundle | ⏸ | — | — |
+| 3.1 | M² Resolver + Governance Bundle | ⏳ NEXT | — | — |
 | 3.2 | M²-Tests | ⏸ | — | — |
 | 3.3 | Router auf list_instances | ⏸ | — | — |
 | 3.4 | Router-Tests | ⏸ | — | — |
 | 3.5 | UI Discovery DTOs | ⏸ | — | — |
 | 3.6 | UI-Tests | ⏸ | — | — |
-| 3.7 | Spec-Generator | ⏸ | — | — |
-| 3.8 | Spec-Generator-Tests | ⏸ | — | — |
+| ~~3.7~~ | ~~Spec-Generator~~ | ➡️ delegated to BL-050 | 2026-04-27 | docs commit |
+| ~~3.8~~ | ~~Spec-Generator-Tests~~ | ➡️ delegated to BL-050 | 2026-04-27 | docs commit |
 | **4** | Full Suite + Smoke | ⏸ pending | — | — |
 | 4.1 | Full pytest grün | ⏸ | — | — |
 | 4.2 | BL-047 Substitutionen | ⏸ | — | — |
@@ -90,6 +90,22 @@
 - [ ] Full Suite grün
 - [ ] Smoke-Punkte 1–10 PASS (11 optional)
 - [ ] sync_ollama_instances Entscheidung dokumentiert
+
+---
+
+**2026-04-27 / Phase 3 Plan-Update — Spec-Generator delegated to BL-050**
+Operator-Entscheidung: `spec_generator.py` bleibt der `NotImplementedError`-Stub aus Phase 2.3, wird **nicht** in Phase 3 reanimiert. Statt 8 Sub-Steps (3.1–3.8) hat Phase 3 jetzt 6 Sub-Steps (3.1–3.6) — reine Konsumenten-Migration M²/Router/UI.
+
+**Begründung:** Ein-Operator-Realität rechtfertigt zweimaliges Reanimieren des Spec-Generators nicht. BL-050 vereint zukünftig Spec-YAML- und Script-Generator in einem unified Profile-Generator-Pass. Bis dahin werden Spec-YAMLs auf Spark genau wie Shell-Skripte **manuell gepflegt** (gleicher Operator-Vertrag).
+
+**Doc-Patches in einem Commit:**
+- Charter v0.7.5 → v0.7.6: KR-14 transitional clause (§3.2 + §11) auf "beide Generatoren manuell" umgestellt; BL-050 als unified Generator definiert.
+- Concept v0.2 → v0.3: §2 Out-of-Scope ergibt `spec_generator.py`; §4.5 Spec-Generator-Zeile entfernt; §5 Phase 3 von 8 auf 6 Sub-Steps reduziert; Phase-3-Gate ohne Spec-Generator-Bedingung; Smoke-Punkt 9 als skipped markiert; §10 DoD aktualisiert.
+- BacklogMaster v0.23.0 → v0.24.0: BL-050 Detail Card erweitert um Spec-YAML-Output, Concept-Frage zu `overridables`/`exec_template`/`expansion`/`metadata` als Triangle-Review-pflichtig markiert.
+
+**Triangle-Review:** kein separates für v0.7.6/v0.3 — wird mit Charter v0.8.0 in Phase 5.5 zusammen reviewt.
+
+**Konsequenz für aktuelle Arbeit:** Phase-3-Gate wird einfacher (nur M²/Router/UI/Registry grün). Die 3 Sanity-Tests in `test_spec_generator.py` aus Phase 2.4 laufen weiter, sind aber kein Gate-Item. Smoke-Punkt 9 in Phase 4.3 wird skipped.
 
 ---
 
@@ -287,6 +303,8 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-27 | Phase 2.4 | `_seed_models()`-Pattern in jedem Test-File (statt zentraler conftest.py) ist hier richtig: kein Test-File-File-Coupling, jeder Test-Block bringt seine eigenen FK-Targets mit, INSERT OR IGNORE macht es idempotent. Konvention bleibt bis Phase 5.2 gültig (DROP TABLE models). |
 | 2026-04-27 | Phase 2.4 | Pydantic `extra="forbid"` ist Schema-Validation, nicht Authorization. `runtime_status` MUSS in InstanceWriteModel sein für add/import-Pfade (volle Zeile validiert), aber tooling.update_instance() filtert es **eine Schicht höher** raus. Saubere Schichttrennung: Pydantic = Schema, Tooling = Operation-Authorization. |
 | 2026-04-27 | Phase 2.4 | 32-fails-mit-identischer-Ursache ist KEIN 32-fails-Diagnose-Aufwand. Erste Frage: "was haben sie gemeinsam?" Hier alle FK-IntegrityErrors auf models. Zweite Iteration: 16 fails alle mit `runtime_status extra_forbidden`. Dritte Iteration: 1 fail. Iterativer Diagnose-Loop schlägt big-bang-Test-Rewrite. |
+| 2026-04-27 | Phase 3 Planung | Charter §3.2 transitional clause war komplexer als nötig. Ein-Operator-Realität rechtfertigt einfachere Handarbeit-Variante (Spec-YAMLs auf Spark manuell wie Skripte). BL-050 vereint Skript- und Spec-YAML-Generator in einem Pass — Räumt beides gemeinsam auf, statt `spec_generator.py` jetzt zu reanimieren und in 3 Monaten erneut anzufassen. Saubere Delegation über Concept v0.3 + Charter v0.7.6 + BacklogMaster v0.24.0. |
+| 2026-04-27 | Bootstrap | Pytest collection-error bei kombiniertem Lauf von `Gepetto/EC/registry/tests` + `Gepetto/EC/registry/data_pumps/tests` zeigt 31 passed, 182 errors. Getrennt: 141 + 72 = 213 grün. Vermutete Ursache: conftest- oder Fixture-Namespace-Kollision zwischen den beiden Verzeichnissen. Nicht-blockierend für Phase 3. Carry-out: in Phase 4.1 (Full-Suite) über `--import-mode=importlib` oder gemeinsamen conftest lösen. |
 
 ---
 
