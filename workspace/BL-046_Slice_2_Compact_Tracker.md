@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.2 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — Phase 1.1 done, 22 rows backfilled to `internal_2`. Bereit für 1.2 (sedcard pump).
+**Last update:** 2026-04-27 — Phase 1.2 done, sedcard backfilled für alle 22 rows. **Sauberer Chat-Wechsel-Punkt.** Nächster Chat: Phase 1.3 (pump_agent_spec).
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 1 — step 1.2 next (sedcard pump)** |
-| Last commit | (about to commit pump_client_id) |
+| Current phase | **Phase 1 — step 1.3 next (agent_spec pump, semantically tricky)** |
+| Last commit | (about to commit pump_sedcard) |
 | Branch tip | `origin/feature/bl-046` |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
-| DB schema version | v4 (live) — `model_display_name` (renamed), `client_id` populated for all 22 rows |
-| Test baseline | 266 (registry) + 11 (pump tests) = 277, all green |
+| DB schema version | v4 (live) — client_id + sedcard befuellt; agent_spec JSON noch unentpackt |
+| Test baseline | 266 (registry) + 22 (pump tests, 11+11) = 288 — alle grün |
 
 ---
 
@@ -32,9 +32,9 @@
 | 0.6 | Test-Baseline 266 bestätigt | ✅ | 2026-04-27 | (verified) |
 | **1** | Schema + Backfill | 🔄 in progress | 2026-04-27 | — |
 | 1.0 | Migration 004: rename `display_name` → `model_display_name` | ✅ | 2026-04-27 | (committed earlier) |
-| 1.1 | pump_client_id.py + Report (22 rows → internal_2) | ✅ | 2026-04-27 | (about to commit) |
-| 1.2 | pump_sedcard.py + Report | ⏳ NEXT | — | — |
-| 1.3 | pump_agent_spec.py + Report | ⏸ | — | — |
+| 1.1 | pump_client_id.py + Report (22 rows → internal_2) | ✅ | 2026-04-27 | 3651a0f |
+| 1.2 | pump_sedcard.py + Report (22 rows backfilled) | ✅ | 2026-04-27 | (about to commit) |
+| 1.3 | pump_agent_spec.py + Report | ⏳ NEXT (next chat) | — | — |
 | 1.4 | pump_worker_governance.py + Report | ⏸ | — | — |
 | **2** | Code final | ⏸ pending | — | — |
 | 2.1 | models.py — unified RuntimeInstance | ⏸ | — | — |
@@ -102,6 +102,15 @@ Migration 003 (alter Plan A-1) hatte die `client_id`-Spalte und `display_name`-S
 - Spaltenzählung im Concept v0.2 angepasst: 49 → 49 (kein Übergangs-50) → 48 nach `agent_spec`-Drop.
 - Concept v0.2 entsprechend geändert (Decision Summary, §3.1, §3.2, §5 Phase 1).
 
+**2026-04-27 / Phase 1.2 — Sedcard-NULLs in source dokumentiert**
+Nach Pump 1.2: 143 Sedcard-Felder blieben NULL, weil sie in `models` nie befüllt wurden:
+- `training_language`, `strengths`, `response_time_avg`, `work_quality`, `reasoning_depth`, `notes` → alle 22/22 NULL.
+- `quantization` → 9/22 NULL (alte Modelle ohne Quantisierungsangabe).
+- `parameter_count` → 2/22 NULL.
+- `model_display_name`, `model_family` → alle 22 sauber gefüllt.
+
+Kein Slice-2-Problem — Sedcard-Vervollständigung ist Aufgabe von Assessment Center / E³ später. Carry-out: TODO im FactSheet S0 nach Phase 5.5.
+
 ---
 
 ## Bootstrap-Checkliste für neuen Chat
@@ -150,6 +159,8 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-26 | (alter Plan A-0) | FactSheet-Drift bei Live-Test entdeckt (262→266). Verifikation gegen Live-State immer wertvoller als gegen Doku. |
 | 2026-04-27 | Phase 1.1 | Pump-Tests gegen MK-DB müssen `make_test_governance_db` aus `Gepetto.MK.governance.testing` nutzen, nicht inline-Schema. `MKStore._row_to_client` verlangt alle 17+ Spalten der `clients`-Tabelle, ein minimales 3-Spalten-Schema schlägt mit `IndexError: No item with that key` fehl. |
 | 2026-04-27 | Phase 1.1 | Realität Live-DB: alle 22 `runtime_instances` haben `device='spark'`, kein ProArt-Eintrag. Mapping `proart→internal_1` bleibt im Code als Vorbereitung, hat aber heute keinen Wirkungsbereich. |
+| 2026-04-27 | Phase 1.2 | Source-NULL-Zähler im Pump-Report ist wertvoll — dokumentiert sofort, welche Sedcard-Felder historisch nie befüllt wurden. Pump-Pattern "NULL-counter pro Zielspalte" sollte 1.3+1.4 übernehmen. |
+| 2026-04-27 | Phase 1.2 | `_RERUN_INDICATOR = 'model_display_name'` als Single-Column-Filter für Idempotenz funktioniert sauber, weil display_name in der Live-DB initial in 22/22 Zeilen NULL ist. Für 1.3/1.4 ähnlich vorgehen: eine charakteristische Zielspalte als Indikator wählen, nicht alle prüfen. |
 
 ---
 
