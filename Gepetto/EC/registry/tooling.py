@@ -261,6 +261,9 @@ class InstanceWriteModel(BaseModel):
     cli_flags: Optional[str] = None
     quirks: Optional[str] = None
 
+    # --- State (validated for completeness; mutation goes via update_status) -
+    runtime_status: Optional[str] = None
+
     # --- Sedcard ------------------------------------------------------
     model_display_name: Optional[str] = None
     model_family: Optional[str] = None
@@ -317,6 +320,18 @@ class InstanceWriteModel(BaseModel):
         if v not in FC_PARSER_VALUES:
             raise ValueError(
                 f"fc_parser must be one of {sorted(FC_PARSER_VALUES)}, got '{v}'"
+            )
+        return v
+
+    @field_validator("runtime_status")
+    @classmethod
+    def _check_runtime_status(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        from Gepetto.EC.registry.store import VALID_STATUSES
+        if v not in VALID_STATUSES:
+            raise ValueError(
+                f"runtime_status must be one of {sorted(VALID_STATUSES)}, got '{v}'"
             )
         return v
 
@@ -466,6 +481,12 @@ class RegistryTooling:
     def update_instance(self, runtime_profile_id: str, /, **fields: Any) -> bool:
         """Validate + update fields on an existing instance.
 
+        runtime_status is rejected here — use RegistryStore.update_status
+        for status changes (which enforces transition rules + exclusive slot
+        + endpoint invariant). InstanceWriteModel allows runtime_status
+        for full-row validation in add/import paths, but the tooling
+        update path explicitly bars it.
+
         Cross-field invariants are checked against the *merged* state
         (current DB row + patch). This catches cases like setting only
         worker_context_limit without supplying context_ui_max in the same
@@ -473,6 +494,12 @@ class RegistryTooling:
 
         Returns True if the instance existed and was updated.
         """
+        if "runtime_status" in fields:
+            raise ValueError(
+                "runtime_status cannot be changed via update_instance; "
+                "use RegistryStore.update_status() which enforces transitions "
+                "and the exclusive slot invariant."
+            )
         if not fields:
             return self._store.get_instance(runtime_profile_id) is not None
 
