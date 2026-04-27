@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.51.9
-**Date:** 2026-04-26
+**Version:** v1.52.0
+**Date:** 2026-04-27
 **Maintainer:** Mirko Kubin
 
 ---
@@ -151,7 +151,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | `D:\Lab\Gepetto\EC\registry\` | S0 Service Registry |
 | `D:\Lab\Gepetto\EC\caddy\` | Caddy proxy + Caddyfile (S4) |
 | `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub, service.py |
-| `D:\Lab\Gepetto\MK\policies\` | Policy configs (zones.yaml, worker_policy.yaml, worker_governance.yaml). `clients.yaml` retired in BL-046 Slice 1 E-1 (2026-04-26) — client state lives in `Gepetto/MK/governance/data/governance.db`. |
+| `D:\Lab\Gepetto\MK\policies\` | Policy configs (zones.yaml, worker_policy.yaml, worker_governance.yaml). `clients.yaml` retired in BL-046 Slice 1 E-1 (2026-04-26) — client state lives in `Gepetto/MK/governance/data/governance.db`. `worker_governance.yaml` wird in BL-046 Slice 2 Compact Phase 5 retired (Daten wandern in `runtime_instances`-Spalten). |
 | `D:\Lab\Gepetto\config\` | Config Layer (runtime.json, loader.py) |
 | `D:\Lab\Z_Archiv\` | Archived legacy code + old root files (gitignored) |
 | `D:\Lab\Spark\profiles\` | Shell scripts per runtime profile |
@@ -340,23 +340,25 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-046 Slice 2 Concept v1.0.0 written 2026-04-26 (`workspace/BL-046_Slice_2_Concept.md`). Six iterations through internal review (Claude) and external review (ChatGPT). Architecture decisions locked (Q-1 through Q-9): one Profile table with denormalized sedcard, `Profile.client_id` as cross-DB FK to MK, KV-cache `*_max_technical`/`*_ui_max` pattern with persistent UI-driven configuration, worker governance fields integrated into Profile (worker_governance.yaml retired), Hybrid JSON schema with Pydantic validation, BL-047 absorbed into D-1, Spec constraint logic correction (`constraints.max = max_technical`), E-1 cleanup with per-structure gate. Charter v0.7.5 reflects Slice-2 schema. Backlog v0.23.0 has BL-050 (Profile Generator Infrastructure) as deferred Charter-Slice-3.
+**Last Completed:** BL-046 Slice 2 Compact Concept v0.2 persisted 2026-04-27 (`workspace/BL-046_Slice_2_Compact_Concept.md`). Replaces previous v1.0.0 (now in `workspace/Finished/`). Big-Bang rebuild on `feature/bl-046`: Slice 4 (consumer cut) absorbed into Slice 2; one unified `RuntimeInstance` dataclass replacing `Model` + `InstanceWithModel`; Python data-pumps for YAML/JSON backfill; destructive drops (`models` table, `agent_spec` column, `worker_governance.yaml`) deferred to Phase 5 after smoke verification. Triangle Review on v0.1 (ChatGPT + Gemini) integrated into v0.2.
 
-**Next:** BL-046 Slice 1 Phase E continues — **E-2 (Docs)** → **E-3 (Merge nach master, Tag `v1.52.0`, Handoff-Memo)**. Danach: BL-046 Slice 2 starten mit A-0 (Branch `feature/bl046-slice2-registry-consolidation` + Persistence-Gate).
+**Next:** BL-046 Slice 2 Compact Phase 0 (Sicherung) — WAL-Checkpoint, `VACUUM INTO` Backup nach `Z_Archiv/BL-046_Slice2_Compact_backup/`, Tag `bl046-slice2-pre-bigbang`, Test-Baseline 266 dokumentieren. Danach Phase 1 (Migration 004 + vier Python-Pumps mit Reports).
 
-**Active WP:** BL-046 Slice 1 (Closing) → BL-046 Slice 2 (Pending). Slice 2 Concept: `workspace/BL-046_Slice_2_Concept.md` (v1.0.0). Charter: `workspace/BL-046_Charter.md` (v0.7.5). Tracker (Slice 1): `workspace/BL-046_Slice_1_Tracker.md` (post-E-1, authoritative for current AP state).
+**Active WP:** BL-046 Slice 2 Compact. Concept: `workspace/BL-046_Slice_2_Compact_Concept.md` (v0.2, authoritative). Charter: `workspace/BL-046_Charter.md` (v0.7.5, wird in Phase 5 auf v0.8.0 gehoben). Branch: `feature/bl-046`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Main 1512 passed / 0 failed / 0 errors — Phase C komplett grün. Spark 16 passed.
+**Test Baseline:** Main 1512 passed / 0 failed / 0 errors (pre-Big-Bang). Registry-Tests 266. Spark 16 passed. Phase 4.1 wird die Suite neu kalibrieren.
+
+**Known Issue:** UI- und MCP-Zugriff (`gepetto-access`) waren beim Big-Bang-Auslöser nicht funktional. Auflösung erwartet durch Phase-3-Konsumenten-Cut, verifiziert in Smoke-Punkten 3 + 7.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-046 Slice 2 Concept | 2026-04-26 | Concept v1.0.0 written (`workspace/BL-046_Slice_2_Concept.md`). Architecture decisions locked through six iterations (internal + external review). Charter v0.7.5 reflects Slice-2 schema. BL-050 (Profile Generator) deferred as Charter-Slice-3 carry-out. |
+| BL-046 Slice 2 Compact Concept | 2026-04-27 | Concept v0.2 persisted. Big-Bang plan supersedes phased Slice 2 + separate Slice 4. Old docs moved to `workspace/Finished/`. Triangle Review on v0.1 done; eight unstrittige Korrekturen + drei Operator-Entscheidungen integrated. |
+| BL-046 Slice 2 (alter Plan) A-0/A-1/A-2 | 2026-04-26 | Schema-Migration 003 (27 neue Spalten) angewendet, Schema v3 live. Persistence Gate per Charter §9 verifiziert. 266 Tests grün gegen v3. Diese APs sind im Big-Bang-Plan absorbiert; Schema v3 ist Ausgangspunkt für Phase 1. |
 | BL-046 Slice 1 E-1 | 2026-04-26 | Point of No Return passed. `git rm clients.yaml` + `DROP TABLE client_settings` aus `access.db` (4 rows). Pre-flight rekursiver grep bestätigte alle Refs als Comments/Migration-CLI. Post-DROP Test-Baseline 1512/0/0 unverändert. Live-Smoke 5/5 PASS. MKStore alleinige Clients-SoT. Backups in `Z_Archiv/BL-046_Slice_1_E1_backup/`. |
-| BL-046 Slice 1 D-2 PASS | 2026-04-26 | Full-Stack Smoke 5/5 Curl-Cases grün live verifiziert. C-1/C-2/C-3 Backend-Pfade live OK. UI 403 als C-5-Carry-out klassifiziert. DR-4-Korrektur: M² konsumiert `approve_client_ids`/`visible_client_ids` weiterhin aktiv, **BL-049** als Slice-2-Carry-out gelockt. Templates-Fix mit-committed (slot-aware). Lektionen 30-33. |
 
 ### Blockers
 

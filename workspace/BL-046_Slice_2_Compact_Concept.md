@@ -537,4 +537,16 @@ Python-Data-Pumps hingegen **müssen** rerun-safe sein (Operator soll bei Lücke
 
 ---
 
+## 12. Carry-overs from previous APs (alter Slice 2 Plan)
+
+Als die alten APs A-0/A-1/A-2 ausgeführt wurden, sind drei Lessons entstanden, die für den Big-Bang-Plan relevant bleiben:
+
+| Lesson | Quelle | Relevanz für Compact |
+|---|---|---|
+| SQLite akzeptiert `CHECK`-Constraints in `ALTER TABLE ADD COLUMN`. Sie erscheinen im `CREATE TABLE`-SQL als Tabellen-Constraints, sind aber funktional an die Spalte gebunden. Kein Pydantic-Fallback nötig für Enum-Validierung von `worker_status` und `created_via`. | A-1 | Migration 004 (`client_id`) und Migration 008 (Tabellen-Rebuild) können `CHECK`-Constraints inline definieren. Tooling-Pydantic-Validatoren ergaenzen, ersetzen aber DB-Layer-Schutz nicht. |
+| Schema-Migration 003 ist live angewendet, 27 neue Spalten existieren. Code funktioniert weiter trotz neuer Spalten, weil `add_*`/`update_*` explizite Spaltenlisten verwenden und `_row_to_*` Mapper nur auf alte Spalten zugreifen. | A-2 | Phase 0 startet auf Schema v3 als Ausgangspunkt, nicht v2. Migration 004 ist erste neue Migration in Phase 1. |
+| FactSheet-Drift wurde bei Live-Test-Lauf entdeckt (262→266). Wert der Verifikation gegen Live-State bestätigt. | A-0 | Phase 0.5 nimmt aktuelle Test-Baseline 266 auf. Phase 4.1 wird neue Baseline gegen unified Schema kalibrieren. |
+
+---
+
 **End of Concept v0.2.**
