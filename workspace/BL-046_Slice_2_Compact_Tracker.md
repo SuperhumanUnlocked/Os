@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.3 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — **Phase 3.3+3.4 abgeschlossen.** Router Consumer-Cut live: `runtimes_loader.py` + `runtime_manager.py` auf `list_instances()` + `model_display_name`. `test_s2_registry.py` über Helper-Refactor (`_add_model` → `_seed_models`, `_add_instance` mit `model_display_name`-Default) reanimiert. **Phase-3-Gate erreicht: 532 Tests grün** über M² + Router + Registry + Pumps. UI ist obsolet (keine .py-Files), Phase-3-Gate-Check entfällt für UI. Nächster Schritt: **Phase 4 — Full Suite + Smoke**.
+**Last update:** 2026-04-27 — **Phase 4.1 abgeschlossen.** `test_e2e.py` rewritten (Phase 4.1.1) plus Full-Suite-Lauf grün: **1116 Tests passed** über `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Phase-2.4-Carry-out (Conftest-Namespace-Kollision zwischen registry/tests + data_pumps/tests) ist nicht aufgetreten — kein `--import-mode=importlib` nötig. Nächster Schritt: **Phase 4.2 — BL-047 + alte Identifier-Sweep**.
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 3 done — Phase 4 next (Full Suite + Smoke)** |
-| Last commit | (Phase 3.3+3.4 commit pending) refactor(router): consumer cut to unified RuntimeInstance |
-| Branch tip | local ahead of origin/feature/bl-046 (Push als nächster Schritt) |
+| Current phase | **Phase 4.1 done — Phase 4.2 next (BL-047 + Identifier-Sweep)** |
+| Last commit | test(workerbee): rewrite test_e2e.py for unified RuntimeInstance (Phase 4.1.1) |
+| Branch tip | local ahead of origin/feature/bl-046 |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
 | DB schema version | v4 (live) |
-| Test baseline | **532 (M² + Router + Registry + Pumps kombiniert) grün.** Phase-3-Gate erreicht. |
+| Test baseline | **1116 Tests grün** (Full Suite: config + EC + M² + persistence). |
 
 ---
 
@@ -52,10 +52,11 @@
 | ~~3.7~~ | ~~Spec-Generator~~ | ➡️ delegated to BL-050 | 2026-04-27 | docs commit |
 | ~~3.8~~ | ~~Spec-Generator-Tests~~ | ➡️ delegated to BL-050 | 2026-04-27 | docs commit |
 | **3 Gate** | **Phase 3 Gate erreicht (532 Tests grün)** | ✅ | 2026-04-27 | — |
-| **4** | Full Suite + Smoke | ⏸ pending | — | — |
-| 4.1 | Full pytest grün | ⏸ | — | — |
-| 4.2 | BL-047 Substitutionen | ⏸ | — | — |
-| 4.3 | Live-Smoke (11 Punkte) | ⏸ | — | — |
+| **4** | Full Suite + Smoke | 🔄 in progress | 2026-04-27 | — |
+| 4.1.1 | test_e2e.py rewrite (Carry-out aus 3.1+3.2) | ✅ | 2026-04-27 | (4.1.1 commit) |
+| 4.1 | Full pytest grün (1116 tests) | ✅ | 2026-04-27 | (4.1 verified) |
+| 4.2 | BL-047 Substitutionen + alte Identifier-Sweep | ⏳ NEXT | — | — |
+| 4.3 | Live-Smoke (10 Punkte, 1 skipped) | ⏸ | — | — |
 | 4.4 | sync_ollama_instances Entscheidung | ⏸ | — | — |
 | **5** | Cleanup + Docs + Merge | ⏸ pending | — | — |
 | 5.1 | Migration 008 (drop agent_spec, client_id NOT NULL) | ⏸ | — | — |
@@ -88,8 +89,9 @@
 - [x] `pytest Gepetto/M2 Gepetto/EC/router Gepetto/EC/registry/tests Gepetto/EC/registry/data_pumps/tests` → 532 grün (UI-Suite obsolet, keine .py-Files)
 
 ### Phase 4 Gate (vor Phase 5 — Merge-Gate)
-- [ ] Full Suite grün
-- [ ] Smoke-Punkte 1–10 PASS (11 optional)
+- [x] Full Suite grün (1116 tests; 2026-04-27)
+- [ ] BL-047 Substitutionen + alte Identifier-Sweep verifiziert
+- [ ] Smoke-Punkte 1–8, 10 PASS (9 skipped, 11 optional)
 - [ ] sync_ollama_instances Entscheidung dokumentiert
 
 ---
@@ -179,6 +181,18 @@ Datei wurde im 3.1+3.2-Plan-Sweep übersehen, analog zu `test_worker_discovery.p
 **Konsequenz für Phase-3-Gate-Aussage:** Der "532 Tests grün"-Lauf war valide, aber unvollständig — Pytest hat `test_e2e.py` wegen Import-Error nicht collected. Phase-3-Gate bleibt erreicht (M²-Code-Pfade gehen durch Tests in 5 anderen M²-Test-Files), aber die Test-Erfassungsbreite war kleiner als die Zahl suggerierte.
 
 **Carry-out:** Phase-4.1.1 (Test-Rewrite analog `test_profiles_api.py`-Pattern) als erster Sub-Step in Phase 4.1, vor Full-Suite-Lauf. Pattern + Sub-Step-Schnitt im Handoff-Artefakt zum Phase-4-Chat dokumentiert.
+
+**2026-04-27 / Phase 4.1.1 — `test_e2e.py` Komplett-Rewrite ausgeführt**
+Datei vollständig per `write_file` neu geschrieben (Header auf Phase 4.1.1 / unified RuntimeInstance gehoben). Beibehalten: 10 Module-Imports + 1 AST-Boundary-Scan + 2 Config-Tests = 13 Tests. Retired: 2 YAML-Loader-Tests. Rewritten: 3 Routing-Flow-Tests (S5-Worker, S2-Ollama, S5-Unavailable) auf Charter-§8-runtime-first-Request-Schema und unified `RuntimeInstance`-Helper `_make_running_vllm`.
+
+**Diagnose-Iteration (eine Runde):** Erste Smoke 14/16 — zwei Failures, beide 404 statt 200/503, beide aus Tests die `_get_fresh_store` mocken. Cluster-Ursache: zweischichtiges Context-Manager-Mock-Pattern aus 3.1+3.2 passt **nicht** auf den M²-`/execute`-Handler. Der Handler nutzt das Pattern `store = _get_fresh_store(); with store: store.foo()` (ohne `as`-Binding) — die äußere `store`-Variable wird im `with`-Block weiter benutzt, der `__enter__`-Return-Wert nie ausgepackt. Mock muss daher **ein einziges Objekt** sein, das gleichzeitig die Store-Methoden trägt und sich als Context-Manager verhält. `MagicMock` liefert `__enter__`/`__exit__` automatisch — der Rückgabewert ist hier irrelevant. Fix: `_patched_store` zurückgegeben als einschichtiger Mock; nach Fix 16/16 grün.
+
+**2026-04-27 / Phase 4.1 — Full-Suite-Lauf 1116 Tests grün**
+Kombinierter Lauf `pytest Gepetto/config/tests Gepetto/EC Gepetto/M2 Gepetto/persistence/tests` produziert **1116 passed, 0 failed, 0 errors**. Mehr als doppelt so viele Tests wie die naive Phase-3-Gate-Erwartung von ~545+ — Differenz kommt aus den nicht in 532 erfassten Subdirs (`config/tests`, `EC/file_service`, `EC/caddy`, `EC/ui` falls .py vorhanden, `persistence/tests` plus alle weiteren EC-Subdirs).
+
+**Phase-2.4-Carry-out aufgelöst:** Der historisch berichtete Conftest-Namespace-Konflikt zwischen `EC/registry/tests` und `EC/registry/data_pumps/tests` (181 Errors bei kombiniertem Lauf in der Phase-2.4-Diagnose) ist **nicht aufgetreten**. Kein `--import-mode=importlib` nötig. Mögliche Ursache: zwischenzeitliche conftest-/Fixture-Bereinigungen während Phase 2.4 oder Phase 3 haben das implizit gelöst.
+
+**Phase-4-Gate-Item 4.1 ✅ erfüllt.**
 
 ---
 
@@ -387,6 +401,9 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-27 | Phase 3.3+3.4 | File-Read vor Refactor liefert die ehrliche Aufwandsschätzung. Pattern-Scan hätte einen 600-Zeilen-Rewrite vermuten lassen; volles Lesen zeigte: Test-Architektur tragfähig, nur Datenmodell-Layer tot. Helper-Refactor (~15 Zeilen) statt Komplett-Rewrite. Lehre: Pattern-Scan-Trefferzahl ≠ Rewrite-Aufwand. |
 | 2026-04-27 | Phase 3.3+3.4 | `edit_file` hat schwankende Match-Zuverlässigkeit bei mehrzeiligen Blöcken mit Sonderzeichen (Em-Dash, Kommentar-Endmarker). Kleinere Edit-Häppchen (3–5 Zeilen Match) sind zuverlässiger als ein großer Block. Bei Fehlschlag des großen Edits: zerlegen statt mit Whitespace experimentieren. |
 | 2026-04-27 | Phase 3.3+3.4 | Test-Helper-Default `kw.setdefault("model_display_name", model_id)` ist ein sauberer Drift-Absorber: Tests, die `model_display_name` explizit setzen, bleiben unberührt; Tests, die es nicht brauchen, bekommen einen sinnvollen Stub statt NULL. Pattern übertragbar auf andere denormalisierte Felder. |
+| 2026-04-27 | Phase 4.1.1 | Mock-Pattern hängt vom Konsumenten-Code ab. `with RegistryStore() as s: s.foo()` braucht zweischichtiges CM-Wrapping (äußerer CM-Mock → `__enter__` returnt inneren Store-Mock mit Methoden), wie in `test_worker_discovery.py` aus 3.1+3.2 etabliert. **Aber:** `store = _get_fresh_store(); with store: store.foo()` (kein `as`-Binding) braucht **einschichtiges** Mock — ein einziges Objekt, das gleichzeitig die Store-Methoden trägt und CM ist. Bei Pattern-Übernahme aus einem anderen Test-File **erst die Konsumenten-Bindung im Production-Code prüfen**, nicht das Pattern blind kopieren. Symptom bei falschem Mock: 404 (Test wird auf einer leeren Mock-Rückgabe ausgeführt, weil die Methoden-Stubs auf den falschen Mock-Layer gelegt wurden). |
+| 2026-04-27 | Phase 4.1 | Naive Test-Count-Erwartung skaliert nicht mit dem realen Coverage-Stand. Phase-4.1-Lauf produzierte 1116 statt erwarteter ~545+ — mehr als doppelt so viele Tests wie aus 532 + reanimierte 13 abgeleitet. Differenz kommt aus den für Phase-3-Gate nicht erfassten Subdirs (`config/tests`, `EC/file_service`, `EC/caddy`, `persistence/tests`, weitere EC-Subdirs). Lehre: für Phase-Gates breite Pfad-Argumente vermerken (`Gepetto/EC` statt `Gepetto/EC/registry`), oder den Test-Count nicht aufaddieren — das Pattern "hier sollten X Tests dazukommen" ist nicht kalibriert wenn Pytest rekursiv collected. |
+| 2026-04-27 | Phase 4.1 | Phase-2.4-Conftest-Carry-out hat sich von selbst aufgelöst. Der vermutete Namespace-Konflikt zwischen `EC/registry/tests` und `EC/registry/data_pumps/tests` (181 Collection-Errors damals) trat im Phase-4.1-Lauf nicht auf. Kein `--import-mode=importlib` nötig. Lehre: Nicht jeder dokumentierte Carry-out muss aktiv adressiert werden — manche sind durch zwischenliegende Cleanups schon repariert. Beim Phase-Wechsel **erst den Lauf machen**, dann Carry-outs nur abarbeiten wenn sie wirklich noch beobachtbar sind. |
 
 ---
 
