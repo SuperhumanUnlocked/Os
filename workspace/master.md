@@ -342,7 +342,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Last Completed:** **BL-046 Slice 2 Compact Phase 4.3 Live-Smoke ausgeführt** 2026-04-28. Verdict: **FAIL** — UI-Schicht-Drift. Backend-Pflicht-Punkte 1, 2, 4, 6, 7, 8, 10 alle PASS (M² → S5 → vLLM-Worker → Tool-Call gegen S1 → Final-Answer end-to-end bestätigt via curl). UI-Pflicht-Punkte 3 PARTIAL (GovernanceTab 403er) und 5 FAIL (Chat-Request-Drift). Smoke-Punkt 7 (MCP) erforderte Konfig-Fix `ACCESS_CLIENT_ID=claude_desktop` → `external_1` (Slice-1-Carry-out, behoben in Session). Detail: `workspace/BL-046_Phase_4.3_Smoke_Protocol.md`.
 
-**Next:** **Phase-4.3-Carry-out: UI-Drift-Reparatur** als Phase-4.3-Sub-Items 4.3.A (UI-Header-Drift in `governance-panel.js`/`access-client.js`) und 4.3.B (UI-Chat-Request-Drift in `m2-client.js`). Nach Fix: Smoke-Re-Run der Punkte 3 + 5 (Sub-Item 4.3.RR). **Phase 5 (Cleanup + Merge) ist blockiert** bis Smoke 3 + 5 PASS — Operator-Position: "Das System muss mindestens so funktionieren wie vor BL-046."
+**Next:** **Phase-4.3-Sechs-Punkte-Reparatur** als Phase-4.3-Sub-Items 4.3.A bis 4.3.F. Operator-Entscheidung 2026-04-28: Variante 2 — alle Bonus-Befunde aus der Smoke werden in BL-046 mit gefixt, keine Auslagerung in separate Backlog-Items. Reihenfolge A → B → C → D → F → E. Nach Fix: Smoke-Re-Run der Punkte 3, 4, 5, 10 (Sub-Item 4.3.RR). **Phase 5 (Cleanup + Merge) ist blockiert** bis alle sechs Sub-Items durch und Smoke 3 + 5 PASS — Operator-Position: "Das System muss mindestens so funktionieren wie vor BL-046."
 
 **Active WP:** BL-046 Slice 2 Compact. Concept: `workspace/BL-046_Slice_2_Compact_Concept.md` (v0.3, authoritative plan). Tracker: `workspace/BL-046_Slice_2_Compact_Tracker.md` (live status — **Pflicht-Read bei Chat-Wechsel**, vor Concept). Smoke: `workspace/BL-046_Phase_4.3_Smoke_Protocol.md` (Verdict + Befunde + Sub-Item-Definition). Charter: `workspace/BL-046_Charter.md` (v0.7.6, wird in Phase 5.5 auf v0.8.0 gehoben). Branch: `feature/bl-046`.
 
@@ -350,11 +350,13 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Test Baseline:** **1114 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Phase 4.3 Smoke bestätigt: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke.
 
-**Known Issues:**
-- **UI-Header-Drift (Phase-4.3-Carry-out 4.3.A):** GovernanceTab in der UI scheitert mit 403 auf `/access/ops/*`-Endpoints. Caller `governance-panel.js` → `access-client.js` sendet `X-Client-Id: internal_0`-Header nicht oder mit altem Wert. Backend-Tracer-Call mit korrektem Header → 200 OK. Drift ist UI-only.
-- **UI-Chat-Request-Drift (Phase-4.3-Carry-out 4.3.B):** Chat-Request über UI scheitert mit `M2Client.execute: options.runtime is required`. UI sendet `runtime`-Param nicht. Caller `m2-client.js`. Drift ist UI-only.
-- **State-Update-Drift (separates Backlog-Item):** `Qwen3-30B-A3B-FP4` zeigt `runtime_status: "loading"` in DB ohne aktiven Container-Start. Status-Update-Pfad reflektiert Stop nicht.
-- **S2-Health-Endpoint-Design (separates Backlog-Item):** `/api/health` meldet `unhealthy` bei fehlendem Ollama auch wenn vLLM/TRT verfügbar sind.
+**Known Issues (alle als Phase-4.3-Sub-Items 4.3.A bis 4.3.F adressiert):**
+- **4.3.A — UI-Header-Drift:** GovernanceTab in der UI scheitert mit 403 auf `/access/ops/*`-Endpoints. Caller `governance-panel.js` → `access-client.js` sendet `X-Client-Id: internal_0`-Header nicht oder mit altem Wert. Backend-Tracer-Call mit korrektem Header → 200 OK. Drift ist UI-only.
+- **4.3.B — UI-Chat-Request-Drift:** Chat-Request über UI scheitert mit `M2Client.execute: options.runtime is required`. UI sendet `runtime`-Param nicht. Caller `m2-client.js`. Drift ist UI-only.
+- **4.3.C — UI-Wording "Active Profile":** Label zeigt `runtime_profile_id` (`vllm-qwen14b-fp4`) statt `display_name` (`Qwen3-14B-NVFP4`). UI-Display-Logic.
+- **4.3.D — S2-Health-Endpoint-Design:** `/api/health` und `/router/api/health` melden `unhealthy` wenn beide Ollama-Backends offline, auch wenn vLLM/TRT voll funktional. Charter §8: Ollama ist optional Service-Lifecycle, sollte nicht zu "unhealthy" führen.
+- **4.3.E — State-Update-Drift `runtime_status`:** `Qwen3-30B-A3B-FP4` zeigt in DB `runtime_status: "loading"` ohne dass der Container je gestartet wurde. State-Update-Pfad bei Stop oder Failed-Start ist unterbrochen. Diagnose-Item: wer schreibt `runtime_status`, wo ist der Update-Pfad gebrochen?
+- **4.3.F — M²-Bundle-Logging:** Smoke-Punkt 10 war nicht direkt verifizierbar, weil M² das assemble Bundle nicht explizit loggt. Empfehlung: DEBUG-Level-Log in `assemble_governance_bundle` mit Schlüsselfeldern, oder dediziertes Bundle-Inspect-Tool.
 - **MCP-Konfig-Drift (Slice-1-Carry-out, behoben):** Claude-Desktop-Konfig hatte `ACCESS_CLIENT_ID=claude_desktop` — nicht im Slot-Modell. Fix: `external_1`. Fix sitzt in `%APPDATA%\Claude\claude_desktop_config.json`, nicht im Repo.
 
 ### Last Completed (recent 3)
@@ -369,7 +371,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | Blocker | Blocks | Resolution |
 |---------|--------|------------|
-| **UI-Drift 4.3.A + 4.3.B** | Phase 5 (Merge) | Repariere `governance-panel.js`/`access-client.js` (Header) und `m2-client.js` (Param), dann Smoke-Re-Run Punkte 3 + 5 |
+| **Phase-4.3-Reparatur 4.3.A bis 4.3.F** | Phase 5 (Merge) | UI-Drifts (A/B/C), Backend-Erweiterungen (D/E/F), dann Smoke-Re-Run Punkte 3+4+5+10 |
 
 ### Backlog
 

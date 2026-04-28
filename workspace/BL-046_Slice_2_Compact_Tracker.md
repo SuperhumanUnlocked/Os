@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.3 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-28 — **Phase 4.3 Live-Smoke ausgeführt, Verdict: FAIL** (UI-Schicht-Drift). Backend-Pflicht-Punkte 1, 2, 4, 6, 7, 8, 10 alle PASS — M² → S5 → vLLM-Worker → Tool-Call gegen S1 → Final-Answer funktioniert end-to-end (curl-Verifikation). UI-Pflicht-Punkte 3 (PARTIAL) und 5 (FAIL) zeigen zwei klar isolierte UI-Drifts: (a) `governance-panel.js`/`access-client.js` sendet `X-Client-Id`-Header nicht oder falsch → drei `/access/ops/*`-Endpoints liefern 403; (b) `m2-client.js` sendet `runtime`-Param nicht im Chat-Request. Smoke 7 (MCP) erforderte Konfig-Fix (`ACCESS_CLIENT_ID=claude_desktop` → `external_1`, Slice-1-Carry-out) — nach Fix PASS. **Phase 5 (Merge) blockiert bis Smoke 3 + 5 PASS.** Nächster Schritt: UI-Drift-Reparatur als Phase-4.3-Carry-out (Sub-Items 4.3.A + 4.3.B), dann Re-Run der betroffenen Smoke-Punkte.
+**Last update:** 2026-04-28 — **Phase 4.3 Live-Smoke ausgeführt, Verdict: FAIL** (UI-Schicht-Drift + Backend-Bonus-Befunde). Backend-Pflicht-Punkte 1, 2, 4, 6, 7, 8, 10 alle PASS — M² → S5 → vLLM-Worker → Tool-Call gegen S1 → Final-Answer funktioniert end-to-end (curl-Verifikation). UI-Pflicht-Punkte 3 (PARTIAL) und 5 (FAIL) zeigen zwei klar isolierte UI-Drifts. Plus drei Bonus-Befunde (S2-Health, State-Update, M²-Bundle-Logging). **Operator-Entscheidung 2026-04-28:** Alle sechs Sub-Items werden in BL-046 mit gefixt (Variante 2, vollständige Closure) — keine Auslagerung in separate Backlog-Items. Smoke 7 (MCP) erforderte Konfig-Fix (`ACCESS_CLIENT_ID=claude_desktop` → `external_1`, Slice-1-Carry-out) — nach Fix PASS. **Phase 5 (Merge) blockiert bis alle sechs Sub-Items 4.3.A-F durch und Smoke 3 + 5 PASS.** Nächster Schritt: UI-Drift-Reparatur (4.3.A + 4.3.B) plus Backend-Erweiterungen (4.3.C, D, E, F), dann Re-Run.
 
 ---
 
@@ -10,7 +10,7 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 4.3 FAIL — UI-Drift-Reparatur (4.3.A + 4.3.B) carry-out, dann Re-Run** |
+| Current phase | **Phase 4.3 FAIL — Sechs-Punkte-Reparatur (4.3.A bis 4.3.F), dann Re-Run** |
 | Last commit | (Phase 4.4 commit pending: chore(registry): retire sync_ollama_instances) |
 | Branch tip | local ahead of origin/feature/bl-046 |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
@@ -56,11 +56,14 @@
 | 4.1.1 | test_e2e.py rewrite (Carry-out aus 3.1+3.2) | ✅ | 2026-04-27 | (4.1.1 commit) |
 | 4.1 | Full pytest grün (1116 tests) | ✅ | 2026-04-27 | (4.1 verified) |
 | 4.2 | BL-047 Substitutionen + alte Identifier-Sweep (Block 1+2 done; Block 3 delegated to BL-047; Block 4 deferred to post-Smoke) | ✅ | 2026-04-27 | 9182335 |
-| 4.3 | Live-Smoke (10 Punkte, 1 skipped) | ❌ FAIL (UI-Drift) | 2026-04-28 | (siehe Smoke-Protokoll) |
+| 4.3 | Live-Smoke (10 Punkte, 1 skipped) | ❌ FAIL (UI-Drift + Bonus-Befunde) | 2026-04-28 | (siehe Smoke-Protokoll) |
 | 4.3.A | UI-Header-Drift fix (governance-panel/access-client) | ⏳ NEXT | — | — |
-| 4.3.B | UI-Chat-Request-Drift fix (m2-client) | ⏳ NEXT | — | — |
-| 4.3.C | UI-Wording "Active Profile"-Label (optional) | ⏸ deferred | — | — |
-| 4.3.RR | Smoke-Re-Run von Punkten 3 + 5 | ⏸ pending | — | — |
+| 4.3.B | UI-Chat-Request-Drift fix (m2-client) | ⏳ next | — | — |
+| 4.3.C | UI-Wording "Active Profile"-Label fix | ⏳ next | — | — |
+| 4.3.D | S2-Health-Endpoint Ollama-optional fix | ⏳ next | — | — |
+| 4.3.E | runtime_status State-Update-Pfad fix (Diagnose + Fix) | ⏳ next | — | — |
+| 4.3.F | M²-Bundle-Logging einbauen (DEBUG oder CLI-Tool) | ⏳ next | — | — |
+| 4.3.RR | Smoke-Re-Run der Punkte 3, 4, 5, 10 + neue Verifikationen | ⏸ pending | — | — |
 | 4.4 | sync_ollama_instances Entscheidung (Option A: Retire) | ✅ | 2026-04-27 | (Phase 4.4 commit) |
 | **5** | Cleanup + Docs + Merge | ⏸ pending | — | — |
 | 5.1 | Migration 008 (drop agent_spec, client_id NOT NULL) | ⏸ | — | — |
@@ -95,7 +98,7 @@
 ### Phase 4 Gate (vor Phase 5 — Merge-Gate)
 - [x] Full Suite grün (1114 tests; 2026-04-27)
 - [x] BL-047 Substitutionen + alte Identifier-Sweep verifiziert (Phase 4.2: Block 1+2 in-branch done; Block 3 delegated to BL-047 via Spark-TRT-Spec-Trigger; Block 4 zero-drift, UI-Wire deferred)
-- [ ] **Smoke-Punkte 1–10 PASS (Smoke ausgeführt 2026-04-28: Backend PASS, UI Smoke 3+5 FAIL — carry-out 4.3.A/4.3.B blockiert Phase 5)**
+- [ ] **Smoke-Punkte 1–10 PASS (Smoke ausgeführt 2026-04-28: Backend PASS, UI Smoke 3+5 FAIL — Sechs-Punkte-Reparatur 4.3.A bis 4.3.F blockiert Phase 5)**
 - [x] sync_ollama_instances Entscheidung dokumentiert (Phase 4.4: Option A Retire)
 
 ---

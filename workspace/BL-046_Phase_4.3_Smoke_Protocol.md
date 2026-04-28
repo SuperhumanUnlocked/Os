@@ -459,19 +459,28 @@ Backend-Pflicht-Punkte sind alle PASS (1, 2, 4, 6, 7, 8, 10). M² → S5 → vLL
 
 ### Aktion bei FAIL
 
-1. **UI-Drift-Reparatur als Phase-4.3-Carry-out** in dieser oder dedizierter Session.
+1. **Sechs-Punkte-Reparatur** als Phase-4.3-Carry-out (Operator-Entscheidung 2026-04-28: Variante 2, alle Bonus-Befunde in BL-046 mit fixen).
 2. **Sub-Items:**
-   - 4.3.A — UI-Header-Drift in `governance-panel.js` / `access-client.js` (alle `/ops/*`-Calls senden `X-Client-Id: internal_0` Header)
+   - 4.3.A — UI-Header-Drift in `governance-panel.js` / `access-client.js` (alle `/ops/*`-Calls senden `X-Client-Id` Header korrekt)
    - 4.3.B — UI-Chat-Request-Drift in `m2-client.js` (`runtime`-Param wird gesendet)
-   - 4.3.C — UI-Wording-Drift "Active Profile" zeigt Display-Name statt `runtime_profile_id` (niedrige Priorität, optional)
-3. **Re-Run:** Nach jedem Fix-Commit Smoke-Punkte 3 + 5 erneut.
-4. **Phase-4.3-PASS-Bedingung:** Smoke 3 ✅ PASS und Smoke 5 ✅ PASS (Sub-Item 4.3.C kann offen bleiben).
+   - 4.3.C — UI-Wording-Drift "Active Profile" zeigt `display_name` statt `runtime_profile_id`
+   - 4.3.D — S2-Health-Endpoint-Design: `/api/health` und `/router/api/health` melden `healthy` wenn vLLM/TRT erreichbar, Ollama optional
+   - 4.3.E — State-Update-Drift `runtime_status`: Diagnose des Update-Pfads bei Stop/Failed-Start, Quick-Fix der aktuellen Drift-Zeile (`Qwen3-30B-A3B-FP4` → `idle`), systematischer Fix
+   - 4.3.F — M²-Bundle-Logging: DEBUG-Level-Log in `assemble_governance_bundle` mit Schlüsselfeldern (oder dediziertes CLI-Inspect-Tool)
+3. **Reihenfolge:** A → B → C → D → F → E (E zuletzt, weil diagnose-lastig).
+4. **Re-Run:** Nach allen Fix-Commits Smoke-Punkte 3, 4, 5, 10 erneut, plus 4.3.D (Health-curl) und 4.3.E (`cli show` State-Verifikation).
+5. **Phase-4.3-PASS-Bedingung:** Smoke 3 ✅ PASS, Smoke 5 ✅ PASS, Smoke 10 mit explizitem Bundle-Log nicht mehr by-Inference, Smoke 4 mit S2-Health ✅ healthy, State-Drift behoben.
 
-### Bonus-Befunde (kein Smoke-FAIL, separate Backlog-Items)
+### Bonus-Befunde — Operator-Entscheidung: Mit-Fix in BL-046
 
-- **State-Update-Drift:** `Qwen3-30B-A3B-FP4` zeigt `runtime_status: "loading"` in DB ohne aktiven Start. Status-Update-Pfad reflektiert Stop nicht. Eigenes Backlog-Item.
-- **S2-Health-Endpoint-Design:** `/api/health` meldet `unhealthy` bei fehlendem Ollama auch wenn vLLM/TRT verfügbar sind. Health-Endpoint-Logik überdenken. Eigenes Backlog-Item.
-- **MCP-Konfig-Drift (Slice-1-Carry-out):** behoben in dieser Session. Konfig-Change `claude_desktop` → `external_1`. Charter-konform. Doku-Update in master.md "Known Issue" und Phase-5 Charter-Closure-Item.
+Ursprünglich als "separate Backlog-Items" notiert. **Korrektur 2026-04-28:** Operator-Entscheidung Variante 2 — alle Bonus-Befunde werden als Phase-4.3-Sub-Items in dieser Session mit gefixt (4.3.D, 4.3.E, 4.3.F oben):
+
+- **State-Update-Drift** → 4.3.E
+- **S2-Health-Endpoint-Design** → 4.3.D
+- **M²-Bundle-Logging** → 4.3.F
+
+**Behoben in Session, kein Carry-out:**
+- **MCP-Konfig-Drift (Slice-1-Carry-out):** Konfig-Change `claude_desktop` → `external_1`. Charter-konform. Doku-Update in master.md "Known Issue" und Phase-5 Charter-Closure-Item.
 
 ---
 
@@ -501,9 +510,9 @@ Empfohlen: **Phase 5 in dedizierter Chat-Session** mit Phase-5-Handoff-Dokument 
 
 ## Aktueller Stand (2026-04-28)
 
-Smoke wurde durchgeführt, Verdict ist **FAIL** (UI-Schicht-Drift). Phase 4.3 ist nicht durch. Drei Carry-out-Items (4.3.A, 4.3.B, 4.3.C) sind in der Gate-Auswertung definiert. Phase 5 ist blockiert bis Smoke 3 + 5 PASS.
+Smoke wurde durchgeführt, Verdict ist **FAIL** (UI-Schicht-Drift + Bonus-Befunde). Phase 4.3 ist nicht durch. Sechs Carry-out-Items (4.3.A bis 4.3.F) sind in der Gate-Auswertung definiert. **Operator-Entscheidung 2026-04-28:** Variante 2 — alle sechs Sub-Items in dieser Session mit fixen, keine Auslagerung in separate Backlog-Items. Phase 5 ist blockiert bis alle Sub-Items durch und Smoke 3 + 5 PASS.
 
-Nächster Schritt: UI-Drift-Reparatur (4.3.A + 4.3.B), dann Smoke-Re-Run der betroffenen Punkte.
+Nächster Schritt: Sechs-Punkte-Reparatur in Reihenfolge A → B → C → D → F → E, dann Smoke-Re-Run der betroffenen Punkte.
 
 ---
 
