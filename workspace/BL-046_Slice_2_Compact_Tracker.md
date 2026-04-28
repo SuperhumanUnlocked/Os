@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Path α′ — drei UI-Quick-Fixes (4.3.A/B/C), dann Smoke-Re-Run, dann Phase 5 Cleanup + Merge** |
-| Last commit | (Phase 4.4 commit pending: chore(registry): retire sync_ollama_instances) |
+| Current phase | **Phase 5 Block 4 — Migration 006 (`DROP TABLE models`)** |
+| Last commit | `4e419d4` feat(registry): require client_id on runtime instances (Migration 005) |
 | Branch tip | local ahead of origin/feature/bl-046 |
-| Tag | `bl046-slice2-pre-bigbang` (pushed) |
-| DB schema version | v4 (live) |
-| Test baseline | **1114 Tests grün** (Full Suite: config + EC + M² + persistence). Smoke bestätigt: Tests grün != Live-System grün (UI-Schicht außerhalb Pytest-Coverage). |
+| Tag | `bl046-pre-phase5` (lokal, vor Block 3) + `bl046-slice2-pre-bigbang` (gepusht) |
+| DB schema version | v4 live (Migration 005 als File geschrieben, **noch nicht angewendet** — Service-Restart triggered Auto-Migration) |
+| Test baseline | **1041 Tests grün** nach Block 3. Reduktion von 1114: -72 Pump-Tests, -2 FK-Phantom-Tests, +1 CLI-Negativtest. |
 
 ---
 
@@ -65,14 +65,15 @@
 | 4.3.F | M²-Bundle-Logging einbauen | ➡️ deferred to BL-051 (M² Observability mit Telemetry-Gaps) | 2026-04-28 | — |
 | 4.3.RR | Smoke-Re-Run der Punkte 3, 4, 5, 10 + neue Verifikationen | ⏸ pending | — | — |
 | 4.4 | sync_ollama_instances Entscheidung (Option A: Retire) | ✅ | 2026-04-27 | (Phase 4.4 commit) |
-| **5** | Cleanup + Docs + Merge | ⏸ pending | — | — |
-| 5.1 | Migration 008 (drop agent_spec, client_id NOT NULL) | ⏸ | — | — |
-| 5.2 | Migration 009 (drop models) | ⏸ | — | — |
-| 5.3 | git rm worker_governance.yaml | ⏸ | — | — |
-| 5.4 | master.md + FactSheet S0 | ⏸ | — | — |
-| 5.5 | Charter v0.8.0 | ⏸ | — | — |
-| 5.6 | BacklogMaster Update | ⏸ | — | — |
-| 5.7 | Merge + Tag v1.53.0 | ⏸ | — | — |
+| **5** | Cleanup + Docs + Merge | 🔄 in progress | — | — |
+| 5.0 | Backups (Git-Tag + File-Copy + SQL-Dump) | ✅ | 2026-04-28 | (ops) |
+| 5.1 | Block 2: Phase-1-Pumps retiren (4 Pumps + 4 Tests + 2 `__init__` + Verzeichnis) | ✅ | 2026-04-28 | c9eb054 |
+| 5.2 | Block 3: Migration **005** (drop agent_spec, client_id NOT NULL, FK weg) + dataclass kw_only + CLI --client-id required + Test-Helper-Sweep | ✅ | 2026-04-28 | 4e419d4 |
+| 5.3 | Block 4: Migration **006** (drop models) + `_seed_models`-Sweep | ⏳ NEXT | — | — |
+| 5.4 | Block 5: git rm worker_governance.yaml | ⏸ | — | — |
+| 5.5 | Block 6: Doc-Updates final (master.md, Charter, FactSheet S0, BacklogMaster, Tracker, Smoke-Protokoll) | ⏸ | — | — |
+| 5.6 | Block 7: Live-Migration auf registry.db + Smoke-Verifikation | ⏸ | — | — |
+| 5.7 | Block 7: Merge `feature/bl-046` → `master` + Tag `v1.53.0` | ⏸ | — | — |
 
 **Status-Legende:** ⏸ pending · ⏳ next · 🔄 in progress · ✅ done · ❌ blocked · ⚠️ needs decision
 

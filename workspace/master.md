@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.56.0
+**Version:** v1.56.1
 **Date:** 2026-04-28
 **Maintainer:** Mirko Kubin
 
@@ -340,18 +340,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** **BL-046 Triangle Review für UI Consumer Boundary + Process Doc v1.0 + Charter v0.8.0** 2026-04-28. Triangle Review (ChatGPT, Gemini) auf Phase-4.3-Smoke-Befunden ergab strukturelle Erkenntnis: die drei UI-Drifts A/B/C sind nicht isolierte Bugs, sondern Symptome einer unmigrierten UI-Konsumenten-Schicht (M² Backend Truth durchgeführt, UI nicht). Inventur identifizierte sieben Boundary-Verletzungen in drei Gruppen. Synthese-Outcome: **Path α′ + γ** — minimaler Stabilisierungspatch für aktuellen Branch (drei UI-Quick-Fixes), dann separater BL-051 für UI Consumer Boundary Rebuild. Persistiert: `workspace/BL-046_Governance_Process_v1.0.md` (830 Zeilen, APPROVED, Target-Architecture-validiert). Charter auf v0.8.0 gehoben mit ehrlicher Closure-Sprache und §13 Process Documents.
+**Last Completed:** **BL-046 Slice 2 Compact Phase 5 Block 3 — Migration 005 + `client_id NOT NULL`** 2026-04-28 (Commit `4e419d4`). Path α′ (drei UI-Quick-Fixes) ist abgeschlossen, BL-051 Pre-Scope dokumentiert, Phase 5 Cleanup läuft. Block 2 (Pump-Retirement, `c9eb054`) und Block 3 (Migration 005: drop `agent_spec`, enforce `client_id NOT NULL`, FK auf `models` entfernt) committed. Pytest-Baseline 1041 passed. Live-DB ist noch auf Schema v4 — Migrations 005/006 werden beim nächsten Service-Start vom Runner auf v6 angewendet.
 
-**Next:** **Path α′ — Minimaler Stabilisierungspatch (Phase 5 von BL-046):** drei UI-Quick-Fixes ausführen, dann BL-046 v1 mergen.
-- 4.3.A: `Gepetto/EC/ui/config.js` `clientId: "gepetto_ui"` → `"internal_0"` (eine Zeile)
-- 4.3.B: `chat-view.js` + `chat-view-renderer.js` Field-Vereinheitlichung `runtime` → `active_runtime` (sechs Lese-Stellen plus eine Synth-Schreib-Stelle), oder Quick-Fallback `?.active_runtime || ?.runtime` am Send-Caller
-- 4.3.C: `runtime-launch-renderer.js:68` Display-Name-Lookup über `unifiedProfiles`-Cache
+**Next:** **Phase 5 Block 4 — Migration 006 (`DROP TABLE models`).** Block-4-Sweep (`_seed_models`-Helper retiren, FK-bezogene Tests in Test-Files anpassen), Migration-File schreiben, Pytest, Commit. Danach Block 5 (`git rm worker_governance.yaml`), Block 6 (Doc-Updates: master.md final, Charter, FactSheet S0, BacklogMaster, Tracker, Smoke-Protokoll), Block 7 (Merge `feature/bl-046` → `master`, Tag `v1.53.0`). Danach **BL-051** in eigenem Branch starten gemäß Process Doc v1.0 §10 Sequenz.
 
-**4.3.D, 4.3.E, 4.3.F deferred zu BL-051** (Triangle Review Konsens, ChatGPT explizit: "D/E/F nur, wenn sie unmittelbare Smoke-Blocker sind, nicht als Architekturumbau"). Damit revidiert Operator-Position 2026-04-28 ("alle sechs in BL-046"). Begründung: D/E/F sind architektonische Items, deren Wurzeln im UI Consumer Boundary Refactor sauber adressiert werden — nicht durch Spot-Fixes auf einem schon vollen Branch.
+**Migration-Nummerierung:** Phase 5 verwendet **005** (drop agent_spec + client_id NOT NULL, done) und **006** (drop models, next). Konzept-Dokument und Tracker referenzieren stellenweise noch alte Nummern 008/009 — ignorieren, korrekte Nummern sind 005/006. Wird in Block 6 nachgezogen.
 
-After Path α′: Smoke 3 + 5 Re-Run, dann Phase 5 Cleanup (Migrationen 008/009, retired YAML löschen, master.md update final, merge `feature/bl-046` → `master`, Tag `v1.53.0`). Danach **BL-051** in eigenem Branch starten gemäß Process Doc v1.0 §10 Sequenz.
+**Backups:** Git-Tag `bl046-pre-phase5` (lokal). File-Backup in `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql).
 
-**Active WP:** BL-046 v1 Closure (Path α′).
+**Active WP:** BL-046 Slice 2 Compact Phase 5 (Cleanup + Merge).
 
 **Document Hierarchy (Pflicht-Read bei BL-046-Wechsel und BL-051-Onboarding):**
 1. `workspace/Target_Architecture.md` (v1.1, system constitution)
@@ -364,30 +361,26 @@ Branch: `feature/bl-046`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1114 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Phase 4.3 Smoke-Lehre bestätigt: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert (UI-Test-Setup aus BL-051 Q3-Frage).
+**Test Baseline:** **1041 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Reduktion gegenüber 1114 erklärt durch: -72 retired Pump-Tests (Block 2), -2 retired FK-Phantom-Tests (Block 3), +1 neuer CLI-Negativtest. Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert (UI-Test-Setup aus BL-051 Q3-Frage).
 
-**Known Issues (Status nach Triangle Review):**
-- **4.3.A — UI-Header-Drift:** GovernanceTab 403er. **In Path α′ (BL-046 v1).**
-- **4.3.B — UI-Chat-Request-Drift:** `M2Client.execute: options.runtime is required`. **In Path α′ (BL-046 v1).**
-- **4.3.C — UI-Wording "Active Profile":** zeigt `runtime_profile_id` statt `display_name`. **In Path α′ (BL-046 v1).**
-- **4.3.D — S2-Health-Endpoint-Design:** `unhealthy` wenn Ollama offline, auch wenn vLLM/TRT funktional. **Deferred zu BL-051** (Health-Endpoint gehört zur S2-DTO-Schicht-Überholung).
-- **4.3.E — State-Update-Drift `runtime_status`:** `Qwen3-30B-A3B-FP4` stuck `loading`. **Deferred zu BL-051** (Wurzel ist Per-Client vs. Per-Profile Status — OD-1 in Process Doc, Per-Client als Live-Wahrheit, Per-Profile als diagnostisch). Quick-Fix der DB-Zeile darf jederzeit gemacht werden (SQL-Update einer Zeile auf `idle`).
-- **4.3.F — M²-Bundle-Logging:** `assemble_governance_bundle` loggt Bundle nicht explizit. **Deferred zu BL-051** (M² Observability gehört mit den anderen Telemetry-Gaps).
+**Known Issues (Status nach Path α′ + Phase 5 Mid-Flight):**
+- **4.3.A/B/C:** ✅ Path α′ abgeschlossen.
+- **4.3.D/E/F:** Deferred zu BL-051 (siehe Charter v0.8.0 §11, Process Doc v1.0).
 - **MCP-Konfig-Drift (behoben):** `claude_desktop` → `external_1` in `%APPDATA%\Claude\claude_desktop_config.json`. Slice-1-Closure.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-046 Triangle Review + Process Doc v1.0 + Charter v0.8.0 | 2026-04-28 | Triangle Review (ChatGPT, Gemini) auf Phase-4.3-Befunden. Inventur 7 Boundary-Verletzungen. Process Doc v1.0 persistiert (830 Zeilen, APPROVED, Target-Architecture CONFORMANT). Charter v0.7.6 → v0.8.0 mit §13 Process Documents + Slice 4 deferred zu BL-051. Path α′ + γ als gewählter Pfad. D/E/F deferred (revidiert ursprüngliche "alle sechs"-Position). |
-| BL-046 Slice 2 Compact Phase 4.3 (Live-Smoke) | 2026-04-28 | Verdict FAIL (UI-Drift). Backend 7/7 Pflicht-PASS, Worker-End-to-End bestätigt via curl mit Tool-Call gegen S1. UI Smoke 3 PARTIAL + Smoke 5 FAIL. MCP-Konfig-Fix `claude_desktop` → `external_1` als Slice-1-Closure. |
-| BL-046 Slice 2 Compact Phase 4.4 (sync_ollama retire) | 2026-04-27 | Operator-Decision Option A. `sync_ollama_instances` Stub + Stub-Tests + Doku-Kommentare entfernt. 1114 Tests grün. Charter §8 Ollama-Sonderregeln zu 100% live. Phase-4-Gate-Item 4.4 ✅. |
+| BL-046 Phase 5 Block 3 (Migration 005) | 2026-04-28 | `4e419d4` Migration 005: drop agent_spec, enforce client_id NOT NULL, remove FK on model_id. RuntimeInstance dataclass: kw_only=True, client_id required. CLI --client-id required. Test-Helper Default `internal_2`. Zwei FK-Phantom-Tests retired, ein CLI-Negativtest neu. 1041 Tests grün. |
+| BL-046 Phase 5 Block 2 (Pump-Retirement) | 2026-04-28 | `c9eb054` Vier Phase-1-Backfill-Pumps + vier Test-Files + zwei `__init__.py` retired (10 Files, 3263 Deletions). `Gepetto/EC/registry/data_pumps/`-Verzeichnis komplett entfernt. 1042 Tests grün. |
+| BL-046 Path α′ + BL-051 Pre-Scope | 2026-04-28 | `5ec7e84/a4bdee1/5229faa/089f8f7` Drei UI-Quick-Fixes (4.3.A/B/C: header identity → `internal_0`, runtime field-rename, display_name lookup). Smoke 3+5 PASS. BL-051 Pre-Scope (G1/G2) in BacklogMaster persistiert. |
 
 ### Blockers
 
 | Blocker | Blocks | Resolution |
 |---------|--------|------------|
-| **Path α′ — drei UI-Quick-Fixes (4.3.A/B/C)** | BL-046 v1 Merge | Drei UI-Edits, Smoke 3+5 PASS, dann Phase 5 Cleanup |
+| **Phase 5 Block 4 (Migration 006: DROP TABLE models)** | BL-046 v1 Merge | Sweep `_seed_models`/FK-Tests, Tests anpassen, Migration schreiben, ein Commit |
 | **BL-051 Concept-Start** | Productive UI work after BL-046 v1 merge | Concept-Artefakt in neuem Branch `feature/bl-051-ui-consumer-rebuild` gemäß Process Doc v1.0 §10 Sequenz |
 
 ### Backlog
