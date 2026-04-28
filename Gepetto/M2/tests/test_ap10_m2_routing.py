@@ -288,6 +288,3 @@ class TestExecuteHeavyLookup:
         assert resp.status_code == 400
         assert resp.json()["error"] == "missing_model_id"
 
-
-# Phase 3.1: TestProfilesOllamaSync removed — sync_ollama_instances no longer
-# called from /api/profiles. Ollama is served live via Agent shortcut, no DB sync.

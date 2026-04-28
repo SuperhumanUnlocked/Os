@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.3 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — **Phase 4.2 abgeschlossen.** Block 1 (retired Klassen-/Methodennamen-Doku) + Block 2 (Bundle-Wire `display_name` → `model_display_name`) committed (9182335). Block 3 (BL-047 NVFP4-Sweep) **delegiert** an BL-047 selbst — Spark-TRT-Specs sind die korrekte Triggering-Migration, ein reiner Python/MD-Sweep wäre Artefakt-only und würde bei nächster Spec-Re-Import-Operation zurückdriften. Block 4 (UI-JS-Sweep) befundet: eine Doku-Stelle in `m2-client.js`, kein Drift; UI-Wire `/api/profiles` bleibt absichtlich `display_name`, Bundle-Wire ist `model_display_name`. UI-Wire-Rename-Frage **verschoben auf nach Phase-4.3-Live-Smoke** wegen fehlendem JS-Verifikationspfad. **Test-Baseline 1116 Tests grün (unverändert seit Phase 4.1).** Nächster Schritt: **Phase 4.4 — sync_ollama_instances Entscheidung** dokumentieren (Default A: Retire), dann **Phase 4.3 — Live-Smoke** mit Operator.
+**Last update:** 2026-04-27 — **Phase 4.4 abgeschlossen.** sync_ollama_instances retired (Option A): Stub aus `store.py` entfernt, 2 Stub-Tests aus `test_store.py` entfernt, 1 Doku-Kommentar aus `test_ap10_m2_routing.py` entfernt. Verifikations-Sweep zeigte: kein Production-Caller mehr (Phase-3.1+3.2-Befund bestätigt). Ollama-Modelle werden ausschließlich live über Agent-Shortcut `/runtime/ollama/models` discovert. **Nächster Schritt:** Phase 4.3 — Live-Smoke (10 Punkte, 1 skipped).
 
 ---
 
@@ -10,8 +10,8 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 4.2 done — Phase 4.4 + 4.3 next (sync_ollama decision + Live-Smoke)** |
-| Last commit | refactor(bl-046): retire historical doc strings + rename bundle display_name -> model_display_name (Phase 4.2 part 1) |
+| Current phase | **Phase 4.4 done — Phase 4.3 next (Live-Smoke, last gate before Phase 5)** |
+| Last commit | (Phase 4.4 commit pending: chore(registry): retire sync_ollama_instances) |
 | Branch tip | local ahead of origin/feature/bl-046 |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
 | DB schema version | v4 (live) |
@@ -56,8 +56,8 @@
 | 4.1.1 | test_e2e.py rewrite (Carry-out aus 3.1+3.2) | ✅ | 2026-04-27 | (4.1.1 commit) |
 | 4.1 | Full pytest grün (1116 tests) | ✅ | 2026-04-27 | (4.1 verified) |
 | 4.2 | BL-047 Substitutionen + alte Identifier-Sweep (Block 1+2 done; Block 3 delegated to BL-047; Block 4 deferred to post-Smoke) | ✅ | 2026-04-27 | 9182335 |
-| 4.3 | Live-Smoke (10 Punkte, 1 skipped) | ⏸ | — | — |
-| 4.4 | sync_ollama_instances Entscheidung | ⏳ NEXT | — | — |
+| 4.3 | Live-Smoke (10 Punkte, 1 skipped) | ⏳ NEXT | — | — |
+| 4.4 | sync_ollama_instances Entscheidung (Option A: Retire) | ✅ | 2026-04-27 | (Phase 4.4 commit) |
 | **5** | Cleanup + Docs + Merge | ⏸ pending | — | — |
 | 5.1 | Migration 008 (drop agent_spec, client_id NOT NULL) | ⏸ | — | — |
 | 5.2 | Migration 009 (drop models) | ⏸ | — | — |
@@ -92,7 +92,7 @@
 - [x] Full Suite grün (1116 tests; 2026-04-27)
 - [x] BL-047 Substitutionen + alte Identifier-Sweep verifiziert (Phase 4.2: Block 1+2 in-branch done; Block 3 delegated to BL-047 via Spark-TRT-Spec-Trigger; Block 4 zero-drift, UI-Wire deferred)
 - [ ] Smoke-Punkte 1–8, 10 PASS (9 skipped, 11 optional)
-- [ ] sync_ollama_instances Entscheidung dokumentiert
+- [x] sync_ollama_instances Entscheidung dokumentiert (Phase 4.4: Option A Retire)
 
 ---
 
@@ -210,6 +210,20 @@ Phase 4.2 lief in vier Blöcken durch und produzierte einen Commit (9182335) plu
 **UI-Wire-Rename-Frage explizit verschoben.** Argument pro Rename ("alle alten Dinge raus"-Konsistenz-Prinzip) gegen Argument pro Beibehalten (UI-Wire ist eigener Vertrag, Smoke-Verifikation 4.3 erst abwarten, kein Pytest für JS bedeutet schwacher Verifikationspfad). Operator-Entscheidung: **nicht jetzt anfassen, Entscheidung nach Phase-4.3-Live-Smoke**. Smoke-Punkt 8 (Concept v0.3 §6 "UI Stage 3 zeigt model_display_name korrekt") ist selbst inkonsistent formuliert — die Smoke wird zeigen, ob das Smoke-Wording oder der Code-Stand korrigiert werden muss. Frage als Open Item in BL-047 dokumentiert.
 
 **Konsequenz für Phase-4-Gate:** Item 4.2 erfüllt. Block 1+2 in-branch done, Block 3 als BL-047-Scope-Item, Block 4 zero-drift mit verschobener UI-Wire-Frage. Phase 4.2 schließt. Nächster Schritt ist Phase 4.4 (sync_ollama-Entscheidung dokumentieren) als kurzer Operator-Decision-Commit, dann Phase 4.3 (Live-Smoke) als Pflicht-Gate vor Phase 5.
+
+**2026-04-27 / Phase 4.4 — sync_ollama_instances retired (Option A)**
+Verifikations-Sweep `Select-String 'sync_ollama_instances'` über `Gepetto/` ergab 7 Treffer in 3 Files — alle entweder Stub-Definition selbst, Stub-Tests, oder Doku-Kommentare über bereits entfernte Konsumenten. **Kein Production-Caller mehr.** Damit ist der Phase-3.1+3.2-Befund ("sync_ollama_instances ist im Code-Pfad nicht mehr aktiv aufgerufen") final bestätigt. Operator-Entscheidung **Option A (Retire)** entsprechend Concept v0.3 §7 Default-Plan.
+
+**Cleanup-Edits:**
+- `Gepetto/EC/registry/store.py`: Section-Header `OLLAMA AUTO-SYNC — DEFERRED` + Methoden-Stub (Z. 502-528) komplett entfernt.
+- `Gepetto/EC/registry/tests/test_store.py`: `TestSyncOllamaDeferral`-Klasse + zugehöriger Section-Header-Kommentar entfernt; Top-Doku-Kategorienliste auf 9 reduziert.
+- `Gepetto/M2/tests/test_ap10_m2_routing.py`: Doku-Kommentar am File-Ende über retired `TestProfilesOllamaSync`-Klasse entfernt (Anti-Pattern "Doku über retired Symbole in lebenden Files" konsistent mit Phase-4.2-Block-1-Konvention).
+
+**Konsequenz für Ollama-Discovery:** Ollama-Modelle leben ab jetzt **ausschließlich** als Live-Discovery-Pfad. M² `_build_ollama_profiles` fragt den Spark-Agent direkt unter `/runtime/ollama/models`, kein DB-Roundtrip, keine `runtime_instances`-Zeilen für Ollama-Modelle. Charter §8 (Ollama Special Rules) ist damit zu 100% live realisiert: Ollama ist Ende-zu-Ende kein Profile-Konzept mehr, sondern reine Service-Lifecycle-Verwaltung.
+
+**Erwartung Smoke:** Tests-Reduktion um 2 (entfernte `TestSyncOllamaDeferral`-Tests) → Erwartung 1114 Tests grün statt 1116.
+
+**Phase-4-Gate-Item 4.4 ✅ erfüllt.** Phase 4.3 (Live-Smoke) ist nun das letzte offene Gate-Item vor Phase 5.
 
 ---
 

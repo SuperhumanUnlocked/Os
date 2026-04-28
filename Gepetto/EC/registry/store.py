@@ -499,29 +499,4 @@ class RegistryStore:
         row = cur.fetchone()
         return _row_to_instance(row) if row else None
 
-    # ==================================================================
-    # OLLAMA AUTO-SYNC — DEFERRED
-    # ==================================================================
 
-    def sync_ollama_instances(
-        self,
-        discovered_model_ids: list[str],
-        device: str = "spark",
-    ) -> dict:
-        """Ollama instance synchronization.
-
-        Disabled in BL-046 Slice 2 Compact pending Phase 4.4 decision
-        (retire / mark / separate-table). The previous implementation relied
-        on Model + add_model and is incompatible with the unified
-        RuntimeInstance schema. Callers exist (or did exist) in Router /
-        Agent integration paths — Smoke 4.3 surfaces them and Phase 4.4
-        chooses the new behavior.
-
-        Raises:
-            NotImplementedError: always.
-        """
-        raise NotImplementedError(
-            "sync_ollama_instances is deferred to BL-046 Slice 2 Compact "
-            "Phase 4.4 (Ollama strategy decision). See "
-            "workspace/BL-046_Slice_2_Compact_Concept.md §7."
-        )

@@ -29,7 +29,6 @@ Categories:
   7. Edge cases
   8. Concurrency & WAL
   9. Data model properties (RuntimeInstance)
-  10. sync_ollama_instances deferral guard
 
 The models table still exists in Phase 2 (drop is Phase 5.2). Tests
 seed the FK targets via _seed_models() before adding instances.
@@ -941,19 +940,3 @@ class TestRuntimeInstanceProperties:
         assert "vllm-qwen32b-fp4" in inst.profile_display
         assert "spark" in inst.profile_display
         assert "vllm" in inst.profile_display
-
-
-# =====================================================================
-# 10. sync_ollama_instances deferral guard
-# =====================================================================
-
-class TestSyncOllamaDeferral:
-    """Method raises NotImplementedError pending Phase 4.4 decision."""
-
-    def test_raises_not_implemented(self, store):
-        with pytest.raises(NotImplementedError, match="Phase 4.4"):
-            store.sync_ollama_instances([])
-
-    def test_raises_with_data(self, store):
-        with pytest.raises(NotImplementedError, match="Phase 4.4"):
-            store.sync_ollama_instances(["qwen2.5:32b"])
