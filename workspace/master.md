@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.54.0
-**Date:** 2026-04-27
+**Version:** v1.55.0
+**Date:** 2026-04-28
 **Maintainer:** Mirko Kubin
 
 ---
@@ -340,31 +340,36 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** **BL-046 Slice 2 Compact Phase 4.4 abgeschlossen** 2026-04-27. `sync_ollama_instances` retired (Option A): Stub aus `store.py` entfernt, 2 Stub-Tests aus `test_store.py` entfernt, 1 Doku-Kommentar aus `test_ap10_m2_routing.py` entfernt. Verifikations-Sweep bestätigt: kein Production-Caller mehr. Ollama-Modelle leben ausschließlich live über Agent-Shortcut `/runtime/ollama/models`. Charter §8 (Ollama Special Rules) zu 100% live realisiert. **Test-Baseline 1114 Tests grün** (1116 minus 2 retired Stub-Tests). Phase-4-Gate-Items 4.1, 4.2, 4.4 geändert auf ✅.
+**Last Completed:** **BL-046 Slice 2 Compact Phase 4.3 Live-Smoke ausgeführt** 2026-04-28. Verdict: **FAIL** — UI-Schicht-Drift. Backend-Pflicht-Punkte 1, 2, 4, 6, 7, 8, 10 alle PASS (M² → S5 → vLLM-Worker → Tool-Call gegen S1 → Final-Answer end-to-end bestätigt via curl). UI-Pflicht-Punkte 3 PARTIAL (GovernanceTab 403er) und 5 FAIL (Chat-Request-Drift). Smoke-Punkt 7 (MCP) erforderte Konfig-Fix `ACCESS_CLIENT_ID=claude_desktop` → `external_1` (Slice-1-Carry-out, behoben in Session). Detail: `workspace/BL-046_Phase_4.3_Smoke_Protocol.md`.
 
-**Next:** BL-046 Slice 2 Compact **Phase 4.3 — Live-Smoke** als letztes Phase-4-Gate-Item vor Phase 5. 10 Smoke-Punkte (1 skipped: Spec-Generator-BL-050) auf laufendem System mit ProArt-Services + Spark-Agent. Operator-Sitzung. Dedizierte Chat-Session empfohlen.
+**Next:** **Phase-4.3-Carry-out: UI-Drift-Reparatur** als Phase-4.3-Sub-Items 4.3.A (UI-Header-Drift in `governance-panel.js`/`access-client.js`) und 4.3.B (UI-Chat-Request-Drift in `m2-client.js`). Nach Fix: Smoke-Re-Run der Punkte 3 + 5 (Sub-Item 4.3.RR). **Phase 5 (Cleanup + Merge) ist blockiert** bis Smoke 3 + 5 PASS — Operator-Position: "Das System muss mindestens so funktionieren wie vor BL-046."
 
-**Active WP:** BL-046 Slice 2 Compact. Concept: `workspace/BL-046_Slice_2_Compact_Concept.md` (v0.3, authoritative plan). Tracker: `workspace/BL-046_Slice_2_Compact_Tracker.md` (live status — **Pflicht-Read bei Chat-Wechsel**, vor Concept). Charter: `workspace/BL-046_Charter.md` (v0.7.6, wird in Phase 5.5 auf v0.8.0 gehoben). Branch: `feature/bl-046`.
+**Active WP:** BL-046 Slice 2 Compact. Concept: `workspace/BL-046_Slice_2_Compact_Concept.md` (v0.3, authoritative plan). Tracker: `workspace/BL-046_Slice_2_Compact_Tracker.md` (live status — **Pflicht-Read bei Chat-Wechsel**, vor Concept). Smoke: `workspace/BL-046_Phase_4.3_Smoke_Protocol.md` (Verdict + Befunde + Sub-Item-Definition). Charter: `workspace/BL-046_Charter.md` (v0.7.6, wird in Phase 5.5 auf v0.8.0 gehoben). Branch: `feature/bl-046`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1114 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Phase-4.1-Lauf produzierte 1116 (mehr als doppelt so viele wie Phase-3-Gate-Erwartung von 545+, Differenz aus rekursiv erfassten Subdirs). Phase 4.4 reduzierte um 2 retired `TestSyncOllamaDeferral`-Tests.
+**Test Baseline:** **1114 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Phase 4.3 Smoke bestätigt: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke.
 
-**Known Issue:** UI- und MCP-Zugriff (`gepetto-access`) waren beim Big-Bang-Auslöser nicht funktional. Auflösung wird in Phase 4.3 Smoke-Punkten 3 + 7 verifiziert.
+**Known Issues:**
+- **UI-Header-Drift (Phase-4.3-Carry-out 4.3.A):** GovernanceTab in der UI scheitert mit 403 auf `/access/ops/*`-Endpoints. Caller `governance-panel.js` → `access-client.js` sendet `X-Client-Id: internal_0`-Header nicht oder mit altem Wert. Backend-Tracer-Call mit korrektem Header → 200 OK. Drift ist UI-only.
+- **UI-Chat-Request-Drift (Phase-4.3-Carry-out 4.3.B):** Chat-Request über UI scheitert mit `M2Client.execute: options.runtime is required`. UI sendet `runtime`-Param nicht. Caller `m2-client.js`. Drift ist UI-only.
+- **State-Update-Drift (separates Backlog-Item):** `Qwen3-30B-A3B-FP4` zeigt `runtime_status: "loading"` in DB ohne aktiven Container-Start. Status-Update-Pfad reflektiert Stop nicht.
+- **S2-Health-Endpoint-Design (separates Backlog-Item):** `/api/health` meldet `unhealthy` bei fehlendem Ollama auch wenn vLLM/TRT verfügbar sind.
+- **MCP-Konfig-Drift (Slice-1-Carry-out, behoben):** Claude-Desktop-Konfig hatte `ACCESS_CLIENT_ID=claude_desktop` — nicht im Slot-Modell. Fix: `external_1`. Fix sitzt in `%APPDATA%\Claude\claude_desktop_config.json`, nicht im Repo.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-046 Slice 2 Compact Phase 4.3 (Live-Smoke) | 2026-04-28 | Verdict FAIL (UI-Drift). Backend 7/7 Pflicht-PASS, Worker-End-to-End bestätigt via curl mit Tool-Call gegen S1. UI Smoke 3 PARTIAL + Smoke 5 FAIL. MCP-Konfig-Fix `claude_desktop` → `external_1` als Slice-1-Closure. Carry-out: UI-Reparatur 4.3.A + 4.3.B vor Phase 5. |
 | BL-046 Slice 2 Compact Phase 4.4 (sync_ollama retire) | 2026-04-27 | Operator-Decision Option A. `sync_ollama_instances` Stub + Stub-Tests + Doku-Kommentare entfernt. 1114 Tests grün. Charter §8 Ollama-Sonderregeln zu 100% live (kein Profile-Konzept mehr, reine Service-Lifecycle). Phase-4-Gate-Item 4.4 ✅. |
 | BL-046 Slice 2 Compact Phase 4.2 (Identifier-Sweep) | 2026-04-27 | Vier-Block-Sweep: (1) retired Klassen-/Methodennamen-Doku entfernt, (2) Bundle-Wire `display_name` → `model_display_name` (4 Production + 7 Test-Files), (3) BL-047 NVFP4 delegiert an BL-047 selbst (Spark-TRT-Specs als Triggering-Migration), (4) UI-JS-Sweep zero-drift, UI-Wire-Rename verschoben auf nach Smoke. BacklogMaster v0.25.0 mit BL-047-Scope-Erweiterung. |
-| BL-046 Slice 2 Compact Phase 3 + 4.1 (Konsumenten-Cut + Full Suite) | 2026-04-27 | M²/Router auf unified `RuntimeInstance` (3.1+3.2 + 3.3+3.4). UI-Suite obsolet (keine .py-Files). Spec-Generator zu BL-050 delegiert (Concept v0.3, Charter v0.7.6). `test_e2e.py` rewritten (Phase 4.1.1) mit einschichtigem Mock-Pattern. Full-Suite 1116 Tests grün. |
 
 ### Blockers
 
 | Blocker | Blocks | Resolution |
 |---------|--------|------------|
-| (none) | — | — |
+| **UI-Drift 4.3.A + 4.3.B** | Phase 5 (Merge) | Repariere `governance-panel.js`/`access-client.js` (Header) und `m2-client.js` (Param), dann Smoke-Re-Run Punkte 3 + 5 |
 
 ### Backlog
 

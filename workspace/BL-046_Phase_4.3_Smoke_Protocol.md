@@ -2,10 +2,12 @@
 
 **Document type:** Audit artifact + execution protocol
 **Phase:** BL-046 Slice 2 Compact Phase 4.3
-**Status:** Pending execution
+**Status:** Executed 2026-04-28 — Verdict: **FAIL** (UI-Schicht-Drift)
 **Branch:** `feature/bl-046`
 **Concept reference:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.3 §6
 **Smoke baseline:** Full-Suite 1114 Tests grün (Phase 4.4 verifiziert 2026-04-27)
+**Operator:** Mirko Kubin
+**Co-Diagnose:** Claude (chat session)
 
 ---
 
@@ -46,19 +48,19 @@ Wenn beides grün ist, Smoke starten.
 
 | # | Bereich | Status | Datum |
 |---|---|---|---|
-| 1 | Workbench Start | ⏳ pending | — |
-| 2 | Caddy Health | ⏳ pending | — |
-| 3 | UI Profil-Liste | ⏳ pending | — |
-| 4 | S2 `/api/profiles` GET | ⏳ pending | — |
-| 5 | S2 Chat-Request über M² | ⏳ pending | — |
-| 6 | S5/Worker-Request über M² | ⏳ pending | — |
-| 7 | MCP `gepetto-access` | ⏳ pending | — |
-| 8 | Registry CLI | ⏳ pending | — |
+| 1 | Workbench Start | ✅ PASS | 2026-04-28 |
+| 2 | Caddy Health | ✅ PASS | 2026-04-28 |
+| 3 | UI Profil-Liste | ⚠️ PARTIAL | 2026-04-28 |
+| 4 | S2 `/api/profiles` GET | ✅ PASS | 2026-04-28 |
+| 5 | S2 Chat-Request über M² | ❌ FAIL (UI-Drift) | 2026-04-28 |
+| 6 | S5/Worker-Request über M² | ✅ PASS (curl) | 2026-04-28 |
+| 7 | MCP `gepetto-access` | ✅ PASS (nach Konfig-Fix) | 2026-04-28 |
+| 8 | Registry CLI | ✅ PASS | 2026-04-28 |
 | 9 | Spec-Generator | ⏭ skipped (BL-050) | — |
-| 10 | M² Governance-Bundle | ⏳ pending | — |
-| 11 | Spark-Profile-Start | ⏸ optional | — |
+| 10 | M² Governance-Bundle | ⚠️ PASS-by-Inference | 2026-04-28 |
+| 11 | Spark-Profile-Start | ✅ PASS | 2026-04-28 |
 
-**Status-Legende:** ⏳ pending · ⏭ skipped (concept-conform) · ⏸ optional · ✅ PASS · ❌ FAIL
+**Status-Legende:** ⏳ pending · ⏭ skipped (concept-conform) · ⏸ optional · ✅ PASS · ⚠️ PARTIAL/PASS-by-Inference · ❌ FAIL
 
 ---
 
@@ -102,9 +104,9 @@ Wenn einer der Services nicht hochkommt:
 4. Wenn Spark-Discovery: Spark-Agent oder Network-Konfig prüfen.
 
 ### Ergebnis
-- **Status:** _(eintragen: PASS / FAIL)_
-- **Datum:** _(eintragen)_
-- **Notiz:** _(falls FAIL: was war das Symptom)_
+- **Status:** ✅ PASS
+- **Datum:** 2026-04-28
+- **Notiz:** Health-Curl-Calls: S1 (8100) ✅ healthy, S2 (8000) `unhealthy` mit beiden Ollama-Backends false (erwartetes Default-Verhalten — Ollama wird auf Spark per UI gestartet, Windows-Ollama nicht implementiert), S5 (8300) ✅ healthy mit 5 profiles loaded, M² (8200) ✅ healthy mit worker_eligible_count=5, Caddy→S1 (8080/access) ✅. **Befund S2-Health-Endpoint-Design:** S2 meldet `unhealthy` bei fehlendem Ollama auch wenn vLLM/TRT verfügbar sind. Health-Endpoint sollte `unhealthy` nur reflektieren wenn keine Backends erreichbar — separate Backlog-Notiz.
 
 ---
 
@@ -130,9 +132,9 @@ Alle drei Calls liefern 200 OK.
 - 404: Caddyfile-Routing falsch → BL-046-Drift in Caddyfile, separat fixen.
 
 ### Ergebnis
-- **Status:** _(eintragen)_
-- **Datum:** _(eintragen)_
-- **Notiz:** _(eintragen)_
+- **Status:** ✅ PASS
+- **Datum:** 2026-04-28
+- **Notiz:** Alle drei Routing-Calls 200 OK. `/access/health` → S1 healthy, `/router/api/health` → S2 unhealthy (gleicher Ollama-Default wie Smoke 1, **Routing selbst funktioniert**), `/m2/health` → M² healthy. Caddy-Routing ist sauber.
 
 ---
 
@@ -166,9 +168,9 @@ Browser auf `http://127.0.0.1:8080/` öffnen.
 - Falsche Namen: DTO-Layer in M² `_build_profiles_from_registry` driftet — separater Fix.
 
 ### Ergebnis
-- **Status:** _(eintragen)_
-- **Datum:** _(eintragen)_
-- **Notiz:** _(eintragen)_
+- **Status:** ⚠️ PARTIAL
+- **Datum:** 2026-04-28
+- **Notiz:** **Profile-Liste lädt korrekt** mit ≥16 Heavy-Profilen, Display-Namen sind aussagekräftig (z.B. "Qwen3-14B-NVFP4 Worker" statt generischer ID), Worker-Start aus UI funktioniert. **Aber:** GovernanceTab scheitert mit drei 403-Errors: `/access/ops/pending?limit=200`, `/access/ops/sessions/requests` (mehrfach), plus UI-Status-Meldungen "Error loading active session", "Error loading client settings", "Error loading current work root". Browser-Console-Stack zeigt Caller: `governance-panel.js:308 → AccessClient.listPending → access-client.js:20`. Direkter Tracer-Call gegen S1 mit `curl -H "X-Client-Id: internal_0" http://127.0.0.1:8100/ops/pending?limit=200` → 200 OK mit leerer pending-Liste. Daraus: **S1-Authority funktioniert, MK-Governance-DB ist sauber (`internal_0=Gepetto_UI` mit `governance_authorized=True`), Drift ist in der UI-Schicht** — die UI sendet `X-Client-Id`-Header nicht oder mit altem Wert. Strikte Verifikation auf `/ops/pending` durchgeführt; weitere Governance-Endpoints zeigen identische 403-Symptome, gleicher Cause vermutet aber nicht einzeln traced. **Sekundärbefund Profile-Anzeige:** UI-Label "Active Profile" zeigt `runtime_profile_id` (`vllm-qwen14b-fp4`) statt Display-Name — UI-Wording-Drift, niedrige Priorität.
 
 ---
 
@@ -200,9 +202,9 @@ JSON-Array mit Einträgen, jeder Eintrag mit mindestens diesen Feldern:
 HTTP 500 oder leeres Array: M²-Service-Logs prüfen, vermutlich DB-Connection-Fehler oder DTO-Field-Drift.
 
 ### Ergebnis
-- **Status:** _(eintragen)_
-- **Datum:** _(eintragen)_
-- **Notiz:** _(eintragen)_
+- **Status:** ✅ PASS
+- **Datum:** 2026-04-28
+- **Notiz:** 16 Heavy-Profile zurückgegeben, JSON-Wire-Konvention `display_name` (UI-Wire) bestätigt — konsistent mit Phase 4.2 Block 4 Befund. Felder vorhanden: `runtime_profile_id`, `display_name`, `model_id`, `runtime`, `device`, `runtime_status`, `max_seq_len`, `capabilities` (Liste), `governance_status`, `context_limit`, `max_tokens`, `worker_ready`. **Keine `agent_spec`-Spalte in der Response** (Phase-5-Drop-Vorbereitung erfüllt). `Qwen3-14B-NVFP4` korrekt mit `runtime_status: "running"`. **Bonus-Befund:** `Qwen3-30B-A3B-FP4` zeigt `runtime_status: "loading"` ohne aktiven Start (Operator-bestätigt). State-Update-Pfad-Drift — separates Backlog-Item, kein Smoke-FAIL. **Ollama-Modelle fehlen in der Liste** (concept-konform: Spark-Ollama nicht gestartet, Live-Discovery liefert leere Menge).
 
 ---
 
@@ -241,9 +243,9 @@ curl -X POST http://127.0.0.1:8080/m2/execute `
 - 504: Reasoning-Modell ohne `max_tokens`-Limit (BL-019 Phi-4-reasoning-plus Issue) — anderes Modell wählen.
 
 ### Ergebnis
-- **Status:** _(eintragen)_
-- **Datum:** _(eintragen)_
-- **Notiz:** _(eintragen)_
+- **Status:** ❌ FAIL (UI-Drift)
+- **Datum:** 2026-04-28
+- **Notiz:** Chat-Request über UI scheitert mit `❌ Error: M2Client.execute: options.runtime is required`. UI sendet keinen `runtime`-Parameter im Chat-Request. Backend-Verifikation via direktem curl gegen `/m2/execute` mit Chat-Mode wurde nicht durchgeführt (Operator-Entscheidung: defensive Doku-Formulierung, Backend-Symmetrie zu Smoke 6 stark vermutet aber nicht einzeln verifiziert). **Caller:** `m2-client.js`. UI-Drift, eigene Code-Pfad-Klasse als Smoke-3-Header-Drift (Param-Ablauf statt Header-Setting).
 
 ---
 
@@ -281,9 +283,9 @@ curl -X POST http://127.0.0.1:8080/m2/execute `
 - Tool-Call schlägt fehl: S1-Access-Konfig oder MCP-Client-Drift (siehe Smoke 7).
 
 ### Ergebnis
-- **Status:** _(eintragen)_
-- **Datum:** _(eintragen)_
-- **Notiz:** _(eintragen)_
+- **Status:** ✅ PASS
+- **Datum:** 2026-04-28
+- **Notiz:** Direkter Worker-Run via curl gegen `/m2/execute` (Bypass UI wegen Smoke-5-Drift): `model_id=nvidia/Qwen3-14B-NVFP4`, `runtime=vllm`, `mode=worker`, Aufgabe "Liste den Inhalt von D:/Lab". HTTP 200, `task_id=task-2d9766c94ced`, `correlation_id=corr-ec9ec6eecef6`, `termination=final_answer`, 2 Turns, **1 Tool-Call** (`access_list` mit path="."), `total_wall_clock_ms=52826`, 2 Think-Blocks (4327 chars). Final-Answer ist strukturierte Inventur von D:\Lab. **End-to-End-Pfad bestätigt:** M² → S5 → vLLM-Worker → Tool-Call gegen S1 → korrekte Aggregation → Final Answer. Bundle wurde korrekt assembliert (Implikation aus erfolgreichem Worker-Start), MK-Governance-DB für `internal_2`-Spark-Identity funktioniert, S1-Auth für Worker-Tool-Calls funktioniert.
 
 ---
 
@@ -312,9 +314,9 @@ In der MCP-Client-Session ein einfaches Tool aufrufen, z.B.:
 - 500er: S1 Access-Logs prüfen.
 
 ### Ergebnis
-- **Status:** _(eintragen)_
-- **Datum:** _(eintragen)_
-- **Notiz:** _(eintragen)_
+- **Status:** ✅ PASS (nach Konfig-Fix in dieser Session)
+- **Datum:** 2026-04-28
+- **Notiz:** **Initialer Befund:** MCP-Server-Attach scheiterte mit `FATAL: Failed to initialize MCP adapter: Unknown or unoccupied client_id: claude_desktop`. Claude-Desktop-Konfig (`%APPDATA%\Claude\claude_desktop_config.json`) hatte `ACCESS_CLIENT_ID=claude_desktop` — diese Identität existiert nicht in der MK-Governance-DB. **Root-Cause:** klassische Slice-1-Carry-out-Drift. Vor BL-046 Slice 1 lebten Client-IDs in `clients.yaml` mit sprechender ID `claude_desktop`. Slice 1 hat das auf das Slot-Modell migriert (DB-Indirection: Slot-IDs wie `external_1` bilden auf `display_name="Claude"` ab). Die Claude-Desktop-Konfig wurde dabei nicht nachgezogen. **Fix in dieser Session:** Konfig-Wert `ACCESS_CLIENT_ID=claude_desktop` → `ACCESS_CLIENT_ID=external_1`. Konfig-Touch, kein Code-Touch. Nach Claude-Desktop-Neustart: MCP-Tools verfügbar. **Verifikations-Tool-Call:** `access_read_preview` mit `path=workspace/master.md, lines=5` → HTTP 200 mit korrektem Content (5 Zeilen, `total_lines=372`). Auto-Approve für Reads funktioniert (Charter-konform: `external_1.read_auto_approve=True`). **Carry-out:** Konfig-Drift-Befund in master.md "Known Issue" updaten, Phase-5 Charter-Update kann das als Slice-1-Closure-Item nennen.
 
 ---
 
@@ -343,9 +345,9 @@ cd D:\Lab
 - Schema-Mismatch: Migration nicht angewendet → DB-Path prüfen.
 
 ### Ergebnis
-- **Status:** _(eintragen)_
-- **Datum:** _(eintragen)_
-- **Notiz:** _(eintragen)_
+- **Status:** ✅ PASS
+- **Datum:** 2026-04-28
+- **Notiz:** `cli show vllm-qwen14b-fp4` exit 0 mit vollständigem Output: 49 Spalten in 9 Sektionen (Identity & Provider, State, Container, Capabilities, KV-cache & Context, Worker Governance, Runtime extras, Sedcard, Warmup, Provenance). `model_display_name` korrekt als "Display name" angezeigt (nicht `display_name`). Alle Bundle-relevanten Felder (Worker-Sektion: `worker_status=supported`, `default_max_tokens=4096`, `default_temperature=0.0`, `worker_context_limit=32768`) lesbar. Kein DB-Lock. **`cli list` nicht separat ausgeführt** — `cli show` deckt das CLI-Tooling-Smoke ab.
 
 ---
 
@@ -392,9 +394,9 @@ Im Bundle-Log erscheinen folgende Felder mit korrekten Werten aus `runtime_insta
 - Werte alle null: Pump 1.4 nicht angewendet auf Live-DB? `cli show` direkt prüfen.
 
 ### Ergebnis
-- **Status:** _(eintragen)_
-- **Datum:** _(eintragen)_
-- **Notiz:** _(eintragen)_
+- **Status:** ⚠️ PASS-by-Inference
+- **Datum:** 2026-04-28
+- **Notiz:** **Direkte Inspektion nicht möglich:** M² loggt nicht in eine Log-Datei (Smoke-Protokoll-Annahme `D:\Lab\Gepetto\M2\logs\m2.log` nicht zutreffend), sondern in die Service-Console. Bundle-Logs nicht explizit eingebaut. **Inferenz-Beweis:** Smoke 8 zeigt alle Bundle-Felder korrekt in DB (`worker_status=supported`, `default_max_tokens=4096`, `default_temperature=0.0`, `worker_context_limit=32768`, `model_display_name=Qwen3-14B-NVFP4`). Smoke 6 zeigt erfolgreichen end-to-end Worker-Run mit Tool-Call und sauberer Termination — wenn Bundle-Felder falsch wären, hätte der Worker entweder gar nicht starten dürfen (Authority-Check) oder mit falschen Parametern gearbeitet. Beide Smoke-Punkte zusammen sind starker Indizienbeweis für korrektes Bundle-Assembly. **Operator-Entscheidung:** PASS-by-Inference akzeptiert. **Carry-out:** Phase 5 oder dediziertes Item — entweder M²-Logging-Verbesserung (DEBUG-Level für Bundle), oder explizites Bundle-Inspektion-Tool. Niedrige Priorität.
 
 ---
 
@@ -418,9 +420,9 @@ Ein neues Heavy-Profil von Stop nach Running bringen, durch script-argv-Erzeugun
 - Endpoint ist erreichbar.
 
 ### Ergebnis
-- **Status:** _(eintragen, falls ausgeführt)_
-- **Datum:** _(eintragen)_
-- **Notiz:** _(eintragen)_
+- **Status:** ✅ PASS
+- **Datum:** 2026-04-28
+- **Notiz:** Operator hat vor Smoke-Start `Qwen3-14B-NVFP4`-Worker via UI gestartet. UI-Status zeigt korrekt "running", `/api/profiles` reflektiert `runtime_status: "running"` (Smoke 4), Worker antwortet auf Tool-Calls (Smoke 6). Vollständiger `idle → loading → running`-Übergang nicht beobachtet (nur End-Zustand), aber Profil-Start ist definitiv erfolgreich gewesen.
 
 ---
 
@@ -436,9 +438,40 @@ Ein neues Heavy-Profil von Stop nach Running bringen, durch script-argv-Erzeugun
 
 ### Gate-Auswertung
 
-- **Datum:** _(eintragen wenn alle Punkte abgearbeitet)_
-- **Verdict:** _(PASS / FAIL / PARTIAL — bei PARTIAL Liste der FAIL-Punkte)_
-- **Aktion bei FAIL:** Diagnose pro FAIL-Punkt, separater Fix-Commit pro Issue, danach Smoke-Re-Run nur der betroffenen Punkte.
+- **Datum:** 2026-04-28
+- **Verdict:** ❌ **FAIL** — UI-Schicht-Drift
+- **PASS:** 1, 2, 4, 6, 7, 8, 10, 11 (8 Pflicht-PASS + 1 Optional-PASS + 1 PASS-by-Inference)
+- **PARTIAL:** 3 (UI Profile-Liste OK, GovernanceTab FAIL)
+- **FAIL:** 5 (UI Chat-Request)
+- **SKIPPED:** 9 (concept-conform)
+
+### Begründung des FAIL-Verdicts
+
+Backend-Pflicht-Punkte sind alle PASS (1, 2, 4, 6, 7, 8, 10). M² → S5 → vLLM-Worker → S1-Tool-Call → Final-Answer funktioniert end-to-end. Registry-CLI, M²-DTO, MCP-Server-Attach (nach Konfig-Fix), Caddy-Routing alle sauber.
+
+**Aber:** Der UI-Pfad (Pflicht-Smoke-Punkte 3 und 5) zeigt zwei Live-Drifts, die das System aus Operator-Sicht **schlechter funktional** machen als vor BL-046 Slice 2 Compact:
+
+1. **Smoke-Punkt 5 — Chat-Request scheitert:** UI-Code sendet `runtime`-Parameter nicht. Fehler `M2Client.execute: options.runtime is required`. Caller: `m2-client.js`.
+
+2. **Smoke-Punkt 3 — GovernanceTab scheitert:** UI-Code sendet `X-Client-Id`-Header nicht oder mit altem Wert. Drei Endpunkte 403 (`/access/ops/pending`, `/access/ops/sessions/requests`, plus weitere Ops-Endpoints). Vier UI-Status-Meldungen "Error loading...". Caller: `governance-panel.js → access-client.js`. Strikte Verifikation auf `/ops/pending` durchgeführt; weitere Governance-Endpoints zeigen identische 403-Symptome, gleicher Cause vermutet aber nicht einzeln traced.
+
+**Operator-Position:** "Wir schließen den BL-046 nicht mit einem kaputten System. Das System muss mindestens so funktionieren wie vor dem BL-046." Phase 4.3 ist damit **nicht** durch. Phase 5 (Cleanup + Merge) kann erst starten, nachdem die UI-Drifts behoben und Smoke 3 + 5 erneut PASS sind.
+
+### Aktion bei FAIL
+
+1. **UI-Drift-Reparatur als Phase-4.3-Carry-out** in dieser oder dedizierter Session.
+2. **Sub-Items:**
+   - 4.3.A — UI-Header-Drift in `governance-panel.js` / `access-client.js` (alle `/ops/*`-Calls senden `X-Client-Id: internal_0` Header)
+   - 4.3.B — UI-Chat-Request-Drift in `m2-client.js` (`runtime`-Param wird gesendet)
+   - 4.3.C — UI-Wording-Drift "Active Profile" zeigt Display-Name statt `runtime_profile_id` (niedrige Priorität, optional)
+3. **Re-Run:** Nach jedem Fix-Commit Smoke-Punkte 3 + 5 erneut.
+4. **Phase-4.3-PASS-Bedingung:** Smoke 3 ✅ PASS und Smoke 5 ✅ PASS (Sub-Item 4.3.C kann offen bleiben).
+
+### Bonus-Befunde (kein Smoke-FAIL, separate Backlog-Items)
+
+- **State-Update-Drift:** `Qwen3-30B-A3B-FP4` zeigt `runtime_status: "loading"` in DB ohne aktiven Start. Status-Update-Pfad reflektiert Stop nicht. Eigenes Backlog-Item.
+- **S2-Health-Endpoint-Design:** `/api/health` meldet `unhealthy` bei fehlendem Ollama auch wenn vLLM/TRT verfügbar sind. Health-Endpoint-Logik überdenken. Eigenes Backlog-Item.
+- **MCP-Konfig-Drift (Slice-1-Carry-out):** behoben in dieser Session. Konfig-Change `claude_desktop` → `external_1`. Charter-konform. Doku-Update in master.md "Known Issue" und Phase-5 Charter-Closure-Item.
 
 ---
 
@@ -463,6 +496,14 @@ Wenn alle Pflicht-Punkte PASS:
 3. **Phase 5 starten** — Cleanup + Migrationen 008/009 + `git rm worker_governance.yaml` + Doc-Updates + Charter v0.8.0 + BacklogMaster + Merge + Tag v1.53.0.
 
 Empfohlen: **Phase 5 in dedizierter Chat-Session** mit Phase-5-Handoff-Dokument als Opener.
+
+---
+
+## Aktueller Stand (2026-04-28)
+
+Smoke wurde durchgeführt, Verdict ist **FAIL** (UI-Schicht-Drift). Phase 4.3 ist nicht durch. Drei Carry-out-Items (4.3.A, 4.3.B, 4.3.C) sind in der Gate-Auswertung definiert. Phase 5 ist blockiert bis Smoke 3 + 5 PASS.
+
+Nächster Schritt: UI-Drift-Reparatur (4.3.A + 4.3.B), dann Smoke-Re-Run der betroffenen Punkte.
 
 ---
 

@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.3 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — **Phase 4.4 abgeschlossen.** sync_ollama_instances retired (Option A): Stub aus `store.py` entfernt, 2 Stub-Tests aus `test_store.py` entfernt, 1 Doku-Kommentar aus `test_ap10_m2_routing.py` entfernt. Verifikations-Sweep zeigte: kein Production-Caller mehr (Phase-3.1+3.2-Befund bestätigt). Ollama-Modelle werden ausschließlich live über Agent-Shortcut `/runtime/ollama/models` discovert. **Nächster Schritt:** Phase 4.3 — Live-Smoke (10 Punkte, 1 skipped).
+**Last update:** 2026-04-28 — **Phase 4.3 Live-Smoke ausgeführt, Verdict: FAIL** (UI-Schicht-Drift). Backend-Pflicht-Punkte 1, 2, 4, 6, 7, 8, 10 alle PASS — M² → S5 → vLLM-Worker → Tool-Call gegen S1 → Final-Answer funktioniert end-to-end (curl-Verifikation). UI-Pflicht-Punkte 3 (PARTIAL) und 5 (FAIL) zeigen zwei klar isolierte UI-Drifts: (a) `governance-panel.js`/`access-client.js` sendet `X-Client-Id`-Header nicht oder falsch → drei `/access/ops/*`-Endpoints liefern 403; (b) `m2-client.js` sendet `runtime`-Param nicht im Chat-Request. Smoke 7 (MCP) erforderte Konfig-Fix (`ACCESS_CLIENT_ID=claude_desktop` → `external_1`, Slice-1-Carry-out) — nach Fix PASS. **Phase 5 (Merge) blockiert bis Smoke 3 + 5 PASS.** Nächster Schritt: UI-Drift-Reparatur als Phase-4.3-Carry-out (Sub-Items 4.3.A + 4.3.B), dann Re-Run der betroffenen Smoke-Punkte.
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 4.4 done — Phase 4.3 next (Live-Smoke, last gate before Phase 5)** |
+| Current phase | **Phase 4.3 FAIL — UI-Drift-Reparatur (4.3.A + 4.3.B) carry-out, dann Re-Run** |
 | Last commit | (Phase 4.4 commit pending: chore(registry): retire sync_ollama_instances) |
 | Branch tip | local ahead of origin/feature/bl-046 |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
 | DB schema version | v4 (live) |
-| Test baseline | **1116 Tests grün** (Full Suite: config + EC + M² + persistence). |
+| Test baseline | **1114 Tests grün** (Full Suite: config + EC + M² + persistence). Smoke bestätigt: Tests grün != Live-System grün (UI-Schicht außerhalb Pytest-Coverage). |
 
 ---
 
@@ -56,7 +56,11 @@
 | 4.1.1 | test_e2e.py rewrite (Carry-out aus 3.1+3.2) | ✅ | 2026-04-27 | (4.1.1 commit) |
 | 4.1 | Full pytest grün (1116 tests) | ✅ | 2026-04-27 | (4.1 verified) |
 | 4.2 | BL-047 Substitutionen + alte Identifier-Sweep (Block 1+2 done; Block 3 delegated to BL-047; Block 4 deferred to post-Smoke) | ✅ | 2026-04-27 | 9182335 |
-| 4.3 | Live-Smoke (10 Punkte, 1 skipped) | ⏳ NEXT | — | — |
+| 4.3 | Live-Smoke (10 Punkte, 1 skipped) | ❌ FAIL (UI-Drift) | 2026-04-28 | (siehe Smoke-Protokoll) |
+| 4.3.A | UI-Header-Drift fix (governance-panel/access-client) | ⏳ NEXT | — | — |
+| 4.3.B | UI-Chat-Request-Drift fix (m2-client) | ⏳ NEXT | — | — |
+| 4.3.C | UI-Wording "Active Profile"-Label (optional) | ⏸ deferred | — | — |
+| 4.3.RR | Smoke-Re-Run von Punkten 3 + 5 | ⏸ pending | — | — |
 | 4.4 | sync_ollama_instances Entscheidung (Option A: Retire) | ✅ | 2026-04-27 | (Phase 4.4 commit) |
 | **5** | Cleanup + Docs + Merge | ⏸ pending | — | — |
 | 5.1 | Migration 008 (drop agent_spec, client_id NOT NULL) | ⏸ | — | — |
@@ -89,9 +93,9 @@
 - [x] `pytest Gepetto/M2 Gepetto/EC/router Gepetto/EC/registry/tests Gepetto/EC/registry/data_pumps/tests` → 532 grün (UI-Suite obsolet, keine .py-Files)
 
 ### Phase 4 Gate (vor Phase 5 — Merge-Gate)
-- [x] Full Suite grün (1116 tests; 2026-04-27)
+- [x] Full Suite grün (1114 tests; 2026-04-27)
 - [x] BL-047 Substitutionen + alte Identifier-Sweep verifiziert (Phase 4.2: Block 1+2 in-branch done; Block 3 delegated to BL-047 via Spark-TRT-Spec-Trigger; Block 4 zero-drift, UI-Wire deferred)
-- [ ] Smoke-Punkte 1–8, 10 PASS (9 skipped, 11 optional)
+- [ ] **Smoke-Punkte 1–10 PASS (Smoke ausgeführt 2026-04-28: Backend PASS, UI Smoke 3+5 FAIL — carry-out 4.3.A/4.3.B blockiert Phase 5)**
 - [x] sync_ollama_instances Entscheidung dokumentiert (Phase 4.4: Option A Retire)
 
 ---
@@ -441,7 +445,8 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-27 | Phase 4.2 | Vor jedem Sweep-Edit Klassifikation: "Ist das Drift oder legitim?" 13 `display_name`-Treffer hatten 12 legitime Quellen (MK-Clients, CLI argparse, Router-DTO) und 1 Drift-Cluster. Ohne Klassifikation wären 12 falsche Edits passiert. Schritt-Reihenfolge: Sweep → Klassifikation → Edit — nicht Sweep → Edit. |
 | 2026-04-27 | Phase 4.2 | Field-Sweep ohne Triggering-Quelle ist Artefakt-only-Arbeit. BL-047 (FP4 → NVFP4) durfte nicht als Python/MD-Sweep gestartet werden, weil die Spark-TRT-Spec-YAMLs die Quelle der Identifier sind. Wenn die Quelle unmigriert bleibt, driftet jedes nachgelagerte Artefakt zurück. Lehre: Vor Identifier-Sweeps die **Source-of-Truth-Kette** bis zur Wurzel verfolgen — wenn die Wurzel woanders liegt, dort starten oder das Ganze als separates WP delegieren. |
 | 2026-04-27 | Phase 4.2 | Wire-Inkonsistenz zwischen Bundle-Wire und UI-Wire ist akzeptabel, wenn jede Wire intern konsistent ist und der Verifikationspfad für eine Vereinheitlichung schwach ist. Der UI-Wire-Rename-Vorschlag scheiterte an: kein Pytest für JS, nur UI-Klick-Smoke. Lehre: "alle alten Dinge raus" ist Default-Anweisung, aber bei fehlendem Verifikationspfad gilt Konservativität — lieber post-Smoke entscheiden als blind editieren. |
-
----
+| 2026-04-28 | Phase 4.3 | **Live-Smoke deckt Drift auf, den Pytest-Coverage strukturell nicht erfassen kann.** 1114 Tests grün bedeutete "Backend statisch korrekt verdrahtet", nicht "Live-System funktional komplett". Drei UI-Schicht-Drifts wurden nur durch das laufende System sichtbar: (a) GovernanceTab-Header-Drift (`X-Client-Id` nicht oder falsch gesendet), (b) Chat-Request-Param-Drift (`runtime` fehlt), (c) MCP-Konfig-Drift (`claude_desktop` als Slot-ID). Lehre: UI-Schicht (kein Pytest) und externe Konfig-Files (Claude-Desktop-Konfig) sind Pytest-blind. Big-Bang-Migrationen, die Identifier-Schemas ändern, müssen in der Plan-Phase explizit eine **UI-Schicht-Sweep-Liste** und eine **externe-Konfig-Sweep-Liste** mitführen. |
+| 2026-04-28 | Phase 4.3 | **Diagnose-Reflex: Live-Symptom → Tracer-Call gegen Backend, nicht Code-Inspektion.** Beim 403 auf `/ops/pending` war die richtige nächste Frage "funktioniert der Endpoint mit korrektem Header?" — ein einziger curl-Call mit `-H "X-Client-Id: internal_0"` hat sofort gezeigt, dass Backend sauber ist und Drift in der UI-Schicht sitzt. Falsche Reflexe wären gewesen: S1-Authorization-Code lesen, MK-DB-Schema vermuten, Slice-1-Cleanup-Reread. Tracer-Call vor Code-Inspektion spart Token und liefert präziseren Befund. |
+| 2026-04-28 | Phase 4.3 | **Operator-Position: "Wir schließen den BL-046 nicht mit einem kaputten System."** Smoke-Verdict ist nicht nur Compliance-Check, sondern Substanz-Check. Ein FAIL bei UI-Smoke 3 + 5 bedeutet: User-Pfad ist defekt. Das ist nicht "separates Backlog-Item für später", sondern Phase-4.3-Carry-out. Phase 5 (Merge) blockiert. Lehre: Bei Smoke-Auswertung nicht das Pflicht-PASS-Kriterium aufweichen, weil es bequem wäre — das System muss mindestens auf dem Vor-Branch-Niveau funktionieren, sonst ist der Branch nicht mergebar. |
 
 **End of Tracker.**
