@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class RuntimeInstance:
     """Single source of truth for a runtime profile row.
 
@@ -51,9 +51,8 @@ class RuntimeInstance:
     last_updated: str                       # ISO timestamp
     registered_at: str                      # ISO timestamp
 
-    # --- Provider Binding (semantically required, technically nullable
-    #     until Phase 5 table-rebuild enforces NOT NULL) -----------------
-    client_id: Optional[str] = None         # FK → MK clients.client_id (cross-DB, validated in tooling)
+    # --- Provider Binding (NOT NULL since Phase 5 / Migration 005) ---
+    client_id: str                          # FK → MK clients.client_id (cross-DB, validated in tooling). Required field.
 
     # --- Container ----------------------------------------------------
     container_image: Optional[str] = None

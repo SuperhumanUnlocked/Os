@@ -25,7 +25,7 @@ Categories:
   3. Status transitions & Exclusive Slot
   4. Endpoint invariant
   5. get_running_heavy_instance
-  6. FK integrity (until Phase 5.2 drop)
+  6. model_id string-identifier behaviour
   7. Edge cases
   8. Concurrency & WAL
   9. Data model properties (RuntimeInstance)
@@ -114,9 +114,15 @@ def _make_instance(
     device="spark",
     ts="2026-03-22T10:00:00+00:00",
     endpoint="http://127.0.0.1:8001",
+    client_id="internal_2",
     **kw,
 ) -> RuntimeInstance:
-    """Build a RuntimeInstance with reasonable defaults."""
+    """Build a RuntimeInstance with reasonable defaults.
+
+    `client_id` defaults to `internal_2` (Spark slot) since Migration 005
+    enforces NOT NULL on the column. Tests that need a different slot
+    pass it explicitly.
+    """
     return RuntimeInstance(
         runtime_profile_id=runtime_profile_id,
         model_id=model_id,
@@ -125,6 +131,7 @@ def _make_instance(
         last_updated=ts,
         registered_at=ts,
         endpoint=endpoint,
+        client_id=client_id,
         **kw,
     )
 
@@ -246,12 +253,6 @@ class TestInstanceAdd:
         store.add_instance(_make_instance(ts=ts))
         with pytest.raises(sqlite3.IntegrityError):
             store.add_instance(_make_instance(ts=ts))
-
-    def test_add_invalid_fk_raises(self, store, ts):
-        """FK to models is still enforced until Phase 5.2."""
-        inst = _make_instance(model_id="does/not-exist", ts=ts)
-        with pytest.raises(sqlite3.IntegrityError):
-            store.add_instance(inst)
 
     def test_add_multiple_instances_same_model(self, store, ts):
         store.add_instance(_make_instance(runtime_profile_id="vllm-q32", ts=ts))
@@ -755,17 +756,18 @@ class TestRunningHeavyQuery:
 
 
 # =====================================================================
-# 6. FK Integrity (until Phase 5.2 drop)
+# 6. model_id string-identifier behaviour
 # =====================================================================
 
-class TestFKIntegrity:
+class TestModelIdFormats:
+    """model_id accepts arbitrary string identifiers.
 
-    def test_fk_enforced_on_add(self, store, ts):
-        with pytest.raises(sqlite3.IntegrityError):
-            store.add_instance(_make_instance(model_id="no/model", ts=ts))
+    Migration 005 removed the FK to `models`; model_id is now a denormalized
+    string handle. These tests verify that common identifier formats
+    (slashes, colons, dots) round-trip correctly through the column.
+    """
 
     def test_model_id_with_slashes(self, store, ts):
-        _seed_models(store, "nvidia/deep/model")
         store.add_instance(_make_instance(
             runtime_profile_id="deep-test",
             model_id="nvidia/deep/model",
@@ -803,6 +805,7 @@ class TestEdgeCases:
             device="spark",
             last_updated=ts,
             registered_at=ts,
+            client_id="internal_2",
         )
         store.add_instance(inst)
         got = store.get_instance("test-default")

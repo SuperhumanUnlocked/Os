@@ -113,8 +113,12 @@ def _add_instance(store, pid, model_id, runtime="vllm", **kw):
     `model_display_name` defaults to `model_id` when not given — keeps tests
     that rely on the ProfileConfig.display field happy without forcing every
     call site to supply it.
+
+    `client_id` defaults to `internal_2` (Spark slot) since Migration 005
+    enforces NOT NULL on the column.
     """
     kw.setdefault("model_display_name", model_id)
+    kw.setdefault("client_id", "internal_2")
     store.add_instance(RuntimeInstance(
         runtime_profile_id=pid,
         model_id=model_id,

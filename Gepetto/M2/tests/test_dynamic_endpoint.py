@@ -80,6 +80,12 @@ def store(tmp_path):
 
 
 def _add_instance(store, pid, model_id, runtime="vllm", endpoint="http://127.0.0.1:8001", **kw):
+    """Insert a RuntimeInstance row with sensible test defaults.
+
+    `client_id` defaults to `internal_2` (Spark slot) since Migration 005
+    enforces NOT NULL on the column.
+    """
+    kw.setdefault("client_id", "internal_2")
     store.add_instance(RuntimeInstance(
         runtime_profile_id=pid,
         model_id=model_id,

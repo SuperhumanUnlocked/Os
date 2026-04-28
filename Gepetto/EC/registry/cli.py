@@ -407,6 +407,7 @@ def _minimal_instance() -> RuntimeInstance:
         device="spark",
         last_updated="",
         registered_at="",
+        client_id="_probe",
     )
 
 
@@ -445,8 +446,8 @@ def build_parser() -> argparse.ArgumentParser:
     ai_p.add_argument("runtime", help="Runtime: vllm | tensorrt | ollama | sglang")
     ai_p.add_argument("--device", default="spark", help="Device (default: spark)")
     # Provider
-    ai_p.add_argument("--client-id", dest="client_id",
-                      help="Client slot ID (e.g. internal_2 for Spark)")
+    ai_p.add_argument("--client-id", dest="client_id", required=True,
+                      help="Client slot ID (e.g. internal_2 for Spark) -- REQUIRED")
     # Container
     ai_p.add_argument("--image", help="Container image")
     ai_p.add_argument("--container-name", dest="container_name", help="Container name")

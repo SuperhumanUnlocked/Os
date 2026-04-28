@@ -62,8 +62,13 @@ def _ri(
     default_max_tokens: int | None = None,
     worker_context_limit: int | None = None,
     context_ui_max: int | None = 32768,
+    client_id: str = "internal_2",
 ) -> RuntimeInstance:
-    """Helper to build RuntimeInstance for tests."""
+    """Helper to build RuntimeInstance for tests.
+
+    `client_id` defaults to `internal_2` (Spark slot) since Migration 005
+    enforces NOT NULL on the column.
+    """
     caps = {"openai_chat": True, "tools": worker_capable, "json_mode": worker_capable}
     return RuntimeInstance(
         runtime_profile_id=runtime_profile_id,
@@ -72,6 +77,7 @@ def _ri(
         device="spark",
         last_updated="2026-03-22T00:00:00Z",
         registered_at="2026-03-22T00:00:00Z",
+        client_id=client_id,
         endpoint="http://127.0.0.1:8001" if runtime != "ollama" else None,
         max_seq_len=max_seq_len,
         capabilities=json.dumps(caps),

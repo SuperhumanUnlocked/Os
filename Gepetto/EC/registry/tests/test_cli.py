@@ -238,6 +238,7 @@ class TestAddInstance:
         rc = main([
             "--db", str(store.db_path),
             "add-instance", "vllm-test", "model/x", "vllm",
+            "--client-id", "internal_2",
         ])
         assert rc == 0
         assert store.count_instances() == 1
@@ -263,6 +264,7 @@ class TestAddInstance:
         rc = main([
             "--db", str(store.db_path),
             "add-instance", "vllm-sed", "nvidia/Qwen3-32B-FP4", "vllm",
+            "--client-id", "internal_2",
             "--display-name", "Qwen3-32B-FP4",
             "--family", "Qwen3",
             "--params", "32B",
@@ -279,6 +281,7 @@ class TestAddInstance:
         rc = main([
             "--db", str(store.db_path),
             "add-instance", "vllm-cap", "model/x", "vllm",
+            "--client-id", "internal_2",
             "--worker-capable",
             "--fc-parser", "hermes",
             "--max-seq-len", "32768",
@@ -293,6 +296,7 @@ class TestAddInstance:
         rc = main([
             "--db", str(store.db_path),
             "add-instance", "vllm-p16", "model/x", "vllm",
+            "--client-id", "internal_2",
             "--device", "proart",
         ])
         assert rc == 0
@@ -303,6 +307,7 @@ class TestAddInstance:
         rc = main([
             "--db", str(store.db_path),
             "add-instance", "vllm-prov2", "model/x", "vllm",
+            "--client-id", "internal_2",
         ])
         assert rc == 0
         inst = store.get_instance("vllm-prov2")
@@ -312,6 +317,7 @@ class TestAddInstance:
         rc = main([
             "--db", str(store.db_path),
             "add-instance", "vllm-fix", "model/x", "vllm",
+            "--client-id", "internal_2",
             "--created-via", "admin_hotfix",
             "--created-by", "mirko",
         ])
@@ -324,10 +330,12 @@ class TestAddInstance:
         main([
             "--db", str(store.db_path),
             "add-instance", "vllm-dup", "model/x", "vllm",
+            "--client-id", "internal_2",
         ])
         rc = main([
             "--db", str(store.db_path),
             "add-instance", "vllm-dup", "model/x", "vllm",
+            "--client-id", "internal_2",
         ])
         assert rc == 1
 
@@ -336,9 +344,26 @@ class TestAddInstance:
         rc = main([
             "--db", str(store.db_path),
             "add-instance", "vllm-bad", "model/x", "vllm",
+            "--client-id", "internal_2",
             "--fc-parser", "totally_invalid_parser",
         ])
         assert rc == 1
+
+    def test_add_without_client_id_fails(self, store, capsys):
+        """Negative test: --client-id is required (Migration 005, Phase 5).
+
+        argparse rejects the call with SystemExit(2) before the subcommand
+        runs, so the operator gets a usage error rather than an opaque
+        SQLite IntegrityError.
+        """
+        with pytest.raises(SystemExit) as exc_info:
+            main([
+                "--db", str(store.db_path),
+                "add-instance", "vllm-noclient", "model/x", "vllm",
+            ])
+        assert exc_info.value.code == 2
+        captured = capsys.readouterr()
+        assert "--client-id" in captured.err
 
 
 # =====================================================================

@@ -52,6 +52,7 @@ def _ri_heavy(**overrides) -> RuntimeInstance:
         device="spark",
         last_updated="2026-04-07T00:00:00Z",
         registered_at="2026-04-07T00:00:00Z",
+        client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
         max_seq_len=32768,
         capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',

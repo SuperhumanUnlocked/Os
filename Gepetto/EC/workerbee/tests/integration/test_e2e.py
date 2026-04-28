@@ -145,6 +145,7 @@ def _make_running_vllm() -> RuntimeInstance:
         device="spark",
         last_updated=TS,
         registered_at=TS,
+        client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
         max_seq_len=32768,
         capabilities=json.dumps({"openai_chat": True, "tools": True, "json_mode": True}),
