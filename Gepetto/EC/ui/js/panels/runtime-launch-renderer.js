@@ -65,7 +65,7 @@ const RuntimeLaunchRenderer = {
           <div class="runtime-card-body">
             ${profileSection}
             <div class="runtime-profile">
-              Active Profile: <span class="profile-value">${state.profile || 'n/a'}</span>
+              Active Profile: <span class="profile-value">${this.getWorkerInfo(state.profile)?.display_name || state.profile || 'n/a'}</span>
             </div>
             <div class="runtime-state-display">
               <span class="state-text"></span>
