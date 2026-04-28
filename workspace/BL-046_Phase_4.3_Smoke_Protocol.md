@@ -508,11 +508,38 @@ Empfohlen: **Phase 5 in dedizierter Chat-Session** mit Phase-5-Handoff-Dokument 
 
 ---
 
-## Aktueller Stand (2026-04-28)
+## Aktueller Stand (2026-04-28, Triangle Review Outcome)
 
-Smoke wurde durchgeführt, Verdict ist **FAIL** (UI-Schicht-Drift + Bonus-Befunde). Phase 4.3 ist nicht durch. Sechs Carry-out-Items (4.3.A bis 4.3.F) sind in der Gate-Auswertung definiert. **Operator-Entscheidung 2026-04-28:** Variante 2 — alle sechs Sub-Items in dieser Session mit fixen, keine Auslagerung in separate Backlog-Items. Phase 5 ist blockiert bis alle Sub-Items durch und Smoke 3 + 5 PASS.
+Smoke wurde durchgeführt, Verdict ist **FAIL** (UI-Schicht-Drift + Bonus-Befunde). Sechs Carry-out-Items (4.3.A bis 4.3.F) waren in der Gate-Auswertung definiert.
 
-Nächster Schritt: Sechs-Punkte-Reparatur in Reihenfolge A → B → C → D → F → E, dann Smoke-Re-Run der betroffenen Punkte.
+**Operator-Position 2026-04-28 vormittags** war Variante 2 ("alle sechs Sub-Items in dieser Session mit fixen, keine Auslagerung"). **Diese Position wurde durch Triangle Review (ChatGPT, Gemini) am Nachmittag des 2026-04-28 revidiert.** Beide Reviewer konvergierten unabhängig auf **Path α′ + γ**:
+
+- **Path α′ (BL-046 v1 Closure auf aktueller Branch):** drei UI-Quick-Fixes für 4.3.A/B/C als minimaler Stabilisierungspatch.
+- **Path γ (BL-051 als neuer Backlog-Item):** D/E/F deferred, vollständige UI Consumer Boundary Rebuild in eigenem Branch.
+
+**Strukturelle Begründung:** Inventur ergab sieben Boundary-Verletzungen in drei Gruppen — D/E/F sind nicht isolierte Smoke-Bugs, sondern Symptome eines fehlenden UI-Stable-DTO-Layers an S2 plus parallel Truth Sources im UI. ChatGPT explizit: *"D/E/F nur, wenn sie unmittelbare Smoke-Blocker sind, nicht als Architekturumbau."* Authoritative Spec für BL-051: `workspace/BL-046_Governance_Process_v1.0.md` (v1.0, APPROVED, 830 Zeilen, Target-Architecture-CONFORMANT).
+
+### Finale Sub-Item-Klassifikation
+
+| Sub-Item | Status | Pfad |
+|---|---|---|
+| 4.3.A — UI-Header-Drift | in scope | Path α′ (BL-046 v1) |
+| 4.3.B — UI-Chat-Request-Drift | in scope | Path α′ (BL-046 v1) |
+| 4.3.C — UI-Wording "Active Profile" | in scope | Path α′ (BL-046 v1) |
+| 4.3.D — S2-Health-Endpoint Ollama-optional | deferred | BL-051 (S2-DTO-Schicht-Überholung) |
+| 4.3.E — runtime_status State-Update-Pfad | deferred | BL-051 (OD-1: Per-Client als Live-Wahrheit, Per-Profile diagnostisch) |
+| 4.3.F — M²-Bundle-Logging | deferred | BL-051 (M² Observability, Telemetry-Gaps) |
+
+### Smoke-Re-Run-Kriterium für BL-046 v1 Closure (revidiert)
+
+Nur **Smoke 3 + Smoke 5** müssen PASS sein, damit BL-046 v1 schließen kann:
+
+- **Smoke 3 (UI-Status):** GovernanceTab öffnen, DevTools Network Tab — keine 403er auf `/access/ops/*`. Active Profile zeigt Display-Name.
+- **Smoke 5 (Chat-End-to-End):** Profil mit running-State auswählen, Chat-Message senden. HTTP 200 mit Modell-Antwort, kein "M2Client.execute: options.runtime is required"-Error.
+
+**Smoke 4 (S2-Health) und Smoke 10 (Bundle-Logging) sind nicht mehr v1-Pflicht** — sie wandern mit D/E/F in BL-051 und werden dort durch die DTO-Schicht-Migration im UI Consumer Boundary Rebuild adressiert.
+
+Nächster Schritt: drei UI-Quick-Fixes (Path α′ Code-Patch), dann Smoke 3 + 5 Re-Run, dann Phase 5 Cleanup, dann Merge `feature/bl-046` → `master`, Tag `v1.53.0`. Danach BL-051 in eigenem Branch starten gemäß Process Doc v1.0 §10 Sequenz.
 
 ---
 

@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.25.0  
-**Date:** 2026-04-27  
+**Version:** v0.26.0  
+**Date:** 2026-04-28  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -125,6 +125,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
 | BL-046 | Gepetto Data Architecture Rebuild | CROSS | — | REF | ARCH | XL | READY | 2026-04-20 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-27 |
+| BL-051 | Governance UI Consumer Boundary Rebuild | CROSS | UI | REF | ARCH | XL | READY | 2026-04-28 |
 
 ### Cluster F — Infrastructure, Data & Services
 
@@ -315,6 +316,49 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Key Invariants (KR-1 through KR-18):** Two physically separated stores (MK governance + EC registry). Unidirectional data flow (DB as master, scripts as derived artifacts). Tooling split (Governance Tooling vs. Registry Tooling). Public-Safe Discovery bypasses M² with curated DTOs. UI is normal EC service, not admin. Ollama is explicit special case. Persistence gate before DB changes.
 - **Validated against:** Target_Architecture.md v1.1
 - **Why READY:** Charter approved, key requirements binding, slice sequence defined. Slice 0 concept is the next deliverable.
+- **Status (2026-04-28):** v1 closure pending (Path α′). Triangle Review 2026-04-28 (ChatGPT, Gemini) on Phase 4.3 Smoke FAIL findings concluded that Slice 4 is structurally a separate UI Consumer Boundary problem, not a continuation of Slice 2 backend work. Slice 4 vacated and lifted into BL-051. Slice 5 redefined as minimal stabilization patch (3 UI Quick-Fixes for 4.3.A/B/C). 4.3.D/E/F deferred to BL-051. Charter v0.8.0 closure language: *"BL-046 closes backend DB-truth migration. UI consumer process contract identified and deferred to BL-051. Known residual debt: UI DTO boundary + runtime lifecycle ownership."*
+
+---
+
+### BL-051 — Governance UI Consumer Boundary Rebuild
+
+**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-28 | `PROTECTED`
+
+- **Governing Document:** `workspace/BL-046_Governance_Process_v1.0.md` (v1.0, APPROVED, 830 lines, Target-Architecture-validated CONFORMANT)
+- **Genesis:** Originally Charter §11 Slice 4 ("Consumer Migration + Read Directness + DTO Layer"). Triangle Review 2026-04-28 (ChatGPT, Gemini) on Phase 4.3 Live-Smoke FAIL determined that the UI Consumer Boundary requires its own end-to-end process specification with explicit ownership classification, schema migrations, and panel-by-panel migration discipline — too large to mix into BL-046 v1 closure. Lifted into a separate backlog item per reviewer consensus.
+- **Naming guidance (per ChatGPT, important):** Avoid "Re-do BL-046" or "BL-046 v2" framing. BL-046 is **not failed work** — it is a Backend Truth Migration that was correctly scoped to backend. The UI consumer gap is a **layer split discovered late**, exactly what mature architecture work looks like.
+- **Scope (per Process Doc §10 Path γ sequence):**
+  1. **DTO Layer scaffold** — Pydantic UI-stable DTOs in `Gepetto/M2/dtos/ui/` and `Gepetto/EC/router/dtos/ui/`. Define contract surface up front (DTO-first ordering forces contract design before implementation, not reverse-engineered).
+  2. **Schema migrations** — new `clients` columns (`workspace_root`, `active_runtime_profile_id`, `active_runtime_status`, `active_runtime_since`); new `runtime_instances` columns (`kv_cache_budget_ui_value`, `max_context_ui_value`, slider lower bounds).
+  3. **Backend writers** — S2 Router writes `clients.active_runtime_status` on lifecycle transitions; S1 Access uses per-client `clients.workspace_root`.
+  4. **New endpoints** — `GET /router/api/clients/{slot_id}/status` (per-client status), `PUT /router/api/profiles/{profile_id}` (KV-cache value update), workspace-root-per-client S1 endpoints.
+  5. **UI consumer migration panel-by-panel** — Runtime-Launch first (largest), then Chat, then Governance.
+  6. **Address Phase 4.3 D/E/F** in their natural homes: D = Health-endpoint cleanup (S2 DTO scope), E = `runtime_status` state-path under new client-status writer (OD-1 resolution active), F = M² bundle observability.
+  7. **S1 Access archeology** to resolve OD-2 (Sessions/Pending schema — one table or two).
+  8. **Smoke + Pytest baseline restoration**.
+  9. **Charter v0.9.0 + merge**.
+- **Three Open Decisions resolved at architecture level (Process Doc §6, ratified in BL-051 detailed design):**
+  - **OD-1 RESOLVED:** Per-Client `clients.active_runtime_status` is authoritative live truth; Per-Profile `runtime_instances.runtime_status` becomes diagnostic/historical only.
+  - **OD-4 RESOLVED:** Strict per-client profile rows (Gemini's Shared-Catalog veto rejected on factual grounds — ProArt RTX 5090 / Spark DGX GB10 are non-overlapping hardware).
+  - **OD-7 REVISED:** UI-stable DTO discipline applies at every UI-facing service (S2, M², S1), not just M². Service ownership stays correct: S2 owns Runtime Lifecycle, M² owns Inference + Policy + Cross-Service Bundles, S1 owns Access/Governance.
+- **Three Open Decisions deferred to BL-051 detailed design:**
+  - **OD-2:** Sessions/Pending schema — requires S1 code archeology before deciding.
+  - **OD-3:** External Client async result delivery (polling vs. webhook) — lower priority.
+  - **OD-6:** Status writer ownership — S2 Router as single writer, or Spark Agent direct DB-write?
+- **Three Target-Architecture GAPs to address along the way (Process Doc §8.1):**
+  - Telemetry/Epoptis boundary events — when does a boundary violation become a telemetry event?
+  - Correlation ID discipline — UI must originate or extend correlation IDs at every service call (per TA §14).
+  - Kalliope integration markers — UI display elements that may later consume relational context (per TA §2c, forward-looking).
+- **Affected Components:** `Gepetto/EC/ui/*` (S3), `Gepetto/EC/router/*` (S2), `Gepetto/M2/*`, `Gepetto/EC/file_service/*` (S1), `Gepetto/MK/governance/*` (schema), DB schema migrations.
+- **Why READY:** Process Doc v1.0 is the authoritative spec, APPROVED, Target-Architecture-CONFORMANT. Implementation order defined (DTO-first). All seven boundary violations inventoried with verdicts. Open Decisions classified (resolved vs. deferred). New columns specified. Naming clear.
+- **Estimated effort:** ~10-15 sessions. Scope is XL because it touches every UI consumer file plus schema migrations plus new endpoints at S1, S2, M² simultaneously. Triangle-Review-pflichtig per ARCH scope.
+- **Dependencies:** BL-046 fully merged (`v1.53.0`) — provides backend DB-truth that BL-051 consumes. New branch `feature/bl-051-ui-consumer-rebuild` opens AFTER BL-046 merge, not before.
+- **Risk:** Medium. Architectural completeness goal vs. session-count discipline. Mitigated by panel-by-panel migration (each panel is a checkpoint), DTO scaffold first (contract before implementation), and Smoke restoration as gating criterion before Charter v0.9.0.
+- **Not in scope:**
+  - BL-050 Profile Generator (separate item, runs after BL-046 merge but before BL-051 productive).
+  - Multi-Device productive (ProArt rollout — separate item).
+  - Streaming (BL-041 — independent transport-layer concern).
+  - MCP Adapter trust model (open question, may become own backlog item).
 
 ---
 

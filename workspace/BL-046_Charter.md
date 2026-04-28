@@ -1,10 +1,10 @@
 # Architecture Charter — Profiles, Clients, Execution
 
-**Version:** v0.7.6
-**Date:** 2026-04-27
+**Version:** v0.8.0
+**Date:** 2026-04-28
 **Scope:** Target architecture for profiles, clients, and the execution layer across devices.
 **Validated against:** `Target_Architecture.md` v1.1
-**Governance:** Charter for BL-046 (Gepetto Data Architecture Rebuild)
+**Governance:** Charter for BL-046 (Gepetto Data Architecture Rebuild). UI Consumer Boundary deferred to BL-051 — see §13.
 
 ---
 
@@ -480,11 +480,12 @@ This gate applies exclusively to system databases (KR-18). Knowledge databases f
 1. **Slice 1 — MK Governance DB + Client Migration:** New `MK/governance.db` with schema `clients` (7-slot fixed universe, `active_profile_id` for 1:1 profile binding, 4 authz flags, two-bool approval model). New `MKStore` library + `GovernanceTooling` library + governance CLI. S1 rewire and existing `/ops/clients/*` endpoint backed by `GovernanceTooling`.
 2. **Slice 2 — EC Registry Schema Consolidation:** `profiles` gets `container_image`, `port`, `cli_flags`, `start_script`, provenance fields, `worker_capable`, `fc_parser`, `context_allowed`, `quirks`. Ollama rows out. Migrate the existing scripts with `created_via = "migration"`. **Registry Tooling** as CLI library separate from Governance Tooling. **Both generators deferred to BL-050** (see KR-14 transitional clause): the script generator was never implemented, and the spec generator (`spec_generator.py`) is retired into a `NotImplementedError` stub during Slice 2 Compact Phase 2.3 — to be resurrected and unified with the script generator in BL-050. Operator manually maintains script + spec-YAML + DB row in parallel during the transitional period.
 3. **Slice 3 — (vacated, see BL-050):** Originally "Generator Infrastructure". Deferred to backlog item BL-050 to reduce Slice-2 complexity. The Slice-3 slot is intentionally left vacant; no Charter-numbered Slice 3 will exist. Slice 4 follows directly after Slice 2.
-4. **Slice 4 — Consumer Migration + Read Directness + DTO Layer:** Router + UI onto new field structure. UI discovery calls directly to EC services. **Public catalog DTOs explicitly defined and versioned.**
-5. **Slice 5 — Live DoD:** Full-stack smokes + audit verification.
+4. **Slice 4 — (vacated, see BL-051):** Originally "Consumer Migration + Read Directness + DTO Layer". Triangle Review 2026-04-28 (ChatGPT, Gemini) determined that the UI Consumer Boundary requires its own end-to-end process specification, persisted as `BL-046_Governance_Process_v1.0.md` (§13 of this Charter). Slice 4 is therefore vacated within BL-046 and lifted into a new backlog item BL-051. Slice 5 closes BL-046 v1 directly after Slice 2.
+5. **Slice 5 — BL-046 v1 Closure:** Minimal stabilization patch (Path α′ per Process Doc v1.0 §10): three UI Quick-Fixes (header identity → `internal_0`, runtime field-name reconciliation, profile display-name lookup) sufficient to bring Smoke 3 + 5 to PASS. Phase 4.3 sub-items D, E, F deferred to BL-051. Charter v0.8.0 closes BL-046 with: *"BL-046 closes backend DB-truth migration. UI consumer process contract identified and deferred to BL-051. Known residual debt: UI DTO boundary + runtime lifecycle ownership."*
 
 **Backlog carry-out:**
 - **BL-050 — Profile Generator Infrastructure (DB → Script):** Originally Charter Slice 3. Will execute after BL-046 fully merged. Trigger: profile count > ~50 OR Multi-Device productive OR drift incidents recurring. Satisfies KR-14 in full upon completion.
+- **BL-051 — Governance UI Consumer Boundary Rebuild:** Originally Charter Slice 4. Lifted into a separate backlog item per Triangle Review 2026-04-28. Authoritative spec: `BL-046_Governance_Process_v1.0.md`. Scope: introduction of UI-stable DTO layers at S2 and M², elimination of parallel profile truth sources, schema migrations for new `clients` and `runtime_instances` columns (per Process Doc §2.1, §2.2), and panel-by-panel UI consumer migration. Naming guidance: avoid "Re-do" framing — BL-046 is not failed work; this is a layer split discovered late.
 
 **Parallel breakouts:**
 - Assessment Center domain placement (separate WP)
@@ -509,4 +510,25 @@ Validated against `Target_Architecture.md` v1.1, §16 Quality Gate.
 
 ---
 
-**Evolution:** v0.1 (initial draft) → v0.2 (DB-as-master) → v0.3 (two stores, TA compliance) → v0.4 (read/write split, UI role) → v0.4.1 (tooling split, curated DTOs) → v0.5 (key requirements consolidation, language hardening) → v0.6 (English, persistence gate, trimmed process ballast) → v0.7 (slot-based client identifiers, 1:1 profile binding via `active_profile_id`, HTTP-reader clause permits same-host in-process reads) → v0.7.1 (separate `policy_role` column for zone-policy classification, orthogonal to `client_type` — minor amendment) → v0.7.2 (KR-14 transitional clause for the period until BL-050; §11 slice sequence revised: Slice 3 vacated, generator infrastructure deferred to backlog item BL-050) → v0.7.3 (KR-14 transitional clause refined: three-layer model spec/script/DB explicit; value-level overrides flow via UI → Resolver → argv without script edits; structural changes only require operator-side dual-edit during transition) → v0.7.4 (Profile.client_id provider binding added in §3.2; §3.3 client roles clarified — operator vs. LLM service provider; active_profile_id semantics flagged as subject to refinement under provider model) → v0.7.5 (Profile schema in §3.2 expanded for BL-046 Slice 2: KV-cache and Profile-start parameters use `*_max_technical`/`*_ui_max` pattern with persistent UI-driven configuration; Worker-Governance fields integrated into Profile (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`) — worker_governance.yaml retired; Model Sedcard fields denormalized into Profile row) → v0.7.6 (KR-14 transitional clause simplified: spec-generator delegated to BL-050; both shell script and spec-YAML are manually maintained during the transitional period; BL-050 unifies both outputs in a single generator pass; §3.2 and §11 Slice 2 notes updated; rationale: single-operator reality does not justify reanimating spec_generator.py twice — Phase 2.3 stub stays until BL-050 unified resurrection)
+## 13. Process Documents
+
+This Charter is the architectural constitution for BL-046. End-to-end process specifications that operationalize the Charter are persisted as separate documents and referenced here.
+
+| Document | Version | Status | Scope |
+|---|---|---|---|
+| `workspace/BL-046_Governance_Process_v1.0.md` | v1.0 | APPROVED (2026-04-28) | UI Consumer Boundary process contract. End-to-end Datenfluss DB → Service → UI with explicit ownership classification (MK Policy vs. EC Operational), seven boundary violations inventoried, eight Open Decisions resolved or deferred. Authoritative spec for BL-051. Validated against `Target_Architecture.md` v1.1 (§8 of Process Doc, CONFORMANT, no conflicts). |
+
+**Read order for new contributors to BL-051:**
+1. This Charter (Target State — architectural invariants)
+2. `Target_Architecture.md` v1.1 (system constitution above the Charter)
+3. `BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary process contract)
+4. BL-051 Concept Document (when authored, will reference all three above)
+
+**Open Process Document gaps (deferred per Process Doc §8.1):**
+- Telemetry/Epoptis boundary events — BL-051 or Epoptis concept
+- Correlation ID discipline at UI boundary — BL-051, per TA §14
+- Kalliope integration markers in UI rendering paths — BL-051, forward-looking per TA §2c
+
+---
+
+**Evolution:** v0.1 (initial draft) → v0.2 (DB-as-master) → v0.3 (two stores, TA compliance) → v0.4 (read/write split, UI role) → v0.4.1 (tooling split, curated DTOs) → v0.5 (key requirements consolidation, language hardening) → v0.6 (English, persistence gate, trimmed process ballast) → v0.7 (slot-based client identifiers, 1:1 profile binding via `active_profile_id`, HTTP-reader clause permits same-host in-process reads) → v0.7.1 (separate `policy_role` column for zone-policy classification, orthogonal to `client_type` — minor amendment) → v0.7.2 (KR-14 transitional clause for the period until BL-050; §11 slice sequence revised: Slice 3 vacated, generator infrastructure deferred to backlog item BL-050) → v0.7.3 (KR-14 transitional clause refined: three-layer model spec/script/DB explicit; value-level overrides flow via UI → Resolver → argv without script edits; structural changes only require operator-side dual-edit during transition) → v0.7.4 (Profile.client_id provider binding added in §3.2; §3.3 client roles clarified — operator vs. LLM service provider; active_profile_id semantics flagged as subject to refinement under provider model) → v0.7.5 (Profile schema in §3.2 expanded for BL-046 Slice 2: KV-cache and Profile-start parameters use `*_max_technical`/`*_ui_max` pattern with persistent UI-driven configuration; Worker-Governance fields integrated into Profile (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`) — worker_governance.yaml retired; Model Sedcard fields denormalized into Profile row) → v0.7.6 (KR-14 transitional clause simplified: spec-generator delegated to BL-050; both shell script and spec-YAML are manually maintained during the transitional period; BL-050 unifies both outputs in a single generator pass; §3.2 and §11 Slice 2 notes updated; rationale: single-operator reality does not justify reanimating spec_generator.py twice — Phase 2.3 stub stays until BL-050 unified resurrection) → v0.8.0 (Triangle Review 2026-04-28 outcome: §11 Slice 4 vacated and lifted into BL-051; Slice 5 redefined as BL-046 v1 closure with Path α′ minimal stabilization; new §13 Process Documents links Charter to `BL-046_Governance_Process_v1.0.md` as authoritative UI Consumer Boundary spec; closure language honest about residual debt; Schema additions for new `clients` and `runtime_instances` columns referenced from Process Doc, ratified in BL-051 Concept, not in this Charter)

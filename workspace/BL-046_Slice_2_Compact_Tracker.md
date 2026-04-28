@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.3 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-28 — **Phase 4.3 Live-Smoke ausgeführt, Verdict: FAIL** (UI-Schicht-Drift + Backend-Bonus-Befunde). Backend-Pflicht-Punkte 1, 2, 4, 6, 7, 8, 10 alle PASS — M² → S5 → vLLM-Worker → Tool-Call gegen S1 → Final-Answer funktioniert end-to-end (curl-Verifikation). UI-Pflicht-Punkte 3 (PARTIAL) und 5 (FAIL) zeigen zwei klar isolierte UI-Drifts. Plus drei Bonus-Befunde (S2-Health, State-Update, M²-Bundle-Logging). **Operator-Entscheidung 2026-04-28:** Alle sechs Sub-Items werden in BL-046 mit gefixt (Variante 2, vollständige Closure) — keine Auslagerung in separate Backlog-Items. Smoke 7 (MCP) erforderte Konfig-Fix (`ACCESS_CLIENT_ID=claude_desktop` → `external_1`, Slice-1-Carry-out) — nach Fix PASS. **Phase 5 (Merge) blockiert bis alle sechs Sub-Items 4.3.A-F durch und Smoke 3 + 5 PASS.** Nächster Schritt: UI-Drift-Reparatur (4.3.A + 4.3.B) plus Backend-Erweiterungen (4.3.C, D, E, F), dann Re-Run.
+**Last update:** 2026-04-28 — **Triangle Review für UI Consumer Boundary, Path α′ + γ als gewählter Pfad.** Triangle Review (ChatGPT, Gemini) auf Phase-4.3-Smoke-Befunden ergab strukturelle Erkenntnis: die drei UI-Drifts A/B/C sind nicht isolierte Bugs, sondern Symptome einer unmigrierten UI-Konsumenten-Schicht. **Operator-Position 2026-04-28 vormittags ("alle sechs Sub-Items in BL-046") wurde durch Triangle-Review-Konsens revidiert:** A/B/C bleiben in BL-046 v1 Closure als minimaler Stabilisierungspatch (Path α′), D/E/F deferred zu **BL-051** (Governance UI Consumer Boundary Rebuild, READY/ARCH/CROSS, Cluster E). Authoritative Spec für BL-051: `workspace/BL-046_Governance_Process_v1.0.md` (v1.0, APPROVED, 830 Zeilen, Target-Architecture-CONFORMANT). Charter v0.7.6 → v0.8.0 mit §13 Process Documents. **Phase 5 (Merge) blockiert bis 4.3.A/B/C Path α′ durch und Smoke 3 + 5 PASS.** D/E/F sind **kein** Phase-5-Blocker mehr. Nächster Schritt: drei UI-Quick-Fixes (config.js header, runtime field-name, display_name lookup), dann Smoke-Re-Run, dann Phase 5 Cleanup, dann Merge `feature/bl-046` → `master`, Tag `v1.53.0`.
 
 ---
 
@@ -10,7 +10,7 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 4.3 FAIL — Sechs-Punkte-Reparatur (4.3.A bis 4.3.F), dann Re-Run** |
+| Current phase | **Path α′ — drei UI-Quick-Fixes (4.3.A/B/C), dann Smoke-Re-Run, dann Phase 5 Cleanup + Merge** |
 | Last commit | (Phase 4.4 commit pending: chore(registry): retire sync_ollama_instances) |
 | Branch tip | local ahead of origin/feature/bl-046 |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
@@ -57,12 +57,12 @@
 | 4.1 | Full pytest grün (1116 tests) | ✅ | 2026-04-27 | (4.1 verified) |
 | 4.2 | BL-047 Substitutionen + alte Identifier-Sweep (Block 1+2 done; Block 3 delegated to BL-047; Block 4 deferred to post-Smoke) | ✅ | 2026-04-27 | 9182335 |
 | 4.3 | Live-Smoke (10 Punkte, 1 skipped) | ❌ FAIL (UI-Drift + Bonus-Befunde) | 2026-04-28 | (siehe Smoke-Protokoll) |
-| 4.3.A | UI-Header-Drift fix (governance-panel/access-client) | ⏳ NEXT | — | — |
-| 4.3.B | UI-Chat-Request-Drift fix (m2-client) | ⏳ next | — | — |
-| 4.3.C | UI-Wording "Active Profile"-Label fix | ⏳ next | — | — |
-| 4.3.D | S2-Health-Endpoint Ollama-optional fix | ⏳ next | — | — |
-| 4.3.E | runtime_status State-Update-Pfad fix (Diagnose + Fix) | ⏳ next | — | — |
-| 4.3.F | M²-Bundle-Logging einbauen (DEBUG oder CLI-Tool) | ⏳ next | — | — |
+| 4.3.A | UI-Header-Drift fix (`config.js` `gepetto_ui` → `internal_0`) | ⏳ NEXT (Path α′) | — | — |
+| 4.3.B | UI-Chat-Request-Drift fix (`runtime` → `active_runtime` field-rename) | ⏳ NEXT (Path α′) | — | — |
+| 4.3.C | UI-Wording "Active Profile"-Label fix (`display_name` lookup via `unifiedProfiles` cache) | ⏳ NEXT (Path α′) | — | — |
+| 4.3.D | S2-Health-Endpoint Ollama-optional fix | ➡️ deferred to BL-051 (S2-DTO-Schicht-Überholung) | 2026-04-28 | — |
+| 4.3.E | runtime_status State-Update-Pfad fix | ➡️ deferred to BL-051 (OD-1 Per-Client als Live-Wahrheit) | 2026-04-28 | — |
+| 4.3.F | M²-Bundle-Logging einbauen | ➡️ deferred to BL-051 (M² Observability mit Telemetry-Gaps) | 2026-04-28 | — |
 | 4.3.RR | Smoke-Re-Run der Punkte 3, 4, 5, 10 + neue Verifikationen | ⏸ pending | — | — |
 | 4.4 | sync_ollama_instances Entscheidung (Option A: Retire) | ✅ | 2026-04-27 | (Phase 4.4 commit) |
 | **5** | Cleanup + Docs + Merge | ⏸ pending | — | — |
@@ -98,8 +98,21 @@
 ### Phase 4 Gate (vor Phase 5 — Merge-Gate)
 - [x] Full Suite grün (1114 tests; 2026-04-27)
 - [x] BL-047 Substitutionen + alte Identifier-Sweep verifiziert (Phase 4.2: Block 1+2 in-branch done; Block 3 delegated to BL-047 via Spark-TRT-Spec-Trigger; Block 4 zero-drift, UI-Wire deferred)
-- [ ] **Smoke-Punkte 1–10 PASS (Smoke ausgeführt 2026-04-28: Backend PASS, UI Smoke 3+5 FAIL — Sechs-Punkte-Reparatur 4.3.A bis 4.3.F blockiert Phase 5)**
+- [ ] **Smoke-Punkte 1–10 PASS (Smoke ausgeführt 2026-04-28: Backend PASS, UI Smoke 3+5 FAIL — Path α′ drei UI-Quick-Fixes (4.3.A/B/C) blockieren Phase 5; 4.3.D/E/F deferred zu BL-051, kein Phase-5-Blocker mehr)**
 - [x] sync_ollama_instances Entscheidung dokumentiert (Phase 4.4: Option A Retire)
+
+---
+
+**2026-04-28 / Triangle Review Outcome — Path α′ + γ, BL-051 created**
+Triangle Review (ChatGPT, Gemini) auf Phase-4.3-Smoke-Befunden konvergierte unabhängig auf **Path α′ + γ**: aktuelle Branch wird mit minimalem Stabilisierungspatch (drei UI-Quick-Fixes für 4.3.A/B/C) geschlossen, D/E/F werden in neuen Backlog-Item BL-051 (Governance UI Consumer Boundary Rebuild) gehoben. **Strukturelle Lehre:** D/E/F sind nicht isolierte Smoke-Bugs, sondern Symptome eines fehlenden UI-Stable-DTO-Layers an S2 plus parallel Truth Sources im UI. ChatGPT explizit: "D/E/F nur, wenn sie unmittelbare Smoke-Blocker sind, nicht als Architekturumbau." Mirko-Position vormittags ("alle sechs in BL-046, vollständige Closure") wurde durch Reviewer-Konsens revidiert.
+
+**Persistierte Artefakte:**
+- `workspace/BL-046_Governance_Process_v1.0.md` (v1.0, APPROVED, 830 Zeilen, authoritative Spec für BL-051)
+- `workspace/BL-046_Charter.md` v0.7.6 → v0.8.0 (§11 Slice 4 vacated to BL-051, Slice 5 = v1 Closure mit Path α′; neuer §13 Process Documents)
+- `workspace/BacklogMaster.md` v0.25.0 → v0.26.0 (BL-051 als READY/ARCH/CROSS in Cluster E)
+- `workspace/master.md` v1.55.0 → v1.56.0 (§6 Path α′ + D/E/F deferred)
+
+**Phase-4.3-Lehre (strukturelle Coverage-Lücke):** Tests grün != Live-System grün. UI-Schicht und externe Konfig-Files sind Pytest-blind — BL-051 Concept adressiert UI-Test-Setup als Open-Item.
 
 ---
 
