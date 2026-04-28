@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.53.0
+**Version:** v1.54.0
 **Date:** 2026-04-27
 **Maintainer:** Mirko Kubin
 
@@ -340,25 +340,25 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** **BL-046 Slice 2 Compact Phase 2 abgeschlossen** 2026-04-27 (Code final). `models.py` + `store.py` auf unified `RuntimeInstance` (49 Felder, 5 Properties). `tooling.py` neu mit `RegistryTooling`-Facade + Pydantic-Validation. `cli.py` neu mit 7 Subcommands. `admin.py` als Compat-Stub. `spec_generator.py` deferred to Phase 3.7. `migrate.py` + `test_migrate.py` rausgelöscht. **Phase-2-Gate verifiziert: 213 Tests grün (141 registry + 72 pumps), `cli list` produziert Output (22 Profile).** Branch `feature/bl-046` ist auf `origin` gepusht (5 Commits seit `bl046-slice2-pre-bigbang`).
+**Last Completed:** **BL-046 Slice 2 Compact Phase 4.4 abgeschlossen** 2026-04-27. `sync_ollama_instances` retired (Option A): Stub aus `store.py` entfernt, 2 Stub-Tests aus `test_store.py` entfernt, 1 Doku-Kommentar aus `test_ap10_m2_routing.py` entfernt. Verifikations-Sweep bestätigt: kein Production-Caller mehr. Ollama-Modelle leben ausschließlich live über Agent-Shortcut `/runtime/ollama/models`. Charter §8 (Ollama Special Rules) zu 100% live realisiert. **Test-Baseline 1114 Tests grün** (1116 minus 2 retired Stub-Tests). Phase-4-Gate-Items 4.1, 4.2, 4.4 geändert auf ✅.
 
-**Next:** BL-046 Slice 2 Compact **Phase 3 — Konsumenten-Cut**. M² Resolver + Governance Bundle, Router auf `list_instances`, UI Discovery DTOs, Spec-Generator-Refactor (3.7 mit Concept-Update zu `overridables`/`exec_template`/`expansion`/`metadata`). Benötigt eigene Bestandsaufnahme der heutigen Konsumenten in `Gepetto/M2/`, `Gepetto/EC/router/`, `Gepetto/EC/ui/`. Empfohlen: neuer Chat mit Phase-3-Handoff-Dokument.
+**Next:** BL-046 Slice 2 Compact **Phase 4.3 — Live-Smoke** als letztes Phase-4-Gate-Item vor Phase 5. 10 Smoke-Punkte (1 skipped: Spec-Generator-BL-050) auf laufendem System mit ProArt-Services + Spark-Agent. Operator-Sitzung. Dedizierte Chat-Session empfohlen.
 
-**Active WP:** BL-046 Slice 2 Compact. Concept: `workspace/BL-046_Slice_2_Compact_Concept.md` (v0.2, authoritative plan). Tracker: `workspace/BL-046_Slice_2_Compact_Tracker.md` (live status — **Pflicht-Read bei Chat-Wechsel**, vor Concept). Charter: `workspace/BL-046_Charter.md` (v0.7.5, wird in Phase 5 auf v0.8.0 gehoben). Branch: `feature/bl-046`.
+**Active WP:** BL-046 Slice 2 Compact. Concept: `workspace/BL-046_Slice_2_Compact_Concept.md` (v0.3, authoritative plan). Tracker: `workspace/BL-046_Slice_2_Compact_Tracker.md` (live status — **Pflicht-Read bei Chat-Wechsel**, vor Concept). Charter: `workspace/BL-046_Charter.md` (v0.7.6, wird in Phase 5.5 auf v0.8.0 gehoben). Branch: `feature/bl-046`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Registry-Tests 141 (von 265 reduziert durch Removal von Model-CRUD/JOIN/GetByModelId/SpecGenerator-Tests). Pump-Tests 72. Phase-3-Gate wird M²/Router/UI-Suiten dazu nehmen, Phase 4.1 kalibriert die Full-Suite neu.
+**Test Baseline:** **1114 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Phase-4.1-Lauf produzierte 1116 (mehr als doppelt so viele wie Phase-3-Gate-Erwartung von 545+, Differenz aus rekursiv erfassten Subdirs). Phase 4.4 reduzierte um 2 retired `TestSyncOllamaDeferral`-Tests.
 
-**Known Issue:** UI- und MCP-Zugriff (`gepetto-access`) waren beim Big-Bang-Auslöser nicht funktional. Auflösung erwartet durch Phase-3-Konsumenten-Cut, verifiziert in Smoke-Punkten 3 + 7.
+**Known Issue:** UI- und MCP-Zugriff (`gepetto-access`) waren beim Big-Bang-Auslöser nicht funktional. Auflösung wird in Phase 4.3 Smoke-Punkten 3 + 7 verifiziert.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-046 Slice 2 Compact Phase 2 (Code final) | 2026-04-27 | 5 Commits auf `feature/bl-046`. `models.py` + `store.py` auf unified `RuntimeInstance` (49 Felder); `tooling.py` neu mit Pydantic-Validation + Cross-DB-FK; `cli.py` neu mit 7 Subcommands; `admin.py` Compat-Stub; `spec_generator.py` deferred to Phase 3.7; `migrate.py` + Tests gelöscht. 213 Tests grün, CLI-Smoke OK. Phase-2-Gate verifiziert. |
-| BL-046 Slice 2 Compact Phase 1 (Backfill) | 2026-04-27 | Migration 004 (rename `display_name` → `model_display_name`) + vier Python-Pumps live: `pump_client_id` (22 rows), `pump_sedcard` (22 rows), `pump_agent_spec` (16 rows: 10 vllm + 6 trt), `pump_worker_governance` (6 worker-eligible). 72 Pump-Tests grün. Pump-Reports unter `Z_Archiv/BL-046_Slice2_Compact_backup/pump_reports/`. |
-| BL-046 Slice 2 Compact Concept | 2026-04-27 | Concept v0.2 persisted. Big-Bang plan supersedes phased Slice 2 + separate Slice 4. Old docs moved to `workspace/Finished/`. Triangle Review on v0.1 done; eight unstrittige Korrekturen + drei Operator-Entscheidungen integrated. |
+| BL-046 Slice 2 Compact Phase 4.4 (sync_ollama retire) | 2026-04-27 | Operator-Decision Option A. `sync_ollama_instances` Stub + Stub-Tests + Doku-Kommentare entfernt. 1114 Tests grün. Charter §8 Ollama-Sonderregeln zu 100% live (kein Profile-Konzept mehr, reine Service-Lifecycle). Phase-4-Gate-Item 4.4 ✅. |
+| BL-046 Slice 2 Compact Phase 4.2 (Identifier-Sweep) | 2026-04-27 | Vier-Block-Sweep: (1) retired Klassen-/Methodennamen-Doku entfernt, (2) Bundle-Wire `display_name` → `model_display_name` (4 Production + 7 Test-Files), (3) BL-047 NVFP4 delegiert an BL-047 selbst (Spark-TRT-Specs als Triggering-Migration), (4) UI-JS-Sweep zero-drift, UI-Wire-Rename verschoben auf nach Smoke. BacklogMaster v0.25.0 mit BL-047-Scope-Erweiterung. |
+| BL-046 Slice 2 Compact Phase 3 + 4.1 (Konsumenten-Cut + Full Suite) | 2026-04-27 | M²/Router auf unified `RuntimeInstance` (3.1+3.2 + 3.3+3.4). UI-Suite obsolet (keine .py-Files). Spec-Generator zu BL-050 delegiert (Concept v0.3, Charter v0.7.6). `test_e2e.py` rewritten (Phase 4.1.1) mit einschichtigem Mock-Pattern. Full-Suite 1116 Tests grün. |
 
 ### Blockers
 
@@ -368,5 +368,5 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md` (v0.23.0, 20 items, 7 clusters)
+**Document:** `workspace/BacklogMaster.md` (v0.25.0, 21 items, 7 clusters)
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested.
