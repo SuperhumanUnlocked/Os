@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.3 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-27 — **Phase 4.1 abgeschlossen.** `test_e2e.py` rewritten (Phase 4.1.1) plus Full-Suite-Lauf grün: **1116 Tests passed** über `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Phase-2.4-Carry-out (Conftest-Namespace-Kollision zwischen registry/tests + data_pumps/tests) ist nicht aufgetreten — kein `--import-mode=importlib` nötig. Nächster Schritt: **Phase 4.2 — BL-047 + alte Identifier-Sweep**.
+**Last update:** 2026-04-27 — **Phase 4.2 abgeschlossen.** Block 1 (retired Klassen-/Methodennamen-Doku) + Block 2 (Bundle-Wire `display_name` → `model_display_name`) committed (9182335). Block 3 (BL-047 NVFP4-Sweep) **delegiert** an BL-047 selbst — Spark-TRT-Specs sind die korrekte Triggering-Migration, ein reiner Python/MD-Sweep wäre Artefakt-only und würde bei nächster Spec-Re-Import-Operation zurückdriften. Block 4 (UI-JS-Sweep) befundet: eine Doku-Stelle in `m2-client.js`, kein Drift; UI-Wire `/api/profiles` bleibt absichtlich `display_name`, Bundle-Wire ist `model_display_name`. UI-Wire-Rename-Frage **verschoben auf nach Phase-4.3-Live-Smoke** wegen fehlendem JS-Verifikationspfad. **Test-Baseline 1116 Tests grün (unverändert seit Phase 4.1).** Nächster Schritt: **Phase 4.4 — sync_ollama_instances Entscheidung** dokumentieren (Default A: Retire), dann **Phase 4.3 — Live-Smoke** mit Operator.
 
 ---
 
@@ -10,8 +10,8 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 4.1 done — Phase 4.2 next (BL-047 + Identifier-Sweep)** |
-| Last commit | test(workerbee): rewrite test_e2e.py for unified RuntimeInstance (Phase 4.1.1) |
+| Current phase | **Phase 4.2 done — Phase 4.4 + 4.3 next (sync_ollama decision + Live-Smoke)** |
+| Last commit | refactor(bl-046): retire historical doc strings + rename bundle display_name -> model_display_name (Phase 4.2 part 1) |
 | Branch tip | local ahead of origin/feature/bl-046 |
 | Tag | `bl046-slice2-pre-bigbang` (pushed) |
 | DB schema version | v4 (live) |
@@ -55,9 +55,9 @@
 | **4** | Full Suite + Smoke | 🔄 in progress | 2026-04-27 | — |
 | 4.1.1 | test_e2e.py rewrite (Carry-out aus 3.1+3.2) | ✅ | 2026-04-27 | (4.1.1 commit) |
 | 4.1 | Full pytest grün (1116 tests) | ✅ | 2026-04-27 | (4.1 verified) |
-| 4.2 | BL-047 Substitutionen + alte Identifier-Sweep | ⏳ NEXT | — | — |
+| 4.2 | BL-047 Substitutionen + alte Identifier-Sweep (Block 1+2 done; Block 3 delegated to BL-047; Block 4 deferred to post-Smoke) | ✅ | 2026-04-27 | 9182335 |
 | 4.3 | Live-Smoke (10 Punkte, 1 skipped) | ⏸ | — | — |
-| 4.4 | sync_ollama_instances Entscheidung | ⏸ | — | — |
+| 4.4 | sync_ollama_instances Entscheidung | ⏳ NEXT | — | — |
 | **5** | Cleanup + Docs + Merge | ⏸ pending | — | — |
 | 5.1 | Migration 008 (drop agent_spec, client_id NOT NULL) | ⏸ | — | — |
 | 5.2 | Migration 009 (drop models) | ⏸ | — | — |
@@ -90,7 +90,7 @@
 
 ### Phase 4 Gate (vor Phase 5 — Merge-Gate)
 - [x] Full Suite grün (1116 tests; 2026-04-27)
-- [ ] BL-047 Substitutionen + alte Identifier-Sweep verifiziert
+- [x] BL-047 Substitutionen + alte Identifier-Sweep verifiziert (Phase 4.2: Block 1+2 in-branch done; Block 3 delegated to BL-047 via Spark-TRT-Spec-Trigger; Block 4 zero-drift, UI-Wire deferred)
 - [ ] Smoke-Punkte 1–8, 10 PASS (9 skipped, 11 optional)
 - [ ] sync_ollama_instances Entscheidung dokumentiert
 
@@ -193,6 +193,23 @@ Kombinierter Lauf `pytest Gepetto/config/tests Gepetto/EC Gepetto/M2 Gepetto/per
 **Phase-2.4-Carry-out aufgelöst:** Der historisch berichtete Conftest-Namespace-Konflikt zwischen `EC/registry/tests` und `EC/registry/data_pumps/tests` (181 Errors bei kombiniertem Lauf in der Phase-2.4-Diagnose) ist **nicht aufgetreten**. Kein `--import-mode=importlib` nötig. Mögliche Ursache: zwischenzeitliche conftest-/Fixture-Bereinigungen während Phase 2.4 oder Phase 3 haben das implizit gelöst.
 
 **Phase-4-Gate-Item 4.1 ✅ erfüllt.**
+
+**2026-04-27 / Phase 4.2 — Vier Blöcke abgearbeitet, kein neues Drift im Branch**
+Phase 4.2 lief in vier Blöcken durch und produzierte einen Commit (9182335) plus zwei Delegationen:
+
+**Block 1 — Retired Klassen-/Methodennamen-Doku gelöscht.** Pattern-Sweep auf `InstanceWithModel`, `list_instances_with_models`, `get_instance_with_model`, `get_instances_by_model_id`, `load_worker_governance` ergab nur Doku-Erwähnungen ("X retired", "Y is gone") in 4 Files. Auf Operator-Anweisung **alle entfernt** statt zu bewahren — keine historische Doku in lebenden Files. Files geändert: `Gepetto/EC/registry/models.py`, `Gepetto/EC/registry/store.py`, `Gepetto/EC/registry/tests/test_store.py`, `Gepetto/M2/service.py`, `Gepetto/EC/workerbee/tests/integration/test_e2e.py`.
+
+**Block 2 — Bundle-Wire `display_name` → `model_display_name`.** Sweep ergab 13 `display_name`-Treffer in EC. Klassifizierung zeigte: 12 sind legitim (MK-Clients in `clients.display_name` gemäß Charter §3.3, CLI argparse-Parameter, Router `EngineInfo`-DTO), 1 Cluster ist Drift (Bundle-Feldname war historisch `display_name`, Wert kommt aber aus `runtime_instances.model_display_name`). Bundle-Wire-Rename in 4 Production-Files: `Gepetto/M2/policy/governance_bundle.py`, `Gepetto/EC/workerbee/result_envelope.py`, `Gepetto/EC/workerbee/http_adapter.py`, `Gepetto/EC/workerbee/preflight.py`. Plus 7 Test-Files angepasst. Verifikation: Full-Suite 1116 Tests grün (unverändert).
+
+**Block 3 — BL-047 (FP4 → NVFP4) delegiert an BL-047 selbst.** Während der Vorbereitung erkannt: ein reiner Pattern-Sweep auf Python/MD-Files wäre Artefakt-only und würde beim nächsten Spec-Re-Import driften. Korrekte Triggering-Migration ist die **Spark-TRT-Spec-YAML-Edits** (`Spark/agent/specs/trt-*.yaml`). Wenn diese auf NVFP4-Handles migriert werden, ziehen alle Downstream-Identifier (Registry-Rows via re-import, Profile-IDs in Tests, Doku-Stellen) automatisch nach. BL-047 Detail Card (BacklogMaster v0.25.0) entsprechend erweitert. Block 3 ist damit kein Phase-4.2-Liefer-Item, sondern ein eigenes Backlog-WP.
+
+**Block 4 — UI-JS-Sweep: ein Doku-Kommentar, kein Drift.** Pattern-Sweep auf `Gepetto/EC/ui/**/*.js` ergab eine Stelle in `m2-client.js`: ein Doku-Kommentar in der `getProfiles()`-Beschreibung dokumentiert das `display_name`-Feld der `/api/profiles`-Response. Live-Code-Pfade in M² (`_build_profiles_from_registry`, `_build_ollama_profiles`) verwenden tatsächlich noch `display_name` als JSON-Key auf der UI-Wire. Damit ist der JS-Doku-Kommentar **korrekt**, kein Lügen, kein Edit nötig.
+
+**Befund: Zwei verschiedene Wires, zwei verschiedene Feldnamen.** Bundle-Wire (M² → S5, intern) ist `model_display_name` (nach Block 2). UI-Wire (M² → UI, extern) ist `display_name`. Beide sind innerhalb ihrer Wire konsistent, aber inkonsistent zueinander.
+
+**UI-Wire-Rename-Frage explizit verschoben.** Argument pro Rename ("alle alten Dinge raus"-Konsistenz-Prinzip) gegen Argument pro Beibehalten (UI-Wire ist eigener Vertrag, Smoke-Verifikation 4.3 erst abwarten, kein Pytest für JS bedeutet schwacher Verifikationspfad). Operator-Entscheidung: **nicht jetzt anfassen, Entscheidung nach Phase-4.3-Live-Smoke**. Smoke-Punkt 8 (Concept v0.3 §6 "UI Stage 3 zeigt model_display_name korrekt") ist selbst inkonsistent formuliert — die Smoke wird zeigen, ob das Smoke-Wording oder der Code-Stand korrigiert werden muss. Frage als Open Item in BL-047 dokumentiert.
+
+**Konsequenz für Phase-4-Gate:** Item 4.2 erfüllt. Block 1+2 in-branch done, Block 3 als BL-047-Scope-Item, Block 4 zero-drift mit verschobener UI-Wire-Frage. Phase 4.2 schließt. Nächster Schritt ist Phase 4.4 (sync_ollama-Entscheidung dokumentieren) als kurzer Operator-Decision-Commit, dann Phase 4.3 (Live-Smoke) als Pflicht-Gate vor Phase 5.
 
 ---
 
@@ -404,6 +421,12 @@ Bei Chat-Wechsel oder Kontext-Reset diese Schritte ausführen, bevor weitergearb
 | 2026-04-27 | Phase 4.1.1 | Mock-Pattern hängt vom Konsumenten-Code ab. `with RegistryStore() as s: s.foo()` braucht zweischichtiges CM-Wrapping (äußerer CM-Mock → `__enter__` returnt inneren Store-Mock mit Methoden), wie in `test_worker_discovery.py` aus 3.1+3.2 etabliert. **Aber:** `store = _get_fresh_store(); with store: store.foo()` (kein `as`-Binding) braucht **einschichtiges** Mock — ein einziges Objekt, das gleichzeitig die Store-Methoden trägt und CM ist. Bei Pattern-Übernahme aus einem anderen Test-File **erst die Konsumenten-Bindung im Production-Code prüfen**, nicht das Pattern blind kopieren. Symptom bei falschem Mock: 404 (Test wird auf einer leeren Mock-Rückgabe ausgeführt, weil die Methoden-Stubs auf den falschen Mock-Layer gelegt wurden). |
 | 2026-04-27 | Phase 4.1 | Naive Test-Count-Erwartung skaliert nicht mit dem realen Coverage-Stand. Phase-4.1-Lauf produzierte 1116 statt erwarteter ~545+ — mehr als doppelt so viele Tests wie aus 532 + reanimierte 13 abgeleitet. Differenz kommt aus den für Phase-3-Gate nicht erfassten Subdirs (`config/tests`, `EC/file_service`, `EC/caddy`, `persistence/tests`, weitere EC-Subdirs). Lehre: für Phase-Gates breite Pfad-Argumente vermerken (`Gepetto/EC` statt `Gepetto/EC/registry`), oder den Test-Count nicht aufaddieren — das Pattern "hier sollten X Tests dazukommen" ist nicht kalibriert wenn Pytest rekursiv collected. |
 | 2026-04-27 | Phase 4.1 | Phase-2.4-Conftest-Carry-out hat sich von selbst aufgelöst. Der vermutete Namespace-Konflikt zwischen `EC/registry/tests` und `EC/registry/data_pumps/tests` (181 Collection-Errors damals) trat im Phase-4.1-Lauf nicht auf. Kein `--import-mode=importlib` nötig. Lehre: Nicht jeder dokumentierte Carry-out muss aktiv adressiert werden — manche sind durch zwischenliegende Cleanups schon repariert. Beim Phase-Wechsel **erst den Lauf machen**, dann Carry-outs nur abarbeiten wenn sie wirklich noch beobachtbar sind. |
+| 2026-04-27 | Phase 4.2 | Doku-Strings über retired Symbole sind in Gepetto-Größe nicht erwünscht. "X retired", "Y is gone" gehören ins Git-Log und in BacklogMaster, nicht in Source-Files. Bei Refactor-Sweeps direkt mitlöschen, nicht als "Drift-Dokumentation" rechtfertigen. Ein-Operator-Projekte profitieren von dieser Strenge mehr als Multi-Contributor-Projekte. |
+| 2026-04-27 | Phase 4.2 | Field-Rename ist nie nur eine Stelle. Bundle-`display_name` → `model_display_name` betraf 4 Production-Files + 7 Test-Files. Cluster-Analyse via Smoke-Output (49 Failures durch eine Ursache, nicht 49 Probleme) identifiziert sie alle zuverlässig. Pattern-Edit für ein einzelnes Symptom-Cluster schlägt File-by-File-Rewrite. |
+| 2026-04-27 | Phase 4.2 | Pattern-Sweep mit Filter-Kette gewinnt Genauigkeit pro Iteration. Erst minimaler Filter (`Select-String 'PATTERN'`), dann Backup-/Z_Archiv-/pytest_cache-Filter ergänzen wenn Output zu lang wird. Nicht alle Filter vorab spekulieren — erste-Lauf-Trefferzahl bestimmt was gefiltert werden muss. |
+| 2026-04-27 | Phase 4.2 | Vor jedem Sweep-Edit Klassifikation: "Ist das Drift oder legitim?" 13 `display_name`-Treffer hatten 12 legitime Quellen (MK-Clients, CLI argparse, Router-DTO) und 1 Drift-Cluster. Ohne Klassifikation wären 12 falsche Edits passiert. Schritt-Reihenfolge: Sweep → Klassifikation → Edit — nicht Sweep → Edit. |
+| 2026-04-27 | Phase 4.2 | Field-Sweep ohne Triggering-Quelle ist Artefakt-only-Arbeit. BL-047 (FP4 → NVFP4) durfte nicht als Python/MD-Sweep gestartet werden, weil die Spark-TRT-Spec-YAMLs die Quelle der Identifier sind. Wenn die Quelle unmigriert bleibt, driftet jedes nachgelagerte Artefakt zurück. Lehre: Vor Identifier-Sweeps die **Source-of-Truth-Kette** bis zur Wurzel verfolgen — wenn die Wurzel woanders liegt, dort starten oder das Ganze als separates WP delegieren. |
+| 2026-04-27 | Phase 4.2 | Wire-Inkonsistenz zwischen Bundle-Wire und UI-Wire ist akzeptabel, wenn jede Wire intern konsistent ist und der Verifikationspfad für eine Vereinheitlichung schwach ist. Der UI-Wire-Rename-Vorschlag scheiterte an: kein Pytest für JS, nur UI-Klick-Smoke. Lehre: "alle alten Dinge raus" ist Default-Anweisung, aber bei fehlendem Verifikationspfad gilt Konservativität — lieber post-Smoke entscheiden als blind editieren. |
 
 ---
 

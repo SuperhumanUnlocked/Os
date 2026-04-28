@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.24.0  
+**Version:** v0.25.0  
 **Date:** 2026-04-27  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -329,7 +329,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### BL-047 — FP4→NVFP4 rename + promote registry test helper
 
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-23
+**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-27
 
 - **Current State:** Commits `fe51c5f` ("fix(workerbee): update S5 execution profile keys to NVFP4 handles") and `164908e` ("fix(mk,workerbee): update governance and execution profile keys to NVFP4") renamed `nvidia/Qwen3-8B-FP4` to `nvidia/Qwen3-8B-NVFP4` in the production YAML files (`execution_profiles.yaml`, `worker_governance.yaml`). Both commits missed the corresponding test fixtures and docstring/comment references, leaving ~90 stale `Qwen3-8B-FP4` occurrences across the test suite plus a handful in production docstrings/comments. Some of these stale strings caused 6 failing tests that were fixed minimally during BL-046 Slice 0 FIX-3 (commit to follow); the remaining references are internally consistent (tests build mock strings and assert them) and currently do not fail, but they refer to a model ID that no longer exists anywhere in the system.
 - **Target State:** All references to `nvidia/Qwen3-8B-FP4` and display labels like `"Qwen3-8B-FP4"` / `"Qwen3-8B-FP4 (NVFP4)"` aligned with the NVFP4 naming used in the YAMLs. Mixed-style labels (e.g., `"Qwen3-8B-FP4 (NVFP4)"`) decided per-case: either `"Qwen3-8B-NVFP4"` (canonical) or dropped.
@@ -363,7 +363,9 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   2. `Qwen3-32B-FP4` references in `test_migrate.py` — is the 32B model also renamed to NVFP4? (History check needed.)
   3. Production-code docstrings: include in this refactor (scope widening) or separate commit (clean-room isolation)?
 - **Why READY:** Concrete file list, concrete commands for find-and-replace, three documented design questions with clear resolution paths. No architectural implications. Fully LOCAL scope (no Triangle Review needed). Can be executed in a single 2-3 turn session once the three design decisions are clarified.
-- **Not urgent:** The current test suite is green at 1036 + 130 passed after FIX-3; these stale references do not cause active failures. Should be done before another contributor adds more FP4 references in new tests, but no hard deadline.
+- **Not urgent:** The current test suite is green at 1116 passed after BL-046 Slice 2 Compact Phase 4.1; these stale references do not cause active failures. Should be done before another contributor adds more FP4 references in new tests, but no hard deadline.
+- **Scope expansion (2026-04-27, BL-046 Slice 2 Compact Phase 4.2):** The proper triggering migration is the **Spark-TRT spec-YAMLs** (`Spark/agent/specs/trt-*.yaml`). When those are migrated to NVFP4 model handles, all downstream identifiers (registry rows via re-import, profile-IDs in tests, doc references) follow naturally. A standalone Pattern-Sweep on Python/MD files without the Spark migration would create artifact-only changes that drift back the next time someone re-generates from specs. **Therefore: BL-047 execution starts with Spark-spec-YAML edits, then re-imports affected runtime_instances rows, then sweeps the Python/test/doc layer.** Spark-side scope to add: `Spark/agent/specs/trt-qwen3-8b-fp4.yaml` (or however named) → NVFP4 handle, plus profile rename if file naming uses FP4. Verification: `python -m Gepetto.EC.registry.cli list` must show NVFP4 handle for the affected profile after re-import.
+- **Open question on parallel UI-Wire (added 2026-04-27, deferred to BL-046 Phase 4.3 Smoke):** The `/api/profiles` JSON DTO uses `display_name` as field key (UI-Wire), while the M²→S5 governance bundle uses `model_display_name` (Bundle-Wire) after Phase 4.2 Block 2. This is **inconsistent on the wire surface**, consistent within each wire. Decision deferred until Phase 4.3 Live-Smoke confirms UI behavior; resolution may be: (a) rename UI-Wire to `model_display_name` for full consistency, (b) keep `display_name` as UI-Wire convention. Not part of BL-047 scope unless decision goes (a).
 
 
 ### BL-048 — Normalize AccessService confirmation flow after MK governance migration
