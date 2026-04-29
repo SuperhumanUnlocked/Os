@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.58.0
+**Version:** v1.59.0
 **Date:** 2026-04-29
 **Maintainer:** Mirko Kubin
 
@@ -343,23 +343,44 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** **BL-046 Slice 2 Compact merged + tagged + Coding Invariants v1.0 persisted** 2026-04-29.
+**Last Completed:** **BL-046 Slice 2 Compact merged + tagged + Coding Invariants v1.0 persisted + Workspace-Cleanup** 2026-04-29.
 - `c456830` Merge `feature/bl-046` → `master`. Tag `v1.53.0` ("BL-046 Slice 2 Compact complete") annotated.
 - `997779f` `workspace/Coding_Invariants.md` v1.0 added; `master.md` §1 verlinkt, §2 Lifecycle um Step 2c erweitert (Coding Invariants Check zwischen Justification Gate und Concept Drafting).
+- Workspace-Cleanup 2026-04-29: alle BL-046-Files (Slice0/1/2 Trackers + Concepts, Phase 4.3/4.4 Files, Governance Process v1.0, AP-Evidenz, Handoffs) nach `workspace/Finished/` migriert. `BL-046_Charter.md` v0.8.0 bleibt aktiv im Workspace, weil Charter-Inhalte für BL-051 noch load-bearing sind.
 
-**Next:** **BL-051 Concept-Phase.** Diskussion in laufender Session: BacklogMaster review, BL-051 scope confirmation, neuer Branch `feature/bl-051-ui-consumer-rebuild` per Process Doc v1.0 §10. Workspace-Cleanup (Slice-2-Compact-Files nach `workspace/Finished/`) als Teil der BL-051-Onboarding-Diskussion — operator decision pending welche Files retired werden vs. als Referenz aktiv bleiben.
+**Strategic Sequence (post BL-046 v1, beschlossen 2026-04-29):**
+
+| # | Item | Form |
+|---|------|------|
+| 1 | BL-047 (umgewidmet) | Promote registry test helper to public module — FP4-Sweep gestrichen, nur Helper-Promotion bleibt |
+| 2 | BL-048 | Normalize AccessService confirmation flow |
+| 3 | BL-049 | Normalize /ops/* authorization to MK governance |
+| 4 | BL-051 | Governance UI Consumer Boundary Rebuild |
+| 5 | Catch-Up (TBD) | Organisch entstandene Themen aus 1–4, kein heute angelegtes Item |
+| 6 | BL-050 + BL-052 gekoppelt | Profile Generator gebaut + Phase 4.1.1 Reactivation als produktiver Erst-Use-Case |
+
+Referenz: `BacklogMaster.md` v0.27.0 §2a Strategic Sequence.
+
+**Next:** **BL-047 Concept-Phase** (Sequence-Position #1). Promotion von `apply_registry_migrations` aus `Gepetto/EC/registry/tests/_helpers.py` zu einem öffentlichen Modul innerhalb `Gepetto/EC/registry/`, 7 Import-Sites updaten. S-Size, LOCAL-Scope, READY-Maturity. Concept-Cycle inklusive Triangle Review trotz S-Größe (zwei Designfragen: Modul-Name, Scope-Disziplin gegen Test-Helper-Creep). Branch-Name: `feature/bl-047-test-helper-promote` (oder kürzer per Operator-Entscheidung).
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** Keine — Übergangsphase zwischen BL-046 Closure und BL-051 Concept-Start.
+**Active WP:** Keine — vor BL-047 Branch-Open.
 
-**Document Hierarchy (Pflicht-Read bei BL-051-Onboarding):**
+**Document Hierarchy (Pflicht-Read pro WP):**
+
+*Für BL-047 (Test-Helper-Promotion, Sequence-Position #1):*
+1. `workspace/Target_Architecture.md` (v1.1, system constitution)
+2. `workspace/Coding_Invariants.md` (v1.0, ten code-level rules — applied at Lifecycle Step 2c)
+3. BacklogMaster Detail Card BL-047 (v0.27.0)
+
+*Für BL-051-Onboarding (Sequence-Position #4, später):*
 1. `workspace/Target_Architecture.md` (v1.1, system constitution)
 2. `workspace/Coding_Invariants.md` (v1.0, ten code-level rules — applied at Lifecycle Step 2c)
 3. `workspace/BL-046_Charter.md` (v0.8.0, Architecture Charter — §13 listet Process Documents)
-4. `workspace/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec for BL-051)
-5. `workspace/BL-046_Slice_2_Compact_Tracker.md` (live status — review in BL-051-Onboarding ob noch aktuell)
-6. `workspace/BL-046_Phase_4.3_Smoke_Protocol.md` (Verdict + Befunde — review in BL-051-Onboarding ob noch aktuell)
+4. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec for BL-051)
+5. `workspace/Finished/BL-046_Slice_2_Compact_Tracker.md` (Referenz-only, post-Closure)
+6. `workspace/Finished/BL-046_Phase_4.3_Smoke_Protocol.md` (Verdict + Befunde, Referenz-only post-Closure)
 
 Branch: `master`.
 
@@ -384,9 +405,9 @@ Branch: `master`.
 
 | Blocker | Blocks | Resolution |
 |---------|--------|------------|
-| **BL-051 Concept-Start** | Productive UI work | Concept-Artefakt in neuem Branch `feature/bl-051-ui-consumer-rebuild` gemäß Process Doc v1.0 §10 Sequenz. Concept includes Coding Invariants Check (Lifecycle Step 2c) gegen `Coding_Invariants.md` v1.0. |
+| **BL-047 Branch-Open** | Productive Post-BL-046 work | Concept-Artefakt für Test-Helper-Promotion (Lifecycle Step 3). Concept includes Coding Invariants Check (Lifecycle Step 2c) gegen `Coding_Invariants.md` v1.0. Triangle Review trotz S-Größe wegen zwei Designfragen. |
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md` (v0.26.0, BL-051 als READY/ARCH/CROSS-CROSS in Cluster E — Architecture Evolution)
-**Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested.
+**Document:** `workspace/BacklogMaster.md` (v0.27.0). §2a Strategic Sequence (post BL-046 v1) ist neu und bindend. Cluster E enthält BL-046 als `DONE (v1)`, BL-050 mit Coupling-Note zu BL-052, BL-051 mit aktualisiertem Process-Doc-Pfad, BL-052 als Stub.
+**Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested or when consulting Strategic Sequence.
