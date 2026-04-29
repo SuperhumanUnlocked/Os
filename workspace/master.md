@@ -31,6 +31,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 **Target Architecture:** See `Workspace/Target_Architecture.md` (v1.1) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
 
+**Coding Invariants:** See `Workspace/Coding_Invariants.md` (v1.0) for the ten code-level rules that apply across every domain. Every concept includes a Coding Invariants Check at Lifecycle Step 2c.
+
 **Phase 4 Strategic Framework:** See `Workspace/Phase4_Strategic_Framework.md` (v0.5) for the Cognitive Architecture — Dual-Node Context Separation strategy. Covers second compute node (ProArt P16), memory/context management, and Architect/Executor protocol.
 
 **Goal:** Autonomous, self-improving, locally anchored intelligences with controlled access to external models.
@@ -49,6 +51,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | **1. Bootstrap** | New chat reads master.md (always first), then phase documents | Claude | Context established |
 | **2. Scope** | Scope discussion: What exactly are we building? What's in/out? Clarify open questions | Mirko + Claude | Scope agreement |
 | **2b. Gate** | Concept Justification Gate (see below). ≥1 concrete, evidenced YES required. | Claude | Gate result |
+| **2c. Coding Invariants Check** | Self-assess concept against `Coding_Invariants.md`. Discuss FAILs explicitly (FAIL does not auto-block; forces documented decision). | Claude drafts, Triangle reviews, Mirko accepts | Filled gate table in concept |
 | **3. IST + Concept** | Claude analyzes codebase, creates development concept as **chat artifact** (NOT to repo!). | Claude | Concept artifact v0.1 |
 | **4. Triangle Review** | Concept sent to ChatGPT + Gemini. Integrate feedback. Iterate until all satisfied. | Mirko + all AIs | Concept vN (APPROVED) |
 | **5. Persist** | Only the final approved version is written to `workspace/`. Feature branch opened. | Claude + Mirko | WP file in repo + branch |
