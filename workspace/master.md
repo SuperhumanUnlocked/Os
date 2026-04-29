@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.57.0
+**Version:** v1.58.0
 **Date:** 2026-04-29
 **Maintainer:** Mirko Kubin
 
@@ -343,28 +343,31 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** **BL-046 Slice 2 Compact Phase 5 Block 4 + 5 — Migration 006 + worker_governance.yaml retired** 2026-04-29 (Commits `07b1614`, `b064d52`). Migration 006 (`DROP TABLE models`) auf File und Live-DB angewendet (Schema v6). Vier Test-Files repariert (`_seed_models()`-Helper retired). Legacy `Gepetto/MK/policies/worker_governance.yaml` per `git rm` entfernt. Workspace-Hausputz: drei Slice-1-E1-Forensics-Scripts retired (`2e43465`); vier untracked Pytest/Log-Dumps gelöscht. Pytest-Baseline 1040 (1041 vorher minus retired Phase-Marker `test_models_table_still_exists_until_phase_5`). Live-Smoke OK: 22 Profile sichtbar, keine Fehlermeldung. Live-DB Schema v6 (Migration 005 + 006 angewendet 2026-04-29).
+**Last Completed:** **BL-046 Slice 2 Compact merged + tagged + Coding Invariants v1.0 persisted** 2026-04-29.
+- `c456830` Merge `feature/bl-046` → `master`. Tag `v1.53.0` ("BL-046 Slice 2 Compact complete") annotated.
+- `997779f` `workspace/Coding_Invariants.md` v1.0 added; `master.md` §1 verlinkt, §2 Lifecycle um Step 2c erweitert (Coding Invariants Check zwischen Justification Gate und Concept Drafting).
 
-**Next:** **Phase 5 Block 7 — Merge `feature/bl-046` → `master`, Tag `v1.53.0`.** Damit ist BL-046 Slice 2 Compact released. Nach Merge: Slice-2-Compact-Files aus `workspace/` nach `workspace/Finished/` verschieben (kleiner Cleanup-Commit auf master), dann **BL-051** in eigenem Branch starten gemäß Process Doc v1.0 §10 Sequenz.
+**Next:** **BL-051 Concept-Phase.** Diskussion in laufender Session: BacklogMaster review, BL-051 scope confirmation, neuer Branch `feature/bl-051-ui-consumer-rebuild` per Process Doc v1.0 §10. Workspace-Cleanup (Slice-2-Compact-Files nach `workspace/Finished/`) als Teil der BL-051-Onboarding-Diskussion — operator decision pending welche Files retired werden vs. als Referenz aktiv bleiben.
 
-**Backups:** Git-Tag `bl046-pre-phase5` (lokal). File-Backup in `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql). Migration-Snapshots `pre-mig005` und `pre-mig006` waren temporär angelegt und sind nach erfolgreicher Verifikation gelöscht; das `pre-phase5`-Backup deckt den vollen Phase-5-Rollback-Pfad ab.
+**Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** BL-046 Slice 2 Compact Phase 5 (Cleanup + Merge).
+**Active WP:** Keine — Übergangsphase zwischen BL-046 Closure und BL-051 Concept-Start.
 
-**Document Hierarchy (Pflicht-Read bei BL-046-Wechsel und BL-051-Onboarding):**
+**Document Hierarchy (Pflicht-Read bei BL-051-Onboarding):**
 1. `workspace/Target_Architecture.md` (v1.1, system constitution)
-2. `workspace/BL-046_Charter.md` (v0.8.0, Architecture Charter — §13 listet Process Documents)
-3. `workspace/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec for BL-051)
-4. `workspace/BL-046_Slice_2_Compact_Tracker.md` (live status)
-5. `workspace/BL-046_Phase_4.3_Smoke_Protocol.md` (Verdict + Befunde)
+2. `workspace/Coding_Invariants.md` (v1.0, ten code-level rules — applied at Lifecycle Step 2c)
+3. `workspace/BL-046_Charter.md` (v0.8.0, Architecture Charter — §13 listet Process Documents)
+4. `workspace/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec for BL-051)
+5. `workspace/BL-046_Slice_2_Compact_Tracker.md` (live status — review in BL-051-Onboarding ob noch aktuell)
+6. `workspace/BL-046_Phase_4.3_Smoke_Protocol.md` (Verdict + Befunde — review in BL-051-Onboarding ob noch aktuell)
 
-Branch: `feature/bl-046`.
+Branch: `master`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1040 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Reduktion gegenüber 1041 erklärt durch: -1 retired Phase-Marker `test_models_table_still_exists_until_phase_5` (BL-046 Slice 2 Compact Phase 5 Block 4). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert (UI-Test-Setup aus BL-051 Q3-Frage).
+**Test Baseline:** **1040 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests` (Stand `c456830`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert.
 
-**Known Issues (Status nach Phase 5 Block 4 + 5 Closure):**
+**Known Issues (Status nach BL-046 Merge):**
 - **4.3.A/B/C:** ✅ Path α′ abgeschlossen.
 - **4.3.D/E/F:** Deferred zu BL-051 (siehe Charter v0.8.0 §11, Process Doc v1.0).
 - **MCP-Konfig-Drift (behoben):** `claude_desktop` → `external_1` in `%APPDATA%\Claude\claude_desktop_config.json`. Slice-1-Closure.
@@ -373,16 +376,15 @@ Branch: `feature/bl-046`.
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-046 Phase 5 Block 5 (worker_governance.yaml retired) | 2026-04-29 | `b064d52` `git rm Gepetto/MK/policies/worker_governance.yaml`. Datei war seit Phase 3.1 logisch retired (worker-governance fields sind Spalten auf `runtime_instances`). Sweep verifizierte: keine Code-Pfade lesen die Datei mehr; alle verbleibenden Referenzen sind Doku-Kommentare die das Retirement notieren. |
-| BL-046 Phase 5 Block 4 (Migration 006) | 2026-04-29 | `07b1614` Migration 006: `DROP TABLE models`. FK auf `models` war bereits in Migration 005 entfernt (verifiziert via `PRAGMA foreign_key_list`). Vier Test-Files repariert: `test_s2_registry`, `test_cli`, `test_store`, `test_dynamic_endpoint` — `_seed_models()`-Helper retired. Phase-Marker-Test gelöscht. Pytest 1041 → 1040 grün. Live-Smoke OK. |
-| BL-046 Phase 5 Block 3 (Migration 005) | 2026-04-28 | `4e419d4` Migration 005: drop agent_spec, enforce client_id NOT NULL, remove FK on model_id. RuntimeInstance dataclass: kw_only=True, client_id required. CLI --client-id required. Test-Helper Default `internal_2`. Zwei FK-Phantom-Tests retired, ein CLI-Negativtest neu. 1041 Tests grün. |
+| Coding Invariants v1.0 + master.md hook | 2026-04-29 | `997779f` `workspace/Coding_Invariants.md` v1.0 (ten invariants, Quality-Gate-Integration, FAIL ≠ auto-block, idempotency in #8). master.md §1 verlinkt das Dokument; §2 Lifecycle um Step 2c "Coding Invariants Check" erweitert (zwischen 2b Justification Gate und 3 IST + Concept). Triangle Review iterations 1+2 synthesized (ChatGPT, Gemini, Mirko). |
+| BL-046 Slice 2 Compact merge + tag | 2026-04-29 | `c456830` Merge `feature/bl-046` → `master`. Tag `v1.53.0` annotated ("BL-046 Slice 2 Compact complete"). Phase 5 Block 7 abgeschlossen. |
+| BL-046 Phase 5 Block 5 (worker_governance.yaml retired) | 2026-04-29 | `b064d52` `git rm Gepetto/MK/policies/worker_governance.yaml`. Datei war seit Phase 3.1 logisch retired. Sweep verifizierte: keine Code-Pfade lesen die Datei mehr. |
 
 ### Blockers
 
 | Blocker | Blocks | Resolution |
 |---------|--------|------------|
-| **Phase 5 Block 4 (Migration 006: DROP TABLE models)** | BL-046 v1 Merge | Sweep `_seed_models`/FK-Tests, Tests anpassen, Migration schreiben, ein Commit |
-| **BL-051 Concept-Start** | Productive UI work after BL-046 v1 merge | Concept-Artefakt in neuem Branch `feature/bl-051-ui-consumer-rebuild` gemäß Process Doc v1.0 §10 Sequenz |
+| **BL-051 Concept-Start** | Productive UI work | Concept-Artefakt in neuem Branch `feature/bl-051-ui-consumer-rebuild` gemäß Process Doc v1.0 §10 Sequenz. Concept includes Coding Invariants Check (Lifecycle Step 2c) gegen `Coding_Invariants.md` v1.0. |
 
 ### Backlog
 
