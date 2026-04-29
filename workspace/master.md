@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.56.1
-**Date:** 2026-04-28
+**Version:** v1.57.0
+**Date:** 2026-04-29
 **Maintainer:** Mirko Kubin
 
 ---
@@ -340,13 +340,11 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** **BL-046 Slice 2 Compact Phase 5 Block 3 — Migration 005 + `client_id NOT NULL`** 2026-04-28 (Commit `4e419d4`). Path α′ (drei UI-Quick-Fixes) ist abgeschlossen, BL-051 Pre-Scope dokumentiert, Phase 5 Cleanup läuft. Block 2 (Pump-Retirement, `c9eb054`) und Block 3 (Migration 005: drop `agent_spec`, enforce `client_id NOT NULL`, FK auf `models` entfernt) committed. Pytest-Baseline 1041 passed. Live-DB ist noch auf Schema v4 — Migrations 005/006 werden beim nächsten Service-Start vom Runner auf v6 angewendet.
+**Last Completed:** **BL-046 Slice 2 Compact Phase 5 Block 4 + 5 — Migration 006 + worker_governance.yaml retired** 2026-04-29 (Commits `07b1614`, `b064d52`). Migration 006 (`DROP TABLE models`) auf File und Live-DB angewendet (Schema v6). Vier Test-Files repariert (`_seed_models()`-Helper retired). Legacy `Gepetto/MK/policies/worker_governance.yaml` per `git rm` entfernt. Workspace-Hausputz: drei Slice-1-E1-Forensics-Scripts retired (`2e43465`); vier untracked Pytest/Log-Dumps gelöscht. Pytest-Baseline 1040 (1041 vorher minus retired Phase-Marker `test_models_table_still_exists_until_phase_5`). Live-Smoke OK: 22 Profile sichtbar, keine Fehlermeldung. Live-DB Schema v6 (Migration 005 + 006 angewendet 2026-04-29).
 
-**Next:** **Phase 5 Block 4 — Migration 006 (`DROP TABLE models`).** Block-4-Sweep (`_seed_models`-Helper retiren, FK-bezogene Tests in Test-Files anpassen), Migration-File schreiben, Pytest, Commit. Danach Block 5 (`git rm worker_governance.yaml`), Block 6 (Doc-Updates: master.md final, Charter, FactSheet S0, BacklogMaster, Tracker, Smoke-Protokoll), Block 7 (Merge `feature/bl-046` → `master`, Tag `v1.53.0`). Danach **BL-051** in eigenem Branch starten gemäß Process Doc v1.0 §10 Sequenz.
+**Next:** **Phase 5 Block 7 — Merge `feature/bl-046` → `master`, Tag `v1.53.0`.** Damit ist BL-046 Slice 2 Compact released. Nach Merge: Slice-2-Compact-Files aus `workspace/` nach `workspace/Finished/` verschieben (kleiner Cleanup-Commit auf master), dann **BL-051** in eigenem Branch starten gemäß Process Doc v1.0 §10 Sequenz.
 
-**Migration-Nummerierung:** Phase 5 verwendet **005** (drop agent_spec + client_id NOT NULL, done) und **006** (drop models, next). Konzept-Dokument und Tracker referenzieren stellenweise noch alte Nummern 008/009 — ignorieren, korrekte Nummern sind 005/006. Wird in Block 6 nachgezogen.
-
-**Backups:** Git-Tag `bl046-pre-phase5` (lokal). File-Backup in `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql).
+**Backups:** Git-Tag `bl046-pre-phase5` (lokal). File-Backup in `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql). Migration-Snapshots `pre-mig005` und `pre-mig006` waren temporär angelegt und sind nach erfolgreicher Verifikation gelöscht; das `pre-phase5`-Backup deckt den vollen Phase-5-Rollback-Pfad ab.
 
 **Active WP:** BL-046 Slice 2 Compact Phase 5 (Cleanup + Merge).
 
@@ -361,9 +359,9 @@ Branch: `feature/bl-046`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1041 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Reduktion gegenüber 1114 erklärt durch: -72 retired Pump-Tests (Block 2), -2 retired FK-Phantom-Tests (Block 3), +1 neuer CLI-Negativtest. Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert (UI-Test-Setup aus BL-051 Q3-Frage).
+**Test Baseline:** **1040 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Reduktion gegenüber 1041 erklärt durch: -1 retired Phase-Marker `test_models_table_still_exists_until_phase_5` (BL-046 Slice 2 Compact Phase 5 Block 4). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert (UI-Test-Setup aus BL-051 Q3-Frage).
 
-**Known Issues (Status nach Path α′ + Phase 5 Mid-Flight):**
+**Known Issues (Status nach Phase 5 Block 4 + 5 Closure):**
 - **4.3.A/B/C:** ✅ Path α′ abgeschlossen.
 - **4.3.D/E/F:** Deferred zu BL-051 (siehe Charter v0.8.0 §11, Process Doc v1.0).
 - **MCP-Konfig-Drift (behoben):** `claude_desktop` → `external_1` in `%APPDATA%\Claude\claude_desktop_config.json`. Slice-1-Closure.
@@ -372,9 +370,9 @@ Branch: `feature/bl-046`.
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-046 Phase 5 Block 5 (worker_governance.yaml retired) | 2026-04-29 | `b064d52` `git rm Gepetto/MK/policies/worker_governance.yaml`. Datei war seit Phase 3.1 logisch retired (worker-governance fields sind Spalten auf `runtime_instances`). Sweep verifizierte: keine Code-Pfade lesen die Datei mehr; alle verbleibenden Referenzen sind Doku-Kommentare die das Retirement notieren. |
+| BL-046 Phase 5 Block 4 (Migration 006) | 2026-04-29 | `07b1614` Migration 006: `DROP TABLE models`. FK auf `models` war bereits in Migration 005 entfernt (verifiziert via `PRAGMA foreign_key_list`). Vier Test-Files repariert: `test_s2_registry`, `test_cli`, `test_store`, `test_dynamic_endpoint` — `_seed_models()`-Helper retired. Phase-Marker-Test gelöscht. Pytest 1041 → 1040 grün. Live-Smoke OK. |
 | BL-046 Phase 5 Block 3 (Migration 005) | 2026-04-28 | `4e419d4` Migration 005: drop agent_spec, enforce client_id NOT NULL, remove FK on model_id. RuntimeInstance dataclass: kw_only=True, client_id required. CLI --client-id required. Test-Helper Default `internal_2`. Zwei FK-Phantom-Tests retired, ein CLI-Negativtest neu. 1041 Tests grün. |
-| BL-046 Phase 5 Block 2 (Pump-Retirement) | 2026-04-28 | `c9eb054` Vier Phase-1-Backfill-Pumps + vier Test-Files + zwei `__init__.py` retired (10 Files, 3263 Deletions). `Gepetto/EC/registry/data_pumps/`-Verzeichnis komplett entfernt. 1042 Tests grün. |
-| BL-046 Path α′ + BL-051 Pre-Scope | 2026-04-28 | `5ec7e84/a4bdee1/5229faa/089f8f7` Drei UI-Quick-Fixes (4.3.A/B/C: header identity → `internal_0`, runtime field-rename, display_name lookup). Smoke 3+5 PASS. BL-051 Pre-Scope (G1/G2) in BacklogMaster persistiert. |
 
 ### Blockers
 

@@ -2,7 +2,7 @@
 
 **Concept:** `workspace/BL-046_Slice_2_Compact_Concept.md` v0.3 (authoritative plan)
 **Branch:** `feature/bl-046`
-**Last update:** 2026-04-28 — **Triangle Review für UI Consumer Boundary, Path α′ + γ als gewählter Pfad.** Triangle Review (ChatGPT, Gemini) auf Phase-4.3-Smoke-Befunden ergab strukturelle Erkenntnis: die drei UI-Drifts A/B/C sind nicht isolierte Bugs, sondern Symptome einer unmigrierten UI-Konsumenten-Schicht. **Operator-Position 2026-04-28 vormittags ("alle sechs Sub-Items in BL-046") wurde durch Triangle-Review-Konsens revidiert:** A/B/C bleiben in BL-046 v1 Closure als minimaler Stabilisierungspatch (Path α′), D/E/F deferred zu **BL-051** (Governance UI Consumer Boundary Rebuild, READY/ARCH/CROSS, Cluster E). Authoritative Spec für BL-051: `workspace/BL-046_Governance_Process_v1.0.md` (v1.0, APPROVED, 830 Zeilen, Target-Architecture-CONFORMANT). Charter v0.7.6 → v0.8.0 mit §13 Process Documents. **Phase 5 (Merge) blockiert bis 4.3.A/B/C Path α′ durch und Smoke 3 + 5 PASS.** D/E/F sind **kein** Phase-5-Blocker mehr. Nächster Schritt: drei UI-Quick-Fixes (config.js header, runtime field-name, display_name lookup), dann Smoke-Re-Run, dann Phase 5 Cleanup, dann Merge `feature/bl-046` → `master`, Tag `v1.53.0`.
+**Last update:** 2026-04-29 — **Phase 5 Cleanup Block 4 + 5 abgeschlossen.** Migration 006 (`DROP TABLE models`) auf File-Stand und Live-DB angewendet (Schema v6). Vier Test-Files repariert (`_seed_models()`-Helper retired). `Gepetto/MK/policies/worker_governance.yaml` per `git rm` entfernt. Workspace-Hausputz: drei Slice-1-E1-Forensics-Scripts retired (`E1_drop_client_settings.py`, `E1_preflight.py`, `E1_preflight_access.py`); vier untracked Pytest-Output/Log-Dumps gelöscht. Pytest-Baseline 1040 (1041 vorher minus retired Phase-Marker `test_models_table_still_exists_until_phase_5`). Live-Smoke OK: 22 Profile sichtbar, keine Fehlermeldung. **Nächster Schritt:** Block 7 — Merge `feature/bl-046` → `master`, Tag `v1.53.0`. Danach BL-051 in eigenem Branch starten gemäß Process Doc v1.0 §10 Sequenz.
 
 ---
 
@@ -10,12 +10,12 @@
 
 | Field | Value |
 |---|---|
-| Current phase | **Phase 5 Block 4 — Migration 006 (`DROP TABLE models`)** |
-| Last commit | `4e419d4` feat(registry): require client_id on runtime instances (Migration 005) |
-| Branch tip | local ahead of origin/feature/bl-046 |
+| Current phase | **Phase 5 Block 7 — Merge `feature/bl-046` → `master`, Tag `v1.53.0`** |
+| Last commit | `2e43465` chore(workspace): retire BL-046 slice 1 E1 forensics scripts |
+| Branch tip | local ahead of origin/feature/bl-046 by 6 commits |
 | Tag | `bl046-pre-phase5` (lokal, vor Block 3) + `bl046-slice2-pre-bigbang` (gepusht) |
-| DB schema version | v4 live (Migration 005 als File geschrieben, **noch nicht angewendet** — Service-Restart triggered Auto-Migration) |
-| Test baseline | **1041 Tests grün** nach Block 3. Reduktion von 1114: -72 Pump-Tests, -2 FK-Phantom-Tests, +1 CLI-Negativtest. |
+| DB schema version | **v6 live** (Migration 005 + 006 angewendet 2026-04-29) |
+| Test baseline | **1040 Tests grün** nach Block 4. Reduktion von 1041: -1 retired Phase-Marker `test_models_table_still_exists_until_phase_5` (BL-046 Slice 2 Compact Phase 5 Block 4). |
 
 ---
 
@@ -69,11 +69,11 @@
 | 5.0 | Backups (Git-Tag + File-Copy + SQL-Dump) | ✅ | 2026-04-28 | (ops) |
 | 5.1 | Block 2: Phase-1-Pumps retiren (4 Pumps + 4 Tests + 2 `__init__` + Verzeichnis) | ✅ | 2026-04-28 | c9eb054 |
 | 5.2 | Block 3: Migration **005** (drop agent_spec, client_id NOT NULL, FK weg) + dataclass kw_only + CLI --client-id required + Test-Helper-Sweep | ✅ | 2026-04-28 | 4e419d4 |
-| 5.3 | Block 4: Migration **006** (drop models) + `_seed_models`-Sweep | ⏳ NEXT | — | — |
-| 5.4 | Block 5: git rm worker_governance.yaml | ⏸ | — | — |
-| 5.5 | Block 6: Doc-Updates final (master.md, Charter, FactSheet S0, BacklogMaster, Tracker, Smoke-Protokoll) | ⏸ | — | — |
-| 5.6 | Block 7: Live-Migration auf registry.db + Smoke-Verifikation | ⏸ | — | — |
-| 5.7 | Block 7: Merge `feature/bl-046` → `master` + Tag `v1.53.0` | ⏸ | — | — |
+| 5.3 | Block 4: Migration **006** (drop models) + `_seed_models`-Sweep + 4 Test-Files repariert (test_s2_registry, test_cli, test_store, test_dynamic_endpoint) | ✅ | 2026-04-29 | `07b1614` |
+| 5.4 | Block 5: git rm worker_governance.yaml | ✅ | 2026-04-29 | `b064d52` |
+| 5.5 | Block 6: Doc-Updates (master.md, Charter, BacklogMaster, Tracker; Spark/ProArt FactSheets + Smoke-Protokoll deferred zu BL-051) + Workspace-Haus­putz (E1-Forensics retired) | 🔄 in progress | 2026-04-29 | — |
+| 5.6 | Block 7: Live-Migration auf registry.db + Smoke-Verifikation | ✅ (im Block 4 erledigt: Mig 005+006 live, Workbench-Smoke OK) | 2026-04-29 | — |
+| 5.7 | Block 7: Merge `feature/bl-046` → `master` + Tag `v1.53.0` | ⏳ next | — | — |
 
 **Status-Legende:** ⏸ pending · ⏳ next · 🔄 in progress · ✅ done · ❌ blocked · ⚠️ needs decision
 
