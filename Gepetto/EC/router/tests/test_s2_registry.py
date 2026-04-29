@@ -90,23 +90,6 @@ def store(tmp_path):
     s.close()
 
 
-def _seed_models(store, model_ids):
-    """Seed legacy `models` table for FK targets (Phase 2 convention).
-
-    The `models` table drops in Phase 5.2; until then runtime_instances.model_id
-    has a SQL FK to it. `display_name` is NOT NULL in the legacy schema, so it
-    must be supplied — otherwise INSERT OR IGNORE silently drops the row and
-    the runtime_instances FK insert fails.
-    """
-    for mid in model_ids:
-        store._conn.execute(
-            "INSERT OR IGNORE INTO models (model_id, display_name, registered_at) "
-            "VALUES (?, ?, ?)",
-            (mid, mid, TS),
-        )
-    store._conn.commit()
-
-
 def _add_instance(store, pid, model_id, runtime="vllm", **kw):
     """Insert a RuntimeInstance row with sensible test defaults.
 
@@ -134,12 +117,6 @@ def _add_instance(store, pid, model_id, runtime="vllm", **kw):
 
 def _seed(store):
     """Seed: 3 models, 3 heavy instances (2 vllm + 1 trt), 1 ollama."""
-    _seed_models(store, [
-        "nvidia/Qwen3-32B-FP4",
-        "nvidia/Qwen3-8B-FP4",
-        "qwen2.5:32b",
-    ])
-
     _add_instance(store, "vllm-qwen32b-fp4", "nvidia/Qwen3-32B-FP4",
                   runtime="vllm",
                   endpoint="http://127.0.0.1:8001",
@@ -295,7 +272,6 @@ class TestHeavyProfileFields:
 
     def test_max_seq_len_default(self, store):
         """Instance with no max_seq_len gets default 8192."""
-        _seed_models(store, ["test/model"])
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
                       stop_script="stop.sh", max_seq_len=None)
@@ -329,7 +305,6 @@ class TestCapabilitiesParsing:
 
     def test_invalid_capabilities_json(self, store):
         """Malformed JSON falls back to defaults."""
-        _seed_models(store, ["test/model"])
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
                       stop_script="stop.sh", capabilities="INVALID_JSON")
@@ -579,7 +554,6 @@ class TestLiveRegistryReads:
         mgr = self._make_manager(store)
         assert len(mgr.get_profiles()) == 3
 
-        _seed_models(store, ["test/new-model"])
         _add_instance(store, "vllm-new", "test/new-model",
                       runtime="vllm", container_name="c",
                       start_script="s.sh", stop_script="stop.sh")
@@ -595,7 +569,6 @@ class TestLiveRegistryReads:
         mgr = self._make_manager(store)
         assert mgr._find_profile("vllm-new") is None
 
-        _seed_models(store, ["test/new-model"])
         _add_instance(store, "vllm-new", "test/new-model",
                       runtime="vllm", container_name="c",
                       start_script="s.sh", stop_script="stop.sh")

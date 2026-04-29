@@ -29,9 +29,6 @@ Categories:
   7. Edge cases
   8. Concurrency & WAL
   9. Data model properties (RuntimeInstance)
-
-The models table still exists in Phase 2 (drop is Phase 5.2). Tests
-seed the FK targets via _seed_models() before adding instances.
 """
 from __future__ import annotations
 
@@ -55,35 +52,6 @@ from Gepetto.EC.registry.tests._helpers import apply_registry_migrations
 # Fixtures + helpers
 # =====================================================================
 
-# Model IDs that test instances reference. The models table still exists
-# in Phase 2 (drop is Phase 5.2), so the FK from runtime_instances.model_id
-# must be satisfied.
-_TEST_MODEL_IDS = [
-    "nvidia/Qwen3-32B-FP4",
-    "qwen2.5:32b",
-    "other/model",
-    "shared",
-    "m1",
-    "m2",
-]
-
-
-def _seed_models(store: RegistryStore, *extra_ids: str) -> None:
-    """Insert all referenced model_ids into the models table.
-
-    INSERT OR IGNORE keeps the call idempotent. Extra IDs can be passed
-    by individual tests that reference model_ids outside the default set.
-    """
-    ts = "2026-03-22T10:00:00+00:00"
-    all_ids = list(_TEST_MODEL_IDS) + list(extra_ids)
-    for mid in all_ids:
-        store.connection.execute(
-            "INSERT OR IGNORE INTO models (model_id, display_name, registered_at) "
-            "VALUES (?, ?, ?)",
-            (mid, mid, ts),
-        )
-    store.connection.commit()
-
 
 @pytest.fixture
 def db_path(tmp_path):
@@ -93,10 +61,9 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def store(db_path):
-    """Return a RegistryStore on a migration-prepared DB with FK targets seeded."""
+    """Return a RegistryStore on a migration-prepared DB."""
     apply_registry_migrations(db_path)
     s = RegistryStore(db_path)
-    _seed_models(s)
     yield s
     s.close()
 
@@ -147,10 +114,6 @@ class TestSchemaInit:
 
     def test_runtime_instances_table_exists(self, store):
         assert store.table_exists("runtime_instances")
-
-    def test_models_table_still_exists_until_phase_5(self, store):
-        """Models table is dropped in Phase 5.2; for now it remains."""
-        assert store.table_exists("models")
 
     def test_index_model_id(self, store):
         assert store.index_exists("idx_ri_model_id")
@@ -829,7 +792,6 @@ class TestEdgeCases:
     def test_store_close_and_reopen(self, db_path, ts):
         apply_registry_migrations(db_path)
         s1 = RegistryStore(db_path)
-        _seed_models(s1)
         s1.add_instance(_make_instance(ts=ts))
         s1.close()
         s2 = RegistryStore(db_path)
@@ -856,7 +818,6 @@ class TestConcurrency:
         apply_registry_migrations(db_path)
         s1 = RegistryStore(db_path)
         try:
-            _seed_models(s1)
             s1.add_instance(_make_instance(ts=ts))
             s2 = RegistryStore(db_path)
             try:
@@ -870,7 +831,6 @@ class TestConcurrency:
         apply_registry_migrations(db_path)
         s1 = RegistryStore(db_path)
         try:
-            _seed_models(s1)
             s2 = RegistryStore(db_path)
             try:
                 s1.add_instance(_make_instance(ts=ts))

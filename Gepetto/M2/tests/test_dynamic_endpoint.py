@@ -64,17 +64,6 @@ def store(tmp_path):
     db_path = tmp_path / "test.db"
     apply_registry_migrations(db_path)
     s = RegistryStore(db_path)
-    # FK target: seed models table (Phase 2 convention; drops in Phase 5.2).
-    # display_name is NOT NULL in the legacy `models` schema, so it must be
-    # supplied even for stub rows; otherwise INSERT OR IGNORE silently drops
-    # the row and the runtime_instances FK insert fails.
-    for mid in ("nvidia/Qwen3-32B-NVFP4", "qwen2.5:32b", "test/model"):
-        s._conn.execute(
-            "INSERT OR IGNORE INTO models (model_id, display_name, registered_at) "
-            "VALUES (?, ?, ?)",
-            (mid, mid, TS),
-        )
-    s._conn.commit()
     yield s
     s.close()
 

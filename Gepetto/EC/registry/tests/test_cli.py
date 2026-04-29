@@ -53,34 +53,6 @@ from Gepetto.EC.registry.tests._helpers import apply_registry_migrations
 # Fixtures + helpers
 # =====================================================================
 
-# Model IDs that test instances reference. The models table still exists
-# in Phase 2 (drop is Phase 5.2), so the FK from runtime_instances.model_id
-# must be satisfied. The session-level _seed_models fixture below inserts
-# the union of all referenced model_ids before any test runs.
-_TEST_MODEL_IDS = [
-    "nvidia/Qwen3-32B-FP4",
-    "qwen2.5:32b",
-    "model/x",
-    "other/m",
-]
-
-
-def _seed_models(store: "RegistryStore") -> None:
-    """Insert all referenced model_ids into the models table.
-
-    Uses raw SQL because RegistryStore no longer exposes add_model after
-    Phase 2.1+2.2. The models table itself still exists until Phase 5.2.
-    INSERT OR IGNORE keeps the call idempotent within a session.
-    """
-    ts = _now()
-    for mid in _TEST_MODEL_IDS:
-        store.connection.execute(
-            "INSERT OR IGNORE INTO models (model_id, display_name, registered_at) "
-            "VALUES (?, ?, ?)",
-            (mid, mid, ts),
-        )
-    store.connection.commit()
-
 
 @pytest.fixture
 def db_path(tmp_path):
@@ -91,7 +63,6 @@ def db_path(tmp_path):
 def store(db_path):
     apply_registry_migrations(db_path)
     s = RegistryStore(db_path)
-    _seed_models(s)
     yield s
     s.close()
 
@@ -554,14 +525,9 @@ class TestExportImport:
             "export", "--output", str(export_file),
         ])
 
-        # Fresh DB — must seed models before import (FK to models still active)
+        # Fresh DB
         new_db = tmp_path / "imported.db"
         apply_registry_migrations(new_db)
-        s = RegistryStore(new_db)
-        try:
-            _seed_models(s)
-        finally:
-            s.close()
         rc = main([
             "--db", str(new_db),
             "import", "--source", str(export_file),
@@ -587,7 +553,6 @@ class TestExportImport:
         apply_registry_migrations(other_db)
         s2 = RegistryStore(other_db)
         try:
-            _seed_models(s2)
             s2.add_instance(_make_instance(runtime_profile_id="new1"))
         finally:
             s2.close()
@@ -689,11 +654,6 @@ class TestEdgeCases:
 
         new_db = tmp_path / "rich_target.db"
         apply_registry_migrations(new_db)
-        s_target = RegistryStore(new_db)
-        try:
-            _seed_models(s_target)
-        finally:
-            s_target.close()
         main([
             "--db", str(new_db),
             "import", "--source", str(export_file),

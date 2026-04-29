@@ -1,0 +1,41 @@
+-- ============================================================
+-- S0 Registry: BL-046 Slice 2 Compact Cleanup (v6)
+-- ============================================================
+-- Phase 5 cleanup migration. Drops the legacy `models` table.
+--
+-- Background:
+--   The `models` table held the legacy sedcard data (display_name,
+--   model_family, parameter_count, quantization, training_language,
+--   strengths, reasoning_depth, notes, work_quality,
+--   response_time_avg). Migration 003 added these columns to
+--   `runtime_instances` and pump_sedcard.py copied the values
+--   over. The denormalized columns on `runtime_instances` are now
+--   the source of truth.
+--
+--   Migration 005 already removed the FK
+--   `runtime_instances.model_id REFERENCES models(model_id)` as
+--   part of the table rebuild that dropped `agent_spec`.
+--   `model_id` itself remains as a denormalized model handle
+--   (TEXT NOT NULL, no FK).
+--
+--   With both the data and the FK gone, the `models` table is
+--   fachlich tot. Charter §3.2 lists the Model handle on
+--   `runtime_instances` as part of the identity tuple; there is
+--   no longer any field that lives on `models`.
+--
+-- Migration runner contract:
+--   The Gepetto persistence MigrationRunner owns transactions
+--   and FK pragmas. This file therefore contains plain DDL/DML
+--   only -- no BEGIN/COMMIT/ROLLBACK, no PRAGMA foreign_keys.
+--   See Gepetto/persistence/runner.py docstring "Migration
+--   format restrictions".
+--
+-- Pre-conditions verified on live DB 2026-04-29:
+--   * runtime_instances row count: 22
+--   * client_id IS NULL count:     0/22
+--   * FKs on runtime_instances:    (none)
+--
+-- Concept reference: workspace/BL-046_Slice_2_Compact_Concept.md Section 5 Phase 5
+-- ============================================================
+
+DROP TABLE IF EXISTS models;
