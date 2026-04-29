@@ -201,7 +201,27 @@ def normalize_path(path: str) -> str:
 def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Optional['JSONResponse']]:
     """
     Extract client_id for Ops endpoints (Header-only, NO body).
-    Validates IP binding.
+    Validates IP binding AND governance authorization (BL-046 Slice 1 C-3).
+    
+    Three-layer authorization:
+      Layer 1: Header extraction (X-Access-Client-Id or X-Client-Id)
+      Layer 2: IP binding (validate_client_id_for_ip against ip_client_binding)
+      Layer 3: Governance authorization (MKStore.governance_authorized) [C-3]
+    
+    Layer 3 applies to ALL /ops/* routes via this single helper:
+      - /ops/clients/*   (EC/file_service)
+      - /ops/pending/*   (M2/flow, includes approve/reject)
+      - /ops/workspace/* (M2/boundary)
+      - /ops/sessions/*  (M2/identity)
+    
+    Failure modes (all 403):
+      - unknown_client          : client_id not present in MK/governance.db
+      - unoccupied_slot         : slot exists but display_name IS NULL
+      - not_governance_authorized: occupied slot but governance_authorized=0
+    
+    DB-level errors (FileNotFoundError, sqlite3 errors) propagate -> FastAPI 500.
+    This is intentional fail-closed: a governance DB outage must alarm the
+    operator, not be masked as a benign 403. See Tracker DR-5.
     
     Args:
         request: FastAPI request
@@ -215,7 +235,7 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
     """
     from fastapi.responses import JSONResponse
     
-    # Extract from header only (no body fallback for Ops)
+    # Layer 1: Extract from header only (no body fallback for Ops)
     # Tolerant to both X-Access-Client-Id (canonical) and X-Client-Id (legacy/UI)
     client_id = (
         request.headers.get("X-Access-Client-Id")
@@ -229,10 +249,32 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
             status_code=400
         )
     
-    # Validate IP binding
+    # Layer 2: Validate IP binding
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return None, JSONResponse(error, status_code=403)
+    
+    # Layer 3: Governance authorization (BL-046 Slice 1 C-3, Q3-B).
+    # Replaces the legacy approve_client_ids check that lived per-endpoint.
+    # MKStore is the single source of truth for who may operate /ops/*.
+    svc = request.app.state.access_service
+    client = svc.mk_store.get_client(client_id)
+    
+    if client is None:
+        return None, JSONResponse(
+            {"status": "denied", "reason": "unknown_client"},
+            status_code=403
+        )
+    if client.display_name is None:
+        return None, JSONResponse(
+            {"status": "denied", "reason": "unoccupied_slot"},
+            status_code=403
+        )
+    if not client.governance_authorized:
+        return None, JSONResponse(
+            {"status": "denied", "reason": "not_governance_authorized"},
+            status_code=403
+        )
     
     return client_id, None
 
@@ -268,38 +310,39 @@ def check_ops_visibility(
     return None  # Visible
 
 
-def check_ops_authorization(
+def check_actor_non_identity(
     approving_client_id: str,
     requesting_client_id: str,
-    ops_config: dict
 ) -> Optional['JSONResponse']:
     """
-    Check if approving client is authorized (approve_client_ids).
-    Enforces Actor≠Actor governance invariant.
+    Enforce Actor≠Actor governance invariant: a client may not approve
+    or reject its own request.
+    
+    BL-046 Slice 1 C-3 (Q3-B / DR-4): Renamed from check_ops_authorization
+    and stripped to its essence. The previous version conflated two
+    distinct concepts:
+    
+      1. Ops authorization ("may this client perform Ops?")
+         → now lives in extract_and_validate_ops_client (Layer 3,
+           MKStore.governance_authorized)
+      2. Actor non-identity ("may this client approve its own request?")
+         → stays here, separate, irreducible
+    
+    Splitting them clarifies the security model: authorization decides
+    *who* may call Ops at all; this invariant decides *what* an authorized
+    actor may not do.
     
     Args:
-        approving_client_id: Client performing approve/reject
+        approving_client_id:  Client performing approve/reject
         requesting_client_id: Client who created the request
-        ops_config: ops section from service.yaml
     
     Returns:
-        None if authorized, JSONResponse(403) if not authorized
+        None if invariant holds, JSONResponse(403) if violated.
     
-    Governance Invariant: Requesting client ≠ Approving client
+    Governance Invariant: Requesting client ≠ Approving client.
     """
     from fastapi.responses import JSONResponse
     
-    approve_client_ids = ops_config.get('approve_client_ids', [])
-    
-    # Check: in approve list?
-    if approving_client_id not in approve_client_ids:
-        return JSONResponse(
-            {"status": "denied", "error": "Forbidden",
-             "reason": "Client not authorized to approve requests"},
-            status_code=403
-        )
-    
-    # Check: Actor≠Actor (EXPLICIT governance invariant)
     if approving_client_id == requesting_client_id:
         return JSONResponse(
             {"status": "denied", "error": "Forbidden",
@@ -307,4 +350,4 @@ def check_ops_authorization(
             status_code=403
         )
     
-    return None  # Authorized
+    return None  # Invariant holds

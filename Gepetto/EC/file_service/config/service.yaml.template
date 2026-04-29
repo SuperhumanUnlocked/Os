@@ -41,25 +41,34 @@ http:
     # Add Spark IP here if needed, e.g.:
     # - 192.168.50.197
   ip_client_binding:
+    # BL-046 Slice 1: slot IDs (internal_0 = Gepetto_UI/admin,
+    # internal_2 = Spark, external_1 = Claude, external_2 = ChatGPT)
     "127.0.0.1":
-      - spark_llm
-      - gepetto_ui
+      - internal_2
+      - internal_0
     "::1":
-      - gepetto_ui
-      - claude_desktop
-      - chatgpt_desktop
+      - internal_0
+      - external_1
+      - external_2
     # Add Spark IP binding here if needed, e.g.:
     # "192.168.50.197":
-    #   - spark_llm
+    #   - internal_2
 
-ops:
-  enabled: true
-  visible_client_ids:
-    - claude_desktop
-    - chatgpt_desktop
-    - spark_llm
-  approve_client_ids:
-    - gepetto_ui
+  ops:
+    enabled: true
+    # Legacy ops authorization fields.
+    # Still actively consumed by /ops/pending (visibility filter +
+    # 404 no-leak in approve/reject) and /ops/workspace + /ops/sessions
+    # (fine-grained authz layer). Coexists with MKStore.governance_authorized
+    # which gates all /ops/* at the entry helper extract_and_validate_ops_client.
+    # Scheduled for full removal in BL-049 (Normalize /ops/* authorization
+    # to MK governance) — separate WP after Slice 1 close-out.
+    visible_client_ids:
+      - external_1
+      - external_2
+      - internal_2
+    approve_client_ids:
+      - internal_0
 
 mcp:
   enabled: false

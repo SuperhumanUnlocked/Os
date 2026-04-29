@@ -17,9 +17,9 @@
 #   Also serves worker discovery (/api/worker/models) and health.
 #   M2 is sole entry point for worker execution — S5 not Caddy-exposed.
 #   Coexists with existing library usage by S1 (file_service imports M2).
-#   AP-3: Registry-backed /api/profiles (fail-fast if DB missing).
-#   AP-5: Dynamic LLM endpoint from Registry → S5 /run payload.
-#   AP-7: YAML/S2 fallback removed. Registry DB is mandatory.
+#   Worker-governance fields are read directly from RuntimeInstance columns.
+#   Ollama profiles served live from Agent (Charter §8.3); no DB-side Ollama
+#   rows in /api/profiles output.
 # DocID: "m2-service-001"
 # Visibility: "Visible"
 # Calls:
@@ -119,17 +119,6 @@ MK_POLICIES_DIR = Path(__file__).parent.parent / "MK" / "policies"
 # ============================================================================
 # MK Policy Loaders (M2 reads, MK owns)
 # ============================================================================
-
-
-def load_worker_governance(policies_dir: Path | None = None) -> dict[str, dict]:
-    """Load worker_governance.yaml — governance overlay keyed by model_id (WP 3.4x)."""
-    path = (policies_dir or MK_POLICIES_DIR) / "worker_governance.yaml"
-    if not path.exists():
-        logger.warning("worker_governance.yaml not found: %s", path)
-        return {}
-    with open(path, encoding="utf-8") as f:
-        raw = yaml.safe_load(f)
-    return raw.get("worker_governance", {})
 
 
 def load_worker_policy(policies_dir: Path | None = None) -> dict:
@@ -277,9 +266,15 @@ def _get_fresh_store() -> "RegistryStore | None":
 
 
 class ExecuteRequest(BaseModel):
-    """M2 /execute input — WP 3.4x."""
+    """M2 /execute input — Phase 3.1.
+
+    `runtime` is mandatory: UI knows the active runtime via lastStatus and is
+    the single source of truth (Charter §8 for Ollama, RuntimeInstance for the rest).
+    M² routes on `runtime` first; only Heavy runtimes hit the DB.
+    """
     message: str
-    model_id: str = ""              # Canonical: "nvidia/Qwen3-8B-FP4" or "qwen2.5:32b"
+    runtime: str                    # "ollama" | "vllm" | "trt" | "tensorrt" | "sglang"
+    model_id: str = ""              # Canonical: "nvidia/Qwen3-8B-NVFP4" or "qwen2.5:32b"
     correlation_id: str = ""
     max_tokens: int | None = None   # UI override for worker max_tokens, None = governance default
     messages: list[dict] | None = None  # AP-11: Conversation history for S2 chat (NOT forwarded to S5)
@@ -296,14 +291,10 @@ async def lifespan(app: FastAPI):
     logger.info("M2 Service starting...")
 
     # Load MK policies (M2 reads, MK owns)
-    app.state.worker_governance = load_worker_governance()
+    # BL-046 Phase 3.1: worker_governance.yaml retired—worker-governance fields
+    # are now columns on runtime_instances, read at request time.
     app.state.worker_policy = load_worker_policy()
     app.state.worker_instructions = load_worker_instructions()
-    logger.info(
-        "Loaded %d worker governance entries: %s",
-        len(app.state.worker_governance),
-        sorted(app.state.worker_governance.keys()),
-    )
     if app.state.worker_instructions:
         ver = app.state.worker_instructions.get("version", "unknown")
         prompt_len = len(app.state.worker_instructions.get("system_prompt", ""))
@@ -330,22 +321,18 @@ async def lifespan(app: FastAPI):
     # via `python -m Gepetto.persistence status` (BL-046 Slice 0). M² does not
     # duplicate the check — RegistryStore() below will fail with a clear
     # exception if the DB is missing at runtime.
-    # Validate DB is openable + D-9 governance check (then close — no long-lived singleton)
+    # Validate DB is openable + log worker-eligible inventory
     try:
         with RegistryStore() as startup_store:
-            n = startup_store.count_instances()
+            instances = startup_store.list_instances()
+            n = len(instances)
+            worker_ids = sorted(
+                i.model_id for i in instances if i.worker_capable and i.runtime != "ollama"
+            )
             logger.info("Registry DB validated: %d instances", n)
-
-            # WP 3.4x D-9: Validate governance entries against S0 Registry
-            if app.state.worker_governance:
-                known_models = {m.model_id for m in startup_store.list_models()}
-                for gov_model_id in app.state.worker_governance:
-                    if gov_model_id not in known_models:
-                        logger.warning(
-                            "MK governance entry '%s' has no matching S0 model "
-                            "(stale config or model not yet deployed)",
-                            gov_model_id,
-                        )
+            logger.info(
+                "Worker-eligible models (%d): %s", len(worker_ids), worker_ids
+            )
     except Exception as e:
         logger.error("FATAL: Registry DB init failed: %s", e)
         raise RuntimeError(f"Registry DB init failed: {e}") from e
@@ -369,30 +356,63 @@ app = FastAPI(
 
 @app.get("/health")
 async def health():
-    """Health check. Reports worker model count and S5 availability."""
-    gov_count = len(getattr(app.state, "worker_governance", {}))
+    """Health check. Reports worker-eligible model count from RuntimeInstance columns."""
+    try:
+        with RegistryStore() as s:
+            worker_count = sum(
+                1 for i in s.list_instances()
+                if i.worker_capable and i.runtime != "ollama"
+            )
+    except Exception:
+        worker_count = 0
     return {
         "status": "healthy",
-        "worker_governance_loaded": gov_count,
+        "worker_eligible_count": worker_count,
     }
 
 
 @app.post("/execute")
 async def execute(req: ExecuteRequest):
     """
-    Unified execution entry point (AD-3.2, WP 3.4x, AP-9).
+    Unified execution entry point (AD-3.2, Phase 3.1).
 
-    AP-9: model_id primary path with get_instances_by_model_id().
-    Heavy fallback (no model_id) as compatibility bridge.
-    S0-based routing: S0 capabilities.tools + MK governance → S5 or S2.
-    S2 dispatch: instance.runtime selects Heavy or Ollama endpoint.
+    Routing on req.runtime first:
+      - "ollama" → pass-through to S2 Ollama, no DB lookup, no governance bundle
+        (Charter §8: Ollama is never a worker target; UI is single source of truth)
+      - other (vllm/trt/sglang) → DB lookup via list_instances_for_model,
+        decide_route on RuntimeInstance columns, S5 worker or S2 chat
+
     Response normalization via normalize_s2_response() (IC-13).
-
     AP-5: Resolves dynamic LLM endpoint from Registry for S5 worker tasks.
     """
     import uuid as _uuid
     correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
 
+    # --- Ollama: pass-through, no DB, no governance ---
+    if req.runtime == "ollama":
+        if not req.model_id:
+            return JSONResponse(status_code=400, content={
+                "error": "missing_model_id",
+                "reason": "Ollama execution requires model_id",
+                "correlation_id": correlation_id,
+            })
+        logger.info(
+            "POST /execute (ollama pass-through) — model=%s corr=%s msg=%s",
+            req.model_id, correlation_id, req.message[:80],
+        )
+        result = await forward_to_s2_ollama(
+            s2_base_url=app.state.s2_base_url,
+            message=req.message,
+            model_id=req.model_id,
+            correlation_id=correlation_id,
+            max_tokens=req.max_tokens,
+            messages=req.messages,
+        )
+        return JSONResponse(
+            content=normalize_s2_response(result, "ollama", correlation_id)
+        )
+
+    # --- Heavy (vllm/trt/sglang): DB lookup + governance ---
     # --- Step 1: Registry access (fresh connection per request) ---
     store = _get_fresh_store()
     if store is None:
@@ -403,32 +423,33 @@ async def execute(req: ExecuteRequest):
         })
 
     with store:
-        # --- Step 2: Instance lookup (AP-9) ---
-        instance = None
+        # --- Step 2: Instance lookup ---
+        # UI always passes model_id; routing on req.runtime+model_id pair.
+        if not req.model_id:
+            return JSONResponse(status_code=400, content={
+                "error": "missing_model_id",
+                "reason": f"runtime '{req.runtime}' execution requires model_id",
+                "correlation_id": correlation_id,
+            })
 
-        if req.model_id:
-            # AP-9: Primary path — model_id-based lookup (all runtimes)
-            instances = store.get_instances_by_model_id(req.model_id)
-            if instances:
-                instance = instances[0]  # Deterministic: running first, vllm > trt > ollama
-            else:
-                return JSONResponse(status_code=404, content={
-                    "error": "model_not_found",
-                    "reason": f"No instance found for model_id '{req.model_id}'",
-                    "correlation_id": correlation_id,
-                })
-        else:
-            # Compatibility bridge: no model_id → Heavy fallback
-            # Will become obsolete with AP-11/AP-12 unified model selector
-            running = store.get_running_heavy_instance("spark")
-            if running:
-                instance = running
-            else:
-                return JSONResponse(status_code=404, content={
-                    "error": "no_instance_running",
-                    "reason": "No model_id provided and no Heavy instance running",
-                    "correlation_id": correlation_id,
-                })
+        # Sort: running first, then by runtime priority (vllm > trt > sglang),
+        # then alphabetically by runtime_profile_id. Ollama excluded above.
+        _runtime_priority = {"vllm": 0, "trt": 1, "tensorrt": 1, "sglang": 2}
+        instances = sorted(
+            store.list_instances_for_model(req.model_id),
+            key=lambda i: (
+                0 if i.runtime_status == "running" else 1,
+                _runtime_priority.get(i.runtime, 99),
+                i.runtime_profile_id,
+            ),
+        )
+        if not instances:
+            return JSONResponse(status_code=404, content={
+                "error": "model_not_found",
+                "reason": f"No instance found for model_id '{req.model_id}'",
+                "correlation_id": correlation_id,
+            })
+        instance = instances[0]
 
         logger.info(
             "POST /execute — model=%s runtime=%s corr=%s msg=%s",
@@ -440,7 +461,6 @@ async def execute(req: ExecuteRequest):
         s5_online = await check_s5_available(app.state.s5_base_url)
         decision = decide_route(
             s0_instance=instance,
-            worker_governance=app.state.worker_governance,
             worker_policy=app.state.worker_policy,
             s5_online=s5_online,
         )
@@ -470,24 +490,15 @@ async def execute(req: ExecuteRequest):
         return JSONResponse(content=result)
 
     elif decision.target == "s2":
-        # AP-9: Runtime-based S2 dispatch (instance.runtime, not RoutingDecision)
-        if instance.runtime == "ollama":
-            result = await forward_to_s2_ollama(
-                s2_base_url=app.state.s2_base_url,
-                message=req.message,
-                model_id=instance.model_id,
-                correlation_id=correlation_id,
-                max_tokens=req.max_tokens,
-                messages=req.messages,  # AP-11: conversation history
-            )
-        else:
-            result = await forward_to_s2(
-                s2_base_url=app.state.s2_base_url,
-                message=req.message,
-                correlation_id=correlation_id,
-                max_tokens=req.max_tokens,
-                messages=req.messages,  # AP-11: conversation history
-            )
+        # Heavy chat (vllm/trt/sglang). Ollama is handled in the early
+        # pass-through branch above and never reaches this point.
+        result = await forward_to_s2(
+            s2_base_url=app.state.s2_base_url,
+            message=req.message,
+            correlation_id=correlation_id,
+            max_tokens=req.max_tokens,
+            messages=req.messages,  # AP-11: conversation history
+        )
         return JSONResponse(
             content=normalize_s2_response(result, instance.runtime, correlation_id)
         )
@@ -507,122 +518,118 @@ async def execute(req: ExecuteRequest):
 @app.get("/api/worker/models")
 async def worker_models_endpoint():
     """
-    Worker Discovery API (WP 3.4x).
+    Worker Discovery API (Phase 3.1).
 
-    Returns governance entries with S5 readiness.
-    worker_ready = model_id in governance AND S5 is reachable.
+    Returns worker-eligible RuntimeInstances with their governance fields.
+    worker_ready = worker_capable AND S5 reachable.
+    Ollama is excluded by Charter §8.5 (never a worker target).
     """
-    governance = getattr(app.state, "worker_governance", {})
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
     s5_online = await check_s5_available(s5_url)
 
     result = []
-    for model_id, gov in governance.items():
-        result.append({
-            "model_id": model_id,
-            "status": gov.get("status", "unknown"),
-            "max_tokens": gov.get("max_tokens", 4096),
-            "temperature": gov.get("temperature", 0),
-            "context_limit": gov.get("context_limit"),
-            "worker_ready": s5_online,
-        })
+    try:
+        with RegistryStore() as s:
+            for inst in s.list_instances():
+                if not inst.worker_capable or inst.runtime == "ollama":
+                    continue
+                result.append({
+                    "model_id": inst.model_id,
+                    "status": inst.worker_status or "unknown",
+                    "max_tokens": inst.default_max_tokens or 4096,
+                    "temperature": inst.default_temperature if inst.default_temperature is not None else 0,
+                    "context_limit": inst.worker_context_limit,
+                    "worker_ready": s5_online,
+                })
+    except Exception as e:
+        logger.warning("worker_models endpoint: registry read failed: %s", e)
 
     return result
 
 
 # ============================================================================
-# GET /api/profiles — Unified profile view (WP 3.3ax)
+# GET /api/profiles — Unified profile view (Phase 3.1)
 # ============================================================================
 
 
 def _build_profiles_from_registry(
     store: "RegistryStore",
-    worker_governance: dict[str, dict],
     s5_online: bool,
 ) -> list[dict]:
     """
-    Build profiles from Registry DB + MK governance overlay (WP 3.4x).
+    Build profile DTOs from RuntimeInstance rows (Phase 3.1).
 
-    AP-3: Keys on runtime_profile_id.
-    MK governance overlay joins on model_id.
-    Capabilities derived from S0 capabilities_dict["tools"].
-    s5_online: pre-checked S5 health (BL-030: caller does async check).
+    Reads worker-governance fields directly from RuntimeInstance columns.
+    Ollama rows are filtered out here—Ollama profiles are appended live by
+    the caller via Agent shortcut (Charter §8.3, Option A).
 
-    Three profile states:
-      - Full stack (Registry + MK): worker badge + lifecycle + execute
-      - Registry only (no MK): chat-only, lifecycle available
-      - MK only (model_id not in Registry): visible as not_deployed
+    DTO fields kept stable for UI compatibility:
+      - model_id, display_name, runtime, device, runtime_profile_id
+      - runtime_status, max_seq_len, capabilities (semantic)
+      - governance_status, context_limit, max_tokens, worker_ready
     """
-    profiles: dict[str, dict] = {}
+    result: list[dict] = []
 
-    # --- Step 1: All instances from Registry (keyed by runtime_profile_id) ---
+    for inst in store.list_instances():
+        # Charter §8: Ollama is served live from Agent, not from DB.
+        if inst.runtime == "ollama":
+            continue
 
-    for inst in store.list_instances_with_models():
-        # Derive capabilities from S0
-        caps = inst.capabilities_dict
-        has_tools = caps.get("tools", False) is True
-        semantic_caps = ["chat", "worker"] if has_tools else ["chat"]
+        # Semantic capabilities derived from worker_capable
+        semantic_caps = ["chat", "worker"] if inst.worker_capable else ["chat"]
 
-        profiles[inst.runtime_profile_id] = {
+        result.append({
             "model_id": inst.model_id,
-            "display_name": inst.display_name,
+            "display_name": inst.model_display_name or inst.model_id,
             "runtime": inst.runtime,
             "device": inst.device,
             "runtime_profile_id": inst.runtime_profile_id,
             "runtime_status": inst.runtime_status,
             "max_seq_len": inst.max_seq_len,
             "capabilities": semantic_caps,
+            "governance_status": inst.worker_status,
+            "context_limit": inst.worker_context_limit or inst.context_ui_max,
+            "max_tokens": inst.default_max_tokens,
+            "worker_ready": bool(inst.worker_capable) and s5_online,
+        })
+
+    return sorted(result, key=lambda p: p["model_id"])
+
+
+def _build_ollama_profiles(model_names: list[str]) -> list[dict]:
+    """
+    Build Ollama profile DTOs from a live model list (Charter §8.3).
+
+    Ollama is special: discovery happens live via Agent (`/runtime/ollama/models`),
+    no DB persistence, no worker eligibility (Charter §8.5).
+    """
+    result = []
+    for name in model_names:
+        result.append({
+            "model_id": name,
+            "display_name": name,
+            "runtime": "ollama",
+            "device": "spark",
+            "runtime_profile_id": None,
+            "runtime_status": "available",
+            "max_seq_len": None,
+            "capabilities": ["chat"],
             "governance_status": None,
-            "context_limit": inst.max_seq_len,
+            "context_limit": None,
             "max_tokens": None,
             "worker_ready": False,
-        }
-
-    # --- Step 2: MK governance overlay (joins on model_id) ---
-    model_id_to_pids: dict[str, list[str]] = {}
-    for pid, p in profiles.items():
-        mid = p["model_id"]
-        model_id_to_pids.setdefault(mid, []).append(pid)
-
-    for model_id, gov in worker_governance.items():
-        if model_id in model_id_to_pids:
-            for pid in model_id_to_pids[model_id]:
-                profiles[pid]["governance_status"] = gov.get("status", "unknown")
-                profiles[pid]["context_limit"] = gov.get("context_limit")
-                profiles[pid]["max_tokens"] = gov.get("max_tokens")
-                # worker_ready: has tools capability (from S0) + S5 online + governed
-                has_tools = "worker" in profiles[pid]["capabilities"]
-                profiles[pid]["worker_ready"] = has_tools and s5_online
-        else:
-            # MK model not in Registry (not yet deployed)
-            profiles[f"mk-{model_id}"] = {
-                "model_id": model_id,
-                "display_name": model_id,
-                "runtime": "unknown",
-                "device": "spark",
-                "runtime_profile_id": None,
-                "runtime_status": "not_deployed",
-                "max_seq_len": None,
-                "capabilities": ["chat", "worker"],
-                "governance_status": gov.get("status", "unknown"),
-                "context_limit": gov.get("context_limit"),
-                "max_tokens": gov.get("max_tokens"),
-                "worker_ready": False,
-            }
-
-    return sorted(profiles.values(), key=lambda p: p["model_id"])
-
-
+        })
+    return result
 
 
 @app.get("/api/profiles")
 async def get_profiles():
     """
-    Unified profile view (WP 3.3ax, AP-3/AP-7: Registry-backed, no fallback).
+    Unified profile view (Phase 3.1).
 
-    Registry DB is mandatory (AP-7). MK governance overlay applied.
+    DB-backed (vllm/trt/sglang) merged with live Ollama list from Agent.
+    Registry DB is mandatory.
     """
-    governance = getattr(app.state, "worker_governance", {})
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
 
     store = _get_fresh_store()
@@ -633,31 +640,28 @@ async def get_profiles():
         )
 
     with store:
-        agent_url = getattr(app.state, "agent_url", None)
-        if agent_url:
-            try:
-                async with httpx.AsyncClient(timeout=3.0) as client:
-                    resp = await client.get(f"{agent_url}/runtime/ollama/models")
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        if data.get("reachable"):  # IC-11: check reachable flag
-                            model_ids = [m["name"] for m in data.get("models", [])]
-                            store.sync_ollama_instances(model_ids)
-                            logger.debug("Ollama sync: %d models", len(model_ids))
-                        else:
-                            # Ollama daemon unreachable — sync empty to remove stale instances
-                            store.sync_ollama_instances([])
-                            logger.debug("Ollama sync: daemon unreachable, cleared instances")
-            except Exception as e:
-                logger.debug("Ollama sync skipped (best-effort): %s", e)  # IC-1: non-blocking
+        s5_online = await check_s5_available(s5_url)
+        db_profiles = _build_profiles_from_registry(store=store, s5_online=s5_online)
 
-        result = _build_profiles_from_registry(
-            store=store,
-            worker_governance=governance,
-            s5_online=await check_s5_available(s5_url),
-        )
+    # Live Ollama discovery (Charter §8.3): non-blocking, best-effort.
+    ollama_profiles: list[dict] = []
+    agent_url = getattr(app.state, "agent_url", None)
+    if agent_url:
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                resp = await client.get(f"{agent_url}/runtime/ollama/models")
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if data.get("reachable"):
+                        model_ids = [m["name"] for m in data.get("models", [])]
+                        ollama_profiles = _build_ollama_profiles(model_ids)
+                        logger.debug("Ollama live: %d models", len(model_ids))
+                    else:
+                        logger.debug("Ollama live: daemon unreachable")
+        except Exception as e:
+            logger.debug("Ollama live skipped (best-effort): %s", e)
 
-    return result
+    return db_profiles + ollama_profiles
 
 
 # ============================================================================

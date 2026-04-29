@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.51.0
-**Date:** 2026-04-23
+**Version:** v1.57.0
+**Date:** 2026-04-29
 **Maintainer:** Mirko Kubin
 
 ---
@@ -151,7 +151,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | `D:\Lab\Gepetto\EC\registry\` | S0 Service Registry |
 | `D:\Lab\Gepetto\EC\caddy\` | Caddy proxy + Caddyfile (S4) |
 | `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub, service.py |
-| `D:\Lab\Gepetto\MK\policies\` | Policy configs (clients.yaml, zones.yaml, worker_policy.yaml, worker_governance.yaml) |
+| `D:\Lab\Gepetto\MK\policies\` | Policy configs (zones.yaml, worker_policy.yaml, worker_governance.yaml). `clients.yaml` retired in BL-046 Slice 1 E-1 (2026-04-26) — client state lives in `Gepetto/MK/governance/data/governance.db`. `worker_governance.yaml` wird in BL-046 Slice 2 Compact Phase 5 retired (Daten wandern in `runtime_instances`-Spalten). |
 | `D:\Lab\Gepetto\config\` | Config Layer (runtime.json, loader.py) |
 | `D:\Lab\Z_Archiv\` | Archived legacy code + old root files (gitignored) |
 | `D:\Lab\Spark\profiles\` | Shell scripts per runtime profile |
@@ -340,31 +340,48 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** BL-046 Slice 1 Concept v0.5 approved (2026-04-23). Slot-based client identifiers (7 fixed slots with `display_name` indirection), `active_profile_id` 1:1 binding replaces ACL table, Charter v0.7 amendment with §2 HTTP-reader clarification. Variant C: S1 `/ops/clients/{id}` retained, internally rewired to `GovernanceTooling`. 5 phases, 19 APs, concrete file list and test strategy.
+**Last Completed:** **BL-046 Slice 2 Compact Phase 5 Block 4 + 5 — Migration 006 + worker_governance.yaml retired** 2026-04-29 (Commits `07b1614`, `b064d52`). Migration 006 (`DROP TABLE models`) auf File und Live-DB angewendet (Schema v6). Vier Test-Files repariert (`_seed_models()`-Helper retired). Legacy `Gepetto/MK/policies/worker_governance.yaml` per `git rm` entfernt. Workspace-Hausputz: drei Slice-1-E1-Forensics-Scripts retired (`2e43465`); vier untracked Pytest/Log-Dumps gelöscht. Pytest-Baseline 1040 (1041 vorher minus retired Phase-Marker `test_models_table_still_exists_until_phase_5`). Live-Smoke OK: 22 Profile sichtbar, keine Fehlermeldung. Live-DB Schema v6 (Migration 005 + 006 angewendet 2026-04-29).
 
-**Next:** BL-046 Slice 1 execution — A-0 (feature branch).
+**Next:** **Phase 5 Block 7 — Merge `feature/bl-046` → `master`, Tag `v1.53.0`.** Damit ist BL-046 Slice 2 Compact released. Nach Merge: Slice-2-Compact-Files aus `workspace/` nach `workspace/Finished/` verschieben (kleiner Cleanup-Commit auf master), dann **BL-051** in eigenem Branch starten gemäß Process Doc v1.0 §10 Sequenz.
 
-**Active WP:** BL-046 Slice 1 — MK Governance DB + Client Migration. Concept: `workspace/BL-046_Slice_1_Concept.md`. Charter: `workspace/BL-046_Charter.md` (v0.7).
+**Backups:** Git-Tag `bl046-pre-phase5` (lokal). File-Backup in `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql). Migration-Snapshots `pre-mig005` und `pre-mig006` waren temporär angelegt und sind nach erfolgreicher Verifikation gelöscht; das `pre-phase5`-Backup deckt den vollen Phase-5-Rollback-Pfad ab.
+
+**Active WP:** BL-046 Slice 2 Compact Phase 5 (Cleanup + Merge).
+
+**Document Hierarchy (Pflicht-Read bei BL-046-Wechsel und BL-051-Onboarding):**
+1. `workspace/Target_Architecture.md` (v1.1, system constitution)
+2. `workspace/BL-046_Charter.md` (v0.8.0, Architecture Charter — §13 listet Process Documents)
+3. `workspace/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec for BL-051)
+4. `workspace/BL-046_Slice_2_Compact_Tracker.md` (live status)
+5. `workspace/BL-046_Phase_4.3_Smoke_Protocol.md` (Verdict + Befunde)
+
+Branch: `feature/bl-046`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Main 1186 passed. Spark 16 passed.
+**Test Baseline:** **1040 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests`. Reduktion gegenüber 1041 erklärt durch: -1 retired Phase-Marker `test_models_table_still_exists_until_phase_5` (BL-046 Slice 2 Compact Phase 5 Block 4). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert (UI-Test-Setup aus BL-051 Q3-Frage).
+
+**Known Issues (Status nach Phase 5 Block 4 + 5 Closure):**
+- **4.3.A/B/C:** ✅ Path α′ abgeschlossen.
+- **4.3.D/E/F:** Deferred zu BL-051 (siehe Charter v0.8.0 §11, Process Doc v1.0).
+- **MCP-Konfig-Drift (behoben):** `claude_desktop` → `external_1` in `%APPDATA%\Claude\claude_desktop_config.json`. Slice-1-Closure.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-046 Slice 1 Concept | 2026-04-23 | Concept v0.5 approved after 2 Triangle rounds. Slot-based 7-client universe with `display_name` indirection; `active_profile_id` 1:1 replaces ACL table; S1 `/ops/clients/{id}` retained as UI governance transport (Variant C); `PolicyEngine` direct refactor (no bridge); 2-bool approval model collapses 5-way `confirmation.*`; 5-phase/19-AP execution plan. Slice-4 carry-over documented. |
-| BL-046 Charter v0.7 | 2026-04-23 | Structural amendment: slot-based client IDs with `display_name` indirection, `active_profile_id` replaces `client_profile_acl`, §2 HTTP-reader clause permits same-host in-process `MKStore` reads, ACL language purged, KR-12/KR-13 reworded. §5.2 and KR-17 untouched. |
-| BL-046 Slice 0 | 2026-04-23 | Persistence Infrastructure delivered. New `Gepetto.persistence` module (runner + adopt + bootstrap + seed). Live `registry.db` adopted at schema v=2. `RegistryStore.__init__` no longer auto-creates schema; test fixtures prepare DBs via `MigrationRunner`. PS1 preflight uses `python -m Gepetto.persistence status`. Duplicate registry-checks removed from Router/M². Obsolete `EC/registry/bootstrap.py` deleted. |
+| BL-046 Phase 5 Block 5 (worker_governance.yaml retired) | 2026-04-29 | `b064d52` `git rm Gepetto/MK/policies/worker_governance.yaml`. Datei war seit Phase 3.1 logisch retired (worker-governance fields sind Spalten auf `runtime_instances`). Sweep verifizierte: keine Code-Pfade lesen die Datei mehr; alle verbleibenden Referenzen sind Doku-Kommentare die das Retirement notieren. |
+| BL-046 Phase 5 Block 4 (Migration 006) | 2026-04-29 | `07b1614` Migration 006: `DROP TABLE models`. FK auf `models` war bereits in Migration 005 entfernt (verifiziert via `PRAGMA foreign_key_list`). Vier Test-Files repariert: `test_s2_registry`, `test_cli`, `test_store`, `test_dynamic_endpoint` — `_seed_models()`-Helper retired. Phase-Marker-Test gelöscht. Pytest 1041 → 1040 grün. Live-Smoke OK. |
+| BL-046 Phase 5 Block 3 (Migration 005) | 2026-04-28 | `4e419d4` Migration 005: drop agent_spec, enforce client_id NOT NULL, remove FK on model_id. RuntimeInstance dataclass: kw_only=True, client_id required. CLI --client-id required. Test-Helper Default `internal_2`. Zwei FK-Phantom-Tests retired, ein CLI-Negativtest neu. 1041 Tests grün. |
 
 ### Blockers
 
 | Blocker | Blocks | Resolution |
 |---------|--------|------------|
-| (none) | — | — |
+| **Phase 5 Block 4 (Migration 006: DROP TABLE models)** | BL-046 v1 Merge | Sweep `_seed_models`/FK-Tests, Tests anpassen, Migration schreiben, ein Commit |
+| **BL-051 Concept-Start** | Productive UI work after BL-046 v1 merge | Concept-Artefakt in neuem Branch `feature/bl-051-ui-consumer-rebuild` gemäß Process Doc v1.0 §10 Sequenz |
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md` (v0.20.0, 18 items, 7 clusters)
+**Document:** `workspace/BacklogMaster.md` (v0.26.0, BL-051 als READY/ARCH/CROSS-CROSS in Cluster E — Architecture Evolution)
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested.

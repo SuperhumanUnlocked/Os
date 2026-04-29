@@ -93,7 +93,7 @@ const ChatViewRenderer = {
 
     // BL-045: Derive state from own polling data, not stale rtPanel
     const state = this.lastStatus?.state || 'OFF';
-    const isOllama = this.lastStatus?.runtime === 'ollama';
+    const isOllama = (this.lastStatus?.active_runtime || this.lastStatus?.runtime) === 'ollama';
     let activeProfile, healthChecks;
 
     if (isOllama) {

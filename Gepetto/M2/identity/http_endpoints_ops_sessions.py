@@ -126,7 +126,7 @@ async def revoke_session(req: RevokeSessionRequest, request: Request):
     - Idempotent (returns false if session doesn't exist)
     
     Body:
-        {"client_id": "claude_desktop"}
+        {"client_id": "external_1"}
     
     Returns:
         200: {"status": "ok", "revoked": true/false}
@@ -256,7 +256,7 @@ async def approve_session_request(req: dict, request: Request):
     - Client must be in approve_client_ids
     
     Body:
-        {"target_client_id": "claude_desktop"}
+        {"target_client_id": "external_1"}
     
     Returns:
         200: {"status": "ok", "approved": true, "session": {...}}
@@ -368,7 +368,7 @@ async def deny_session_request(req: dict, request: Request):
     - Client must be in approve_client_ids
     
     Body:
-        {"target_client_id": "claude_desktop"}
+        {"target_client_id": "external_1"}
     
     Returns:
         200: {"status": "ok", "denied": true}

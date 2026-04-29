@@ -29,6 +29,7 @@ from unittest.mock import Mock, patch
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
+from Gepetto.MK.governance.tooling import GovernanceTooling
 
 from .conftest import create_session
 
@@ -38,7 +39,7 @@ class TestMCPGovernanceInit:
 
     def test_adapter_initialization(self, mcp_adapter):
         """Adapter should initialize with valid client_id"""
-        assert mcp_adapter.client_id == 'claude_desktop'
+        assert mcp_adapter.client_id == 'external_1'
         assert mcp_adapter.client_type == 'external'
         assert isinstance(mcp_adapter.client_limits, ClientLimits)
 
@@ -111,7 +112,11 @@ class TestMCPZoneDeny:
         with patch.dict('os.environ', env_patch):
             with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
                 mock_path.return_value.parent.parent = temp_workspace['workspace']
-                adapter = MCPAdapter('claude_desktop', audit_log_path=audit_file)
+                adapter = MCPAdapter(
+                    'external_1',
+                    audit_log_path=audit_file,
+                    mk_db_path=temp_workspace['governance_db'],
+                )
 
         result = adapter.handle_write("secrets/password.txt", "Secret Content")
 
@@ -156,7 +161,11 @@ class TestMCPZoneDeny:
         with patch.dict('os.environ', env_patch):
             with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
                 mock_path.return_value.parent.parent = temp_workspace['workspace']
-                adapter = MCPAdapter('claude_desktop', audit_log_path=audit_file)
+                adapter = MCPAdapter(
+                    'external_1',
+                    audit_log_path=audit_file,
+                    mk_db_path=temp_workspace['governance_db'],
+                )
 
         result = adapter.handle_append("secrets/log.txt", "\nappended")
 
@@ -186,7 +195,7 @@ class TestMCPPathAndAudit:
         assert lines, "At least one audit entry should exist"
 
         last_entry = json.loads(lines[-1])
-        assert last_entry['client_id'] == 'claude_desktop'
+        assert last_entry['client_id'] == 'external_1'
         assert last_entry['tool'] == 'access_read_preview'
         assert last_entry['result'] == 'success'
         assert last_entry['action'] == 'read'
@@ -260,7 +269,9 @@ class TestMCPWriteAutoApprove:
     def test_write_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
         """write_auto_approve=True → write executes directly, no pending request."""
         create_session(mcp_adapter)
-        mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)
+        GovernanceTooling(temp_workspace['governance_db']).set_approval(
+            "external_1", write=True, actor="test"
+        )
 
         result = mcp_adapter.handle_write("auto_write.txt", "Auto-approved content")
 
@@ -272,7 +283,9 @@ class TestMCPWriteAutoApprove:
         """write_auto_approve=True → append executes directly."""
         create_session(mcp_adapter)
         (temp_workspace['workspace'] / "append_auto.txt").write_text("Original", encoding='utf-8')
-        mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)
+        GovernanceTooling(temp_workspace['governance_db']).set_approval(
+            "external_1", write=True, actor="test"
+        )
 
         result = mcp_adapter.handle_append("append_auto.txt", "\nAppended")
 
@@ -285,7 +298,9 @@ class TestMCPWriteAutoApprove:
         """write_auto_approve=True → edit (dry_run=False) writes directly."""
         create_session(mcp_adapter)
         (temp_workspace['workspace'] / "edit_auto.txt").write_text("Old Value\n", encoding='utf-8')
-        mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)
+        GovernanceTooling(temp_workspace['governance_db']).set_approval(
+            "external_1", write=True, actor="test"
+        )
 
         result = mcp_adapter.handle_edit(
             "edit_auto.txt",
@@ -303,7 +318,9 @@ class TestMCPWriteAutoApprove:
         """write_auto_approve=True → delete executes directly."""
         target = temp_workspace['workspace'] / "delete_auto.txt"
         target.write_text("Delete me", encoding='utf-8')
-        mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)
+        GovernanceTooling(temp_workspace['governance_db']).set_approval(
+            "external_1", write=True, actor="test"
+        )
 
         result = mcp_adapter.handle_delete("delete_auto.txt")
 
@@ -315,7 +332,7 @@ class TestMCPWriteAutoApprove:
     def test_write_pending_still_works(self, mock_sleep, mcp_adapter, temp_workspace):
         """write_auto_approve=False → pending path unchanged (regression)."""
         create_session(mcp_adapter)
-        # Default is write_auto_approve=False for claude_desktop
+        # Default is write_auto_approve=False for external_1
 
         result = mcp_adapter.handle_write("pending_write.txt", "Pending content")
 
@@ -327,7 +344,9 @@ class TestMCPWriteAutoApprove:
     def test_write_auto_approve_audit_logged(self, mcp_adapter, temp_workspace):
         """Auto-approved write has correct audit fields."""
         create_session(mcp_adapter)
-        mcp_adapter.access_service.update_client_settings("claude_desktop", write_auto_approve=True)
+        GovernanceTooling(temp_workspace['governance_db']).set_approval(
+            "external_1", write=True, actor="test"
+        )
 
         mcp_adapter.handle_write("audit_auto.txt", "Audit test")
 
@@ -379,7 +398,7 @@ class TestMCPPolling:
         mcp_adapter.access_service.check_access = Mock(
             return_value=AccessDecision(
                 status="session_required",
-                client_id="claude_desktop",
+                client_id="external_1",
                 client_type="external",
                 action="read_preview",
                 path="test.txt",
@@ -514,7 +533,7 @@ class TestMCPPolling:
         mcp_adapter.access_service.check_access = Mock(
             return_value=AccessDecision(
                 status="denied",
-                client_id="claude_desktop",
+                client_id="external_1",
                 client_type="external",
                 action="read_preview",
                 path="test.txt",

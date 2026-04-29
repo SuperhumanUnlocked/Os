@@ -11,31 +11,29 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Generate Agent Spec YAML files from Registry DB data."
+# Summary: "Generate Agent Spec YAML from Registry DB — deferred to Phase 3.7."
 # DocID: "a1b2c3d4e5f6789012345678901abcd1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
 # DependsOn: ["pip:pyyaml@6.0"]
 # ---
 """
-S0 Spec Generator — Registry → Agent Spec YAML.
+S0 Spec Generator — Registry → Agent Spec YAML (DEFERRED).
 
-Generates one YAML file per runtime_instance with agent_spec != NULL.
-Data assembly:
-  - profile.id, profile.model, profile.runtime, profile.image,
-    exec_template.script_name from INSTANCE COLUMNS (single source)
-  - defaults, constraints, overridables, expansion, metadata
-    from AGENT_SPEC JSON (single source)
+Deferred to BL-046 Slice 2 Compact Phase 3.7.
 
-The generated YAML is a derived artifact. Spark Agent reads it
-via spec_loader.py — no code changes on Spark side.
+Reason: The previous implementation read everything except identity
+from the `agent_spec` JSON column. Phase 1 unpacked only the structurally
+clean parts (KV-cache, context). Spec-YAML fields without a clean source
+in the new column model — `overridables`, `exec_template.argv`,
+`expansion`, `metadata` — require a separate datamodel migration that
+belongs to Phase 3.7 (Spec Generator Refactor) together with a Concept
+update.
 
-Usage (standalone):
-    from Gepetto.EC.registry.spec_generator import generate_specs
-    results = generate_specs(store, output_dir)
-
-Usage (via admin CLI):
-    python -m Gepetto.EC.registry.admin generate-specs --output D:\\Lab\\Spark\\agent\\specs\\
+Until Phase 3.7 the three public functions raise NotImplementedError.
+Helper functions (`_derive_filename`, `_spec_to_yaml`,
+`_build_reference_index`, `_compare_specs`, `_truncate`) and the result
+dataclasses (`SpecResult`, `VerifyResult`) remain available for reuse.
 """
 from __future__ import annotations
 
@@ -83,65 +81,19 @@ class VerifyResult:
 # =====================================================================
 
 def _build_spec_dict(instance: RuntimeInstance) -> dict[str, Any]:
-    """Build a spec dictionary from a RuntimeInstance.
+    """Build a spec dictionary from a RuntimeInstance — DEFERRED to Phase 3.7.
 
-    Assembles the YAML structure from:
-      - Instance columns: profile.id, model, runtime, image, port, script_name
-      - agent_spec JSON: schema_version, aliases, defaults, overridables,
-        constraints, exec_template, expansion, metadata
+    The original implementation read `instance.agent_spec_dict`, which
+    no longer exists after Phase 2.1+2.2. Reconstruction from the new
+    column model requires datamodel decisions for `overridables`,
+    `exec_template.argv`, `expansion`, and `metadata`.
     """
-    spec_data = instance.agent_spec_dict
-    if spec_data is None:
-        raise ValueError(
-            f"Instance '{instance.runtime_profile_id}' has no agent_spec"
-        )
-
-    # Profile section: from instance columns + spec aliases
-    profile: dict[str, Any] = {
-        "id": instance.runtime_profile_id,
-    }
-    if spec_data.get("aliases"):
-        profile["aliases"] = spec_data["aliases"]
-    profile["runtime"] = instance.runtime
-    if instance.runtime_version:
-        profile["runtime_version"] = instance.runtime_version
-    profile["model"] = instance.model_id
-    if instance.container_image:
-        profile["image"] = instance.container_image
-    if instance.port is not None:
-        profile["port"] = instance.port
-
-    # exec_template: merge script_name from instance column with
-    # argv/env from agent_spec (script_name is single-sourced on instance)
-    exec_tmpl = dict(spec_data.get("exec_template", {}))
-    if instance.start_script:
-        exec_tmpl["script_name"] = instance.start_script
-
-    # Build the full spec
-    spec: dict[str, Any] = {}
-    spec["schema_version"] = spec_data.get("schema_version", "1.1")
-    spec["profile"] = profile
-
-    # Optional sections — only include if present
-    if spec_data.get("defaults"):
-        spec["defaults"] = spec_data["defaults"]
-
-    if spec_data.get("overridables"):
-        spec["overridables"] = spec_data["overridables"]
-
-    if spec_data.get("constraints"):
-        spec["constraints"] = spec_data["constraints"]
-
-    if exec_tmpl:
-        spec["exec_template"] = exec_tmpl
-
-    if spec_data.get("expansion"):
-        spec["expansion"] = spec_data["expansion"]
-
-    if spec_data.get("metadata"):
-        spec["metadata"] = spec_data["metadata"]
-
-    return spec
+    raise NotImplementedError(
+        "spec_generator._build_spec_dict is deferred to BL-046 Slice 2 Compact "
+        "Phase 3.7. The agent_spec JSON unpacking is incomplete — see "
+        "workspace/BL-046_Slice_2_Compact_Concept.md §3.7 (Spec Generator) "
+        "and Tracker open issue."
+    )
 
 
 def _spec_to_yaml(spec: dict[str, Any], runtime_profile_id: str) -> str:
@@ -187,15 +139,10 @@ def _derive_filename(runtime_profile_id: str) -> str:
 # =====================================================================
 
 def generate_spec(instance: RuntimeInstance) -> tuple[str, str]:
-    """Generate YAML content for a single instance.
-
-    Returns (filename, yaml_content).
-    Raises ValueError if instance has no agent_spec.
-    """
-    spec_dict = _build_spec_dict(instance)
-    filename = _derive_filename(instance.runtime_profile_id)
-    content = _spec_to_yaml(spec_dict, instance.runtime_profile_id)
-    return filename, content
+    """Generate YAML content for a single instance — DEFERRED to Phase 3.7."""
+    raise NotImplementedError(
+        "spec_generator.generate_spec is deferred to BL-046 Slice 2 Compact Phase 3.7."
+    )
 
 
 def generate_specs(
@@ -204,126 +151,20 @@ def generate_specs(
     *,
     overwrite: bool = True,
 ) -> list[SpecResult]:
-    """Generate Agent Spec YAML files for all instances with agent_spec.
-
-    Args:
-        store: Registry store to read from
-        output_dir: Directory to write YAML files to
-        overwrite: If True, overwrite existing files (default True)
-
-    Returns:
-        List of SpecResult for each instance processed
-    """
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    instances = store.list_instances()
-    results: list[SpecResult] = []
-
-    for inst in instances:
-        if inst.agent_spec is None:
-            continue
-
-        try:
-            filename, content = generate_spec(inst)
-            out_path = output_dir / filename
-
-            if out_path.exists() and not overwrite:
-                results.append(SpecResult(
-                    runtime_profile_id=inst.runtime_profile_id,
-                    filename=filename,
-                    success=False,
-                    error="File exists (overwrite=False)",
-                ))
-                continue
-
-            out_path.write_text(content, encoding="utf-8")
-            results.append(SpecResult(
-                runtime_profile_id=inst.runtime_profile_id,
-                filename=filename,
-                success=True,
-            ))
-            logger.info("Generated: %s", filename)
-        except Exception as e:
-            results.append(SpecResult(
-                runtime_profile_id=inst.runtime_profile_id,
-                filename=_derive_filename(inst.runtime_profile_id),
-                success=False,
-                error=str(e),
-            ))
-            logger.error("Failed to generate %s: %s", inst.runtime_profile_id, e)
-
-    return results
+    """Generate spec YAML files for all instances — DEFERRED to Phase 3.7."""
+    raise NotImplementedError(
+        "spec_generator.generate_specs is deferred to BL-046 Slice 2 Compact Phase 3.7."
+    )
 
 
 def verify_specs(
     store: RegistryStore,
     reference_dir: Path,
 ) -> list[VerifyResult]:
-    """Compare generated specs against existing reference specs.
-
-    For each instance with agent_spec:
-      1. Generate the spec YAML in memory
-      2. Find the reference YAML by scanning reference_dir for a file
-         whose profile.id or aliases match the runtime_profile_id
-      3. Compare the parsed structures (ignoring comments)
-
-    The alias-based matching handles the filename convention mismatch:
-    Registry PKs are like 'vllm-qwen32b-fp4' but existing Spark spec
-    filenames use 'vllm_qwen32b.yaml' (based on original profile.id).
-
-    Returns list of VerifyResult with match status and differences.
-    """
-    # Build index: alias/profile.id → (filename, parsed data)
-    ref_index = _build_reference_index(reference_dir)
-
-    instances = store.list_instances()
-    results: list[VerifyResult] = []
-
-    for inst in instances:
-        if inst.agent_spec is None:
-            continue
-
-        gen_filename = _derive_filename(inst.runtime_profile_id)
-
-        # Find reference by: runtime_profile_id, or any alias in agent_spec
-        ref_match = ref_index.get(inst.runtime_profile_id)
-        if not ref_match and inst.agent_spec_dict:
-            for alias in inst.agent_spec_dict.get("aliases", []):
-                ref_match = ref_index.get(alias)
-                if ref_match:
-                    break
-
-        if not ref_match:
-            results.append(VerifyResult(
-                runtime_profile_id=inst.runtime_profile_id,
-                filename=gen_filename,
-                match=False,
-                differences=[
-                    f"No reference spec found for '{inst.runtime_profile_id}' "
-                    f"in {reference_dir}"
-                ],
-            ))
-            continue
-
-        ref_filename, ref_data = ref_match
-        try:
-            spec_dict = _build_spec_dict(inst)
-            diffs = _compare_specs(spec_dict, ref_data, ref_filename)
-            results.append(VerifyResult(
-                runtime_profile_id=inst.runtime_profile_id,
-                filename=ref_filename,
-                match=len(diffs) == 0,
-                differences=diffs,
-            ))
-        except Exception as e:
-            results.append(VerifyResult(
-                runtime_profile_id=inst.runtime_profile_id,
-                filename=ref_filename,
-                match=False,
-                differences=[f"Error during verification: {e}"],
-            ))
-
-    return results
+    """Verify generated specs against reference — DEFERRED to Phase 3.7."""
+    raise NotImplementedError(
+        "spec_generator.verify_specs is deferred to BL-046 Slice 2 Compact Phase 3.7."
+    )
 
 
 def _build_reference_index(

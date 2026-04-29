@@ -162,7 +162,7 @@ def load_from_registry(
     spark_config = _build_spark_config(spark_section, env_spark_host)
 
     # --- OllamaConfig from runtime.json + Registry ---
-    all_instances = store.list_instances_with_models()
+    all_instances = store.list_instances()
     ollama_config = _build_ollama_config(ollama_section, all_instances, env_spark_host)
 
     # --- HeavyConfig from runtime.json + Registry ---
@@ -209,7 +209,7 @@ def _build_ollama_config(
         health_url = _replace_url_host(health_url, env_spark_host)
 
     models = [
-        OllamaModelConfig(id=inst.model_id, display=inst.display_name)
+        OllamaModelConfig(id=inst.model_id, display=inst.model_display_name)
         for inst in all_instances
         if inst.runtime == "ollama"
     ]
@@ -251,7 +251,7 @@ def _build_heavy_config(
 
 
 def _instance_to_profile(inst, env_spark_host: str | None) -> ProfileConfig | None:
-    """Convert a Registry InstanceWithModel to a ProfileConfig.
+    """Convert a Registry RuntimeInstance to a ProfileConfig.
 
     Returns None if the instance cannot be converted (e.g., unsupported runtime).
     """
@@ -278,7 +278,7 @@ def _instance_to_profile(inst, env_spark_host: str | None) -> ProfileConfig | No
         return ProfileConfig(
             id=inst.runtime_profile_id,
             runtime=inst.runtime,
-            display=inst.display_name,
+            display=inst.model_display_name,
             model_name=inst.model_id,
             endpoint=endpoint,
             health_url=health_url,

@@ -121,7 +121,7 @@ def _load_urls_from_config() -> tuple[str, str]:
 
 
 class ProfileInfoModel(BaseModel):
-    display_name: str
+    model_display_name: str
     runtime: str
     model_id: str
     capabilities: list[str]
@@ -175,7 +175,7 @@ def _to_domain(req: RunRequest) -> WorkerTaskRequest:
     """Convert Pydantic RunRequest to frozen domain WorkerTaskRequest."""
     bundle = GovernanceBundle(
         profile=ProfileInfo(
-            display_name=req.governance_bundle.profile.display_name,
+            model_display_name=req.governance_bundle.profile.model_display_name,
             runtime=req.governance_bundle.profile.runtime,
             model_id=req.governance_bundle.profile.model_id,
             capabilities=list(req.governance_bundle.profile.capabilities),

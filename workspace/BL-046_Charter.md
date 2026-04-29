@@ -1,10 +1,10 @@
 # Architecture Charter — Profiles, Clients, Execution
 
-**Version:** v0.7
-**Date:** 2026-04-23
+**Version:** v0.8.0
+**Date:** 2026-04-28
 **Scope:** Target architecture for profiles, clients, and the execution layer across devices.
 **Validated against:** `Target_Architecture.md` v1.1
-**Governance:** Charter for BL-046 (Gepetto Data Architecture Rebuild)
+**Governance:** Charter for BL-046 (Gepetto Data Architecture Rebuild). UI Consumer Boundary deferred to BL-051 — see §13.
 
 ---
 
@@ -47,7 +47,7 @@ These requirements are **normative and binding**. Every subsequent section of th
 | KR | Requirement |
 |---|---|
 | **KR-11** | Adding a new profile triggers no further system adaptations (no code change, no restart, no config migration). |
-| **KR-12** | A new client must be explicitly registered in the governance database before use (identity + approvals + active profile binding). |
+| **KR-12** | A new client must be explicitly registered in the governance database before use (identity + approvals + active profile binding + policy role). |
 
 ### Service-Layer Neutrality
 
@@ -59,7 +59,7 @@ These requirements are **normative and binding**. Every subsequent section of th
 
 | KR | Requirement |
 |---|---|
-| **KR-14** | The database is the master for all persistent profile data, including execution configuration. The shell script on the device is a derived artifact, generated from the DB. Data flow is strictly unidirectional: Tooling → DB → Generator → Script. |
+| **KR-14** | The database is the master for all persistent profile data, including execution configuration. The shell script on the device and the Spark-Agent spec YAML are derived artifacts, generated from the DB. Data flow is strictly unidirectional: Tooling → DB → Generator → Script + Spec-YAML. **Transitional clause (until BL-050):** During the period between BL-046 Slice 2 completion and BL-050 (Profile Generator Infrastructure) execution, **neither generator is implemented** — both shell scripts on the device and Spark-Agent spec YAMLs are **manually maintained by the operator**. Three layers exist: (1) Spec YAML on Spark, manually maintained; (2) Shell script on device, manually maintained; (3) Registry DB row, single source of truth for reads. **Value-level overrides** from the UI (KV-cache, max-context, dtype) flow through the established pipeline UI → Spark-Agent Resolver → script argv — no script edit required, no spec-YAML edit required. **Structural changes** to a profile (new overridable, new constraint, new argv slot, new default) require the operator to edit script + spec-YAML + DB row in parallel during the transitional period. The DB remains the single source of truth for **reads** (Router, M², UI, Worker-Governance read exclusively from `EC/registry.db`). Drift Script/Spec ↔ DB is operator responsibility for structural changes only, documented in `master.md`. BL-050 unifies both outputs into a single Profile-Generator that produces script + spec-YAML from a DB row in one pass. The full KR-14 norm is satisfied upon BL-050 completion. |
 | **KR-15** | Governance data (clients, approvals, active profile binding) and service-state data (profiles, runtime) are held in physically separated stores: `MK/governance.db` (MK-owned) and `EC/registry.db` (S0-owned). One tooling writes only one store. |
 | **KR-16** | Public system metadata (profile catalog, runtime status, Ollama models, health) is served directly by EC services and bypasses M². All operations on user workspace data, all commands, and all policy-relevant queries go through M². Discovery endpoints return curated DTOs, never raw store rows. |
 | **KR-17** | The UI (S3) is a normal EC service without privileged rights by virtue of being a frontend. Admin rights attach to the authenticated client, not the interface. Admin acts run through domain-specific local tooling (Governance Tooling or Registry Tooling), never via UI frontend or M². |
@@ -118,19 +118,30 @@ A Profile is an **atomic unit** of `(Model × Runtime × Device × Config-Varian
 A Profile exists primarily as a **row in `profiles`** (part of **EC/registry.db**, owned by S0 Service Registry). The row contains:
 
 - **Identity:** `profile_alias`, `model_handle`, `model_alias`, `device_id`, `runtime`
-- **Assessment Capabilities:** `worker_capable`, `fc_parser`, `context_allowed`, `quirks`
-- **Execution Config:** `container_image`, `port`, `cli_flags`, additional docker-run args
+- **Provider Binding:** `client_id` (FK → `clients.client_id` in MK/governance.db) — the LLM service-provider slot that hosts this profile. External slots typically bind one profile (their cloud API); internal slots bind N profiles (the LLMs the device serves). The operator slot `internal_0` cannot host profiles. Cross-DB FK is enforced by Registry Tooling at write time, not by SQL.
+- **Assessment Capabilities:** `worker_capable`, `fc_parser`, `quirks`
+- **Profile-Start Configuration (KV-Cache and runtime parameters):** Each Profile-Start parameter has two columns: `*_max_technical` (hardware/runtime ceiling, observed during spike testing) and `*_ui_max` (the active value, also the ceiling that the UI offers in dropdowns). The UI writes operator selections directly into `*_ui_max` via Registry Tooling — this is persistent configuration, not transient per-request override. Registry Tooling validates `value <= max_technical` at write time. The Spark-Agent-Resolver builds script argv from `*_ui_max` values directly. Concrete fields: `context_max_technical` / `context_ui_max`, `kv_cache_budget_max_technical` / `kv_cache_budget_ui_max`, `kv_cache_dtype` / `kv_cache_dtype_allowed`.
+- **Worker Governance (per-request execution defaults):** `worker_status` (recommended/supported/experimental/paused), `default_max_tokens`, `default_temperature`, `worker_context_limit`. These are read at every Worker task and supplied in the M² governance bundle to S5. `worker_context_limit` is independent from `context_ui_max` — the latter is the runtime container's context window, the former is the budget the Worker uses for its prompts (must satisfy `worker_context_limit <= context_ui_max`).
+- **Execution Config:** `container_image`, `port`, `cli_flags` (runtime-specific JSON for parameters not represented as columns)
 - **Execution Binding:** `start_script` (filename of the generated script)
 - **Warmup Config:** `warmup_prompt`, `warmup_max_tokens`, `warmup_timeout_sec`
 - **Provenance:** `created_via` ∈ {`assessment`, `admin_bootstrap`, `admin_hotfix`, `migration`}, `created_by`, `created_at`
+- **Model Sedcard (denormalized):** `display_name`, `model_family`, `parameter_count`, `quantization`, `training_language`, `strengths`, `reasoning_depth`, `notes`, `work_quality`, `response_time_avg`. These describe the model's identity and quality profile; they are denormalized into each Profile row because all profile-relevant capabilities (worker eligibility, context, KV-cache) actually vary per `(Model × Device × Runtime)` combination, not per model.
 
-The shell script on the device is a **derived artifact**, generated from the DB row. Hand edits are overwritten at regeneration.
+The shell script on the device and the Spark-Agent spec YAML are **derived artifacts** in the target state, generated from the DB row by BL-050's Profile-Generator. Hand edits are overwritten at regeneration. **Transitional state (until BL-050):** Both shell script and spec YAML are manually maintained — see KR-14 transitional clause.
 
 ### 3.3 Client
 
 *Fulfills: KR-12, KR-17*
 
-A logical consumer of the system.
+A Client is a slot identity in the system's request-flow graph. The name `client_id` is historical — the slot universe spans two distinct roles:
+
+| Role | Slots | Function |
+|---|---|---|
+| **Operator identity** | `internal_0` | Human via Workbench UI — the only true consumer in the system. Initiates requests, may invoke local tooling. |
+| **LLM service provider** | `external_1/2/3`, `internal_1/2/3` | Responds to requests routed by Gepetto. External slots represent cloud LLMs (Claude, ChatGPT, ...); internal slots represent local compute nodes (Spark, ProArt, ...) hosting profiles. |
+
+Providers do not act autonomously — they react to requests originating from the operator slot, optionally calling Gepetto services as support during a response. The naming `client_id` is preserved for code stability across BL-046; a future rename to `slot_id` is plausible but out of scope.
 
 A Client lives as a **row in `clients`** in **MK/governance.db** (Tier-1, MK-owned).
 
@@ -148,6 +159,7 @@ The `clients` row contains at minimum:
 - `client_id` (PK, ∈ 7-slot universe)
 - `display_name` (nullable)
 - `client_type: 'external' | 'internal'`
+- `policy_role: 'external' | 'local_remote' | 'admin'` (nullable — NULL for reserved/empty slots)
 - `visible_in_ui: bool`
 - `active_profile_id` — pointer to the active profile for this slot (see profile binding below)
 - `read_auto_approve: bool`, `write_auto_approve: bool` — two-bool approval model
@@ -161,7 +173,15 @@ Slot `internal_0` is the designated admin identity, bound to the Workbench UI se
 
 Current slot occupancy: `external_1=Claude`, `external_2=ChatGPT`, `external_3=reserved` (future Gemini), `internal_0=Gepetto_UI`, `internal_1=reserved` (future ProArt node), `internal_2=Spark`, `internal_3=reserved`.
 
-**Profile binding (1:1).** Each client slot has at most one active profile at a time, represented by the `active_profile_id` column on the client row. Swapping which profile a slot uses is a single `UPDATE`. There is no separate ACL table. Rationale: the current system has no n:m requirement (internal slots host exactly one running profile; external slots, if bound, route through one nominated profile). The simpler model removes a table, FK maintenance, and an entire category of dangling-row failure modes.
+**Profile binding.** External provider slots bind 1:1 to a profile via `clients.active_profile_id` (their cloud API as a single profile). Internal provider slots host N profiles — the binding direction is reversed: profiles point to their hosting slot via `profiles.client_id` in EC/registry.db. The `active_profile_id` field is therefore meaningful for external slots and the operator slot's default routing; for internal provider slots it represents the currently active heavy-slot profile (runtime state) rather than ownership. The semantics of `active_profile_id` under the provider model is subject to refinement in a separate WP — BL-046 Slice 2 does not modify this field.
+
+**Three orthogonal dimensions.** The client schema separates three independent concerns that were conflated in the pre-BL-046 YAML model:
+
+1. **Origin/locality** — `client_type ∈ {external, internal}`: where the client runs.
+2. **Zone-policy classification** — `policy_role ∈ {external, local_remote, admin}`: which policy row is looked up in `zones.yaml` for file/workspace access decisions.
+3. **Tooling permissions** — authz flags (`governance_authorized`, `registry_authorized`, `worker_authorized`, `ollama_authorized`): which local operator tooling the client may invoke.
+
+These dimensions correlate for current occupants (e.g. `internal_0` = `internal` + `admin` + `governance/registry-authorized`) but are not logically coupled. A future configuration could legitimately have `client_type='external', policy_role='admin'` (a trusted external operator) or `client_type='internal', policy_role='local_remote', governance_authorized=true` (a policy-bot with no workspace-admin rights). Model each dimension as data, never as inferred logic.
 
 **Tooling Flag Semantics:** The flags `governance_authorized` and `registry_authorized` define **exclusively** whether a client may invoke local tooling of the respective domain. They **do not transfer ownership** over the respective store. That both flags reside in `MK/governance.db` is consistent with TA §6 (Identity + system permissions are MK's domain) — MK does not manage the registry itself, only the permission to execute Registry Tooling.
 
@@ -196,7 +216,7 @@ Architecturally, the same write invariants apply as for Registry Tooling: writes
 | **Execution Config** (`container_image`, `port`, `cli_flags`) | DB | **EC/registry.db** | Script (generated) | Registry Tooling, Assessment Center | Generator; Router (UI display) |
 | **Execution Binding** (`start_script` filename) | DB | **EC/registry.db** | Script filename on device | Generator | Router, Agent (indirectly) |
 | Runtime State (`endpoint`, `runtime_status`) | Agent (live) | — (ephemeral) | EC/registry.db cache (fire-and-forget) | Router (write-back), Agent | M², UI (via Discovery §5.1) |
-| **Client Identity** (slot, display_name, type, visible) + **active_profile_id** + **approvals** + **authz flags** | DB | **MK/governance.db** | — | Governance Tooling (operator) | **M² via HTTP; same-host EC services via in-process `MKStore`. Governance Tooling locally for admin acts.** |
+| **Client Identity** (slot, display_name, client_type, policy_role, visible) + **active_profile_id** + **approvals** + **authz flags** | DB | **MK/governance.db** | — | Governance Tooling (operator) | **M² via HTTP; same-host EC services via in-process `MKStore`. Governance Tooling locally for admin acts.** |
 | Ollama Models | Ollama service (live) | — | — | External via `ollama pull` | UI (via Agent shortcut, §5.1) |
 
 **Invariant "Unidirectional Data Flow" (KR-14):**
@@ -309,9 +329,10 @@ No write access to MK/governance.db in this flow.
 
 ```
 1. Operator: python -m Gepetto.MK.governance.cli client set-name <slot> "<Real Name>"
-2. Operator: python -m Gepetto.MK.governance.cli client set-profile <slot> <profile_alias>
-3. Operator: python -m Gepetto.MK.governance.cli client set-approval <slot> [--read on|off] [--write on|off]
-4. No code change, no restart — all consumers read live from MK/governance.db via MKStore.
+2. Operator: python -m Gepetto.MK.governance.cli client set-policy-role <slot> external|local_remote|admin
+3. Operator: python -m Gepetto.MK.governance.cli client set-profile <slot> <profile_alias>
+4. Operator: python -m Gepetto.MK.governance.cli client set-approval <slot> [--read on|off] [--write on|off]
+5. No code change, no restart — all consumers read live from MK/governance.db via MKStore.
 ```
 
 No write access to EC/registry.db in this flow.
@@ -359,7 +380,7 @@ The system must allow these operations **without code changes**:
 | New profile | EC/registry.db | Assessment Center (Registry Tooling variant) |
 | Admin correction of profile | EC/registry.db | Registry Tooling |
 | Deactivate profile | EC/registry.db | Registry Tooling |
-| Activate client slot (set display_name, profile, approvals) | MK/governance.db | Governance Tooling |
+| Activate client slot (set display_name, policy_role, profile, approvals) | MK/governance.db | Governance Tooling |
 | Change approval flag | MK/governance.db | Governance Tooling |
 | Elevate client to operator (governance/registry flag) | MK/governance.db | Governance Tooling |
 | Rebind active profile | MK/governance.db | Governance Tooling |
@@ -453,14 +474,18 @@ This gate applies exclusively to system databases (KR-18). Knowledge databases f
 
 ## 11. Implementation Slices (non-normative)
 
-**Proposed slice sequence:**
+**Proposed slice sequence (revised 2026-04-26):**
 
 0. **Slice 0 — Persistence Infrastructure (binding before Slice 1):** Implement system database categorization. Migration runner, seed source directory, bootstrap logic. Blocks Slice 1 and Slice 2.
 1. **Slice 1 — MK Governance DB + Client Migration:** New `MK/governance.db` with schema `clients` (7-slot fixed universe, `active_profile_id` for 1:1 profile binding, 4 authz flags, two-bool approval model). New `MKStore` library + `GovernanceTooling` library + governance CLI. S1 rewire and existing `/ops/clients/*` endpoint backed by `GovernanceTooling`.
-2. **Slice 2 — EC Registry Schema Consolidation:** `profiles` gets `container_image`, `port`, `cli_flags`, `start_script`, provenance fields. Ollama rows out. Migrate the existing scripts with `created_via = "migration"`. **Registry Tooling** as CLI library separate from Governance Tooling.
-3. **Slice 3 — Generator Infrastructure:** DB → Script Generator. Decide and implement deployment mechanism. Assessment Center becomes a Registry Tooling variant.
-4. **Slice 4 — Consumer Migration + Read Directness + DTO Layer:** Router + UI onto new field structure. UI discovery calls directly to EC services. **Public catalog DTOs explicitly defined and versioned.**
-5. **Slice 5 — Live DoD:** Full-stack smokes + audit verification.
+2. **Slice 2 — EC Registry Schema Consolidation:** `profiles` gets `container_image`, `port`, `cli_flags`, `start_script`, provenance fields, `worker_capable`, `fc_parser`, `context_allowed`, `quirks`. Ollama rows out. Migrate the existing scripts with `created_via = "migration"`. **Registry Tooling** as CLI library separate from Governance Tooling. **Both generators deferred to BL-050** (see KR-14 transitional clause): the script generator was never implemented, and the spec generator (`spec_generator.py`) is retired into a `NotImplementedError` stub during Slice 2 Compact Phase 2.3 — to be resurrected and unified with the script generator in BL-050. Operator manually maintains script + spec-YAML + DB row in parallel during the transitional period.
+3. **Slice 3 — (vacated, see BL-050):** Originally "Generator Infrastructure". Deferred to backlog item BL-050 to reduce Slice-2 complexity. The Slice-3 slot is intentionally left vacant; no Charter-numbered Slice 3 will exist. Slice 4 follows directly after Slice 2.
+4. **Slice 4 — (vacated, see BL-051):** Originally "Consumer Migration + Read Directness + DTO Layer". Triangle Review 2026-04-28 (ChatGPT, Gemini) determined that the UI Consumer Boundary requires its own end-to-end process specification, persisted as `BL-046_Governance_Process_v1.0.md` (§13 of this Charter). Slice 4 is therefore vacated within BL-046 and lifted into a new backlog item BL-051. Slice 5 closes BL-046 v1 directly after Slice 2.
+5. **Slice 5 — BL-046 v1 Closure:** Minimal stabilization patch (Path α′ per Process Doc v1.0 §10): three UI Quick-Fixes (header identity → `internal_0`, runtime field-name reconciliation, profile display-name lookup) sufficient to bring Smoke 3 + 5 to PASS. Phase 4.3 sub-items D, E, F deferred to BL-051. Charter v0.8.0 closes BL-046 with: *"BL-046 closes backend DB-truth migration. UI consumer process contract identified and deferred to BL-051. Known residual debt: UI DTO boundary + runtime lifecycle ownership."*
+
+**Backlog carry-out:**
+- **BL-050 — Profile Generator Infrastructure (DB → Script):** Originally Charter Slice 3. Will execute after BL-046 fully merged. Trigger: profile count > ~50 OR Multi-Device productive OR drift incidents recurring. Satisfies KR-14 in full upon completion.
+- **BL-051 — Governance UI Consumer Boundary Rebuild:** Originally Charter Slice 4. Lifted into a separate backlog item per Triangle Review 2026-04-28. Authoritative spec: `BL-046_Governance_Process_v1.0.md`. Scope: introduction of UI-stable DTO layers at S2 and M², elimination of parallel profile truth sources, schema migrations for new `clients` and `runtime_instances` columns (per Process Doc §2.1, §2.2), and panel-by-panel UI consumer migration. Naming guidance: avoid "Re-do" framing — BL-046 is not failed work; this is a layer split discovered late.
 
 **Parallel breakouts:**
 - Assessment Center domain placement (separate WP)
@@ -485,4 +510,25 @@ Validated against `Target_Architecture.md` v1.1, §16 Quality Gate.
 
 ---
 
-**Evolution:** v0.1 (initial draft) → v0.2 (DB-as-master) → v0.3 (two stores, TA compliance) → v0.4 (read/write split, UI role) → v0.4.1 (tooling split, curated DTOs) → v0.5 (key requirements consolidation, language hardening) → v0.6 (English, persistence gate, trimmed process ballast) → v0.7 (slot-based client identifiers, 1:1 profile binding via `active_profile_id`, HTTP-reader clause permits same-host in-process reads)
+## 13. Process Documents
+
+This Charter is the architectural constitution for BL-046. End-to-end process specifications that operationalize the Charter are persisted as separate documents and referenced here.
+
+| Document | Version | Status | Scope |
+|---|---|---|---|
+| `workspace/BL-046_Governance_Process_v1.0.md` | v1.0 | APPROVED (2026-04-28) | UI Consumer Boundary process contract. End-to-end Datenfluss DB → Service → UI with explicit ownership classification (MK Policy vs. EC Operational), seven boundary violations inventoried, eight Open Decisions resolved or deferred. Authoritative spec for BL-051. Validated against `Target_Architecture.md` v1.1 (§8 of Process Doc, CONFORMANT, no conflicts). |
+
+**Read order for new contributors to BL-051:**
+1. This Charter (Target State — architectural invariants)
+2. `Target_Architecture.md` v1.1 (system constitution above the Charter)
+3. `BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary process contract)
+4. BL-051 Concept Document (when authored, will reference all three above)
+
+**Open Process Document gaps (deferred per Process Doc §8.1):**
+- Telemetry/Epoptis boundary events — BL-051 or Epoptis concept
+- Correlation ID discipline at UI boundary — BL-051, per TA §14
+- Kalliope integration markers in UI rendering paths — BL-051, forward-looking per TA §2c
+
+---
+
+**Evolution:** v0.1 (initial draft) → v0.2 (DB-as-master) → v0.3 (two stores, TA compliance) → v0.4 (read/write split, UI role) → v0.4.1 (tooling split, curated DTOs) → v0.5 (key requirements consolidation, language hardening) → v0.6 (English, persistence gate, trimmed process ballast) → v0.7 (slot-based client identifiers, 1:1 profile binding via `active_profile_id`, HTTP-reader clause permits same-host in-process reads) → v0.7.1 (separate `policy_role` column for zone-policy classification, orthogonal to `client_type` — minor amendment) → v0.7.2 (KR-14 transitional clause for the period until BL-050; §11 slice sequence revised: Slice 3 vacated, generator infrastructure deferred to backlog item BL-050) → v0.7.3 (KR-14 transitional clause refined: three-layer model spec/script/DB explicit; value-level overrides flow via UI → Resolver → argv without script edits; structural changes only require operator-side dual-edit during transition) → v0.7.4 (Profile.client_id provider binding added in §3.2; §3.3 client roles clarified — operator vs. LLM service provider; active_profile_id semantics flagged as subject to refinement under provider model) → v0.7.5 (Profile schema in §3.2 expanded for BL-046 Slice 2: KV-cache and Profile-start parameters use `*_max_technical`/`*_ui_max` pattern with persistent UI-driven configuration; Worker-Governance fields integrated into Profile (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`) — worker_governance.yaml retired; Model Sedcard fields denormalized into Profile row) → v0.7.6 (KR-14 transitional clause simplified: spec-generator delegated to BL-050; both shell script and spec-YAML are manually maintained during the transitional period; BL-050 unifies both outputs in a single generator pass; §3.2 and §11 Slice 2 notes updated; rationale: single-operator reality does not justify reanimating spec_generator.py twice — Phase 2.3 stub stays until BL-050 unified resurrection) → v0.8.0 (Triangle Review 2026-04-28 outcome: §11 Slice 4 vacated and lifted into BL-051; Slice 5 redefined as BL-046 v1 closure with Path α′ minimal stabilization; new §13 Process Documents links Charter to `BL-046_Governance_Process_v1.0.md` as authoritative UI Consumer Boundary spec; closure language honest about residual debt; Schema additions for new `clients` and `runtime_instances` columns referenced from Process Doc, ratified in BL-051 Concept, not in this Charter)

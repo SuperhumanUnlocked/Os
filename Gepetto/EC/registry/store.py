@@ -11,33 +11,33 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "RegistryStore: SQLite CRUD with WAL mode, invariant enforcement, exclusive slot."
+# Summary: "RegistryStore: SQLite CRUD on unified runtime_instances, exclusive slot, status transitions."
 # DocID: "c2d3e4f5a6b7890123456789012cdef0"
 # Visibility: "Visible"
 # Calls: []
 # DependsOn: []
 # ---
 """
-S0 RegistryStore — SQLite database for model and runtime data.
+S0 RegistryStore — SQLite database for runtime instance data.
 
-Single Source of Truth for all model identity, runtime deployment,
-and agent spec data in Gepetto OS.
+Single Source of Truth for all profile rows in Gepetto OS. RuntimeInstance
+carries identity + provider binding + capabilities + KV-cache + worker
+governance + denormalized sedcard + provenance.
 
 Key invariants:
   - Exclusive Slot: max 1 running Heavy per device (atomically enforced)
   - Running Heavy MUST have non-empty endpoint
-  - Timestamp monotonicity on last_updated
-  - FK: runtime_instances.model_id → models.model_id
+  - Valid status transitions
+  - model_id is a denormalized handle (no SQL FK after Phase 5)
 """
 from __future__ import annotations
 
-import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from Gepetto.EC.registry.models import InstanceWithModel, Model, RuntimeInstance
+from Gepetto.EC.registry.models import RuntimeInstance
 
 # Default DB location: Gepetto/EC/registry/data/registry.db
 _DEFAULT_DB_DIR = Path(__file__).parent / "data"
@@ -55,40 +55,77 @@ VALID_TRANSITIONS = {
 # Runtimes excluded from exclusive slot constraint
 ALWAYS_ON_RUNTIMES = {"ollama"}
 
-# Column lists for dataclass construction
-_MODEL_COLUMNS = [
-    "model_id", "display_name", "registered_at",
-    "model_family", "parameter_count", "quantization",
-    "training_language", "strengths", "response_time_avg",
-    "work_quality", "reasoning_depth", "notes",
-]
-
+# Column lists for dataclass construction. Order matches RuntimeInstance
+# field order. Used both for SELECT result mapping and for INSERT SQL
+# generation — single source of truth, no duplicated SQL.
 _INSTANCE_COLUMNS = [
+    # Identity
     "runtime_profile_id", "model_id", "runtime", "device",
     "last_updated", "registered_at",
+    # Provider binding
+    "client_id",
+    # Container
     "container_image", "container_name", "runtime_version",
+    # Network
     "endpoint", "health_url", "port",
+    # Lifecycle scripts
     "start_script", "stop_script",
-    "max_seq_len", "capabilities",
+    # Capabilities
+    "max_seq_len", "capabilities", "worker_capable", "fc_parser",
+    # KV-cache + Profile-Start
+    "context_max_technical", "context_ui_max",
+    "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
+    "kv_cache_dtype", "kv_cache_dtype_allowed",
+    # Worker Governance
+    "worker_status", "default_max_tokens", "default_temperature",
+    "worker_context_limit",
+    # Runtime extras
+    "cli_flags", "quirks",
+    # Sedcard (denormalized)
+    "model_display_name", "model_family", "parameter_count", "quantization",
+    "training_language", "strengths", "reasoning_depth", "notes",
+    "work_quality", "response_time_avg",
+    # Warmup
     "warmup_prompt", "warmup_max_tokens", "warmup_timeout_sec",
-    "agent_spec", "runtime_status",
+    # State
+    "runtime_status",
+    # Provenance
+    "created_via", "created_by", "created_at",
 ]
 
-# SQL for the joined query (instances + models)
-_JOIN_SQL = """\
-SELECT
-    ri.runtime_profile_id, ri.model_id, ri.runtime, ri.device,
-    ri.last_updated, ri.registered_at,
-    ri.container_image, ri.container_name, ri.runtime_version,
-    ri.endpoint, ri.health_url, ri.port,
-    ri.start_script, ri.stop_script,
-    ri.max_seq_len, ri.capabilities,
-    ri.warmup_prompt, ri.warmup_max_tokens, ri.warmup_timeout_sec,
-    ri.agent_spec, ri.runtime_status,
-    m.display_name, m.model_family, m.parameter_count, m.quantization
-FROM runtime_instances ri
-JOIN models m ON ri.model_id = m.model_id
-"""
+# Fields that update_instance() may set. Excludes identity, FK, runtime_status
+# (which has its own dedicated method), and registered_at (immutable).
+_UPDATABLE_INSTANCE_FIELDS = {
+    # Identity (mutable subset)
+    "device", "runtime", "last_updated",
+    # Provider binding
+    "client_id",
+    # Container
+    "container_image", "container_name", "runtime_version",
+    # Network
+    "endpoint", "health_url", "port",
+    # Lifecycle scripts
+    "start_script", "stop_script",
+    # Capabilities
+    "max_seq_len", "capabilities", "worker_capable", "fc_parser",
+    # KV-cache + Profile-Start
+    "context_max_technical", "context_ui_max",
+    "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
+    "kv_cache_dtype", "kv_cache_dtype_allowed",
+    # Worker Governance
+    "worker_status", "default_max_tokens", "default_temperature",
+    "worker_context_limit",
+    # Runtime extras
+    "cli_flags", "quirks",
+    # Sedcard
+    "model_display_name", "model_family", "parameter_count", "quantization",
+    "training_language", "strengths", "reasoning_depth", "notes",
+    "work_quality", "response_time_avg",
+    # Warmup
+    "warmup_prompt", "warmup_max_tokens", "warmup_timeout_sec",
+    # Provenance (mutable subset — created_via is set at insert and stays)
+    "created_by", "created_at",
+}
 
 
 def _now_iso() -> str:
@@ -96,90 +133,84 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _row_to_model(row: sqlite3.Row) -> Model:
-    """Convert a sqlite3.Row to a Model dataclass."""
-    return Model(
+def _row_to_instance(row: sqlite3.Row) -> RuntimeInstance:
+    """Convert a sqlite3.Row to a RuntimeInstance dataclass.
+
+    Defensive defaults for JSON-string columns and warmup fields preserve
+    the dataclass invariants when DB values are NULL or missing.
+    """
+    return RuntimeInstance(
+        # Identity
+        runtime_profile_id=row["runtime_profile_id"],
         model_id=row["model_id"],
-        display_name=row["display_name"],
+        runtime=row["runtime"],
+        device=row["device"],
+        last_updated=row["last_updated"],
         registered_at=row["registered_at"],
+        # Provider binding
+        client_id=row["client_id"],
+        # Container
+        container_image=row["container_image"],
+        container_name=row["container_name"],
+        runtime_version=row["runtime_version"],
+        # Network
+        endpoint=row["endpoint"],
+        health_url=row["health_url"],
+        port=row["port"],
+        # Lifecycle scripts
+        start_script=row["start_script"],
+        stop_script=row["stop_script"],
+        # Capabilities
+        max_seq_len=row["max_seq_len"],
+        capabilities=row["capabilities"] or "{}",
+        worker_capable=bool(row["worker_capable"]),
+        fc_parser=row["fc_parser"],
+        # KV-cache + Profile-Start
+        context_max_technical=row["context_max_technical"],
+        context_ui_max=row["context_ui_max"],
+        kv_cache_budget_max_technical=row["kv_cache_budget_max_technical"],
+        kv_cache_budget_ui_max=row["kv_cache_budget_ui_max"],
+        kv_cache_dtype=row["kv_cache_dtype"],
+        kv_cache_dtype_allowed=row["kv_cache_dtype_allowed"] or "[]",
+        # Worker Governance
+        worker_status=row["worker_status"],
+        default_max_tokens=row["default_max_tokens"],
+        default_temperature=row["default_temperature"],
+        worker_context_limit=row["worker_context_limit"],
+        # Runtime extras
+        cli_flags=row["cli_flags"] or "{}",
+        quirks=row["quirks"] or "{}",
+        # Sedcard
+        model_display_name=row["model_display_name"],
         model_family=row["model_family"],
         parameter_count=row["parameter_count"],
         quantization=row["quantization"],
         training_language=row["training_language"],
         strengths=row["strengths"],
-        response_time_avg=row["response_time_avg"],
-        work_quality=row["work_quality"],
         reasoning_depth=row["reasoning_depth"],
         notes=row["notes"],
-    )
-
-
-def _row_to_instance(row: sqlite3.Row) -> RuntimeInstance:
-    """Convert a sqlite3.Row to a RuntimeInstance dataclass."""
-    return RuntimeInstance(
-        runtime_profile_id=row["runtime_profile_id"],
-        model_id=row["model_id"],
-        runtime=row["runtime"],
-        device=row["device"],
-        last_updated=row["last_updated"],
-        registered_at=row["registered_at"],
-        container_image=row["container_image"],
-        container_name=row["container_name"],
-        runtime_version=row["runtime_version"],
-        endpoint=row["endpoint"],
-        health_url=row["health_url"],
-        port=row["port"],
-        start_script=row["start_script"],
-        stop_script=row["stop_script"],
-        max_seq_len=row["max_seq_len"],
-        capabilities=row["capabilities"] or "{}",
+        work_quality=row["work_quality"],
+        response_time_avg=row["response_time_avg"],
+        # Warmup
         warmup_prompt=row["warmup_prompt"] or "Hi",
         warmup_max_tokens=row["warmup_max_tokens"] or 8,
         warmup_timeout_sec=row["warmup_timeout_sec"] or 30,
-        agent_spec=row["agent_spec"],
+        # State
         runtime_status=row["runtime_status"] or "idle",
-    )
-
-
-def _row_to_joined(row: sqlite3.Row) -> InstanceWithModel:
-    """Convert a joined sqlite3.Row to an InstanceWithModel dataclass."""
-    return InstanceWithModel(
-        runtime_profile_id=row["runtime_profile_id"],
-        model_id=row["model_id"],
-        runtime=row["runtime"],
-        device=row["device"],
-        last_updated=row["last_updated"],
-        registered_at=row["registered_at"],
-        container_image=row["container_image"],
-        container_name=row["container_name"],
-        runtime_version=row["runtime_version"],
-        endpoint=row["endpoint"],
-        health_url=row["health_url"],
-        port=row["port"],
-        start_script=row["start_script"],
-        stop_script=row["stop_script"],
-        max_seq_len=row["max_seq_len"],
-        capabilities=row["capabilities"] or "{}",
-        warmup_prompt=row["warmup_prompt"] or "Hi",
-        warmup_max_tokens=row["warmup_max_tokens"] or 8,
-        warmup_timeout_sec=row["warmup_timeout_sec"] or 30,
-        agent_spec=row["agent_spec"],
-        runtime_status=row["runtime_status"] or "idle",
-        display_name=row["display_name"],
-        model_family=row["model_family"],
-        parameter_count=row["parameter_count"],
-        quantization=row["quantization"],
+        # Provenance
+        created_via=row["created_via"] or "migration",
+        created_by=row["created_by"],
+        created_at=row["created_at"],
     )
 
 
 class RegistryStore:
-    """SQLite-backed registry for model and runtime data.
+    """SQLite-backed registry for runtime profile data.
 
     Enforces:
       - Exclusive Slot: max 1 running Heavy per device
       - Running Heavy must have non-empty endpoint
       - Valid status transitions
-      - FK integrity (models → runtime_instances)
     """
 
     def __init__(self, db_path: str | Path | None = None):
@@ -242,137 +273,33 @@ class RegistryStore:
         row = cur.fetchone()
         return row[0].lower() == "wal" if row else False
 
-    def count_models(self) -> int:
-        return self._conn.execute("SELECT COUNT(*) FROM models").fetchone()[0]
-
     def count_instances(self) -> int:
         return self._conn.execute(
             "SELECT COUNT(*) FROM runtime_instances"
         ).fetchone()[0]
 
     # ==================================================================
-    # MODELS CRUD
-    # ==================================================================
-
-    def add_model(self, model: Model) -> None:
-        """Insert a new model. Raises IntegrityError if model_id exists."""
-        self._conn.execute(
-            "INSERT INTO models "
-            "(model_id, display_name, model_family, parameter_count, quantization, "
-            " training_language, strengths, response_time_avg, work_quality, "
-            " reasoning_depth, notes, registered_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                model.model_id,
-                model.display_name,
-                model.model_family,
-                model.parameter_count,
-                model.quantization,
-                model.training_language,
-                model.strengths,
-                model.response_time_avg,
-                model.work_quality,
-                model.reasoning_depth,
-                model.notes,
-                model.registered_at,
-            ),
-        )
-        self._conn.commit()
-
-    def get_model(self, model_id: str) -> Optional[Model]:
-        """Return a Model by PK, or None."""
-        cur = self._conn.execute(
-            "SELECT * FROM models WHERE model_id = ?", (model_id,)
-        )
-        row = cur.fetchone()
-        return _row_to_model(row) if row else None
-
-    def list_models(self) -> list[Model]:
-        """Return all models ordered by model_id."""
-        cur = self._conn.execute("SELECT * FROM models ORDER BY model_id")
-        return [_row_to_model(r) for r in cur.fetchall()]
-
-    def update_model(self, model_id: str, /, **fields: Any) -> bool:
-        """Update specific fields on a model. Returns True if row existed.
-
-        Identity selector is positional-only so that forbidden PK updates
-        arriving via **kwargs are rejected by domain validation, not by
-        Python's argument binding (TypeError vs ValueError).
-
-        Allowed fields: display_name, model_family, parameter_count,
-        quantization, training_language, strengths, response_time_avg,
-        work_quality, reasoning_depth, notes.
-        """
-        allowed = {
-            "display_name", "model_family", "parameter_count", "quantization",
-            "training_language", "strengths", "response_time_avg",
-            "work_quality", "reasoning_depth", "notes",
-        }
-        invalid = set(fields) - allowed
-        if invalid:
-            raise ValueError(f"Cannot update model fields: {invalid}")
-        if not fields:
-            return self.get_model(model_id) is not None
-
-        sets = ", ".join(f"{k} = ?" for k in fields)
-        vals = list(fields.values()) + [model_id]
-        cur = self._conn.execute(
-            f"UPDATE models SET {sets} WHERE model_id = ?", vals
-        )
-        self._conn.commit()
-        return cur.rowcount > 0
-
-    def delete_model(self, model_id: str) -> bool:
-        """Delete a model. Fails if instances still reference it (FK).
-
-        Returns True if row existed.
-        """
-        cur = self._conn.execute(
-            "DELETE FROM models WHERE model_id = ?", (model_id,)
-        )
-        self._conn.commit()
-        return cur.rowcount > 0
-
-    # ==================================================================
     # RUNTIME INSTANCES CRUD
     # ==================================================================
 
     def add_instance(self, inst: RuntimeInstance) -> None:
-        """Insert a new runtime instance. Raises IntegrityError if PK exists
-        or model_id FK is invalid."""
+        """Insert a new runtime instance. Raises IntegrityError if PK exists.
+
+        SQL is generated from _INSTANCE_COLUMNS so adding a column requires
+        only a single change (the column list and the dataclass).
+        """
+        cols = ", ".join(_INSTANCE_COLUMNS)
+        placeholders = ", ".join("?" for _ in _INSTANCE_COLUMNS)
+        # Note: bool needs explicit int conversion for SQLite parameter binding;
+        # everything else passes through unchanged.
+        values = tuple(
+            int(getattr(inst, c)) if isinstance(getattr(inst, c), bool)
+            else getattr(inst, c)
+            for c in _INSTANCE_COLUMNS
+        )
         self._conn.execute(
-            "INSERT INTO runtime_instances "
-            "(runtime_profile_id, model_id, runtime, device, "
-            " container_image, container_name, runtime_version, "
-            " endpoint, health_url, port, "
-            " start_script, stop_script, "
-            " max_seq_len, capabilities, "
-            " warmup_prompt, warmup_max_tokens, warmup_timeout_sec, "
-            " agent_spec, runtime_status, last_updated, registered_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                inst.runtime_profile_id,
-                inst.model_id,
-                inst.runtime,
-                inst.device,
-                inst.container_image,
-                inst.container_name,
-                inst.runtime_version,
-                inst.endpoint,
-                inst.health_url,
-                inst.port,
-                inst.start_script,
-                inst.stop_script,
-                inst.max_seq_len,
-                inst.capabilities,
-                inst.warmup_prompt,
-                inst.warmup_max_tokens,
-                inst.warmup_timeout_sec,
-                inst.agent_spec,
-                inst.runtime_status,
-                inst.last_updated,
-                inst.registered_at,
-            ),
+            f"INSERT INTO runtime_instances ({cols}) VALUES ({placeholders})",
+            values,
         )
         self._conn.commit()
 
@@ -393,7 +320,11 @@ class RegistryStore:
         return [_row_to_instance(r) for r in cur.fetchall()]
 
     def list_instances_for_model(self, model_id: str) -> list[RuntimeInstance]:
-        """Return all instances for a given model_id."""
+        """Return all instances for a given model_id, alphabetically by profile_id.
+
+        Routing-priority ordering (running-first, runtime-priority) is the
+        responsibility of consumers (e.g. M² resolver), not the data layer.
+        """
         cur = self._conn.execute(
             "SELECT * FROM runtime_instances WHERE model_id = ? "
             "ORDER BY runtime_profile_id",
@@ -413,25 +344,26 @@ class RegistryStore:
     def update_instance(self, runtime_profile_id: str, /, **fields: Any) -> bool:
         """Update specific fields on an instance. Returns True if row existed.
 
-        Identity selector is positional-only — see update_model() docstring.
-        For status changes, use update_status() instead (enforces invariants).
+        Identity selector is positional-only so that forbidden PK updates
+        arriving via **kwargs are rejected by domain validation, not by
+        Python's argument binding (TypeError vs ValueError).
+
+        Forbidden fields: runtime_profile_id, model_id, runtime_status,
+        registered_at, created_via. For status changes use update_status().
+        For full set of allowed fields see _UPDATABLE_INSTANCE_FIELDS.
         """
-        forbidden = {"runtime_profile_id", "model_id", "runtime_status"}
+        forbidden = {
+            "runtime_profile_id", "model_id", "runtime_status",
+            "registered_at", "created_via",
+        }
         invalid = set(fields) & forbidden
         if invalid:
             raise ValueError(
                 f"Cannot update via update_instance: {invalid}. "
-                "Use update_status() for status changes."
+                "Use update_status() for status changes; "
+                "PK and provenance markers are immutable."
             )
-        allowed = {
-            "device", "container_image", "container_name", "runtime_version",
-            "endpoint", "health_url", "port",
-            "start_script", "stop_script",
-            "max_seq_len", "capabilities",
-            "warmup_prompt", "warmup_max_tokens", "warmup_timeout_sec",
-            "agent_spec", "runtime", "last_updated",
-        }
-        bad = set(fields) - allowed
+        bad = set(fields) - _UPDATABLE_INSTANCE_FIELDS
         if bad:
             raise ValueError(f"Unknown instance fields: {bad}")
         if not fields:
@@ -441,8 +373,14 @@ class RegistryStore:
         if "last_updated" not in fields:
             fields["last_updated"] = _now_iso()
 
-        sets = ", ".join(f"{k} = ?" for k in fields)
-        vals = list(fields.values()) + [runtime_profile_id]
+        # Bool → int conversion for SQLite parameter binding
+        coerced = {
+            k: (int(v) if isinstance(v, bool) else v)
+            for k, v in fields.items()
+        }
+
+        sets = ", ".join(f"{k} = ?" for k in coerced)
+        vals = list(coerced.values()) + [runtime_profile_id]
         cur = self._conn.execute(
             f"UPDATE runtime_instances SET {sets} WHERE runtime_profile_id = ?",
             vals,
@@ -540,170 +478,25 @@ class RegistryStore:
         return True
 
     # ==================================================================
-    # JOINED QUERIES
+    # SPECIALIZED QUERIES
     # ==================================================================
-
-    def get_instance_with_model(
-        self, runtime_profile_id: str
-    ) -> Optional[InstanceWithModel]:
-        """Return joined instance + model data, or None."""
-        cur = self._conn.execute(
-            _JOIN_SQL + " WHERE ri.runtime_profile_id = ?",
-            (runtime_profile_id,),
-        )
-        row = cur.fetchone()
-        return _row_to_joined(row) if row else None
-
-    def list_instances_with_models(self) -> list[InstanceWithModel]:
-        """Return all instances joined with model data."""
-        cur = self._conn.execute(
-            _JOIN_SQL + " ORDER BY ri.runtime_profile_id"
-        )
-        return [_row_to_joined(r) for r in cur.fetchall()]
-
-    def list_instances_with_models_for_device(
-        self, device: str
-    ) -> list[InstanceWithModel]:
-        """Return all instances for a device, joined with model data."""
-        cur = self._conn.execute(
-            _JOIN_SQL + " WHERE ri.device = ? ORDER BY ri.runtime_profile_id",
-            (device,),
-        )
-        return [_row_to_joined(r) for r in cur.fetchall()]
-
-    def get_instances_by_model_id(
-        self, model_id: str, device: str | None = None
-    ) -> list[InstanceWithModel]:
-        """Return all instances for a model_id, deterministically ordered.
-
-        Selection priority (IC-2):
-          1. Running instances first
-          2. Preferred runtime (vllm > tensorrt > ollama)
-          3. Alphabetical by runtime_profile_id (stable tiebreak)
-
-        Args:
-            model_id: Model identifier (e.g., 'qwen2.5:32b')
-            device: Optional device filter (omit for single-device)
-
-        Returns:
-            Ordered list of InstanceWithModel. Caller picks first.
-        """
-        sql = (
-            _JOIN_SQL
-            + " WHERE ri.model_id = ?"
-        )
-        params: list[str] = [model_id]
-
-        if device is not None:
-            sql += " AND ri.device = ?"
-            params.append(device)
-
-        sql += (
-            " ORDER BY"
-            "  CASE WHEN ri.runtime_status = 'running' THEN 0 ELSE 1 END,"
-            "  CASE ri.runtime"
-            "    WHEN 'vllm' THEN 0"
-            "    WHEN 'tensorrt' THEN 1"
-            "    WHEN 'ollama' THEN 2"
-            "    ELSE 3"
-            "  END,"
-            "  ri.runtime_profile_id"
-        )
-
-        cur = self._conn.execute(sql, params)
-        return [_row_to_joined(r) for r in cur.fetchall()]
-
-    # ==================================================================
-    # OLLAMA AUTO-SYNC (WP 3.4.1, IC-1, IC-11)
-    # ==================================================================
-
-    def sync_ollama_instances(
-        self,
-        discovered_model_ids: list[str],
-        device: str = "spark",
-    ) -> dict:
-        """Sync Ollama runtime instances from Agent2 discovery.
-
-        Best-effort, idempotent (IC-1). Compares discovered models against
-        existing Ollama instances in S0 for the given device.
-
-        - New models: creates model row (if missing) + instance row
-        - Gone models: deletes instance row, keeps model row (orphan strategy)
-        - Empty list with call = valid state, triggers removals (IC-11)
-
-        Args:
-            discovered_model_ids: Model IDs from Agent2 (e.g., ['qwen2.5:32b'])
-            device: Device identifier (default 'spark')
-
-        Returns:
-            {'registered': [...], 'removed': [...], 'unchanged': int}
-        """
-        now = _now_iso()
-        discovered_set = set(discovered_model_ids)
-
-        # Current Ollama instances on this device
-        existing = self._conn.execute(
-            "SELECT runtime_profile_id, model_id FROM runtime_instances "
-            "WHERE runtime = 'ollama' AND device = ?",
-            (device,),
-        ).fetchall()
-        existing_map = {r["model_id"]: r["runtime_profile_id"] for r in existing}
-        existing_set = set(existing_map.keys())
-
-        registered = []
-        removed = []
-
-        # --- Register new models ---
-        for model_id in sorted(discovered_set - existing_set):
-            # Ensure model row exists
-            if self.get_model(model_id) is None:
-                self.add_model(Model(
-                    model_id=model_id,
-                    display_name=model_id,
-                    registered_at=now,
-                ))
-
-            # Create instance
-            profile_id = f"ollama-{model_id}"
-            self.add_instance(RuntimeInstance(
-                runtime_profile_id=profile_id,
-                model_id=model_id,
-                runtime="ollama",
-                device=device,
-                last_updated=now,
-                registered_at=now,
-                capabilities='{"tools": false}',
-                runtime_status="idle",
-            ))
-            registered.append(model_id)
-
-        # --- Remove gone models ---
-        for model_id in sorted(existing_set - discovered_set):
-            profile_id = existing_map[model_id]
-            self.delete_instance(profile_id)
-            removed.append(model_id)
-
-        unchanged = len(existing_set & discovered_set)
-        return {
-            "registered": registered,
-            "removed": removed,
-            "unchanged": unchanged,
-        }
 
     def get_running_heavy_instance(
         self, device: str
-    ) -> Optional[InstanceWithModel]:
+    ) -> Optional[RuntimeInstance]:
         """Return the single running Heavy instance on a device, or None.
 
         Guaranteed at most 1 result by Exclusive Slot invariant.
         """
         placeholders = ",".join("?" for _ in ALWAYS_ON_RUNTIMES)
         cur = self._conn.execute(
-            _JOIN_SQL
-            + " WHERE ri.device = ? "
-            "  AND ri.runtime_status = 'running' "
-            f"  AND ri.runtime NOT IN ({placeholders})",
+            "SELECT * FROM runtime_instances "
+            "WHERE device = ? "
+            "  AND runtime_status = 'running' "
+            f"  AND runtime NOT IN ({placeholders})",
             (device, *ALWAYS_ON_RUNTIMES),
         )
         row = cur.fetchone()
-        return _row_to_joined(row) if row else None
+        return _row_to_instance(row) if row else None
+
+

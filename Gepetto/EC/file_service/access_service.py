@@ -13,7 +13,10 @@
 # Status: "Draft"
 # Summary: >
 #   Main access service module with request dispatch, config loading,
-#   session-gate logic, and audit logging. Orchestrates SessionManager and PolicyEngine.
+#   session-gate logic, and audit logging. Orchestrates SessionManager and
+#   PolicyEngine. BL-046 Slice 1 C-2: reads client state from MKStore
+#   (MK/governance.db); clients.yaml no longer loaded.
+# Version: "2.0.0"
 # DocID: "acc1000005e5f6789012345678901234567890ab"
 # Visibility: "Visible"
 # Calls:
@@ -22,6 +25,7 @@
 #   - "Gepetto.M2.Identity.Stores"
 #   - "Gepetto.M2.Flow.ConfirmationHub"
 #   - "Gepetto.EC.FileService.WriteExecutor"
+#   - "Gepetto.MK.Governance.Store"
 # DependsOn:
 #   - "pip:pyyaml@6.0.1"
 # ---
@@ -51,7 +55,6 @@ Example:
 import yaml
 import os
 import sys
-import json
 import sqlite3
 from pathlib import Path
 from datetime import datetime
@@ -65,6 +68,9 @@ from Gepetto.M2.identity.stores.sqlite_session_store import SQLiteSessionStore
 from Gepetto.M2.identity.stores.sqlite_session_request_store import SQLiteSessionRequestStore
 from Gepetto.M2.audit_logger import AuditLogger
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
+
+# Cross-domain imports: MK governance (read-only, BL-046 Slice 1 C-2)
+from Gepetto.MK.governance.store import MKStore
 
 # Same-domain imports: EC/file_service components (S1)
 from .file_ops import FileOperations, ClientLimits
@@ -108,14 +114,25 @@ class AccessService:
     Central Access Service orchestrator
     """
     
-    def __init__(self, config_dir: str = None, policies_dir: str = None):
+    def __init__(
+        self,
+        config_dir: str = None,
+        policies_dir: str = None,
+        mk_db_path: str = None,
+    ):
         """
         Initialize Access Service
         
         Args:
-            config_dir: Path to config directory (default: ./config)
+            config_dir:   Path to config directory (default: ./config)
             policies_dir: Path to MK/policies/ directory (default: auto-resolve)
                           Resolution order: parameter → ENV → relative fallback
+            mk_db_path:   Path to MK/governance.db (default: repo-relative).
+                          Resolution order: parameter → repo-relative default.
+                          No ENV override (BL-046 Slice 1 C-2: matches the
+                          pattern used by EC/registry/store.py — parameter
+                          override for tests/DI, module-relative default for
+                          production).
         """
         if config_dir is None:
             config_dir = os.path.join(os.path.dirname(__file__), 'config')
@@ -136,9 +153,27 @@ class AccessService:
                 'MK', 'policies'
             )
         
-        # Load configuration
+        # MK governance DB resolution (BL-046 Slice 1 C-2):
+        # 1. Explicit parameter (tests, DI)
+        # 2. Repo-relative default: <repo>/Gepetto/MK/governance/data/governance.db
+        # No ENV override — the canonical location is fixed by the MK package
+        # layout, identical to EC/registry/data/registry.db.
+        if mk_db_path:
+            self.mk_db_path = Path(mk_db_path)
+        else:
+            # access_service.py sits at
+            # <repo>/Gepetto/EC/file_service/access_service.py
+            # so parents[2] == <repo>/Gepetto.
+            self.mk_db_path = (
+                Path(__file__).resolve().parents[2]
+                / "MK" / "governance" / "data" / "governance.db"
+            )
+        
+        # Load YAML configuration.
+        # clients.yaml is no longer loaded (C-2): MKStore is the source of
+        # truth for client identity, authz flags, approvals, and limits.
+        # The file stays on disk until E-1 but AccessService ignores it.
         self.service_config = self._load_yaml('service.yaml')
-        self.clients_config = self._load_yaml('clients.yaml', from_policies=True)
         self.zones_config = self._load_yaml('zones.yaml', from_policies=True)
         
         # Extract workspace root: ENV override > service.yaml (Phase 2.10 portability)
@@ -177,9 +212,14 @@ class AccessService:
         if cleaned_sessions > 0:
             print(f"[AccessService] Startup: cleaned {cleaned_sessions} expired sessions")
         
+        # MKStore — read-only typed access to MK/governance.db
+        # (BL-046 Slice 1 C-2). Constructed BEFORE PolicyEngine because
+        # PolicyEngine now consumes MKStore directly.
+        self.mk_store = MKStore(self.mk_db_path)
+        
         self.policy_engine = PolicyEngine(
             self.zones_config['zones'],
-            self.clients_config['clients'],
+            self.mk_store,
             str(self.workspace_root)
         )
         
@@ -212,16 +252,10 @@ class AccessService:
             audit_logger=self.audit_logger
         )
         
-        # Store DB file path for client settings (WP 3.3b)
+        # access.db still holds sessions + session_requests (+ legacy
+        # client_settings table until E-1 drops it). Kept accessible
+        # for MCPAdapter via session_store / session_request_store.
         self.db_file = db_file
-        self._init_client_settings()
-        
-        # Store raw config for adapters (ACCESS-2)
-        self.config = type('Config', (), {
-            'clients': self.clients_config['clients'],
-            'zones': self.zones_config['zones'],
-            'raw': self.service_config
-        })()
         
         # Legacy audit log path (for old-style logging)
         self.audit_log_path = str(audit_log_path)
@@ -264,17 +298,20 @@ class AccessService:
     
     def reload_config(self) -> None:
         """
-        Reload ALL config files and reinitialize workspace-root-dependent components.
+        Reload config files and reinitialize workspace-root-dependent components.
         
-        FULL RELOAD (Phase 2.10c.3):
-        - Reloads service.yaml, clients.yaml, zones.yaml
+        FULL RELOAD (BL-046 Slice 1 C-2):
+        - Reloads service.yaml, zones.yaml (clients.yaml removed)
         - ENV-first root resolution (consistent with __init__)
+        - Re-instantiates PolicyEngine against existing MKStore
         - Re-instantiates WriteExecutor (no stale file_ops references)
         - Re-wires ConfirmationHub (preserves in-flight queue state)
+        
+        MKStore is NOT rebuilt: the governance DB path does not change
+        through config reload, and MKStore holds no cached state.
         """
-        # 1. Reload ALL config files (not just service.yaml)
+        # 1. Reload config files (clients.yaml removed in C-2)
         self.service_config = self._load_yaml('service.yaml')
-        self.clients_config = self._load_yaml('clients.yaml', from_policies=True)
         self.zones_config = self._load_yaml('zones.yaml', from_policies=True)
         
         old_root = self.workspace_root
@@ -294,7 +331,7 @@ class AccessService:
         # 3. Re-instantiate all file-I/O components (no stale references)
         self.policy_engine = PolicyEngine(
             self.zones_config['zones'],
-            self.clients_config['clients'],
+            self.mk_store,
             str(self.workspace_root)
         )
         
@@ -510,161 +547,26 @@ class AccessService:
             return (False, None, f"path resolution failed: {e}")
     
     # ========================================================================
-    # Client Settings DB (WP 3.3b — AD-3.15)
+    # Client Settings (removed in BL-046 Slice 1 C-2)
     # ========================================================================
-    
-    def _init_client_settings(self):
-        """
-        Create client_settings table and seed from clients.yaml.
-        
-        DB-wins: existing rows are never overwritten by YAML.
-        Only inserts new clients that don't yet have a DB row.
-        """
-        conn = sqlite3.connect(str(self.db_file))
-        try:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS client_settings (
-                    client_id          TEXT PRIMARY KEY,
-                    read_auto_approve  INTEGER DEFAULT 0,
-                    write_auto_approve INTEGER DEFAULT 0,
-                    updated_at         TEXT NOT NULL,
-                    updated_by         TEXT DEFAULT 'system'
-                )
-            """)
-            conn.commit()
-            
-            # Seed from clients.yaml (DB-wins: skip existing rows)
-            clients = self.clients_config.get('clients', {})
-            now = datetime.now().isoformat()
-            for cid, cdata in clients.items():
-                confirmation = cdata.get('confirmation', {})
-                read_auto = 1 if confirmation.get('read') == 'auto' else 0
-                write_auto = 1 if confirmation.get('write') == 'auto' else 0
-                conn.execute(
-                    "INSERT OR IGNORE INTO client_settings "
-                    "(client_id, read_auto_approve, write_auto_approve, updated_at, updated_by) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (cid, read_auto, write_auto, now, 'yaml_seed')
-                )
-            conn.commit()
-        finally:
-            conn.close()
-    
-    def _get_write_auto_approve(self, client_id: str) -> bool:
-        """
-        Check if client has write auto-approve enabled.
-        
-        Fallback chain: DB → clients.yaml confirmation → default False (fail closed).
-        """
-        # Try DB first
-        conn = sqlite3.connect(str(self.db_file))
-        try:
-            row = conn.execute(
-                "SELECT write_auto_approve FROM client_settings WHERE client_id = ?",
-                (client_id,)
-            ).fetchone()
-            if row is not None:
-                return bool(row[0])
-        finally:
-            conn.close()
-        
-        # Fallback: clients.yaml
-        clients = self.clients_config.get('clients', {})
-        cdata = clients.get(client_id, {})
-        confirmation = cdata.get('confirmation', {})
-        return confirmation.get('write') == 'auto'
-    
-    def _get_read_auto_approve(self, client_id: str) -> bool:
-        """
-        Check if client has read auto-approve enabled.
-        
-        Fallback chain: DB → clients.yaml confirmation → default False (fail closed).
-        """
-        conn = sqlite3.connect(str(self.db_file))
-        try:
-            row = conn.execute(
-                "SELECT read_auto_approve FROM client_settings WHERE client_id = ?",
-                (client_id,)
-            ).fetchone()
-            if row is not None:
-                return bool(row[0])
-        finally:
-            conn.close()
-        
-        # Fallback: clients.yaml
-        clients = self.clients_config.get('clients', {})
-        cdata = clients.get(client_id, {})
-        confirmation = cdata.get('confirmation', {})
-        return confirmation.get('read') == 'auto'
-    
-    def get_all_client_settings(self) -> list:
-        """
-        Get all client settings for API/UI.
-        Returns list of dicts with client_id, read_auto_approve, write_auto_approve.
-        """
-        conn = sqlite3.connect(str(self.db_file))
-        try:
-            rows = conn.execute(
-                "SELECT client_id, read_auto_approve, write_auto_approve, "
-                "updated_at, updated_by FROM client_settings ORDER BY client_id"
-            ).fetchall()
-            return [
-                {
-                    "client_id": r[0],
-                    "read_auto_approve": bool(r[1]),
-                    "write_auto_approve": bool(r[2]),
-                    "updated_at": r[3],
-                    "updated_by": r[4],
-                }
-                for r in rows
-            ]
-        finally:
-            conn.close()
-    
-    def update_client_settings(
-        self, client_id: str, read_auto_approve: bool = None,
-        write_auto_approve: bool = None, updated_by: str = "ui"
-    ) -> bool:
-        """
-        Update client approval settings. Returns True if row was updated.
-        Only updates fields that are not None.
-        """
-        conn = sqlite3.connect(str(self.db_file))
-        try:
-            # Check client exists
-            row = conn.execute(
-                "SELECT 1 FROM client_settings WHERE client_id = ?",
-                (client_id,)
-            ).fetchone()
-            if not row:
-                return False
-            
-            updates = []
-            params = []
-            if read_auto_approve is not None:
-                updates.append("read_auto_approve = ?")
-                params.append(1 if read_auto_approve else 0)
-            if write_auto_approve is not None:
-                updates.append("write_auto_approve = ?")
-                params.append(1 if write_auto_approve else 0)
-            
-            if not updates:
-                return True  # Nothing to update
-            
-            updates.append("updated_at = ?")
-            params.append(datetime.now().isoformat())
-            updates.append("updated_by = ?")
-            params.append(updated_by)
-            params.append(client_id)
-            
-            conn.execute(
-                f"UPDATE client_settings SET {', '.join(updates)} WHERE client_id = ?",
-                params
-            )
-            conn.commit()
-            return True
-        finally:
-            conn.close()
+    # The legacy _init_client_settings / _get_read_auto_approve /
+    # _get_write_auto_approve / get_all_client_settings /
+    # update_client_settings methods were removed here. Client state
+    # (identity, authz, approvals, limits) now lives in MK/governance.db
+    # and is read via self.mk_store. The client_settings table in
+    # access.db is superseded and will be dropped in E-1.
+    #
+    # The /ops/clients/* HTTP endpoint consumers of the removed methods
+    # (http_endpoints_ops_clients.py) break intentionally at C-2. They
+    # are rewired to MKStore.list_clients() / GovernanceTooling.set_approval
+    # in C-3.
+    #
+    # BL-046 Slice 1 C-3 (2026-04-24, DR-4): rewire complete. All /ops/*
+    # routes are additionally gated by MKStore.governance_authorized via
+    # extract_and_validate_ops_client. approve_client_ids in service.yaml
+    # is dead config (Slice 2 E-1 cleanup). The Actor≠Actor invariant
+    # remains separately enforced via check_actor_non_identity in
+    # http_common.
     
     # ========================================================================
     # Core Gatekeeper (Step 0 - Central Access Control)
@@ -770,28 +672,13 @@ class AccessService:
                     reason="not_a_file"
                 )
         
-        # 1) Check if client exists
-        # Support both dict (canonical) and list (legacy) formats
-        clients = self.clients_config['clients']
+        # 1) Client lookup via MKStore (BL-046 Slice 1 C-2).
+        #    Returns None for unknown slot IDs. NULL display_name or NULL
+        #    policy_role mark a reserved/unclassified slot — both are
+        #    terminal deny conditions.
+        client = self.mk_store.get_client(client_id)
         
-        if isinstance(clients, dict):
-            # Dict format (canonical): {"gepetto_ui": {"type": "local_remote"}, ...}
-            client = clients.get(client_id)
-            if client:
-                # Add 'id' for consistency with list format
-                client = {**client, 'id': client_id}
-        else:
-            # List format (legacy): [{"id": "gepetto_ui", "type": "local_remote"}, ...]
-            # WARN: Legacy format detected - governance clarity demands migration
-            import logging
-            logging.warning(
-                f"Legacy list format detected in clients.yaml. "
-                f"Migrate to dict format: clients: {{client_id: {{type: ...}}}}. "
-                f"Legacy support will be removed in future versions."
-            )
-            client = next((c for c in clients if c.get('id') == client_id), None)
-        
-        if not client:
+        if client is None:
             return AccessDecision(
                 status="denied",
                 client_id=client_id,
@@ -800,13 +687,35 @@ class AccessService:
                 path=path,
                 reason="unknown_client"
             )
+        if client.display_name is None:
+            # Reserved/unoccupied slot — no identity to evaluate.
+            return AccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type=client.client_type,
+                action=action,
+                path=path,
+                reason="unoccupied_slot"
+            )
+        if client.policy_role is None:
+            # Occupied but unclassified — PolicyEngine would deny anyway;
+            # short-circuit with a clearer reason.
+            return AccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type=client.client_type,
+                action=action,
+                path=path,
+                reason="unclassified_slot"
+            )
         
-        client_type = client['type']
+        client_type = client.client_type
         
         # 2) Read gate (ALL client types — INV-4 Unified Client Model)
-        #    read_auto_approve=True  → skip gate entirely
-        #    read_auto_approve=False → external: session workflow, local/admin: denied
-        if action in ("read_preview", "read_tail", "read_range", "list", "tree", "search_content", "read") and not self._get_read_auto_approve(client_id):
+        #    client.read_auto_approve=True  → skip gate entirely
+        #    client.read_auto_approve=False → external: session workflow,
+        #                                     local/admin: denied
+        if action in ("read_preview", "read_tail", "read_range", "list", "tree", "search_content", "read") and not client.read_auto_approve:
             if client_type == "external":
                 # External: session gate — create request, wait for approval
                 current_revision = self.session_store.get_current_root_revision()
@@ -856,9 +765,9 @@ class AccessService:
                 reason="policy_deny"
             )
         
-        # 4) Write/Append/Edit/Delete → auto-approve or pending_confirmation (WP 3.3b)
+        # 4) Write/Append/Edit/Delete → auto-approve or pending_confirmation
         if action in ("write", "append", "edit", "delete"):
-            if self._get_write_auto_approve(client_id):
+            if client.write_auto_approve:
                 return AccessDecision(
                     status="allow",
                     client_id=client_id,
@@ -890,126 +799,32 @@ class AccessService:
         """
         Get client limits for file operations.
         
+        BL-046 Slice 1 C-2: reads from MKStore. Preserves the legacy
+        ``0 = unlimited`` semantics — the governance schema stores
+        ``max_lines`` / ``max_bytes`` as ``NOT NULL DEFAULT 0`` and
+        ClientLimits interprets 0 as "unlimited". Returns None for
+        unknown or unoccupied slots (caller treats as "no client").
+        
         Args:
-            client_id: Client identifier
+            client_id: Slot identifier (e.g. 'external_1', 'internal_2').
         
         Returns:
-            ClientLimits object or None if client not found
+            ClientLimits object, or None if the slot is unknown or
+            unoccupied (display_name NULL).
         """
-        client = self.clients_config['clients'].get(client_id)
-        if not client:
+        client = self.mk_store.get_client(client_id)
+        if client is None or client.display_name is None:
             return None
         
-        limits_config = client.get('limits', {})
+        # Defensive: dataclass types ``max_lines`` / ``max_bytes`` as
+        # Optional[int] although the schema is NOT NULL DEFAULT 0. The
+        # ``is not None`` check preserves ``0 = unlimited`` semantics
+        # while tolerating a future Nullable column change.
         return ClientLimits(
-            max_lines=limits_config.get('max_lines', 150),
-            max_bytes=limits_config.get('max_bytes', 15000),
-            allow_full_file=limits_config.get('allow_full_file', False)
+            max_lines=client.max_lines if client.max_lines is not None else 0,
+            max_bytes=client.max_bytes if client.max_bytes is not None else 0,
+            allow_full_file=client.allow_full_file,
         )
-    
-    # ========================================================================
-    # Legacy Request Handler (kept for backward compatibility)
-    # ========================================================================
-    
-    def handle_request(
-        self,
-        client_id: str,
-        action: str,
-        path: str
-    ) -> Tuple[str, Optional[Dict]]:
-        """
-        Handle access request with session-gate and policy evaluation
-        
-        Args:
-            client_id: Client identifier
-            action: Action type ("read", "write", "append")
-            path: Relative path from workspace_root
-            
-        Returns:
-            Tuple of (decision, metadata)
-            decision: "allow", "deny", "require_confirmation", "session_required"
-            metadata: Additional info (session_id, reason, etc.)
-        """
-        # Get client type
-        client = self.clients_config['clients'].get(client_id)
-        if not client:
-            self._log_request(client_id, action, path, "denied", "unknown_client")
-            return ("deny", {"reason": "Unknown client"})
-        
-        client_type = client['type']
-        
-        # Session-Gate: Check if external client requires session for read
-        if action == "read" and self.session_manager.requires_session(client_type):
-            current_revision = self.session_store.get_current_root_revision()
-            session_id = self.session_manager.check_session(client_id, current_revision)
-            
-            if not session_id:
-                # Create pending session
-                new_session_id = self.session_manager.create_session(client_id, current_revision)
-                self._log_request(client_id, action, path, "session_required", new_session_id)
-                
-                return ("session_required", {
-                    "session_id": new_session_id,
-                    "message": "Read session required. Awaiting admin approval.",
-                    "client_id": client_id
-                })
-            
-            # Refresh session activity
-            self.session_manager.refresh_session(client_id)
-        
-        # Evaluate policy
-        decision = self.policy_engine.evaluate(client_id, action, path)
-        
-        # Log request
-        self._log_request(client_id, action, path, decision, None)
-        
-        # Return decision
-        if decision == "deny":
-            return ("deny", {"reason": "Policy denied access", "path": path, "action": action})
-        elif decision == "require_confirmation":
-            return ("require_confirmation", {
-                "message": f"{action.capitalize()} operation requires confirmation",
-                "path": path,
-                "action": action
-            })
-        else:
-            return ("allow", {"path": path, "action": action})
-    
-    def _log_request(
-        self,
-        client_id: str,
-        action: str,
-        path: str,
-        result: str,
-        metadata: Optional[str]
-    ) -> None:
-        """
-        Log request to audit log
-        
-        Args:
-            client_id: Client identifier
-            action: Action type
-            path: Requested path
-            result: Request result
-            metadata: Additional metadata (session_id, etc.)
-        """
-        log_entry = {
-            "timestamp": datetime.now().isoformat(),
-            "client_id": client_id,
-            "action": action,
-            "path": path,
-            "result": result
-        }
-        
-        if metadata:
-            log_entry["metadata"] = metadata
-        
-        # Append to JSONL log
-        try:
-            with open(self.audit_log_path, 'a', encoding='utf-8') as f:
-                f.write(json.dumps(log_entry) + '\n')
-        except Exception as e:
-            print(f"ERROR: Failed to write audit log: {e}", file=sys.stderr)
     
     def get_workspace_root(self) -> str:
         """Get current workspace root"""
@@ -1035,10 +850,14 @@ def test_config_loading():
         print(f"   Workspace Root: {service.workspace_root}")
         print(f"   Session Timeout: {service.service_config['sessions']['timeout_minutes']} minutes")
         
-        print(f"\n✅ Clients Loaded: {len(service.clients_config['clients'])} clients")
-        for client_id in service.clients_config['clients'].keys():
-            client = service.clients_config['clients'][client_id]
-            print(f"   - {client_id}: {client['type']}")
+        # BL-046 Slice 1 C-2: clients come from MKStore, not clients.yaml
+        all_clients = service.mk_store.list_clients()
+        occupied = [c for c in all_clients if c.display_name is not None]
+        print(f"\n✅ Clients Loaded from MKStore: "
+              f"{len(occupied)} occupied / {len(all_clients)} total slots")
+        for c in occupied:
+            print(f"   - {c.client_id}: {c.display_name} "
+                  f"(type={c.client_type}, role={c.policy_role})")
         
         print(f"\n✅ Zones Loaded: {len(service.zones_config['zones'])} zones")
         for zone in service.zones_config['zones'][:5]:  # Show first 5

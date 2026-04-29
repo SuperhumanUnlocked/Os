@@ -5,7 +5,7 @@
 // Phase 2.9.1: Single router, no fallback
 
 window.GEPETTO_CONFIG = {
-  clientId: "gepetto_ui",
+  clientId: "internal_0",
   services: {
     router: {
       primary: {

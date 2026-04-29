@@ -271,9 +271,9 @@ def run_preflight(
             model_id, execution_profiles,
         )
     if profile_check is None or not profile_check.passed:
-        # Fallback 1: derive from display_name
+        # Fallback 1: derive from model_display_name
         profile_check, exec_profile = check_execution_profile(
-            bundle.profile.display_name.lower().replace(" ", "_").replace("-", "_"),
+            bundle.profile.model_display_name.lower().replace(" ", "_").replace("-", "_"),
             execution_profiles,
         )
     if not profile_check.passed:

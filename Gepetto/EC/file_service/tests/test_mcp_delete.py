@@ -120,7 +120,11 @@ class TestMCPDelete:
         with patch.dict('os.environ', env_patch):
             with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
                 mock_path.return_value.parent.parent = temp_workspace['workspace']
-                adapter = MCPAdapter('claude_desktop', audit_log_path=audit_file)
+                adapter = MCPAdapter(
+                    'external_1',
+                    audit_log_path=audit_file,
+                    mk_db_path=temp_workspace['governance_db'],
+                )
 
         result = adapter.handle_delete("secrets/key.txt")
 

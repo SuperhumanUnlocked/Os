@@ -54,7 +54,11 @@ class TestMCPWrites:
         with patch.dict('os.environ', env_patch):
             with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
                 mock_path.return_value.parent.parent = temp_workspace['workspace']
-                local_adapter = MCPAdapter('local_client', audit_log_path=audit_file)
+                local_adapter = MCPAdapter(
+                    'internal_2',
+                    audit_log_path=audit_file,
+                    mk_db_path=temp_workspace['governance_db'],
+                )
 
         result = local_adapter.handle_write("test_admin.txt", "Admin Content")
 

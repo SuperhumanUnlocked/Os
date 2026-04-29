@@ -74,8 +74,10 @@ from .http_common import (
     normalize_path,
     extract_and_validate_ops_client,
     check_ops_visibility,
-    check_ops_authorization
 )
+# Note: check_actor_non_identity (formerly check_ops_authorization) is
+# imported directly by the M2/flow router that needs it. http_adapter does
+# not call it (BL-046 Slice 1 C-3).
 from .http_endpoints_fileops import router as fileops_router
 from .http_endpoints_ops_clients import router as ops_clients_router
 
@@ -257,7 +259,11 @@ async def ops_get_audit(
 # Factory for Testing
 # ============================================
 
-def create_app(config_dir: Path = None, policies_dir: Path = None) -> FastAPI:
+def create_app(
+    config_dir: Path = None,
+    policies_dir: Path = None,
+    mk_db_path: Path = None,
+) -> FastAPI:
     """
     Factory for creating testable app instances.
     
@@ -265,15 +271,20 @@ def create_app(config_dir: Path = None, policies_dir: Path = None) -> FastAPI:
     Production uses the global `app` instance with default config.
     
     Args:
-        config_dir: Optional config directory path. If None, uses default.
+        config_dir:   Optional config directory path. If None, uses default.
         policies_dir: Optional MK/policies/ path. If None, auto-resolved.
+        mk_db_path:   Optional MK/governance.db path. If None, AccessService
+                      resolves to the repo-relative default (BL-046 Slice 1
+                      C-2). Tests pass an ephemeral governance.db produced
+                      by ``Gepetto.MK.governance.testing.make_test_governance_db``.
     
     Returns:
         FastAPI app instance ready for TestClient
     
     Example:
         from adapters.http_adapter import create_app
-        app = create_app(test_config_dir, policies_dir=test_policies_dir)
+        app = create_app(test_config_dir, policies_dir=test_policies_dir,
+                         mk_db_path=test_governance_db)
         client = TestClient(app)
     
     Note:
@@ -294,7 +305,11 @@ def create_app(config_dir: Path = None, policies_dir: Path = None) -> FastAPI:
     )
     
     # Set state SYNCHRONOUSLY - critical for middleware access!
-    new_app.state.access_service = AccessService(actual_config_path, policies_dir=policies_dir)
+    new_app.state.access_service = AccessService(
+        actual_config_path,
+        policies_dir=policies_dir,
+        mk_db_path=mk_db_path,
+    )
     new_app.state.config = new_app.state.access_service.service_config
     
     # Register middleware (same logic as global app)

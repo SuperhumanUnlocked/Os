@@ -24,86 +24,85 @@
 # ---
 
 """
-Tests for WP 3.4x — Unified Profiles API (Registry-backed)
+Tests for Phase 3.1 — Unified Profiles API (Registry-backed, no YAML overlay)
 
 Testing checklist:
-  - Registry instances shown with S0-derived capabilities
-  - MK governance overlay applies status, context_limit, max_tokens
-  - MK model not in Registry → not_deployed
-  - Registry model without MK → chat-only, no governance
-  - Worker readiness = tools:true + governed + S5 online
+  - Registry instances rendered with semantic capabilities (worker_capable + S5 online)
+  - Ollama rows filtered out (Charter §8: served live by caller, not via DB)
+  - display_name from RuntimeInstance.model_display_name
   - Result sorted by model_id
+
+Obsolete (removed in Phase 3.1):
+  - MK governance overlay (no YAML anymore, fields are columns)
+  - MK-only "not_deployed" branch (no YAML → cannot have MK-only entries)
+  - capabilities derived from S0 capabilities_dict["tools"] (now: worker_capable column)
 """
 
 import json
 import pytest
 from unittest.mock import MagicMock
 
-from Gepetto.EC.registry.models import InstanceWithModel
+from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.service import _build_profiles_from_registry
 
 
 # ============================================================================
-# Test Data — S0 Registry Instances
+# Test Data — RuntimeInstance fixtures
 # ============================================================================
 
-def _inst(
+def _ri(
     runtime_profile_id: str,
     model_id: str,
     runtime: str = "vllm",
-    display_name: str = "",
+    model_display_name: str = "",
     max_seq_len: int = 32768,
-    tools: bool = True,
+    worker_capable: bool = True,
     runtime_status: str = "idle",
-) -> InstanceWithModel:
-    """Helper to build InstanceWithModel for tests."""
-    caps = {"openai_chat": True, "tools": tools, "json_mode": tools}
-    return InstanceWithModel(
+    worker_status: str | None = None,
+    default_max_tokens: int | None = None,
+    worker_context_limit: int | None = None,
+    context_ui_max: int | None = 32768,
+    client_id: str = "internal_2",
+) -> RuntimeInstance:
+    """Helper to build RuntimeInstance for tests.
+
+    `client_id` defaults to `internal_2` (Spark slot) since Migration 005
+    enforces NOT NULL on the column.
+    """
+    caps = {"openai_chat": True, "tools": worker_capable, "json_mode": worker_capable}
+    return RuntimeInstance(
         runtime_profile_id=runtime_profile_id,
         model_id=model_id,
         runtime=runtime,
         device="spark",
         last_updated="2026-03-22T00:00:00Z",
         registered_at="2026-03-22T00:00:00Z",
+        client_id=client_id,
         endpoint="http://127.0.0.1:8001" if runtime != "ollama" else None,
         max_seq_len=max_seq_len,
         capabilities=json.dumps(caps),
         runtime_status=runtime_status,
-        display_name=display_name or model_id,
+        model_display_name=model_display_name or model_id,
+        worker_capable=worker_capable,
+        worker_status=worker_status,
+        default_max_tokens=default_max_tokens,
+        worker_context_limit=worker_context_limit,
+        context_ui_max=context_ui_max,
     )
 
 
 REGISTRY_INSTANCES = [
-    _inst("vllm-qwen8b-fp4", "nvidia/Qwen3-8B-FP4",
-          display_name="Qwen3-8B-FP4 (NVFP4)", tools=True),
-    _inst("vllm-qwen32b-fp4", "nvidia/Qwen3-32B-FP4",
-          display_name="Qwen3-32B-FP4 (NVFP4)", tools=True),
-    _inst("trt-llama70b-fp4", "nvidia/Llama-3.3-70B-Instruct-FP4",
-          runtime="tensorrt", display_name="TRT Llama 70B", tools=False),
-    _inst("ollama-qwen25-32b", "qwen2.5:32b",
-          runtime="ollama", display_name="Qwen2.5-32B (Ollama)", tools=False),
+    _ri("vllm-qwen8b-nvfp4", "nvidia/Qwen3-8B-NVFP4",
+        model_display_name="Qwen3-8B-NVFP4", worker_capable=True,
+        worker_status="recommended", default_max_tokens=4096,
+        worker_context_limit=32768),
+    _ri("vllm-qwen32b-nvfp4", "nvidia/Qwen3-32B-NVFP4",
+        model_display_name="Qwen3-32B-NVFP4", worker_capable=True),
+    _ri("trt-llama70b-nvfp4", "nvidia/Llama-3.3-70B-Instruct-NVFP4",
+        runtime="tensorrt", model_display_name="TRT Llama 70B", worker_capable=False),
+    _ri("ollama-qwen25-32b", "qwen2.5:32b",
+        runtime="ollama", model_display_name="Qwen2.5-32B (Ollama)", worker_capable=False),
 ]
-
-
-# ============================================================================
-# Test Data — MK Governance (new format, keyed by model_id)
-# ============================================================================
-
-WORKER_GOVERNANCE = {
-    "nvidia/Qwen3-8B-FP4": {
-        "status": "recommended",
-        "max_tokens": 4096,
-        "temperature": 0,
-        "context_limit": 32768,
-    },
-    # Nemotron not in Registry → should show as not_deployed
-    "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8": {
-        "status": "experimental",
-        "max_tokens": 4096,
-        "temperature": 0,
-        "context_limit": 32768,
-    },
-}
 
 
 # ============================================================================
@@ -113,7 +112,7 @@ WORKER_GOVERNANCE = {
 def _make_store(instances=None):
     """Create a mock RegistryStore."""
     store = MagicMock()
-    store.list_instances_with_models.return_value = instances or []
+    store.list_instances.return_value = instances or []
     return store
 
 
@@ -126,80 +125,75 @@ def _find(profiles, model_id):
 
 
 # ============================================================================
-# Core merge: 3 coverage states
+# Core: build profiles from RuntimeInstance columns
 # ============================================================================
 
 
-class TestBuildProfilesMerge:
+class TestBuildProfilesFromColumns:
 
-    def test_full_stack_profile(self):
-        """Registry + MK governance → governance overlay applied."""
+    def test_worker_capable_with_governance_fields(self):
+        """worker_capable=True + governance fields → fields rendered."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
+        result = _build_profiles_from_registry(store, s5_online=False)
 
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
+        p = _find(result, "nvidia/Qwen3-8B-NVFP4")
         assert p is not None
         assert p["governance_status"] == "recommended"
         assert p["max_tokens"] == 4096
         assert p["context_limit"] == 32768
-        assert p["runtime_profile_id"] == "vllm-qwen8b-fp4"
+        assert p["runtime_profile_id"] == "vllm-qwen8b-nvfp4"
 
-    def test_registry_only_no_governance(self):
-        """Registry model without MK → no governance overlay."""
+    def test_worker_capable_without_governance_fields(self):
+        """worker_capable=True but governance fields NULL → nulls rendered."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
+        result = _build_profiles_from_registry(store, s5_online=False)
 
-        p = _find(result, "nvidia/Qwen3-32B-FP4")
+        p = _find(result, "nvidia/Qwen3-32B-NVFP4")
         assert p is not None
         assert p["governance_status"] is None
         assert p["max_tokens"] is None
-        assert p["worker_ready"] is False
+        # context_limit falls back to context_ui_max
+        assert p["context_limit"] == 32768
 
-    def test_mk_only_not_deployed(self):
-        """MK model not in Registry → visible as not_deployed."""
+    def test_ollama_filtered_out(self):
+        """Charter §8: Ollama rows are NOT in DB output."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
+        result = _build_profiles_from_registry(store, s5_online=False)
 
-        p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
-        assert p is not None
-        assert p["runtime_status"] == "not_deployed"
-        assert p["runtime_profile_id"] is None
-        assert p["governance_status"] == "experimental"
-        assert p["worker_ready"] is False
+        # Ollama row in fixture must not appear in output (filtered by runtime).
+        p = _find(result, "qwen2.5:32b")
+        assert p is None
 
     def test_result_sorted_by_model_id(self):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
+        result = _build_profiles_from_registry(store, s5_online=False)
         ids = [p["model_id"] for p in result]
         assert ids == sorted(ids)
 
 
 # ============================================================================
-# Capabilities from S0 (not MK)
+# Capabilities from worker_capable column
 # ============================================================================
 
 
-class TestCapabilitiesFromS0:
+class TestCapabilitiesFromColumn:
 
-    def test_tools_true_gets_worker_capability(self):
-        """S0 tools:true → capabilities includes 'worker'."""
+    def test_worker_capable_true_gets_worker_capability(self):
+        """worker_capable=True → capabilities includes 'worker'."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
+        result = _build_profiles_from_registry(store, s5_online=False)
 
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
+        p = _find(result, "nvidia/Qwen3-8B-NVFP4")
         assert "worker" in p["capabilities"]
         assert "chat" in p["capabilities"]
 
-    def test_tools_false_chat_only(self):
-        """S0 tools:false → capabilities is ['chat'] only."""
+    def test_worker_capable_false_chat_only(self):
+        """worker_capable=False → capabilities is ['chat'] only."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
+        result = _build_profiles_from_registry(store, s5_online=False)
 
-        p = _find(result, "nvidia/Llama-3.3-70B-Instruct-FP4")
+        p = _find(result, "nvidia/Llama-3.3-70B-Instruct-NVFP4")
         assert p["capabilities"] == ["chat"]
-
-        p2 = _find(result, "qwen2.5:32b")
-        assert p2["capabilities"] == ["chat"]
 
 
 # ============================================================================
@@ -209,141 +203,48 @@ class TestCapabilitiesFromS0:
 
 class TestWorkerReadiness:
 
-    def test_worker_ready_when_governed_and_s5_online(self):
-        """tools:true + governed + S5 online → worker_ready True."""
+    def test_worker_ready_when_capable_and_s5_online(self):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=True)
-
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
+        result = _build_profiles_from_registry(store, s5_online=True)
+        p = _find(result, "nvidia/Qwen3-8B-NVFP4")
         assert p["worker_ready"] is True
 
     def test_worker_not_ready_when_s5_offline(self):
-        """tools:true + governed + S5 offline → worker_ready False."""
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
+        result = _build_profiles_from_registry(store, s5_online=False)
+        p = _find(result, "nvidia/Qwen3-8B-NVFP4")
         assert p["worker_ready"] is False
 
-    def test_tools_true_no_governance_not_worker_ready(self):
-        """tools:true but no governance → worker_ready False (fail-closed)."""
+    def test_worker_capable_false_never_ready(self):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=True)
-
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["worker_ready"] is False
-
-    def test_chat_only_never_worker_ready(self):
-        """tools:false → worker_ready always False."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=True)
-
-        p = _find(result, "qwen2.5:32b")
+        result = _build_profiles_from_registry(store, s5_online=True)
+        p = _find(result, "nvidia/Llama-3.3-70B-Instruct-NVFP4")
         assert p["worker_ready"] is False
 
 
 # ============================================================================
-# Display name from S0
+# Display name
 # ============================================================================
 
 
 class TestDisplayName:
 
-    def test_display_name_from_s0(self):
-        """Display name comes from S0 Registry, not MK."""
+    def test_display_name_from_runtime_instance(self):
         store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
+        result = _build_profiles_from_registry(store, s5_online=False)
+        p = _find(result, "nvidia/Qwen3-8B-NVFP4")
+        assert p["display_name"] == "Qwen3-8B-NVFP4"
 
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["display_name"] == "Qwen3-8B-FP4 (NVFP4)"
-
-    def test_mk_only_display_name_is_model_id(self):
-        """MK-only model (not in Registry) uses model_id as display_name."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-
-        p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
-        assert p["display_name"] == "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8"
-
-
-# ============================================================================
-# Runtime status from Registry
-# ============================================================================
-
-
-class TestRuntimeStatus:
-
-    def test_idle_by_default(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["runtime_status"] == "idle"
-
-    def test_running_from_registry(self):
-        running_inst = _inst("vllm-qwen8b-fp4", "nvidia/Qwen3-8B-FP4",
-                            display_name="Qwen3-8B-FP4 (NVFP4)", runtime_status="running")
-        store = _make_store([running_inst])
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["runtime_status"] == "running"
-
-    def test_not_deployed_for_mk_only(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-        p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
-        assert p["runtime_status"] == "not_deployed"
-
-
-# ============================================================================
-# Ollama handling
-# ============================================================================
-
-
-class TestOllamaHandling:
-
-    def test_ollama_appears_in_profiles(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-        p = _find(result, "qwen2.5:32b")
-        assert p is not None
-        assert p["runtime"] == "ollama"
-
-    def test_ollama_chat_only(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-        p = _find(result, "qwen2.5:32b")
-        assert p["capabilities"] == ["chat"]
-        assert p["worker_ready"] is False
-
-    def test_ollama_never_worker_ready_even_s5_online(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=True)
-        p = _find(result, "qwen2.5:32b")
-        assert p["worker_ready"] is False
-
-
-# ============================================================================
-# Empty registry degradation
-# ============================================================================
-
-
-class TestEmptyRegistryDegradation:
-
-    def test_governance_entries_show_as_not_deployed(self):
-        """No Registry data → governance models appear as not_deployed."""
-        store = _make_store([])
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-        assert len(result) == 2
-        for p in result:
-            assert p["runtime_status"] == "not_deployed"
-            assert p["runtime_profile_id"] is None
-
-    def test_nemotron_visible_without_registry(self):
-        store = _make_store([])
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-        p = _find(result, "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8")
-        assert p is not None
-        assert p["governance_status"] == "experimental"
+    def test_display_name_falls_back_to_model_id(self):
+        """NULL model_display_name → model_id used as display."""
+        inst = _ri("vllm-x", "nvidia/X", model_display_name="")
+        # _ri sets default to model_id; force NULL via override
+        store = _make_store([RuntimeInstance(
+            **{**inst.__dict__, "model_display_name": None}
+        )])
+        result = _build_profiles_from_registry(store, s5_online=False)
+        p = _find(result, "nvidia/X")
+        assert p["display_name"] == "nvidia/X"
 
 
 # ============================================================================
@@ -353,20 +254,15 @@ class TestEmptyRegistryDegradation:
 
 class TestEdgeCases:
 
-    def test_empty_registry_and_governance(self):
+    def test_empty_registry(self):
         store = _make_store([])
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
+        result = _build_profiles_from_registry(store, s5_online=False)
         assert result == []
 
-    def test_sorted_by_model_id(self):
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, WORKER_GOVERNANCE, s5_online=False)
-        ids = [p["model_id"] for p in result]
-        assert ids == sorted(ids)
-
-    def test_max_seq_len_used_as_default_context_limit(self):
-        """Without governance, context_limit defaults to S0 max_seq_len."""
-        store = _make_store(REGISTRY_INSTANCES)
-        result = _build_profiles_from_registry(store, {}, s5_online=False)
-        p = _find(result, "nvidia/Qwen3-8B-FP4")
-        assert p["context_limit"] == 32768  # from S0 max_seq_len
+    def test_only_ollama_in_registry_returns_empty(self):
+        """Charter §8: only Ollama in DB → empty (Ollama is appended live by caller)."""
+        store = _make_store([
+            _ri("ollama-x", "qwen2.5:7b", runtime="ollama", worker_capable=False),
+        ])
+        result = _build_profiles_from_registry(store, s5_online=False)
+        assert result == []

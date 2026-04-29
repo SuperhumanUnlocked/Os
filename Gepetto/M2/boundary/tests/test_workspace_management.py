@@ -36,6 +36,7 @@ from pathlib import Path
 import yaml
 
 from Gepetto.EC.file_service.access_service import AccessService
+from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
 # =============================================================================
@@ -82,19 +83,28 @@ def create_test_service():
         'logging': {'audit_log_path': 'data/audit.jsonl'}
     }
     
-    # clients.yaml
-    clients_config = {
-        'clients': {
-            'test_client': {
-                'type': 'local_remote',
-                'confirmation': {'read': 'auto', 'write': 'always'}
-            },
-            'admin': {
-                'type': 'admin',
-                'confirmation': {'read': 'auto', 'write': 'auto'}
-            }
-        }
-    }
+    # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+    # Legacy-ID → slot mapping for this helper:
+    #   test_client → internal_2 (local_remote, read auto, write pending)
+    #   admin       → internal_0 (admin, both auto; seed-default identity)
+    governance_db = make_test_governance_db(
+        workspace.parent,
+        activate=[
+            SlotActivation(
+                slot="internal_2",
+                display_name="Spark",
+                policy_role="local_remote",
+                read_auto_approve=True,
+                write_auto_approve=False,
+            ),
+            SlotActivation(
+                slot="internal_0",
+                read_auto_approve=True,
+                write_auto_approve=True,
+            ),
+        ],
+        filename="governance_workspace_mgmt.db",
+    )
     
     # zones.yaml
     zones_config = {
@@ -115,12 +125,14 @@ def create_test_service():
     
     with open(config_dir / 'service.yaml', 'w') as f:
         yaml.dump(service_config, f)
-    with open(policies_dir / 'clients.yaml', 'w') as f:
-        yaml.dump(clients_config, f)
     with open(policies_dir / 'zones.yaml', 'w') as f:
         yaml.dump(zones_config, f)
     
-    return AccessService(config_dir=str(config_dir), policies_dir=str(policies_dir))
+    return AccessService(
+        config_dir=str(config_dir),
+        policies_dir=str(policies_dir),
+        mk_db_path=str(governance_db),
+    )
 
 
 def create_temp_workspace():
@@ -140,8 +152,8 @@ def test_workspace_root_change_flow():
     
     # Create session
     current_rev = service.session_store.get_current_root_revision()
-    session_id = service.session_manager.create_session("test_client", current_rev)
-    assert service.session_manager.check_session("test_client", current_rev) == session_id
+    session_id = service.session_manager.create_session("internal_2", current_rev)
+    assert service.session_manager.check_session("internal_2", current_rev) == session_id
     
     # Change root
     new_root = create_temp_workspace()
@@ -155,7 +167,7 @@ def test_workspace_root_change_flow():
     
     # Session revoked (revision changed, so old revision returns None)
     new_rev = service.session_store.get_current_root_revision()
-    assert service.session_manager.check_session("test_client", new_rev) is None
+    assert service.session_manager.check_session("internal_2", new_rev) is None
 
 
 def test_workspace_root_validation_errors():
@@ -280,14 +292,14 @@ def test_component_roots_updated_after_workspace_change():
 
     # 3. Behavioral: check_access() on OLD path must be DENIED
     # (Uses absolute path → boundary check catches it)
-    decision_old = service.check_access("test_client", "read_preview", str(old_file))
+    decision_old = service.check_access("internal_2", "read_preview", str(old_file))
     assert decision_old.status == "denied", \
         f"Old path still accessible after root change: {decision_old.reason}"
     assert "workspace_boundary" in decision_old.reason
 
     # 4. Behavioral: check_access() on NEW path must be ALLOWED
     # (local_remote client, read → no session required, policy allows)
-    decision_new = service.check_access("test_client", "read_preview", str(new_file))
+    decision_new = service.check_access("internal_2", "read_preview", str(new_file))
     assert decision_new.status == "allow", \
         f"New path not accessible after root change: {decision_new.reason}"
 

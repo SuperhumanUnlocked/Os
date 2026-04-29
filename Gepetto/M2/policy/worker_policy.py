@@ -30,7 +30,8 @@ M2 reads these policies at startup and evaluates per request.
 Design:
   - MK owns the policy files, M2 reads only (Prohibition #1).
   - Returns structured permissions + limits for governance bundle assembly.
-  - Default client is "spark_llm" for Phase 3.
+  - Default client is "internal_2" (Spark slot in MK governance) for Phase 3.
+    BL-046 Slice 1 C-4a: was "spark_llm" (legacy ID), now slot ID per canonical mapping.
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ class WorkerLimits:
 
 def evaluate_permissions(
     worker_policy: dict[str, Any],
-    client_id: str = "spark_llm",
+    client_id: str = "internal_2",  # BL-046 Slice 1 C-4a: was "spark_llm"
 ) -> WorkerPermissions:
     """
     Evaluate tool permissions for a client from MK policy.

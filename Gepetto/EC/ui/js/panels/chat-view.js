@@ -247,7 +247,7 @@ class ChatView {
    */
   _getActiveWorkerInfo() {
     // BL-045: Use own status for Ollama check, not stale rtPanel
-    if (this.lastStatus?.runtime === 'ollama') return null;
+    if ((this.lastStatus?.active_runtime || this.lastStatus?.runtime) === 'ollama') return null;
     const s2ProfileId = this.lastStatus?.active_profile_id || this.lastStatus?.profile_id;
     const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
     if (!s2ProfileId || !rtPanel) return null;
@@ -277,7 +277,7 @@ class ChatView {
 
     // Model-ID: Heavy from own status (resolved to canonical model_id), Ollama from rtPanel selection
     const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
-    const isOllama = this.lastStatus?.runtime === 'ollama';
+    const isOllama = (this.lastStatus?.active_runtime || this.lastStatus?.runtime) === 'ollama';
     let modelId;
     if (isOllama) {
       modelId = rtPanel?.getActiveModelId?.() || 'Ollama';
@@ -312,12 +312,13 @@ class ChatView {
     }
 
     try {
-      // Unified execution via M2 (AD-3.2)
-      // Messages passthrough: truncated history with sanitization
+      // Unified execution via M2 (AD-3.2, Phase 3.1)
+      // runtime is mandatory: UI is the single source of truth for runtime selection.
       const maxTokensEl = document.getElementById('chat-max-tokens');
       const maxTokens = maxTokensEl ? parseInt(maxTokensEl.value) : null;
       const history = this.truncateHistory();
-      const response = await this.m2Client.execute(message, modelId, { maxTokens, messages: history });
+      const runtime = this.lastStatus?.active_runtime || this.lastStatus?.runtime;
+      const response = await this.m2Client.execute(message, modelId, { runtime, maxTokens, messages: history });
 
       this.removeLoadingMessage();
 

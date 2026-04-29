@@ -71,7 +71,7 @@ _EXEC_PROFILE = ExecutionProfile(
 def _bundle(max_turns: int = 15) -> GovernanceBundle:
     return GovernanceBundle(
         profile=ProfileInfo(
-            display_name="Qwen3-8B-FP4",
+            model_display_name="Qwen3-8B-FP4",
             runtime="vllm",
             model_id="nvidia/Qwen3-8B-FP4",
             capabilities=["chat", "worker"],
@@ -477,7 +477,7 @@ def _bundle_with_writes(max_turns: int = 15) -> GovernanceBundle:
     """Bundle with write tools allowed (AP-5 tests)."""
     return GovernanceBundle(
         profile=ProfileInfo(
-            display_name="Qwen3-8B-FP4",
+            model_display_name="Qwen3-8B-FP4",
             runtime="vllm",
             model_id="nvidia/Qwen3-8B-FP4",
             capabilities=["chat", "worker"],
@@ -693,7 +693,7 @@ def _bundle_write_limit(max_write_ops: int = 3, max_turns: int = 15) -> Governan
     """Bundle with configurable write limit for AP-6 tests."""
     return GovernanceBundle(
         profile=ProfileInfo(
-            display_name="Qwen3-8B-FP4",
+            model_display_name="Qwen3-8B-FP4",
             runtime="vllm",
             model_id="nvidia/Qwen3-8B-FP4",
             capabilities=["chat", "worker"],

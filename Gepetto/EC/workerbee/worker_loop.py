@@ -81,7 +81,7 @@ logger = logging.getLogger(__name__)
 # Timeouts
 LLM_REQUEST_TIMEOUT = 600  # seconds — large models (32B+) with high max_tokens need time
 TOOL_REQUEST_TIMEOUT = 15  # seconds — S1 calls are fast
-ACCESS_CLIENT_ID = "spark_llm"
+ACCESS_CLIENT_ID = "internal_2"  # BL-046 Slice 1 C-4a: was "spark_llm"
 
 # Write approval polling (AD-3.17)
 WRITE_POLL_INTERVAL = 5   # seconds between polls

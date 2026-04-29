@@ -40,6 +40,7 @@ import os
 from pathlib import Path
 
 from Gepetto.EC.file_service.access_service import AccessService
+from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
 # =============================================================================
@@ -82,39 +83,28 @@ def temp_config(temp_workspace):
         }
     }
     
-    # clients.yaml
-    clients_config = {
-        'clients': {
-            'test_client': {
-                'type': 'local_remote',
-                'description': 'Test client',
-                'limits': {
-                    'max_lines': 0,
-                    'max_bytes': 0,
-                    'allow_full_file': True
-                },
-                'confirmation': {
-                    'read': 'auto',
-                    'write': 'require',
-                    'append': 'auto'
-                }
-            },
-            'admin': {
-                'type': 'admin',
-                'description': 'Admin',
-                'limits': {
-                    'max_lines': 0,
-                    'max_bytes': 0,
-                    'allow_full_file': True
-                },
-                'confirmation': {
-                    'read': 'auto',
-                    'write': 'auto',
-                    'append': 'auto'
-                }
-            }
-        }
-    }
+    # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+    # Legacy-ID → slot mapping for this fixture:
+    #   test_client → internal_2 (local_remote, read auto, write pending)
+    #   admin       → internal_0 (admin, both auto; seed-default identity)
+    governance_db = make_test_governance_db(
+        temp_workspace.parent,
+        activate=[
+            SlotActivation(
+                slot="internal_2",
+                display_name="Spark",
+                policy_role="local_remote",
+                read_auto_approve=True,
+                write_auto_approve=False,
+            ),
+            SlotActivation(
+                slot="internal_0",
+                read_auto_approve=True,
+                write_auto_approve=True,
+            ),
+        ],
+        filename="governance_root_enforcement.db",
+    )
     
     # zones.yaml
     zones_config = {
@@ -149,19 +139,21 @@ def temp_config(temp_workspace):
     import yaml
     with open(config_dir / 'service.yaml', 'w') as f:
         yaml.dump(service_config, f)
-    with open(policies_dir / 'clients.yaml', 'w') as f:
-        yaml.dump(clients_config, f)
     with open(policies_dir / 'zones.yaml', 'w') as f:
         yaml.dump(zones_config, f)
     
-    yield config_dir, policies_dir
+    yield config_dir, policies_dir, governance_db
 
 
 @pytest.fixture
 def service(temp_config):
     """Create AccessService with test config"""
-    config_dir, policies_dir = temp_config
-    return AccessService(config_dir=str(config_dir), policies_dir=str(policies_dir))
+    config_dir, policies_dir, governance_db = temp_config
+    return AccessService(
+        config_dir=str(config_dir),
+        policies_dir=str(policies_dir),
+        mk_db_path=str(governance_db),
+    )
 
 
 # =============================================================================
@@ -231,19 +223,35 @@ def test_windows_drive_boundary():
             'sessions': {'timeout_minutes': 240},
             'logging': {'audit_log_path': 'data/audit.jsonl'}
         }
-        clients_config = {'clients': {'admin': {'type': 'admin'}}}
         zones_config = {'zones': [{'name': 'default', 'path_prefix': '', 'priority': 0, 
                                    'fallback_on_service_down': 'deny',
                                    'policies': {'admin': {'read': 'allow', 'write': 'allow', 'append': 'allow'}}}]}
         
         with open(config_dir / 'service.yaml', 'w') as f:
             yaml.dump(service_config, f)
-        with open(policies_dir / 'clients.yaml', 'w') as f:
-            yaml.dump(clients_config, f)
         with open(policies_dir / 'zones.yaml', 'w') as f:
             yaml.dump(zones_config, f)
         
-        service = AccessService(config_dir=str(config_dir), policies_dir=str(policies_dir))
+        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+        # Test only needs admin; internal_0 is the seed-default admin slot.
+        # DB lives on D: alongside the workspace.
+        governance_db = make_test_governance_db(
+            workspace.parent,
+            activate=[
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+            ],
+            filename="governance_drive_boundary.db",
+        )
+        
+        service = AccessService(
+            config_dir=str(config_dir),
+            policies_dir=str(policies_dir),
+            mk_db_path=str(governance_db),
+        )
         
         # Try to access C: drive
         is_valid, resolved, error = service._is_within_workspace("C:\\Windows\\System32")
@@ -278,11 +286,11 @@ def test_symlink_resolution(service, temp_workspace):
 def test_check_access_enforces_boundary_before_policy(service):
     """check_access() hard denies operations outside workspace before policy check"""
     # Path inside workspace - should pass boundary check
-    decision = service.check_access("admin", "read", "test.md")
+    decision = service.check_access("internal_0", "read", "test.md")
     assert decision.status != "denied" or "boundary" not in decision.reason
     
     # Path outside workspace - hard deny before policy
-    decision = service.check_access("admin", "read", "../../etc/passwd")
+    decision = service.check_access("internal_0", "read", "../../etc/passwd")
     assert decision.status == "denied"
     assert "workspace_boundary_violation" in decision.reason
     assert "outside workspace" in decision.reason
@@ -290,7 +298,7 @@ def test_check_access_enforces_boundary_before_policy(service):
 
 def test_check_access_boundary_deny_does_not_lookup_client(service):
     """Boundary violations return 'unknown' client_type (no lookup performed)"""
-    decision = service.check_access("test_client", "read", "../../etc/passwd")
+    decision = service.check_access("internal_2", "read", "../../etc/passwd")
     
     assert decision.status == "denied"
     assert decision.client_type == "unknown"  # No client lookup performed
@@ -302,17 +310,17 @@ def test_check_access_boundary_applies_to_all_actions(service):
     outside_path = "../../etc/passwd"
     
     # Read
-    decision = service.check_access("admin", "read", outside_path)
+    decision = service.check_access("internal_0", "read", outside_path)
     assert decision.status == "denied"
     assert "workspace_boundary_violation" in decision.reason
     
     # Write
-    decision = service.check_access("admin", "write", outside_path)
+    decision = service.check_access("internal_0", "write", outside_path)
     assert decision.status == "denied"
     assert "workspace_boundary_violation" in decision.reason
     
     # Append
-    decision = service.check_access("admin", "append", outside_path)
+    decision = service.check_access("internal_0", "append", outside_path)
     assert decision.status == "denied"
     assert "workspace_boundary_violation" in decision.reason
 
@@ -320,12 +328,12 @@ def test_check_access_boundary_applies_to_all_actions(service):
 def test_check_access_valid_path_continues_to_policy(service):
     """Valid paths inside workspace continue to normal policy evaluation"""
     # Admin should be allowed to read
-    decision = service.check_access("admin", "read", "test.md")
+    decision = service.check_access("internal_0", "read", "test.md")
     assert decision.status == "allow"
     
     # Write: admin has write_auto_approve=true (from YAML 'auto'),
     # so check_access() returns allow (WP 3.3b policy-driven step 4)
-    decision = service.check_access("admin", "write", "test.md")
+    decision = service.check_access("internal_0", "write", "test.md")
     assert decision.status == "allow"
 
 

@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "WP 3.4x Integration Tests"
+# Title: "WorkerBee Integration E2E Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.WorkerBee.Tests.Integration.E2E"
@@ -11,8 +11,8 @@
 # Maturity: "2 - Draft"
 # Status: "Draft"
 # Summary: >
-#   Integration tests for M2→S5 flow (WP 3.4x). Verifies S0-based routing,
-#   governance bundle passthrough, config loading, module import integrity.
+#   Integration tests for M2 -> S5/S2 routing flow.
+#   Charter section 8 runtime-first request contract: req.runtime is mandatory.
 # DocID: "wb-test-integ-e2e-001"
 # Visibility: "Visible"
 # Calls:
@@ -25,13 +25,15 @@
 # ---
 
 """
-Integration Tests — WP 3.4x E2E
+Integration Tests — M2 -> S5/S2 Routing Flow
 
 Testing:
-  - Config layer loads correctly
-  - MK governance YAML loads
+  - Config layer loads correctly (runtime.json + worker_policy.yaml)
   - All workerbee/M2 modules import cleanly
-  - Thin router boundary (AD-3.8)
+  - Heavy worker path: M2 /execute -> S5 /run with governance bundle from columns
+  - Ollama pass-through path: M2 /execute -> S2 ollama, no DB lookup
+  - Worker unavailable path: S5 health-check failure -> 503
+  - Thin router boundary (AD-3.8) — AST-scan
 """
 
 import ast
@@ -42,8 +44,9 @@ from unittest.mock import patch, MagicMock, AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
+from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.service import app as m2_app
-from Gepetto.M2.service import load_worker_governance, load_worker_policy
+from Gepetto.M2.service import load_worker_policy
 
 
 # ============================================================================
@@ -65,24 +68,11 @@ class TestConfigIntegration:
         assert "workerbee" in services
         assert services["workerbee"]["port"] == 8300
 
-    def test_worker_governance_yaml_loads(self):
-        governance = load_worker_governance()
-        assert len(governance) >= 1
-        assert "nvidia/Qwen3-8B-NVFP4" in governance
-        assert governance["nvidia/Qwen3-8B-NVFP4"]["status"] == "recommended"
-        assert governance["nvidia/Qwen3-8B-NVFP4"]["max_tokens"] == 4096
-
     def test_worker_policy_yaml_loads(self):
         policy = load_worker_policy()
         assert "safety_limits" in policy
         assert "tool_permissions" in policy
         assert policy["safety_limits"]["max_turns"] == 15
-
-    def test_ollama_in_governance(self):
-        """IC-3: Ollama in governance for /api/profiles overlay (chat-only, tools:false in S0)."""
-        governance = load_worker_governance()
-        assert "qwen2.5:32b" in governance
-        assert governance["qwen2.5:32b"]["status"] == "supported"
 
 
 # ============================================================================
@@ -129,148 +119,157 @@ class TestModuleImports:
 
 
 # ============================================================================
-# M2 → S5/S2 Integration Flow (WP 3.4x, mocked backends)
+# M2 -> S5/S2 Integration Flow (Phase 3.1+ schema)
 # ============================================================================
 
-
-WORKER_GOVERNANCE_INTEG = {
-    "nvidia/Qwen3-8B-FP4": {
-        "status": "recommended",
-        "max_tokens": 4096,
-        "temperature": 0,
-        "context_limit": 32768,
-    },
-}
 
 WORKER_POLICY_INTEG = {
     "safety_limits": {"max_turns": 15, "max_single_tool_result_chars": 12000},
     "tool_permissions": {
-        "spark_llm": {
+        "internal_2": {
             "allowed_tools": ["access_list", "access_tree"],
             "denied_tools": ["access_write"],
         },
     },
 }
 
+TS = "2026-03-22T12:00:00+00:00"
 
-def _s0_running_integ():
-    from Gepetto.EC.registry.models import InstanceWithModel
-    return InstanceWithModel(
-        runtime_profile_id="vllm-qwen8b-fp4",
-        model_id="nvidia/Qwen3-8B-FP4",
+
+def _make_running_vllm() -> RuntimeInstance:
+    """Build a worker-capable, running vLLM RuntimeInstance with governance fields."""
+    return RuntimeInstance(
+        runtime_profile_id="vllm-qwen8b-nvfp4",
+        model_id="nvidia/Qwen3-8B-NVFP4",
         runtime="vllm",
         device="spark",
-        last_updated="2026-03-22T00:00:00Z",
-        registered_at="2026-03-22T00:00:00Z",
+        last_updated=TS,
+        registered_at=TS,
+        client_id="internal_2",
         endpoint="http://127.0.0.1:8001",
         max_seq_len=32768,
-        capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
+        capabilities=json.dumps({"openai_chat": True, "tools": True, "json_mode": True}),
         runtime_status="running",
-        display_name="Qwen3-8B-FP4",
+        model_display_name="Qwen3-8B-NVFP4",
+        worker_capable=True,
+        worker_status="recommended",
+        default_max_tokens=4096,
+        default_temperature=0.0,
+        worker_context_limit=32768,
+        context_ui_max=32768,
     )
+
+
+def _patched_store(instances: list[RuntimeInstance]) -> MagicMock:
+    """Mock RegistryStore for M2 /execute.
+
+    Handler pattern is `store = _get_fresh_store(); with store: store.foo()` —
+    the outer `store` reference is reused inside the with-block (no `as` clause),
+    so the same mock must expose store methods AND behave as a context manager.
+    MagicMock provides __enter__/__exit__ automatically (return values are
+    unused here because the handler does not bind them).
+    """
+    store = MagicMock()
+    store.list_instances_for_model.return_value = instances
+    # _resolve_llm_endpoint reads via get_running_heavy_instance; running first
+    running = next((i for i in instances if i.runtime_status == "running"), None)
+    store.get_running_heavy_instance.return_value = running
+    return store
 
 
 @pytest.fixture
 def m2_client():
-    m2_app.state.worker_governance = WORKER_GOVERNANCE_INTEG
+    """TestClient with M2 app state primed for /execute routing tests."""
     m2_app.state.worker_policy = WORKER_POLICY_INTEG
     m2_app.state.worker_instructions = {}
     m2_app.state.s5_base_url = "http://127.0.0.1:8300"
     m2_app.state.s2_base_url = "http://127.0.0.1:8000"
-    # Patch _get_fresh_store to return mock (per-request pattern, WAL fix)
-    mock_store = MagicMock()
-    mock_store.get_running_heavy_instance.return_value = _s0_running_integ()
-    # AP-9: Primary path uses get_instances_by_model_id
-    mock_store.get_instances_by_model_id.return_value = [_s0_running_integ()]
-    with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
-        yield TestClient(m2_app)
+    m2_app.state.agent_url = "http://127.0.0.1:8000"
+    m2_app.state.s2_client = MagicMock()
+    return TestClient(m2_app)
 
 
 class TestM2ToS5Flow:
-    """M2 /execute → S5 /run with governance bundle (S0-based routing)."""
+    """M2 /execute -> S5 /run with governance bundle (worker-capable Heavy)."""
 
-    @patch("Gepetto.M2.flow.execution_router.check_s5_available", return_value=True)
-    @patch("Gepetto.M2.flow.execution_router.httpx.post")
-    def test_execute_worker_forwards_to_s5(self, mock_post, mock_s5, m2_client):
-        s5_response = MagicMock()
-        s5_response.status_code = 200
-        s5_response.json.return_value = {
+    @patch("Gepetto.M2.service.check_s5_available", new_callable=AsyncMock, return_value=True)
+    @patch("Gepetto.M2.service.forward_to_s5")
+    def test_execute_worker_forwards_to_s5(self, mock_forward, mock_s5_avail, m2_client):
+        mock_forward.return_value = {
             "task_id": "task-integ-001",
             "termination": "final_answer",
             "final_answer": "M2 has 4 subsystems.",
             "total_turns": 2,
             "total_tool_calls": 3,
         }
-        mock_post.return_value = s5_response
+        store_mock = _patched_store([_make_running_vllm()])
 
-        resp = m2_client.post("/execute", json={
-            "message": "Read M2 and explain",
-            "model_id": "nvidia/Qwen3-8B-FP4",
-        })
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store_mock):
+            resp = m2_client.post("/execute", json={
+                "message": "Read M2 and explain",
+                "runtime": "vllm",
+                "model_id": "nvidia/Qwen3-8B-NVFP4",
+            })
+
         assert resp.status_code == 200
         assert resp.json()["termination"] == "final_answer"
 
-        # Verify governance bundle in S5 payload
-        s5_payload = mock_post.call_args.kwargs.get("json") or mock_post.call_args[1].get("json")
-        assert "governance_bundle" in s5_payload
-        assert s5_payload["governance_bundle"]["profile"]["model_id"] == "nvidia/Qwen3-8B-FP4"
-        assert s5_payload["governance_bundle"]["profile"]["max_tokens"] == 4096
+        # Verify governance bundle reached forward_to_s5 with column-derived fields
+        mock_forward.assert_called_once()
+        kwargs = mock_forward.call_args.kwargs
+        bundle = kwargs["bundle"]
+        assert bundle is not None
+        assert bundle["profile"]["model_id"] == "nvidia/Qwen3-8B-NVFP4"
+        assert bundle["profile"]["max_tokens"] == 4096
+        assert bundle["profile"]["context_limit"] == 32768
 
 
 class TestM2ToS2Flow:
-    """M2 /execute → S2 for chat-only models (AP-9: runtime-based dispatch)."""
+    """M2 /execute -> S2 ollama pass-through (Charter section 8: never a worker target)."""
 
     def test_execute_chat_forwards_to_s2_ollama(self, m2_client):
-        """Ollama model (tools:false) → forward_to_s2_ollama."""
-        from Gepetto.EC.registry.models import InstanceWithModel
-        chat_inst = InstanceWithModel(
-            runtime_profile_id="ollama-test",
-            model_id="qwen2.5:32b",
-            runtime="ollama", device="spark",
-            last_updated="2026-03-22T00:00:00Z",
-            registered_at="2026-03-22T00:00:00Z",
-            capabilities='{"openai_chat": true, "tools": false}',
-            runtime_status="registered",
-            display_name="Ollama Test",
-        )
-        chat_store = MagicMock()
-        chat_store.get_instances_by_model_id.return_value = [chat_inst]
-
+        """Ollama runtime -> forward_to_s2_ollama, no DB lookup, no governance."""
         mock_fwd = AsyncMock(return_value={
             "content": "Hello from Ollama",
             "model": "qwen2.5:32b",
             "tokens": {},
         })
 
-        with patch("Gepetto.M2.service._get_fresh_store", return_value=chat_store), \
-             patch("Gepetto.M2.service.forward_to_s2_ollama", mock_fwd):
+        with patch("Gepetto.M2.service.forward_to_s2_ollama", mock_fwd):
             resp = m2_client.post("/execute", json={
                 "message": "Hello",
+                "runtime": "ollama",
                 "model_id": "qwen2.5:32b",
             })
+
         assert resp.status_code == 200
-        # AP-9: Ollama instance → forward_to_s2_ollama path
         mock_fwd.assert_called_once()
         data = resp.json()
-        assert data["runtime"] == "ollama"  # normalize_s2_response adds runtime
+        # normalize_s2_response stamps the runtime back onto the response
+        assert data["runtime"] == "ollama"
         assert data["content"] == "Hello from Ollama"
 
 
 class TestM2WorkerUnavailable:
-    """AD-3.7: Worker unavailable → explicit error."""
+    """AD-3.7: Worker-capable model + S5 unreachable -> explicit 503."""
 
     @patch("Gepetto.M2.service.check_s5_available", new_callable=AsyncMock, return_value=False)
-    def test_worker_unavailable_503(self, mock_s5, m2_client):
-        resp = m2_client.post("/execute", json={
-            "message": "Read M2",
-            "model_id": "nvidia/Qwen3-8B-FP4",
-        })
+    def test_worker_unavailable_503(self, mock_s5_avail, m2_client):
+        store_mock = _patched_store([_make_running_vllm()])
+
+        with patch("Gepetto.M2.service._get_fresh_store", return_value=store_mock):
+            resp = m2_client.post("/execute", json={
+                "message": "Read M2",
+                "runtime": "vllm",
+                "model_id": "nvidia/Qwen3-8B-NVFP4",
+            })
+
         assert resp.status_code == 503
         assert "worker_unavailable" in resp.json()["reason"]
 
 
 # ============================================================================
-# #24: Thin router boundary (AD-3.8) — comprehensive scan
+# Thin router boundary (AD-3.8) — comprehensive scan
 # ============================================================================
 
 

@@ -131,6 +131,19 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
         ),
         seeds_dir=None,
     ),
+    "governance": DbSpec(
+        name="governance",
+        db_path=(
+            _REPO_ROOT / "Gepetto" / "MK" / "governance"
+            / "data" / "governance.db"
+        ),
+        migrations_dir=(
+            _REPO_ROOT / "Gepetto" / "MK" / "governance" / "migrations"
+        ),
+        seeds_dir=(
+            _REPO_ROOT / "Gepetto" / "MK" / "governance" / "seeds"
+        ),
+    ),
 }
 
 

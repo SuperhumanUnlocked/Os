@@ -5,7 +5,7 @@
 **Describes Code Version:** v0.1.0  
 **Last Updated:** 2026-04-12  
 **Maintainer:** Mirko Kubin  
-**Status:** Production-Ready (262 tests)
+**Status:** Production-Ready (266 tests)
 
 ---
 
@@ -142,7 +142,7 @@ Gepetto/EC/registry/
 ├── data/
 │   ├── registry.db       # SQLite DB (gitignored except .gitkeep)
 │   └── backups/          # Auto-backup JSONs
-└── tests/                # 262 tests
+└── tests/                # 266 tests
     ├── test_store.py     # Store CRUD, invariants, exclusive slot
     ├── test_admin.py     # CLI commands
     ├── test_migrate.py   # Migration from YAML

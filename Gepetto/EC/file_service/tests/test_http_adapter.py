@@ -53,6 +53,10 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).parent.parent))
     from adapters.http_adapter import create_app
 
+# BL-046 Slice 1 C-2: test governance.db factory
+from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.tooling import GovernanceTooling
+
 
 class TestHTTPAdapter:
     """Test HTTP Adapter endpoints using create_app() factory"""
@@ -80,8 +84,41 @@ class TestHTTPAdapter:
         # Create minimal configs
         self._create_test_configs()
         
-        # Create app using the REAL adapter factory (with DI for policies_dir)
-        self.app = create_app(self.config_dir, policies_dir=self.policies_dir)
+        # BL-046 Slice 1 C-2: build ephemeral governance.db.
+        # Legacy-ID → slot mapping (identical to migrate_from_yaml):
+        #   spark_llm   → internal_2 (local_remote, read auto)
+        #   gepetto_ui  → internal_0 (admin, both auto)
+        # BL-046 Slice 1 C-4a: bodies/headers now send slot IDs directly
+        # (internal_2 / internal_0). Comments preserved for traceability.
+        self.governance_db = make_test_governance_db(
+            self.workspace,
+            activate=[
+                SlotActivation(
+                    slot="internal_2",
+                    display_name="Spark",
+                    policy_role="local_remote",
+                    read_auto_approve=True,
+                    write_auto_approve=False,
+                ),
+                # internal_0 is already seeded with display_name='Gepetto_UI'
+                # and policy_role='admin' (Seed 001 + Migration 002). We
+                # only need to toggle auto-approve flags for test behaviour.
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+            ],
+            filename="governance.db",
+        )
+        
+        # Create app using the REAL adapter factory (with DI for
+        # policies_dir AND governance DB — BL-046 Slice 1 C-2)
+        self.app = create_app(
+            self.config_dir,
+            policies_dir=self.policies_dir,
+            mk_db_path=self.governance_db,
+        )
         self.client = TestClient(self.app)
     
     def teardown_method(self):
@@ -110,9 +147,9 @@ class TestHTTPAdapter:
                     "testclient"  # FastAPI TestClient uses this as IP
                 ],
                 "ip_client_binding": {
-                    "127.0.0.1": ["spark_llm", "gepetto_ui"],
-                    "192.168.50.197": ["spark_llm", "gepetto_ui"],
-                    "testclient": ["spark_llm", "gepetto_ui"]
+                    "127.0.0.1": ["internal_2", "internal_0"],
+                    "192.168.50.197": ["internal_2", "internal_0"],
+                    "testclient": ["internal_2", "internal_0"]
                 }
             },
             "logging": {
@@ -156,36 +193,9 @@ class TestHTTPAdapter:
         with open(self.policies_dir / "zones.yaml", 'w') as f:
             yaml.dump(zones_config, f)
         
-        # clients.yaml
-        clients_config = {
-            "clients": {
-                "spark_llm": {
-                    "type": "local_remote",
-                    "description": "Spark-based LLMs",
-                    "limits": {
-                        "max_lines": 1000,
-                        "max_bytes": 10485760,
-                        "allow_full_file": False
-                    },
-                    "confirmation": {
-                        "read": "auto",
-                        "write": "always"
-                    }
-                },
-                "gepetto_ui": {
-                    "type": "admin",
-                    "description": "Gepetto Workbench UI",
-                    "limits": {
-                        "max_lines": 0,
-                        "max_bytes": 0,
-                        "allow_full_file": True
-                    }
-                }
-            }
-        }
-        
-        with open(self.policies_dir / "clients.yaml", 'w') as f:
-            yaml.dump(clients_config, f)
+        # BL-046 Slice 1 C-2: clients.yaml no longer written here.
+        # Client data is now seeded directly into the ephemeral
+        # governance.db by setup_method() via make_test_governance_db.
     
     # ============================================
     # Tests
@@ -204,7 +214,7 @@ class TestHTTPAdapter:
         """Test that read_preview returns file content for local_remote"""
         response = self.client.post(
             "/access_read_preview",
-            json={"client_id": "spark_llm", "path": "test.txt", "lines": 10}
+            json={"client_id": "internal_2", "path": "test.txt", "lines": 10}
         )
         
         # Debug: print response on failure
@@ -223,7 +233,7 @@ class TestHTTPAdapter:
         response = self.client.post(
             "/access_write",
             json={
-                "client_id": "spark_llm",
+                "client_id": "internal_2",
                 "path": target_path,
                 "content": "Test content"
             }
@@ -256,8 +266,8 @@ class TestHTTPAdapter:
         """Test that mismatched header and body client_id is rejected"""
         response = self.client.post(
             "/access_read_preview",
-            headers={"X-Access-Client-Id": "spark_llm"},
-            json={"client_id": "gepetto_ui", "path": "test.txt", "lines": 10}
+            headers={"X-Access-Client-Id": "internal_2"},
+            json={"client_id": "internal_0", "path": "test.txt", "lines": 10}
         )
         
         assert response.status_code == 403
@@ -269,7 +279,7 @@ class TestHTTPAdapter:
         """Test that X-Access-Client-Id header alone is sufficient"""
         response = self.client.post(
             "/access_read_preview",
-            headers={"X-Access-Client-Id": "spark_llm"},
+            headers={"X-Access-Client-Id": "internal_2"},
             json={"path": "test.txt", "lines": 10}
         )
         
@@ -281,7 +291,7 @@ class TestHTTPAdapter:
         """Test that path traversal attempts are blocked"""
         response = self.client.post(
             "/access_read_preview",
-            json={"client_id": "spark_llm", "path": "../../../etc/passwd", "lines": 10}
+            json={"client_id": "internal_2", "path": "../../../etc/passwd", "lines": 10}
         )
         
         # Path traversal is caught by workspace boundary check → denied (403)
@@ -293,7 +303,7 @@ class TestHTTPAdapter:
         """Test directory listing"""
         response = self.client.post(
             "/access_list",
-            json={"client_id": "spark_llm", "path": ""}
+            json={"client_id": "internal_2", "path": ""}
         )
         
         assert response.status_code == 200
@@ -306,7 +316,7 @@ class TestHTTPAdapter:
         """Test that access_tree returns directory tree."""
         response = self.client.post(
             "/access_tree",
-            json={"client_id": "spark_llm", "path": "."}
+            json={"client_id": "internal_2", "path": "."}
         )
         assert response.status_code == 200
         data = response.json()
@@ -318,7 +328,7 @@ class TestHTTPAdapter:
         """Test that access_search_content finds text in files."""
         response = self.client.post(
             "/access_search_content",
-            json={"client_id": "spark_llm", "query": "Line 1", "path": "."}
+            json={"client_id": "internal_2", "query": "Line 1", "path": "."}
         )
         assert response.status_code == 200
         data = response.json()
@@ -329,7 +339,7 @@ class TestHTTPAdapter:
         """Test that access_read_multi returns multiple file contents."""
         response = self.client.post(
             "/access_read_multi",
-            json={"client_id": "spark_llm", "paths": ["test.txt"], "lines": 10}
+            json={"client_id": "internal_2", "paths": ["test.txt"], "lines": 10}
         )
         assert response.status_code == 200
         data = response.json()
@@ -343,7 +353,7 @@ class TestHTTPAdapter:
         response = self.client.post(
             "/access_read_multi",
             json={
-                "client_id": "spark_llm",
+                "client_id": "internal_2",
                 "paths": ["test.txt", "nonexistent.txt"],
                 "lines": 10
             }
@@ -366,7 +376,7 @@ class TestHTTPAdapter:
         """Test that search_content blocks path traversal."""
         response = self.client.post(
             "/access_search_content",
-            json={"client_id": "spark_llm", "query": "test", "path": "../../etc"}
+            json={"client_id": "internal_2", "query": "test", "path": "../../etc"}
         )
         assert response.status_code in [400, 403]
 
@@ -374,7 +384,7 @@ class TestHTTPAdapter:
         """Test that max_depth constraint is enforced by Pydantic."""
         response = self.client.post(
             "/access_tree",
-            json={"client_id": "spark_llm", "path": ".", "max_depth": 99}
+            json={"client_id": "internal_2", "path": ".", "max_depth": 99}
         )
         assert response.status_code == 422  # Pydantic validation
 
@@ -413,16 +423,16 @@ http:
     - "testclient"  # For FastAPI TestClient
   ip_client_binding:
     "testclient":  # TestClient uses "testclient" as IP
-      - "gepetto_ui"
-      - "claude_desktop"
-      - "hidden_client"
+      - "internal_0"
+      - "external_1"
+      - "external_2"
   ops:
     enabled: true
     visible_client_ids:
-      - "gepetto_ui"
-      - "claude_desktop"
+      - "internal_0"
+      - "external_1"
     approve_client_ids:
-      - "gepetto_ui"
+      - "internal_0"
 
 mcp:
   enabled: false
@@ -464,23 +474,51 @@ zones:
         """
         (policies_dir / "zones.yaml").write_text(zones_content)
         
-        # Create clients.yaml (Dict format - PolicyEngine expects clients.get(client_id))
-        clients_content = """
-clients:
-  gepetto_ui:
-    type: local_remote
-  claude_desktop:
-    type: external
-        """
-        (policies_dir / "clients.yaml").write_text(clients_content)
+        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+        # Legacy-ID → slot mapping (post C-4a, bodies use slot IDs directly):
+        #   gepetto_ui     → internal_0 (admin, both auto)
+        #   claude_desktop → external_1 (external, no auto)
+        #   hidden_client  → external_2 (external, no auto) — defensive
+        #                    activation to match ip_client_binding above;
+        #                    unused by test_ops_routes_mounted_when_enabled,
+        #                    but keeps the fixture reusable.
+        governance_db = make_test_governance_db(
+            tmp_path,
+            activate=[
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+                SlotActivation(
+                    slot="external_1",
+                    display_name="Claude",
+                    policy_role="external",
+                    read_auto_approve=False,
+                    write_auto_approve=False,
+                ),
+                SlotActivation(
+                    slot="external_2",
+                    display_name="Hidden",
+                    policy_role="external",
+                    read_auto_approve=False,
+                    write_auto_approve=False,
+                ),
+            ],
+            filename="governance_ops_enabled.db",
+        )
         
-        return config_dir, policies_dir
+        return config_dir, policies_dir, governance_db
     
     def test_ops_routes_mounted_when_enabled(self, config_with_ops_enabled):
         """[SEMANTIC] All 5 Ops routes are mounted when ops.enabled: true."""
-        config_dir, policies_dir = config_with_ops_enabled
+        config_dir, policies_dir, governance_db = config_with_ops_enabled
         
-        app = create_app(config_dir, policies_dir=policies_dir)
+        app = create_app(
+            config_dir,
+            policies_dir=policies_dir,
+            mk_db_path=governance_db,
+        )
         
         # Collect all route paths
         route_paths = [route.path for route in app.routes]
@@ -524,7 +562,7 @@ http:
     - "testclient"
   ip_client_binding:
     "testclient":
-      - "gepetto_ui"
+      - "internal_0"
   ops:
     enabled: false
 
@@ -566,9 +604,27 @@ zones:
         append: allow
         """
         (policies_dir / "zones.yaml").write_text(zones_content)
-        (policies_dir / "clients.yaml").write_text("clients:\n  gepetto_ui:\n    type: local_remote\n")
         
-        app = create_app(config_dir, policies_dir=policies_dir)
+        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+        # This test only checks route mounting; gepetto_ui (→ internal_0)
+        # is activated so AccessService can start cleanly.
+        governance_db = make_test_governance_db(
+            tmp_path,
+            activate=[
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+            ],
+            filename="governance_ops_disabled.db",
+        )
+        
+        app = create_app(
+            config_dir,
+            policies_dir=policies_dir,
+            mk_db_path=governance_db,
+        )
         
         # Collect all route paths
         route_paths = [route.path for route in app.routes]
@@ -621,15 +677,17 @@ http:
     - "testclient"
   ip_client_binding:
     "testclient":
-      - "gepetto_ui"
-      - "claude_desktop"
+      - "internal_0"
+      - "internal_2"
+      - "external_1"
   ops:
     enabled: true
     visible_client_ids:
-      - "gepetto_ui"
-      - "claude_desktop"
+      - "internal_0"
+      - "internal_2"
+      - "external_1"
     approve_client_ids:
-      - "gepetto_ui"
+      - "internal_0"
 
 mcp:
   enabled: false
@@ -670,38 +728,73 @@ zones:
         """
         (policies_dir / "zones.yaml").write_text(zones_content)
         
-        # Clients (Dict format - PolicyEngine expects clients.get(client_id))
-        clients_content = """
-clients:
-  gepetto_ui:
-    type: local_remote
-  claude_desktop:
-    type: external
-  hidden_client:
-    type: external
-        """
-        (policies_dir / "clients.yaml").write_text(clients_content)
+        # BL-046 Slice 1 C-4d: ephemeral governance.db.
+        # Slot mapping for this fixture:
+        #   internal_0 (admin, auto)    -- Ops caller (governance_authorized=1 by seed)
+        #   internal_2 (local_remote)   -- second pending source (write require_confirmation)
+        #   external_1 (external)       -- first pending source (write require_confirmation)
+        #   external_2 (external)       -- hidden client for visibility tests
+        governance_db = make_test_governance_db(
+            tmp_path,
+            activate=[
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+                SlotActivation(
+                    slot="internal_2",
+                    display_name="Spark",
+                    policy_role="local_remote",
+                    read_auto_approve=True,
+                    write_auto_approve=False,
+                ),
+                SlotActivation(
+                    slot="external_1",
+                    display_name="Claude",
+                    policy_role="external",
+                    read_auto_approve=True,
+                    write_auto_approve=False,
+                ),
+                SlotActivation(
+                    slot="external_2",
+                    display_name="Hidden",
+                    policy_role="external",
+                    read_auto_approve=True,
+                    write_auto_approve=False,
+                ),
+            ],
+            filename="governance_ops_read.db",
+        )
         
-        app = create_app(config_dir, policies_dir=policies_dir)
+        app = create_app(
+            config_dir,
+            policies_dir=policies_dir,
+            mk_db_path=governance_db,
+        )
         client = TestClient(app)
         
         # Create test file for append (append requires existing file)
         (tmp_path / "test2.txt").write_text("Existing content\n")
         
         # Create some pending requests
-        # Request 1: from claude_desktop (visible) — write
+        # Request 1: from external_1 (visible, external, write require_confirmation)
         response1 = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "claude_desktop"},
+            headers={"X-Access-Client-Id": "external_1"},
             json={"path": "test1.txt", "content": "Test content 1"}
         )
         assert response1.status_code == 202
         request_id_1 = response1.json()["request_id"]
         
-        # Request 2: from gepetto_ui (visible) — append (file must exist)
+        # Request 2: from internal_2 (visible, local_remote, append require_confirmation).
+        # NOTE: internal_0 (admin) cannot be used as second source -- admin
+        # zone policy is 'allow', which would auto-execute the append (200)
+        # instead of yielding pending (202). Local_remote slot keeps the
+        # require_confirmation path active.
         response2 = client.post(
             "/access_append",
-            headers={"X-Access-Client-Id": "gepetto_ui"},
+            headers={"X-Access-Client-Id": "internal_2"},
             json={"path": "test2.txt", "content": "Test content 2"}
         )
         assert response2.status_code == 202
@@ -715,7 +808,7 @@ clients:
         
         response = client.get(
             "/ops/pending",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 200
@@ -759,13 +852,13 @@ http:
     - "testclient"
   ip_client_binding:
     "testclient":
-      - "gepetto_ui"
+      - "internal_0"
   ops:
     enabled: true
     visible_client_ids:
-      - "gepetto_ui"
+      - "internal_0"
     approve_client_ids:
-      - "gepetto_ui"
+      - "internal_0"
 mcp:
   enabled: false
 sessions:
@@ -793,14 +886,32 @@ zones:
         read: allow
         write: allow
 """)
-        (policies_dir / "clients.yaml").write_text("clients:\n  gepetto_ui:\n    type: local_remote")
         
-        app = create_app(config_dir, policies_dir=policies_dir)
+        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+        # This test verifies /ops/pending returns empty list; gepetto_ui
+        # (→ internal_0) is the admin slot issuing the ops call.
+        governance_db = make_test_governance_db(
+            tmp_path,
+            activate=[
+                SlotActivation(
+                    slot="internal_0",
+                    read_auto_approve=True,
+                    write_auto_approve=True,
+                ),
+            ],
+            filename="governance_ops_empty.db",
+        )
+        
+        app = create_app(
+            config_dir,
+            policies_dir=policies_dir,
+            mk_db_path=governance_db,
+        )
         client = TestClient(app)
         
         response = client.get(
             "/ops/pending",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 200
@@ -815,7 +926,7 @@ zones:
         
         response = client.get(
             f"/ops/pending/{request_ids[0]}",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 200
@@ -824,7 +935,7 @@ zones:
         
         req = data["request"]
         assert req["request_id"] == request_ids[0]
-        assert req["client_id"] == "claude_desktop"
+        assert req["client_id"] == "external_1"
         assert req["action"] == "write"
         assert "path" in req
         assert "created_at" in req
@@ -838,7 +949,7 @@ zones:
         
         response = client.get(
             "/ops/pending/REQ-nonexistent",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 404
@@ -850,23 +961,23 @@ zones:
         """GET /ops/pending/{id} returns 404 if not visible (security - no leak)."""
         app, client, request_ids = app_with_pending
         
-        # Create request from hidden_client (not in visible_client_ids)
-        # First, we need to add hidden_client to IP binding for this test
-        app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')
+        # Create request from external_2 (not in visible_client_ids)
+        # First, we need to add external_2 to IP binding for this test
+        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
         
-        # Create pending from hidden_client
+        # Create pending from external_2
         response_hidden = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "hidden_client"},
+            headers={"X-Access-Client-Id": "external_2"},
             json={"path": "hidden.txt", "content": "Hidden content"}
         )
         assert response_hidden.status_code == 202
         hidden_request_id = response_hidden.json()["request_id"]
         
-        # Try to access as gepetto_ui
+        # Try to access as internal_0
         response = client.get(
             f"/ops/pending/{hidden_request_id}",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         # MUST return 404 (not 403) to avoid leaking existence
@@ -917,14 +1028,14 @@ http:
     - "testclient"
   ip_client_binding:
     "testclient":
-      - "gepetto_ui"
-      - "claude_desktop"
+      - "internal_0"
+      - "internal_2"
   ops:
     enabled: true
     visible_client_ids:
-      - "claude_desktop"
+      - "internal_2"
     approve_client_ids:
-      - "gepetto_ui"
+      - "internal_0"
 mcp:
   enabled: false
 sessions:
@@ -948,22 +1059,57 @@ zones:
         read: allow
         write: require_confirmation
         append: require_confirmation
+      external:
+        read: allow
+        write: require_confirmation
+        append: require_confirmation
       admin:
         read: allow
         write: allow
 """)
     
-    # clients.yaml
-    (policies_dir / "clients.yaml").write_text("""
-clients:
-  gepetto_ui:
-    type: local_remote
-  claude_desktop:
-    type: local_remote
-""")
+    # BL-046 Slice 1 C-4d: ephemeral governance.db.
+    # Slot mapping for this fixture (Action endpoints):
+    #   internal_0 (admin, auto, governance_authorized=1 by seed)
+    #     -- Ops caller (approve/reject) and same-actor self-test source
+    #   internal_2 (local_remote, write pending, governance_authorized=1)
+    #     -- pending request source for both pending [write, append]
+    #     -- governance_authorized=1 enables Actor!=Actor self-tests
+    #        without colliding with admin's auto-approve zone policy.
+    #   external_2 (external) -- hidden client for visibility tests
+    governance_db = make_test_governance_db(
+        tmp_path,
+        activate=[
+            SlotActivation(
+                slot="internal_0",
+                read_auto_approve=True,
+                write_auto_approve=True,
+            ),
+            SlotActivation(
+                slot="internal_2",
+                display_name="Spark",
+                policy_role="local_remote",
+                read_auto_approve=True,
+                write_auto_approve=False,
+                governance_authorized=True,
+            ),
+            SlotActivation(
+                slot="external_2",
+                display_name="Hidden",
+                policy_role="external",
+                read_auto_approve=True,
+                write_auto_approve=False,
+            ),
+        ],
+        filename="governance_ops_action.db",
+    )
     
     # Create app
-    app = create_app(config_dir, policies_dir=policies_dir)
+    app = create_app(
+        config_dir,
+        policies_dir=policies_dir,
+        mk_db_path=governance_db,
+    )
     client = TestClient(app)
     
     # Create test file for append (append requires existing file)
@@ -972,19 +1118,19 @@ clients:
     # Create 2 pending requests
     request_ids = []
 
-    # Request 1: Write from claude_desktop
+    # Request 1: Write from internal_2 (local_remote, write require_confirmation)
     response1 = client.post(
         "/access_write",
-        headers={"X-Access-Client-Id": "claude_desktop"},
+        headers={"X-Access-Client-Id": "internal_2"},
         json={"path": "pending_write.txt", "content": "Test write content"}
         )
     assert response1.status_code == 202
     request_ids.append(response1.json()["request_id"])
 
-    # Request 2: Append from claude_desktop (file must exist)
+    # Request 2: Append from internal_2 (file must exist)
     response2 = client.post(
         "/access_append",
-        headers={"X-Access-Client-Id": "claude_desktop"},
+        headers={"X-Access-Client-Id": "internal_2"},
         json={"path": "pending_append.txt", "content": "Test append content"}
     )
     assert response2.status_code == 202
@@ -1004,10 +1150,10 @@ class TestOpsActionEndpoints:
         """Approve executes request and returns 200."""
         app, client, request_ids = app_with_pending
         
-        # Approve first pending request (claude_desktop write)
+        # Approve first pending request (internal_2 write)
         response = client.post(
             f"/ops/pending/{request_ids[0]}/approve",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 200
@@ -1018,20 +1164,22 @@ class TestOpsActionEndpoints:
         assert data["message"] == "Request approved and executed"
     
     def test_ops_approve_unauthorized_client(self, app_with_pending):
-        """Client not in approve_client_ids returns 403."""
+        """Client without governance_authorized returns 403 (Layer 3 authz, BL-046 C-3)."""
         app, client, request_ids = app_with_pending
         
-        # Try to approve with claude_desktop (not in approve_client_ids)
+        # Mutate IP binding to allow external_2 (governance_authorized=0 by seed default)
+        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
+        
+        # Try to approve with external_2 (not governance_authorized)
         response = client.post(
             f"/ops/pending/{request_ids[0]}/approve",
-            headers={"X-Access-Client-Id": "claude_desktop"}
+            headers={"X-Access-Client-Id": "external_2"}
         )
         
         assert response.status_code == 403
         data = response.json()
         assert data["status"] == "denied"
-        assert data["error"] == "Forbidden"
-        assert "not authorized to approve" in data["reason"]
+        assert data["reason"] == "not_governance_authorized"
     
     def test_ops_approve_request_not_found(self, app_with_pending):
         """Approve non-existent request returns 404."""
@@ -1039,7 +1187,7 @@ class TestOpsActionEndpoints:
         
         response = client.post(
             "/ops/pending/REQ-nonexistent/approve",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 404
@@ -1048,30 +1196,29 @@ class TestOpsActionEndpoints:
         assert data["error"] == "NotFound"
     
     def test_ops_approve_request_not_visible(self, app_with_pending):
-        """Approve request from hidden_client returns 404 (no leak)."""
+        """Approve request from external_2 returns 404 (no leak)."""
         app, client, request_ids = app_with_pending
         
-        # Add hidden_client to IP binding AND client config
-        app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')
-        # Also register as valid client (but NOT in visible_client_ids)
-        app.state.access_service.clients_config['clients']['hidden_client'] = {
-            'type': 'local_remote',
-            'limits': {'max_lines': 1000, 'max_bytes': 10485760, 'allow_full_file': False}
-        }
+        # IP binding mutation: allow external_2 to send requests from
+        # the TestClient IP. (Governance registration of external_2 as
+        # external slot happens in the app_with_pending fixture; BL-046
+        # Slice 1 C-2 removed the clients_config mutation that used to
+        # live here.)
+        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
         
-        # Create pending from hidden_client
+        # Create pending from external_2
         response_hidden = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "hidden_client"},
+            headers={"X-Access-Client-Id": "external_2"},
             json={"path": "hidden.txt", "content": "Hidden content"}
         )
         assert response_hidden.status_code == 202
         hidden_request_id = response_hidden.json()["request_id"]
         
-        # Try to approve as gepetto_ui (request not visible)
+        # Try to approve as internal_0 (request not visible)
         response = client.post(
             f"/ops/pending/{hidden_request_id}/approve",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         # MUST return 404 (not 403) to avoid leaking existence
@@ -1081,33 +1228,36 @@ class TestOpsActionEndpoints:
         assert data["error"] == "NotFound"
     
     def test_ops_approve_same_actor_denied(self, app_with_pending):
-        """Client cannot approve own request (Actor≠Actor invariant)."""
+        """Client cannot approve own request (Actor!=Actor invariant).
+        
+        Uses internal_2 (governance_authorized=True, local_remote) as both
+        request source and Ops caller. internal_0 (admin) cannot serve as
+        self-actor because admin zone policy 'allow' would auto-execute
+        the write (200) instead of yielding pending (202).
+        """
         app, client, request_ids = app_with_pending
         
-        # Add gepetto_ui to visible list (so request is visible)
-        app.state.config['http']['ops']['visible_client_ids'].append('gepetto_ui')
-        
-        # Create request from gepetto_ui
+        # Create request from internal_2 (already in visible_client_ids, governance_authorized)
         response_create = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "gepetto_ui"},
+            headers={"X-Access-Client-Id": "internal_2"},
             json={"path": "self.txt", "content": "Self-created"}
         )
         assert response_create.status_code == 202
         self_request_id = response_create.json()["request_id"]
         
-        # Try to approve own request
+        # Try to approve own request as internal_2
         response = client.post(
             f"/ops/pending/{self_request_id}/approve",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_2"}
         )
         
-        # MUST return 403 (Actor≠Actor)
+        # MUST return 403 (Actor!=Actor)
         assert response.status_code == 403
         data = response.json()
         assert data["status"] == "denied"
         assert data["error"] == "Forbidden"
-        assert "Actor≠Actor" in data["reason"]
+        assert "Actor\u2260Actor" in data["reason"]
     
     def test_ops_approve_writes_file(self, app_with_pending):
         """Approve actually executes the write operation."""
@@ -1116,7 +1266,7 @@ class TestOpsActionEndpoints:
         # Get path of first pending request
         response_detail = client.get(
             f"/ops/pending/{request_ids[0]}",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         assert response_detail.status_code == 200
         pending_path = response_detail.json()["request"]["path"]
@@ -1124,7 +1274,7 @@ class TestOpsActionEndpoints:
         # Approve
         response_approve = client.post(
             f"/ops/pending/{request_ids[0]}/approve",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         assert response_approve.status_code == 200
         
@@ -1142,10 +1292,10 @@ class TestOpsActionEndpoints:
         """Reject removes request and returns 200."""
         app, client, request_ids = app_with_pending
         
-        # Reject second pending request (claude_desktop append)
+        # Reject second pending request (internal_2 append)
         response = client.post(
             f"/ops/pending/{request_ids[1]}/reject",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 200
@@ -1156,20 +1306,22 @@ class TestOpsActionEndpoints:
         assert data["message"] == "Request rejected and removed"
     
     def test_ops_reject_unauthorized_client(self, app_with_pending):
-        """Client not in approve_client_ids returns 403."""
+        """Client without governance_authorized returns 403 (Layer 3 authz, BL-046 C-3)."""
         app, client, request_ids = app_with_pending
         
-        # Try to reject with claude_desktop (not in approve_client_ids)
+        # Mutate IP binding to allow external_2 (governance_authorized=0 by seed default)
+        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
+        
+        # Try to reject with external_2 (not governance_authorized)
         response = client.post(
             f"/ops/pending/{request_ids[0]}/reject",
-            headers={"X-Access-Client-Id": "claude_desktop"}
+            headers={"X-Access-Client-Id": "external_2"}
         )
         
         assert response.status_code == 403
         data = response.json()
         assert data["status"] == "denied"
-        assert data["error"] == "Forbidden"
-        assert "not authorized to approve" in data["reason"]
+        assert data["reason"] == "not_governance_authorized"
     
     def test_ops_reject_request_not_found(self, app_with_pending):
         """Reject non-existent request returns 404."""
@@ -1177,7 +1329,7 @@ class TestOpsActionEndpoints:
         
         response = client.post(
             "/ops/pending/REQ-nonexistent/reject",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         assert response.status_code == 404
@@ -1186,30 +1338,29 @@ class TestOpsActionEndpoints:
         assert data["error"] == "NotFound"
     
     def test_ops_reject_request_not_visible(self, app_with_pending):
-        """Reject request from hidden_client returns 404 (no leak)."""
+        """Reject request from external_2 returns 404 (no leak)."""
         app, client, request_ids = app_with_pending
         
-        # Add hidden_client to IP binding AND client config
-        app.state.config['http']['ip_client_binding']['testclient'].append('hidden_client')
-        # Also register as valid client (but NOT in visible_client_ids)
-        app.state.access_service.clients_config['clients']['hidden_client'] = {
-            'type': 'local_remote',
-            'limits': {'max_lines': 1000, 'max_bytes': 10485760, 'allow_full_file': False}
-        }
+        # IP binding mutation: allow external_2 to send requests from
+        # the TestClient IP. (Governance registration of external_2 as
+        # external slot happens in the app_with_pending fixture; BL-046
+        # Slice 1 C-2 removed the clients_config mutation that used to
+        # live here.)
+        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
         
-        # Create pending from hidden_client
+        # Create pending from external_2
         response_hidden = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "hidden_client"},
+            headers={"X-Access-Client-Id": "external_2"},
             json={"path": "hidden.txt", "content": "Hidden content"}
         )
         assert response_hidden.status_code == 202
         hidden_request_id = response_hidden.json()["request_id"]
         
-        # Try to reject as gepetto_ui (request not visible)
+        # Try to reject as internal_0 (request not visible)
         response = client.post(
             f"/ops/pending/{hidden_request_id}/reject",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         # MUST return 404 (not 403) to avoid leaking existence
@@ -1219,33 +1370,35 @@ class TestOpsActionEndpoints:
         assert data["error"] == "NotFound"
     
     def test_ops_reject_same_actor_denied(self, app_with_pending):
-        """Client cannot reject own request (Actor≠Actor invariant)."""
+        """Client cannot reject own request (Actor!=Actor invariant).
+        
+        Uses internal_2 (governance_authorized=True, local_remote) as both
+        request source and Ops caller. See test_ops_approve_same_actor_denied
+        for rationale (admin's auto-approve zone policy precludes its use).
+        """
         app, client, request_ids = app_with_pending
         
-        # Add gepetto_ui to visible list
-        app.state.config['http']['ops']['visible_client_ids'].append('gepetto_ui')
-        
-        # Create request from gepetto_ui
+        # Create request from internal_2 (already in visible_client_ids, governance_authorized)
         response_create = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "gepetto_ui"},
+            headers={"X-Access-Client-Id": "internal_2"},
             json={"path": "self.txt", "content": "Self-created"}
         )
         assert response_create.status_code == 202
         self_request_id = response_create.json()["request_id"]
         
-        # Try to reject own request
+        # Try to reject own request as internal_2
         response = client.post(
             f"/ops/pending/{self_request_id}/reject",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_2"}
         )
         
-        # MUST return 403 (Actor≠Actor)
+        # MUST return 403 (Actor!=Actor)
         assert response.status_code == 403
         data = response.json()
         assert data["status"] == "denied"
         assert data["error"] == "Forbidden"
-        assert "Actor≠Actor" in data["reason"]
+        assert "Actor\u2260Actor" in data["reason"]
     
     def test_ops_reject_removes_request(self, app_with_pending):
         """Reject actually removes the pending request."""
@@ -1254,14 +1407,14 @@ class TestOpsActionEndpoints:
         # Reject
         response_reject = client.post(
             f"/ops/pending/{request_ids[1]}/reject",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         assert response_reject.status_code == 200
         
         # Verify request is gone
         response_list = client.get(
             "/ops/pending",
-            headers={"X-Access-Client-Id": "gepetto_ui"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         assert response_list.status_code == 200
         data = response_list.json()

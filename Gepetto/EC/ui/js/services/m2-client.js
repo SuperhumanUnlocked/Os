@@ -44,18 +44,27 @@ class M2Client extends GepettoApiClient {
   }
 
   /**
-   * Unified execution entry point (AD-3.2).
-   * M2 determines execution path: worker-capable → S5, chat-only → S2.
+   * Unified execution entry point (AD-3.2, Phase 3.1).
+   * M2 routes on `runtime` first: ollama → S2 pass-through, others → DB lookup
+   * + governance → S5 worker or S2 chat.
    * UI MUST NOT perform routing decisions.
    *
    * @param {string} message - User message / task
-   * @param {string} modelId - Canonical model ID (e.g. "nvidia/Qwen3-8B-FP4")
+   * @param {string} modelId - Canonical model ID (e.g. "nvidia/Qwen3-8B-NVFP4" or "qwen2.5:32b")
+   * @param {object} options
+   * @param {string} options.runtime - Active runtime: "ollama" | "vllm" | "trt" | "tensorrt" | "sglang"
+   * @param {number} [options.maxTokens]
+   * @param {Array}  [options.messages] - Conversation history
    * @returns {Promise<object>} WorkerResult (if worker) or chat response (if S2)
    * @throws {Error} On network failure or M2 unavailable
    */
   async execute(message, modelId, options = {}) {
+    if (!options.runtime) {
+      throw new Error("M2Client.execute: options.runtime is required");
+    }
     const body = {
       message: message,
+      runtime: options.runtime,
       model_id: modelId,
     };
     if (options.maxTokens) body.max_tokens = options.maxTokens;

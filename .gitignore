@@ -132,6 +132,10 @@ Gepetto/EC/registry/data/*.db
 Gepetto/EC/registry/data/*.db-*
 Gepetto/EC/registry/data/backups/
 
+# MK Governance (BL-046)
+Gepetto/MK/governance/data/*.db
+Gepetto/MK/governance/data/*.db-*
+
 # Access Service / File Service (Phase 2.20: EC/file_service)
 Gepetto/EC/file_service/data/
 Gepetto/EC/file_service/config/service.yaml
