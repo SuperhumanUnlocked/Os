@@ -48,7 +48,7 @@ import pytest
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
-from Gepetto.EC.registry.tests._helpers import apply_registry_migrations
+from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.M2.service import _get_spark_host, _resolve_llm_endpoint
 
 

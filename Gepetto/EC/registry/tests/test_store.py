@@ -45,7 +45,7 @@ from Gepetto.EC.registry.store import (
     VALID_TRANSITIONS,
     RegistryStore,
 )
-from Gepetto.EC.registry.tests._helpers import apply_registry_migrations
+from Gepetto.EC.registry.test_support import apply_registry_migrations
 
 
 # =====================================================================

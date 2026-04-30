@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.59.0
-**Date:** 2026-04-29
+**Version:** v1.61.0
+**Date:** 2026-04-30
 **Maintainer:** Mirko Kubin
 
 ---
@@ -31,7 +31,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 **Target Architecture:** See `Workspace/Target_Architecture.md` (v1.1) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
 
-**Coding Invariants:** See `Workspace/Coding_Invariants.md` (v1.0) for the ten code-level rules that apply across every domain. Every concept includes a Coding Invariants Check at Lifecycle Step 2c.
+**Coding Invariants:** See `Workspace/Coding_Invariants.md` (v1.0) for the ten code-level rules that apply across every domain. Every concept includes a Coding Invariants Check at Lifecycle Step 4b — *after* Triangle Review, as a quality optimization step on the matured concept. Reading the document earlier is discouraged because it would constrain the solution space during free design exploration.
 
 **Phase 4 Strategic Framework:** See `Workspace/Phase4_Strategic_Framework.md` (v0.5) for the Cognitive Architecture — Dual-Node Context Separation strategy. Covers second compute node (ProArt P16), memory/context management, and Architect/Executor protocol.
 
@@ -51,9 +51,9 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | **1. Bootstrap** | New chat reads master.md (always first), then phase documents | Claude | Context established |
 | **2. Scope** | Scope discussion: What exactly are we building? What's in/out? Clarify open questions | Mirko + Claude | Scope agreement |
 | **2b. Gate** | Concept Justification Gate (see below). ≥1 concrete, evidenced YES required. | Claude | Gate result |
-| **2c. Coding Invariants Check** | Self-assess concept against `Coding_Invariants.md`. Discuss FAILs explicitly (FAIL does not auto-block; forces documented decision). | Claude drafts, Triangle reviews, Mirko accepts | Filled gate table in concept |
 | **3. IST + Concept** | Claude analyzes codebase, creates development concept as **chat artifact** (NOT to repo!). | Claude | Concept artifact v0.1 |
 | **4. Triangle Review** | Concept sent to ChatGPT + Gemini. Integrate feedback. Iterate until all satisfied. | Mirko + all AIs | Concept vN (APPROVED) |
+| **4b. Coding Invariants Check** | Self-assess Triangle-approved concept against `Coding_Invariants.md`. Discuss FAILs explicitly (FAIL does not auto-block; forces documented decision). Quality optimization step, not a pre-filter. | Claude drafts, Mirko accepts | Filled gate table in concept |
 | **5. Persist** | Only the final approved version is written to `workspace/`. Feature branch opened. | Claude + Mirko | WP file in repo + branch |
 | **6. Execute** | Implementation in work packages (APs). Per AP: code → commit → next AP. | Claude (code) + Mirko (commits) | Commits on feature branch |
 | **7. Verify** | E2E smoke test on target environment | Mirko | Tests passed |
@@ -343,16 +343,18 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Last Completed:** **BL-046 Slice 2 Compact merged + tagged + Coding Invariants v1.0 persisted + Workspace-Cleanup** 2026-04-29.
-- `c456830` Merge `feature/bl-046` → `master`. Tag `v1.53.0` ("BL-046 Slice 2 Compact complete") annotated.
-- `997779f` `workspace/Coding_Invariants.md` v1.0 added; `master.md` §1 verlinkt, §2 Lifecycle um Step 2c erweitert (Coding Invariants Check zwischen Justification Gate und Concept Drafting).
-- Workspace-Cleanup 2026-04-29: alle BL-046-Files (Slice0/1/2 Trackers + Concepts, Phase 4.3/4.4 Files, Governance Process v1.0, AP-Evidenz, Handoffs) nach `workspace/Finished/` migriert. `BL-046_Charter.md` v0.8.0 bleibt aktiv im Workspace, weil Charter-Inhalte für BL-051 noch load-bearing sind.
+**Last Completed:** **BL-047 Test-Helper Promotion completed** 2026-04-30.
+- `Gepetto/EC/registry/tests/_helpers.py` removed; `apply_registry_migrations` promoted to `Gepetto/EC/registry/test_support.py` (public, honest naming).
+- 4 import sites updated (2 registry-internal: `test_cli.py`, `test_store.py`; 2 cross-module: `Gepetto/M2/tests/test_dynamic_endpoint.py`, `Gepetto/EC/router/tests/test_s2_registry.py`). BacklogMaster Detail Card had over-counted to 7; actual count was 4.
+- Triangle Review (ChatGPT + Gemini) converged on Option C (`test_support.py`). Step 4b (Coding Invariants Check) skipped as N/A for mechanical 12-line function move.
+- master.md §1 + §2 Lifecycle reordered: Coding Invariants Check moved from Step 2c to Step 4b (post-Triangle-Review) per Mirko's logic correction. Quality gates apply to matured concepts, not nascent ones.
+- 1040 tests green on master.
 
 **Strategic Sequence (post BL-046 v1, beschlossen 2026-04-29):**
 
 | # | Item | Form |
 |---|------|------|
-| 1 | BL-047 (umgewidmet) | Promote registry test helper to public module — FP4-Sweep gestrichen, nur Helper-Promotion bleibt |
+| 1 | BL-047 | DONE 2026-04-30 — Test-helper promoted to `Gepetto/EC/registry/test_support.py` |
 | 2 | BL-048 | Normalize AccessService confirmation flow |
 | 3 | BL-049 | Normalize /ops/* authorization to MK governance |
 | 4 | BL-051 | Governance UI Consumer Boundary Rebuild |
@@ -361,22 +363,22 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 Referenz: `BacklogMaster.md` v0.27.0 §2a Strategic Sequence.
 
-**Next:** **BL-047 Concept-Phase** (Sequence-Position #1). Promotion von `apply_registry_migrations` aus `Gepetto/EC/registry/tests/_helpers.py` zu einem öffentlichen Modul innerhalb `Gepetto/EC/registry/`, 7 Import-Sites updaten. S-Size, LOCAL-Scope, READY-Maturity. Concept-Cycle inklusive Triangle Review trotz S-Größe (zwei Designfragen: Modul-Name, Scope-Disziplin gegen Test-Helper-Creep). Branch-Name: `feature/bl-047-test-helper-promote` (oder kürzer per Operator-Entscheidung).
+**Next:** **BL-048 Concept-Phase** (Sequence-Position #2). Normalize `AccessService.check_access()` to consume `PolicyEngine`'s 3-way decision (`allow` | `deny` | `require_confirmation`) honestly, instead of falling through to write-gate / read-gate. S-Size, LOCAL-Scope, READY-Maturity. Lifecycle: Step 2 (Scope) → 2b (Justification Gate) → 3 (IST + Concept) → 4 (Triangle Review) → 4b (Coding Invariants Check) → 5 (Persist) → 6 (Execute).
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** Keine — vor BL-047 Branch-Open.
+**Active WP:** Keine — vor BL-048 Concept-Open.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
-*Für BL-047 (Test-Helper-Promotion, Sequence-Position #1):*
-1. `workspace/Target_Architecture.md` (v1.1, system constitution)
-2. `workspace/Coding_Invariants.md` (v1.0, ten code-level rules — applied at Lifecycle Step 2c)
-3. BacklogMaster Detail Card BL-047 (v0.27.0)
+*Für BL-048 (AccessService Confirmation Flow, Sequence-Position #2):*
+1. BacklogMaster Detail Card BL-048 (v0.27.0) — sufficient as factual base for Scope (Step 2)
+2. `workspace/Target_Architecture.md` (v1.1) — read at Quality Gate, NOT during Scope/IST/Concept
+3. `workspace/Coding_Invariants.md` (v1.0) — read at Lifecycle Step 4b, post-Triangle-Review
 
 *Für BL-051-Onboarding (Sequence-Position #4, später):*
-1. `workspace/Target_Architecture.md` (v1.1, system constitution)
-2. `workspace/Coding_Invariants.md` (v1.0, ten code-level rules — applied at Lifecycle Step 2c)
+1. `workspace/Target_Architecture.md` (v1.1) — read at Quality Gate, NOT during Scope/IST/Concept
+2. `workspace/Coding_Invariants.md` (v1.0) — read at Lifecycle Step 4b, post-Triangle-Review
 3. `workspace/BL-046_Charter.md` (v0.8.0, Architecture Charter — §13 listet Process Documents)
 4. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec for BL-051)
 5. `workspace/Finished/BL-046_Slice_2_Compact_Tracker.md` (Referenz-only, post-Closure)
@@ -397,15 +399,15 @@ Branch: `master`.
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-047 Test-Helper Promotion | 2026-04-30 | `apply_registry_migrations` promoted from `Gepetto/EC/registry/tests/_helpers.py` (private, cross-module-imported) to `Gepetto/EC/registry/test_support.py` (public, honest). 4 import sites updated. Lifecycle reordered (2c → 4b). 1040 tests green. |
 | Coding Invariants v1.0 + master.md hook | 2026-04-29 | `997779f` `workspace/Coding_Invariants.md` v1.0 (ten invariants, Quality-Gate-Integration, FAIL ≠ auto-block, idempotency in #8). master.md §1 verlinkt das Dokument; §2 Lifecycle um Step 2c "Coding Invariants Check" erweitert (zwischen 2b Justification Gate und 3 IST + Concept). Triangle Review iterations 1+2 synthesized (ChatGPT, Gemini, Mirko). |
 | BL-046 Slice 2 Compact merge + tag | 2026-04-29 | `c456830` Merge `feature/bl-046` → `master`. Tag `v1.53.0` annotated ("BL-046 Slice 2 Compact complete"). Phase 5 Block 7 abgeschlossen. |
-| BL-046 Phase 5 Block 5 (worker_governance.yaml retired) | 2026-04-29 | `b064d52` `git rm Gepetto/MK/policies/worker_governance.yaml`. Datei war seit Phase 3.1 logisch retired. Sweep verifizierte: keine Code-Pfade lesen die Datei mehr. |
 
 ### Blockers
 
 | Blocker | Blocks | Resolution |
 |---------|--------|------------|
-| **BL-047 Branch-Open** | Productive Post-BL-046 work | Concept-Artefakt für Test-Helper-Promotion (Lifecycle Step 3). Concept includes Coding Invariants Check (Lifecycle Step 2c) gegen `Coding_Invariants.md` v1.0. Triangle Review trotz S-Größe wegen zwei Designfragen. |
+| **BL-047 Branch-Open** | (resolved) | DONE 2026-04-30. Direct on `master`, no branch (operator decision: 12-line function move does not warrant feature branch overhead). 1040 tests green. |
 
 ### Backlog
 
