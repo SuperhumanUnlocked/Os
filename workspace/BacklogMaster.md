@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.28.0  
+**Version:** v0.29.0  
 **Date:** 2026-04-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -140,6 +140,12 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-028 | Research: alternative tool access for local LLMs (beyond HTTP) | EC | S1 | RESEARCH | CROSS | M | IDEA | 2026-03-24 |
+
+### Cluster H — Documentation
+
+| ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
+|----|-------|--------|------|------|-------|------|----------|------|
+| BL-053 | Documentation Refresh Sweep (post-BL-051) | CROSS | — | OPS | CROSS | M | IDEA | 2026-04-30 |
 
 ---
 
@@ -527,6 +533,39 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
   - Adding new LLM models beyond the current refresh set.
   - Container update automation (BL-039).
 - **Strategic Sequence Position:** #6b in the post-BL-046 strategic sequence (see §2a). Coupled with BL-050 (#6a).
+
+---
+
+### BL-053 — Documentation Refresh Sweep (post-BL-051)
+
+**Type:** `OPS` | **Maturity:** `IDEA` | **Last verified:** 2026-04-30
+
+- **Trigger:** BL-051 closure. Until then, all Fact Sheets are frozen per master.md §6 Documentation Freeze rule.
+- **Vision:** Sweep of all Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) against the post-BL-051 code state. Re-establish documentation truth after the BL-046 + BL-047 + BL-048 + BL-049 + BL-051 cumulative changes.
+- **Known inconsistencies that will be resolved here (Catch-Up log):**
+  - `Gepetto/EC/registry/FACT_SHEET.md` (lines 43–48, 161): references to `python -m Gepetto.EC.registry.admin <cmd>`. The `admin.py` compat shim was dropped 2026-04-30 inline with BL-047 closure work; references must be replaced by `python -m Gepetto.EC.registry.cli <cmd>`.
+  - `Gepetto/EC/registry/FACT_SHEET.md` (line 47–48): `generate-specs` examples. The function is a `NotImplementedError` stub since BL-046 Slice 2 Phase 2.3, awaiting BL-050 reactivation. Either remove examples or annotate as "deferred to BL-050".
+  - Further inconsistencies expected from BL-051 UI Consumer Boundary Rebuild (S1 / S2 / M² endpoint descriptions, DTO contracts).
+  - Further inconsistencies expected from BL-048 + BL-049 (auth and confirmation flow behaviour).
+- **Why IDEA now:** Full inconsistency inventory only constructible after BL-051 closes. Pre-categorization would be speculation.
+- **Why READY when BL-051 closes:** Sweep methodology is mechanical — each Fact Sheet diffed against current code, discrepancies enumerated, content rewritten.
+- **Affected Files:**
+  - `workspace/FACT_SHEET_S1_AccessService.md`
+  - `workspace/FACT_SHEET_S2_Router.md`
+  - `workspace/FACT_SHEET_S3_UI.md`
+  - `workspace/FACT_SHEET_M2.md`
+  - `workspace/FACT_SHEET_S5_WorkerBee.md`
+  - `workspace/FACT_SHEET_SparkAgent.md`
+  - `workspace/FACT_SHEET_Config.md`
+  - `Gepetto/EC/registry/FACT_SHEET.md`
+  - Any further Fact Sheets that exist at BL-051 closure time.
+- **Estimated Aufwand:** M. Mostly mechanical write-work after the diff is established. Diff itself can be partly tooled (grep for now-stale names, classes, endpoint paths).
+- **Dependencies:** BL-051 fully merged. BL-048 + BL-049 also merged (so the AccessService / ops authz chapters reflect the post-normalization state).
+- **Not in scope:**
+  - Adding new Fact Sheets for components without one today.
+  - Documentation tooling (auto-generation from code, doc CI).
+  - User-facing documentation (README, tutorials).
+- **Strategic Sequence Position:** Outside the binding sequence. Triggers automatically on BL-051 closure.
 
 ---
 

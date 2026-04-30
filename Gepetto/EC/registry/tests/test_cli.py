@@ -615,15 +615,6 @@ class TestEdgeCases:
         with pytest.raises(SystemExit):
             main(["--db", str(store.db_path), "bogus-command"])
 
-    def test_admin_compat_shim(self, store, capsys):
-        """admin.main must forward to cli.main with identical behaviour."""
-        from Gepetto.EC.registry.admin import main as admin_main
-        store.add_instance(_make_instance(runtime_profile_id="compat1"))
-        rc = admin_main(["--db", str(store.db_path), "list"])
-        assert rc == 0
-        captured = capsys.readouterr()
-        assert "Instances: 1" in captured.out
-
     def test_export_then_import_preserves_all_fields(self, store, tmp_path):
         """Round-trip preserves the new schema fields (sedcard, capabilities)."""
         rich_inst = _make_instance(

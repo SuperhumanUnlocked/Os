@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.62.0
+**Version:** v1.63.0
 **Date:** 2026-04-30
 **Maintainer:** Mirko Kubin
 
@@ -343,6 +343,21 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
+### Documentation Freeze (active until BL-051 closure)
+
+Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **frozen**. Inconsistencies between Fact Sheets and current code are accepted as known debt during this period.
+
+**Reason:** BL-046 + BL-051 produce massive changes to the documented surface; updating Fact Sheets before BL-051 closes would be wasted work.
+
+**Rules during freeze:**
+- Backlog items that touch Fact-Sheet-documented components do NOT update Fact Sheets.
+- Discrepancies discovered during execution are recorded as Catch-Up notes inside `BL-053` Detail Card (Documentation Refresh Sweep).
+- Code drops (e.g. removing deprecated modules) proceed without parallel Fact-Sheet updates — the resulting "Fact Sheet references nonexistent code" inconsistency is qualitatively equivalent to the existing freeze debt.
+
+**Freeze lifts at:** BL-051 closure, via BL-053 (Documentation Refresh Sweep).
+
+---
+
 **Last Completed:** **BL-047 Test-Helper Promotion completed** 2026-04-30.
 - `Gepetto/EC/registry/tests/_helpers.py` removed; `apply_registry_migrations` promoted to `Gepetto/EC/registry/test_support.py` (public, honest naming).
 - 4 import sites updated (2 registry-internal: `test_cli.py`, `test_store.py`; 2 cross-module: `Gepetto/M2/tests/test_dynamic_endpoint.py`, `Gepetto/EC/router/tests/test_s2_registry.py`). BacklogMaster Detail Card had over-counted to 7; actual count was 4.
@@ -372,7 +387,7 @@ Referenz: `BacklogMaster.md` v0.27.0 §2a Strategic Sequence.
 **Document Hierarchy (Pflicht-Read pro WP):**
 
 *Für BL-048 (AccessService Confirmation Flow, Sequence-Position #2):*
-1. BacklogMaster Detail Card BL-048 (v0.28.0) — sufficient as factual base for Scope (Step 2)
+1. BacklogMaster Detail Card BL-048 (v0.29.0) — sufficient as factual base for Scope (Step 2)
 2. `workspace/Target_Architecture.md` (v1.1) — read at Quality Gate, NOT during Scope/IST/Concept
 3. `workspace/Coding_Invariants.md` (v1.0) — read at Lifecycle Step 4b, post-Triangle-Review
 
@@ -409,5 +424,5 @@ Branch: `master`.
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md` (v0.28.0). §2a Strategic Sequence: BL-047 closed 2026-04-30, sequence head is now BL-048. Cluster A is empty post-BL-047 closure.
+**Document:** `workspace/BacklogMaster.md` (v0.29.0). §2a Strategic Sequence: BL-047 closed 2026-04-30, sequence head is now BL-048. New Cluster H (Documentation) added with BL-053 (Documentation Refresh Sweep) as deferred trigger on BL-051 closure.
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested or when consulting Strategic Sequence.
