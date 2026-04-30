@@ -424,5 +424,5 @@ Branch: `master`.
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md` (v0.30.0). §2a Strategic Sequence: BL-047 closed 2026-04-30, sequence head is now BL-048. New Cluster H (Documentation) added with BL-053 (Documentation Refresh Sweep) as deferred trigger on BL-051 closure. New items 2026-04-30: BL-054 (Database Resilience SPIKE, Cluster G) + BL-055 (Registry Seed Reconstructability NEW, Cluster F) — both outside binding sequence, BL-055 has explicit Watchpoint in BL-050 Detail Card.
+**Document:** `workspace/BacklogMaster.md` (v0.31.0). §2a Strategic Sequence: BL-047 closed 2026-04-30, sequence head is now BL-048. New Cluster H (Documentation) added with BL-053 (Documentation Refresh Sweep) as deferred trigger on BL-051 closure. New items 2026-04-30: BL-054 (Database Resilience SPIKE, Cluster G) + BL-055 (Registry Seed Reconstructability NEW, Cluster F) — both outside binding sequence, BL-055 has explicit Watchpoint in BL-050 Detail Card. Pre-Scope of BL-051 expanded 2026-04-30 with G3 (KV-Cache DType), G4 (Worker Context), G5 (Session invalidation on workspace-root change), G6 (MCP-config-vs-UI-workspace-root authority).
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested or when consulting Strategic Sequence.
