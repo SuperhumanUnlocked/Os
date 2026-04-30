@@ -370,34 +370,29 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 | # | Item | Form |
 |---|------|------|
 | 1 | BL-047 | DONE 2026-04-30 — Test-helper promoted to `Gepetto/EC/registry/test_support.py` |
-| 2 | BL-048 | Normalize AccessService confirmation flow |
-| 3 | BL-049 | Normalize /ops/* authorization to MK governance |
-| 4 | BL-051 | Governance UI Consumer Boundary Rebuild |
-| 5 | Catch-Up (TBD) | Organisch entstandene Themen aus 1–4, kein heute angelegtes Item |
-| 6 | BL-050 + BL-052 gekoppelt | Profile Generator gebaut + Phase 4.1.1 Reactivation als produktiver Erst-Use-Case |
+| 2 | BL-051 | Governance, Workspace and Runtime UI Rebuild (absorbed BL-048 + BL-049 + Phase 0 Retire on 2026-04-30) |
+| 3 | Catch-Up (TBD) | Organisch entstandene Themen aus 1–2, kein heute angelegtes Item |
+| 4 | BL-050 + BL-052 gekoppelt | Profile Generator gebaut + Phase 4.1.1 Reactivation als produktiver Erst-Use-Case |
 
-Referenz: `BacklogMaster.md` v0.27.0 §2a Strategic Sequence.
+Referenz: `BacklogMaster.md` v0.32.0 §2a Strategic Sequence.
 
-**Next:** **BL-048 Concept-Phase** (Sequence-Position #2). Normalize `AccessService.check_access()` to consume `PolicyEngine`'s 3-way decision (`allow` | `deny` | `require_confirmation`) honestly, instead of falling through to write-gate / read-gate. S-Size, LOCAL-Scope, READY-Maturity. Lifecycle: Step 2 (Scope) → 2b (Justification Gate) → 3 (IST + Concept) → 4 (Triangle Review) → 4b (Coding Invariants Check) → 5 (Persist) → 6 (Execute).
+**Next:** **BL-051 Concept-Phase** (Sequence-Position #2, post-Konsolidierung 2026-04-30). Governance, Workspace and Runtime UI Rebuild — 4-Phasen-Struktur (UI-Audit → Schema/Dataclasses → Umbau (Downtime) → Smoke + Governance_Process v2.0 + Merge). Concept-Draft v0.1.1 liegt unter `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md`, Pre-Concept-Analysis unter `workspace/BL-051_Pre_Concept_Analysis.md`. ARCH-Scope, XL-Size, READY-Maturity. Lifecycle: Concept-Phase iteriert v0.1.1 → v0.2 (Triangle Review) → v0.4 APPROVED (Coding Invariants Check 4b) → Persist als `BL-051_Concept.md` v1.0 → Branch + Implementation.
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** Keine — vor BL-048 Concept-Open.
+**Active WP:** Keine — BL-051 Concept-Phase startet im Folge-Chat. Concept-Draft v0.1.1 + Pre-Concept-Analysis liegen im Workspace.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
-*Für BL-048 (AccessService Confirmation Flow, Sequence-Position #2):*
-1. BacklogMaster Detail Card BL-048 (v0.30.0) — sufficient as factual base for Scope (Step 2)
-2. `workspace/Target_Architecture.md` (v1.1) — read at Quality Gate, NOT during Scope/IST/Concept
-3. `workspace/Coding_Invariants.md` (v1.0) — read at Lifecycle Step 4b, post-Triangle-Review
-
-*Für BL-051-Onboarding (Sequence-Position #4, später):*
-1. `workspace/Target_Architecture.md` (v1.1) — read at Quality Gate, NOT during Scope/IST/Concept
-2. `workspace/Coding_Invariants.md` (v1.0) — read at Lifecycle Step 4b, post-Triangle-Review
-3. `workspace/BL-046_Charter.md` (v0.8.0, Architecture Charter — §13 listet Process Documents)
-4. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec for BL-051)
-5. `workspace/Finished/BL-046_Slice_2_Compact_Tracker.md` (Referenz-only, post-Closure)
-6. `workspace/Finished/BL-046_Phase_4.3_Smoke_Protocol.md` (Verdict + Befunde, Referenz-only post-Closure)
+*Für BL-051 Concept-Phase (Sequence-Position #2, current head):*
+1. `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (v0.1.1 Draft) — Concept-Vorlage, Phasen-Struktur, Open Decisions
+2. `workspace/BL-051_Pre_Concept_Analysis.md` — Code-verifizierte IST-Aufnahme, Drei-Achsen-Modell
+3. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec until BL-051 Phase 4 Sub 4.1 promotes it to v2.0)
+4. `workspace/BL-046_Charter.md` (v0.8.0, Architecture Charter — §13 listet Process Documents)
+5. `workspace/Target_Architecture.md` (v1.1) — read at Quality Gate, NOT during Scope/IST/Concept
+6. `workspace/Coding_Invariants.md` (v1.0) — read at Lifecycle Step 4b, post-Triangle-Review
+7. `workspace/Finished/BL-046_Slice_2_Compact_Tracker.md` (Referenz-only, post-Closure)
+8. `workspace/Finished/BL-046_Phase_4.3_Smoke_Protocol.md` (Verdict + Befunde, Referenz-only post-Closure)
 
 Branch: `master`.
 
@@ -420,9 +415,9 @@ Branch: `master`.
 
 ### Blockers
 
-*(none — BL-047 closed 2026-04-30; BL-048 ready to start)*
+*(none — BL-047 closed 2026-04-30; BL-051 Concept-Phase ready to start)*
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md` (v0.31.0). §2a Strategic Sequence: BL-047 closed 2026-04-30, sequence head is now BL-048. New Cluster H (Documentation) added with BL-053 (Documentation Refresh Sweep) as deferred trigger on BL-051 closure. New items 2026-04-30: BL-054 (Database Resilience SPIKE, Cluster G) + BL-055 (Registry Seed Reconstructability NEW, Cluster F) — both outside binding sequence, BL-055 has explicit Watchpoint in BL-050 Detail Card. Pre-Scope of BL-051 expanded 2026-04-30 with G3 (KV-Cache DType), G4 (Worker Context), G5 (Session invalidation on workspace-root change), G6 (MCP-config-vs-UI-workspace-root authority).
+**Document:** `workspace/BacklogMaster.md` (v0.32.0). §2a Strategic Sequence post-Konsolidierung 2026-04-30: BL-047 closed, BL-048 WITHDRAWN (Architektur-Vereinfachung dissolves Scope), BL-049 MERGED INTO BL-051 Sub 3.2. Sequence head is now BL-051 (XL, Phase 0 Retire absorbiert). Cluster H (Documentation) mit BL-053 (Documentation Refresh Sweep) als deferred trigger on BL-051 closure. Items 2026-04-30 outside binding sequence: BL-054 (Database Resilience SPIKE, Cluster G), BL-055 (Registry Seed Reconstructability NEW, Cluster F). BL-051 Concept-Draft v0.1.1 + Pre-Concept-Analysis im Workspace abgelegt.
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested or when consulting Strategic Sequence.

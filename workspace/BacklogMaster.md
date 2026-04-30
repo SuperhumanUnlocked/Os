@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.31.0  
+**Version:** v0.32.0  
 **Date:** 2026-04-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -99,8 +99,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-037 | Security audit for Gepetto OS | CROSS | — | SPIKE | CROSS | M | IDEA | 2026-03-24 |
-| BL-048 | Normalize AccessService confirmation flow after MK governance migration | EC | S1 | REF | LOCAL | S | READY | 2026-04-24 |
-| BL-049 | Normalize /ops/* authorization to MK governance (remove legacy YAML authz) | CROSS | S1+M² | REF | CROSS | M | READY | 2026-04-26 |
+
+*(BL-048 WITHDRAWN 2026-04-30, BL-049 MERGED INTO BL-051 Sub 3.2 on 2026-04-30 — see Detail Cards below)*
 
 ### Cluster D — Spark Housekeeping
 
@@ -123,7 +123,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
 | BL-046 | Gepetto Data Architecture Rebuild | CROSS | — | REF | ARCH | XL | DONE (v1) | 2026-04-29 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-29 |
-| BL-051 | Governance UI Consumer Boundary Rebuild | CROSS | UI | REF | ARCH | XL | READY | 2026-04-28 |
+| BL-051 | Governance, Workspace and Runtime UI Rebuild | CROSS | UI | REF | ARCH | XL | READY | 2026-04-30 |
 | BL-052 | Phase 4.1.1 Reactivation: Profile + Runtime Refresh | CROSS | — | OPS | CROSS | L | IDEA | 2026-04-29 |
 
 ### Cluster F — Infrastructure, Data & Services
@@ -149,20 +149,18 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-## 2a. Strategic Sequence (post BL-046 v1)
+## 2a. Strategic Sequence (post BL-046 v1, post-Konsolidierung 2026-04-30)
 
-The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 2026-04-29):
+The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 2026-04-29) and post-Konsolidierung 2026-04-30 (BL-048 WITHDRAWN, BL-049 MERGED INTO BL-051):
 
 | # | Item | Rationale |
 |---|------|-----------|
 | 1 | ~~BL-047~~ | DONE 2026-04-30 — promoted to `Gepetto/EC/registry/test_support.py`, 4 import sites updated, 1040 tests green |
-| 2 | BL-048 | PolicyEngine 3-way decision consumption normalization — BL-046 carry-out, S-size |
-| 3 | BL-049 | Remove legacy YAML authz from /ops/* — clears parallel layers before BL-051 adds new endpoints |
-| 4 | BL-051 | Governance UI Consumer Boundary Rebuild — XL, the major piece |
-| 5 | Catch-Up (TBD) | Items organically surfacing during 1–4. No BL allocated today; intake via BacklogMaster §0 discipline as findings emerge |
-| 6 | **BL-050 + BL-052 coupled** | Generator built and used in the same breath on the Profile-Refresh use case (Phase 4.1.1). Generator avoids being built on hypotheses; 4.1.1 avoids being executed without tooling |
+| 2 | BL-051 | Governance, Workspace and Runtime UI Rebuild — XL, absorbs BL-048 (dissolved) + BL-049 (Sub 3.2) + Phase 0 Retire (PolicyEngine, zones.yaml, policy_role). Concept-Draft v0.1.1 + Pre-Concept-Analysis im Workspace abgelegt. |
+| 3 | Catch-Up (TBD) | Items organically surfacing during 1–2. No BL allocated today; intake via BacklogMaster §0 discipline as findings emerge |
+| 4 | **BL-050 + BL-052 coupled** | Generator built and used in the same breath on the Profile-Refresh use case (Phase 4.1.1). Generator avoids being built on hypotheses; 4.1.1 avoids being executed without tooling |
 
-Sequence is binding for ordering decisions. Items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Position #1 (BL-047) closed 2026-04-30; current sequence head is #2 (BL-048).**
+Sequence is binding for ordering decisions. Items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Position #1 (BL-047) closed 2026-04-30; current sequence head is #2 (BL-051 Concept-Phase).**
 
 ---
 
@@ -342,76 +340,31 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
 
 ---
 
-### BL-048 — Normalize AccessService confirmation flow after MK governance migration
+### BL-048 — WITHDRAWN 2026-04-30
 
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-24
+**Type:** ~~`REF`~~ | **Maturity:** `WITHDRAWN` | **Last verified:** 2026-04-30
 
-- **Trigger:** After BL-046 Slice 1 close-out (E-3 merge). Created during BL-046 Slice 1 C-1 execution as deliberate carry-out — see `BL-046_Slice_1_Tracker.md` DR-2 in `workspace/Finished/`.
-- **Current State:** BL-046 Slice 1 C-1 (commit `d89874e`) refactored `PolicyEngine` to return a clean 3-way decision (`allow` | `deny` | `require_confirmation`) with in-engine `require_confirmation → allow` elevation when the relevant `*_auto_approve` flag is True (Gemini lock). `AccessService.check_access()` still ignores the `require_confirmation` return value as it did before C-1: only `deny` blocks hard, everything else falls through to the write-gate (via `write_auto_approve`) or read-gate (via `read_auto_approve` / session workflow). The decision was consciously made in C-1 to preserve bit-identical behaviour during the data migration — Slice 1 migrates the storage backend, not the user-facing flow. D-2 smoke validates bit-compatibility, so C-1/C-2 must not alter semantics.
-- **Target State:** `check_access` maps PolicyEngine's `require_confirmation` explicitly to `AccessDecision(status="pending_confirmation", ...)` for write-family actions (where the write-gate today reaches the same status via a different path) and — newly — for read-family actions (where today's fallthrough lets requests go to `allow` when the client has `read_auto_approve=True` despite a zone `require_confirmation` cell; today this is a dead path because no zone in `zones.yaml` declares `read: require_confirmation` for occupied clients, but it becomes a live correctness question once such a zone exists). After this WP, PolicyEngine's 3-way return is consumed honestly at the caller.
-- **Affected Files:**
-  - `Gepetto/EC/file_service/access_service.py` — `check_access` read-path and write-path
-  - `Gepetto/EC/file_service/tests/test_client_settings.py` — new test cases for `require_confirmation` as first-class decision
-  - Possibly `Gepetto/EC/file_service/adapters/mcp_adapter.py` and `Gepetto/EC/file_service/adapters/http_adapter.py` if they contain status-handling that assumes today's fallthrough behaviour
-- **Design decisions to resolve during execution:**
-  1. Read-path with zone `require_confirmation` + client `read_auto_approve=False`: today's code hits the read-gate at step 3 and returns `session_required` (external) or `denied` (internal) before PolicyEngine is called. Does the sauberer mapping need to touch this at all, or is the read-gate semantically the "correct" pre-filter? Likely: no change needed, read-gate stays, mapping only applies to write-path and to the edge case where read-gate is passed but zone insists on confirmation.
-  2. ConfirmationHub integration: today `pending_confirmation` for writes creates a pending entry in the queue file. If reads ever reach `pending_confirmation`, does the Hub need to handle read-requests? Probably not — reads should resolve at session-level, not per-request. The mapping might return `denied` with reason `"zone_requires_confirmation_no_auto_approve"` for reads, leaving write-path to Hub as today.
-- **Why READY:** Scope is clear, target state is precise, three documented design questions with concrete answers. LOCAL scope (one service, well-defined call-sites). Small (S) because PolicyEngine already delivers the right value — this WP only rewires the consumer.
-- **Risk:** Low. Behaviour change is in previously dead or semantically-unclear paths. Biggest risk is test fixtures that unconsciously asserted on the old fallthrough behaviour — discoverable via grep for `pending_confirmation` and `require_confirmation` in tests before editing production code.
-- **Dependencies:** BL-046 fully merged and tagged (`v1.53.0`). MKStore and `PolicyEngine` v2.0.0 active on master. No dependency on BL-049/051.
-- **Not in scope:**
-  - S1 `/ops/clients/*` endpoint retirement (BL-049 territory)
-  - Confirmation-workflow UX redesign (separate FEAT if ever needed)
-  - PolicyEngine return-type changes (C-1 locked the 3-way contract)
-- **Strategic Sequence Position:** #2 in the post-BL-046 strategic sequence (see §2a).
+**Original Title:** Normalize AccessService confirmation flow after MK governance migration
+
+**Withdrawal Reason:** During Operator-Process-Review-Session 2026-04-30, the architectural simplification of retiring the path-sensitivity axis (PolicyEngine + zones.yaml + clients.policy_role) was decided. With this simplification, the discrepancies D1/D2/D3 that BL-048 was scoped to fix dissolve at their source: there is no longer a Zone-vs-Client conflict to consume, because there is no longer a Zone-Policy axis. PolicyEngine is retired entirely (BL-051 Sub 3.5).
+
+**What replaces BL-048:** The retire of PolicyEngine + zones.yaml + policy_role is part of BL-051 Phase 3 Sub 3.5. AccessService.check_access loses Schritt 3 (PolicyEngine.evaluate call). Schritt 4 (Write-Gate) and Schritt 5 (Read-Allow) consume only client.read_auto_approve / client.write_auto_approve. The original D1/D2/D3 scenarios cannot occur in the post-retire model.
+
+**Documentation trail:** This withdrawal is recorded here; the analysis that led to it is in `workspace/BL-051_Pre_Concept_Analysis.md` (§3 Achse A) and `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` v0.1.1 (§1.1 Genesis). The decision is final.
 
 ---
 
-### BL-049 — Normalize /ops/* authorization to MK governance (remove legacy YAML authz)
+### BL-049 — MERGED INTO BL-051 Sub 3.2 (2026-04-30)
 
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-26
+**Type:** ~~`REF`~~ | **Maturity:** `MERGED` | **Last verified:** 2026-04-30
 
-- **Trigger:** After BL-046 Slice 1 close-out (E-3 merge). Created during BL-046 Slice 1 D-2 execution (post-Smoke) when cross-reading the M² endpoint files revealed that `approve_client_ids` and `visible_client_ids` are still actively consumed in M², despite Tracker DR-4 originally claiming they had become "Dead Config" since C-3. See `BL-046_Slice_1_Tracker.md` DR-4 (corrected) and DR-11 in `workspace/Finished/`.
-- **Current State (post-D-2 verification):** Two parallel authorization layers coexist on `/ops/*` routes:
-  - **Layer 3 (governance_authorized):** Active for ALL 4 ops router families. Implemented in `extract_and_validate_ops_client` (in `Gepetto/EC/file_service/adapters/http_common.py`). Reads from MKStore. Single source of truth. This is the C-3 deliverable.
-  - **Layer 4/5 (legacy YAML):** Still actively read in M². Two YAML fields in `service.yaml.ops`:
-    - `visible_client_ids` consumed in M²/flow:
-      - `Gepetto/M2/flow/http_endpoints_ops_pending.py:89,97` (server-side filter for pending list)
-      - `Gepetto/M2/flow/http_endpoints_ops_pending.py` approve/reject handlers (visibility check via `check_ops_visibility` — returns 404 no-leak if requesting client not in list)
-      - `Gepetto/EC/file_service/adapters/http_common.py:301,303` (the `check_ops_visibility` helper itself)
-    - `approve_client_ids` consumed in M²/boundary + M²/identity:
-      - `Gepetto/M2/boundary/http_endpoints_ops_workspace.py:154,156` (workspace/set authz)
-      - `Gepetto/M2/identity/http_endpoints_ops_sessions.py:156,158` (sessions/revoke authz)
-      - `Gepetto/M2/identity/http_endpoints_ops_sessions.py:287,289` (sessions/requests/approve authz)
-      - `Gepetto/M2/identity/http_endpoints_ops_sessions.py:398,400` (sessions/requests/deny authz)
-  - **Live verification:** D-2 Smoke Case 4 (Approve `req_c9667ce8b727` via `internal_0` → 200 executed) ran through `governance_authorized` AND `check_ops_visibility` AND `check_actor_non_identity` simultaneously. All three passed. No functional bug; just architectural redundancy.
-- **Target State:** `governance_authorized=True` is the sole authorization gate for all `/ops/*` actions. `approve_client_ids` and `visible_client_ids` removed from `service.yaml.ops`. `check_ops_visibility` helper removed (Single-User-Realität macht den Privacy-Filter redundant; siehe Note unten). `check_actor_non_identity` (Actor≠Actor invariant) bleibt unberührt — orthogonal zur Authz-Achse.
-- **Affected Files:**
-  - `Gepetto/EC/file_service/adapters/http_common.py` — remove `check_ops_visibility` helper (or redefine if multi-user is ever planned)
-  - `Gepetto/M2/flow/http_endpoints_ops_pending.py` — remove visibility filter from list endpoint, remove visibility check from approve/reject
-  - `Gepetto/M2/boundary/http_endpoints_ops_workspace.py` — remove `approve_client_ids` check from `/ops/workspace/set`
-  - `Gepetto/M2/identity/http_endpoints_ops_sessions.py` — remove `approve_client_ids` check from 3 sites (revoke, requests/approve, requests/deny)
-  - `Gepetto/EC/file_service/config/service.yaml.example` — remove `visible_client_ids` and `approve_client_ids` blocks under `http.ops`
-  - `Gepetto/EC/file_service/config/service.yaml.template` — same
-  - `Gepetto/EC/file_service/tests/test_ops_authz.py` — 4 dedicated tests for `approve_client_ids`-Authz must be rewritten as `governance_authorized` tests (Z.197/214/235/263); fixture YAML strings stripped of obsolete fields
-  - `Gepetto/EC/file_service/tests/test_http_adapter.py` — 4 fixtures with `visible_client_ids`/`approve_client_ids` (Z.431, 685, 858, 1035) stripped; 3 behavior asserts (Z.964, 1240, 1381) reviewed and either streichen or rewrite
-  - `Gepetto/EC/file_service/tests/test_client_settings.py` — fixture at Z.343-346 stripped of obsolete fields
-- **Design decisions to resolve during execution:**
-  1. **Privacy filter retention:** The `visible_client_ids` filter today does "server-side filter pending requests by requesting client_id". In Single-User-Gepetto (1 Mirko, 4 active slots), this collapses to identity-filter (Mirko's pending requests are all Mirko-via-some-slot). Decision: remove entirely (recommended) vs. keep as no-op for forward compatibility with multi-user. **Recommended: remove.** A future multi-user scope (BL-036 Multi-device or new BL) would design proper visibility from scratch, not inherit a single-string-list filter.
-  2. **Test-Suite drift:** Removing 4 `test_ops_authz.py` tests + reworking 3 `test_http_adapter.py` asserts will reduce passing test count by ~10–15. Drift corridor: −0 to −25. Acceptable, as they're testing now-removed code paths.
-  3. **Cross-Review:** Yes. Privacy-filter removal is semantically loaded — ChatGPT review on the Single-User-rationale before code edits.
-- **Why READY:** Concrete file list (~7 files), concrete test impact, three documented design questions with clear resolution paths, live D-2 verification confirms current behaviour. CROSS scope (S1 + M² + tests + configs).
-- **Risk:** Low–Medium. Functional risk is low (D-2 Smoke validates current behaviour, target behaviour is provably equivalent or stricter). Test-suite-disruption risk is medium (Drift-Korridor must be predicted and verified). 1040-Tests-baseline asset must be preserved through the WP.
-- **Aufwand:** 2–4 h. Mostly mechanical: remove code blocks, strip YAML, rewrite tests. Cross-review for Privacy-decision is short.
-- **Dependencies:** BL-046 fully merged and tagged (`v1.53.0`). MKStore and `extract_and_validate_ops_client` v1.0+ active on master. No dependency on BL-051 or BL-048.
-- **Not in scope:**
-  - UI migration (BL-051 territory)
-  - MCP-Authz refactor
-  - Multi-User design (would be its own NEW backlog item)
-  - `/ops/clients/*` endpoint changes (already C-3-clean)
-  - Actor≠Actor invariant (`check_actor_non_identity`) — orthogonal, stays
-- **History note:** This BL was almost done in-line during BL-046 Slice 1 D-2. Briefly considered, then deferred via DR-11 because it would have destabilized the near-finished Slice 1 (1512 green tests asset) for a refactor whose rationale ("single user, no privacy filter needed") is best argued in its own concept document.
-- **Strategic Sequence Position:** #3 in the post-BL-046 strategic sequence (see §2a). Runs before BL-051 to clear parallel authz layers before BL-051 introduces new endpoints that would otherwise inherit the legacy pattern.
+**Original Title:** Normalize /ops/* authorization to MK governance (remove legacy YAML authz)
+
+**Merge Reason:** Operator-Phasen-Schnitt 2026-04-30 entschied, BL-051 als zusammenhängenden Workflow zu fahren statt operationale Trennungen aufrechtzuerhalten, die Doppelarbeit erzeugen würden. BL-049's Affected Files (`http_common.py`, `http_endpoints_ops_pending.py`, `http_endpoints_ops_workspace.py`, `http_endpoints_ops_sessions.py`, `service.yaml.example/template`, ops-authz Tests) überlappen exakt mit den Files, die BL-051 Sub 3.3 (Backend-Workflows + Endpoints) erweitert. Zwei separate WPs am gleichen File-Set hätten den Code zweimal angefasst.
+
+**What replaces BL-049:** BL-051 Phase 3 Sub 3.2 (Authz-Cleanup, BL-049-Inhalt). Inhaltlich identisch zu der hier ursprünglich geplanten Arbeit: `MKStore.governance_authorized` als Single-Source-of-Truth, `approve_client_ids` + `visible_client_ids` + `check_ops_visibility` Helper retired, `check_actor_non_identity` (Actor≠Actor Invariant) bleibt unberührt.
+
+**Documentation trail:** Merge is recorded here; substantive content of original BL-049 plan is preserved in `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` v0.1.1 (§4 Phase 3 Sub 3.2). Original BL-049 Detail Card content (Affected Files List, Design Decisions, Verification) is implicit in BL-051 Sub 3.2 specification.
 
 ---
 
@@ -455,9 +408,28 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
 
 ---
 
-### BL-051 — Governance UI Consumer Boundary Rebuild
+### BL-051 — Governance, Workspace and Runtime UI Rebuild
 
 **Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-30 | `PROTECTED`
+
+- **Konsolidierung 2026-04-30:** Title und Scope erweitert. Operator-Process-Review-Session 2026-04-30 hat die folgenden Konsolidierungen entschieden:
+  - **Architektur-Vereinfachung:** Pfad-Sensitivitäts-Achse retired (PolicyEngine + zones.yaml + clients.policy_role) — Drei-Achsen-Modell statt vier (Client-Trust Read + Write, Workspace-Boundary).
+  - **BL-048 dissolved:** Confirmation-Flow-Diskrepanzen D1/D2/D3 verschwinden mit dem Retire der Pfad-Sensitivität.
+  - **BL-049 absorbed:** ops-authz cleanup wird Phase 3 Sub 3.2 von BL-051.
+  - **Phase-Cut:** 4 Phasen statt 8, Risiko-Achse Produktivsystem-Auswirkung. Phase 1 (UI-Audit) + Phase 2 (Schema additiv) + Phase 4 (Smoke + Merge) ohne Wirkung. Phase 3 (Umbau) explizit als Downtime mit fünf Sub-Schritten (3.1 DTO + 3.2 Authz + 3.3 Backend + 3.4 UI + 3.5 Retire).
+  - **Governance_Process v2.0 Promotion:** Phase 4 Sub 4.1 hebt `workspace/Finished/BL-046_Governance_Process_v1.0.md` auf `workspace/Governance_Process.md` v2.0 APPROVED, Inhalt aktualisiert.
+- **Concept-Status:** Pre-Triangle-Review-Draft v0.1.1 abgelegt. Folge-Chat startet Concept-Phase → v0.2 (Triangle Review) → v0.4 APPROVED → Persist als `BL-051_Concept.md` v1.0 → Branch + Implementation.
+- **Pflicht-Reads für Concept-Phase:**
+  1. `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (v0.1.1 Draft) — Concept-Vorlage, Phasen-Struktur, 14 Open Decisions
+  2. `workspace/BL-051_Pre_Concept_Analysis.md` — Code-verifizierte IST-Aufnahme, Drei-Achsen-Modell
+  3. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract — wird in Phase 4 Sub 4.1 zu `Governance_Process.md` v2.0)
+  4. `workspace/BL-046_Charter.md` (v0.8.0)
+  5. `workspace/Target_Architecture.md` (v1.1) — read at Quality Gate, NOT during Scope/IST/Concept
+  6. `workspace/Coding_Invariants.md` (v1.0) — read at Lifecycle Step 4b, post-Triangle-Review
+
+---
+
+*Below: original BL-051 Detail Card content from BacklogMaster v0.31.0, retained for Concept-Phase context. Updated content lives in the Concept-Draft v0.1.1.*
 
 - **Governing Document:** `workspace/Finished/BL-046_Governance_Process_v1.0.md` (v1.0, APPROVED, 830 lines, Target-Architecture-validated CONFORMANT). Note: file lives in `Finished/` as part of BL-046 closure, but remains the authoritative spec for BL-051. Process Doc consistency must be verified against `master` HEAD at BL-051 concept-start, since BL-048 and BL-049 may have shifted some referenced files.
 - **Genesis:** Originally Charter §11 Slice 4 ("Consumer Migration + Read Directness + DTO Layer"). Triangle Review 2026-04-28 (ChatGPT, Gemini) on Phase 4.3 Live-Smoke FAIL determined that the UI Consumer Boundary requires its own end-to-end process specification with explicit ownership classification, schema migrations, and panel-by-panel migration discipline — too large to mix into BL-046 v1 closure. Lifted into a separate backlog item per reviewer consensus.
