@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.63.0
+**Version:** v1.64.0
 **Date:** 2026-04-30
 **Maintainer:** Mirko Kubin
 
@@ -387,7 +387,7 @@ Referenz: `BacklogMaster.md` v0.27.0 §2a Strategic Sequence.
 **Document Hierarchy (Pflicht-Read pro WP):**
 
 *Für BL-048 (AccessService Confirmation Flow, Sequence-Position #2):*
-1. BacklogMaster Detail Card BL-048 (v0.29.0) — sufficient as factual base for Scope (Step 2)
+1. BacklogMaster Detail Card BL-048 (v0.30.0) — sufficient as factual base for Scope (Step 2)
 2. `workspace/Target_Architecture.md` (v1.1) — read at Quality Gate, NOT during Scope/IST/Concept
 3. `workspace/Coding_Invariants.md` (v1.0) — read at Lifecycle Step 4b, post-Triangle-Review
 
@@ -424,5 +424,5 @@ Branch: `master`.
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md` (v0.29.0). §2a Strategic Sequence: BL-047 closed 2026-04-30, sequence head is now BL-048. New Cluster H (Documentation) added with BL-053 (Documentation Refresh Sweep) as deferred trigger on BL-051 closure.
+**Document:** `workspace/BacklogMaster.md` (v0.30.0). §2a Strategic Sequence: BL-047 closed 2026-04-30, sequence head is now BL-048. New Cluster H (Documentation) added with BL-053 (Documentation Refresh Sweep) as deferred trigger on BL-051 closure. New items 2026-04-30: BL-054 (Database Resilience SPIKE, Cluster G) + BL-055 (Registry Seed Reconstructability NEW, Cluster F) — both outside binding sequence, BL-055 has explicit Watchpoint in BL-050 Detail Card.
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested or when consulting Strategic Sequence.
