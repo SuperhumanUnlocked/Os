@@ -421,6 +421,21 @@ In `runtime_instances`:
 - `kv_cache_budget_min`, `max_context_min` (Slider lower bounds laut Process Doc v1.0 §2.2) — fehlen.
 - `worker_context_ui_value` — Process Doc v1.0 §5.3 listet als „NEW"; `worker_context_limit` existiert (003); analog Naming-Drift / TBD.
 
+**Konsolidierte Naming-Drift-Tabelle (Process Doc v1.0 vs. heutige DB):**
+
+| Process Doc nennt | DB hat heute | Live-DB §3.6 | Semantik-Frage für Concept-Chat |
+|---|---|---|---|
+| `kv_cache_budget_ui_value` | `kv_cache_budget_ui_max` | 16/22 gepflegt | Single-Value oder Slider-Obergrenze? |
+| `max_context_ui_value` | `context_ui_max` | 16/22 gepflegt | analog (Single-Value vs. Slider-Obergrenze) |
+| `worker_context_ui_value` | `worker_context_limit` | 6/22 gepflegt | Limit oder aktiver UI-Wert? |
+| `kv_cache_dtype_ui_value` | `kv_cache_dtype` | 10/22 gepflegt | analog (Single-Value vs. anderer Begriff) |
+| `kv_cache_budget_min` | (existiert nicht) | — | Slider-Untergrenze fehlt komplett |
+| `max_context_min` | (existiert nicht) | — | Slider-Untergrenze fehlt komplett |
+| `active_runtime_profile_id` | `active_profile_id` (existiert seit 001) | 7/7 NULL | Reuse oder neue Spalte mit anderer Semantik (Status+Since-Bundle)? |
+| `active_runtime_status` | (existiert nicht) | — | neue Spalte |
+| `active_runtime_since` | (existiert nicht) | — | neue Spalte |
+| `workspace_root` (in `clients`) | (existiert nicht) | — | neue Spalte |
+
 **B. Spalten, die im Process Doc als nötig gelistet sind und überraschenderweise schon existieren:** Im Wesentlichen die zuvor unter A erwähnten `_ui_max`-Spalten, falls Concept-Chat sie als ausreichend für das UI-Stable-Value-Konzept akzeptiert. Plus `kv_cache_dtype` (existiert seit 003), `kv_cache_dtype_allowed` (existiert seit 003).
 
 **C. Tabellen mit Status „Unused" oder „Effectively Unused":**
@@ -832,8 +847,8 @@ Pro OD aus Concept v0.1.1 §10, die durch IST-Analysis jetzt entscheidbar wird:
 | OD-6 | Status-Writer-Ownership S2 vs. Spark Agent | IST bestätigt: heute schreibt **niemand** in DB; S2 hat in-memory state, der bei Restart verloren geht. Beide Optionen (S2 oder Agent) sind „neuer Schreibpfad", nicht „Migration eines bestehenden Schreibpfads". Dies vereinfacht die Entscheidung — keine Bestandsschutz-Argumente. | Concept-Chat (Triangle-pflichtig) — IST-Analysis macht klar, dass es heute keinen DB-Schreiber gibt, also keine Migration nötig |
 | OD-7 | UI-stable DTO an jedem UI-konsumierenden Service | RESOLVED in Process Doc v1.0 (revidiert: alle drei Services M²/S1/S2 brauchen DTO-Layer) | (already resolved) |
 | OD-8 | Phase 3 Sub-Reihenfolge: 3.1 DTO vor 3.2 Authz | IST bestätigt: Sub 3.2 berührt `http_endpoints_ops_*.py` Files. Sub 3.3 erweitert dieselben Files. Wenn DTO zuerst da ist, können Sub 3.2 und Sub 3.3 die DTOs konsumieren. | Concept-Chat (Triangle-pflichtig) — IST-Analysis bestätigt File-Overlap, untermauert v0.1.1-Vorschlag |
-| OD-9 | G6 Option (a) DB-authoritativ vs. (c) Per-Request-Validation | IST bestätigt: heute existiert nur (b)-ähnliches Verhalten — global aus YAML, MCP-Config implizit konsistent. (a) ist Greenfield-Erweiterung, (c) wäre zusätzlicher Code on top von (a). | Concept-Chat (Triangle-pflichtig) |
-| OD-10 | G3 KV-Cache-DType Validation Location | IST bestätigt: heute lebt allowed-Werteliste in `runtime_instances.kv_cache_dtype_allowed` (DB, JSON-Array) UND wird zur Laufzeit aus `resolve-preview.ui_schema.constraints.kv_cache_dtype.allowed` (Spark Agent live) bezogen. UI nutzt **die zweite** Quelle. DB-Spalte existiert quasi unused — Concept-Chat entscheidet ob DB wieder Quelle wird oder Agent live bleibt. | Concept-Chat (Triangle-pflichtig) — IST-Analysis macht den Doppelweg sichtbar |
+| OD-9 | G6 Option (a) DB-authoritativ vs. (c) Per-Request-Validation | IST bestätigt: heute existiert nur (b)-ähnliches Verhalten — Workspace-Root lebt parallel in `service.yaml.workspace.root` (UI-schreibbar via `/ops/workspace/set`), `os.environ['GEPETTO_WORKSPACE_ROOT']` (Bootstrap-ENV aus `runtime.json` oder Set-Root-Side-Effect), und implizit in der externen MCP-Config (`claude_desktop_config.json`, cwd-Mechanik). §5.2 K1 dokumentiert die parallelen Quellen, §3.5 referenziert sie als Konflikt. Variante (a) ist Greenfield-Erweiterung um per-Client-Boundary in DB; (c) wäre zusätzlicher Code on top von (a). | Concept-Chat (Triangle-pflichtig) |
+| OD-10 | G3 KV-Cache-DType Validation Location | **Architektonisch echte Doppelquellen-Frage:** DB-Spalte `runtime_instances.kv_cache_dtype_allowed` existiert seit Migration 003 und ist laut §3.6.2 in 16/22 Rows gepflegt. UI bezieht die Werteliste aber **nicht** aus der DB, sondern live vom Spark Agent über `resolve-preview.ui_schema.constraints.kv_cache_dtype.allowed`. Beide Pfade existieren parallel; produktiv konsumiert wird der Agent-Pfad. Concept-Chat muss entscheiden: (a) DB-Spalte wird Wahrheit, Agent liefert nur was die DB sagt; (b) DB-Spalte wird retired, Agent ist Wahrheit; (c) beide bleiben mit klarer Rollenteilung. | Concept-Chat (Triangle-pflichtig) |
 | OD-11 | G4 Worker-Context Nullable-Spalte vs. Join-Tabelle | IST bestätigt: `runtime_instances.worker_context_limit INTEGER` (Nullable) existiert seit Migration 003. Operator-vorschlag aus v0.1.1 (Nullable-Spalte) ist bereits Realität — die Frage reduziert sich auf: neue Spalte `worker_context_ui_value` zusätzlich oder Reuse von `worker_context_limit` | Concept-Chat (Triangle-pflichtig) |
 | OD-12 | Phase 1 Output-Format | (out of scope für IST-Analysis) | (already proposed in v0.1.1) |
 | OD-13 | Working-State-Tags zwischen Sub-Schritten | (out of scope für IST-Analysis) | (already proposed in v0.1.1) |
