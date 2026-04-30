@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.27.0  
-**Date:** 2026-04-29  
+**Version:** v0.28.0  
+**Date:** 2026-04-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -86,9 +86,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### Cluster A — Refactoring Sprint (small, fast, low-risk)
 
-| ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
-|----|-------|--------|------|------|-------|------|----------|------|
-| BL-047 | Promote registry test helper to public module | EC | S0 | REF | LOCAL | S | READY | 2026-04-29 |
+*(empty after BL-047 closure 2026-04-30)*
 
 ### Cluster B — UI/UX Polish
 
@@ -151,14 +149,14 @@ The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 20
 
 | # | Item | Rationale |
 |---|------|-----------|
-| 1 | BL-047 | Test-helper promotion (FP4 sweep deleted from scope 2026-04-29) — small warm-up, isolated |
+| 1 | ~~BL-047~~ | DONE 2026-04-30 — promoted to `Gepetto/EC/registry/test_support.py`, 4 import sites updated, 1040 tests green |
 | 2 | BL-048 | PolicyEngine 3-way decision consumption normalization — BL-046 carry-out, S-size |
 | 3 | BL-049 | Remove legacy YAML authz from /ops/* — clears parallel layers before BL-051 adds new endpoints |
 | 4 | BL-051 | Governance UI Consumer Boundary Rebuild — XL, the major piece |
 | 5 | Catch-Up (TBD) | Items organically surfacing during 1–4. No BL allocated today; intake via BacklogMaster §0 discipline as findings emerge |
 | 6 | **BL-050 + BL-052 coupled** | Generator built and used in the same breath on the Profile-Refresh use case (Phase 4.1.1). Generator avoids being built on hypotheses; 4.1.1 avoids being executed without tooling |
 
-Sequence is binding for ordering decisions. Items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision.
+Sequence is binding for ordering decisions. Items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Position #1 (BL-047) closed 2026-04-30; current sequence head is #2 (BL-048).**
 
 ---
 
@@ -335,30 +333,6 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
 - **Key Invariants delivered (KR-1 through KR-18):** Two physically separated stores (MK governance + EC registry). Unidirectional data flow (DB as master, scripts as derived artifacts). Tooling split (Governance Tooling vs. Registry Tooling). Public-Safe Discovery bypasses M² with curated DTOs (UI consumption deferred to BL-051). UI is normal EC service, not admin. Ollama is explicit special case. Persistence gate before DB changes ✅.
 - **Validated against:** Target_Architecture.md v1.1.
 - **Retention:** Item kept in backlog as `DONE (v1)` rather than removed because (a) Charter v0.8.0 is referenced from successor items (BL-050, BL-051, BL-052), (b) the v1-closure-context informs how those successors are scoped, (c) standard "delete-when-done" rule conflicts with Charter dependency. Removal once BL-051 + BL-050 + BL-052 are complete and Charter is no longer load-bearing.
-
----
-
-### BL-047 — Promote registry test helper to public module
-
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-29
-
-- **Scope reduction (2026-04-29):** The original BL-047 had two scopes: (1) FP4→NVFP4 rename sweep across tests/docstrings, (2) Promotion of `apply_registry_migrations` from a private test helper to a public module. Scope (1) was deleted: tests are green, no active failures, and the FP4 cleanup will occur naturally as a side effect of BL-052 Phase 4.1.1 Reactivation when profiles + runtimes are refreshed end-to-end. Scope (2) remains as a small, isolated, mechanical item — a useful warm-up post-BL-046.
-- **Current State:** `Gepetto/EC/registry/tests/_helpers.py` defines `apply_registry_migrations`. This helper is imported by 4 registry test files (expected) plus 3 non-registry test files (cross-tree dependency on a private, underscore-prefixed module, accepted as pragmatic debt during BL-046 Slice 0 AP-11b):
-  - `Gepetto/M2/tests/test_profiles_registry.py`
-  - `Gepetto/M2/tests/test_dynamic_endpoint.py`
-  - `Gepetto/EC/router/tests/test_s2_registry.py`
-- **Target State:** `apply_registry_migrations` lives at a non-test, public location within `Gepetto/EC/registry/`. All 7 import sites updated to the public path. `_helpers.py` deleted.
-- **Affected Files:**
-  - `Gepetto/EC/registry/_helpers.py` or similar (new public module — name TBD during execution)
-  - `Gepetto/EC/registry/tests/_helpers.py` (deleted)
-  - 4 registry test files (import path updated)
-  - 3 cross-tree test files (import path updated): `Gepetto/M2/tests/test_profiles_registry.py`, `Gepetto/M2/tests/test_dynamic_endpoint.py`, `Gepetto/EC/router/tests/test_s2_registry.py`
-- **Design decisions to resolve during execution:**
-  1. Public module name: `helpers.py`, `migrations.py`, or `test_support.py`? `migrations.py` is most descriptive but conflicts with potential future migration runner naming; `helpers.py` is generic; `test_support.py` admits "this is for tests but lives publicly" honestly.
-  2. Should this also extract any other implicitly shared registry test scaffolding while we're at it? Recommended: no, scope creep.
-- **Why READY:** Concrete file list, concrete refactor, no architectural implications, no functional change. LOCAL scope. S-size. Single 1–2 turn session.
-- **Risk:** Very low. Pure rename + path update. Tests catch any mistake immediately.
-- **Strategic Sequence Position:** #1 in the post-BL-046 strategic sequence (see §2a).
 
 ---
 

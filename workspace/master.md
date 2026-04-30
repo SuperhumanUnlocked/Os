@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.61.0
+**Version:** v1.62.0
 **Date:** 2026-04-30
 **Maintainer:** Mirko Kubin
 
@@ -372,7 +372,7 @@ Referenz: `BacklogMaster.md` v0.27.0 §2a Strategic Sequence.
 **Document Hierarchy (Pflicht-Read pro WP):**
 
 *Für BL-048 (AccessService Confirmation Flow, Sequence-Position #2):*
-1. BacklogMaster Detail Card BL-048 (v0.27.0) — sufficient as factual base for Scope (Step 2)
+1. BacklogMaster Detail Card BL-048 (v0.28.0) — sufficient as factual base for Scope (Step 2)
 2. `workspace/Target_Architecture.md` (v1.1) — read at Quality Gate, NOT during Scope/IST/Concept
 3. `workspace/Coding_Invariants.md` (v1.0) — read at Lifecycle Step 4b, post-Triangle-Review
 
@@ -405,11 +405,9 @@ Branch: `master`.
 
 ### Blockers
 
-| Blocker | Blocks | Resolution |
-|---------|--------|------------|
-| **BL-047 Branch-Open** | (resolved) | DONE 2026-04-30. Direct on `master`, no branch (operator decision: 12-line function move does not warrant feature branch overhead). 1040 tests green. |
+*(none — BL-047 closed 2026-04-30; BL-048 ready to start)*
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md` (v0.27.0). §2a Strategic Sequence (post BL-046 v1) ist neu und bindend. Cluster E enthält BL-046 als `DONE (v1)`, BL-050 mit Coupling-Note zu BL-052, BL-051 mit aktualisiertem Process-Doc-Pfad, BL-052 als Stub.
+**Document:** `workspace/BacklogMaster.md` (v0.28.0). §2a Strategic Sequence: BL-047 closed 2026-04-30, sequence head is now BL-048. Cluster A is empty post-BL-047 closure.
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested or when consulting Strategic Sequence.
