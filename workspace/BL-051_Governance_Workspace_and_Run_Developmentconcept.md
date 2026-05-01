@@ -1,780 +1,942 @@
-# BL-051 — Governance, Workspace and Runtime UI Rebuild
+# BL-051 — Governance, Workspace and Runtime UI Rebuild: Concept
 
-**Concept Version:** v0.1.1 (DRAFT — Erster Vorschlag, Operator-Phasen-Schnitt 2026-04-30, nicht Triangle-Reviewed)
-**Date:** 2026-04-30
-**Author:** Claude (gestützt auf Operator-Process-Review 2026-04-30 und Code-Verifikation gegen `master` HEAD post-`v1.53.0`)
-**Maintainer:** Mirko Kubin
-**Branch (geplant):** `feature/bl-051-governance-workspace-runtime`
-**Status:** Pre-Triangle-Review-Draft. Nicht persistieren bis nach Concept-Phase-Iteration im Folge-Chat.
-
----
-
-## 0. Document Status
-
-Dieses Dokument ist ein **erster Concept-Vorschlag**, der die Erkenntnisse der Operator-Process-Review-Session vom 2026-04-30 strukturiert festhält. Es ist **kein** approved concept. Die Concept-Phase im Folge-Chat führt durch:
-
-1. Bootstrap (master.md + dieses Dokument als Pre-Concept)
-2. Scope-Bestätigung (Step 2)
-3. Justification Gate (Step 2b)
-4. IST + Concept-Verfeinerung (Step 3)
-5. Triangle Review (ChatGPT + Gemini, Step 4)
-6. Coding Invariants Check (Step 4b — post-Triangle, Quality-Gate)
-7. Persist in `workspace/BL-051_Concept.md` (Step 5)
-8. Branch + Implementation (Step 6)
-
-Open Decisions in §10 bleiben **bewusst offen** — sie sind das Pflichtprogramm der Triangle-Review.
-
-**Versions-Notiz v0.1.1:** Phasen-Schnitt von 8 auf 4 reduziert auf Operator-Wunsch (2026-04-30). Risiko-Achse: Produktivsystem-Auswirkung. Phase 1 + 2 + 4 ohne Auswirkung, Phase 3 explizit als Downtime-Phase mit interner Sub-Struktur.
+**Version:** v0.7 (post-ChatGPT-Pass-3 DRAFT)
+**Date:** 2026-05-01
+**Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrektur Option X; ChatGPT-Pass-3 Schärfungen)
+**Review 1:** ChatGPT — pass 1 ✅, pass 2 ✅, pass 3 ✅ (AP-11c-Titel-Fix, Canonical-State-Mapping, Ollama-Precondition, DTO-Feldliste, Operator-Responsibility-Note integriert)
+**Review 2:** DeepSeek — pass 1 ✅, pass 2 ✅ (Repository-Surface-Klassennamen + Import-Guard-Test integriert)
+**Review 3:** Gemini — pass 1 ✅ (pass 2 optional)
+**Operator-Plausibilitäts-Lauf:** 2026-05-01 — Coding-Invariants-Check ausgeführt; Inv #2 (Semantic Ownership) Operator-Korrektur → Lifecycle-State zukunftsfähig je-Profile statt je-Client (Option X)
+**Implementation:** Claude
+**Testing:** Mirko (live smoke), Claude (pytest)
 
 ---
 
-## 1. Context
+## 1. Plan-Zustand (Quality Gate)
 
-### 1.1 Genesis
+**Ziel:** Governance-Steuerung — von der UI bis ins Filesystem — wird auf eine einzige autoritative Quelle gestellt: die Datenbank, mit semantisch sauberer Owner-Trennung. **MK Governance** (`governance.db.clients`) besitzt Trust-Flags und Workspace-Boundary. **EC Registry** (`registry.db.runtime_instances`) besitzt Profile-Eigenschaften und Runtime-Lifecycle-Status pro Profil. Jede UI-konsumierte Information passiert eine typisierte DTO-Schicht. Pfad-Sensitivität als eigenständige Achse fällt weg.
 
-BL-051 entstand ursprünglich als „Governance UI Consumer Boundary Rebuild" aus BL-046 Slice 4. Triangle Review 2026-04-28 (ChatGPT + Gemini) auf Phase-4.3-Live-Smoke-FAIL identifizierte den UI-Consumer-Boundary-Layer als eigenes BL-Material.
+**Warum:** Heute leben dieselben Werte parallel in DB, YAML, ENV und MCP-Config. Das erzeugt Drift, macht den UI-Code defensiv und blockiert Folge-BLs (BL-050 Profile Generator, BL-052 Phase 4.1.1 Reactivation). Ein einzelner Truth-Holder pro Wert plus DTO-stable Boundaries plus enge Repository-Schreib-Surface ist die Voraussetzung für jede produktive Erweiterung der Governance-Surface.
 
-Die Operator-Process-Review-Session am 2026-04-30 erweiterte den Scope auf zwei Weisen:
-
-- **Pre-Scope-Ergänzung:** G3 (KV-Cache DType), G4 (Worker Context), G5 (Session-Invalidierung bei Workspace-Root-Wechsel), G6 (MCP-Config-vs-UI-Workspace-Root Authority) wurden als variable Parameter und Workflow-Regeln ergänzt.
-
-- **Architektur-Vereinfachung (2026-04-30, fundamental):** Operator-Entscheidung, die Pfad-Sensitivitäts-Achse (`zones.yaml` + `PolicyEngine` + `clients.policy_role`) vollständig zu retiren. Keine Use Cases im aktuellen oder absehbaren System rechtfertigen ihre Komplexität. Drei Achsen reichen: **Client-Trust (Read), Client-Trust (Write), Workspace-Boundary**, alles UI-änderbar pro Client.
-
-- **Workflow-Konsolidierung (2026-04-30):** BL-048 (Confirmation-Flow Normalisierung) löst sich auf — die Diskrepanzen D1/D2/D3 entstanden aus Zone-vs-Client-Konflikten, die mit dem Retire der Pfad-Sensitivitäts-Achse verschwinden. BL-049 (ops authz cleanup) wird in BL-051 als Sub-Schritt absorbiert, weil Logik und Affected Files überlappen.
-
-- **Phasen-Schnitt-Vereinfachung (2026-04-30):** Operator-Entscheidung, keinen Doppelcode-Übergang zu fahren. Stattdessen vier Phasen mit klarer Risiko-Achse Produktivsystem-Auswirkung: zwei Vorarbeitsphasen ohne Wirkung, eine Downtime-Phase mit dem Umbau, eine Closing-Phase.
-
-### 1.2 Geistige Klammer
-
-Der **eine Workflow** dieses BLs lautet: **Governance-Steuerung von der UI bis ins Filesystem, end-to-end.**
-
-Das umfasst:
-- Wer darf was → Client-Trust-Flags
-- Wo darf er es → Workspace-Boundary pro Client
-- Wie wird das administriert → ops authz, Single-Source-of-Truth
-- Wie kommen Runtime-Parameter dazu → KV-Cache, DType, Max-Context, Worker-Context als UI-stable Felder
-- Wie wird das alles UI-stabil ausgeliefert → DTO-Layer an jedem Service-Boundary
-
-Operationale Trennungen, die diesen Workflow zerschneiden, sind hier nicht hilfreich. Daher: ein BL, in vier saubere Phasen geschnitten.
-
-### 1.3 Genesis-Tabelle
-
-| Quelle | Beitrag zu BL-051 |
-|---|---|
-| BL-046 Slice 4 (deferred) | DTO-Layer, Read-Directness, Consumer Migration |
-| BL-046 Phase 4.3 (deferred) | D = Health-endpoint cleanup, E = `runtime_status` state-path, F = M² bundle observability |
-| BL-046 Closing Smoke 2026-04-28 | G1 (Display Name Drift), G2 (Active-vs-Inactive Filter) |
-| Operator-Process-Review 2026-04-30 | G3 (DType), G4 (Worker Context), G5 (Session Invalidation), G6 (MCP Authority) |
-| Operator-Architecture-Decision 2026-04-30 | Retire Pfad-Sensitivitäts-Achse (PolicyEngine, zones.yaml, policy_role) |
-| BL-049 (carry-out aus BL-046 Slice 1 D-2) | Phase 3 Sub-Schritt 3.2 (ops authz cleanup) |
-| Operator-Phasen-Schnitt 2026-04-30 | 4-Phasen-Struktur ohne Doppelcode |
+Jedes Arbeitspaket muss nachweisbar auf dieses Ziel einzahlen. Wenn nicht — raus oder eigenes BL.
 
 ---
 
-## 2. IST-Stand (Code-verifiziert, post-`v1.53.0`)
+## 2. Design
 
-### 2.1 Drei-plus-eine Achsen heute, drei sauber morgen
+### 2.1 Drei-Achsen-Modell
 
-**Heute (vier Achsen):**
+- **Client-Trust (Read):** `governance.db.clients.read_auto_approve` — pro Client. Heute sauber.
+- **Client-Trust (Write):** `governance.db.clients.write_auto_approve` — pro Client. Heute sauber.
+- **Workspace-Boundary:** `governance.db.clients.workspace_root` — pro Client. Heute global in `service.yaml`. BL-051 zieht in DB.
+- ~~Pfad-Sensitivität~~: `zones.yaml`, `policy_role`, `PolicyEngine` — entfällt.
 
-| Achse | Quelle | Wer ändert | Status |
+### 2.2 Daten-Modell — semantische Trennung
+
+**`governance.db.clients` — Trust- und Boundary-State pro Client (variabel, von UI-User editierbar):**
+- bestehend: `read_auto_approve`, `write_auto_approve`, `governance_authorized`, weitere Trust-Flags
+- NEU: `workspace_root TEXT` (nullable) — per-Client Filesystem-Root
+- ENTFÄLLT: `policy_role` (destruktive Migration in AP-11c)
+- BLEIBT unverändert: `active_profile_id` (existierende Spalte, manuelles Operator-Binding via CLI `client set-profile`, heute 7/7 NULL). Klärung des Status (verworfener Plan oder schlafende Funktion?) gehört in eigenen BL — siehe Catch-Up §9 BL-05W.
+- **NICHT in `clients`:** Runtime-Lifecycle-Spalten. Lifecycle ist je-Profil-Eigenschaft (siehe `runtime_instances` unten und §2.5 Single-Active-Invariante).
+
+**`runtime_instances` — LLM-Parameter und Lifecycle pro Device pro Profile:**
+- bestehend: `worker_capable` (Bool), `runtime_status` (heute Setup-Status), technische Bounds (`*_max_technical`), Slider-Obergrenzen (`*_ui_max`), `kv_cache_dtype_allowed`, `worker_context_limit`, `client_id` (Profile-zu-Slot-Bindung)
+- NEU: `runtime_status TEXT` Werteliste-Erweiterung um Lifecycle-Werte (`OFF` / `LOADING` / `RUNNING` / `ERROR`). Heutiger Setup-Status-Wertebereich wird in der gleichen Spalte geführt; Migration definiert die kompatible Werteliste. Single-Writer ist S2 via `RuntimeLifecycleStore` (siehe §2.5).
+- NEU: `runtime_status_since TEXT` (nullable) — Timestamp der letzten Lifecycle-Transition
+- NEU: `kv_cache_budget_ui_value INTEGER` — UI-gewählter Wert
+- NEU: `kv_cache_budget_ui_min INTEGER` — UI-Slider-Untergrenze
+- NEU: `kv_cache_dtype_ui_value TEXT` — UI-gewählter Wert (gegen `kv_cache_dtype_allowed` validiert)
+- NEU: `max_context_ui_value INTEGER` — UI-gewählter Wert
+- NEU: `max_context_ui_min INTEGER` — UI-Slider-Untergrenze
+- NEU: `worker_context_ui_value INTEGER` — UI-gewählter Wert (gegen `worker_context_limit` als Cap validiert)
+- bestehend bleibt unverändert: `kv_cache_dtype_allowed` ist authoritative Allowed-Liste, gefüllt vom Assessment Center, UI rendert + validiert dagegen — DB ist Single-Source-of-Truth, NICHT der Spark Agent live
+
+**Owner-Trennung im Klartext:**
+
+| State | Owner-Domain | DB | Repository (Schreib-Surface) |
 |---|---|---|---|
-| Client-Trust (Read) | `governance.db.clients.read_auto_approve` | UI-User | sauber |
-| Client-Trust (Write) | `governance.db.clients.write_auto_approve` | UI-User | sauber |
-| Workspace-Boundary | `service.yaml workspace.root` (global) | UI-User über `/ops/workspace/set` | unsauber: in YAML, global |
-| **Pfad-Sensitivität** | `zones.yaml` + `clients.policy_role` | Code-Pflege | **retired in Phase 3** |
+| Trust-Flags (read/write/governance) | MK Governance | `governance.db.clients` | `ClientGovernanceStore` |
+| Workspace-Root pro Client | MK Governance | `governance.db.clients` | `ClientGovernanceStore` |
+| Profile-Definition (LLM-Parameter, Bounds, UI-Values) | EC Registry | `registry.db.runtime_instances` | `RuntimeInstanceStore` (bestehend, erweitert) |
+| Runtime-Lifecycle pro Profile | EC Registry | `registry.db.runtime_instances` | `RuntimeLifecycleStore` (NEU) |
 
-**Morgen (drei Achsen):**
+### 2.3 DTO-Schichten
 
-| Achse | Quelle | Wer ändert |
-|---|---|---|
-| Client-Trust (Read) | `governance.db.clients.read_auto_approve` | UI-User |
-| Client-Trust (Write) | `governance.db.clients.write_auto_approve` | UI-User |
-| Workspace-Boundary | `governance.db.clients.workspace_root` (per Client) | UI-User |
+Pro UI-konsumierendem Service ein `dtos/ui/`-Paket. Pydantic, contract-stable.
 
-### 2.2 Variable Parameter — vorläufige Map (UI-Audit verifiziert in Phase 1)
+- **S1 Access:** `GovernanceClientDTO`, `WorkspaceRootChangePreviewDTO`, `PendingRequestDTO`, `ActiveSessionDTO`
+- **S2 Router:** `RuntimeProfileDTO`, `ClientRuntimeStatusDTO` (komponiert aus per-Profile Lifecycle-Daten + read-only Trust-Anteilen — siehe Feldliste in AP-4 und Klartext in §2.5), `RuntimeStatusUiDTO` (Mediator für `/heavy/status`)
+- **M²:** ggf. `OpsBundleDTO` falls Phase-4.3.F-Befund das fordert
 
-| Parameter | Heute UI-stable in DB? | Wo heute? | Phase, die fixt |
-|---|---|---|---|
-| read_auto_approve | ✅ | `clients.read_auto_approve` | — |
-| write_auto_approve | ✅ | `clients.write_auto_approve` | — |
-| Workspace-Root pro Client | ❌ | global in `service.yaml` | Phase 2 + 3 |
-| KV-Cache Budget | ❌ | `runtime_instances.cli_flags` JSON | Phase 2 + 3 |
-| KV-Cache DType | ❌ | `runtime_instances.cli_flags` JSON | Phase 2 + 3 |
-| Max Context | ❌ | `runtime_instances.cli_flags` JSON | Phase 2 + 3 |
-| Worker Context | ❌ | nirgendwo UI-stable | Phase 2 + 3 |
-| Active Runtime Profile | ⚠️ teils | `clients.active_profile_id` (ohne Status) | Phase 2 + 3 |
-| Active Runtime Status | ❌ | nicht persistiert | Phase 2 + 3 |
-| (weitere?) | TBD | TBD | Phase 1 entscheidet |
+### 2.4 Endpoint-Surface
 
-**Hinweis:** Diese Liste stammt aus der Operator-Process-Review. Phase 1 verifiziert sie systematisch gegen die UI-Implementation.
+Alle neuen Write-Endpoints folgen zwei Querschnittsregeln:
+1. **Idempotent:** PUT/POST mit identischem Payload erzeugt keine Side-Effects (keine Sessions löschen, keine Status-Schreibung, keine Lifecycle-Reaktion).
+2. **Correlation-ID-fähig:** akzeptieren und propagieren `X-Correlation-Id`.
 
-### 2.3 Workflow heute — Read- und Write-Pfad
+**Neu in S1:**
+- `PUT /ops/clients/{slot_id}/workspace_root` (JSON-Body `{"workspace_root": "..."}`) — per-Client setzen
+- `POST /ops/clients/{slot_id}/workspace_root/preview` (JSON-Body `{"workspace_root": "..."}`) — Change-Preview, gleicher Field-Name. Begründung POST statt GET: Windows-Pfade in URL-Parametern sind schmerzhaft (Backslash + Doppelpunkt + Encoding); JSON-Body ist sauberer und derselbe Vertrag wie Set
 
-**Read-Pfad:**
-```
-Claude Desktop
-  └→ MCP-Call: read_text_file("workspace/Status.md")
-mcp_adapter.py (process per ACCESS_CLIENT_ID env)
-  └→ http_adapter.py (S1, Port 8100)
-       └→ http_endpoints_fileops.py: read_preview()
-            └→ AccessService.check_access(...)
-                 ├ Schritt 0:   Workspace-Boundary  [globaler service.yaml workspace.root]
-                 ├ Schritt 0.5: File-Existence
-                 ├ Schritt 1:   Client-Lookup       [MKStore]
-                 ├ Schritt 2:   Read-Gate
-                 │     └ client.read_auto_approve
-                 │           True   → durchfallen
-                 │           False + external → SessionStore + SessionManager
-                 │           False + internal → denied
-                 ├ Schritt 3:   PolicyEngine.evaluate  ← RETIRED (Sub 3.5)
-                 └ Schritt 5:   Read allowed → AccessDecision(allow)
-```
+**Geändert in S1:**
+- `GET /ops/clients` — typisiert via `GovernanceClientDTO`
+- `check_access` Step 0: prüft gegen `client.workspace_root`
 
-**Write-Pfad:**
-```
-... gleicher Anfang ...
-  ├ Schritt 3: PolicyEngine.evaluate                ← RETIRED (Sub 3.5)
-  └ Schritt 4: Write-Gate
-        └ client.write_auto_approve
-               True   → AccessDecision(allow)
-               False  → AccessDecision(pending_confirmation)
-                         └→ ConfirmationHub
-                              └→ UI Pending-Panel
-                                   └→ /ops/pending/approve
-                                        └→ WriteExecutor
-                                             └→ Filesystem
-```
+**Retired in S1:**
+- `POST /ops/workspace/set` — globaler Endpoint fällt weg (AP-11d)
 
-### 2.4 Authentication-Layer heute (3-Schicht)
+**Neu in S2:**
+- `GET /router/api/clients/{slot_id}/status` — typisiert via `ClientRuntimeStatusDTO`
+- `PUT /router/api/profiles/{profile_id}` — UI-Value-Updates für KV-Cache (Value+Min), Max-Context (Value+Min), DType (Value), Worker-Context (Value)
+- `GET /router/api/profiles` — typisiert via `RuntimeProfileDTO`
 
-| Layer | Was prüft er | Wo |
-|---|---|---|
-| **Layer 1: Header-Identität** | `X-Access-Client-Id` Header valid | `http_common.py` |
-| **Layer 2: IP-Binding** | `service.yaml http.ip_client_binding[client_ip]` enthält `client_id` | `http_common.py` |
-| **Layer 3: Governance-Auth** | `MKStore.governance_authorized` (nur `/ops/*`) | `http_common.py` |
+**Geändert in S2:**
+- `GET /router/api/heavy/status` — Mediator-DTO statt Pydantic-internal-Leakage
 
-**Bewertung:** Für Single-User-Local ausreichend. Layer 2 lebt in YAML — Drift-anfällig, sollte langfristig in DB. **Nicht** Scope von BL-051.
+### 2.5 Workflow-Regeln
 
-### 2.5 Beteiligte Module (Workflow-Map)
+- **Workspace-Root-Wechsel:** invalidiert nur Sessions des betroffenen Clients (heute global).
+- **Change-Preview:** liefert betroffene Session-IDs vor Commit (heute pauschaler Warntext).
+- **MCP-Config-Authority:** DB ist autoritativ. `claude_desktop_config.json` ist Bootstrap-Hint, keine Truth.
+- **Ops-Authz Single-Source:** nur `MKStore.governance_authorized`. YAML-Mirror entfällt.
+- **DType Allowed-Liste Authority:** `runtime_instances.kv_cache_dtype_allowed` (befüllt vom Assessment Center) ist autoritativ. UI rendert daraus, Spark Agent liefert keine konkurrierende Liste.
+- **Active-Runtime-Lifecycle-Writer:** S2 Single-Writer via Repository-Methode `runtime_lifecycle_store.update_runtime_lifecycle(runtime_profile_id, status, since)`. Schreibt auf `runtime_instances` (EC Registry), nicht auf `clients`.
+- **Repository-Surface-Disziplin (mechanisch):** Statt eines fetten `MKStore` mit allen Schreib-Methoden werden **zwei separate Repository-Klassen in zwei verschiedenen DBs** angelegt:
+  - `ClientGovernanceStore` (in `Gepetto/MK/governance/`) — verantwortlich für Trust-Flags und Workspace-Root in `governance.db.clients`. Konsumiert von S1.
+  - `RuntimeLifecycleStore` (in `Gepetto/EC/registry/`) — verantwortlich für Lifecycle-Spalten (`runtime_status`, `runtime_status_since`) in `registry.db.runtime_instances`. Konsumiert von S2.
+  S1 importiert ausschließlich `ClientGovernanceStore` aus dem MK-Layer. S2 importiert ausschließlich `RuntimeLifecycleStore` aus der EC-Registry. Ein S2-Schreibversuch auf Trust-Flags scheitert nicht durch Konvention, sondern weil die entsprechende Klasse in der von S2 importierten Modul-Surface nicht existiert. Plus statischer Import-Guard-Test (siehe AP-1, AP-2, AP-7).
+- **Single-Active-Invariante (UI-state-machine):** „Ein Profil pro Client gleichzeitig aktiv“ ist heute eine UI-Disziplin: der Start-Button für Profile eines Clients ist deaktiviert, solange ein anderes Profil dieses Clients `RUNNING` ist. Backend (S2) kennt **kein** Enforcement dieser Invariante — es schreibt jeden Lifecycle-Wert, den die UI anfordert. Begründung: zukunftsfähig für Multi-LLM-pro-Device (sehr leistungsstarke Hardware kann mehrere Modelle parallel laden); Lockerung später per UI-Anpassung ohne Schema-Migration. **Klartext (ChatGPT-Pass-3):** Non-UI-Caller (curl, Tests, alter Endpoint, automatischer Runner) können mehrere Profile parallel starten — das ist akzeptiert. Operative Sicherheit (genug VRAM/RAM) wird zur Runtime-Capacity-Check delegiert: wenn die Hardware das nicht kann, schlägt der zweite Container-Start sauber fehl, und S2 setzt `runtime_status='ERROR'`. Kein 409-Soft-Guard im Backend.
+- **DTO-Komposition (ChatGPT-Pass-3):** `ClientRuntimeStatusDTO` darf read-only Client-Metadaten enthalten, die die UI für Anzeige/Gating braucht (`client_id`, `display_name`). Es darf **keine** Governance-Decisions evaluieren (kein `can_start_runtime`, kein `worker_authorized`). Authorization-Decisions bleiben auf S1/M²/MK-eigenen Pfaden. Konkrete Feldliste in AP-4.
+- **Stale-State-Cleanup beim Start:** S2 prüft beim Bootstrap alle `runtime_instances.runtime_status`-Werte. Inkonsistente Reste mit `LOADING`/`RUNNING` ohne lebenden Container nach Crash werden auf `OFF` gesetzt. Audit-Event-Spec folgt mit Epoptis-Konzept (`NEEDS-EPOPTIS-CONTRACT`).
+- **Idempotenz-Garantie:** alle neuen Write-Endpoints idempotent (siehe §2.4 Querschnittsregel 1).
 
-| Modul | Datei(en) | Rolle |
-|---|---|---|
-| MCP-Layer | `EC/file_service/adapters/mcp_adapter.py` | Claude/ChatGPT-Eingang |
-| HTTP-Adapter | `adapters/http_adapter.py`, `http_endpoints_fileops.py`, `http_common.py`, `http_endpoints_ops_clients.py` | Request-Dispatch, Status-Mapping, ops-Endpoints |
-| Core | `EC/file_service/access_service.py` | `check_access` Orchestrator |
-| MK Identity | `MK/governance/store.py`, `models.py`, `migrations/`, `seeds/001_all_slots.sql` | clients-Tabelle |
-| **MK Policy** | `M2/policy/policy_engine.py` + Tests | **RETIRED Sub 3.5** |
-| **MK Config** | `MK/policies/zones.yaml` | **RETIRED Sub 3.5** |
-| Sessions | `M2/identity/session_manager.py`, Stores | Read-Session-Workflow |
-| Confirmation | `M2/flow/confirmation_hub.py` | Write-Pending-Workflow |
-| Execution | `EC/file_service/write_executor.py` | Echte Filesystem-Aktion |
-| Audit | `M2/audit_logger.py` | Logging |
-| UI Governance | `EC/ui/js/panels/governance-panel.js` | Client-Flags + neu: Workspace-Root pro Client |
-| UI Pending | `EC/ui/js/panels/pending-panel.js` | Approve-Workflow für Writes |
-| UI Sessions | `EC/ui/js/panels/sessions-panel.js` | Active-Sessions für Reads |
-| UI Runtime-Launch | `EC/ui/js/panels/runtime-launch-panel.js` | KV-Cache, DType, Max-Context, Worker-Context |
-| UI Workspace | (Workspace-Editor — Phase 1 lokalisiert exakt) | Root setzen |
-| Router (S2) | `EC/router/*` | Runtime-Lifecycle, Status-Writer, Profile-Update-Endpoints |
+### 2.6 Phasen-Schnitt (Implementation Order)
+
+Drei Phasen. Reihenfolge: erst nicht-disruptiv, dann disruptiv, dann Wiederherstellung. **Kein Übergangscode** — wo zwei Pfade kurz parallel existieren würden, ist Downtime akzeptiert.
+
+- **Phase 1 — Schema additiv (AP-1, AP-2):** Migrations und Dataclasses, NULL-tolerant, keine Konsumenten. Produktivsystem unbeeinflusst.
+- **Phase 2 — Umbau (AP-3 bis AP-11d):** DTO-Scaffold zuerst, dann Authz-Cleanup, dann Backend, dann UI, dann Retire (in vier Sub-APs gesplittet). System ist während AP-3 bis AP-11d teilweise nicht-funktional. Working-State-Tags `bl051-pre-AP-N` zwischen jedem AP als Rollback-Punkte.
+- **Phase 3 — Wiederherstellung (AP-12 bis AP-14):** Process-Doc v2.0, Live-Smoke, Closure.
+
+### 2.7 Konzeptionelle Schwächen (R2)
+
+Strukturelle Schwächen der geplanten Endlösung — nicht Implementations-Risiken (siehe §6). Triangle hat zu mehreren Schwächen Stellung genommen; Resolutions sind eingearbeitet.
+
+**S1 — Drei-Achsen-Modell ist YAGNI-getrieben, ohne Beweis dass YAGNI hält.**
+Wir entfernen Pfad-Sensitivität, weil heute kein Use Case existiert. Falls in 12-24 Monaten ein Compliance-Anforderung auftaucht, muss die Achse wieder eingeführt werden.
+**Mitigation:** Wiedereinführung wäre billig (additive Spalte `clients.path_role`, neue Tabelle `path_roles`, Predicate-Hook in `check_access` zwischen Step 0 und Step 1). Akzeptiert.
+
+**S2 — S2 als Single-Writer für `active_runtime_status` ist ein Verfügbarkeits-Kopplungspunkt.**
+Wenn S2 ausfällt, schreibt niemand mehr.
+**Mitigation:** S2 ist ohnehin der Owner des Runtime-Lifecycles — sein Ausfall stoppt sowieso jede produktive Runtime-Operation. Single-Writer-Design macht keine neue kritische Abhängigkeit. Akzeptiert. Plus Stale-State-Cleanup beim Start (§2.5) deckt Crash-Recovery.
+
+**S3 — Per-Client-Workspace-Root multipliziert die Konfigurationsfläche.**
+Heute: 1 globaler Wert. Nach BL-051: bis zu 7 Werte (für 7 Slots). Operator-Fehler-Wahrscheinlichkeit steigt theoretisch.
+**Mitigation:** AP-1 Migration `003` pre-füllt alle besetzten Slots mit dem aktuellen globalen Wert. AP-1 dokumentiert dabei eine **Security-Delta-Matrix** (siehe §3 IST-Differenz und AP-1), die zeigt, welche Schreibrechte sich pro Client ändern. UI-Change-Preview-Modal vor Commit. Operator hat volle Bewegungsfreiheit über Workspace-Roots — bewusste Entscheidung gegen technische Maximalleitplanken (kein „Safety Ceiling"), weil das Operator-Flexibilität für legitime Multi-Drive-Szenarien einschränken würde.
+
+**Operator Responsibility Note (ChatGPT-Pass-3):** Ein governance-authorized Operator kann jeden Filesystem-Root zuweisen, der vom Prozess erreichbar ist (`C:\`, `/`, Netzlaufwerke, Benutzerprofile). Das ist beabsichtigt. Die Sicherheits-Boundary ist der zugewiesene per-Client-Root selbst, nicht eine globale Obergrenze. Verantwortung liegt beim Operator. Falls in Zukunft Multi-User-/Compliance-Kontext relevant wird, kommt ein eigenes Multi-User-Konzept mit kompletter Schwachstellen-Analyse — nicht punktuelle Vorausschau.
+
+**S4 — Pending-Storage in JSONL bleibt unangetastet, obwohl IST §3.3 zeigt dass Sessions in SQLite, Pending-Writes in JSONL leben.**
+**Triangle-Resolution (3:0 KONVERGENT):** OUT — separates Backlog-Item nach BL-051-Closure. Inkonsistenz ist real, aber orthogonal zum Governance/UI-Rebuild. Catch-Up-Liste enthält das Item.
+
+**S5 — MCP-Config G6 als kulturelle Verbindlichkeit.**
+**Mitigation:** S1 Step 0 erzwingt DB-Wahrheit; MCP-Config-Drift wird vom System ignoriert. Akzeptiert.
+
+**S6 — DTO-Layer-Disziplin ist Konvention, kein Type-Check.**
+**Triangle-Resolution (Mehrheit Catch-Up):** OUT — separates Backlog-Item nach BL-051-Closure. Pre-commit-Hook erfordert team-weite Pre-commit-Adoption (eigenes Setup-Thema). Catch-Up-Liste enthält das Item.
 
 ---
 
-## 3. Design — Drei-Achsen-Modell
+## 3. IST-Differenz
 
-### 3.1 Mental Model
+**Faktenbasis:** `workspace/BL-051_IST_Analysis.md` v1.1. Vollständige Drei-Quellen-Inventur (UI-Layer §2, DB-Schema §3 mit Live-Verifikation §3.6, Legacy Files §4) plus Cross-Reference §5 plus IST→AP-Zuordnung §8.
 
-| Achse | Bedeutung | Quelle |
-|---|---|---|
-| **Client-Trust (Read)** | „Diesem Client vertraue ich, dass er ohne Einzelbestätigung lesen darf" | `clients.read_auto_approve` |
-| **Client-Trust (Write)** | „Diesem Client vertraue ich, dass er ohne Einzelbestätigung schreiben darf" | `clients.write_auto_approve` |
-| **Workspace-Boundary** | „Wo darf dieser Client überhaupt zugreifen" | `clients.workspace_root` |
+**Vollständigkeits-Check (mitlaufend):** Die Zuordnung jedes IST-Befundes zu einem Arbeitspaket lebt in `BL-051_IST_Analysis.md` §8. Wird mit v0.6 aktualisiert (Lifecycle-Owner-Wechsel: `clients.active_runtime_*` → `runtime_instances.runtime_status*`; Repository umbenannt `ClientRuntimeStateStore` → `RuntimeLifecycleStore` und in EC Registry verschoben).
 
-Pfad-Sensitivität als eigene Achse existiert nicht mehr. Ein Pfad ist entweder im erlaubten Workspace eines Clients (alles erlaubt nach Trust-Flags) oder nicht (alles deny).
+**Plan-vs-IST-Differenz (Konflikt-Liste):**
 
-### 3.2 Daten-Modell (Ziel)
-
-**MK Governance DB (`governance.db`):**
-
-```sql
--- Phase 2 additive Migrationen (003_add_workspace_root.sql, 004_add_runtime_state_columns.sql)
-ALTER TABLE clients ADD COLUMN workspace_root TEXT;
-ALTER TABLE clients ADD COLUMN active_runtime_profile_id TEXT;
-ALTER TABLE clients ADD COLUMN active_runtime_status TEXT;
-ALTER TABLE clients ADD COLUMN active_runtime_since TEXT;
-
--- Phase 3 Sub 3.5 destruktive Migration (005_drop_policy_role.sql)
-ALTER TABLE clients DROP COLUMN policy_role;
-```
-
-**EC Registry DB (`registry.db`):**
-
-```sql
--- Phase 2 additive Migration (007_runtime_ui_values.sql)
-ALTER TABLE runtime_instances ADD COLUMN kv_cache_budget_ui_value INTEGER;
-ALTER TABLE runtime_instances ADD COLUMN kv_cache_dtype_ui_value TEXT;
-ALTER TABLE runtime_instances ADD COLUMN max_context_ui_value INTEGER;
-ALTER TABLE runtime_instances ADD COLUMN worker_context_ui_value INTEGER;  -- NULL für non-Worker
-```
-
-**Migration-Reihenfolge bewusst:** Phase 2 nur additiv (NULL-tolerant, keine Wirkung auf existierenden Code). Destruktive Migration `DROP COLUMN policy_role` erst in Sub 3.5, wenn keine Caller mehr existieren.
-
-### 3.3 DTO-Layer (DTO-First-Prinzip — Sub 3.1)
-
-Jeder UI-konsumierende Service hat einen typisierten DTO-Layer in `dtos/ui/`. Pydantic-basiert, versioniert, contract-stable.
-
-**S1 Access — `EC/file_service/dtos/ui/`:**
-- `GovernanceClientDTO` — `client_id`, `display_name`, `client_type`, `is_bound`, `read_auto_approve`, `write_auto_approve`, `workspace_root`
-- `WorkspaceRootChangePreviewDTO` — `current_root`, `proposed_root`, `would_invalidate_active_session: bool`, `affected_session_ids: List[str]`
-- `PendingRequestDTO` — bestehende Felder, jetzt typisiert
-- `ActiveSessionDTO` — bestehende Felder, jetzt typisiert
-
-**S2 Router — `EC/router/dtos/ui/`:**
-- `RuntimeProfileDTO` — `profile_id`, `runtime_type`, `model_name`, `kv_cache_budget_ui_value`, `kv_cache_dtype_ui_value`, `kv_cache_dtype_allowed: List[str]`, `max_context_ui_value`, `worker_context_ui_value` (Optional), `is_worker_capable: bool`
-- `ClientRuntimeStatusDTO` — `client_id`, `active_profile_id`, `active_runtime_status`, `active_runtime_since`
-
-**M² — `M2/dtos/ui/`:**
-- `OpsBundleDTO` — falls M² UI-konsumierende Bundles ausliefert (Phase-4.3-F-Befund klärt)
-
-### 3.4 Endpoints (Ziel-Surface)
-
-**S1 Access:**
-| Endpoint | Methode | Sub | Zweck |
+| Differenz | IST-Sektion | Plan-Antwort | AP |
 |---|---|---|---|
-| `/ops/clients` | GET | 3.3 | Liste mit `display_name`, `client_type`, `is_bound`, `workspace_root`, Trust-Flags |
-| `/ops/clients/{slot_id}/settings` | PUT | (heute) | Trust-Flags setzen — bestehender Endpoint, nur DTO-Anpassung |
-| `/ops/clients/{slot_id}/workspace_root` | PUT | 3.3 | Workspace-Root pro Client setzen, mit Session-Invalidation |
-| `/ops/clients/{slot_id}/workspace_root/preview` | GET | 3.3 | Change-Preview (welche Sessions betroffen) |
-| ~~`/ops/workspace/set`~~ | — | 3.5 | retired (globaler Root entfällt) |
-| `/ops/pending/*` | (heute) | 3.2 | Authz-Cleanup, sonst unverändert |
-| `/ops/sessions/*` | (heute) | 3.2 | Authz-Cleanup, sonst unverändert |
-
-**S2 Router:**
-| Endpoint | Methode | Sub | Zweck |
-|---|---|---|---|
-| `/router/api/clients/{slot_id}/status` | GET | 3.3 | Per-Client Runtime-Status (OD-1 Resolution) |
-| `/router/api/profiles/{profile_id}` | PUT | 3.3 | KV-Cache, DType, Max-Context, Worker-Context Update |
-| `/router/api/profiles` | GET | 3.3 | Liste typisiert via `RuntimeProfileDTO` |
-
-### 3.5 Workflow-Regeln
-
-| Regel | Wo implementiert |
-|---|---|
-| Workspace-Root-Wechsel invalidiert Sessions des betroffenen Clients | S1 `apply_workspace_root_change_for_client(slot_id, new_root)` (Sub 3.3) |
-| Change-Preview liefert `would_invalidate_active_session` und Liste | S1 `preview_workspace_root_change_for_client(slot_id, proposed_root)` (Sub 3.3) |
-| MCP-Config ist Bootstrap-only, S1 ist DB-authoritativ für Workspace-Boundary | `check_access` Schritt 0 prüft gegen `client.workspace_root`, nicht gegen globalen Root (Option a aus G6, Sub 3.3) |
-| Single-Source-of-Truth für ops-Authz: nur `MKStore.governance_authorized` | `extract_and_validate_ops_client` (heute) — `approve_client_ids`/`visible_client_ids` raus (Sub 3.2) |
+| Workspace-Root global (YAML+ENV+MCP-Drift) | §3.5 A, §5.2 K1 | per-Client DB-Spalte; DB authoritativ (kein Safety Ceiling — Operator-Entscheidung 2026-05-01) | AP-1, AP-6, AP-11d |
+| Ops-Authz Doppel-Layer (DB + YAML) | §5.2 K2, K3 | YAML-Mirror retired | AP-5 |
+| `policy_role` + PolicyEngine + zones.yaml | §5.5 | komplette Achse retired in vier Sub-APs | AP-11a, 11b, 11c |
+| `clients.active_runtime_status/since/profile_id` fehlen | §3.5 A | Lifecycle-Spalten in `runtime_instances` (`runtime_status` Werteliste-Erweiterung + `runtime_status_since`); S2 Single-Writer via `RuntimeLifecycleStore` — nicht in `clients` (Operator-Korrektur 2026-05-01: Lifecycle ist je-Profil, zukunftsfähig für Multi-LLM-pro-Device) | AP-2, AP-7 |
+| `clients.active_profile_id` 7/7 NULL, semantisch unklar | §3.6.1 | bleibt unangetastet (Operator-Binding-Spalte, andere Bedeutung als Lifecycle); Klärung in BL-05W Catch-Up | — |
+| KV-Cache/DType/Max-Context/Worker-Context UI-volatil | §2.A, §5.1 P-3..P-6 | DB-persistent per Profile mit Value+Min, Bounds bestehend | AP-2, AP-7, AP-8 |
+| `runtime_instances.fc_parser` 22/22 NULL, kein produktiver Reader | §3.6.2, §3.5 C | OUT — Catch-Up. (Verifiziert: kein Reader in S5/M²/UI; `worker_capable` Bool ist der echte Worker-Marker) | — |
+| Sechs orphane Ollama-Rows in `runtime_instances` | §3.6.3, §3.5 C | DELETE in AP-11c — Ollama läuft live über Agent-Liste, DB-Rows nie konsumiert | AP-11c |
+| `getClientType()` UI-Map liefert `'unknown'` für DB-Slots (G1) | §2.1.B | UI konsumiert `display_name` aus DTO | AP-10 |
+| Alle 7 Slots ungefiltert gerendert (G2) | §2.1.B | UI filtert via `is_bound` (derived: `display_name IS NOT NULL`) | AP-10 |
+| Workspace-Root-Wechsel invalidiert ALLE Sessions (G5) | §2.5 | per-Client invalidation | AP-6 |
+| MCP `claude_desktop_config.json` als parallele Quelle (G6) | §4.4, §5.2 K1 | dokumentiert als Bootstrap-Hint; DB erzwingt Wahrheit | AP-6 |
+| Drei Storages für Sessions/Pending (zwei SQLite + JSONL) | §3.3 | unverändert; OUT für JSONL-Migration → Catch-Up-Backlog | — |
+| Schreibrechte-Delta bei Workspace-Root-Pre-fill (Triangle Blocker 2) | (NEW Triangle-Befund) | Security-Delta-Matrix als AP-1-Output | AP-1 |
+| Endpoint-Idempotenz nicht systematisch | (NEW Triangle-Befund) | Querschnittsregel in §2.4 + AP-Verification | AP-6, AP-7 |
+| Correlation-ID-Propagation in neuen Endpoints | (NEW Triangle-Befund) | Querschnittsregel in §2.4 | AP-6, AP-7 |
+| Stale `runtime_instances.runtime_status` nach S2-Crash | (NEW Triangle-Befund Gemini) | S2-Bootstrap-Cleanup auf EC Registry (§2.5) | AP-7 |
 
 ---
 
-## 4. Phasen — Implementation Order
+## 4. Arbeitspakete
 
-### Phasen-Übersicht
+### AP-0 — Feature Branch
 
-| # | Phase | Wirkung Produktivsystem | Größe |
-|---|---|---|---|
-| **1** | **UI-Audit** | keine — reine Analyse, Dokument-Output | S |
-| **2** | **Schema-Migrations + Dataclass-Erweiterung** | keine — additive Migrations, Optional-Felder | S |
-| **3** | **Umbau (Downtime)** | System wird teilweise nicht-funktional während Sub-Schritte | XL |
-| **4** | **Smoke + Charter v0.9.0 + Merge** | System ist wieder funktional | S |
+**Action:** Open `feature/bl-051-governance-workspace-runtime` from `master` HEAD.
 
-**Risiko-Achse:** Produktivsystem-Auswirkung. Phase 1 + 2 + 4 sind null-disruptive. Phase 3 ist explizit Downtime mit interner Sub-Struktur.
+**Verification:** `git status` → clean, on new branch.
 
 ---
 
-### Phase 1 — UI-Audit
+### AP-1 — Phase 1: MK Governance Schema additiv + Security-Delta
 
-**Ziel:** Systematischer Durchgang aller UI-Panels, jede variable Parameter-Stelle identifiziert, dokumentiert, gegen die Pre-Scope-Liste verifiziert. Ergebnis: vollständige variable-Parameter-Map und Workflow-Map (kein Schätzen mehr).
+**Decision points implemented in this AP:** Q9 (Bootstrap pre-fill für besetzte Slots), Triangle Blocker 2 (Security-Delta-Matrix), Repository-Surface-Disziplin Teil 1 (`ClientGovernanceStore` Setup).
 
-**Methode:**
-- Durchgang aller `Gepetto/EC/ui/js/panels/*.js` Files
-- Pro Panel: alle UI-Elemente identifizieren, die Werte zum Backend schicken können (Slider, Dropdowns, Eingabefelder, Toggles, Buttons mit Payload)
-- Pro Element: aktueller Backend-Endpoint, aktueller Datenfluss, aktueller Speicherort
-- Cross-Reference gegen `runtime-launch-panel.js`, `governance-panel.js`, `pending-panel.js`, `sessions-panel.js`, `chat-panel.js` (oder Äquivalente)
-- Workspace-Editor lokalisieren (heute unklar in welchem Panel)
-- Output: `workspace/BL-051_UI_Audit.md` mit vollständiger Parameter-Map
+**Scope-Korrektur 2026-05-01 (Operator-Plausibilitäts-Lauf):** Lifecycle-Spalten (`active_runtime_*`) wandern aus diesem AP heraus nach AP-2 (in `runtime_instances`). AP-1 fokussiert auf Workspace-Boundary + Trust-Repository-Surface in MK. Kein Lifecycle-State in `governance.db.clients`.
 
-**Affected Files (READ-only):**
-- alle `Gepetto/EC/ui/js/panels/*.js`
-- ggf. UI-CSS und HTML-Templates für Kontext
+**What changes:**
 
-**Affected Files (NEW):**
-- `workspace/BL-051_UI_Audit.md`
+- New migration `Gepetto/MK/governance/migrations/003_bl051_add_workspace_root.sql`:
+  - Adds `workspace_root TEXT NULL` to `clients`
+  - Pre-fills besetzte Slots (4) mit dem aktuellen globalen `service.yaml.workspace.root`-Wert (Bootstrap-Default)
+  - Reservierte Slots (3) bleiben NULL
+- Edit `Gepetto/MK/governance/models.py`:
+  - `Client` dataclass gains `workspace_root: Optional[str]`
+- Edit `Gepetto/MK/governance/store.py`:
+  - SELECT lists, mappers updated für `workspace_root`
+  - **Repository-Surface-Disziplin (mechanisch) Teil 1:** Schreib-Operationen für Trust- und Boundary-State leben in neuer Klasse `ClientGovernanceStore` (in `Gepetto/MK/governance/governance_store.py` oder als Sub-Modul). Methoden: `update_client_workspace_root(client_id, root)`, `update_client_trust_flags(...)`, etc. **Keine** Lifecycle-Methoden — die leben in `RuntimeLifecycleStore` (AP-2). Bestehender `MKStore` bleibt als Read-Aggregat.
+- Hinweis Catch-Up: bestehende Spalte `active_profile_id` (heute 7/7 NULL, Operator-Binding via CLI) bleibt unverändert. Sie hat eine andere Bedeutung als die neuen Lifecycle-Spalten in `runtime_instances` und wird in BL-051 nicht angetastet. Klärung in eigenem Catch-Up-BL (BL-05W).
+- New tests in `Gepetto/MK/governance/tests/`:
+  - Migration idempotent
+  - **Import-Guard-Test (Teil 1):** prüft, dass `Gepetto/EC/router/**` keinen Import von `ClientGovernanceStore` enthält (statisches AST/Grep auf Import-Statements). Verstoss = Test rot. Der entsprechende Guard für `RuntimeLifecycleStore` lebt in AP-2.
+  - **Methoden-Kapselung-Test (Teil 1):** `ClientGovernanceStore` exposiert keine Lifecycle-Methode (Reflexion).
+- Schema-Drift-Check (DeepSeek R7): vor Migration `PRAGMA table_info(clients)` dump, Abgleich mit erwartetem Schema. Bei Diskrepanz Migration verweigert.
 
-**Verification:** Phase 1 ist abgeschlossen, wenn jedes UI-Element einer der drei Achsen (Client-Trust/Workspace/Runtime-Parameter) zugeordnet ist und kein UI-Element ohne identifizierten Backend-Pfad steht.
+**Cleanup mit erledigt:** keine — additive AP, kein Cleanup-Anlass.
 
-**Wirkung Produktivsystem:** keine.
+**AP-1 Output: Security-Delta-Matrix.**
 
-**Schätzung:** 1-2 Sessions.
+Vor Commit dokumentiert AP-1 in einem Commit-Begleit-Dokument oder Migration-Kommentar:
 
----
+| Client | Vorher Reads erlaubt | Vorher Writes erlaubt | Nachher Root | Nachher auto-approvals | Delta |
+|---|---|---|---|---|---|
+| internal_0 | global root | global root | (pre-fill) | unchanged | none |
+| internal_2 | global root | global root | (pre-fill) | unchanged | none |
+| external_1 | global root | global root | (pre-fill) | read=1, write=1, allow_full_file=1 | none |
+| ... weitere besetzte Slots | | | | | |
 
-### Phase 2 — Schema-Migrations + Dataclass-Erweiterung
-
-**Ziel:** Alle in Phase 1 identifizierten DB-Felder einziehen. Ausschließlich additiv: neue Spalten, NULL-tolerant, keine Wirkung auf existierenden Code-Pfad.
-
-**Affected Files (NEW):**
-- `Gepetto/MK/governance/migrations/003_add_workspace_root.sql`
-- `Gepetto/MK/governance/migrations/004_add_runtime_state_columns.sql`
-- `Gepetto/EC/registry/migrations/007_runtime_ui_values.sql`
-
-**Affected Files (EDIT):**
-- `Gepetto/MK/governance/models.py` — `Client`-Dataclass um neue Felder als `Optional[...]`
-- `Gepetto/MK/governance/store.py` — SELECT-Liste um neue Felder erweitern
-- `Gepetto/EC/registry/models.py` — `RuntimeInstance`-Dataclass um neue Felder als `Optional[...]`
-- `Gepetto/EC/registry/store.py` — SELECT-Liste um neue Felder erweitern
-
-**Critical Constraint:**
-- Alle neuen Felder MÜSSEN `Optional` sein in den Dataclasses
-- Keine Default-Werte in Migrations, die existierende Datensätze verändern
-- Keine Renames, keine Drops
-- Bootstrap-Check muss nach Migration grün sein
+Falls ein Delta `write erweitert` zeigt, AP-1 stoppt und Operator entscheidet: pre-fill enger setzen oder akzeptieren.
 
 **Verification:**
-- Migrations idempotent (zweifaches Ausführen identisches Resultat)
-- Bootstrap-Check grün
-- Pytest unverändert grün (1040 Tests Baseline)
-- Bestehender check_access-Workflow läuft unverändert
-- PolicyEngine + zones.yaml + policy_role weiter funktional
+```powershell
+cd D:\Lab
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests -v
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.bootstrap --check
+# Schema-Drift-Check
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.cli inspect-schema
+```
 
-**Wirkung Produktivsystem:** keine. Neue Felder existieren in DB und Dataclasses, werden aber von keinem Konsumenten gelesen.
+**Commit:** `feat(governance): BL-051 AP-1 — add per-client workspace_root + ClientGovernanceStore + Security-Delta-Matrix`
 
-**Schätzung:** 1-2 Sessions.
-
----
-
-### Phase 3 — Umbau (Downtime)
-
-**Ziel:** Eigentliche Bauarbeit. System ist während dieser Phase teilweise oder vollständig nicht-funktional. Live-Smokes können erst am Ende wieder erwartet werden.
-
-**Phase 3 ist intern strukturiert in fünf Sub-Schritte mit klarer Abhängigkeitskette. Jeder Sub-Schritt ist ein eigener Commit oder eine kurze Commit-Sequenz auf dem Feature-Branch.**
-
-#### Sub 3.1 — DTO Scaffold
-
-**Ziel:** UI-stable DTO-Layer an jedem UI-konsumierenden Service-Boundary etablieren, **bevor** neue Endpoints implementiert werden. Contract-first.
-
-**Affected Files (NEW):**
-- `Gepetto/EC/file_service/dtos/__init__.py`
-- `Gepetto/EC/file_service/dtos/ui/__init__.py`
-- `Gepetto/EC/file_service/dtos/ui/governance.py` — `GovernanceClientDTO`, `WorkspaceRootChangePreviewDTO`
-- `Gepetto/EC/file_service/dtos/ui/sessions.py` — `PendingRequestDTO`, `ActiveSessionDTO`
-- `Gepetto/EC/router/dtos/__init__.py`
-- `Gepetto/EC/router/dtos/ui/__init__.py`
-- `Gepetto/EC/router/dtos/ui/runtime.py` — `RuntimeProfileDTO`, `ClientRuntimeStatusDTO`
-- `Gepetto/M2/dtos/__init__.py` (falls `OpsBundleDTO` gebraucht)
-- `Gepetto/M2/dtos/ui/__init__.py`
-
-**Affected Files (EDIT):**
-- bestehende ops-Endpoints: Response-Konstruktion via DTO statt Dict-Bau (Anpassung in Sub 3.3)
-
-**Verification:** Pytest grün. DTOs haben Tests gegen Contract.
-
-**Abhängigkeit nach:** Phase 2 (DB-Felder existieren, Dataclass-Felder existieren).
-
-#### Sub 3.2 — Authz-Cleanup (BL-049-Inhalt)
-
-**Ziel:** Parallele Authz-Layer entfernen. `MKStore.governance_authorized` wird Single-Source.
-
-**Affected Files (EDIT):**
-- `Gepetto/EC/file_service/adapters/http_common.py` — `check_ops_visibility` Helper entfernen
-- `Gepetto/M2/flow/http_endpoints_ops_pending.py` — Visibility-Filter aus List-Endpoint, Visibility-Check aus approve/reject
-- `Gepetto/M2/boundary/http_endpoints_ops_workspace.py` — `approve_client_ids`-Check aus `/ops/workspace/set` (Endpoint wird in Sub 3.5 retired)
-- `Gepetto/M2/identity/http_endpoints_ops_sessions.py` — `approve_client_ids`-Check aus 3 Sites
-- `Gepetto/EC/file_service/config/service.yaml.example` — `visible_client_ids`/`approve_client_ids` Blöcke raus
-- `Gepetto/EC/file_service/config/service.yaml.template` — same
-- `Gepetto/EC/file_service/tests/test_ops_authz.py` — 4 Tests rewritten als `governance_authorized`-Tests
-- `Gepetto/EC/file_service/tests/test_http_adapter.py` — Fixtures + Asserts cleanup
-
-**Verification:** Pytest grün, ggf. mit reduzierter Test-Anzahl (ehemals visibility-spezifische Tests entfernt).
-
-**Abhängigkeit nach:** Sub 3.1 (DTOs vorhanden).
-
-**Begründung Reihenfolge:** Authz-Cleanup ist mechanisch und berührt dieselben Files, die in Sub 3.3 erweitert werden. Wenn Authz-Cleanup zuerst kommt, sind die Files bei Sub 3.3 schon clean.
-
-#### Sub 3.3 — Backend-Workflows + Endpoints + per-Client-Boundary
-
-**Ziel:** Hauptarbeit Backend. Alle in §3.4 spezifizierten Endpoints implementieren, Backend-Writer für `active_runtime_status` etablieren, Workspace-Root-Per-Client-Logik in `check_access` Schritt 0.
-
-**Affected Files (EDIT):**
-- `Gepetto/EC/file_service/access_service.py`
-  - Schritt 0: prüft gegen `client.workspace_root` statt globalen Root (G6 Option a)
-  - Neue Methoden `apply_workspace_root_change_for_client(slot_id, new_root)`, `preview_workspace_root_change_for_client(slot_id, proposed_root)`
-- `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py`
-  - Neue Endpoints `/ops/clients/{slot_id}/workspace_root`, `/ops/clients/{slot_id}/workspace_root/preview`
-  - DTO-Konsumption für `GET /ops/clients`
-- `Gepetto/EC/router/service.py` (oder relevante Endpoint-Datei)
-  - Neue Endpoints `/router/api/clients/{slot_id}/status`, `/router/api/profiles/{profile_id}`, `/router/api/profiles`
-- `Gepetto/EC/router/runtime_lifecycle.py` (oder Äquivalent)
-  - Schreibt `clients.active_runtime_status` auf Lifecycle-Transitionen (S2 als Single-Writer per OD-6)
-
-**Affected Files (NEW):**
-- Tests für jeden neuen Endpoint
-- Tests für `check_access` Schritt 0 mit per-Client-Boundary
-
-**Phase-4.3-Befund-Absorption (Sub 3.3 erledigt mit):**
-- D = Health-Endpoint cleanup → S2 Health-Endpoints liefern typisiert via DTO
-- E = `runtime_status` state-path → Per-Client-Status `clients.active_runtime_status` ist authoritativ (OD-1 Resolution); Per-Profile-Status `runtime_instances.runtime_status` wird diagnostic/historical
-- F = M² bundle observability → falls M² Bundles ausliefert, `OpsBundleDTO` + Observability-Logging
-
-**Verification:** Pytest grün. Live-Smokes sind während Phase 3 nicht erwartet (Sub 3.4 baut UI-Konsum noch).
-
-**Abhängigkeit nach:** Sub 3.2 (Authz-Layer clean).
-
-#### Sub 3.4 — UI-Migration panel-by-panel
-
-**Ziel:** UI-Panels migrieren von ad-hoc-Backend-Konsumption auf typisierte DTO-Konsumption.
-
-**Reihenfolge:** Runtime-Launch → Chat → Governance.
-
-**Begründung Reihenfolge:**
-- **Runtime-Launch zuerst:** Größter Umbau (G3, G4, neue Profile-PUT-Endpoint), gleichzeitig die klarsten neuen DTO-Strukturen.
-- **Chat zweitens:** Mittelschwer (Status-Konsum via `ClientRuntimeStatusDTO`).
-- **Governance zuletzt:** Die meisten kleinen Items (G1, G2, G5, G6, Workspace-Root-Editor pro Client). DTO-Patterns sind bis dahin etabliert.
-
-**Affected Files (EDIT):**
-- `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` — DTO-Konsumption, neue Slider/Dropdowns für DType, Worker-Context
-- `Gepetto/EC/ui/js/panels/chat-panel.js` — Status-Konsumption via `ClientRuntimeStatusDTO`
-- `Gepetto/EC/ui/js/panels/governance-panel.js`
-  - `display_name` statt Slot-IDs (G1)
-  - Active-Filter (G2)
-  - Workspace-Root-Editor pro Client (G5/G6)
-  - `getClientType()`-Map löschen
-- `Gepetto/EC/ui/js/panels/pending-panel.js` — DTO-Konsumption (kleinere Anpassungen)
-- `Gepetto/EC/ui/js/panels/sessions-panel.js` — DTO-Konsumption
-
-**Verification:** Pro Panel ein Smoke-Checkpoint: Browser-Test, Live-Klick durch das Panel, Operator-Verifikation. Pytest unverändert grün.
-
-**Abhängigkeit nach:** Sub 3.3 (Backend-Endpoints existieren, DTOs sind populiert).
-
-#### Sub 3.5 — Retire
-
-**Ziel:** Jetzt sind keine Caller mehr da. Alle alten Strukturen entfernen.
-
-**Affected Files (DELETE):**
-- `Gepetto/M2/policy/policy_engine.py`
-- `Gepetto/M2/policy/tests/test_policy_engine.py`
-- `Gepetto/M2/policy/` (Verzeichnis nach Inhalt-Löschung)
-- `Gepetto/MK/policies/zones.yaml`
-
-**Affected Files (EDIT):**
-- `Gepetto/EC/file_service/access_service.py`
-  - Schritt 3 (PolicyEngine-Aufruf) entfernen
-  - `zones_config` Loading entfernen (Lines 220, 332, 696-708, 756, 867)
-  - „unclassified_slot"-Branch entfernen (kein policy_role mehr)
-- `Gepetto/EC/file_service/adapters/http_adapter.py` — PolicyEngine-Import entfernen
-- `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` — `policy_role` aus DTO/Response (Lines 76, 107)
-- `Gepetto/EC/file_service/tests/conftest.py` — Fixture-Anpassungen
-- `Gepetto/EC/file_service/tests/test_client_settings.py` — Fixture-Anpassungen
-- `Gepetto/EC/file_service/tests/test_http_adapter.py` — Fixture-Anpassungen
-- `Gepetto/M2/boundary/tests/test_workspace_management.py` — PolicyEngine-Asserts raus
-- `Gepetto/MK/governance/models.py` — `policy_role` Feld aus `Client`-Dataclass
-- `Gepetto/MK/governance/store.py` — `policy_role` aus SELECT/Mapping
-- `Gepetto/MK/governance/seeds/001_all_slots.sql` — `policy_role`-Werte aus INSERT
-- `Gepetto/M2/boundary/http_endpoints_ops_workspace.py` — `/ops/workspace/set` Endpoint retiren
-
-**Affected Files (NEW):**
-- `Gepetto/MK/governance/migrations/005_drop_policy_role.sql`
-
-**Verification:** Pytest grün auf neuer Baseline (ohne `M2/policy/tests/`).
-
-**Abhängigkeit nach:** Sub 3.4 (UI konsumiert nichts mehr von alten Strukturen).
-
-#### Phase 3 Gesamt-Verification
-
-Nach Sub 3.5:
-- Pytest grün auf neuer Baseline
-- DB-Schema clean (kein `policy_role` mehr)
-- Code-Base clean (kein PolicyEngine, kein zones.yaml)
-- UI konsumiert ausschließlich DTOs
-- per-Client `clients.workspace_root` ist authoritativ
-
-**Phase 3 Gesamt-Schätzung:** 10-15 Sessions.
+**State after AP:** Stable. New `workspace_root` column exists. Trust-Repository-Surface mechanisch getrennt. No consumers. System unchanged behaviorally. Security-Delta-Matrix dokumentiert.
 
 ---
 
-### Phase 4 — Smoke + Governance_Process v2.0 + Charter + Merge
+### AP-2 — Phase 1: EC Registry Schema additiv + RuntimeLifecycleStore
 
-**Ziel:** Live-Smoke der drei UI-Panels, Governance-Process-Spec auf v2.0 heben und an autoritative Stelle promoten, BL-046-Charter retiren, Merge auf master.
+**Decision points implemented:** Q3 (neue `_ui_value`-Spalten + `_min`-Spalten zusätzlich), Q5 (DB als deklarierte Allowed-Liste authoritativ — Bestätigung dass `kv_cache_dtype_allowed` bleibt), Q6 (Worker-Context-Trennung Limit als Cap, UI-Value separat), Operator-Korrektur 2026-05-01 (Lifecycle je-Profile in `runtime_instances`).
 
-#### Sub 4.1 — Governance_Process v2.0 APPROVED + Promotion
+**Scope-Erweiterung 2026-05-01:** Dieser AP nimmt die Lifecycle-Spalten und das zweite Repository (`RuntimeLifecycleStore`) auf, die in v0.5 noch in AP-1 / `governance.db` lagen.
 
-**Hintergrund:** Heute liegt die Governance-Process-Specification unter `workspace/Finished/BL-046_Governance_Process_v1.0.md`. Sie ist v1.0 APPROVED, aber:
-- Pfad-Ablage im Friedhof inkonsistent mit ihrem systemweiten autoritativen Status
-- Name `BL-046_*` fixiert sie an einem BL, das sie nur erzeugt hat
-- Inhalt v1.0 beschreibt Pre-BL-051-Zustand (vier Achsen mit Pfad-Sensitivität, PolicyEngine-Konsumption, etc.)
+**Canonical Lifecycle-State Mapping (ChatGPT-Pass-3, v0.7):**
 
-BL-051 Phase 4 hebt das auf v2.0 mit korrektem Inhalt **und** korrektem Pfad — beide Aktionen gehören zusammen, nicht getrennt.
+Heutige Werte in `runtime_instances.runtime_status` (IST §3.6.2): `idle` (21x), `loading` (1x). v0.6/v0.7 führt uppercase Lifecycle-Werte ein. Die Migration definiert **harte** Werte-Mapping-Regeln:
 
-**Aktionen:**
-- Inhaltliche Aktualisierung auf v2.0:
-  - Drei-Achsen-Modell (Client-Trust Read + Write, Workspace-Boundary)
-  - Kein PolicyEngine, kein zones.yaml, kein `clients.policy_role`
-  - per-Client `clients.workspace_root` als authoritativ
-  - In BL-051 resolved Open Decisions (OD-1, OD-6, OD-9/10/11) als Resolved markiert
-  - Open Decisions, die noch deferred sind (OD-2, OD-3), klar als deferred markiert
-  - §1.4 Workflow-Order, §3 KV-Cache/DType/Worker-Context als variable Parameter, §5 ops authz Single-Sourcing aktualisiert
-- Triangle-Review-Sign-off als v2.0 APPROVED
-- `git mv workspace/Finished/BL-046_Governance_Process_v1.0.md workspace/Governance_Process.md`
-- Header-Update im Dokument: Titel ohne BL-Prefix, Versions-Block v2.0, Related-Block aktualisieren
-- Referenz-Sweep:
-  - `workspace/BacklogMaster.md` BL-051 Detail Card
-  - `workspace/master.md` §6 falls Verweise drin
-  - `workspace/BL-046_Charter.md` v0.9.0 falls Verweise drin
-  - `workspace/BL-051_Pre_Concept_Analysis.md`
-  - `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (dieses Dokument als finale BL-051-Concept-Variante)
+| Heutiger Wert | Canonical nach Migration | Bedeutung |
+|---|---|---|
+| `idle` | `OFF` | Profile gestartet werden könnte, läuft aber nicht |
+| `loading` | `LOADING` | Container im Hochfahren |
+| (kein heutiger Wert) | `RUNNING` | Container läuft, ready |
+| (kein heutiger Wert) | `ERROR` | Letzter Lifecycle-Versuch fehlgeschlagen |
+| NULL | `OFF` | Default für neu-eingefügte Rows ohne expliziten State |
 
-**Begründung Pfad:** `workspace/Governance_Process.md` direkt im Wurzelverzeichnis — konsistent mit `workspace/Target_Architecture.md` und `workspace/Coding_Invariants.md`. Drei systemweite autoritative Verträge nebeneinander, gleiche Hierarchie.
+**Migration 007 enthält:**
+- `UPDATE runtime_instances SET runtime_status='OFF' WHERE runtime_status='idle' OR runtime_status IS NULL`
+- `UPDATE runtime_instances SET runtime_status='LOADING' WHERE runtime_status='loading'`
+- SQL-Kommentar: nach dieser Migration ist die Werteliste **abgeschlossen** auf `{OFF, LOADING, RUNNING, ERROR}`. Lowercase-Werte sind verboten.
 
-#### Sub 4.2 — BL-046 Charter Closure + BL-051 Closure
+**Validation in Tests:**
+- Nach Migration: kein lowercase `runtime_status` in `runtime_instances` (`SELECT COUNT(*) WHERE runtime_status IN ('idle','loading','running','error') == 0`)
+- `RuntimeLifecycleStore.update_runtime_lifecycle` akzeptiert nur canonical uppercase Werte (Pydantic-Enum oder Literal-Type-Hint)
+- DTO `RuntimeProfileDTO.runtime_status` ist Enum, kein Free-Text
+- UI verzweigt nur auf canonical Werte (kein `if status === 'idle'`-Code)
 
-**Affected Files:**
-- `workspace/BL-046_Charter.md` v0.9.0 (Closure-Notiz)
-- `workspace/Finished/BL-046_Charter_v0.9.0.md` (Move)
-- `workspace/BL-051_Concept.md` v1.0 (final, basierend auf v0.4 APPROVED aus Concept-Phase)
-- `master.md` §6 — Last Completed, Backlog-Hinweise
-- `workspace/BacklogMaster.md` — BL-051 als DONE markieren, BL-053 als nächstes auto-getriggert
-- Tag `v1.55.0` (oder passender Minor-Bump)
+**What changes:**
 
-#### Sub 4.3 — Live-Smoke + Verification
+- New migration `Gepetto/EC/registry/migrations/007_bl051_runtime_ui_values_and_lifecycle.sql`:
+  - Adds `kv_cache_budget_ui_value INTEGER NULL`, `kv_cache_budget_ui_min INTEGER NULL`
+  - Adds `kv_cache_dtype_ui_value TEXT NULL`
+  - Adds `max_context_ui_value INTEGER NULL`, `max_context_ui_min INTEGER NULL`
+  - Adds `worker_context_ui_value INTEGER NULL`
+  - Adds `runtime_status_since TEXT NULL` — Timestamp der letzten Lifecycle-Transition
+  - **Hinweis Spalte `runtime_status`:** existiert bereits (heute Setup-Status). Migration erweitert die Werteliste um Lifecycle-Werte (`OFF`, `LOADING`, `RUNNING`, `ERROR`) und dokumentiert den kompatiblen Wertebereich in einem SQL-Kommentar. Keine ALTER COLUMN nötig (TEXT bleibt TEXT).
+  - Comments in SQL: `worker_context_limit` ist authoritativer Cap, `worker_context_ui_value` ist UI-gewählter Wert ≤ Cap
+- Edit `Gepetto/EC/registry/models.py`:
+  - `RuntimeInstance` dataclass gains new Optional fields (UI-Values, UI-Mins, `runtime_status_since`)
+  - Code-Kommentar bei `fc_parser`: `# NOTE: fc_parser currently not backfilled, all rows NULL. Required before production worker-FC use. See Catch-Up backlog.`
+- Edit `Gepetto/EC/registry/store.py`:
+  - SELECT lists, mapper updated
+  - **Repository-Surface-Disziplin (mechanisch) Teil 2:**
+    - `RuntimeInstanceStore` (bestehend, erweitert) für Profile-Definition: `update_runtime_ui_values(profile_id, ...)` — S2 ruft das via PUT-Endpoint. Bounds-Spalten (`*_max_technical`, `*_ui_max`) und `kv_cache_dtype_allowed` werden vom Assessment Center geschrieben (nicht S2) via separater Methode `update_runtime_bounds(...)`.
+    - **NEU `RuntimeLifecycleStore`** (in `Gepetto/EC/registry/runtime_lifecycle_store.py`) — verantwortlich nur für Lifecycle-Spalten (`runtime_status`, `runtime_status_since`). Methoden: `update_runtime_lifecycle(runtime_profile_id, status, since)`, `mark_runtime_off(runtime_profile_id)`, `read_lifecycle_for_client(client_id)` (Read-Helper für S2 Stale-Cleanup und DTO-Komposition). **Keine** UI-Value-Methoden, **keine** Bounds-Methoden, **keine** Trust-Methoden.
+- New tests in `Gepetto/EC/registry/tests/`:
+  - Migration idempotency
+  - `kv_cache_dtype_ui_value` darf nur Werte aus `kv_cache_dtype_allowed`-JSON enthalten (Validation in tooling.py wird erweitert)
+  - `worker_context_ui_value ≤ worker_context_limit` (Validation)
+  - Repository-Surface: `update_runtime_ui_values` darf `kv_cache_dtype_allowed` nicht ändern (Schema-Test)
+  - **Import-Guard-Test (Teil 2):** prüft, dass `Gepetto/EC/file_service/**` keinen Import von `RuntimeLifecycleStore` enthält (S1 hat dort nichts zu suchen). Plus prüft, dass `Gepetto/MK/**` keinen Import von `RuntimeLifecycleStore` enthält (Cross-DB-Disziplin). Verstoß = Test rot.
+  - **Methoden-Kapselung-Test (Teil 2):** `RuntimeLifecycleStore` exposiert keine UI-Value-, Bounds- oder Trust-Methode (Reflexion).
+  - Lifecycle-State-Roundtrip: `update_runtime_lifecycle` schreibt `runtime_status` und `runtime_status_since` atomar.
+
+**Cleanup mit erledigt:** Code-Kommentar bei `fc_parser` als Catch-Up-Hinweis.
+
+**Schema-Drift-Check:** wie AP-1 (`PRAGMA table_info(runtime_instances)`).
 
 **Verification:**
-- `pytest Gepetto/config/tests Gepetto/EC Gepetto/M2 Gepetto/persistence/tests` grün
-- Live-Smoke aller drei UI-Panels (Browser, Operator-Verifikation)
-- per-Client Workspace-Root produktiv (verschiedene Roots für `external_1` und `internal_2` testbar)
-- KV-Cache + DType + Max-Context + Worker-Context UI-änderbar und persistent
-- Workspace-Root-Wechsel invalidiert Sessions des betroffenen Clients
-- `workspace/Governance_Process.md` v2.0 lebt an neuer Stelle, alte Pfade entfernt
-- BL-053 (Documentation Refresh Sweep) wird durch BL-051-Closure auto-getriggert
+```powershell
+cd D:\Lab
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\EC\registry -v
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.cli inspect
+```
 
-**Wirkung Produktivsystem:** System ist wieder voll funktional, mit erweitertem Funktionsumfang. Dokumenten-Hierarchie konsolidiert.
+**Commit:** `feat(registry): BL-051 AP-2 — add UI-values, lifecycle columns, RuntimeLifecycleStore + import-guard tests`
 
-**Schätzung:** 1-2 Sessions (Sub 4.1 ist substantielle Schreib-Arbeit, ~0.5 Session zusätzlich zu Sub 4.2 + 4.3).
+**State after AP:** Stable. Phase 1 complete.
 
----
-
-### Phasen-Zusammenfassung
-
-| Phase | Inhalt | Sub | Sessions |
-|---|---|---|---|
-| 1 | UI-Audit | — | 1-2 |
-| 2 | Schema + Dataclasses | — | 1-2 |
-| 3 | Umbau (Downtime) | 3.1 DTO + 3.2 Authz + 3.3 Backend + 3.4 UI + 3.5 Retire | 10-15 |
-| 4 | Smoke + Governance_Process v2.0 + Merge | 4.1 Process-Spec Promotion + 4.2 Charter/Closure + 4.3 Smoke | 1-2 |
-| **Gesamt** | | | **13-21** |
+**Working-State-Tag:** `bl051-pre-AP-3` after this commit.
 
 ---
 
-## 5. Review Questions (für Triangle Review)
+### AP-3 — Sub 2.1: S1 DTO scaffold
 
-Diese Fragen sind **nicht** in v0.1.1 zu beantworten — sie sind das Pflichtprogramm der Concept-Phase im Folge-Chat:
+**Decision points:** None — purely structural.
 
-1. **Phase 3 Sub-Reihenfolge:** Sub 3.1 DTO vor Sub 3.2 Authz oder umgekehrt? v0.1.1 schlägt DTO zuerst, weil Authz-Cleanup auch DTOs konsumiert. Triangle prüft.
-2. **Phase 3 Granularität:** Sub-Schritte als getrennte Commits oder als kleine Commit-Sequenzen? v0.1.1 schlägt: Sub 3.1, 3.2, 3.5 jeweils eigener Commit; Sub 3.3 + 3.4 jeweils eine Commit-Sequenz.
-3. **G6 Option (a) vs. (c):** DB-authoritativ ohne MCP-Validation vs. mit zusätzlicher Per-Request-Workspace-Validation in S1. v0.1.1 schlägt (a) vor — Triangle prüft.
-4. **G3 Validierung KV-Cache-DType:** vLLM und TRT haben unterschiedliche DType-Sets. Wo wird validiert (DB-CHECK, Pydantic, UI-Dropdown)? v0.1.1 schlägt vor: Pydantic-DTO + UI-Dropdown, DB als TEXT ohne CHECK.
-5. **G4 Form Worker Context:** Nullable Spalte (NULL für non-Worker) vs. separate Join-Tabelle? v0.1.1 schlägt Nullable-Spalte vor.
-6. **G5 Change-Preview-DTO Form:** Bool `would_invalidate_active_session` vs. Liste der betroffenen Sessions? v0.1.1 schlägt: beides (Bool + Liste).
-7. **OD-2:** Sessions/Pending Schema — eine Tabelle vs. zwei? v0.1.1 verschiebt diese Frage in Sub 3.3 (S1-Code-Archeologie inline).
-8. **OD-3 (deferred):** External-Client async result delivery (polling vs. webhook). Niedrige Priorität, BL-051 nicht zwingend Scope.
-9. **OD-6:** Status-Writer-Ownership — S2 Router als Single Writer vs. Spark Agent direct DB-write? v0.1.1 schlägt S2 vor (Single-Writer-Disziplin).
-10. **Branch-Strategie:** Ein einziger `feature/bl-051-...` Branch über alle 4 Phasen? v0.1.1 schlägt: ja, ein Branch, Phasen als Commit-Sequenzen, mit Working-State-Tags zwischen den Sub-Schritten in Phase 3 als Rückfall-Punkte.
-11. **Phase 1 Output:** Nur Markdown-Audit-Dokument oder zusätzlich strukturierte Daten (z.B. JSON-Map für Codegen)? v0.1.1 schlägt: nur Markdown.
-12. **Coding Invariants Check Step 4b:** Welche Invarianten sind hier besonders gefährdet? Idempotenz der Migrations? Single-Writer-Discipline für `active_runtime_status`? Cross-DB-FK zwischen `clients.active_runtime_profile_id` und `runtime_instances.profile_id` (anwendungsseitig, nicht SQL-enforced)?
-13. **Phase 3 Live-Smoke-Strategie:** Während Phase 3 sind keine Smokes erwartet. Aber: erfolgt zwischen Sub 3.3 und Sub 3.4 ein Backend-only-Smoke (curl-Tests ohne UI)? v0.1.1 schlägt vor: ja, als Sub 3.3 Verification.
+**What changes:**
+- New `Gepetto/EC/file_service/dtos/__init__.py`, `dtos/ui/__init__.py`
+- New `Gepetto/EC/file_service/dtos/ui/governance.py` — `GovernanceClientDTO` (carries `client_id`, `display_name`, `client_type`, `is_bound` (derived), `read_auto_approve`, `write_auto_approve`, `workspace_root`), `WorkspaceRootChangePreviewDTO` (carries `current_root`, `proposed_root`, `would_invalidate_active_session`, `affected_session_ids`)
+- New `Gepetto/EC/file_service/dtos/ui/sessions.py` — `PendingRequestDTO`, `ActiveSessionDTO`
+- New tests for each DTO — contract assertions (field presence, type stability)
+- Plus: jeder DTO bekommt einen Beispiel-JSON-Response als Docstring oder eigene Beispiel-Datei (DeepSeek-Anmerkung 4): „naheliegende Shapes" reichen nicht, UI braucht verbindliche Vorlagen
 
----
+**Cleanup mit erledigt:** none.
 
-## 6. Affected Files (Gesamt-Index)
+**Verification:**
+```powershell
+cd D:\Lab
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\EC\file_service\dtos -v
+```
 
-Aggregiert aus §4 für schnelle Übersicht. Detailzuordnung siehe §4 pro Phase/Sub.
+**Commit:** `feat(s1): BL-051 AP-3 — UI DTO scaffold for governance and sessions`
 
-**DELETE (Sub 3.5):**
-- `Gepetto/M2/policy/policy_engine.py`
-- `Gepetto/M2/policy/tests/test_policy_engine.py`
-- `Gepetto/M2/policy/` (Verzeichnis)
-- `Gepetto/MK/policies/zones.yaml`
-
-**NEW:**
-- `workspace/BL-051_UI_Audit.md` (Phase 1)
-- 3 SQL-Migrations additiv (Phase 2): MK + EC
-- 1 SQL-Migration destruktiv (Sub 3.5): MK `policy_role` drop
-- `dtos/ui/` Pakete in S1, S2, ggf. M² (Sub 3.1)
-- mehrere DTO-Klassen (Sub 3.1)
-- mehrere neue Endpoints (Sub 3.3): `/ops/clients/{slot_id}/workspace_root*`, `/router/api/clients/{slot_id}/status`, `/router/api/profiles/{profile_id}`
-- Tests für neue Endpoints und für per-Client-Boundary
-
-**EDIT (Hauptbereiche):**
-- `EC/file_service/access_service.py` (Sub 3.3 + Sub 3.5)
-- `EC/file_service/adapters/*.py` (Sub 3.1, 3.2, 3.3, 3.5)
-- `EC/router/*` (Sub 3.3)
-- `EC/ui/js/panels/*.js` (Sub 3.4)
-- `MK/governance/{models,store,seeds}` (Phase 2 + Sub 3.5)
-- `EC/registry/{models,store}` (Phase 2)
-- M² ops-Endpoints (Sub 3.2)
-- mehrere Test-Dateien (alle Sub-Schritte)
-
-**RETIRE (Sub 3.5):**
-- `service.yaml workspace.root` (global) — durch per-Client `clients.workspace_root` ersetzt
-- `/ops/workspace/set` Endpoint
-- `service.yaml http.ops.approve_client_ids` / `visible_client_ids`
-- `clients.policy_role` Spalte
+**State after AP:** Stable. New code present, not yet consumed.
 
 ---
 
-## 7. Dependencies
+### AP-4 — Sub 2.1: S2 DTO scaffold
 
-### Vorausgesetzt (alle ✅):
-- BL-046 Slice 2 Compact merged + tagged (`v1.53.0`)
-- BL-047 Test-Helper Promotion done (`Gepetto/EC/registry/test_support.py`)
-- MKStore + governance.db produktiv
-- EC/registry.db produktiv mit `cli_flags` JSON-Field
+**Decision points:** None.
 
-### Aufgelöst durch Konsolidierung:
-- BL-048 — WITHDRAWN (Architektur-Vereinfachung dissolves Scope)
-- BL-049 — MERGED INTO BL-051 Sub 3.2
+**What changes:**
+- New `Gepetto/EC/router/dtos/__init__.py`, `dtos/ui/__init__.py`
+- New `Gepetto/EC/router/dtos/ui/runtime.py` — `RuntimeProfileDTO` (carries profile-id, `client_id`, `kv_cache_budget_ui_value/min/max`, `kv_cache_dtype_ui_value/allowed`, `max_context_ui_value/min/max`, `worker_context_ui_value/limit`, `worker_capable`, `runtime_status`, `runtime_status_since`), `ClientRuntimeStatusDTO` (Felder: `client_id`, `display_name` (read-only metadata aus MK), `active_profiles: List[ActiveProfileDTO]` mit Multi-Profile-Support — leer wenn nichts läuft, ein oder mehrere Einträge wenn Profile dieses Clients `RUNNING`/`LOADING`/`ERROR` sind. **Keine** Governance-Felder (`worker_authorized`, `can_start_runtime`, etc.) — die bleiben auf S1/M²-DTOs. ChatGPT-Pass-3-Klarstellung: DTO ist read-only-View für UI-Anzeige/Gating.), `ActiveProfileDTO` (Sub-DTO: `profile_id`, `runtime_status`, `runtime_status_since`), `RuntimeStatusUiDTO` (mediator)
+- New tests
+- Beispiel-JSON-Responses pro DTO
 
-### Trigger nach Closure:
-- BL-053 (Documentation Refresh Sweep) — wird durch BL-051 Phase 4 auto-aktiviert
+**Cleanup mit erledigt:** none.
 
-### Blockiert (von BL-051):
-- BL-050 (Profile Generator) — kann erst starten, wenn `runtime_instances.*_ui_value` Felder produktiv sind
-- BL-052 (Phase 4.1.1 Reactivation) — coupled mit BL-050
+**Verification:**
+```powershell
+cd D:\Lab
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\EC\router\dtos -v
+```
 
----
+**Commit:** `feat(s2): BL-051 AP-4 — UI DTO scaffold for runtime profiles and client status`
 
-## 8. Risks + Fallback
+**State after AP:** Stable. DTO scaffold complete. Phase-2-Sub-1 (DTO) abgeschlossen.
 
-### Risiko-Matrix
-
-| # | Risiko | Wahrscheinlichkeit | Schwere | Mitigation |
-|---|---|---|---|---|
-| R1 | Phase 1 UI-Audit übersieht ein variables Feld → Phase 3 muss nachziehen | mittel | mittel | Audit-Dokument als Phase-1-Output, Triangle-Review bestätigt Vollständigkeit |
-| R2 | Phase 2 Migration nicht-additiv durch Versehen → Produktivsystem-Disruption während Vorarbeit | niedrig | hoch | Migration-Review per Code-Lesung, Bootstrap-Check als Verification, dry-run-Migration auf Test-DB |
-| R3 | Sub 3.3 Test-Sweep destabilisiert die 1040-Test-Baseline während Phase 3 (akzeptiert während Downtime) | hoch | niedrig | Phase 3 ist explizit Downtime — Tests dürfen rot sein, Phase 4 muss sie wieder grün haben |
-| R4 | Per-Client-Workspace-Boundary in `check_access` Schritt 0 bricht bestehende External-Client-Smokes | niedrig | hoch | Sub 3.3: `clients.workspace_root` Default = aktueller globaler Root für alle bestehenden Slots → behavioural compatibility |
-| R5 | Sub 3.4 UI-Panel-Migration kollidiert mit MCP-Adapter-Vertrag | niedrig | mittel | MCP-Adapter konsumiert `AccessDecision` intern, nicht UI-DTOs → orthogonal |
-| R6 | Sub 3.5 Retire bricht Tests, die unbewusst auf PolicyEngine asserten | mittel | mittel | Test-Sweep grep für `policy_role`, `policy_engine`, `zones.yaml` vor Retire-Commit |
-| R7 | Triangle Review identifiziert eine Open Decision, die Architektur-fundamental ist und nicht in einer Iteration auflösbar | niedrig | hoch | Concept-Phase erlaubt mehrere Iterations-Runden; Phase-Order kann in v0.2 angepasst werden |
-| R8 | BL-053 (Documentation Refresh) wird so groß, dass sie ein eigenes Risiko ist | mittel | niedrig | BL-053 ist explizit deferred, nicht Scope von BL-051 |
-| R9 | Governance_Process v2.0-Inhalt wird in Sub 4.1 unter Zeitdruck unsauber geschrieben | mittel | mittel | Sub 4.1 ist explizit als 0.5-Session-Block markiert; Inhalt ist mechanisches Update von v1.0-Text gegen die in BL-051 etablierten Fakten — keine neue Konzeptarbeit |
-
-### Fallback-Strategien
-
-- **Phase 1 incomplete:** Lieber zweite Audit-Iteration als Phase 2 mit unvollständiger Map starten.
-- **Phase 2 nicht-additiv:** Sofort revert, Migration neu schreiben.
-- **Phase 3 hängt an einem Sub-Schritt:** Working-State-Tag zwischen Sub-Schritten erlaubt Rückfall ohne kompletten Phase-Restart. Sub-Schritt isoliert neu schneiden.
-- **Sub 3.4 Panel kollabiert:** Panel-by-Panel-Disziplin erlaubt, einzelnes Panel zurückzustellen ohne den Rest zu blockieren.
-- **OD-2 nicht entscheidbar während Sub 3.3:** Phase 7 als Spike herauslösen (Pre-v0.1 Variante hatte das), eigenes BL eröffnen, Rest abschließen.
+**Working-State-Tag:** `bl051-pre-AP-5` after this commit.
 
 ---
 
-## 9. Testing Checklist
+### AP-5 — Sub 2.2: Authz Cleanup (ex-BL-049)
 
-### Pro Phase
+**Decision points:** None — mechanical retirement. BacklogMaster-Anpassung erfolgt in der Pre-v0.4-Persist-Phase (siehe §9 Handoff).
 
-| Phase | Pytest | Migrations | Smoke | Notes |
-|---|---|---|---|---|
-| 1 | grün (unverändert) | — | — | Audit-only, kein Code |
-| 2 | grün (unverändert) | additive Migrations | bootstrap.check() | Idempotenz verifiziert |
-| 3 | rot/gelb erlaubt während Sub-Schritten | `005_drop_policy_role.sql` (Sub 3.5) | curl-Tests in Sub 3.3, Browser-Smokes in Sub 3.4 | Downtime explizit |
-| 4 | grün auf neuer Baseline | — | full e2e Smoke | Charter v0.9.0, Merge, Tag |
+**What changes:**
+- Edit `Gepetto/EC/file_service/adapters/http_common.py` — remove `check_ops_visibility` helper
+- Edit `Gepetto/M2/flow/http_endpoints_ops_pending.py` — drop visibility filter from list endpoint, drop visibility check from approve/reject (3 sites)
+- Edit `Gepetto/M2/identity/http_endpoints_ops_sessions.py` — drop `approve_client_ids` checks (3 sites)
+- Edit `Gepetto/M2/boundary/http_endpoints_ops_workspace.py` — drop `approve_client_ids` check (Endpoint retires in AP-11d)
+- Edit `Gepetto/EC/file_service/config/service.yaml.example`, `service.yaml.template` — remove `http.ops.{approve,visible}_client_ids` blocks
+- Rewrite `Gepetto/EC/file_service/tests/test_ops_authz.py` — 4 Tests rewritten als `governance_authorized`-only-Tests (YAML-Mirror-Tests gelöscht, nicht ersetzt)
+- Edit `Gepetto/EC/file_service/tests/test_http_adapter.py` — fixture cleanup
 
-### Phase 3 Sub-Verification
+**Cleanup mit erledigt:** YAML-Mirror-only-Tests gelöscht statt umgeschrieben. Disziplin: kein Doppeltest.
 
-| Sub | Pytest-Erwartung | Smoke |
-|---|---|---|
-| 3.1 DTO | grün | — (DTOs sind transparent) |
-| 3.2 Authz | grün ggf. mit reduzierter Test-Anzahl | — |
-| 3.3 Backend | grün, ggf. neue Tests | curl-Tests für neue Endpoints |
-| 3.4 UI | grün | Browser pro Panel |
-| 3.5 Retire | grün auf neuer Baseline | — |
+**Verification:**
+```powershell
+cd D:\Lab
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\EC\file_service Gepetto\M2 -v
+# Test count drops by ~4-6
+```
 
-### Live-Smoke-Sequenzen (Skizze für Sub 3.3 + 3.4 + Phase 4)
+**Commit:** `refactor(authz): BL-051 AP-5 — single-source ops authz via governance_authorized (ex-BL-049)`
 
-```bash
-# Per-Client Workspace setzen
-curl -X PUT http://127.0.0.1:8100/ops/clients/external_1/workspace_root \
-     -H "X-Access-Client-Id: internal_0" \
-     -d '{"new_root": "D:\\Lab\\workspace"}'
+**State after AP:** Stable.
 
-# Preview vor Wechsel
-curl http://127.0.0.1:8100/ops/clients/external_1/workspace_root/preview?proposed=D:\\Lab\\Gepetto
+**Working-State-Tag:** `bl051-pre-AP-6` after this commit.
 
-# Per-Client Status
+---
+
+### AP-6 — Sub 2.3: S1 Backend per-client workspace-root
+
+**Decision points implemented:** Q4 (DB authoritativ), G5 (per-client invalidation), G6 (MCP-Config als Bootstrap-Hint), Querschnittsregeln Idempotenz + Correlation-ID.
+
+**What changes:**
+
+- Edit `Gepetto/EC/file_service/access_service.py`:
+  - `check_access` Step 0 prüft gegen `client.workspace_root` (aus `MKStore`, bereits geladen). Reject if NULL with "no workspace assigned for client". Pfad-Canonicalisierung (Symlinks, Relative-Pfade) **vor** Containment-Check
+  - New methods:
+    - `apply_workspace_root_change_for_client(slot_id, new_root, correlation_id)` — prüft Idempotenz (gleicher Wert → keine Session-Invalidierung), invalidiert nur Sessions des betroffenen Clients
+    - `preview_workspace_root_change_for_client(slot_id, proposed_root)` — returns `WorkspaceRootChangePreviewDTO`
+- Edit `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py`:
+  - `GET /ops/clients` returns typed `GovernanceClientDTO`
+  - New `PUT /ops/clients/{slot_id}/workspace_root` (JSON body, idempotent, Correlation-ID-fähig)
+  - New `POST /ops/clients/{slot_id}/workspace_root/preview` (JSON body, gleicher Field-Name)
+- New tests in `Gepetto/EC/file_service/tests/test_workspace_root_per_client.py`:
+  - Step 0 per-client enforcement
+  - Idempotenz: PUT mit gleichem Wert invalidiert keine Sessions
+  - Preview liefert konkrete Session-IDs
+  - Cross-Access-Block: `external_1` kann nicht auf Root von `internal_2` zugreifen
+
+**Cleanup mit erledigt:** —
+
+**Verification:**
+```powershell
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\EC\file_service\tests\test_workspace_root_per_client.py -v
+# Manual smoke
+curl -X PUT http://127.0.0.1:8100/ops/clients/external_1/workspace_root `
+     -H "X-Access-Client-Id: internal_0" -H "X-Correlation-Id: smoke-001" `
+     -d '{"workspace_root":"D:\\Lab\\workspace"}'
+curl -X POST http://127.0.0.1:8100/ops/clients/external_1/workspace_root/preview `
+     -H "X-Access-Client-Id: internal_0" `
+     -d '{"workspace_root":"D:\\Lab\\Gepetto"}'
+```
+
+**Commit:** `feat(s1): BL-051 AP-6 — per-client workspace-root with idempotent endpoints, correlation-id`
+
+**State after AP:** S1 Backend complete. UI nicht migriert. System teilweise funktional: Backend bedient neuen + alten Pfad parallel (alte UI ruft alten globalen Pfad weiterhin).
+
+**Working-State-Tag:** `bl051-pre-AP-7` after this commit.
+
+---
+
+### AP-7 — Sub 2.3: S2 Backend runtime endpoints + status writer + stale cleanup
+
+**Decision points implemented:** Q8 (S2 Single-Writer via Repository-Methode — jetzt auf EC Registry, nicht MK), Phase-4.3 D/E/F absorption, Gemini-Detail (Stale-State-Cleanup beim Start), Querschnittsregeln Idempotenz + Correlation-ID, Operator-Korrektur 2026-05-01 (Lifecycle je-Profile).
+
+**What changes:**
+
+- Edit `Gepetto/EC/router/service.py` (oder relevante Endpoint-Module):
+  - New `GET /router/api/clients/{slot_id}/status` → `ClientRuntimeStatusDTO`
+  - New `PUT /router/api/profiles/{profile_id}` für UI-Value-Updates (idempotent)
+  - New `GET /router/api/profiles` → `RuntimeProfileDTO[]`
+  - `GET /router/api/heavy/status` switches to mediator DTO `RuntimeStatusUiDTO`
+- Edit `Gepetto/EC/router/runtime_lifecycle.py` (oder Äquivalent):
+  - On every lifecycle transition, ruft `runtime_lifecycle_store.update_runtime_lifecycle(runtime_profile_id, status, since)`
+  - **Mechanische Repository-Surface:** S2-Code importiert `RuntimeLifecycleStore` aus `Gepetto/EC/registry/`, **nicht** `MKStore` und **nicht** `ClientGovernanceStore`. Schreibzugriff auf Trust-Flags oder Workspace-Root in `governance.db` ist nicht versehentlich möglich, sondern erfordert expliziten neuen Cross-DB-Import. Import-Guard-Tests in AP-1 (S2 darf nicht aus MK importieren) und AP-2 (Cross-DB-Disziplin) prüfen das.
+  - Idempotenz: gleicher State-Übergang (z.B. zwei `LOADING`-Events hintereinander) erzeugt keinen DB-Write
+  - **Single-Active-Invariante NICHT enforced:** S2 schreibt jeden Lifecycle-Wert, den die UI anfordert. Mehrere `RUNNING`-Profile pro Client sind backend-seitig erlaubt (siehe §2.5 Single-Active-Invariante als UI-state-machine).
+- Edit `Gepetto/EC/router/runtimes_loader.py`:
+  - `RuntimeProfileDTO` populated mit Bounds + UI-Values
+- New: `Gepetto/EC/router/bootstrap.py` (oder Erweiterung in `service.py` Startup):
+  - Stale-State-Cleanup beim Start: prüft alle `runtime_instances.runtime_status` mit `LOADING`/`RUNNING` ohne korrespondierende laufende Runtime (Spark-Agent-Liste oder lokale Container-Probe) → setzt auf `OFF` via `RuntimeLifecycleStore.mark_runtime_off(...)`. Audit-Event-Spec folgt mit Epoptis-Konzept (`NEEDS-EPOPTIS-CONTRACT`).
+- New tests in `Gepetto/EC/router/tests/`:
+  - Endpoint-Tests
+  - Lifecycle-Writer schreibt nur `runtime_status` und `runtime_status_since` (Repository-Surface-Test)
+  - Stale-Cleanup-Test mit simuliertem Crash-State (LOADING/RUNNING ohne Container)
+  - Idempotenz-Test
+  - DTO-Komposition: `ClientRuntimeStatusDTO` wird aus `runtime_instances` (via `read_lifecycle_for_client`) + `clients` (via Trust-Read) komponiert
+
+**Cleanup mit erledigt:** Phase-4.3.D (Health-Endpoint-Cleanup) wenn DTOs S2 Health betreffen — bewusst hier, weil derselbe Code-Pfad. Stale-State-Cleanup deckt Phase-4.3.E.
+
+**Verification:**
+```powershell
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\EC\router -v
+# Manual smoke
 curl http://127.0.0.1:8000/router/api/clients/internal_2/status
-
-# Profile-Update mit DType
-curl -X PUT http://127.0.0.1:8000/router/api/profiles/vllm-llama-32b \
-     -d '{"kv_cache_dtype_ui_value": "fp8", "max_context_ui_value": 16384}'
+curl -X PUT http://127.0.0.1:8000/router/api/profiles/vllm-llama-32b `
+     -H "X-Correlation-Id: smoke-002" `
+     -d '{"kv_cache_dtype_ui_value":"fp8","max_context_ui_value":16384}'
 ```
 
----
+**Commit:** `feat(s2): BL-051 AP-7 — runtime UI-value endpoints, S2 Single-Writer via RuntimeLifecycleStore, stale-state cleanup`
 
-## 10. Open Decisions (Tagesordnung Concept-Phase)
+**State after AP:** S2 Backend complete. Backend-Phase abgeschlossen.
 
-| ID | Decision | v0.1.1 Vorschlag | Triangle pflicht |
-|---|---|---|---|
-| OD-1 | Per-Client `active_runtime_status` als authoritativ | ja, Per-Profile-Status wird historical | nein (in BL-046 schon resolved) |
-| OD-2 | Sessions/Pending Schema 1 vs. 2 Tabellen | inline-Entscheidung in Sub 3.3 nach S1-Code-Archeologie | ja |
-| OD-3 | External-Client async result delivery | deferred | nein |
-| OD-4 | Strict per-client profile rows | ja (in BL-046 schon resolved) | nein |
-| OD-6 | Status-Writer-Ownership S2 vs. Spark Agent | S2 | ja |
-| OD-7 | UI-stable DTO an jedem UI-konsumierenden Service | ja, alle drei Services | nein (in BL-046 schon resolved) |
-| OD-8 | Phase 3 Sub-Reihenfolge: 3.1 DTO vor 3.2 Authz | DTO zuerst | ja |
-| OD-9 | G6 Option (a) DB-authoritativ vs. (c) Per-Request-Validation | (a) | ja |
-| OD-10 | G3 KV-Cache-DType Validation Location | Pydantic + UI-Dropdown | ja |
-| OD-11 | G4 Worker-Context als Nullable-Spalte vs. Join-Tabelle | Nullable-Spalte | ja |
-| OD-12 | Phase 1 Output-Format | Markdown-Audit, kein JSON | nein |
-| OD-13 | Working-State-Tags zwischen Sub-Schritten in Phase 3 | ja, als Rückfall-Punkte | nein |
-| OD-14 | Governance_Process Versions-Bump v1.0 → v2.0 oder Reset auf v1.0 unter neuem Pfad? | v2.0 (Continuity der inhaltlichen Versionierung; Pfadwechsel ist orthogonal zur Inhalts-Version) | nein |
+**Working-State-Tag:** `bl051-pre-AP-8` after this commit.
 
 ---
 
-## 11. Handoff Info (für Folge-Chat)
+### AP-8 — Sub 2.4: UI Runtime-Launch-Panel
 
-### Was der Folge-Chat als Erstes liest
+**Decision points implemented:** G3 (DType UI-stable), G4 (Worker-Context-Slider), K4 (Profile-Catalog-Single-Source).
 
-1. `master.md` (Bootstrap)
-2. Dieses Concept v0.1.1 — als Pre-Concept-Vorlage
-3. `workspace/BL-051_Pre_Concept_Analysis.md` (falls persistiert)
-4. `workspace/Finished/BL-046_Governance_Process_v1.0.md` — Process-Doc-Spec, weiter relevant
-5. `workspace/BL-046_Charter.md` v0.8.0 — Architecture Charter, weiter relevant
+**What changes:**
 
-### Erwartete Concept-Phase-Iterationen
+- Edit `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` und Mixins:
+  - Consume `RuntimeProfileDTO` via S2 `GET /router/api/profiles`
+  - New sliders: KV-cache budget (min/value/max), max-context (min/value/max), worker-context (value/limit). New dropdown: KV-cache DType (allowed-Liste aus DB-Spalte, gerendert; UI validiert vor PUT)
+  - Worker-Badge anzeigen für Profile mit `worker_capable=true` (aus DTO)
+  - **Single-Active-Invariante (UI-state-machine, G7):** Start-Button pro Profile-Karte ist `disabled` solange irgendein Profile dieses Clients `runtime_status ∈ {LOADING, RUNNING}` hat. Heute schon Praxis; in BL-051 sauber gegen den DTO-Status ausgewertet (statt gegen abgeleitete UI-State-Variablen). Spätere Lockerung für Multi-LLM-Hardware: nur diese Disable-Logik anpassen, kein Schema-/Backend-Eingriff nötig.
+  - Remove `heavyClient.getProfiles()` call site (K4)
+- Edit `Gepetto/EC/ui/js/services/heavy-client.js`: `getProfiles()` Methode entweder gelöscht oder als legacy markiert
+- Edit `Gepetto/EC/ui/js/services/runtime-client.js` (oder neu): Methoden für `PUT /router/api/profiles/{id}`, akzeptiert/sendet Correlation-ID
 
-- **v0.2:** Triangle Review Iteration 1 — ChatGPT + Gemini Feedback integriert, Open Decisions OD-8/9/10/11 entschieden
-- **v0.3:** Triangle Review Iteration 2 falls nötig
-- **v0.4 APPROVED:** Coding Invariants Check (Step 4b), final, persistiert in `workspace/BL-051_Concept.md`
+**Cleanup mit erledigt:** `getProfiles()` Caller-Site entfernt.
 
-### Was ausdrücklich NICHT BL-051 ist
+**Verification:** Browser-Smoke. Panel rendert, Slider sind responsive, Werte persistieren über Reload und Container-Restart. Worker-Badge sichtbar.
 
-- BL-050 (Profile Generator)
-- BL-052 (Phase 4.1.1 Reactivation)
-- BL-053 (Documentation Refresh Sweep)
-- BL-041 (Streaming)
-- Multi-Device-Productive (ProArt-Rollout)
-- MCP-Adapter-Trust-Model jenseits von G6
-- Layer-2-IP-Binding-Move-to-DB (eigene zukünftige Sicherheits-Iteration)
+**Commit:** `feat(ui): BL-051 AP-8 — Runtime-Launch panel on RuntimeProfileDTO with worker-badge`
+
+**Working-State-Tag:** `bl051-pre-AP-9` after this commit.
 
 ---
 
-## 12. Genesis Log (für Context-Erhaltung)
+### AP-9 — Sub 2.4: UI Chat-Panel
 
-| Datum | Ereignis | Outcome |
+**Decision points implemented:** K5 (Status-Fallback-Chain entfernt).
+
+**What changes:**
+
+- Edit `Gepetto/EC/ui/js/panels/chat-panel.js` und `chat-view.js`:
+  - Status-Konsumption via `ClientRuntimeStatusDTO` (aus `GET /router/api/clients/{slot_id}/status`) und `RuntimeStatusUiDTO` (aus `/router/api/heavy/status` Mediator)
+  - **Multi-Profile-aware:** `ClientRuntimeStatusDTO.active_profiles` ist eine Liste. Chat-Input-Gating: aktiv wenn mindestens ein Profile `runtime_status == RUNNING`. UI wählt das für den Chat zu nutzende Profile gemäss `active_profile_id` (Operator-Binding-CLI) wenn gesetzt, sonst das einzige `RUNNING`. Bei mehreren `RUNNING` ohne explizites Binding: erste Treffer + Warn-Indicator (zukunftsfähig für Multi-LLM-Hardware).
+  - Remove `lastStatus.active_runtime || lastStatus.runtime` defensive Fallback-Chain
+
+**Cleanup mit erledigt:** Defensive UI-Fallbacks entfernt.
+
+**Verification:** Browser-Smoke. Chat-Input-Gating funktioniert auf Basis des typisierten Status.
+
+**Commit:** `feat(ui): BL-051 AP-9 — Chat panel on typed runtime status`
+
+**Working-State-Tag:** `bl051-pre-AP-10` after this commit.
+
+---
+
+### AP-10 — Sub 2.4: UI Governance-Panel
+
+**Decision points implemented:** G1 (display_name), G2 (is_bound filter), G5 (per-client root editor + preview modal), Q9 (UI muss Pre-fill-Realität widerspiegeln).
+
+**What changes:**
+
+- Edit `Gepetto/EC/ui/js/panels/governance-panel.js`:
+  - Render `display_name` aus `GovernanceClientDTO` statt raw Slot-IDs
+  - Filter Slots via `is_bound`; ungated Rendering aller 7 Slots fällt weg
+  - Per-client Workspace-Root-Editor pro Client (heute ein globaler Editor)
+  - Change-Preview-Modal mit Anzeige der konkreten Session-IDs vor Commit
+  - Delete the hardcoded `getClientType()` map
+- Edit `Gepetto/EC/ui/js/services/access-client.js`:
+  - Methoden für per-client workspace-root + Preview (POST mit JSON-Body)
+
+**Cleanup mit erledigt:** `getClientType()` map gelöscht. Globaler Workspace-Root-Editor entfernt.
+
+**Verification:** Browser-Smoke. Panel rendert nur bound slots, jeder Slot mit eigenem Display-Name, jeder Slot hat eigenen Workspace-Root-Editor mit Preview-Modal.
+
+**Commit:** `feat(ui): BL-051 AP-10 — Governance panel on GovernanceClientDTO with per-client root editor`
+
+**State after AP:** UI-Migration komplett.
+
+**Working-State-Tag:** `bl051-pre-AP-11a` after this commit.
+
+---
+
+### AP-11a — Sub 2.5: Retire PolicyEngine Code Path
+
+**What changes:**
+
+- Edit `Gepetto/EC/file_service/access_service.py`:
+  - Step 3 (PolicyEngine call) entfernen
+  - `zones_config` Loading entfernen
+  - `unclassified_slot` Branch entfernen (kein `policy_role` mehr)
+  - `apply_workspace_root_change` (global) und `_update_workspace_root_in_config` retiren — per-Client-Variante übernommen in AP-6
+- Edit `Gepetto/EC/file_service/adapters/http_adapter.py`: PolicyEngine-Import entfernen
+
+**Cleanup mit erledigt:** Globaler Workspace-Root-Code entfernt.
+
+**Verification:**
+```powershell
+cd D:\Lab
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\EC\file_service Gepetto\M2 -v
+# Pre-retire grep sweep
+Select-String -Path D:\Lab\Gepetto\**\*.py -Pattern "PolicyEngine|policy_engine\." | Where-Object {$_ -notmatch "test_policy_engine"}
+# expect: nur die Datei test_policy_engine.py — wird in AP-11b gelöscht
+```
+
+**Commit:** `refactor(s1): BL-051 AP-11a — retire PolicyEngine code path in AccessService`
+
+**State after AP:** PolicyEngine-Aufrufe weg, Datei lebt noch (bis AP-11b).
+
+**Working-State-Tag:** `bl051-pre-AP-11b` after this commit.
+
+---
+
+### AP-11b — Sub 2.5: Delete PolicyEngine + zones.yaml + tests
+
+**What changes:**
+
+- DELETE `Gepetto/M2/policy/policy_engine.py`
+- DELETE `Gepetto/M2/policy/tests/test_policy_engine.py`
+- DELETE `Gepetto/M2/policy/` (Verzeichnis nach Inhalts-Löschung)
+- DELETE `Gepetto/MK/policies/zones.yaml`
+- Edit `Gepetto/M2/boundary/tests/test_workspace_management.py`: PolicyEngine-Asserts raus
+
+**Cleanup mit erledigt:** Komplette Policy-Code-Basis und Test-Suite weg.
+
+**Verification:**
+```powershell
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests -v
+# expect: green; test count reduced by PolicyEngine-Test-Suite
+Test-Path D:\Lab\Gepetto\MK\policies\zones.yaml         # expect: False
+Test-Path D:\Lab\Gepetto\M2\policy                       # expect: False
+```
+
+**Commit:** `refactor(governance): BL-051 AP-11b — delete PolicyEngine, zones.yaml, policy tests`
+
+**Working-State-Tag:** `bl051-pre-AP-11c` after this commit.
+
+---
+
+### AP-11c — Sub 2.5: Drop policy_role + cleanup orphan Ollama rows
+
+**Hinweis:** AP-Titel präzisiert in v0.7 (ChatGPT-Pass-3). `active_profile_id` wird **nicht** gedroppt — Klärung in BL-05W Catch-Up.
+
+**What changes:**
+
+- New migration `Gepetto/MK/governance/migrations/006_bl051_drop_policy_role.sql`:
+  - `ALTER TABLE clients DROP COLUMN policy_role`
+  - Hinweis: bestehende Spalte `active_profile_id` wird **nicht** gedroppt. Sie hat einen eigenen Mechanismus (CLI-Kommando `client set-profile`, Operator-Binding), dessen Status separat zu klären ist (Catch-Up BL-05W).
+- **Precondition Ollama-Cleanup (ChatGPT-Pass-3):** Vor dem DELETE läuft ein Reference-Check:
+  ```powershell
+  Select-String -Path D:\Lab\Gepetto\**\*.py -Pattern "runtime.*ollama|ollama.*runtime_instances|runtime_instances.*ollama"
+  ```
+  Plus eine SELECT-Verifikation: alle `runtime_profile_id`-Werte der zu löschenden Rows extrahieren, gegen `Gepetto/**/*.py`, `Gepetto/**/*.yaml`, `Gepetto/**/*.json` greppen. Bei Treffer: AP-11c stoppt, Operator entscheidet.
+- New migration `Gepetto/EC/registry/migrations/008_bl051_cleanup_ollama_rows.sql`:
+  - `DELETE FROM runtime_instances WHERE runtime='ollama'` (6 orphan rows)
+  - SQL-Kommentar: `-- BL-051: Ollama models are served live via Spark Agent list, not from runtime_instances. These 6 rows were never productively consumed. BL-050 (Profile Generator) will not re-create them.`
+- Edit `Gepetto/MK/governance/models.py`: `policy_role` aus `Client`-Dataclass entfernen. `active_profile_id` bleibt unverändert.
+- Edit `Gepetto/MK/governance/store.py`: `policy_role` aus SELECT/Mapping. `active_profile_id` bleibt unverändert.
+- Edit `Gepetto/MK/governance/seeds/001_all_slots.sql`: `policy_role`-Werte aus INSERT
+- Edit `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py`: `policy_role` aus DTO/Response
+- Edit `Gepetto/EC/file_service/tests/conftest.py`, `test_client_settings.py`: Fixture-Anpassungen
+
+**Cleanup mit erledigt:** Tote Spalten weg, orphane Ollama-Rows weg.
+
+**Verification:**
+```powershell
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests -v
+# Schema verify
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.cli inspect-schema
+# Should not contain policy_role, active_profile_id
+```
+
+**Commit:** `refactor(governance,registry): BL-051 AP-11c — drop policy_role + retire orphan ollama rows`
+
+**Working-State-Tag:** `bl051-pre-AP-11d` after this commit.
+
+---
+
+### AP-11d — Sub 2.5: Retire global workspace endpoint + service.yaml fields
+
+**What changes:**
+
+- Edit `Gepetto/M2/boundary/http_endpoints_ops_workspace.py`: retire `/ops/workspace/set` Endpoint
+- Edit `Gepetto/EC/file_service/config/service.yaml.example`: `workspace.root` raus
+- Edit `Gepetto/EC/file_service/config/service.yaml.template`: `workspace.root` raus
+- Manuelle Operator-Aktion (in AP-Body explizit benannt, nicht im Commit): Operator muss produktive `service.yaml` manuell bereinigen — sonst Smoke-Test #10 rot. Hinweis erscheint in der Commit-Message.
+
+**Cleanup mit erledigt:** Globale Workspace-Endpoint und Config-Felder weg.
+
+**Verification:**
+```powershell
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests -v
+# Manuelle Verifikation
+Select-String -Path D:\Lab\Gepetto\EC\file_service\config\service.yaml -Pattern "workspace.root|http\.ops\.(approve|visible)_client_ids"
+# expect: nichts (NACH manueller Operator-Bereinigung)
+```
+
+**Commit:** `refactor(s1,m2): BL-051 AP-11d — retire global workspace endpoint and config fields. Operator: bereinige produktive service.yaml manuell.`
+
+**State after AP:** Code-Base und DB-Schema clean. System wieder voll funktional auf neuer Baseline. Phase 2 abgeschlossen.
+
+**Working-State-Tag:** `bl051-pre-AP-12` after this commit.
+
+---
+
+### AP-12 — Phase 3: Promote Governance Process to v2.0
+
+**Decision points implemented:** Q13 (Continuity-Versioning), Pfad-Konsolidierung.
+
+**What changes:**
+
+- Inhaltliche Aktualisierung des Process-Doc-Inhalts auf v2.0:
+  - Drei-Achsen-Modell statt vier
+  - Kein PolicyEngine, kein zones.yaml, kein `clients.policy_role`
+  - per-Client `clients.workspace_root` als authoritativ (kein Safety Ceiling — Operator-Entscheidung 2026-05-01)
+  - In BL-051 resolved Open Decisions als RESOLVED markiert; deferred ODs weiter als deferred markiert
+  - Repository-Surface-Disziplin als Pattern dokumentiert
+- `git mv workspace/Finished/BL-046_Governance_Process_v1.0.md workspace/Governance_Process.md`
+- Header-Update: Titel ohne BL-Prefix, Versions-Block v2.0, Related-Block aktualisieren
+- Reference-Sweep: `workspace/BacklogMaster.md`, `workspace/master.md` §6, `workspace/BL-046_Charter.md`, `workspace/BL-051_IST_Analysis.md` §7 Replaces-Block
+
+**Cleanup mit erledigt:** Process-Doc landet konsistent im Wurzelverzeichnis (neben `Target_Architecture.md`, `Coding_Invariants.md`).
+
+**Verification:** Manuelle Sichtung. Reference-Sweep verifizieren.
+
+**Commit:** `docs(workspace): BL-051 AP-12 — promote Governance Process to v2.0`
+
+---
+
+### AP-13 — Phase 3: Live-Smoke
+
+**What:** End-to-End-Verifikation aller drei UI-Panels gegen das migrierte System.
+
+**Test-Liste siehe §7 Live-Smoke-Verification.** Mirko führt aus, Claude evaluiert.
+
+**Commit:** keiner — reine Verifikation.
+
+---
+
+### AP-14 — Phase 3: Closure
+
+**What changes:**
+
+- Edit `workspace/BL-046_Charter.md` v0.9.0 (Closure-Notiz), then `git mv` to `workspace/Finished/BL-046_Charter_v0.9.0.md`
+- Persist Concept v1.0: `workspace/BL-051_Concept.md` (final approved)
+- Move `workspace/BL-051_IST_Analysis.md` → `workspace/Finished/BL-051_IST_Analysis_v1.X.md`
+- Delete `workspace/BL-051_Pre_Concept_Analysis.md` (war Backup)
+- Edit `workspace/master.md` §6 — Last Completed, Backlog-Hinweise
+- Edit `workspace/BacklogMaster.md` — BL-051 als DONE, BL-053 auto-getriggert, **plus neue Catch-Up-Items angelegt** (siehe unten)
+- Tag `v1.55.0`
+- Merge `feature/bl-051-...` → `master` mit `--no-ff`
+
+**Catch-Up-Items, die in AP-14 in BacklogMaster angelegt werden:**
+- **BL-05W (Legacy Profile-Binding Retire):** Klärung Status der bestehenden `governance.db.clients.active_profile_id` plus CLI-Kommando `client set-profile` — verworfener Plan (dann: droppen + CLI entfernen) oder schlafende Funktion (dann: produktiver Schreibpfad definieren). Heute 7/7 NULL.
+- **BL-05X (Storage Consolidation):** JSONL-Pending-Queue → SQLite einheitlich (S4 / OD-2 / Q14)
+- **BL-05Y (DTO Discipline Hook):** Pre-commit-Hook für DTO-Imports in Endpoint-Files (S6 / Q15)
+- **BL-05Z (fc_parser Backfill):** Spalte produktiv befüllen, Konsumpfad in S5/M² etablieren (Q10)
+
+**Cleanup mit erledigt:** Pre-Concept-Analysis-Backup gelöscht. IST-Analysis archiviert. Charter geschlossen.
+
+**Verification:**
+```powershell
+git log --oneline master..HEAD   # clean linear history of AP-1 to AP-14
+git tag --list "v1.55*"           # v1.55.0 present
+```
+
+**Commit:** `docs: BL-051 complete + spawn catch-up backlog items`
+
+**State after AP:** BL-051 abgeschlossen. BL-053 (Documentation Refresh) auto-getriggert. Catch-Up-Backlog enthält drei neue Items.
+
+---
+
+## 5. AP-Cross-Reference
+
+Files, die in mehreren APs berührt werden — für Implementer-Navigation.
+
+| File | APs |
+|---|---|
+| `Gepetto/MK/governance/models.py` | AP-1 (add `workspace_root`), AP-11c (remove `policy_role`) |
+| `Gepetto/MK/governance/store.py` | AP-1 (add `workspace_root`, `ClientGovernanceStore`), AP-11c (remove `policy_role`) |
+| `Gepetto/MK/governance/governance_store.py` (NEU oder Sub-Modul) | AP-1 (Setup `ClientGovernanceStore`) |
+| `Gepetto/MK/governance/seeds/001_all_slots.sql` | AP-11c (remove `policy_role` columns) |
+| `Gepetto/EC/registry/models.py` | AP-2 (UI-Values, Lifecycle-Felder, fc_parser comment) |
+| `Gepetto/EC/registry/store.py` | AP-2 (`update_runtime_ui_values`, repository-surface) |
+| `Gepetto/EC/registry/runtime_lifecycle_store.py` (NEU) | AP-2 (Setup `RuntimeLifecycleStore`) |
+| `Gepetto/EC/file_service/access_service.py` | AP-6 (Step 0 per-client + new methods), AP-11a (Step 3 PolicyEngine + global apply removal) |
+| `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` | AP-3 (DTO scaffold), AP-6 (DTO + new endpoints), AP-11c (`policy_role` removal) |
+| `Gepetto/EC/file_service/adapters/http_common.py` | AP-5 (remove `check_ops_visibility`) |
+| `Gepetto/EC/file_service/adapters/http_adapter.py` | AP-11a (PolicyEngine import removal) |
+| `Gepetto/EC/file_service/config/service.yaml.{example,template}` | AP-5 (`http.ops.*` removal), AP-11d (`workspace.root` removal) |
+| `Gepetto/EC/file_service/tests/test_ops_authz.py` | AP-5 (rewrite as governance_authorized-only) |
+| `Gepetto/EC/file_service/tests/test_http_adapter.py` | AP-5 (fixtures), AP-11a (PolicyEngine asserts) |
+| `Gepetto/EC/file_service/tests/conftest.py` | AP-5, AP-11c (fixture updates) |
+| `Gepetto/EC/router/service.py` | AP-7 (new endpoints + mediator DTO + bootstrap stale-cleanup) |
+| `Gepetto/EC/router/runtime_lifecycle.py` | AP-7 (status writer via repository) |
+| `Gepetto/EC/router/runtimes_loader.py` | AP-7 (DTO surface) |
+| `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` | AP-8 |
+| `Gepetto/EC/ui/js/panels/chat-panel.js` + `chat-view.js` | AP-9 |
+| `Gepetto/EC/ui/js/panels/governance-panel.js` | AP-10 |
+| `Gepetto/EC/ui/js/services/heavy-client.js` | AP-8 (caller-site cleanup) |
+| `Gepetto/EC/ui/js/services/access-client.js` | AP-10 (per-client root + preview) |
+| `Gepetto/M2/flow/http_endpoints_ops_pending.py` | AP-5 (visibility filter + check removal) |
+| `Gepetto/M2/identity/http_endpoints_ops_sessions.py` | AP-5 (`approve_client_ids` checks removal) |
+| `Gepetto/M2/boundary/http_endpoints_ops_workspace.py` | AP-5 (authz cleanup), AP-11d (endpoint retire) |
+| `Gepetto/M2/boundary/tests/test_workspace_management.py` | AP-11b (PolicyEngine asserts removal) |
+
+---
+
+## 6. Implementierungs-Risiko (R1)
+
+| Risiko | Wahrscheinlichkeit | Gegenmaßnahme |
 |---|---|---|
-| 2026-04-26 | BL-046 Slice 2 Compact merged | EC-Registry-Schema produktiv |
-| 2026-04-28 | Triangle Review Phase 4.3 Live-Smoke FAIL | UI-Consumer-Boundary als eigenes BL identifiziert → BL-051 |
-| 2026-04-28 | BL-046 Closing Smoke (Path α′) | G1, G2 Pre-Scope ergänzt |
-| 2026-04-29 | Strategic Sequence post-BL-046 entschieden | BL-047 → 048 → 049 → 051 → ... |
-| 2026-04-30 | BL-047 closed | 1040 Tests grün, master ready |
-| 2026-04-30 | Operator Process Review | G3, G4, G5, G6 Pre-Scope ergänzt |
-| 2026-04-30 | Architecture Simplification Decision | Pfad-Sensitivität retired, BL-048 dissolves, BL-049 absorbed |
-| 2026-04-30 | Concept v0.1 Draft | 8-Phasen-Struktur |
-| 2026-04-30 | Operator Phase-Cut Decision | 4-Phasen-Struktur, Risiko-Achse Produktivsystem-Auswirkung |
-| 2026-04-30 | Concept v0.1.1 Draft | dieses Dokument |
-| 2026-04-30 | Operator Frage Governance-Process-Promotion | Promotion ist Outcome von BL-051 Phase 4, nicht Vorarbeit — Sub 4.1 hinzugefügt |
+| Phase-1-Migration nicht-additiv durch Versehen | niedrig | Migration-Code-Review per Lesung; `bootstrap.check()` als Verification; `dryRun` auf Test-DB; Schema-Drift-Check vor Migration |
+| AP-6 per-client Step-0-Enforcement bricht externe Smokes | niedrig | OD-Bootstrap-Pre-fill für besetzte Slots = aktueller globaler Wert → Verhalten kompatibel; per-Client-Pre-fill garantiert keine Verschärfung |
+| AP-11b Retire bricht Tests | niedrig | Pre-Retire grep-Sweep in AP-11a (vor Datei-Löschung); alle Hits in AP-11a-Commit fixen |
+| AP zwischen 5 und 11d hängt | mittel | Working-State-Tags `bl051-pre-AP-N` zwischen jedem AP; Rollback auf letzten Tag |
+| AP-8/9/10 UI-Panel kollabiert | niedrig | Panel-by-Panel-Disziplin; ein Panel zurückstellen ist möglich |
+| AP-11c Migration `006` failed wegen Schema-Drift in Live-DB | niedrig | Schema-Drift-Check zu Beginn von AP-1, plus erneut zu Beginn von AP-11c |
+| Repository-Surface-Disziplin unterlaufen (S2 ruft Methode anderen Owners) | mittel | Tests in AP-1 + AP-2: Import-Guard-Tests prüfen, dass S2 `RuntimeLifecycleStore` (EC Registry) importiert und nicht `ClientGovernanceStore` (MK); plus Methoden-Kapselung-Tests pro Repository |
+| Cross-DB-Import-Drift (`Gepetto/MK/**` importiert `RuntimeLifecycleStore` oder umgekehrt) | niedrig | Import-Guard-Test in AP-2 explizit dagegen; manueller Code-Review pro AP |
+
+**Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten, File-Backup unter `Z_Archiv\BL-046_Slice2_Compact_backup\` bleibt erhalten.
 
 ---
 
-**Ende des Concept v0.1.1 Draft.**
+## 7. Live-Smoke-Verification (AP-13)
 
-Status: **Pre-Triangle-Review**, **nicht persistieren** vor Folge-Chat-Concept-Phase.
+| # | Test | Erwartung | Status |
+|---|---|---|---|
+| 1 | Governance Panel laden | Nur bound Slots gerendert (G2); jeder Slot zeigt `display_name` (G1) | ⬜ |
+| 2 | Per-Client Workspace-Root für `external_1` setzen auf `D:\Lab\workspace` | PUT 200; Preview-Modal zeigt betroffene Sessions; nur `external_1`-Sessions invalidiert | ⬜ |
+| 3 | Per-Client Workspace-Root für `internal_2` setzen auf `D:\Lab\Gepetto` | Beide Clients haben unterschiedliche Roots; Cross-Access denied | ⬜ |
+| 4 | Idempotenz: PUT mit gleichem Wert erneut | Keine Sessions invalidiert; HTTP 200 | ⬜ |
+| 5 | Runtime-Launch: KV-Cache-DType für aktives Profile ändern | DType persistiert; nach Page-Reload sichtbar; nach Container-Restart erhalten; Worker-Badge bei `worker_capable=true` Profil sichtbar | ⬜ |
+| 6 | Runtime-Launch: Worker-Context-Slider verstellen | Wert in DB persistiert; Validierung gegen `worker_context_limit` | ⬜ |
+| 7 | Chat-Panel: Runtime via Runtime-Launch starten | Chat-Panel reflektiert `runtime_instances.runtime_status`-Change ohne Polling-Fallback; `ClientRuntimeStatusDTO.active_profiles` enthält das gestartete Profile mit `RUNNING` | ⬜ |
+| 8 | Workspace-Root Preview vor Commit | Modal listet konkrete Session-IDs; Cancel preserviert State | ⬜ |
+| 9 | Pfad außerhalb Client-Workspace zugreifen | S1 weist mit "path outside client workspace" ab | ⬜ |
+| 10 | MCP `claude_desktop_config.json` weicht von DB-`workspace_root` für `external_1` ab | DB gewinnt | ⬜ |
+| 11 | Nach AP-11d: produktive `service.yaml` ohne `workspace.root` und `http.ops.*_client_ids` | Bootstrap clean (nach manueller Operator-Bereinigung) | ⬜ |
+| 12 | Nach AP-11c: Schema von `clients` enthält keine `policy_role` mehr; `active_profile_id` bleibt (eigene Catch-Up-Klärung BL-05W) | Schema-Inspection grün | ⬜ |
+| 13 | Nach AP-11c: `runtime_instances` enthält keine `runtime='ollama'`-Rows | Count == 0 | ⬜ |
+| 14 | S2 Crash-Recovery: simuliere Crash mit `LOADING`-Status in `runtime_instances.runtime_status`, restart S2 | Stale-State-Cleanup setzt auf `OFF` via `RuntimeLifecycleStore.mark_runtime_off`, Audit-Log enthält Cleanup-Eintrag (Format folgt mit Epoptis) | ⬜ |
+| 15 | Correlation-ID propagiert: PUT mit `X-Correlation-Id: smoke-XX` | Audit-Log enthält die Correlation-ID | ⬜ |
+
+---
+
+## 8. Triangle Resolutions Log
+
+Diese Sektion ist nach Triangle-Review-Closing post-mortem. Sie dokumentiert die Resolutions, die in v0.4 → v0.5 → v0.6 eingeflossen sind, für Coding-Invariants-Check und für die Abschluss-Disziplin.
+
+| # | Triangle-Frage / Operator-Korrektur | Resolution | Eingearbeitet in |
+|---|---|---|---|
+| Q1 | Phase-2 Reihenfolge | DTO first (3:0 KONVERGENT) | §2.6, AP-3..11d |
+| Q2 | Naming-A + Ownership Runtime-State | Trennung Trust/Boundary (in `clients`) vs. LLM-Parameter+Lifecycle (in `runtime_instances`); Repository-Surface enforced; ChatGPT „EC-owned table" abgelehnt; existierende `active_profile_id` bleibt unangetastet (eigene Bedeutung, Klärung in BL-05W) | §2.2, §2.5, AP-1, AP-2, AP-7 |
+| Q3 | Naming-B UI-Spalten | Variant (a) neue `_ui_value` + `_min`-Spalten zusätzlich (3:0 KONVERGENT mit ChatGPT-Erweiterung) | §2.2, AP-2 |
+| Q4 | OD-9 G6 DB authoritativ | Ja, DB ist Single-Source. Operator-Entscheidung gegen Workspace Safety Ceiling: keine technische Maximalleitplanke, weil Operator volle Bewegungsfreiheit braucht (Multi-Drive-Szenarien). | §2.2, AP-6 |
+| Q5 | OD-10 DType allowed | DB-Spalte BLEIBT, Assessment Center Single-Writer, UI Reader+Validator. ChatGPT/DeepSeek/Gemini-Vorschläge alle korrigiert durch Faktenklärung | §2.2, §2.5, AP-2 |
+| Q6 | OD-11 Worker-Context | Neue `worker_context_ui_value`-Spalte; bestehender `worker_context_limit` ist Cap | §2.2, AP-2 |
+| Q7 | OD-2 JSONL→SQLite | OUT — Catch-Up-Backlog-Item BL-05X (3:0 KONVERGENT) | §2.7, AP-14 |
+| Q8 | OD-6 Status-Writer | S2 Single-Writer via `RuntimeLifecycleStore` in EC Registry (ursprünglich MK; Operator-Korrektur 2026-05-01) | §2.5, AP-2, AP-7 |
+| Q9 | OD-Bootstrap Pre-fill | Pre-fill für 4 besetzte Slots + Security-Delta-Matrix als AP-1-Output | AP-1 |
+| Q10 | OD-fc-parser | OUT — Catch-Up-Backlog-Item BL-05Z. **Korrektur:** `worker_capable` Bool ist Worker-Marker, nicht `fc_parser` | AP-2 (Code-Comment), AP-14 (Backlog) |
+| Q11 | OD-Ollama-Rows | IN Scope — DELETE in AP-11c | AP-11c |
+| Q12 | Working-State-Tags | Ja, lokal-lightweight (3:0 KONVERGENT) | §2.6 |
+| Q13 | Process-Doc v2.0 | Continuity (3:0 KONVERGENT) | AP-12 |
+| Q14 | S4 JSONL-Trennung | OUT — Catch-Up-Backlog-Item BL-05X (gleich Q7) | §2.7, AP-14 |
+| Q15 | DTO-Hook | OUT — Catch-Up-Backlog-Item BL-05Y | §2.7, AP-14 |
+| Triangle Blocker 1 (ChatGPT) | Runtime-State Ownership MK vs. EC | abgelehnt mit Begründung Repository-Surface; deine Trennungslogik (Governance-State vs. LLM-Parameter) ist sauberer als ChatGPTs Vorschlag | §2.2, §2.5 |
+| Triangle Blocker 2 (ChatGPT) | Security-Delta-Matrix vor Pre-fill | Übernommen — AP-1 Output | AP-1 |
+| Triangle Blocker 3 (ChatGPT) | Workspace Safety Ceiling | **abgelehnt** mit Operator-Begründung 2026-05-01: ein technisches Maximum würde Operator-Bewegungsfreiheit für legitime Multi-Drive-Szenarien einschränken, ohne dass ein konkreter Anlass (Multi-User, Compliance-Vorgabe) existiert. YAGNI-Disziplin gleich wie bei der Pfad-Sensitivitäts-Achse. | §2.7 S3 |
+| Triangle Blocker 4 (ChatGPT) | BL-049-Absorption-Prozess | Wird in der Pre-v0.4-Persist-Phase BacklogMaster aktualisiert (siehe §9 Handoff) | (separate commit vor v1.0) |
+| **Triangle Pass 2 — Repository-Surface mechanisch** (ChatGPT-Punkt-3 + DeepSeek-Punkt-2c) | Übernommen — zwei separate Repository-Klassen (in v0.5: `ClientGovernanceStore` + `ClientRuntimeStateStore`; in v0.6 umbenannt zu `ClientGovernanceStore` in MK + `RuntimeLifecycleStore` in EC Registry), plus Import-Guard-Test. Statt kultureller Disziplin („Methode existiert nicht“) jetzt mechanische Trennung (Klasse importiert nicht, Test scheitert bei Verstoss). v0.6: Trennung sogar in zwei verschiedenen DBs verstärkt. | §2.5, AP-1, AP-2, AP-7 |
+| **Triangle Pass 2 — Safety Ceiling Re-Evaluation-Trigger** (ChatGPT) | **abgelehnt** mit Operator-Begründung 2026-05-01: YAGNI-on-YAGNI in Solo-Operator-Konzept. Wenn Multi-User kommt, kommt komplettes Multi-User-Konzept mit eigener Schwachstellen-Analyse — nicht punktuelle Vorausschau. | — |
+| **Triangle Pass 2 — M²-Pfad-Vorschau-Hinweis** (DeepSeek-Punkt-2b) | **abgelehnt:** Vorausschau-Kommentare zu Target-Architecture-Migration sind Spekulation, solange die Migration nicht entschieden ist. | — |
+| ChatGPT Detail 5.5 | Preview als POST mit JSON | Übernommen | §2.4, AP-6 |
+| ChatGPT Detail 5.6 | Idempotenz als harte Regel | Übernommen — Querschnittsregel | §2.4, §2.5, AP-6, AP-7 |
+| ChatGPT Detail 5.7 | Correlation-IDs | Übernommen — Querschnittsregel + Smoke-Test | §2.4, AP-6, AP-7 |
+| ChatGPT AP-Split | AP-11 in 11a/b/c/d | Übernommen | AP-11a..d |
+| DeepSeek 3.4 | SQL-Comment für Ollama-Migration | Übernommen | AP-11c |
+| DeepSeek 3.5 | Code-Comment für `fc_parser` | Übernommen | AP-2 |
+| DeepSeek 3.6 | Manuelle service.yaml-Bereinigung explizit | Übernommen | AP-11d |
+| DeepSeek R7 | Schema-Drift-Check vor Migrations | Übernommen | AP-1, AP-2 |
+| Gemini Detail | S2 Stale-State-Cleanup beim Start | Übernommen | §2.5, AP-7 |
+| **ChatGPT Pass 3 — AP-11c Titel-Widerspruch** | Übernommen — AP-Titel präzisiert auf „Drop policy_role + cleanup orphan Ollama rows“. `active_profile_id` wird nicht gedroppt (war Tippfehler/Restbestände aus früherer Iteration). Smoke #12 und Commit-Message waren bereits korrekt. | AP-11c |
+| **ChatGPT Pass 3 — `runtime_status` Canonical-State-Mapping** | Übernommen — explizite Migration-Mapping-Tabelle (`idle→OFF`, `loading→LOADING`, NULL→OFF), Werteliste abgeschlossen auf `{OFF, LOADING, RUNNING, ERROR}`, Tests erzwingen kein-lowercase. | AP-2 |
+| **ChatGPT Pass 3 — Ollama-Delete-Precondition** | Übernommen — Reference-Check (grep auf Code/YAML/JSON nach `runtime_profile_id`-Werten + Ollama-Pattern) vor DELETE. Bei Treffer: AP-11c stoppt. | AP-11c |
+| **ChatGPT Pass 3 — `ClientRuntimeStatusDTO` Feldliste schärfen** | Übernommen — explizite Feldliste in AP-4 (`client_id`, `display_name` read-only, `active_profiles[]`); keine Governance-Felder; Klartext in §2.5 „read-only-View für UI-Anzeige/Gating“. | §2.3, §2.5, AP-4 |
+| **ChatGPT Pass 3 — Operator Responsibility Note** | Übernommen — §2.7 S3 Mitigation erweitert um Klartext: Operator kann jeden erreichbaren Root zuweisen, Boundary ist der per-Client-Root selbst, kein globales Maximum. | §2.7 S3 |
+| **ChatGPT Pass 3 — Soft-Guard 409 für parallele Starts** | **abgelehnt** — ChatGPTs Vorschlag eines `allow_parallel=true`-Override-Flags ist Backend-Single-Active-Logik mit Override, also genau das, was Operator-Veto 2026-05-01 ablehnt. ChatGPTs alternative Formulierung („Non-UI callers may start multiple profiles“) als Klartext-Block in §2.5 übernommen — ohne Soft-Guard, mit Hardware-Capacity-Check als Sicherheits-Backstop. | §2.5 (Klartext) |
+| **ChatGPT Pass 3 — AP-2 in Sub-Checkpoints splitten** | **abgelehnt** — AP-2 ist thematisch kohärent (alles EC Registry Schema-Setup); ein Split AP-2a/2b wäre Bürokratie. | — |
+| **ChatGPT Pass 3 — TA v1.2 Formulierung schärfen** | **teilweise abgelehnt** — ChatGPTs erste Hälfte (`define, mutate, or reinterpret policy`) wurde vom Operator schon zuvor explizit gegen die schon-akzeptierte Formulierung verworfen. ChatGPTs zweite Hälfte (Write-Access-Klarstellung) wird in TA v1.3 übernommen. | TA v1.3 (separate Mini-Task) |
+| **Operator-Plausibilitäts-Lauf 2026-05-01 — Lifecycle-Owner je-Profile statt je-Client** | Operator-Korrektur: Lifecycle-Spalten wandern aus `governance.db.clients` (drei `active_runtime_*`-Spalten) nach `registry.db.runtime_instances` (`runtime_status` Werteliste-Erweiterung + `runtime_status_since`). `ClientRuntimeStateStore` umbenannt zu `RuntimeLifecycleStore` und in `Gepetto/EC/registry/` verschoben. Begründung: zukunftsfähig für Multi-LLM-pro-Device (sehr leistungsstarke Hardware kann mehrere Modelle parallel laden). Owner-Trennung sauber (MK = Trust+Boundary; EC Registry = Profile+Lifecycle). | §2.2, §2.5, AP-1, AP-2, AP-7, AP-9 |
+| **Operator-Plausibilitäts-Lauf 2026-05-01 — Single-Active-Invariante UI-only** | Operator-Korrektur: „Ein Profil pro Client gleichzeitig aktiv“ bleibt UI-state-machine (Start-Button-Disable). Backend (S2) kennt **kein** Enforcement — schreibt jeden Lifecycle-Wert. Lockerung später per UI-Anpassung ohne Schema-Migration. Pragmatisch über TA-Reinheit gestellt. | §2.5, AP-7, AP-8, AP-9 |
+| **Operator-Plausibilitäts-Lauf 2026-05-01 — TA §11/§6 Klarstellungs-Bedarf** | Coding-Invariants-Check Inv #4 hat aufgedeckt, dass TA §11 („EC services MUST NOT call MK directly“) und §6 („M² enforced System Governance“) im Wortlaut zu strikt sind. Heutige Praxis und Concept v0.6: EC liest MK-Daten über eng definierte Repository/Read-Interfaces, ohne Policy-Decisions zu treffen. Operator-Entscheidung: TA wird auf v1.2 angehoben mit Klarstellung „EC darf MK-Daten über eng definierte Repository-/Read-Interfaces konsumieren, aber keine Policy-Entscheidung selbst definieren“. Mini-Task außerhalb BL-051. | (TA v1.2 als separate Mini-Task) |
+| **Coding-Invariants-Check Inv #3 (Observable Encapsulation)** | Audit-Event-Spec bewusst auf Eis bis Epoptis-Konzept existiert. `NEEDS-EPOPTIS-CONTRACT` als akzeptable Antwort gemäss `Coding_Invariants.md` v1.0. | §2.5, AP-7 |
+
+---
+
+## 9. Handoff
+
+**Vor v0.6-Persistierung als v1.0 (separate Mini-Tasks, keine APs von BL-051):**
+
+1. **TA-v1.2-Mini-Task** — Klarstellung in `Target_Architecture.md` §6, §10 N3, §11: „EC darf MK-Daten über eng definierte Repository-/Read-Interfaces konsumieren, aber keine Policy-Entscheidung selbst definieren“. 4-5 kleine Edits, kein Triangle nötig (Operator hat den Wortlaut vorgegeben). `git commit --no-verify -m "docs(architecture): TA v1.2 — clarify EC-to-MK read interfaces vs. policy decisions"`.
+
+2. **BacklogMaster-Anpassung** (Triangle Blocker 4 + v0.6-Sync): BL-049 ist bereits formal markiert (v0.34.0). Mit v0.6: BL-051 Detail Card bekommt Repository-Umbenennung (`ClientRuntimeStateStore` → `RuntimeLifecycleStore`) und Lifecycle-Owner-Wechsel (`governance.db.clients` → `registry.db.runtime_instances`) reflektiert. Plus Pflicht-Reads-Liste auf v0.6 + IST v1.3. `docs(backlog): BacklogMaster v0.35.0 — sync BL-051 Detail Card with Concept v0.6`.
+
+3. **IST-Analysis v1.2 → v1.3 Update:** §8.1 Lifecycle-Spalten wandern raus (nur `workspace_root` bleibt scope), §8.2 Lifecycle-Spalten wandern rein, §8.6 Owner-Spalte refresh, §8.10 Repository-Umbenennung dokumentieren, §8.11 erwähnt TA-v1.2-Bezug. `docs(workspace): BL-051 IST-Analysis v1.3 — sync §8 with Concept v0.6 Lifecycle-Owner-Wechsel`.
+
+**Für den Folge-Chat (v0.6 → v1.0 Persist + Branch + AP-1-Start):**
+
+1. **Was vorliegt:** v0.6 Concept-Draft (dieses Artefakt) post-Operator-Plausibilitäts-Lauf. Alle 15 Open Questions resolved, alle Triangle-Blocker integriert oder mit dokumentierter Begründung abgelehnt. Coding-Invariants-Check ausgeführt (siehe §11). 14 APs mit AP-11-Split in 11a/b/c/d. Repository-Surface-Disziplin **mechanisch in zwei verschiedenen DBs** (`ClientGovernanceStore` in MK + `RuntimeLifecycleStore` in EC Registry, plus Import-Guard-Tests). Lifecycle-State je-Profile (`runtime_instances.runtime_status`) zukunftsfähig für Multi-LLM-pro-Device. Single-Active-Invariante als UI-state-machine. Workspace Safety Ceiling per Operator-Veto verworfen.
+
+2. **Was offen ist:**
+   - TA-v1.2-Mini-Task (eigener Mini-Commit; klein, Operator-Wortlaut steht)
+   - IST-Analysis v1.3 Sync
+   - BacklogMaster v0.35.0 Sync
+   - Gemini Pass 2 Review von v0.6 (optional — Operator-Plausibilitäts-Lauf könnte als Ersatz gelten; Operator entscheidet)
+   - Persist als `workspace/BL-051_Concept.md` v1.0
+   - Branch öffnen (AP-0)
+   - AP-1 starten
+
+3. **Relevante Dateien:**
+   - Concept (working): `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` v0.6 (dieses Artefakt; wird in Step 5 als `workspace/BL-051_Concept.md` v1.0 persistiert)
+   - Faktenbasis: `workspace/BL-051_IST_Analysis.md` v1.2 (→ v1.3 mit v0.6-Sync)
+   - Process Spec (bis Promotion): `workspace/Finished/BL-046_Governance_Process_v1.0.md`
+   - Charter: `workspace/BL-046_Charter.md` v0.8.0
+   - Quality Gates: `workspace/Target_Architecture.md` v1.1 (→ v1.2 mit Klarstellung), `workspace/Coding_Invariants.md` v1.0
+
+4. **Test-Baseline:** 1040 grün auf `master @ c456830`. Branch: `master`. Last tag: `v1.53.0`. Nach BL-051 Closure: `v1.55.0`.
+
+### Catch-Up-Backlog (entsteht bei AP-14)
+
+- **BL-05W** (Legacy Profile-Binding Retire) — `active_profile_id` + CLI `client set-profile` Klärung
+- **BL-05X** (Storage Consolidation) — JSONL → SQLite einheitlich
+- **BL-05Y** (DTO Discipline Hook) — Pre-commit-Hook
+- **BL-05Z** (fc_parser Backfill) — Spalte produktiv befüllen + Konsumpfad
+
+### Breakout Sessions
+
+Falls Coding-Invariants-Check eine Frage aufwirft, die einen eigenen Analyse-Zyklus braucht: Breakout in eigenem Chat, Naming `BL-051x` oder `BL-051Cx`, Result via Handoff zurück. Kein eigener Branch (BL-051 hat noch keinen).
+
+---
+
+## 10. Coding-Invariants-Check
+
+Durchgeführt 2026-05-01 als Operator-Plausibilitäts-Lauf gegen `workspace/Coding_Invariants.md` v1.0. Verdicts gemäss §2.2 dort: ✅ PASS / ⚠️ PARTIAL / ❌ FAIL / 🟦 N/A.
+
+| # | Invariant | Verdict | Notes / Rationale |
+|---|-----------|:-------:|-------------------|
+| 1 | Interface First | ✅ | DTO-Schichten an allen UI-Konsumboundaries (§2.3): `GovernanceClientDTO`, `WorkspaceRootChangePreviewDTO`, `RuntimeProfileDTO`, `ClientRuntimeStatusDTO` (mit `ActiveProfileDTO`-Liste), `RuntimeStatusUiDTO`. UI konsumiert nur DTOs aus `dtos/ui/`-Paketen, nie interne Pydantic-Klassen. AP-3 + AP-4 bauen DTO-Scaffolds als erste Phase-2-Aktion vor UI-Migration in AP-8/9/10. K4/K5 in §3 sind exakte Drift-Beispiele, die das Concept fixt. |
+| 2 | Semantic Ownership | ✅ | Owner-Trennung sauber implementiert (§2.2 Tabelle): MK Governance besitzt Trust + Workspace-Boundary in `governance.db.clients` via `ClientGovernanceStore`. EC Registry besitzt Profile-Definition + Runtime-Lifecycle in `registry.db.runtime_instances` via `RuntimeInstanceStore` + `RuntimeLifecycleStore`. Mechanische Repository-Surface in **zwei verschiedenen DBs** verstärkt die Trennung gegenüber v0.5. Operator-Korrektur 2026-05-01 hat die ursprung-v0.5-Kollokation in `governance.db` aufgelöst. |
+| 3 | Observable Encapsulation | ✅ | Audit-Event-Spec bewusst auf Eis bis Epoptis konzipiert ist. `NEEDS-EPOPTIS-CONTRACT` als akzeptable Antwort gemäss `Coding_Invariants.md` v1.0 §1. Concept dokumentiert in §2.5 (Stale-State-Cleanup) und AP-7 (Bootstrap-Cleanup), wo Audit-Events emittiert werden; Schema folgt mit Epoptis-BL. |
+| 4 | No Cross-Domain Shortcuts | ⚠️ | Concept v0.6 manifestiert die heutige Praxis: EC-Services lesen MK-DB direkt (S1 über `ClientGovernanceStore`, plus historisches `MKStore.governance_authorized` in M²-Endpoints). Das ist seit langem etabliert, aber wortwörtlich gegen TA §11 „EC services MUST NOT call MK directly“. **Operator-Resolution:** TA wird auf v1.2 angehoben mit Klarstellung „EC darf MK-Daten über eng definierte Repository-/Read-Interfaces konsumieren, aber keine Policy-Entscheidung selbst definieren“. Concept v0.6 ist nach TA-v1.2 sauber. Mini-Task vor BL-051-AP-1. |
+| 5 | Adapter at Boundaries | ✅ | Spark-Agent-HTTP-Calls aus S2 laufen über bestehende Adapter; keine Inline-HTTP-Calls in Business-Code. Concept fügt keine neuen externen Systemzugriffe hinzu. AP-11c entfernt sechs DB-Referenzen auf Ollama, deren tatsächlicher Adapter-Pfad korrekt im Spark Agent liegt — verbessert die Lage. |
+| 6 | Thin Orchestration | ✅ | M² wird **dünner** (PolicyEngine retired, Step 3 entfernt, AP-11). S2 als Router gewinnt eine kleine neue Verantwortung (Lifecycle-State-Writer), aber das ist Routing-Lifecycle, nicht Domain-Logik. **Single-Active-Invariante NICHT in S2 enforced** — bleibt UI-state-machine, weil Backend-Enforcement gegen Multi-LLM-Zukunft-Flexibilität arbeitet (Operator-Korrektur). |
+| 7 | Local Cohesion | ✅ | `ClientGovernanceStore` (Trust + Workspace-Root), `RuntimeInstanceStore` (Profile-Definition), `RuntimeLifecycleStore` (Lifecycle-State) haben je eine klare Verantwortung. Methoden-Kapselung-Tests (AP-1 + AP-2) erzwingen das. Bestehender `MKStore` schrumpft auf Read-Aggregat-Rolle. |
+| 8 | Deterministic Contracts | ✅ | §2.4 Querschnittsregeln: Idempotenz für alle PUT/POST-Endpoints (gleicher Payload → keine Side-Effects), Correlation-ID-Propagation über `X-Correlation-Id`, Schema-Drift-Check vor Migrationen. Endpoint-Verträge mit Pydantic-DTOs typed. Sub-Aspect Idempotenz erfüllt; Smoke #4 + #15 verifizieren explizit. |
+| 9 | Replaceable Implementations | ✅ | Workspace-Root als per-Client DB-Spalte (statt YAML/ENV/MCP-Drift) macht den Pfad replaceable per DB-Update ohne Code-Änderung. Per-Client-Granularität ermöglicht Multi-Drive-Szenarien. Lifecycle als per-Profile-Property ermöglicht Multi-LLM-Zukunft ohne Schema-Migration. Keine Hardcodes. |
+| 10 | Architecture Before Convenience | ✅ | Concept v0.6 ist das Gegenteil von Convenience — es löst K1–K5 strukturell statt sie zu patchen. Triangle Pass 2 hat Repository-Surface von kulturell auf mechanisch verschärft. Operator-Plausibilitäts-Lauf hat Lifecycle-Owner zukunftsfähig je-Profile statt convenience-easy je-Client. Operator-Veto gegen Safety Ceiling ist YAGNI-Disziplin. Single-Active-UI-only ist die einzige Convenience-Konzession (statt Backend-Enforcement gegen TA-Reinheit), explizit dokumentiert in §2.5 und Triangle-Log. |
+
+**Zusammenfassung: 9× ✅, 1× ⚠️, 0× ❌, 0× 🟦.** Das einzige PARTIAL (Inv #4) hat eine dokumentierte Operator-Resolution über TA-v1.2-Mini-Task vor BL-051-AP-1. Concept v0.6 ist nach TA-v1.2 sauber gegen alle 10 Invarianten.
