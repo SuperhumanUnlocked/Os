@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.32.0  
-**Date:** 2026-04-30  
+**Version:** v0.33.0  
+**Date:** 2026-05-01  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -100,7 +100,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-037 | Security audit for Gepetto OS | CROSS | — | SPIKE | CROSS | M | IDEA | 2026-03-24 |
 
-*(BL-048 WITHDRAWN 2026-04-30, BL-049 MERGED INTO BL-051 Sub 3.2 on 2026-04-30 — see Detail Cards below)*
+*(BL-048 WITHDRAWN 2026-04-30, BL-049 MERGED INTO BL-051 AP-5 on 2026-04-30 — see Detail Cards below)*
 
 ### Cluster D — Spark Housekeeping
 
@@ -147,20 +147,29 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-053 | Documentation Refresh Sweep (post-BL-051) | CROSS | — | OPS | CROSS | M | IDEA | 2026-04-30 |
 
+### Cluster I — Catch-Up from BL-051 (deferred-trigger-on-BL-051-closure)
+
+| ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
+|----|-------|--------|------|------|-------|------|----------|------|
+| BL-05W | Legacy Profile-Binding Retire (`active_profile_id` + CLI `client set-profile`) | MK | — | REF | LOCAL | S | IDEA | 2026-05-01 |
+| BL-05X | Storage Consolidation (Pending JSONL → SQLite) | EC | S1 | REF | CROSS | M | IDEA | 2026-05-01 |
+| BL-05Y | DTO Discipline Hook (Pre-commit static check) | INFRA | — | OPS | CROSS | S | IDEA | 2026-05-01 |
+| BL-05Z | fc_parser Backfill + Consumer Path | EC | — | FEAT | CROSS | M | IDEA | 2026-05-01 |
+
 ---
 
-## 2a. Strategic Sequence (post BL-046 v1, post-Konsolidierung 2026-04-30)
+## 2a. Strategic Sequence (post BL-046 v1, post-Konsolidierung 2026-04-30, post-Triangle 2026-05-01)
 
-The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 2026-04-29) and post-Konsolidierung 2026-04-30 (BL-048 WITHDRAWN, BL-049 MERGED INTO BL-051):
+The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 2026-04-29) and post-Konsolidierung 2026-04-30 (BL-048 WITHDRAWN, BL-049 MERGED INTO BL-051) and post-Triangle 2026-05-01 (Concept v0.4 produced, four Catch-Up items reserved):
 
 | # | Item | Rationale |
 |---|------|-----------|
 | 1 | ~~BL-047~~ | DONE 2026-04-30 — promoted to `Gepetto/EC/registry/test_support.py`, 4 import sites updated, 1040 tests green |
-| 2 | BL-051 | Governance, Workspace and Runtime UI Rebuild — XL, absorbs BL-048 (dissolved) + BL-049 (Sub 3.2) + Phase 0 Retire (PolicyEngine, zones.yaml, policy_role). Concept-Draft v0.1.1 + Pre-Concept-Analysis im Workspace abgelegt. |
-| 3 | Catch-Up (TBD) | Items organically surfacing during 1–2. No BL allocated today; intake via BacklogMaster §0 discipline as findings emerge |
+| 2 | BL-051 | Governance, Workspace and Runtime UI Rebuild — XL, absorbs BL-048 (dissolved) + BL-049 (AP-5) + Phase 0 Retire (PolicyEngine, zones.yaml, policy_role). Concept v0.4 post-Triangle (2026-05-01); pre-Coding-Invariants-Check. |
+| 3 | Catch-Up post-BL-051 | Four deferred items materialize at BL-051 closure: BL-05W (Profile-Binding retire), BL-05X (Storage Consolidation), BL-05Y (DTO Hook), BL-05Z (fc_parser Backfill). Plus BL-053 (Documentation Refresh Sweep) auto-triggered. |
 | 4 | **BL-050 + BL-052 coupled** | Generator built and used in the same breath on the Profile-Refresh use case (Phase 4.1.1). Generator avoids being built on hypotheses; 4.1.1 avoids being executed without tooling |
 
-Sequence is binding for ordering decisions. Items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Position #1 (BL-047) closed 2026-04-30; current sequence head is #2 (BL-051 Concept-Phase).**
+Sequence is binding for ordering decisions. Items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Position #1 (BL-047) closed 2026-04-30; current sequence head is #2 (BL-051 Concept-Phase v0.4 post-Triangle).**
 
 ---
 
@@ -354,17 +363,17 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
 
 ---
 
-### BL-049 — MERGED INTO BL-051 Sub 3.2 (2026-04-30)
+### BL-049 — MERGED INTO BL-051 AP-5 (2026-04-30, formalized 2026-05-01)
 
-**Type:** ~~`REF`~~ | **Maturity:** `MERGED` | **Last verified:** 2026-04-30
+**Type:** ~~`REF`~~ | **Maturity:** `MERGED` | **Last verified:** 2026-05-01
 
 **Original Title:** Normalize /ops/* authorization to MK governance (remove legacy YAML authz)
 
-**Merge Reason:** Operator-Phasen-Schnitt 2026-04-30 entschied, BL-051 als zusammenhängenden Workflow zu fahren statt operationale Trennungen aufrechtzuerhalten, die Doppelarbeit erzeugen würden. BL-049's Affected Files (`http_common.py`, `http_endpoints_ops_pending.py`, `http_endpoints_ops_workspace.py`, `http_endpoints_ops_sessions.py`, `service.yaml.example/template`, ops-authz Tests) überlappen exakt mit den Files, die BL-051 Sub 3.3 (Backend-Workflows + Endpoints) erweitert. Zwei separate WPs am gleichen File-Set hätten den Code zweimal angefasst.
+**Merge Reason:** Operator-Phasen-Schnitt 2026-04-30 entschied, BL-051 als zusammenhängenden Workflow zu fahren statt operationale Trennungen aufrechtzuerhalten, die Doppelarbeit erzeugen würden. BL-049's Affected Files (`http_common.py`, `http_endpoints_ops_pending.py`, `http_endpoints_ops_workspace.py`, `http_endpoints_ops_sessions.py`, `service.yaml.example/template`, ops-authz Tests) überlappen exakt mit den Files, die BL-051 AP-6/AP-7 (Backend-Workflows + Endpoints) erweitert. Zwei separate WPs am gleichen File-Set hätten den Code zweimal angefasst.
 
-**What replaces BL-049:** BL-051 Phase 3 Sub 3.2 (Authz-Cleanup, BL-049-Inhalt). Inhaltlich identisch zu der hier ursprünglich geplanten Arbeit: `MKStore.governance_authorized` als Single-Source-of-Truth, `approve_client_ids` + `visible_client_ids` + `check_ops_visibility` Helper retired, `check_actor_non_identity` (Actor≠Actor Invariant) bleibt unberührt.
+**What replaces BL-049:** BL-051 Phase 2 AP-5 (Authz-Cleanup, BL-049-Inhalt). Inhaltlich identisch zu der hier ursprünglich geplanten Arbeit: `MKStore.governance_authorized` als Single-Source-of-Truth, `approve_client_ids` + `visible_client_ids` + `check_ops_visibility` Helper retired, `check_actor_non_identity` (Actor≠Actor Invariant) bleibt unberührt.
 
-**Documentation trail:** Merge is recorded here; substantive content of original BL-049 plan is preserved in `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` v0.1.1 (§4 Phase 3 Sub 3.2). Original BL-049 Detail Card content (Affected Files List, Design Decisions, Verification) is implicit in BL-051 Sub 3.2 specification.
+**Documentation trail:** Merge formalized 2026-05-01 als Triangle-Blocker-4-Auflösung (ChatGPT review). Substantive content of original BL-049 plan is preserved in BL-051 Concept v0.4 §4 AP-5. Original BL-049 Detail Card content (Affected Files List, Design Decisions, Verification) is implicit in BL-051 AP-5 specification.
 
 ---
 
@@ -410,73 +419,39 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
 
 ### BL-051 — Governance, Workspace and Runtime UI Rebuild
 
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-04-30 | `PROTECTED`
+**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-05-01 | `PROTECTED`
 
-- **Konsolidierung 2026-04-30:** Title und Scope erweitert. Operator-Process-Review-Session 2026-04-30 hat die folgenden Konsolidierungen entschieden:
+- **Concept-Status (2026-05-01):** Concept v0.4 produced post-Triangle-Review (ChatGPT, DeepSeek, Gemini). Pre-Coding-Invariants-Check. Concept v1.0 wird nach Step 4b APPROVED persistiert als `workspace/BL-051_Concept.md`.
+- **Konsolidierungen 2026-04-30 (Operator-Process-Review-Session):**
   - **Architektur-Vereinfachung:** Pfad-Sensitivitäts-Achse retired (PolicyEngine + zones.yaml + clients.policy_role) — Drei-Achsen-Modell statt vier (Client-Trust Read + Write, Workspace-Boundary).
   - **BL-048 dissolved:** Confirmation-Flow-Diskrepanzen D1/D2/D3 verschwinden mit dem Retire der Pfad-Sensitivität.
-  - **BL-049 absorbed:** ops-authz cleanup wird Phase 3 Sub 3.2 von BL-051.
-  - **Phase-Cut:** 4 Phasen statt 8, Risiko-Achse Produktivsystem-Auswirkung. Phase 1 (UI-Audit) + Phase 2 (Schema additiv) + Phase 4 (Smoke + Merge) ohne Wirkung. Phase 3 (Umbau) explizit als Downtime mit fünf Sub-Schritten (3.1 DTO + 3.2 Authz + 3.3 Backend + 3.4 UI + 3.5 Retire).
-  - **Governance_Process v2.0 Promotion:** Phase 4 Sub 4.1 hebt `workspace/Finished/BL-046_Governance_Process_v1.0.md` auf `workspace/Governance_Process.md` v2.0 APPROVED, Inhalt aktualisiert.
-- **Concept-Status:** Pre-Triangle-Review-Draft v0.1.1 abgelegt. Folge-Chat startet Concept-Phase → v0.2 (Triangle Review) → v0.4 APPROVED → Persist als `BL-051_Concept.md` v1.0 → Branch + Implementation.
-- **Pflicht-Reads für Concept-Phase:**
-  1. `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (v0.1.1 Draft) — Concept-Vorlage, Phasen-Struktur, 14 Open Decisions
-  2. `workspace/BL-051_Pre_Concept_Analysis.md` — Code-verifizierte IST-Aufnahme, Drei-Achsen-Modell
-  3. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract — wird in Phase 4 Sub 4.1 zu `Governance_Process.md` v2.0)
+  - **BL-049 absorbed:** ops-authz cleanup wird AP-5 von BL-051.
+  - **Pre-Phase A vorgezogen 2026-04-30:** IST-Inventur als Drei-Quellen-Analyse (UI/DB/Legacy-Files) vor Triangle-Review erledigt. Output: `workspace/BL-051_IST_Analysis.md` v1.1 mit §8 Cross-Reference IST→AP (mitlaufend).
+- **Triangle-Resolutions 2026-05-01 (in Concept v0.4 eingearbeitet):**
+  - **Daten-Trennung:** Governance-State (Trust + Workspace-Root + Runtime-Lifecycle) in `governance.db.clients`; LLM-Parameter (KV-Cache, DType, Max-Context, Worker-Context als UI-Werte plus Bounds) in `runtime_instances`. Repository-Surface-Disziplin enforced (S2 darf nur Lifecycle-Spalten in `clients` schreiben — andere Methoden existieren nicht). ChatGPT-Vorschlag „EC-owned table“ wurde mit dieser Begründung abgelehnt.
+  - **Workspace Safety Ceiling:** Neue Tabelle `governance.db.system_config` mit Schlüssel `workspace_allowed_roots` als technische Maximalleitplanke. Per-Client `clients.workspace_root` muss innerhalb dieses Ceilings liegen.
+  - **DType Allowed-Liste Authority:** `runtime_instances.kv_cache_dtype_allowed` bleibt DB-authoritativ (Assessment Center ist Single-Writer, UI ist Reader+Validator). Spark Agent ist Bootstrap-Hint, kein Autoritätspfad. Korrektur des ursprünglichen v0.3-Vorschlags nach Faktenklärung im Concept-Chat.
+  - **Active-Profile-Spalte:** Existierende `governance.db.clients.active_profile_id` (heute 7/7 NULL, Operator-Binding via CLI `client set-profile`) bleibt unangetastet — hat andere Bedeutung als die neuen Lifecycle-Spalten. Klarung gehoert in eigenes BL (BL-05W, Catch-Up).
+  - **Querschnittsregeln pro Endpoint:** Idempotenz, Correlation-ID-Propagation, Safety-Ceiling-Validierung.
+  - **AP-Split:** AP-11 in vier Sub-APs (11a/b/c/d) für Risikoreduktion (PolicyEngine code path → PolicyEngine + zones.yaml files → policy_role + Ollama-Rows DROP → globaler Workspace-Endpoint).
+- **Phasen-Cut (Concept v0.4 §2.6):** 3 Phasen statt ursprünglich 8. Risiko-Achse Produktivsystem-Auswirkung. Pre-Phase A (IST-Inventur) erledigt 2026-04-30. Phase 1 (Schema additiv) + Phase 3 (Wiederherstellung + Promotion + Closure) ohne Wirkung. Phase 2 (Umbau) explizit als Downtime mit fünf Sub-Steps in 12 APs (DTO-Scaffold → Authz-Cleanup → Backend → UI panel-by-panel → Retire 11a/b/c/d).
+- **Catch-Up-Items reserved (entstehen bei AP-14 Closure):** BL-05W (Profile-Binding-Retire), BL-05X (Storage Consolidation), BL-05Y (DTO Discipline Hook), BL-05Z (fc_parser Backfill). Plus BL-053 (Documentation Refresh Sweep) auto-getriggert.
+- **Pflicht-Reads für Coding-Invariants-Check (Step 4b):**
+  1. Concept v0.4 (Chat-Artefakt; wird in Step 5 als `workspace/BL-051_Concept.md` v1.0 persistiert)
+  2. `workspace/BL-051_IST_Analysis.md` v1.1 mit §8 Cross-Reference
+  3. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract — wird in Phase 3 AP-12 zu `Governance_Process.md` v2.0 promotet)
   4. `workspace/BL-046_Charter.md` (v0.8.0)
-  5. `workspace/Target_Architecture.md` (v1.1) — read at Quality Gate, NOT during Scope/IST/Concept
-  6. `workspace/Coding_Invariants.md` (v1.0) — read at Lifecycle Step 4b, post-Triangle-Review
-
----
-
-*Below: original BL-051 Detail Card content from BacklogMaster v0.31.0, retained for Concept-Phase context. Updated content lives in the Concept-Draft v0.1.1.*
-
-- **Governing Document:** `workspace/Finished/BL-046_Governance_Process_v1.0.md` (v1.0, APPROVED, 830 lines, Target-Architecture-validated CONFORMANT). Note: file lives in `Finished/` as part of BL-046 closure, but remains the authoritative spec for BL-051. Process Doc consistency must be verified against `master` HEAD at BL-051 concept-start, since BL-048 and BL-049 may have shifted some referenced files.
-- **Genesis:** Originally Charter §11 Slice 4 ("Consumer Migration + Read Directness + DTO Layer"). Triangle Review 2026-04-28 (ChatGPT, Gemini) on Phase 4.3 Live-Smoke FAIL determined that the UI Consumer Boundary requires its own end-to-end process specification with explicit ownership classification, schema migrations, and panel-by-panel migration discipline — too large to mix into BL-046 v1 closure. Lifted into a separate backlog item per reviewer consensus.
-- **Naming guidance (per ChatGPT, important):** Avoid "Re-do BL-046" or "BL-046 v2" framing. BL-046 is **not failed work** — it is a Backend Truth Migration that was correctly scoped to backend. The UI consumer gap is a **layer split discovered late**, exactly what mature architecture work looks like.
-- **Scope (per Process Doc §10 Path γ sequence):**
-  1. **DTO Layer scaffold** — Pydantic UI-stable DTOs in `Gepetto/M2/dtos/ui/` and `Gepetto/EC/router/dtos/ui/`. Define contract surface up front (DTO-first ordering forces contract design before implementation, not reverse-engineered).
-  2. **Schema migrations** — new `clients` columns (`workspace_root`, `active_runtime_profile_id`, `active_runtime_status`, `active_runtime_since`); new `runtime_instances` columns (`kv_cache_budget_ui_value`, `max_context_ui_value`, slider lower bounds).
-  3. **Backend writers** — S2 Router writes `clients.active_runtime_status` on lifecycle transitions; S1 Access uses per-client `clients.workspace_root`.
-  4. **New endpoints** — `GET /router/api/clients/{slot_id}/status` (per-client status), `PUT /router/api/profiles/{profile_id}` (KV-cache value update), workspace-root-per-client S1 endpoints.
-  5. **UI consumer migration panel-by-panel** — Runtime-Launch first (largest), then Chat, then Governance.
-  6. **Address Phase 4.3 D/E/F** in their natural homes: D = Health-endpoint cleanup (S2 DTO scope), E = `runtime_status` state-path under new client-status writer (OD-1 resolution active), F = M² bundle observability.
-  7. **S1 Access archeology** to resolve OD-2 (Sessions/Pending schema — one table or two).
-  8. **Smoke + Pytest baseline restoration**.
-  9. **Charter v0.9.0 + merge**.
-- **Three Open Decisions resolved at architecture level (Process Doc §6, ratified in BL-051 detailed design):**
-  - **OD-1 RESOLVED:** Per-Client `clients.active_runtime_status` is authoritative live truth; Per-Profile `runtime_instances.runtime_status` becomes diagnostic/historical only.
-  - **OD-4 RESOLVED:** Strict per-client profile rows (Gemini's Shared-Catalog veto rejected on factual grounds — ProArt RTX 5090 / Spark DGX GB10 are non-overlapping hardware).
-  - **OD-7 REVISED:** UI-stable DTO discipline applies at every UI-facing service (S2, M², S1), not just M². Service ownership stays correct: S2 owns Runtime Lifecycle, M² owns Inference + Policy + Cross-Service Bundles, S1 owns Access/Governance.
-- **Three Open Decisions deferred to BL-051 detailed design:**
-  - **OD-2:** Sessions/Pending schema — requires S1 code archeology before deciding.
-  - **OD-3:** External Client async result delivery (polling vs. webhook) — lower priority.
-  - **OD-6:** Status writer ownership — S2 Router as single writer, or Spark Agent direct DB-write?
-- **Three Target-Architecture GAPs to address along the way (Process Doc §8.1):**
-  - Telemetry/Epoptis boundary events — when does a boundary violation become a telemetry event?
-  - Correlation ID discipline — UI must originate or extend correlation IDs at every service call (per TA §14).
-  - Kalliope integration markers — UI display elements that may later consume relational context (per TA §2c, forward-looking).
-- **Affected Components:** `Gepetto/EC/ui/*` (S3), `Gepetto/EC/router/*` (S2), `Gepetto/M2/*`, `Gepetto/EC/file_service/*` (S1), `Gepetto/MK/governance/*` (schema), DB schema migrations.
-- **Why READY:** Process Doc v1.0 is the authoritative spec, APPROVED, Target-Architecture-CONFORMANT. Implementation order defined (DTO-first). All seven boundary violations inventoried with verdicts. Open Decisions classified (resolved vs. deferred). New columns specified. Naming clear.
-- **Estimated effort:** ~10-15 sessions. Scope is XL because it touches every UI consumer file plus schema migrations plus new endpoints at S1, S2, M² simultaneously. Triangle-Review-pflichtig per ARCH scope.
-- **Dependencies:** BL-046 fully merged (`v1.53.0`) ✅. BL-048 + BL-049 should be merged before BL-051 starts so that the Governance authorization layer is single-sourced and the new BL-051 endpoints inherit a clean pattern. New branch `feature/bl-051-ui-consumer-rebuild` opens AFTER BL-049 merge, not before.
-- **Risk:** Medium. Architectural completeness goal vs. session-count discipline. Mitigated by panel-by-panel migration (each panel is a checkpoint), DTO scaffold first (contract before implementation), and Smoke restoration as gating criterion before Charter v0.9.0.
-- **Pre-Scope additions (from BL-046 v1 closing smoke 2026-04-28 + Operator process review 2026-04-30):** During the Path α′ closing smoke run (Smoke 3+5 PASS), two UI-Consumer-Boundary defects (G1, G2) surfaced in the Governance Panel. On 2026-04-30, an Operator process-review session walked through the full Governance + Runtime-Launcher variable-parameter surface and surfaced four additional items (G3–G6). All six are **not** Path α′ blockers but belong structurally in BL-051 and are recorded here so the Concept author has them in scope from day one:
-  - **G1 — Client display name drift (Governance):** `governance-panel.js:569` renders the raw slot identifier (`internal_0`, `external_3`, …) in the Client column. UI must consume `display_name` from the `/access/clients` response. Backend extension required: `/access/clients` response payload must include `display_name` and `client_type` per row. Hardcoded `getClientType()` map at `governance-panel.js:626-633` (with stale IDs `claude_desktop`, `chatgpt_desktop`, `spark_llm`, `gepetto_ui`) is removed in the same migration. Resolution path: GovernanceClientDTO at S1 boundary, UI consumes typed fields. Rationale: the slot indirection is the architectural primitive (per Charter §3); slot IDs are infrastructure, never user-facing strings.
-  - **G2 — Active-vs-inactive client filter (Governance):** All seven slots (`external_1..3`, `internal_0..3`) are currently rendered unconditionally, regardless of whether they are bound to a real client. UI should either filter to bound slots only, or render unbound slots greyed-out with a hint. Backend extension required: `/access/clients` exposes a binding signal (e.g., `is_bound` derived from `display_name IS NOT NULL`, or an explicit column). Open during BL-051 Concept: which signal, and which UX (filter vs. greyed). Operator preference recorded 2026-04-28: show only operationally active clients (current set: `external_1=Claude`, `internal_2=Spark`); evaluate filter-vs-grey-out at concept time.
-  - **G3 — KV-Cache DType as variable parameter (Runtime-Launcher):** Operator-side variable parameter is per-profile KV-cache **dtype** in addition to KV-cache budget. Today the dtype lives only in `runtime_instances.cli_flags` JSON or implicitly in the launch-script template, with no UI-stable field. BL-051 must specify a `runtime_instances.kv_cache_dtype_ui_value` column (analogous to `kv_cache_budget_ui_value`) plus DTO surface plus consumer in the Runtime-Launch panel. Open during BL-051 Concept: allowed value set per runtime (vLLM vs TRT differ), validation location, fallback semantics if a runtime does not support dtype selection.
-  - **G4 — Worker Context as variable parameter (Runtime-Launcher, Worker profiles only):** For runtime profiles whose `client_type` is Worker (S5 capable), an additional variable parameter exists: the Worker-specific context window override. Today this has no UI-stable field. BL-051 must specify `runtime_instances.worker_context_ui_value` (or equivalent) restricted to Worker profiles, plus DTO + Runtime-Launch UI element conditional on profile type. Open during BL-051 Concept: column nullable for non-Worker rows vs. separate join table; relationship to `max_context_ui_value` (one-of vs. additive).
-  - **G5 — Session invalidation on workspace-root change (Workflow rule):** When the operator changes `clients.workspace_root` for a client that currently holds an active read-session, the session must be invalidated (no read access continues across the boundary change). Today this rule is undocumented. BL-051 must specify the writer (S1 endpoint that mutates `workspace_root`) as the actor that invalidates the session, plus the user-facing UI confirmation when the change would invalidate a live session. Resolution path: pure server-side workflow rule, surfaces as DTO field `would_invalidate_active_session` in the change-preview endpoint.
-  - **G6 — MCP-Config-vs-UI-Workspace-Root authority (Architecture decision):** Today `claude_desktop_config.json` hardcodes `D:\Lab` as the MCP-adapter root path. Once `clients.workspace_root` becomes per-client-mutable via UI (G5 base), authority resolution must be specified: (a) MCP-config is bootstrap-only, S1 always validates Read/Write against `clients.workspace_root` (DB authoritative); (b) MCP-config is authoritative, UI setting is informational only (today's de-facto behaviour); (c) MCP-config is overridden by UI setting, requires per-request workspace validation in S1. Recommendation pending Concept-phase Triangle Review. Note: this decision interacts with BL-048 only if option (a) or (c) is chosen — in those cases `check_access()` gains an additional workspace-validation hook that should be designed coherently with the BL-048 PolicyEngine-3-way consumption work, even if implemented later.
-
-  Pre-Scope items G1–G2 are pure UI-Consumer-Boundary work. G3–G4 add schema columns + DTO fields + UI consumers. G5 is a workflow rule on the workspace-root writer. G6 is an architecture decision with cross-cutting impact (S1 `check_access()`, MCP adapter trust model, UI workspace editor). Affected files anticipated: `Gepetto/EC/file_service/router_*.py` (S1 endpoint extensions for G1/G2/G5/G6), `Gepetto/EC/file_service/access_service.py` (G6 if option a/c chosen), `Gepetto/EC/router/*` (G3/G4 DTO + endpoint), `Gepetto/EC/ui/js/panels/governance-panel.js` (G1/G2/G5 renderer), `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` (G3/G4 controls), DB migrations for new `runtime_instances` columns.
-
-- **Not in scope:**
-  - BL-050 Profile Generator (separate item, runs after BL-051 in coupled mode with BL-052).
-  - Multi-Device productive (ProArt rollout — separate item).
-  - Streaming (BL-041 — independent transport-layer concern).
-  - MCP Adapter trust model (open question, may become own backlog item).
-- **Strategic Sequence Position:** #4 in the post-BL-046 strategic sequence (see §2a).
+  5. `workspace/Target_Architecture.md` (v1.1) — Quality Gate
+  6. `workspace/Coding_Invariants.md` (v1.0) — erst in Step 4b lesen
+- **Affected Components:** `Gepetto/EC/ui/*` (S3, AP-8 bis AP-10), `Gepetto/EC/router/*` (S2, AP-4 + AP-7), `Gepetto/M2/*` (AP-5 + AP-11d), `Gepetto/EC/file_service/*` (S1, AP-3 + AP-5 + AP-6 + AP-11a), `Gepetto/MK/governance/*` (Schema, AP-1 + AP-11c), `Gepetto/EC/registry/*` (Schema, AP-2 + AP-11c), DB-Migrations (003-008).
+- **Estimated effort:** XL, ~13-20 Sessions (Pre-Phase B 1-2, Pre-Phase C <1, Phase 1 1-2, Phase 2 10-15, Phase 3 1-2). Triangle-Review-pflichtig per ARCH scope — Triangle-Lauf 1 abgeschlossen 2026-05-01.
+- **Dependencies:**
+  - BL-046 fully merged (`v1.53.0`) ✅
+  - BL-047 closed ✅
+  - Pre-Phase A IST-Analysis v1.1 committed ✅
+  - Folgt: Coding-Invariants-Check (Step 4b) → v1.0 Persist → Branch → Implementation
+- **Risk:** Medium. Repository-Surface-Disziplin als Eng-Schreib-Surface-Pattern ist neu — Tests in AP-1+AP-2 enforcen, dass S2 nicht in MK-Trust-Spalten schreiben kann. AP-11-Split auf 11a/b/c/d reduziert das Risiko des grossen Retire-Commits. Working-State-Tags `bl051-pre-AP-N` zwischen jedem AP als Rollback-Punkte.
+- **Strategic Sequence Position:** #2 in der post-BL-046 Strategic Sequence (siehe §2a). Sequence-Head 2026-05-01.
 
 ---
 
@@ -542,6 +517,101 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
   - Documentation tooling (auto-generation from code, doc CI).
   - User-facing documentation (README, tutorials).
 - **Strategic Sequence Position:** Outside the binding sequence. Triggers automatically on BL-051 closure.
+
+---
+
+### BL-05W — Legacy Profile-Binding Retire (`active_profile_id` + CLI `client set-profile`)
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-01
+
+- **Trigger:** BL-051 closure. Catch-Up reserved during Concept v0.4 Triangle (2026-05-01).
+- **Question:** Is the existing `governance.db.clients.active_profile_id` column plus its CLI command `governance client set-profile` a **dropped concept** or a **dormant feature**? Today: 7/7 NULL, no productive reader, no productive writer. CLI exists with help text „Bind a profile to the slot, or clear with --clear“.
+- **Why this is its own BL:** During BL-051 Triangle Review, the question was raised whether the column should be reused for the new Runtime-Lifecycle-State. The Operator decision was: no — the column has a different semantic meaning („Client is bound to this profile“, Operator-driven) than the new Lifecycle-State („Client is currently running on this profile“, S2-driven). BL-051 introduced new columns `active_runtime_profile_id`, `active_runtime_status`, `active_runtime_since` and left `active_profile_id` untouched. The Status-Klarung of the legacy column requires its own factual assessment.
+- **Two outcomes possible:**
+  - **(a) Dropped concept:** Operator confirms the binding feature was never productively used and is not planned. Result: DROP `active_profile_id`, retire CLI command `client set-profile`, clean up tests + display code.
+  - **(b) Dormant feature:** Operator identifies a use case (e.g., per-client profile assignment for multi-tenancy). Result: define productive writer + reader, document the workflow, possibly extend UI.
+- **Affected Files (preliminary):**
+  - `Gepetto/MK/governance/migrations/` (new migration if drop)
+  - `Gepetto/MK/governance/cli.py` (cmd_client_set_profile, parser p_set_profile)
+  - `Gepetto/MK/governance/models.py` + `store.py` (Client dataclass field)
+  - `Gepetto/MK/governance/tooling.py` (clear_slot reset logic mentions it)
+  - `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` (DTO mentions exclusion)
+  - Tests in `Gepetto/MK/governance/tests/`
+- **Estimated effort:** S. Either way (drop or activate), the work is bounded — column exists, CLI exists, all touchpoints are findable.
+- **Why IDEA:** Decision (a) vs. (b) needs Operator input before scoping further. Today's 7/7 NULL state suggests (a), but missing decision is missing decision.
+- **Dependencies:** BL-051 fully merged. Concept-phase coordinates with whether the dropped column would conflict with anything BL-051 introduced.
+- **Not in scope:** Multi-tenancy design beyond simple per-client profile binding.
+- **Strategic Sequence Position:** Outside the binding sequence. Triggered by BL-051 closure as Catch-Up.
+
+---
+
+### BL-05X — Storage Consolidation (Pending JSONL → SQLite)
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-01
+
+- **Trigger:** BL-051 closure. Catch-Up reserved during Concept v0.4 Triangle (2026-05-01). All three reviewers (ChatGPT, DeepSeek, Gemini) agreed: out of BL-051 scope, separate BL.
+- **Motivation:** IST-Analysis BL-051 §3.3 documented three storage forms for sessions/pending operations:
+  - `access.db.sessions` (SQLite)
+  - `access.db.session_requests` (SQLite)
+  - `pending_queue.jsonl` + `pending_payloads/` (filesystem, JSONL append-log + payload files)
+  Two pending concepts in two different storage backends. UI code that renders a unified Pending list (Governance Panel) must traverse two engines.
+- **Vision:** Migrate the JSONL+filesystem pending storage to a SQLite table (e.g., `access.db.pending_writes`), aligned with the existing two SQLite-based session tables. Single backend, single transactional model.
+- **Why its own BL:** The migration is non-trivial (event-log semantics + payload files), orthogonal to BL-051's UI/Governance focus, and would have inflated BL-051 scope significantly.
+- **Affected Components (preliminary):**
+  - `Gepetto/EC/file_service/confirmation_hub.py` (in-memory state, pending_queue.jsonl writer)
+  - `Gepetto/EC/file_service/pending_payloads/` (filesystem)
+  - New SQLite table + migration in `access.db`
+  - UI code in `governance-panel.js` (potentially simplified once unified)
+- **Estimated effort:** M. Storage migration with payload-file handling, plus tests for transactional semantics.
+- **Why IDEA:** Migration design (event-log nachbilden vs. anderes Pattern) needs concept work. Question whether to migrate existing in-flight pending operations or only new ones requires Operator decision.
+- **Dependencies:** BL-051 closure (so new architecture is stable).
+- **Strategic Sequence Position:** Outside the binding sequence.
+
+---
+
+### BL-05Y — DTO Discipline Hook (Pre-commit static check)
+
+**Type:** `OPS` | **Maturity:** `IDEA` | **Last verified:** 2026-05-01
+
+- **Trigger:** BL-051 closure. Catch-Up reserved during Concept v0.4 Triangle (2026-05-01).
+- **Motivation:** BL-051 establishes a DTO-Layer (`dtos/ui/`-Pakete in S1, S2, M²) and the Workflow-Regel: every UI-konsumierender Endpoint returns a DTO from `dtos.ui`, not Pydantic-internal-Klassen. Today this is **convention only, not type-checked**. Without enforcement, the discipline will erode as new endpoints are added.
+- **Vision:** Pre-commit hook (or CI step) that statically checks Endpoint-Files (`http_endpoints_*.py`) for DTO-import discipline. If a `@router.get/post/put`-decorated function does not import its return type from `dtos.ui`, the hook flags or blocks.
+- **Three implementation options:**
+  - **(a) Pre-commit framework hook:** Requires team-weite `pre-commit install`, eigene `.pre-commit-config.yaml`. Strongest guarantee; setup overhead.
+  - **(b) Static check as standalone script:** `scripts/check_dto_imports.py`, run manually or via CI. Lower overhead, weaker guarantee.
+  - **(c) Test in CI baseline:** Pytest test that walks endpoint files and asserts DTO-Imports. Integrated into existing test suite, runs always.
+- **Triangle Resolution:** DeepSeek argued for inclusion in BL-051. ChatGPT and Operator both pushed to Catch-Up because Pre-commit-Setup is its own Setup-Thema (eigene Adoption-Kurve, eigene Diskussion). DeepSeek's concern („Disziplin erodiert ohne Enforcement“) bleibt valid but not BL-051-blocking.
+- **Affected Files (preliminary):**
+  - `scripts/check_dto_imports.{py,sh}` or `.pre-commit-config.yaml` (depending on option)
+  - Possibly new test file in test suite (option c)
+  - Documentation in `master.md` or component fact sheets
+- **Estimated effort:** S. Script itself is 20-30 lines; decision between (a)/(b)/(c) is the substantial part.
+- **Why IDEA:** Option choice between (a)/(b)/(c) needs Operator decision. Solo-Project context might favor (c) over (a) due to simplicity.
+- **Dependencies:** BL-051 fully merged (so DTO baseline exists to enforce).
+- **Strategic Sequence Position:** Outside the binding sequence.
+
+---
+
+### BL-05Z — fc_parser Backfill + Consumer Path
+
+**Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-05-01
+
+- **Trigger:** BL-051 closure. Catch-Up reserved during Concept v0.4 Triangle (2026-05-01) after factual clarification.
+- **Background:** `runtime_instances.fc_parser` exists since BL-046 Slice 2 Migration 003. Allowed values per `tooling.py`: `{hermes, qwen3_xml, llama3_json, mistral, pythonic}`. **Live verification (IST-Analysis §3.6.2):** all 22 rows NULL. **Code review (Concept v0.4 Q10 fact check):** no productive reader in S5, M², UI, or anywhere outside CLI display. The column is a **prepared spec for a feature that was never wired up**. The actual Worker-Capability marker is `worker_capable` Bool, which IS productively consumed by M² (`execution_router.py` D-1..D-7) and the UI.
+- **Question:** Should `fc_parser` be backfilled and wired up, or retired?
+  - **(a) Backfill + wire up:** S5 Worker uses `fc_parser` to select the correct Function-Call parser per profile. Operator backfills 22 rows according to model family. M² routing reads `fc_parser` for FC-aware bundles. Needs design.
+  - **(b) Retire:** 22/22 NULL is the productive truth. Drop the column, remove the CLI flags, remove from validation. Minimum work.
+- **Operator preference (preliminary):** lean toward (a) — the column was clearly intended for FC-aware Worker routing. But Operator decision is pending.
+- **Affected Files (preliminary):**
+  - `Gepetto/EC/registry/models.py` + `store.py` (column)
+  - `Gepetto/EC/registry/cli.py` (CLI flags `--fc-parser`)
+  - `Gepetto/EC/registry/tooling.py` (validation, FC_PARSER_VALUES)
+  - `Gepetto/EC/workerbee/*` (consumer path, if (a))
+  - `Gepetto/M2/flow/execution_router.py` (FC-aware routing, if (a))
+- **Estimated effort:** M (option a) or S (option b).
+- **Why IDEA:** Decision (a) vs. (b) requires Operator input. Coupled with BL-050 (Profile Generator) — if (a), the Generator must populate `fc_parser` per runtime/family.
+- **Dependencies:** BL-051 fully merged. Possibly coordinates with BL-050 + BL-052.
+- **Strategic Sequence Position:** Outside the binding sequence.
 
 ---
 
