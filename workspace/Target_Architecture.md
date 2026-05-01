@@ -1,7 +1,7 @@
 # Gepetto OS — Target Architecture
 
-**Version:** v1.1
-**Date:** 2026-04-07
+**Version:** v1.3
+**Date:** 2026-05-01
 **Status:** APPROVED (Triangle Review: Claude, ChatGPT, Gemini; Final authority: Mirko)
 **Quality Gate:** Every development concept must be validated against this architecture.
 **Location:** `D:\Lab\workspace\Target_Architecture.md`
@@ -231,7 +231,7 @@ E³ (What has worked before?) ──┘
 |------|----------------|---------------------|-------|
 | **Epistemic** | CORDIS | CORDIS (knowledge-local) | Evidence Gate, RKI, TTL, dialectics |
 | **Operational** | E³ | E³ (self-scoped) | QMI, experiments, learning diffs |
-| **System** | MK | M² | Trust, budgets, auth, routing, boundaries, sessions |
+| **System** | MK | M² (Policy-Entscheidungen); EC-Services dürfen MK-Daten über Repository/Read-Interfaces konsumieren | Trust, budgets, auth, routing, boundaries, sessions |
 | **Publishing** | MK (approves) | CORDIS (prepares) + M² (gates) | Hive Graph, redaction, revocation |
 | **Ethics / Immunity** | MK | MK + Epoptis (detects) | Value drift, corruption, principles |
 
@@ -307,6 +307,7 @@ E³ never challenges knowledge truth. CORDIS never challenges process efficiency
 | Principle compliance, guardian function | Telemetry (→ Epoptis) |
 | High-risk escalation decisions | Operative optimization (→ E³) |
 | TL ↔ CORDIS access mapping | Relationship memory (→ Kalliope) |
+| Read-Interfaces für EC-Services (Repository-Klassen mit eng definiertem Lese-Surface; keine Policy-Decisions) | |
 | Self-survival (future) | Service execution (→ EC) |
 
 ### N4 — E³
@@ -348,7 +349,7 @@ E³ never challenges knowledge truth. CORDIS never challenges process efficiency
 | All service execution (S1–S7) | Policy definition (→ MK) |
 | Technical implementation of requests | Policy enforcement logic (→ M²) |
 | Operational state per service (as needed) | Truth evaluation (→ CORDIS) |
-| | Telemetry authority (→ Epoptis) |
+| Reads from MK-DB via narrow Repository interfaces (no policy decisions) | Telemetry authority (→ Epoptis) |
 | | Process optimization (→ E³) |
 | | Relational interpretation (→ Kalliope) |
 
@@ -397,7 +398,7 @@ E³ never challenges knowledge truth. CORDIS never challenges process efficiency
 
 | Rule | Rationale |
 |------|-----------|
-| EC services MUST NOT call MK directly | Policy flows through M² |
+| EC services MUST NOT make policy decisions | They MAY consume MK-data via narrow Repository/Read interfaces (e.g., `ClientGovernanceStore` for trust flags). Policy decisions still flow through M². **Write access** to MK-owned governance state remains restricted to MK-authorized tooling or explicitly approved governance endpoints (S1 ops endpoints). |
 | CORDIS MUST NOT enforce system trust | System trust = M² |
 | E³ MUST NOT modify CORDIS nodes directly | Learning diffs; CORDIS validates |
 | E³ MUST NOT generate epistemic antitheses | Content = CORDIS |
@@ -517,3 +518,5 @@ This architecture is the system's constitution.
 | v0.6 | 2026-03-10 | N6 Kalliope, MK Synthesis Ledger, EC/Ergon Cheir, E³↔EC relationship, six semantic stores. |
 | v1.0 | 2026-03-10 | Final. Sign-off by all reviewers and Mirko. |
 | v1.1 | 2026-04-07 | §3a Device-Local Agents: Rollenformel, Agent-Taxonomie, Inference-Pfad-Invariant. |
+| v1.2 | 2026-05-01 | §6, §10 N3, §10 EC, §11 — Klarstellung: EC darf MK-Daten über eng definierte Repository/Read-Interfaces konsumieren, aber keine Policy-Entscheidung selbst definieren. Triggered by BL-051 Concept v0.6 Coding-Invariants-Check (Inv #4 PARTIAL → Resolution). |
+| v1.3 | 2026-05-01 | §11 — Write-Access-Klarstellung: Schreibzugriff auf MK-owned governance state bleibt auf MK-authorized tooling oder explizit genehmigte governance endpoints (S1 ops endpoints) beschränkt. Triggered by BL-051 Concept v0.7 ChatGPT-Pass-3. |
