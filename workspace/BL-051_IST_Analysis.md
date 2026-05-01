@@ -2,12 +2,13 @@
 
 ## 0. Document Status
 
-- **Version:** v1.0
+- **Version:** v1.1
 - **Date:** 2026-04-30
 - **Author:** Claude (code-verified)
-- **Status:** APPROVED for use as factual basis for BL-051 Concept v0.2 (nach Operator-Sichtung)
-- **Replaces:** `workspace/BL-051_Pre_Concept_Analysis.md` (Löschung in separatem Schritt nach Concept-Chat-Sichtung)
+- **Status:** Living factual basis for BL-051. §1–§5 + §7 frozen post-Pre-Phase-A. §6 + §8 are mitlaufend — they update with each Concept iteration (v0.2 → v0.3 → v0.4 APPROVED) and freeze at BL-051 closure.
+- **Replaces:** `workspace/BL-051_Pre_Concept_Analysis.md` (Löschung in separatem Schritt nach BL-051-Closure)
 - **Verified against:** `master` HEAD (post-`v1.53.0`, plus Konsolidierungs-Commits 2026-04-30)
+- **v1.1 changes:** §8 added (IST-Befund → AP Cross-Reference, mitlaufend mit Concept-Iterationen).
 
 ---
 
@@ -856,6 +857,8 @@ Pro OD aus Concept v0.1.1 §10, die durch IST-Analysis jetzt entscheidbar wird:
 
 Keine Empfehlungen ausgesprochen. Concept-Chat trifft die Entscheidungen.
 
+Für die Zuordnung jedes IST-Befundes zu einem konkreten Arbeitspaket des Konzepts siehe §8.
+
 ---
 
 ## 7. Replaces
@@ -874,6 +877,115 @@ Die Fakten daraus sind in dieses Dokument eingearbeitet, soweit sie noch zutreff
 Überholt durch Architektur-Vereinfachung 2026-04-30: alles zum Thema Zone-Policy / PolicyEngine / zones.yaml als eigenständige Achse.
 
 Löschung des ersetzten Dokuments erfolgt in separatem Commit nach Operator-Sichtung dieses Dokuments.
+
+---
+
+## 8. Cross-Reference IST → AP
+
+This section maps every IST finding to the Work Package that addresses it (or to an explicit `OUT` reason). It is **mitlaufend** with the Concept document — every Concept iteration that re-numbers or re-scopes APs MUST update this table. It freezes at BL-051 closure.
+
+Last updated against: **Concept v0.3** (pending — initial population was v0.2 draft).
+
+Legend: `scope` = addressed in BL-051; `OUT` = consciously deferred (with reason); `RESOLVED` = already addressed before BL-051; `OPEN` = still under Concept discussion.
+
+### 8.1 IST §3.5 A — Missing Spalten in `governance.db.clients`
+
+| IST item | Plan-state answer | AP | Status |
+|---|---|---|---|
+| `workspace_root TEXT` fehlt | per-Client Spalte mit Bootstrap-Default = aktueller globaler Root für besetzte Slots | AP-1 (Migration), AP-6 (Backend-Konsumption) | scope |
+| `active_runtime_profile_id` Naming TBD | OD-Naming-A → Concept-Chat | AP-1 (Migration nach OD-Resolution) | OPEN |
+| `active_runtime_status` fehlt | per-Client Spalte, S2 Single-Writer | AP-1 (Migration), AP-7 (Writer) | scope |
+| `active_runtime_since` fehlt | begleitende Timestamp-Spalte | AP-1 (Migration), AP-7 (Writer) | scope |
+| `active_profile_id` 7/7 NULL | Spalte wird produktiv geschrieben (oder retired falls OD-Naming-A neue Spalte wählt) | AP-7 | scope |
+
+### 8.2 IST §3.5 B — Missing Spalten in `runtime_instances`
+
+| IST item | Plan-state answer | AP | Status |
+|---|---|---|---|
+| Naming-Drift `_ui_max` vs. `_ui_value` | OD-Naming-B → Concept-Chat | AP-2 (Migration nach OD-Resolution) | OPEN |
+| `kv_cache_budget_ui_*` UI-Schreibpfad fehlt | `PUT /router/api/profiles/{id}` etabliert | AP-7 (Endpoint), AP-8 (UI-Konsum) | scope |
+| `max_context_ui_*` UI-Schreibpfad fehlt | analog | AP-7, AP-8 | scope |
+| `kv_cache_dtype_ui_*` UI-Schreibpfad fehlt | analog | AP-7, AP-8 | scope |
+| `worker_context_*` UI-Schreibpfad fehlt | analog (G4) | AP-7, AP-8 | scope |
+| `kv_cache_dtype_allowed` Doppelquelle (DB + Agent) | OD-10 → Concept-Chat | AP-2 oder AP-11 (je nach Resolution) | OPEN |
+
+### 8.3 IST §3.5 C — Live-DB-verifizierte tote/orphane Daten
+
+| IST item | Plan-state answer | AP | Status |
+|---|---|---|---|
+| `runtime_instances.fc_parser` 22/22 NULL | OD-fc-parser → Concept-Chat-Vorschlag: out-of-scope, Catch-Up-Eintrag | — | OUT (Catch-Up) |
+| Sechs `runtime='ollama'`-Rows orphaned | OD-Ollama-Rows → Concept-Chat-Vorschlag: BL-050 (Profile Generator) | — | OUT (BL-050) |
+| `clients.active_profile_id` 7/7 NULL | siehe §8.1 (Spalte wird produktiv geschrieben) | AP-7 | scope |
+
+### 8.4 IST §4 — Legacy Files (Retire-Liste)
+
+| IST item | Plan-state answer | AP | Status |
+|---|---|---|---|
+| `service.yaml.workspace.root` (global) | retired; durch per-Client `clients.workspace_root` ersetzt | AP-11 (Sub 2.5) | scope |
+| `service.yaml.http.ops.approve_client_ids` | retired; `MKStore.governance_authorized` ist single source | AP-5 (Sub 2.2) | scope |
+| `service.yaml.http.ops.visible_client_ids` | retired; analog | AP-5 (Sub 2.2) | scope |
+| `Gepetto/MK/policies/zones.yaml` | DELETE | AP-11 (Sub 2.5) | scope |
+| `Gepetto/MK/policies/worker_governance.yaml` | retired post-BL-046 Slice 2 (laut master.md §3) — verifizieren ob bereits weg | — | RESOLVED (verifizieren in AP-11) |
+| `claude_desktop_config.json` (G6, extern) | dokumentiert als Bootstrap-Hint, nicht autoritativ; keine Änderung am File | — | scope (per-Concept-Aussage) |
+
+### 8.5 IST §5.2 — Konflikte und Redundanzen
+
+| IST item (Konflikt-ID) | Plan-state answer | AP | Status |
+|---|---|---|---|
+| K1 — Workspace-Root Drei-Quellen-Konflikt (YAML+ENV+MCP) | DB-authoritativ (OD-9 Vorschlag a) | AP-6, AP-11 | scope |
+| K2 — Ops-Authz Doppel-Layer DB + YAML (Visible) | YAML-Layer retired | AP-5 | scope |
+| K3 — Ops-Authz Doppel-Layer DB + YAML (Approve) | YAML-Layer retired | AP-5 | scope |
+| K4 — Profile-Catalog UI bezieht heute sowohl `heavyClient.getProfiles()` als auch S2-Endpoint | UI-Caller auf S2-only umgebaut, `getProfiles()`-Site entfernt | AP-8 | scope |
+| K5 — UI defensiver Status-Fallback `lastStatus.active_runtime \|\| lastStatus.runtime` | Fallback entfernt, einziger Pfad ist `ClientRuntimeStatusDTO` | AP-9 | scope |
+| K6 — UI sendet `X-Client-Id`, MCP-Adapter sendet `X-Access-Client-Id` | tolerantes Lesen bleibt; out of BL-051 (laut v0.1.1) | — | OUT (siehe v0.1.1 §11) |
+| K7 — Per-Profile vs. Per-Client Runtime-Status | per-Client wird Live-Truth, per-Profile bleibt diagnostic | AP-7 | RESOLVED (Process Doc v1.0 OD-1) |
+
+### 8.6 IST §5.3 — Missing Workflow-Regeln
+
+| IST item | Plan-state answer | AP | Status |
+|---|---|---|---|
+| Per-Client Workspace-Root-Wechsel invalidiert nur Sessions dieses Clients | `apply_workspace_root_change_for_client(slot_id, new_root)` | AP-6 | scope |
+| Change-Preview vor Workspace-Root-Wechsel | `preview_workspace_root_change_for_client` + `WorkspaceRootChangePreviewDTO` | AP-6 (Backend), AP-10 (UI-Modal) | scope |
+| `check_access` Schritt 0 prüft per-Client statt global | Step 0 reads `client.workspace_root` from `MKStore` | AP-6 | scope |
+| S2 schreibt `clients.active_runtime_status` | S2 Single-Writer in lifecycle code | AP-7 | scope |
+| `active_profile_id` produktiv gepflegt | Schreibpfad in S2 lifecycle code | AP-7 | scope |
+
+### 8.7 IST §3.3 — Sessions/Pending Storage
+
+| IST item | Plan-state answer | AP | Status |
+|---|---|---|---|
+| `access.db.sessions` (SQLite) | bleibt unverändert | — | scope (no-op) |
+| `access.db.session_requests` (SQLite) | bleibt unverändert; Authz-Filter raus (Sub 2.2) | AP-5 | scope |
+| `pending_queue.jsonl` + `pending_payloads/` (Filesystem) | bleibt unverändert; Migration zu SQLite ist eigenes BL falls überhaupt | — | OUT (potentielles eigenes BL) |
+
+### 8.8 IST §6 — Open Decisions Mapping
+
+| OD | AP zur Auflösung | Status nach v0.3 |
+|---|---|---|
+| OD-1 | (resolved Process Doc v1.0) | RESOLVED |
+| OD-2 | (out of scope, eigenes BL falls JSONL→SQLite gewünscht) | OUT |
+| OD-3 | (deferred) | OUT |
+| OD-4 | (resolved Process Doc v1.0) | RESOLVED |
+| OD-6 | AP-7 (S2 Single-Writer) | scope |
+| OD-7 | (resolved Process Doc v1.0) | RESOLVED |
+| OD-8 | (Phase-Order — bestätigt durch IST File-Overlap) | scope |
+| OD-9 | AP-6, AP-11 (DB-authoritativ Variante a) | scope |
+| OD-10 | AP-2 oder AP-11 (Concept-Chat-Resolution offen) | OPEN |
+| OD-11 | AP-2 (Resolution gekoppelt an OD-Naming-B) | OPEN |
+| OD-12 | (Pre-Phase A erledigt) | RESOLVED |
+| OD-13 | (Working-State-Tags zwischen AP-Subs — bestätigt) | scope |
+| OD-14 | (Process Doc v1.0 → v2.0 Continuity — bestätigt) | scope (AP-12) |
+| OD-Naming-A | AP-1 (Resolution offen) | OPEN |
+| OD-Naming-B | AP-2 (Resolution offen) | OPEN |
+| OD-Bootstrap | AP-1 (Vorschlag: Pre-fill für 4 besetzte Slots, NULL für 3 reservierte) | scope |
+| OD-fc-parser | (out-of-scope Vorschlag) | OUT (Catch-Up) |
+| OD-Ollama-Rows | (out-of-scope Vorschlag, BL-050 Material) | OUT |
+
+### 8.9 Vollständigkeits-Check
+
+Diese Tabelle soll die Frage „haben wir etwas vergessen?" beantwortbar machen. Für jeden IST-Befund existiert eine Antwort: entweder ein konkretes AP, oder ein begründeter `OUT`-Status, oder `RESOLVED` (vor BL-051 erledigt), oder `OPEN` (Concept-Chat noch nicht entschieden).
+
+Wenn beim Triangle-Review oder beim Coding-Invariants-Check ein Befund auftaucht, der hier nicht steht — dann ist die Tabelle unvollständig und v0.4 muss sie ergänzen, bevor APPROVED.
 
 ---
 
