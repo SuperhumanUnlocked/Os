@@ -2,13 +2,16 @@
 
 ## 0. Document Status
 
-- **Version:** v1.1
-- **Date:** 2026-04-30
+- **Version:** v1.4
+- **Date:** 2026-05-01
 - **Author:** Claude (code-verified)
-- **Status:** Living factual basis for BL-051. §1–§5 + §7 frozen post-Pre-Phase-A. §6 + §8 are mitlaufend — they update with each Concept iteration (v0.2 → v0.3 → v0.4 APPROVED) and freeze at BL-051 closure.
+- **Status:** Living factual basis for BL-051. §1–§5 + §7 frozen post-Pre-Phase-A. §6 + §8 are mitlaufend — they update with each Concept iteration (v0.2 → v0.3 → v0.4 → v0.5 → v0.6 → v0.7 APPROVED) and freeze at BL-051 closure.
 - **Replaces:** `workspace/BL-051_Pre_Concept_Analysis.md` (Löschung in separatem Schritt nach BL-051-Closure)
 - **Verified against:** `master` HEAD (post-`v1.53.0`, plus Konsolidierungs-Commits 2026-04-30)
 - **v1.1 changes:** §8 added (IST-Befund → AP Cross-Reference, mitlaufend mit Concept-Iterationen).
+- **v1.2 changes:** §8 fully synced with Concept v0.5 — all OPEN statuses resolved, AP-11-Split-Nummerierung (11a/b/c/d) durchgezogen, neue Subsektionen §8.10 (Querschnittsbefunde Concept v0.4/v0.5) und §8.11 (Operator-Vetos) hinzugefügt.
+- **v1.3 changes:** §8 synced with Concept v0.6 Operator-Plausibilitäts-Lauf — Lifecycle-Owner-Wechsel von `governance.db.clients` zu `registry.db.runtime_instances`; Repository-Umbenennung `ClientRuntimeStateStore` → `RuntimeLifecycleStore` und Verschiebung in EC Registry; Single-Active-Invariante UI-only dokumentiert; TA v1.2-Klarstellung referenziert.
+- **v1.4 changes:** §8 synced with Concept v0.7 ChatGPT-Pass-3 — AP-11c-Titel-Fix; `runtime_status` Canonical-State-Mapping (`idle→OFF`, `loading→LOADING`); Ollama-Delete-Precondition; `ClientRuntimeStatusDTO` Feldliste geschärft; Operator-Responsibility-Note ergänzt. TA v1.3-Write-Access-Klarstellung referenziert.
 
 ---
 
@@ -884,7 +887,7 @@ Löschung des ersetzten Dokuments erfolgt in separatem Commit nach Operator-Sich
 
 This section maps every IST finding to the Work Package that addresses it (or to an explicit `OUT` reason). It is **mitlaufend** with the Concept document — every Concept iteration that re-numbers or re-scopes APs MUST update this table. It freezes at BL-051 closure.
 
-Last updated against: **Concept v0.3** (pending — initial population was v0.2 draft).
+Last updated against: **Concept v0.7** (post-ChatGPT-Pass-3, 2026-05-01).
 
 Legend: `scope` = addressed in BL-051; `OUT` = consciously deferred (with reason); `RESOLVED` = already addressed before BL-051; `OPEN` = still under Concept discussion.
 
@@ -892,47 +895,51 @@ Legend: `scope` = addressed in BL-051; `OUT` = consciously deferred (with reason
 
 | IST item | Plan-state answer | AP | Status |
 |---|---|---|---|
-| `workspace_root TEXT` fehlt | per-Client Spalte mit Bootstrap-Default = aktueller globaler Root für besetzte Slots | AP-1 (Migration), AP-6 (Backend-Konsumption) | scope |
-| `active_runtime_profile_id` Naming TBD | OD-Naming-A → Concept-Chat | AP-1 (Migration nach OD-Resolution) | OPEN |
-| `active_runtime_status` fehlt | per-Client Spalte, S2 Single-Writer | AP-1 (Migration), AP-7 (Writer) | scope |
-| `active_runtime_since` fehlt | begleitende Timestamp-Spalte | AP-1 (Migration), AP-7 (Writer) | scope |
-| `active_profile_id` 7/7 NULL | Spalte wird produktiv geschrieben (oder retired falls OD-Naming-A neue Spalte wählt) | AP-7 | scope |
+| `workspace_root TEXT` fehlt | per-Client Spalte mit Bootstrap-Default = aktueller globaler Root für besetzte Slots; reservierte Slots NULL | AP-1 (Migration), AP-6 (Backend-Konsumption) | scope |
+| `active_runtime_profile_id` / `active_runtime_status` / `active_runtime_since` fehlen | Operator-Korrektur 2026-05-01: **NICHT** in `clients` (semantisch je-Profil, nicht je-Client). Gewandert nach `runtime_instances` (siehe §8.2). | AP-2 | scope (verschoben) |
+| `active_profile_id` 7/7 NULL | bleibt unverändert (eigene Bedeutung: Operator-Binding via CLI `client set-profile`); Klärung in eigenem Catch-Up-BL | — | OUT (Catch-Up BL-05W) |
 
 ### 8.2 IST §3.5 B — Missing Spalten in `runtime_instances`
 
 | IST item | Plan-state answer | AP | Status |
 |---|---|---|---|
-| Naming-Drift `_ui_max` vs. `_ui_value` | OD-Naming-B → Concept-Chat | AP-2 (Migration nach OD-Resolution) | OPEN |
+| Naming-Drift `_ui_max` vs. `_ui_value` | RESOLVED (Q3 §2.2): neue `_ui_value`-Spalten + `_min`-Spalten **zusätzlich**; bestehende `_ui_max` bleiben als Slider-Obergrenzen | AP-2 (Migration) | scope |
 | `kv_cache_budget_ui_*` UI-Schreibpfad fehlt | `PUT /router/api/profiles/{id}` etabliert | AP-7 (Endpoint), AP-8 (UI-Konsum) | scope |
 | `max_context_ui_*` UI-Schreibpfad fehlt | analog | AP-7, AP-8 | scope |
 | `kv_cache_dtype_ui_*` UI-Schreibpfad fehlt | analog | AP-7, AP-8 | scope |
-| `worker_context_*` UI-Schreibpfad fehlt | analog (G4) | AP-7, AP-8 | scope |
-| `kv_cache_dtype_allowed` Doppelquelle (DB + Agent) | OD-10 → Concept-Chat | AP-2 oder AP-11 (je nach Resolution) | OPEN |
+| `worker_context_*` UI-Schreibpfad fehlt | neue Spalte `worker_context_ui_value`; bestehender `worker_context_limit` ist Cap (G4, Q6) | AP-7, AP-8 | scope |
+| `kv_cache_dtype_allowed` Doppelquelle (DB + Agent) | RESOLVED (Q5): DB-Spalte bleibt authoritativ; Assessment Center Single-Writer; UI Reader+Validator | AP-2 (Code-Comment + Test) | scope |
+| `runtime_status` Werteliste-Erweiterung um Lifecycle-Werte (`OFF`/`LOADING`/`RUNNING`/`ERROR`) | NEW v0.6: heutiger Setup-Status-Wertebereich bleibt erhalten + Lifecycle-Werte ergänzt; v0.7 (ChatGPT-Pass-3): Canonical-State-Mapping mit harten UPDATE-Statements (`idle→OFF`, `loading→LOADING`, NULL→OFF), Werteliste abgeschlossen, lowercase verboten; S2 Single-Writer via `RuntimeLifecycleStore` | AP-2 (Migration + Werteliste-Doc + Mapping-UPDATEs), AP-7 (Writer) | scope |
+| `runtime_status_since TIMESTAMP` fehlt | NEW v0.6: begleitende Timestamp-Spalte für Lifecycle-Transitions | AP-2 (Migration), AP-7 (Writer) | scope |
 
 ### 8.3 IST §3.5 C — Live-DB-verifizierte tote/orphane Daten
 
 | IST item | Plan-state answer | AP | Status |
 |---|---|---|---|
-| `runtime_instances.fc_parser` 22/22 NULL | OD-fc-parser → Concept-Chat-Vorschlag: out-of-scope, Catch-Up-Eintrag | — | OUT (Catch-Up) |
-| Sechs `runtime='ollama'`-Rows orphaned | OD-Ollama-Rows → Concept-Chat-Vorschlag: BL-050 (Profile Generator) | — | OUT (BL-050) |
-| `clients.active_profile_id` 7/7 NULL | siehe §8.1 (Spalte wird produktiv geschrieben) | AP-7 | scope |
+| `runtime_instances.fc_parser` 22/22 NULL | OUT — Catch-Up-Eintrag (Q10). `worker_capable` Bool ist der echte Worker-Marker, nicht `fc_parser`. Code-Comment in AP-2. | AP-2 (Comment), AP-14 (Catch-Up BL-05Z) | OUT (Catch-Up BL-05Z) |
+| Sechs `runtime='ollama'`-Rows orphaned | DELETE in AP-11c (Q11) — Ollama läuft live über Spark Agent, DB-Rows nie konsumiert. v0.7 (ChatGPT-Pass-3): Reference-Check (grep auf Code/YAML/JSON nach `runtime_profile_id`-Werten + Ollama-Pattern) als Precondition vor DELETE — bei Treffer stoppt AP-11c | AP-11c | scope |
+| `clients.active_profile_id` 7/7 NULL | siehe §8.1 (bleibt unverändert; Catch-Up BL-05W) | — | OUT (Catch-Up BL-05W) |
 
 ### 8.4 IST §4 — Legacy Files (Retire-Liste)
 
 | IST item | Plan-state answer | AP | Status |
 |---|---|---|---|
-| `service.yaml.workspace.root` (global) | retired; durch per-Client `clients.workspace_root` ersetzt | AP-11 (Sub 2.5) | scope |
-| `service.yaml.http.ops.approve_client_ids` | retired; `MKStore.governance_authorized` ist single source | AP-5 (Sub 2.2) | scope |
-| `service.yaml.http.ops.visible_client_ids` | retired; analog | AP-5 (Sub 2.2) | scope |
-| `Gepetto/MK/policies/zones.yaml` | DELETE | AP-11 (Sub 2.5) | scope |
-| `Gepetto/MK/policies/worker_governance.yaml` | retired post-BL-046 Slice 2 (laut master.md §3) — verifizieren ob bereits weg | — | RESOLVED (verifizieren in AP-11) |
-| `claude_desktop_config.json` (G6, extern) | dokumentiert als Bootstrap-Hint, nicht autoritativ; keine Änderung am File | — | scope (per-Concept-Aussage) |
+| `service.yaml.workspace.root` (global) | retired; durch per-Client `clients.workspace_root` ersetzt | AP-11d | scope |
+| `service.yaml.http.ops.approve_client_ids` | retired; `MKStore.governance_authorized` ist single source | AP-5 | scope |
+| `service.yaml.http.ops.visible_client_ids` | retired; analog | AP-5 | scope |
+| `Gepetto/M2/policy/policy_engine.py` (Code-Pfad) | Step-3-Aufrufe entfernt | AP-11a | scope |
+| `Gepetto/M2/policy/policy_engine.py` (Datei) | DELETE | AP-11b | scope |
+| `Gepetto/M2/policy/tests/test_policy_engine.py` | DELETE | AP-11b | scope |
+| `Gepetto/MK/policies/zones.yaml` | DELETE | AP-11b | scope |
+| `clients.policy_role` (DB-Spalte) | DROP COLUMN | AP-11c | scope |
+| `Gepetto/MK/policies/worker_governance.yaml` | retired post-BL-046 Slice 2 (laut master.md §3) | — | RESOLVED |
+| `claude_desktop_config.json` (G6, extern) | dokumentiert als Bootstrap-Hint, nicht autoritativ; keine Änderung am File | AP-6 (Step-0-Enforcement, das Drift ignoriert) | scope |
 
 ### 8.5 IST §5.2 — Konflikte und Redundanzen
 
 | IST item (Konflikt-ID) | Plan-state answer | AP | Status |
 |---|---|---|---|
-| K1 — Workspace-Root Drei-Quellen-Konflikt (YAML+ENV+MCP) | DB-authoritativ (OD-9 Vorschlag a) | AP-6, AP-11 | scope |
+| K1 — Workspace-Root Drei-Quellen-Konflikt (YAML+ENV+MCP) | DB-authoritativ (OD-9 Vorschlag a). Kein Safety Ceiling — Operator-Veto 2026-05-01. | AP-6, AP-11d | scope |
 | K2 — Ops-Authz Doppel-Layer DB + YAML (Visible) | YAML-Layer retired | AP-5 | scope |
 | K3 — Ops-Authz Doppel-Layer DB + YAML (Approve) | YAML-Layer retired | AP-5 | scope |
 | K4 — Profile-Catalog UI bezieht heute sowohl `heavyClient.getProfiles()` als auch S2-Endpoint | UI-Caller auf S2-only umgebaut, `getProfiles()`-Site entfernt | AP-8 | scope |
@@ -947,8 +954,8 @@ Legend: `scope` = addressed in BL-051; `OUT` = consciously deferred (with reason
 | Per-Client Workspace-Root-Wechsel invalidiert nur Sessions dieses Clients | `apply_workspace_root_change_for_client(slot_id, new_root)` | AP-6 | scope |
 | Change-Preview vor Workspace-Root-Wechsel | `preview_workspace_root_change_for_client` + `WorkspaceRootChangePreviewDTO` | AP-6 (Backend), AP-10 (UI-Modal) | scope |
 | `check_access` Schritt 0 prüft per-Client statt global | Step 0 reads `client.workspace_root` from `MKStore` | AP-6 | scope |
-| S2 schreibt `clients.active_runtime_status` | S2 Single-Writer in lifecycle code | AP-7 | scope |
-| `active_profile_id` produktiv gepflegt | Schreibpfad in S2 lifecycle code | AP-7 | scope |
+| S2 schreibt `runtime_instances.runtime_status` (Lifecycle-Werte) | S2 Single-Writer via `RuntimeLifecycleStore` (mechanische Repository-Surface in EC Registry; Operator-Korrektur 2026-05-01: nicht mehr in `governance.db`) | AP-2 (Setup), AP-7 (Writer) | scope |
+| `active_profile_id` produktiv gepflegt | bleibt unverändert in BL-051; eigener Mechanismus (CLI `client set-profile`) wird in Catch-Up geklärt | — | OUT (Catch-Up BL-05W) |
 
 ### 8.7 IST §3.3 — Sessions/Pending Storage
 
@@ -960,32 +967,67 @@ Legend: `scope` = addressed in BL-051; `OUT` = consciously deferred (with reason
 
 ### 8.8 IST §6 — Open Decisions Mapping
 
-| OD | AP zur Auflösung | Status nach v0.3 |
+| OD | AP zur Auflösung | Status nach v0.5 |
 |---|---|---|
 | OD-1 | (resolved Process Doc v1.0) | RESOLVED |
-| OD-2 | (out of scope, eigenes BL falls JSONL→SQLite gewünscht) | OUT |
+| OD-2 | (out of scope; JSONL→SQLite als Catch-Up BL-05X) | OUT (Catch-Up BL-05X) |
 | OD-3 | (deferred) | OUT |
 | OD-4 | (resolved Process Doc v1.0) | RESOLVED |
-| OD-6 | AP-7 (S2 Single-Writer) | scope |
+| OD-6 | AP-7 (S2 Single-Writer via `ClientRuntimeStateStore`) | scope |
 | OD-7 | (resolved Process Doc v1.0) | RESOLVED |
-| OD-8 | (Phase-Order — bestätigt durch IST File-Overlap) | scope |
-| OD-9 | AP-6, AP-11 (DB-authoritativ Variante a) | scope |
-| OD-10 | AP-2 oder AP-11 (Concept-Chat-Resolution offen) | OPEN |
-| OD-11 | AP-2 (Resolution gekoppelt an OD-Naming-B) | OPEN |
+| OD-8 | AP-3..AP-11d (DTO-first Phase-Order, 3:0 KONVERGENT Q1) | scope |
+| OD-9 | AP-6, AP-11d (DB-authoritativ Variante a; kein Safety Ceiling) | scope |
+| OD-10 | RESOLVED (Q5): DB-Spalte `kv_cache_dtype_allowed` authoritativ | AP-2 |
+| OD-11 | RESOLVED (Q6): neue Spalte `worker_context_ui_value`, `worker_context_limit` als Cap | AP-2 |
 | OD-12 | (Pre-Phase A erledigt) | RESOLVED |
-| OD-13 | (Working-State-Tags zwischen AP-Subs — bestätigt) | scope |
-| OD-14 | (Process Doc v1.0 → v2.0 Continuity — bestätigt) | scope (AP-12) |
-| OD-Naming-A | AP-1 (Resolution offen) | OPEN |
-| OD-Naming-B | AP-2 (Resolution offen) | OPEN |
-| OD-Bootstrap | AP-1 (Vorschlag: Pre-fill für 4 besetzte Slots, NULL für 3 reservierte) | scope |
-| OD-fc-parser | (out-of-scope Vorschlag) | OUT (Catch-Up) |
-| OD-Ollama-Rows | (out-of-scope Vorschlag, BL-050 Material) | OUT |
+| OD-13 | scope (Working-State-Tags `bl051-pre-AP-N` zwischen jedem AP) | §2.6 |
+| OD-14 | scope (Process-Doc Continuity v1.0→v2.0) | AP-12 |
+| OD-Naming-A | RESOLVED (Q2): neue `active_runtime_*`-Spalten, `active_profile_id` bleibt unangetastet | AP-1 |
+| OD-Naming-B | RESOLVED (Q3): neue `_ui_value`+`_min`-Spalten zusätzlich | AP-2 |
+| OD-Bootstrap | RESOLVED (Q9): Pre-fill für 4 besetzte Slots + Security-Delta-Matrix als AP-1-Output | AP-1 |
+| OD-fc-parser | OUT (Q10): Catch-Up BL-05Z, Code-Comment in AP-2 | — |
+| OD-Ollama-Rows | scope (Q11): DELETE in AP-11c | AP-11c |
 
 ### 8.9 Vollständigkeits-Check
 
 Diese Tabelle soll die Frage „haben wir etwas vergessen?" beantwortbar machen. Für jeden IST-Befund existiert eine Antwort: entweder ein konkretes AP, oder ein begründeter `OUT`-Status, oder `RESOLVED` (vor BL-051 erledigt), oder `OPEN` (Concept-Chat noch nicht entschieden).
 
-Wenn beim Triangle-Review oder beim Coding-Invariants-Check ein Befund auftaucht, der hier nicht steht — dann ist die Tabelle unvollständig und v0.4 muss sie ergänzen, bevor APPROVED.
+Nach v0.7 enthält §8 keine OPEN-Einträge mehr. Alle IST-Befunde sind entweder scope (mit AP-Zuordnung), OUT (mit Catch-Up-BL-Referenz oder explizitem Verzicht) oder RESOLVED (vor BL-051 erledigt).
+
+Wenn beim Persistierungs-Schritt (Concept v1.0 → `BL-051_Concept.md`) ein Befund auftaucht, der hier nicht steht — dann ist die Tabelle unvollständig und v1.5 muss sie ergänzen, bevor APPROVED.
+
+### 8.10 Querschnittsbefunde Concept v0.4/v0.5/v0.6/v0.7
+
+Diese Befunde stammen nicht aus IST §1–§6, sondern aus dem Triangle-Review-Zyklus zu Concept v0.4/v0.5 plus Operator-Plausibilitäts-Lauf zu v0.6 plus ChatGPT-Pass-3-Schärfungen zu v0.7. Sie sind hier zur Vollständigkeit dokumentiert, weil der Coding-Invariants-Check sie berührt.
+
+| Querschnittsbefund | Concept-Quelle | AP | Status |
+|---|---|---|---|
+| Repository-Surface-Disziplin mechanisch (zwei Klassen `ClientGovernanceStore` (in MK) + `RuntimeLifecycleStore` (in EC Registry); Cross-DB-Trennung; Import-Guard-Tests) — v0.6: Umbenennung von `ClientRuntimeStateStore` und Verschiebung nach EC Registry | §2.5, §8 Triangle Pass 2 + Operator-Plausibilitäts-Lauf | AP-1 (`ClientGovernanceStore` + Import-Guard), AP-2 (`RuntimeLifecycleStore` + Cross-DB-Guard), AP-7 (S2 importiert nur `RuntimeLifecycleStore`) | scope |
+| Security-Delta-Matrix als AP-1-Output (vor Workspace-Root-Pre-fill) | §3 IST-Differenz, AP-1, §8 Triangle Blocker 2 | AP-1 | scope |
+| Endpoint-Idempotenz als Querschnittsregel (PUT/POST mit identischem Payload erzeugt keine Side-Effects) | §2.4, §2.5, §8 ChatGPT Detail 5.6 | AP-6, AP-7 | scope |
+| Correlation-ID-Propagation in allen neuen Endpoints (`X-Correlation-Id` akzeptieren + propagieren) | §2.4, §8 ChatGPT Detail 5.7 | AP-6, AP-7 | scope |
+| S2 Stale-State-Cleanup beim Start (inkonsistente `runtime_instances.runtime_status`-Werte nach Crash auf `OFF` setzen via `RuntimeLifecycleStore.mark_runtime_off`; Audit-Schema folgt mit Epoptis) | §2.5, §8 Gemini Detail | AP-7 | scope |
+| Schema-Drift-Check vor Migrationen (`PRAGMA table_info` Abgleich, Migration verweigert bei Diskrepanz) | AP-1, AP-2, §8 DeepSeek R7 | AP-1, AP-2 | scope |
+| Working-State-Tags `bl051-pre-AP-N` zwischen jedem AP als Rollback-Punkte | §2.6, §8 Q12 | (zwischen allen APs) | scope |
+| **Lifecycle-Owner je-Profile statt je-Client** — NEW v0.6: Lifecycle-Spalten in `registry.db.runtime_instances` (`runtime_status` Werteliste-Erweiterung + `runtime_status_since`) statt in `governance.db.clients`. Begründung: zukunftsfähig für Multi-LLM-pro-Device. Single-Active-Invariante als UI-state-machine, kein Backend-Enforcement. | §2.2, §2.5, §8 Operator-Plausibilitäts-Lauf | AP-2 (Schema), AP-7 (Writer), AP-8/AP-9 (UI) | scope |
+| **Coding-Invariants-Check ausgeführt** (10 Verdicts: 9× ✅, 1× ⚠️ für Inv #4 mit TA-v1.2/v1.3-Resolution) | Concept v0.6 §10 | (kein eigenes AP, durchziehend) | scope |
+| **Canonical Lifecycle-State-Mapping** — NEW v0.7: harte UPDATE-Statements für `idle→OFF`/`loading→LOADING`/NULL→OFF, Werteliste abgeschlossen auf `{OFF, LOADING, RUNNING, ERROR}`, Tests erzwingen kein-lowercase | Concept v0.7 AP-2 ChatGPT-Pass-3-Block | AP-2 | scope |
+| **Ollama-Delete-Precondition** — NEW v0.7: Reference-Check vor DELETE in AP-11c, bei Treffer Stop | Concept v0.7 AP-11c ChatGPT-Pass-3-Block | AP-11c | scope |
+| **`ClientRuntimeStatusDTO` Feldliste schärfen** — NEW v0.7: explizite Feldliste (`client_id`, `display_name`, `active_profiles[]`); keine Governance-Felder; read-only-View | Concept v0.7 §2.5, AP-4 ChatGPT-Pass-3 | AP-4, AP-9 | scope |
+| **Operator Responsibility Note** — NEW v0.7: Klartext-Block in §2.7 S3, dass Operator jeden erreichbaren Root zuweisen kann; Boundary ist per-Client-Root selbst, kein globales Maximum | Concept v0.7 §2.7 S3 ChatGPT-Pass-3 | (Dokumentation) | scope |
+
+### 8.11 Operator-Vetos
+
+Diese Vorschläge wurden im Triangle-Review eingebracht und vom Operator explizit verworfen. Sie sind hier dokumentiert, damit spätere Reviews oder Coding-Invariants-Checks nicht erneut darauf stossen, ohne den Veto-Kontext zu kennen.
+
+| Veto | Quelle | Begründung | Concept-Sektion |
+|---|---|---|---|
+| **Workspace Safety Ceiling** (System-Config-Tabelle mit `workspace_allowed_roots`-Whitelist) | Triangle Blocker 3 (ChatGPT) | Operator-Begründung 2026-05-01: technisches Maximum würde Operator-Bewegungsfreiheit für legitime Multi-Drive-Szenarien einschränken; YAGNI-Disziplin gleich wie bei der Pfad-Sensitivitäts-Achse. | §2.7 S3, §8 Triangle Blocker 3 |
+| **Re-Evaluation-Trigger für Safety Ceiling** (Hinweis auf Trigger im Concept für spätere Multi-User/Compliance-Fälle) | Triangle Pass 2 (ChatGPT-Punkt-5) | Operator-Begründung 2026-05-01: YAGNI-on-YAGNI in Solo-Operator-Konzept. Wenn Multi-User kommt, kommt komplettes Multi-User-Konzept mit eigener Schwachstellen-Analyse — nicht punktuelle Vorausschau. | §8 Triangle Pass 2 |
+| **M²-Pfad-Vorschau-Hinweis** (Kommentar im Concept, dass `/ops/clients/...` später unter `/m2/ops/clients/...` migrierbar ist) | Triangle Pass 2 (DeepSeek-Punkt-2b) | Operator-Begründung 2026-05-01: Vorausschau-Kommentare zu Target-Architecture-Migration sind Spekulation, solange die Migration nicht entschieden ist. | §8 Triangle Pass 2 |
+| **Backend-Enforcement der Single-Active-Invariante** (S2 verweigert zweites RUNNING-Profile pro Client) | Concept-Plausibilitäts-Lauf 2026-05-01 (Claude-Initialvorschlag) | Operator-Begründung 2026-05-01: pragmatisch, evolutionsfähig. Single-Active bleibt UI-state-machine; Lockerung später für Multi-LLM-Hardware ohne Schema-/Backend-Änderung. Pragmatisch über TA-Reinheit gestellt. | §2.5 Single-Active-Invariante |
+
+**Querverweis:** TA §11-Klarstellung (v1.2, 2026-05-01) plus Write-Access-Klarstellung (v1.3, 2026-05-01) sind *keine Vetos*, sondern angenommene Resolutions — dokumentiert in `workspace/Target_Architecture.md` v1.3 (Document History) und in Concept v0.7 §10 Inv #4.
 
 ---
 
