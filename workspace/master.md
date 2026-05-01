@@ -358,7 +358,12 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 ---
 
-**Last Completed:** **BL-047 Test-Helper Promotion completed** 2026-04-30.
+**Last Completed:** **TA v1.3 + IST v1.4 + BacklogMaster v0.35.0 Pre-Persist-Konsolidierung** 2026-05-01.
+- `Target_Architecture.md` auf v1.3 angehoben: §6, §10 N3, §10 EC, §11 — Klarstellung dass EC MK-Daten über eng definierte Repository-/Read-Interfaces konsumieren darf, aber keine Policy-Entscheidungen selbst definiert. Plus v1.3-Erweiterung: Schreibzugriff auf MK-owned governance state bleibt auf MK-authorized tooling oder explizit genehmigte governance endpoints (S1 ops endpoints) beschränkt. Triggered durch BL-051 Concept v0.6 Coding-Invariants-Check (Inv #4 PARTIAL) und ChatGPT-Pass-3 auf v0.7.
+- `BL-051_IST_Analysis.md` auf v1.4: §8 voll synced mit Concept v0.7 (post-ChatGPT-Pass-3). Alle OPEN-Einträge resolved, AP-Zuordnung 1:1 mit Concept-AP-Liste (1–11d). §8.10 Querschnittsbefunde + §8.11 Operator-Vetos vollständig.
+- `BacklogMaster.md` auf v0.35.0: BL-051-Detail-Card vollständig synced mit Concept v0.7 (Triangle-Resolutions, Pflicht-Reads, Dependencies, Pass-3-Schärfungen).
+
+**BL-047 Test-Helper Promotion completed** 2026-04-30.
 - `Gepetto/EC/registry/tests/_helpers.py` removed; `apply_registry_migrations` promoted to `Gepetto/EC/registry/test_support.py` (public, honest naming).
 - 4 import sites updated (2 registry-internal: `test_cli.py`, `test_store.py`; 2 cross-module: `Gepetto/M2/tests/test_dynamic_endpoint.py`, `Gepetto/EC/router/tests/test_s2_registry.py`). BacklogMaster Detail Card had over-counted to 7; actual count was 4.
 - Triangle Review (ChatGPT + Gemini) converged on Option C (`test_support.py`). Step 4b (Coding Invariants Check) skipped as N/A for mechanical 12-line function move.
@@ -374,23 +379,23 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 | 3 | Catch-Up (TBD) | Organisch entstandene Themen aus 1–2, kein heute angelegtes Item |
 | 4 | BL-050 + BL-052 gekoppelt | Profile Generator gebaut + Phase 4.1.1 Reactivation als produktiver Erst-Use-Case |
 
-Referenz: `BacklogMaster.md` v0.32.0 §2a Strategic Sequence.
+Referenz: `BacklogMaster.md` v0.35.0 §2a Strategic Sequence.
 
-**Next:** **BL-051 Concept-Phase** (Sequence-Position #2, post-Konsolidierung 2026-04-30). Governance, Workspace and Runtime UI Rebuild — 4-Phasen-Struktur (UI-Audit → Schema/Dataclasses → Umbau (Downtime) → Smoke + Governance_Process v2.0 + Merge). Concept-Draft v0.1.1 liegt unter `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md`, Pre-Concept-Analysis unter `workspace/BL-051_Pre_Concept_Analysis.md`. ARCH-Scope, XL-Size, READY-Maturity. Lifecycle: Concept-Phase iteriert v0.1.1 → v0.2 (Triangle Review) → v0.4 APPROVED (Coding Invariants Check 4b) → Persist als `BL-051_Concept.md` v1.0 → Branch + Implementation.
+**Next:** **BL-051 v1.0 Persist + AP-0 Branch + AP-1**. Concept v0.7 (post-ChatGPT-Pass-3) liegt im Workspace als `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md`. Pre-Persist-Mini-Tasks abgeschlossen (TA v1.3 ✅, IST v1.4 ✅, BacklogMaster v0.35.0 ✅). Nächste Schritte: (1) Persist als `workspace/BL-051_Concept.md` v1.0, (2) Löschung `workspace/BL-051_Pre_Concept_Analysis.md`, (3) Branch `feature/bl-051-governance-workspace-runtime` öffnen (AP-0), (4) AP-1 Migration `003_bl051_add_workspace_root.sql` + `ClientGovernanceStore` + Security-Delta-Matrix. ARCH-Scope, XL-Size, READY-Maturity. 14 APs in 3 Phasen. Estimated effort 13-20 Sessions.
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** Keine — BL-051 Concept-Phase startet im Folge-Chat. Concept-Draft v0.1.1 + Pre-Concept-Analysis liegen im Workspace.
+**Active WP:** BL-051 v1.0-Persist-Phase (vor AP-0). Concept v0.7 working draft liegt im Workspace, ready für Persist als `BL-051_Concept.md` v1.0.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
-*Für BL-051 Concept-Phase (Sequence-Position #2, current head):*
-1. `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (v0.1.1 Draft) — Concept-Vorlage, Phasen-Struktur, Open Decisions
-2. `workspace/BL-051_Pre_Concept_Analysis.md` — Code-verifizierte IST-Aufnahme, Drei-Achsen-Modell
-3. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec until BL-051 Phase 4 Sub 4.1 promotes it to v2.0)
+*Für BL-051 v1.0-Persist + Implementation (Sequence-Position #2, current head):*
+1. `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (v0.7 working draft) — wird Step 5 als `BL-051_Concept.md` v1.0 persistiert
+2. `workspace/BL-051_IST_Analysis.md` v1.4 — §8 fully synced with v0.7
+3. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec until BL-051 Phase 3 AP-12 promotes it to v2.0)
 4. `workspace/BL-046_Charter.md` (v0.8.0, Architecture Charter — §13 listet Process Documents)
-5. `workspace/Target_Architecture.md` (v1.1) — read at Quality Gate, NOT during Scope/IST/Concept
-6. `workspace/Coding_Invariants.md` (v1.0) — read at Lifecycle Step 4b, post-Triangle-Review
+5. `workspace/Target_Architecture.md` (v1.3) — read at Quality Gate; §6/§10 N3/§10 EC/§11 Klarstellungen (read + write access)
+6. `workspace/Coding_Invariants.md` (v1.0) — Check ausgeführt in Concept v0.7 §10 (9× ✅, 1× ⚠️ mit TA-v1.3-Resolution)
 7. `workspace/Finished/BL-046_Slice_2_Compact_Tracker.md` (Referenz-only, post-Closure)
 8. `workspace/Finished/BL-046_Phase_4.3_Smoke_Protocol.md` (Verdict + Befunde, Referenz-only post-Closure)
 
@@ -409,15 +414,15 @@ Branch: `master`.
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-051 Pre-Persist-Konsolidierung | 2026-05-01 | TA v1.3 (EC↔MK Read/Write Access Klarstellungen), IST v1.4 (§8 synced mit Concept v0.7), BacklogMaster v0.35.0 (BL-051 Detail Card synced). Concept v0.7 working draft ready for Persist als v1.0. |
 | BL-047 Test-Helper Promotion | 2026-04-30 | `apply_registry_migrations` promoted from `Gepetto/EC/registry/tests/_helpers.py` (private, cross-module-imported) to `Gepetto/EC/registry/test_support.py` (public, honest). 4 import sites updated. Lifecycle reordered (2c → 4b). 1040 tests green. |
 | Coding Invariants v1.0 + master.md hook | 2026-04-29 | `997779f` `workspace/Coding_Invariants.md` v1.0 (ten invariants, Quality-Gate-Integration, FAIL ≠ auto-block, idempotency in #8). master.md §1 verlinkt das Dokument; §2 Lifecycle um Step 2c "Coding Invariants Check" erweitert (zwischen 2b Justification Gate und 3 IST + Concept). Triangle Review iterations 1+2 synthesized (ChatGPT, Gemini, Mirko). |
-| BL-046 Slice 2 Compact merge + tag | 2026-04-29 | `c456830` Merge `feature/bl-046` → `master`. Tag `v1.53.0` annotated ("BL-046 Slice 2 Compact complete"). Phase 5 Block 7 abgeschlossen. |
 
 ### Blockers
 
-*(none — BL-047 closed 2026-04-30; BL-051 Concept-Phase ready to start)*
+*(none — Pre-Persist-Konsolidierung 2026-05-01 closed; BL-051 v1.0 Persist + AP-0 Branch ready to start)*
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md` (v0.32.0). §2a Strategic Sequence post-Konsolidierung 2026-04-30: BL-047 closed, BL-048 WITHDRAWN (Architektur-Vereinfachung dissolves Scope), BL-049 MERGED INTO BL-051 Sub 3.2. Sequence head is now BL-051 (XL, Phase 0 Retire absorbiert). Cluster H (Documentation) mit BL-053 (Documentation Refresh Sweep) als deferred trigger on BL-051 closure. Items 2026-04-30 outside binding sequence: BL-054 (Database Resilience SPIKE, Cluster G), BL-055 (Registry Seed Reconstructability NEW, Cluster F). BL-051 Concept-Draft v0.1.1 + Pre-Concept-Analysis im Workspace abgelegt.
+**Document:** `workspace/BacklogMaster.md` (v0.35.0). §2a Strategic Sequence post-Konsolidierung 2026-04-30 plus post-ChatGPT-Pass-3 2026-05-01: BL-047 closed, BL-048 WITHDRAWN (Architektur-Vereinfachung dissolves Scope), BL-049 MERGED INTO BL-051 AP-5. Sequence head is now BL-051 (XL, Phase 0 Retire absorbiert). Cluster H (Documentation) mit BL-053 (Documentation Refresh Sweep) als deferred trigger on BL-051 closure. Items 2026-04-30 outside binding sequence: BL-054 (Database Resilience SPIKE, Cluster G), BL-055 (Registry Seed Reconstructability NEW, Cluster F). BL-051 Concept v0.7 ready for Persist als `BL-051_Concept.md` v1.0; IST-Analysis v1.4 + Pre-Concept-Analysis (zur Löschung anstehend) im Workspace abgelegt.
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested or when consulting Strategic Sequence.
