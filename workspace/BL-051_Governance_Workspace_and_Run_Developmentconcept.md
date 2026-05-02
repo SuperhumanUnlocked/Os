@@ -1,14 +1,16 @@
 # BL-051 — Governance, Workspace and Runtime UI Rebuild: Concept
 
-**Version:** v0.8.1 (post-ChatGPT-Pass-3 plus File-Backup-Disziplin plus ChatGPT-Pass-4-Bug-Fixes)
-**Date:** 2026-05-01
-**Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrektur Option X; ChatGPT-Pass-3 Schärfungen; Operator-Korrektur 2026-05-01 zur Migration-Disziplin; ChatGPT-Pass-4 + DeepSeek-Pass-3 Bug-Fixes)
-**Review 1:** ChatGPT — pass 1 ✅, pass 2 ✅, pass 3 ✅, pass 4 ✅ (AP-11c Verification Bug, AP-1 Pre-fill Mechanik, AP-2 Count-Check, R10 Tag-Timing-Klarstellung)
-**Review 2:** DeepSeek — pass 1 ✅, pass 2 ✅, pass 3 ✅ (no blockers, file-backup discipline accepted)
-**Review 3:** Gemini — pass 1 ✅ (pass 2 optional)
+**Version:** v0.8.3 (post-Repository-Surface-Pragmatismus plus pre-AP-1 Mini-Fixes)
+**Date:** 2026-05-02
+**Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrekturen 2026-05-01 + 2026-05-02; ChatGPT-Pass-3/4/5 Schärfungen + Pass-6 Mini-Fixes; DeepSeek-Pass-3/4 Bug-Fixes + Warnung; Gemini-Pass-1 Resolutions)
+**Review 1:** ChatGPT — pass 1 ✅, pass 2 ✅, pass 3 ✅, pass 4 ✅, pass 5 ✅ (Repository-Surface in MK), pass 6 ✅ (5 Mini-Fixes vor AP-1 übernommen)
+**Review 2:** DeepSeek — pass 1 ✅, pass 2 ✅, pass 3 ✅, pass 4 ⚠️ (warnt vor Aufweichung in MK; Operator-Resolution: Import-Guard ist gleichwertige Versicherung)
+**Review 3:** Gemini — pass 1 ⚠️ (3 strukturelle Risiken; davon 2 abgelehnt mit Begründung, 2 als Klarstellung in §2.5 übernommen — siehe §8 Triangle-Resolutions-Log)
 **Operator-Plausibilitäts-Lauf:** 2026-05-01 — Coding-Invariants-Check ausgeführt; Inv #2 (Semantic Ownership) Operator-Korrektur → Lifecycle-State zukunftsfähig je-Profile statt je-Client (Option X)
 **v0.8-Patch (Operator-Korrektur 2026-05-01):** Migration-Pattern bleibt In-place auf BL-046-`MigrationRunner` (Shadow-DB-Pattern abgelehnt nach Triangle-Review-Konsultation — hypothetische Risiken adressieren keine konkreten DB-Operationen in BL-051; mehr Mechanik = mehr Fragilität). Statt Shadow-DBs: explizite File-Backup-Disziplin als R10 in §6 plus formalisierter Backup-Schritt vor jeder Schema-Migration.
 **v0.8.1-Patch (ChatGPT-Pass-4 + DeepSeek-Pass-3, 2026-05-01):** Sechs Bug-Fixes + Klarstellungen. (1) AP-11c Verification: `active_profile_id` muss bleiben, bug fix in inspect-schema-Kommentar. (2) AP-1 Pre-fill: Migration ist schema-only, Pre-fill via Python-Bootstrap-Step (SQL kann keine YAML lesen). (3) AP-2 Verification: Count-Check vorher/nachher (Schutz gegen Drift zwischen IST-Snapshot und Migration). (4) R10 Tag-Naming-Klarstellung. (5) Pre-v0.4-Persist-Phase Referenzen aktualisiert (Phase abgeschlossen 2026-05-01 mit BacklogMaster v0.36.0). (6) Version-Bump.
+**v0.8.2-Patch (Operator-Plausibilitäts-Lauf 2026-05-02 — Repository-Surface in MK):** AP-1 erhält **keine** neue `ClientGovernanceStore`-Klasse. Workspace-Root-Schreibmethode wird in der bestehenden `GovernanceTooling` als `set_workspace_root` implementiert. Begründung: `GovernanceTooling` ist bereits die operatornahe MK-Schreibfläche, die S1-Endpoints für `set_approval`, `set_display_name` etc. produktiv nutzen. Eine separate Wrapper-Klasse für nur eine Methode wäre entweder inkonsistent (eine Methode in der neuen Klasse, sechs andere in der alten) oder ein Schritt Richtung vollständiger `GovernanceTooling`-Aufteilung — die wäre 6–8h Arbeit ohne konkreten heutigen Konsumenten-Anlass. Mechanischer Schutz gegen falschen Konsumenten-Zugriff wird in MK über **Import-Guard-Test** erreicht: `Gepetto/EC/router/**` darf `GovernanceTooling` nicht importieren (S2 ist nicht der Akteur, der Trust/Boundary schreibt). S1/Ops-Endpoints dürfen weiter aus `GovernanceTooling` importieren. Triangle Pass 2 (mechanische Repository-Surface) bleibt für EC Registry voll erhalten (`RuntimeLifecycleStore` als eigene Klasse in AP-2). In MK: gleichwertige Sicherheit über Import-Guard, ohne Klassen-Mehrkosten. Vollständige `GovernanceTooling`-Aufteilung wird als Catch-Up-Item BL-05V erfasst falls real mehrere konkurrierende MK-Schreibflächen entstehen.
+**v0.8.3-Patch (ChatGPT-Pass-6 + Gemini-Pass-1, 2026-05-02):** Fünf Mini-Fixes vor AP-1-Code-Phase plus zwei Klarstellungen aus Gemini-Review. (1) `bootstrap.py --check` aus AP-1 Verification entfernt — das war Phantom-Befehl; statt dessen `inspect-schema` + Test-Run als reale Verifikation. (2) Neuer CLI-Subcommand `inspect-schema` wird in AP-1 mit-implementiert (`PRAGMA table_info(clients)`-Dump; AP-11c braucht es ohnehin). (3) `pre_fill_workspace_root_bl051(dry_run: bool = True)` Default-True für Mutation-Disziplin. (4) `workspace_root = NULL` semantisch geklart: bedeutet „keine aktive Workspace-Boundary, `check_access` lehnt ab“. (5) §9 Handoff von v0.6/TA-v1.2 auf v0.8.3/TA-v1.3 bereinigt. Plus Gemini-Klarstellungen: (6) Single-Active-Invariante — Port-Kollision-Klartext ergänzt (`runtime_instances.port` ist eindeutig pro Profile, Bind-Konflikt schlägt sauber fehl). (7) Workspace-Root-Wechsel-Workflow — Pending-Write-Invalidation explizit dokumentiert.
 **Implementation:** Claude
 **Testing:** Mirko (live smoke), Claude (pytest)
 
@@ -56,12 +58,12 @@ Jedes Arbeitspaket muss nachweisbar auf dieses Ziel einzahlen. Wenn nicht — ra
 
 **Owner-Trennung im Klartext:**
 
-| State | Owner-Domain | DB | Repository (Schreib-Surface) |
-|---|---|---|---|
-| Trust-Flags (read/write/governance) | MK Governance | `governance.db.clients` | `ClientGovernanceStore` |
-| Workspace-Root pro Client | MK Governance | `governance.db.clients` | `ClientGovernanceStore` |
-| Profile-Definition (LLM-Parameter, Bounds, UI-Values) | EC Registry | `registry.db.runtime_instances` | `RuntimeInstanceStore` (bestehend, erweitert) |
-| Runtime-Lifecycle pro Profile | EC Registry | `registry.db.runtime_instances` | `RuntimeLifecycleStore` (NEU) |
+| State | Owner-Domain | DB | Repository (Schreib-Surface) | Schutzmechanismus gegen Fremd-Zugriff |
+|---|---|---|---|---|
+| Trust-Flags (read/write/governance) | MK Governance | `governance.db.clients` | `GovernanceTooling` (bestehend) | Import-Guard-Test (`Gepetto/EC/router/**` darf nicht importieren) |
+| Workspace-Root pro Client | MK Governance | `governance.db.clients` | `GovernanceTooling.set_workspace_root` (NEU in AP-1) | Import-Guard-Test (gleicher wie oben) |
+| Profile-Definition (LLM-Parameter, Bounds, UI-Values) | EC Registry | `registry.db.runtime_instances` | `RuntimeInstanceStore` (bestehend, erweitert) | Klassen-Surface (keine Lifecycle-Methoden) |
+| Runtime-Lifecycle pro Profile | EC Registry | `registry.db.runtime_instances` | `RuntimeLifecycleStore` (NEU in AP-2) | Eigene Klasse plus Import-Guard-Test (`Gepetto/MK/**` darf `RuntimeLifecycleStore` nicht importieren) |
 
 ### 2.3 DTO-Schichten
 
@@ -98,17 +100,17 @@ Alle neuen Write-Endpoints folgen zwei Querschnittsregeln:
 
 ### 2.5 Workflow-Regeln
 
-- **Workspace-Root-Wechsel:** invalidiert nur Sessions des betroffenen Clients (heute global).
-- **Change-Preview:** liefert betroffene Session-IDs vor Commit (heute pauschaler Warntext).
+- **Workspace-Root-Wechsel:** invalidiert nur Sessions des betroffenen Clients (heute global). **Plus (v0.8.3-Patch Gemini-Pass-1 #4):** Pending-Write-Requests in `pending_queue.jsonl`, die diesem Client zugeordnet und noch nicht ausgeführt sind, werden ebenfalls invalidiert (status → `rejected_workspace_change`, Payload aus `pending_payloads/` gelöscht). Bereits laufende `WriteExecutor`-Operationen werden nicht hart abgebrochen — sie schließen ihren atomaren File-Write ab; folge-Operations greifen dann auf den neuen Root, da `check_access` Schritt 0 die DB-Boundary jeweils frisch liest. Dieses Window ist kurz (einzelner File-Write), und ein hartes Abbrechen wäre mit einer Race-Condition gegen Filesystem-Operationen verbunden, die keine zusätzliche Sicherheit gegen den Vor-Wechsel-autorisierten Write bietet.
+- **Change-Preview:** liefert betroffene Session-IDs **plus betroffene Pending-Request-IDs** vor Commit (heute pauschaler Warntext).
 - **MCP-Config-Authority:** DB ist autoritativ. `claude_desktop_config.json` ist Bootstrap-Hint, keine Truth.
 - **Ops-Authz Single-Source:** nur `MKStore.governance_authorized`. YAML-Mirror entfällt.
 - **DType Allowed-Liste Authority:** `runtime_instances.kv_cache_dtype_allowed` (befüllt vom Assessment Center) ist autoritativ. UI rendert daraus, Spark Agent liefert keine konkurrierende Liste.
 - **Active-Runtime-Lifecycle-Writer:** S2 Single-Writer via Repository-Methode `runtime_lifecycle_store.update_runtime_lifecycle(runtime_profile_id, status, since)`. Schreibt auf `runtime_instances` (EC Registry), nicht auf `clients`.
-- **Repository-Surface-Disziplin (mechanisch):** Statt eines fetten `MKStore` mit allen Schreib-Methoden werden **zwei separate Repository-Klassen in zwei verschiedenen DBs** angelegt:
-  - `ClientGovernanceStore` (in `Gepetto/MK/governance/`) — verantwortlich für Trust-Flags und Workspace-Root in `governance.db.clients`. Konsumiert von S1.
-  - `RuntimeLifecycleStore` (in `Gepetto/EC/registry/`) — verantwortlich für Lifecycle-Spalten (`runtime_status`, `runtime_status_since`) in `registry.db.runtime_instances`. Konsumiert von S2.
-  S1 importiert ausschließlich `ClientGovernanceStore` aus dem MK-Layer. S2 importiert ausschließlich `RuntimeLifecycleStore` aus der EC-Registry. Ein S2-Schreibversuch auf Trust-Flags scheitert nicht durch Konvention, sondern weil die entsprechende Klasse in der von S2 importierten Modul-Surface nicht existiert. Plus statischer Import-Guard-Test (siehe AP-1, AP-2, AP-7).
-- **Single-Active-Invariante (UI-state-machine):** „Ein Profil pro Client gleichzeitig aktiv“ ist heute eine UI-Disziplin: der Start-Button für Profile eines Clients ist deaktiviert, solange ein anderes Profil dieses Clients `RUNNING` ist. Backend (S2) kennt **kein** Enforcement dieser Invariante — es schreibt jeden Lifecycle-Wert, den die UI anfordert. Begründung: zukunftsfähig für Multi-LLM-pro-Device (sehr leistungsstarke Hardware kann mehrere Modelle parallel laden); Lockerung später per UI-Anpassung ohne Schema-Migration. **Klartext (ChatGPT-Pass-3):** Non-UI-Caller (curl, Tests, alter Endpoint, automatischer Runner) können mehrere Profile parallel starten — das ist akzeptiert. Operative Sicherheit (genug VRAM/RAM) wird zur Runtime-Capacity-Check delegiert: wenn die Hardware das nicht kann, schlägt der zweite Container-Start sauber fehl, und S2 setzt `runtime_status='ERROR'`. Kein 409-Soft-Guard im Backend.
+- **Repository-Surface-Disziplin (zweistufig in v0.8.2):**
+  - **MK Governance (Trust + Boundary):** Schreibzugriff bleibt in der bestehenden `GovernanceTooling` (`Gepetto/MK/governance/tooling.py`). Konsumiert von S1/Ops-Endpoints (heute schon für `set_approval` etc.). AP-1 ergänzt eine Methode `set_workspace_root`. Schutz gegen falsche Konsumenten erfolgt **nicht** über Klassen-Trennung, sondern über **Import-Guard-Test:** `Gepetto/EC/router/**` darf `GovernanceTooling` nicht importieren. S2 ist nicht der Akteur, der Trust/Boundary schreibt — Workspace-Root wird über S1/Ops gesetzt, nicht über den Runtime-Router.
+  - **EC Registry (Profile + Lifecycle):** Mechanische Klassen-Trennung wie geplant. `RuntimeInstanceStore` (bestehend, erweitert in AP-2) für Profile-Definition; **NEU `RuntimeLifecycleStore`** (in `Gepetto/EC/registry/runtime_lifecycle_store.py`) für Lifecycle-Spalten. Konsumiert von S2. Import-Guard-Test stellt sicher, dass `Gepetto/MK/**` `RuntimeLifecycleStore` nicht importiert (Cross-DB-Disziplin) und dass `Gepetto/EC/file_service/**` `RuntimeLifecycleStore` nicht importiert (S1 hat dort nichts zu suchen).
+  - **Begründung der zweistufigen Strategie:** EC Registry hat in BL-051 einen konkreten neuen Konsumenten (S2 als Lifecycle-Writer) — eine eigene Klasse zu konzipieren ist dort thematisch begründet. MK Governance hat keinen neuen Konsumenten — `GovernanceTooling` wird heute schon von S1 produktiv genutzt; eine zusätzliche Wrapper-Klasse für nur `set_workspace_root` wäre entweder inkonsistent (Inseln in der Schreibfläche) oder Auftakt zu einem 6–8h-Refactor ohne Anlass. Der Import-Guard liefert im Solo-Operator-Kontext gleichwertige Sicherheit ohne diese Mehrkosten. Vollständige `GovernanceTooling`-Aufteilung wird als Catch-Up-Item BL-05V erfasst, aktivierbar wenn mehrere MK-Schreibflächen real auftauchen.
+- **Single-Active-Invariante (UI-state-machine):** „Ein Profil pro Client gleichzeitig aktiv“ ist heute eine UI-Disziplin: der Start-Button für Profile eines Clients ist deaktiviert, solange ein anderes Profil dieses Clients `RUNNING` ist. Backend (S2) kennt **kein** Enforcement dieser Invariante — es schreibt jeden Lifecycle-Wert, den die UI anfordert. Begründung: zukunftsfähig für Multi-LLM-pro-Device (sehr leistungsstarke Hardware kann mehrere Modelle parallel laden); Lockerung später per UI-Anpassung ohne Schema-Migration. **Klartext (ChatGPT-Pass-3):** Non-UI-Caller (curl, Tests, alter Endpoint, automatischer Runner) können mehrere Profile parallel starten — das ist akzeptiert. Operative Sicherheit (genug VRAM/RAM, kein Port-Konflikt) wird zur Runtime-Capacity-Check delegiert: wenn die Hardware das nicht kann, schlägt der zweite Container-Start sauber fehl, und S2 setzt `runtime_status='ERROR'`. Kein 409-Soft-Guard im Backend. **Klartext zu Port-Kollision (v0.8.3-Patch Gemini-Pass-1 #2):** `runtime_instances.port` ist pro Profile eindeutig konfiguriert (eine Spalte, ein Wert pro Row). Zwei verschiedene Profile haben zwei verschiedene Ports — ein paralleler Start zweier Profile desselben Clients führt nicht zu Port-Konflikt. Konfiguriert ein Operator zwei Profile mit gleichem Port (Konfigurationsfehler), schlägt der zweite Container-Bind fehl mit `address already in use`, und S2 setzt `runtime_status='ERROR'` — sichtbarer Fehler statt stille Korruption.
 - **DTO-Komposition (ChatGPT-Pass-3):** `ClientRuntimeStatusDTO` darf read-only Client-Metadaten enthalten, die die UI für Anzeige/Gating braucht (`client_id`, `display_name`). Es darf **keine** Governance-Decisions evaluieren (kein `can_start_runtime`, kein `worker_authorized`). Authorization-Decisions bleiben auf S1/M²/MK-eigenen Pfaden. Konkrete Feldliste in AP-4.
 - **Stale-State-Cleanup beim Start:** S2 prüft beim Bootstrap alle `runtime_instances.runtime_status`-Werte. Inkonsistente Reste mit `LOADING`/`RUNNING` ohne lebenden Container nach Crash werden auf `OFF` gesetzt. Audit-Event-Spec folgt mit Epoptis-Konzept (`NEEDS-EPOPTIS-CONTRACT`).
 - **Idempotenz-Garantie:** alle neuen Write-Endpoints idempotent (siehe §2.4 Querschnittsregel 1).
@@ -192,7 +194,7 @@ Heute: 1 globaler Wert. Nach BL-051: bis zu 7 Werte (für 7 Slots). Operator-Feh
 
 ### AP-1 — Phase 1: MK Governance Schema additiv + Security-Delta
 
-**Decision points implemented in this AP:** Q9 (Bootstrap pre-fill für besetzte Slots), Triangle Blocker 2 (Security-Delta-Matrix), Repository-Surface-Disziplin Teil 1 (`ClientGovernanceStore` Setup).
+**Decision points implemented in this AP:** Q9 (Bootstrap pre-fill für besetzte Slots), Triangle Blocker 2 (Security-Delta-Matrix), Repository-Surface-Schutz für MK via Import-Guard (v0.8.2-Patch — `GovernanceTooling` erweitert statt neue Klasse).
 
 **Scope-Korrektur 2026-05-01 (Operator-Plausibilitäts-Lauf):** Lifecycle-Spalten (`active_runtime_*`) wandern aus diesem AP heraus nach AP-2 (in `runtime_instances`). AP-1 fokussiert auf Workspace-Boundary + Trust-Repository-Surface in MK. Kein Lifecycle-State in `governance.db.clients`.
 
@@ -201,22 +203,30 @@ Heute: 1 globaler Wert. Nach BL-051: bis zu 7 Werte (für 7 Slots). Operator-Feh
 - New migration `Gepetto/MK/governance/migrations/003_bl051_add_workspace_root.sql`:
   - **Schema-only:** `ALTER TABLE clients ADD COLUMN workspace_root TEXT NULL`
   - **Kein** Pre-fill in der Migration (SQL kann keine YAML lesen — v0.8.1 ChatGPT-Pass-4 Bug-Fix). Reservierte und besetzte Slots starten nach Migration mit `workspace_root = NULL`.
-- New Python Pre-fill-Step `Gepetto/MK/governance/bootstrap.py::pre_fill_workspace_root_bl051()`:
-  - Wird einmalig nach der Migration ausgeführt (manuell durch Operator-CLI oder als Teil des AP-1-Smoke-Skripts, **nicht** in `bootstrap.check()` als Default — das würde idempotency brechen).
+- New Python Pre-fill-Step `Gepetto/MK/governance/bootstrap.py::pre_fill_workspace_root_bl051(yaml_path, tooling, *, actor, dry_run: bool = True)`:
+  - **Signatur:** `dry_run: bool = True` als Default — versehentliche Aufrufe ohne Argument mutieren nicht (v0.8.3-Patch ChatGPT-Pass-6 #5).
+  - Wird nach der Migration ausgeführt via Operator-CLI-Subcommand (siehe CLI-Erweiterung unten). **Nicht** Teil eines automatischen Bootstrap-Pfads.
   - Liest `service.yaml.workspace.root` via existierendem Config-Loader.
-  - Führt aus: `UPDATE clients SET workspace_root = :root WHERE display_name IS NOT NULL AND workspace_root IS NULL` — nur besetzte Slots, nur wenn Spalte noch NULL (idempotent re-runnable).
-  - Loggt: `[pre-fill] 4 bound slots updated with workspace_root=<value>`.
+  - Berechnet das Update-Plan: `SELECT client_id, display_name FROM clients WHERE display_name IS NOT NULL AND workspace_root IS NULL`.
+  - Bei `dry_run=True`: gibt Plan zurück, kein DB-Schreiben.
+  - Bei `dry_run=False`: führt aus via `tooling.set_workspace_root(slot, yaml_root, actor=actor)` pro Plan-Eintrag.
+  - Loggt: `[pre-fill] dry_run=<bool>: 4 bound slots {would be|were} updated with workspace_root=<value>`.
   - **Reservierte Slots (3) bleiben NULL** — Boundary erst aktiviert wenn der Slot besetzt wird (durch separaten Operator-Schritt).
+- **`workspace_root`-Semantik (v0.8.3-Patch ChatGPT-Pass-6 #4):** `workspace_root IS NULL` bedeutet **keine aktive Workspace-Boundary**. `check_access` Schritt 0 (später in AP-6) lehnt jeden Zugriff für Slots mit NULL-Boundary ab (`reason="no workspace assigned for client"`). Ein NULL-Wert ist nicht „unbeschränkter Zugriff“, sondern „Client nicht produktionsbereit“ — das ist die sichere Default-Lesart, die Reserved-Slot-Semantik abbildet.
+- New CLI-Subcommands (v0.8.3-Patch ChatGPT-Pass-6 #2):
+  - `python -m Gepetto.MK.governance.cli inspect-schema [--table NAME]` — dumps `PRAGMA table_info(<table>)` als Tabelle (Spalte | Typ | NOT NULL | Default | PK). Default-Table `clients`. Keine Diagnose-Logik darüber hinaus. AP-11c verwendet denselben Subcommand zur Schema-Verifikation.
+  - `python -m Gepetto.MK.governance.cli pre-fill-workspace-root-bl051 [--service-yaml PATH] [--apply] [--actor NAME]` — Default `--service-yaml` resolved auf `Gepetto/EC/file_service/config/service.yaml`. Default ist Dry-Run (kein `--apply`-Flag). `--apply` plus `--actor` nötig für realen Schreibvorgang. Delegiert an `bootstrap.pre_fill_workspace_root_bl051(dry_run=not apply)`.
 - Edit `Gepetto/MK/governance/models.py`:
   - `Client` dataclass gains `workspace_root: Optional[str]`
 - Edit `Gepetto/MK/governance/store.py`:
   - SELECT lists, mappers updated für `workspace_root`
-  - **Repository-Surface-Disziplin (mechanisch) Teil 1:** Schreib-Operationen für Trust- und Boundary-State leben in neuer Klasse `ClientGovernanceStore` (in `Gepetto/MK/governance/governance_store.py` oder als Sub-Modul). Methoden: `update_client_workspace_root(client_id, root)`, `update_client_trust_flags(...)`, etc. **Keine** Lifecycle-Methoden — die leben in `RuntimeLifecycleStore` (AP-2). Bestehender `MKStore` bleibt als Read-Aggregat.
+- Edit `Gepetto/MK/governance/tooling.py`:
+  - **NEU:** Methode `set_workspace_root(slot, root, *, actor)` nach Muster `set_display_name`. Validiert Slot, lehnt leere/whitespace-only Strings ab (`None` als bewusster Clear erlaubt), schreibt `workspace_root`, `updated_at`, `updated_by` in einem UPDATE. Idempotent (gleicher Wert → kein Effekt durch sqlite3-Semantik). **v0.8.2-Patch:** keine neue `ClientGovernanceStore`-Klasse; Schreibmethode lebt zusammen mit den bestehenden Trust-Schreibern in `GovernanceTooling`. Schutz gegen falsche Konsumenten über Import-Guard-Test (siehe Tests unten).
 - Hinweis Catch-Up: bestehende Spalte `active_profile_id` (heute 7/7 NULL, Operator-Binding via CLI) bleibt unverändert. Sie hat eine andere Bedeutung als die neuen Lifecycle-Spalten in `runtime_instances` und wird in BL-051 nicht angetastet. Klärung in eigenem Catch-Up-BL (BL-05W).
 - New tests in `Gepetto/MK/governance/tests/`:
   - Migration idempotent
-  - **Import-Guard-Test (Teil 1):** prüft, dass `Gepetto/EC/router/**` keinen Import von `ClientGovernanceStore` enthält (statisches AST/Grep auf Import-Statements). Verstoss = Test rot. Der entsprechende Guard für `RuntimeLifecycleStore` lebt in AP-2.
-  - **Methoden-Kapselung-Test (Teil 1):** `ClientGovernanceStore` exposiert keine Lifecycle-Methode (Reflexion).
+  - `set_workspace_root`-Verhalten: Slot-Validierung, leere/whitespace Strings ablehnen, `None` als Clear erlaubt, `updated_at`/`updated_by` korrekt gestempelt, Roundtrip mit Read via `MKStore`.
+  - **Import-Guard-Test (v0.8.2):** prüft, dass `Gepetto/EC/router/**` keinen Import von `GovernanceTooling` enthält (statisches AST-Scanning auf Import-Statements). S1/Ops-Endpoints dürfen weiter importieren — der Guard ist Akteur-spezifisch. Der entsprechende Guard für `RuntimeLifecycleStore` lebt in AP-2.
 - Schema-Drift-Check (DeepSeek R7): vor Migration `PRAGMA table_info(clients)` dump, Abgleich mit erwartetem Schema. Bei Diskrepanz Migration verweigert.
 
 **Cleanup mit erledigt:** keine — additive AP, kein Cleanup-Anlass.
@@ -238,14 +248,15 @@ Falls ein Delta `write erweitert` zeigt, AP-1 stoppt und Operator entscheidet: p
 ```powershell
 cd D:\Lab
 .\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests -v
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.bootstrap --check
-# Schema-Drift-Check
+# Schema-Drift-Check (v0.8.3-Patch: real existierender CLI-Subcommand)
 .\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.cli inspect-schema
+# Pre-fill dry-run (zeigt Plan, mutiert nicht)
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.cli pre-fill-workspace-root-bl051
 ```
 
-**Commit:** `feat(governance): BL-051 AP-1 — add per-client workspace_root + ClientGovernanceStore + Security-Delta-Matrix`
+**Commit:** `feat(governance): BL-051 AP-1 — add per-client workspace_root + GovernanceTooling.set_workspace_root + Import-Guard + Security-Delta-Matrix`
 
-**State after AP:** Stable. New `workspace_root` column exists. Trust-Repository-Surface mechanisch getrennt. No consumers. System unchanged behaviorally. Security-Delta-Matrix dokumentiert.
+**State after AP:** Stable. New `workspace_root` column exists. `GovernanceTooling.set_workspace_root` als Schreibmethode in MK; S2 mechanisch ferngehalten via Import-Guard-Test. No consumers. System unchanged behaviorally. Security-Delta-Matrix dokumentiert.
 
 ---
 
@@ -495,7 +506,7 @@ curl -X POST http://127.0.0.1:8100/ops/clients/external_1/workspace_root/preview
   - `GET /router/api/heavy/status` switches to mediator DTO `RuntimeStatusUiDTO`
 - Edit `Gepetto/EC/router/runtime_lifecycle.py` (oder Äquivalent):
   - On every lifecycle transition, ruft `runtime_lifecycle_store.update_runtime_lifecycle(runtime_profile_id, status, since)`
-  - **Mechanische Repository-Surface:** S2-Code importiert `RuntimeLifecycleStore` aus `Gepetto/EC/registry/`, **nicht** `MKStore` und **nicht** `ClientGovernanceStore`. Schreibzugriff auf Trust-Flags oder Workspace-Root in `governance.db` ist nicht versehentlich möglich, sondern erfordert expliziten neuen Cross-DB-Import. Import-Guard-Tests in AP-1 (S2 darf nicht aus MK importieren) und AP-2 (Cross-DB-Disziplin) prüfen das.
+  - **Mechanische Repository-Surface (zweistufig per v0.8.2):** S2-Code importiert `RuntimeLifecycleStore` aus `Gepetto/EC/registry/`, **nicht** `MKStore` und **nicht** `GovernanceTooling`. Schreibzugriff auf Trust-Flags oder Workspace-Root in `governance.db` ist durch Import-Guard-Test in AP-1 verhindert (`Gepetto/EC/router/**` darf `GovernanceTooling` nicht importieren). Cross-DB-Import-Guard in AP-2 verhindert dass `Gepetto/MK/**` `RuntimeLifecycleStore` importiert.
   - Idempotenz: gleicher State-Übergang (z.B. zwei `LOADING`-Events hintereinander) erzeugt keinen DB-Write
   - **Single-Active-Invariante NICHT enforced:** S2 schreibt jeden Lifecycle-Wert, den die UI anfordert. Mehrere `RUNNING`-Profile pro Client sind backend-seitig erlaubt (siehe §2.5 Single-Active-Invariante als UI-state-machine).
 - Edit `Gepetto/EC/router/runtimes_loader.py`:
@@ -799,8 +810,8 @@ Files, die in mehreren APs berührt werden — für Implementer-Navigation.
 | File | APs |
 |---|---|
 | `Gepetto/MK/governance/models.py` | AP-1 (add `workspace_root`), AP-11c (remove `policy_role`) |
-| `Gepetto/MK/governance/store.py` | AP-1 (add `workspace_root`, `ClientGovernanceStore`), AP-11c (remove `policy_role`) |
-| `Gepetto/MK/governance/governance_store.py` (NEU oder Sub-Modul) | AP-1 (Setup `ClientGovernanceStore`) |
+| `Gepetto/MK/governance/store.py` | AP-1 (add `workspace_root` mapping), AP-11c (remove `policy_role`) |
+| `Gepetto/MK/governance/tooling.py` | AP-1 (add `set_workspace_root` method — v0.8.2-Patch: keine separate `ClientGovernanceStore`-Klasse) |
 | `Gepetto/MK/governance/seeds/001_all_slots.sql` | AP-11c (remove `policy_role` columns) |
 | `Gepetto/EC/registry/models.py` | AP-2 (UI-Values, Lifecycle-Felder, fc_parser comment) |
 | `Gepetto/EC/registry/store.py` | AP-2 (`update_runtime_ui_values`, repository-surface) |
@@ -832,13 +843,13 @@ Files, die in mehreren APs berührt werden — für Implementer-Navigation.
 
 | Risiko | Wahrscheinlichkeit | Gegenmaßnahme |
 |---|---|---|
-| Phase-1-Migration nicht-additiv durch Versehen | niedrig | Migration-Code-Review per Lesung; `bootstrap.check()` als Verification; `dryRun` auf Test-DB; Schema-Drift-Check vor Migration |
+| Phase-1-Migration nicht-additiv durch Versehen | niedrig | Migration-Code-Review per Lesung; `inspect-schema`-CLI als Verification (v0.8.3-Patch); `dryRun` auf Test-DB; Schema-Drift-Check vor Migration |
 | AP-6 per-client Step-0-Enforcement bricht externe Smokes | niedrig | OD-Bootstrap-Pre-fill für besetzte Slots = aktueller globaler Wert → Verhalten kompatibel; per-Client-Pre-fill garantiert keine Verschärfung |
 | AP-11b Retire bricht Tests | niedrig | Pre-Retire grep-Sweep in AP-11a (vor Datei-Löschung); alle Hits in AP-11a-Commit fixen |
 | AP zwischen 5 und 11d hängt | mittel | Working-State-Tags `bl051-pre-AP-N` zwischen jedem AP; Rollback auf letzten Tag |
 | AP-8/9/10 UI-Panel kollabiert | niedrig | Panel-by-Panel-Disziplin; ein Panel zurückstellen ist möglich |
 | AP-11c Migration `006` failed wegen Schema-Drift in Live-DB | niedrig | Schema-Drift-Check zu Beginn von AP-1, plus erneut zu Beginn von AP-11c |
-| Repository-Surface-Disziplin unterlaufen (S2 ruft Methode anderen Owners) | mittel | Tests in AP-1 + AP-2: Import-Guard-Tests prüfen, dass S2 `RuntimeLifecycleStore` (EC Registry) importiert und nicht `ClientGovernanceStore` (MK); plus Methoden-Kapselung-Tests pro Repository |
+| Repository-Surface-Disziplin unterlaufen (S2 ruft Methode anderen Owners) | mittel | Tests in AP-1 + AP-2: Import-Guard-Tests prüfen, dass S2 `RuntimeLifecycleStore` (EC Registry) importiert und nicht `GovernanceTooling` (MK); plus Methoden-Kapselung-Test für `RuntimeLifecycleStore`. v0.8.2-Patch: in MK über Import-Guard statt Klassen-Trennung (Solo-Operator-Äquivalenz). |
 | Cross-DB-Import-Drift (`Gepetto/MK/**` importiert `RuntimeLifecycleStore` oder umgekehrt) | niedrig | Import-Guard-Test in AP-2 explizit dagegen; manueller Code-Review pro AP |
 | **R10:** Schema-Migration korrumpiert produktive DB (governance.db AP-1, registry.db AP-2, beide AP-11c) | niedrig | **File-Backup-Disziplin vor jeder Schema-Migration:** Vor Ausführung von Migration N kopiere `governance.db` (bzw. `registry.db`) nach `Z_Archiv\BL-051_pre_AP-N\`. WAL/SHM-Files mitkopieren. Backup bleibt erhalten bis Smoke-Verification grün (AP-13). Erst dann darf Backup gelöscht werden — oder bleibt liegen für historische Nachvollziehbarkeit. Plus Working-State-Tag `bl051-pre-AP-N` als Code-Rollback-Punkt (parallel). Begründung: Shadow-DB-Pattern bringt für die konkreten BL-051-Operationen (additive Spalten, klar definiertes UPDATE-Mapping auf 22 Rows, Karteileichen-DELETE) keinen Sicherheitsgewinn gegenüber In-place-Migration plus File-Backup. Mehr Mechanik = mehr Fragilität. |
 
@@ -862,10 +873,10 @@ Reihenfolge im AP:
 5. Service-Stop (oder DB-Verbindungen schliessen)
 6. `PRAGMA wal_checkpoint(TRUNCATE)` auf der DB
 7. File-Copy nach `Z_Archiv\BL-051_pre_AP-N\`
-8. Migration auf produktive DB ausführen (`MigrationRunner.migrate_up()` oder `bootstrap.check()`)
-9. Für AP-1: Pre-fill-Step ausführen (`pre_fill_workspace_root_bl051()`)
+8. Migration auf produktive DB ausführen (`MigrationRunner.migrate_up()` aus Library, oder über Persistence-CLI `python -m Gepetto.persistence migrate up --db governance`)
+9. Für AP-1: Pre-fill-Step ausführen — zuerst dry-run (`python -m Gepetto.MK.governance.cli pre-fill-workspace-root-bl051`), dann `--apply --actor Mirko`
 10. Für AP-2: Count-Check vorher/nachher prüfen
-11. `bootstrap.check()` plus pytest plus Smoke
+11. Schema-Verifikation via `python -m Gepetto.MK.governance.cli inspect-schema` plus pytest plus Smoke
 12. Bei Erfolg: Service-Restart
 13. Backup-Verzeichnis bleibt liegen bis AP-13 (Smoke grün). Danach Operator-Entscheidung: löschen oder als historische Spur behalten (Default: behalten, in Analogie zu BL-046-Backup-Politik).
 
@@ -925,7 +936,7 @@ Diese Sektion ist nach Triangle-Review-Closing post-mortem. Sie dokumentiert die
 | Triangle Blocker 2 (ChatGPT) | Security-Delta-Matrix vor Pre-fill | Übernommen — AP-1 Output | AP-1 |
 | Triangle Blocker 3 (ChatGPT) | Workspace Safety Ceiling | **abgelehnt** mit Operator-Begründung 2026-05-01: ein technisches Maximum würde Operator-Bewegungsfreiheit für legitime Multi-Drive-Szenarien einschränken, ohne dass ein konkreter Anlass (Multi-User, Compliance-Vorgabe) existiert. YAGNI-Disziplin gleich wie bei der Pfad-Sensitivitäts-Achse. | §2.7 S3 |
 | Triangle Blocker 4 (ChatGPT) | BL-049-Absorption-Prozess | Erledigt in der Pre-Persist-Phase 2026-05-01: BacklogMaster v0.36.0 dokumentiert BL-049 als MERGED INTO BL-051 AP-5 mit vollständigem Documentation Trail | (separate commit auf master 2026-05-01) |
-| **Triangle Pass 2 — Repository-Surface mechanisch** (ChatGPT-Punkt-3 + DeepSeek-Punkt-2c) | Übernommen — zwei separate Repository-Klassen (in v0.5: `ClientGovernanceStore` + `ClientRuntimeStateStore`; in v0.6 umbenannt zu `ClientGovernanceStore` in MK + `RuntimeLifecycleStore` in EC Registry), plus Import-Guard-Test. Statt kultureller Disziplin („Methode existiert nicht“) jetzt mechanische Trennung (Klasse importiert nicht, Test scheitert bei Verstoss). v0.6: Trennung sogar in zwei verschiedenen DBs verstärkt. | §2.5, AP-1, AP-2, AP-7 |
+| **Triangle Pass 2 — Repository-Surface mechanisch** (ChatGPT-Punkt-3 + DeepSeek-Punkt-2c) | Teilweise übernommen, in v0.8.2 zweistufig präzisiert: **EC Registry** mechanische Klassen-Trennung wie geplant (`RuntimeLifecycleStore` als eigene Klasse in `Gepetto/EC/registry/`, plus Cross-DB-Import-Guard). **MK Governance** ohne neue Klasse: `GovernanceTooling` wird um `set_workspace_root` erweitert; Schutz über Import-Guard-Test (`Gepetto/EC/router/**` darf nicht importieren). Begründung in v0.8.2-Patch: kein konkreter MK-Konsumenten-Anlass für Klassen-Mehrkosten heute; im Solo-Operator-Kontext liefert Import-Guard gleichwertige Sicherheit. | §2.5, AP-1, AP-2, AP-7 |
 | **Triangle Pass 2 — Safety Ceiling Re-Evaluation-Trigger** (ChatGPT) | **abgelehnt** mit Operator-Begründung 2026-05-01: YAGNI-on-YAGNI in Solo-Operator-Konzept. Wenn Multi-User kommt, kommt komplettes Multi-User-Konzept mit eigener Schwachstellen-Analyse — nicht punktuelle Vorausschau. | — |
 | **Triangle Pass 2 — M²-Pfad-Vorschau-Hinweis** (DeepSeek-Punkt-2b) | **abgelehnt:** Vorausschau-Kommentare zu Target-Architecture-Migration sind Spekulation, solange die Migration nicht entschieden ist. | — |
 | ChatGPT Detail 5.5 | Preview als POST mit JSON | Übernommen | §2.4, AP-6 |
@@ -948,44 +959,50 @@ Diese Sektion ist nach Triangle-Review-Closing post-mortem. Sie dokumentiert die
 | **Operator-Plausibilitäts-Lauf 2026-05-01 — Lifecycle-Owner je-Profile statt je-Client** | Operator-Korrektur: Lifecycle-Spalten wandern aus `governance.db.clients` (drei `active_runtime_*`-Spalten) nach `registry.db.runtime_instances` (`runtime_status` Werteliste-Erweiterung + `runtime_status_since`). `ClientRuntimeStateStore` umbenannt zu `RuntimeLifecycleStore` und in `Gepetto/EC/registry/` verschoben. Begründung: zukunftsfähig für Multi-LLM-pro-Device (sehr leistungsstarke Hardware kann mehrere Modelle parallel laden). Owner-Trennung sauber (MK = Trust+Boundary; EC Registry = Profile+Lifecycle). | §2.2, §2.5, AP-1, AP-2, AP-7, AP-9 |
 | **Operator-Plausibilitäts-Lauf 2026-05-01 — Single-Active-Invariante UI-only** | Operator-Korrektur: „Ein Profil pro Client gleichzeitig aktiv“ bleibt UI-state-machine (Start-Button-Disable). Backend (S2) kennt **kein** Enforcement — schreibt jeden Lifecycle-Wert. Lockerung später per UI-Anpassung ohne Schema-Migration. Pragmatisch über TA-Reinheit gestellt. | §2.5, AP-7, AP-8, AP-9 |
 | **Operator-Plausibilitäts-Lauf 2026-05-01 — TA §11/§6 Klarstellungs-Bedarf** | Coding-Invariants-Check Inv #4 hat aufgedeckt, dass TA §11 („EC services MUST NOT call MK directly“) und §6 („M² enforced System Governance“) im Wortlaut zu strikt sind. Heutige Praxis und Concept v0.6: EC liest MK-Daten über eng definierte Repository/Read-Interfaces, ohne Policy-Decisions zu treffen. Operator-Entscheidung: TA wird auf v1.2 angehoben mit Klarstellung „EC darf MK-Daten über eng definierte Repository-/Read-Interfaces konsumieren, aber keine Policy-Entscheidung selbst definieren“. Mini-Task außerhalb BL-051. | (TA v1.2 als separate Mini-Task) |
+| **Operator-Plausibilitäts-Lauf 2026-05-02 — Repository-Surface in MK pragmatisch** (ChatGPT-Pass-5 akzeptiert, DeepSeek-Pass-4 ⚠️) | DeepSeek warnt vor Aufweichung der mechanischen Trennung in MK; ChatGPT akzeptiert Import-Guard als gleichwertig im Solo-Operator-Kontext. Operator-Resolution: keine `ClientGovernanceStore`-Klasse in AP-1; `GovernanceTooling.set_workspace_root` plus Import-Guard. EC Registry-Trennung bleibt mechanisch wie geplant. Vollständige `GovernanceTooling`-Aufteilung als Catch-Up BL-05V für den Fall dass mehrere konkurrierende MK-Schreibflächen real entstehen. | §2.2, §2.5, AP-1 |
+| **ChatGPT-Pass-6 (2026-05-02) — 5 Mini-Fixes vor AP-1** | Übernommen ohne Diskussion: (1) `bootstrap --check` Phantom-Befehl entfernt; (2) `inspect-schema` Subcommand neu in AP-1 implementiert (CLI-Erweiterung); (3) `pre_fill_workspace_root_bl051(dry_run=True)` Default-True; (4) `workspace_root = NULL` semantisch geklart als „kein Zugriff“; (5) §9 Handoff bereinigt von v0.6/TA-v1.2-Drift. | Header v0.8.3-Patch, AP-1 What-changes + Verification, §2.5, §6 R10, §9 |
+| **Gemini-Pass-1 (2026-05-02) — Punkt 1: Import-Guard als Anti-Pattern** | **abgelehnt** mit zwei Begründungen: (a) Import-Guard verifiziert die Architektur, ist nicht die Architektur — das Konzept-Pattern entspricht legitimer Test-Praxis. (b) Python-Importe sind statisch; ohne `from ...import GovernanceTooling`-Statement ist die Klasse nicht im Namespace, kein „Dependency-Injection-Leck“ möglich. Plus: ChatGPT-Pass-5 + DeepSeek-Pass-4 hatten den Trade-off bereits verhandelt. | — |
+| **Gemini-Pass-1 (2026-05-02) — Punkt 2: Single-Active als Race-Condition** | **akzeptiert in eng** als Klarstellung in §2.5: `runtime_instances.port` ist eindeutig pro Profile, Bind-Konflikt schlägt mit `address already in use` sauber fehl. Konzept-Substanz unverändert (UI-only-Enforcement bleibt), aber Port-Kollision-Edge-Case explizit dokumentiert statt implizit über „Runtime-Capacity-Check“ abgehandelt. | §2.5 Single-Active-Invariante |
+| **Gemini-Pass-1 (2026-05-02) — Punkt 3: `active_profile_id` Split-Brain** | **abgelehnt** mit Faktenklage: Spalte ist heute 7/7 NULL (IST-Analysis §3.6.1) und hat **keinen produktiven Reader**. Ein „Split-Brain“ erfordert mindestens zwei Datenquellen mit konkurrierenden Werten; eine immer-NULL-Spalte ist eine schlafende Karteileiche, kein Konflikt. BL-05W klärt sie thematisch fokussiert, nicht innerhalb von BL-051 erzwungen. | — |
+| **Gemini-Pass-1 (2026-05-02) — Punkt 4: Workspace-Root-Wechsel-Race auf Pending Writes** | **akzeptiert** als neue Workflow-Regel in §2.5: Pending-Writes des betroffenen Clients werden bei Workspace-Root-Wechsel ebenfalls invalidiert (status → `rejected_workspace_change`, Payload gelöscht). Bereits laufende `WriteExecutor`-Operationen schließen ihren atomaren File-Write ab; folge-Operations greifen auf neuen Root via `check_access`-Re-Check. Hartes Abbrechen wäre Race gegen Filesystem ohne Sicherheitsgewinn. | §2.5 Workspace-Root-Wechsel |
+| **Gemini-Pass-1 (2026-05-02) — Punkt 5: TA v1.3 als „Legalisierungs-Hack“** | **abgelehnt** mit zwei Begründungen: (a) TA-Updates auf Basis konkreter Implementierungs-Erkenntnisse sind genau der Sinn von Lifecycle-Step 4b (Coding Invariants Check); TA reagiert auf Realität. (b) S1 ruft `MKStore.list_clients` und `GovernanceTooling.set_approval` schon seit BL-046 Slice 1 — das ist nicht neu durch BL-051. Eine Architektur-Änderung dort (HTTP-API zwischen EC und MK, neuer Service) wäre viele Stunden Aufwand ohne Lösung eines konkreten Sicherheits-Problems. | — |
 | **Coding-Invariants-Check Inv #3 (Observable Encapsulation)** | Audit-Event-Spec bewusst auf Eis bis Epoptis-Konzept existiert. `NEEDS-EPOPTIS-CONTRACT` als akzeptable Antwort gemäss `Coding_Invariants.md` v1.0. | §2.5, AP-7 |
 
 ---
 
 ## 9. Handoff
 
-**Vor v0.6-Persistierung als v1.0 (separate Mini-Tasks, keine APs von BL-051):**
+**Vor v0.8.3-Persistierung als v1.0 (separate Mini-Tasks, keine APs von BL-051):**
 
-1. **TA-v1.2-Mini-Task** — Klarstellung in `Target_Architecture.md` §6, §10 N3, §11: „EC darf MK-Daten über eng definierte Repository-/Read-Interfaces konsumieren, aber keine Policy-Entscheidung selbst definieren“. 4-5 kleine Edits, kein Triangle nötig (Operator hat den Wortlaut vorgegeben). `git commit --no-verify -m "docs(architecture): TA v1.2 — clarify EC-to-MK read interfaces vs. policy decisions"`.
+1. **TA-v1.3-Mini-Task** — dieser Mini-Task ist nicht mehr offen (TA wurde 2026-05-01 auf v1.3 angehoben mit EC↔MK Read+Write-Klarstellungen). ✅
 
-2. **BacklogMaster-Anpassung** (Triangle Blocker 4 + v0.6-Sync): BL-049 ist bereits formal markiert (v0.34.0). Mit v0.6: BL-051 Detail Card bekommt Repository-Umbenennung (`ClientRuntimeStateStore` → `RuntimeLifecycleStore`) und Lifecycle-Owner-Wechsel (`governance.db.clients` → `registry.db.runtime_instances`) reflektiert. Plus Pflicht-Reads-Liste auf v0.6 + IST v1.3. `docs(backlog): BacklogMaster v0.35.0 — sync BL-051 Detail Card with Concept v0.6`.
+2. **BacklogMaster-Anpassung** — v0.37.0 (2026-05-02) reflektiert v0.8.3-Stand: BL-049 als MERGED INTO BL-051 AP-5 dokumentiert, BL-051-Detail-Card synced, BL-05V (`GovernanceTooling`-Aufteilung) als Catch-Up-Item neu angelegt. ✅
 
-3. **IST-Analysis v1.2 → v1.3 Update:** §8.1 Lifecycle-Spalten wandern raus (nur `workspace_root` bleibt scope), §8.2 Lifecycle-Spalten wandern rein, §8.6 Owner-Spalte refresh, §8.10 Repository-Umbenennung dokumentieren, §8.11 erwähnt TA-v1.2-Bezug. `docs(workspace): BL-051 IST-Analysis v1.3 — sync §8 with Concept v0.6 Lifecycle-Owner-Wechsel`.
+3. **IST-Analysis Update** — noch offen: §8.10 muss die v0.8.2/v0.8.3-Repository-Surface-Pragmatismus reflektieren (Import-Guard statt `ClientGovernanceStore` in MK; `RuntimeLifecycleStore` in EC bleibt). Plus §8 OPEN-Einträge weiter pflegen.
 
-**Für den Folge-Chat (v0.6 → v1.0 Persist + Branch + AP-1-Start):**
+**Für den Folge-Chat (v0.8.3 → v1.0 Persist + Branch-Status prüfen + AP-1-Start):**
 
-1. **Was vorliegt:** v0.6 Concept-Draft (dieses Artefakt) post-Operator-Plausibilitäts-Lauf. Alle 15 Open Questions resolved, alle Triangle-Blocker integriert oder mit dokumentierter Begründung abgelehnt. Coding-Invariants-Check ausgeführt (siehe §11). 14 APs mit AP-11-Split in 11a/b/c/d. Repository-Surface-Disziplin **mechanisch in zwei verschiedenen DBs** (`ClientGovernanceStore` in MK + `RuntimeLifecycleStore` in EC Registry, plus Import-Guard-Tests). Lifecycle-State je-Profile (`runtime_instances.runtime_status`) zukunftsfähig für Multi-LLM-pro-Device. Single-Active-Invariante als UI-state-machine. Workspace Safety Ceiling per Operator-Veto verworfen.
+1. **Was vorliegt:** v0.8.3 Concept (dieses Artefakt) post-Repository-Surface-Pragmatismus + ChatGPT-Pass-6 Mini-Fixes + Gemini-Pass-1 Resolutions. Alle 15 Open Questions resolved, alle Triangle-Plätze (3 Reviewer x 4-6 Passä) integriert oder mit dokumentierter Begründung abgelehnt. Coding-Invariants-Check ausgeführt (siehe §10). 14 APs mit AP-11-Split in 11a/b/c/d. Repository-Surface-Disziplin **zweistufig** (v0.8.2): EC Registry mechanisch in eigener Klasse `RuntimeLifecycleStore` plus Cross-DB-Import-Guard; MK Governance über Import-Guard auf bestehender `GovernanceTooling`. Lifecycle-State je-Profile (`runtime_instances.runtime_status`) zukunftsfähig für Multi-LLM-pro-Device. Single-Active-Invariante als UI-state-machine plus Port-Kollision-Klartext. Workspace-Root-Wechsel-Workflow inkl. Pending-Write-Invalidation. AP-1-Verification auf real existierende CLI-Subcommands gestellt.
 
 2. **Was offen ist:**
-   - TA-v1.2-Mini-Task (eigener Mini-Commit; klein, Operator-Wortlaut steht)
-   - IST-Analysis v1.3 Sync
-   - BacklogMaster v0.35.0 Sync
-   - Gemini Pass 2 Review von v0.6 (optional — Operator-Plausibilitäts-Lauf könnte als Ersatz gelten; Operator entscheidet)
+   - IST-Analysis v1.4 → v1.5 Sync mit v0.8.3-Repository-Surface
    - Persist als `workspace/BL-051_Concept.md` v1.0
-   - Branch öffnen (AP-0)
+   - Branch-Status prüfen (`feature/bl-051-governance-workspace-runtime` ist offen, push-getrackt)
    - AP-1 starten
 
 3. **Relevante Dateien:**
-   - Concept (working): `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` v0.6 (dieses Artefakt; wird in Step 5 als `workspace/BL-051_Concept.md` v1.0 persistiert)
-   - Faktenbasis: `workspace/BL-051_IST_Analysis.md` v1.2 (→ v1.3 mit v0.6-Sync)
+   - Concept (working): `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` v0.8.3 (dieses Artefakt; wird in Step 5 als `workspace/BL-051_Concept.md` v1.0 persistiert)
+   - Faktenbasis: `workspace/BL-051_IST_Analysis.md` v1.4 (→ v1.5 mit v0.8.3-Sync)
    - Process Spec (bis Promotion): `workspace/Finished/BL-046_Governance_Process_v1.0.md`
    - Charter: `workspace/BL-046_Charter.md` v0.8.0
-   - Quality Gates: `workspace/Target_Architecture.md` v1.1 (→ v1.2 mit Klarstellung), `workspace/Coding_Invariants.md` v1.0
+   - Quality Gates: `workspace/Target_Architecture.md` v1.3, `workspace/Coding_Invariants.md` v1.0
+   - Backlog: `workspace/BacklogMaster.md` v0.37.0
 
-4. **Test-Baseline:** 1040 grün auf `master @ c456830`. Branch: `master`. Last tag: `v1.53.0`. Nach BL-051 Closure: `v1.55.0`.
+4. **Test-Baseline:** 1040 grün auf `master @ c456830`. Branch: `feature/bl-051-governance-workspace-runtime`. Last tag: `v1.53.0`. Nach BL-051 Closure: `v1.55.0`.
 
 ### Catch-Up-Backlog (entsteht bei AP-14)
 
+- **BL-05V** (`GovernanceTooling`-Aufteilung) — v0.8.2-Patch: separate `ClientGovernanceStore`-/`MigrationTooling`-Klassen aus `GovernanceTooling` extrahieren, falls real mehrere konkurrierende MK-Schreibflächen entstehen oder das `GovernanceTooling` zu fett wird (~600+ Zeilen). Trigger-Bedingung dokumentieren, sonst nicht aktivieren (YAGNI-Disziplin).
 - **BL-05W** (Legacy Profile-Binding Retire) — `active_profile_id` + CLI `client set-profile` Klärung
 - **BL-05X** (Storage Consolidation) — JSONL → SQLite einheitlich
 - **BL-05Y** (DTO Discipline Hook) — Pre-commit-Hook
@@ -1004,12 +1021,12 @@ Durchgeführt 2026-05-01 als Operator-Plausibilitäts-Lauf gegen `workspace/Codi
 | # | Invariant | Verdict | Notes / Rationale |
 |---|-----------|:-------:|-------------------|
 | 1 | Interface First | ✅ | DTO-Schichten an allen UI-Konsumboundaries (§2.3): `GovernanceClientDTO`, `WorkspaceRootChangePreviewDTO`, `RuntimeProfileDTO`, `ClientRuntimeStatusDTO` (mit `ActiveProfileDTO`-Liste), `RuntimeStatusUiDTO`. UI konsumiert nur DTOs aus `dtos/ui/`-Paketen, nie interne Pydantic-Klassen. AP-3 + AP-4 bauen DTO-Scaffolds als erste Phase-2-Aktion vor UI-Migration in AP-8/9/10. K4/K5 in §3 sind exakte Drift-Beispiele, die das Concept fixt. |
-| 2 | Semantic Ownership | ✅ | Owner-Trennung sauber implementiert (§2.2 Tabelle): MK Governance besitzt Trust + Workspace-Boundary in `governance.db.clients` via `ClientGovernanceStore`. EC Registry besitzt Profile-Definition + Runtime-Lifecycle in `registry.db.runtime_instances` via `RuntimeInstanceStore` + `RuntimeLifecycleStore`. Mechanische Repository-Surface in **zwei verschiedenen DBs** verstärkt die Trennung gegenüber v0.5. Operator-Korrektur 2026-05-01 hat die ursprung-v0.5-Kollokation in `governance.db` aufgelöst. |
+| 2 | Semantic Ownership | ✅ | Owner-Trennung sauber implementiert (§2.2 Tabelle): MK Governance besitzt Trust + Workspace-Boundary in `governance.db.clients` via `GovernanceTooling` (mit Import-Guard-Schutz). EC Registry besitzt Profile-Definition + Runtime-Lifecycle in `registry.db.runtime_instances` via `RuntimeInstanceStore` + `RuntimeLifecycleStore`. v0.8.2-Patch: zweistufige Repository-Surface-Strategie (Klassen-Trennung in EC, Import-Guard in MK) reflektiert die unterschiedliche Konsumenten-Lage — EC hat neuen Konsumenten S2, MK nicht. |
 | 3 | Observable Encapsulation | ✅ | Audit-Event-Spec bewusst auf Eis bis Epoptis konzipiert ist. `NEEDS-EPOPTIS-CONTRACT` als akzeptable Antwort gemäss `Coding_Invariants.md` v1.0 §1. Concept dokumentiert in §2.5 (Stale-State-Cleanup) und AP-7 (Bootstrap-Cleanup), wo Audit-Events emittiert werden; Schema folgt mit Epoptis-BL. |
-| 4 | No Cross-Domain Shortcuts | ⚠️ | Concept v0.6 manifestiert die heutige Praxis: EC-Services lesen MK-DB direkt (S1 über `ClientGovernanceStore`, plus historisches `MKStore.governance_authorized` in M²-Endpoints). Das ist seit langem etabliert, aber wortwörtlich gegen TA §11 „EC services MUST NOT call MK directly“. **Operator-Resolution:** TA wird auf v1.2 angehoben mit Klarstellung „EC darf MK-Daten über eng definierte Repository-/Read-Interfaces konsumieren, aber keine Policy-Entscheidung selbst definieren“. Concept v0.6 ist nach TA-v1.2 sauber. Mini-Task vor BL-051-AP-1. |
+| 4 | No Cross-Domain Shortcuts | ⚠️ | Concept v0.8.2 manifestiert die heutige Praxis: EC-Services lesen MK-DB direkt (S1 über `MKStore` und `GovernanceTooling`, plus historisches `MKStore.governance_authorized` in M²-Endpoints). Das ist seit langem etabliert, aber wortwörtlich gegen TA §11 „EC services MUST NOT call MK directly“. **Operator-Resolution:** TA wird auf v1.3 angehoben mit Klarstellung „EC darf MK-Daten über eng definierte Repository-/Read-Interfaces konsumieren, aber keine Policy-Entscheidung selbst definieren“, plus Write-Access-Klarstellung. Concept v0.8.2 ist nach TA-v1.3 sauber. AP-1 erweitert die etablierte `GovernanceTooling`-Surface um `set_workspace_root` — konsistent mit der bestehenden Pattern. |
 | 5 | Adapter at Boundaries | ✅ | Spark-Agent-HTTP-Calls aus S2 laufen über bestehende Adapter; keine Inline-HTTP-Calls in Business-Code. Concept fügt keine neuen externen Systemzugriffe hinzu. AP-11c entfernt sechs DB-Referenzen auf Ollama, deren tatsächlicher Adapter-Pfad korrekt im Spark Agent liegt — verbessert die Lage. |
 | 6 | Thin Orchestration | ✅ | M² wird **dünner** (PolicyEngine retired, Step 3 entfernt, AP-11). S2 als Router gewinnt eine kleine neue Verantwortung (Lifecycle-State-Writer), aber das ist Routing-Lifecycle, nicht Domain-Logik. **Single-Active-Invariante NICHT in S2 enforced** — bleibt UI-state-machine, weil Backend-Enforcement gegen Multi-LLM-Zukunft-Flexibilität arbeitet (Operator-Korrektur). |
-| 7 | Local Cohesion | ✅ | `ClientGovernanceStore` (Trust + Workspace-Root), `RuntimeInstanceStore` (Profile-Definition), `RuntimeLifecycleStore` (Lifecycle-State) haben je eine klare Verantwortung. Methoden-Kapselung-Tests (AP-1 + AP-2) erzwingen das. Bestehender `MKStore` schrumpft auf Read-Aggregat-Rolle. |
+| 7 | Local Cohesion | ✅ | `GovernanceTooling` (Trust + Workspace-Root, mit Import-Guard gegen falsche Konsumenten), `RuntimeInstanceStore` (Profile-Definition), `RuntimeLifecycleStore` (Lifecycle-State, mit Methoden-Kapselung-Test) haben je eine klare Verantwortung. Bestehender `MKStore` schrumpft auf Read-Aggregat-Rolle. v0.8.2: Aufteilung von `GovernanceTooling` in mehrere Klassen ist als Catch-Up BL-05V notiert, nicht als BL-051-Scope. |
 | 8 | Deterministic Contracts | ✅ | §2.4 Querschnittsregeln: Idempotenz für alle PUT/POST-Endpoints (gleicher Payload → keine Side-Effects), Correlation-ID-Propagation über `X-Correlation-Id`, Schema-Drift-Check vor Migrationen. Endpoint-Verträge mit Pydantic-DTOs typed. Sub-Aspect Idempotenz erfüllt; Smoke #4 + #15 verifizieren explizit. |
 | 9 | Replaceable Implementations | ✅ | Workspace-Root als per-Client DB-Spalte (statt YAML/ENV/MCP-Drift) macht den Pfad replaceable per DB-Update ohne Code-Änderung. Per-Client-Granularität ermöglicht Multi-Drive-Szenarien. Lifecycle als per-Profile-Property ermöglicht Multi-LLM-Zukunft ohne Schema-Migration. Keine Hardcodes. |
 | 10 | Architecture Before Convenience | ✅ | Concept v0.6 ist das Gegenteil von Convenience — es löst K1–K5 strukturell statt sie zu patchen. Triangle Pass 2 hat Repository-Surface von kulturell auf mechanisch verschärft. Operator-Plausibilitäts-Lauf hat Lifecycle-Owner zukunftsfähig je-Profile statt convenience-easy je-Client. Operator-Veto gegen Safety Ceiling ist YAGNI-Disziplin. Single-Active-UI-only ist die einzige Convenience-Konzession (statt Backend-Enforcement gegen TA-Reinheit), explizit dokumentiert in §2.5 und Triangle-Log. |

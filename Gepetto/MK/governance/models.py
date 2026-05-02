@@ -52,3 +52,4 @@ class Client:
     governance_authorized: bool
     registry_authorized: bool
     description: Optional[str]
+    workspace_root: Optional[str]

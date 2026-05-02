@@ -42,11 +42,13 @@ from pathlib import Path
 import pytest
 
 from Gepetto.MK.governance.tooling import GovernanceTooling, _AUTHZ_FLAGS, POLICY_ROLES
+from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
 # tests/ -> governance/
 _GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
+_GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
 
 
 # ==========================================================================
@@ -62,7 +64,7 @@ def seeded_db_path(tmp_path):
     apply_seeds(
         db_path,
         seeds_dir=_GOVERNANCE_DIR / "seeds",
-        expected_version=2,
+        expected_version=expected_version(_GOVERNANCE_SPEC),
         force=False,
         db_name="governance",
     )
@@ -221,6 +223,120 @@ class TestSetActiveProfile:
 
 
 # ==========================================================================
+# TestSetWorkspaceRoot (BL-051 AP-1)
+# ==========================================================================
+
+
+class TestSetWorkspaceRoot:
+    """`set_workspace_root` — per-client filesystem boundary write API.
+
+    BL-051 AP-1 (Concept v0.8.3 §2.2 + AP-1). Mirrors `set_display_name`
+    semantics: nullable TEXT, ``None`` clears, empty/whitespace rejected.
+    Path-level validation (existence, canonicalisation, containment)
+    deliberately lives in AP-6's ``check_access`` Step 0, not here —
+    this setter persists the operator-supplied string unchanged.
+    """
+
+    def test_sets_root_and_provenance(self, tooling, read_row):
+        tooling.set_workspace_root(
+            "external_1", "D:\\Lab\\workspace", actor="operator"
+        )
+        row = read_row("external_1")
+        assert row["workspace_root"] == "D:\\Lab\\workspace"
+        assert row["updated_by"] == "operator"
+
+    def test_none_clears_workspace_root(self, tooling, read_row):
+        tooling.set_workspace_root("external_1", "D:\\Lab", actor="op")
+        tooling.set_workspace_root("external_1", None, actor="op")
+        row = read_row("external_1")
+        assert row["workspace_root"] is None
+
+    @pytest.mark.parametrize("bad_root", ["", " ", "   ", "\t", "\n"])
+    def test_empty_or_whitespace_root_rejected(self, tooling, bad_root):
+        with pytest.raises(ValueError, match="workspace_root must be"):
+            tooling.set_workspace_root("external_1", bad_root, actor="op")
+
+    def test_invalid_slot_rejected(self, tooling):
+        with pytest.raises(ValueError, match="unknown slot"):
+            tooling.set_workspace_root(
+                "not_a_slot", "D:\\Lab", actor="op"
+            )
+
+    def test_post_migration_default_is_null(self, read_row):
+        """Migration 003 is schema-only: every slot starts at NULL.
+
+        Pre-fill happens via ``bootstrap.pre_fill_workspace_root_bl051``
+        (operator-invoked CLI subcommand), not as part of the migration.
+        """
+        for slot in (
+            "external_1", "external_2", "external_3",
+            "internal_0", "internal_1", "internal_2", "internal_3",
+        ):
+            assert read_row(slot)["workspace_root"] is None, (
+                f"{slot}.workspace_root expected NULL post-migration, "
+                f"got {read_row(slot)['workspace_root']!r}"
+            )
+
+    def test_persists_arbitrary_string_unchanged(self, tooling, read_row):
+        """No path-level validation in this layer (Concept v0.8.3 §4 AP-1).
+
+        Path semantics live in AP-6's ``check_access`` Step 0. The setter
+        accepts any non-empty string — absolute paths, relative paths,
+        Linux paths on Windows, non-existent paths, and even semantically
+        nonsensical strings. The boundary check happens at access time,
+        not at write time.
+        """
+        # Mix of formats the setter must accept verbatim.
+        cases = [
+            "D:\\Lab\\workspace",
+            "/home/user/project",
+            "\\\\server\\share\\path",
+            "relative/path",
+            "/does/not/exist/anywhere",
+        ]
+        for value in cases:
+            tooling.set_workspace_root("external_1", value, actor="op")
+            assert read_row("external_1")["workspace_root"] == value
+
+    def test_idempotent_same_value(self, tooling, read_row):
+        """Setting the same value twice succeeds (rowcount==1 both times).
+
+        SQLite ``rowcount`` reflects matched rows, not changed rows, so
+        the zero-rowcount guard in ``_execute_update`` does not fire on
+        no-op writes. Provenance still updates on each call.
+        """
+        tooling.set_workspace_root(
+            "external_1", "D:\\Lab", actor="op1"
+        )
+        tooling.set_workspace_root(
+            "external_1", "D:\\Lab", actor="op2"
+        )
+        row = read_row("external_1")
+        assert row["workspace_root"] == "D:\\Lab"
+        assert row["updated_by"] == "op2"
+
+    def test_per_client_independence(self, tooling, read_row):
+        """Setting one client's root must not affect another's."""
+        tooling.set_workspace_root(
+            "external_1", "D:\\Lab\\external_1_root", actor="op"
+        )
+        tooling.set_workspace_root(
+            "internal_2", "D:\\Lab\\internal_2_root", actor="op"
+        )
+        assert (
+            read_row("external_1")["workspace_root"]
+            == "D:\\Lab\\external_1_root"
+        )
+        assert (
+            read_row("internal_2")["workspace_root"]
+            == "D:\\Lab\\internal_2_root"
+        )
+        # Other slots remain at NULL.
+        for slot in ("external_2", "internal_0"):
+            assert read_row(slot)["workspace_root"] is None
+
+
+# ==========================================================================
 # TestSetLimits
 # ==========================================================================
 
@@ -340,6 +456,9 @@ class TestClearSlot:
             actor="op",
         )
         tooling.set_active_profile("external_1", "prof_alpha", actor="op")
+        tooling.set_workspace_root(
+            "external_1", "D:\\Lab\\workspace", actor="op"
+        )
         # Clear
         tooling.clear_slot("external_1", actor="clearer")
         row = read_row("external_1")
@@ -352,6 +471,7 @@ class TestClearSlot:
         assert row["max_bytes"] == 0
         assert row["allow_full_file"] == 0
         assert row["description"] is None
+        assert row["workspace_root"] is None
         # Provenance
         assert row["updated_by"] == "clearer"
 
@@ -404,6 +524,54 @@ class TestClearSlot:
         assert row["read_auto_approve"] == 0
         # The invariant: policy_role survives clear.
         assert row["policy_role"] == "external"
+
+    def test_resets_workspace_root(self, tooling, read_row):
+        """BL-051 AP-1 regression guard: clear_slot resets workspace_root.
+
+        ``workspace_root`` is occupant-boundary state, not structural.
+        It must not survive a slot clear, otherwise a re-populated slot
+        would silently inherit the previous occupant's filesystem root
+        — a privilege-leak risk. NULL is the safe default; AP-6's
+        ``check_access`` Step 0 rejects access for slots without a
+        boundary, so a cleared slot is correctly inaccessible until
+        re-configured.
+        """
+        # Set workspace_root explicitly, then populate other occupant data,
+        # then clear.
+        tooling.set_workspace_root(
+            "external_1", "D:\\Lab\\workspace", actor="op"
+        )
+        tooling.set_display_name("external_1", "Claude", actor="op")
+        tooling.clear_slot("external_1", actor="clearer")
+        row = read_row("external_1")
+        # Sanity check: occupant columns were reset.
+        assert row["display_name"] is None
+        # The invariant: workspace_root cleared to NULL.
+        assert row["workspace_root"] is None
+
+    def test_clear_then_repopulate_does_not_inherit_old_root(
+        self, tooling, read_row
+    ):
+        """BL-051 AP-1: re-populated slot must not inherit prior root.
+
+        Sequence: occupant A sets root → slot cleared → occupant B
+        re-populates display_name only. ``workspace_root`` MUST be
+        NULL after the clear; occupant B's slot is correctly
+        inaccessible until ``set_workspace_root`` is called explicitly.
+        """
+        # Occupant A.
+        tooling.set_workspace_root(
+            "external_1", "D:\\Lab\\occupant_A_root", actor="op"
+        )
+        tooling.set_display_name("external_1", "Occupant_A", actor="op")
+        # Slot cleared.
+        tooling.clear_slot("external_1", actor="op")
+        # Occupant B re-populates only display_name.
+        tooling.set_display_name("external_1", "Occupant_B", actor="op")
+        row = read_row("external_1")
+        # Occupant B's slot has no inherited boundary.
+        assert row["display_name"] == "Occupant_B"
+        assert row["workspace_root"] is None
 
 
 # ==========================================================================
@@ -492,6 +660,12 @@ class TestActorValidation:
                 "external_1", "worker_authorized", True, actor=a
             ),
             id="set_authz_flag",
+        ),
+        pytest.param(
+            lambda t, a: t.set_workspace_root(
+                "external_1", "D:\\Lab", actor=a
+            ),
+            id="set_workspace_root",
         ),
         pytest.param(
             lambda t, a: t.clear_slot("external_1", actor=a),

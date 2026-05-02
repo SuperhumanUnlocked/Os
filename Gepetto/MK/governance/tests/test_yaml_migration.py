@@ -46,11 +46,13 @@ import pytest
 import yaml as yaml_lib
 
 from Gepetto.MK.governance.tooling import GovernanceTooling
+from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
 # tests/ -> governance/
 _GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
+_GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
 
 
 # ==========================================================================
@@ -66,7 +68,7 @@ def seeded_db_path(tmp_path):
     apply_seeds(
         db_path,
         seeds_dir=_GOVERNANCE_DIR / "seeds",
-        expected_version=2,
+        expected_version=expected_version(_GOVERNANCE_SPEC),
         force=False,
         db_name="governance",
     )

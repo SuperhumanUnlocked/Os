@@ -137,4 +137,5 @@ def _row_to_client(row: sqlite3.Row) -> Client:
         governance_authorized=bool(row["governance_authorized"]),
         registry_authorized=bool(row["registry_authorized"]),
         description=row["description"],
+        workspace_root=row["workspace_root"],
     )

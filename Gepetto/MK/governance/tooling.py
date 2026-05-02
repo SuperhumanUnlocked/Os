@@ -190,6 +190,56 @@ class GovernanceTooling:
             slot=slot,
         )
 
+    def set_workspace_root(
+        self,
+        slot: str,
+        root: Optional[str],
+        *,
+        actor: str,
+    ) -> None:
+        """Set the per-client ``workspace_root`` for a slot. ``None`` clears it.
+
+        BL-051 AP-1 (Concept v0.8.3 §2.2 + AP-1). Replaces the global
+        ``service.yaml.workspace.root`` value with a per-client filesystem
+        boundary stored in ``governance.db.clients.workspace_root``.
+
+        Semantic of the stored value:
+            ``None`` (NULL in DB) means "no active workspace boundary
+            assigned for this client" — AP-6 makes ``check_access`` Step 0
+            reject every access attempt for clients with NULL boundary.
+            NULL is the safe default; it does not mean "unrestricted
+            access". Empty or whitespace-only strings are rejected with
+            ``ValueError`` — they are ambiguous between "unset" and
+            "typo" and must not silently reach the DB.
+
+        Path-level semantics (existence on disk, canonicalisation,
+        symlink resolution, containment) are deliberately NOT enforced
+        here. They live in AP-6's ``AccessService.check_access`` Step 0,
+        co-located with the actual access check. This setter persists
+        the operator-supplied string unchanged — same contract as
+        ``set_display_name``.
+
+        Idempotency: SQLite ``rowcount`` reflects matched rows, not
+        changed rows; calling with the same value twice is a clean
+        no-op at the data level (only ``updated_at`` / ``updated_by``
+        change). The single-row UPDATE remains atomic via
+        ``connect_write`` autocommit.
+        """
+        self._require_nonempty_actor(actor)
+        if root is not None and not root.strip():
+            raise ValueError(
+                "workspace_root must be a non-empty, non-whitespace "
+                "string; use None to clear"
+            )
+        self._require_valid_slot(slot)
+        self._execute_update(
+            "UPDATE clients SET workspace_root = ?, "
+            "updated_at = datetime('now'), updated_by = ? "
+            "WHERE client_id = ?",
+            (root, actor, slot),
+            slot=slot,
+        )
+
     def set_policy_role(
         self,
         slot: str,
@@ -407,9 +457,18 @@ class GovernanceTooling:
           ``max_bytes``            → 0
           ``allow_full_file``      → 0
           ``description``          → NULL
+          ``workspace_root``       → NULL  (BL-051 AP-1)
 
         Structural columns are untouched: ``client_type``,
         ``visible_in_ui``, and the four authz flags.
+
+        ``workspace_root`` is occupant-boundary state — it must not
+        survive a slot clear, otherwise a re-populated slot would
+        silently inherit the previous occupant's filesystem root.
+        NULL is the safe default; AP-6's ``check_access`` Step 0
+        rejects access for slots without a boundary, so a cleared
+        slot is correctly inaccessible until re-configured via
+        ``set_workspace_root``.
 
         ``internal_0`` is the Bootstrap-Admin slot (Charter v0.7 §3.3)
         and is rejected with ``ValueError`` — clearing it would leave
@@ -434,6 +493,7 @@ class GovernanceTooling:
             "max_bytes = 0, "
             "allow_full_file = 0, "
             "description = NULL, "
+            "workspace_root = NULL, "
             "updated_at = datetime('now'), "
             "updated_by = ? "
             "WHERE client_id = ?",

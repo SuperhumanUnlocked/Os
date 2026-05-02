@@ -40,7 +40,12 @@ from pathlib import Path
 import pytest
 
 from Gepetto.MK.governance.slots import ALL_SLOTS
-from Gepetto.persistence.cli import DbSpec, _DEFAULT_DB_REGISTRY, main
+from Gepetto.persistence.cli import (
+    DbSpec,
+    _DEFAULT_DB_REGISTRY,
+    expected_version,
+    main,
+)
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import SeedError, apply_seeds
 
@@ -84,7 +89,7 @@ def seeded_db(migrated_db):
     apply_seeds(
         migrated_db.db_path,
         seeds_dir=migrated_db.seeds_dir,
-        expected_version=2,
+        expected_version=expected_version(migrated_db),
         force=False,
         db_name=migrated_db.name,
     )
@@ -135,7 +140,7 @@ class TestGovernanceDbSpec:
         # DB not present in tmp_path → expect DB_MISSING classification
         assert rc == 1
         assert "governance | db_missing" in out
-        assert "expected=2" in out
+        assert f"expected={expected_version(spec)}" in out
 
 
 # ==========================================================================
@@ -155,7 +160,12 @@ class TestGovernanceMigration:
             assert row is not None
 
     def test_migration_creates_all_columns(self, migrated_db):
-        """All 19 columns from Concept §3.5 must exist."""
+        """All columns from Concept §3.5 + BL-051 AP-1 must exist.
+
+        Spalten-Set ist Single-Source-of-Truth-orientiert: BL-051 AP-1 erweitert
+        die clients-Tabelle um ``workspace_root`` (Migration 003). Bei jeder
+        weiteren Schema-Erweiterung wächst dieses Set entsprechend mit.
+        """
         expected = {
             "client_id", "display_name", "client_type", "policy_role",
             "visible_in_ui",
@@ -165,6 +175,7 @@ class TestGovernanceMigration:
             "ollama_authorized", "worker_authorized",
             "governance_authorized", "registry_authorized",
             "description", "created_at", "updated_at", "updated_by",
+            "workspace_root",  # BL-051 AP-1, Migration 003
         }
         with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
             cols = {row[1] for row in conn.execute("PRAGMA table_info(clients)")}
@@ -390,7 +401,7 @@ class TestGovernanceSeed:
             apply_seeds(
                 seeded_db.db_path,
                 seeds_dir=seeded_db.seeds_dir,
-                expected_version=2,
+                expected_version=expected_version(seeded_db),
                 force=False,
                 db_name=seeded_db.name,
             )

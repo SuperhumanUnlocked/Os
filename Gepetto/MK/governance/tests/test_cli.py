@@ -44,11 +44,13 @@ import yaml as yaml_lib
 from Gepetto.MK.governance import cli
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
+from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
 # tests/ -> governance/
 _GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
+_GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
 
 
 # ==========================================================================
@@ -64,7 +66,7 @@ def seeded_db_path(tmp_path):
     apply_seeds(
         db_path,
         seeds_dir=_GOVERNANCE_DIR / "seeds",
-        expected_version=2,
+        expected_version=expected_version(_GOVERNANCE_SPEC),
         force=False,
         db_name="governance",
     )
@@ -86,6 +88,22 @@ def invoke(store, tooling, capsys):
     """Run ``cli.main`` with DI and return ``(rc, stdout, stderr)``."""
     def _invoke(argv):
         rc = cli.main(argv, store=store, tooling=tooling)
+        captured = capsys.readouterr()
+        return rc, captured.out, captured.err
+    return _invoke
+
+
+@pytest.fixture
+def invoke_with_db_path(seeded_db_path, store, tooling, capsys):
+    """Run ``cli.main`` with DI plus ``--db-path`` prepended.
+
+    Use for subcommands that read ``args.db_path`` directly
+    (currently only ``inspect-schema``). For everything else use the
+    ``invoke`` fixture.
+    """
+    def _invoke(argv):
+        full_argv = ["--db-path", str(seeded_db_path)] + argv
+        rc = cli.main(full_argv, store=store, tooling=tooling)
         captured = capsys.readouterr()
         return rc, captured.out, captured.err
     return _invoke
@@ -840,3 +858,273 @@ class TestMigrateFromYaml:
         ])
         assert rc == 0
         assert "no slots to update" in out
+
+
+# ==========================================================================
+# BL-051 AP-1: inspect-schema
+# ==========================================================================
+
+
+class TestInspectSchema:
+    """`inspect-schema` subcommand — PRAGMA table_info dump."""
+
+    def test_default_inspects_clients_table(self, invoke_with_db_path):
+        rc, out, err = invoke_with_db_path(["inspect-schema"])
+        assert rc == 0
+        assert err == ""
+        assert "Table: clients" in out
+        assert "column | type | not_null | default | pk" in out
+
+    def test_output_lists_workspace_root_column(self, invoke_with_db_path):
+        """BL-051 AP-1: workspace_root must appear in the dump."""
+        rc, out, _ = invoke_with_db_path(["inspect-schema"])
+        assert rc == 0
+        assert "workspace_root" in out
+
+    def test_output_lists_existing_columns(self, invoke_with_db_path):
+        """Sanity: pre-existing columns also appear."""
+        rc, out, _ = invoke_with_db_path(["inspect-schema"])
+        assert rc == 0
+        for col in (
+            "client_id", "display_name", "client_type", "policy_role",
+            "workspace_root",
+        ):
+            assert col in out, f"column {col} missing from dump"
+
+    def test_table_override(self, invoke_with_db_path):
+        """`--table` redirects the PRAGMA at a different table name.
+
+        sqlite_master is guaranteed to exist in every SQLite DB.
+        """
+        rc, out, _ = invoke_with_db_path([
+            "inspect-schema", "--table", "sqlite_master",
+        ])
+        assert rc == 0
+        assert "Table: sqlite_master" in out
+
+    def test_unknown_table_returns_1(self, invoke_with_db_path):
+        rc, _, err = invoke_with_db_path([
+            "inspect-schema", "--table", "does_not_exist",
+        ])
+        assert rc == 1
+        assert "not found" in err
+
+    def test_missing_db_returns_1(self, store, tooling, tmp_path, capsys):
+        """--db-path pointing at a non-existent file surfaces as exit 1."""
+        missing = tmp_path / "absent.db"
+        rc = cli.main(
+            ["--db-path", str(missing), "inspect-schema"],
+            store=store,
+            tooling=tooling,
+        )
+        captured = capsys.readouterr()
+        assert rc == 1
+        assert "not found" in captured.err
+
+
+# ==========================================================================
+# BL-051 AP-1: pre-fill-workspace-root-bl051
+# ==========================================================================
+
+
+# service.yaml fixture for the pre-fill subcommand. Same shape as the
+# fixtures in test_bootstrap.py and test_yaml_migration.py — minimal
+# workspace.root plus enough surrounding structure to be a valid
+# service.yaml stand-in.
+_SERVICE_YAML_CONTENT = {
+    "service": {"name": "access", "version": "1.0"},
+    "workspace": {"root": "D:\\Lab"},
+    "http": {"enabled": True, "host": "127.0.0.1", "port": 8100},
+}
+
+
+@pytest.fixture
+def prefill_yaml_path(tmp_path):
+    """service.yaml fixture for pre-fill-workspace-root-bl051 tests."""
+    p = tmp_path / "service.yaml"
+    p.write_text(
+        yaml_lib.safe_dump(_SERVICE_YAML_CONTENT), encoding="utf-8"
+    )
+    return p
+
+
+@pytest.fixture
+def populated_invoke(invoke, tooling):
+    """`invoke` plus pre-populated display_names for the four bound slots.
+
+    The bare seed only sets internal_0.display_name; the pre-fill helper
+    selects on display_name IS NOT NULL, so without populating the other
+    three the plan would have just one entry. Mirrors the
+    populated_db_path fixture in test_bootstrap.py.
+    """
+    tooling.set_display_name("external_1", "Claude", actor="seed")
+    tooling.set_display_name("external_2", "ChatGPT", actor="seed")
+    tooling.set_display_name("internal_2", "Spark", actor="seed")
+    return invoke
+
+
+class TestPreFillWorkspaceRootBl051:
+    """`pre-fill-workspace-root-bl051` subcommand — BL-051 AP-1 helper."""
+
+    def test_help_lists_all_flags(self, capsys):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["pre-fill-workspace-root-bl051", "--help"])
+        assert exc.value.code == 0
+        out = capsys.readouterr().out
+        assert "--service-yaml" in out
+        assert "--apply" in out
+        assert "--actor" in out
+
+    def test_dry_run_default_writes_nothing(
+        self, populated_invoke, prefill_yaml_path, store
+    ):
+        """Without --apply the command must not mutate the DB."""
+        before = {
+            slot: store.get_client(slot).workspace_root
+            for slot in (
+                "external_1", "external_2", "internal_0", "internal_2",
+            )
+        }
+        rc, out, err = populated_invoke([
+            "pre-fill-workspace-root-bl051",
+            "--service-yaml", str(prefill_yaml_path),
+        ])
+        assert rc == 0
+        assert err == ""
+        assert "dry_run=True" in out
+        for slot in before:
+            assert (
+                store.get_client(slot).workspace_root == before[slot]
+            )
+            # Sanity: bare seed has no workspace_root anywhere.
+            assert store.get_client(slot).workspace_root is None
+
+    def test_apply_writes_to_db(
+        self, populated_invoke, prefill_yaml_path, store
+    ):
+        rc, out, _ = populated_invoke([
+            "pre-fill-workspace-root-bl051",
+            "--service-yaml", str(prefill_yaml_path),
+            "--apply",
+        ])
+        assert rc == 0
+        assert "dry_run=False" in out
+        for slot in (
+            "external_1", "external_2", "internal_0", "internal_2",
+        ):
+            assert (
+                store.get_client(slot).workspace_root == "D:\\Lab"
+            )
+
+    def test_apply_does_not_touch_reserved_slots(
+        self, populated_invoke, prefill_yaml_path, store
+    ):
+        rc, _, _ = populated_invoke([
+            "pre-fill-workspace-root-bl051",
+            "--service-yaml", str(prefill_yaml_path),
+            "--apply",
+        ])
+        assert rc == 0
+        for slot in ("external_3", "internal_1", "internal_3"):
+            assert store.get_client(slot).workspace_root is None, (
+                f"reserved slot {slot} unexpectedly got a workspace_root"
+            )
+
+    def test_apply_records_actor(
+        self, populated_invoke, prefill_yaml_path, seeded_db_path
+    ):
+        rc, _, _ = populated_invoke([
+            "pre-fill-workspace-root-bl051",
+            "--service-yaml", str(prefill_yaml_path),
+            "--apply",
+            "--actor", "prefill_007",
+        ])
+        assert rc == 0
+        with closing(sqlite3.connect(seeded_db_path)) as conn:
+            row = conn.execute(
+                "SELECT updated_by FROM clients "
+                "WHERE client_id = 'external_1'"
+            ).fetchone()
+        assert row[0] == "prefill_007"
+
+    def test_default_actor_is_operator(
+        self, populated_invoke, prefill_yaml_path, seeded_db_path
+    ):
+        rc, _, _ = populated_invoke([
+            "pre-fill-workspace-root-bl051",
+            "--service-yaml", str(prefill_yaml_path),
+            "--apply",
+        ])
+        assert rc == 0
+        with closing(sqlite3.connect(seeded_db_path)) as conn:
+            row = conn.execute(
+                "SELECT updated_by FROM clients "
+                "WHERE client_id = 'external_1'"
+            ).fetchone()
+        assert row[0] == "operator"
+
+    def test_missing_yaml_surfaces_as_exit_1(
+        self, populated_invoke, tmp_path
+    ):
+        missing = tmp_path / "absent.yaml"
+        rc, _, err = populated_invoke([
+            "pre-fill-workspace-root-bl051",
+            "--service-yaml", str(missing),
+        ])
+        assert rc == 1
+        assert "error:" in err
+        assert "service.yaml not found" in err
+
+    def test_invalid_yaml_surfaces_as_exit_1(
+        self, populated_invoke, tmp_path
+    ):
+        bad = tmp_path / "bad.yaml"
+        bad.write_text(
+            yaml_lib.safe_dump({"workspace": {}}), encoding="utf-8"
+        )
+        rc, _, err = populated_invoke([
+            "pre-fill-workspace-root-bl051",
+            "--service-yaml", str(bad),
+        ])
+        assert rc == 1
+        assert "error:" in err
+        assert "workspace.root" in err
+
+    def test_idempotent_second_run(
+        self, populated_invoke, prefill_yaml_path, store
+    ):
+        """Re-applying after a successful apply is a clean no-op."""
+        # First apply.
+        rc, _, _ = populated_invoke([
+            "pre-fill-workspace-root-bl051",
+            "--service-yaml", str(prefill_yaml_path),
+            "--apply",
+        ])
+        assert rc == 0
+        # Second apply — plan is empty because every slot now has root.
+        rc, out, _ = populated_invoke([
+            "pre-fill-workspace-root-bl051",
+            "--service-yaml", str(prefill_yaml_path),
+            "--apply",
+        ])
+        assert rc == 0
+        assert "0 bound slot(s)" in out
+        # Values unchanged.
+        for slot in (
+            "external_1", "external_2", "internal_0", "internal_2",
+        ):
+            assert (
+                store.get_client(slot).workspace_root == "D:\\Lab"
+            )
+
+    def test_log_format(
+        self, populated_invoke, prefill_yaml_path
+    ):
+        """Single-line operator log appears on stdout."""
+        rc, out, _ = populated_invoke([
+            "pre-fill-workspace-root-bl051",
+            "--service-yaml", str(prefill_yaml_path),
+        ])
+        assert rc == 0
+        assert "[pre-fill]" in out
+        assert "4 bound slot(s)" in out
