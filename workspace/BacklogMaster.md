@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.35.0  
+**Version:** v0.36.0  
 **Date:** 2026-05-01  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -134,6 +134,9 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-016 | Spark Wave 3: 14 new profiles | SPARK | Agent | OPS | LOCAL | L | INSUFFICIENT | 2026-03-20 |
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
 | BL-042 | ChatGPT as client via MCP or HTTP | EC | S1 | FEAT | CROSS | M | IDEA | 2026-03-24 |
+| BL-054 | Database Resilience & Recovery Strategy | INFRA | — | SPIKE | CROSS | M | IDEA | 2026-05-01 |
+| BL-055 | Registry Seed / Reconstructability | EC | S0 | NEW | CROSS | M | IDEA | 2026-05-01 |
+| BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
 
 ### Cluster G — Research & Spikes
 
@@ -160,16 +163,17 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ## 2a. Strategic Sequence (post BL-046 v1, post-Konsolidierung 2026-04-30, post-Triangle 2026-05-01)
 
-The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 2026-04-29) and post-Konsolidierung 2026-04-30 (BL-048 WITHDRAWN, BL-049 MERGED INTO BL-051) and post-Operator-Plausibilitäts-Lauf 2026-05-01 plus ChatGPT-Pass-3 (Concept v0.7 produced, four Catch-Up items reserved, TA v1.2 + v1.3 Klarstellungen):
+The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 2026-04-29) and post-Konsolidierung 2026-04-30 (BL-048 WITHDRAWN, BL-049 MERGED INTO BL-051) and post-Operator-Plausibilitäts-Lauf 2026-05-01 plus ChatGPT-Pass-3 (Concept v0.7 produced, four Catch-Up items reserved, TA v1.2 + v1.3 Klarstellungen) plus Database-Resilience-Sequence-Promotion 2026-05-01:
 
 | # | Item | Rationale |
 |---|------|-----------|
 | 1 | ~~BL-047~~ | DONE 2026-04-30 — promoted to `Gepetto/EC/registry/test_support.py`, 4 import sites updated, 1040 tests green |
 | 2 | BL-051 | Governance, Workspace and Runtime UI Rebuild — XL, absorbs BL-048 (dissolved) + BL-049 (AP-5) + Phase 0 Retire (PolicyEngine, zones.yaml, policy_role). Concept v0.7 post-ChatGPT-Pass-3 (2026-05-01); ready for Persist als v1.0. |
 | 3 | Catch-Up post-BL-051 | Four deferred items materialize at BL-051 closure: BL-05W (Profile-Binding retire), BL-05X (Storage Consolidation), BL-05Y (DTO Hook), BL-05Z (fc_parser Backfill). Plus BL-053 (Documentation Refresh Sweep) auto-triggered. |
-| 4 | **BL-050 + BL-052 coupled** | Generator built and used in the same breath on the Profile-Refresh use case (Phase 4.1.1). Generator avoids being built on hypotheses; 4.1.1 avoids being executed without tooling |
+| 4 | **BL-055 → BL-054 → BL-056 (Database Resilience Sequence)** | Promoted 2026-05-01 von Catch-Up zu eigenständiger Sequence-Position. Begründung: BL-051 hat sichtbar gemacht, dass Schema-Änderungen pro WP einen Tag kosten und SQL-DBs als Single-Source-of-Truth ein Systemrisiko darstellen. Reihenfolge: **BL-055** (Reconstructability — Git-Tracked-Seed als Restore-Quelle) zuerst, weil sie BL-054 und BL-056 sicherer macht. **BL-054** (Resilience SPIKE) zweitens, gestützt auf BL-055-Seeds als Restore-Pfad. **BL-056** (Schema Change Generator) drittens, abhängig von BL-051-gelernten Patterns plus BL-055-Reconstructability als Sicherheitsnetz. |
+| 5 | **BL-050 + BL-052 coupled** | Generator built and used in the same breath on the Profile-Refresh use case (Phase 4.1.1). Generator avoids being built on hypotheses; 4.1.1 avoids being executed without tooling |
 
-Sequence is binding for ordering decisions. Items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Position #1 (BL-047) closed 2026-04-30; current sequence head is #2 (BL-051 Concept v0.7 — ready for Persist als v1.0).**
+Sequence is binding for ordering decisions. Items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Position #1 (BL-047) closed 2026-04-30; current sequence head is #2 (BL-051 Concept v0.8 — ready for Persist als v1.0).**
 
 ---
 
@@ -647,13 +651,13 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
   6. **Cross-DB integrity:** When `registry.runtime_instances.client_id` references a `governance.clients.client_id` that is missing (cross-DB FK is application-level, not SQL-enforced), is that corruption or just inconsistency? How is it surfaced and resolved?
 - **Expected output of the SPIKE:** A short concept document (2–3 pages) that classifies failure modes, recommends a backup/recovery strategy with concrete cost-benefit, and produces zero or more follow-up `NEW` BL items for actual implementation. The SPIKE itself does NOT build anything.
 - **Time-box:** 1–2 sessions of analysis. If the SPIKE balloons, the scope is wrong and needs re-cutting.
-- **Dependencies:** None hard. Best run after BL-051 closes (when the data architecture is stable post-UI-rebuild). Could run earlier if operator unease grows.
+- **Dependencies:** None hard. Best run after BL-055 closes (Git-Tracked-Seed als Restore-Quelle macht Recovery-Pfad reproduzierbar). Could run earlier if a corruption incident occurs.
 - **Why IDEA:** Resilience strategy is not a one-call decision — it touches backup discipline, operator workflow, fail-mode policy, and possibly cross-DB consistency rules. Concept design pending.
 - **Not in scope (of this SPIKE):**
   - Implementation of any backup or recovery mechanism.
   - SQLite-internal corruption diagnostics tooling (this is library territory).
   - Multi-Device replication (separate concern, see BL-036).
-- **Strategic Sequence Position:** Outside the binding sequence. May be promoted earlier if a corruption incident occurs.
+- **Strategic Sequence Position:** Strategic Sequence #4 (Database Resilience Sequence, second slot). Promoted 2026-05-01 from "outside binding sequence" to second slot in Resilience-Sequence after BL-055.
 
 ---
 
@@ -681,7 +685,37 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
   - Backup/recovery mechanics (BL-054 territory).
   - Cross-DB consistency tooling.
   - MK governance seed evolution (already exists, separate concern).
-- **Strategic Sequence Position:** Outside the binding sequence. Strong candidate for absorption into BL-050 scope if Concept phase agrees.
+- **Strategic Sequence Position:** Strategic Sequence #4 (Database Resilience Sequence, first slot). Promoted 2026-05-01 from Catch-Up to dedicated sequence position because BL-051 surfaced concrete need for Reconstructability as foundation for BL-054 plus BL-056.
+
+---
+
+### BL-056 — Schema Change Generator (Migration + Dataclass + Store + Tests)
+
+**Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-05-01 | `PROTECTED`
+
+- **Trigger:** Architectural observation surfaced 2026-05-01 during BL-051 Concept v0.8 discussion. BL-046 Slice 2 plus BL-051 zeigen, dass jede Schema-Änderung mehrere synchrone Code-Files anfasst: Migration-File (`Gepetto/<module>/migrations/NNN_<desc>.sql`), Dataclass (`models.py`), Store-Mapper (`store.py`), CLI-Args (`cli.py`), Tests (Migration-Idempotenz, Schema-Check, Dataclass-Roundtrip). Aufwand pro Schema-Änderung: ~1 Session manuell, plus Risiko von Drift zwischen Files (Spalte in Migration aber nicht in Dataclass, oder umgekehrt).
+- **Vision:** Spec-driven Code-Synthese. Operator schreibt eine Schema-Änderungs-Spezifikation (Format TBD — Pydantic-Modell? Schema-YAML? Dataclass-Annotation mit `@migration` decorator?), Generator produziert Migration-File plus Dataclass-Update plus Store-Mapper-Update plus Test-Skelett synchron.
+- **Open Questions for Concept-phase:**
+  1. **Spec-Format:** Pydantic-Modell als Single-Source-of-Truth (DB-Schema **abgeleitet** aus Pydantic), oder umgekehrt (Pydantic abgeleitet aus Schema-YAML)? Triangle-Review-pflichtig.
+  2. **Migration-Generation:** Generator schreibt SQL aus Spec-Diff (alte Spec vs. neue Spec), oder Operator schreibt SQL und Generator validiert nur Konsistenz?
+  3. **Idempotency:** Wie verhält sich der Generator bei Re-Run? Idempotent-deterministisch (gleiche Spec → identisches Ergebnis) ist Pflicht.
+  4. **Backwards-Compatibility:** Existierende BL-046/BL-051-Migrations bleiben Hand-geschrieben — Generator ist nur für neue Schema-Änderungen ab BL-056-Closure?
+  5. **Cross-Module-Coordination:** Schema-Änderung in `governance.db` berührt manchmal Code in `M2/`, `EC/router/`, `EC/file_service/`. Generator deckt nur den DB-Owner-Pfad ab oder propagiert auch in Konsumenten?
+- **Coupling with BL-050 (Profile Generator) plus BL-055 (Reconstructability):** Drei Generator-Themen. BL-050 erzeugt Profile-Daten aus DB-Inhalt. BL-055 erzeugt Git-Tracked-Seed aus DB. BL-056 erzeugt Code aus Schema-Spec. Architektonisch verwandt (alle drei sind "derived artefact pipelines"), aber jedes adressiert anderen Aspekt. Concept-Phase muss klären, ob ein gemeinsames Generator-Framework existiert oder drei separate.
+- **Risk:** Generator-Pattern multipliziert Komplexität, wenn der Generator selbst schlechter geschrieben ist als manueller Code. BL-056 Concept-Phase muss explizit fragen: rechtfertigt die Schema-Änderungs-Frequenz einen Generator? BL-046 plus BL-051 in 6 Monaten = zwei Schema-Sprünge. Wenn Frequenz nach BL-051-Closure stabil bleibt, ist der Generator Overkill. Wenn weiter ansteigt, ist er essentiell.
+- **Affected Components (preliminary):**
+  - `Gepetto/persistence/generator/` (new directory, central generator)
+  - `Gepetto/<module>/schemas/` per DB-Owner-Module (governance, registry)
+  - `Gepetto/<module>/migrations/` (existierender MigrationRunner bleibt; Generator produziert Files dahin)
+  - `Gepetto/<module>/models.py`, `store.py` (Generator updates)
+- **Why IDEA:** Spec-Format-Entscheidung plus Generator-vs-Manual-Tradeoff sind Concept-Level-Fragen, nicht Implementation. Triangle-Review-pflichtig.
+- **Estimated Aufwand:** L. Concept-Phase 1–2 Sessions, dann Implementation 3–5 Sessions je nach Spec-Format-Entscheidung.
+- **Dependencies:** BL-055 closed (Reconstructability als Sicherheitsnetz für Generator-erzeugte Schema-Änderungen). BL-051 closed (Patterns gelernt: was tut sich pro Schema-Änderung tatsächlich, was ist mechanisierbar).
+- **Not in scope:**
+  - Migrations-Runner-Erweiterung (BL-046 hat den; bleibt unberührt).
+  - Code-Generation außerhalb des Schema-Änderungs-Use-Cases.
+  - Pydantic-Schema-Validierung in API-Boundaries (das ist DTO-Disziplin, BL-05Y-Territorium).
+- **Strategic Sequence Position:** Strategic Sequence #4 (Database Resilience Sequence, third slot). Promoted 2026-05-01 from "new item, not yet sequenced" to third slot in Resilience-Sequence after BL-054.
 
 ---
 

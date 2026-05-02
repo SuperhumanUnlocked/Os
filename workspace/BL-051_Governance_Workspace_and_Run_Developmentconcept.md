@@ -1,12 +1,13 @@
 # BL-051 — Governance, Workspace and Runtime UI Rebuild: Concept
 
-**Version:** v0.7 (post-ChatGPT-Pass-3 DRAFT)
+**Version:** v0.8 (post-ChatGPT-Pass-3 plus File-Backup-Disziplin)
 **Date:** 2026-05-01
-**Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrektur Option X; ChatGPT-Pass-3 Schärfungen)
+**Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrektur Option X; ChatGPT-Pass-3 Schärfungen; Operator-Korrektur 2026-05-01 zur Migration-Disziplin)
 **Review 1:** ChatGPT — pass 1 ✅, pass 2 ✅, pass 3 ✅ (AP-11c-Titel-Fix, Canonical-State-Mapping, Ollama-Precondition, DTO-Feldliste, Operator-Responsibility-Note integriert)
 **Review 2:** DeepSeek — pass 1 ✅, pass 2 ✅ (Repository-Surface-Klassennamen + Import-Guard-Test integriert)
 **Review 3:** Gemini — pass 1 ✅ (pass 2 optional)
 **Operator-Plausibilitäts-Lauf:** 2026-05-01 — Coding-Invariants-Check ausgeführt; Inv #2 (Semantic Ownership) Operator-Korrektur → Lifecycle-State zukunftsfähig je-Profile statt je-Client (Option X)
+**v0.8-Patch (Operator-Korrektur 2026-05-01):** Migration-Pattern bleibt In-place auf BL-046-`MigrationRunner` (Shadow-DB-Pattern abgelehnt nach Triangle-Review-Konsultation — hypothetische Risiken adressieren keine konkreten DB-Operationen in BL-051; mehr Mechanik = mehr Fragilität). Statt Shadow-DBs: explizite File-Backup-Disziplin als R10 in §6 plus formalisierter Backup-Schritt vor jeder Schema-Migration.
 **Implementation:** Claude
 **Testing:** Mirko (live smoke), Claude (pytest)
 
@@ -798,8 +799,36 @@ Files, die in mehreren APs berührt werden — für Implementer-Navigation.
 | AP-11c Migration `006` failed wegen Schema-Drift in Live-DB | niedrig | Schema-Drift-Check zu Beginn von AP-1, plus erneut zu Beginn von AP-11c |
 | Repository-Surface-Disziplin unterlaufen (S2 ruft Methode anderen Owners) | mittel | Tests in AP-1 + AP-2: Import-Guard-Tests prüfen, dass S2 `RuntimeLifecycleStore` (EC Registry) importiert und nicht `ClientGovernanceStore` (MK); plus Methoden-Kapselung-Tests pro Repository |
 | Cross-DB-Import-Drift (`Gepetto/MK/**` importiert `RuntimeLifecycleStore` oder umgekehrt) | niedrig | Import-Guard-Test in AP-2 explizit dagegen; manueller Code-Review pro AP |
+| **R10:** Schema-Migration korrumpiert produktive DB (governance.db AP-1, registry.db AP-2, beide AP-11c) | niedrig | **File-Backup-Disziplin vor jeder Schema-Migration:** Vor Ausführung von Migration N kopiere `governance.db` (bzw. `registry.db`) nach `Z_Archiv\BL-051_pre_AP-N\`. WAL/SHM-Files mitkopieren. Backup bleibt erhalten bis Smoke-Verification grün (AP-13). Erst dann darf Backup gelöscht werden — oder bleibt liegen für historische Nachvollziehbarkeit. Plus Working-State-Tag `bl051-pre-AP-N` als Code-Rollback-Punkt (parallel). Begründung: Shadow-DB-Pattern bringt für die konkreten BL-051-Operationen (additive Spalten, klar definiertes UPDATE-Mapping auf 22 Rows, Karteileichen-DELETE) keinen Sicherheitsgewinn gegenüber In-place-Migration plus File-Backup. Mehr Mechanik = mehr Fragilität. |
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten, File-Backup unter `Z_Archiv\BL-046_Slice2_Compact_backup\` bleibt erhalten.
+
+**File-Backup-Disziplin BL-051 (R10, formalisiert):**
+
+Vor jeder Schema-Migration in BL-051 (AP-1, AP-2, AP-11c) wird die betroffene DB komplett gesichert:
+
+```
+Z_Archiv\BL-051_pre_AP-1\governance.db (+ -wal, -shm)
+Z_Archiv\BL-051_pre_AP-2\registry.db (+ -wal, -shm)
+Z_Archiv\BL-051_pre_AP-11c\governance.db + registry.db (+ -wal, -shm)
+```
+
+Reihenfolge im AP:
+1. Service-Stop (oder DB-Verbindungen schliessen)
+2. `PRAGMA wal_checkpoint(TRUNCATE)` auf der DB
+3. File-Copy nach `Z_Archiv\BL-051_pre_AP-N\`
+4. Working-State-Tag `bl051-pre-AP-N` setzen (Code-Rollback-Punkt)
+5. Migration ausführen
+6. `bootstrap.check()` plus pytest plus Smoke
+7. Bei Erfolg: Service-Restart
+8. Backup-Verzeichnis bleibt liegen bis AP-13 (Smoke grün). Danach Operator-Entscheidung: löschen oder als historische Spur behalten (Default: behalten, in Analogie zu BL-046-Backup-Politik).
+
+Bei Fehlschlag in Schritt 5 oder 6:
+1. Service-Stop
+2. DB aus `Z_Archiv\BL-051_pre_AP-N\` zurückkopieren
+3. Code via `git reset --hard bl051-pre-AP-N`
+4. Service-Restart
+5. Migration-File fixen, Schritt 1 erneut
 
 ---
 

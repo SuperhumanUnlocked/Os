@@ -358,7 +358,13 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 ---
 
-**Last Completed:** **TA v1.3 + IST v1.4 + BacklogMaster v0.35.0 Pre-Persist-Konsolidierung** 2026-05-01.
+**Last Completed:** **Concept v0.8 + Database-Resilience-Sequence-Promotion + BL-056 angelegt** 2026-05-01 (auf Branch `feature/bl-051-governance-workspace-runtime`).
+- Concept v0.8 Patch: In-place-Migration-Pattern bestätigt (Shadow-DB-Pattern abgelehnt), File-Backup-Disziplin als R10 in §6 formalisiert (8-Schritt-Sequenz vor jeder Schema-Migration plus 5-Schritt-Rollback bei Fehlschlag). Begründung: Shadow-DB-Mechanik adressiert keine konkreten BL-051-Risiken (additive Spalten, klar definiertes 22-Row-Mapping, Karteileichen-DELETE) und fügt nur Komplexität ohne Sicherheitsgewinn hinzu.
+- Database-Resilience-Sequence-Promotion: BL-055 (Reconstructability) → BL-054 (Resilience SPIKE) → BL-056 (Schema Change Generator NEU) als Sequence-Position #4 promoviert. Aufgekommen aus BL-051-Diskussion: SQL-DBs als Single-Source-of-Truth + manueller Aufwand pro Schema-Änderung = Systemrisiko. Reihenfolge by Risk-Reduction: Reconstructability zuerst macht Resilience und Generator sicherer.
+- BL-056 (Schema Change Generator) neu angelegt: Spec-driven Code-Synthese (Migration + Dataclass + Store + Tests) für künftige Schema-Änderungen. IDEA-Maturity. Concept-Phase Triangle-Review-pflichtig.
+- BacklogMaster v0.36.0: Cluster F um BL-054/055/056-Listing erweitert (vorher fehlend), Strategic Sequence §2a um Position #4 ergänzt, BL-054/055-Detail-Cards Dependencies aktualisiert, BL-056-Detail-Card neu.
+
+**TA v1.3 + IST v1.4 + BacklogMaster v0.35.0 Pre-Persist-Konsolidierung** 2026-05-01.
 - `Target_Architecture.md` auf v1.3 angehoben: §6, §10 N3, §10 EC, §11 — Klarstellung dass EC MK-Daten über eng definierte Repository-/Read-Interfaces konsumieren darf, aber keine Policy-Entscheidungen selbst definiert. Plus v1.3-Erweiterung: Schreibzugriff auf MK-owned governance state bleibt auf MK-authorized tooling oder explizit genehmigte governance endpoints (S1 ops endpoints) beschränkt. Triggered durch BL-051 Concept v0.6 Coding-Invariants-Check (Inv #4 PARTIAL) und ChatGPT-Pass-3 auf v0.7.
 - `BL-051_IST_Analysis.md` auf v1.4: §8 voll synced mit Concept v0.7 (post-ChatGPT-Pass-3). Alle OPEN-Einträge resolved, AP-Zuordnung 1:1 mit Concept-AP-Liste (1–11d). §8.10 Querschnittsbefunde + §8.11 Operator-Vetos vollständig.
 - `BacklogMaster.md` auf v0.35.0: BL-051-Detail-Card vollständig synced mit Concept v0.7 (Triangle-Resolutions, Pflicht-Reads, Dependencies, Pass-3-Schärfungen).
@@ -377,15 +383,16 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 | 1 | BL-047 | DONE 2026-04-30 — Test-helper promoted to `Gepetto/EC/registry/test_support.py` |
 | 2 | BL-051 | Governance, Workspace and Runtime UI Rebuild (absorbed BL-048 + BL-049 + Phase 0 Retire on 2026-04-30) |
 | 3 | Catch-Up (TBD) | Organisch entstandene Themen aus 1–2, kein heute angelegtes Item |
-| 4 | BL-050 + BL-052 gekoppelt | Profile Generator gebaut + Phase 4.1.1 Reactivation als produktiver Erst-Use-Case |
+| 4 | **BL-055 → BL-054 → BL-056 (Database Resilience Sequence)** | Promoted 2026-05-01: Reconstructability → Resilience → Schema Generator. Aufgekommen aus BL-051-Erkenntnis: SQL-DBs als Single-Source-of-Truth + Schema-Änderungen pro WP einen Tag = Systemrisiko. |
+| 5 | BL-050 + BL-052 gekoppelt | Profile Generator gebaut + Phase 4.1.1 Reactivation als produktiver Erst-Use-Case |
 
-Referenz: `BacklogMaster.md` v0.35.0 §2a Strategic Sequence.
+Referenz: `BacklogMaster.md` v0.36.0 §2a Strategic Sequence.
 
-**Next:** **BL-051 v1.0 Persist + AP-0 Branch + AP-1**. Concept v0.7 (post-ChatGPT-Pass-3) liegt im Workspace als `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md`. Pre-Persist-Mini-Tasks abgeschlossen (TA v1.3 ✅, IST v1.4 ✅, BacklogMaster v0.35.0 ✅). Nächste Schritte: (1) Persist als `workspace/BL-051_Concept.md` v1.0, (2) Löschung `workspace/BL-051_Pre_Concept_Analysis.md`, (3) Branch `feature/bl-051-governance-workspace-runtime` öffnen (AP-0), (4) AP-1 Migration `003_bl051_add_workspace_root.sql` + `ClientGovernanceStore` + Security-Delta-Matrix. ARCH-Scope, XL-Size, READY-Maturity. 14 APs in 3 Phasen. Estimated effort 13-20 Sessions.
+**Next:** **BL-051 v1.0 Persist + AP-0 Branch + AP-1**. Concept v0.8 (post-File-Backup-Disziplin-Patch) liegt im Workspace als `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md`. Pre-Persist-Mini-Tasks abgeschlossen (TA v1.3 ✅, IST v1.4 ✅, BacklogMaster v0.36.0 ✅). Branch `feature/bl-051-governance-workspace-runtime` ist offen. Nächste Schritte: (1) Persist als `workspace/BL-051_Concept.md` v1.0 (oder direkt umbenennen — Operator-Entscheidung pending), (2) AP-1 Migration `003_bl051_add_workspace_root.sql` + `ClientGovernanceStore` + Security-Delta-Matrix + File-Backup-Schritt nach Z_Archiv\BL-051_pre_AP-1\. ARCH-Scope, XL-Size, READY-Maturity. 14 APs in 3 Phasen. Estimated effort 13-20 Sessions. Post-BL-051: Database-Resilience-Sequence (BL-055 → BL-054 → BL-056) als Sequence-Position #4.
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** BL-051 v1.0-Persist-Phase (vor AP-0). Concept v0.7 working draft liegt im Workspace, ready für Persist als `BL-051_Concept.md` v1.0.
+**Active WP:** BL-051 v1.0-Persist-Phase auf Branch `feature/bl-051-governance-workspace-runtime` (vor AP-1). Concept v0.8 working draft liegt im Workspace, ready für Persist als `BL-051_Concept.md` v1.0.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -414,15 +421,15 @@ Branch: `master`.
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| Concept v0.8 + Resilience-Sequence-Promotion + BL-056 | 2026-05-01 | Concept v0.8 (In-place-Migration bestätigt, File-Backup-Disziplin als R10), Database-Resilience-Sequence (BL-055 → BL-054 → BL-056) auf Position #4 promoviert, BL-056 (Schema Change Generator) neu angelegt. BacklogMaster v0.36.0. Auf Branch `feature/bl-051-governance-workspace-runtime`. |
 | BL-051 Pre-Persist-Konsolidierung | 2026-05-01 | TA v1.3 (EC↔MK Read/Write Access Klarstellungen), IST v1.4 (§8 synced mit Concept v0.7), BacklogMaster v0.35.0 (BL-051 Detail Card synced). Concept v0.7 working draft ready for Persist als v1.0. |
 | BL-047 Test-Helper Promotion | 2026-04-30 | `apply_registry_migrations` promoted from `Gepetto/EC/registry/tests/_helpers.py` (private, cross-module-imported) to `Gepetto/EC/registry/test_support.py` (public, honest). 4 import sites updated. Lifecycle reordered (2c → 4b). 1040 tests green. |
-| Coding Invariants v1.0 + master.md hook | 2026-04-29 | `997779f` `workspace/Coding_Invariants.md` v1.0 (ten invariants, Quality-Gate-Integration, FAIL ≠ auto-block, idempotency in #8). master.md §1 verlinkt das Dokument; §2 Lifecycle um Step 2c "Coding Invariants Check" erweitert (zwischen 2b Justification Gate und 3 IST + Concept). Triangle Review iterations 1+2 synthesized (ChatGPT, Gemini, Mirko). |
 
 ### Blockers
 
-*(none — Pre-Persist-Konsolidierung 2026-05-01 closed; BL-051 v1.0 Persist + AP-0 Branch ready to start)*
+*(none — Concept v0.8 + Resilience-Sequence-Promotion 2026-05-01 closed; BL-051 v1.0 Persist + AP-1 ready to start auf Branch `feature/bl-051-governance-workspace-runtime`)*
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md` (v0.35.0). §2a Strategic Sequence post-Konsolidierung 2026-04-30 plus post-ChatGPT-Pass-3 2026-05-01: BL-047 closed, BL-048 WITHDRAWN (Architektur-Vereinfachung dissolves Scope), BL-049 MERGED INTO BL-051 AP-5. Sequence head is now BL-051 (XL, Phase 0 Retire absorbiert). Cluster H (Documentation) mit BL-053 (Documentation Refresh Sweep) als deferred trigger on BL-051 closure. Items 2026-04-30 outside binding sequence: BL-054 (Database Resilience SPIKE, Cluster G), BL-055 (Registry Seed Reconstructability NEW, Cluster F). BL-051 Concept v0.7 ready for Persist als `BL-051_Concept.md` v1.0; IST-Analysis v1.4 + Pre-Concept-Analysis (zur Löschung anstehend) im Workspace abgelegt.
+**Document:** `workspace/BacklogMaster.md` (v0.36.0). §2a Strategic Sequence post-Konsolidierung 2026-04-30 plus post-ChatGPT-Pass-3 2026-05-01 plus Database-Resilience-Sequence-Promotion 2026-05-01: BL-047 closed, BL-048 WITHDRAWN (Architektur-Vereinfachung dissolves Scope), BL-049 MERGED INTO BL-051 AP-5. Sequence head is now BL-051 (XL, Phase 0 Retire absorbiert). Sequence-Position #4 promoviert von Catch-Up zu eigenständiger Database-Resilience-Sequence (BL-055 → BL-054 → BL-056). Cluster H (Documentation) mit BL-053 (Documentation Refresh Sweep) als deferred trigger on BL-051 closure. BL-056 (Schema Change Generator) neu angelegt 2026-05-01 als drittes Item der Resilience-Sequenz. BL-051 Concept v0.8 ready for Persist als `BL-051_Concept.md` v1.0; v0.8-Patch dokumentiert In-place-Migration-Pattern plus File-Backup-Disziplin als R10. IST-Analysis v1.4 plus Pre-Concept-Analysis (bereits nach Finished/ verschoben) im Workspace abgelegt.
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested or when consulting Strategic Sequence.
