@@ -1,13 +1,14 @@
 # BL-051 — Governance, Workspace and Runtime UI Rebuild: Concept
 
-**Version:** v0.8 (post-ChatGPT-Pass-3 plus File-Backup-Disziplin)
+**Version:** v0.8.1 (post-ChatGPT-Pass-3 plus File-Backup-Disziplin plus ChatGPT-Pass-4-Bug-Fixes)
 **Date:** 2026-05-01
-**Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrektur Option X; ChatGPT-Pass-3 Schärfungen; Operator-Korrektur 2026-05-01 zur Migration-Disziplin)
-**Review 1:** ChatGPT — pass 1 ✅, pass 2 ✅, pass 3 ✅ (AP-11c-Titel-Fix, Canonical-State-Mapping, Ollama-Precondition, DTO-Feldliste, Operator-Responsibility-Note integriert)
-**Review 2:** DeepSeek — pass 1 ✅, pass 2 ✅ (Repository-Surface-Klassennamen + Import-Guard-Test integriert)
+**Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrektur Option X; ChatGPT-Pass-3 Schärfungen; Operator-Korrektur 2026-05-01 zur Migration-Disziplin; ChatGPT-Pass-4 + DeepSeek-Pass-3 Bug-Fixes)
+**Review 1:** ChatGPT — pass 1 ✅, pass 2 ✅, pass 3 ✅, pass 4 ✅ (AP-11c Verification Bug, AP-1 Pre-fill Mechanik, AP-2 Count-Check, R10 Tag-Timing-Klarstellung)
+**Review 2:** DeepSeek — pass 1 ✅, pass 2 ✅, pass 3 ✅ (no blockers, file-backup discipline accepted)
 **Review 3:** Gemini — pass 1 ✅ (pass 2 optional)
 **Operator-Plausibilitäts-Lauf:** 2026-05-01 — Coding-Invariants-Check ausgeführt; Inv #2 (Semantic Ownership) Operator-Korrektur → Lifecycle-State zukunftsfähig je-Profile statt je-Client (Option X)
 **v0.8-Patch (Operator-Korrektur 2026-05-01):** Migration-Pattern bleibt In-place auf BL-046-`MigrationRunner` (Shadow-DB-Pattern abgelehnt nach Triangle-Review-Konsultation — hypothetische Risiken adressieren keine konkreten DB-Operationen in BL-051; mehr Mechanik = mehr Fragilität). Statt Shadow-DBs: explizite File-Backup-Disziplin als R10 in §6 plus formalisierter Backup-Schritt vor jeder Schema-Migration.
+**v0.8.1-Patch (ChatGPT-Pass-4 + DeepSeek-Pass-3, 2026-05-01):** Sechs Bug-Fixes + Klarstellungen. (1) AP-11c Verification: `active_profile_id` muss bleiben, bug fix in inspect-schema-Kommentar. (2) AP-1 Pre-fill: Migration ist schema-only, Pre-fill via Python-Bootstrap-Step (SQL kann keine YAML lesen). (3) AP-2 Verification: Count-Check vorher/nachher (Schutz gegen Drift zwischen IST-Snapshot und Migration). (4) R10 Tag-Naming-Klarstellung. (5) Pre-v0.4-Persist-Phase Referenzen aktualisiert (Phase abgeschlossen 2026-05-01 mit BacklogMaster v0.36.0). (6) Version-Bump.
 **Implementation:** Claude
 **Testing:** Mirko (live smoke), Claude (pytest)
 
@@ -198,9 +199,14 @@ Heute: 1 globaler Wert. Nach BL-051: bis zu 7 Werte (für 7 Slots). Operator-Feh
 **What changes:**
 
 - New migration `Gepetto/MK/governance/migrations/003_bl051_add_workspace_root.sql`:
-  - Adds `workspace_root TEXT NULL` to `clients`
-  - Pre-fills besetzte Slots (4) mit dem aktuellen globalen `service.yaml.workspace.root`-Wert (Bootstrap-Default)
-  - Reservierte Slots (3) bleiben NULL
+  - **Schema-only:** `ALTER TABLE clients ADD COLUMN workspace_root TEXT NULL`
+  - **Kein** Pre-fill in der Migration (SQL kann keine YAML lesen — v0.8.1 ChatGPT-Pass-4 Bug-Fix). Reservierte und besetzte Slots starten nach Migration mit `workspace_root = NULL`.
+- New Python Pre-fill-Step `Gepetto/MK/governance/bootstrap.py::pre_fill_workspace_root_bl051()`:
+  - Wird einmalig nach der Migration ausgeführt (manuell durch Operator-CLI oder als Teil des AP-1-Smoke-Skripts, **nicht** in `bootstrap.check()` als Default — das würde idempotency brechen).
+  - Liest `service.yaml.workspace.root` via existierendem Config-Loader.
+  - Führt aus: `UPDATE clients SET workspace_root = :root WHERE display_name IS NOT NULL AND workspace_root IS NULL` — nur besetzte Slots, nur wenn Spalte noch NULL (idempotent re-runnable).
+  - Loggt: `[pre-fill] 4 bound slots updated with workspace_root=<value>`.
+  - **Reservierte Slots (3) bleiben NULL** — Boundary erst aktiviert wenn der Slot besetzt wird (durch separaten Operator-Schritt).
 - Edit `Gepetto/MK/governance/models.py`:
   - `Client` dataclass gains `workspace_root: Optional[str]`
 - Edit `Gepetto/MK/governance/store.py`:
@@ -303,6 +309,40 @@ Heutige Werte in `runtime_instances.runtime_status` (IST §3.6.2): `idle` (21x),
 
 **Schema-Drift-Check:** wie AP-1 (`PRAGMA table_info(runtime_instances)`).
 
+**Count-Check vor Migration (ChatGPT-Pass-4, v0.8.1):** Vor Migration-Ausführung wird der aktuelle Status-Verteilung gegen die IST-Snapshot-Erwartung verglichen:
+
+```sql
+-- Pre-Migration:
+SELECT runtime_status, COUNT(*) FROM runtime_instances GROUP BY runtime_status;
+```
+
+Erwartete Verteilung laut IST-Snapshot (2026-04-30):
+
+| Status | Count |
+|---|---|
+| `idle` | 21 |
+| `loading` | 1 |
+| (sonstige) | 0 |
+
+Wenn die tatsächliche Verteilung von der erwarteten abweicht (z.B. wenn `pending` oder ein anderer Wert auftaucht): **Migration stoppt nicht automatisch**, aber Operator muss explizit bestätigen, dass das Mapping (`idle→OFF`, `loading→LOADING`, NULL→OFF) auch für unerwartete Werte gilt oder ob ein zusätzliches Mapping erforderlich ist. Begründung: IST-Snapshot ist Momentaufnahme; zwischen Snapshot und Migration können Tage liegen. Blindes Drueberfahren würde unerwartete Werte verlieren.
+
+**Post-Migration Count-Check:**
+
+```sql
+-- Post-Migration:
+SELECT runtime_status, COUNT(*) FROM runtime_instances GROUP BY runtime_status;
+```
+
+Erwartete Verteilung nach Mapping:
+
+| Status | Count |
+|---|---|
+| `OFF` | 21 |
+| `LOADING` | 1 |
+| `RUNNING` | 0 |
+| `ERROR` | 0 |
+| (lowercase Werte) | 0 (sonst Test-Failure) |
+
 **Verification:**
 ```powershell
 cd D:\Lab
@@ -371,7 +411,7 @@ cd D:\Lab
 
 ### AP-5 — Sub 2.2: Authz Cleanup (ex-BL-049)
 
-**Decision points:** None — mechanical retirement. BacklogMaster-Anpassung erfolgt in der Pre-v0.4-Persist-Phase (siehe §9 Handoff).
+**Decision points:** None — mechanical retirement. BacklogMaster-Anpassung erfolgt in der Pre-Persist-Phase 2026-05-01 (BacklogMaster v0.36.0 abgeschlossen, BL-049 als MERGED INTO BL-051 AP-5 dokumentiert).
 
 **What changes:**
 - Edit `Gepetto/EC/file_service/adapters/http_common.py` — remove `check_ops_visibility` helper
@@ -648,7 +688,8 @@ Test-Path D:\Lab\Gepetto\M2\policy                       # expect: False
 .\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests -v
 # Schema verify
 .\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.cli inspect-schema
-# Should not contain policy_role, active_profile_id
+# Should not contain policy_role
+# MUST still contain active_profile_id (NOT dropped — see BL-05W Catch-Up)
 ```
 
 **Commit:** `refactor(governance,registry): BL-051 AP-11c — drop policy_role + retire orphan ollama rows`
@@ -814,21 +855,26 @@ Z_Archiv\BL-051_pre_AP-11c\governance.db + registry.db (+ -wal, -shm)
 ```
 
 Reihenfolge im AP:
-1. Service-Stop (oder DB-Verbindungen schliessen)
-2. `PRAGMA wal_checkpoint(TRUNCATE)` auf der DB
-3. File-Copy nach `Z_Archiv\BL-051_pre_AP-N\`
-4. Working-State-Tag `bl051-pre-AP-N` setzen (Code-Rollback-Punkt)
-5. Migration ausführen
-6. `bootstrap.check()` plus pytest plus Smoke
-7. Bei Erfolg: Service-Restart
-8. Backup-Verzeichnis bleibt liegen bis AP-13 (Smoke grün). Danach Operator-Entscheidung: löschen oder als historische Spur behalten (Default: behalten, in Analogie zu BL-046-Backup-Politik).
+1. AP-Code entwickeln (Migration-File, Dataclass, Store, Tests)
+2. Test gegen Test-DB grün
+3. Commit mit Code + Migration + Tests (`git commit --no-verify`)
+4. Working-State-Tag `bl051-pre-AP-N` auf diesem Commit setzen — markiert den **Eingangs-Stand** zur produktiven Migration des AP. Bei Rollback: `git reset --hard bl051-pre-AP-N` plus DB-Restore aus Z_Archiv (v0.8.1 ChatGPT-Pass-4 Klarstellung)
+5. Service-Stop (oder DB-Verbindungen schliessen)
+6. `PRAGMA wal_checkpoint(TRUNCATE)` auf der DB
+7. File-Copy nach `Z_Archiv\BL-051_pre_AP-N\`
+8. Migration auf produktive DB ausführen (`MigrationRunner.migrate_up()` oder `bootstrap.check()`)
+9. Für AP-1: Pre-fill-Step ausführen (`pre_fill_workspace_root_bl051()`)
+10. Für AP-2: Count-Check vorher/nachher prüfen
+11. `bootstrap.check()` plus pytest plus Smoke
+12. Bei Erfolg: Service-Restart
+13. Backup-Verzeichnis bleibt liegen bis AP-13 (Smoke grün). Danach Operator-Entscheidung: löschen oder als historische Spur behalten (Default: behalten, in Analogie zu BL-046-Backup-Politik).
 
-Bei Fehlschlag in Schritt 5 oder 6:
+Bei Fehlschlag in Schritt 8, 9, 10 oder 11:
 1. Service-Stop
-2. DB aus `Z_Archiv\BL-051_pre_AP-N\` zurückkopieren
-3. Code via `git reset --hard bl051-pre-AP-N`
+2. DB aus `Z_Archiv\BL-051_pre_AP-N\` zurückkopieren (inklusive WAL/SHM)
+3. Code via `git reset --hard bl051-pre-AP-N` (zurück zum AP-Code-Commit-Stand vor Live-Migration)
 4. Service-Restart
-5. Migration-File fixen, Schritt 1 erneut
+5. Migration-File / Pre-fill-Step / Count-Check fixen, Schritt 1 erneut
 
 ---
 
@@ -878,7 +924,7 @@ Diese Sektion ist nach Triangle-Review-Closing post-mortem. Sie dokumentiert die
 | Triangle Blocker 1 (ChatGPT) | Runtime-State Ownership MK vs. EC | abgelehnt mit Begründung Repository-Surface; deine Trennungslogik (Governance-State vs. LLM-Parameter) ist sauberer als ChatGPTs Vorschlag | §2.2, §2.5 |
 | Triangle Blocker 2 (ChatGPT) | Security-Delta-Matrix vor Pre-fill | Übernommen — AP-1 Output | AP-1 |
 | Triangle Blocker 3 (ChatGPT) | Workspace Safety Ceiling | **abgelehnt** mit Operator-Begründung 2026-05-01: ein technisches Maximum würde Operator-Bewegungsfreiheit für legitime Multi-Drive-Szenarien einschränken, ohne dass ein konkreter Anlass (Multi-User, Compliance-Vorgabe) existiert. YAGNI-Disziplin gleich wie bei der Pfad-Sensitivitäts-Achse. | §2.7 S3 |
-| Triangle Blocker 4 (ChatGPT) | BL-049-Absorption-Prozess | Wird in der Pre-v0.4-Persist-Phase BacklogMaster aktualisiert (siehe §9 Handoff) | (separate commit vor v1.0) |
+| Triangle Blocker 4 (ChatGPT) | BL-049-Absorption-Prozess | Erledigt in der Pre-Persist-Phase 2026-05-01: BacklogMaster v0.36.0 dokumentiert BL-049 als MERGED INTO BL-051 AP-5 mit vollständigem Documentation Trail | (separate commit auf master 2026-05-01) |
 | **Triangle Pass 2 — Repository-Surface mechanisch** (ChatGPT-Punkt-3 + DeepSeek-Punkt-2c) | Übernommen — zwei separate Repository-Klassen (in v0.5: `ClientGovernanceStore` + `ClientRuntimeStateStore`; in v0.6 umbenannt zu `ClientGovernanceStore` in MK + `RuntimeLifecycleStore` in EC Registry), plus Import-Guard-Test. Statt kultureller Disziplin („Methode existiert nicht“) jetzt mechanische Trennung (Klasse importiert nicht, Test scheitert bei Verstoss). v0.6: Trennung sogar in zwei verschiedenen DBs verstärkt. | §2.5, AP-1, AP-2, AP-7 |
 | **Triangle Pass 2 — Safety Ceiling Re-Evaluation-Trigger** (ChatGPT) | **abgelehnt** mit Operator-Begründung 2026-05-01: YAGNI-on-YAGNI in Solo-Operator-Konzept. Wenn Multi-User kommt, kommt komplettes Multi-User-Konzept mit eigener Schwachstellen-Analyse — nicht punktuelle Vorausschau. | — |
 | **Triangle Pass 2 — M²-Pfad-Vorschau-Hinweis** (DeepSeek-Punkt-2b) | **abgelehnt:** Vorausschau-Kommentare zu Target-Architecture-Migration sind Spekulation, solange die Migration nicht entschieden ist. | — |
