@@ -67,24 +67,6 @@ http:
   # Phase 2.9: Enabled for UI integration via Caddy
   ops:
     enabled: true  # Enabled for UI Ops panel
-    
-    # Legacy ops authorization fields. Still actively consumed by:
-    #   - /ops/pending: visible_client_ids = server-side filter for list,
-    #     visibility check before approve/reject (404 no-leak if not visible).
-    #   - /ops/workspace + /ops/sessions: approve_client_ids = fine-grained
-    #     authz for destructive ops (workspace/set, sessions/revoke,
-    #     sessions/requests/{approve,deny}).
-    # Coexists with MKStore.governance_authorized (gates ALL /ops/* at
-    # extract_and_validate_ops_client entry helper).
-    # Scheduled for full removal in BL-049 (Normalize /ops/* authorization
-    # to MK governance) — separate WP after Slice 1 close-out.
-    visible_client_ids:
-      - "external_1"       # Claude
-      - "external_2"       # ChatGPT
-      - "internal_2"       # Spark — pending writes (WP 3.3b)
-    
-    approve_client_ids:
-      - "internal_0"       # Gepetto_UI
 
 mcp:
   # MCP interface for Claude/ChatGPT (Phase 2.4 - ACCESS-2)

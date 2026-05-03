@@ -563,10 +563,12 @@ class AccessService:
     #
     # BL-046 Slice 1 C-3 (2026-04-24, DR-4): rewire complete. All /ops/*
     # routes are additionally gated by MKStore.governance_authorized via
-    # extract_and_validate_ops_client. approve_client_ids in service.yaml
-    # is dead config (Slice 2 E-1 cleanup). The Actor≠Actor invariant
-    # remains separately enforced via check_actor_non_identity in
-    # http_common.
+    # extract_and_validate_ops_client. The Actor≠Actor invariant remains
+    # separately enforced via check_actor_non_identity in http_common.
+    #
+    # BL-051 AP-5 (2026-05-03): YAML-Mirror authz (approve_client_ids /
+    # visible_client_ids) retired. governance_authorized is the single
+    # source of truth for /ops/* authorization.
     
     # ========================================================================
     # Core Gatekeeper (Step 0 - Central Access Control)

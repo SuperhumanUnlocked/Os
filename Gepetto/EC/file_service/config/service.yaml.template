@@ -56,19 +56,6 @@ http:
 
   ops:
     enabled: true
-    # Legacy ops authorization fields.
-    # Still actively consumed by /ops/pending (visibility filter +
-    # 404 no-leak in approve/reject) and /ops/workspace + /ops/sessions
-    # (fine-grained authz layer). Coexists with MKStore.governance_authorized
-    # which gates all /ops/* at the entry helper extract_and_validate_ops_client.
-    # Scheduled for full removal in BL-049 (Normalize /ops/* authorization
-    # to MK governance) — separate WP after Slice 1 close-out.
-    visible_client_ids:
-      - external_1
-      - external_2
-      - internal_2
-    approve_client_ids:
-      - internal_0
 
 mcp:
   enabled: false

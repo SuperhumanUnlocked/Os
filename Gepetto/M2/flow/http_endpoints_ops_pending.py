@@ -24,7 +24,7 @@
 Ops Pending HTTP Endpoints Router
 
 Handles all /ops/pending/* endpoints:
-- List pending requests (filtered by visible_client_ids)
+- List pending requests
 - Get request details
 - Approve request (with Actor≠Actor check)
 - Reject request (with Actor≠Actor check)
@@ -40,7 +40,6 @@ from fastapi.responses import JSONResponse
 from Gepetto.EC.file_service.adapters.http_common import (
     normalize_path,
     extract_and_validate_ops_client,
-    check_ops_visibility,
     check_actor_non_identity,
 )
 from Gepetto.EC.file_service.adapters.http_deps import get_access_service
@@ -60,10 +59,9 @@ router = APIRouter(prefix="/ops/pending")
 @router.get("")
 async def get_pending_list(request: Request, limit: int = 50):
     """
-    List pending requests (server-side filtered by visible_client_ids).
+    List pending requests.
     
     Returns metadata only (NO payload content).
-    Filters by ops.visible_client_ids to prevent info leakage.
     
     Args:
         limit: Max number of results (default 50, max 100)
@@ -77,31 +75,20 @@ async def get_pending_list(request: Request, limit: int = 50):
     if error:
         return error
     
-    # Get config and hub
-    config = request.app.state.config
+    # Get hub
     hub = request.app.state.access_service.confirmation_hub
     
     # RELOAD from JSONL (MCP may have created new requests!)
     hub.reload()
     
-    # Server-side filtering by visible_client_ids
-    ops_config = config.get('http', {}).get('ops', {})
-    visible_client_ids = ops_config.get('visible_client_ids', [])
-    
     # Get all pending requests from hub
     all_requests = hub.get_pending_requests()
-    
-    # Filter by visibility (only show requests from visible clients)
-    filtered_requests = [
-        req for req in all_requests
-        if req.get('client_id') in visible_client_ids
-    ]
     
     # Sort by created_at (newest first) and apply limit
     # Limit to max 100 for safety
     limit = min(limit, 100)
     sorted_requests = sorted(
-        filtered_requests,
+        all_requests,
         key=lambda r: r.get('created_at', ''),
         reverse=True
     )[:limit]
@@ -137,15 +124,12 @@ async def get_pending_detail(request: Request, request_id: str):
     """
     Get single pending request details (metadata only, NO payload).
     
-    Security: Returns 404 if request not visible (visible_client_ids).
-    This prevents info leakage about existence of requests.
-    
     Args:
         request_id: Pending request ID
     
     Returns:
         200: Request metadata (no payload content)
-        404: Request not found or not visible (no leak)
+        404: Request not found
         403: IP not allowed or client_id binding failed
     """
     # Extract and validate client_id
@@ -153,26 +137,18 @@ async def get_pending_detail(request: Request, request_id: str):
     if error:
         return error
     
-    # Get config and hub
-    config = request.app.state.config
+    # Get hub
     hub = request.app.state.access_service.confirmation_hub
     
     # Get request from hub (metadata only)
     pending = hub.get_request(request_id)
     
     if not pending:
-        # Not found → 404 (don't reveal existence)
+        # Not found → 404
         return JSONResponse(
             {"status": "error", "error": "NotFound", "message": "Request not found"},
             status_code=404
         )
-    
-    # Visibility check (server-side filtering)
-    ops_config = config.get('http', {}).get('ops', {})
-    error_resp = check_ops_visibility(pending, ops_config)
-    if error_resp:
-        # Not visible → 404 (no leak, treat as "not found")
-        return error_resp
     
     # Normalize path (defense in depth)
     try:
@@ -203,20 +179,18 @@ async def approve_request(request: Request, request_id: str):
     """
     Approve and execute pending request.
     
-    Security Layers (correct order - ChatGPT-reviewed):
+    Security Layers:
     1. IP Allowlist (middleware)
-    2. Extract & validate client_id (IP binding)
-    3. Request existence check
-    4. Visibility check (404 no leak)
-    5. Authorization check (403)
-    6. Actor≠Actor check (403)
-    7. Execute
+    2. Extract & validate client_id (IP binding + governance_authorized)
+    3. Request existence check (404)
+    4. Actor≠Actor check (403)
+    5. Execute
     
     Returns:
         200: Request approved and executed
         400: Missing client_id
         403: Not authorized or Actor≠Actor
-        404: Request not found or not visible (no leak)
+        404: Request not found
         500: Execution error
     
     Audit: Logs ALL outcomes (404, 403, success, error).
@@ -240,8 +214,7 @@ async def approve_request(request: Request, request_id: str):
         )
         return error_resp
     
-    # Get config and hub
-    config = request.app.state.config
+    # Get hub
     hub = request.app.state.access_service.confirmation_hub
     
     # RELOAD before approve (stale data protection!)
@@ -266,23 +239,7 @@ async def approve_request(request: Request, request_id: str):
             status_code=404
         )
     
-    # Layer 4: Visibility check (server-side filtering)
-    ops_config = config.get('http', {}).get('ops', {})
-    error_resp = check_ops_visibility(pending, ops_config)
-    if error_resp:
-        # Not visible → 404 (no leak)
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="not_visible",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return error_resp
-    
-    # Layer 5: Actor≠Actor invariant (BL-046 C-3 / DR-4: Ops-authz now in helper)
+    # Layer 4: Actor≠Actor invariant (BL-046 C-3 / DR-4: Ops-authz now in helper)
     requesting_client_id = pending.get('client_id')
     error_resp = check_actor_non_identity(
         approving_client_id=client_id,
@@ -301,7 +258,7 @@ async def approve_request(request: Request, request_id: str):
         )
         return error_resp
     
-    # Layer 7: Execute
+    # Layer 5: Execute
     try:
         # Approve and execute via hub
         hub.approve_request(request_id)
@@ -349,18 +306,16 @@ async def reject_request(request: Request, request_id: str):
     
     Security Layers (identical to approve):
     1. IP Allowlist (middleware)
-    2. Extract & validate client_id (IP binding)
-    3. Request existence check
-    4. Visibility check (404 no leak)
-    5. Authorization check (403)
-    6. Actor≠Actor check (403)
-    7. Reject
+    2. Extract & validate client_id (IP binding + governance_authorized)
+    3. Request existence check (404)
+    4. Actor≠Actor check (403)
+    5. Reject
     
     Returns:
         200: Request rejected and removed
         400: Missing client_id
         403: Not authorized or Actor≠Actor
-        404: Request not found or not visible (no leak)
+        404: Request not found
         500: Cleanup error
     
     Audit: Logs ALL outcomes (404, 403, success, error).
@@ -384,8 +339,7 @@ async def reject_request(request: Request, request_id: str):
         )
         return error_resp
     
-    # Get config and hub
-    config = request.app.state.config
+    # Get hub
     hub = request.app.state.access_service.confirmation_hub
     
     # RELOAD before reject (stale data protection!)
@@ -410,23 +364,7 @@ async def reject_request(request: Request, request_id: str):
             status_code=404
         )
     
-    # Layer 4: Visibility check (server-side filtering)
-    ops_config = config.get('http', {}).get('ops', {})
-    error_resp = check_ops_visibility(pending, ops_config)
-    if error_resp:
-        # Not visible → 404 (no leak)
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="not_visible",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
-        return error_resp
-    
-    # Layer 5: Actor≠Actor invariant (BL-046 C-3 / DR-4: Ops-authz now in helper)
+    # Layer 4: Actor≠Actor invariant (BL-046 C-3 / DR-4: Ops-authz now in helper)
     requesting_client_id = pending.get('client_id')
     error_resp = check_actor_non_identity(
         approving_client_id=client_id,
@@ -445,7 +383,7 @@ async def reject_request(request: Request, request_id: str):
         )
         return error_resp
     
-    # Layer 7: Reject
+    # Layer 5: Reject
     try:
         # Reject and cleanup via hub
         hub.reject_request(request_id)

@@ -255,7 +255,6 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
         return None, JSONResponse(error, status_code=403)
     
     # Layer 3: Governance authorization (BL-046 Slice 1 C-3, Q3-B).
-    # Replaces the legacy approve_client_ids check that lived per-endpoint.
     # MKStore is the single source of truth for who may operate /ops/*.
     svc = request.app.state.access_service
     client = svc.mk_store.get_client(client_id)
@@ -277,37 +276,6 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
         )
     
     return client_id, None
-
-
-def check_ops_visibility(
-    pending_request: dict,
-    ops_config: dict
-) -> Optional['JSONResponse']:
-    """
-    Check if requesting client is visible (server-side filtering).
-    
-    Args:
-        pending_request: Request metadata from ConfirmationHub
-        ops_config: ops section from service.yaml
-    
-    Returns:
-        None if visible, JSONResponse(404) if not visible (no leak)
-    
-    Security: 404 hides request existence (info protection).
-    """
-    from fastapi.responses import JSONResponse
-    
-    requesting_client_id = pending_request.get('client_id')
-    visible_client_ids = ops_config.get('visible_client_ids', [])
-    
-    if requesting_client_id not in visible_client_ids:
-        # Not visible → 404 (no leak, treat as "not found")
-        return JSONResponse(
-            {"status": "error", "error": "NotFound", "message": "Request not found"},
-            status_code=404
-        )
-    
-    return None  # Visible
 
 
 def check_actor_non_identity(

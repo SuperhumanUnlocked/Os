@@ -73,8 +73,6 @@ def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
     ip_client_binding allows the three slot IDs that tests use as callers
     (internal_0 = admin, internal_2 = local, external_1 = external) on
     the loopback IP. ops.enabled = True so all routers mount.
-    visible_client_ids and approve_client_ids are present but ignored
-    by C-3 code paths (Dead Config per DR-4).
 
     TestClient sends requests from 'testclient' (sometimes resolved as
     127.0.0.1 by the IP allowlist middleware). Both must be in allowed_ips.
@@ -100,8 +98,6 @@ def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
             },
             "ops": {
                 "enabled": True,
-                "visible_client_ids": ["internal_0", "internal_2", "external_1"],
-                "approve_client_ids": ["internal_0"],  # Dead Config (DR-4)
             },
             "mcp": {"enabled": False},
         },

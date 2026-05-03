@@ -122,7 +122,7 @@ async def revoke_session(req: RevokeSessionRequest, request: Request):
     Security:
     - Requires valid client_id (header)
     - IP binding validated
-    - Authorization check (approve_client_ids)
+    - governance_authorized validated (via extract_and_validate_ops_client)
     - Idempotent (returns false if session doesn't exist)
     
     Body:
@@ -149,26 +149,6 @@ async def revoke_session(req: RevokeSessionRequest, request: Request):
             correlation_id=correlation_id
         )
         return error_resp
-    
-    # Authorization check (only approve_client_ids can revoke sessions)
-    config = request.app.state.config
-    ops_config = config.get('http', {}).get('ops', {})
-    approve_client_ids = ops_config.get('approve_client_ids', [])
-    
-    if calling_client_id not in approve_client_ids:
-        audit_logger.log_with_context(
-            client_id=calling_client_id,
-            action="ops_revoke_session",
-            path="/ops/sessions/revoke",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return JSONResponse(
-            {"status": "denied", "error": "Forbidden",
-             "reason": "Client not authorized to revoke sessions"},
-            status_code=403
-        )
     
     # Revoke session (idempotent)
     svc = request.app.state.access_service
@@ -200,9 +180,6 @@ async def revoke_session(req: RevokeSessionRequest, request: Request):
 async def list_session_requests(request: Request):
     """
     List pending session requests.
-    
-    Requires:
-    - Client must be in visible_client_ids
     
     Returns:
         200: {"status": "success", "count": N, "requests": [...]}
@@ -252,9 +229,6 @@ async def approve_session_request(req: dict, request: Request):
     """
     Approve session request → create active session.
     
-    Requires:
-    - Client must be in approve_client_ids
-    
     Body:
         {"target_client_id": "external_1"}
     
@@ -280,26 +254,6 @@ async def approve_session_request(req: dict, request: Request):
             correlation_id=correlation_id
         )
         return error_resp
-    
-    # Authorization check (only approve_client_ids can approve)
-    config = request.app.state.config
-    ops_config = config.get('http', {}).get('ops', {})
-    approve_client_ids = ops_config.get('approve_client_ids', [])
-    
-    if calling_client_id not in approve_client_ids:
-        audit_logger.log_with_context(
-            client_id=calling_client_id,
-            action="ops_approve_session_request",
-            path="/ops/sessions/requests/approve",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return JSONResponse(
-            {"status": "denied", "error": "Forbidden",
-             "reason": "Client not authorized to approve session requests"},
-            status_code=403
-        )
     
     # Extract target_client_id from body
     if isinstance(req, dict):
@@ -364,9 +318,6 @@ async def deny_session_request(req: dict, request: Request):
     """
     Deny session request → cleanup without creating session.
     
-    Requires:
-    - Client must be in approve_client_ids
-    
     Body:
         {"target_client_id": "external_1"}
     
@@ -391,26 +342,6 @@ async def deny_session_request(req: dict, request: Request):
             correlation_id=correlation_id
         )
         return error_resp
-    
-    # Authorization check (only approve_client_ids can deny)
-    config = request.app.state.config
-    ops_config = config.get('http', {}).get('ops', {})
-    approve_client_ids = ops_config.get('approve_client_ids', [])
-    
-    if calling_client_id not in approve_client_ids:
-        audit_logger.log_with_context(
-            client_id=calling_client_id,
-            action="ops_deny_session_request",
-            path="/ops/sessions/requests/deny",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return JSONResponse(
-            {"status": "denied", "error": "Forbidden",
-             "reason": "Client not authorized to deny session requests"},
-            status_code=403
-        )
     
     # Extract target_client_id from body
     if isinstance(req, dict):

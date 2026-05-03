@@ -119,7 +119,7 @@ async def set_workspace_root(req: SetWorkspaceRequest, request: Request):
     Security:
     - Requires valid client_id (header)
     - IP binding validated
-    - Authorization check (approve_client_ids)
+    - governance_authorized validated (via extract_and_validate_ops_client)
     - Destructive operation (revokes all sessions!)
     
     Body:
@@ -147,26 +147,6 @@ async def set_workspace_root(req: SetWorkspaceRequest, request: Request):
             correlation_id=correlation_id
         )
         return error_resp
-    
-    # Authorization check (only approve_client_ids can change workspace)
-    config = request.app.state.config
-    ops_config = config.get('http', {}).get('ops', {})
-    approve_client_ids = ops_config.get('approve_client_ids', [])
-    
-    if client_id not in approve_client_ids:
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_set_workspace",
-            path="/ops/workspace/set",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
-        return JSONResponse(
-            {"status": "denied", "error": "Forbidden",
-             "reason": "Client not authorized to change workspace root"},
-            status_code=403
-        )
     
     # Apply workspace root change
     svc = request.app.state.access_service

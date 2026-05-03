@@ -428,11 +428,6 @@ http:
       - "external_2"
   ops:
     enabled: true
-    visible_client_ids:
-      - "internal_0"
-      - "external_1"
-    approve_client_ids:
-      - "internal_0"
 
 mcp:
   enabled: false
@@ -682,12 +677,6 @@ http:
       - "external_1"
   ops:
     enabled: true
-    visible_client_ids:
-      - "internal_0"
-      - "internal_2"
-      - "external_1"
-    approve_client_ids:
-      - "internal_0"
 
 mcp:
   enabled: false
@@ -802,8 +791,8 @@ zones:
         
         return app, client, [request_id_1, request_id_2]
     
-    def test_ops_pending_list_returns_filtered_requests(self, app_with_pending):
-        """GET /ops/pending returns only visible requests."""
+    def test_ops_pending_list_returns_request_metadata(self, app_with_pending):
+        """GET /ops/pending returns metadata for all pending requests (no payload)."""
         app, client, request_ids = app_with_pending
         
         response = client.get(
@@ -855,10 +844,6 @@ http:
       - "internal_0"
   ops:
     enabled: true
-    visible_client_ids:
-      - "internal_0"
-    approve_client_ids:
-      - "internal_0"
 mcp:
   enabled: false
 sessions:
@@ -956,35 +941,6 @@ zones:
         data = response.json()
         assert data["status"] == "error"
         assert data["error"] == "NotFound"
-    
-    def test_ops_pending_detail_not_visible_returns_404(self, app_with_pending):
-        """GET /ops/pending/{id} returns 404 if not visible (security - no leak)."""
-        app, client, request_ids = app_with_pending
-        
-        # Create request from external_2 (not in visible_client_ids)
-        # First, we need to add external_2 to IP binding for this test
-        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
-        
-        # Create pending from external_2
-        response_hidden = client.post(
-            "/access_write",
-            headers={"X-Access-Client-Id": "external_2"},
-            json={"path": "hidden.txt", "content": "Hidden content"}
-        )
-        assert response_hidden.status_code == 202
-        hidden_request_id = response_hidden.json()["request_id"]
-        
-        # Try to access as internal_0
-        response = client.get(
-            f"/ops/pending/{hidden_request_id}",
-            headers={"X-Access-Client-Id": "internal_0"}
-        )
-        
-        # MUST return 404 (not 403) to avoid leaking existence
-        assert response.status_code == 404
-        data = response.json()
-        assert data["status"] == "error"
-        assert data["error"] == "NotFound"
 
 
 @pytest.fixture
@@ -1032,10 +988,6 @@ http:
       - "internal_2"
   ops:
     enabled: true
-    visible_client_ids:
-      - "internal_2"
-    approve_client_ids:
-      - "internal_0"
 mcp:
   enabled: false
 sessions:
@@ -1195,38 +1147,6 @@ class TestOpsActionEndpoints:
         assert data["status"] == "error"
         assert data["error"] == "NotFound"
     
-    def test_ops_approve_request_not_visible(self, app_with_pending):
-        """Approve request from external_2 returns 404 (no leak)."""
-        app, client, request_ids = app_with_pending
-        
-        # IP binding mutation: allow external_2 to send requests from
-        # the TestClient IP. (Governance registration of external_2 as
-        # external slot happens in the app_with_pending fixture; BL-046
-        # Slice 1 C-2 removed the clients_config mutation that used to
-        # live here.)
-        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
-        
-        # Create pending from external_2
-        response_hidden = client.post(
-            "/access_write",
-            headers={"X-Access-Client-Id": "external_2"},
-            json={"path": "hidden.txt", "content": "Hidden content"}
-        )
-        assert response_hidden.status_code == 202
-        hidden_request_id = response_hidden.json()["request_id"]
-        
-        # Try to approve as internal_0 (request not visible)
-        response = client.post(
-            f"/ops/pending/{hidden_request_id}/approve",
-            headers={"X-Access-Client-Id": "internal_0"}
-        )
-        
-        # MUST return 404 (not 403) to avoid leaking existence
-        assert response.status_code == 404
-        data = response.json()
-        assert data["status"] == "error"
-        assert data["error"] == "NotFound"
-    
     def test_ops_approve_same_actor_denied(self, app_with_pending):
         """Client cannot approve own request (Actor!=Actor invariant).
         
@@ -1237,7 +1157,7 @@ class TestOpsActionEndpoints:
         """
         app, client, request_ids = app_with_pending
         
-        # Create request from internal_2 (already in visible_client_ids, governance_authorized)
+        # Create request from internal_2 (governance_authorized)
         response_create = client.post(
             "/access_write",
             headers={"X-Access-Client-Id": "internal_2"},
@@ -1337,38 +1257,6 @@ class TestOpsActionEndpoints:
         assert data["status"] == "error"
         assert data["error"] == "NotFound"
     
-    def test_ops_reject_request_not_visible(self, app_with_pending):
-        """Reject request from external_2 returns 404 (no leak)."""
-        app, client, request_ids = app_with_pending
-        
-        # IP binding mutation: allow external_2 to send requests from
-        # the TestClient IP. (Governance registration of external_2 as
-        # external slot happens in the app_with_pending fixture; BL-046
-        # Slice 1 C-2 removed the clients_config mutation that used to
-        # live here.)
-        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
-        
-        # Create pending from external_2
-        response_hidden = client.post(
-            "/access_write",
-            headers={"X-Access-Client-Id": "external_2"},
-            json={"path": "hidden.txt", "content": "Hidden content"}
-        )
-        assert response_hidden.status_code == 202
-        hidden_request_id = response_hidden.json()["request_id"]
-        
-        # Try to reject as internal_0 (request not visible)
-        response = client.post(
-            f"/ops/pending/{hidden_request_id}/reject",
-            headers={"X-Access-Client-Id": "internal_0"}
-        )
-        
-        # MUST return 404 (not 403) to avoid leaking existence
-        assert response.status_code == 404
-        data = response.json()
-        assert data["status"] == "error"
-        assert data["error"] == "NotFound"
-    
     def test_ops_reject_same_actor_denied(self, app_with_pending):
         """Client cannot reject own request (Actor!=Actor invariant).
         
@@ -1378,7 +1266,7 @@ class TestOpsActionEndpoints:
         """
         app, client, request_ids = app_with_pending
         
-        # Create request from internal_2 (already in visible_client_ids, governance_authorized)
+        # Create request from internal_2 (governance_authorized)
         response_create = client.post(
             "/access_write",
             headers={"X-Access-Client-Id": "internal_2"},

@@ -342,8 +342,6 @@ class TestDualPathWriteEndpoints:
                 },
                 "ops": {
                     "enabled": True,
-                    "visible_client_ids": ["internal_2", "internal_3"],
-                    "approve_client_ids": ["internal_2"],
                 },
             },
             "sessions": {"timeout_minutes": 240},
