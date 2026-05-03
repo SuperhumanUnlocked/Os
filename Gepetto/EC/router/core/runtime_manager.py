@@ -14,7 +14,9 @@ Maturity: "2 - Draft"
 Status: "Active"
 Summary: >
   Manages Heavy Slot lifecycle with state machine, concurrency control,
-  health polling, and warmup. Enforces exclusive slot semantics.
+  health polling, and warmup. UI-state-machine layer (Concept v0.8.4 §2.5)
+  enforces single-active per client; backend allows multi-active per device
+  (BL-051 AP-7 7-α).
   AP-4 (WP 3.4): Fire-and-forget status write-back to Registry DB.
   AP-4 (WP 3.4.1): SSH eliminated. All runtime lifecycle operations
   delegated to device-local Agent via HTTP (AD-3.18).

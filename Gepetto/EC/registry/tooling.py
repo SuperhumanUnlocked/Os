@@ -482,8 +482,8 @@ class RegistryTooling:
         """Validate + update fields on an existing instance.
 
         runtime_status is rejected here — use RegistryStore.update_status
-        for status changes (which enforces transition rules + exclusive slot
-        + endpoint invariant). InstanceWriteModel allows runtime_status
+        for status changes (which enforces transition rules + endpoint
+        invariant). InstanceWriteModel allows runtime_status
         for full-row validation in add/import paths, but the tooling
         update path explicitly bars it.
 
@@ -498,7 +498,7 @@ class RegistryTooling:
             raise ValueError(
                 "runtime_status cannot be changed via update_instance; "
                 "use RegistryStore.update_status() which enforces transitions "
-                "and the exclusive slot invariant."
+                "and the endpoint invariant."
             )
         if not fields:
             return self._store.get_instance(runtime_profile_id) is not None

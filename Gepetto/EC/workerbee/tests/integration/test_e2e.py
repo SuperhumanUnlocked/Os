@@ -172,7 +172,7 @@ def _patched_store(instances: list[RuntimeInstance]) -> MagicMock:
     store = MagicMock()
     store.list_instances_for_model.return_value = instances
     # _resolve_llm_endpoint reads via get_running_heavy_instance; running first
-    running = next((i for i in instances if i.runtime_status == "running"), None)
+    running = next((i for i in instances if i.runtime_status == "RUNNING"), None)
     store.get_running_heavy_instance.return_value = running
     return store
 

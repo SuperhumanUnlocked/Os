@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "RegistryStore: SQLite CRUD on unified runtime_instances, exclusive slot, status transitions."
+# Summary: "RegistryStore: SQLite CRUD on unified runtime_instances, status transitions, write isolation."
 # DocID: "c2d3e4f5a6b7890123456789012cdef0"
 # Visibility: "Visible"
 # Calls: []
@@ -25,7 +25,9 @@ carries identity + provider binding + capabilities + KV-cache + worker
 governance + denormalized sedcard + provenance.
 
 Key invariants:
-  - Exclusive Slot: max 1 running Heavy per device (atomically enforced)
+  - Multi-active per device allowed (BL-051 AP-7 7-α): status writes are
+    scoped to the target instance only; no cross-instance side-effects.
+    Single-active is a UI-state-machine concern (Concept v0.8.4 §2.5).
   - Running Heavy MUST have non-empty endpoint
   - Valid status transitions
   - model_id is a denormalized handle (no SQL FK after Phase 5)
@@ -53,7 +55,10 @@ VALID_TRANSITIONS = {
     "ERROR":   {"OFF"},
 }
 
-# Runtimes excluded from exclusive slot constraint
+# Runtimes considered always-on. Pre-AP-7 this set excluded a runtime from
+# the Exclusive-Slot demotion side-effect; that side-effect was removed in
+# AP-7 7-α. The set is retained because the endpoint invariant in
+# update_status() still skips always-on runtimes (Ollama has no endpoint).
 ALWAYS_ON_RUNTIMES = {"ollama"}
 
 # Column lists for dataclass construction. Order matches RuntimeInstance
@@ -239,9 +244,13 @@ class RegistryStore:
     """SQLite-backed registry for runtime profile data.
 
     Enforces:
-      - Exclusive Slot: max 1 running Heavy per device
       - Running Heavy must have non-empty endpoint
-      - Valid status transitions
+      - Valid status transitions (per VALID_TRANSITIONS)
+      - Idempotency on same-status writes
+
+    Does NOT enforce (BL-051 AP-7 7-α — was removed):
+      - Exclusive Slot per device. Multi-active is allowed at the data
+        layer; single-active is a UI concern (Concept v0.8.4 §2.5).
     """
 
     def __init__(self, db_path: str | Path | None = None):
@@ -429,7 +438,7 @@ class RegistryStore:
         return cur.rowcount > 0
 
     # ==================================================================
-    # STATUS + EXCLUSIVE SLOT INVARIANT
+    # STATUS WRITER (target-only; multi-active per device allowed)
     # ==================================================================
 
     def update_status(
@@ -438,8 +447,12 @@ class RegistryStore:
     ) -> bool:
         """Update runtime status with invariant enforcement.
 
-        Exclusive Slot: Setting a Heavy instance to 'RUNNING' on device X
-        atomically demotes any other running Heavy on the same device to 'OFF'.
+        Scope (BL-051 AP-7 7-α): writes ONLY the target instance. No
+        cross-instance side-effects. Multi-active per device is allowed at
+        the data layer; single-active is a UI-state-machine concern
+        (Concept v0.8.4 §2.5). The Exclusive-Slot demotion side-effect
+        that previously demoted other RUNNING Heavies on the same device
+        was removed in 7-α (was AP-7-NOTE pflichtpunkt from AP-2).
 
         Running Heavy must have non-empty endpoint.
 
@@ -452,11 +465,6 @@ class RegistryStore:
         Returns True if the instance existed (and was updated or already in
         the requested state).
         Raises ValueError for invalid status or transition.
-
-        AP-7 NOTE (Concept v0.8.4 §AP-7 mandatory): the Exclusive-Slot
-        side-effect below contradicts the multi-active backend invariant
-        declared in §2.5. AP-2 leaves it untouched (no new consumer); AP-7
-        must remove or relocate it when S2 cuts over to RuntimeLifecycleStore.
         """
         if status not in VALID_STATUSES:
             raise ValueError(
@@ -501,23 +509,9 @@ class RegistryStore:
                         "endpoint is empty. Running Heavy requires a non-empty endpoint."
                     )
 
-            # Exclusive Slot enforcement (AP-7 will reconsider — see docstring).
-            if status == "RUNNING" and runtime not in ALWAYS_ON_RUNTIMES:
-                self._conn.execute(
-                    "UPDATE runtime_instances "
-                    "SET runtime_status = 'OFF', "
-                    "    runtime_status_since = ?, "
-                    "    last_updated = ? "
-                    "WHERE device = ? "
-                    "  AND runtime NOT IN ({}) "
-                    "  AND runtime_status = 'RUNNING' "
-                    "  AND runtime_profile_id != ?".format(
-                        ",".join("?" for _ in ALWAYS_ON_RUNTIMES)
-                    ),
-                    (now, now, device, *ALWAYS_ON_RUNTIMES, runtime_profile_id),
-                )
-
-            # Update the target instance (incl. lifecycle timestamp)
+            # Update the target instance (incl. lifecycle timestamp).
+            # No cross-instance side-effects: BL-051 AP-7 7-α removed the
+            # Exclusive-Slot demotion that previously sat here.
             self._conn.execute(
                 "UPDATE runtime_instances "
                 "SET runtime_status = ?, "
@@ -536,16 +530,26 @@ class RegistryStore:
     def get_running_heavy_instance(
         self, device: str
     ) -> Optional[RuntimeInstance]:
-        """Return the single running Heavy instance on a device, or None.
+        """Return the deterministic first running Heavy on a device, or None.
 
-        Guaranteed at most 1 result by Exclusive Slot invariant.
+        Pre-AP-7: returned the single running Heavy guaranteed by the
+        Exclusive-Slot invariant. AP-7 7-α removed that invariant; the
+        data layer now allows multiple RUNNING Heavies per device. This
+        method orders by `runtime_profile_id` and returns the first match
+        so that interim consumers (M² `_resolve_llm_endpoint`) get a
+        deterministic choice without breaking on multi-active.
+
+        Final per-client routing is a Catch-Up item (BL-051 post-Phase-2).
+        Until then, this method exists as an interim single-heavy lookup.
         """
         placeholders = ",".join("?" for _ in ALWAYS_ON_RUNTIMES)
         cur = self._conn.execute(
             "SELECT * FROM runtime_instances "
             "WHERE device = ? "
             "  AND runtime_status = 'RUNNING' "
-            f"  AND runtime NOT IN ({placeholders})",
+            f"  AND runtime NOT IN ({placeholders}) "
+            "ORDER BY runtime_profile_id "
+            "LIMIT 1",
             (device, *ALWAYS_ON_RUNTIMES),
         )
         row = cur.fetchone()

@@ -510,23 +510,28 @@ class TestStatusWriteBack:
         # Should not raise
         mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
 
-    def test_exclusive_slot_on_running(self, store):
-        """Exclusive Slot enforced: writing 'RUNNING' demotes other Heavies.
+    def test_multi_active_heavies_via_manager(self, store):
+        """BL-051 AP-7 7-α: backend allows multi-active per device.
 
-        AP-7 NOTE: this side-effect contradicts §2.5 multi-active.
-        Test pins current behaviour; AP-7 will remove the demote logic.
+        S2's `_registry_write_status` delegates to RegistryStore.update_status,
+        which post-7-α writes only the target instance. Two Heavy profiles
+        on the same device can both reach RUNNING via the manager surface
+        without one demoting the other.
+
+        Single-active enforcement is a UI-state-machine concern
+        (Concept v0.8.4 §2.5), not a backend or S2-manager concern.
         """
         mgr = self._make_manager(store)
         # Load profile A
         mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
         mgr._registry_write_status("vllm-qwen32b-fp4", "RUNNING")
-        # Load profile B
+        # Load profile B — pre-7-α this would have demoted A.
         mgr._registry_write_status("trt-qwen32b-fp4", "LOADING")
         mgr._registry_write_status("trt-qwen32b-fp4", "RUNNING")
-        # Profile A should be demoted to OFF
+        # Both stay RUNNING.
         inst_a = store.get_instance("vllm-qwen32b-fp4")
         inst_b = store.get_instance("trt-qwen32b-fp4")
-        assert inst_a.runtime_status == "OFF"
+        assert inst_a.runtime_status == "RUNNING"
         assert inst_b.runtime_status == "RUNNING"
 
 

@@ -10,7 +10,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Unit tests for RegistryStore: CRUD, status invariants, exclusive slot."
+# Summary: "Unit tests for RegistryStore: CRUD, status invariants, write isolation."
 # DocID: "d3e4f5a6b7c8901234567890123def01"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
@@ -22,7 +22,7 @@ Unit tests for RegistryStore.
 Categories:
   1. Schema & Init
   2. Instance CRUD (Add / Get / List / Update / Delete)
-  3. Status transitions & Exclusive Slot
+  3. Status transitions & write isolation (multi-active per device)
   4. Endpoint invariant
   5. get_running_heavy_instance
   6. model_id string-identifier behaviour
@@ -533,12 +533,22 @@ class TestInvalidTransitions:
         assert store.update_status("nope", "OFF") is False
 
 
-class TestExclusiveSlot:
-    """AP-7 NOTE: this side-effect contradicts §2.5 multi-active.
-    Tests pin the current behaviour; AP-7 will remove the demote logic.
+class TestStatusWriteIsolation:
+    """Status writes are scoped to the target instance only.
+
+    BL-051 AP-7 7-α removed the Exclusive-Slot demotion side-effect from
+    update_status. These tests pin the new contract: multi-active per
+    device is allowed; a status write on profile A must not touch any
+    column on profile B.
+
+    Single-active is enforced by the UI state-machine (Concept v0.8.4
+    §2.5), not by the data layer.
     """
 
-    def _setup_two_heavies(self, store, ts):
+    def test_multiple_heavy_profiles_can_remain_running_on_same_device(
+        self, store, ts,
+    ):
+        """Two Heavies on the same device can both be RUNNING simultaneously."""
         store.add_instance(_make_instance(
             runtime_profile_id="vllm-a", endpoint="http://127.0.0.1:8001", ts=ts,
         ))
@@ -546,72 +556,41 @@ class TestExclusiveSlot:
             runtime_profile_id="trt-a", runtime="tensorrt",
             endpoint="http://127.0.0.1:8002", ts=ts,
         ))
-
-    def test_second_heavy_demotes_first(self, store, ts):
-        self._setup_two_heavies(store, ts)
         store.update_status("vllm-a", "LOADING")
         store.update_status("vllm-a", "RUNNING")
         store.update_status("trt-a", "LOADING")
         store.update_status("trt-a", "RUNNING")
+        # Both stay RUNNING. Pre-AP-7 7-α vllm-a would have been demoted.
+        assert store.get_instance("vllm-a").runtime_status == "RUNNING"
         assert store.get_instance("trt-a").runtime_status == "RUNNING"
-        assert store.get_instance("vllm-a").runtime_status == "OFF"
 
-    def test_exclusive_slot_same_device_only(self, store, ts):
-        store.add_instance(_make_instance(
-            runtime_profile_id="spark-a", device="spark",
-            endpoint="http://127.0.0.1:8001", ts=ts,
-        ))
-        store.add_instance(_make_instance(
-            runtime_profile_id="proart-a", device="proart",
-            endpoint="http://127.0.0.1:8001", ts=ts,
-        ))
-        store.update_status("spark-a", "LOADING")
-        store.update_status("spark-a", "RUNNING")
-        store.update_status("proart-a", "LOADING")
-        store.update_status("proart-a", "RUNNING")
-        # Both running on different devices — no demotion
-        assert store.get_instance("spark-a").runtime_status == "RUNNING"
-        assert store.get_instance("proart-a").runtime_status == "RUNNING"
-
-    def test_ollama_not_demoted_by_heavy(self, store, ts):
+    def test_update_status_only_touches_target_instance(self, store, ts):
+        """update_status leaves runtime_status_since and last_updated of
+        non-target instances completely untouched, even when target and
+        other instance share the same device + heavy classification.
+        """
         store.add_instance(_make_instance(
             runtime_profile_id="vllm-a", endpoint="http://127.0.0.1:8001", ts=ts,
         ))
-        ollama = _make_instance(
-            runtime_profile_id="ollama-q",
-            model_id="qwen2.5:32b",
-            runtime="ollama",
-            endpoint=None,
-            ts=ts,
-        )
-        store.add_instance(ollama)
-        # Manually set ollama to RUNNING (always-on, skip transition check)
-        store.connection.execute(
-            "UPDATE runtime_instances SET runtime_status='RUNNING' "
-            "WHERE runtime_profile_id='ollama-q'"
-        )
-        store.connection.commit()
-
+        store.add_instance(_make_instance(
+            runtime_profile_id="trt-a", runtime="tensorrt",
+            endpoint="http://127.0.0.1:8002", ts=ts,
+        ))
+        # Bring vllm-a to RUNNING first so it has a populated since/last_updated.
         store.update_status("vllm-a", "LOADING")
         store.update_status("vllm-a", "RUNNING")
-        # Ollama must NOT be demoted
-        assert store.get_instance("ollama-q").runtime_status == "RUNNING"
-        assert store.get_instance("vllm-a").runtime_status == "RUNNING"
+        snap_since = store.get_instance("vllm-a").runtime_status_since
+        snap_last_updated = store.get_instance("vllm-a").last_updated
+        snap_status = store.get_instance("vllm-a").runtime_status
 
-    def test_three_heavies_only_last_running(self, store, ts):
-        for i, rt in enumerate(["vllm", "tensorrt", "sglang"]):
-            store.add_instance(_make_instance(
-                runtime_profile_id=f"{rt}-a",
-                runtime=rt,
-                endpoint=f"http://127.0.0.1:{8001 + i}",
-                ts=ts,
-            ))
-        for rt in ["vllm", "tensorrt", "sglang"]:
-            store.update_status(f"{rt}-a", "LOADING")
-            store.update_status(f"{rt}-a", "RUNNING")
-        assert store.get_instance("vllm-a").runtime_status == "OFF"
-        assert store.get_instance("tensorrt-a").runtime_status == "OFF"
-        assert store.get_instance("sglang-a").runtime_status == "RUNNING"
+        # Now drive trt-a through to RUNNING. vllm-a must not be touched.
+        store.update_status("trt-a", "LOADING")
+        store.update_status("trt-a", "RUNNING")
+
+        after = store.get_instance("vllm-a")
+        assert after.runtime_status == snap_status
+        assert after.runtime_status_since == snap_since
+        assert after.last_updated == snap_last_updated
 
 
 # =====================================================================
@@ -668,23 +647,6 @@ class TestStatusUpdatesTimestamp:
         store.update_status("vllm-qwen32b-fp4", "LOADING")
         got = store.get_instance("vllm-qwen32b-fp4")
         assert got.last_updated != ts
-
-    def test_exclusive_slot_demotion_updates_timestamp(self, store, ts):
-        store.add_instance(_make_instance(
-            runtime_profile_id="a", endpoint="http://127.0.0.1:8001", ts=ts,
-        ))
-        store.add_instance(_make_instance(
-            runtime_profile_id="b", runtime="tensorrt",
-            endpoint="http://127.0.0.1:8002", ts=ts,
-        ))
-        store.update_status("a", "LOADING")
-        store.update_status("a", "RUNNING")
-        old_ts = store.get_instance("a").last_updated
-
-        store.update_status("b", "LOADING")
-        store.update_status("b", "RUNNING")
-        # 'a' was demoted — its timestamp should be updated
-        assert store.get_instance("a").last_updated != old_ts
 
 
 # =====================================================================

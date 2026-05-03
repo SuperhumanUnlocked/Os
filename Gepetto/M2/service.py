@@ -204,9 +204,15 @@ def _get_spark_host() -> str | None:
 
 def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
     """
-    Resolve the LLM endpoint for the currently running Heavy instance.
+    Resolve the LLM endpoint for the currently running Heavy on Spark.
 
-    Uses Exclusive Slot Invariant: at most one running Heavy per device.
+    Interim legacy-single-heavy consumer (BL-051 AP-7 7-α): the
+    Exclusive-Slot data-layer invariant was removed; the registry now
+    allows multiple RUNNING Heavies per device. If multiple are RUNNING
+    on `spark`, `get_running_heavy_instance` returns the deterministic
+    first by `runtime_profile_id`. Final per-client routing is deferred
+    (BL-051 post-Phase-2 Catch-Up).
+
     Returns the endpoint with /v1 suffix (OpenAI-compat), or None.
 
     Host substitution (Phase 2.10 Portability): Registry stores Spark-local

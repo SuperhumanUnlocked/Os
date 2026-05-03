@@ -43,10 +43,12 @@ Cross-DB import isolation enforced by tests/test_import_guard.py:
     Gepetto.MK.**         must not import RuntimeLifecycleStore.
     Gepetto.EC.file_service.** must not import RuntimeLifecycleStore.
 
-AP-7 NOTE (Concept v0.8.4 §AP-7): RegistryStore.update_status() carries
-an Exclusive-Slot side-effect that contradicts §2.5 multi-active. Since
-this class delegates, the side-effect leaks into the new surface. AP-7
-must remove or relocate the side-effect at S2 cutover.
+AP-7 7-α (Concept v0.8.4 §AP-7, 2026-05-03): the Exclusive-Slot
+side-effect in RegistryStore.update_status() was removed. update_status
+now writes only the target instance; this facade therefore preserves
+the §2.5 multi-active backend invariant by construction. AP-7 7-δ
+will complete the cutover by wiring S2's lifecycle writer through
+this class instead of calling RegistryStore.update_status directly.
 """
 from __future__ import annotations
 
