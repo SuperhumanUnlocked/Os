@@ -358,7 +358,7 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 ---
 
-**Last Completed:** **BL-051 AP-2** 2026-05-03 (Branch `feature/bl-051-governance-workspace-runtime`). Migration 007 live applied auf `registry.db`: 7 neue Spalten (UI-Values + Lifecycle-Timestamp), Status-Werteliste canonicalised auf `{OFF, LOADING, RUNNING, ERROR}`. `RuntimeLifecycleStore` als Fassade über `RegistryStore.update_status()` eingeführt (kein zweiter Writer). Concept-Patch §AP-7 vorgezogen committed (Pflichtpunkt: Exclusive-Slot-Side-Effect am S2-Cutover entfernen). 1123 Tests grün. Tag `bl051-pre-AP-3` + File-Backup `Z_Archiv\BL-051_pre_AP-2\` gesetzt.
+**Last Completed:** **BL-051 AP-3** 2026-05-03 (Branch `feature/bl-051-governance-workspace-runtime`, Commit `92758bb`). S1 UI DTO scaffold persisted under `Gepetto/EC/file_service/dtos/ui/`: `GovernanceClientDTO` (mit `is_bound` als `@computed_field`), `WorkspaceRootChangePreviewDTO`, `PendingRequestDTO`, `ActiveSessionDTO`. Pydantic v2, contract-stable. Pending/Sessions-Felder aus heutiger M²-Endpoint-Response abgeleitet (`ConfirmationHub.get_pending_requests`, `SessionData.to_dict`); DTO-Ownership bleibt S1 per Concept §AP-3. 24 neue Tests (`test_dtos_ui.py`) inkl. expliziter `model_dump()`-Assertion für `is_bound` (ChatGPT-Pass-3). 1147 Tests grün. Tag `bl051-pre-AP-4` gesetzt.
 
 **Strategic Sequence (post BL-046 v1, beschlossen 2026-04-29):**
 
@@ -372,11 +372,11 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 Referenz: `BacklogMaster.md` v0.36.0 §2a Strategic Sequence.
 
-**Next:** **BL-051 AP-3** — Sub 2.1: S1 DTO scaffold. `Gepetto/EC/file_service/dtos/ui/governance.py` + `sessions.py` mit `GovernanceClientDTO`, `WorkspaceRootChangePreviewDTO`, `PendingRequestDTO`, `ActiveSessionDTO`. Purely structural — keine Endpoint-Änderungen, kein Konsum.
+**Next:** **BL-051 AP-4** — Sub 2.1: S2 DTO scaffold. `Gepetto/EC/router/dtos/ui/runtime.py` mit `RuntimeProfileDTO`, `ClientRuntimeStatusDTO` (inkl. `ActiveProfileDTO` Sub-DTO), `RuntimeStatusUiDTO`. Plus serverseitige UI-Rendering-Konstanten in `Gepetto/EC/router/ui_param_schema.py` (`UI_PARAM_STEPS`). Purely structural — keine Endpoint-Änderungen, kein Konsum.
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** BL-051 nach AP-2, vor AP-3.
+**Active WP:** BL-051 nach AP-3, vor AP-4.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -394,7 +394,7 @@ Branch: `feature/bl-051-governance-workspace-runtime`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1123 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests` (Stand nach BL-051 AP-2). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert.
+**Test Baseline:** **1147 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests` (Stand nach BL-051 AP-3, +24 DTO-Contract-Tests). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert.
 
 **Known Issues (Status nach BL-046 Merge):**
 - **4.3.A/B/C:** ✅ Path α′ abgeschlossen.
@@ -405,13 +405,13 @@ Branch: `feature/bl-051-governance-workspace-runtime`.
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-051 AP-3 | 2026-05-03 | S1 UI DTO scaffold persisted (`Gepetto/EC/file_service/dtos/ui/`): `GovernanceClientDTO` (computed `is_bound`), `WorkspaceRootChangePreviewDTO`, `PendingRequestDTO`, `ActiveSessionDTO`. Pydantic v2, contract-stable. 24 neue Tests inkl. `model_dump()`-Assertion. 1147 Tests grün. Commit `92758bb`. |
 | BL-051 AP-2 | 2026-05-03 | Migration 007 live (registry.db): 7 UI-Value/Lifecycle-Spalten, Status canonicalised uppercase. `RuntimeLifecycleStore` Fassade. Concept-Patch §AP-7 (Exclusive-Slot Pflichtpunkt) committed. 1123 Tests grün. |
 | BL-051 AP-1 | 2026-05-02 | Migration 003 live, 4 Slots pre-filled, Security-Delta `none`, 550 Tests grün. Commit `0a35ea9`. |
-| Concept v0.8.3 + Resilience-Sequence-Promotion | 2026-05-01 | Concept v0.8.x finalisiert (R10 File-Backup-Disziplin, In-place-Migration). BL-055/054/056 als Sequence #4 promoviert. BacklogMaster v0.37.0. |
 
 ### Blockers
 
-*(none — BL-051 AP-2 done; AP-3 ready)*
+*(none — BL-051 AP-3 done; AP-4 ready)*
 
 ### Backlog
 
