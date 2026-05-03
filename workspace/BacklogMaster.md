@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.38.0  
-**Date:** 2026-05-02  
+**Version:** v0.39.0  
+**Date:** 2026-05-03  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.39.0 changes (2026-05-03):** New catch-up item BL-057 (S1 Ops Endpoint Ownership Realignment) added to Cluster I. Aufgekommen während BL-051 AP-3 (2026-05-03): DTOs für Pending/Sessions liegen sauber in S1 (`Gepetto/EC/file_service/dtos/ui/sessions.py`), aber die Endpoints, die sie servieren werden, liegen physisch in M² (`Gepetto/M2/flow/http_endpoints_ops_pending.py`, `Gepetto/M2/identity/http_endpoints_ops_sessions.py`). ID-Bereich V–Z war gefüllt; numerische ID gewählt, weil der Trigger erst während Implementation entstand (nicht während Concept-Reservierung). Strategic Sequence #3 catch-up list ergänzt um BL-057.
 
 **v0.38.0 changes (2026-05-02):** Sync mit BL-051 Concept v0.8.3 (Repository-Surface-Pragmatismus + ChatGPT-Pass-6 Mini-Fixes + Gemini-Pass-1 Resolutions). BL-051-Detail-Card Concept-Status und Triangle-Resolutions auf v0.8.3 aktualisiert. Strategic Sequence #2 Concept-Versions-Verweis aktualisiert.
 
@@ -163,6 +165,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-05X | Storage Consolidation (Pending JSONL → SQLite) | EC | S1 | REF | CROSS | M | IDEA | 2026-05-01 |
 | BL-05Y | DTO Discipline Hook (Pre-commit static check) | INFRA | — | OPS | CROSS | S | IDEA | 2026-05-01 |
 | BL-05Z | fc_parser Backfill + Consumer Path | EC | — | FEAT | CROSS | M | IDEA | 2026-05-01 |
+| BL-057 | S1 Ops Endpoint Ownership Realignment | EC | S1 | REF | LOCAL | S | IDEA | 2026-05-03 |
 
 ---
 
@@ -174,7 +177,7 @@ The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 20
 |---|------|-----------|
 | 1 | ~~BL-047~~ | DONE 2026-04-30 — promoted to `Gepetto/EC/registry/test_support.py`, 4 import sites updated, 1040 tests green |
 | 2 | BL-051 | Governance, Workspace and Runtime UI Rebuild — XL, absorbs BL-048 (dissolved) + BL-049 (AP-5) + Phase 0 Retire (PolicyEngine, zones.yaml, policy_role). Concept v0.8.3 post-ChatGPT-Pass-6 + Gemini-Pass-1 (2026-05-02); ready for Persist als v1.0. |
-| 3 | Catch-Up post-BL-051 | Five deferred items materialize at BL-051 closure: BL-05V (`GovernanceTooling`-Aufteilung, reserviert in v0.8.2-Patch 2026-05-02), BL-05W (Profile-Binding retire), BL-05X (Storage Consolidation), BL-05Y (DTO Hook), BL-05Z (fc_parser Backfill). Plus BL-053 (Documentation Refresh Sweep) auto-triggered. |
+| 3 | Catch-Up post-BL-051 | Six deferred items materialize at BL-051 closure: BL-05V (`GovernanceTooling`-Aufteilung, reserviert in v0.8.2-Patch 2026-05-02), BL-05W (Profile-Binding retire), BL-05X (Storage Consolidation), BL-05Y (DTO Hook), BL-05Z (fc_parser Backfill), **BL-057 (S1 Ops Endpoint Ownership Realignment, aufgekommen in BL-051 AP-3 2026-05-03)**. Plus BL-053 (Documentation Refresh Sweep) auto-triggered. |
 | 4 | **BL-055 → BL-054 → BL-056 (Database Resilience Sequence)** | Promoted 2026-05-01 von Catch-Up zu eigenständiger Sequence-Position. Begründung: BL-051 hat sichtbar gemacht, dass Schema-Änderungen pro WP einen Tag kosten und SQL-DBs als Single-Source-of-Truth ein Systemrisiko darstellen. Reihenfolge: **BL-055** (Reconstructability — Git-Tracked-Seed als Restore-Quelle) zuerst, weil sie BL-054 und BL-056 sicherer macht. **BL-054** (Resilience SPIKE) zweitens, gestützt auf BL-055-Seeds als Restore-Pfad. **BL-056** (Schema Change Generator) drittens, abhängig von BL-051-gelernten Patterns plus BL-055-Reconstructability als Sicherheitsnetz. |
 | 5 | **BL-050 + BL-052 coupled** | Generator built and used in the same breath on the Profile-Refresh use case (Phase 4.1.1). Generator avoids being built on hypotheses; 4.1.1 avoids being executed without tooling |
 
@@ -664,6 +667,35 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
 - **Why IDEA:** Decision (a) vs. (b) requires Operator input. Coupled with BL-050 (Profile Generator) — if (a), the Generator must populate `fc_parser` per runtime/family.
 - **Dependencies:** BL-051 fully merged. Possibly coordinates with BL-050 + BL-052.
 - **Strategic Sequence Position:** Outside the binding sequence.
+
+---
+
+### BL-057 — S1 Ops Endpoint Ownership Realignment
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-03
+
+- **Trigger:** Aufgekommen in BL-051 AP-3 (2026-05-03). Die in AP-3 erstellten DTOs `PendingRequestDTO` und `ActiveSessionDTO` liegen sauber im S1-DTO-Paket (`Gepetto/EC/file_service/dtos/ui/sessions.py`), aber die Endpoints, die sie servieren werden (`/ops/pending/*`, `/ops/sessions/*`), liegen physisch in M² (`Gepetto/M2/flow/http_endpoints_ops_pending.py`, `Gepetto/M2/identity/http_endpoints_ops_sessions.py`) und werden über `Gepetto/EC/file_service/adapters/http_adapter.py` als FastAPI-Router eingebunden. Wire-Pfad sagt S1, Code lebt M². Logische Boundary und physische Code-Verortung divergieren.
+- **Background:** Die M²-Endpoints importieren bereits aus `Gepetto/EC/file_service/adapters/http_common.py` (Cross-Domain-Import in beide Richtungen) und verwenden sowohl `request.app.state.access_service` (S1-owned) als auch `confirmation_hub` / `session_manager` (M²-owned). Die historische Verortung in M² stammt aus der Zeit, als Pending-Requests und Sessions als M²-Governance-Anliegen verstanden wurden; mit der BL-051-Klarstellung (DTOs in S1, UI-Boundary EC-eigen) ist diese Trennung nicht mehr semantisch konsistent.
+- **Question:** Sollen die `/ops/pending/*` und `/ops/sessions/*` Endpoint-Module physisch nach `Gepetto/EC/file_service/adapters/` verschoben werden, während die Backing-Services (`ConfirmationHub`, `SessionManager`) in M² verbleiben?
+- **Two outcomes possible:**
+  - **(a) Verschieben:** Endpoint-Module wandern nach `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py` und `Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py`. Cross-Domain-Imports werden sauber als Repository-Interface-Reads strukturiert (Endpoint hält Referenz auf MK-Service, ruft definierte Read/Action-Methoden, kein direkter Hub-Zugriff). Tests werden mit verschoben oder neu strukturiert. Wire-API ändert sich nicht.
+  - **(b) Status quo:** Verortung bleibt in M², dokumentiert als bewusste Inkonsistenz. Begründung wäre: Refactor-Aufwand überwiegt den Nutzen, weil Wire-API und Tests bereits sauber sind.
+- **Operator preference (preliminary):** lean toward (a). Reduziert kognitive Last beim Code-Einstieg — „Ops-Endpoint X gehört zu S1“ führt zu `Gepetto/EC/file_service/adapters/`, nicht zu Router-Mounting-Detektivarbeit in `http_adapter.py`. Konsistenz mit der durch BL-051 etablierten DTO-Verortung.
+- **Affected Files (preliminary, falls Aktivierung):**
+  - MOVE: `Gepetto/M2/flow/http_endpoints_ops_pending.py` → `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py`
+  - MOVE: `Gepetto/M2/identity/http_endpoints_ops_sessions.py` → `Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py`
+  - EDIT: `Gepetto/EC/file_service/adapters/http_adapter.py` (Import-Pfade angepasst, Router-Mounting bleibt strukturell gleich)
+  - EDIT: M²-Service-Wiring (`ConfirmationHub`, `SessionManager` werden weiterhin in `request.app.state.access_service` referenziert; saubere Repository-Interface-Definition prüfen)
+  - EDIT: Tests — Test-Datei-Verortung und Test-Imports anpassen (Referenz: `Gepetto/EC/file_service/tests/test_ops_authz.py` als Muster)
+- **Estimated effort:** S. Reine Code-Verschiebung mit Import-Anpassung. Verhalten ändert sich nicht; Test-Erfolgskriterium ist binar (vorher/nachher grün).
+- **Why this is its own BL:** Berechtigterweise zerfallend in 3–4 APs (Sessions verschieben, Pending verschieben, Tests konsolidieren, Smoke). Nicht in einen In-Flight-AP zu pressen. Triangle-Review-relevant, weil es Cross-Domain-Boundary-Diskussion berührt (S1 als Endpoint-Owner für M²-backed Services).
+- **Not in scope:**
+  - Verschieben von `ConfirmationHub` oder `SessionManager` selbst. Diese bleiben korrekt M²-owned.
+  - Änderungen an der Wire-API (`/ops/pending/*`, `/ops/sessions/*` Pfade bleiben).
+  - Authz-Logik in den Endpoints — das ist BL-051 AP-5 Scope.
+  - DTO-Konsumierung in den Endpoints — das ist BL-051 AP-6 Scope.
+- **Dependencies:** **BL-051 fully merged** (Pflicht). Andernfalls Konflikte mit AP-5 (Authz-Cleanup in genau diesen Dateien) und AP-6 (DTO-Konsum). Vorzeitige Ausführung würde BL-051-APs neu aufschieben.
+- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), zusammen mit BL-05V/W/X/Y/Z. Aktiviert auf BL-051 closure.
 
 ---
 
