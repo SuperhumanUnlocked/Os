@@ -501,6 +501,8 @@ curl -X POST http://127.0.0.1:8100/ops/clients/external_1/workspace_root/preview
 
 **Decision points implemented:** Q8 (S2 Single-Writer via Repository-Methode — jetzt auf EC Registry, nicht MK), Phase-4.3 D/E/F absorption, Gemini-Detail (Stale-State-Cleanup beim Start), Querschnittsregeln Idempotenz + Correlation-ID, Operator-Korrektur 2026-05-01 (Lifecycle je-Profile).
 
+**Pflichtpunkt aus AP-2 (v0.8.4-Patch, 2026-05-03 — Exclusive-Slot-Side-Effect):** `RegistryStore.update_status()` enthält heute eine Exclusive-Slot-Side-Effect-Logik: setzt andere Profile desselben Devices auf `OFF`, sobald ein Profile auf `RUNNING` geht. Das widerspricht §2.5 Single-Active-Invariante (Backend kennt **kein** Enforcement). In AP-2 wurde `RuntimeLifecycleStore` als Fassade über `update_status()` gebaut — der Side-Effect ist dadurch transparent in der neuen Surface mitlaufend. **AP-7 muss diesen Side-Effect aktiv prüfen und entfernen**, sobald S2 produktiv auf `RuntimeLifecycleStore.update_runtime_lifecycle()` umgestellt ist; sonst sagt das Concept Multi-Active und der Code prügelt heimlich auf single-active. Konkret: Beim S2-Cutover entweder `update_status()` privatisieren und die Exclusive-Slot-Logik entfernen, oder `RuntimeLifecycleStore` schreibt direkt SQL ohne Umweg über `update_status()`. Test-Pflicht: paralleles `RUNNING` zweier Profile desselben Clients darf den anderen nicht auf `OFF` demoten.
+
 **What changes:**
 
 - Edit `Gepetto/EC/router/service.py` (oder relevante Endpoint-Module):
