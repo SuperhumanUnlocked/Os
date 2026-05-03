@@ -695,7 +695,7 @@ Test-Path D:\Lab\Gepetto\M2\policy                       # expect: False
 - Edit `Gepetto/MK/governance/models.py`: `policy_role` aus `Client`-Dataclass entfernen. `active_profile_id` bleibt unverändert.
 - Edit `Gepetto/MK/governance/store.py`: `policy_role` aus SELECT/Mapping. `active_profile_id` bleibt unverändert.
 - Edit `Gepetto/MK/governance/seeds/001_all_slots.sql`: `policy_role`-Werte aus INSERT
-- Edit `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py`: `policy_role` aus DTO/Response
+- Edit `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py`: `policy_role` aus DTO/Response. **Plus:** lokale `ClientResponseDTO`-Klasse (BL-046-Vintage, seit AP-6 nicht mehr Response-Shape von `GET /ops/clients` — durch `GovernanceClientDTO` abgelöst) komplett löschen. Verifizierter unreferenzierter Stand seit AP-6: nur Definition + Docstring-Mention in derselben Datei. Vor Delete: grep-Sweep `Select-String -Path D:\Lab\Gepetto\**\*.py -Pattern "ClientResponseDTO"` als Sicherheits-Check; bei Treffer ausserhalb dieser Datei stoppt AP-11c.
 - Edit `Gepetto/EC/file_service/tests/conftest.py`, `test_client_settings.py`: Fixture-Anpassungen
 
 **Cleanup mit erledigt:** Tote Spalten weg, orphane Ollama-Rows weg.
@@ -823,7 +823,7 @@ Files, die in mehreren APs berührt werden — für Implementer-Navigation.
 | `Gepetto/EC/registry/store.py` | AP-2 (`update_runtime_ui_values`, repository-surface) |
 | `Gepetto/EC/registry/runtime_lifecycle_store.py` (NEU) | AP-2 (Setup `RuntimeLifecycleStore`) |
 | `Gepetto/EC/file_service/access_service.py` | AP-6 (Step 0 per-client + new methods), AP-11a (Step 3 PolicyEngine + global apply removal) |
-| `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` | AP-3 (DTO scaffold), AP-6 (DTO + new endpoints), AP-11c (`policy_role` removal) |
+| `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` | AP-3 (DTO scaffold), AP-6 (DTO + new endpoints), AP-11c (`policy_role` removal + delete legacy `ClientResponseDTO`) |
 | `Gepetto/EC/file_service/adapters/http_common.py` | AP-5 (remove `check_ops_visibility`) |
 | `Gepetto/EC/file_service/adapters/http_adapter.py` | AP-11a (PolicyEngine import removal) |
 | `Gepetto/EC/file_service/config/service.yaml.{example,template}` | AP-5 (`http.ops.*` removal), AP-11d (`workspace.root` removal) |

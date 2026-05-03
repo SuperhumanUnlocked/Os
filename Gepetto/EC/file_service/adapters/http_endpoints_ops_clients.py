@@ -62,7 +62,7 @@ router = APIRouter(prefix="/ops/clients")
 # ============================================
 
 class ClientResponseDTO(BaseModel):
-    """LEGACY (BL-051 AP-6, B2): retired after UI migration / AP-11c.
+    """LEGACY (BL-051 AP-6, B2): retired in AP-11c.
 
     Curated projection of MKStore.Client for the Ops UI — BL-046 vintage.
     Field set is deliberately scoped to identity + authorization +
@@ -73,9 +73,12 @@ class ClientResponseDTO(BaseModel):
 
     BL-051 AP-6 supersedes this with :class:`GovernanceClientDTO`
     (7 fields incl. computed ``is_bound``). The class is retained
-    here because some legacy code paths may still import it; cleanup
-    happens in AP-10 (UI migration) or AP-11c (``policy_role`` retirement).
-    The ``GET /ops/clients`` endpoint no longer returns this shape.
+    here through AP-7..AP-11b because the conservative classification
+    (ChatGPT-Pass on AP-6 close) preferred to defer the delete to a
+    cleanup AP rather than risk hidden import breakage during the
+    backend rebuild. AP-11c removes ``policy_role`` from the schema;
+    this DTO carries ``policy_role`` and is deleted in the same AP
+    after a grep-sweep confirms no residual consumer.
     """
     client_id: str
     display_name: Optional[str]
