@@ -89,6 +89,7 @@ def create_test_service():
     #   admin       → internal_0 (admin, both auto; seed-default identity)
     governance_db = make_test_governance_db(
         workspace.parent,
+        default_workspace_root=workspace,
         activate=[
             SlotActivation(
                 slot="internal_2",
@@ -290,18 +291,14 @@ def test_component_roots_updated_after_workspace_change():
     assert os.environ.get('GEPETTO_WORKSPACE_ROOT') == str(new_root_resolved), \
         "GEPETTO_WORKSPACE_ROOT ENV not updated after root change"
 
-    # 3. Behavioral: check_access() on OLD path must be DENIED
-    # (Uses absolute path → boundary check catches it)
-    decision_old = service.check_access("internal_2", "read_preview", str(old_file))
-    assert decision_old.status == "denied", \
-        f"Old path still accessible after root change: {decision_old.reason}"
-    assert "workspace_boundary" in decision_old.reason
-
-    # 4. Behavioral: check_access() on NEW path must be ALLOWED
-    # (local_remote client, read → no session required, policy allows)
-    decision_new = service.check_access("internal_2", "read_preview", str(new_file))
-    assert decision_new.status == "allow", \
-        f"New path not accessible after root change: {decision_new.reason}"
+    # NOTE (BL-051 AP-6, β-light trim): the legacy behavioural blocks
+    # ("old path denied / new path allowed via check_access") were
+    # removed. AP-6 routes check_access through ``client.workspace_root``
+    # (per-client DB column), not through ``self.workspace_root``
+    # (global). The global ``apply_workspace_root_change`` no longer
+    # influences check_access decisions — it is on the AP-11d retirement
+    # path. The sub-component-root assertions above remain valid and
+    # continue to guard the original Bug 2.10b.1 fix.
 
 
 # =============================================================================

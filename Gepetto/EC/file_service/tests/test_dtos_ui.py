@@ -183,6 +183,9 @@ class TestWorkspaceRootChangePreviewDTO:
         "proposed_root",
         "would_invalidate_active_session",
         "affected_session_ids",
+        "would_invalidate_session_request",
+        "would_invalidate_pending_writes",
+        "affected_pending_request_ids",
     }
 
     def test_fields_match_contract(self):
@@ -192,11 +195,14 @@ class TestWorkspaceRootChangePreviewDTO:
         hints = get_type_hints(WorkspaceRootChangePreviewDTO)
         assert hints["proposed_root"] is str
         assert hints["would_invalidate_active_session"] is bool
+        assert hints["would_invalidate_session_request"] is bool
+        assert hints["would_invalidate_pending_writes"] is bool
         # current_root is Optional[str]
         assert type(None) in hints["current_root"].__args__
-        # affected_session_ids is List[str]
-        origin = getattr(hints["affected_session_ids"], "__origin__", None)
-        assert origin is list
+        # affected_session_ids and affected_pending_request_ids are List[str]
+        for list_field in ("affected_session_ids", "affected_pending_request_ids"):
+            origin = getattr(hints[list_field], "__origin__", None)
+            assert origin is list, f"{list_field} must be List[str]"
 
     def test_construction_no_change(self):
         """Identity preview: current == proposed, nothing affected."""
@@ -205,9 +211,15 @@ class TestWorkspaceRootChangePreviewDTO:
             proposed_root="D:\\Lab",
             would_invalidate_active_session=False,
             affected_session_ids=[],
+            would_invalidate_session_request=False,
+            would_invalidate_pending_writes=False,
+            affected_pending_request_ids=[],
         )
         assert dto.would_invalidate_active_session is False
         assert dto.affected_session_ids == []
+        assert dto.would_invalidate_session_request is False
+        assert dto.would_invalidate_pending_writes is False
+        assert dto.affected_pending_request_ids == []
 
     def test_construction_with_invalidation(self):
         dto = WorkspaceRootChangePreviewDTO(
@@ -215,9 +227,37 @@ class TestWorkspaceRootChangePreviewDTO:
             proposed_root="D:\\Projects\\Gepetto",
             would_invalidate_active_session=True,
             affected_session_ids=["sess_a", "sess_b"],
+            would_invalidate_session_request=True,
+            would_invalidate_pending_writes=True,
+            affected_pending_request_ids=["req_x", "req_y", "req_z"],
         )
         assert dto.would_invalidate_active_session is True
         assert dto.affected_session_ids == ["sess_a", "sess_b"]
+        assert dto.would_invalidate_session_request is True
+        assert dto.would_invalidate_pending_writes is True
+        assert dto.affected_pending_request_ids == ["req_x", "req_y", "req_z"]
+
+    def test_pending_writes_flag_independent_of_pending_list(self):
+        """Flag and list are independent inputs — caller sets both.
+
+        Per AP-6 design (Mirko + ChatGPT-Pass): the boolean is not a
+        computed field. The DTO trusts the caller to set both fields
+        consistently. Apply-side enforces consistency; this test pins
+        that the DTO itself does not silently derive one from the other.
+        """
+        # Inconsistent state is structurally accepted (caller's job to keep coherent).
+        dto = WorkspaceRootChangePreviewDTO(
+            current_root="D:\\Lab",
+            proposed_root="D:\\Other",
+            would_invalidate_active_session=False,
+            affected_session_ids=[],
+            would_invalidate_session_request=False,
+            would_invalidate_pending_writes=True,
+            affected_pending_request_ids=[],  # empty list, but flag True
+        )
+        # DTO accepts this without complaint — design choice.
+        assert dto.would_invalidate_pending_writes is True
+        assert dto.affected_pending_request_ids == []
 
     def test_examples_validate_against_schema(self):
         examples = _examples(WorkspaceRootChangePreviewDTO)

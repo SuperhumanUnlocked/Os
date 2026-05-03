@@ -92,6 +92,7 @@ class TestHTTPAdapter:
         # (internal_2 / internal_0). Comments preserved for traceability.
         self.governance_db = make_test_governance_db(
             self.workspace,
+            default_workspace_root=self.workspace,
             activate=[
                 SlotActivation(
                     slot="internal_2",
@@ -479,6 +480,7 @@ zones:
         #                    but keeps the fixture reusable.
         governance_db = make_test_governance_db(
             tmp_path,
+            default_workspace_root=tmp_path,
             activate=[
                 SlotActivation(
                     slot="internal_0",
@@ -605,6 +607,7 @@ zones:
         # is activated so AccessService can start cleanly.
         governance_db = make_test_governance_db(
             tmp_path,
+            default_workspace_root=tmp_path,
             activate=[
                 SlotActivation(
                     slot="internal_0",
@@ -725,6 +728,7 @@ zones:
         #   external_2 (external)       -- hidden client for visibility tests
         governance_db = make_test_governance_db(
             tmp_path,
+            default_workspace_root=tmp_path,
             activate=[
                 SlotActivation(
                     slot="internal_0",
@@ -877,6 +881,7 @@ zones:
         # (→ internal_0) is the admin slot issuing the ops call.
         governance_db = make_test_governance_db(
             tmp_path,
+            default_workspace_root=tmp_path,
             activate=[
                 SlotActivation(
                     slot="internal_0",
@@ -1031,6 +1036,7 @@ zones:
     #   external_2 (external) -- hidden client for visibility tests
     governance_db = make_test_governance_db(
         tmp_path,
+        default_workspace_root=workspace,
         activate=[
             SlotActivation(
                 slot="internal_0",

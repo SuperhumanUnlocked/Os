@@ -89,6 +89,7 @@ def temp_config(temp_workspace):
     #   admin       → internal_0 (admin, both auto; seed-default identity)
     governance_db = make_test_governance_db(
         temp_workspace.parent,
+        default_workspace_root=temp_workspace,
         activate=[
             SlotActivation(
                 slot="internal_2",
@@ -237,6 +238,7 @@ def test_windows_drive_boundary():
         # DB lives on D: alongside the workspace.
         governance_db = make_test_governance_db(
             workspace.parent,
+            default_workspace_root=workspace,
             activate=[
                 SlotActivation(
                     slot="internal_0",
@@ -293,15 +295,29 @@ def test_check_access_enforces_boundary_before_policy(service):
     decision = service.check_access("internal_0", "read", "../../etc/passwd")
     assert decision.status == "denied"
     assert "workspace_boundary_violation" in decision.reason
-    assert "outside workspace" in decision.reason
+    # BL-051 AP-6: per-client helper emits "path outside client workspace root".
+    # The legacy global helper still emits "outside workspace" but is no longer
+    # on the check_access path (see test_workspace_boundary_relative_traversal).
+    assert "outside client workspace root" in decision.reason
 
 
-def test_check_access_boundary_deny_does_not_lookup_client(service):
-    """Boundary violations return 'unknown' client_type (no lookup performed)"""
+def test_check_access_boundary_deny_resolves_client_type(service):
+    """BL-051 AP-6: client lookup happens BEFORE per-client boundary check.
+
+    The legacy behaviour (boundary-first) returned ``client_type='unknown'``
+    on a boundary violation because the client was not yet resolved. AP-6
+    inverts the order: per-client boundary requires client.workspace_root,
+    so identity is resolved in Step 0a, then containment is checked in
+    Step 0b. Accordingly, a denied decision now carries the real
+    client_type (here ``'internal'`` for ``internal_2``).
+
+    Renamed from test_check_access_boundary_deny_does_not_lookup_client to
+    reflect the AP-6 behaviour pinned by this assertion.
+    """
     decision = service.check_access("internal_2", "read", "../../etc/passwd")
     
     assert decision.status == "denied"
-    assert decision.client_type == "unknown"  # No client lookup performed
+    assert decision.client_type == "internal"  # Step 0a resolved identity before Step 0b boundary check
     assert "workspace_boundary_violation" in decision.reason
 
 

@@ -103,6 +103,7 @@ def temp_workspace(tmp_path):
     # 'claude_desktop' / 'spark_llm' / etc.
     governance_db = make_test_governance_db(
         tmp_path,
+        default_workspace_root=workspace,
         activate=[
             SlotActivation(
                 slot="external_1",

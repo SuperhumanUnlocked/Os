@@ -42,13 +42,13 @@ clients.yaml + access.db.client_settings are not consulted.
 
 from typing import List, Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from Gepetto.EC.file_service.adapters.http_common import extract_and_validate_ops_client
+from Gepetto.EC.file_service.dtos.ui.governance import GovernanceClientDTO
 from Gepetto.MK.governance.tooling import GovernanceTooling
-
 
 # ============================================
 # Router Setup
@@ -62,13 +62,20 @@ router = APIRouter(prefix="/ops/clients")
 # ============================================
 
 class ClientResponseDTO(BaseModel):
-    """Curated projection of MKStore.Client for the Ops UI.
+    """LEGACY (BL-051 AP-6, B2): retired after UI migration / AP-11c.
 
+    Curated projection of MKStore.Client for the Ops UI — BL-046 vintage.
     Field set is deliberately scoped to identity + authorization +
     approvals + free-text description. Runtime fields
     (active_profile_id, max_lines, max_bytes, allow_full_file) are
     excluded — they belong to the BL-032 device/profile/runtime
     domain, not to client governance.
+
+    BL-051 AP-6 supersedes this with :class:`GovernanceClientDTO`
+    (7 fields incl. computed ``is_bound``). The class is retained
+    here because some legacy code paths may still import it; cleanup
+    happens in AP-10 (UI migration) or AP-11c (``policy_role`` retirement).
+    The ``GET /ops/clients`` endpoint no longer returns this shape.
     """
     client_id: str
     display_name: Optional[str]
@@ -94,25 +101,36 @@ class UpdateClientSettingsRequest(BaseModel):
     write_auto_approve: Optional[bool] = None
 
 
+class UpdateWorkspaceRootRequest(BaseModel):
+    """Request body for PUT /ops/clients/{slot_id}/workspace_root (BL-051 AP-6).
+
+    The single mandatory field carries the new per-client filesystem
+    root. Empty / whitespace-only values are rejected at the endpoint
+    layer (400) before reaching ``GovernanceTooling.set_workspace_root``.
+    """
+    workspace_root: str
+
+
 # ============================================
 # Helpers
 # ============================================
 
-def _client_to_dto(client) -> ClientResponseDTO:
-    """Project an MKStore.Client dataclass to the curated DTO."""
-    return ClientResponseDTO(
+def _client_to_dto(client) -> GovernanceClientDTO:
+    """Project an MKStore.Client dataclass to the BL-051 AP-6 UI DTO.
+
+    Returns the curated :class:`GovernanceClientDTO` shape: identity +
+    trust + boundary + computed ``is_bound``. Runtime/profile and the
+    legacy ``policy_role`` / ``*_authorized`` fields are intentionally
+    omitted — those belong to other domains and do not pass through this
+    governance surface.
+    """
+    return GovernanceClientDTO(
         client_id=client.client_id,
         display_name=client.display_name,
         client_type=client.client_type,
-        policy_role=client.policy_role,
-        visible_in_ui=client.visible_in_ui,
-        description=client.description,
         read_auto_approve=client.read_auto_approve,
         write_auto_approve=client.write_auto_approve,
-        ollama_authorized=client.ollama_authorized,
-        worker_authorized=client.worker_authorized,
-        governance_authorized=client.governance_authorized,
-        registry_authorized=client.registry_authorized,
+        workspace_root=client.workspace_root,
     )
 
 
@@ -293,4 +311,265 @@ async def update_client_settings(
             "read_auto_approve": req.read_auto_approve,
             "write_auto_approve": req.write_auto_approve,
         }
+    })
+
+
+@router.put("/{slot_id}/workspace_root")
+async def update_workspace_root(
+    slot_id: str,
+    req: UpdateWorkspaceRootRequest,
+    request: Request,
+    x_correlation_id: Optional[str] = Header(default=None),
+):
+    """Update per-client workspace_root (BL-051 AP-6).
+
+    Idempotent: when the proposed value already matches
+    ``client.workspace_root``, no sessions or pending requests are
+    invalidated (Concept §2.4 querschnitt #1, no-side-effect rule).
+
+    Side-effects on a real change are scoped to ``slot_id`` only —
+    other clients' sessions and pending requests are untouched
+    (Concept §2.5).
+
+    The optional ``X-Correlation-Id`` header is propagated to the audit
+    event for cross-system traceability (Concept §2.4 querschnitt #2).
+
+    Returns:
+        200: {"status": "success", "slot_id": ..., "result": {...}}
+        400: Missing/empty workspace_root OR caller header missing
+        403: IP binding fails OR caller is unknown / unoccupied /
+             not governance_authorized
+        404: slot_id is not a valid governance slot
+        409: slot_id is a valid slot but is unoccupied
+             (display_name IS NULL)
+    """
+    audit_logger = request.app.state.access_service.audit_logger
+    client_ip = request.state.client_ip
+    correlation_id = request.state.request_id
+
+    # Extract & validate caller (Layer 1+2+3).
+    client_id, error_resp = extract_and_validate_ops_client(request)
+    if error_resp:
+        audit_logger.log_with_context(
+            client_id=client_id or "unknown",
+            action="ops_update_workspace_root",
+            path=f"/ops/clients/{slot_id}/workspace_root",
+            result="denied",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+        )
+        return error_resp
+
+    svc = request.app.state.access_service
+
+    # Existence + occupancy precondition.
+    target = svc.mk_store.get_client(slot_id)
+    if target is None:
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_update_workspace_root",
+            path=f"/ops/clients/{slot_id}/workspace_root",
+            result="not_found",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+        )
+        return JSONResponse(
+            status_code=404,
+            content={
+                "status": "error",
+                "error": f"Slot '{slot_id}' is not a valid governance slot",
+            },
+        )
+    if target.display_name is None:
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_update_workspace_root",
+            path=f"/ops/clients/{slot_id}/workspace_root",
+            result="unoccupied_slot",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+        )
+        return JSONResponse(
+            status_code=409,
+            content={
+                "status": "error",
+                "error": f"Slot '{slot_id}' is unoccupied (no display_name)",
+            },
+        )
+
+    # Reject empty / whitespace-only workspace_root with a clear 400.
+    # GovernanceTooling.set_workspace_root would also raise ValueError,
+    # but doing it here keeps the contract explicit and matches the
+    # peer endpoint's all-None handling pattern.
+    if not req.workspace_root or not req.workspace_root.strip():
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_update_workspace_root",
+            path=f"/ops/clients/{slot_id}/workspace_root",
+            result="invalid_payload",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+        )
+        return JSONResponse(
+            status_code=400,
+            content={
+                "status": "error",
+                "error": "workspace_root must be a non-empty, non-whitespace string",
+            },
+        )
+
+    # Apply via the AccessService method, which orchestrates set_workspace_root
+    # plus per-client session/pending invalidation and audit logging.
+    result = svc.apply_workspace_root_change_for_client(
+        slot_id,
+        req.workspace_root,
+        actor=client_id,
+        correlation_id=x_correlation_id,
+    )
+
+    audit_logger.log_with_context(
+        client_id=client_id,
+        action="ops_update_workspace_root",
+        path=f"/ops/clients/{slot_id}/workspace_root",
+        result="success",
+        client_ip=client_ip,
+        correlation_id=correlation_id,
+        target_slot_id=slot_id,
+        x_correlation_id=x_correlation_id,
+        change_status=result["status"],
+    )
+
+    return JSONResponse({
+        "status": "success",
+        "slot_id": slot_id,
+        "result": result,
+    })
+
+
+@router.post("/{slot_id}/workspace_root/preview")
+async def preview_workspace_root(
+    slot_id: str,
+    req: UpdateWorkspaceRootRequest,
+    request: Request,
+):
+    """Preview side-effects of a per-client workspace_root change (BL-051 AP-6).
+
+    Read-only. Returns a :class:`WorkspaceRootChangePreviewDTO` describing
+    exactly what the corresponding ``PUT /ops/clients/{slot_id}/workspace_root``
+    would invalidate, across the three orthogonal pending-state stores
+    (Concept §2.5, AP-6 extension):
+
+      1. Active session in ``SessionStore`` (PK ``client_id``).
+      2. Pending read-session-approval request in
+         ``SQLiteSessionRequestStore`` (PK ``client_id``).
+      3. Pending write-confirmation requests in ``ConfirmationHub`` (0..N).
+
+    Preview is **advisory** — the apply call recomputes affected sessions
+    and pending requests at commit time. No snapshot token is exchanged
+    between preview and apply.
+
+    Identity preview (``proposed_root == current``) returns empty lists
+    and all ``would_invalidate_*`` flags ``False``.
+
+    Returns:
+        200: {"status": "success", "slot_id": ..., "preview": {...}}
+        400: Missing/empty workspace_root OR caller header missing
+        403: IP binding fails OR caller is unknown / unoccupied /
+             not governance_authorized
+        404: slot_id is not a valid governance slot
+        409: slot_id is a valid slot but is unoccupied
+             (display_name IS NULL)
+    """
+    audit_logger = request.app.state.access_service.audit_logger
+    client_ip = request.state.client_ip
+    correlation_id = request.state.request_id
+
+    # Extract & validate caller (Layer 1+2+3).
+    client_id, error_resp = extract_and_validate_ops_client(request)
+    if error_resp:
+        audit_logger.log_with_context(
+            client_id=client_id or "unknown",
+            action="ops_preview_workspace_root",
+            path=f"/ops/clients/{slot_id}/workspace_root/preview",
+            result="denied",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+        )
+        return error_resp
+
+    svc = request.app.state.access_service
+
+    # Existence + occupancy precondition (mirrors PUT endpoint).
+    target = svc.mk_store.get_client(slot_id)
+    if target is None:
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_preview_workspace_root",
+            path=f"/ops/clients/{slot_id}/workspace_root/preview",
+            result="not_found",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+        )
+        return JSONResponse(
+            status_code=404,
+            content={
+                "status": "error",
+                "error": f"Slot '{slot_id}' is not a valid governance slot",
+            },
+        )
+    if target.display_name is None:
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_preview_workspace_root",
+            path=f"/ops/clients/{slot_id}/workspace_root/preview",
+            result="unoccupied_slot",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+        )
+        return JSONResponse(
+            status_code=409,
+            content={
+                "status": "error",
+                "error": f"Slot '{slot_id}' is unoccupied (no display_name)",
+            },
+        )
+
+    # Reject empty / whitespace-only payload (consistent with PUT).
+    if not req.workspace_root or not req.workspace_root.strip():
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_preview_workspace_root",
+            path=f"/ops/clients/{slot_id}/workspace_root/preview",
+            result="invalid_payload",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+        )
+        return JSONResponse(
+            status_code=400,
+            content={
+                "status": "error",
+                "error": "workspace_root must be a non-empty, non-whitespace string",
+            },
+        )
+
+    # Compute the preview via the AccessService read-only method.
+    preview_dto = svc.preview_workspace_root_change_for_client(
+        slot_id,
+        req.workspace_root,
+    )
+
+    audit_logger.log_with_context(
+        client_id=client_id,
+        action="ops_preview_workspace_root",
+        path=f"/ops/clients/{slot_id}/workspace_root/preview",
+        result="success",
+        client_ip=client_ip,
+        correlation_id=correlation_id,
+        target_slot_id=slot_id,
+    )
+
+    return JSONResponse({
+        "status": "success",
+        "slot_id": slot_id,
+        "preview": preview_dto.model_dump(),
     })

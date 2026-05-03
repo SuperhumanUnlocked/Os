@@ -85,10 +85,27 @@ class GovernanceClientDTO(BaseModel):
 class WorkspaceRootChangePreviewDTO(BaseModel):
     """Response shape for POST /ops/clients/{slot_id}/workspace_root/preview.
 
-    Returned before the operator commits a workspace-root change. Exposes
-    exactly the side-effects the UI must surface: which active session
-    would be invalidated and which pending requests would be rejected
-    (per BL-051 §2.5 workflow rules — Gemini Pass-1 #4 patch).
+    Returned before the operator commits a per-client workspace-root
+    change. Exposes exactly the side-effects the UI must surface across
+    the three orthogonal pending-state stores affected by a root change
+    (per BL-051 §2.5 workflow rules — Gemini Pass-1 #4 patch, AP-6
+    extension):
+
+    1. ``affected_session_ids`` — active sessions in ``SessionStore``
+       (one row per client_id; list will hold 0 or 1 entry for a
+       per-client preview).
+    2. ``would_invalidate_session_request`` — flag for pending
+       read-session-approval requests in ``SQLiteSessionRequestStore``
+       (PRIMARY KEY client_id; structurally 0..1 per slot, hence a
+       boolean rather than an ID list).
+    3. ``affected_pending_request_ids`` — pending write-confirmation
+       requests in ``ConfirmationHub`` JSONL (0..N per slot; rejected
+       on apply with reason ``rejected_workspace_change``).
+
+    Preview is **advisory**. Apply recomputes affected sessions and
+    pending requests at commit time — no snapshot token is exchanged
+    between preview and apply. Operator-side UI should treat preview
+    as informative, not contractual.
     """
 
     model_config = ConfigDict(
@@ -99,12 +116,18 @@ class WorkspaceRootChangePreviewDTO(BaseModel):
                     "proposed_root": "D:\\Projects\\Gepetto",
                     "would_invalidate_active_session": True,
                     "affected_session_ids": ["sess_8f3a2c91"],
+                    "would_invalidate_session_request": True,
+                    "would_invalidate_pending_writes": True,
+                    "affected_pending_request_ids": ["req_a1b2c3", "req_d4e5f6"],
                 },
                 {
                     "current_root": "D:\\Lab",
                     "proposed_root": "D:\\Lab",
                     "would_invalidate_active_session": False,
                     "affected_session_ids": [],
+                    "would_invalidate_session_request": False,
+                    "would_invalidate_pending_writes": False,
+                    "affected_pending_request_ids": [],
                 },
             ]
         }
@@ -114,3 +137,6 @@ class WorkspaceRootChangePreviewDTO(BaseModel):
     proposed_root: str
     would_invalidate_active_session: bool
     affected_session_ids: List[str]
+    would_invalidate_session_request: bool
+    would_invalidate_pending_writes: bool
+    affected_pending_request_ids: List[str]

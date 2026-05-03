@@ -147,7 +147,11 @@ def _make_app(
     _write_service_yaml(config_dir, workspace)
     _write_zones_yaml(policies_dir)
 
-    governance_db = make_test_governance_db(tmp_path, activate=list(activations))
+    governance_db = make_test_governance_db(
+        tmp_path,
+        default_workspace_root=workspace,
+        activate=list(activations),
+    )
 
     app = create_app(
         config_dir=str(config_dir),
@@ -197,9 +201,22 @@ class TestOpsClientsGetAuthz:
         body = resp.json()
         assert body["status"] == "success"
         assert len(body["clients"]) == 7  # All 7 slots, no filter
-        # DTO field set is curated (no runtime fields)
+        # BL-051 AP-6: DTO is GovernanceClientDTO (trust + boundary only).
+        # Runtime fields (active_profile_id, max_lines, allow_full_file)
+        # remain excluded; AP-6 additionally drops *_authorized fields and
+        # adds the computed `is_bound` plus per-client `workspace_root`.
         first = body["clients"][0]
-        assert "governance_authorized" in first
+        # Present:
+        assert "client_id" in first
+        assert "display_name" in first
+        assert "client_type" in first
+        assert "read_auto_approve" in first
+        assert "write_auto_approve" in first
+        assert "workspace_root" in first
+        assert "is_bound" in first  # computed field surfaces in model_dump()
+        # Absent (excluded by AP-6 GovernanceClientDTO contract):
+        assert "governance_authorized" not in first
+        assert "policy_role" not in first
         assert "max_lines" not in first
         assert "active_profile_id" not in first
 

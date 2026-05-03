@@ -94,6 +94,7 @@ def ws(tmp_path):
     # internal_1 stays NULL during BL-046 per Tracker).
     governance_db = make_test_governance_db(
         tmp_path,
+        default_workspace_root=workspace,
         activate=[
             SlotActivation(
                 slot="internal_2",
@@ -296,6 +297,7 @@ class TestDualPathWriteEndpoints:
         # Slot mapping: auto_client -> internal_2, confirm_client -> internal_3.
         self.governance_db = make_test_governance_db(
             self.workspace,
+            default_workspace_root=self.workspace,
             activate=[
                 SlotActivation(
                     slot="internal_2",

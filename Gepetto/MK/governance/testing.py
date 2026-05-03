@@ -52,6 +52,7 @@ modules are not a stable foundation for fixture reuse.
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
@@ -111,6 +112,14 @@ class SlotActivation:
                                Boolean via :meth:`GovernanceTooling.set_authz_flag`.
                                Required for /ops/* endpoint test fixtures since
                                BL-046 Slice 1 C-3 (Q3-B / DR-4).
+        workspace_root:        BL-051 AP-6. If not ``None``, sets the
+                               ``workspace_root`` via
+                               :meth:`GovernanceTooling.set_workspace_root`.
+                               If ``None`` AND the slot is bound
+                               (``display_name is not None``) AND the
+                               factory was called with
+                               ``default_workspace_root`` set, the default
+                               is applied. Reserved/unbound slots stay NULL.
     """
 
     slot: str
@@ -119,12 +128,14 @@ class SlotActivation:
     read_auto_approve: Optional[bool] = None
     write_auto_approve: Optional[bool] = None
     governance_authorized: Optional[bool] = None
+    workspace_root: Optional[str] = None
 
 
 def make_test_governance_db(
     tmp_path: Path,
     *,
     activate: Optional[Iterable[SlotActivation]] = None,
+    default_workspace_root: Optional[Path] = None,
     filename: str = "governance.db",
     actor: str = "test_fixture",
 ) -> Path:
@@ -148,6 +159,14 @@ def make_test_governance_db(
         activate:   Optional slot activations. Each one triggers the
                     minimum set of GovernanceTooling setters for its
                     non-None fields. Order within the iterable is preserved.
+        default_workspace_root: BL-051 AP-6 — optional default workspace
+                    boundary applied to every bound slot (``display_name
+                    is not None``) whose ``SlotActivation.workspace_root``
+                    is ``None``. Reserved/unbound slots stay NULL.
+                    Slots with an explicit non-None ``workspace_root``
+                    on the activation override this default. Mirrors the
+                    Concept §AP-1 pre-fill heuristic (``WHERE display_name
+                    IS NOT NULL AND workspace_root IS NULL``).
         filename:   Filename for the DB inside ``tmp_path``. Default
                     ``"governance.db"`` matches the canonical path leaf.
         actor:      ``updated_by`` value stamped on every activation UPDATE.
@@ -226,8 +245,19 @@ def make_test_governance_db(
     # --- 3. Activate requested slots --------------------------------------
     if activate:
         tooling = GovernanceTooling(db_path)
+        default_root_str = (
+            str(default_workspace_root)
+            if default_workspace_root is not None
+            else None
+        )
         for act in activate:
-            _apply_activation(tooling, act, actor=actor)
+            _apply_activation(
+                tooling,
+                act,
+                actor=actor,
+                default_workspace_root=default_root_str,
+                db_path=db_path,
+            )
 
     return db_path
 
@@ -242,13 +272,29 @@ def _apply_activation(
     activation: SlotActivation,
     *,
     actor: str,
+    default_workspace_root: Optional[str] = None,
+    db_path: Optional[Path] = None,
 ) -> None:
     """Invoke the minimum GovernanceTooling setters for one activation.
 
     Each non-None field triggers exactly one setter call. Field order is
-    fixed (display_name → policy_role → approvals) so a partial failure
-    leaves a predictable intermediate state — helpful for test diagnostics
-    when an activation raises.
+    fixed (display_name → policy_role → approvals → workspace_root) so a
+    partial failure leaves a predictable intermediate state — helpful for
+    test diagnostics when an activation raises.
+
+    BL-051 AP-6 workspace_root resolution (heuristic β'):
+        1. Explicit ``activation.workspace_root`` wins.
+        2. Else, if the slot is bound — either via this activation
+           (``display_name is not None``) OR pre-bound in the seeded DB
+           (e.g. ``internal_0`` carries ``display_name='Gepetto_UI'``
+           from Seed 001 + Migration 002) — AND ``default_workspace_root``
+           is provided → apply the default.
+        3. Else → leave at NULL (reserved/unbound slot semantics).
+
+    The pre-bound check requires a DB read (``db_path``). When ``db_path``
+    is omitted, only step 2's first branch applies, preserving the
+    original behaviour for callers that have not adopted the seed-aware
+    heuristic.
     """
     if activation.display_name is not None:
         tooling.set_display_name(
@@ -279,3 +325,54 @@ def _apply_activation(
             activation.governance_authorized,
             actor=actor,
         )
+    # BL-051 AP-6: workspace_root resolution (heuristic β').
+    # Explicit activation value wins. Otherwise, the slot is considered
+    # bound if either this activation supplied a display_name OR the seeded
+    # DB row already carries one (e.g. internal_0 = 'Gepetto_UI'). Bound
+    # slots receive the default if one was provided. Reserved slots stay NULL.
+    effective_root: Optional[str]
+    if activation.workspace_root is not None:
+        effective_root = activation.workspace_root
+    elif default_workspace_root is not None and (
+        activation.display_name is not None
+        or _is_db_bound(db_path, activation.slot)
+    ):
+        effective_root = default_workspace_root
+    else:
+        effective_root = None
+    if effective_root is not None:
+        tooling.set_workspace_root(
+            activation.slot,
+            effective_root,
+            actor=actor,
+        )
+
+
+def _is_db_bound(db_path: Optional[Path], slot: str) -> bool:
+    """Return True if ``slot`` already has ``display_name IS NOT NULL`` in DB.
+
+    Used by heuristic β' to detect seed-default bound slots
+    (e.g. ``internal_0`` carries ``display_name='Gepetto_UI'`` from
+    Seed 001 + Migration 002) when the caller's :class:`SlotActivation`
+    only toggles approvals and does not re-supply a ``display_name``.
+
+    Returns False on any error (missing DB, missing row, SQLite issue) —
+    the test factory falls back to the activation-only check, preserving
+    behaviour for callers that have not adopted the heuristic.
+    """
+    if db_path is None:
+        return False
+    try:
+        conn = sqlite3.connect(str(db_path))
+        try:
+            row = conn.execute(
+                "SELECT display_name FROM clients WHERE client_id = ?",
+                (slot,),
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+    if row is None:
+        return False
+    return row[0] is not None

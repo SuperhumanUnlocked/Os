@@ -71,6 +71,7 @@ from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 
 # Cross-domain imports: MK governance (read-only, BL-046 Slice 1 C-2)
 from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.tooling import GovernanceTooling
 
 # Same-domain imports: EC/file_service components (S1)
 from .file_ops import FileOperations, ClientLimits
@@ -89,6 +90,12 @@ DecisionStatus = Literal[
     "error",
 ]
 
+
+# BL-051 AP-6: canonical reason string for ConfirmationHub pending requests
+# rejected as a side-effect of a per-client workspace_root change. Mirrors
+# Concept v0.8.4 §2.5 (Gemini-Pass-1 #4) which prescribes the status value
+# ``rejected_workspace_change`` for those rejections.
+WORKSPACE_ROOT_CHANGE_REJECT_REASON = "rejected_workspace_change"
 
 @dataclass
 class AccessDecision:
@@ -474,6 +481,252 @@ class AccessService:
             "requests_cleared": requests_deleted
         }
     
+    def apply_workspace_root_change_for_client(
+        self,
+        slot_id: str,
+        new_root: str,
+        *,
+        actor: str = "admin",
+        correlation_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Apply a per-client workspace_root change (BL-051 AP-6).
+
+        Replaces the legacy global ``apply_workspace_root_change`` for the
+        per-client surface. Side-effects are scoped to the target slot:
+        sessions and pending requests of OTHER clients are untouched.
+
+        Idempotent: when ``new_root`` already equals ``client.workspace_root``
+        the call short-circuits before any session/pending invalidation
+        (Concept §2.4 querschnitt #1, no-side-effect rule).
+
+        Side-effect order on a real change (Concept §2.5):
+          1. ``GovernanceTooling.set_workspace_root`` writes the new root.
+          2. Pending **write-confirmation** requests in ConfirmationHub
+             (per-client) are rejected with reason
+             ``WORKSPACE_ROOT_CHANGE_REJECT_REASON``. Audit-trail is
+             preserved via ``ConfirmationHub.reject_request``.
+          3. Pending **read-session-approval** requests in
+             ``session_request_store`` are deleted (no per-record reject
+             API exists; PRIMARY KEY is ``client_id``).
+          4. The active session in ``session_store`` is deleted.
+          5. An audit event is logged with ``correlation_id`` for
+             cross-system traceability (Concept §2.4 querschnitt #2).
+
+        ``self.workspace_root`` (global) is intentionally NOT touched —
+        per-client roots live in ``governance.db.clients.workspace_root``
+        and ``check_access`` reads them from there.
+
+        Args:
+            slot_id: Target slot ID (one of the seven canonical slots).
+            new_root: New workspace root for this slot. Validated by
+                     ``GovernanceTooling.set_workspace_root`` (rejects
+                     empty / whitespace-only strings).
+            actor: Logical operator name written to ``updated_by``.
+            correlation_id: Optional ``X-Correlation-Id`` value, threaded
+                           through to the audit event.
+
+        Returns:
+            Dict summarising the change. Keys:
+                status: ``"ok"`` | ``"noop"``
+                slot_id: echo of the input
+                old_root: previous value (may be ``None``)
+                new_root: applied value (echo of the input)
+                pending_writes_rejected: count of ConfirmationHub
+                    requests rejected.
+                session_requests_cleared: ``0`` or ``1`` (one row max
+                    per client by schema).
+                sessions_revoked: ``0`` or ``1``.
+                correlation_id: echo of the input (or ``None``).
+
+        Raises:
+            ValueError: ``slot_id`` is unknown, unoccupied, or
+                       ``new_root`` is empty / whitespace-only
+                       (propagated from ``GovernanceTooling``).
+        """
+        client = self.mk_store.get_client(slot_id)
+        if client is None:
+            raise ValueError(f"unknown slot: {slot_id}")
+        if client.display_name is None:
+            raise ValueError(f"slot is unoccupied (no display_name): {slot_id}")
+
+        old_root = client.workspace_root
+
+        # Idempotency: same value → noop, no side-effects.
+        if old_root == new_root:
+            return {
+                "status": "noop",
+                "slot_id": slot_id,
+                "old_root": old_root,
+                "new_root": new_root,
+                "pending_writes_rejected": 0,
+                "session_requests_cleared": 0,
+                "sessions_revoked": 0,
+                "correlation_id": correlation_id,
+            }
+
+        # 1. Write the new root via the canonical MK schreib-Surface.
+        tooling = GovernanceTooling(self.mk_db_path)
+        tooling.set_workspace_root(slot_id, new_root, actor=actor)
+
+        # 2. Reject pending write-confirmation requests for this client.
+        # ``reject_request`` writes a JSONL ``rejected`` event and
+        # cleans the payload file — audit trail preserved.
+        pending = self.confirmation_hub.get_pending_requests(client_id=slot_id)
+        pending_writes_rejected = 0
+        for req in pending:
+            result = self.confirmation_hub.reject_request(
+                req["request_id"],
+                reason=WORKSPACE_ROOT_CHANGE_REJECT_REASON,
+            )
+            if result.get("status") == "success":
+                pending_writes_rejected += 1
+
+        # 3. Drop pending read-session-approval requests for this client.
+        # SQLiteSessionRequestStore has no per-record reject API; the
+        # PK is client_id, so delete() is the canonical surface.
+        existing_request = self.session_request_store.get(slot_id)
+        if existing_request is not None:
+            self.session_request_store.delete(slot_id)
+            session_requests_cleared = 1
+        else:
+            session_requests_cleared = 0
+
+        # 4. Drop the active session for this client (if any).
+        existing_session = self.session_store.get(slot_id)
+        if existing_session is not None:
+            self.session_store.delete(slot_id)
+            sessions_revoked = 1
+        else:
+            sessions_revoked = 0
+
+        # 5. Audit event (best-effort, non-critical).
+        try:
+            self.audit_logger.log_sync(
+                client_id=actor,
+                action="workspace_root_change_for_client",
+                path=new_root,
+                result="success",
+                event="workspace_root_changed_for_client",
+                slot_id=slot_id,
+                old_root=old_root,
+                new_root=new_root,
+                pending_writes_rejected=pending_writes_rejected,
+                session_requests_cleared=session_requests_cleared,
+                sessions_revoked=sessions_revoked,
+                correlation_id=correlation_id,
+            )
+        except Exception as audit_err:
+            import logging
+            logging.warning(
+                f"Audit log failed for per-client root change: {audit_err}"
+            )
+
+        return {
+            "status": "ok",
+            "slot_id": slot_id,
+            "old_root": old_root,
+            "new_root": new_root,
+            "pending_writes_rejected": pending_writes_rejected,
+            "session_requests_cleared": session_requests_cleared,
+            "sessions_revoked": sessions_revoked,
+            "correlation_id": correlation_id,
+        }
+    
+    def preview_workspace_root_change_for_client(
+        self,
+        slot_id: str,
+        proposed_root: str,
+    ) -> "WorkspaceRootChangePreviewDTO":
+        """Preview the side-effects of a per-client workspace_root change.
+
+        Read-only: no DB writes, no session/pending invalidation. Returns
+        a :class:`WorkspaceRootChangePreviewDTO` describing exactly what
+        the corresponding ``apply_workspace_root_change_for_client`` call
+        would invalidate, across the three orthogonal pending-state
+        stores (Concept §2.5, AP-6 extension):
+
+          1. Active session in ``SessionStore`` (PRIMARY KEY ``client_id``,
+             so the list holds 0 or 1 entry).
+          2. Pending read-session-approval request in
+             ``SQLiteSessionRequestStore`` (PRIMARY KEY ``client_id``,
+             so a flag is sufficient).
+          3. Pending write-confirmation requests in ``ConfirmationHub``
+             JSONL (0..N per slot).
+
+        Preview is **advisory** — the apply call recomputes affected
+        sessions and pending requests at commit time. No snapshot token
+        is exchanged.
+
+        When ``proposed_root == client.workspace_root``: returns a DTO
+        with empty lists and all ``would_invalidate_*`` flags set to
+        ``False`` (idempotent identity preview).
+
+        Args:
+            slot_id: Target slot ID.
+            proposed_root: Hypothetical new workspace root.
+
+        Returns:
+            ``WorkspaceRootChangePreviewDTO``.
+
+        Raises:
+            ValueError: ``slot_id`` is unknown or unoccupied.
+        """
+        # Lazy import to avoid circular dependency at module import time:
+        # the DTO module imports nothing from access_service, but importing
+        # it at top-level here would couple the gatekeeper to the DTO layer
+        # for every consumer. Lazy import keeps the boundary clean.
+        from Gepetto.EC.file_service.dtos.ui.governance import (
+            WorkspaceRootChangePreviewDTO,
+        )
+
+        client = self.mk_store.get_client(slot_id)
+        if client is None:
+            raise ValueError(f"unknown slot: {slot_id}")
+        if client.display_name is None:
+            raise ValueError(f"slot is unoccupied (no display_name): {slot_id}")
+
+        current_root = client.workspace_root
+
+        # Identity case: no change → nothing affected.
+        if current_root == proposed_root:
+            return WorkspaceRootChangePreviewDTO(
+                current_root=current_root,
+                proposed_root=proposed_root,
+                would_invalidate_active_session=False,
+                affected_session_ids=[],
+                would_invalidate_session_request=False,
+                would_invalidate_pending_writes=False,
+                affected_pending_request_ids=[],
+            )
+
+        # Active session (0..1 row).
+        existing_session = self.session_store.get(slot_id)
+        if existing_session is not None:
+            affected_session_ids = [existing_session.session_id]
+            would_invalidate_active_session = True
+        else:
+            affected_session_ids = []
+            would_invalidate_active_session = False
+
+        # Pending read-session-approval request (0..1 row).
+        existing_request = self.session_request_store.get(slot_id)
+        would_invalidate_session_request = existing_request is not None
+
+        # Pending write-confirmation requests (0..N rows).
+        pending = self.confirmation_hub.get_pending_requests(client_id=slot_id)
+        affected_pending_request_ids = [req["request_id"] for req in pending]
+        would_invalidate_pending_writes = bool(affected_pending_request_ids)
+
+        return WorkspaceRootChangePreviewDTO(
+            current_root=current_root,
+            proposed_root=proposed_root,
+            would_invalidate_active_session=would_invalidate_active_session,
+            affected_session_ids=affected_session_ids,
+            would_invalidate_session_request=would_invalidate_session_request,
+            would_invalidate_pending_writes=would_invalidate_pending_writes,
+            affected_pending_request_ids=affected_pending_request_ids,
+        )
+    
     def _is_within_workspace(self, requested_path: str) -> Tuple[bool, Optional[Path], str]:
         """
         Check if requested path is within workspace root.
@@ -546,6 +799,86 @@ class AccessService:
         except Exception as e:
             return (False, None, f"path resolution failed: {e}")
     
+    def _is_within_client_root(
+        self,
+        client_root: str,
+        requested_path: str,
+    ) -> Tuple[bool, Optional[Path], str]:
+        """
+        Per-client variant of _is_within_workspace (BL-051 AP-6).
+        
+        Resolves both the client's workspace_root and the requested
+        path, then checks containment with the same Windows-aware drive
+        and UNC handling as the global helper. Used by check_access
+        Step 0b for per-client boundary enforcement.
+        
+        The global self.workspace_root is intentionally NOT consulted
+        (no defense-in-depth ceiling — per BL-051 §2.7 S3 the per-client
+        root is the boundary).
+        
+        Args:
+            client_root: client.workspace_root from MK governance (must
+                         not be None — caller is responsible for the
+                         NULL-check earlier in check_access Step 0a).
+            requested_path: Path from client (relative or absolute).
+        
+        Returns:
+            (is_valid, resolved_path, error_msg)
+            
+            On success: (True, resolved_path, "").
+            On failure: (False, resolved_path_or_None, reason_string).
+            
+            resolved_path is the canonicalized requested path; callers
+            (Step 0.5 file-existence checks) reuse it instead of
+            re-resolving from raw input.
+        """
+        try:
+            # 1. Resolve client root (handles symlinks in the root path)
+            client_root_path = Path(client_root).resolve()
+            
+            # 2. Convert requested path to absolute
+            req_path = Path(requested_path)
+            
+            if not req_path.is_absolute():
+                # Relative path: join with client root, then resolve
+                abs_path = (client_root_path / req_path).resolve()
+            else:
+                # Absolute path: resolve directly
+                abs_path = req_path.resolve()
+            
+            # 3. WINDOWS: Check drive letters match (UNC paths may have
+            #    empty drive — handle gracefully, identical to the
+            #    global helper's logic).
+            if hasattr(abs_path, 'drive') and hasattr(client_root_path, 'drive'):
+                abs_drive = abs_path.drive.lower() if abs_path.drive else ""
+                root_drive = client_root_path.drive.lower() if client_root_path.drive else ""
+                
+                # One has drive, other doesn't — DENY
+                if bool(abs_drive) != bool(root_drive):
+                    return (
+                        False,
+                        abs_path,
+                        f"path drive mismatch: '{abs_drive}' vs '{root_drive}'"
+                    )
+                
+                # Both have drives but different — DENY
+                if abs_drive and root_drive and abs_drive != root_drive:
+                    return (
+                        False,
+                        abs_path,
+                        f"path on different drive: {abs_drive} != {root_drive}"
+                    )
+            
+            # 4. Boundary check
+            try:
+                abs_path.relative_to(client_root_path)
+                return (True, abs_path, "")
+            except ValueError:
+                return (False, abs_path, "path outside client workspace root")
+                
+        except Exception as e:
+            return (False, None, f"path resolution failed: {e}")
+    
     # ========================================================================
     # Client Settings (removed in BL-046 Slice 1 C-2)
     # ========================================================================
@@ -589,95 +922,26 @@ class AccessService:
         Returns:
             AccessDecision with status and metadata
         
-        Decision Flow:
-            0. Workspace boundary check (HARD DENY outside root)
+        Decision Flow (BL-051 AP-6 — per-client boundary):
+            0a. Client lookup via MKStore (vorgezogen aus altem Step 1 —
+                per-client boundary needs client context). Reasons:
+                  - None                  → unknown_client
+                  - display_name is None  → unoccupied_slot
+                  - workspace_root None   → no_workspace_assigned
+                  - policy_role is None   → unclassified_slot
+            0b. Per-client workspace boundary check via
+                _is_within_client_root. The global self.workspace_root
+                is NOT consulted (no Safety Ceiling — BL-051 §2.7 S3).
             0.5 File existence + type check (BEFORE session gate!)
-            1. Client exists?
             2. Session gate (external + read_* and list)
             3. Policy evaluation (ALL actions; deny is terminal)
             4. Write/Append/Edit → pending_confirmation (only if policy does not deny)
             5. Read allowed → allow
         """
-        # 0) WORKSPACE BOUNDARY CHECK (before all other checks)
-        is_valid, resolved_path, error_msg = self._is_within_workspace(path)
-        
-        if not is_valid:
-            return AccessDecision(
-                status="denied",
-                client_id=client_id,
-                client_type="unknown",  # Don't lookup yet
-                action=action,
-                path=path,
-                reason=f"workspace_boundary_violation: {error_msg}"
-            )
-        
-        # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
-        # Prevents session requests for non-existent paths
-        if action in ("read_preview", "read_tail", "read_range"):
-            if not resolved_path.exists():
-                return AccessDecision(
-                    status="denied",
-                    client_id=client_id,
-                    client_type="unknown",
-                    action=action,
-                    path=path,
-                    reason="file_not_found"
-                )
-            if not resolved_path.is_file():
-                return AccessDecision(
-                    status="denied",
-                    client_id=client_id,
-                    client_type="unknown",
-                    action=action,
-                    path=path,
-                    reason="not_a_file"
-                )
-        
-        if action in ("list", "tree", "search_content"):
-            if not resolved_path.exists():
-                return AccessDecision(
-                    status="denied",
-                    client_id=client_id,
-                    client_type="unknown",
-                    action=action,
-                    path=path,
-                    reason="path_not_found"
-                )
-            if not resolved_path.is_dir():
-                return AccessDecision(
-                    status="denied",
-                    client_id=client_id,
-                    client_type="unknown",
-                    action=action,
-                    path=path,
-                    reason="not_a_directory"
-                )
-        
-        # For edit/append/delete: require file exists
-        if action in ("edit", "append", "delete"):
-            if not resolved_path.exists():
-                return AccessDecision(
-                    status="denied",
-                    client_id=client_id,
-                    client_type="unknown",
-                    action=action,
-                    path=path,
-                    reason="file_not_found"
-                )
-            if not resolved_path.is_file():
-                return AccessDecision(
-                    status="denied",
-                    client_id=client_id,
-                    client_type="unknown",
-                    action=action,
-                    path=path,
-                    reason="not_a_file"
-                )
-        
-        # 1) Client lookup via MKStore (BL-046 Slice 1 C-2).
-        #    Returns None for unknown slot IDs. NULL display_name or NULL
-        #    policy_role mark a reserved/unclassified slot — both are
-        #    terminal deny conditions.
+        # 0a) CLIENT LOOKUP (vorgezogen aus altem Step 1).
+        #     The per-client boundary check below requires client.workspace_root,
+        #     so identity must be resolved first. Order of identity reasons
+        #     mirrors the legacy Step 1 order to keep external behaviour stable.
         client = self.mk_store.get_client(client_id)
         
         if client is None:
@@ -699,9 +963,22 @@ class AccessService:
                 path=path,
                 reason="unoccupied_slot"
             )
+        if client.workspace_root is None:
+            # BL-051 AP-6: NULL workspace_root means "no active boundary";
+            # access denied per Concept v0.8.3 §2.5 (semantics ChatGPT-Pass-6 #4).
+            # Reserved slots stay NULL; occupants must explicitly receive a root
+            # via PUT /ops/clients/{slot_id}/workspace_root.
+            return AccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type=client.client_type,
+                action=action,
+                path=path,
+                reason="no_workspace_assigned"
+            )
         if client.policy_role is None:
-            # Occupied but unclassified — PolicyEngine would deny anyway;
-            # short-circuit with a clearer reason.
+            # Occupied + boundaried but unclassified — PolicyEngine would
+            # deny anyway; short-circuit with a clearer reason.
             return AccessDecision(
                 status="denied",
                 client_id=client_id,
@@ -712,6 +989,88 @@ class AccessService:
             )
         
         client_type = client.client_type
+        
+        # 0b) PER-CLIENT WORKSPACE BOUNDARY CHECK (BL-051 AP-6).
+        #     Replaces the legacy global _is_within_workspace check. The
+        #     per-client root is THE boundary — no defence-in-depth via
+        #     self.workspace_root (BL-051 §2.7 S3 explicit decision).
+        is_valid, resolved_path, error_msg = self._is_within_client_root(
+            client.workspace_root, path
+        )
+        
+        if not is_valid:
+            return AccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type=client_type,
+                action=action,
+                path=path,
+                reason=f"workspace_boundary_violation: {error_msg}"
+            )
+        
+        # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
+        # Prevents session requests for non-existent paths.
+        # Uses the canonicalised resolved_path from Step 0b — no re-resolve.
+        if action in ("read_preview", "read_tail", "read_range"):
+            if not resolved_path.exists():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type=client_type,
+                    action=action,
+                    path=path,
+                    reason="file_not_found"
+                )
+            if not resolved_path.is_file():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type=client_type,
+                    action=action,
+                    path=path,
+                    reason="not_a_file"
+                )
+        
+        if action in ("list", "tree", "search_content"):
+            if not resolved_path.exists():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type=client_type,
+                    action=action,
+                    path=path,
+                    reason="path_not_found"
+                )
+            if not resolved_path.is_dir():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type=client_type,
+                    action=action,
+                    path=path,
+                    reason="not_a_directory"
+                )
+        
+        # For edit/append/delete: require file exists
+        if action in ("edit", "append", "delete"):
+            if not resolved_path.exists():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type=client_type,
+                    action=action,
+                    path=path,
+                    reason="file_not_found"
+                )
+            if not resolved_path.is_file():
+                return AccessDecision(
+                    status="denied",
+                    client_id=client_id,
+                    client_type=client_type,
+                    action=action,
+                    path=path,
+                    reason="not_a_file"
+                )
         
         # 2) Read gate (ALL client types — INV-4 Unified Client Model)
         #    client.read_auto_approve=True  → skip gate entirely

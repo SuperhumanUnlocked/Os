@@ -88,6 +88,7 @@ logging:
     # Legacy-ID test_external -> external_1 (kanonisch, external semantics).
     governance_db = make_test_governance_db(
         temp_workspace,
+        default_workspace_root=temp_workspace,
         activate=[
             SlotActivation(
                 slot="external_1",
