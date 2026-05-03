@@ -29,6 +29,9 @@ Categories:
   7. Edge cases
   8. Concurrency & WAL
   9. Data model properties (RuntimeInstance)
+
+Lifecycle states (canonical, BL-051 AP-2): OFF, LOADING, RUNNING, ERROR.
+Lowercase values (idle/running/loading/error) are forbidden after Migration 007.
 """
 from __future__ import annotations
 
@@ -155,7 +158,7 @@ class TestInstanceAdd:
         assert result is None
 
     def test_add_with_all_new_phase1_fields(self, store, ts):
-        """Validate that all 49 fields can be set via the dataclass."""
+        """Validate that all dataclass fields can be set."""
         caps = json.dumps({"openai_chat": True, "tools": True})
         cli_flags = json.dumps({"--tensor-parallel-size": 1})
         quirks = json.dumps({"thinking_default": True})
@@ -372,7 +375,7 @@ class TestInstanceUpdate:
     def test_update_forbidden_status_raises(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
         with pytest.raises(ValueError, match="Cannot update"):
-            store.update_instance("vllm-qwen32b-fp4", runtime_status="running")
+            store.update_instance("vllm-qwen32b-fp4", runtime_status="RUNNING")
 
     def test_update_forbidden_registered_at_raises(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
@@ -432,91 +435,108 @@ class TestInstanceDelete:
 
 class TestStatusTransitions:
 
-    def test_idle_to_loading(self, store, ts):
+    def test_off_to_loading(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        assert store.update_status("vllm-qwen32b-fp4", "loading") is True
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "loading"
+        assert store.update_status("vllm-qwen32b-fp4", "LOADING") is True
+        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "LOADING"
 
     def test_loading_to_running(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        assert store.update_status("vllm-qwen32b-fp4", "running") is True
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        assert store.update_status("vllm-qwen32b-fp4", "RUNNING") is True
 
     def test_loading_to_error(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "error")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "error"
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        store.update_status("vllm-qwen32b-fp4", "ERROR")
+        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "ERROR"
 
-    def test_running_to_idle(self, store, ts):
+    def test_running_to_off(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        store.update_status("vllm-qwen32b-fp4", "idle")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "idle"
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        store.update_status("vllm-qwen32b-fp4", "RUNNING")
+        store.update_status("vllm-qwen32b-fp4", "OFF")
+        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "OFF"
 
     def test_running_to_error(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        store.update_status("vllm-qwen32b-fp4", "error")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "error"
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        store.update_status("vllm-qwen32b-fp4", "RUNNING")
+        store.update_status("vllm-qwen32b-fp4", "ERROR")
+        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "ERROR"
 
-    def test_error_to_idle(self, store, ts):
+    def test_error_to_off(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "error")
-        store.update_status("vllm-qwen32b-fp4", "idle")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "idle"
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        store.update_status("vllm-qwen32b-fp4", "ERROR")
+        store.update_status("vllm-qwen32b-fp4", "OFF")
+        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "OFF"
 
     def test_full_lifecycle(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        store.update_status("vllm-qwen32b-fp4", "idle")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "idle"
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        store.update_status("vllm-qwen32b-fp4", "RUNNING")
+        store.update_status("vllm-qwen32b-fp4", "OFF")
+        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "OFF"
 
-    def test_same_status_noop(self, store, ts):
+    def test_same_status_noop_preserves_since(self, store, ts):
+        """BL-051 AP-2: same-status update is idempotent; runtime_status_since unchanged."""
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "idle")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "idle"
+        # Initial OFF state has no since (NULL on insert).
+        # Transition to LOADING to populate since.
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        first_since = store.get_instance("vllm-qwen32b-fp4").runtime_status_since
+        assert first_since is not None
+        # Same-status update: no DB write, since preserved.
+        assert store.update_status("vllm-qwen32b-fp4", "LOADING") is True
+        assert store.get_instance("vllm-qwen32b-fp4").runtime_status_since == first_since
 
 
 class TestInvalidTransitions:
 
-    def test_idle_to_running_blocked(self, store, ts):
+    def test_off_to_running_blocked(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
         with pytest.raises(ValueError, match="Invalid transition"):
-            store.update_status("vllm-qwen32b-fp4", "running")
+            store.update_status("vllm-qwen32b-fp4", "RUNNING")
 
-    def test_idle_to_error_blocked(self, store, ts):
+    def test_off_to_error_blocked(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
         with pytest.raises(ValueError, match="Invalid transition"):
-            store.update_status("vllm-qwen32b-fp4", "error")
+            store.update_status("vllm-qwen32b-fp4", "ERROR")
 
-    def test_loading_to_idle_blocked(self, store, ts):
+    def test_loading_to_off_blocked(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
         with pytest.raises(ValueError, match="Invalid transition"):
-            store.update_status("vllm-qwen32b-fp4", "idle")
+            store.update_status("vllm-qwen32b-fp4", "OFF")
 
     def test_running_to_loading_blocked(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        store.update_status("vllm-qwen32b-fp4", "RUNNING")
         with pytest.raises(ValueError, match="Invalid transition"):
-            store.update_status("vllm-qwen32b-fp4", "loading")
+            store.update_status("vllm-qwen32b-fp4", "LOADING")
 
     def test_invalid_status_value(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
         with pytest.raises(ValueError, match="Invalid status"):
             store.update_status("vllm-qwen32b-fp4", "bogus")
 
+    def test_lowercase_status_rejected(self, store, ts):
+        """BL-051 AP-2: lowercase status values are forbidden after Migration 007."""
+        store.add_instance(_make_instance(ts=ts))
+        for bad in ("idle", "loading", "running", "error"):
+            with pytest.raises(ValueError, match="Invalid status"):
+                store.update_status("vllm-qwen32b-fp4", bad)
+
     def test_nonexistent_instance_returns_false(self, store):
-        assert store.update_status("nope", "idle") is False
+        assert store.update_status("nope", "OFF") is False
 
 
 class TestExclusiveSlot:
+    """AP-7 NOTE: this side-effect contradicts §2.5 multi-active.
+    Tests pin the current behaviour; AP-7 will remove the demote logic.
+    """
 
     def _setup_two_heavies(self, store, ts):
         store.add_instance(_make_instance(
@@ -529,12 +549,12 @@ class TestExclusiveSlot:
 
     def test_second_heavy_demotes_first(self, store, ts):
         self._setup_two_heavies(store, ts)
-        store.update_status("vllm-a", "loading")
-        store.update_status("vllm-a", "running")
-        store.update_status("trt-a", "loading")
-        store.update_status("trt-a", "running")
-        assert store.get_instance("trt-a").runtime_status == "running"
-        assert store.get_instance("vllm-a").runtime_status == "idle"
+        store.update_status("vllm-a", "LOADING")
+        store.update_status("vllm-a", "RUNNING")
+        store.update_status("trt-a", "LOADING")
+        store.update_status("trt-a", "RUNNING")
+        assert store.get_instance("trt-a").runtime_status == "RUNNING"
+        assert store.get_instance("vllm-a").runtime_status == "OFF"
 
     def test_exclusive_slot_same_device_only(self, store, ts):
         store.add_instance(_make_instance(
@@ -545,13 +565,13 @@ class TestExclusiveSlot:
             runtime_profile_id="proart-a", device="proart",
             endpoint="http://127.0.0.1:8001", ts=ts,
         ))
-        store.update_status("spark-a", "loading")
-        store.update_status("spark-a", "running")
-        store.update_status("proart-a", "loading")
-        store.update_status("proart-a", "running")
+        store.update_status("spark-a", "LOADING")
+        store.update_status("spark-a", "RUNNING")
+        store.update_status("proart-a", "LOADING")
+        store.update_status("proart-a", "RUNNING")
         # Both running on different devices — no demotion
-        assert store.get_instance("spark-a").runtime_status == "running"
-        assert store.get_instance("proart-a").runtime_status == "running"
+        assert store.get_instance("spark-a").runtime_status == "RUNNING"
+        assert store.get_instance("proart-a").runtime_status == "RUNNING"
 
     def test_ollama_not_demoted_by_heavy(self, store, ts):
         store.add_instance(_make_instance(
@@ -565,18 +585,18 @@ class TestExclusiveSlot:
             ts=ts,
         )
         store.add_instance(ollama)
-        # Manually set ollama to running (always-on, skip transition check)
+        # Manually set ollama to RUNNING (always-on, skip transition check)
         store.connection.execute(
-            "UPDATE runtime_instances SET runtime_status='running' "
+            "UPDATE runtime_instances SET runtime_status='RUNNING' "
             "WHERE runtime_profile_id='ollama-q'"
         )
         store.connection.commit()
 
-        store.update_status("vllm-a", "loading")
-        store.update_status("vllm-a", "running")
+        store.update_status("vllm-a", "LOADING")
+        store.update_status("vllm-a", "RUNNING")
         # Ollama must NOT be demoted
-        assert store.get_instance("ollama-q").runtime_status == "running"
-        assert store.get_instance("vllm-a").runtime_status == "running"
+        assert store.get_instance("ollama-q").runtime_status == "RUNNING"
+        assert store.get_instance("vllm-a").runtime_status == "RUNNING"
 
     def test_three_heavies_only_last_running(self, store, ts):
         for i, rt in enumerate(["vllm", "tensorrt", "sglang"]):
@@ -587,11 +607,11 @@ class TestExclusiveSlot:
                 ts=ts,
             ))
         for rt in ["vllm", "tensorrt", "sglang"]:
-            store.update_status(f"{rt}-a", "loading")
-            store.update_status(f"{rt}-a", "running")
-        assert store.get_instance("vllm-a").runtime_status == "idle"
-        assert store.get_instance("tensorrt-a").runtime_status == "idle"
-        assert store.get_instance("sglang-a").runtime_status == "running"
+            store.update_status(f"{rt}-a", "LOADING")
+            store.update_status(f"{rt}-a", "RUNNING")
+        assert store.get_instance("vllm-a").runtime_status == "OFF"
+        assert store.get_instance("tensorrt-a").runtime_status == "OFF"
+        assert store.get_instance("sglang-a").runtime_status == "RUNNING"
 
 
 # =====================================================================
@@ -606,9 +626,9 @@ class TestEndpointInvariant:
             endpoint=None,
             ts=ts,
         ))
-        store.update_status("vllm-noep", "loading")
+        store.update_status("vllm-noep", "LOADING")
         with pytest.raises(ValueError, match="endpoint is empty"):
-            store.update_status("vllm-noep", "running")
+            store.update_status("vllm-noep", "RUNNING")
 
     def test_running_heavy_empty_string_endpoint_raises(self, store, ts):
         store.add_instance(_make_instance(
@@ -616,15 +636,15 @@ class TestEndpointInvariant:
             endpoint="",
             ts=ts,
         ))
-        store.update_status("vllm-emptyep", "loading")
+        store.update_status("vllm-emptyep", "LOADING")
         with pytest.raises(ValueError, match="endpoint is empty"):
-            store.update_status("vllm-emptyep", "running")
+            store.update_status("vllm-emptyep", "RUNNING")
 
     def test_running_heavy_with_endpoint_ok(self, store, ts):
         store.add_instance(_make_instance(ts=ts, endpoint="http://127.0.0.1:8001"))
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "running"
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        store.update_status("vllm-qwen32b-fp4", "RUNNING")
+        assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "RUNNING"
 
     def test_ollama_running_without_endpoint_ok(self, store, ts):
         """Ollama is always-on; endpoint invariant does not apply."""
@@ -636,16 +656,16 @@ class TestEndpointInvariant:
             ts=ts,
         )
         store.add_instance(inst)
-        store.update_status("ollama-q", "loading")
-        store.update_status("ollama-q", "running")
-        assert store.get_instance("ollama-q").runtime_status == "running"
+        store.update_status("ollama-q", "LOADING")
+        store.update_status("ollama-q", "RUNNING")
+        assert store.get_instance("ollama-q").runtime_status == "RUNNING"
 
 
 class TestStatusUpdatesTimestamp:
 
     def test_status_update_changes_last_updated(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
         got = store.get_instance("vllm-qwen32b-fp4")
         assert got.last_updated != ts
 
@@ -657,12 +677,12 @@ class TestStatusUpdatesTimestamp:
             runtime_profile_id="b", runtime="tensorrt",
             endpoint="http://127.0.0.1:8002", ts=ts,
         ))
-        store.update_status("a", "loading")
-        store.update_status("a", "running")
+        store.update_status("a", "LOADING")
+        store.update_status("a", "RUNNING")
         old_ts = store.get_instance("a").last_updated
 
-        store.update_status("b", "loading")
-        store.update_status("b", "running")
+        store.update_status("b", "LOADING")
+        store.update_status("b", "RUNNING")
         # 'a' was demoted — its timestamp should be updated
         assert store.get_instance("a").last_updated != old_ts
 
@@ -679,8 +699,8 @@ class TestRunningHeavyQuery:
 
     def test_one_running_heavy(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        store.update_status("vllm-qwen32b-fp4", "RUNNING")
         got = store.get_running_heavy_instance("spark")
         assert got is not None
         assert got.runtime_profile_id == "vllm-qwen32b-fp4"
@@ -688,15 +708,15 @@ class TestRunningHeavyQuery:
     def test_returns_runtime_instance_type(self, store, ts):
         """get_running_heavy_instance returns RuntimeInstance."""
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        store.update_status("vllm-qwen32b-fp4", "RUNNING")
         got = store.get_running_heavy_instance("spark")
         assert isinstance(got, RuntimeInstance)
 
     def test_running_heavy_wrong_device(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        store.update_status("vllm-qwen32b-fp4", "RUNNING")
         assert store.get_running_heavy_instance("proart") is None
 
     def test_ollama_not_returned_as_heavy(self, store, ts):
@@ -708,13 +728,13 @@ class TestRunningHeavyQuery:
             ts=ts,
         )
         store.add_instance(inst)
-        store.update_status("ollama-q", "loading")
-        store.update_status("ollama-q", "running")
+        store.update_status("ollama-q", "LOADING")
+        store.update_status("ollama-q", "RUNNING")
         assert store.get_running_heavy_instance("spark") is None
 
     def test_loading_heavy_not_returned(self, store, ts):
         store.add_instance(_make_instance(ts=ts))
-        store.update_status("vllm-qwen32b-fp4", "loading")
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
         assert store.get_running_heavy_instance("spark") is None
 
 
@@ -775,6 +795,12 @@ class TestEdgeCases:
         assert got.warmup_prompt == "Hi"
         assert got.warmup_max_tokens == 8
         assert got.warmup_timeout_sec == 30
+
+    def test_default_status_is_off(self, ts):
+        """BL-051 AP-2: dataclass default is OFF, not idle."""
+        inst = _make_instance(ts=ts)
+        assert inst.runtime_status == "OFF"
+        assert inst.runtime_status_since is None
 
     def test_frozen_dataclass_instance(self, ts):
         inst = _make_instance(ts=ts)

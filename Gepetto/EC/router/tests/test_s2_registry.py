@@ -454,48 +454,48 @@ class TestStatusWriteBack:
 
     def test_write_loading(self, store):
         mgr = self._make_manager(store)
-        mgr._registry_write_status("vllm-qwen32b-fp4", "loading")
+        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
         inst = store.get_instance("vllm-qwen32b-fp4")
-        assert inst.runtime_status == "loading"
+        assert inst.runtime_status == "LOADING"
 
     def test_write_running(self, store):
         mgr = self._make_manager(store)
-        mgr._registry_write_status("vllm-qwen32b-fp4", "loading")
-        mgr._registry_write_status("vllm-qwen32b-fp4", "running")
+        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
+        mgr._registry_write_status("vllm-qwen32b-fp4", "RUNNING")
         inst = store.get_instance("vllm-qwen32b-fp4")
-        assert inst.runtime_status == "running"
+        assert inst.runtime_status == "RUNNING"
 
     def test_write_error(self, store):
         mgr = self._make_manager(store)
-        mgr._registry_write_status("vllm-qwen32b-fp4", "loading")
-        mgr._registry_write_status("vllm-qwen32b-fp4", "error")
+        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
+        mgr._registry_write_status("vllm-qwen32b-fp4", "ERROR")
         inst = store.get_instance("vllm-qwen32b-fp4")
-        assert inst.runtime_status == "error"
+        assert inst.runtime_status == "ERROR"
 
-    def test_write_idle_after_running(self, store):
+    def test_write_off_after_running(self, store):
         mgr = self._make_manager(store)
-        mgr._registry_write_status("vllm-qwen32b-fp4", "loading")
-        mgr._registry_write_status("vllm-qwen32b-fp4", "running")
-        mgr._registry_write_status("vllm-qwen32b-fp4", "idle")
+        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
+        mgr._registry_write_status("vllm-qwen32b-fp4", "RUNNING")
+        mgr._registry_write_status("vllm-qwen32b-fp4", "OFF")
         inst = store.get_instance("vllm-qwen32b-fp4")
-        assert inst.runtime_status == "idle"
+        assert inst.runtime_status == "OFF"
 
     def test_invalid_transition_does_not_raise(self, store):
         """Stale status (e.g., from crash) → write fails but doesn't raise."""
         mgr = self._make_manager(store)
-        # Force a stale state: running (DB) but trying to write loading
-        store.update_status("vllm-qwen32b-fp4", "loading")
-        store.update_status("vllm-qwen32b-fp4", "running")
-        # Now try loading again — invalid transition (running → loading)
-        mgr._registry_write_status("vllm-qwen32b-fp4", "loading")
+        # Force a stale state: RUNNING (DB) but trying to write LOADING
+        store.update_status("vllm-qwen32b-fp4", "LOADING")
+        store.update_status("vllm-qwen32b-fp4", "RUNNING")
+        # Now try LOADING again — invalid transition (RUNNING → LOADING)
+        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
         # Should not raise, status unchanged
         inst = store.get_instance("vllm-qwen32b-fp4")
-        assert inst.runtime_status == "running"
+        assert inst.runtime_status == "RUNNING"
 
     def test_nonexistent_profile_does_not_raise(self, store):
         """Write for unknown profile: logged, not raised."""
         mgr = self._make_manager(store)
-        mgr._registry_write_status("nonexistent-profile", "loading")
+        mgr._registry_write_status("nonexistent-profile", "LOADING")
         # No exception
 
     def test_no_store_is_noop(self, store):
@@ -508,22 +508,26 @@ class TestStatusWriteBack:
         ssh = MagicMock()
         mgr = RuntimeManager(cfg, ssh, registry_store=None)
         # Should not raise
-        mgr._registry_write_status("vllm-qwen32b-fp4", "loading")
+        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
 
     def test_exclusive_slot_on_running(self, store):
-        """Exclusive Slot enforced: writing 'running' demotes other Heavies."""
+        """Exclusive Slot enforced: writing 'RUNNING' demotes other Heavies.
+
+        AP-7 NOTE: this side-effect contradicts §2.5 multi-active.
+        Test pins current behaviour; AP-7 will remove the demote logic.
+        """
         mgr = self._make_manager(store)
         # Load profile A
-        mgr._registry_write_status("vllm-qwen32b-fp4", "loading")
-        mgr._registry_write_status("vllm-qwen32b-fp4", "running")
+        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
+        mgr._registry_write_status("vllm-qwen32b-fp4", "RUNNING")
         # Load profile B
-        mgr._registry_write_status("trt-qwen32b-fp4", "loading")
-        mgr._registry_write_status("trt-qwen32b-fp4", "running")
-        # Profile A should be demoted to idle
+        mgr._registry_write_status("trt-qwen32b-fp4", "LOADING")
+        mgr._registry_write_status("trt-qwen32b-fp4", "RUNNING")
+        # Profile A should be demoted to OFF
         inst_a = store.get_instance("vllm-qwen32b-fp4")
         inst_b = store.get_instance("trt-qwen32b-fp4")
-        assert inst_a.runtime_status == "idle"
-        assert inst_b.runtime_status == "running"
+        assert inst_a.runtime_status == "OFF"
+        assert inst_b.runtime_status == "RUNNING"
 
 
 # =====================================================================

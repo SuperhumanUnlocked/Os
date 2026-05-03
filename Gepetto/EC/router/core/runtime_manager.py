@@ -395,17 +395,17 @@ class RuntimeManager:
 
                 # Phase 6: Ready
                 self._set_state(HeavyState.READY, "Ready")
-                self._registry_write_status(profile_id, "running")
+                self._registry_write_status(profile_id, "RUNNING")
                 logger.info("Profile %s is READY", profile_id)
 
             except httpx.HTTPError as e:
                 logger.exception("Agent2 HTTP error loading profile %s", profile_id)
                 self._set_error(f"Agent2 error: {e}")
-                self._registry_write_status(profile_id, "error")
+                self._registry_write_status(profile_id, "ERROR")
             except Exception as e:
                 logger.exception("Error loading profile %s", profile_id)
                 self._set_error(str(e))
-                self._registry_write_status(profile_id, "error")
+                self._registry_write_status(profile_id, "ERROR")
             finally:
                 self._active_task = None
 
@@ -486,7 +486,7 @@ class RuntimeManager:
             argv list on success, _ABORT on failure.
         """
         self._set_state(HeavyState.STARTING, "Starting container...")
-        self._registry_write_status(profile_id, "loading")
+        self._registry_write_status(profile_id, "LOADING")
 
         if exec_config:
             script_name = exec_config["script_name"]
@@ -515,7 +515,7 @@ class RuntimeManager:
         if agent_result.get("returncode", -1) != 0:
             stderr = agent_result.get("stderr", "")[:200]
             self._set_error(f"Start script failed: {stderr}")
-            self._registry_write_status(profile_id, "error")
+            self._registry_write_status(profile_id, "ERROR")
             report_failure_to_agent(
                 self._agent_url,
                 profile_id=profile_id,
@@ -544,7 +544,7 @@ class RuntimeManager:
 
         if health_result == "CONTAINER_EXITED":
             self._set_error("Container exited during startup (alive-guard)")
-            self._registry_write_status(profile_id, "error")
+            self._registry_write_status(profile_id, "ERROR")
             report_failure_to_agent(
                 self._agent_url,
                 profile_id=profile_id,
@@ -556,7 +556,7 @@ class RuntimeManager:
 
         if health_result != "READY":
             self._set_error("Health check timeout - endpoint never became ready")
-            self._registry_write_status(profile_id, "error")
+            self._registry_write_status(profile_id, "ERROR")
             report_failure_to_agent(
                 self._agent_url,
                 profile_id=profile_id,
@@ -585,7 +585,7 @@ class RuntimeManager:
 
         if not warmup_ok:
             self._set_error("Warmup failed - model not responding correctly")
-            self._registry_write_status(profile_id, "error")
+            self._registry_write_status(profile_id, "ERROR")
             report_failure_to_agent(
                 self._agent_url,
                 profile_id=profile_id,
@@ -710,8 +710,8 @@ class RuntimeManager:
             # Catch-all for JSON decode errors etc.
             logger.warning(f"Stop error (continuing): {e}")
 
-        # Write "idle" to Registry (fire-and-forget)
-        self._registry_write_status(profile.id, "idle")
+        # Write "OFF" to Registry (fire-and-forget)
+        self._registry_write_status(profile.id, "OFF")
 
         self._active_profile = None
         self._cancel_requested = False

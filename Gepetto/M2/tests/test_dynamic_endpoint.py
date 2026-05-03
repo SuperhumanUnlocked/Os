@@ -108,8 +108,8 @@ class TestResolveLlmEndpoint:
     def test_running_vllm_no_spark_host(self, _mock, store):
         """Without Spark host config, uses raw Registry endpoint."""
         _seed(store)
-        store.update_status("vllm-qwen32b-nvfp4", "loading")
-        store.update_status("vllm-qwen32b-nvfp4", "running")
+        store.update_status("vllm-qwen32b-nvfp4", "LOADING")
+        store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
         ep = _resolve_llm_endpoint(store)
         assert ep == "http://127.0.0.1:8001/v1"
 
@@ -117,8 +117,8 @@ class TestResolveLlmEndpoint:
     def test_running_vllm_with_spark_host(self, _mock, store):
         """Spark host substitution: 127.0.0.1 → 192.168.50.151."""
         _seed(store)
-        store.update_status("vllm-qwen32b-nvfp4", "loading")
-        store.update_status("vllm-qwen32b-nvfp4", "running")
+        store.update_status("vllm-qwen32b-nvfp4", "LOADING")
+        store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
         ep = _resolve_llm_endpoint(store)
         assert ep == "http://192.168.50.151:8001/v1"
 
@@ -126,8 +126,8 @@ class TestResolveLlmEndpoint:
     def test_running_trt_port_preserved(self, _mock, store):
         """Host substituted, port 8002 preserved."""
         _seed(store)
-        store.update_status("trt-qwen32b-nvfp4", "loading")
-        store.update_status("trt-qwen32b-nvfp4", "running")
+        store.update_status("trt-qwen32b-nvfp4", "LOADING")
+        store.update_status("trt-qwen32b-nvfp4", "RUNNING")
         ep = _resolve_llm_endpoint(store)
         assert ep == "http://192.168.50.151:8002/v1"
 
@@ -145,8 +145,8 @@ class TestResolveLlmEndpoint:
     def test_endpoint_trailing_slash_normalized(self, _mock, store):
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", endpoint="http://127.0.0.1:8001/")
-        store.update_status("vllm-test", "loading")
-        store.update_status("vllm-test", "running")
+        store.update_status("vllm-test", "LOADING")
+        store.update_status("vllm-test", "RUNNING")
         ep = _resolve_llm_endpoint(store)
         assert ep == "http://127.0.0.1:8001/v1"
 
@@ -159,18 +159,22 @@ class TestResolveLlmEndpoint:
 
     @patch("Gepetto.M2.service._get_spark_host", return_value="192.168.50.151")
     def test_exclusive_slot_returns_correct_instance(self, _mock, store):
-        """After switching from vllm to trt, endpoint reflects trt."""
+        """After switching from vllm to trt, endpoint reflects trt.
+
+        AP-7 NOTE: Exclusive-Slot side-effect contradicts §2.5 multi-active.
+        Test pins current behaviour; AP-7 will remove the demote logic.
+        """
         _seed(store)
-        store.update_status("vllm-qwen32b-nvfp4", "loading")
-        store.update_status("vllm-qwen32b-nvfp4", "running")
+        store.update_status("vllm-qwen32b-nvfp4", "LOADING")
+        store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
         assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8001/v1"
 
-        store.update_status("trt-qwen32b-nvfp4", "loading")
-        store.update_status("trt-qwen32b-nvfp4", "running")
+        store.update_status("trt-qwen32b-nvfp4", "LOADING")
+        store.update_status("trt-qwen32b-nvfp4", "RUNNING")
         assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8002/v1"
 
         inst = store.get_instance("vllm-qwen32b-nvfp4")
-        assert inst.runtime_status == "idle"
+        assert inst.runtime_status == "OFF"
 
     def test_exception_returns_none(self, store):
         """Store exception → None (fire-and-forget)."""
