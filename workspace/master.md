@@ -358,7 +358,7 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 ---
 
-**Last Completed:** **BL-051 AP-1** 2026-05-02 (Branch `feature/bl-051-governance-workspace-runtime`, Commit `0a35ea9`). Migration 003 live applied auf `governance.db`, Pre-fill 4 besetzte Slots auf `D:\Lab`, Security-Delta `none`. Tag `bl051-pre-AP-1` + File-Backup gesetzt. Details siehe BL-051 Concept v0.8.3 + GIT.
+**Last Completed:** **BL-051 AP-2** 2026-05-03 (Branch `feature/bl-051-governance-workspace-runtime`). Migration 007 live applied auf `registry.db`: 7 neue Spalten (UI-Values + Lifecycle-Timestamp), Status-Werteliste canonicalised auf `{OFF, LOADING, RUNNING, ERROR}`. `RuntimeLifecycleStore` als Fassade über `RegistryStore.update_status()` eingeführt (kein zweiter Writer). Concept-Patch §AP-7 vorgezogen committed (Pflichtpunkt: Exclusive-Slot-Side-Effect am S2-Cutover entfernen). 1123 Tests grün. Tag `bl051-pre-AP-3` + File-Backup `Z_Archiv\BL-051_pre_AP-2\` gesetzt.
 
 **Strategic Sequence (post BL-046 v1, beschlossen 2026-04-29):**
 
@@ -372,11 +372,11 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 Referenz: `BacklogMaster.md` v0.36.0 §2a Strategic Sequence.
 
-**Next:** **BL-051 AP-2** — EC Registry Schema additiv + `RuntimeLifecycleStore`. Migration 007 (UI-Value-Spalten + Lifecycle-Spalten + Canonical-State-Mapping `idle→OFF`/`loading→LOADING`).
+**Next:** **BL-051 AP-3** — Sub 2.1: S1 DTO scaffold. `Gepetto/EC/file_service/dtos/ui/governance.py` + `sessions.py` mit `GovernanceClientDTO`, `WorkspaceRootChangePreviewDTO`, `PendingRequestDTO`, `ActiveSessionDTO`. Purely structural — keine Endpoint-Änderungen, kein Konsum.
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** BL-051 nach AP-1, vor AP-2.
+**Active WP:** BL-051 nach AP-2, vor AP-3.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -394,7 +394,7 @@ Branch: `feature/bl-051-governance-workspace-runtime`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1040 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests` (Stand `c456830`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert.
+**Test Baseline:** **1123 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests` (Stand nach BL-051 AP-2). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert.
 
 **Known Issues (Status nach BL-046 Merge):**
 - **4.3.A/B/C:** ✅ Path α′ abgeschlossen.
@@ -405,13 +405,13 @@ Branch: `feature/bl-051-governance-workspace-runtime`.
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-051 AP-2 | 2026-05-03 | Migration 007 live (registry.db): 7 UI-Value/Lifecycle-Spalten, Status canonicalised uppercase. `RuntimeLifecycleStore` Fassade. Concept-Patch §AP-7 (Exclusive-Slot Pflichtpunkt) committed. 1123 Tests grün. |
 | BL-051 AP-1 | 2026-05-02 | Migration 003 live, 4 Slots pre-filled, Security-Delta `none`, 550 Tests grün. Commit `0a35ea9`. |
 | Concept v0.8.3 + Resilience-Sequence-Promotion | 2026-05-01 | Concept v0.8.x finalisiert (R10 File-Backup-Disziplin, In-place-Migration). BL-055/054/056 als Sequence #4 promoviert. BacklogMaster v0.37.0. |
-| BL-051 Pre-Persist-Konsolidierung | 2026-05-01 | TA v1.3 (EC↔MK Read/Write), IST v1.4 (§8 synced), BacklogMaster v0.35.0. |
 
 ### Blockers
 
-*(none — BL-051 AP-1 done; AP-2 ready)*
+*(none — BL-051 AP-2 done; AP-3 ready)*
 
 ### Backlog
 
