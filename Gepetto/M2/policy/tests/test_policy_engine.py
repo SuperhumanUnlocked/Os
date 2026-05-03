@@ -59,6 +59,7 @@ def _make_client(
     read_auto_approve: bool = False,
     write_auto_approve: bool = False,
     client_type: str = "external",
+    workspace_root: Optional[str] = None,
 ) -> Client:
     """Build a Client snapshot with sensible C-1-test defaults."""
     return Client(
@@ -78,6 +79,7 @@ def _make_client(
         governance_authorized=False,
         registry_authorized=False,
         description=None,
+        workspace_root=workspace_root,
     )
 
 
