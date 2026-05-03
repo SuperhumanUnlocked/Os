@@ -358,7 +358,7 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 ---
 
-**Last Completed:** **BL-051 AP-5** 2026-05-03 (Commit `d8002f2`, Branch `feature/bl-051-governance-workspace-runtime`). Sub 2.2 Authz Cleanup (ex-BL-049): YAML-Mirror authz retired. `check_ops_visibility`-Helper aus `http_common.py` entfernt; `visible_client_ids`-Filter aus M² Pending (List + Detail + Approve + Reject) entfernt; `approve_client_ids`-Authz-Block aus M² Sessions (3 Endpoints: revoke, requests/approve, requests/deny) und M² Workspace (1 Endpoint: set) entfernt; YAML-Templates `service.yaml.example` + `service.yaml.template` bereinigt. Single-Source-Authz: `MKStore.governance_authorized` via `extract_and_validate_ops_client`. 3 Visibility-Filter-Tests in `test_http_adapter.py` gelöscht (Klasse A: `test_ops_pending_detail_not_visible_returns_404`, `test_ops_approve_request_not_visible`, `test_ops_reject_request_not_visible`). 1 Test umbenannt: `test_ops_pending_list_returns_filtered_requests` → `test_ops_pending_list_returns_request_metadata` (Docstring lügt nicht mehr). 4 Fixtures cleaned in `test_http_adapter.py`, 1 in `test_ops_authz.py`, 1 in `test_client_settings.py`. 11 files changed, +36/-367. 1182 Tests grün (Drop von 3 wie klassifiziert). Tag `bl051-pre-AP-6` gesetzt.
+**Last Completed:** **BL-051 AP-6** 2026-05-03 (Commit `<TBD>`, Branch `feature/bl-051-governance-workspace-runtime`). Sub 2.3 S1 Backend per-client workspace-root: `check_access` Step 0a/0b auf per-client `client.workspace_root` umgestellt; neuer Helper `_is_within_client_root`; neue Service-Methoden `apply_workspace_root_change_for_client` (idempotent, scoped invalidation, reject-reason `rejected_workspace_change`) + `preview_workspace_root_change_for_client` (read-only). HTTP: `GET /ops/clients` projiziert auf `GovernanceClientDTO`; neue Endpoints `PUT /ops/clients/{slot_id}/workspace_root` + `POST /ops/clients/{slot_id}/workspace_root/preview` mit `X-Correlation-Id`-Propagation, 400/404/409 Validation. DTO erweitert: `WorkspaceRootChangePreviewDTO` 4→7 Felder (drei orthogonale Stores). Test-Fixture-Migration (Phase R): `make_test_governance_db` + `SlotActivation` um `default_workspace_root` + `workspace_root` mit Heuristik β' (seed-bound slots erhalten Default). 14 Caller-Sites migriert. Decision points implemented: Q4 (DB authoritativ), G5 (per-client invalidation), G6 (MCP-Config Bootstrap-Hint), Querschnitt Idempotenz + Correlation-ID. Neue Test-Datei `test_workspace_root_per_client.py` mit 22 Tests (5 Klassen). 1603 Tests grün (1581 + 22). Tag `bl051-pre-AP-7` gesetzt.
 
 **Strategic Sequence (post BL-046 v1, beschlossen 2026-04-29):**
 
@@ -372,11 +372,11 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 Referenz: `BacklogMaster.md` v0.36.0 §2a Strategic Sequence.
 
-**Next:** **BL-051 AP-6** — Sub 2.3: S1 Backend per-client workspace-root. Decision points implemented: Q4 (DB authoritativ), G5 (per-client invalidation), G6 (MCP-Config als Bootstrap-Hint), Querschnittsregeln Idempotenz + Correlation-ID. `check_access` Step 0 prüft gegen `client.workspace_root`; neue Methoden `apply_workspace_root_change_for_client` + `preview_workspace_root_change_for_client`; `GET /ops/clients` returns typed `GovernanceClientDTO`; neuer `PUT /ops/clients/{slot_id}/workspace_root`-Endpoint.
+**Next:** **BL-051 AP-7** — Sub 2.4: S2 Backend per-client workspace-root + runtime status. Pflichtpunkt aus AP-2: Exclusive-Slot-Side-Effect in `RegistryStore.update_status()` aktiv prüfen + entfernen (S2 darf nicht implizit andere Slots beeinflussen, wenn ein Runtime-Status gesetzt wird).
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** BL-051 nach AP-5, vor AP-6. Phase-2-Sub-1 (DTO) abgeschlossen — sowohl S1 (AP-3) als auch S2 (AP-4) haben ihre `dtos/ui/`-Pakete. Phase-2-Sub-2 (Authz) abgeschlossen mit AP-5 — Single-Source-Authz via `MKStore.governance_authorized`.
+**Active WP:** BL-051 nach AP-6, vor AP-7. Phase-2-Sub-1 (DTO) + Sub-2 (Authz) + Sub-3 (S1 Backend per-client workspace-root) abgeschlossen. Sub-4 (S2 Backend) ist die nächste Aufgabe.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -394,7 +394,7 @@ Branch: `feature/bl-051-governance-workspace-runtime`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1182 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests` (Stand nach BL-051 AP-5, Drop von 3 gegenüber AP-4-Baseline 1185 durch retired YAML-Mirror-Visibility-Tests — Klassifikations-Pass mit Mirko abgestimmt, Option A: Feature-Tod raus, Coverage behalten). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert.
+**Test Baseline:** **1603 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK` (Stand nach BL-051 AP-6, Anstieg um 421 gegenüber AP-5-Baseline 1182: davon +22 durch neue Test-Datei `test_workspace_root_per_client.py`, der Rest durch erweiterten Test-Pfad inkl. `Gepetto/MK` und Phase-R-Helper-Tests). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert.
 
 **Known Issues (Status nach BL-046 Merge):**
 - **4.3.A/B/C:** ✅ Path α′ abgeschlossen.
@@ -405,13 +405,13 @@ Branch: `feature/bl-051-governance-workspace-runtime`.
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-051 AP-6 | 2026-05-03 | Sub 2.3 S1 Backend per-client workspace-root. `check_access` Step 0a/0b auf `client.workspace_root` umgestellt; neue Service-Methoden `apply_workspace_root_change_for_client` (idempotent, scoped invalidation) + `preview_workspace_root_change_for_client` (read-only); reject-reason-Konstante `rejected_workspace_change`. HTTP: `GET /ops/clients` → `GovernanceClientDTO`; neue Endpoints `PUT/POST /ops/clients/{slot_id}/workspace_root[/preview]` mit `X-Correlation-Id`. DTO `WorkspaceRootChangePreviewDTO` 4→7 Felder. Test-Fixture-Migration: `make_test_governance_db` + `SlotActivation` um `default_workspace_root`/`workspace_root` (Heuristik β'), 14 Caller migriert. Neue Test-Datei mit 22 Tests. 1603 Tests grün. Commit `<TBD>`. Tag `bl051-pre-AP-7`. |
 | BL-051 AP-5 | 2026-05-03 | Sub 2.2 Authz Cleanup (ex-BL-049): YAML-Mirror authz retired. `check_ops_visibility`-Helper + `visible_client_ids`-Filter + `approve_client_ids`-Authz raus aus EC `http_common`/M² `pending`/`sessions`/`workspace` und YAML-Templates. Single-Source via `MKStore.governance_authorized`. 3 Visibility-Filter-Tests gelöscht, 1 umbenannt, 6 Fixtures cleaned. 11 files changed, +36/-367. 1182 Tests grün. Commit `d8002f2`. Tag `bl051-pre-AP-6`. |
 | BL-051 AP-4 | 2026-05-03 | S2 UI DTO scaffold persisted (`Gepetto/EC/router/dtos/ui/`): `RuntimeProfileDTO`, `ClientRuntimeStatusDTO`, `ActiveProfileDTO`, `RuntimeStatusUiDTO`. Plus `ui_param_schema.py` mit `UI_PARAM_STEPS` (Option D). Pydantic v2, `runtime_status` Literal uppercase. 38 neue Tests inkl. Reflexion-Test + Legacy-Mirror-Test. 1185 Tests grün. Tag `bl051-pre-AP-5`. |
-| BL-051 AP-3 | 2026-05-03 | S1 UI DTO scaffold persisted (`Gepetto/EC/file_service/dtos/ui/`): `GovernanceClientDTO` (computed `is_bound`), `WorkspaceRootChangePreviewDTO`, `PendingRequestDTO`, `ActiveSessionDTO`. Pydantic v2, contract-stable. 24 neue Tests inkl. `model_dump()`-Assertion. 1147 Tests grün. Commit `92758bb`. |
 
 ### Blockers
 
-*(none — BL-051 AP-5 done; AP-6 ready)*
+*(none — BL-051 AP-6 done; AP-7 ready)*
 
 ### Backlog
 
