@@ -381,7 +381,7 @@ Referenz: `BacklogMaster.md` v0.36.0 §2a Strategic Sequence.
 **Document Hierarchy (Pflicht-Read pro WP):**
 
 *Für BL-051 v1.0-Persist + Implementation (Sequence-Position #2, current head):*
-1. `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (v0.7 working draft) — wird Step 5 als `BL-051_Concept.md` v1.0 persistiert
+1. `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (v0.8.5 working draft) — wird Step 5 als `BL-051_Concept.md` v1.0 persistiert. v0.8.5-Patch (2026-05-04) fügt AP-10.5 (deferred UI Restructure) zwischen AP-10 und AP-11a ein.
 2. `workspace/BL-051_IST_Analysis.md` v1.4 — §8 fully synced with v0.7
 3. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec until BL-051 Phase 3 AP-12 promotes it to v2.0)
 4. `workspace/BL-046_Charter.md` (v0.8.0, Architecture Charter — §13 listet Process Documents)

@@ -1,8 +1,8 @@
 # BL-051 — Governance, Workspace and Runtime UI Rebuild: Concept
 
-**Version:** v0.8.4 (Option D — UI Step-Konvention via S2 DTO statt DB)
-**Date:** 2026-05-03
-**Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrekturen 2026-05-01 + 2026-05-02; ChatGPT-Pass-3/4/5 Schärfungen + Pass-6 Mini-Fixes; DeepSeek-Pass-3/4 Bug-Fixes + Warnung; Gemini-Pass-1 Resolutions)
+**Version:** v0.8.5 (AP-10.5 deferred UI Restructure)
+**Date:** 2026-05-04
+**Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrekturen 2026-05-01 + 2026-05-02; ChatGPT-Pass-3/4/5 Schärfungen + Pass-6 Mini-Fixes; DeepSeek-Pass-3/4 Bug-Fixes + Warnung; Gemini-Pass-1 Resolutions; Operator-Scope-Korrektur 2026-05-04)
 **Review 1:** ChatGPT — pass 1 ✅, pass 2 ✅, pass 3 ✅, pass 4 ✅, pass 5 ✅ (Repository-Surface in MK), pass 6 ✅ (5 Mini-Fixes vor AP-1 übernommen)
 **Review 2:** DeepSeek — pass 1 ✅, pass 2 ✅, pass 3 ✅, pass 4 ⚠️ (warnt vor Aufweichung in MK; Operator-Resolution: Import-Guard ist gleichwertige Versicherung)
 **Review 3:** Gemini — pass 1 ⚠️ (3 strukturelle Risiken; davon 2 abgelehnt mit Begründung, 2 als Klarstellung in §2.5 übernommen — siehe §8 Triangle-Resolutions-Log)
@@ -12,6 +12,7 @@
 **v0.8.2-Patch (Operator-Plausibilitäts-Lauf 2026-05-02 — Repository-Surface in MK):** AP-1 erhält **keine** neue `ClientGovernanceStore`-Klasse. Workspace-Root-Schreibmethode wird in der bestehenden `GovernanceTooling` als `set_workspace_root` implementiert. Begründung: `GovernanceTooling` ist bereits die operatornahe MK-Schreibfläche, die S1-Endpoints für `set_approval`, `set_display_name` etc. produktiv nutzen. Eine separate Wrapper-Klasse für nur eine Methode wäre entweder inkonsistent (eine Methode in der neuen Klasse, sechs andere in der alten) oder ein Schritt Richtung vollständiger `GovernanceTooling`-Aufteilung — die wäre 6–8h Arbeit ohne konkreten heutigen Konsumenten-Anlass. Mechanischer Schutz gegen falschen Konsumenten-Zugriff wird in MK über **Import-Guard-Test** erreicht: `Gepetto/EC/router/**` darf `GovernanceTooling` nicht importieren (S2 ist nicht der Akteur, der Trust/Boundary schreibt). S1/Ops-Endpoints dürfen weiter aus `GovernanceTooling` importieren. Triangle Pass 2 (mechanische Repository-Surface) bleibt für EC Registry voll erhalten (`RuntimeLifecycleStore` als eigene Klasse in AP-2). In MK: gleichwertige Sicherheit über Import-Guard, ohne Klassen-Mehrkosten. Vollständige `GovernanceTooling`-Aufteilung wird als Catch-Up-Item BL-05V erfasst falls real mehrere konkurrierende MK-Schreibflächen entstehen.
 **v0.8.3-Patch (ChatGPT-Pass-6 + Gemini-Pass-1, 2026-05-02):** Fünf Mini-Fixes vor AP-1-Code-Phase plus zwei Klarstellungen aus Gemini-Review. (1) `bootstrap.py --check` aus AP-1 Verification entfernt — das war Phantom-Befehl; statt dessen `inspect-schema` + Test-Run als reale Verifikation. (2) Neuer CLI-Subcommand `inspect-schema` wird in AP-1 mit-implementiert (`PRAGMA table_info(clients)`-Dump; AP-11c braucht es ohnehin). (3) `pre_fill_workspace_root_bl051(dry_run: bool = True)` Default-True für Mutation-Disziplin. (4) `workspace_root = NULL` semantisch geklart: bedeutet „keine aktive Workspace-Boundary, `check_access` lehnt ab“. (5) §9 Handoff von v0.6/TA-v1.2 auf v0.8.3/TA-v1.3 bereinigt. Plus Gemini-Klarstellungen: (6) Single-Active-Invariante — Port-Kollision-Klartext ergänzt (`runtime_instances.port` ist eindeutig pro Profile, Bind-Konflikt schlägt sauber fehl). (7) Workspace-Root-Wechsel-Workflow — Pending-Write-Invalidation explizit dokumentiert.
 **v0.8.4-Patch (Option D — UI Step-Konvention, 2026-05-03):** UI-Stufung (`step` für `kv_cache_budget`, `max_context`, `worker_context`) ist heute im Spark Agent `ui_schema` materialisiert. BL-051 zieht den UI-Vertrag in die DTO-Schicht. **Entscheidung:** `step` ist **keine** persistente Profile-Eigenschaft — keine DB-Spalte. **Aber** auch kein UI-Hardcode (Drift-Risiko). `step` lebt in einer serverseitigen Konstante in `Gepetto/EC/router/ui_param_schema.py` (NEU in AP-4) und wird über `RuntimeProfileDTO` an die UI geliefert. UI rendert ausschließlich nach DTO. AP-4 erweitert `RuntimeProfileDTO` um `kv_cache_budget_ui_step`, `max_context_ui_step`, `worker_context_ui_step`. Falls in Zukunft profilabhängige Steps nötig sind: eigenes BL plus DB-Spalte. AP-7 Validation: `value` gegen `min/max` zwingend; Step-Alignment empfohlen mit float-safer Vergleichslogik (Decimal oder Integer-Skalierung statt naivem Float-Modulo). AP-2 unberührt. Begründung in §2.3 + §AP-4.
+**v0.8.5-Patch (Operator-Scope-Korrektur 2026-05-04 — AP-10.5 deferred UI Restructure):** Neuer AP-10.5 (Sub 2.4 UI Runtime-Launch-Panel Per-Client Restructure) zwischen AP-10 und AP-11a eingefügt. Hintergrund: Backend ist seit AP-7 7-γ vollständig per-Client-Slot. Heutiges Runtime-Launch-Panel ist nach Runtime-Typ gruppiert (drei Cards: vllm/tensorrt/ollama). Chat-Panel (AP-9) und Governance-Panel (AP-10) werden in BL-051 auf Per-Client-Pattern umgebaut; ohne AP-10.5 bliebe das Runtime-Panel als einziger UI-Konsument im alten Modell zurück — widerspricht dem **Kein-Übergangscode**-Prinzip aus §2.6. **Bewusst deferred** bis nach AP-10, weil der Per-Client-Pattern in JS erst durch AP-9 + AP-10 stabilisiert wird; Sub-AP-Schnitt von AP-10.5 entsteht aus diesen Lehren statt spekulativ vor-festzulegen. AP-8 selbst bleibt eng auf DTO-Migration des heutigen Card-Modells (kein Strukturumbau). Triangle-Review nicht für v0.8.5-Patch (Operator-überstimmt: AP-10.5 ist Konsistenz-Angleichung an die per-Client-Architektur, kein neuer Design-Vorschlag); Triangle-Review verbindlich für die spätere Konkretisierung von AP-10.5 (Sub-AP-Schnitt nach AP-10 mit ChatGPT + Gemini/DeepSeek). Nebeneffekt: AP-10.5 bereitet die UI auf den künftigen Client `internal_1` (ASUS ProArt) und spätere Runtime-Optionen (z.B. SGLang) vor, ohne erneuten Strukturumbau.
 **Implementation:** Claude
 **Testing:** Mirko (live smoke), Claude (pytest)
 
@@ -123,7 +124,7 @@ Alle neuen Write-Endpoints folgen zwei Querschnittsregeln:
 Drei Phasen. Reihenfolge: erst nicht-disruptiv, dann disruptiv, dann Wiederherstellung. **Kein Übergangscode** — wo zwei Pfade kurz parallel existieren würden, ist Downtime akzeptiert.
 
 - **Phase 1 — Schema additiv (AP-1, AP-2):** Migrations und Dataclasses, NULL-tolerant, keine Konsumenten. Produktivsystem unbeeinflusst.
-- **Phase 2 — Umbau (AP-3 bis AP-11d):** DTO-Scaffold zuerst, dann Authz-Cleanup, dann Backend, dann UI, dann Retire (in vier Sub-APs gesplittet). System ist während AP-3 bis AP-11d teilweise nicht-funktional. Working-State-Tags `bl051-pre-AP-N` zwischen jedem AP als Rollback-Punkte.
+- **Phase 2 — Umbau (AP-3 bis AP-11d, mit AP-10.5 deferred zwischen AP-10 und AP-11a):** DTO-Scaffold zuerst, dann Authz-Cleanup, dann Backend, dann UI (AP-8/9/10), dann UI-Konsistenzangleichung (AP-10.5), dann Retire (in vier Sub-APs gesplittet). System ist während AP-3 bis AP-11d teilweise nicht-funktional. Working-State-Tags `bl051-pre-AP-N` zwischen jedem AP als Rollback-Punkte.
 - **Phase 3 — Wiederherstellung (AP-12 bis AP-14):** Process-Doc v2.0, Live-Smoke, Closure.
 
 ### 2.7 Konzeptionelle Schwächen (R2)
@@ -615,6 +616,59 @@ curl -X PUT http://127.0.0.1:8000/router/api/profiles/vllm-llama-32b `
 
 **State after AP:** UI-Migration komplett.
 
+**Working-State-Tag:** `bl051-pre-AP-10.5` after this commit.
+
+---
+
+### AP-10.5 — Sub 2.4: UI Runtime-Launch-Panel Per-Client Restructure (deferred)
+
+**Decision points implemented:** [TBD nach AP-9/AP-10-Lehren — Sub-AP-Schnitt entsteht aus Pattern-Stabilisierung in den vorgelagerten UI-APs]
+
+**Status:** **deferred bis nach AP-10**. Dieser Block ist absichtlich grob — er beschreibt Scope und Rechtfertigung. Konkrete Sub-APs, Reihenfolge und Test-Plan werden post-AP-10 als Concept-Konkretisierung ergänzt, mit verbindlichem Triangle-Review (ChatGPT + Gemini/DeepSeek).
+
+**Scope:** Restrukturierung des Runtime-Launch-Panels von runtime-typ-zentriert (drei Cards: vllm/tensorrt/ollama) auf client-zentriert (eine Card pro aktivem Client-Slot, mit Runtime-Wahl als Dropdown innerhalb der Card). Konsistent mit Chat-Panel-Per-Client-Tabs (AP-9) und Governance-Per-Client-Root-Selector (AP-10).
+
+**Justification (§Step 2b Gate):**
+
+| # | Gate-Frage | Antwort |
+|---|---|---|
+| 1 | Simplifies architecture? | **YES** — alle drei UI-Panels (Chat/Runtime/Governance) konvergieren auf dasselbe Per-Client-Modell. Eliminiert Modell-Drift zwischen Panels. |
+| 2 | Eliminiert Komplexität (statt sie zu verschieben)? | **YES** — string-basierte Runtime-Erkennung (`profileId.startsWith('trt-')`) und parallele State-Buckets nach `runtime`-Typ entfallen ganz. |
+| 3 | Unblocks downstream WP? | **YES** — zukünftiger Client `internal_1` (ASUS ProArt) wird strukturlos sichtbar; neue Runtimes (z.B. SGLang) erweitern Dropdown ohne UI-Strukturumbau. |
+| 4 | Fixes demonstrated problem? | **YES** — AP-7-Backend ist per-Client-Slot, Runtime-Panel ignoriert das. Ohne AP-10.5 bleibt das Runtime-Panel als einziger UI-Konsument im alten Modell zurück — widerspricht **Kein-Übergangscode**-Prinzip (§2.6). |
+| 5 | Resolves Target Architecture mismatch? | Indirekt — TA per Client; UI-Strukturkonvergenz als Konsequenz. |
+
+**Why deferred (nicht als AP-8.5 sofort):** Per-Client-Pattern in JS muss in AP-9 (Chat-Panel) und AP-10 (Governance-Panel) erst stabilisiert werden — dann appliziert AP-10.5 den etablierten Pattern, statt einen neuen zu erfinden. Sub-AP-Schnitt von AP-10.5 spekulativ vor AP-9/AP-10 festzulegen würde reine Vermutungen materialisieren. AP-8 (Runtime-Panel DTO-Migration) bleibt eng und läuft ohne Strukturumbau, mit dem heutigen Drei-Card-Modell.
+
+**What changes (high-level, no Sub-APs yet):**
+
+- Per-Client-Card-Struktur: eine Card pro aktivem Client-Slot (`is_bound = display_name IS NOT NULL`)
+- Runtime-Wahl per Dropdown innerhalb der Client-Card (Ollama / vLLM / TensorRT / künftig SGLang)
+- Card zeigt aktuell ausgewählten Runtime-Typ-spezifische Felder (Slider, DType, Worker-Badge)
+- Display-Name aus DTO (Klarname, kein Slot-ID)
+- Single-Active (G7) bleibt bestehend, ausgewertet per Client
+- LocalStorage-Schlüssel evtl. neu indiziert (von `gepetto.rtl.<runtime>` auf `gepetto.rtl.<client_id>.<runtime>`); Migration optional, alte Schlüssel dürfen verfallen
+
+**Affected files (preliminary):**
+
+- `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` (Strukturumbau)
+- `Gepetto/EC/ui/js/panels/runtime-launch-renderer.js` (Card-Layout)
+- `Gepetto/EC/ui/js/panels/runtime-launch-overrides.js` (State-Schlüssel)
+- `Gepetto/EC/ui/css/runtime-launch.css` (Layout)
+- Möglicherweise `Gepetto/EC/ui/config/runtime_specs.v0.json` Retirement (Layout-Templates obsolet, falls Card-Struktur datengetrieben gerendert wird) — als Catch-Up-Punkt nach AP-10.5 erfassen
+
+**Position im Phase-Schnitt:** Innerhalb Phase 2 (Umbau), nach AP-10 (UI-Migration komplett, alter Stand) und vor AP-11a (Retire PolicyEngine Code Path). Verschiebt AP-11a/b/c/d nicht.
+
+**Out-of-Scope:**
+
+- ES-Modules-Migration
+- Vollständiges Component-Framework (z.B. Web Components, React) — bleibt Klasse + Mixin-Pattern
+- Backend-Änderungen — AP-10.5 ist rein Frontend
+
+**Verification:** Browser-Smoke. Pro aktivem Client-Slot eine Card, Runtime-Dropdown wechselt sichtbare Felder, Slider/DType/Worker-Badge weiterhin funktional, Single-Active-Disable greift per Client.
+
+**Commit-Pattern (preliminary, finalisiert post-AP-10):** `feat(ui): BL-051 AP-10.5 — Runtime-Launch panel per-client restructure`
+
 **Working-State-Tag:** `bl051-pre-AP-11a` after this commit.
 
 ---
@@ -833,7 +887,10 @@ Files, die in mehreren APs berührt werden — für Implementer-Navigation.
 | `Gepetto/EC/router/service.py` | AP-7 (new endpoints + mediator DTO + bootstrap stale-cleanup) |
 | `Gepetto/EC/router/runtime_lifecycle.py` | AP-7 (status writer via repository) |
 | `Gepetto/EC/router/runtimes_loader.py` | AP-7 (DTO surface) |
-| `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` | AP-8 |
+| `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` | AP-8, AP-10.5 |
+| `Gepetto/EC/ui/js/panels/runtime-launch-renderer.js` | AP-8, AP-10.5 |
+| `Gepetto/EC/ui/js/panels/runtime-launch-overrides.js` | AP-8, AP-10.5 |
+| `Gepetto/EC/ui/js/services/runtime-client.js` (NEU) | AP-8 |
 | `Gepetto/EC/ui/js/panels/chat-panel.js` + `chat-view.js` | AP-9 |
 | `Gepetto/EC/ui/js/panels/governance-panel.js` | AP-10 |
 | `Gepetto/EC/ui/js/services/heavy-client.js` | AP-8 (caller-site cleanup) |
