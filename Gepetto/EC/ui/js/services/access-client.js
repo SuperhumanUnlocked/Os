@@ -217,4 +217,42 @@ class AccessClient extends GepettoApiClient {
     }
     return await response.json();
   }
+
+  /**
+   * Preview side-effects of a per-client workspace_root change (BL-051 AP-10).
+   * Read-only. Reports affected sessions and pending requests across the three
+   * orthogonal pending-state stores. Advisory — apply recomputes at commit time.
+   * @param {string} slotId - Target client slot ID (e.g. "external_1")
+   * @param {object} body - { workspace_root: "D:\\Projects\\Gepetto" }
+   * @returns {Promise<object>} { status: "success", slot_id, preview: WorkspaceRootChangePreviewDTO }
+   *   preview fields: current_root, proposed_root, would_invalidate_active_session,
+   *   affected_session_ids[], would_invalidate_session_request,
+   *   would_invalidate_pending_writes, affected_pending_request_ids[]
+   */
+  async previewClientWorkspaceRoot(slotId, body) {
+    const response = await this.request('POST', `/ops/clients/${slotId}/workspace_root/preview`, body);
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Apply a per-client workspace_root change (BL-051 AP-10).
+   * Idempotent when proposed value matches current. Invalidates the slot's
+   * active session (if any), pending session request, and pending write
+   * requests on a real change. Side-effects are scoped to slot_id only.
+   * @param {string} slotId - Target client slot ID
+   * @param {object} body - { workspace_root: "D:\\Projects\\Gepetto" }
+   * @returns {Promise<object>} { status: "success", slot_id, result: {...} }
+   */
+  async updateClientWorkspaceRoot(slotId, body) {
+    const response = await this.request('PUT', `/ops/clients/${slotId}/workspace_root`, body);
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
 }

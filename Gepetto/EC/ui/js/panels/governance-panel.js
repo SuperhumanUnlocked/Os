@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "4 - Mature"
 Status: "Active"
-Summary: "Unified governance control center. Manages pending request approvals, active sessions, workspace root configuration."
+Summary: "Unified governance control center. Manages pending request approvals, active sessions, and per-client governance settings (display name, type, approval policies, workspace root) with preview-before-apply for root changes (BL-051 AP-10)."
 DocID: "e5f6a7b8c9d0123405060708091011e5"
 Visibility: "Visible"
 Calls: []
@@ -37,8 +37,8 @@ class GovernancePanel {
     // Bound handlers (leak prevention)
     this.boundPendingClick = null;
     this.boundSessionsClick = null;
-    this.boundSetRoot = null;
     this.boundClientToggle = null;
+    this.boundClientChangeRootClick = null;
   }
 
   init() {
@@ -61,8 +61,8 @@ class GovernancePanel {
     // Bind handlers
     this.boundPendingClick = this.handlePendingClick.bind(this);
     this.boundSessionsClick = this.handleSessionsClick.bind(this);
-    this.boundSetRoot = this.handleSetRoot.bind(this);
     this.boundClientToggle = this.handleClientToggle.bind(this);
+    this.boundClientChangeRootClick = this.handleClientChangeRootClick.bind(this);
     
     // Render structure
     await this.renderContent();
@@ -70,7 +70,6 @@ class GovernancePanel {
     // Attach listeners (AFTER renderContent)
     const pendingList = document.getElementById('governance-pending-list');
     const sessionsContainer = document.getElementById('governance-sessions-container');
-    const setRootBtn = document.getElementById('governance-set-root-btn');
     
     if (pendingList) {
       pendingList.addEventListener('click', this.boundPendingClick);
@@ -78,12 +77,10 @@ class GovernancePanel {
     if (sessionsContainer) {
       sessionsContainer.addEventListener('click', this.boundSessionsClick);
     }
-    if (setRootBtn) {
-      setRootBtn.addEventListener('click', this.boundSetRoot);
-    }
     const clientsContainer = document.getElementById('governance-clients-container');
     if (clientsContainer) {
       clientsContainer.addEventListener('change', this.boundClientToggle);
+      clientsContainer.addEventListener('click', this.boundClientChangeRootClick);
     }
     
     // Start polling (different frequencies)
@@ -108,7 +105,6 @@ class GovernancePanel {
     // Remove listeners
     const pendingList = document.getElementById('governance-pending-list');
     const sessionsContainer = document.getElementById('governance-sessions-container');
-    const setRootBtn = document.getElementById('governance-set-root-btn');
     
     if (this.boundPendingClick && pendingList) {
       pendingList.removeEventListener('click', this.boundPendingClick);
@@ -116,18 +112,20 @@ class GovernancePanel {
     if (this.boundSessionsClick && sessionsContainer) {
       sessionsContainer.removeEventListener('click', this.boundSessionsClick);
     }
-    if (this.boundSetRoot && setRootBtn) {
-      setRootBtn.removeEventListener('click', this.boundSetRoot);
-    }
     const clientsContainer = document.getElementById('governance-clients-container');
-    if (this.boundClientToggle && clientsContainer) {
-      clientsContainer.removeEventListener('change', this.boundClientToggle);
+    if (clientsContainer) {
+      if (this.boundClientToggle) {
+        clientsContainer.removeEventListener('change', this.boundClientToggle);
+      }
+      if (this.boundClientChangeRootClick) {
+        clientsContainer.removeEventListener('click', this.boundClientChangeRootClick);
+      }
     }
     
     this.boundPendingClick = null;
     this.boundSessionsClick = null;
-    this.boundSetRoot = null;
     this.boundClientToggle = null;
+    this.boundClientChangeRootClick = null;
     
     // Stop polling
     if (this.pendingPollTimer) {
@@ -158,16 +156,6 @@ class GovernancePanel {
     const container = document.getElementById('governance-panel-container');
     if (!container) return;
     
-    // Get current workspace root
-    let currentRoot = 'Loading...';
-    try {
-      const data = await this.accessClient.getWorkspaceCurrent();
-      currentRoot = data.workspace_root || 'N/A';
-    } catch (e) {
-      console.error('[GovernancePanel] Failed to load workspace:', e);
-      currentRoot = 'Error loading';
-    }
-    
     container.innerHTML = `
       <div class="governance-content">
         <!-- Section 1: Pending Requests (Handlungsdruck, oben) -->
@@ -189,29 +177,11 @@ class GovernancePanel {
           </div>
         </div>
         
-        <!-- Section 3: Client Approval Settings (WP 3.3b) -->
+        <!-- Section 3: Client Approval Settings (BL-051 AP-10: per-client workspace root) -->
         <div class="governance-section">
           <h3>Client Approval Settings</h3>
           <div id="governance-clients-container">
             <p class="loading-text">Loading client settings...</p>
-          </div>
-        </div>
-        
-        <!-- Section 4: Workspace Root (selten geändert, unten) -->
-        <div class="governance-section">
-          <h3>Workspace Root</h3>
-          <div id="governance-workspace-container">
-            <div class="workspace-field">
-              <span class="field-label">Current Root:</span>
-              <code id="governance-current-root">${this.escapeHtml(currentRoot)}</code>
-            </div>
-            <div class="workspace-field">
-              <label for="governance-new-root">New Root:</label>
-              <input type="text" id="governance-new-root" placeholder="e.g. C:\\Projects\\Gepetto" />
-              <button id="governance-set-root-btn" class="btn-primary">Set Root</button>
-            </div>
-            <p class="workspace-warning">⚠️ Changing workspace root revokes all active sessions</p>
-            <div id="governance-root-result"></div>
           </div>
         </div>
       </div>
@@ -543,9 +513,10 @@ class GovernancePanel {
     try {
       const data = await this.accessClient.getClientSettings();
       const clients = data.clients || [];
+      const boundClients = clients.filter(c => c.is_bound);
       
-      if (clients.length === 0) {
-        container.innerHTML = '<p class="empty-text">No clients configured</p>';
+      if (boundClients.length === 0) {
+        container.innerHTML = '<p class="empty-text">No bound clients</p>';
         return;
       }
       
@@ -557,20 +528,26 @@ class GovernancePanel {
               <th>Type</th>
               <th>Read</th>
               <th>Write</th>
+              <th>Workspace Root</th>
             </tr>
           </thead>
           <tbody>
       `;
       
-      clients.forEach(client => {
+      boundClients.forEach(client => {
         const readChecked = client.read_auto_approve ? 'checked' : '';
         const writeChecked = client.write_auto_approve ? 'checked' : '';
-        const clientType = this.getClientType(client.client_id);
+        const clientType = client.client_type || 'unknown';
+        const displayName = client.display_name || client.client_id;
+        const wsRoot = client.workspace_root || '(not set)';
         
         html += `
           <tr>
-            <td>${this.escapeHtml(client.client_id)}</td>
-            <td><span class="client-type-badge ${clientType}">${clientType}</span></td>
+            <td>
+              <div class="client-name">${this.escapeHtml(displayName)}</div>
+              <div class="client-slot-id"><code>${this.escapeHtml(client.client_id)}</code></div>
+            </td>
+            <td><span class="client-type-badge ${this.escapeHtml(clientType)}">${this.escapeHtml(clientType)}</span></td>
             <td>
               <label class="toggle-switch">
                 <input type="checkbox" ${readChecked}
@@ -587,6 +564,12 @@ class GovernancePanel {
                 <span class="toggle-label">${writeChecked ? 'Auto' : 'Approval'}</span>
               </label>
             </td>
+            <td class="workspace-root-cell">
+              <code class="workspace-root-value">${this.escapeHtml(wsRoot)}</code>
+              <button class="btn-change-root"
+                      data-client-id="${this.escapeHtml(client.client_id)}"
+                      data-current-root="${this.escapeHtml(client.workspace_root || '')}">Change…</button>
+            </td>
           </tr>
         `;
       });
@@ -602,16 +585,6 @@ class GovernancePanel {
       console.error('[GovernancePanel] Failed to load client settings:', e);
       container.innerHTML = '<p class="error-text">Error loading client settings</p>';
     }
-  }
-
-  getClientType(clientId) {
-    const types = {
-      'claude_desktop': 'external',
-      'chatgpt_desktop': 'external',
-      'spark_llm': 'local',
-      'gepetto_ui': 'admin'
-    };
-    return types[clientId] || 'unknown';
   }
 
   async handleClientToggle(e) {
@@ -652,42 +625,134 @@ class GovernancePanel {
     }
   }
 
-  // ==================== WORKSPACE ROOT ====================
+  // ==================== PER-CLIENT WORKSPACE ROOT (BL-051 AP-10) ====================
 
-  async handleSetRoot() {
-    const input = document.getElementById('governance-new-root');
-    const resultDiv = document.getElementById('governance-root-result');
-    const newRoot = input.value.trim();
-    
-    if (!newRoot) {
-      this.showMessage(resultDiv, 'Please enter a workspace root', 'error');
-      return;
-    }
-    
-    const confirmed = confirm(
-      `Change workspace root to:\n${newRoot}\n\n` +
-      `⚠️ This will revoke all active sessions!\n\nContinue?`
-    );
-    
-    if (!confirmed) return;
-    
-    try {
-      const data = await this.accessClient.setWorkspaceRoot({ workspace_root: newRoot });
-      
-      if (data.status === 'ok') {
-        document.getElementById('governance-current-root').textContent = data.new_root;
-        this.showMessage(resultDiv, `✓ Root changed. Sessions revoked: ${data.sessions_revoked}`, 'success');
-        input.value = '';
-        await this.refreshSessions();
-      } else {
-        const errorMsg = data.error || data.message || 'Failed to change root';
-        this.showMessage(resultDiv, `✗ ${errorMsg}`, 'error');
+  handleClientChangeRootClick(e) {
+    const btn = e.target.closest('.btn-change-root');
+    if (!btn) return;
+    const slotId = btn.dataset.clientId;
+    const currentRoot = btn.dataset.currentRoot || null;
+    this.showWorkspaceRootChangeModal(slotId, currentRoot);
+  }
+
+  showWorkspaceRootChangeModal(slotId, currentRoot) {
+    const existing = document.getElementById('ws-root-modal');
+    if (existing) existing.remove();
+
+    const modal = document.createElement('div');
+    modal.className = 'preview-modal';
+    modal.id = 'ws-root-modal';
+    modal.innerHTML = `
+      <div class="preview-modal-content">
+        <div class="preview-modal-header">
+          <h3>Change Workspace Root — ${this.escapeHtml(slotId)}</h3>
+          <button class="preview-close">✕</button>
+        </div>
+        <div class="workspace-field">
+          <span class="field-label">Current:</span>
+          <code>${this.escapeHtml(currentRoot || '(not set)')}</code>
+        </div>
+        <div class="workspace-field">
+          <label for="ws-root-input">New root:</label>
+          <input type="text" id="ws-root-input" placeholder="e.g. D:\\Projects\\Gepetto" />
+        </div>
+        <div id="ws-root-preview-banner" class="ws-preview-banner"></div>
+        <div class="preview-modal-actions">
+          <button id="ws-root-apply" class="action-approve" disabled>Apply</button>
+          <button id="ws-root-cancel" class="action-deny">Cancel</button>
+        </div>
+      </div>
+    `;
+
+    const closeBtn = modal.querySelector('.preview-close');
+    const cancelBtn = modal.querySelector('#ws-root-cancel');
+    const applyBtn = modal.querySelector('#ws-root-apply');
+    const input = modal.querySelector('#ws-root-input');
+    const banner = modal.querySelector('#ws-root-preview-banner');
+
+    let lastPreview = null;
+
+    const closeModal = () => modal.remove();
+    closeBtn.addEventListener('click', closeModal);
+    cancelBtn.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal();
+    });
+
+    const refreshPreview = async () => {
+      const proposed = input.value.trim();
+      if (!proposed) {
+        banner.innerHTML = '';
+        applyBtn.disabled = true;
+        lastPreview = null;
+        return;
       }
-      
-    } catch (e) {
-      console.error('[GovernancePanel] Set root failed:', e);
-      this.showMessage(resultDiv, `✗ Error: ${e.message}`, 'error');
+      try {
+        const resp = await this.accessClient.previewClientWorkspaceRoot(slotId, { workspace_root: proposed });
+        const preview = resp.preview || {};
+        lastPreview = preview;
+        banner.innerHTML = this.renderWorkspaceRootPreviewBanner(preview);
+        applyBtn.disabled = false;
+      } catch (err) {
+        console.error('[GovernancePanel] Preview failed:', err);
+        banner.innerHTML = `<p class="error-text">Preview failed: ${this.escapeHtml(err.message)}</p>`;
+        applyBtn.disabled = true;
+        lastPreview = null;
+      }
+    };
+
+    input.addEventListener('blur', refreshPreview);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        refreshPreview();
+      }
+    });
+
+    applyBtn.addEventListener('click', async () => {
+      const proposed = input.value.trim();
+      if (!proposed || !lastPreview) return;
+      applyBtn.disabled = true;
+      try {
+        await this.accessClient.updateClientWorkspaceRoot(slotId, { workspace_root: proposed });
+        this.showToast(`Workspace root updated for ${slotId}`, 'success');
+        closeModal();
+        await this.refreshClientSettings();
+        await this.refreshSessions();
+        await this.refreshPending();
+      } catch (err) {
+        console.error('[GovernancePanel] Apply failed:', err);
+        this.showToast('Apply failed: ' + err.message, 'error');
+        applyBtn.disabled = false;
+      }
+    });
+
+    document.body.appendChild(modal);
+    setTimeout(() => input.focus(), 0);
+  }
+
+  renderWorkspaceRootPreviewBanner(preview) {
+    const lines = [];
+    const noOp = preview.current_root === preview.proposed_root;
+    if (noOp) {
+      lines.push('<p class="info-text">No change — proposed root matches current.</p>');
+    } else {
+      if (preview.would_invalidate_active_session) {
+        const ids = (preview.affected_session_ids || []).map(s => `<code>${this.escapeHtml(s)}</code>`).join(', ') || '(none listed)';
+        lines.push(`<p class="warning-text">⚠️ Active session will be revoked: ${ids}</p>`);
+      }
+      if (preview.would_invalidate_session_request) {
+        lines.push('<p class="warning-text">⚠️ Pending session request will be invalidated.</p>');
+      }
+      if (preview.would_invalidate_pending_writes) {
+        const ids = (preview.affected_pending_request_ids || []).map(s => `<code>${this.escapeHtml(s)}</code>`).join(', ') || '(none listed)';
+        lines.push(`<p class="warning-text">⚠️ Pending write requests will be rejected: ${ids}</p>`);
+      }
+      if (lines.length === 0) {
+        lines.push('<p class="info-text">No active sessions or pending requests affected.</p>');
+      }
     }
+    return lines.join('');
   }
 
   // ==================== HELPERS ====================
