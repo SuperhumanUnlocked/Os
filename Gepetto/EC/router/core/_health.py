@@ -46,16 +46,24 @@ logger = logging.getLogger(__name__)
 # Container Alive-Guard
 # ============================================================================
 
-async def is_container_running(agent_url: str, container_name: str) -> bool | None:
+async def is_container_running(
+    agent_url: str,
+    container_name: str,
+    timeout: float = 10.0,
+) -> bool | None:
     """
     Check via Agent2 HTTP whether a Docker container is still running.
 
-    Used by Alive-Guard to detect early container exits during health polling.
-    Conservative: returns None on any error (caller keeps polling).
+    Used by Alive-Guard to detect early container exits during health polling,
+    and by S2 bootstrap stale-cleanup (BL-051 AP-7 7-ε, Concept §2.5).
+    Conservative: returns None on any error (caller keeps polling / leaves
+    state untouched).
 
     Args:
         agent_url: Agent2 base URL
         container_name: Docker container name
+        timeout: HTTP timeout in seconds (default 10s; bootstrap callers
+                 may override to a shorter budget to keep startup snappy)
 
     Returns:
         True  — container running (coldstart OK, keep waiting)
@@ -66,6 +74,7 @@ async def is_container_running(agent_url: str, container_name: str) -> bool | No
         result = await agent_get(
             agent_url,
             f"/runtime/container/{container_name}/running",
+            timeout=timeout,
         )
         running = result.get("running")
         if running is True:

@@ -212,6 +212,26 @@ async def lifespan(app: FastAPI):
     set_clients_registry_store(registry_store)
     set_clients_mk_store(mk_store)
 
+    # BL-051 AP-7 7-ε: bootstrap stale-state cleanup (Concept §2.5).
+    # Demotes runtime_instances rows that claim LOADING/RUNNING but have no
+    # live container on the Spark-Agent. Best-effort — a dead agent yields
+    # all-probe-failed and leaves rows untouched, never blocking startup
+    # beyond the per-probe timeout budget.
+    from .bootstrap import cleanup_stale_runtime_state
+    try:
+        cleanup_counters = await cleanup_stale_runtime_state(
+            registry_store, lifecycle_store, agent_url,
+        )
+        logger.info(
+            "Bootstrap stale-state cleanup: %s", cleanup_counters,
+        )
+    except Exception as e:
+        # Defensive: cleanup is best-effort by contract, but if it ever
+        # raises (it shouldn't), bootstrap must continue.
+        logger.warning(
+            "Bootstrap stale-state cleanup raised unexpectedly: %s", e,
+        )
+
     logger.info("Router service ready (agent_url=%s)", agent_url)
 
     yield
