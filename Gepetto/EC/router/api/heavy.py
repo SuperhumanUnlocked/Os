@@ -36,7 +36,6 @@ import httpx
 from ..config.runtimes_schema import (
     HeavyProfileResponse,
     HeavyProfilesResponse,
-    HeavyStatusResponse,
     HeavyLoadRequest,
     HeavyLoadResponse,
     HeavyStopResponse,
@@ -44,6 +43,7 @@ from ..config.runtimes_schema import (
     HeavyChatResponse,
     HeavyState,
 )
+from ..dtos.ui import RuntimeStatusUiDTO
 from ..core.runtime_manager import RuntimeManager
 
 logger = logging.getLogger(__name__)
@@ -155,15 +155,19 @@ router = APIRouter(prefix="/api/heavy", tags=["heavy"])
 _runtime_manager: Optional[RuntimeManager] = None
 
 
-def set_runtime_manager(manager: RuntimeManager) -> None:
+def set_runtime_manager(manager: Optional[RuntimeManager]) -> None:
     """
-    Inject RuntimeManager instance.
-    
-    Called from service.py during startup.
+    Inject (or reset) the RuntimeManager instance.
+
+    Called from service.py during startup. Tests pass ``None`` to
+    reset the module-level reference between cases.
     """
     global _runtime_manager
     _runtime_manager = manager
-    logger.info("RuntimeManager injected into Heavy API")
+    if manager is None:
+        logger.info("RuntimeManager cleared from Heavy API")
+    else:
+        logger.info("RuntimeManager injected into Heavy API")
 
 
 def _get_manager() -> RuntimeManager:
@@ -212,17 +216,22 @@ async def get_profiles():
 # GET /api/heavy/status
 # =============================================================================
 
-@router.get("/status", response_model=HeavyStatusResponse)
+@router.get("/status", response_model=RuntimeStatusUiDTO)
 async def get_status():
     """
     Get current Heavy Slot status.
-    
+
     Returns state, active profile, timing, and health check progress.
+
+    BL-051 AP-7 7-γ: response model switched from legacy
+    ``HeavyStatusResponse`` to the published ``RuntimeStatusUiDTO``
+    mediator. Field set is identical (pinned by mirror test in
+    ``test_dtos_ui.py``); the swap is a pure type change.
     """
     manager = _get_manager()
     status = manager.get_status()
-    
-    return HeavyStatusResponse(**status)
+
+    return RuntimeStatusUiDTO(**status)
 
 
 # =============================================================================

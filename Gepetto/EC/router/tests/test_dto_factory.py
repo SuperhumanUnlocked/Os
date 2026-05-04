@@ -28,13 +28,19 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from typing import Optional
 
 import pytest
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.router.dtos.ui import RuntimeProfileDTO
-from Gepetto.EC.router.dtos.ui.factory import runtime_instance_to_profile_dto
+from Gepetto.EC.router.dtos.ui.factory import (
+    ACTIVE_RUNTIME_STATUSES,
+    client_runtime_status_from_sources,
+    runtime_instance_to_profile_dto,
+)
 from Gepetto.EC.router.ui_param_schema import UI_PARAM_STEPS
+from Gepetto.MK.governance.models import Client
 
 
 # ---------------------------------------------------------------------------
@@ -225,3 +231,162 @@ class TestStatusSince:
 
         assert dto is not None
         assert dto.runtime_status_since == ""
+
+
+# ---------------------------------------------------------------------------
+# 6. Per-client status mapper (BL-051 AP-7 7-γ)
+# ---------------------------------------------------------------------------
+
+def _make_client(
+    client_id: str = "internal_2",
+    display_name: Optional[str] = "Spark",
+) -> Client:
+    """Build a Client dataclass with all fields filled with safe defaults."""
+    return Client(
+        client_id=client_id,
+        display_name=display_name,
+        client_type="internal",
+        policy_role=None,
+        visible_in_ui=True,
+        active_profile_id=None,
+        max_lines=None,
+        max_bytes=None,
+        allow_full_file=False,
+        read_auto_approve=False,
+        write_auto_approve=False,
+        ollama_authorized=False,
+        worker_authorized=False,
+        governance_authorized=False,
+        registry_authorized=False,
+        description=None,
+        workspace_root=None,
+    )
+
+
+class TestActiveStatusesConstant:
+
+    def test_active_set_excludes_off(self):
+        assert "OFF" not in ACTIVE_RUNTIME_STATUSES
+
+    def test_active_set_includes_loading_running_error(self):
+        assert ACTIVE_RUNTIME_STATUSES == frozenset({"LOADING", "RUNNING", "ERROR"})
+
+
+class TestClientRuntimeStatusMapping:
+
+    def test_filters_by_client_id(self):
+        inst_a = _make_instance(
+            runtime_profile_id="vllm-a", client_id="internal_2",
+            runtime_status="RUNNING",
+        )
+        inst_b = _make_instance(
+            runtime_profile_id="trt-b", client_id="internal_3",
+            runtime_status="RUNNING",
+        )
+        client = _make_client(client_id="internal_2")
+
+        dto = client_runtime_status_from_sources(
+            "internal_2", [inst_a, inst_b], client,
+        )
+
+        assert dto.client_id == "internal_2"
+        assert dto.display_name == "Spark"
+        assert [p.profile_id for p in dto.active_profiles] == ["vllm-a"]
+
+    def test_excludes_off_profiles(self):
+        inst_running = _make_instance(
+            runtime_profile_id="vllm-a", runtime_status="RUNNING",
+        )
+        inst_off = _make_instance(
+            runtime_profile_id="vllm-b", runtime_status="OFF",
+        )
+        client = _make_client()
+
+        dto = client_runtime_status_from_sources(
+            "internal_2", [inst_running, inst_off], client,
+        )
+
+        ids = [p.profile_id for p in dto.active_profiles]
+        assert ids == ["vllm-a"]
+        assert "vllm-b" not in ids
+
+    def test_includes_loading_running_error(self):
+        inst_loading = _make_instance(
+            runtime_profile_id="vllm-loading", runtime_status="LOADING",
+        )
+        inst_running = _make_instance(
+            runtime_profile_id="vllm-running", runtime_status="RUNNING",
+        )
+        inst_error = _make_instance(
+            runtime_profile_id="vllm-error", runtime_status="ERROR",
+        )
+        client = _make_client()
+
+        dto = client_runtime_status_from_sources(
+            "internal_2", [inst_loading, inst_running, inst_error], client,
+        )
+
+        statuses = {p.runtime_status for p in dto.active_profiles}
+        assert statuses == {"LOADING", "RUNNING", "ERROR"}
+
+    def test_active_profiles_sorted_by_profile_id(self):
+        inst_z = _make_instance(
+            runtime_profile_id="z-profile", runtime_status="RUNNING",
+        )
+        inst_a = _make_instance(
+            runtime_profile_id="a-profile", runtime_status="RUNNING",
+        )
+        inst_m = _make_instance(
+            runtime_profile_id="m-profile", runtime_status="RUNNING",
+        )
+        client = _make_client()
+
+        dto = client_runtime_status_from_sources(
+            "internal_2", [inst_z, inst_a, inst_m], client,
+        )
+
+        assert [p.profile_id for p in dto.active_profiles] == [
+            "a-profile", "m-profile", "z-profile",
+        ]
+
+    def test_unknown_slot_returns_dto_with_none_display_name(self):
+        # MK doesn't know the slot → caller passes client=None.
+        # Mapper must still return a valid DTO with empty active_profiles.
+        dto = client_runtime_status_from_sources(
+            "internal_2", [], None,
+        )
+
+        assert dto.client_id == "internal_2"
+        assert dto.display_name is None
+        assert dto.active_profiles == []
+
+    def test_null_runtime_status_since_becomes_empty_string_in_active_profile(self):
+        inst = _make_instance(
+            runtime_profile_id="vllm-a",
+            runtime_status="RUNNING",
+            runtime_status_since=None,
+        )
+        client = _make_client()
+
+        dto = client_runtime_status_from_sources(
+            "internal_2", [inst], client,
+        )
+
+        assert dto.active_profiles[0].runtime_status_since == ""
+
+    def test_multi_active_profiles_supported(self):
+        # Concept v0.8.4 §2.5: backend allows multi-active per device;
+        # single-active is a UI state-machine concern.
+        inst_a = _make_instance(
+            runtime_profile_id="vllm-a", runtime_status="RUNNING",
+        )
+        inst_b = _make_instance(
+            runtime_profile_id="trt-b", runtime_status="RUNNING",
+        )
+        client = _make_client()
+
+        dto = client_runtime_status_from_sources(
+            "internal_2", [inst_a, inst_b], client,
+        )
+
+        assert len(dto.active_profiles) == 2

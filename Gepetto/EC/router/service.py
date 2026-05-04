@@ -50,7 +50,18 @@ logging.basicConfig(
     datefmt="%H:%M:%S"
 )
 
-from .api import router, heavy_router, ollama_router, profiles_router, set_runtime_manager, set_ollama_config, set_registry_store
+from .api import (
+    router,
+    heavy_router,
+    ollama_router,
+    profiles_router,
+    clients_router,
+    set_runtime_manager,
+    set_ollama_config,
+    set_profiles_registry_store,
+    set_clients_registry_store,
+    set_clients_mk_store,
+)
 from .config import load_config, RuntimesConfig
 from .config.runtimes_loader import load_from_registry
 from .core.health import HealthProber
@@ -179,7 +190,19 @@ async def lifespan(app: FastAPI):
     # Inject into API modules
     set_runtime_manager(_runtime_manager)
     set_ollama_config(runtimes_config)
-    set_registry_store(registry_store)
+    set_profiles_registry_store(registry_store)
+
+    # BL-051 AP-7 7-γ: clients endpoint reads RegistryStore (active
+    # profiles) + MKStore (display_name only). MKStore is constructed
+    # repo-relative, identical layout to S1's resolution path.
+    from Gepetto.MK.governance.store import MKStore
+    mk_db_path = (
+        Path(__file__).resolve().parents[2]
+        / "MK" / "governance" / "data" / "governance.db"
+    )
+    mk_store = MKStore(mk_db_path)
+    set_clients_registry_store(registry_store)
+    set_clients_mk_store(mk_store)
 
     logger.info("Router service ready (agent_url=%s)", agent_url)
 
@@ -243,6 +266,7 @@ def create_app() -> FastAPI:
     app.include_router(heavy_router)    # /api/heavy/* routes
     app.include_router(ollama_router)   # /api/ollama/* routes
     app.include_router(profiles_router) # /api/profiles (BL-051 AP-7 7-β)
+    app.include_router(clients_router)  # /api/clients/{slot_id}/status (BL-051 AP-7 7-γ)
 
     @app.get("/")
     async def root():

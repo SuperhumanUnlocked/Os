@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.65.0
+**Version:** v1.66.0
 **Date:** 2026-05-04
 **Maintainer:** Mirko Kubin
 
@@ -358,7 +358,7 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 ---
 
-**Last Completed:** **BL-051 AP-7 7-β** 2026-05-04 (Branch `feature/bl-051-governance-workspace-runtime`). Concept §AP-7 Punkte F+C umgesetzt: neuer Mapper `runtime_instance_to_profile_dto()` in `Gepetto/EC/router/dtos/ui/factory.py` (RuntimeInstance → RuntimeProfileDTO, UI-Steps aus `UI_PARAM_STEPS`, NULL-Fallbacks `*_ui_value` → `*_ui_max`/`*_limit`, DType-NULL → erster Wert aus `kv_cache_dtype_allowed`, Skip-with-None für unrenderbare Zeilen inkl. invalid-JSON-Robustheit per try/except in der Factory-Schicht). Neuer Endpoint `GET /api/profiles` in `Gepetto/EC/router/api/profiles.py` (extern via Caddy `/router/api/profiles`); Filter: Ollama ausgeschlossen ("runtime-launch profiles only" — Ollama läuft über Agent-Liste, kein KV-Cache-UI-Surface). Module-DI via `set_registry_store(store)` mit None-Reset für Test-Isolation. Wireup im Lifespan von `service.py` (`set_registry_store(registry_store)` neben `set_runtime_manager` und `set_ollama_config`); `app.include_router(profiles_router)`. Legacy `/api/heavy/profiles` unangetastet. 18 neue Tests (11 Mapper in `test_dto_factory.py`: Full-Mapping, Step-Injection, vier NULL-Fallbacks, fünf Skip-Pfade inkl. invalid-JSON, Status-Since-Default; 7 Endpoint in `test_api_profiles.py`: DTO-Liste, Ollama-Exclusion, Skip-mit-empty-allowed, Skip-mit-invalid-JSON, 503-when-not-set, None-Reset-Isolation). **1618 Tests grün** (+18 vs. 1600-Baseline). Tag `bl051-pre-AP-7γ` gesetzt.
+**Last Completed:** **BL-051 AP-7 7-γ** 2026-05-04 (Branch `feature/bl-051-governance-workspace-runtime`). Concept §AP-7 Punkte A+D umgesetzt. Punkt A: neuer Mapper `client_runtime_status_from_sources()` in `dtos/ui/factory.py` (RuntimeInstance-Liste + Optional[MK-Client] → ClientRuntimeStatusDTO; Filter `client_id` und `runtime_status ∈ ACTIVE_RUNTIME_STATUSES = {LOADING, RUNNING, ERROR}`; deterministische Sortierung nach `runtime_profile_id`); neuer Endpoint `GET /api/clients/{slot_id}/status` in `api/clients.py` mit Modul-DI `set_registry_store` + `set_mk_store`. S2→MKStore erstmalig wired — strikt read-only für `display_name`, keine Trust-/Workspace-/Governance-Reads. Unbekannter Slot → 200 mit `display_name=null` und leerer `active_profiles`-Liste (kein 404). Punkt D: `GET /api/heavy/status` `response_model` von `HeavyStatusResponse` auf `RuntimeStatusUiDTO` umgestellt (Field-Set bereits durch Mirror-Test in `test_dtos_ui.py` gepinnt; Swap ist reiner Type-Switch). `set_runtime_manager` in `heavy.py` akzeptiert jetzt `Optional[RuntimeManager]` mit Cleared-Log. Aliase in `api/__init__.py`: `set_profiles_registry_store`, `set_clients_registry_store`, `set_clients_mk_store`. MKStore-Aufbau im Lifespan via `parents[2] / "MK/governance/data/governance.db"` (S1-Pattern). 20 neue Tests (8 Mapper in `test_dto_factory.py`: Active-Statuses-Konstante + 7 Client-Mapping-Pfade inkl. Multi-active; 10 Endpoint in `test_api_clients.py`: Shape, Filtering, OFF-Exclusion, Sortierung, MK-Lookup mit known/unknown slot, beide DI-503-Pfade; 2 Endpoint-Smoke in `test_api_heavy_status.py`: 200+RuntimeStatusUiDTO-shape für running und idle). **1638 Tests grün** (+20 vs. 1618-Baseline). Tag `bl051-pre-AP-7δ` gesetzt.
 
 **Strategic Sequence (post BL-046 v1, beschlossen 2026-04-29):**
 
@@ -372,11 +372,11 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 Referenz: `BacklogMaster.md` v0.36.0 §2a Strategic Sequence.
 
-**Next:** **BL-051 AP-7 7-γ** — Sub-APs A+D: `GET /router/api/clients/{slot_id}/status` → `ClientRuntimeStatusDTO`; `GET /router/api/heavy/status` Mediator-DTO-Switch auf `RuntimeStatusUiDTO` (statt heutigem `HeavyStatusResponse`).
+**Next:** **BL-051 AP-7 7-δ** — Sub-APs B+E: `PUT /router/api/profiles/{profile_id}` mit Idempotenz + Correlation-ID; S2-Lifecycle-Writer-Wireup auf `RuntimeLifecycleStore.update_runtime_lifecycle()` (statt direkt `RegistryStore.update_status()`).
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** BL-051 nach AP-7 7-β, vor AP-7 7-γ. Sub 2.4 (S2 Backend) fortlaufend: 7-α (H) + 7-β (F+C) erledigt; 7-γ (A+D) als nächstes, dann 7-δ (B+E) und 7-ε (G).
+**Active WP:** BL-051 nach AP-7 7-γ, vor AP-7 7-δ. Sub 2.4 (S2 Backend) fortlaufend: 7-α (H) + 7-β (F+C) + 7-γ (A+D) erledigt; 7-δ (B+E) als nächstes, dann 7-ε (G).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -394,7 +394,7 @@ Branch: `feature/bl-051-governance-workspace-runtime`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1618 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK` (Stand nach BL-051 AP-7 7-β). +18 vs. 1600-7-α-Baseline durch 11 neue Mapper-Tests in `test_dto_factory.py` und 7 neue Endpoint-Tests in `test_api_profiles.py`. Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert.
+**Test Baseline:** **1638 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK` (Stand nach BL-051 AP-7 7-γ). +20 vs. 1618-7-β-Baseline durch 8 Mapper-Tests (`TestActiveStatusesConstant` + `TestClientRuntimeStatusMapping`), 10 Endpoint-Tests in `test_api_clients.py` und 2 Heavy-Endpoint-Smoke-Tests in `test_api_heavy_status.py`. Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert.
 
 **Known Issues (Status nach BL-046 Merge):**
 - **4.3.A/B/C:** ✅ Path α′ abgeschlossen.
@@ -405,13 +405,13 @@ Branch: `feature/bl-051-governance-workspace-runtime`.
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-051 AP-7 7-γ | 2026-05-04 | Sub 2.4 Schritt A+D: Mapper `client_runtime_status_from_sources()` + Endpoint `GET /api/clients/{slot_id}/status` (`api/clients.py`). S2→MKStore erstmalig wired, strikt read-only für `display_name`. Unknown slot → 200 mit null display_name. `ACTIVE_RUNTIME_STATUSES = {LOADING, RUNNING, ERROR}`, OFF nicht gelistet, sortiert nach `runtime_profile_id`. Heavy-Endpoint-Type-Swap `HeavyStatusResponse` → `RuntimeStatusUiDTO` (Mirror-Test pinnt Field-Set). `set_runtime_manager` akzeptiert `Optional`. Modul-DI-Aliase: `set_profiles_registry_store`, `set_clients_registry_store`, `set_clients_mk_store`. 20 neue Tests. **1638 Tests grün**. Tag `bl051-pre-AP-7δ`. |
 | BL-051 AP-7 7-β | 2026-05-04 | Sub 2.4 Schritt F+C: Mapper `runtime_instance_to_profile_dto()` (`dtos/ui/factory.py`) + Endpoint `GET /api/profiles` (`api/profiles.py`); UI-Steps aus `UI_PARAM_STEPS`; NULL-Fallbacks `*_ui_value` → `*_ui_max`/`*_limit`/erstes erlaubtes DType; Skip-with-None für unrenderbare Zeilen plus invalid-JSON-Toleranz auf Factory-Schicht. Ollama ausgeschlossen ("runtime-launch profiles only"). Module-DI `set_registry_store` mit None-Reset. Wireup im Lifespan. Legacy `/api/heavy/profiles` unangetastet. 18 neue Tests. **1618 Tests grün**. Tag `bl051-pre-AP-7γ`. |
 | BL-051 AP-7 7-α | 2026-05-03 | Exclusive-Slot-Side-Effect retired in `RegistryStore.update_status` (Pflichtpunkt aus AP-2). Backend allows multi-active per device; single-active is UI-state-machine concern (§2.5). `get_running_heavy_instance` deterministisch (`ORDER BY runtime_profile_id LIMIT 1`). M² als interim legacy-single-heavy consumer dokumentiert. Workerbee-E2E lowercase fix. 7 Demotion-Pins gelöscht, 4 Multi-active-Contract-Tests neu (Registry-Ebene + S2-Manager + M²). Doc-Sweep über 4 Files (`store.py`, `tooling.py`, `runtime_manager.py`, `M2/tests`). 1600 Tests grün. Tag `bl051-pre-AP-7β`. |
-| BL-051 AP-6 | 2026-05-03 | Sub 2.3 S1 Backend per-client workspace-root. `check_access` Step 0a/0b auf `client.workspace_root` umgestellt; neue Service-Methoden `apply_workspace_root_change_for_client` (idempotent, scoped invalidation) + `preview_workspace_root_change_for_client` (read-only); reject-reason-Konstante `rejected_workspace_change`. HTTP: `GET /ops/clients` → `GovernanceClientDTO`; neue Endpoints `PUT/POST /ops/clients/{slot_id}/workspace_root[/preview]` mit `X-Correlation-Id`. DTO `WorkspaceRootChangePreviewDTO` 4→7 Felder. Test-Fixture-Migration: `make_test_governance_db` + `SlotActivation` um `default_workspace_root`/`workspace_root` (Heuristik β'), 14 Caller migriert. Neue Test-Datei mit 22 Tests. 1603 Tests grün. Tag `bl051-pre-AP-7`. |
 
 ### Blockers
 
-*(none — BL-051 AP-7 7-β done; AP-7 7-γ ready)*
+*(none — BL-051 AP-7 7-γ done; AP-7 7-δ ready)*
 
 ### Backlog
 

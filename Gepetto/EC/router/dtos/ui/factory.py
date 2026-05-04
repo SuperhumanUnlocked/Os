@@ -46,14 +46,29 @@ treats ``None`` as "skip with warning" so a single broken row does not
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Iterable, Optional
 
 from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.MK.governance.models import Client
 
-from .runtime import RuntimeProfileDTO
+from .runtime import (
+    ActiveProfileDTO,
+    ClientRuntimeStatusDTO,
+    RuntimeProfileDTO,
+)
 from ...ui_param_schema import UI_PARAM_STEPS
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Active-profile statuses (BL-051 §2.5)
+# ---------------------------------------------------------------------------
+
+#: Per-profile lifecycle states that count as "active" for the
+#: per-client status DTO. ``OFF`` is intentionally omitted: the UI
+#: only renders profiles that are loading, running, or in error.
+ACTIVE_RUNTIME_STATUSES: frozenset[str] = frozenset({"LOADING", "RUNNING", "ERROR"})
 
 
 # ---------------------------------------------------------------------------
@@ -178,4 +193,63 @@ def runtime_instance_to_profile_dto(
 
         runtime_status=inst.runtime_status,
         runtime_status_since=status_since,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Per-client status mapper (BL-051 AP-7 7-γ)
+# ---------------------------------------------------------------------------
+
+def client_runtime_status_from_sources(
+    slot_id: str,
+    instances: Iterable[RuntimeInstance],
+    client: Optional[Client],
+) -> ClientRuntimeStatusDTO:
+    """Compose a ``ClientRuntimeStatusDTO`` for one slot.
+
+    Parameters
+    ----------
+    slot_id:
+        The client slot the endpoint was called with. Echoed into
+        ``ClientRuntimeStatusDTO.client_id`` regardless of whether MK
+        knows the slot — the endpoint layer decides what to do with an
+        unknown slot (404 vs. empty payload).
+    instances:
+        ``RuntimeInstance`` rows from the Registry. The mapper filters
+        to ``client_id == slot_id`` and ``runtime_status ∈ LOADING /
+        RUNNING / ERROR`` itself; passing the full list (or any
+        superset) is supported.
+    client:
+        Optional MK ``Client`` row. Only ``display_name`` is read — no
+        trust / workspace / governance fields are consulted (BL-051
+        AP-7 7-γ, S2→MK is read-only metadata).
+
+    Returns
+    -------
+    ClientRuntimeStatusDTO
+        ``active_profiles`` is sorted by ``runtime_profile_id`` for
+        deterministic output. ``OFF`` profiles are not included.
+    """
+    matching = [
+        inst for inst in instances
+        if inst.client_id == slot_id
+        and inst.runtime_status in ACTIVE_RUNTIME_STATUSES
+    ]
+    matching.sort(key=lambda inst: inst.runtime_profile_id)
+
+    active_profiles = [
+        ActiveProfileDTO(
+            profile_id=inst.runtime_profile_id,
+            runtime_status=inst.runtime_status,
+            runtime_status_since=inst.runtime_status_since or "",
+        )
+        for inst in matching
+    ]
+
+    display_name = client.display_name if client is not None else None
+
+    return ClientRuntimeStatusDTO(
+        client_id=slot_id,
+        display_name=display_name,
+        active_profiles=active_profiles,
     )
