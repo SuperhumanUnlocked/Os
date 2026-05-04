@@ -94,6 +94,9 @@ class RuntimeProfileDTO(BaseModel):
                 {
                     "profile_id": "vllm-qwen3-8b-fp4",
                     "client_id": "internal_2",
+                    "runtime": "vllm",
+                    "model_id": "qwen3-8b",
+                    "model_display_name": "Qwen3 8B",
                     "kv_cache_budget_ui_value": 0.85,
                     "kv_cache_budget_min": 0.10,
                     "kv_cache_budget_max": 0.95,
@@ -114,6 +117,9 @@ class RuntimeProfileDTO(BaseModel):
                 {
                     "profile_id": "trt-llama-3.1-70b",
                     "client_id": "internal_2",
+                    "runtime": "tensorrt",
+                    "model_id": "llama-3.1-70b",
+                    "model_display_name": "Llama 3.1 70B",
                     "kv_cache_budget_ui_value": 0.90,
                     "kv_cache_budget_min": 0.50,
                     "kv_cache_budget_max": 0.95,
@@ -137,6 +143,15 @@ class RuntimeProfileDTO(BaseModel):
 
     profile_id: str
     client_id: str
+
+    # Runtime type discriminator + canonical model handle. Both NOT NULL
+    # in DB; surfaced here so the UI does not need to infer runtime from
+    # the profile_id string. `model_display_name` is the human-readable
+    # model name (denormalized from former models table); NULL-tolerant
+    # because not every row has it backfilled.
+    runtime: str
+    model_id: str
+    model_display_name: Optional[str]
 
     # KV-cache budget (fraction of VRAM, 0.0 - 1.0)
     kv_cache_budget_ui_value: float

@@ -172,6 +172,10 @@ def runtime_instance_to_profile_dto(
         profile_id=inst.runtime_profile_id,
         client_id=inst.client_id,
 
+        runtime=inst.runtime,
+        model_id=inst.model_id,
+        model_display_name=inst.model_display_name,
+
         kv_cache_budget_ui_value=kv_budget_value,
         kv_cache_budget_min=kv_budget_min,
         kv_cache_budget_max=kv_budget_max,

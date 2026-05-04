@@ -114,6 +114,9 @@ class TestRuntimeProfileDTO:
     EXPECTED_INPUT_FIELDS = {
         "profile_id",
         "client_id",
+        "runtime",
+        "model_id",
+        "model_display_name",
         "kv_cache_budget_ui_value",
         "kv_cache_budget_min",
         "kv_cache_budget_max",
@@ -195,6 +198,9 @@ class TestRuntimeProfileDTO:
         defaults = dict(
             profile_id="p",
             client_id="internal_2",
+            runtime="vllm",
+            model_id="qwen3-8b",
+            model_display_name="Qwen3 8B",
             kv_cache_budget_ui_value=0.85,
             kv_cache_budget_min=0.10,
             kv_cache_budget_max=0.95,

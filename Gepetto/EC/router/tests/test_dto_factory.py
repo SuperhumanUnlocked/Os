@@ -61,6 +61,7 @@ def _make_instance(**overrides) -> RuntimeInstance:
         last_updated="2026-05-03T12:14:08+00:00",
         registered_at="2026-05-01T09:00:00+00:00",
         client_id="internal_2",
+        model_display_name="Qwen3 8B",
 
         max_seq_len=32768,
         worker_capable=True,
@@ -104,6 +105,9 @@ class TestFullMapping:
         assert isinstance(dto, RuntimeProfileDTO)
         assert dto.profile_id == "vllm-qwen3-8b-fp4"
         assert dto.client_id == "internal_2"
+        assert dto.runtime == "vllm"
+        assert dto.model_id == "qwen3-8b"
+        assert dto.model_display_name == "Qwen3 8B"
         assert dto.kv_cache_budget_ui_value == 0.85
         assert dto.kv_cache_budget_min == 0.10
         assert dto.kv_cache_budget_max == 0.95
@@ -171,6 +175,14 @@ class TestNullFallbacks:
         assert dto is not None
         # First entry of ["auto", "fp8_e4m3", "fp8_e5m2"] is "auto".
         assert dto.kv_cache_dtype_ui_value == "auto"
+
+    def test_model_display_name_null_passes_through_as_none(self):
+        # NULL-tolerant by contract — UI falls back to model_id / profile_id.
+        inst = _make_instance(model_display_name=None)
+        dto = runtime_instance_to_profile_dto(inst)
+
+        assert dto is not None
+        assert dto.model_display_name is None
 
 
 # ---------------------------------------------------------------------------

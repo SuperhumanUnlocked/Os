@@ -83,6 +83,7 @@ def _make_instance(**overrides) -> RuntimeInstance:
         last_updated="2026-05-03T12:14:08+00:00",
         registered_at="2026-05-01T09:00:00+00:00",
         client_id="internal_2",
+        model_display_name="Qwen3 8B",
         max_seq_len=32768,
         worker_capable=True,
         context_max_technical=32768,
@@ -147,8 +148,40 @@ class TestGetProfilesShape:
         for key in (
             "kv_cache_budget_step", "max_context_step", "worker_context_step",
             "kv_cache_dtype_allowed", "runtime_status",
+            "runtime", "model_id", "model_display_name",
         ):
             assert key in first
+
+    def test_returns_runtime_and_model_id_values(self):
+        store = _FakeStore([
+            _make_instance(
+                runtime_profile_id="vllm-a",
+                runtime="vllm",
+                model_id="qwen3-8b",
+                model_display_name="Qwen3 8B",
+            ),
+            _make_instance(
+                runtime_profile_id="trt-b",
+                runtime="tensorrt",
+                model_id="llama-3.1-70b",
+                model_display_name=None,
+            ),
+        ])
+        profiles_module.set_registry_store(store)
+
+        client = TestClient(_make_app())
+        resp = client.get("/api/profiles")
+
+        assert resp.status_code == 200
+        body = {p["profile_id"]: p for p in resp.json()}
+
+        assert body["vllm-a"]["runtime"] == "vllm"
+        assert body["vllm-a"]["model_id"] == "qwen3-8b"
+        assert body["vllm-a"]["model_display_name"] == "Qwen3 8B"
+
+        assert body["trt-b"]["runtime"] == "tensorrt"
+        assert body["trt-b"]["model_id"] == "llama-3.1-70b"
+        assert body["trt-b"]["model_display_name"] is None
 
 
 # ---------------------------------------------------------------------------
