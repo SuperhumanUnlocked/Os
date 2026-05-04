@@ -1,8 +1,10 @@
 // Gepetto/system/ui/js/services/runtime-client.js
-// Runtime Profile API client for /api/profiles/* endpoints
+// Runtime API client for /api/profiles/*, /api/heavy/status, /api/clients/{slot}/status.
 // BL-051 AP-8-α: Standalone DTO-Surface for runtime-launch UI migration.
-// Coexists with HeavyClient until AP-8-ε retires HeavyClient.getProfiles().
-// Version: 0.1.0
+// BL-051 AP-9:    Heavy status + per-client status added so ChatView consumes
+//                 typed DTOs through one client. HeavyClient stays for lifecycle/
+//                 control paths (load/stop, ollama daemon, resolve-preview).
+// Version: 0.2.0
 
 class RuntimeClient extends GepettoApiClient {
   constructor() {
@@ -90,6 +92,65 @@ class RuntimeClient extends GepettoApiClient {
       throw err;
     }
 
+    return await response.json();
+  }
+
+  /**
+   * GET /api/heavy/status
+   * Heavy-lane runtime daemon status as RuntimeStatusUiDTO (mediator DTO
+   * since BL-051 AP-7 7-γ).
+   *
+   * Mirrors the legacy heavy-slot state machine. `state` is uppercase
+   * (HeavyState enum: STOPPED, STARTING, CHECKING, WARMING, READY,
+   * STOPPING, ERROR — see Gepetto/EC/router/config/runtimes_schema.py).
+   * Intentionally distinct from the per-profile uppercase enum on
+   * RuntimeProfileDTO (OFF/LOADING/RUNNING/ERROR). Two state machines,
+   * see Gepetto/EC/router/dtos/ui/runtime.py docstring. The DTO
+   * example payload in runtime.py uses lowercase — the live endpoint
+   * returns uppercase per HeavyState enum.
+   *
+   * @returns {Promise<object>} RuntimeStatusUiDTO. Carries:
+   *   state, active_profile_id, active_runtime, since, last_error,
+   *   activity, health_checks, warnings.
+   * @throws {Error} On non-2xx response.
+   */
+  async getHeavyStatus() {
+    const response = await this.request('GET', '/api/heavy/status');
+    if (!response.ok) {
+      throw new Error(`Failed to load heavy status (HTTP ${response.status})`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * GET /api/clients/{slot_id}/status
+   * Per-client runtime view as ClientRuntimeStatusDTO.
+   *
+   * `active_profiles[]` lists every profile of this client whose
+   * runtime_status is LOADING / RUNNING / ERROR (OFF profiles are
+   * not listed). Multi-profile is allowed at the backend; the
+   * single-active invariant is a UI-state-machine concern (see
+   * BL-051 Concept §2.5). AP-9 takes the defensive path: ChatView
+   * picks the first RUNNING entry and shows a warn indicator if
+   * multiple are active.
+   *
+   * @param {string} slotId - Client slot ID (e.g. "internal_2").
+   * @returns {Promise<object>} ClientRuntimeStatusDTO. Carries:
+   *   client_id, display_name, active_profiles[]. Each entry of
+   *   active_profiles[] carries: profile_id, runtime_status,
+   *   runtime_status_since.
+   * @throws {Error} On non-2xx response.
+   */
+  async getClientStatus(slotId) {
+    const response = await this.request(
+      'GET',
+      `/api/clients/${encodeURIComponent(slotId)}/status`,
+    );
+    if (!response.ok) {
+      throw new Error(
+        `Failed to load client status for ${slotId} (HTTP ${response.status})`,
+      );
+    }
     return await response.json();
   }
 }

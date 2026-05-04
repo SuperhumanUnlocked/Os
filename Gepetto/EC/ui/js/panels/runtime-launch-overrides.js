@@ -28,11 +28,12 @@ DependsOn: []
 //  - Canonical override keys (kv_cache_budget, kv_cache_dtype, max_context,
 //    worker_context). batch_size retired — no DTO field, no PUT contract.
 //  - Identical key list for vllm + tensorrt; runtime-specific spec ids retired.
-//  - getOverrideKey is now identity (kept as a no-op for call-site stability;
-//    retire in AP-9 cleanup).
 //  - User input triggers a single shared debounced action that runs both
 //    executeResolvePreview() and executeProfilePut() against the same
 //    snapshot. One timer, one rhythm, no PUT/Preview drift.
+//
+// BL-051 AP-9: getOverrideKey identity shim retired — callers use paramId
+// directly. Canonical-id migration is complete.
 
 // Canonical override keys handled by both runtimes. Single list of truth
 // used by getApiOverrides, persistOverrides, attachOverrideHandlers,
@@ -45,14 +46,6 @@ const CANONICAL_OVERRIDE_KEYS = [
 ];
 
 const RuntimeLaunchOverrides = {
-
-  // BL-051 AP-8 C2: identity. Old runtime-specific spec ids
-  // (gpu_memory_utilization etc.) retired with the canonical-id migration
-  // in runtime_specs.v0.json. Kept as a thin shim for call-site stability;
-  // retire in AP-9 alongside the rest of the legacy override surface.
-  getOverrideKey(paramId) {
-    return paramId;
-  },
 
   // Build API-ready overrides object from current state.
   // Used by handleStart() and the resolve-preview path.

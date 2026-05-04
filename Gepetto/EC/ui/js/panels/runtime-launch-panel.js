@@ -509,29 +509,6 @@ class RuntimeLaunchPanel {
     }
   }
 
-  // === Worker Info Adapter (BL-051 AP-8 B1, retire in AP-9) ===
-
-  /**
-   * Look up worker info for an S2 runtime profile ID.
-   *
-   * BL-051 AP-8 B1: legacy adapter for ChatView (chat-view.js:248ff
-   * `_getActiveWorkerInfo`). Speeds the surface from RuntimeProfileDTO
-   * cache (`this.profiles`) instead of the retired M2 unified profiles.
-   * Retire in AP-9 when ChatView consumes the typed status DTOs directly.
-   *
-   * @param {string} s2ProfileId - S2 profile ID (e.g. "vllm-qwen3-8b-fp4")
-   * @returns {{worker_ready: boolean, model_id: string}|null}
-   */
-  getWorkerInfo(s2ProfileId) {
-    if (!s2ProfileId || !this.profiles.length) return null;
-    const profile = this.profiles.find(p => p.profile_id === s2ProfileId);
-    if (!profile) return null;
-    return {
-      worker_ready: Boolean(profile.worker_capable),
-      model_id: profile.model_id,
-    };
-  }
-
   async pollStatus() {
     // BL-051 AP-8 B2: pollDiscovery() retired. Profile data now lives in
     // this.profiles (DTO cache, refreshed via loadProfiles).
@@ -683,8 +660,11 @@ class RuntimeLaunchPanel {
       if (lamp) lamp.className = `runtime-lamp ${this.getLampClass(state.state)}`;
       if (profile) {
         const profileId = state.profile || 'n/a';
-        const workerInfo = this.getWorkerInfo(profileId);
-        const badge = workerInfo?.worker_ready ? ' \u{1F41D}' : '';
+        // BL-051 AP-9: read worker_capable directly from RuntimeProfileDTO cache.
+        const dto = profileId !== 'n/a'
+          ? this.profiles.find(p => p.profile_id === profileId)
+          : null;
+        const badge = dto?.worker_capable ? ' \u{1F41D}' : '';
         profile.textContent = profileId + badge;
       }
     }
@@ -899,8 +879,7 @@ class RuntimeLaunchPanel {
 
   /**
    * Canonical model_id of the active runtime's selected profile.
-   * BL-051 AP-8 B3: read directly from RuntimeProfileDTO cache; the legacy
-   * getWorkerInfo() adapter is no longer on this path.
+   * BL-051 AP-8 B3: read directly from RuntimeProfileDTO cache.
    * @returns {string|null}
    */
   getActiveModelId() {
