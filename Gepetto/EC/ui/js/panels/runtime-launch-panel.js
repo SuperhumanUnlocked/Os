@@ -63,6 +63,7 @@ class RuntimeLaunchPanel {
         kv_cache_budget: null,
         kv_cache_dtype: null,
         max_context: null,
+        worker_context: null,
         lastResolved: null,
         resolving: false
       },
@@ -70,6 +71,7 @@ class RuntimeLaunchPanel {
         kv_cache_budget: null,
         max_context: null,
         batch_size: null,
+        worker_context: null,
         lastResolved: null,
         resolving: false
       }
@@ -80,12 +82,9 @@ class RuntimeLaunchPanel {
 
     this.heavyClient = new HeavyClient();
     this.routerClient = new RouterClient();
-    this.m2Client = new M2Client();
-
-    // Worker discovery state (WP 3.3a AP-2)
-    // Unified profiles from M2 /api/profiles (WP 3.3ax)
-    // Keyed by model_id for O(1) lookup during badge rendering
-    this.unifiedProfiles = [];
+    // BL-051 AP-8 B1: m2Client retired, runtimeClient is the new
+    // profile-data source (RuntimeProfileDTO via /router/api/profiles).
+    this.runtimeClient = new RuntimeClient();
 
     // Bound handlers for leak-free removal
     this.lastSavedReadyProfile = { vllm: null, tensorrt: null };
@@ -155,11 +154,13 @@ class RuntimeLaunchPanel {
         if (savedOverrides) {
           const parsed = JSON.parse(savedOverrides);
           const state = this.overrideState[rt];
-          const keys = rt === 'vllm'
-            ? ['kv_cache_budget', 'kv_cache_dtype', 'max_context']
-            : ['kv_cache_budget', 'max_context', 'batch_size'];
+          // BL-051 AP-8 C2: canonical override keys, identical for vllm + tensorrt.
+          // batch_size retired (no DTO field, no PUT contract). Old persisted
+          // payloads carrying batch_size are silently ignored by the `k in state`
+          // guard below.
+          const keys = ['kv_cache_budget', 'kv_cache_dtype', 'max_context', 'worker_context'];
           for (const k of keys) {
-            if (parsed[k] !== undefined) state[k] = parsed[k];
+            if (parsed[k] !== undefined && k in state) state[k] = parsed[k];
           }
         }
       } catch (e) {
@@ -185,8 +186,18 @@ class RuntimeLaunchPanel {
 
   async loadProfiles() {
     try {
-      const data = await this.heavyClient.getProfiles();
-      this.profiles = data.profiles || [];
+      // BL-051 AP-8 B1: RuntimeProfileDTO via S2 /api/profiles (flat list).
+      // Each entry is normalised with `id` / `display` aliases so the legacy
+      // renderer + selectedProfiles paths keep working unchanged. All DTO
+      // fields are spread onto the entry so renderer can read e.g.
+      // `p.kv_cache_budget_min` directly. Ollama pseudo-profiles are
+      // injected later in loadOllamaModels() (their shape uses `id` natively).
+      const dtos = await this.runtimeClient.getProfiles();
+      this.profiles = dtos.map(dto => ({
+        ...dto,
+        id: dto.profile_id,
+        display: dto.model_display_name || dto.profile_id,
+      }));
       console.log('[RuntimeLaunchPanel] Profiles loaded:', this.profiles.length);
 
       for (const rt of ['vllm', 'tensorrt', 'ollama']) {
@@ -498,36 +509,32 @@ class RuntimeLaunchPanel {
     }
   }
 
-  // === Worker Discovery (WP 3.3a AP-2) ===
+  // === Worker Info Adapter (BL-051 AP-8 B1, retire in AP-9) ===
 
   /**
-   * Poll M2 unified profiles for worker badges.
-   * Non-blocking, fire-and-forget — badge state updates on next render cycle.
-   * Failures are silent (badges disappear, no error shown).
-   */
-  async pollDiscovery() {
-    try {
-      this.unifiedProfiles = await this.m2Client.getProfiles();
-    } catch (e) {
-      // Silent fail — M2 may be down, badges just won't show
-      this.unifiedProfiles = [];
-    }
-  }
-
-  /**
-   * Look up unified profile for an S2 runtime profile ID.
-   * Uses runtime_profile_id as join key (WP 3.3ax contract).
-   * @param {string} s2ProfileId - S2 profile ID (e.g. "vllm-qwen8b-fp4")
-   * @returns {object|null} Unified profile or null if no match
+   * Look up worker info for an S2 runtime profile ID.
+   *
+   * BL-051 AP-8 B1: legacy adapter for ChatView (chat-view.js:248ff
+   * `_getActiveWorkerInfo`). Speeds the surface from RuntimeProfileDTO
+   * cache (`this.profiles`) instead of the retired M2 unified profiles.
+   * Retire in AP-9 when ChatView consumes the typed status DTOs directly.
+   *
+   * @param {string} s2ProfileId - S2 profile ID (e.g. "vllm-qwen3-8b-fp4")
+   * @returns {{worker_ready: boolean, model_id: string}|null}
    */
   getWorkerInfo(s2ProfileId) {
-    if (!s2ProfileId || !this.unifiedProfiles.length) return null;
-    return this.unifiedProfiles.find(p => p.runtime_profile_id === s2ProfileId) || null;
+    if (!s2ProfileId || !this.profiles.length) return null;
+    const profile = this.profiles.find(p => p.profile_id === s2ProfileId);
+    if (!profile) return null;
+    return {
+      worker_ready: Boolean(profile.worker_capable),
+      model_id: profile.model_id,
+    };
   }
 
   async pollStatus() {
-    // Worker Discovery (WP 3.3a AP-2) — piggyback on existing 2s cycle
-    this.pollDiscovery();
+    // BL-051 AP-8 B2: pollDiscovery() retired. Profile data now lives in
+    // this.profiles (DTO cache, refreshed via loadProfiles).
 
     // Ollama — AP-12a: Use Agent2 status instead of model list
     try {
@@ -562,7 +569,11 @@ class RuntimeLaunchPanel {
       let runtime = null;
 
       if (profileId) {
-        runtime = profileId.startsWith('trt-') ? 'tensorrt' : 'vllm';
+        // BL-051 AP-8 B2: bucket diskriminator from DTO `runtime` field.
+        // No fallback heuristic — if the DTO cache misses, we accept the
+        // dropped status tick; loadProfiles() refreshes on next activate.
+        const dto = this.profiles.find(p => p.profile_id === profileId);
+        runtime = dto?.runtime || null;
       } else if (this.pendingRuntime && state !== 'OFF' && state !== 'STOPPED') {
         runtime = this.pendingRuntime;
       }
@@ -888,17 +899,18 @@ class RuntimeLaunchPanel {
 
   /**
    * Canonical model_id of the active runtime's selected profile.
+   * BL-051 AP-8 B3: read directly from RuntimeProfileDTO cache; the legacy
+   * getWorkerInfo() adapter is no longer on this path.
    * @returns {string|null}
    */
   getActiveModelId() {
     const rt = this.getActiveRuntime();
     if (!rt) return null;
     if (rt === 'ollama') return this.selectedProfiles.ollama || null;
-    // vLLM/TRT: resolve runtime_profile_id → canonical model_id via unified profiles
     const profileId = this.selectedProfiles[rt] || this.runtimeStates[rt]?.profile;
     if (!profileId) return null;
-    const info = this.getWorkerInfo(profileId);
-    return info?.model_id || profileId;
+    const dto = this.profiles.find(p => p.profile_id === profileId);
+    return dto?.model_id || profileId;
   }
 
   /**

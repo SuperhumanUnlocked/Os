@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "4 - Mature"
 Status: "Active"
-Summary: "Override state management and resolve preview cycle for RuntimeLaunch. Mixed into RuntimeLaunchPanel prototype."
+Summary: "Override state management, resolve preview cycle and PUT plumbing for RuntimeLaunch. Mixed into RuntimeLaunchPanel prototype."
 DocID: "c3d4e5f6a7b8901203040506070809c3"
 Visibility: "Visible"
 Calls: []
@@ -20,37 +20,51 @@ DependsOn: []
 ---
 */
 // GUARDRAILS: Override state lives on the panel instance (`this.overrideState`).
-// This module reads/writes that state and manages the resolve preview cycle.
+// This module reads/writes that state and manages the resolve preview cycle
+// plus the PUT path against /router/api/profiles/{profile_id}.
 // No direct DOM rendering here — delegates to panel's render/update methods.
+//
+// BL-051 AP-8 C2:
+//  - Canonical override keys (kv_cache_budget, kv_cache_dtype, max_context,
+//    worker_context). batch_size retired — no DTO field, no PUT contract.
+//  - Identical key list for vllm + tensorrt; runtime-specific spec ids retired.
+//  - getOverrideKey is now identity (kept as a no-op for call-site stability;
+//    retire in AP-9 cleanup).
+//  - User input triggers a single shared debounced action that runs both
+//    executeResolvePreview() and executeProfilePut() against the same
+//    snapshot. One timer, one rhythm, no PUT/Preview drift.
+
+// Canonical override keys handled by both runtimes. Single list of truth
+// used by getApiOverrides, persistOverrides, attachOverrideHandlers,
+// updateResolvedUI etc. Order is the on-screen order from the spec.
+const CANONICAL_OVERRIDE_KEYS = [
+  'kv_cache_budget',
+  'kv_cache_dtype',
+  'max_context',
+  'worker_context',
+];
 
 const RuntimeLaunchOverrides = {
 
-  // Map UI param IDs to internal override keys
+  // BL-051 AP-8 C2: identity. Old runtime-specific spec ids
+  // (gpu_memory_utilization etc.) retired with the canonical-id migration
+  // in runtime_specs.v0.json. Kept as a thin shim for call-site stability;
+  // retire in AP-9 alongside the rest of the legacy override surface.
   getOverrideKey(paramId) {
-    const mapping = {
-      'gpu_memory_utilization': 'kv_cache_budget',
-      'kv_cache_dtype': 'kv_cache_dtype',
-      'max_model_len': 'max_context',
-      'free_gpu_memory_fraction': 'kv_cache_budget',
-      'max_seq_len': 'max_context',
-      'max_batch_size': 'batch_size'
-    };
-    return mapping[paramId] || paramId;
+    return paramId;
   },
 
-  // Build API-ready overrides object from current state
+  // Build API-ready overrides object from current state.
+  // Used by handleStart() and the resolve-preview path.
   getApiOverrides(runtimeId) {
     const state = this.overrideState[runtimeId];
     if (!state) return {};
 
     const overrides = {};
-    if (state.kv_cache_budget !== null) overrides.kv_cache_budget = state.kv_cache_budget;
-    if (state.max_context !== null) overrides.max_context = state.max_context;
-
-    if (runtimeId === 'vllm') {
-      if (state.kv_cache_dtype !== null) overrides.kv_cache_dtype = state.kv_cache_dtype;
-    } else if (runtimeId === 'tensorrt') {
-      if (state.batch_size !== null) overrides.batch_size = state.batch_size;
+    for (const k of CANONICAL_OVERRIDE_KEYS) {
+      if (state[k] !== null && state[k] !== undefined) {
+        overrides[k] = state[k];
+      }
     }
     return overrides;
   },
@@ -58,13 +72,9 @@ const RuntimeLaunchOverrides = {
   // === Override Event Handlers ===
 
   attachOverrideHandlers() {
-    const runtimeParams = {
-      vllm: ['gpu_memory_utilization', 'kv_cache_dtype', 'max_model_len'],
-      tensorrt: ['free_gpu_memory_fraction', 'max_seq_len', 'max_batch_size']
-    };
-
-    for (const [rt, paramIds] of Object.entries(runtimeParams)) {
-      for (const paramId of paramIds) {
+    // BL-051 AP-8 C2: identical canonical id list for both runtimes.
+    for (const rt of ['vllm', 'tensorrt']) {
+      for (const paramId of CANONICAL_OVERRIDE_KEYS) {
         const input = document.getElementById(`${rt}-${paramId}`);
         if (input && !input.disabled) {
           const handlerKey = `${rt}-${paramId}`;
@@ -90,29 +100,29 @@ const RuntimeLaunchOverrides = {
   },
 
   handleLowLevelChange(runtimeId, paramId, target) {
-    const overrideKey = this.getOverrideKey(paramId);
     let value;
 
     if (target.type === 'number') {
-      value = target.value ? parseFloat(target.value) : null;
+      value = target.value !== '' ? parseFloat(target.value) : null;
     } else if (target.type === 'checkbox') {
       value = target.checked;
     } else {
-      value = target.value || null;
-      if (['max_context', 'kv_cache_budget', 'batch_size'].includes(overrideKey) && value !== null) {
+      // SELECT / fallback: dtype is a string, everything else numeric.
+      value = target.value !== '' ? target.value : null;
+      if (paramId !== 'kv_cache_dtype' && value !== null) {
         value = parseFloat(value);
       }
     }
 
-    console.log(`[RuntimeLaunchPanel] Low-level param changed: ${paramId} (${overrideKey}) =`, value);
-    this.overrideState[runtimeId][overrideKey] = value;
+    console.log(`[RuntimeLaunchPanel] Override changed: ${paramId} =`, value);
+    this.overrideState[runtimeId][paramId] = value;
     this.persistOverrides(runtimeId);
-    this.triggerResolvePreview(runtimeId, 300);
+    // BL-051 AP-8 C2: shared debounce \u2014 Resolve-Preview and PUT run together.
+    this.triggerResolveAndPut(runtimeId, 300);
   },
 
   handleProfileChange(runtimeId, event) {
     const newValue = event.target.value;
-    const previousValue = this.selectedProfiles[runtimeId];
     this.selectedProfiles[runtimeId] = newValue;
     localStorage.setItem(`gepetto.rtl.selected.${runtimeId}`, newValue);
     console.log(`[RuntimeLaunchPanel] Profile selected for ${runtimeId}:`, newValue);
@@ -121,6 +131,8 @@ const RuntimeLaunchOverrides = {
 
     if (this.overrideState[runtimeId]) {
       this.overrideState[runtimeId].lastResolved = null;
+      // Profile switch: refresh preview immediately, no PUT (selecting a
+      // profile is not a parameter change).
       this.executeResolvePreview(runtimeId);
     }
   },
@@ -130,10 +142,7 @@ const RuntimeLaunchOverrides = {
   persistOverrides(runtimeId) {
     const state = this.overrideState[runtimeId];
     const toSave = {};
-    const keys = runtimeId === 'vllm'
-      ? ['kv_cache_budget', 'kv_cache_dtype', 'max_context']
-      : ['kv_cache_budget', 'max_context', 'batch_size'];
-    for (const k of keys) {
+    for (const k of CANONICAL_OVERRIDE_KEYS) {
       if (state[k] !== null && state[k] !== undefined) toSave[k] = state[k];
     }
     if (Object.keys(toSave).length > 0) {
@@ -143,13 +152,35 @@ const RuntimeLaunchOverrides = {
     }
   },
 
-  // === Resolve Preview Cycle ===
+  // === Resolve Preview + PUT (shared debounce) ===
 
+  /**
+   * BL-051 AP-8 C2: shared debounced action. One UI change \u2014 one timer \u2014
+   * runs both Resolve-Preview and PUT against the same state snapshot.
+   * Prevents PUT/Preview drift and the "DB shows X, UI shows Y, reload
+   * shows Z"-class of bugs.
+   */
+  triggerResolveAndPut(runtimeId, debounceMs) {
+    if (this.resolveDebounceTimer) {
+      clearTimeout(this.resolveDebounceTimer);
+    }
+    const fire = () => {
+      this.executeResolvePreview(runtimeId);
+      this.executeProfilePut(runtimeId);
+    };
+    if (debounceMs === 0) {
+      fire();
+    } else {
+      this.resolveDebounceTimer = setTimeout(fire, debounceMs);
+    }
+  },
+
+  // Kept for callers that only want a preview refresh (handleProfileChange,
+  // ERROR-state retry loop in pollStatus). Does NOT trigger a PUT.
   triggerResolvePreview(runtimeId, debounceMs) {
     if (this.resolveDebounceTimer) {
       clearTimeout(this.resolveDebounceTimer);
     }
-
     if (debounceMs === 0) {
       this.executeResolvePreview(runtimeId);
     } else {
@@ -194,6 +225,54 @@ const RuntimeLaunchOverrides = {
     }
   },
 
+  /**
+   * PUT current overrides to /router/api/profiles/{profile_id}.
+   * Body carries only fields the user actually set (skips nulls), matching
+   * the backend's optional-subset patch contract. Errors are reported as
+   * console + UI feedback only \u2014 they do not invalidate the preview.
+   */
+  async executeProfilePut(runtimeId) {
+    if (runtimeId === 'ollama') return; // Ollama has no PUT endpoint.
+
+    const state = this.overrideState[runtimeId];
+    const profileId = this.selectedProfiles[runtimeId];
+    if (!profileId || !state) return;
+
+    // Build body from canonical keys mapped to backend's *_ui_value names.
+    // Only keys with a non-null value are sent (absent = "do not change").
+    const body = {};
+    if (state.kv_cache_budget !== null && state.kv_cache_budget !== undefined) {
+      body.kv_cache_budget_ui_value = state.kv_cache_budget;
+    }
+    if (state.kv_cache_dtype !== null && state.kv_cache_dtype !== undefined) {
+      body.kv_cache_dtype_ui_value = state.kv_cache_dtype;
+    }
+    if (state.max_context !== null && state.max_context !== undefined) {
+      body.max_context_ui_value = state.max_context;
+    }
+    if (state.worker_context !== null && state.worker_context !== undefined) {
+      body.worker_context_ui_value = state.worker_context;
+    }
+    if (Object.keys(body).length === 0) return; // nothing to send
+
+    try {
+      const updated = await this.runtimeClient.updateProfile(profileId, body);
+      // Refresh DTO cache entry so renderer reads new bounds without reload.
+      const idx = this.profiles.findIndex(p => p.profile_id === profileId);
+      if (idx >= 0) {
+        this.profiles[idx] = {
+          ...updated,
+          id: updated.profile_id,
+          display: updated.model_display_name || updated.profile_id,
+        };
+      }
+      console.log(`[RuntimeLaunchPanel] PUT ok: ${profileId}`);
+    } catch (e) {
+      console.warn(`[RuntimeLaunchPanel] PUT failed for ${profileId} (corr=${e.correlationId}):`, e.message, e.detail);
+      this.showFeedback(runtimeId, 'error', `Save failed: ${e.message}`);
+    }
+  },
+
   // === UI Updates after Resolve ===
 
   updateResolvingUI(runtimeId, isResolving) {
@@ -213,26 +292,18 @@ const RuntimeLaunchOverrides = {
     const state = this.overrideState[runtimeId];
     const resolved = state?.lastResolved?.effective_launch?.preview?.effective;
 
-    // Update input fields with resolved values (only if no user override)
+    // BL-051 AP-8 C2: canonical input ids (`${runtimeId}-${canonicalKey}`)
+    // are identical for both runtimes. One mapping list, no runtime branch.
     if (resolved) {
-      const paramMappings = runtimeId === 'tensorrt' ? [
-        { inputId: `${runtimeId}-free_gpu_memory_fraction`, key: 'kv_cache_budget' },
-        { inputId: `${runtimeId}-max_seq_len`, key: 'max_context' },
-        { inputId: `${runtimeId}-max_batch_size`, key: 'batch_size' }
-      ] : [
-        { inputId: `${runtimeId}-gpu_memory_utilization`, key: 'kv_cache_budget' },
-        { inputId: `${runtimeId}-kv_cache_dtype`, key: 'kv_cache_dtype' },
-        { inputId: `${runtimeId}-max_model_len`, key: 'max_context' }
-      ];
-
-      for (const mapping of paramMappings) {
-        const input = document.getElementById(mapping.inputId);
+      for (const key of CANONICAL_OVERRIDE_KEYS) {
+        const input = document.getElementById(`${runtimeId}-${key}`);
         if (!input) continue;
 
-        const overrideValue = state?.[mapping.key];
+        // User override wins \u2014 don't overwrite the input value.
+        const overrideValue = state?.[key];
         if (overrideValue !== null && overrideValue !== undefined) continue;
 
-        const resolvedValue = resolved[mapping.key];
+        const resolvedValue = resolved[key];
         if (resolvedValue !== undefined) {
           if (input.tagName === 'SELECT') {
             input.value = resolvedValue;
@@ -245,27 +316,18 @@ const RuntimeLaunchOverrides = {
       }
     }
 
-    // Rebuild dropdown options from ui_schema
+    // Rebuild SELECT options from ui_schema (heavy-resolve path; AP-9 will
+    // retire this in favour of DTO-driven dropdowns).
     const uiSchema = state?.lastResolved?.ui_schema;
     if (uiSchema) {
-      const dropdownMappings = runtimeId === 'tensorrt' ? [
-        { inputId: `${runtimeId}-free_gpu_memory_fraction`, key: 'kv_cache_budget' },
-        { inputId: `${runtimeId}-max_seq_len`, key: 'max_context' },
-        { inputId: `${runtimeId}-max_batch_size`, key: 'batch_size' }
-      ] : [
-        { inputId: `${runtimeId}-gpu_memory_utilization`, key: 'kv_cache_budget' },
-        { inputId: `${runtimeId}-kv_cache_dtype`, key: 'kv_cache_dtype' },
-        { inputId: `${runtimeId}-max_model_len`, key: 'max_context' }
-      ];
-
-      for (const mapping of dropdownMappings) {
-        const input = document.getElementById(mapping.inputId);
+      for (const key of CANONICAL_OVERRIDE_KEYS) {
+        const input = document.getElementById(`${runtimeId}-${key}`);
         if (!input || input.tagName !== 'SELECT') continue;
 
-        const constraint = uiSchema.constraints?.[mapping.key];
+        const constraint = uiSchema.constraints?.[key];
         if (!constraint?.allowed) continue;
 
-        const currentVal = state?.[mapping.key] ?? resolved?.[mapping.key] ?? input.value;
+        const currentVal = state?.[key] ?? resolved?.[key] ?? input.value;
         input.innerHTML = constraint.allowed.map(o =>
           `<option value="${o}" ${String(o) === String(currentVal) ? 'selected' : ''}>${o}</option>`
         ).join('');
@@ -293,15 +355,12 @@ const RuntimeLaunchOverrides = {
     const existingEffective = card.querySelector('.effective-launch');
     const newEffectiveHtml = this.renderEffectiveLaunch(runtime);
     if (existingEffective) {
-      // Preserve current open state before DOM replacement
       const wasOpen = existingEffective.open;
       existingEffective.outerHTML = newEffectiveHtml;
 
-      // Re-attach toggle handler on new element
       const newEl = document.getElementById(`effective-launch-${runtimeId}`);
       if (newEl) {
         newEl.open = wasOpen;
-        // Remove old handler entry, bind fresh
         const handlerKey = `el-${runtimeId}`;
         if (this.boundCollapseHandlers?.[handlerKey]) {
           delete this.boundCollapseHandlers[handlerKey];

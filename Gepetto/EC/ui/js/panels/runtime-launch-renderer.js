@@ -44,6 +44,11 @@ const RuntimeLaunchRenderer = {
     const lampClass = this.getLampClass(state.state);
     const isOllama = runtime.id === 'ollama';
 
+    // BL-051 AP-8 C1: active-profile display = model_display_name from DTO,
+    // fallback profile_id. No worker badge here — badge lives in dropdown only.
+    const activeDto = state.profile ? this.profiles.find(p => p.profile_id === state.profile) : null;
+    const activeLabel = activeDto?.model_display_name || state.profile || 'n/a';
+
     const infoSection = isOllama ? this.renderOllamaInfo(runtime) : '';
     const profileSection = this.renderProfileDropdown(runtime.id);
     const buttonsSection = this.renderButtons(runtime.id, state.state);
@@ -65,7 +70,7 @@ const RuntimeLaunchRenderer = {
           <div class="runtime-card-body">
             ${profileSection}
             <div class="runtime-profile">
-              Active Profile: <span class="profile-value">${this.getWorkerInfo(state.profile)?.display_name || state.profile || 'n/a'}</span>
+              Active Profile: <span class="profile-value">${this.escapeHtml(activeLabel)}</span>
             </div>
             <div class="runtime-state-display">
               <span class="state-text"></span>
@@ -100,16 +105,20 @@ const RuntimeLaunchRenderer = {
       `;
     }
 
+    // BL-051 AP-8 C1: Worker badge from DTO worker_capable. Tooltip via title=.
+    // Option text uses model_display_name with profile_id fallback. Old
+    // worker_ready / (S5 offline) differentiation removed.
     const options = filteredProfiles.map(p => {
       const selected = p.id === selectedProfile ? 'selected' : '';
-      // Worker badge only for vLLM/TRT profiles
-      let badge = '';
-      if (runtimeId !== 'ollama') {
-        const workerInfo = this.getWorkerInfo(p.id);
-        badge = workerInfo?.worker_ready ? ' \u{1F41D} Worker'
-          : (workerInfo?.capabilities?.includes('worker') ? ' \u{1F41D} (S5 offline)' : '');
-      }
-      return `<option value="${p.id}" ${selected}>${this.escapeHtml(p.display || p.id)}${badge}</option>`;
+      const isOllama = runtimeId === 'ollama';
+      const labelText = isOllama
+        ? (p.display || p.id)
+        : (p.model_display_name || p.profile_id);
+      const badge = (!isOllama && p.worker_capable === true) ? ' \u{1F41D}' : '';
+      const titleAttr = (!isOllama && p.worker_capable === true)
+        ? ' title="Worker-capable profile"'
+        : '';
+      return `<option value="${p.id}" ${selected}${titleAttr}>${this.escapeHtml(labelText)}${badge}</option>`;
     }).join('');
 
     return `
@@ -145,7 +154,13 @@ const RuntimeLaunchRenderer = {
   },
 
   renderParamGroup(group, runtimeId) {
-    const params = group.params.map(p => this.renderParam(p, runtimeId)).join('');
+    // BL-051 AP-8 C1: pass selected DTO profile to renderParam so it can
+    // read DTO-bound min/max/step/value/allowed. Spec values are layout/fallback.
+    const selectedProfileId = this.selectedProfiles[runtimeId];
+    const profileDto = selectedProfileId
+      ? this.profiles.find(p => p.profile_id === selectedProfileId)
+      : null;
+    const params = group.params.map(p => this.renderParam(p, runtimeId, profileDto)).join('');
     const resolvingClass = this.overrideState[runtimeId]?.resolving ? 'resolving' : '';
 
     const savedParamGroup = localStorage.getItem(`gepetto.rtl.paramgroup.${runtimeId}`);
@@ -161,60 +176,131 @@ const RuntimeLaunchRenderer = {
     `;
   },
 
-  renderParam(param, runtimeId) {
+  /**
+   * Resolve DTO-bound values for a canonical param id.
+   *
+   * BL-051 AP-8 C1: DTO wins for value/min/max-or-limit/step/allowed; spec
+   * fallback_* fields are used only when the DTO field is absent. The
+   * worker_context bound is asymmetric — single upper bound
+   * (worker_context_limit), min is hardcoded 0.
+   *
+   * @param {string} paramId - Canonical id (kv_cache_budget, max_context,
+   *   worker_context, kv_cache_dtype).
+   * @param {object|null} dto - Selected RuntimeProfileDTO entry, or null.
+   * @returns {{min, max, step, value, allowed}} Resolved bounds. Numeric
+   *   fields are undefined for select-typed params; allowed is undefined
+   *   for number-typed params.
+   */
+  resolveDtoBounds(paramId, dto) {
+    if (!dto) return {};
+    if (paramId === 'kv_cache_budget') {
+      return {
+        min: dto.kv_cache_budget_min,
+        max: dto.kv_cache_budget_max,
+        step: dto.kv_cache_budget_step,
+        value: dto.kv_cache_budget_ui_value,
+      };
+    }
+    if (paramId === 'max_context') {
+      return {
+        min: dto.max_context_min,
+        max: dto.max_context_max,
+        step: dto.max_context_step,
+        value: dto.max_context_ui_value,
+      };
+    }
+    if (paramId === 'worker_context') {
+      return {
+        min: 0,
+        max: dto.worker_context_limit,
+        step: dto.worker_context_step,
+        value: dto.worker_context_ui_value,
+      };
+    }
+    if (paramId === 'kv_cache_dtype') {
+      return {
+        value: dto.kv_cache_dtype_ui_value,
+        allowed: dto.kv_cache_dtype_allowed,
+      };
+    }
+    return {};
+  },
+
+  renderParam(param, runtimeId, profileDto = null) {
     const inputId = `${runtimeId}-${param.id}`;
-    const hasOverrides = !!this.overrideState[runtimeId];
-    const isEditable = hasOverrides && !param.read_only;
+
+    // BL-051 AP-8 C1: DTO bounds win, spec fallback_* fills the gaps.
+    const bounds = this.resolveDtoBounds(param.id, profileDto);
     const overrideState = this.overrideState[runtimeId];
+    const overrideValue = overrideState?.[param.id];
 
-    const overrideKey = this.getOverrideKey(param.id);
-    const overrideValue = overrideState?.[overrideKey];
+    // Disable rules:
+    //  - param.disabled_when === "not_worker_capable" -> follow DTO worker_capable
+    //    (only this exact string is supported; no generic engine).
+    //  - kv_cache_dtype with single allowed value -> disabled (TRT case).
+    //  - everything else: editable iff override-state exists for this runtime.
+    let disabled = !overrideState;
+    let disabledTooltip = null;
+    if (param.disabled_when === 'not_worker_capable') {
+      if (!profileDto || profileDto.worker_capable !== true) {
+        disabled = true;
+        disabledTooltip = param.disabled_tooltip || null;
+      }
+    }
+    if (param.id === 'kv_cache_dtype') {
+      const allowed = bounds.allowed || param.fallback_allowed || [];
+      if (allowed.length <= 1) disabled = true;
+    }
 
-    const resolvedValue = overrideState?.lastResolved?.effective_launch?.preview?.effective?.[overrideKey];
+    // Display value: user override beats DTO value beats spec fallback.
     const displayValue = (overrideValue !== null && overrideValue !== undefined)
       ? overrideValue
-      : (resolvedValue ?? param.default);
+      : (bounds.value ?? param.fallback_value);
 
     let control = '';
 
     switch (param.type) {
-      case 'number':
-        control = `<input type="number" id="${inputId}" 
-          value="${displayValue}" 
-          min="${param.min || ''}" 
-          max="${param.max || ''}" 
-          step="${param.step || 1}"
+      case 'number': {
+        const min = bounds.min ?? param.fallback_min ?? '';
+        const max = bounds.max ?? param.fallback_max ?? '';
+        const step = bounds.step ?? param.fallback_step ?? 1;
+        control = `<input type="number" id="${inputId}"
+          value="${displayValue ?? ''}"
+          min="${min}"
+          max="${max}"
+          step="${step}"
           data-param-id="${param.id}"
-          ${isEditable ? '' : 'disabled'}>`;
+          ${disabled ? 'disabled' : ''}>`;
         break;
+      }
       case 'select': {
-        const uiSch = this.overrideState[runtimeId]?.lastResolved?.ui_schema
-          || this.overrideState[runtimeId]?.cachedUiSchema;
-        const schemaCon = uiSch?.constraints?.[overrideKey];
-        const dynOptions = schemaCon?.allowed || param.options || [];
-
-        const opts = dynOptions.map(o =>
+        const allowed = bounds.allowed || param.fallback_allowed || [];
+        const opts = allowed.map(o =>
           `<option value="${o}" ${String(o) === String(displayValue) ? 'selected' : ''}>${o}</option>`
         ).join('');
-        control = `<select id="${inputId}" data-param-id="${param.id}" ${isEditable ? '' : 'disabled'}>${opts}</select>`;
+        control = `<select id="${inputId}" data-param-id="${param.id}" ${disabled ? 'disabled' : ''}>${opts}</select>`;
         break;
       }
       case 'checkbox':
-        control = `<input type="checkbox" id="${inputId}" 
-          ${displayValue ? 'checked' : ''} 
+        control = `<input type="checkbox" id="${inputId}"
+          ${displayValue ? 'checked' : ''}
           data-param-id="${param.id}"
-          ${isEditable ? '' : 'disabled'}>`;
+          ${disabled ? 'disabled' : ''}>`;
         break;
       default:
-        control = `<span>${displayValue}</span>`;
+        control = `<span>${displayValue ?? ''}</span>`;
     }
 
     const tooltipData = param.tooltip
       ? encodeURIComponent(JSON.stringify(param.tooltip))
       : '';
 
+    const rowTitle = (disabled && disabledTooltip)
+      ? ` title="${this.escapeHtml(disabledTooltip)}"`
+      : '';
+
     return `
-      <div class="param-row">
+      <div class="param-row"${rowTitle}>
         <label for="${inputId}">${this.escapeHtml(param.label)}</label>
         ${control}
         ${tooltipData ? `<span class="param-info" data-tooltip="${tooltipData}">ⓘ</span>` : ''}
@@ -269,9 +355,9 @@ const RuntimeLaunchRenderer = {
       const requested = preview.requested || {};
       const effective = preview.effective;
 
-      const paramKeys = runtime.id === 'tensorrt'
-        ? ['kv_cache_budget', 'max_context', 'batch_size']
-        : ['kv_cache_budget', 'max_context', 'kv_cache_dtype'];
+      // BL-051 AP-8 C1/C2: canonical param key list, identical for vllm + tensorrt.
+      // batch_size retired (no DTO field, no PUT contract).
+      const paramKeys = ['kv_cache_budget', 'max_context', 'worker_context', 'kv_cache_dtype'];
       const paramRows = paramKeys.map(k => this.renderParamDiff(k, requested, effective)).join('');
 
       const resolvedFlagsHtml = (preview.flags_human || []).map(f =>

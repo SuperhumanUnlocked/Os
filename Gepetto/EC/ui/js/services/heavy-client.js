@@ -13,17 +13,8 @@ class HeavyClient extends GepettoApiClient {
     super(baseUrl, clientId);
   }
 
-  /**
-   * Get available Heavy profiles
-   * @returns {Promise<object>} { profiles: [{id, display, runtime, model, ...}] }
-   */
-  async getProfiles() {
-    const response = await this.request('GET', '/api/heavy/profiles');
-    if (!response.ok) {
-      throw new Error('Failed to load profiles');
-    }
-    return await response.json();
-  }
+  // BL-051 AP-8 D: getProfiles() retired — RuntimeProfileDTO list is now
+  // served by /router/api/profiles (RuntimeClient.getProfiles).
 
   /**
    * Get current Heavy runtime status

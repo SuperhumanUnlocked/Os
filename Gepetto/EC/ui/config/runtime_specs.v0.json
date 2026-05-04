@@ -1,5 +1,16 @@
 {
-  "version": "0.9.0",
+  "version": "0.10.0",
+  "_doc": {
+    "scope": "Layout and fallback values only; not the source of truth.",
+    "truth_source": "RuntimeProfileDTO via /router/api/profiles (BL-051 AP-8).",
+    "param_id_convention": "Canonical names (kv_cache_budget, max_context, worker_context, kv_cache_dtype). Runtime-specific flag mapping happens at backend resolve time.",
+    "removed_in_ap8": [
+      "batch_size — no DTO field, no PUT contract, no DB-persisted UI value. Reintroduce only via explicit DTO/API contract.",
+      "kv_cache_dtype.read_only flag — editability now derived from kv_cache_dtype_allowed.length."
+    ],
+    "fallback_semantics": "fallback_min/max/step/value/allowed are used only when the matching DTO field is absent. DTO always wins.",
+    "disabled_when_values": "Currently only 'not_worker_capable' is supported. Renderer checks this exact string; do not introduce a generic condition engine."
+  },
   "runtime_templates": {
     "ollama_native": {
       "runtime": "ollama",
@@ -85,14 +96,16 @@
           "collapsed": false,
           "params": [
             {
-              "id": "gpu_memory_utilization",
+              "id": "kv_cache_budget",
               "label": "KV Cache Budget",
-              "type": "select",
-              "options": [0.50, 0.60, 0.70, 0.80, 0.85],
-              "default": 0.70,
+              "type": "number",
+              "fallback_min": 0.10,
+              "fallback_max": 0.95,
+              "fallback_step": 0.05,
+              "fallback_value": 0.70,
               "tooltip": {
                 "what": "Fraction of GPU memory for model + KV cache.",
-                "tradeoff": "Higher = more context capacity, but OOM risk. Values above spec max will be clamped.",
+                "tradeoff": "Higher = more context capacity, but OOM risk. DTO bounds enforced by backend.",
                 "when": "Maps to vLLM --gpu-memory-utilization"
               }
             },
@@ -100,8 +113,8 @@
               "id": "kv_cache_dtype",
               "label": "KV Cache Dtype",
               "type": "select",
-              "options": ["auto", "bfloat16", "fp8"],
-              "default": "auto",
+              "fallback_allowed": ["auto", "bfloat16", "fp8"],
+              "fallback_value": "auto",
               "tooltip": {
                 "what": "Data type for KV cache storage.",
                 "tradeoff": "fp8 = less memory, bfloat16 = more precision.",
@@ -109,15 +122,33 @@
               }
             },
             {
-              "id": "max_model_len",
+              "id": "max_context",
               "label": "Max Context",
-              "type": "select",
-              "options": [2048, 4096, 8192, 16384],
-              "default": 4096,
+              "type": "number",
+              "fallback_min": 2048,
+              "fallback_max": 32768,
+              "fallback_step": 1024,
+              "fallback_value": 4096,
               "tooltip": {
                 "what": "Maximum input+output token length.",
-                "tradeoff": "Higher = more memory per request. Discrete values only.",
+                "tradeoff": "Higher = more memory per request.",
                 "when": "Maps to vLLM --max-model-len"
+              }
+            },
+            {
+              "id": "worker_context",
+              "label": "Worker Context",
+              "type": "number",
+              "fallback_min": 0,
+              "fallback_max": 16384,
+              "fallback_step": 1024,
+              "fallback_value": 0,
+              "disabled_when": "not_worker_capable",
+              "disabled_tooltip": "Worker context is only available for worker-capable profiles.",
+              "tooltip": {
+                "what": "Reserved context budget for worker traffic.",
+                "tradeoff": "Higher = more worker capacity, less for primary chat. Bound by worker_context_limit from DTO.",
+                "when": "vLLM worker-routing slice (S5)."
               }
             }
           ]
@@ -136,14 +167,16 @@
           "collapsed": true,
           "params": [
             {
-              "id": "free_gpu_memory_fraction",
+              "id": "kv_cache_budget",
               "label": "KV Cache Budget",
-              "type": "select",
-              "options": [0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.60, 0.70, 0.80, 0.85, 0.90],
-              "default": 0.15,
+              "type": "number",
+              "fallback_min": 0.10,
+              "fallback_max": 0.90,
+              "fallback_step": 0.05,
+              "fallback_value": 0.15,
               "tooltip": {
                 "what": "Fraction of free GPU memory for KV cache (after model load).",
-                "tradeoff": "Higher = more context capacity, but OOM risk. Agent will clamp if too high for profile.",
+                "tradeoff": "Higher = more context capacity, but OOM risk. DTO bounds enforced by backend.",
                 "when": "Maps to TRT --free_gpu_memory_fraction"
               }
             },
@@ -151,21 +184,22 @@
               "id": "kv_cache_dtype",
               "label": "KV Cache Dtype",
               "type": "select",
-              "options": ["auto"],
-              "default": "auto",
-              "read_only": true,
+              "fallback_allowed": ["auto"],
+              "fallback_value": "auto",
               "tooltip": {
                 "what": "Data type for KV cache storage.",
-                "tradeoff": "TRT always uses auto. No override available.",
+                "tradeoff": "Editability is derived from kv_cache_dtype_allowed.length; single-allowed values render as disabled.",
                 "when": "Maps to TRT kv_cache config"
               }
             },
             {
-              "id": "max_seq_len",
+              "id": "max_context",
               "label": "Max Context",
-              "type": "select",
-              "options": [2048, 4096, 8192, 16384],
-              "default": 4096,
+              "type": "number",
+              "fallback_min": 2048,
+              "fallback_max": 32768,
+              "fallback_step": 1024,
+              "fallback_value": 4096,
               "tooltip": {
                 "what": "Maximum input+output token length.",
                 "tradeoff": "Higher = more memory per request. Scales KV cache.",
@@ -173,15 +207,19 @@
               }
             },
             {
-              "id": "max_batch_size",
-              "label": "Max Batch Size",
-              "type": "select",
-              "options": [1, 2, 4],
-              "default": 1,
+              "id": "worker_context",
+              "label": "Worker Context",
+              "type": "number",
+              "fallback_min": 0,
+              "fallback_max": 16384,
+              "fallback_step": 1024,
+              "fallback_value": 0,
+              "disabled_when": "not_worker_capable",
+              "disabled_tooltip": "Worker context is only available for worker-capable profiles.",
               "tooltip": {
-                "what": "Maximum concurrent sequences in one batch.",
-                "tradeoff": "Higher = more throughput but KV cache scales with batch × seq_len.",
-                "when": "Maps to TRT --max_batch_size"
+                "what": "Reserved context budget for worker traffic.",
+                "tradeoff": "Higher = more worker capacity, less for primary chat. Bound by worker_context_limit from DTO.",
+                "when": "TRT worker-routing slice (S5)."
               }
             }
           ]
