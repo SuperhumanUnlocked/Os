@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.66.0
+**Version:** v1.67.0
 **Date:** 2026-05-04
 **Maintainer:** Mirko Kubin
 
@@ -358,7 +358,7 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 ---
 
-**Last Completed:** **BL-051 AP-7 7-γ** 2026-05-04 (Branch `feature/bl-051-governance-workspace-runtime`). Concept §AP-7 Punkte A+D umgesetzt. Punkt A: neuer Mapper `client_runtime_status_from_sources()` in `dtos/ui/factory.py` (RuntimeInstance-Liste + Optional[MK-Client] → ClientRuntimeStatusDTO; Filter `client_id` und `runtime_status ∈ ACTIVE_RUNTIME_STATUSES = {LOADING, RUNNING, ERROR}`; deterministische Sortierung nach `runtime_profile_id`); neuer Endpoint `GET /api/clients/{slot_id}/status` in `api/clients.py` mit Modul-DI `set_registry_store` + `set_mk_store`. S2→MKStore erstmalig wired — strikt read-only für `display_name`, keine Trust-/Workspace-/Governance-Reads. Unbekannter Slot → 200 mit `display_name=null` und leerer `active_profiles`-Liste (kein 404). Punkt D: `GET /api/heavy/status` `response_model` von `HeavyStatusResponse` auf `RuntimeStatusUiDTO` umgestellt (Field-Set bereits durch Mirror-Test in `test_dtos_ui.py` gepinnt; Swap ist reiner Type-Switch). `set_runtime_manager` in `heavy.py` akzeptiert jetzt `Optional[RuntimeManager]` mit Cleared-Log. Aliase in `api/__init__.py`: `set_profiles_registry_store`, `set_clients_registry_store`, `set_clients_mk_store`. MKStore-Aufbau im Lifespan via `parents[2] / "MK/governance/data/governance.db"` (S1-Pattern). 20 neue Tests (8 Mapper in `test_dto_factory.py`: Active-Statuses-Konstante + 7 Client-Mapping-Pfade inkl. Multi-active; 10 Endpoint in `test_api_clients.py`: Shape, Filtering, OFF-Exclusion, Sortierung, MK-Lookup mit known/unknown slot, beide DI-503-Pfade; 2 Endpoint-Smoke in `test_api_heavy_status.py`: 200+RuntimeStatusUiDTO-shape für running und idle). **1638 Tests grün** (+20 vs. 1618-Baseline). Tag `bl051-pre-AP-7δ` gesetzt.
+**Last Completed:** **BL-051 AP-7 7-δ** 2026-05-04 (Branch `feature/bl-051-governance-workspace-runtime`). Concept §AP-7 Punkte B+E umgesetzt. **Punkt B:** neuer Endpoint `PUT /api/profiles/{profile_id}` in `api/profiles.py` mit Pydantic-Body `UpdateProfileBody` (`extra="forbid"`). Body-Contract: Feld absent → not changed, explizites `null` → 400 "must not be null", leerer Body → 400 "No updatable fields provided", unbekannte Felder → 422. Validation pro Feld im Handler: Range (`*_ui_min`/`*_ui_max`/`worker_context_limit`), DType-Allowed-List, Worker-Cap. Step-Alignment in 7-δ advisory-only (kein Hard-Reject). Idempotenz via Diff-vor-Write am Service-Layer (`model_fields_set` aus Pydantic v2 unterscheidet absent vs. null). Correlation-ID-Plumbing: `X-Correlation-Id` Header gelesen, bei Fehlen/Whitespace uuid4 generiert, in Response-Header und Error-Body propagiert (HTTPException mit `headers=`-Parameter, weil FastAPI-`Response`-Object bei Exception verworfen wird). 404 bei unbekannter Profile-ID, 503 ohne RegistryStore-DI. **Punkt E:** S2-Lifecycle-Writer-Cutover. `RuntimeManager`-Konstruktor um expliziten Parameter `lifecycle_store: Optional[RuntimeLifecycleStore]` erweitert. `_registry_write_status` schreibt ausschließlich über `lifecycle_store.update_runtime_lifecycle()`; **kein Fallback** auf `RegistryStore.update_status()` (Concept §2.5 Single-Writer). `lifecycle_store=None` → silent skip (analog zum bisherigen `registry_store=None`-Pfad, jetzt entkoppelt). Lifespan in `service.py` baut `RuntimeLifecycleStore(registry_store)` und injiziert beide Stores. Test-Suite-Anpassungen: `_make_manager` in `TestStatusWriteBack` und `TestLiveRegistryReads` injizieren jetzt `lifecycle_store`; neuer Test `test_lifecycle_store_is_the_writer` pinnt den Cutover (registry_store=None + lifecycle_store → Schreibung gelingt); `test_no_store_is_noop` umgebaut auf `lifecycle_store=None` mit Pre/Post-State-Check. **Verifikation 7-α-Kontinuität** vor Cutover: `RegistryStore.update_status()` ist post-7-α target-only (keine Exclusive-Slot-Side-Effects mehr) — 7-δ fixt nichts heimlich, ist reiner Cutover. 22 neue Tests (18 PUT-Endpoint + 2 `_validate_range`-Helper-Units + 2 Lifecycle-Cutover). **1660 Tests grün** (+22 vs. 1638-7-γ-Baseline). Tag `bl051-pre-AP-7ε` gesetzt.
 
 **Strategic Sequence (post BL-046 v1, beschlossen 2026-04-29):**
 
@@ -372,11 +372,11 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 Referenz: `BacklogMaster.md` v0.36.0 §2a Strategic Sequence.
 
-**Next:** **BL-051 AP-7 7-δ** — Sub-APs B+E: `PUT /router/api/profiles/{profile_id}` mit Idempotenz + Correlation-ID; S2-Lifecycle-Writer-Wireup auf `RuntimeLifecycleStore.update_runtime_lifecycle()` (statt direkt `RegistryStore.update_status()`).
+**Next:** **BL-051 AP-7 7-ε** — Sub-AP G: Bootstrap-Stale-Cleanup (`bootstrap.py` neu oder Startup-Hook in `service.py`) — prüft `runtime_status ∈ {LOADING, RUNNING}` ohne korrespondierende laufende Runtime, setzt auf `OFF` via `RuntimeLifecycleStore.mark_runtime_off()`. Audit-Event-Spec mit `NEEDS-EPOPTIS-CONTRACT` markiert. Letzter Sub-AP von AP-7.
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** BL-051 nach AP-7 7-γ, vor AP-7 7-δ. Sub 2.4 (S2 Backend) fortlaufend: 7-α (H) + 7-β (F+C) + 7-γ (A+D) erledigt; 7-δ (B+E) als nächstes, dann 7-ε (G).
+**Active WP:** BL-051 nach AP-7 7-δ, vor AP-7 7-ε. Sub 2.4 (S2 Backend) fortlaufend: 7-α (H) + 7-β (F+C) + 7-γ (A+D) + 7-δ (B+E) erledigt; 7-ε (G) als letzter Sub-AP von AP-7.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -394,7 +394,7 @@ Branch: `feature/bl-051-governance-workspace-runtime`.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1638 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK` (Stand nach BL-051 AP-7 7-γ). +20 vs. 1618-7-β-Baseline durch 8 Mapper-Tests (`TestActiveStatusesConstant` + `TestClientRuntimeStatusMapping`), 10 Endpoint-Tests in `test_api_clients.py` und 2 Heavy-Endpoint-Smoke-Tests in `test_api_heavy_status.py`. Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert.
+**Test Baseline:** **1660 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK` (Stand nach BL-051 AP-7 7-δ). +22 vs. 1638-7-γ-Baseline durch 18 PUT-Endpoint-Tests in `test_api_profiles.py` (Empty/Null/Unknown-Body, 404, Range/DType/Cap-Validation, Idempotenz, Correlation-ID-Echo, Response-Shape, 503-DI), 2 `_validate_range`-Helper-Unit-Tests, und 2 Lifecycle-Cutover-Tests in `test_s2_registry.py` (`test_lifecycle_store_is_the_writer` + umgebauter `test_no_store_is_noop`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-051 Concept als Open-Item adressiert.
 
 **Known Issues (Status nach BL-046 Merge):**
 - **4.3.A/B/C:** ✅ Path α′ abgeschlossen.
@@ -405,13 +405,13 @@ Branch: `feature/bl-051-governance-workspace-runtime`.
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-051 AP-7 7-δ | 2026-05-04 | Sub 2.4 Schritt B+E: `PUT /api/profiles/{profile_id}` mit Patch-Body-Semantik (absent vs. null vs. value via `model_fields_set`), Range/DType/Cap-Validation im Handler, Diff-vor-Write am Service-Layer, Correlation-ID-Plumbing (Header in / uuid4-Fallback / Response-Header-Echo / Error-Body-Echo via `HTTPException(headers=)`). S2-Lifecycle-Writer-Cutover: `RuntimeManager` bekommt expliziten `lifecycle_store`-Parameter, `_registry_write_status` schreibt nur noch via `RuntimeLifecycleStore`, kein Fallback auf `RegistryStore.update_status()`. 22 neue Tests. **1660 Tests grün**. Tag `bl051-pre-AP-7ε`. |
 | BL-051 AP-7 7-γ | 2026-05-04 | Sub 2.4 Schritt A+D: Mapper `client_runtime_status_from_sources()` + Endpoint `GET /api/clients/{slot_id}/status` (`api/clients.py`). S2→MKStore erstmalig wired, strikt read-only für `display_name`. Unknown slot → 200 mit null display_name. `ACTIVE_RUNTIME_STATUSES = {LOADING, RUNNING, ERROR}`, OFF nicht gelistet, sortiert nach `runtime_profile_id`. Heavy-Endpoint-Type-Swap `HeavyStatusResponse` → `RuntimeStatusUiDTO` (Mirror-Test pinnt Field-Set). `set_runtime_manager` akzeptiert `Optional`. Modul-DI-Aliase: `set_profiles_registry_store`, `set_clients_registry_store`, `set_clients_mk_store`. 20 neue Tests. **1638 Tests grün**. Tag `bl051-pre-AP-7δ`. |
 | BL-051 AP-7 7-β | 2026-05-04 | Sub 2.4 Schritt F+C: Mapper `runtime_instance_to_profile_dto()` (`dtos/ui/factory.py`) + Endpoint `GET /api/profiles` (`api/profiles.py`); UI-Steps aus `UI_PARAM_STEPS`; NULL-Fallbacks `*_ui_value` → `*_ui_max`/`*_limit`/erstes erlaubtes DType; Skip-with-None für unrenderbare Zeilen plus invalid-JSON-Toleranz auf Factory-Schicht. Ollama ausgeschlossen ("runtime-launch profiles only"). Module-DI `set_registry_store` mit None-Reset. Wireup im Lifespan. Legacy `/api/heavy/profiles` unangetastet. 18 neue Tests. **1618 Tests grün**. Tag `bl051-pre-AP-7γ`. |
-| BL-051 AP-7 7-α | 2026-05-03 | Exclusive-Slot-Side-Effect retired in `RegistryStore.update_status` (Pflichtpunkt aus AP-2). Backend allows multi-active per device; single-active is UI-state-machine concern (§2.5). `get_running_heavy_instance` deterministisch (`ORDER BY runtime_profile_id LIMIT 1`). M² als interim legacy-single-heavy consumer dokumentiert. Workerbee-E2E lowercase fix. 7 Demotion-Pins gelöscht, 4 Multi-active-Contract-Tests neu (Registry-Ebene + S2-Manager + M²). Doc-Sweep über 4 Files (`store.py`, `tooling.py`, `runtime_manager.py`, `M2/tests`). 1600 Tests grün. Tag `bl051-pre-AP-7β`. |
 
 ### Blockers
 
-*(none — BL-051 AP-7 7-γ done; AP-7 7-δ ready)*
+*(none — BL-051 AP-7 7-δ done; AP-7 7-ε ready)*
 
 ### Backlog
 

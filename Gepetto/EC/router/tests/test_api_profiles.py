@@ -28,6 +28,7 @@ Tests for GET /api/profiles.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import List
 
 import pytest
@@ -47,9 +48,30 @@ class _FakeStore:
 
     def __init__(self, instances: List[RuntimeInstance]) -> None:
         self._instances = instances
+        # write log: list of (profile_id, dict-of-fields-written)
+        self.write_calls: list[tuple[str, dict]] = []
+        # configurable error on update_runtime_ui_values
+        self.raise_on_update: Exception | None = None
 
     def list_instances(self) -> List[RuntimeInstance]:
         return list(self._instances)
+
+    def get_instance(self, profile_id: str) -> RuntimeInstance | None:
+        for inst in self._instances:
+            if inst.runtime_profile_id == profile_id:
+                return inst
+        return None
+
+    def update_runtime_ui_values(self, profile_id: str, /, **fields) -> bool:
+        if self.raise_on_update is not None:
+            raise self.raise_on_update
+        self.write_calls.append((profile_id, dict(fields)))
+        # apply to in-memory instance so re-read sees the new values
+        for i, inst in enumerate(self._instances):
+            if inst.runtime_profile_id == profile_id:
+                self._instances[i] = replace(inst, **fields)
+                return True
+        return False
 
 
 def _make_instance(**overrides) -> RuntimeInstance:
@@ -227,3 +249,362 @@ class TestModuleDIIsolation:
 
         profiles_module.set_registry_store(None)
         assert client.get("/api/profiles").status_code == 503
+
+
+# ===========================================================================
+# 5. PUT /api/profiles/{profile_id}  —  BL-051 AP-7 7-δ
+# ===========================================================================
+#
+# Body contract (Concept §AP-7 + decision 2026-05-04):
+#   * Field absent  → not changed.
+#   * Field present, value=null → 400.
+#   * Field present, value set → validate + diff + write only on diff.
+#   * Empty body → 400.
+#   * Unknown fields → 422.
+# ===========================================================================
+
+
+class TestPutProfileEmptyAndNullBody:
+    """Body shape rejections — empty, null, unknown."""
+
+    def test_empty_body_400(self):
+        store = _FakeStore([_make_instance()])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put("/api/profiles/vllm-qwen3-8b-fp4", json={})
+
+        assert resp.status_code == 400
+        assert "No updatable fields" in resp.json()["detail"]["error"]
+        assert store.write_calls == []
+
+    def test_explicit_null_field_400(self):
+        store = _FakeStore([_make_instance()])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"kv_cache_budget_ui_value": None},
+        )
+
+        assert resp.status_code == 400
+        assert "must not be null" in resp.json()["detail"]["error"]
+        assert store.write_calls == []
+
+    def test_unknown_field_422(self):
+        store = _FakeStore([_make_instance()])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"foo": "bar"},
+        )
+
+        # Pydantic extra="forbid" → 422 unprocessable entity.
+        assert resp.status_code == 422
+        assert store.write_calls == []
+
+
+class TestPutProfileUnknownProfile:
+
+    def test_unknown_profile_404(self):
+        store = _FakeStore([_make_instance(runtime_profile_id="vllm-a")])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/does-not-exist",
+            json={"kv_cache_budget_ui_value": 0.7},
+        )
+
+        assert resp.status_code == 404
+        assert "not found" in resp.json()["detail"]["error"]
+        assert store.write_calls == []
+
+
+class TestPutProfileRangeValidation:
+    """Range enforcement: kv_cache_budget, max_context, worker_context.
+
+    DType is in TestPutProfileDtypeValidation. Step-alignment is advisory
+    in 7-δ and intentionally not tested here.
+    """
+
+    def test_kv_cache_budget_below_min_400(self):
+        # Fixture defaults: kv_cache_budget_ui_min=0.10, ui_max=0.95.
+        store = _FakeStore([_make_instance()])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"kv_cache_budget_ui_value": 0.05},
+        )
+
+        assert resp.status_code == 400
+        assert "below minimum" in resp.json()["detail"]["error"]
+        assert store.write_calls == []
+
+    def test_kv_cache_budget_above_max_400(self):
+        store = _FakeStore([_make_instance()])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"kv_cache_budget_ui_value": 0.99},
+        )
+
+        assert resp.status_code == 400
+        assert "above maximum" in resp.json()["detail"]["error"]
+        assert store.write_calls == []
+
+    def test_max_context_above_ui_max_400(self):
+        # Fixture: max_context_ui_min=4096, context_ui_max=32768.
+        store = _FakeStore([_make_instance()])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"max_context_ui_value": 65536},
+        )
+
+        assert resp.status_code == 400
+        assert "above maximum" in resp.json()["detail"]["error"]
+
+    def test_worker_context_above_limit_400(self):
+        # Fixture: worker_context_limit=16384.
+        store = _FakeStore([_make_instance()])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"worker_context_ui_value": 32000},
+        )
+
+        assert resp.status_code == 400
+        assert "above maximum" in resp.json()["detail"]["error"]
+
+    def test_null_min_helper_unit(self):
+        # _validate_range with minimum=None must NOT raise on small values.
+        # Endpoint roundtrip is not testable here because the DTO contract
+        # in the response mapper requires non-NULL bounds — a row with
+        # ui_min=NULL is by definition not part of /api/profiles surface
+        # (mapper skips it). The handler logic itself is what we pin.
+        from Gepetto.EC.router.api.profiles import _validate_range
+        # Should not raise.
+        _validate_range("x", 0.001, None, 0.95, correlation_id="unit")
+        _validate_range("x", 0.999, 0.10, None, correlation_id="unit")
+        _validate_range("x", 5, None, None, correlation_id="unit")
+
+    def test_null_max_helper_unit(self):
+        # Symmetric to test_null_min_helper_unit — verifies that a NULL
+        # upper bound disables the upper gate without 500-ing.
+        from fastapi import HTTPException
+        from Gepetto.EC.router.api.profiles import _validate_range
+        # Below min still rejects.
+        with pytest.raises(HTTPException) as ei:
+            _validate_range("x", 0.05, 0.10, None, correlation_id="unit")
+        assert ei.value.status_code == 400
+        assert "below minimum" in ei.value.detail["error"]
+
+
+class TestPutProfileDtypeValidation:
+
+    def test_dtype_not_in_allowed_400(self):
+        # Fixture allowed: ["auto", "fp8_e4m3", "fp8_e5m2"].
+        store = _FakeStore([_make_instance()])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"kv_cache_dtype_ui_value": "bogus"},
+        )
+
+        assert resp.status_code == 400
+        assert "not in allowed list" in resp.json()["detail"]["error"]
+        assert store.write_calls == []
+
+    def test_dtype_in_allowed_200(self):
+        store = _FakeStore([_make_instance(kv_cache_dtype_ui_value="auto")])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"kv_cache_dtype_ui_value": "fp8_e4m3"},
+        )
+
+        assert resp.status_code == 200
+        assert len(store.write_calls) == 1
+        assert store.write_calls[0] == (
+            "vllm-qwen3-8b-fp4",
+            {"kv_cache_dtype_ui_value": "fp8_e4m3"},
+        )
+
+
+class TestPutProfileIdempotency:
+    """Diff-vor-Write: identical body → 200, no DB write."""
+
+    def test_identical_payload_no_write(self):
+        store = _FakeStore([_make_instance(
+            kv_cache_budget_ui_value=0.85,
+            max_context_ui_value=16384,
+        )])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={
+                "kv_cache_budget_ui_value": 0.85,
+                "max_context_ui_value": 16384,
+            },
+        )
+
+        assert resp.status_code == 200
+        assert store.write_calls == []  # no-op
+
+    def test_partial_diff_writes_only_changed_field(self):
+        store = _FakeStore([_make_instance(
+            kv_cache_budget_ui_value=0.85,
+            max_context_ui_value=16384,
+        )])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        # kv_cache_budget unchanged, max_context changed.
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={
+                "kv_cache_budget_ui_value": 0.85,
+                "max_context_ui_value": 8192,
+            },
+        )
+
+        assert resp.status_code == 200
+        assert len(store.write_calls) == 1
+        # Only the changed field is in the diff payload.
+        assert store.write_calls[0] == (
+            "vllm-qwen3-8b-fp4",
+            {"max_context_ui_value": 8192},
+        )
+
+    def test_two_identical_requests_one_write_total(self):
+        store = _FakeStore([_make_instance(kv_cache_budget_ui_value=0.85)])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        body = {"kv_cache_budget_ui_value": 0.50}
+
+        r1 = client.put("/api/profiles/vllm-qwen3-8b-fp4", json=body)
+        r2 = client.put("/api/profiles/vllm-qwen3-8b-fp4", json=body)
+
+        assert r1.status_code == 200
+        assert r2.status_code == 200
+        # First call writes, second is idempotent no-op.
+        assert len(store.write_calls) == 1
+
+
+class TestPutProfileCorrelationId:
+
+    def test_supplied_id_echoed_in_response_header(self):
+        store = _FakeStore([_make_instance(kv_cache_budget_ui_value=0.85)])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"kv_cache_budget_ui_value": 0.50},
+            headers={"X-Correlation-Id": "corr-test-7delta"},
+        )
+
+        assert resp.status_code == 200
+        assert resp.headers["x-correlation-id"] == "corr-test-7delta"
+
+    def test_missing_header_generates_uuid4(self):
+        store = _FakeStore([_make_instance(kv_cache_budget_ui_value=0.85)])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"kv_cache_budget_ui_value": 0.50},
+        )
+
+        assert resp.status_code == 200
+        gen = resp.headers.get("x-correlation-id", "")
+        # uuid4 string form is 36 chars with 4 hyphens.
+        assert len(gen) == 36
+        assert gen.count("-") == 4
+
+    def test_blank_header_generates_uuid4(self):
+        store = _FakeStore([_make_instance(kv_cache_budget_ui_value=0.85)])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"kv_cache_budget_ui_value": 0.50},
+            headers={"X-Correlation-Id": "   "},
+        )
+
+        assert resp.status_code == 200
+        gen = resp.headers.get("x-correlation-id", "")
+        assert len(gen) == 36
+
+    def test_error_response_includes_correlation_id(self):
+        store = _FakeStore([_make_instance()])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"kv_cache_budget_ui_value": 99.0},  # above max
+            headers={"X-Correlation-Id": "corr-err-001"},
+        )
+
+        assert resp.status_code == 400
+        # Response header echoes the supplied ID.
+        assert resp.headers["x-correlation-id"] == "corr-err-001"
+        # Body detail also carries it for clients that prefer body inspection.
+        assert resp.json()["detail"]["correlation_id"] == "corr-err-001"
+
+
+class TestPutProfileResponseShape:
+
+    def test_returns_updated_dto(self):
+        store = _FakeStore([_make_instance(
+            runtime_profile_id="vllm-x",
+            client_id="internal_2",
+            kv_cache_budget_ui_value=0.85,
+            max_context_ui_value=16384,
+        )])
+        profiles_module.set_registry_store(store)
+        client = TestClient(_make_app())
+
+        resp = client.put(
+            "/api/profiles/vllm-x",
+            json={"max_context_ui_value": 8192},
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["profile_id"] == "vllm-x"
+        assert body["client_id"] == "internal_2"
+        assert body["max_context_ui_value"] == 8192
+        # Untouched field still present.
+        assert body["kv_cache_budget_ui_value"] == 0.85
+
+    def test_503_when_store_not_set(self):
+        # autouse fixture has reset module DI — do not inject.
+        client = TestClient(_make_app())
+        resp = client.put(
+            "/api/profiles/vllm-qwen3-8b-fp4",
+            json={"kv_cache_budget_ui_value": 0.5},
+        )
+        assert resp.status_code == 503

@@ -59,6 +59,7 @@ from ._health import (
 
 if TYPE_CHECKING:
     from Gepetto.EC.registry.store import RegistryStore
+    from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,11 @@ class RuntimeManager:
           ERROR ← (any failure)
 
     Usage:
-        manager = RuntimeManager(config, agent_url, registry_store=store)
+        manager = RuntimeManager(
+            config, agent_url,
+            registry_store=store,
+            lifecycle_store=RuntimeLifecycleStore(store),
+        )
 
         if manager.try_begin_load("vllm-qwen32b-nvfp4"):
             task = asyncio.create_task(manager.load_profile("vllm-qwen32b-nvfp4"))
@@ -99,6 +104,7 @@ class RuntimeManager:
         config: RuntimesConfig,
         agent_url: str,
         registry_store: Optional["RegistryStore"] = None,
+        lifecycle_store: Optional["RuntimeLifecycleStore"] = None,
     ):
         """
         Initialize RuntimeManager.
@@ -106,12 +112,19 @@ class RuntimeManager:
         Args:
             config: Loaded RuntimesConfig
             agent_url: Agent2 base URL (e.g. "http://192.168.50.151:8000")
-            registry_store: Optional RegistryStore for status write-back.
-                            If None, status writes are silently skipped.
+            registry_store: Optional RegistryStore for read-side surfaces
+                            (profile listing etc.). NOT used for status
+                            writes anymore — see lifecycle_store.
+            lifecycle_store: Optional RuntimeLifecycleStore — produktive
+                             single-writer surface for status transitions
+                             (BL-051 AP-7 7-δ cutover). If None, status
+                             writes are silently skipped (no fallback to
+                             registry_store.update_status by design).
         """
         self.config = config
         self._agent_url = agent_url
         self._registry_store = registry_store
+        self._lifecycle_store = lifecycle_store
 
         # State
         self._state = HeavyState.STOPPED
@@ -143,7 +156,13 @@ class RuntimeManager:
 
     def _registry_write_status(self, profile_id: str, status: str) -> None:
         """
-        Fire-and-forget status write to Registry DB.
+        Fire-and-forget status write via the lifecycle single-writer surface.
+
+        BL-051 AP-7 7-δ cutover: writes go through
+        RuntimeLifecycleStore.update_runtime_lifecycle(), which is the
+        produktive single-writer per Concept §2.5. There is intentionally
+        NO fallback to RegistryStore.update_status() — keeping that path
+        alive would be a hidden second writer.
 
         S2 lifecycle MUST NOT depend on Registry writes succeeding (§3.14).
         Invalid transitions (e.g., stale status from crash) are logged
@@ -151,12 +170,12 @@ class RuntimeManager:
 
         Args:
             profile_id: runtime_profile_id in Registry
-            status: Target status ("idle", "loading", "running", "error")
+            status: Target canonical status (OFF | LOADING | RUNNING | ERROR)
         """
-        if self._registry_store is None:
+        if self._lifecycle_store is None:
             return
         try:
-            self._registry_store.update_status(profile_id, status)
+            self._lifecycle_store.update_runtime_lifecycle(profile_id, status)
             logger.debug("Registry status: %s → %s", profile_id, status)
         except ValueError as e:
             # Invalid transition (e.g., stale status from previous crash)

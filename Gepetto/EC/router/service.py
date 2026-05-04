@@ -178,10 +178,18 @@ async def lifespan(app: FastAPI):
     _runtimes_config = runtimes_config
     _registry_store = registry_store
 
+    # BL-051 AP-7 7-δ: lifecycle single-writer surface for S2.
+    # Concept §2.5: status transitions go through RuntimeLifecycleStore.
+    # No fallback path on RegistryStore.update_status() in RuntimeManager.
+    from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
+    lifecycle_store = RuntimeLifecycleStore(registry_store)
+
     # Create RuntimeManager with Agent2 HTTP (AD-3.18, SSH eliminated)
     agent_url = runtimes_config.spark.get_agent_url()
     _runtime_manager = RuntimeManager(
-        runtimes_config, agent_url, registry_store=registry_store
+        runtimes_config, agent_url,
+        registry_store=registry_store,
+        lifecycle_store=lifecycle_store,
     )
 
     # AP-12a: Store agent_url on app.state for Ollama lifecycle endpoints

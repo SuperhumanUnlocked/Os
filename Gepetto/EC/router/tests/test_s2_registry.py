@@ -443,14 +443,23 @@ class TestStatusWriteBack:
     """RuntimeManager._registry_write_status: fire-and-forget."""
 
     def _make_manager(self, store):
-        """Create a minimal RuntimeManager with registry store."""
+        """Create a minimal RuntimeManager with lifecycle store wired up.
+
+        BL-051 AP-7 7-δ: status writes go through RuntimeLifecycleStore;
+        registry_store is no longer the writer surface.
+        """
         from unittest.mock import MagicMock
         from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+        from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
 
         _seed(store)
         cfg = load_from_registry(store, RUNTIME_JSON)
         ssh = MagicMock()
-        return RuntimeManager(cfg, ssh, registry_store=store)
+        return RuntimeManager(
+            cfg, ssh,
+            registry_store=store,
+            lifecycle_store=RuntimeLifecycleStore(store),
+        )
 
     def test_write_loading(self, store):
         mgr = self._make_manager(store)
@@ -499,24 +508,63 @@ class TestStatusWriteBack:
         # No exception
 
     def test_no_store_is_noop(self, store):
-        """Manager without store: writes are silently skipped."""
+        """Manager without lifecycle_store: writes are silently skipped.
+
+        BL-051 AP-7 7-δ: skipping is keyed on lifecycle_store, not
+        registry_store. Concept §2.5 forbids a fallback path on
+        RegistryStore.update_status() — leaving registry_store wired up
+        without a lifecycle_store must NOT cause writes.
+        """
         from unittest.mock import MagicMock
         from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
         _seed(store)
         cfg = load_from_registry(store, RUNTIME_JSON)
         ssh = MagicMock()
-        mgr = RuntimeManager(cfg, ssh, registry_store=None)
-        # Should not raise
+        # registry_store wired, lifecycle_store explicitly None.
+        mgr = RuntimeManager(
+            cfg, ssh,
+            registry_store=store,
+            lifecycle_store=None,
+        )
+        # Capture pre-state, attempt write, verify no change.
+        pre = store.get_instance("vllm-qwen32b-fp4").runtime_status
         mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
+        post = store.get_instance("vllm-qwen32b-fp4").runtime_status
+        assert pre == post  # no write happened
+
+    def test_lifecycle_store_is_the_writer(self, store):
+        """BL-051 AP-7 7-δ: cutover proof.
+
+        With registry_store=None and lifecycle_store wired up, status
+        writes must still succeed — because the writer path is the
+        lifecycle store, not the registry store directly.
+        """
+        from unittest.mock import MagicMock
+        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+        from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
+
+        _seed(store)
+        cfg = load_from_registry(store, RUNTIME_JSON)
+        ssh = MagicMock()
+        mgr = RuntimeManager(
+            cfg, ssh,
+            registry_store=None,                     # explicitly None
+            lifecycle_store=RuntimeLifecycleStore(store),  # the writer
+        )
+        mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
+        inst = store.get_instance("vllm-qwen32b-fp4")
+        assert inst.runtime_status == "LOADING"
 
     def test_multi_active_heavies_via_manager(self, store):
-        """BL-051 AP-7 7-α: backend allows multi-active per device.
+        """BL-051 AP-7 7-α + 7-δ: backend allows multi-active per device.
 
-        S2's `_registry_write_status` delegates to RegistryStore.update_status,
-        which post-7-α writes only the target instance. Two Heavy profiles
-        on the same device can both reach RUNNING via the manager surface
-        without one demoting the other.
+        S2's `_registry_write_status` delegates to
+        RuntimeLifecycleStore.update_runtime_lifecycle (7-δ cutover),
+        which goes through RegistryStore.update_status, which post-7-α
+        writes only the target instance. Two Heavy profiles on the same
+        device can both reach RUNNING via the manager surface without
+        one demoting the other.
 
         Single-active enforcement is a UI-state-machine concern
         (Concept v0.8.4 §2.5), not a backend or S2-manager concern.
@@ -544,9 +592,14 @@ class TestLiveRegistryReads:
 
     def _make_manager(self, store):
         from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+        from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
         _seed(store)
         cfg = load_from_registry(store, RUNTIME_JSON)
-        return RuntimeManager(cfg, "http://127.0.0.1:8000", registry_store=store)
+        return RuntimeManager(
+            cfg, "http://127.0.0.1:8000",
+            registry_store=store,
+            lifecycle_store=RuntimeLifecycleStore(store),
+        )
 
     def test_get_profiles_returns_heavy_only(self, store, monkeypatch):
         """get_profiles returns Heavy profiles, not Ollama."""
