@@ -1,8 +1,8 @@
 # BL-051 — Governance, Workspace and Runtime UI Rebuild: Concept
 
-**Version:** v0.8.5 (AP-10.5 deferred UI Restructure)
+**Version:** v0.8.6 (AP-10.5 Scope-Erweiterung post-AP-8)
 **Date:** 2026-05-04
-**Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrekturen 2026-05-01 + 2026-05-02; ChatGPT-Pass-3/4/5 Schärfungen + Pass-6 Mini-Fixes; DeepSeek-Pass-3/4 Bug-Fixes + Warnung; Gemini-Pass-1 Resolutions; Operator-Scope-Korrektur 2026-05-04)
+**Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrekturen 2026-05-01 + 2026-05-02; ChatGPT-Pass-3/4/5 Schärfungen + Pass-6 Mini-Fixes; DeepSeek-Pass-3/4 Bug-Fixes + Warnung; Gemini-Pass-1 Resolutions; Operator-Scope-Korrektur 2026-05-04 × 2)
 **Review 1:** ChatGPT — pass 1 ✅, pass 2 ✅, pass 3 ✅, pass 4 ✅, pass 5 ✅ (Repository-Surface in MK), pass 6 ✅ (5 Mini-Fixes vor AP-1 übernommen)
 **Review 2:** DeepSeek — pass 1 ✅, pass 2 ✅, pass 3 ✅, pass 4 ⚠️ (warnt vor Aufweichung in MK; Operator-Resolution: Import-Guard ist gleichwertige Versicherung)
 **Review 3:** Gemini — pass 1 ⚠️ (3 strukturelle Risiken; davon 2 abgelehnt mit Begründung, 2 als Klarstellung in §2.5 übernommen — siehe §8 Triangle-Resolutions-Log)
@@ -13,6 +13,7 @@
 **v0.8.3-Patch (ChatGPT-Pass-6 + Gemini-Pass-1, 2026-05-02):** Fünf Mini-Fixes vor AP-1-Code-Phase plus zwei Klarstellungen aus Gemini-Review. (1) `bootstrap.py --check` aus AP-1 Verification entfernt — das war Phantom-Befehl; statt dessen `inspect-schema` + Test-Run als reale Verifikation. (2) Neuer CLI-Subcommand `inspect-schema` wird in AP-1 mit-implementiert (`PRAGMA table_info(clients)`-Dump; AP-11c braucht es ohnehin). (3) `pre_fill_workspace_root_bl051(dry_run: bool = True)` Default-True für Mutation-Disziplin. (4) `workspace_root = NULL` semantisch geklart: bedeutet „keine aktive Workspace-Boundary, `check_access` lehnt ab“. (5) §9 Handoff von v0.6/TA-v1.2 auf v0.8.3/TA-v1.3 bereinigt. Plus Gemini-Klarstellungen: (6) Single-Active-Invariante — Port-Kollision-Klartext ergänzt (`runtime_instances.port` ist eindeutig pro Profile, Bind-Konflikt schlägt sauber fehl). (7) Workspace-Root-Wechsel-Workflow — Pending-Write-Invalidation explizit dokumentiert.
 **v0.8.4-Patch (Option D — UI Step-Konvention, 2026-05-03):** UI-Stufung (`step` für `kv_cache_budget`, `max_context`, `worker_context`) ist heute im Spark Agent `ui_schema` materialisiert. BL-051 zieht den UI-Vertrag in die DTO-Schicht. **Entscheidung:** `step` ist **keine** persistente Profile-Eigenschaft — keine DB-Spalte. **Aber** auch kein UI-Hardcode (Drift-Risiko). `step` lebt in einer serverseitigen Konstante in `Gepetto/EC/router/ui_param_schema.py` (NEU in AP-4) und wird über `RuntimeProfileDTO` an die UI geliefert. UI rendert ausschließlich nach DTO. AP-4 erweitert `RuntimeProfileDTO` um `kv_cache_budget_ui_step`, `max_context_ui_step`, `worker_context_ui_step`. Falls in Zukunft profilabhängige Steps nötig sind: eigenes BL plus DB-Spalte. AP-7 Validation: `value` gegen `min/max` zwingend; Step-Alignment empfohlen mit float-safer Vergleichslogik (Decimal oder Integer-Skalierung statt naivem Float-Modulo). AP-2 unberührt. Begründung in §2.3 + §AP-4.
 **v0.8.5-Patch (Operator-Scope-Korrektur 2026-05-04 — AP-10.5 deferred UI Restructure):** Neuer AP-10.5 (Sub 2.4 UI Runtime-Launch-Panel Per-Client Restructure) zwischen AP-10 und AP-11a eingefügt. Hintergrund: Backend ist seit AP-7 7-γ vollständig per-Client-Slot. Heutiges Runtime-Launch-Panel ist nach Runtime-Typ gruppiert (drei Cards: vllm/tensorrt/ollama). Chat-Panel (AP-9) und Governance-Panel (AP-10) werden in BL-051 auf Per-Client-Pattern umgebaut; ohne AP-10.5 bliebe das Runtime-Panel als einziger UI-Konsument im alten Modell zurück — widerspricht dem **Kein-Übergangscode**-Prinzip aus §2.6. **Bewusst deferred** bis nach AP-10, weil der Per-Client-Pattern in JS erst durch AP-9 + AP-10 stabilisiert wird; Sub-AP-Schnitt von AP-10.5 entsteht aus diesen Lehren statt spekulativ vor-festzulegen. AP-8 selbst bleibt eng auf DTO-Migration des heutigen Card-Modells (kein Strukturumbau). Triangle-Review nicht für v0.8.5-Patch (Operator-überstimmt: AP-10.5 ist Konsistenz-Angleichung an die per-Client-Architektur, kein neuer Design-Vorschlag); Triangle-Review verbindlich für die spätere Konkretisierung von AP-10.5 (Sub-AP-Schnitt nach AP-10 mit ChatGPT + Gemini/DeepSeek). Nebeneffekt: AP-10.5 bereitet die UI auf den künftigen Client `internal_1` (ASUS ProArt) und spätere Runtime-Optionen (z.B. SGLang) vor, ohne erneuten Strukturumbau.
+**v0.8.6-Patch (Operator-Scope-Korrektur 2026-05-04 — AP-10.5 absorbiert DB-Daten-Backfill, AP-9 Cleanup-Items aus AP-8-Abfall):** Zwei post-AP-8-Erweiterungen. (1) **AP-10.5 absorbiert DB-Daten-Backfill** der `runtime_instances` UI-Bound-Spalten. AP-8-Live-Verifikation 2026-05-04 deckte Lücke auf: Migration 007 hat `kv_cache_dtype_ui_value`/`kv_cache_dtype_allowed` (TRT) und `kv_cache_budget_ui_min`/`max_context_ui_min`/`worker_context_limit`/`worker_context_ui_value` (vLLM) als nullable hinzugefügt, aber kein Backfill geschrieben. DTO-Factory skippt unrenderable Rows still — Profile-Listing-Endpoint liefert leere Liste. Operator-Entscheidung gegen Mini-WP-Backfill zwischen AP-8 und AP-9: Backfill gehört zur Per-Client-Restructure, weil Datenkonsumtion und Quelle-der-Wahrheit-Frage (Spark-Agent-YAML-Specs vs. Defaults vs. operatorgesetzt) in derselben Operation entschieden werden müssen wie die UI-Architektur. Erweiterte AP-10.5-Scope-Liste in §AP-10.5: Per-Client-State-Buckets, Per-Client-LocalStorage-Schema, Public-API-Refactor (`getActiveRuntime`/`getActiveModelId`/`isReady` multi-client), Heavy-Resolve-Preview-Pfad-Klarheit. Plus Carried-Over-Vorlage-Tabelle, was aus AP-8-Code wiederverwendbar ist (Slider-Mechanik, `resolveDtoBounds`, PUT-Plumbing, geteilter Debounce, Spec-Format) vs. wegzuwerfen (Drei-Card-Struktur, single-client State, LocalStorage-Keys ohne client_slot-Präfix). (2) **AP-9 Cleanup-Items aus AP-8-Abfall.** AP-8 hat drei Adapter/Stubs erzeugt, die in AP-9 zu retiren sind: `getWorkerInfo()`-Adapter-Stub im Runtime-Launch-Panel (ChatView-Coupling), `m2-client.js` Datei + Import (post-ChatView-Migration redundant), `getOverrideKey()`-Identity-Shim plus zugehörige Section-Header und JSDoc. Plus DTO-Sweep-Vorbedingung: vor AP-9-Frontend-Cutover prüfen, ob ChatView-relevante Sedcard-Felder im `ClientRuntimeStatusDTO`/`RuntimeStatusUiDTO` enthalten sind — falls Lücke, kleiner Backend-Patch analog Pre-AP-8 als eigener Sub-AP. Triangle-Review nicht für v0.8.6-Patch (Operator-überstimmt: AP-10.5-Backfill ist Konsequenz-Anschluss an AP-8-Live-Befund, AP-9-Cleanups sind mechanische Folge der AP-8-Implementation); Triangle-Review verbindlich für AP-10.5-Sub-AP-Schnitt-Finalisierung.
 **Implementation:** Claude
 **Testing:** Mirko (live smoke), Claude (pytest)
 
@@ -582,10 +583,19 @@ curl -X PUT http://127.0.0.1:8000/router/api/profiles/vllm-llama-32b `
   - Status-Konsumption via `ClientRuntimeStatusDTO` (aus `GET /router/api/clients/{slot_id}/status`) und `RuntimeStatusUiDTO` (aus `/router/api/heavy/status` Mediator)
   - **Multi-Profile-aware:** `ClientRuntimeStatusDTO.active_profiles` ist eine Liste. Chat-Input-Gating: aktiv wenn mindestens ein Profile `runtime_status == RUNNING`. UI wählt das für den Chat zu nutzende Profile gemäss `active_profile_id` (Operator-Binding-CLI) wenn gesetzt, sonst das einzige `RUNNING`. Bei mehreren `RUNNING` ohne explizites Binding: erste Treffer + Warn-Indicator (zukunftsfähig für Multi-LLM-Hardware).
   - Remove `lastStatus.active_runtime || lastStatus.runtime` defensive Fallback-Chain
+  - `chat-view.js` `_getActiveWorkerInfo()` (Z.~248ff): direkt auf `ClientRuntimeStatusDTO`/`RuntimeStatusUiDTO` umstellen, **nicht** mehr über `rtPanel.getWorkerInfo()`. Der Adapter-Stub aus AP-8 wird damit obsolet.
 
-**Cleanup mit erledigt:** Defensive UI-Fallbacks entfernt.
+**Cleanup mit erledigt (defensive UI-Fallbacks entfernt sowie AP-8-Abfall):**
 
-**Verification:** Browser-Smoke. Chat-Input-Gating funktioniert auf Basis des typisierten Status.
+- `Gepetto/EC/ui/js/panels/runtime-launch-panel.js`: `getWorkerInfo()`-Adapter-Stub löschen (Section-Header `// === Worker Info Adapter (BL-051 AP-8 B1, retire in AP-9) ===` mit dem Method-Body komplett raus). Nach (1) hat ChatView keinen Caller mehr.
+- `Gepetto/EC/ui/js/services/m2-client.js`: Datei löschen.
+- `Gepetto/EC/ui/index.html`: `<script src="js/services/m2-client.js">`-Tag löschen.
+- `Gepetto/EC/ui/js/panels/runtime-launch-overrides.js`: `getOverrideKey()`-Identity-Shim löschen, alle `this.getOverrideKey(paramId)`-Calls auf direkte `paramId`-Verwendung umbauen.
+- Section-Header und JSDoc, die "Adapter for ChatView" oder "retire in AP-9" erwähnen (im Panel und Overrides), aufräumen.
+
+**DTO-Sweep zu Beginn (vor Code-Schreiben):** Prüfen ob ChatView-relevante Sedcard-Felder (`model_family`, `parameter_count`, `default_max_tokens` etc.) im jetzigen `ClientRuntimeStatusDTO` / `RuntimeStatusUiDTO` enthalten sind. Falls Lücke: kleiner Backend-Patch analog Pre-AP-8-DTO-Patch (eigener Sub-AP), **vor** dem Frontend-Cutover.
+
+**Verification:** Browser-Smoke. Chat-Input-Gating funktioniert auf Basis des typisierten Status. RuntimeLaunch-Panel weiterhin mit leerem Dropdown (löst sich erst in AP-10.5).
 
 **Commit:** `feat(ui): BL-051 AP-9 — Chat panel on typed runtime status`
 
@@ -670,6 +680,42 @@ curl -X PUT http://127.0.0.1:8000/router/api/profiles/vllm-llama-32b `
 **Commit-Pattern (preliminary, finalisiert post-AP-10):** `feat(ui): BL-051 AP-10.5 — Runtime-Launch panel per-client restructure`
 
 **Working-State-Tag:** `bl051-pre-AP-11a` after this commit.
+
+---
+
+#### AP-10.5 — Scope-Erweiterung 2026-05-04 (post-AP-8 Operator-Entscheidung)
+
+Nach AP-8-Closure entdeckte Live-Verifikation eine Datenstruktur-Lücke, die in AP-10.5 mitzufassen ist statt als separater Mini-WP behandelt zu werden:
+
+**Datenlage:** Nach Migration 007 sind die UI-Bound-Spalten `runtime_instances.kv_cache_dtype_ui_value`, `kv_cache_dtype_allowed`, `kv_cache_budget_ui_min`, `max_context_ui_min`, `worker_context_limit`, `worker_context_ui_value` als nullable hinzugefügt, aber nie für Bestandsdaten befüllt. Der DTO-Vertrag (`runtime_instance_to_profile_dto`, factory.py L78ff) fordert aber Non-NULL und skippt Rows mit leeren Bounds als unrenderable. Resultat post-AP-8: `/api/profiles` liefert leere Liste, Profile-Dropdown im RuntimeLaunch-Panel sichtbar leer.
+
+**Warum hier und nicht als Mini-WP zwischen AP-8 und AP-9:** Backfill in eine Datenstruktur zu schreiben, deren UI-Konsumenten in AP-10.5 fundamental umstrukturiert werden, ist Zwischenwelt-Doktorerei. Der Per-Client-Restructure verändert die Datenkonsumtion (z.B. ob `worker_context_limit` per-Profile oder per-Client gilt), und die Quelle-der-Wahrheit-Frage (Spark-Agent-YAML-Specs vs. hardcoded Defaults vs. operatorgesetzte Werte) muss in derselben Operation entschieden werden wie die UI-Architektur, die diese Werte konsumiert.
+
+**Erweiterte Scope-Liste (zusätzlich zur ursprünglichen UI-Restrukturierung):**
+
+- **DB-Daten-Backfill** der `runtime_instances` UI-Bound-Spalten: für alle Bestands-Rows (TRT- und vLLM-Profile) die Spalten `kv_cache_dtype_ui_value`, `kv_cache_dtype_allowed`, `kv_cache_budget_ui_min`/`_max`, `max_context_ui_min`, `worker_context_limit`, `worker_context_ui_value` mit sinnvollen Werten füllen. Quelle der Wahrheit zu klären (Spark-Specs vs. Defaults vs. operatorgesetzt).
+- **Per-Client-State-Buckets** in `runtime-launch-panel.js`: `selectedProfiles[client_slot][runtime_type]`, `runtimeStates[client_slot][runtime_type]`, `overrideState[client_slot][runtime_type]`. Heute (post-AP-8) noch ohne Client-Dimension.
+- **Per-Client-LocalStorage-Schema:** `gepetto.rtl.${client_slot}.selected.${rt}` etc. statt heutiger `gepetto.rtl.selected.${rt}`. Migration alter Keys: optional, dürfen verfallen.
+- **Public-API-Methoden neu denken:** `getActiveRuntime()`, `getActiveModelId()`, `isReady()` in `runtime-launch-panel.js` sind heute single-client. Multi-Client/Multi-Profile-Semantik definieren — ChatView (post-AP-9) ist der primäre Konsument.
+- **Heavy-Resolve-Preview-Pfad-Klarheit:** Ob AP-10.5 das auch retired oder ob es in eigenem AP nach AP-10.5 lebt. Heute liefert `/api/heavy/resolve-preview` `effective.kv_cache_budget` etc., parallel zum AP-8 PUT-Pfad gegen `/api/profiles/{id}`. Doppelte Wahrheits-Quellen sind Tech-Debt.
+
+**Carried over from AP-8 (wiederverwendbare Vorlage für AP-10.5-UI-Code):**
+
+| Bestandteil | Status |
+|---|---|
+| Slider-Mechanik (`type: "number"` + DTO-Bounds + Spec-Fallback) | wiederverwendbar |
+| `resolveDtoBounds()`-Helper im Renderer | wiederverwendbar |
+| PUT-Plumbing (`executeProfilePut`, `runtimeClient.updateProfile`) | wiederverwendbar |
+| Geteilter Debounce-Timer Resolve+PUT | wiederverwendbar |
+| Spec-Format mit `_doc` + `fallback_*` + `disabled_when` | wiederverwendbar |
+| `renderProfileDropdown` mit `🐝`-Badge | wiederverwendbar |
+| Drei-Card-Struktur (vllm/tensorrt/ollama als oberste Ebene) | wegzuwerfen |
+| `selectedProfiles[rt]`-State (single-client) | wegzuwerfen |
+| LocalStorage-Keys ohne `client_slot`-Präfix | wegzuwerfen |
+
+**Sub-AP-Schnitt:** finalisiert post-AP-10 mit Triangle-Review (ChatGPT + Gemini/DeepSeek). Der Backfill kann als erster Sub-AP vor der UI-Strukturarbeit stehen oder als letzter Sub-AP nach Stabilisierung der Per-Client-UI — ist Triangle-Review-Frage.
+
+**Pflicht-Read für AP-10.5-Bootstrap:** post-AP-8-Handoff (`workspace/Finished/BL-051_AP-8_Handoff.md` falls dann archiviert; sonst Chat-Artefakt im Vorgänger-Chat).
 
 ---
 
