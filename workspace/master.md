@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.69.0
+**Version:** v1.69.1
 **Date:** 2026-05-04
 **Maintainer:** Mirko Kubin
 
@@ -360,7 +360,7 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 **Last Completed:** **BL-051 AP-9** 2026-05-04 (Branch `feature/bl-051-governance-workspace-runtime`). Sub 2.4 Schritt UI Chat-Panel auf typisierte Status-DTOs migriert. `runtime-client.js` v0.2.0 mit zwei neuen Methoden (`getHeavyStatus()` → `RuntimeStatusUiDTO`, `getClientStatus(slotId)` → `ClientRuntimeStatusDTO`). ChatView konsumiert beide Lanes parallel: Heavy-Lane typed via runtimeClient, Ollama-Lane als Agent2-Daemon-Proxy via `heavyClient.ollamaStatus()` (Ollama bleibt außerhalb des `runtime_instances`-Lifecycle-Modells — AP-11c entfernt die orphanen Ollama-Rows). **K5 vollständig erledigt:** defensive Fallback-Chain `lastStatus.active_runtime || lastStatus.runtime` plus `active_profile_id || profile_id` raus an beiden Fundstellen (chat-view.js + chat-view-renderer.js); beide Lanes konvergieren auf `active_runtime` als kanonischem Feld, Ollama-Wrapper synthesiert es explizit. **Multi-Profile-Defensive:** `ClientRuntimeStatusDTO.active_profiles[]` konsumiert; bei mehreren `RUNNING` ohne expliziten `active_profile_id`-Bind: erste Treffer + System-Warn-Message (`⚠️ Multiple runtimes active (...) — using ...`). **Slot-Bindung explizit:** Modul-Konstante `CHAT_VIEW_SLOT_ID = 'internal_2'` in chat-view.js; AP-10.5 promotet das auf Constructor-Property für Per-Client-Multi-Panel-Struktur ("Chat I2-Spark", "Chat I1-ASUS"). **DTO-Sweep:** ChatView-Bedarf eng (`worker_capable`, `model_id` aus `RuntimeProfileDTO`) — keine Lücke, kein Pre-AP-9-Backend-Patch nötig. **Cleanup:** `getWorkerInfo()`-Adapter-Stub im Runtime-Launch-Panel retired (interner Caller für Worker-Badge auf direkten DTO-Cache-Lookup umgestellt). `getOverrideKey()`-Identity-Shim in runtime-launch-overrides.js gelöscht (Caller heute schon weg). JSDoc/Section-Header aus AP-8 ("retire in AP-9") aufgeräumt. **Cross-Card-Start-Button-Lock für Single-Active deferred zu AP-10.5** (per-Client-Card-Modell macht Single-Active semantisch sauber). **1676 Tests grün** (UI-only WP, Pytest unberührt). Tag `bl051-pre-AP-10` nach Closure-Commit.
 
-**AP-9-Befund — Concept-Wortlaut-Fehler bei `m2-client.js`-Retire:** Concept §AP-9 Cleanup-Liste fordert `m2-client.js`-Datei plus Import-Tag in index.html zu löschen. Live-Code-Verifikation zeigt: `M2Client.execute()` ist der zentrale Send-Pfad in ChatView (`M2 /execute`, AD-3.2) — `m2-client.js` retiren würde den Send-Pfad sprengen. AP-9 committet als-ist mit `m2-client.js` **nicht** gelöscht. Strategiefrage offen — drei Optionen dokumentiert im AP-9-Handoff: α (Concept-Korrektur, M2 bleibt Send-Carrier), β (Send-Pfad-Migration als eigener AP, Aufwand unbekannt), γ (Vor-Analyse über `m2-client.js` + `M2 /execute`-Endpoint + AD-3.2-Suche, dann zwischen α/β entscheiden). Operator-Entscheidung 2026-05-04: AP-9-Closure abkoppeln, Strategiefrage post-Handoff.
+**AP-9-Befund — m2-client retire-list refinement (Concept v0.8.7, Operator-Entscheidung 2026-05-04 Option α):** Concept v0.8.6 §AP-9 Cleanup-Liste enthielt einen Wortlaut-Fehler: `m2-client.js` als Datei löschen plus zugehöriger `<script>`-Import-Tag in index.html. Live-Code-Analyse (drei Reads: `m2-client.js`, M2-`/execute`-Backend in `Gepetto/M2/service.py`, AD-3.2-Suche in workspace) ergab: `M2Client.execute()` ist der zementierte Send-Pfad gemäss AD-3.2 (*"All conversation execution requests flow through M² via a unified `/execute` endpoint"*, multi-device-roadmap-rationale aus WP 3.1 v0.6). M2 ist nicht passive Pass-Through, sondern strukturelle Routing-Schicht (Runtime-Discrimination, DB-Lookup, S5-Online-Check, Routing-Decision gegen MK-Worker-Policy, Governance-Bundle-Komposition, LLM-Endpoint-Resolution, Response-Normalisierung). **Operator-Entscheidung Option α (Concept-Korrektur):** `m2-client.js` Datei und Import bleiben. Tote Helfer (`getProfiles()`, `getHealth()`) wurden entfernt; Header und JSDoc aktualisiert (Profile-Discovery ist jetzt RuntimeClient-Verantwortung). Concept v0.8.7-Patch dokumentiert Korrektur. **Option β (vollständige Send-Pfad-Migration weg von M2) ausdrücklich kein BL-051-Scope** — das wäre eine AD-3.2-Revision und eigenes BL nach AP-10.5; AP-10.5-Per-Client-Restructure könnte das Argument frisch entstehen lassen, falls per-Client-Routing-Kompetenz im Frontend ohnehin entsteht und M² dadurch nur noch verzögernd wirkt.
 
 **Bekannte Datenlücke (deferred bis AP-10.5):** Profile-Dropdown rendert leer, weil Bestandsdaten in `runtime_instances` die UI-Bound-Spalten nicht gefüllt haben. Migration 007 hat `kv_cache_dtype_ui_value`/`kv_cache_dtype_allowed` (TRT) und `kv_cache_budget_ui_min`/`max_context_ui_min`/`worker_context_limit`/`worker_context_ui_value` (vLLM) als nullable hinzugefügt, aber kein Backfill geschrieben. DTO-Factory skippt unrenderable Rows still (factory.py L78ff). Konsequenz: `/api/profiles` antwortet `200 []`. UI-Code ist strukturell korrekt gegen `RuntimeProfileDTO`-Vertrag; Render-Lücke ist datenseitig. Backfill als Teil von AP-10.5 (Per-Client-Restructure), nicht als Mini-WP — Operator-Entscheidung 2026-05-04 gegen Zwischenwelt-Doktorerei. Concept-Update in `BL-051_Governance_Workspace_and_Run_Developmentconcept.md` v0.8.6 dokumentiert die AP-10.5-Scope-Erweiterung.
 
@@ -376,7 +376,7 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 Referenz: `BacklogMaster.md` v0.36.0 §2a Strategic Sequence.
 
-**Next:** **BL-051 AP-10** — Sub 2.4: UI Governance-Panel auf typed `GovernanceClientDTO`. `display_name` aus DTO statt UI-`getClientType()`-Map (G1), `is_bound`-Filter für 7-Slot-Render (G2), per-Client Workspace-Root-Editor mit Preview-Modal (S1 `PUT/POST /ops/clients/{slot_id}/workspace_root` aus AP-6). `getClientType()`-Map löschen. Working-State-Tag nach AP-10: `bl051-pre-AP-10.5`. **Vor AP-10:** Operator entscheidet `m2-client.js`-Strategie (α/β/γ aus AP-9-Handoff §3). Falls α: Concept-Patch v0.8.7 mit Klarstellung dass `m2-client.js`-Retire nicht Teil von AP-9 war.
+**Next:** **BL-051 AP-10** — Sub 2.4: UI Governance-Panel auf typed `GovernanceClientDTO`. `display_name` aus DTO statt UI-`getClientType()`-Map (G1), `is_bound`-Filter für 7-Slot-Render (G2), per-Client Workspace-Root-Editor mit Preview-Modal (S1 `PUT/POST /ops/clients/{slot_id}/workspace_root` aus AP-6). `getClientType()`-Map löschen. Working-State-Tag nach AP-10: `bl051-pre-AP-10.5`.
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
@@ -385,7 +385,7 @@ Referenz: `BacklogMaster.md` v0.36.0 §2a Strategic Sequence.
 **Document Hierarchy (Pflicht-Read pro WP):**
 
 *Für BL-051 v1.0-Persist + Implementation (Sequence-Position #2, current head):*
-1. `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (v0.8.5 working draft) — wird Step 5 als `BL-051_Concept.md` v1.0 persistiert. v0.8.5-Patch (2026-05-04) fügt AP-10.5 (deferred UI Restructure) zwischen AP-10 und AP-11a ein.
+1. `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (v0.8.7 working draft) — wird Step 5 als `BL-051_Concept.md` v1.0 persistiert. v0.8.7-Patch (2026-05-04) korrigiert Wortlaut-Fehler in v0.8.6 §AP-9 Cleanup-Liste: `m2-client.js` retire-list-Eintrag wird auf Helper-Methoden eingegrenzt (Datei + Import bleiben, AD-3.2 bestätigt).
 2. `workspace/BL-051_IST_Analysis.md` v1.4 — §8 fully synced with v0.7
 3. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract, authoritative spec until BL-051 Phase 3 AP-12 promotes it to v2.0)
 4. `workspace/BL-046_Charter.md` (v0.8.0, Architecture Charter — §13 listet Process Documents)
@@ -415,7 +415,7 @@ Branch: `feature/bl-051-governance-workspace-runtime`.
 
 ### Blockers
 
-*(none — BL-051 AP-9 abgeschlossen; AP-10 ready, modulo `m2-client.js`-Strategiefrage α/β/γ — siehe AP-9-Handoff §3)*
+*(none — BL-051 AP-9 abgeschlossen plus m2-client refinement; AP-10 ready)*
 
 ### Backlog
 
