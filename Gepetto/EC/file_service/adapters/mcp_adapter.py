@@ -67,6 +67,7 @@ from mcp.types import ToolAnnotations
 # Same-domain imports: EC/file_service
 from ..access_service import AccessService, AccessDecision
 from ..file_ops import FileOperations, ClientLimits, PathValidationError, EditOperation, EditValidationError
+from .http_common import diagnostics_dict
 
 # Cross-domain imports: M2 components
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
@@ -296,7 +297,7 @@ class MCPAdapter:
               file=sys.stderr, flush=True)
         return initial_decision
     
-    def _poll_for_write_approval(self, request_id: str):
+    def _poll_for_write_approval(self, request_id: str, decision: AccessDecision):
         """
         Poll for write/append request approval or rejection.
         
@@ -304,8 +305,23 @@ class MCPAdapter:
         WRITE_POLL_INTERVAL seconds. Returns result dict if resolved,
         None if timeout (caller returns pending_confirmation).
         
+        BL-051 AP-10.5b F1: returned dicts carry diagnostic fields
+        (client_id, resolved_path, client_workspace_root,
+        requested_path_kind) from the original AccessDecision plus
+        adapter-specific approval_mode/approval_outcome overrides:
+          - executed         → workflow + approved
+          - rejected         → workflow + rejected
+          - other terminal   → workflow + pending
+        ConfirmationHub-asynchrony makes these adapter knowledge:
+        check_access() returned pending_confirmation; the resolution
+        happened later, when the operator acted on the pending request.
+        
         Args:
             request_id: The pending request ID
+            decision:   The pending_confirmation AccessDecision that
+                        produced this poll. Used by
+                        _response_with_diagnostics() for symmetric
+                        diagnostic propagation.
         
         Returns:
             dict with status if resolved, None on timeout
@@ -325,43 +341,112 @@ class MCPAdapter:
                 # this inference must be revisited.
                 print(f"MCP Adapter: write poll -> executed (request gone) "
                       f"after {elapsed}s", file=sys.stderr, flush=True)
-                return {
-                    "status": "executed",
-                    "request_id": request_id,
-                    "message": "Write operation was approved and executed."
-                }
+                return self._response_with_diagnostics(
+                    decision,
+                    {
+                        "status": "executed",
+                        "request_id": request_id,
+                        "message": "Write operation was approved and executed.",
+                    },
+                    override_mode="workflow",
+                    override_outcome="approved",
+                )
             
             if request["status"] == "executed":
                 print(f"MCP Adapter: write poll -> executed after {elapsed}s",
                       file=sys.stderr, flush=True)
-                return {
-                    "status": "executed",
-                    "request_id": request_id,
-                    "message": "Write approved and executed."
-                }
+                return self._response_with_diagnostics(
+                    decision,
+                    {
+                        "status": "executed",
+                        "request_id": request_id,
+                        "message": "Write approved and executed.",
+                    },
+                    override_mode="workflow",
+                    override_outcome="approved",
+                )
             
             if request["status"] == "rejected":
                 reason = request.get("reason", "Request rejected")
                 print(f"MCP Adapter: write poll -> rejected ({reason}) "
                       f"after {elapsed}s", file=sys.stderr, flush=True)
-                return {
-                    "status": "rejected",
-                    "request_id": request_id,
-                    "reason": reason
-                }
+                return self._response_with_diagnostics(
+                    decision,
+                    {
+                        "status": "rejected",
+                        "request_id": request_id,
+                        "reason": reason,
+                    },
+                    override_mode="workflow",
+                    override_outcome="rejected",
+                )
             
             if request["status"] not in ("pending",):
                 # Any other terminal state (expired, execution_failed)
                 print(f"MCP Adapter: write poll -> {request['status']} "
                       f"after {elapsed}s", file=sys.stderr, flush=True)
-                return {
-                    "status": request["status"],
-                    "request_id": request_id
-                }
+                return self._response_with_diagnostics(
+                    decision,
+                    {
+                        "status": request["status"],
+                        "request_id": request_id,
+                    },
+                    override_mode="workflow",
+                    override_outcome="pending",
+                )
         
         print(f"MCP Adapter: write poll timeout after {elapsed}s",
               file=sys.stderr, flush=True)
         return None
+    
+    # ============================================================================
+    # Diagnostics Helper (BL-051 AP-10.5b F1 + F6/F7)
+    # ============================================================================
+    
+    def _response_with_diagnostics(
+        self,
+        decision: AccessDecision,
+        response: dict,
+        *,
+        override_mode: Optional[str] = None,
+        override_outcome: Optional[str] = None,
+    ) -> dict:
+        """
+        Build a new response dict augmented with diagnostic fields from
+        the AccessDecision.
+        
+        Symmetric with the HTTP success path: uses diagnostics_dict()
+        from http_common so client_id, approval_mode, approval_outcome,
+        resolved_path, client_workspace_root, and requested_path_kind
+        appear identically across HTTP 200 responses and MCP tool
+        responses.
+        
+        AccessDecision is the single source of truth (Option I) for
+        approval_mode and approval_outcome. The MCP adapter overrides
+        these fields ONLY in the write-polling specialcase: the
+        ConfirmationHub-asynchrony resolves AFTER check_access() returned,
+        so executed/rejected/timeout outcomes are adapter knowledge that
+        check_access could not have produced.
+        
+        Args:
+            decision:         AccessDecision from check_access().
+            response:         Base response dict (e.g. {"status": "success",
+                              "path": ..., "content": ...}).
+            override_mode:    If set, replaces approval_mode from decision.
+            override_outcome: If set, replaces approval_outcome from decision.
+        
+        Returns:
+            New dict = {**response, **diagnostics_dict(decision)} with
+            optional overrides applied last. Does not mutate the input
+            response dict. If both response and diagnostics carry
+            client_id, the diagnostics value wins (canonical).
+        """
+        out = {**response, **diagnostics_dict(decision)}
+        if override_mode is not None:
+            out["approval_mode"] = override_mode
+        if override_outcome is not None:
+            out["approval_outcome"] = override_outcome
+        return out
     
     # ============================================================================
     # Read Operations (ACCESS-2)
@@ -395,12 +480,18 @@ class MCPAdapter:
             
             # Format response based on decision
             if decision.status == "session_required":
-                return self._session_required_response(decision)
+                return self._response_with_diagnostics(
+                    decision,
+                    self._session_required_response(decision),
+                )
             else:
-                return {
-                    "status": decision.status,
-                    "reason": decision.reason
-                }
+                return self._response_with_diagnostics(
+                    decision,
+                    {
+                        "status": decision.status,
+                        "reason": decision.reason,
+                    },
+                )
         
         # Execute operation (decision.status == "allow")
         try:
@@ -419,13 +510,19 @@ class MCPAdapter:
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
             
-            return {
-                "status": "success",
-                **result
-            }
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "success",
+                    **result,
+                },
+            )
         
         except PathValidationError as e:
-            return {"status": "denied", "reason": str(e)}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "denied", "reason": str(e)},
+            )
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
@@ -456,9 +553,15 @@ class MCPAdapter:
             })
             
             if decision.status == "session_required":
-                return self._session_required_response(decision)
+                return self._response_with_diagnostics(
+                    decision,
+                    self._session_required_response(decision),
+                )
             else:
-                return {"status": decision.status, "reason": decision.reason}
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": decision.status, "reason": decision.reason},
+                )
         
         # Execute operation (decision.status == "allow")
         try:
@@ -490,18 +593,24 @@ class MCPAdapter:
             
             self._write_audit_log(audit_entry)
             
-            return {
-                "status": "success",
-                "path": path,
-                "content": result.content,
-                "lines_returned": result.lines_returned,
-                "total_lines": result.total_lines,
-                "truncated": result.truncated,
-                "truncation_marker": result.truncation_marker
-            }
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "success",
+                    "path": path,
+                    "content": result.content,
+                    "lines_returned": result.lines_returned,
+                    "total_lines": result.total_lines,
+                    "truncated": result.truncated,
+                    "truncation_marker": result.truncation_marker,
+                },
+            )
         
         except PathValidationError as e:
-            return {"status": "denied", "reason": str(e)}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "denied", "reason": str(e)},
+            )
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
@@ -532,9 +641,15 @@ class MCPAdapter:
             })
             
             if decision.status == "session_required":
-                return self._session_required_response(decision)
+                return self._response_with_diagnostics(
+                    decision,
+                    self._session_required_response(decision),
+                )
             else:
-                return {"status": decision.status, "reason": decision.reason}
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": decision.status, "reason": decision.reason},
+                )
         
         # Execute operation (decision.status == "allow")
         try:
@@ -565,18 +680,24 @@ class MCPAdapter:
             
             self._write_audit_log(audit_entry)
             
-            return {
-                "status": "success",
-                "path": path,
-                "content": result.content,
-                "lines_returned": result.lines_returned,
-                "total_lines": result.total_lines,
-                "truncated": result.truncated,
-                "truncation_marker": result.truncation_marker
-            }
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "success",
+                    "path": path,
+                    "content": result.content,
+                    "lines_returned": result.lines_returned,
+                    "total_lines": result.total_lines,
+                    "truncated": result.truncated,
+                    "truncation_marker": result.truncation_marker,
+                },
+            )
         
         except PathValidationError as e:
-            return {"status": "denied", "reason": str(e)}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "denied", "reason": str(e)},
+            )
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
@@ -607,9 +728,15 @@ class MCPAdapter:
             })
             
             if decision.status == "session_required":
-                return self._session_required_response(decision)
+                return self._response_with_diagnostics(
+                    decision,
+                    self._session_required_response(decision),
+                )
             else:
-                return {"status": decision.status, "reason": decision.reason}
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": decision.status, "reason": decision.reason},
+                )
         
         # Execute operation (decision.status == "allow")
         try:
@@ -641,18 +768,24 @@ class MCPAdapter:
             
             self._write_audit_log(audit_entry)
             
-            return {
-                "status": "success",
-                "path": path,
-                "content": result.content,
-                "lines_returned": result.lines_returned,
-                "total_lines": result.total_lines,
-                "truncated": result.truncated,
-                "truncation_marker": result.truncation_marker
-            }
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "success",
+                    "path": path,
+                    "content": result.content,
+                    "lines_returned": result.lines_returned,
+                    "total_lines": result.total_lines,
+                    "truncated": result.truncated,
+                    "truncation_marker": result.truncation_marker,
+                },
+            )
         
         except PathValidationError as e:
-            return {"status": "denied", "reason": str(e)}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "denied", "reason": str(e)},
+            )
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
@@ -684,9 +817,15 @@ class MCPAdapter:
             })
             
             if decision.status == "session_required":
-                return self._session_required_response(decision)
+                return self._response_with_diagnostics(
+                    decision,
+                    self._session_required_response(decision),
+                )
             else:
-                return {"status": decision.status, "reason": decision.reason}
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": decision.status, "reason": decision.reason},
+                )
         
         try:
             result = self.file_ops.search_content(
@@ -712,10 +851,16 @@ class MCPAdapter:
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
             
-            return {"status": "success", **result}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "success", **result},
+            )
         
         except PathValidationError as e:
-            return {"status": "denied", "reason": str(e)}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "denied", "reason": str(e)},
+            )
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
@@ -735,25 +880,40 @@ class MCPAdapter:
                 decision = self._poll_for_session(decision, "read_preview", p)
             
             if decision.status != "allow":
-                results.append({
-                    "path": p,
-                    "status": decision.status,
-                    "reason": decision.reason,
-                })
+                results.append(
+                    self._response_with_diagnostics(
+                        decision,
+                        {
+                            "path": p,
+                            "status": decision.status,
+                            "reason": decision.reason,
+                        },
+                    )
+                )
                 continue
             
             try:
                 result = self.file_ops.read_preview(p, lines, self.client_limits)
-                results.append({
-                    "path": p,
-                    "status": "success",
-                    "content": result.content,
-                    "lines_returned": result.lines_returned,
-                    "total_lines": result.total_lines,
-                    "truncated": result.truncated,
-                })
+                results.append(
+                    self._response_with_diagnostics(
+                        decision,
+                        {
+                            "path": p,
+                            "status": "success",
+                            "content": result.content,
+                            "lines_returned": result.lines_returned,
+                            "total_lines": result.total_lines,
+                            "truncated": result.truncated,
+                        },
+                    )
+                )
             except PathValidationError as e:
-                results.append({"path": p, "status": "denied", "reason": str(e)})
+                results.append(
+                    self._response_with_diagnostics(
+                        decision,
+                        {"path": p, "status": "denied", "reason": str(e)},
+                    )
+                )
             except Exception as e:
                 results.append({"path": p, "status": "error", "reason": str(e)})
         
@@ -800,9 +960,15 @@ class MCPAdapter:
             })
             
             if decision.status == "session_required":
-                return self._session_required_response(decision)
+                return self._response_with_diagnostics(
+                    decision,
+                    self._session_required_response(decision),
+                )
             else:
-                return {"status": decision.status, "reason": decision.reason}
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": decision.status, "reason": decision.reason},
+                )
         
         try:
             result = self.file_ops.directory_tree(
@@ -824,10 +990,16 @@ class MCPAdapter:
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
             
-            return {"status": "success", **result}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "success", **result},
+            )
         
         except PathValidationError as e:
-            return {"status": "denied", "reason": str(e)}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "denied", "reason": str(e)},
+            )
         except Exception as e:
             return {"status": "error", "message": str(e)}
     
@@ -869,14 +1041,20 @@ class MCPAdapter:
                 "reason": decision.reason,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return {"status": "denied", "reason": decision.reason}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "denied", "reason": decision.reason},
+            )
         
         # Auto-approved: execute directly (WP 3.3b — INV-4)
         if decision.status == "allow":
             try:
                 self.file_ops.validate_and_resolve_path(path)
             except PathValidationError as e:
-                return {"status": "denied", "reason": f"Invalid path: {e}", "path": path}
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": "denied", "reason": f"Invalid path: {e}", "path": path},
+                )
             
             self.file_ops.write_file(path, content)
             bytes_written = len(content.encode('utf-8'))
@@ -893,7 +1071,10 @@ class MCPAdapter:
                 "bytes_written": bytes_written,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return {"status": "success", "path": path, "bytes_written": bytes_written}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "success", "path": path, "bytes_written": bytes_written},
+            )
         
         # Pending confirmation: validate path and create request
         
@@ -913,11 +1094,14 @@ class MCPAdapter:
                 "reason": f"path_validation_failed: {e}",
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return {
-                "status": "denied",
-                "reason": f"Invalid path: {e}",
-                "path": path
-            }
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "denied",
+                    "reason": f"Invalid path: {e}",
+                    "path": path,
+                },
+            )
         
         # Calculate target_pre_hash if file exists
         target_pre_hash = None
@@ -947,18 +1131,21 @@ class MCPAdapter:
         })
         
         # B1: Poll for write approval (DR-1: ONLY pending_confirmation)
-        poll_result = self._poll_for_write_approval(request_id)
+        poll_result = self._poll_for_write_approval(request_id, decision)
         if poll_result is not None:
             return poll_result
         
         # Timeout: return pending as before (backward compatible)
-        return {
-            "status": "pending_confirmation",
-            "request_id": request_id,
-            "message": f"Write to {path} requires confirmation. Use access_admin to approve.",
-            "path": path,
-            "expires_in_minutes": self.confirmation_hub.timeout_minutes
-        }
+        return self._response_with_diagnostics(
+            decision,
+            {
+                "status": "pending_confirmation",
+                "request_id": request_id,
+                "message": f"Write to {path} requires confirmation. Use access_admin to approve.",
+                "path": path,
+                "expires_in_minutes": self.confirmation_hub.timeout_minutes,
+            },
+        )
     
     def handle_append(self, path: str, content: str) -> dict:
         """
@@ -995,21 +1182,30 @@ class MCPAdapter:
                 "reason": decision.reason,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return {"status": "denied", "reason": decision.reason}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "denied", "reason": decision.reason},
+            )
         
         # Auto-approved: execute directly (WP 3.3b — INV-4)
         if decision.status == "allow":
             try:
                 target_path = self.file_ops.validate_and_resolve_path(path)
             except PathValidationError as e:
-                return {"status": "denied", "reason": f"Invalid path: {e}", "path": path}
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": "denied", "reason": f"Invalid path: {e}", "path": path},
+                )
             
             if not target_path.exists():
-                return {
-                    "status": "denied",
-                    "reason": f"Cannot append to non-existent file: {path}",
-                    "path": path
-                }
+                return self._response_with_diagnostics(
+                    decision,
+                    {
+                        "status": "denied",
+                        "reason": f"Cannot append to non-existent file: {path}",
+                        "path": path,
+                    },
+                )
             
             self.file_ops.append_file(path, content)
             bytes_written = len(content.encode('utf-8'))
@@ -1026,7 +1222,10 @@ class MCPAdapter:
                 "bytes_written": bytes_written,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return {"status": "success", "path": path, "bytes_written": bytes_written}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "success", "path": path, "bytes_written": bytes_written},
+            )
         
         # Pending confirmation: validate path and create request
         
@@ -1045,11 +1244,14 @@ class MCPAdapter:
                 "reason": f"path_validation_failed: {e}",
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return {
-                "status": "denied",
-                "reason": f"Invalid path: {e}",
-                "path": path
-            }
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "denied",
+                    "reason": f"Invalid path: {e}",
+                    "path": path,
+                },
+            )
         
         # Append requires existing file
         if not target_path.exists():
@@ -1064,11 +1266,14 @@ class MCPAdapter:
                 "reason": "file_not_exists",
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return {
-                "status": "denied",
-                "reason": f"Cannot append to non-existent file: {path}",
-                "path": path
-            }
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "denied",
+                    "reason": f"Cannot append to non-existent file: {path}",
+                    "path": path,
+                },
+            )
         
         # Calculate target_pre_hash (REQUIRED for append!)
         target_pre_hash = self._calculate_file_hash(target_path)
@@ -1096,18 +1301,21 @@ class MCPAdapter:
         })
         
         # B1: Poll for write approval (DR-1: ONLY pending_confirmation)
-        poll_result = self._poll_for_write_approval(request_id)
+        poll_result = self._poll_for_write_approval(request_id, decision)
         if poll_result is not None:
             return poll_result
         
         # Timeout: return pending as before (backward compatible)
-        return {
-            "status": "pending_confirmation",
-            "request_id": request_id,
-            "message": f"Append to {path} requires confirmation. Use access_admin to approve.",
-            "path": path,
-            "expires_in_minutes": self.confirmation_hub.timeout_minutes
-        }
+        return self._response_with_diagnostics(
+            decision,
+            {
+                "status": "pending_confirmation",
+                "request_id": request_id,
+                "message": f"Append to {path} requires confirmation. Use access_admin to approve.",
+                "path": path,
+                "expires_in_minutes": self.confirmation_hub.timeout_minutes,
+            },
+        )
     
     # ============================================================================
     # Edit Operations (WP-5)
@@ -1165,8 +1373,14 @@ class MCPAdapter:
                     "duration_ms": int((time.time() - start_time) * 1000)
                 })
                 if decision.status == "session_required":
-                    return self._session_required_response(decision)
-                return {"status": decision.status, "reason": decision.reason}
+                    return self._response_with_diagnostics(
+                        decision,
+                        self._session_required_response(decision),
+                    )
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": decision.status, "reason": decision.reason},
+                )
             
             # Execute edit (pure logic, no disk write)
             try:
@@ -1190,7 +1404,10 @@ class MCPAdapter:
                     "details": e.details,
                 }
             except PathValidationError as e:
-                return {"status": "denied", "reason": str(e)}
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": "denied", "reason": str(e)},
+                )
             except (FileNotFoundError, ValueError) as e:
                 return {"status": "error", "message": str(e)}
             except Exception as e:
@@ -1210,13 +1427,16 @@ class MCPAdapter:
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
             
-            return {
-                "status": "success",
-                "dry_run": True,
-                "path": result["path"],
-                "diff": result["diff"],
-                "edits_preview": result["edits_applied"],
-            }
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "success",
+                    "dry_run": True,
+                    "path": result["path"],
+                    "diff": result["diff"],
+                    "edits_preview": result["edits_applied"],
+                },
+            )
         
         else:
             # Write flow: edit governance → validate → pending_confirmation
@@ -1237,7 +1457,10 @@ class MCPAdapter:
                     "reason": decision.reason,
                     "duration_ms": int((time.time() - start_time) * 1000)
                 })
-                return {"status": "denied", "reason": decision.reason}
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": "denied", "reason": decision.reason},
+                )
             
             # Validate + compute content_after BEFORE creating pending request
             try:
@@ -1261,7 +1484,10 @@ class MCPAdapter:
                     "details": e.details,
                 }
             except PathValidationError as e:
-                return {"status": "denied", "reason": str(e)}
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": "denied", "reason": str(e)},
+                )
             except (FileNotFoundError, ValueError) as e:
                 return {"status": "error", "message": str(e)}
             except Exception as e:
@@ -1284,12 +1510,15 @@ class MCPAdapter:
                     "edits_applied": result["edits_applied"],
                     "duration_ms": int((time.time() - start_time) * 1000)
                 })
-                return {
-                    "status": "success",
-                    "path": result["path"],
-                    "diff": result["diff"],
-                    "edits_applied": result["edits_applied"],
-                }
+                return self._response_with_diagnostics(
+                    decision,
+                    {
+                        "status": "success",
+                        "path": result["path"],
+                        "diff": result["diff"],
+                        "edits_applied": result["edits_applied"],
+                    },
+                )
             
             # Pending confirmation: create request with content_after
             
@@ -1298,7 +1527,10 @@ class MCPAdapter:
                 target_path = self.file_ops.validate_and_resolve_path(path)
                 target_pre_hash = self._calculate_file_hash(target_path)
             except PathValidationError as e:
-                return {"status": "denied", "reason": str(e)}
+                return self._response_with_diagnostics(
+                    decision,
+                    {"status": "denied", "reason": str(e)},
+                )
             
             # Create pending request with computed content_after
             request_id = self.confirmation_hub.create_request(
@@ -1325,19 +1557,22 @@ class MCPAdapter:
             })
             
             # Poll for approval
-            poll_result = self._poll_for_write_approval(request_id)
+            poll_result = self._poll_for_write_approval(request_id, decision)
             if poll_result is not None:
                 return poll_result
             
-            return {
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "message": f"Edit to {path} requires confirmation. Use access_admin to approve.",
-                "path": path,
-                "diff": result["diff"],
-                "edits_applied": result["edits_applied"],
-                "expires_in_minutes": self.confirmation_hub.timeout_minutes
-            }
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "pending_confirmation",
+                    "request_id": request_id,
+                    "message": f"Edit to {path} requires confirmation. Use access_admin to approve.",
+                    "path": path,
+                    "diff": result["diff"],
+                    "edits_applied": result["edits_applied"],
+                    "expires_in_minutes": self.confirmation_hub.timeout_minutes,
+                },
+            )
     
     def handle_delete(self, path: str) -> dict:
         """
@@ -1373,7 +1608,10 @@ class MCPAdapter:
                 "reason": decision.reason,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return {"status": "denied", "reason": decision.reason}
+            return self._response_with_diagnostics(
+                decision,
+                {"status": "denied", "reason": decision.reason},
+            )
         
         # Validate file exists and is deletable
         try:
@@ -1400,11 +1638,14 @@ class MCPAdapter:
                 "reason": f"path_validation_failed: {e}",
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return {
-                "status": "denied",
-                "reason": f"Invalid path: {e}",
-                "path": path
-            }
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "denied",
+                    "reason": f"Invalid path: {e}",
+                    "path": path,
+                },
+            )
         except Exception as e:
             return {
                 "status": "error", "error": "validation_failed",
@@ -1429,11 +1670,14 @@ class MCPAdapter:
                 "bytes_deleted": file_size,
                 "duration_ms": int((time.time() - start_time) * 1000)
             })
-            return {
-                "status": "success",
-                "path": meta.get("path", path),
-                "bytes_deleted": file_size
-            }
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "success",
+                    "path": meta.get("path", path),
+                    "bytes_deleted": file_size,
+                },
+            )
         
         # Pending confirmation: ConfirmationHub workflow
         
@@ -1464,19 +1708,22 @@ class MCPAdapter:
         })
         
         # B1: Poll for write approval
-        poll_result = self._poll_for_write_approval(request_id)
+        poll_result = self._poll_for_write_approval(request_id, decision)
         if poll_result is not None:
             return poll_result
         
         # Timeout: return pending
-        return {
-            "status": "pending_confirmation",
-            "request_id": request_id,
-            "message": f"Delete of {path} requires confirmation. Use access_admin to approve.",
-            "path": path,
-            "target_pre_hash": target_pre_hash,
-            "expires_in_minutes": self.confirmation_hub.timeout_minutes
-        }
+        return self._response_with_diagnostics(
+            decision,
+            {
+                "status": "pending_confirmation",
+                "request_id": request_id,
+                "message": f"Delete of {path} requires confirmation. Use access_admin to approve.",
+                "path": path,
+                "target_pre_hash": target_pre_hash,
+                "expires_in_minutes": self.confirmation_hub.timeout_minutes,
+            },
+        )
 
 
 def main():

@@ -676,3 +676,103 @@ class TestSessionRequestDenyGrace:
         
         assert decision.status == "session_required"
         assert store.count() == 1
+
+
+# ============================================
+# TestMCPResponseDiagnostics
+# BL-051 AP-10.5b F1 + F6/F7: MCP tool responses carry the 6 diagnostic
+# fields (client_id, resolved_path, client_workspace_root,
+# requested_path_kind, approval_mode, approval_outcome) symmetrically
+# with the HTTP success path (decision_to_http + diagnostics_dict).
+# ============================================
+
+
+class TestMCPResponseDiagnostics:
+    """Verify MCP tool responses carry the diagnostic fields.
+    
+    Two representative paths are exercised:
+      - Auto-approved read (mode=auto, outcome=approved) — built
+        directly by the read handler via _response_with_diagnostics.
+      - Workflow write polled to executed (mode=workflow,
+        outcome=approved via override) — built by
+        _poll_for_write_approval. confirmation_hub.get_request is
+        patched so the real polling method runs and emits the override.
+    """
+
+    @patch('time.sleep')
+    def test_mcp_response_includes_mode_outcome_auto(
+        self, mock_sleep, temp_workspace
+    ):
+        """Auto-approved read: response carries mode=auto, outcome=approved
+        plus the resolver diagnostic fields.
+        
+        Uses internal_2 (read_auto_approve=True, write_auto_approve=False)
+        per the canonical fixture in conftest.make_test_governance_db.
+        """
+        env_patch = {
+            'ACCESS_CLIENT_ID': 'internal_2',
+            'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir']),
+            'GEPETTO_WORKSPACE_ROOT': str(temp_workspace['workspace']),
+        }
+        with patch.dict('os.environ', env_patch):
+            with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
+                mock_path.return_value.parent.parent = temp_workspace['workspace']
+                adapter = MCPAdapter(
+                    'internal_2',
+                    audit_log_path=temp_workspace['audit_file'],
+                    mk_db_path=temp_workspace['governance_db'],
+                )
+        
+        result = adapter.handle_read_preview("test.txt", lines=5)
+        
+        assert result['status'] == 'success'
+        # Approval-axis fields (F1, AccessDecision is single source of truth).
+        assert result['approval_mode'] == 'auto'
+        assert result['approval_outcome'] == 'approved'
+        # Identity field (mandatory on AccessDecision).
+        assert result['client_id'] == 'internal_2'
+        # Resolver diagnostic fields (F6/F7).
+        assert 'resolved_path' in result
+        assert 'test.txt' in result['resolved_path']
+        assert result['client_workspace_root'] == str(temp_workspace['workspace'])
+        assert result['requested_path_kind'] == 'relative'
+
+    @patch('time.sleep')
+    def test_mcp_response_includes_mode_outcome_workflow_executed(
+        self, mock_sleep, mcp_adapter
+    ):
+        """Pending write that polls to executed: response carries
+        mode=workflow, outcome=approved (override applied by
+        _poll_for_write_approval) plus diagnostic fields propagated from
+        the original pending_confirmation AccessDecision.
+        
+        confirmation_hub.get_request is patched directly so the real
+        polling method runs and emits the override via the helper.
+        Mocking _poll_for_write_approval would bypass exactly the code
+        under test.
+        
+        Uses external_1 (write_auto_approve=False) from the standard
+        mcp_adapter fixture.
+        """
+        # Patch confirmation_hub.get_request so the real polling loop
+        # observes 'executed' on its first iteration.
+        mcp_adapter.confirmation_hub.get_request = Mock(
+            return_value={"status": "executed"}
+        )
+        
+        result = mcp_adapter.handle_write("workflow_test.md", "hello")
+        
+        assert result['status'] == 'executed'
+        # Override values applied by _poll_for_write_approval.
+        assert result['approval_mode'] == 'workflow'
+        assert result['approval_outcome'] == 'approved'
+        # Identity propagates from the original pending decision.
+        assert result['client_id'] == 'external_1'
+        # Resolver diagnostic fields propagated from the original
+        # pending_confirmation AccessDecision.
+        assert 'resolved_path' in result
+        assert 'workflow_test.md' in result['resolved_path']
+        assert result['client_workspace_root'] == str(
+            mcp_adapter.access_service.workspace_root
+        )
+        assert result['requested_path_kind'] == 'relative'
