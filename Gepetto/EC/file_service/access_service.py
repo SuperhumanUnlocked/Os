@@ -79,6 +79,18 @@ from .write_executor import WriteExecutor
 
 
 # ============================================================================
+# Constants
+# ============================================================================
+
+# Grace period after a session_request was denied. Within this window,
+# repeated check_access calls return denied/session_request_recently_denied
+# instead of creating a fresh pending request. After the grace period, the
+# stale denied row is cleaned up and a new pending request is created.
+# Prevents the deny -> re-pend -> deny -> re-pend infinite loop (F2).
+SESSION_REQUEST_DENY_GRACE_SECONDS = 60
+
+
+# ============================================================================
 # Access Decision (Step 0 - Core Gatekeeper)
 # ============================================================================
 
@@ -1082,6 +1094,35 @@ class AccessService:
                 current_revision = self.session_store.get_current_root_revision()
                 session_id = self.session_manager.check_session(client_id, current_revision)
                 if not session_id:
+                    # F2 fix: respect a recent denial. If the most recent
+                    # session_request for this client was denied within the
+                    # grace window, return denied instead of re-creating a
+                    # pending request. This prevents the deny -> re-pend
+                    # infinite loop. After the grace window, drop the stale
+                    # denied row and proceed with a fresh pending request.
+                    last_denial = self.session_request_store.get_latest_denial(client_id)
+                    if last_denial is not None:
+                        elapsed = (datetime.now() - last_denial).total_seconds()
+                        if elapsed < SESSION_REQUEST_DENY_GRACE_SECONDS:
+                            return AccessDecision(
+                                status="denied",
+                                client_id=client_id,
+                                client_type=client_type,
+                                action=action,
+                                path=path,
+                                reason="session_request_recently_denied",
+                                meta={
+                                    "denied_at": last_denial.isoformat(),
+                                    "grace_seconds": SESSION_REQUEST_DENY_GRACE_SECONDS,
+                                    "retry_after_seconds": int(
+                                        SESSION_REQUEST_DENY_GRACE_SECONDS - elapsed
+                                    )
+                                }
+                            )
+                        # Grace window elapsed — clear the stale denied row
+                        # so the upsert below can create a fresh pending row.
+                        self.session_request_store.delete(client_id)
+                    
                     req = self.session_request_store.upsert(
                         client_id=client_id,
                         source_ip="unknown",  # TODO: Pass from adapter context

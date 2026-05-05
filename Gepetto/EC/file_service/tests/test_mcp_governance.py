@@ -590,3 +590,89 @@ class TestMCPPolling:
         result = mcp_adapter.handle_write("test_fail.txt", "Content")
 
         assert result['status'] == 'execution_failed'
+
+
+class TestSessionRequestDenyGrace:
+    """Grace-window enforcement after a session_request was denied.
+    
+    Regression coverage for F2: prior to the fix, a denied session request
+    was silently reset to pending on the next check_access poll, producing
+    a deny -> re-pend infinite loop. AccessService.check_access now respects
+    a SESSION_REQUEST_DENY_GRACE_SECONDS window during which it returns
+    denied/session_request_recently_denied; after the window the stale
+    denied row is cleared and a fresh pending request is created.
+    """
+
+    def test_check_access_denies_during_grace_window(self, mcp_adapter):
+        """Within the grace window after a denial, check_access returns
+        denied with reason 'session_request_recently_denied' and does NOT
+        create a new pending request.
+        """
+        store = mcp_adapter.access_service.session_request_store
+        
+        # Establish a denied state
+        store.upsert(client_id="external_1", source_ip="unknown")
+        assert store.deny("external_1") is True
+        assert store.count() == 0  # no pending
+        
+        # check_access during grace window
+        decision = mcp_adapter.access_service.check_access(
+            "external_1", "read_preview", "test.txt"
+        )
+        
+        assert decision.status == "denied"
+        assert decision.reason == "session_request_recently_denied"
+        assert "denied_at" in decision.meta
+        assert "grace_seconds" in decision.meta
+        assert "retry_after_seconds" in decision.meta
+        
+        # Crucially: NO new pending request was created
+        assert store.count() == 0
+
+    def test_check_access_creates_new_pending_after_grace_expires(self, mcp_adapter):
+        """Once the grace window has elapsed, the stale denied row is
+        cleared and a fresh pending session_request is created.
+        """
+        from Gepetto.EC.file_service import access_service as access_service_module
+        
+        store = mcp_adapter.access_service.session_request_store
+        
+        # Establish a denied state
+        store.upsert(client_id="external_1", source_ip="unknown")
+        assert store.deny("external_1") is True
+        
+        # Simulate elapsed grace by patching the grace constant to 0
+        with patch.object(
+            access_service_module,
+            "SESSION_REQUEST_DENY_GRACE_SECONDS",
+            0
+        ):
+            decision = mcp_adapter.access_service.check_access(
+                "external_1", "read_preview", "test.txt"
+            )
+        
+        # New pending request was created
+        assert decision.status == "session_required"
+        assert store.count() == 1
+        
+        # The pending row is fresh (status='pending', not the stale denied row)
+        pending = store.get("external_1")
+        assert pending is not None
+        assert pending.status == "pending"
+
+    def test_check_access_unaffected_when_no_prior_denial(self, mcp_adapter):
+        """Regression: with no prior denial, check_access creates a pending
+        session_request as before. The grace logic is invisible on the
+        normal path.
+        """
+        store = mcp_adapter.access_service.session_request_store
+        
+        assert store.count() == 0
+        assert store.get_latest_denial("external_1") is None
+        
+        decision = mcp_adapter.access_service.check_access(
+            "external_1", "read_preview", "test.txt"
+        )
+        
+        assert decision.status == "session_required"
+        assert store.count() == 1
