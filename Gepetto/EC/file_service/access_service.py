@@ -109,6 +109,34 @@ DecisionStatus = Literal[
 # ``rejected_workspace_change`` for those rejections.
 WORKSPACE_ROOT_CHANGE_REJECT_REASON = "rejected_workspace_change"
 
+
+class WorkspaceRootValidationError(ValueError):
+    """
+    Raised by ``apply_workspace_root_change_for_client`` when the
+    proposed ``new_root`` is structurally invalid (does not exist on
+    disk, is not a directory, or fails to resolve).
+
+    Carries a structured ``reason`` code separate from the human-readable
+    ``message``, so HTTP adapters can translate to a stable 400-body
+    contract: ``{"error": "<reason>", "message": "<message>"}``.
+
+    Reason codes (BL-051 AP-10.5b):
+      - ``workspace_root_not_found``     - path does not exist on disk
+      - ``workspace_root_not_directory`` - path exists but is not a directory
+      - ``workspace_root_invalid``       - resolver failure (UNC edge,
+                                           permission denied, etc.)
+
+    Subclass of ``ValueError`` for backward compatibility with callers
+    that catch ``ValueError`` from ``apply_workspace_root_change_for_client``
+    (e.g. existing slot/display_name validation).
+    """
+
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason = reason
+        self.message = message
+
+
 @dataclass
 class AccessDecision:
     """
@@ -554,12 +582,46 @@ class AccessService:
             ValueError: ``slot_id`` is unknown, unoccupied, or
                        ``new_root`` is empty / whitespace-only
                        (propagated from ``GovernanceTooling``).
+            WorkspaceRootValidationError: ``new_root`` is structurally
+                       invalid. Subclass of ``ValueError``. Carries a
+                       ``reason`` code:
+                         - ``workspace_root_not_found``
+                         - ``workspace_root_not_directory``
+                         - ``workspace_root_invalid``
+                       Validation runs BEFORE the idempotency check and
+                       BEFORE any side-effect (no session/pending
+                       invalidation, no DB write) — an invalid root is
+                       rejected even when it equals ``client.workspace_root``
+                       (idempotency must not preserve a broken root).
         """
         client = self.mk_store.get_client(slot_id)
         if client is None:
             raise ValueError(f"unknown slot: {slot_id}")
         if client.display_name is None:
             raise ValueError(f"slot is unoccupied (no display_name): {slot_id}")
+
+        # F5 (BL-051 AP-10.5b): Eager path validation BEFORE idempotency
+        # check and BEFORE side-effects. An invalid new_root must never
+        # be persisted, even if it equals the current value (idempotency
+        # must not preserve a broken root, e.g. a directory deleted on
+        # disk after initial set).
+        try:
+            resolved = Path(new_root).expanduser().resolve(strict=False)
+        except OSError as e:
+            raise WorkspaceRootValidationError(
+                reason="workspace_root_invalid",
+                message=f"Workspace root path could not be resolved: {new_root} ({e})",
+            )
+        if not resolved.exists():
+            raise WorkspaceRootValidationError(
+                reason="workspace_root_not_found",
+                message=f"Workspace root path does not exist: {new_root}",
+            )
+        if not resolved.is_dir():
+            raise WorkspaceRootValidationError(
+                reason="workspace_root_not_directory",
+                message=f"Workspace root path is not a directory: {new_root}",
+            )
 
         old_root = client.workspace_root
 

@@ -47,6 +47,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from Gepetto.EC.file_service.adapters.http_common import extract_and_validate_ops_client
+from Gepetto.EC.file_service.access_service import WorkspaceRootValidationError
 from Gepetto.EC.file_service.dtos.ui.governance import GovernanceClientDTO
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
@@ -339,7 +340,14 @@ async def update_workspace_root(
 
     Returns:
         200: {"status": "success", "slot_id": ..., "result": {...}}
-        400: Missing/empty workspace_root OR caller header missing
+        400: Missing/empty workspace_root OR caller header missing OR
+             new_root is structurally invalid (BL-051 AP-10.5b F5).
+             Body for invalid-root cases:
+             {"error": <reason>, "message": <human readable>}
+             Reasons:
+               - workspace_root_not_found
+               - workspace_root_not_directory
+               - workspace_root_invalid
         403: IP binding fails OR caller is unknown / unoccupied /
              not governance_authorized
         404: slot_id is not a valid governance slot
@@ -423,12 +431,34 @@ async def update_workspace_root(
 
     # Apply via the AccessService method, which orchestrates set_workspace_root
     # plus per-client session/pending invalidation and audit logging.
-    result = svc.apply_workspace_root_change_for_client(
-        slot_id,
-        req.workspace_root,
-        actor=client_id,
-        correlation_id=x_correlation_id,
-    )
+    #
+    # WorkspaceRootValidationError (BL-051 AP-10.5b F5) signals an invalid
+    # new_root (does not exist on disk, is not a directory, or fails to
+    # resolve). Validation runs BEFORE any side-effect, so a 400 response
+    # leaves sessions/pending requests untouched.
+    try:
+        result = svc.apply_workspace_root_change_for_client(
+            slot_id,
+            req.workspace_root,
+            actor=client_id,
+            correlation_id=x_correlation_id,
+        )
+    except WorkspaceRootValidationError as e:
+        audit_logger.log_with_context(
+            client_id=client_id,
+            action="ops_update_workspace_root",
+            path=f"/ops/clients/{slot_id}/workspace_root",
+            result="invalid_root",
+            client_ip=client_ip,
+            correlation_id=correlation_id,
+            target_slot_id=slot_id,
+            x_correlation_id=x_correlation_id,
+            reason=e.reason,
+        )
+        return JSONResponse(
+            status_code=400,
+            content={"error": e.reason, "message": e.message},
+        )
 
     audit_logger.log_with_context(
         client_id=client_id,

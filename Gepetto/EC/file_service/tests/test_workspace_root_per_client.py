@@ -63,6 +63,7 @@ from fastapi.testclient import TestClient
 from Gepetto.EC.file_service.access_service import (
     AccessService,
     WORKSPACE_ROOT_CHANGE_REJECT_REASON,
+    WorkspaceRootValidationError,
 )
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
 from Gepetto.M2.identity.stores.session_request_store import SessionRequest
@@ -930,3 +931,178 @@ class TestEndpointsHttpContract:
             "active_profile_id",
         ):
             assert key not in first, f"Unexpected leakage: {key}"
+
+
+# ============================================
+# TestApplyWorkspaceRootPathValidation (7 tests)
+# BL-051 AP-10.5b F5: eager path validation in apply_workspace_root_change_for_client.
+# ============================================
+
+class TestApplyWorkspaceRootPathValidation:
+    """Eager path validation rejects invalid new_root before any side-effect.
+
+    Validation runs AFTER slot/display_name checks and BEFORE the
+    idempotency check, so an invalid root is rejected even when it
+    equals the current value (idempotency must not preserve a broken
+    root). On rejection NO sessions / pending requests / DB rows are
+    touched.
+    """
+
+    def test_apply_rejects_non_existing_path(self, tmp_path):
+        """Path that does not exist on disk -> WorkspaceRootValidationError
+        with reason workspace_root_not_found."""
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        bogus = workspace.parent / "definitely_does_not_exist_xyz"
+        with pytest.raises(WorkspaceRootValidationError) as exc_info:
+            svc.apply_workspace_root_change_for_client(
+                slot_id="external_1",
+                new_root=str(bogus),
+                actor="internal_0",
+            )
+        assert exc_info.value.reason == "workspace_root_not_found"
+        assert str(bogus) in exc_info.value.message
+
+    def test_apply_rejects_file_path_not_directory(self, tmp_path):
+        """Path that exists but is a file -> WorkspaceRootValidationError
+        with reason workspace_root_not_directory."""
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        a_file = workspace.parent / "a_file.txt"
+        a_file.write_text("not a directory")
+        with pytest.raises(WorkspaceRootValidationError) as exc_info:
+            svc.apply_workspace_root_change_for_client(
+                slot_id="external_1",
+                new_root=str(a_file),
+                actor="internal_0",
+            )
+        assert exc_info.value.reason == "workspace_root_not_directory"
+        assert str(a_file) in exc_info.value.message
+
+    def test_apply_accepts_valid_directory(self, tmp_path):
+        """Existing directory path -> apply succeeds, status=='ok'."""
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        new_root = workspace.parent / "valid_new_root"
+        new_root.mkdir()
+        result = svc.apply_workspace_root_change_for_client(
+            slot_id="external_1",
+            new_root=str(new_root),
+            actor="internal_0",
+        )
+        assert result["status"] == "ok"
+        assert result["new_root"] == str(new_root)
+
+    def test_apply_invalid_path_does_not_invalidate_sessions(self, tmp_path):
+        """Side-effect-protection: rejected validation leaves the active
+        session and the pending session-request untouched."""
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        # Seed an active session and a pending session-request.
+        svc.session_store.set("external_1", _make_session("external_1"))
+        svc.session_request_store.set(
+            "external_1", _make_session_request("external_1")
+        )
+        bogus = workspace.parent / "nope"
+        with pytest.raises(WorkspaceRootValidationError):
+            svc.apply_workspace_root_change_for_client(
+                slot_id="external_1",
+                new_root=str(bogus),
+                actor="internal_0",
+            )
+        # Both intact.
+        assert svc.session_store.get("external_1") is not None
+        assert svc.session_request_store.get("external_1") is not None
+
+    def test_apply_invalid_path_does_not_reject_pending_writes(self, tmp_path):
+        """Side-effect-protection: rejected validation leaves pending
+        write-confirmation requests in 'pending' state."""
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        req_id = svc.confirmation_hub.create_request(
+            client_id="external_1",
+            action="write",
+            path="sample.txt",
+            content="x",
+        )
+        bogus = workspace.parent / "nope"
+        with pytest.raises(WorkspaceRootValidationError):
+            svc.apply_workspace_root_change_for_client(
+                slot_id="external_1",
+                new_root=str(bogus),
+                actor="internal_0",
+            )
+        assert svc.confirmation_hub.state[req_id]["status"] == "pending"
+
+    def test_apply_rejects_when_current_root_invalid_and_same_new_root(self, tmp_path):
+        """Idempotency must NOT preserve a broken root.
+
+        Scenario: the current root was deleted from disk between set
+        and re-apply. Re-applying the same string must still fail
+        validation, because the path is no longer a directory.
+        """
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        # First, move the client to a transient root that we will then
+        # remove from disk.
+        transient = workspace.parent / "transient_root"
+        transient.mkdir()
+        svc.apply_workspace_root_change_for_client(
+            slot_id="external_1",
+            new_root=str(transient),
+            actor="internal_0",
+        )
+        # Delete the transient root on disk.
+        transient.rmdir()
+        # Re-applying the SAME string must now fail validation.
+        with pytest.raises(WorkspaceRootValidationError) as exc_info:
+            svc.apply_workspace_root_change_for_client(
+                slot_id="external_1",
+                new_root=str(transient),
+                actor="internal_0",
+            )
+        assert exc_info.value.reason == "workspace_root_not_found"
+
+    def test_endpoint_returns_400_for_invalid_path(self, tmp_path):
+        """PUT with an invalid new_root -> HTTP 400 with structured body
+        {"error": <reason>, "message": <human readable>}. Not 500."""
+        workspace = _make_workspace(tmp_path)
+        client, _, _ = _make_app(
+            tmp_path,
+            [_AUTHORIZED_ADMIN, _OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        bogus = workspace.parent / "http_does_not_exist"
+        resp = client.put(
+            "/ops/clients/external_1/workspace_root",
+            json={"workspace_root": str(bogus)},
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        assert resp.status_code == 400, resp.text
+        body = resp.json()
+        assert body["error"] == "workspace_root_not_found"
+        assert str(bogus) in body["message"]
