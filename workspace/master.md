@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.70.0
+**Version:** v1.71.0-draft
 **Date:** 2026-05-04
 **Maintainer:** Mirko Kubin
 
@@ -358,6 +358,8 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 ---
 
+**Last Completed:** **BL-051 AP-10.5a** 2026-05-04 (Branch `feature/bl-051-governance-workspace-runtime`). Sub 2.4 UI Chat-Panel slot-bound: Constructor mit `opts.slotId`-Parameter (Default `'internal_2'`), neue `static toSlotPrefix(slotId)` Helper-Methode mappt Slot-IDs auf kompakte Präfixe (`internal_2` → `I2`, `external_1` → `E1`). Tab-Titel-Format `"I2 Chat — Spark"` (Slot-Präfix + Display-Name aus `GovernanceClientDTO`). Fallback bei Backend-Fehler: `"I2 Chat — internal_2"` (Operator-Entscheidung Variante 2 + Variante 1: Slot-ID bleibt sichtbar für Routing-Disambiguation). Neue async-Methode `ChatPanel.loadDisplayName()` wird in `main.js` zwischen Instantiation und `registerPanel()` ge`await`et; main.js IIFE auf `async` umgestellt. `CHAT_VIEW_SLOT_ID`-Modul-Konstante in `chat-view.js` retired (von AP-9 angekündigt); ChatView liest `slotId` aus `panel.slotId`. Phasen P1/P2/P3/P4/P5/P6 alle in einem Schritt absolviert (P3+P4 leer mangels Backend-Lücken; P5 entfällt; P6 vom Operator als nicht erforderlich beurteilt). **Funktions-Smoke deferred bis nach AP-10.5c** (alle drei Tabs gemeinsam). **1676 Tests grün** (UI-only, Pytest unberührt). Tag `bl051-pre-AP-10.5b`.
+
 **Last Completed:** **BL-051 AP-10** 2026-05-04 (Branch `feature/bl-051-governance-workspace-runtime`). Sub 2.4 UI Schritt: Governance-Panel auf typisierte `GovernanceClientDTO` migriert. **G1 erledigt:** `display_name` und `client_type` aus DTO statt hardcoded `getClientType()`-Map; Map war seit BL-046 Slice 1 stillschweigend tot (alle Slot-IDs `internal_*`/`external_*` gaben `'unknown'`). **G2 erledigt:** `clients.filter(c => c.is_bound)` als Render-Filter; ungebundene Slots werden nicht mehr gerendert. **G5 erledigt:** Per-Client-Workspace-Root-Editor als 5. Tabellenspalte mit `Change…`-Button. Neuer Modal `showWorkspaceRootChangeModal()` mit on-blur/on-Enter Live-Preview gegen `POST /ops/clients/{slot_id}/workspace_root/preview`; Apply-Button disabled bis Preview-Banner gerendert (wahrt Concept-Wortlaut "vor Commit"). Banner zeigt vier Felder aus `WorkspaceRootChangePreviewDTO`: betroffene Session-IDs, Pending-Session-Request-Invalidierung, Pending-Write-Request-Reject-IDs, No-Op-Hinweis bei matchender Root. Apply triggert `PUT /ops/clients/{slot_id}/workspace_root` plus Refresh aller drei Sections. **Section 4 (globaler Workspace-Root-Editor) komplett retired:** HTML-Block, `handleSetRoot()`, `boundSetRoot`-Plumbing und `getWorkspaceCurrent()`-Aufruf in `renderContent()` gelöscht. `accessClient.setWorkspaceRoot()` und `accessClient.getWorkspaceCurrent()` bleiben im access-client (kein UI-Caller mehr; Concept sagt nichts zu Backend-Endpoint-Retire — Catch-Up nach BL-051 möglich). **`access-client.js` erweitert:** `previewClientWorkspaceRoot(slotId, body)` und `updateClientWorkspaceRoot(slotId, body)`. **`getClientType()`-Map gelöscht** (Concept-Cleanup). **Smoke deferred bis nach AP-10.5** — Profile-Dropdown rendert datenseitig leer (Migration-007-Spalten ohne Backfill, AP-10.5 absorbiert Backfill); kombinierter Smoke für AP-8/AP-9/AP-10/AP-10.5 erstmals nach AP-10.5 möglich. **1676 Tests grün** (UI-only WP, Pytest unberührt). Tag `bl051-pre-AP-10.5` nach Closure-Commit.
 
 **Strategic Sequence (post BL-046 v1, beschlossen 2026-04-29):**
@@ -378,11 +380,11 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 Referenz: `BacklogMaster.md` v0.36.0 §2a Strategic Sequence.
 
-**Next:** **BL-051 AP-10.5** — Sub 2.4: UI Runtime-Launch-Panel Per-Client-Restructure plus DB-Daten-Backfill der `runtime_instances` UI-Bound-Spalten (Migration-007-Folgekonsequenz). Sub-AP-Schnitt finalisiert post-AP-10 mit Triangle-Review (ChatGPT + Gemini/DeepSeek). Erst nach AP-10.5 wird ein vollwertiger Smoke für AP-8/AP-9/AP-10/AP-10.5 möglich — Profile-Dropdown rendert datenseitig leer bis Backfill läuft. Working-State-Tag nach AP-10.5: `bl051-pre-AP-11a`.
+**Next:** **BL-051 AP-10.5b** — Sub 2.4 UI Governance-Tab: Workspace-Root-Editor von AP-10-Tabellen-Spalte auf Per-Client-Modell umstellen. Konkrete UI-Form (Dropdown-driven Editor / Tabellen-Erhalt mit Modal / Section-Split) wird in P1/P2 zur Umsetzungszeit entschieden. Invariante: Workspace-Root-Änderungen laufen immer über Preview → Confirm → Apply. Erwarteter Backend-Anteil: vermutlich keiner (`GovernanceClientDTO` und Endpoints aus AP-6 vollständig). Working-State-Tag nach AP-10.5b: `bl051-pre-AP-10.5c`.
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. Operator-Entscheidung 2026-04-29: alle BL-046-Backups behalten.
 
-**Active WP:** BL-051 nach AP-10 (= AP-10 abgeschlossen), vor AP-10.5. Sub 2.4 (S2 Backend) komplett: 7-α (H) + 7-β (F+C) + 7-γ (A+D) + 7-δ (B+E) + 7-ε (G). Sub 2.4 (UI) komplett auf typisierte DTOs migriert: AP-8 (Runtime-Launch-Panel), AP-9 (Chat-Panel), AP-10 (Governance-Panel) abgeschlossen. AP-10.5 (Per-Client-Restructure des Runtime-Launch-Panels + DB-Daten-Backfill) als nächstes — mit erweitertem Scope (Backfill absorbiert) und Triangle-Review-Pflicht für Sub-AP-Schnitt.
+**Active WP:** BL-051 nach AP-10.5a (= AP-10.5a abgeschlossen), in AP-10.5 Sub-AP-Sequenz. AP-10.5 ist als Tab-für-Tab vertical slicing strukturiert: AP-10.5a (Chat) erledigt, AP-10.5b (Governance) als nächstes, AP-10.5c (RuntimeLaunch, groß) danach, AP-10.5d (Closure). Concept-Artifact dokumentiert die Sub-AP-Richtung; Methodik: Detailanalyse pro Sub-AP zur Umsetzungszeit, Triangle-Review optional pro Sub-AP basierend auf Komplexität.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
