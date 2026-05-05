@@ -69,9 +69,9 @@ DependsOn: []
 // - ChatViewRenderer: render(), renderStatus(), renderMessages(), appendMessageBubble(), ...
 // - ChatViewWorker: handleWorkerResult(), appendWorkerResultBubble(), showWorkerLoading(), ...
 
-// Slot binding for this chat panel. AP-10.5 promotes this to a
-// constructor property so each bound client gets its own chat panel.
-const CHAT_VIEW_SLOT_ID = 'internal_2';
+// Slot binding for this chat panel. AP-10.5a: slotId is now a property on
+// the parent ChatPanel (constructor parameter, default 'internal_2'). The
+// module-level CHAT_VIEW_SLOT_ID constant from AP-9 is retired.
 
 class ChatView {
   /**
@@ -83,9 +83,10 @@ class ChatView {
     this.runtimeClient = new RuntimeClient();
     this.m2Client = new M2Client();
 
-    // Slot this chat panel is bound to. AP-10.5 will move this onto
-    // the constructor signature.
-    this.slotId = CHAT_VIEW_SLOT_ID;
+    // Slot this chat panel is bound to. Sourced from parent ChatPanel
+    // (BL-051 AP-10.5a). Each ChatPanel instance is bound to exactly one
+    // client; ChatView mirrors that binding for runtime status polling.
+    this.slotId = panel.slotId;
 
     // Bound handlers (for clean removal)
     this.boundSendHandler = null;

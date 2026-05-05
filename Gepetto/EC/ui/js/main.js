@@ -24,7 +24,7 @@ DependsOn: []
 ---
 */
 
-(function() {
+(async function() {
   'use strict';
   
   // Verify config loaded
@@ -40,7 +40,11 @@ DependsOn: []
   hub.init('service-tabs', 'service-content');
   
   // Register panels (WP-2: Chat + Governance, WP-2.9.4: RuntimeLaunch)
+  // BL-051 AP-10.5a: ChatPanel is slot-bound (default 'internal_2');
+  // loadDisplayName() must complete before registerPanel() so tabs render
+  // with the resolved "Chat \u2014 {display_name}" title.
   const chatPanel = new ChatPanel();
+  await chatPanel.loadDisplayName();
   const governancePanel = new GovernancePanel();
   const runtimeLaunchPanel = new RuntimeLaunchPanel();
   

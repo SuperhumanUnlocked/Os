@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "4 - Mature"
 Status: "Active"
-Summary: "Unified chat panel. Single storage, single view, no segment switch. AP-11 rewrite."
+Summary: "Unified chat panel. Slot-bound to a single client (BL-051 AP-10.5a, default `internal_2`); tab title shows display_name from GovernanceClientDTO with slot-id fallback. Single storage, single view, no segment switch. AP-11 rewrite."
 DocID: "a7b8c9d0e1f2345607080910111213a7"
 Visibility: "Visible"
 Calls:
@@ -37,9 +37,27 @@ const CHAT_STORAGE_KEY = 'gepetto.chat.unified';
 const CHAT_MAX_MESSAGES = 200;
 
 class ChatPanel {
-  constructor() {
+  /**
+   * @param {object} [opts]
+   * @param {string} [opts.slotId='internal_2'] - Bound client slot. AP-10.5a:
+   *   each ChatPanel instance is bound to exactly one client; tab title and
+   *   ChatView consume this slot.
+   */
+  constructor(opts = {}) {
     this.id = 'chat';
-    this.title = 'Chat';
+    this.slotId = opts.slotId || 'internal_2';
+    // Slot prefix for tab disambiguation across multiple Chat tabs (e.g.
+    // I2, E1). Routing-relevant identity, not service metadata.
+    // BL-051 AP-10.5a Operator decision 2026-05-04 (Variante 1).
+    this.slotPrefix = ChatPanel.toSlotPrefix(this.slotId);
+    // Title is finalised by loadDisplayName() before ServiceHub renders tabs.
+    // Fallback shape "I2 Chat \u2014 internal_2" guarantees slot identity even
+    // on backend failure (Operator decision 2026-05-04, Variante 2).
+    this.title = `${this.slotPrefix} Chat \u2014 ${this.slotId}`;
+
+    // AccessClient for display-name lookup. Reused across loadDisplayName
+    // calls; no per-call instantiation.
+    this.accessClient = new AccessClient();
 
     // Unified state
     this.state = { messages: [] };
@@ -48,9 +66,47 @@ class ChatPanel {
     this.chatView = null;
   }
 
+  /**
+   * Map a slot ID like 'internal_2' or 'external_1' to a short prefix
+   * 'I2', 'E1' for tab disambiguation. Falls back to uppercased slotId
+   * for unrecognised shapes.
+   * @param {string} slotId
+   * @returns {string}
+   */
+  static toSlotPrefix(slotId) {
+    const m = /^(internal|external)_(\d+)$/.exec(slotId || '');
+    if (!m) return (slotId || '').toUpperCase();
+    const kind = m[1] === 'internal' ? 'I' : 'E';
+    return `${kind}${m[2]}`;
+  }
+
   // ==========================================================================
   // ServiceHub Lifecycle
   // ==========================================================================
+
+  /**
+   * Load this slot's display name from the governance backend and update
+   * `this.title` to "{slotPrefix} Chat \u2014 {display_name}". Must be
+   * awaited BEFORE ServiceHub.registerPanel() so tabs render with the
+   * resolved title.
+   *
+   * Falls back to "{slotPrefix} Chat \u2014 {slotId}" on any failure
+   * (network error, slot not in response). Never throws.
+   */
+  async loadDisplayName() {
+    try {
+      const data = await this.accessClient.getClientSettings();
+      const clients = data.clients || [];
+      const me = clients.find(c => c.client_id === this.slotId);
+      const displayName = me && me.display_name;
+      if (displayName) {
+        this.title = `${this.slotPrefix} Chat \u2014 ${displayName}`;
+      }
+    } catch (e) {
+      console.warn(`[ChatPanel] loadDisplayName failed for slot ${this.slotId}:`, e);
+      // Title stays at constructor fallback "{slotPrefix} Chat \u2014 {slotId}"
+    }
+  }
 
   init() {
     // Clean Start (Q-1): no migration from old keys
