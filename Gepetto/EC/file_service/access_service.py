@@ -144,6 +144,21 @@ class AccessDecision:
     
     Returned by AccessService.check_access() to provide a deterministic
     decision that adapters translate into responses.
+
+    Diagnostics fields (BL-051 AP-10.5b F6/F7) carry resolver context
+    so callers can distinguish file-not-found-because-deleted from
+    file-not-found-because-root-changed without re-running the resolver:
+        resolved_path:           absolute, canonicalised path the
+                                 resolver produced (None when the
+                                 resolver did not run, e.g. unknown
+                                 client / unoccupied slot).
+        client_workspace_root:   the per-client root the resolver used
+                                 (DB value at decision time, not the
+                                 process-global self.workspace_root).
+        requested_path_kind:     'relative' or 'absolute' — describes
+                                 how the input path was interpreted.
+    All three are set on BOTH success and failure when resolver info
+    is available; they remain None for identity-only failure paths.
     """
     status: DecisionStatus
     client_id: str
@@ -154,6 +169,9 @@ class AccessDecision:
     request_id: Optional[str] = None
     expires_at: Optional[str] = None
     meta: Optional[Dict[str, Any]] = None
+    resolved_path: Optional[str] = None
+    client_workspace_root: Optional[str] = None
+    requested_path_kind: Optional[str] = None
 
 
 class AccessService:
@@ -877,7 +895,7 @@ class AccessService:
         self,
         client_root: str,
         requested_path: str,
-    ) -> Tuple[bool, Optional[Path], str]:
+    ) -> Tuple[bool, Optional[Path], str, str]:
         """
         Per-client variant of _is_within_workspace (BL-051 AP-6).
         
@@ -897,15 +915,34 @@ class AccessService:
             requested_path: Path from client (relative or absolute).
         
         Returns:
-            (is_valid, resolved_path, error_msg)
+            (is_valid, resolved_path, error_msg, requested_path_kind)
             
-            On success: (True, resolved_path, "").
-            On failure: (False, resolved_path_or_None, reason_string).
+            On success: (True, resolved_path, "", kind).
+            On failure: (False, resolved_path_or_None, reason_string, kind).
             
             resolved_path is the canonicalized requested path; callers
             (Step 0.5 file-existence checks) reuse it instead of
             re-resolving from raw input.
+
+            requested_path_kind (BL-051 AP-10.5b F6/F7) is one of:
+                'relative' — input was relative, joined to client_root
+                             before resolution;
+                'absolute' — input was absolute, resolved directly.
+            Determined BEFORE the try/except so it is always available
+            even when resolution fails.
         """
+        # Determine kind up-front so it is always available, even if
+        # path resolution raises.
+        try:
+            requested_path_kind = (
+                "absolute" if Path(requested_path).is_absolute() else "relative"
+            )
+        except Exception:
+            # Pathlib raised on the raw string — treat as relative for
+            # diagnostics purposes; the resolver below will produce the
+            # actual error reason.
+            requested_path_kind = "relative"
+
         try:
             # 1. Resolve client root (handles symlinks in the root path)
             client_root_path = Path(client_root).resolve()
@@ -932,7 +969,8 @@ class AccessService:
                     return (
                         False,
                         abs_path,
-                        f"path drive mismatch: '{abs_drive}' vs '{root_drive}'"
+                        f"path drive mismatch: '{abs_drive}' vs '{root_drive}'",
+                        requested_path_kind,
                     )
                 
                 # Both have drives but different — DENY
@@ -940,18 +978,29 @@ class AccessService:
                     return (
                         False,
                         abs_path,
-                        f"path on different drive: {abs_drive} != {root_drive}"
+                        f"path on different drive: {abs_drive} != {root_drive}",
+                        requested_path_kind,
                     )
             
             # 4. Boundary check
             try:
                 abs_path.relative_to(client_root_path)
-                return (True, abs_path, "")
+                return (True, abs_path, "", requested_path_kind)
             except ValueError:
-                return (False, abs_path, "path outside client workspace root")
+                return (
+                    False,
+                    abs_path,
+                    "path outside client workspace root",
+                    requested_path_kind,
+                )
                 
         except Exception as e:
-            return (False, None, f"path resolution failed: {e}")
+            return (
+                False,
+                None,
+                f"path resolution failed: {e}",
+                requested_path_kind,
+            )
     
     # ========================================================================
     # Client Settings (removed in BL-046 Slice 1 C-2)
@@ -1068,9 +1117,23 @@ class AccessService:
         #     Replaces the legacy global _is_within_workspace check. The
         #     per-client root is THE boundary — no defence-in-depth via
         #     self.workspace_root (BL-051 §2.7 S3 explicit decision).
-        is_valid, resolved_path, error_msg = self._is_within_client_root(
+        is_valid, resolved_path, error_msg, requested_path_kind = self._is_within_client_root(
             client.workspace_root, path
         )
+
+        # BL-051 AP-10.5b F6/F7: bundle resolver diagnostics so every
+        # AccessDecision below this point carries `resolved_path`,
+        # `client_workspace_root`, and `requested_path_kind`. This lets
+        # callers distinguish file-not-found-because-deleted from
+        # file-not-found-because-root-changed without re-running the
+        # resolver. Identity-only failure paths above (unknown_client,
+        # unoccupied_slot, no_workspace_assigned, unclassified_slot)
+        # leave these fields None.
+        diagnostics = {
+            "resolved_path": str(resolved_path) if resolved_path is not None else None,
+            "client_workspace_root": client.workspace_root,
+            "requested_path_kind": requested_path_kind,
+        }
         
         if not is_valid:
             return AccessDecision(
@@ -1079,7 +1142,8 @@ class AccessService:
                 client_type=client_type,
                 action=action,
                 path=path,
-                reason=f"workspace_boundary_violation: {error_msg}"
+                reason=f"workspace_boundary_violation: {error_msg}",
+                **diagnostics,
             )
         
         # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
@@ -1093,7 +1157,8 @@ class AccessService:
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="file_not_found"
+                    reason="file_not_found",
+                    **diagnostics,
                 )
             if not resolved_path.is_file():
                 return AccessDecision(
@@ -1102,7 +1167,8 @@ class AccessService:
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="not_a_file"
+                    reason="not_a_file",
+                    **diagnostics,
                 )
         
         if action in ("list", "tree", "search_content"):
@@ -1113,7 +1179,8 @@ class AccessService:
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="path_not_found"
+                    reason="path_not_found",
+                    **diagnostics,
                 )
             if not resolved_path.is_dir():
                 return AccessDecision(
@@ -1122,7 +1189,8 @@ class AccessService:
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="not_a_directory"
+                    reason="not_a_directory",
+                    **diagnostics,
                 )
         
         # For edit/append/delete: require file exists
@@ -1134,7 +1202,8 @@ class AccessService:
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="file_not_found"
+                    reason="file_not_found",
+                    **diagnostics,
                 )
             if not resolved_path.is_file():
                 return AccessDecision(
@@ -1143,7 +1212,8 @@ class AccessService:
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="not_a_file"
+                    reason="not_a_file",
+                    **diagnostics,
                 )
         
         # 2) Read gate (ALL client types — INV-4 Unified Client Model)
@@ -1179,7 +1249,8 @@ class AccessService:
                                     "retry_after_seconds": int(
                                         SESSION_REQUEST_DENY_GRACE_SECONDS - elapsed
                                     )
-                                }
+                                },
+                                **diagnostics,
                             )
                         # Grace window elapsed — clear the stale denied row
                         # so the upsert below can create a fresh pending row.
@@ -1201,7 +1272,8 @@ class AccessService:
                         meta={
                             "request_created": True,
                             "requested_at": req.requested_at.isoformat()
-                        }
+                        },
+                        **diagnostics,
                     )
                 # Refresh session activity
                 self.session_manager.refresh_session(client_id)
@@ -1213,7 +1285,8 @@ class AccessService:
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="read_not_auto_approved"
+                    reason="read_not_auto_approved",
+                    **diagnostics,
                 )
         
         # 3) Policy evaluation (ALL actions; deny is terminal)
@@ -1226,7 +1299,8 @@ class AccessService:
                 client_type=client_type,
                 action=action,
                 path=path,
-                reason="policy_deny"
+                reason="policy_deny",
+                **diagnostics,
             )
         
         # 4) Write/Append/Edit/Delete → auto-approve or pending_confirmation
@@ -1238,7 +1312,8 @@ class AccessService:
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="write_auto_approved"
+                    reason="write_auto_approved",
+                    **diagnostics,
                 )
             else:
                 return AccessDecision(
@@ -1247,7 +1322,8 @@ class AccessService:
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="writes_require_confirmation"
+                    reason="writes_require_confirmation",
+                    **diagnostics,
                 )
         
         # 5) Read operation allowed
@@ -1256,7 +1332,8 @@ class AccessService:
             client_id=client_id,
             client_type=client_type,
             action=action,
-            path=path
+            path=path,
+            **diagnostics,
         )
     
     def get_client_limits(self, client_id: str):

@@ -1106,3 +1106,116 @@ class TestApplyWorkspaceRootPathValidation:
         body = resp.json()
         assert body["error"] == "workspace_root_not_found"
         assert str(bogus) in body["message"]
+
+
+# ============================================
+# TestAccessDecisionDiagnostics (4 tests)
+# BL-051 AP-10.5b F6/F7: AccessDecision carries resolver context.
+# ============================================
+
+class TestAccessDecisionDiagnostics:
+    """AccessDecision carries resolved_path, client_workspace_root, and
+    requested_path_kind whenever the resolver ran. Identity-only failure
+    paths leave the fields None.
+
+    These fields let callers (Claude/MCP) distinguish
+    file-not-found-because-deleted from file-not-found-because-root-changed
+    without re-running the resolver.
+    """
+
+    def test_access_decision_includes_resolved_path_on_file_not_found(self, tmp_path):
+        """Read against a non-existent path -> AccessDecision carries
+        resolved_path, client_workspace_root, and requested_path_kind."""
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        decision = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path="does_not_exist.md",
+        )
+        assert decision.status == "denied"
+        assert decision.reason == "file_not_found"
+        assert decision.resolved_path is not None
+        assert "does_not_exist.md" in decision.resolved_path
+        assert decision.client_workspace_root == str(workspace)
+        assert decision.requested_path_kind == "relative"
+
+    def test_access_decision_includes_client_workspace_root_on_boundary_violation(self, tmp_path):
+        """Read of an absolute path outside the per-client root ->
+        diagnostics fields are populated (boundary violation case)."""
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        outside = workspace.parent / "outside_root"
+        outside.mkdir()
+        (outside / "file.txt").write_text("x")
+        decision = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path=str(outside / "file.txt"),
+        )
+        assert decision.status == "denied"
+        assert decision.reason.startswith("workspace_boundary_violation")
+        assert decision.client_workspace_root == str(workspace)
+        assert decision.requested_path_kind == "absolute"
+        # resolved_path is set even on boundary violation — it shows
+        # WHERE the path resolved to, which is exactly what makes the
+        # boundary violation diagnosable.
+        assert decision.resolved_path is not None
+
+    def test_access_decision_resolved_path_none_for_unknown_client(self, tmp_path):
+        """Identity-only failure (unknown_client) -> diagnostics fields
+        remain None because the resolver did not run."""
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        decision = svc.check_access(
+            client_id="nonexistent_client",
+            action="read_preview",
+            path="any.md",
+        )
+        assert decision.status == "denied"
+        assert decision.reason == "unknown_client"
+        assert decision.resolved_path is None
+        assert decision.client_workspace_root is None
+        assert decision.requested_path_kind is None
+
+    def test_access_decision_includes_diagnostics_on_successful_relative_read(self, tmp_path):
+        """Successful read decision -> diagnostics are populated as well
+        (not only on errors). Claude needs to see WHERE its relative
+        path resolved to even when the call succeeds.
+
+        _OCCUPIED_EXTERNAL_AUTHORIZED already sets read_auto_approve=True,
+        so check_access returns status='allow' for an existing file.
+        """
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        # Create a file inside the workspace so existence + type checks pass.
+        target = workspace / "hello.md"
+        target.write_text("hello")
+        decision = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path="hello.md",
+        )
+        assert decision.status == "allow", (
+            f"Expected allow, got {decision.status} ({decision.reason})"
+        )
+        assert decision.resolved_path is not None
+        assert "hello.md" in decision.resolved_path
+        assert decision.client_workspace_root == str(workspace)
+        assert decision.requested_path_kind == "relative"
