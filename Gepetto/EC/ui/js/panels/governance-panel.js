@@ -652,6 +652,7 @@ class GovernancePanel {
         <div class="workspace-field">
           <label for="ws-root-input">New root:</label>
           <input type="text" id="ws-root-input" placeholder="e.g. D:\\Projects\\Gepetto" />
+          <p id="ws-root-inline-error" class="error-text" style="display:none;"></p>
         </div>
         <div id="ws-root-preview-banner" class="ws-preview-banner"></div>
         <div class="preview-modal-actions">
@@ -666,8 +667,32 @@ class GovernancePanel {
     const applyBtn = modal.querySelector('#ws-root-apply');
     const input = modal.querySelector('#ws-root-input');
     const banner = modal.querySelector('#ws-root-preview-banner');
+    const inlineError = modal.querySelector('#ws-root-inline-error');
 
     let lastPreview = null;
+
+    const clearInlineError = () => {
+      inlineError.style.display = 'none';
+      inlineError.textContent = '';
+      inlineError.removeAttribute('title');
+    };
+
+    const showInlineError = (err) => {
+      // Backend message preferred; fallback to reason-code mapping if absent.
+      const fallbackByCode = {
+        workspace_root_not_found: 'Path does not exist on disk.',
+        workspace_root_not_directory: 'Path is not a directory.',
+        workspace_root_invalid: 'Path could not be resolved.',
+      };
+      const text = err.message
+        || (err.error && fallbackByCode[err.error])
+        || err.error
+        || `HTTP ${err.status}`;
+      inlineError.textContent = text;
+      inlineError.style.display = '';
+      // Reason-code surfaced as title for debug/inspection only.
+      if (err.error) inlineError.title = err.error;
+    };
 
     const closeModal = () => modal.remove();
     closeBtn.addEventListener('click', closeModal);
@@ -705,10 +730,13 @@ class GovernancePanel {
         refreshPreview();
       }
     });
+    // Clear inline error as soon as the operator edits the path.
+    input.addEventListener('input', clearInlineError);
 
     applyBtn.addEventListener('click', async () => {
       const proposed = input.value.trim();
       if (!proposed || !lastPreview) return;
+      clearInlineError();
       applyBtn.disabled = true;
       try {
         await this.accessClient.updateClientWorkspaceRoot(slotId, { workspace_root: proposed });
@@ -719,7 +747,13 @@ class GovernancePanel {
         await this.refreshPending();
       } catch (err) {
         console.error('[GovernancePanel] Apply failed:', err);
-        this.showToast('Apply failed: ' + err.message, 'error');
+        if (err instanceof WorkspaceRootError && err.status === 400) {
+          // Validation failure — keep modal open, render inline.
+          showInlineError(err);
+        } else {
+          // Network / 500 / unexpected — toast and let operator retry.
+          this.showToast('Apply failed: ' + err.message, 'error');
+        }
         applyBtn.disabled = false;
       }
     });

@@ -2,6 +2,22 @@
 // Access Service API client for filesystem operations and pending approvals
 // Uses ServiceRegistry for base URL
 
+/**
+ * Structured error for the per-client workspace_root apply path
+ * (BL-051 AP-10.5b F5). Carries the HTTP status, the backend reason
+ * code (`error`), and the human-readable backend message so callers
+ * can render the message inline and classify the error.
+ */
+class WorkspaceRootError extends Error {
+  constructor({ status, error, message, body }) {
+    super(message || error || `HTTP ${status}`);
+    this.name = 'WorkspaceRootError';
+    this.status = status;       // numeric HTTP status (400, 500, ...)
+    this.error = error || null; // backend reason code, e.g. 'workspace_root_not_found'
+    this.body = body || null;   // full parsed body for debug/title
+  }
+}
+
 class AccessClient extends GepettoApiClient {
   constructor() {
     const baseUrl = ServiceRegistry.getAccessBaseUrl();
@@ -250,8 +266,18 @@ class AccessClient extends GepettoApiClient {
   async updateClientWorkspaceRoot(slotId, body) {
     const response = await this.request('PUT', `/ops/clients/${slotId}/workspace_root`, body);
     if (!response.ok) {
-      const data = await response.json();
-      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+      let data = null;
+      try {
+        data = await response.json();
+      } catch (e) {
+        // non-JSON body (network proxy error page, etc.)
+      }
+      throw new WorkspaceRootError({
+        status: response.status,
+        error: data && data.error,
+        message: data && data.message,
+        body: data,
+      });
     }
     return await response.json();
   }
