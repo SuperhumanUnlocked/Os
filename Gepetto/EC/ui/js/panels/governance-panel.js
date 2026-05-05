@@ -525,7 +525,6 @@ class GovernancePanel {
           <thead>
             <tr>
               <th>Client</th>
-              <th>Type</th>
               <th>Read</th>
               <th>Write</th>
               <th>Workspace Root</th>
@@ -537,7 +536,6 @@ class GovernancePanel {
       boundClients.forEach(client => {
         const readChecked = client.read_auto_approve ? 'checked' : '';
         const writeChecked = client.write_auto_approve ? 'checked' : '';
-        const clientType = client.client_type || 'unknown';
         const displayName = client.display_name || client.client_id;
         const wsRoot = client.workspace_root || '(not set)';
         
@@ -547,7 +545,6 @@ class GovernancePanel {
               <div class="client-name">${this.escapeHtml(displayName)}</div>
               <div class="client-slot-id"><code>${this.escapeHtml(client.client_id)}</code></div>
             </td>
-            <td><span class="client-type-badge ${this.escapeHtml(clientType)}">${this.escapeHtml(clientType)}</span></td>
             <td>
               <label class="toggle-switch">
                 <input type="checkbox" ${readChecked}
