@@ -159,6 +159,32 @@ class AccessDecision:
                                  how the input path was interpreted.
     All three are set on BOTH success and failure when resolver info
     is available; they remain None for identity-only failure paths.
+
+    Approval-axis fields (BL-051 AP-10.5b F1) describe HOW the decision
+    was reached, separate from WHAT the decision was (status). Both are
+    orthogonal: a successful read may be `auto+approved`, `session+approved`,
+    or `workflow+approved` — the same status, three different paths.
+        approval_mode:    'auto'     — bypassed approval workflow
+                          'session'  — served by an active read-session
+                          'workflow' — went through pending approval
+                                       (request created, approved, rejected,
+                                       or denied within grace window)
+                          'none'     — no approval pathway applies (deny
+                                       happened before any approval logic,
+                                       e.g. unknown_client, policy_deny,
+                                       boundary violation, file_not_found)
+        approval_outcome: 'approved' — access granted
+                          'denied'   — access refused (incl. operator deny
+                                       within grace window for read sessions)
+                          'rejected' — ConfirmationHub-specific: operator
+                                       actively rejected a pending
+                                       write-confirmation. Set ONLY by the
+                                       MCP adapter after polling resolves
+                                       to a `rejected` request status.
+                          'pending'  — awaiting operator decision
+                                       (session_required or pending_confirmation)
+    Both fields are None for AccessDecisions where the approval axis is
+    not yet meaningful (identity-only failures above the approval logic).
     """
     status: DecisionStatus
     client_id: str
@@ -172,6 +198,8 @@ class AccessDecision:
     resolved_path: Optional[str] = None
     client_workspace_root: Optional[str] = None
     requested_path_kind: Optional[str] = None
+    approval_mode: Optional[str] = None
+    approval_outcome: Optional[str] = None
 
 
 class AccessService:
@@ -1074,7 +1102,9 @@ class AccessService:
                 client_type="unknown",
                 action=action,
                 path=path,
-                reason="unknown_client"
+                reason="unknown_client",
+                approval_mode="none",
+                approval_outcome="denied",
             )
         if client.display_name is None:
             # Reserved/unoccupied slot — no identity to evaluate.
@@ -1084,7 +1114,9 @@ class AccessService:
                 client_type=client.client_type,
                 action=action,
                 path=path,
-                reason="unoccupied_slot"
+                reason="unoccupied_slot",
+                approval_mode="none",
+                approval_outcome="denied",
             )
         if client.workspace_root is None:
             # BL-051 AP-6: NULL workspace_root means "no active boundary";
@@ -1097,7 +1129,9 @@ class AccessService:
                 client_type=client.client_type,
                 action=action,
                 path=path,
-                reason="no_workspace_assigned"
+                reason="no_workspace_assigned",
+                approval_mode="none",
+                approval_outcome="denied",
             )
         if client.policy_role is None:
             # Occupied + boundaried but unclassified — PolicyEngine would
@@ -1108,7 +1142,9 @@ class AccessService:
                 client_type=client.client_type,
                 action=action,
                 path=path,
-                reason="unclassified_slot"
+                reason="unclassified_slot",
+                approval_mode="none",
+                approval_outcome="denied",
             )
         
         client_type = client.client_type
@@ -1129,10 +1165,18 @@ class AccessService:
         # resolver. Identity-only failure paths above (unknown_client,
         # unoccupied_slot, no_workspace_assigned, unclassified_slot)
         # leave these fields None.
+        #
+        # BL-051 AP-10.5b F1: resolver-stage denials (boundary,
+        # file_not_found, etc.) carry approval_mode='none' +
+        # approval_outcome='denied' — the approval pathway never
+        # came into play. Bundled here so all resolver-stage denied
+        # returns inherit it via **diagnostics.
         diagnostics = {
             "resolved_path": str(resolved_path) if resolved_path is not None else None,
             "client_workspace_root": client.workspace_root,
             "requested_path_kind": requested_path_kind,
+            "approval_mode": "none",
+            "approval_outcome": "denied",
         }
         
         if not is_valid:
@@ -1220,7 +1264,20 @@ class AccessService:
         #    client.read_auto_approve=True  → skip gate entirely
         #    client.read_auto_approve=False → external: session workflow,
         #                                     local/admin: denied
-        if action in ("read_preview", "read_tail", "read_range", "list", "tree", "search_content", "read") and not client.read_auto_approve:
+        #
+        # BL-051 AP-10.5b F1: track which read-path was taken so the final
+        # allow-decision can populate approval_mode. None for non-read
+        # actions (write/append/edit/delete) — those set their own mode
+        # at the write-decision below.
+        read_path_taken: Optional[str] = None
+        is_read_action = action in (
+            "read_preview", "read_tail", "read_range",
+            "list", "tree", "search_content", "read",
+        )
+        if is_read_action and client.read_auto_approve:
+            read_path_taken = "auto"
+
+        if is_read_action and not client.read_auto_approve:
             if client_type == "external":
                 # External: session gate — create request, wait for approval
                 current_revision = self.session_store.get_current_root_revision()
@@ -1250,7 +1307,13 @@ class AccessService:
                                         SESSION_REQUEST_DENY_GRACE_SECONDS - elapsed
                                     )
                                 },
-                                **diagnostics,
+                                **{
+                                    **diagnostics,
+                                    "approval_mode": "workflow",
+                                    # ChatGPT-Schärfung: 'denied' (nicht 'rejected')
+                                    # — 'rejected' bleibt ConfirmationHub-Konvention.
+                                    "approval_outcome": "denied",
+                                },
                             )
                         # Grace window elapsed — clear the stale denied row
                         # so the upsert below can create a fresh pending row.
@@ -1273,10 +1336,17 @@ class AccessService:
                             "request_created": True,
                             "requested_at": req.requested_at.isoformat()
                         },
-                        **diagnostics,
+                        **{
+                            **diagnostics,
+                            "approval_mode": "workflow",
+                            "approval_outcome": "pending",
+                        },
                     )
                 # Refresh session activity
                 self.session_manager.refresh_session(client_id)
+                # BL-051 AP-10.5b F1: session-hit path — final allow will
+                # carry approval_mode='session'.
+                read_path_taken = "session"
             else:
                 # Local/admin: read not auto-approved → denied
                 return AccessDecision(
@@ -1313,7 +1383,11 @@ class AccessService:
                     action=action,
                     path=path,
                     reason="write_auto_approved",
-                    **diagnostics,
+                    **{
+                        **diagnostics,
+                        "approval_mode": "auto",
+                        "approval_outcome": "approved",
+                    },
                 )
             else:
                 return AccessDecision(
@@ -1323,17 +1397,30 @@ class AccessService:
                     action=action,
                     path=path,
                     reason="writes_require_confirmation",
-                    **diagnostics,
+                    **{
+                        **diagnostics,
+                        "approval_mode": "workflow",
+                        "approval_outcome": "pending",
+                    },
                 )
         
         # 5) Read operation allowed
+        #
+        # BL-051 AP-10.5b F1: read_path_taken records whether the read
+        # came in via auto-approve (read_auto_approve=True), via an
+        # active session, or via a non-read action. For non-read actions
+        # control would not reach here — writes return earlier.
         return AccessDecision(
             status="allow",
             client_id=client_id,
             client_type=client_type,
             action=action,
             path=path,
-            **diagnostics,
+            **{
+                **diagnostics,
+                "approval_mode": read_path_taken,
+                "approval_outcome": "approved",
+            },
         )
     
     def get_client_limits(self, client_id: str):

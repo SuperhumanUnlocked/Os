@@ -1219,3 +1219,213 @@ class TestAccessDecisionDiagnostics:
         assert "hello.md" in decision.resolved_path
         assert decision.client_workspace_root == str(workspace)
         assert decision.requested_path_kind == "relative"
+
+
+# ============================================
+# TestApprovalModeOutcome (6 tests)
+# BL-051 AP-10.5b F1: AccessDecision.approval_mode + approval_outcome
+# describe HOW the decision was reached, separate from WHAT it was.
+# ============================================
+
+class TestApprovalModeOutcome:
+    """AccessDecision carries approval_mode + approval_outcome at every
+    return point that is past identity validation.
+
+    These two fields let LLMs (Claude via MCP, internal LLMs via HTTP)
+    see WHICH approval pathway produced a given decision — auto-approve,
+    active session, workflow approval, or no approval pathway at all.
+    Two orthogonal axes: a successful read may be `auto+approved`,
+    `session+approved`, or `workflow+approved` — same status, different
+    paths.
+    """
+
+    def test_decision_mode_outcome_for_auto_read(self, tmp_path):
+        """Read with read_auto_approve=True -> auto + approved."""
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],  # read_auto_approve=True
+            workspace=workspace,
+        )
+        target = workspace / "hello.md"
+        target.write_text("hello")
+        decision = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path="hello.md",
+        )
+        assert decision.status == "allow"
+        assert decision.approval_mode == "auto"
+        assert decision.approval_outcome == "approved"
+
+    def test_decision_mode_outcome_for_session_required(self, tmp_path):
+        """External read without auto-approve and without active
+        session -> creates pending session_request and returns
+        session_required with workflow + pending."""
+        workspace = _make_workspace(tmp_path)
+        # External slot WITHOUT read_auto_approve: builds the pending
+        # session-request path.
+        external_no_auto = SlotActivation(
+            slot="external_1",
+            display_name="Claude",
+            policy_role="external",
+            read_auto_approve=False,
+            governance_authorized=True,
+        )
+        _, svc, _ = _make_app(
+            tmp_path,
+            [external_no_auto],
+            workspace=workspace,
+        )
+        target = workspace / "hello.md"
+        target.write_text("hello")
+        decision = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path="hello.md",
+        )
+        assert decision.status == "session_required"
+        assert decision.approval_mode == "workflow"
+        assert decision.approval_outcome == "pending"
+
+    def test_decision_mode_outcome_for_session_recently_denied(self, tmp_path):
+        """Within the F2 grace window after a denied session_request ->
+        workflow + denied (NOT 'rejected' — ChatGPT-Schärfung).
+
+        'rejected' is reserved for ConfirmationHub-style active operator
+        rejection of a write request; read-session deny within the grace
+        window is a 'denied' outcome.
+        """
+        workspace = _make_workspace(tmp_path)
+        external_no_auto = SlotActivation(
+            slot="external_1",
+            display_name="Claude",
+            policy_role="external",
+            read_auto_approve=False,
+            governance_authorized=True,
+        )
+        _, svc, _ = _make_app(
+            tmp_path,
+            [external_no_auto],
+            workspace=workspace,
+        )
+        # Seed a recently-denied session_request to put the client in
+        # the F2 grace window.
+        svc.session_request_store.upsert(
+            client_id="external_1",
+            source_ip="unknown",
+            scopes=["read"],
+            reason="prior denied request",
+        )
+        svc.session_request_store.deny("external_1")
+        target = workspace / "hello.md"
+        target.write_text("hello")
+        decision = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path="hello.md",
+        )
+        assert decision.status == "denied"
+        assert decision.reason == "session_request_recently_denied"
+        assert decision.approval_mode == "workflow"
+        # ChatGPT-Schärfung: 'denied', nicht 'rejected'.
+        assert decision.approval_outcome == "denied"
+
+    def test_decision_mode_outcome_for_auto_write(self, tmp_path):
+        """Write with write_auto_approve=True -> auto + approved."""
+        workspace = _make_workspace(tmp_path)
+        external_auto_write = SlotActivation(
+            slot="external_1",
+            display_name="Claude",
+            policy_role="external",
+            read_auto_approve=True,
+            write_auto_approve=True,
+            governance_authorized=True,
+        )
+        _, svc, _ = _make_app(
+            tmp_path,
+            [external_auto_write],
+            workspace=workspace,
+        )
+        decision = svc.check_access(
+            client_id="external_1",
+            action="write",
+            path="new_file.md",
+        )
+        assert decision.status == "allow"
+        assert decision.approval_mode == "auto"
+        assert decision.approval_outcome == "approved"
+
+    def test_decision_mode_outcome_for_workflow_write(self, tmp_path):
+        """Write without auto-approve -> pending_confirmation with
+        workflow + pending."""
+        workspace = _make_workspace(tmp_path)
+        # _OCCUPIED_EXTERNAL_AUTHORIZED has write_auto_approve unset
+        # (default False), so writes go through ConfirmationHub.
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        decision = svc.check_access(
+            client_id="external_1",
+            action="write",
+            path="new_file.md",
+        )
+        assert decision.status == "pending_confirmation"
+        assert decision.approval_mode == "workflow"
+        assert decision.approval_outcome == "pending"
+
+    def test_decision_mode_outcome_for_denied_paths(self, tmp_path):
+        """Identity-only and resolver-stage denials carry
+        none + denied. Covers four representative reasons."""
+        workspace = _make_workspace(tmp_path)
+        _, svc, _ = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+
+        # 1. Unknown client (identity-only)
+        d1 = svc.check_access(
+            client_id="nonexistent_client",
+            action="read_preview",
+            path="hello.md",
+        )
+        assert d1.reason == "unknown_client"
+        assert d1.approval_mode == "none"
+        assert d1.approval_outcome == "denied"
+
+        # 2. File not found (resolver-stage)
+        d2 = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path="does_not_exist.md",
+        )
+        assert d2.reason == "file_not_found"
+        assert d2.approval_mode == "none"
+        assert d2.approval_outcome == "denied"
+
+        # 3. Boundary violation (resolver-stage)
+        outside = workspace.parent / "outside"
+        outside.mkdir()
+        (outside / "file.txt").write_text("x")
+        d3 = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path=str(outside / "file.txt"),
+        )
+        assert d3.reason.startswith("workspace_boundary_violation")
+        assert d3.approval_mode == "none"
+        assert d3.approval_outcome == "denied"
+
+        # 4. Unoccupied slot (identity-only)
+        # external_2 stays unoccupied (only external_1 is bound)
+        d4 = svc.check_access(
+            client_id="external_2",
+            action="read_preview",
+            path="hello.md",
+        )
+        assert d4.reason == "unoccupied_slot"
+        assert d4.approval_mode == "none"
+        assert d4.approval_outcome == "denied"
