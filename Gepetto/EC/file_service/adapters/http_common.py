@@ -178,25 +178,28 @@ def decision_to_http(decision: 'AccessDecision') -> tuple[int, dict]:
 
 def diagnostics_dict(decision: 'AccessDecision') -> dict:
     """
-    Extract the 5 diagnostic fields from an AccessDecision as a dict
+    Extract the 6 diagnostic fields from an AccessDecision as a dict
     suitable for **-spreading into a success-path response.
 
     BL-051 AP-10.5b F1 + F6/F7: success responses (HTTP 200, MCP
     success) are built manually by individual endpoints/handlers. To
     keep diagnostic propagation consistent with decision_to_http (which
-    handles non-success responses), this helper returns the same five
-    fields in the same `is not None`-guarded form.
+    handles non-success responses and already emits client_id), this
+    helper returns the same fields in the same `is not None`-guarded
+    form (client_id is required on AccessDecision and therefore always
+    set).
 
     Both the HTTP success-path endpoints in http_endpoints_fileops.py
     and the MCP adapter in mcp_adapter.py call this helper so the
-    five diagnostic fields appear identically across all response
+    diagnostic fields appear identically across all response
     surfaces.
 
     Args:
         decision: AccessDecision dataclass from check_access().
 
     Returns:
-        Dict with up to 5 keys:
+        Dict with up to 6 keys:
+          - client_id               (always set; required dataclass field)
           - resolved_path           (only if not None)
           - client_workspace_root   (only if not None)
           - requested_path_kind     (only if not None)
@@ -205,7 +208,7 @@ def diagnostics_dict(decision: 'AccessDecision') -> dict:
         Caller spreads with **diagnostics_dict(decision) into the
         response dict.
     """
-    out: dict = {}
+    out: dict = {"client_id": decision.client_id}
     if decision.resolved_path is not None:
         out["resolved_path"] = decision.resolved_path
     if decision.client_workspace_root is not None:

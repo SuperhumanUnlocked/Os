@@ -1354,6 +1354,10 @@ class TestHttpResponseDiagnostics(TestHTTPAdapter):
         assert response.status_code == 200, response.json()
         data = response.json()
         assert data["status"] == "success"
+        # client_id is mandatory on the AccessDecision and is now
+        # surfaced symmetrically with decision_to_http (which already
+        # emits it on non-success paths).
+        assert data["client_id"] == "internal_2"
         # All 5 diagnostic fields present.
         assert "resolved_path" in data
         assert "test.txt" in data["resolved_path"]
@@ -1378,6 +1382,10 @@ class TestHttpResponseDiagnostics(TestHTTPAdapter):
         assert response.status_code == 202, response.json()
         data = response.json()
         assert data["status"] == "pending_confirmation"
+        # client_id has been forwarded by decision_to_http since the
+        # adapter was first written; assert it explicitly to lock in the
+        # symmetric contract with the success path.
+        assert data["client_id"] == "internal_2"
         assert "resolved_path" in data
         assert "new_file.md" in data["resolved_path"]
         assert "client_workspace_root" in data
