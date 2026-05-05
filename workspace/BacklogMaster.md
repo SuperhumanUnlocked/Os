@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.39.0  
-**Date:** 2026-05-03  
+**Version:** v0.40.0  
+**Date:** 2026-05-05  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.40.0 changes (2026-05-05):** Two new catch-up items added to Cluster I, both surfaced during BL-051 AP-10.5b: **BL-058 (MCP/HTTP Adapter S1-Routing-Erzwingung)** addresses Smoke-Finding F3 — MCP-Adapter kann heute (Behauptung aus Handoff, nicht code-verifiziert) Tool-Calls auch dann ausführen, wenn der S1-Service down ist, weil keine HTTP-Trennung zwischen Adapter und S1-Bibliothek existiert; das umgeht Audit/Tracking. **BL-059 (ConfirmationHub Reason-String generisch für Auto-Reject)** addresses F10 — niedrige Priorität, Reason-String-Asymmetrie bei Auto-Reject-on-Root-Change. Strategic Sequence #3 catch-up list ergänzt um BL-058 + BL-059. ID-Bereich V–Z gefüllt; numerische IDs gewählt analog zu BL-057.
 
 **v0.39.0 changes (2026-05-03):** New catch-up item BL-057 (S1 Ops Endpoint Ownership Realignment) added to Cluster I. Aufgekommen während BL-051 AP-3 (2026-05-03): DTOs für Pending/Sessions liegen sauber in S1 (`Gepetto/EC/file_service/dtos/ui/sessions.py`), aber die Endpoints, die sie servieren werden, liegen physisch in M² (`Gepetto/M2/flow/http_endpoints_ops_pending.py`, `Gepetto/M2/identity/http_endpoints_ops_sessions.py`). ID-Bereich V–Z war gefüllt; numerische ID gewählt, weil der Trigger erst während Implementation entstand (nicht während Concept-Reservierung). Strategic Sequence #3 catch-up list ergänzt um BL-057.
 
@@ -177,7 +179,7 @@ The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 20
 |---|------|-----------|
 | 1 | ~~BL-047~~ | DONE 2026-04-30 — promoted to `Gepetto/EC/registry/test_support.py`, 4 import sites updated, 1040 tests green |
 | 2 | BL-051 | Governance, Workspace and Runtime UI Rebuild — XL, absorbs BL-048 (dissolved) + BL-049 (AP-5) + Phase 0 Retire (PolicyEngine, zones.yaml, policy_role). Concept v0.8.3 post-ChatGPT-Pass-6 + Gemini-Pass-1 (2026-05-02); ready for Persist als v1.0. |
-| 3 | Catch-Up post-BL-051 | Six deferred items materialize at BL-051 closure: BL-05V (`GovernanceTooling`-Aufteilung, reserviert in v0.8.2-Patch 2026-05-02), BL-05W (Profile-Binding retire), BL-05X (Storage Consolidation), BL-05Y (DTO Hook), BL-05Z (fc_parser Backfill), **BL-057 (S1 Ops Endpoint Ownership Realignment, aufgekommen in BL-051 AP-3 2026-05-03)**. Plus BL-053 (Documentation Refresh Sweep) auto-triggered. |
+| 3 | Catch-Up post-BL-051 | Eight deferred items materialize at BL-051 closure: BL-05V (`GovernanceTooling`-Aufteilung, reserviert in v0.8.2-Patch 2026-05-02), BL-05W (Profile-Binding retire), BL-05X (Storage Consolidation), BL-05Y (DTO Hook), BL-05Z (fc_parser Backfill), **BL-057 (S1 Ops Endpoint Ownership Realignment, aufgekommen in BL-051 AP-3 2026-05-03)**, **BL-058 (MCP/HTTP Adapter S1-Routing-Erzwingung, F3 aus AP-10.5b Pre-Smoke 2026-05-04)**, **BL-059 (ConfirmationHub Reason-String generisch für Auto-Reject, F10 aus AP-10.5b Live-Smoke 2026-05-05)**. Plus BL-053 (Documentation Refresh Sweep) auto-triggered. |
 | 4 | **BL-055 → BL-054 → BL-056 (Database Resilience Sequence)** | Promoted 2026-05-01 von Catch-Up zu eigenständiger Sequence-Position. Begründung: BL-051 hat sichtbar gemacht, dass Schema-Änderungen pro WP einen Tag kosten und SQL-DBs als Single-Source-of-Truth ein Systemrisiko darstellen. Reihenfolge: **BL-055** (Reconstructability — Git-Tracked-Seed als Restore-Quelle) zuerst, weil sie BL-054 und BL-056 sicherer macht. **BL-054** (Resilience SPIKE) zweitens, gestützt auf BL-055-Seeds als Restore-Pfad. **BL-056** (Schema Change Generator) drittens, abhängig von BL-051-gelernten Patterns plus BL-055-Reconstructability als Sicherheitsnetz. |
 | 5 | **BL-050 + BL-052 coupled** | Generator built and used in the same breath on the Profile-Refresh use case (Phase 4.1.1). Generator avoids being built on hypotheses; 4.1.1 avoids being executed without tooling |
 
@@ -696,6 +698,58 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
   - DTO-Konsumierung in den Endpoints — das ist BL-051 AP-6 Scope.
 - **Dependencies:** **BL-051 fully merged** (Pflicht). Andernfalls Konflikte mit AP-5 (Authz-Cleanup in genau diesen Dateien) und AP-6 (DTO-Konsum). Vorzeitige Ausführung würde BL-051-APs neu aufschieben.
 - **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), zusammen mit BL-05V/W/X/Y/Z. Aktiviert auf BL-051 closure.
+
+---
+
+### BL-058 — MCP/HTTP Adapter S1-Routing-Erzwingung
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-05
+
+- **Trigger:** Smoke-Finding F3 aus BL-051 AP-10.5b Pre-Smoke (2026-05-04, kritisch eingestuft, als Carry-Over bestätigt). Behauptung aus dem AP-10.5b-Handoff (Block 3c-Code-Lese): Der MCP-Adapter ruft `AccessService.check_access` direkt in-process auf, nicht über HTTP zu S1. Daraus folgt: wenn der S1-FastAPI-Service down ist, während der MCP-Adapter-Prozess weiter läuft (separate Prozesse, separate Lifecycles), können MCP-Tool-Calls auf Auto-Approve weiterhin ausgeführt werden. Audit-Logging und Policy-Re-Checks finden in dieser Konstellation nicht statt, weil der S1-Prozess, der das Logging und die zentrale Policy-Auswertung macht, nicht läuft. Das ist ein Sicherheits-Gap: Operator hat keine Möglichkeit, MCP-Aktivität zu tracken, wenn Gepetto down ist.
+- **Verification status:** Behauptung steht als Code-Lese-Notiz im Handoff, ist **nicht** durch Live-Test reproduziert worden. Erste Aufgabe in einem zukünftigen AP wäre die IST-Verifikation: MCP-Adapter-Prozess läuft, S1-Service stoppen, beobachten ob MCP-Tool-Calls weiter durchgehen.
+- **Question:** Wie soll der Daten-Flow zwischen MCP-Adapter und S1 strukturiert werden, damit S1 zwingend Single Point of Audit/Policy ist?
+- **Architectural shape (preliminary, not authoritative):**
+  - **Soll-Eigenschaft 1:** S1 ist alleinige Policy- und Audit-Stelle. Beide Adapter (HTTP + MCP) sind reine Wire-Clients dagegen.
+  - **Soll-Eigenschaft 2:** S1-down = beide Adapter blocken hart, kein Adapter-internes Fallback.
+  - **Soll-Eigenschaft 3:** Symmetrie zwischen HTTP- und MCP-Pfad in Bezug auf Authoritativität von S1 (Option A aus AP-10.5b-Concept v0.8.9 ist die Basis).
+  - Konkrete Implementations-Variante (HTTP-Client gegen S1-FastAPI vs. RPC-ähnliche Variante mit eigenem Wire-Format vs. Domain-Socket) ist Concept-Entscheidung, nicht hier.
+- **Affected Files (preliminary, falls Aktivierung):**
+  - EDIT: `Gepetto/EC/file_service/adapters/mcp_adapter.py` (1599 Zeilen) — in-process `AccessService`-Aufrufe ersetzt durch HTTP-Calls gegen S1-Endpoints.
+  - EDIT: MCP-Adapter-Bootstrap — keine `AccessService`-Bibliotheks-Instanziierung mehr im MCP-Prozess.
+  - EDIT: Polling-Logik (`_poll_for_session`, `_poll_for_write_approval`) — muss über HTTP-Endpoints gegen S1 polling betreiben statt in-process. Eventuell entstehen dafür neue S1-Endpoints (`/ops/sessions/{id}/poll`, `/ops/pending/{id}/poll`).
+  - NEW: Tests für S1-down-Verhalten beider Adapter (HTTP-Adapter hängt vom S1-Prozess strukturell ab; ob er heute schon korrekt fail-closed ist, ist im Rahmen dieses BLs zu verifizieren).
+  - DOCS: Sicherheits-Section in Target_Architecture.md oder eigenes Sicherheits-Dokument: "S1 ist Single Point of Audit; Adapter sind nicht Audit-autonom".
+- **Estimated effort:** M–L. Reine Code-Verschiebung wäre S, aber Polling-Logik mit Pending-Session-/Write-Approval-Workflows über HTTP statt in-process aufzubauen erfordert sorgfältige Test-Coverage. Triangle-Review-pflichtig.
+- **Why this is its own BL:** Touches die Sicherheits-Architektur an einer Stelle, die bisher unterspezifiziert war (in-process-Bibliotheks-Coupling als Implementation, ohne dass die Architektur-Dokumentation die Implikationen für S1-down-Szenarien festhält). Eigenes BL erlaubt sauberen Triangle-Review-Pass und IST-Verifikation als ersten Schritt, bevor Code geschrieben wird.
+- **Not in scope:**
+  - Refactor von `mcp_adapter.py` aus File-Size-Gründen (>1000 Zeilen). Das gehört zu BL-053 (Documentation Refresh Sweep), wo Code ohnehin gelesen wird.
+  - Audit-Log-Format-Änderungen in S1.
+  - Multi-Process-Isolation-Diskussion auf OS-Ebene (Container, User-IDs etc.).
+- **Dependencies:** **BL-051 fully merged** (Pflicht, weil AccessDecision-Vertrag aus AP-10.5b stabil sein muss als Grundlage). Beste Position: nach AP-11 (Cleanup), weil dort alter Code retired wird und neue Strukturierung präziser ansetzen kann.
+- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), zusammen mit BL-05V/W/X/Y/Z/BL-057/BL-059. Aktiviert auf BL-051 closure. **Hohe Priorität innerhalb der Catch-Up-Cohort** wegen Sicherheits-Charakter.
+
+---
+
+### BL-059 — ConfirmationHub Reason-String generisch für Auto-Reject-on-Root-Change
+
+**Type:** `BUG` | **Maturity:** `IDEA` | **Last verified:** 2026-05-05
+
+- **Trigger:** Smoke-Finding F10 aus BL-051 AP-10.5b Live-Smoke (2026-05-05, low priority eingestuft). Bei Workspace-Root-Änderung gegen einen pending Write-Request reicht der ConfirmationHub einen Auto-Reject-Reason an den MCP-Adapter, dessen String-Form spezifisch für eine bestimmte Aufruf-Variante formuliert ist und bei der allgemeinen Root-Change-Variante semantisch leicht schief sitzt. Verhalten ist korrekt (Auto-Reject erfolgt), nur die Reason-String-Formulierung ist asymmetrisch zwischen den Aufruf-Pfaden.
+- **Question:** Soll der Reason-String generischer formuliert werden oder pro-Pfad spezifischer?
+- **Two outcomes possible:**
+  - **(a) Generisch:** Ein Reason-String, der für alle Root-Change-Auto-Rejects passt. Reduziert kognitive Last beim Lesen, kostet wenig Spezifität.
+  - **(b) Pro-Pfad:** Mehrere Reason-Codes, jeweils passend zum Aufruf-Pfad. Höhere Spezifität, mehr String-Konstanten zu pflegen.
+- **Operator preference (preliminary):** lean toward (a). Ein einziger generischer Code ist diagnostisch ausreichend, weil das Detail aus den AccessDecision-Diagnostic-Feldern (resolved_path, client_id) ohnehin im Trace landet.
+- **Affected Files (preliminary, falls Aktivierung):**
+  - EDIT: `Gepetto/M2/flow/confirmation_hub.py` (oder ähnliche Verortung) — Reason-String-Konstanten und Setze-Stellen.
+  - EDIT: Tests die auf den exakten Reason-String matchen (falls vorhanden).
+- **Estimated effort:** XS. Eine Stunde Arbeit inkl. Tests, kein Triangle-Review nötig.
+- **Why this is its own BL:** Klein genug, um in einem Kontext-Wechsel verloren zu gehen, wenn nicht als Item geführt. Nicht in BL-053 absorbieren, weil BL-053 Doku-Sweep ist, nicht Code-Bug-Fixing.
+- **Not in scope:**
+  - Änderungen am Auto-Reject-Verhalten selbst.
+  - Reason-Code-Schema-Vereinheitlichung über den ConfirmationHub hinaus (größere Refactor-Frage).
+- **Dependencies:** **BL-051 fully merged** (weil AP-10.5b den Mode/Outcome-Vertrag stabilisiert hat, gegen den die Reason-Strings gerendert werden).
+- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), niedrige Priorität innerhalb der Cohort. Aktiviert auf BL-051 closure.
 
 ---
 
