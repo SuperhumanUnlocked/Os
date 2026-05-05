@@ -64,6 +64,7 @@ class TestGovernanceClientDTO:
         "client_id",
         "display_name",
         "client_type",
+        "visible_in_ui",
         "read_auto_approve",
         "write_auto_approve",
         "workspace_root",
@@ -92,6 +93,7 @@ class TestGovernanceClientDTO:
             client_id="external_1",
             display_name="Claude (MCP)",
             client_type="external",
+            visible_in_ui=True,
             read_auto_approve=True,
             write_auto_approve=False,
             workspace_root="D:\\Lab",
@@ -103,6 +105,7 @@ class TestGovernanceClientDTO:
             client_id="external_1",
             display_name="Claude (MCP)",
             client_type="external",
+            visible_in_ui=True,
             read_auto_approve=True,
             write_auto_approve=False,
             workspace_root="D:\\Lab",
@@ -114,6 +117,7 @@ class TestGovernanceClientDTO:
             client_id="external_3",
             display_name=None,
             client_type="external",
+            visible_in_ui=True,
             read_auto_approve=False,
             write_auto_approve=False,
             workspace_root=None,
@@ -131,6 +135,7 @@ class TestGovernanceClientDTO:
             client_id="external_1",
             display_name="Claude (MCP)",
             client_type="external",
+            visible_in_ui=True,
             read_auto_approve=True,
             write_auto_approve=False,
             workspace_root="D:\\Lab",
@@ -148,6 +153,7 @@ class TestGovernanceClientDTO:
             client_id="external_3",
             display_name=None,
             client_type="external",
+            visible_in_ui=True,
             read_auto_approve=False,
             write_auto_approve=False,
             workspace_root=None,
@@ -155,6 +161,59 @@ class TestGovernanceClientDTO:
         json_str = dto.model_dump_json()
         assert "is_bound" in json_str
         assert "false" in json_str  # JSON-encoded False
+
+    def test_visible_in_ui_appears_in_model_dump(self):
+        """BL-051 AP-10.5b G3: visible_in_ui must surface in serialized output.
+
+        The Frontend filter relies on the field being present in the
+        DTO JSON so the governance panel can hide system clients
+        (internal_0 Gepetto UI) and inactive placeholders (external_2
+        ChatGPT) from the operator-configurable surface.
+        """
+        dto = GovernanceClientDTO(
+            client_id="internal_0",
+            display_name="Gepetto UI",
+            client_type="internal",
+            visible_in_ui=False,
+            read_auto_approve=True,
+            write_auto_approve=False,
+            workspace_root="D:\\Lab",
+        )
+        dumped = dto.model_dump()
+        assert "visible_in_ui" in dumped
+        assert dumped["visible_in_ui"] is False
+        # is_bound stays orthogonal: the slot has a display name even
+        # though it is hidden from the operator UI.
+        assert dumped["is_bound"] is True
+
+    def test_visible_in_ui_orthogonal_to_is_bound(self):
+        """BL-051 AP-10.5b G3: the two fields are independent flags.
+
+        Four corners of the matrix must all construct without error
+        and surface their distinct values:
+          (bound,   visible)   → operator-configurable client (Claude, Spark)
+          (bound,   hidden)    → system client / placeholder (internal_0, external_2)
+          (unbound, visible)   → adoptable empty slot
+          (unbound, hidden)    → reserved slot, not adoptable via UI
+        """
+        cases = [
+            ("external_1", "Claude", True,  True),
+            ("internal_0", "Gepetto UI", False, True),
+            ("external_3", None, True,  False),
+            ("internal_3", None, False, False),
+        ]
+        for slot, name, visible, expected_bound in cases:
+            dto = GovernanceClientDTO(
+                client_id=slot,
+                display_name=name,
+                client_type="external" if slot.startswith("external") else "internal",
+                visible_in_ui=visible,
+                read_auto_approve=False,
+                write_auto_approve=False,
+                workspace_root=None,
+            )
+            assert dto.visible_in_ui is visible, slot
+            assert dto.is_bound is expected_bound, slot
 
     def test_examples_validate_against_schema(self):
         """All json_schema_extra examples parse back into the DTO."""

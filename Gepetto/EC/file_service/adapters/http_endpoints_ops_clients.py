@@ -132,6 +132,7 @@ def _client_to_dto(client) -> GovernanceClientDTO:
         client_id=client.client_id,
         display_name=client.display_name,
         client_type=client.client_type,
+        visible_in_ui=client.visible_in_ui,
         read_auto_approve=client.read_auto_approve,
         write_auto_approve=client.write_auto_approve,
         workspace_root=client.workspace_root,

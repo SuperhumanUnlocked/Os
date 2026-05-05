@@ -41,6 +41,13 @@ class GovernanceClientDTO(BaseModel):
     is bound when an operator has assigned a display name to it. The
     derivation lives in the DTO so it appears in `model_dump()` /
     serialized JSON without a separate computation step at the call site.
+
+    `visible_in_ui` (BL-051 AP-10.5b G3) is mirrored from the DB
+    ``clients.visible_in_ui`` column. It is orthogonal to ``is_bound``:
+    a slot can be bound (carries a display name) yet hidden from the
+    governance UI because it is a system client (e.g. ``internal_0``
+    Gepetto UI) or a placeholder (e.g. ``external_2`` ChatGPT not yet
+    activated). The UI filters with ``is_bound && visible_in_ui``.
     """
 
     model_config = ConfigDict(
@@ -51,6 +58,7 @@ class GovernanceClientDTO(BaseModel):
                     "display_name": "Claude (MCP)",
                     "client_type": "external",
                     "is_bound": True,
+                    "visible_in_ui": True,
                     "read_auto_approve": True,
                     "write_auto_approve": False,
                     "workspace_root": "D:\\Lab",
@@ -60,6 +68,7 @@ class GovernanceClientDTO(BaseModel):
                     "display_name": None,
                     "client_type": "external",
                     "is_bound": False,
+                    "visible_in_ui": True,
                     "read_auto_approve": False,
                     "write_auto_approve": False,
                     "workspace_root": None,
@@ -71,6 +80,7 @@ class GovernanceClientDTO(BaseModel):
     client_id: str
     display_name: Optional[str]
     client_type: str
+    visible_in_ui: bool
     read_auto_approve: bool
     write_auto_approve: bool
     workspace_root: Optional[str]

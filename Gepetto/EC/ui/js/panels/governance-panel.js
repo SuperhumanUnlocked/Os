@@ -513,9 +513,15 @@ class GovernancePanel {
     try {
       const data = await this.accessClient.getClientSettings();
       const clients = data.clients || [];
-      const boundClients = clients.filter(c => c.is_bound);
+      // BL-051 AP-10.5b G3: filter on is_bound AND visible_in_ui.
+      // The two flags are orthogonal: is_bound says "this slot has
+      // an identity", visible_in_ui says "the operator is meant to
+      // configure this slot". Hidden slots (e.g. internal_0 Gepetto
+      // UI system client, external_2 ChatGPT placeholder) keep
+      // working in the backend but never appear here.
+      const visibleClients = clients.filter(c => c.is_bound && c.visible_in_ui);
       
-      if (boundClients.length === 0) {
+      if (visibleClients.length === 0) {
         container.innerHTML = '<p class="empty-text">No bound clients</p>';
         return;
       }
@@ -533,7 +539,7 @@ class GovernancePanel {
           <tbody>
       `;
       
-      boundClients.forEach(client => {
+      visibleClients.forEach(client => {
         const readChecked = client.read_auto_approve ? 'checked' : '';
         const writeChecked = client.write_auto_approve ? 'checked' : '';
         const displayName = client.display_name || client.client_id;
