@@ -1320,5 +1320,72 @@ class TestOpsActionEndpoints:
         assert request_ids[0] in remaining_ids  # First one still pending
 
 
+# ============================================
+# TestHttpResponseDiagnostics
+# BL-051 AP-10.5b F1 + F6/F7: HTTP responses carry the 5 diagnostic
+# fields (resolved_path, client_workspace_root, requested_path_kind,
+# approval_mode, approval_outcome) on success AND non-success paths.
+# ============================================
+
+
+class TestHttpResponseDiagnostics(TestHTTPAdapter):
+    """Verify HTTP responses carry the 5 diagnostic fields end-to-end.
+
+    Inherits the full setup_method/teardown_method/config from
+    TestHTTPAdapter so we get the same internal_2 (local_remote,
+    read_auto_approve=True, write_auto_approve=False) test fixture.
+    """
+
+    def test_http_response_includes_diagnostics_and_mode_outcome(self):
+        """A successful read (200) AND a non-success response (denied/
+        pending_confirmation) both carry the 5 diagnostic fields.
+
+        Internal_2 is configured with read_auto_approve=True, so:
+          - read_preview on existing file -> 200, mode=auto, outcome=approved
+          - write on new file -> 202 pending_confirmation,
+            mode=workflow, outcome=pending
+        """
+        # 1. Successful read (HTTP 200, success-path through
+        #    http_endpoints_fileops.py manual JSONResponse).
+        response = self.client.post(
+            "/access_read_preview",
+            json={"client_id": "internal_2", "path": "test.txt", "lines": 10},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        # All 5 diagnostic fields present.
+        assert "resolved_path" in data
+        assert "test.txt" in data["resolved_path"]
+        assert "client_workspace_root" in data
+        assert data["client_workspace_root"] == str(self.workspace)
+        assert "requested_path_kind" in data
+        assert data["requested_path_kind"] == "relative"
+        assert data["approval_mode"] == "auto"
+        assert data["approval_outcome"] == "approved"
+
+        # 2. Pending write (HTTP 202, non-success-path through
+        #    decision_to_http). Verifies that the same 5 fields are
+        #    forwarded by the central mapper.
+        response = self.client.post(
+            "/access_write",
+            json={
+                "client_id": "internal_2",
+                "path": "new_file.md",
+                "content": "hello",
+            },
+        )
+        assert response.status_code == 202, response.json()
+        data = response.json()
+        assert data["status"] == "pending_confirmation"
+        assert "resolved_path" in data
+        assert "new_file.md" in data["resolved_path"]
+        assert "client_workspace_root" in data
+        assert "requested_path_kind" in data
+        assert data["requested_path_kind"] == "relative"
+        assert data["approval_mode"] == "workflow"
+        assert data["approval_outcome"] == "pending"
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

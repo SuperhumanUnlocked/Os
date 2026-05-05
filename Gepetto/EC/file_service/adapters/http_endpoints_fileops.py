@@ -41,7 +41,8 @@ from pydantic import BaseModel, Field
 from .http_common import (
     extract_client_id,
     validate_client_id_for_ip,
-    decision_to_http
+    decision_to_http,
+    diagnostics_dict,
 )
 from .http_deps import get_access_service
 from ..file_ops import PathValidationError, EditOperation, EditValidationError
@@ -160,7 +161,7 @@ async def fs_list(
             client_ip=request.state.client_ip,
             correlation_id=request.state.request_id
         )
-        return {"status": "success", "path": req.path, **result}
+        return {"status": "success", "path": req.path, **result, **diagnostics_dict(decision)}
     except PathValidationError as e:
         return JSONResponse(status_code=400, content={
             "status": "error",
@@ -239,6 +240,7 @@ async def fs_edit(
             "path": result["path"],
             "diff": result["diff"],
             "edits_applied": result["edits_applied"],
+            **diagnostics_dict(decision),
         })
 
     # --- Write path: edit governance ---
@@ -294,6 +296,7 @@ async def fs_edit(
                 "path": result["path"],
                 "diff": result["diff"],
                 "edits_applied": result["edits_applied"],
+                **diagnostics_dict(decision),
             })
         else:
             # Pending: ConfirmationHub with content_after as payload
@@ -321,7 +324,8 @@ async def fs_edit(
                 "path": result["path"],
                 "diff": result["diff"],
                 "edits_applied": result["edits_applied"],
-                "message": "Edit requires confirmation."
+                "message": "Edit requires confirmation.",
+                **diagnostics_dict(decision),
             })
     except Exception as e:
         return JSONResponse(status_code=500, content={
@@ -370,7 +374,7 @@ async def fs_read_preview(
             correlation_id=request.state.request_id,
             lines_returned=result.lines_returned
         )
-        return {"status": "success", **result.to_dict()}
+        return {"status": "success", **result.to_dict(), **diagnostics_dict(decision)}
     except PathValidationError as e:
         return JSONResponse(status_code=400, content={
             "status": "error",
@@ -427,7 +431,7 @@ async def fs_read_tail(
             client_ip=request.state.client_ip,
             correlation_id=request.state.request_id
         )
-        return {"status": "success", **result.to_dict()}
+        return {"status": "success", **result.to_dict(), **diagnostics_dict(decision)}
     except PathValidationError as e:
         return JSONResponse(status_code=400, content={
             "status": "error", "error": "PathValidationError", "message": str(e)
@@ -478,7 +482,7 @@ async def fs_read_range(
             client_ip=request.state.client_ip,
             correlation_id=request.state.request_id
         )
-        return {"status": "success", **result.to_dict()}
+        return {"status": "success", **result.to_dict(), **diagnostics_dict(decision)}
     except PathValidationError as e:
         return JSONResponse(status_code=400, content={
             "status": "error", "error": "PathValidationError", "message": str(e)
@@ -529,7 +533,7 @@ async def access_tree(
             correlation_id=request.state.request_id,
             entry_count=result["entry_count"]
         )
-        return {"status": "success", **result}
+        return {"status": "success", **result, **diagnostics_dict(decision)}
     except PathValidationError as e:
         return JSONResponse(status_code=400, content={
             "status": "error", "error": "PathValidationError", "message": str(e)
@@ -582,7 +586,7 @@ async def access_search_content(
             correlation_id=request.state.request_id,
             match_count=result["match_count"]
         )
-        return {"status": "success", **result}
+        return {"status": "success", **result, **diagnostics_dict(decision)}
     except PathValidationError as e:
         return JSONResponse(status_code=400, content={
             "status": "error", "error": "PathValidationError", "message": str(e)
@@ -731,7 +735,8 @@ async def fs_write(
             return JSONResponse(status_code=200, content={
                 "status": "success",
                 "path": req.path,
-                "bytes_written": len(req.content.encode('utf-8'))
+                "bytes_written": len(req.content.encode('utf-8')),
+                **diagnostics_dict(decision),
             })
         else:
             # Pending: ConfirmationHub workflow
@@ -755,7 +760,8 @@ async def fs_write(
             return JSONResponse(status_code=202, content={
                 "status": "pending_confirmation",
                 "request_id": request_id,
-                "message": f"Write requires confirmation."
+                "message": f"Write requires confirmation.",
+                **diagnostics_dict(decision),
             })
     except Exception as e:
         return JSONResponse(status_code=500, content={
@@ -818,7 +824,8 @@ async def fs_append(
             return JSONResponse(status_code=200, content={
                 "status": "success",
                 "path": req.path,
-                "bytes_written": len(req.content.encode('utf-8'))
+                "bytes_written": len(req.content.encode('utf-8')),
+                **diagnostics_dict(decision),
             })
         else:
             request_id = svc.confirmation_hub.create_request(
@@ -841,7 +848,8 @@ async def fs_append(
             return JSONResponse(status_code=202, content={
                 "status": "pending_confirmation",
                 "request_id": request_id,
-                "message": f"Append requires confirmation."
+                "message": f"Append requires confirmation.",
+                **diagnostics_dict(decision),
             })
     except Exception as e:
         return JSONResponse(status_code=500, content={
@@ -927,7 +935,8 @@ async def fs_delete(
             return JSONResponse(status_code=200, content={
                 "status": "success",
                 "path": delete_info["path"],
-                "bytes_deleted": file_size
+                "bytes_deleted": file_size,
+                **diagnostics_dict(decision),
             })
         else:
             # Pending: ConfirmationHub workflow
@@ -953,7 +962,8 @@ async def fs_delete(
                 "request_id": request_id,
                 "path": delete_info["path"],
                 "size": delete_info["size"],
-                "message": "Delete requires confirmation."
+                "message": "Delete requires confirmation.",
+                **diagnostics_dict(decision),
             })
     except Exception as e:
         return JSONResponse(status_code=500, content={
