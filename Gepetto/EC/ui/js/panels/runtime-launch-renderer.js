@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "4 - Mature"
 Status: "Active"
-Summary: "Pure render methods for RuntimeLaunch cards, params, dropdowns, effective launch. Mixed into RuntimeLaunchPanel prototype."
+Summary: "Pure render methods for RuntimeLaunch per-client accordions, runtime selectors, profile dropdowns, params, effective launch. Mixed into RuntimeLaunchPanel prototype."
 DocID: "b2c3d4e5f6a7890102030405060708b2"
 Visibility: "Visible"
 Calls: []
@@ -21,6 +21,11 @@ DependsOn: []
 */
 // GUARDRAILS: No state mutation here. All render methods are pure HTML generators.
 // Access panel state via `this` (bound to RuntimeLaunchPanel instance at runtime).
+//
+// BL-051 AP-10.5c P7-3: top-level structure is one accordion per client
+// slot, not one card per runtime. Inside each accordion the operator
+// picks a runtime, then a profile, then params. All DOM ids carry a
+// `${slot}-` prefix so multi-slot rendering can never alias.
 
 const RuntimeLaunchRenderer = {
 
@@ -28,86 +33,167 @@ const RuntimeLaunchRenderer = {
     const container = document.getElementById('runtime-launch-container');
     if (!container || !this.specs) return;
 
-    const cards = this.specs.runtimes.map(rt => this.renderRuntimeCard(rt)).join('');
+    if (this._clientSlots.length === 0) {
+      container.innerHTML = `
+        <div class="runtime-launch-content">
+          <p class="empty-text">No bound clients</p>
+        </div>
+      `;
+      return;
+    }
+
+    const accordions = this._clientSlots
+      .map(slot => this.renderClientAccordion(slot))
+      .join('');
 
     container.innerHTML = `
       <div class="runtime-launch-content">
         <div class="runtime-cards">
-          ${cards}
+          ${accordions}
         </div>
       </div>
     `;
   },
 
-  renderRuntimeCard(runtime) {
-    const state = this.runtimeStates[runtime.id] || { state: 'OFF' };
+  /**
+   * One accordion per client slot. The summary carries the lamp +
+   * dynamic title (e.g. "I2 Spark · 🟢 vLLM · Llama-3.1-70B").
+   * Buttons live as siblings of <details> inside the .runtime-card
+   * wrapper so they (a) remain visible when the accordion is closed
+   * and (b) keep the existing CSS positioning.
+   */
+  renderClientAccordion(slotEntry) {
+    const slot = slotEntry.slot_id;
+    const displayName = slotEntry.display_name || slot;
+    const prefix = this.toSlotPrefix(slot);
+    const initialTitle = `${prefix} ${displayName}`;
+
+    // Open by default unless explicitly closed before.
+    const savedAccordion = localStorage.getItem(`gepetto.rtl.${slot}.accordion`);
+    const isOpen = savedAccordion !== 'closed';
+
+    // Lamp tracks the currently selected runtime's state.
+    const rt = this.selectedRuntime[slot] || 'vllm';
+    const state = this.runtimeStates[slot]?.[rt] || { state: 'OFF' };
     const lampClass = this.getLampClass(state.state);
-    const isOllama = runtime.id === 'ollama';
 
-    // BL-051 AP-8 C1: active-profile display = model_display_name from DTO,
-    // fallback profile_id. No worker badge here — badge lives in dropdown only.
-    const activeDto = state.profile ? this.profiles.find(p => p.profile_id === state.profile) : null;
-    const activeLabel = activeDto?.model_display_name || state.profile || 'n/a';
-
-    const infoSection = isOllama ? this.renderOllamaInfo(runtime) : '';
-    const profileSection = this.renderProfileDropdown(runtime.id);
-    const buttonsSection = this.renderButtons(runtime.id, state.state);
-    const groups = (runtime.groups || []).map(g => this.renderParamGroup(g, runtime.id)).join('');
-    const warningsSection = this.renderWarnings(runtime.id);
-
-    const savedCollapse = localStorage.getItem(`gepetto.rtl.collapsed.${runtime.id}`);
-    const isOpen = savedCollapse !== 'closed';
+    const buttonsSection = this.renderButtons(slot, rt, state.state);
+    const runtimeSelector = this.renderRuntimeSelector(slot);
+    const runtimeBody = this.renderRuntimeBody(slot, rt);
 
     return `
-      <div class="runtime-card" data-runtime="${runtime.id}">
+      <div class="runtime-card" data-slot="${slot}">
         ${buttonsSection}
-        <details class="runtime-card-details" id="rtl-details-${runtime.id}" ${isOpen ? 'open' : ''}>
+        <details class="runtime-card-details"
+                 id="rtl-accordion-${slot}"
+                 ${isOpen ? 'open' : ''}>
           <summary class="runtime-header">
             <span class="runtime-lamp ${lampClass}"></span>
-            <span class="runtime-name">${this.escapeHtml(runtime.label)}</span>
+            <span class="runtime-name" id="rtl-title-${slot}">${this.escapeHtml(initialTitle)}</span>
             <span class="state-text-inline"></span>
           </summary>
           <div class="runtime-card-body">
-            ${profileSection}
-            <div class="runtime-profile">
-              Active Profile: <span class="profile-value">${this.escapeHtml(activeLabel)}</span>
-            </div>
-            <div class="runtime-state-display">
-              <span class="state-text"></span>
-            </div>
-            ${infoSection}
-            <div class="runtime-params">
-              ${groups}
-              ${warningsSection}
-            </div>
-            ${this.renderEffectiveLaunch(runtime)}
+            ${runtimeSelector}
+            ${runtimeBody}
           </div>
         </details>
       </div>
     `;
   },
 
-  renderProfileDropdown(runtimeId) {
-    const filteredProfiles = this.profiles.filter(p => p.runtime === runtimeId);
-    const selectedProfile = this.selectedProfiles[runtimeId];
-    // AP-11: Ollama has "Models" (installed tags), vLLM/TRT have "Profiles" (startup configs)
+  /**
+   * Runtime dropdown — three options, fixed list (RUNTIME_OPTIONS).
+   * BL-036 will replace this with a DTO-driven list per slot.
+   */
+  renderRuntimeSelector(slot) {
+    const selected = this.selectedRuntime[slot] || 'vllm';
+    const labels = { vllm: 'vLLM', tensorrt: 'TensorRT', ollama: 'Ollama' };
+    const options = RUNTIME_OPTIONS.map(rt => {
+      const sel = rt === selected ? 'selected' : '';
+      return `<option value="${rt}" ${sel}>${labels[rt]}</option>`;
+    }).join('');
+
+    return `
+      <div class="runtime-selector">
+        <label for="runtime-select-${slot}">Runtime:</label>
+        <select id="runtime-select-${slot}" data-slot="${slot}">
+          ${options}
+        </select>
+      </div>
+    `;
+  },
+
+  /**
+   * Body of a slot's accordion: profile dropdown, params (vllm/tensorrt
+   * only), Ollama info (ollama only), effective-launch preview, buttons.
+   * The DOM is rebuilt whenever the runtime selector changes — the
+   * accordion's open/closed state is preserved by the surrounding
+   * <details> element.
+   */
+  renderRuntimeBody(slot, runtimeId) {
+    const runtimeSpec = this.specs.runtimes.find(r => r.id === runtimeId);
+    if (!runtimeSpec) {
+      return `<p class="empty-text">Runtime "${this.escapeHtml(runtimeId)}" not in specs</p>`;
+    }
+
+    const isOllama = runtimeId === 'ollama';
+    const state = this.runtimeStates[slot]?.[runtimeId] || { state: 'OFF' };
+
+    const activeDto = state.profile
+      ? this.profiles.find(p => p.profile_id === state.profile)
+      : null;
+    const activeLabel = activeDto?.model_display_name || state.profile || 'n/a';
+
+    // Buttons are rendered by renderClientAccordion as siblings of
+    // <details>, not inside the body. The body carries content that
+    // collapses with the accordion.
+    const profileSection = this.renderProfileDropdown(slot, runtimeId);
+    const infoSection = isOllama ? this.renderOllamaInfo(runtimeSpec) : '';
+    const groups = (runtimeSpec.groups || [])
+      .map(g => this.renderParamGroup(slot, runtimeId, g))
+      .join('');
+    const warningsSection = this.renderWarnings(slot, runtimeId);
+    const effectiveLaunch = isOllama ? '' : this.renderEffectiveLaunch(slot, runtimeId, runtimeSpec);
+
+    return `
+      <div class="runtime-body" data-runtime="${runtimeId}">
+        ${profileSection}
+        <div class="runtime-profile">
+          Active Profile: <span class="profile-value">${this.escapeHtml(activeLabel)}</span>
+        </div>
+        <div class="runtime-state-display">
+          <span class="state-text"></span>
+        </div>
+        ${infoSection}
+        <div class="runtime-params">
+          ${groups}
+          ${warningsSection}
+        </div>
+        ${effectiveLaunch}
+      </div>
+    `;
+  },
+
+  renderProfileDropdown(slot, runtimeId) {
+    const filteredProfiles = this.profiles.filter(
+      p => p.runtime === runtimeId && p.client_id === slot
+    );
+    const selectedProfile = this.selectedProfiles[slot]?.[runtimeId];
     const label = runtimeId === 'ollama' ? 'Model:' : 'Profile:';
     const emptyText = runtimeId === 'ollama' ? 'No models installed' : 'No profiles available';
+    const selectorId = `profile-select-${slot}-${runtimeId}`;
 
     if (filteredProfiles.length === 0) {
       return `
         <div class="profile-selector">
-          <label for="profile-select-${runtimeId}">${label}</label>
-          <select id="profile-select-${runtimeId}" disabled>
+          <label for="${selectorId}">${label}</label>
+          <select id="${selectorId}" disabled>
             <option value="">${emptyText}</option>
           </select>
         </div>
       `;
     }
 
-    // BL-051 AP-8 C1: Worker badge from DTO worker_capable. Tooltip via title=.
-    // Option text uses model_display_name with profile_id fallback. Old
-    // worker_ready / (S5 offline) differentiation removed.
     const options = filteredProfiles.map(p => {
       const selected = p.id === selectedProfile ? 'selected' : '';
       const isOllama = runtimeId === 'ollama';
@@ -123,28 +209,28 @@ const RuntimeLaunchRenderer = {
 
     return `
       <div class="profile-selector">
-        <label for="profile-select-${runtimeId}">${label}</label>
-        <select id="profile-select-${runtimeId}">
+        <label for="${selectorId}">${label}</label>
+        <select id="${selectorId}">
           ${options}
         </select>
       </div>
     `;
   },
 
-  renderButtons(runtimeId, state) {
+  renderButtons(slot, runtimeId, state) {
     const startDisabled = ['STARTING', 'CHECKING', 'WARMING', 'READY'].includes(state);
     const stopDisabled = ['OFF', 'STOPPED', 'STOPPING'].includes(state);
 
     return `
       <div class="runtime-buttons">
-        <button id="btn-start-${runtimeId}" class="btn-start" ${startDisabled ? 'disabled' : ''}>Start</button>
-        <button id="btn-stop-${runtimeId}" class="btn-stop" ${stopDisabled ? 'disabled' : ''}>Stop</button>
+        <button id="btn-start-${slot}-${runtimeId}" class="btn-start" ${startDisabled ? 'disabled' : ''}>Start</button>
+        <button id="btn-stop-${slot}-${runtimeId}" class="btn-stop" ${stopDisabled ? 'disabled' : ''}>Stop</button>
       </div>
     `;
   },
 
-  renderOllamaInfo(runtime) {
-    const infoText = runtime.info_text || 'No configuration needed.';
+  renderOllamaInfo(runtimeSpec) {
+    const infoText = runtimeSpec.info_text || 'No configuration needed.';
     return `
       <div class="ollama-info">
         <span class="info-icon">ℹ️</span>
@@ -153,21 +239,20 @@ const RuntimeLaunchRenderer = {
     `;
   },
 
-  renderParamGroup(group, runtimeId) {
-    // BL-051 AP-8 C1: pass selected DTO profile to renderParam so it can
-    // read DTO-bound min/max/step/value/allowed. Spec values are layout/fallback.
-    const selectedProfileId = this.selectedProfiles[runtimeId];
+  renderParamGroup(slot, runtimeId, group) {
+    const selectedProfileId = this.selectedProfiles[slot]?.[runtimeId];
     const profileDto = selectedProfileId
       ? this.profiles.find(p => p.profile_id === selectedProfileId)
       : null;
-    const params = group.params.map(p => this.renderParam(p, runtimeId, profileDto)).join('');
-    const resolvingClass = this.overrideState[runtimeId]?.resolving ? 'resolving' : '';
+    const params = group.params.map(p => this.renderParam(slot, runtimeId, p, profileDto)).join('');
+    const resolvingClass = this.overrideState[slot]?.[runtimeId]?.resolving ? 'resolving' : '';
 
-    const savedParamGroup = localStorage.getItem(`gepetto.rtl.paramgroup.${runtimeId}`);
+    const groupId = `param-group-${slot}-${runtimeId}`;
+    const savedParamGroup = localStorage.getItem(`gepetto.rtl.${slot}.paramgroup.${runtimeId}`);
     const paramGroupOpen = savedParamGroup !== null ? savedParamGroup !== 'closed' : !group.collapsed;
 
     return `
-      <details class="param-group ${resolvingClass}" id="param-group-${runtimeId}" ${paramGroupOpen ? 'open' : ''}>
+      <details class="param-group ${resolvingClass}" id="${groupId}" ${paramGroupOpen ? 'open' : ''}>
         <summary>${this.escapeHtml(group.label)}</summary>
         <div class="param-list">
           ${params}
@@ -177,19 +262,9 @@ const RuntimeLaunchRenderer = {
   },
 
   /**
-   * Resolve DTO-bound values for a canonical param id.
-   *
-   * BL-051 AP-8 C1: DTO wins for value/min/max-or-limit/step/allowed; spec
-   * fallback_* fields are used only when the DTO field is absent. The
-   * worker_context bound is asymmetric — single upper bound
-   * (worker_context_limit), min is hardcoded 0.
-   *
-   * @param {string} paramId - Canonical id (kv_cache_budget, max_context,
-   *   worker_context, kv_cache_dtype).
-   * @param {object|null} dto - Selected RuntimeProfileDTO entry, or null.
-   * @returns {{min, max, step, value, allowed}} Resolved bounds. Numeric
-   *   fields are undefined for select-typed params; allowed is undefined
-   *   for number-typed params.
+   * Resolve DTO-bound values for a canonical param id. Unchanged from
+   * AP-8 — DTO wins for value/min/max-or-limit/step/allowed; spec
+   * fallback_* fields are used only when the DTO field is absent.
    */
   resolveDtoBounds(paramId, dto) {
     if (!dto) return {};
@@ -226,19 +301,13 @@ const RuntimeLaunchRenderer = {
     return {};
   },
 
-  renderParam(param, runtimeId, profileDto = null) {
-    const inputId = `${runtimeId}-${param.id}`;
+  renderParam(slot, runtimeId, param, profileDto = null) {
+    const inputId = `${slot}-${runtimeId}-${param.id}`;
 
-    // BL-051 AP-8 C1: DTO bounds win, spec fallback_* fills the gaps.
     const bounds = this.resolveDtoBounds(param.id, profileDto);
-    const overrideState = this.overrideState[runtimeId];
+    const overrideState = this.overrideState[slot]?.[runtimeId];
     const overrideValue = overrideState?.[param.id];
 
-    // Disable rules:
-    //  - param.disabled_when === "not_worker_capable" -> follow DTO worker_capable
-    //    (only this exact string is supported; no generic engine).
-    //  - kv_cache_dtype with single allowed value -> disabled (TRT case).
-    //  - everything else: editable iff override-state exists for this runtime.
     let disabled = !overrideState;
     let disabledTooltip = null;
     if (param.disabled_when === 'not_worker_capable') {
@@ -252,7 +321,6 @@ const RuntimeLaunchRenderer = {
       if (allowed.length <= 1) disabled = true;
     }
 
-    // Display value: user override beats DTO value beats spec fallback.
     const displayValue = (overrideValue !== null && overrideValue !== undefined)
       ? overrideValue
       : (bounds.value ?? param.fallback_value);
@@ -308,8 +376,8 @@ const RuntimeLaunchRenderer = {
     `;
   },
 
-  renderWarnings(runtimeId) {
-    const state = this.overrideState[runtimeId];
+  renderWarnings(slot, runtimeId) {
+    const state = this.overrideState[slot]?.[runtimeId];
     if (!state?.lastResolved?.warnings?.length) return '';
 
     const warnings = state.lastResolved.warnings.map(w => {
@@ -327,15 +395,15 @@ const RuntimeLaunchRenderer = {
       return `<div class="warning-item ${cssClass}">${content}</div>`;
     }).join('');
 
-    return `<div class="warnings-container" id="warnings-${runtimeId}">${warnings}</div>`;
+    return `<div class="warnings-container" id="warnings-${slot}-${runtimeId}">${warnings}</div>`;
   },
 
-  renderEffectiveLaunch(runtime) {
-    const state = this.overrideState[runtime.id];
+  renderEffectiveLaunch(slot, runtimeId, runtimeSpec) {
+    const state = this.overrideState[slot]?.[runtimeId];
     const lastResolved = state?.lastResolved;
     const preview = lastResolved?.effective_launch?.preview;
-    const runtimeState = this.runtimeStates[runtime.id];
-    const templateId = runtime.template;
+    const runtimeState = this.runtimeStates[slot]?.[runtimeId];
+    const templateId = runtimeSpec.template;
     const template = this.specs.runtime_templates?.[templateId];
 
     const previewOk = lastResolved?.validated === true;
@@ -349,14 +417,11 @@ const RuntimeLaunchRenderer = {
       ? '<span class="el-badge el-badge-ok">✓ Running</span>'
       : '';
 
-    // Block 1: Resolved by Agent
     let block1 = '';
     if (preview && preview.effective) {
       const requested = preview.requested || {};
       const effective = preview.effective;
 
-      // BL-051 AP-8 C1/C2: canonical param key list, identical for vllm + tensorrt.
-      // batch_size retired (no DTO field, no PUT contract).
       const paramKeys = ['kv_cache_budget', 'max_context', 'worker_context', 'kv_cache_dtype'];
       const paramRows = paramKeys.map(k => this.renderParamDiff(k, requested, effective)).join('');
 
@@ -385,7 +450,6 @@ const RuntimeLaunchRenderer = {
       `;
     }
 
-    // Block 2: Fixed CLI Flags (from template)
     let block2 = '';
     if (template?.cli_flags?.length) {
       const flagsHtml = template.cli_flags.map(f =>
@@ -400,7 +464,6 @@ const RuntimeLaunchRenderer = {
       `;
     }
 
-    // Block 3: Container context (from template)
     let block3 = '';
     const hasDockerContent = template?.docker_flags?.length || template?.docker_env?.length || template?.docker_volumes?.length;
     if (hasDockerContent) {
@@ -435,11 +498,12 @@ const RuntimeLaunchRenderer = {
       `;
     }
 
-    const savedEL = localStorage.getItem(`gepetto.rtl.effectivelaunch.${runtime.id}`);
+    const elId = `effective-launch-${slot}-${runtimeId}`;
+    const savedEL = localStorage.getItem(`gepetto.rtl.${slot}.effectivelaunch.${runtimeId}`);
     const elOpen = savedEL !== null ? savedEL !== 'closed' : true;
 
     return `
-      <details class="effective-launch${previewOk ? ' resolved' : ''}" id="effective-launch-${runtime.id}" ${elOpen ? 'open' : ''}>
+      <details class="effective-launch${previewOk ? ' resolved' : ''}" id="${elId}" ${elOpen ? 'open' : ''}>
         <summary>Effective Launch ${previewBadge} ${runningBadge}</summary>
         <div class="effective-launch-content">
           ${block1}

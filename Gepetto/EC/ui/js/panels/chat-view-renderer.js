@@ -100,7 +100,7 @@ const ChatViewRenderer = {
     let activeProfile, healthChecks;
 
     if (isOllama) {
-      activeProfile = rtPanel?.getActiveModelId?.() || 'Ollama';
+      activeProfile = rtPanel?.getActiveModelId?.(this.panel.slotId) || 'Ollama';
     } else {
       activeProfile = this.lastStatus?.active_profile_id;
       healthChecks = this.lastStatus?.health_checks;

@@ -394,7 +394,7 @@ class ChatView {
     let modelId;
     if (isOllama) {
       const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
-      modelId = rtPanel?.getActiveModelId?.() || 'Ollama';
+      modelId = rtPanel?.getActiveModelId?.(this.panel.slotId) || 'Ollama';
     } else {
       const dto = this._getActiveProfileDto();
       modelId = dto?.model_id || this.lastStatus?.active_profile_id;

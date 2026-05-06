@@ -12,17 +12,22 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "4 - Mature"
 Status: "Active"
-Summary: "Override state management, resolve preview cycle and PUT plumbing for RuntimeLaunch. Mixed into RuntimeLaunchPanel prototype."
+Summary: "Per-slot override state management, resolve preview cycle and PUT plumbing for RuntimeLaunch. Mixed into RuntimeLaunchPanel prototype."
 DocID: "c3d4e5f6a7b8901203040506070809c3"
 Visibility: "Visible"
 Calls: []
 DependsOn: []
 ---
 */
-// GUARDRAILS: Override state lives on the panel instance (`this.overrideState`).
-// This module reads/writes that state and manages the resolve preview cycle
-// plus the PUT path against /router/api/profiles/{profile_id}.
-// No direct DOM rendering here — delegates to panel's render/update methods.
+// GUARDRAILS: Override state lives on the panel instance
+// (`this.overrideState[slot][runtime]`). This module reads/writes that
+// state and manages the resolve preview cycle plus the PUT path against
+// /router/api/profiles/{profile_id}. No direct DOM rendering — delegates
+// to panel's render/update methods.
+//
+// BL-051 AP-10.5c P7-2..P7-5: per-slot restructure. All public methods
+// take `slot` as the first argument. DOM ids carry a `${slot}-` prefix.
+// LocalStorage keys carry `${slot}.` segments.
 //
 // BL-051 AP-8 C2:
 //  - Canonical override keys (kv_cache_budget, kv_cache_dtype, max_context,
@@ -31,14 +36,23 @@ DependsOn: []
 //  - User input triggers a single shared debounced action that runs both
 //    executeResolvePreview() and executeProfilePut() against the same
 //    snapshot. One timer, one rhythm, no PUT/Preview drift.
-//
-// BL-051 AP-9: getOverrideKey identity shim retired — callers use paramId
-// directly. Canonical-id migration is complete.
 
-// Canonical override keys handled by both runtimes. Single list of truth
-// used by getApiOverrides, persistOverrides, attachOverrideHandlers,
-// updateResolvedUI etc. Order is the on-screen order from the spec.
+// Canonical override keys handled by both runtimes for the
+// /heavy/load and /heavy/resolve-preview backend contract.
+// `worker_context` is intentionally absent here: backend rejects it as
+// an override (it's a DB-persisted profile property, mutated via
+// PUT /api/profiles/{id}, not a container-start argument). A separate
+// list `PERSISTABLE_OVERRIDE_KEYS` carries the four-key set that the
+// PUT path uses, so worker_context still round-trips through PUT/DTO.
 const CANONICAL_OVERRIDE_KEYS = [
+  'kv_cache_budget',
+  'kv_cache_dtype',
+  'max_context',
+];
+
+// Keys that map to PUT /api/profiles/{id} body fields. Includes
+// worker_context (worker_context_ui_value is a real DB column).
+const PERSISTABLE_OVERRIDE_KEYS = [
   'kv_cache_budget',
   'kv_cache_dtype',
   'max_context',
@@ -47,10 +61,12 @@ const CANONICAL_OVERRIDE_KEYS = [
 
 const RuntimeLaunchOverrides = {
 
-  // Build API-ready overrides object from current state.
-  // Used by handleStart() and the resolve-preview path.
-  getApiOverrides(runtimeId) {
-    const state = this.overrideState[runtimeId];
+  /**
+   * Build API-ready overrides object from current state for one slot+runtime.
+   * Used by handleStart() and the resolve-preview path.
+   */
+  getApiOverrides(slot, runtimeId) {
+    const state = this.overrideState[slot]?.[runtimeId];
     if (!state) return {};
 
     const overrides = {};
@@ -64,26 +80,32 @@ const RuntimeLaunchOverrides = {
 
   // === Override Event Handlers ===
 
+  /**
+   * Attach input/change listeners for the canonical override params on
+   * each slot+runtime that has an overrideState bucket. DOM ids follow
+   * `${slot}-${runtimeId}-${paramId}`.
+   */
   attachOverrideHandlers() {
-    // BL-051 AP-8 C2: identical canonical id list for both runtimes.
-    for (const rt of ['vllm', 'tensorrt']) {
-      for (const paramId of CANONICAL_OVERRIDE_KEYS) {
-        const input = document.getElementById(`${rt}-${paramId}`);
-        if (input && !input.disabled) {
-          const handlerKey = `${rt}-${paramId}`;
-          const handler = (e) => this.handleLowLevelChange(rt, paramId, e.target);
-          this.boundLowLevelHandlers[handlerKey] = handler;
+    for (const { slot_id: slot } of this._clientSlots) {
+      for (const rt of ['vllm', 'tensorrt']) {
+        for (const paramId of PERSISTABLE_OVERRIDE_KEYS) {
+          const inputId = `${slot}-${rt}-${paramId}`;
+          const input = document.getElementById(inputId);
+          if (input && !input.disabled) {
+            const handler = (e) => this.handleLowLevelChange(slot, rt, paramId, e.target);
+            this.boundLowLevelHandlers[inputId] = handler;
 
-          const eventType = input.tagName === 'SELECT' ? 'change' : 'input';
-          input.addEventListener(eventType, handler);
+            const eventType = input.tagName === 'SELECT' ? 'change' : 'input';
+            input.addEventListener(eventType, handler);
+          }
         }
       }
     }
   },
 
   removeOverrideHandlers() {
-    for (const [handlerKey, handler] of Object.entries(this.boundLowLevelHandlers)) {
-      const input = document.getElementById(handlerKey);
+    for (const [inputId, handler] of Object.entries(this.boundLowLevelHandlers)) {
+      const input = document.getElementById(inputId);
       if (input && handler) {
         const eventType = input.tagName === 'SELECT' ? 'change' : 'input';
         input.removeEventListener(eventType, handler);
@@ -92,7 +114,7 @@ const RuntimeLaunchOverrides = {
     this.boundLowLevelHandlers = {};
   },
 
-  handleLowLevelChange(runtimeId, paramId, target) {
+  handleLowLevelChange(slot, runtimeId, paramId, target) {
     let value;
 
     if (target.type === 'number') {
@@ -100,66 +122,60 @@ const RuntimeLaunchOverrides = {
     } else if (target.type === 'checkbox') {
       value = target.checked;
     } else {
-      // SELECT / fallback: dtype is a string, everything else numeric.
       value = target.value !== '' ? target.value : null;
       if (paramId !== 'kv_cache_dtype' && value !== null) {
         value = parseFloat(value);
       }
     }
 
-    console.log(`[RuntimeLaunchPanel] Override changed: ${paramId} =`, value);
-    this.overrideState[runtimeId][paramId] = value;
-    this.persistOverrides(runtimeId);
-    // BL-051 AP-8 C2: shared debounce \u2014 Resolve-Preview and PUT run together.
-    this.triggerResolveAndPut(runtimeId, 300);
+    console.log(`[RuntimeLaunchPanel] Override changed: ${slot}/${runtimeId}/${paramId} =`, value);
+    this.overrideState[slot][runtimeId][paramId] = value;
+    this.persistOverrides(slot, runtimeId);
+    this.triggerResolveAndPut(slot, runtimeId, 300);
   },
 
-  handleProfileChange(runtimeId, event) {
+  handleProfileChange(slot, runtimeId, event) {
     const newValue = event.target.value;
-    this.selectedProfiles[runtimeId] = newValue;
-    localStorage.setItem(`gepetto.rtl.selected.${runtimeId}`, newValue);
-    console.log(`[RuntimeLaunchPanel] Profile selected for ${runtimeId}:`, newValue);
+    this.selectedProfiles[slot][runtimeId] = newValue;
+    localStorage.setItem(`gepetto.rtl.${slot}.selected.${runtimeId}`, newValue);
+    console.log(`[RuntimeLaunchPanel] Profile selected for ${slot}/${runtimeId}:`, newValue);
 
-    // Auto-clear removed (Step 5b): user controls chat history via "New Chat" button.
-
-    if (this.overrideState[runtimeId]) {
-      this.overrideState[runtimeId].lastResolved = null;
-      // Profile switch: refresh preview immediately, no PUT (selecting a
-      // profile is not a parameter change).
-      this.executeResolvePreview(runtimeId);
+    if (this.overrideState[slot]?.[runtimeId]) {
+      this.overrideState[slot][runtimeId].lastResolved = null;
+      this.executeResolvePreview(slot, runtimeId);
     }
   },
 
   // === Persistence ===
 
-  persistOverrides(runtimeId) {
-    const state = this.overrideState[runtimeId];
+  persistOverrides(slot, runtimeId) {
+    const state = this.overrideState[slot]?.[runtimeId];
+    if (!state) return;
     const toSave = {};
-    for (const k of CANONICAL_OVERRIDE_KEYS) {
+    for (const k of PERSISTABLE_OVERRIDE_KEYS) {
       if (state[k] !== null && state[k] !== undefined) toSave[k] = state[k];
     }
     if (Object.keys(toSave).length > 0) {
-      localStorage.setItem(`gepetto.rtl.overrides.${runtimeId}`, JSON.stringify(toSave));
+      localStorage.setItem(`gepetto.rtl.${slot}.overrides.${runtimeId}`, JSON.stringify(toSave));
     } else {
-      localStorage.removeItem(`gepetto.rtl.overrides.${runtimeId}`);
+      localStorage.removeItem(`gepetto.rtl.${slot}.overrides.${runtimeId}`);
     }
   },
 
   // === Resolve Preview + PUT (shared debounce) ===
 
   /**
-   * BL-051 AP-8 C2: shared debounced action. One UI change \u2014 one timer \u2014
-   * runs both Resolve-Preview and PUT against the same state snapshot.
-   * Prevents PUT/Preview drift and the "DB shows X, UI shows Y, reload
-   * shows Z"-class of bugs.
+   * Shared debounced action. One UI change — one timer — runs both
+   * Resolve-Preview and PUT against the same state snapshot. Prevents
+   * PUT/Preview drift.
    */
-  triggerResolveAndPut(runtimeId, debounceMs) {
+  triggerResolveAndPut(slot, runtimeId, debounceMs) {
     if (this.resolveDebounceTimer) {
       clearTimeout(this.resolveDebounceTimer);
     }
     const fire = () => {
-      this.executeResolvePreview(runtimeId);
-      this.executeProfilePut(runtimeId);
+      this.executeResolvePreview(slot, runtimeId);
+      this.executeProfilePut(slot, runtimeId);
     };
     if (debounceMs === 0) {
       fire();
@@ -168,36 +184,38 @@ const RuntimeLaunchOverrides = {
     }
   },
 
-  // Kept for callers that only want a preview refresh (handleProfileChange,
-  // ERROR-state retry loop in pollStatus). Does NOT trigger a PUT.
-  triggerResolvePreview(runtimeId, debounceMs) {
+  /**
+   * Preview-only refresh used by handleProfileChange and the ERROR-state
+   * retry loop. Does NOT trigger a PUT.
+   */
+  triggerResolvePreview(slot, runtimeId, debounceMs) {
     if (this.resolveDebounceTimer) {
       clearTimeout(this.resolveDebounceTimer);
     }
     if (debounceMs === 0) {
-      this.executeResolvePreview(runtimeId);
+      this.executeResolvePreview(slot, runtimeId);
     } else {
       this.resolveDebounceTimer = setTimeout(() => {
-        this.executeResolvePreview(runtimeId);
+        this.executeResolvePreview(slot, runtimeId);
       }, debounceMs);
     }
   },
 
-  async executeResolvePreview(runtimeId) {
-    const state = this.overrideState[runtimeId];
-    const profileId = this.selectedProfiles[runtimeId];
+  async executeResolvePreview(slot, runtimeId) {
+    const state = this.overrideState[slot]?.[runtimeId];
+    const profileId = this.selectedProfiles[slot]?.[runtimeId];
 
-    if (!profileId) {
-      console.log(`[RuntimeLaunchPanel] No profile selected for ${runtimeId}, skipping preview`);
+    if (!state || !profileId) {
+      console.log(`[RuntimeLaunchPanel] No profile selected for ${slot}/${runtimeId}, skipping preview`);
       return;
     }
 
     state.resolving = true;
-    this.updateResolvingUI(runtimeId, true);
+    this.updateResolvingUI(slot, runtimeId, true);
 
     try {
-      const overrides = this.getApiOverrides(runtimeId);
-      console.log(`[RuntimeLaunchPanel] Resolve preview: profile=${profileId}, overrides=`, overrides);
+      const overrides = this.getApiOverrides(slot, runtimeId);
+      console.log(`[RuntimeLaunchPanel] Resolve preview: slot=${slot}, profile=${profileId}, overrides=`, overrides);
 
       const result = await this.heavyClient.resolvePreview(profileId, overrides);
       state.lastResolved = result;
@@ -207,32 +225,28 @@ const RuntimeLaunchOverrides = {
       }
 
       console.log(`[RuntimeLaunchPanel] Resolve result:`, result);
-      this.updateResolvedUI(runtimeId);
+      this.updateResolvedUI(slot, runtimeId);
 
     } catch (e) {
       console.error(`[RuntimeLaunchPanel] Resolve preview failed:`, e);
-      this.showFeedback(runtimeId, 'error', `Preview failed: ${e.message}`);
+      this.showFeedback(slot, runtimeId, 'error', `Preview failed: ${e.message}`);
     } finally {
       state.resolving = false;
-      this.updateResolvingUI(runtimeId, false);
+      this.updateResolvingUI(slot, runtimeId, false);
     }
   },
 
   /**
    * PUT current overrides to /router/api/profiles/{profile_id}.
-   * Body carries only fields the user actually set (skips nulls), matching
-   * the backend's optional-subset patch contract. Errors are reported as
-   * console + UI feedback only \u2014 they do not invalidate the preview.
+   * Body carries only fields the user actually set.
    */
-  async executeProfilePut(runtimeId) {
-    if (runtimeId === 'ollama') return; // Ollama has no PUT endpoint.
+  async executeProfilePut(slot, runtimeId) {
+    if (runtimeId === 'ollama') return;
 
-    const state = this.overrideState[runtimeId];
-    const profileId = this.selectedProfiles[runtimeId];
+    const state = this.overrideState[slot]?.[runtimeId];
+    const profileId = this.selectedProfiles[slot]?.[runtimeId];
     if (!profileId || !state) return;
 
-    // Build body from canonical keys mapped to backend's *_ui_value names.
-    // Only keys with a non-null value are sent (absent = "do not change").
     const body = {};
     if (state.kv_cache_budget !== null && state.kv_cache_budget !== undefined) {
       body.kv_cache_budget_ui_value = state.kv_cache_budget;
@@ -246,11 +260,10 @@ const RuntimeLaunchOverrides = {
     if (state.worker_context !== null && state.worker_context !== undefined) {
       body.worker_context_ui_value = state.worker_context;
     }
-    if (Object.keys(body).length === 0) return; // nothing to send
+    if (Object.keys(body).length === 0) return;
 
     try {
       const updated = await this.runtimeClient.updateProfile(profileId, body);
-      // Refresh DTO cache entry so renderer reads new bounds without reload.
       const idx = this.profiles.findIndex(p => p.profile_id === profileId);
       if (idx >= 0) {
         this.profiles[idx] = {
@@ -262,37 +275,35 @@ const RuntimeLaunchOverrides = {
       console.log(`[RuntimeLaunchPanel] PUT ok: ${profileId}`);
     } catch (e) {
       console.warn(`[RuntimeLaunchPanel] PUT failed for ${profileId} (corr=${e.correlationId}):`, e.message, e.detail);
-      this.showFeedback(runtimeId, 'error', `Save failed: ${e.message}`);
+      this.showFeedback(slot, runtimeId, 'error', `Save failed: ${e.message}`);
     }
   },
 
   // === UI Updates after Resolve ===
 
-  updateResolvingUI(runtimeId, isResolving) {
-    const group = document.getElementById(`param-group-${runtimeId}`);
+  updateResolvingUI(slot, runtimeId, isResolving) {
+    const group = document.getElementById(`param-group-${slot}-${runtimeId}`);
     if (group) {
       group.classList.toggle('resolving', isResolving);
     }
   },
 
-  updateResolvedUI(runtimeId) {
-    const card = document.querySelector(`.runtime-card[data-runtime="${runtimeId}"]`);
-    if (!card) return;
+  updateResolvedUI(slot, runtimeId) {
+    const accordion = document.getElementById(`rtl-accordion-${slot}`);
+    if (!accordion) return;
 
-    const runtime = this.specs.runtimes.find(r => r.id === runtimeId);
-    if (!runtime) return;
+    const runtimeSpec = this.specs.runtimes.find(r => r.id === runtimeId);
+    if (!runtimeSpec) return;
 
-    const state = this.overrideState[runtimeId];
+    const state = this.overrideState[slot]?.[runtimeId];
     const resolved = state?.lastResolved?.effective_launch?.preview?.effective;
 
-    // BL-051 AP-8 C2: canonical input ids (`${runtimeId}-${canonicalKey}`)
-    // are identical for both runtimes. One mapping list, no runtime branch.
     if (resolved) {
-      for (const key of CANONICAL_OVERRIDE_KEYS) {
-        const input = document.getElementById(`${runtimeId}-${key}`);
+      for (const key of PERSISTABLE_OVERRIDE_KEYS) {
+        const inputId = `${slot}-${runtimeId}-${key}`;
+        const input = document.getElementById(inputId);
         if (!input) continue;
 
-        // User override wins \u2014 don't overwrite the input value.
         const overrideValue = state?.[key];
         if (overrideValue !== null && overrideValue !== undefined) continue;
 
@@ -309,12 +320,11 @@ const RuntimeLaunchOverrides = {
       }
     }
 
-    // Rebuild SELECT options from ui_schema (heavy-resolve path; AP-9 will
-    // retire this in favour of DTO-driven dropdowns).
     const uiSchema = state?.lastResolved?.ui_schema;
     if (uiSchema) {
-      for (const key of CANONICAL_OVERRIDE_KEYS) {
-        const input = document.getElementById(`${runtimeId}-${key}`);
+      for (const key of PERSISTABLE_OVERRIDE_KEYS) {
+        const inputId = `${slot}-${runtimeId}-${key}`;
+        const input = document.getElementById(inputId);
         if (!input || input.tagName !== 'SELECT') continue;
 
         const constraint = uiSchema.constraints?.[key];
@@ -327,9 +337,9 @@ const RuntimeLaunchOverrides = {
       }
     }
 
-    // Update warnings
-    const existingWarnings = card.querySelector('.warnings-container');
-    const newWarningsHtml = this.renderWarnings(runtimeId);
+    // Warnings
+    const existingWarnings = accordion.querySelector('.warnings-container');
+    const newWarningsHtml = this.renderWarnings(slot, runtimeId);
 
     if (existingWarnings) {
       if (newWarningsHtml) {
@@ -338,28 +348,29 @@ const RuntimeLaunchOverrides = {
         existingWarnings.remove();
       }
     } else if (newWarningsHtml) {
-      const paramGroup = card.querySelector('.param-group');
+      const paramGroup = accordion.querySelector('.param-group');
       if (paramGroup) {
         paramGroup.insertAdjacentHTML('afterend', newWarningsHtml);
       }
     }
 
-    // Update effective launch (preserve open/closed state + re-bind handler)
-    const existingEffective = card.querySelector('.effective-launch');
-    const newEffectiveHtml = this.renderEffectiveLaunch(runtime);
+    // Effective launch
+    const elId = `effective-launch-${slot}-${runtimeId}`;
+    const existingEffective = document.getElementById(elId);
+    const newEffectiveHtml = this.renderEffectiveLaunch(slot, runtimeId, runtimeSpec);
     if (existingEffective) {
       const wasOpen = existingEffective.open;
       existingEffective.outerHTML = newEffectiveHtml;
 
-      const newEl = document.getElementById(`effective-launch-${runtimeId}`);
+      const newEl = document.getElementById(elId);
       if (newEl) {
         newEl.open = wasOpen;
-        const handlerKey = `el-${runtimeId}`;
+        const handlerKey = `el-${slot}-${runtimeId}`;
         if (this.boundCollapseHandlers?.[handlerKey]) {
           delete this.boundCollapseHandlers[handlerKey];
         }
         const elHandler = () => {
-          localStorage.setItem(`gepetto.rtl.effectivelaunch.${runtimeId}`, newEl.open ? 'open' : 'closed');
+          localStorage.setItem(`gepetto.rtl.${slot}.effectivelaunch.${runtimeId}`, newEl.open ? 'open' : 'closed');
         };
         newEl.addEventListener('toggle', elHandler);
         if (!this.boundCollapseHandlers) this.boundCollapseHandlers = {};
