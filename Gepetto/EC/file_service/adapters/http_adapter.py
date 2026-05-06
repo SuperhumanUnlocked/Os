@@ -61,7 +61,6 @@ from ..access_service import AccessService
 from ..file_ops import FileOperations, ClientLimits, PathValidationError
 
 # Cross-domain imports: M2 components
-from Gepetto.M2.policy.policy_engine import PolicyEngine
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.audit_logger import AuditLogger
 

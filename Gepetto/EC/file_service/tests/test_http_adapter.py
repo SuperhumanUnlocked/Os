@@ -447,28 +447,10 @@ logging:
         
         (config_dir / "service.yaml").write_text(config_content)
         
-        # Create zones.yaml (correct PolicyEngine schema)
-        zones_content = """
-zones:
-  - name: "public"
-    path_prefix: ""
-    description: "Default catch-all zone"
-    priority: 0
-    policies:
-      external:
-        read: allow
-        write: require_confirmation
-        append: require_confirmation
-      local_remote:
-        read: allow
-        write: require_confirmation
-        append: require_confirmation
-      admin:
-        read: allow
-        write: allow
-        append: allow
-        """
-        (policies_dir / "zones.yaml").write_text(zones_content)
+        # zones.yaml fixture retired (BL-051 AP-11a: AccessService no longer
+        # loads zones.yaml — PolicyEngine code path retired). policies_dir
+        # still passed through to AccessService for backward-compatible
+        # constructor signature; will be cleaned up in AP-11b/d.
         
         # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
         # Legacy-ID → slot mapping (post C-4a, bodies use slot IDs directly):

@@ -13,15 +13,17 @@
 # Status: "Draft"
 # Summary: >
 #   Main access service module with request dispatch, config loading,
-#   session-gate logic, and audit logging. Orchestrates SessionManager and
-#   PolicyEngine. BL-046 Slice 1 C-2: reads client state from MKStore
-#   (MK/governance.db); clients.yaml no longer loaded.
+#   session-gate logic, and audit logging. Orchestrates SessionManager,
+#   ConfirmationHub, and per-client governance via MKStore. BL-046 Slice 1
+#   C-2: reads client state from MKStore (MK/governance.db); clients.yaml
+#   no longer loaded. BL-051 AP-11a: PolicyEngine code path retired —
+#   per-client governance (workspace_root, read/write_auto_approve) is
+#   the sole authorization surface.
 # Version: "2.0.0"
 # DocID: "acc1000005e5f6789012345678901234567890ab"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.M2.Identity.SessionManager"
-#   - "Gepetto.M2.Policy.PolicyEngine"
 #   - "Gepetto.M2.Identity.Stores"
 #   - "Gepetto.M2.Flow.ConfirmationHub"
 #   - "Gepetto.EC.FileService.WriteExecutor"
@@ -33,16 +35,16 @@
 """
 Access Service - Central Filesystem Governance
 
-Purpose: Request dispatch with session-gate and policy evaluation
-Dependencies: session_manager.py, policy_engine.py, config YAMLs
+Purpose: Request dispatch with session-gate and per-client governance
+Dependencies: session_manager.py, MKStore, config YAMLs
 Run: python access_service.py --test-config (for testing)
 Error Handling: Returns structured responses, logs all operations
 
 Request Flow:
 1. Client request arrives (client_id, action, path)
-2. Resolve client_id → client_type
+2. Resolve client_id → client_type via MKStore
 3. IF external + read: Check session (return session_required if missing)
-4. Evaluate policy via PolicyEngine
+4. Apply per-client governance (workspace_root + auto-approve flags)
 5. Return decision: allow, deny, require_confirmation, session_required
 6. Log operation to audit log
 
@@ -63,7 +65,6 @@ from dataclasses import dataclass
 
 # Cross-domain imports: M2 components (Governance)
 from Gepetto.M2.identity.session_manager import SessionManager
-from Gepetto.M2.policy.policy_engine import PolicyEngine
 from Gepetto.M2.identity.stores.sqlite_session_store import SQLiteSessionStore
 from Gepetto.M2.identity.stores.sqlite_session_request_store import SQLiteSessionRequestStore
 from Gepetto.M2.audit_logger import AuditLogger
@@ -88,6 +89,26 @@ from .write_executor import WriteExecutor
 # stale denied row is cleaned up and a new pending request is created.
 # Prevents the deny -> re-pend -> deny -> re-pend infinite loop (F2).
 SESSION_REQUEST_DENY_GRACE_SECONDS = 60
+
+
+# Whitelist of action verbs accepted by check_access. Defense-in-depth
+# fence (BL-051 AP-11a): unknown actions return denied with reason
+# 'unknown_action'. Replaces the implicit denial that PolicyEngine's
+# _ACTION_MAP provided pre-AP-11a. Keep in sync with the action branches
+# below (read family, list/tree/search_content, write/append/edit/delete).
+VALID_ACTIONS = frozenset({
+    "read",
+    "read_preview",
+    "read_tail",
+    "read_range",
+    "list",
+    "tree",
+    "search_content",
+    "write",
+    "append",
+    "edit",
+    "delete",
+})
 
 
 # ============================================================================
@@ -266,8 +287,9 @@ class AccessService:
         # clients.yaml is no longer loaded (C-2): MKStore is the source of
         # truth for client identity, authz flags, approvals, and limits.
         # The file stays on disk until E-1 but AccessService ignores it.
+        # zones.yaml is no longer loaded (BL-051 AP-11a): per-client
+        # governance via MKStore replaces zone-based policy evaluation.
         self.service_config = self._load_yaml('service.yaml')
-        self.zones_config = self._load_yaml('zones.yaml', from_policies=True)
         
         # Extract workspace root: ENV override > service.yaml (Phase 2.10 portability)
         workspace_root_str = (
@@ -306,15 +328,10 @@ class AccessService:
             print(f"[AccessService] Startup: cleaned {cleaned_sessions} expired sessions")
         
         # MKStore — read-only typed access to MK/governance.db
-        # (BL-046 Slice 1 C-2). Constructed BEFORE PolicyEngine because
-        # PolicyEngine now consumes MKStore directly.
+        # (BL-046 Slice 1 C-2). Sole authorization surface for per-client
+        # workspace_root and auto-approve flags (BL-051 AP-11a: PolicyEngine
+        # code path retired).
         self.mk_store = MKStore(self.mk_db_path)
-        
-        self.policy_engine = PolicyEngine(
-            self.zones_config['zones'],
-            self.mk_store,
-            str(self.workspace_root)
-        )
         
         # Initialize file operations (ACCESS-2)
         self.file_ops = FileOperations(self.workspace_root)
@@ -394,18 +411,18 @@ class AccessService:
         Reload config files and reinitialize workspace-root-dependent components.
         
         FULL RELOAD (BL-046 Slice 1 C-2):
-        - Reloads service.yaml, zones.yaml (clients.yaml removed)
+        - Reloads service.yaml (clients.yaml removed in C-2,
+          zones.yaml removed in BL-051 AP-11a)
         - ENV-first root resolution (consistent with __init__)
-        - Re-instantiates PolicyEngine against existing MKStore
         - Re-instantiates WriteExecutor (no stale file_ops references)
         - Re-wires ConfirmationHub (preserves in-flight queue state)
         
         MKStore is NOT rebuilt: the governance DB path does not change
         through config reload, and MKStore holds no cached state.
         """
-        # 1. Reload config files (clients.yaml removed in C-2)
+        # 1. Reload config files (clients.yaml removed in C-2,
+        # zones.yaml removed in BL-051 AP-11a)
         self.service_config = self._load_yaml('service.yaml')
-        self.zones_config = self._load_yaml('zones.yaml', from_policies=True)
         
         old_root = self.workspace_root
         
@@ -422,12 +439,6 @@ class AccessService:
             self.workspace_root = Path(root_str)
         
         # 3. Re-instantiate all file-I/O components (no stale references)
-        self.policy_engine = PolicyEngine(
-            self.zones_config['zones'],
-            self.mk_store,
-            str(self.workspace_root)
-        )
-        
         self.file_ops = FileOperations(self.workspace_root)
         
         self.write_executor = WriteExecutor(
@@ -519,7 +530,7 @@ class AccessService:
             # 7. Update ENV so reload_config() reads the new root (not the startup ENV override)
             os.environ['GEPETTO_WORKSPACE_ROOT'] = new_root_resolved
             
-            # 8. Reload config → reinitializes file_ops, policy_engine, write_executor, confirmation_hub
+            # 8. Reload config → reinitializes file_ops, write_executor, confirmation_hub
             self.reload_config()
             
         except Exception as e:
@@ -1085,10 +1096,28 @@ class AccessService:
                 is NOT consulted (no Safety Ceiling — BL-051 §2.7 S3).
             0.5 File existence + type check (BEFORE session gate!)
             2. Session gate (external + read_* and list)
-            3. Policy evaluation (ALL actions; deny is terminal)
-            4. Write/Append/Edit → pending_confirmation (only if policy does not deny)
+            3. Per-client governance: write/read auto-approve flags decide
+               (BL-051 AP-11a: PolicyEngine code path retired)
+            4. Write/Append/Edit → pending_confirmation (only if write_auto_approve is false)
             5. Read allowed → allow
         """
+        # 0) ACTION WHITELIST (BL-051 AP-11a defense-in-depth fence).
+        #    Pre-AP-11a, PolicyEngine._ACTION_MAP denied unknown actions
+        #    via Step 3. With Step 3 retired, validate the action verb
+        #    here — BEFORE any client lookup or boundary work — so an
+        #    unknown verb cannot fall through to Step 5 (read allow).
+        if action not in VALID_ACTIONS:
+            return AccessDecision(
+                status="denied",
+                client_id=client_id,
+                client_type="unknown",
+                action=action,
+                path=path,
+                reason="unknown_action",
+                approval_mode="none",
+                approval_outcome="denied",
+            )
+        
         # 0a) CLIENT LOOKUP (vorgezogen aus altem Step 1).
         #     The per-client boundary check below requires client.workspace_root,
         #     so identity must be resolved first. Order of identity reasons
@@ -1134,8 +1163,11 @@ class AccessService:
                 approval_outcome="denied",
             )
         if client.policy_role is None:
-            # Occupied + boundaried but unclassified — PolicyEngine would
-            # deny anyway; short-circuit with a clearer reason.
+            # Unclassified slot — deny until `policy_role` column is dropped
+            # in AP-11c. The legacy PolicyEngine code path (BL-051 AP-11a)
+            # would also have denied here; this short-circuit preserves the
+            # deny semantics with a clearer reason. Becomes mechanically
+            # unreachable when AP-11c removes the column from the dataclass.
             return AccessDecision(
                 status="denied",
                 client_id=client_id,
@@ -1359,19 +1391,11 @@ class AccessService:
                     **diagnostics,
                 )
         
-        # 3) Policy evaluation (ALL actions; deny is terminal)
-        policy_decision = self.policy_engine.evaluate(client_id, action, path)
-        
-        if policy_decision == "deny":
-            return AccessDecision(
-                status="denied",
-                client_id=client_id,
-                client_type=client_type,
-                action=action,
-                path=path,
-                reason="policy_deny",
-                **diagnostics,
-            )
+        # 3) Policy evaluation retired (BL-051 AP-11a). Per-client governance
+        #    via MKStore (workspace_root + auto-approve flags) is the sole
+        #    authorization surface. The boundary check (Step 0b) and the
+        #    write/read-auto-approve flags below replace the zone-based
+        #    deny path.
         
         # 4) Write/Append/Edit/Delete → auto-approve or pending_confirmation
         if action in ("write", "append", "edit", "delete"):
@@ -1486,13 +1510,6 @@ def test_config_loading():
         for c in occupied:
             print(f"   - {c.client_id}: {c.display_name} "
                   f"(type={c.client_type}, role={c.policy_role})")
-        
-        print(f"\n✅ Zones Loaded: {len(service.zones_config['zones'])} zones")
-        for zone in service.zones_config['zones'][:5]:  # Show first 5
-            print(f"   - {zone['name']}: {zone['path_prefix'] or '(default)'}")
-        
-        print(f"\n✅ Policy Engine Initialized")
-        print(f"   Zone Count: {len(service.policy_engine.zones)}")
         
         print(f"\n✅ Session Manager Initialized")
         print(f"   Store Type: {type(service.session_store).__name__}")

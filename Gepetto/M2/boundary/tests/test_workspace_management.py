@@ -252,6 +252,10 @@ def test_hot_reload_updates_boundary_check():
     assert resolved == new_file
 
 
+@pytest.mark.skip(
+    reason="BL-051 AP-11a: service.policy_engine retired. Test will be "
+           "retired in AP-11d together with global apply_workspace_root_change."
+)
 def test_component_roots_updated_after_workspace_change():
     """
     Bug 2.10b.1: After apply_workspace_root_change(), all sub-components

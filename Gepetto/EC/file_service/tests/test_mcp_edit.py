@@ -336,65 +336,7 @@ class TestEditGovernance:
 
         assert result['status'] == 'denied'
 
-    @patch('time.sleep')
-    def test_edit_zone_deny(self, mock_sleep, temp_workspace):
-        """T15: Edit in denied zone → denied"""
-        # Create zone config with denied zone
-        zones_config = {
-            'zones': [
-                {
-                    'name': 'secrets',
-                    'path_prefix': 'secrets/',
-                    'priority': 100,
-                    'policies': {
-                        'external': {'read': 'deny', 'write': 'deny'},
-                        'local_remote': {'read': 'deny', 'write': 'deny'}
-                    }
-                },
-                {
-                    'name': 'default',
-                    'path_prefix': '',
-                    'priority': 0,
-                    'policies': {
-                        'external': {
-                            'read': 'allow',
-                            'write': 'require_confirmation',
-                            'append': 'require_confirmation'
-                        },
-                        'local_remote': {
-                            'read': 'allow',
-                            'write': 'require_confirmation'
-                        }
-                    }
-                }
-            ]
-        }
-        with open(temp_workspace['policies_dir'] / 'zones.yaml', 'w') as f:
-            yaml.dump(zones_config, f)
-
-        # Create the secrets directory and file
-        secrets_dir = temp_workspace['workspace'] / "secrets"
-        secrets_dir.mkdir()
-        (secrets_dir / "password.txt").write_text("secret123\n", encoding='utf-8')
-
-        audit_file = temp_workspace['workspace'] / "data" / "zone_edit_log.jsonl"
-        env_patch = {'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir'])}
-        with patch.dict('os.environ', env_patch):
-            with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
-                mock_path.return_value.parent.parent = temp_workspace['workspace']
-                adapter = MCPAdapter(
-                    'external_1',
-                    audit_log_path=audit_file,
-                    mk_db_path=temp_workspace['governance_db'],
-                )
-
-        result = adapter.handle_edit(
-            "secrets/password.txt",
-            [{"old_text": "secret123", "new_text": "hacked"}],
-            dry_run=False,
-        )
-
-        assert result['status'] == 'denied'
+    # test_edit_zone_deny RETIRED (BL-051 AP-11a): zone-based policy removed.
 
     @patch('time.sleep')
     def test_validation_error_does_not_create_pending_request(self, mock_sleep, mcp_adapter, temp_workspace):

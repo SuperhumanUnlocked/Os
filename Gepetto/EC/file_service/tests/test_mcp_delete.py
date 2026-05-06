@@ -82,54 +82,8 @@ class TestMCPDelete:
         assert ('boundary' in result['reason'].lower()
                 or 'outside' in result['reason'].lower())
 
-    def test_delete_zone_deny(self, temp_workspace):
-        """Delete in denied zone returns denied"""
-        # Create secrets zone with deny policy
-        zones_config = {
-            'zones': [
-                {
-                    'name': 'denied_zone',
-                    'path_prefix': 'secrets/',
-                    'priority': 100,
-                    'policies': {
-                        'external': {'read': 'deny', 'write': 'deny', 'append': 'deny'},
-                        'local_remote': {'read': 'deny', 'write': 'deny', 'append': 'deny'}
-                    }
-                },
-                {
-                    'name': 'default',
-                    'path_prefix': '',
-                    'priority': 0,
-                    'policies': {
-                        'external': {'read': 'allow', 'write': 'require_confirmation', 'append': 'require_confirmation'},
-                        'local_remote': {'read': 'allow', 'write': 'require_confirmation'}
-                    }
-                }
-            ]
-        }
-        with open(temp_workspace['policies_dir'] / 'zones.yaml', 'w') as f:
-            yaml.dump(zones_config, f)
-
-        # Create target file in denied zone
-        secrets_dir = temp_workspace['workspace'] / "secrets"
-        secrets_dir.mkdir(exist_ok=True)
-        (secrets_dir / "key.txt").write_text("secret", encoding='utf-8')
-
-        audit_file = temp_workspace['workspace'] / "data" / "denied_delete_log.jsonl"
-        env_patch = {'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir'])}
-        with patch.dict('os.environ', env_patch):
-            with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
-                mock_path.return_value.parent.parent = temp_workspace['workspace']
-                adapter = MCPAdapter(
-                    'external_1',
-                    audit_log_path=audit_file,
-                    mk_db_path=temp_workspace['governance_db'],
-                )
-
-        result = adapter.handle_delete("secrets/key.txt")
-
-        assert result['status'] == 'denied'
-        assert 'policy_deny' in result.get('reason', '').lower()
+    # test_delete_zone_deny RETIRED (BL-051 AP-11a): zone-based policy
+    # removed; per-client governance via MKStore is the sole authz surface.
 
     @patch('time.sleep')  # B1: prevent real polling delay
     def test_delete_approved_executes(self, mock_sleep, mcp_adapter, temp_workspace):

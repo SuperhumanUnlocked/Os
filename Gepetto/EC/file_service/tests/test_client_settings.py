@@ -246,30 +246,12 @@ class TestCheckAccessStep4:
 
 
 # ============================================================================
-# #5 Zone Deny Overrides Auto-Approve (INV-1)
+# #5 Zone Deny Overrides Auto-Approve — RETIRED (BL-051 AP-11a)
 # ============================================================================
-
-
-class TestZoneDenyOverridesAuto:
-    """INV-1: Zone denial is terminal, precedes approval policy."""
-
-    def test_zone_deny_blocks_auto_approved_write(self, svc):
-        """Even with write_auto_approve=True, zone deny -> denied."""
-        # subdir has zone deny for write
-        (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
-        decision = svc.check_access("internal_2", "write", "subdir/blocked.txt")
-        assert decision.status == "denied"
-        assert decision.reason == "policy_deny"
-
-    def test_zone_deny_blocks_auto_approved_edit(self, svc):
-        (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
-        decision = svc.check_access("internal_2", "edit", "subdir/blocked.txt")
-        assert decision.status == "denied"
-
-    def test_zone_deny_blocks_auto_approved_delete(self, svc):
-        (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
-        decision = svc.check_access("internal_2", "delete", "subdir/blocked.txt")
-        assert decision.status == "denied"
+# Tests for INV-1 (Zone denial precedes approval policy) deleted because
+# zone-based policy was retired in BL-051 AP-11a (PolicyEngine code path
+# removed). Per-client governance via MKStore (workspace_root +
+# read/write_auto_approve flags) is now the sole authorization surface.
 
 
 # ============================================================================

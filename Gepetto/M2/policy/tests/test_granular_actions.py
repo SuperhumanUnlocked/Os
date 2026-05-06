@@ -288,7 +288,7 @@ def test_append_requires_existing_file(access_service):
 
 
 def test_unknown_action_denied(access_service):
-    """Bonus: unknown action -> denied by policy engine"""
+    """Defense-in-depth: unknown action -> denied (BL-051 AP-11a action whitelist)."""
     
     # Call check_access with unknown action
     decision = access_service.check_access(
@@ -297,24 +297,13 @@ def test_unknown_action_denied(access_service):
         path="test_file.txt"
     )
     
-    # Should be denied by policy engine (unknown action mapping)
+    # Should be denied by VALID_ACTIONS whitelist (post-AP-11a defense-in-depth)
     assert decision.status == "denied", "Unknown action should be denied"
 
 
-def test_write_denied_zone_returns_denied(access_service):
-    """Write in denied zone must be rejected by policy (never reach pending)"""
-    
-    # zones.yaml has write: deny for external clients
-    # Policy must be evaluated BEFORE pending_confirmation
-    decision = access_service.check_access(
-        client_id="external_1",
-        action="write",
-        path="test_file.txt"
-    )
-    
-    # Assertions: denied by policy, NOT pending_confirmation
-    assert decision.status == "denied", "Write in denied zone must be denied"
-    assert decision.reason == "policy_deny"
+# test_write_denied_zone_returns_denied RETIRED (BL-051 AP-11a):
+# zone-based policy removed; per-client governance via MKStore is the sole
+# authz surface.
 
 
 if __name__ == "__main__":
