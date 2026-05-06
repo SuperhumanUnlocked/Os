@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.40.0  
-**Date:** 2026-05-05  
+**Version:** v0.41.0  
+**Date:** 2026-05-06  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.41.0 changes (2026-05-06):** **BL-036 (Multi-device setup) konkretisiert** von vager Vision zur Backend-Konsolidierungs-Architektur. Aufgekommen während BL-051 AP-10.5c P3 (Backend-IST-Lese 2026-05-06): Backend ist heute strukturell single-client (RuntimeManager-Singleton, Heavy-Endpoints ohne `slot_id`, Agent-URL hardcoded aus Config). Operator-Entscheidung 2026-05-06: AP-10.5c-Scope geschrumpft auf Frontend-only mit n=1 plus Migration-007-Backfill; Backend-Per-Client-Architektur wandert in BL-036, das von vager Vision zur konkreten BL aufgewertet wird. Triangle-Review-Pflicht vor Concept-Schreibung. ProArt P16 als Erst-Konsument. Strategic Sequence Position TBD nach BL-051-Closure.
 
 **v0.40.0 changes (2026-05-05):** Two new catch-up items added to Cluster I, both surfaced during BL-051 AP-10.5b: **BL-058 (MCP/HTTP Adapter S1-Routing-Erzwingung)** addresses Smoke-Finding F3 — MCP-Adapter kann heute (Behauptung aus Handoff, nicht code-verifiziert) Tool-Calls auch dann ausführen, wenn der S1-Service down ist, weil keine HTTP-Trennung zwischen Adapter und S1-Bibliothek existiert; das umgeht Audit/Tracking. **BL-059 (ConfirmationHub Reason-String generisch für Auto-Reject)** addresses F10 — niedrige Priorität, Reason-String-Asymmetrie bei Auto-Reject-on-Root-Change. Strategic Sequence #3 catch-up list ergänzt um BL-058 + BL-059. ID-Bereich V–Z gefüllt; numerische IDs gewählt analog zu BL-057.
 
@@ -185,6 +187,8 @@ The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 20
 
 Sequence is binding for ordering decisions. Items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Position #1 (BL-047) closed 2026-04-30; current sequence head is #2 (BL-051 Concept v0.8 — ready for Persist als v1.0).**
 
+**Open sequence question (2026-05-06):** **BL-036 (Multi-device setup)** wurde 2026-05-06 von vager Vision zur konkreten Backend-Konsolidierungs-BL aufgewertet (AP-10.5c-Scope-Schrumpfung). Triangle-Review-Pflicht vor Concept-Schreibung. **Strategic Sequence Position TBD** — wird nach BL-051-Closure entschieden. Erwartete Kandidaten-Positionen: zwischen Catch-Up #3 und Database-Resilience-Sequence #4, oder parallel zu #4. Operator-Entscheidung verschoben auf BL-051-Closure-Zeitpunkt.
+
 ---
 
 ## 3. Detail Cards
@@ -307,9 +311,53 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
 
 ### BL-036 — Multi-device setup (second device, laptop workflow)
 
-**Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24 | `PROTECTED`
+**Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-05-06 | `PROTECTED`
 
-- **Vision:** Second device with full workflow. Dependencies: BL-002, WP 3.4.1 (was BL-034). Relates to Phase 3.4.2–3.4.5.
+- **Vision:** Multi-Client-Architektur produktiv machen — zweites Device (ProArt P16) deploybar, Operator-Workflow "neuer Client = DB-Eintrag + Agent-Deployment + Profile in DB" funktioniert ohne Code-Änderungen am Backend. Erste Device parallel zur zweiten läuft als Single-Active-pro-Client. ProArt ist Test-Case und produktiver Konsument.
+- **Genesis:** BL-036 stand seit Phase 3.4 als vage "second device, laptop workflow"-Vision im Backlog. **Während BL-051 AP-10.5c (UI Per-Client-Restructure)** wurde 2026-05-06 sichtbar, dass das Backend heute strukturell single-client ist (RuntimeManager-Singleton, `/heavy/*`-Endpoints ohne `slot_id`-Argument, Agent-URL hardcoded aus Config statt DB). AP-10.5c hat den Frontend-Code Multi-Client-strukturiert vorbereitet (Akkordeon-pro-Client, n=1 funktional), aber die Backend-Architektur muss in einem eigenen, Triangle-reviewten BL umgesetzt werden. BL-036 wird damit von vager Vision zur konkreten Backend-Konsolidierung mit ProArt als Erst-Konsumenten.
+- **Operator-Workflow nach BL-036-Closure:**
+  1. Operator legt neuen Client in `governance.db.clients` an (CLI oder UI)
+  2. Operator deployed Agent auf der Device (manuell oder über Deployment-Skript)
+  3. Profile für neuen Client in `registry.db.runtime_instances` (manuell oder via BL-050 Profile-Generator)
+  4. UI-Akkordeon erscheint automatisch für neuen Client — **kein Code-Eingriff**
+- **Anticipated scope (placeholder, not authoritative — to be Triangle-reviewed):**
+  - **DB-Schema-Erweiterung `governance.db.clients`:** Agent-Adressierbarkeit. Vorläufige Vorschläge (Triangle-Frage):
+    - **Variante α:** `agent_url TEXT` (eine Spalte mit voller URL)
+    - **Variante β:** `agent_host TEXT` + `agent_port INTEGER` (zwei Spalten, expliziter)
+    - **Variante γ:** Eigene Tabelle `agents` mit `client_id`, `host`, `port`, `health_url` (falls Konfiguration komplexer wird)
+  - **`RuntimeManager` Singleton → Per-Client-Map:** S2-Service-Bootstrap erzeugt einen `RuntimeManager` pro `is_bound`-Slot. Heute eine Instanz, nach BL-036 Map `slot_id → RuntimeManager`.
+  - **Heavy-Endpoints werden `slot_id`-aware:** `POST /api/heavy/{slot_id}/load`, `POST /api/heavy/{slot_id}/stop`, `GET /api/heavy/{slot_id}/status` (oder ähnliche Schema-Variante — Triangle-Frage). Heutige `/api/heavy/*`-Endpoints werden retired oder als shorthand auf den ersten Slot weitergeleitet.
+  - **`/api/clients/{slot_id}/status` (existiert bereits, AP-7 7-γ) wird primäre Polling-Quelle:** Frontend pollt diese statt heutiger globaler `/heavy/status`. DTO `ClientRuntimeStatusDTO` muss um Health-Check-Felder und `last_error` erweitert werden, die heute nur in `RuntimeStatusUiDTO` leben.
+  - **DB-First-Status-Read:** `runtime_instances.runtime_status` wird kanonische Source-of-Truth für Lifecycle-Status. RuntimeManager-Memory-State wird Read-Through-Cache, nicht Source. Eliminiert die heute bestehende doppelte Wahrheit zwischen Memory und DB (BL-046 §Phase 4.1.1 Reactivation-Tech-Debt).
+  - **Frontend-Polling-Migration:** RuntimeLaunch-Panel iteriert über bound visible Clients, pollt pro Client `/api/clients/{slot_id}/status`. Akkordeon-pro-Client-Struktur aus AP-10.5c bleibt unverändert — nur die Datenquelle wechselt.
+  - **Agent-Deployment-Workflow:** Dokumentation oder Skript für "neuer Client = neuer Agent". Triangle-Frage: Skript-only, CLI-Subcommand, oder UI-Trigger?
+  - **ProArt-Hardware-Integration:** ARM64 / GB10 / 128GB UMA. Agent-Build für ARM64 (heute Spark-Agent ist x86_64). Profile-Templates für ProArt-Hardware-Klasse.
+  - **Single-Active-pro-Client:** UI-Regel bleibt (aus AP-10.5c P1). Backend-Erzwingung pro `RuntimeManager`-Instanz, nicht global.
+- **Why IDEA:**
+  - Architektur-Entscheidungen (DB-Schema-Variante α/β/γ, Endpoint-Schema, DB-First-Read-Strategie) sind Triangle-Review-pflichtig vor Code-Phase
+  - Konkreter Sub-AP-Schnitt entsteht aus Triangle-Review-Ergebnissen
+  - ProArt-Hardware-Spezifika sind heute nicht eindeutig dokumentiert (ARM64-Agent-Build, Profile-Template-Format für GB10)
+- **Dependencies:**
+  - **BL-051 fully merged** (Pflicht): AP-10.5c Frontend muss Multi-Client-strukturiert ready sein, AP-11/AP-12 Cleanup muss durch sein. Ohne BL-051-Closure wird Backend-Refactor in BL-036 von altem Code-Ballast belastet.
+  - **BL-058 NICHT Pflicht aber synergetisch:** F3-MCP-Adapter-S1-Routing-Erzwingung wird in BL-058 adressiert. Wenn BL-058 vor BL-036 läuft, ist die Sicherheits-Architektur sauber. Wenn BL-036 zuerst, muss F3 separat verifiziert werden.
+  - **BL-050 nicht Pflicht aber synergetisch:** Profile-Generator macht den "Profile für neuen Client"-Schritt komfortabel. Ohne BL-050 muss Operator Profile manuell in DB anlegen.
+- **Estimated Aufwand:** XL. Mehrere AP-Pakete:
+  - DB-Schema-Erweiterung + Migration
+  - RuntimeManager-Refactor + Bootstrap-Änderung
+  - Heavy-Endpoint-Schema-Änderung
+  - DTO-Erweiterung (`ClientRuntimeStatusDTO`)
+  - Frontend-Polling-Migration
+  - ProArt-Hardware-Integration (ARM64-Agent, Profile-Templates)
+  - Pytest-Erweiterungen (Multi-Client-Szenarien)
+  - Live-Smoke mit ProArt als Test-Case
+- **Triangle-Review-Pflicht:** **JA, vor Concept-Schreibung.** ChatGPT + Gemini + DeepSeek. Architekturfragen die Triangle entscheiden soll: DB-Schema-Variante, Endpoint-URL-Schema, RuntimeManager-Map vs. anderes Modell, DB-First-Read-Mechanik, Agent-Deployment-Trigger.
+- **Not in scope:**
+  - Multi-Device-Profile-Routing innerhalb desselben Models (wenn ein Modell auf mehreren Devices laufen könnte) — spätere Phase
+  - Worker-Routing zwischen Devices — BL-051 hatte das für S5 vorbereitet, produktive Aktivierung ist eigene Phase
+  - Agent-Auto-Discovery / mDNS / Service-Discovery — explizite DB-Eintrag-Variante ist die einfachere
+  - Multi-Operator (mehrere Operator-UIs gleichzeitig) — separate Sicherheits-Frage
+- **Strategic Sequence Position:** **TBD** — zu entscheiden nach BL-051-Closure. Erwartete Position zwischen BL-051-Closure und BL-055/054/056 (Database Resilience), oder parallel dazu. Operator-Entscheidung 2026-05-06.
+- **Carry-over from earlier vision:** Original vision (Phase 3.4 Era) bezog sich auf BL-002 und WP-3.4.1 als Vorbedingungen. Beide sind heute durch BL-046 Slice 1+2 und BL-051 abgedeckt; BL-036 erbt damit den vollen post-BL-051-Kontext.
 
 ---
 
