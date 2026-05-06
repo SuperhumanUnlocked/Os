@@ -167,7 +167,7 @@ class TestGovernanceMigration:
         weiteren Schema-Erweiterung wächst dieses Set entsprechend mit.
         """
         expected = {
-            "client_id", "display_name", "client_type", "policy_role",
+            "client_id", "display_name", "client_type",
             "visible_in_ui",
             "active_profile_id",
             "max_lines", "max_bytes", "allow_full_file",
@@ -188,50 +188,6 @@ class TestGovernanceMigration:
                 "WHERE type='index' AND name='idx_clients_visible'"
             ).fetchone()
             assert row is not None
-
-    def test_migration_002_seeds_internal_0_policy_role(self, migrated_db):
-        """Migration 002's UPDATE sets internal_0.policy_role = 'admin'.
-
-        On a fresh install the clients table is empty after migration
-        (seed runs later), so the UPDATE is a no-op here. The
-        authoritative test for fresh installs lives in
-        ``test_seed_internal_0_has_policy_role_admin``. This test
-        exists to document that the migration statement is well-formed
-        SQL and executes without error against the post-001 schema.
-        """
-        with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
-            # Schema has the column.
-            cols = {r[1] for r in conn.execute("PRAGMA table_info(clients)")}
-        assert "policy_role" in cols
-
-    def test_migration_002_update_targets_internal_0_for_live_dbs(
-        self, migrated_db
-    ):
-        """Simulate a pre-A-8 live DB: insert a pre-seed-style row with
-        ``policy_role = NULL`` and verify the UPDATE from migration 002
-        would set it to 'admin' on re-migration. This is the live-DB
-        upgrade path (B-1a re-run scenario).
-        """
-        with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
-            # Insert an internal_0 row mimicking pre-A-8 seed state.
-            conn.execute(
-                "INSERT INTO clients (client_id, client_type, policy_role, "
-                "created_at, updated_at, updated_by) "
-                "VALUES ('internal_0', 'internal', NULL, "
-                "datetime('now'), datetime('now'), 'pre_a8_seed')"
-            )
-            # Re-run the UPDATE from migration 002.
-            conn.execute(
-                "UPDATE clients SET policy_role = 'admin', "
-                "updated_at = datetime('now'), updated_by = 'migration_002' "
-                "WHERE client_id = 'internal_0'"
-            )
-            row = conn.execute(
-                "SELECT policy_role, updated_by FROM clients "
-                "WHERE client_id = 'internal_0'"
-            ).fetchone()
-        assert row[0] == "admin"
-        assert row[1] == "migration_002"
 
     def test_client_type_check_rejects_bogus_value(self, migrated_db):
         """CHECK (client_type IN ('external', 'internal')) is enforced."""
@@ -372,28 +328,6 @@ class TestGovernanceSeed:
                 r[0] for r in conn.execute("SELECT updated_by FROM clients")
             }
         assert vals == {"seed"}
-
-    def test_seed_internal_0_has_policy_role_admin(self, seeded_db):
-        """Post-seed: internal_0.policy_role = 'admin' (via Migration 002)."""
-        with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
-            row = conn.execute(
-                "SELECT policy_role FROM clients WHERE client_id = 'internal_0'"
-            ).fetchone()
-        assert row[0] == "admin"
-
-    def test_seed_other_slots_have_null_policy_role(self, seeded_db):
-        """Post-seed: only internal_0 has policy_role set; rest are NULL.
-
-        external_1/2, internal_2 get their policy_role from migrate-from-yaml
-        (B-1c); external_3, internal_1, internal_3 remain NULL as reserved.
-        """
-        with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
-            rows = conn.execute(
-                "SELECT client_id, policy_role FROM clients "
-                "WHERE client_id != 'internal_0'"
-            ).fetchall()
-        for cid, pr in rows:
-            assert pr is None, f"{cid}: expected NULL policy_role, got {pr!r}"
 
     def test_seed_refuses_rerun_on_non_empty(self, seeded_db):
         """apply_seeds refuses when domain tables are non-empty (no --force)."""

@@ -205,13 +205,11 @@ _AUTHORIZED_ADMIN = SlotActivation(
 _OCCUPIED_LOCAL_AUTHORIZED = SlotActivation(
     slot="internal_2",
     display_name="Spark",
-    policy_role="local_remote",
     governance_authorized=True,
 )
 _OCCUPIED_EXTERNAL_AUTHORIZED = SlotActivation(
     slot="external_1",
     display_name="Claude",
-    policy_role="external",
     read_auto_approve=True,
     governance_authorized=True,
 )
@@ -297,7 +295,6 @@ class TestStep0PerClientEnforcement:
                 SlotActivation(
                     slot="internal_2",
                     display_name="Spark",
-                    policy_role="local_remote",
                     governance_authorized=True,
                 ),
             ],
@@ -316,34 +313,6 @@ class TestStep0PerClientEnforcement:
         )
         assert decision.status == "denied"
         assert decision.reason == "no_workspace_assigned"
-
-    def test_unclassified_slot_denies_with_reason(self, tmp_path):
-        """Bound slot with workspace_root set but policy_role IS NULL
-        → denied/unclassified_slot.
-
-        Pins the AP-6 reordering: policy_role check moved into Step 0a
-        (was inside Step 1 in the legacy code path). The slot is bound
-        (display_name + workspace_root via default), only policy_role
-        is missing.
-        """
-        _, svc, _ = _make_app(
-            tmp_path,
-            [
-                SlotActivation(
-                    slot="internal_2",
-                    display_name="Spark",
-                    # policy_role intentionally omitted
-                    governance_authorized=True,
-                ),
-            ],
-        )
-        decision = svc.check_access(
-            client_id="internal_2",
-            action="read_preview",
-            path="sample.txt",
-        )
-        assert decision.status == "denied"
-        assert decision.reason == "unclassified_slot"
 
     def test_path_within_client_root_allows(self, tmp_path):
         """A path inside the per-client workspace_root passes Step 0b."""
@@ -733,7 +702,6 @@ class TestCrossClientIsolation:
                 SlotActivation(
                     slot="internal_2",
                     display_name="Spark",
-                    policy_role="local_remote",
                     governance_authorized=True,
                     workspace_root=str(workspace_b),  # explicit override
                 ),
@@ -1268,7 +1236,6 @@ class TestApprovalModeOutcome:
         external_no_auto = SlotActivation(
             slot="external_1",
             display_name="Claude",
-            policy_role="external",
             read_auto_approve=False,
             governance_authorized=True,
         )
@@ -1300,7 +1267,6 @@ class TestApprovalModeOutcome:
         external_no_auto = SlotActivation(
             slot="external_1",
             display_name="Claude",
-            policy_role="external",
             read_auto_approve=False,
             governance_authorized=True,
         )
@@ -1337,7 +1303,6 @@ class TestApprovalModeOutcome:
         external_auto_write = SlotActivation(
             slot="external_1",
             display_name="Claude",
-            policy_role="external",
             read_auto_approve=True,
             write_auto_approve=True,
             governance_authorized=True,

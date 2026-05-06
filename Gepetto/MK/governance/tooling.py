@@ -94,15 +94,6 @@ _AUTHZ_FLAGS: frozenset[str] = frozenset({
     "registry_authorized",
 })
 
-# Whitelist of values accepted by ``set_policy_role`` and by the
-# ``type`` → ``policy_role`` mapping in ``migrate_from_yaml``. SQLite
-# ALTER TABLE ADD COLUMN cannot carry a CHECK constraint (§3.5), so
-# enum enforcement lives in the Python layer — consistent with the
-# slot-ID validation pattern (§3.4). ``NULL`` is permitted at the DB
-# layer (reserved slots) but is not a member of this set; callers
-# pass ``None`` explicitly to clear.
-POLICY_ROLES: frozenset[str] = frozenset({"external", "local_remote", "admin"})
-
 # ----------------------------------------------------------------------
 # Constants for migrate_from_yaml (A-6 / Concept v0.5.2 §3.9)
 # ----------------------------------------------------------------------
@@ -237,52 +228,6 @@ class GovernanceTooling:
             "updated_at = datetime('now'), updated_by = ? "
             "WHERE client_id = ?",
             (root, actor, slot),
-            slot=slot,
-        )
-
-    def set_policy_role(
-        self,
-        slot: str,
-        role: Optional[str],
-        *,
-        actor: str,
-    ) -> None:
-        """Set the ``policy_role`` for a slot. ``None`` clears it.
-
-        ``policy_role`` is the zone-policy classification dimension
-        (Charter v0.7.1 §3.3) — it is orthogonal to ``client_type`` and
-        to the authz flags. Values map 1:1 to ``zones.yaml`` keys.
-
-        ``role`` must be either ``None`` (clear) or a member of
-        ``POLICY_ROLES``. Empty or whitespace-only strings are rejected
-        with ``ValueError`` — they are ambiguous between "unset" and
-        "typo" (same rule as ``set_display_name``).
-
-        Unlike ``set_display_name``, this setter does NOT protect
-        ``internal_0`` from being reset to ``None``: ``internal_0``'s
-        role is set by Migration 002 (not by the seed), and a future
-        admin-level reconfiguration is a legitimate operator act.
-        ``clear_slot`` deliberately does not touch ``policy_role``
-        (§3.9) so the two paths cannot collide.
-        """
-        self._require_nonempty_actor(actor)
-        if role is not None:
-            if not isinstance(role, str) or not role.strip():
-                raise ValueError(
-                    "policy_role must be a non-empty, non-whitespace "
-                    "string; use None to clear"
-                )
-            if role not in POLICY_ROLES:
-                raise ValueError(
-                    f"unknown policy_role {role!r}; "
-                    f"must be one of {sorted(POLICY_ROLES)} or None"
-                )
-        self._require_valid_slot(slot)
-        self._execute_update(
-            "UPDATE clients SET policy_role = ?, "
-            "updated_at = datetime('now'), updated_by = ? "
-            "WHERE client_id = ?",
-            (role, actor, slot),
             slot=slot,
         )
 
@@ -770,23 +715,6 @@ class GovernanceTooling:
                     f"{yaml_display_name!r}"
                 )
             entry["display_name"] = yaml_display_name
-
-        # policy_role: sourced from YAML `type` field, validated against
-        # POLICY_ROLES. Required for migration-populated slots
-        # (external_1/2, internal_2); for internal_0 the seed/Migration-002
-        # value 'admin' wins (same principle as display_name — Q10).
-        if slot != "internal_0":
-            yaml_type = cdata.get("type")
-            if (
-                not isinstance(yaml_type, str)
-                or yaml_type not in POLICY_ROLES
-            ):
-                raise ValueError(
-                    f"{yaml_key}.type must be one of "
-                    f"{sorted(POLICY_ROLES)} for migration-populated "
-                    f"slots; got {yaml_type!r}"
-                )
-            entry["policy_role"] = yaml_type
 
         if "description" in cdata:
             entry["description"] = cdata["description"]

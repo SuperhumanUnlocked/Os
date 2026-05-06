@@ -94,7 +94,6 @@ def create_test_service():
             SlotActivation(
                 slot="internal_2",
                 display_name="Spark",
-                policy_role="local_remote",
                 read_auto_approve=True,
                 write_auto_approve=False,
             ),

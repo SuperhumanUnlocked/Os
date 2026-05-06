@@ -25,7 +25,7 @@
 """Contract tests for the MK governance test-DB factory.
 
 Scope: BL-051 AP-6 additions only. Older fields (display_name,
-policy_role, approvals, governance_authorized) are exercised
+approvals, governance_authorized) are exercised
 indirectly by every test fixture in the repo and need no dedicated
 contract test here.
 """
@@ -74,7 +74,6 @@ class TestDefaultWorkspaceRoot:
                 SlotActivation(
                     slot="external_1",
                     display_name="Claude",
-                    policy_role="external",
                 ),
             ],
         )
@@ -115,7 +114,6 @@ class TestDefaultWorkspaceRoot:
                 SlotActivation(
                     slot="external_1",
                     display_name="Claude",
-                    policy_role="external",
                     workspace_root=str(explicit),
                 ),
             ],
@@ -133,7 +131,6 @@ class TestDefaultWorkspaceRoot:
                 SlotActivation(
                     slot="external_1",
                     display_name="Claude",
-                    policy_role="external",
                 ),
             ],
         )

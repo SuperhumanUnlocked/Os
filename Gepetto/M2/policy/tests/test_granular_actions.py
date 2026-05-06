@@ -93,7 +93,6 @@ logging:
             SlotActivation(
                 slot="external_1",
                 display_name="test_external",
-                policy_role="external",
                 read_auto_approve=False,
                 write_auto_approve=False,
             ),

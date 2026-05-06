@@ -172,13 +172,11 @@ _AUTHORIZED_ADMIN = SlotActivation(
 _OCCUPIED_LOCAL_AUTHORIZED = SlotActivation(
     slot="internal_2",
     display_name="Spark",
-    policy_role="local_remote",
     governance_authorized=True,
 )
 _OCCUPIED_LOCAL_UNAUTHORIZED = SlotActivation(
     slot="internal_2",
     display_name="Spark",
-    policy_role="local_remote",
     governance_authorized=False,
 )
 

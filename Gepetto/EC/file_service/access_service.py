@@ -1090,7 +1090,6 @@ class AccessService:
                   - None                  → unknown_client
                   - display_name is None  → unoccupied_slot
                   - workspace_root None   → no_workspace_assigned
-                  - policy_role is None   → unclassified_slot
             0b. Per-client workspace boundary check via
                 _is_within_client_root. The global self.workspace_root
                 is NOT consulted (no Safety Ceiling — BL-051 §2.7 S3).
@@ -1159,22 +1158,6 @@ class AccessService:
                 action=action,
                 path=path,
                 reason="no_workspace_assigned",
-                approval_mode="none",
-                approval_outcome="denied",
-            )
-        if client.policy_role is None:
-            # Unclassified slot — deny until `policy_role` column is dropped
-            # in AP-11c. The legacy PolicyEngine code path (BL-051 AP-11a)
-            # would also have denied here; this short-circuit preserves the
-            # deny semantics with a clearer reason. Becomes mechanically
-            # unreachable when AP-11c removes the column from the dataclass.
-            return AccessDecision(
-                status="denied",
-                client_id=client_id,
-                client_type=client.client_type,
-                action=action,
-                path=path,
-                reason="unclassified_slot",
                 approval_mode="none",
                 approval_outcome="denied",
             )
@@ -1509,7 +1492,7 @@ def test_config_loading():
               f"{len(occupied)} occupied / {len(all_clients)} total slots")
         for c in occupied:
             print(f"   - {c.client_id}: {c.display_name} "
-                  f"(type={c.client_type}, role={c.policy_role})")
+                  f"(type={c.client_type})")
         
         print(f"\n✅ Session Manager Initialized")
         print(f"   Store Type: {type(service.session_store).__name__}")

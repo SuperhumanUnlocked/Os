@@ -41,7 +41,7 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.MK.governance.tooling import GovernanceTooling, _AUTHZ_FLAGS, POLICY_ROLES
+from Gepetto.MK.governance.tooling import GovernanceTooling, _AUTHZ_FLAGS
 from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
@@ -504,27 +504,6 @@ class TestClearSlot:
         with pytest.raises(ValueError, match="unknown slot"):
             tooling.clear_slot("not_a_slot", actor="op")
 
-    def test_preserves_policy_role(self, tooling, read_row):
-        """policy_role is structural slot truth — clear_slot must NOT reset it.
-
-        Per Concept v0.6.0 §3.9 and Charter v0.7.1 §3.3, policy_role belongs
-        to the same structural-column category as client_type and the authz
-        flags, not to occupant data. A cleared slot keeps its zone-policy
-        classification; re-population via migrate-from-yaml then confirms
-        (or overwrites via set_policy_role) rather than restores it.
-        """
-        # Set policy_role explicitly, then populate occupant data, then clear.
-        tooling.set_policy_role("external_1", "external", actor="op")
-        tooling.set_display_name("external_1", "Claude", actor="op")
-        tooling.set_approval("external_1", read=True, write=True, actor="op")
-        tooling.clear_slot("external_1", actor="clearer")
-        row = read_row("external_1")
-        # Occupant columns reset (sanity check that clear_slot ran).
-        assert row["display_name"] is None
-        assert row["read_auto_approve"] == 0
-        # The invariant: policy_role survives clear.
-        assert row["policy_role"] == "external"
-
     def test_resets_workspace_root(self, tooling, read_row):
         """BL-051 AP-1 regression guard: clear_slot resets workspace_root.
 
@@ -572,62 +551,6 @@ class TestClearSlot:
         # Occupant B's slot has no inherited boundary.
         assert row["display_name"] == "Occupant_B"
         assert row["workspace_root"] is None
-
-
-# ==========================================================================
-# TestSetPolicyRole
-# ==========================================================================
-
-
-class TestSetPolicyRole:
-    """`set_policy_role` — sole API for writing policy_role post-seed."""
-
-    @pytest.mark.parametrize("role", sorted(POLICY_ROLES))
-    def test_each_valid_role_accepted(self, tooling, read_row, role):
-        tooling.set_policy_role("external_1", role, actor="operator")
-        row = read_row("external_1")
-        assert row["policy_role"] == role
-        assert row["updated_by"] == "operator"
-
-    def test_none_clears_policy_role(self, tooling, read_row):
-        """Explicit None clears the column to NULL."""
-        tooling.set_policy_role("external_1", "external", actor="op")
-        tooling.set_policy_role("external_1", None, actor="op")
-        assert read_row("external_1")["policy_role"] is None
-
-    def test_internal_0_seeded_admin_is_overwritable(self, tooling, read_row):
-        """Unlike set_display_name / clear_slot, set_policy_role does NOT
-        protect internal_0. Admin-level reconfiguration is a legitimate act."""
-        assert read_row("internal_0")["policy_role"] == "admin"
-        tooling.set_policy_role("internal_0", "local_remote", actor="op")
-        assert read_row("internal_0")["policy_role"] == "local_remote"
-
-    @pytest.mark.parametrize(
-        "bad_role",
-        [
-            "EXTERNAL",               # case-sensitive
-            "foo",                    # not in enum
-            "external; DROP TABLE",   # injection attempt
-            "",                       # empty
-            "   ",                    # whitespace
-            "\t",                     # tab
-        ],
-    )
-    def test_invalid_role_rejected(self, tooling, bad_role):
-        with pytest.raises(ValueError):
-            tooling.set_policy_role("external_1", bad_role, actor="op")
-
-    def test_non_string_role_rejected(self, tooling):
-        with pytest.raises(ValueError):
-            tooling.set_policy_role("external_1", 42, actor="op")  # type: ignore[arg-type]
-
-    def test_invalid_slot_rejected(self, tooling):
-        with pytest.raises(ValueError, match="unknown slot"):
-            tooling.set_policy_role("not_a_slot", "external", actor="op")
-
-    def test_empty_actor_rejected(self, tooling):
-        with pytest.raises(ValueError, match="actor must be"):
-            tooling.set_policy_role("external_1", "external", actor="")
 
 
 # ==========================================================================

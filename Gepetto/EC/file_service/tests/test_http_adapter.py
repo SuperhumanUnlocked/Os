@@ -97,12 +97,11 @@ class TestHTTPAdapter:
                 SlotActivation(
                     slot="internal_2",
                     display_name="Spark",
-                    policy_role="local_remote",
                     read_auto_approve=True,
                     write_auto_approve=False,
                 ),
                 # internal_0 is already seeded with display_name='Gepetto_UI'
-                # and policy_role='admin' (Seed 001 + Migration 002). We
+                # (Seed 001 + Migration 002). We
                 # only need to toggle auto-approve flags for test behaviour.
                 SlotActivation(
                     slot="internal_0",
@@ -472,14 +471,12 @@ logging:
                 SlotActivation(
                     slot="external_1",
                     display_name="Claude",
-                    policy_role="external",
                     read_auto_approve=False,
                     write_auto_approve=False,
                 ),
                 SlotActivation(
                     slot="external_2",
                     display_name="Hidden",
-                    policy_role="external",
                     read_auto_approve=False,
                     write_auto_approve=False,
                 ),
@@ -720,21 +717,18 @@ zones:
                 SlotActivation(
                     slot="internal_2",
                     display_name="Spark",
-                    policy_role="local_remote",
                     read_auto_approve=True,
                     write_auto_approve=False,
                 ),
                 SlotActivation(
                     slot="external_1",
                     display_name="Claude",
-                    policy_role="external",
                     read_auto_approve=True,
                     write_auto_approve=False,
                 ),
                 SlotActivation(
                     slot="external_2",
                     display_name="Hidden",
-                    policy_role="external",
                     read_auto_approve=True,
                     write_auto_approve=False,
                 ),
@@ -1028,7 +1022,6 @@ zones:
             SlotActivation(
                 slot="internal_2",
                 display_name="Spark",
-                policy_role="local_remote",
                 read_auto_approve=True,
                 write_auto_approve=False,
                 governance_authorized=True,
@@ -1036,7 +1029,6 @@ zones:
             SlotActivation(
                 slot="external_2",
                 display_name="Hidden",
-                policy_role="external",
                 read_auto_approve=True,
                 write_auto_approve=False,
             ),

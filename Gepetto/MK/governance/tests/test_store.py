@@ -152,12 +152,6 @@ class TestGetClient:
         assert client is not None
         assert client.display_name is None
 
-    def test_internal_0_has_policy_role_admin(self, mkstore):
-        """Migration 002 seeds internal_0.policy_role = 'admin'."""
-        client = mkstore.get_client("internal_0")
-        assert client is not None
-        assert client.policy_role == "admin"
-
     def test_workspace_root_is_null_post_migration(self, mkstore):
         """BL-051 AP-1: Migration 003 is schema-only, no pre-fill.
 
@@ -175,22 +169,6 @@ class TestGetClient:
             assert client.workspace_root is None, (
                 f"{slot}.workspace_root expected None, "
                 f"got {client.workspace_root!r}"
-            )
-
-    def test_reserved_and_unmigrated_slots_have_null_policy_role(self, mkstore):
-        """All slots except internal_0 have policy_role=None post-seed.
-
-        external_1/2 and internal_2 will be set by migrate-from-yaml (B-1c);
-        external_3, internal_1, internal_3 remain NULL as reserved slots.
-        """
-        for slot in (
-            "external_1", "external_2", "external_3",
-            "internal_1", "internal_2", "internal_3",
-        ):
-            client = mkstore.get_client(slot)
-            assert client is not None
-            assert client.policy_role is None, (
-                f"{slot}.policy_role expected None, got {client.policy_role!r}"
             )
 
     def test_boolean_fields_are_python_bools(self, mkstore):

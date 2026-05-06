@@ -99,21 +99,18 @@ def ws(tmp_path):
             SlotActivation(
                 slot="internal_2",
                 display_name="auto_client",
-                policy_role="local_remote",
                 read_auto_approve=True,
                 write_auto_approve=True,
             ),
             SlotActivation(
                 slot="internal_3",
                 display_name="confirm_client",
-                policy_role="local_remote",
                 read_auto_approve=True,
                 write_auto_approve=False,
             ),
             SlotActivation(
                 slot="external_1",
                 display_name="ext_client",
-                policy_role="external",
                 read_auto_approve=True,
                 write_auto_approve=False,
             ),
@@ -284,14 +281,12 @@ class TestDualPathWriteEndpoints:
                 SlotActivation(
                     slot="internal_2",
                     display_name="auto_client",
-                    policy_role="local_remote",
                     read_auto_approve=True,
                     write_auto_approve=True,
                 ),
                 SlotActivation(
                     slot="internal_3",
                     display_name="confirm_client",
-                    policy_role="local_remote",
                     read_auto_approve=True,
                     write_auto_approve=False,
                 ),

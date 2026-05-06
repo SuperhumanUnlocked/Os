@@ -100,10 +100,6 @@ class SlotActivation:
         display_name:          Sets ``display_name`` via
                                :meth:`GovernanceTooling.set_display_name`. Use
                                ``None`` to skip (slot stays at seed default).
-        policy_role:           Sets ``policy_role`` via
-                               :meth:`GovernanceTooling.set_policy_role`. One of
-                               ``"external" | "local_remote" | "admin"`` or
-                               ``None`` to skip.
         read_auto_approve:     If not ``None``, sets the ``read_auto_approve``
                                Boolean via :meth:`GovernanceTooling.set_approval`.
         write_auto_approve:    If not ``None``, sets the ``write_auto_approve``
@@ -124,7 +120,6 @@ class SlotActivation:
 
     slot: str
     display_name: Optional[str] = None
-    policy_role: Optional[str] = None
     read_auto_approve: Optional[bool] = None
     write_auto_approve: Optional[bool] = None
     governance_authorized: Optional[bool] = None
@@ -191,12 +186,10 @@ def make_test_governance_db(
         ...         SlotActivation(
         ...             slot="external_1",
         ...             display_name="Claude",
-        ...             policy_role="external",
         ...         ),
         ...         SlotActivation(
         ...             slot="internal_2",
         ...             display_name="Spark",
-        ...             policy_role="local_remote",
         ...             read_auto_approve=True,
         ...         ),
         ...     ],
@@ -278,7 +271,7 @@ def _apply_activation(
     """Invoke the minimum GovernanceTooling setters for one activation.
 
     Each non-None field triggers exactly one setter call. Field order is
-    fixed (display_name → policy_role → approvals → workspace_root) so a
+    fixed (display_name → approvals → workspace_root) so a
     partial failure leaves a predictable intermediate state — helpful for
     test diagnostics when an activation raises.
 
@@ -300,12 +293,6 @@ def _apply_activation(
         tooling.set_display_name(
             activation.slot,
             activation.display_name,
-            actor=actor,
-        )
-    if activation.policy_role is not None:
-        tooling.set_policy_role(
-            activation.slot,
-            activation.policy_role,
             actor=actor,
         )
     if (

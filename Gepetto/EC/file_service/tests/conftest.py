@@ -108,14 +108,12 @@ def temp_workspace(tmp_path):
             SlotActivation(
                 slot="external_1",
                 display_name="Claude",
-                policy_role="external",
                 read_auto_approve=False,
                 write_auto_approve=False,
             ),
             SlotActivation(
                 slot="internal_2",
                 display_name="Spark",
-                policy_role="local_remote",
                 read_auto_approve=True,
                 write_auto_approve=False,
             ),

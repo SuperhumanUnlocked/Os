@@ -1,0 +1,47 @@
+-- ============================================================
+-- MK Governance: BL-051 AP-11c — Drop policy_role column
+-- ============================================================
+-- Schema-only migration. Drops the ``policy_role`` column from
+-- the ``clients`` table. The column was added by Migration 002
+-- as the discriminator for ``zones.yaml``-based policy lookups
+-- in the AccessService PolicyEngine. Both the PolicyEngine code
+-- path (AP-11a) and the PolicyEngine module + zones.yaml itself
+-- (AP-11b) have been retired. The column is therefore unused
+-- metadata and is removed here.
+--
+-- Security analysis (AP-11c handoff §3.1):
+--   The pre-AP-11c ``check_access`` Step 0 had a guard branch
+--   ``if client.policy_role is None: deny(unclassified_slot)``.
+--   This guard was a safety net while the column was still
+--   schema-resident but functionally dead. The protection
+--   layers underneath it cover all real cases:
+--     * boundary check verifies workspace_root is set
+--     * governance + auto_approve gates default to deny for
+--       writes (auto_approve = 0 in seed 001_all_slots.sql)
+--     * read auto_approve gates require active session for
+--       externals
+--   The unclassified_slot branch is removed in the same AP-11c
+--   commit that applies this migration, so production code is
+--   consistent with the schema.
+--
+-- Migration runner contract:
+--   The Gepetto persistence MigrationRunner owns transactions
+--   and FK pragmas. This file therefore contains plain DDL
+--   only -- no BEGIN/COMMIT/ROLLBACK, no PRAGMA foreign_keys.
+--   See Gepetto/persistence/runner.py docstring "Migration
+--   format restrictions".
+--
+-- SQLite ALTER TABLE DROP COLUMN is supported natively from
+-- SQLite 3.35.0 (2021-03-12). The Gepetto venv ships with
+-- 3.50.4 (verified 2026-05-06), so the simple form below is
+-- safe -- no table-rebuild required.
+--
+-- Pre-conditions:
+--   * Migration 002 (add_policy_role) has been applied.
+--   * The clients.policy_role column exists.
+--   * No code path reads or writes the column after AP-11b.
+--
+-- Concept reference: workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md §AP-11c
+-- ============================================================
+
+ALTER TABLE clients DROP COLUMN policy_role;

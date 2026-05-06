@@ -62,39 +62,6 @@ router = APIRouter(prefix="/ops/clients")
 # DTOs
 # ============================================
 
-class ClientResponseDTO(BaseModel):
-    """LEGACY (BL-051 AP-6, B2): retired in AP-11c.
-
-    Curated projection of MKStore.Client for the Ops UI — BL-046 vintage.
-    Field set is deliberately scoped to identity + authorization +
-    approvals + free-text description. Runtime fields
-    (active_profile_id, max_lines, max_bytes, allow_full_file) are
-    excluded — they belong to the BL-032 device/profile/runtime
-    domain, not to client governance.
-
-    BL-051 AP-6 supersedes this with :class:`GovernanceClientDTO`
-    (7 fields incl. computed ``is_bound``). The class is retained
-    here through AP-7..AP-11b because the conservative classification
-    (ChatGPT-Pass on AP-6 close) preferred to defer the delete to a
-    cleanup AP rather than risk hidden import breakage during the
-    backend rebuild. AP-11c removes ``policy_role`` from the schema;
-    this DTO carries ``policy_role`` and is deleted in the same AP
-    after a grep-sweep confirms no residual consumer.
-    """
-    client_id: str
-    display_name: Optional[str]
-    client_type: str
-    policy_role: Optional[str]
-    visible_in_ui: bool
-    description: Optional[str]
-    read_auto_approve: bool
-    write_auto_approve: bool
-    ollama_authorized: bool
-    worker_authorized: bool
-    governance_authorized: bool
-    registry_authorized: bool
-
-
 class UpdateClientSettingsRequest(BaseModel):
     """Request body for PUT /ops/clients/{slot_id}.
 
@@ -124,9 +91,9 @@ def _client_to_dto(client) -> GovernanceClientDTO:
 
     Returns the curated :class:`GovernanceClientDTO` shape: identity +
     trust + boundary + computed ``is_bound``. Runtime/profile and the
-    legacy ``policy_role`` / ``*_authorized`` fields are intentionally
-    omitted — those belong to other domains and do not pass through this
-    governance surface.
+    legacy ``*_authorized`` fields are intentionally omitted — those
+    belong to other domains and do not pass through this governance
+    surface.
     """
     return GovernanceClientDTO(
         client_id=client.client_id,
@@ -153,7 +120,7 @@ async def get_client_settings(request: Request):
     included so the UI can show them as adoptable placeholders.
 
     Returns:
-        200: {"status": "success", "clients": [ClientResponseDTO, ...]}
+        200: {"status": "success", "clients": [GovernanceClientDTO, ...]}
         400: Missing client_id header
         403: IP binding fails OR caller is unknown / unoccupied /
              not governance_authorized

@@ -311,7 +311,7 @@ class TestGuardSelfCheck:
         f = tmp_path / "victim.py"
         f.write_text(
             "from Gepetto.MK.governance.tooling import GovernanceTooling\n"
-            "from Gepetto.MK.governance.tooling import POLICY_ROLES\n",
+            "from Gepetto.MK.governance.tooling import _AUTHZ_FLAGS\n",
             encoding="utf-8",
         )
         offenders = _find_forbidden_imports(f)
