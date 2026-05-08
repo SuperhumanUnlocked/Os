@@ -35,7 +35,8 @@ Key verifications:
   - _resolve_llm_endpoint: endpoint with trailing slash → normalized
   - forward_to_s5: llm_endpoint included in payload when provided
   - forward_to_s5: llm_endpoint absent when None
-  - Exclusive Slot: only the running instance endpoint is returned
+  - Multi-active per device (BL-051 AP-7 7-α): deterministic first running
+    Heavy by runtime_profile_id is returned
 
 S5 RunRequest model tests are in EC/workerbee/tests/test_run_request_endpoint.py
 (AD-3.8: M2 must not import EC.workerbee).
@@ -108,8 +109,8 @@ class TestResolveLlmEndpoint:
     def test_running_vllm_no_spark_host(self, _mock, store):
         """Without Spark host config, uses raw Registry endpoint."""
         _seed(store)
-        store.update_status("vllm-qwen32b-nvfp4", "loading")
-        store.update_status("vllm-qwen32b-nvfp4", "running")
+        store.update_status("vllm-qwen32b-nvfp4", "LOADING")
+        store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
         ep = _resolve_llm_endpoint(store)
         assert ep == "http://127.0.0.1:8001/v1"
 
@@ -117,8 +118,8 @@ class TestResolveLlmEndpoint:
     def test_running_vllm_with_spark_host(self, _mock, store):
         """Spark host substitution: 127.0.0.1 → 192.168.50.151."""
         _seed(store)
-        store.update_status("vllm-qwen32b-nvfp4", "loading")
-        store.update_status("vllm-qwen32b-nvfp4", "running")
+        store.update_status("vllm-qwen32b-nvfp4", "LOADING")
+        store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
         ep = _resolve_llm_endpoint(store)
         assert ep == "http://192.168.50.151:8001/v1"
 
@@ -126,8 +127,8 @@ class TestResolveLlmEndpoint:
     def test_running_trt_port_preserved(self, _mock, store):
         """Host substituted, port 8002 preserved."""
         _seed(store)
-        store.update_status("trt-qwen32b-nvfp4", "loading")
-        store.update_status("trt-qwen32b-nvfp4", "running")
+        store.update_status("trt-qwen32b-nvfp4", "LOADING")
+        store.update_status("trt-qwen32b-nvfp4", "RUNNING")
         ep = _resolve_llm_endpoint(store)
         assert ep == "http://192.168.50.151:8002/v1"
 
@@ -145,8 +146,8 @@ class TestResolveLlmEndpoint:
     def test_endpoint_trailing_slash_normalized(self, _mock, store):
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", endpoint="http://127.0.0.1:8001/")
-        store.update_status("vllm-test", "loading")
-        store.update_status("vllm-test", "running")
+        store.update_status("vllm-test", "LOADING")
+        store.update_status("vllm-test", "RUNNING")
         ep = _resolve_llm_endpoint(store)
         assert ep == "http://127.0.0.1:8001/v1"
 
@@ -158,19 +159,35 @@ class TestResolveLlmEndpoint:
         assert ep is None
 
     @patch("Gepetto.M2.service._get_spark_host", return_value="192.168.50.151")
-    def test_exclusive_slot_returns_correct_instance(self, _mock, store):
-        """After switching from vllm to trt, endpoint reflects trt."""
+    def test_multi_active_returns_deterministic_first_by_profile_id(
+        self, _mock, store,
+    ):
+        """BL-051 AP-7 7-α: data layer allows multiple RUNNING Heavies
+        per device (Exclusive-Slot side-effect removed). M² is interim
+        legacy-single-heavy consumer and resolves via
+        get_running_heavy_instance, which returns the first match
+        ordered by runtime_profile_id.
+
+        Seed has 'trt-qwen32b-nvfp4' and 'vllm-qwen32b-nvfp4'. After
+        both are RUNNING, M² must deterministically pick 'trt-...'
+        (alphabetically first) regardless of which one transitioned
+        last. Final per-client routing is deferred (Catch-Up).
+        """
         _seed(store)
-        store.update_status("vllm-qwen32b-nvfp4", "loading")
-        store.update_status("vllm-qwen32b-nvfp4", "running")
+        # Bring vllm RUNNING first — single-heavy steady state.
+        store.update_status("vllm-qwen32b-nvfp4", "LOADING")
+        store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
         assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8001/v1"
 
-        store.update_status("trt-qwen32b-nvfp4", "loading")
-        store.update_status("trt-qwen32b-nvfp4", "running")
-        assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8002/v1"
+        # Bring trt RUNNING too. Pre-7-α vllm would have been demoted;
+        # post-7-α both stay RUNNING.
+        store.update_status("trt-qwen32b-nvfp4", "LOADING")
+        store.update_status("trt-qwen32b-nvfp4", "RUNNING")
+        assert store.get_instance("vllm-qwen32b-nvfp4").runtime_status == "RUNNING"
+        assert store.get_instance("trt-qwen32b-nvfp4").runtime_status == "RUNNING"
 
-        inst = store.get_instance("vllm-qwen32b-nvfp4")
-        assert inst.runtime_status == "idle"
+        # M² deterministically picks trt (alphabetically first).
+        assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8002/v1"
 
     def test_exception_returns_none(self, store):
         """Store exception → None (fire-and-forget)."""

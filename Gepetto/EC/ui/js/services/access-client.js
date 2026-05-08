@@ -2,6 +2,22 @@
 // Access Service API client for filesystem operations and pending approvals
 // Uses ServiceRegistry for base URL
 
+/**
+ * Structured error for the per-client workspace_root apply path
+ * (BL-051 AP-10.5b F5). Carries the HTTP status, the backend reason
+ * code (`error`), and the human-readable backend message so callers
+ * can render the message inline and classify the error.
+ */
+class WorkspaceRootError extends Error {
+  constructor({ status, error, message, body }) {
+    super(message || error || `HTTP ${status}`);
+    this.name = 'WorkspaceRootError';
+    this.status = status;       // numeric HTTP status (400, 500, ...)
+    this.error = error || null; // backend reason code, e.g. 'workspace_root_not_found'
+    this.body = body || null;   // full parsed body for debug/title
+  }
+}
+
 class AccessClient extends GepettoApiClient {
   constructor() {
     const baseUrl = ServiceRegistry.getAccessBaseUrl();
@@ -214,6 +230,54 @@ class AccessClient extends GepettoApiClient {
     if (!response.ok) {
       const data = await response.json();
       throw new Error(data.error || data.message || `HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Preview side-effects of a per-client workspace_root change (BL-051 AP-10).
+   * Read-only. Reports affected sessions and pending requests across the three
+   * orthogonal pending-state stores. Advisory — apply recomputes at commit time.
+   * @param {string} slotId - Target client slot ID (e.g. "external_1")
+   * @param {object} body - { workspace_root: "D:\\Projects\\Gepetto" }
+   * @returns {Promise<object>} { status: "success", slot_id, preview: WorkspaceRootChangePreviewDTO }
+   *   preview fields: current_root, proposed_root, would_invalidate_active_session,
+   *   affected_session_ids[], would_invalidate_session_request,
+   *   would_invalidate_pending_writes, affected_pending_request_ids[]
+   */
+  async previewClientWorkspaceRoot(slotId, body) {
+    const response = await this.request('POST', `/ops/clients/${slotId}/workspace_root/preview`, body);
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || data.message || `HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  /**
+   * Apply a per-client workspace_root change (BL-051 AP-10).
+   * Idempotent when proposed value matches current. Invalidates the slot's
+   * active session (if any), pending session request, and pending write
+   * requests on a real change. Side-effects are scoped to slot_id only.
+   * @param {string} slotId - Target client slot ID
+   * @param {object} body - { workspace_root: "D:\\Projects\\Gepetto" }
+   * @returns {Promise<object>} { status: "success", slot_id, result: {...} }
+   */
+  async updateClientWorkspaceRoot(slotId, body) {
+    const response = await this.request('PUT', `/ops/clients/${slotId}/workspace_root`, body);
+    if (!response.ok) {
+      let data = null;
+      try {
+        data = await response.json();
+      } catch (e) {
+        // non-JSON body (network proxy error page, etc.)
+      }
+      throw new WorkspaceRootError({
+        status: response.status,
+        error: data && data.error,
+        message: data && data.message,
+        body: data,
+      });
     }
     return await response.json();
   }

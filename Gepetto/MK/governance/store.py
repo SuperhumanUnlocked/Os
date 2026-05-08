@@ -124,7 +124,6 @@ def _row_to_client(row: sqlite3.Row) -> Client:
         client_id=row["client_id"],
         display_name=row["display_name"],
         client_type=row["client_type"],
-        policy_role=row["policy_role"],
         visible_in_ui=bool(row["visible_in_ui"]),
         active_profile_id=row["active_profile_id"],
         max_lines=row["max_lines"],
@@ -137,4 +136,5 @@ def _row_to_client(row: sqlite3.Row) -> Client:
         governance_authorized=bool(row["governance_authorized"]),
         registry_authorized=bool(row["registry_authorized"]),
         description=row["description"],
+        workspace_root=row["workspace_root"],
     )

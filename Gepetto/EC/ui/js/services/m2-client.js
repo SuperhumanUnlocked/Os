@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "2 - Draft"
 Status: "Active"
-Summary: "API client for M2 Service (port 8200 via Caddy /m2). Sole primary execution path for ChatView (AD-3.2). Unified profile source (WP 3.3ax)."
+Summary: "API client for M2 Service (port 8200 via Caddy /m2). Owns conversation execution via /m2/execute (AD-3.2). Profile discovery moved to RuntimeClient in BL-051 AP-8."
 DocID: "ui-m2client-001"
 Visibility: "Visible"
 Calls: []
@@ -20,19 +20,33 @@ DependsOn:
   - "Gepetto.UI.GepettoApiClient"
 ---
 */
-// WP 3.3a AP-1 + WP 3.3ax: M2 Service Client
+// WP 3.3a AP-1 + WP 3.3ax + BL-051 AP-9: M2 Service Client
 //
 // Endpoints:
-//   POST /execute       — Unified execution (M2 routes to S5 or S2)
-//   GET  /api/profiles  — Unified profile view (single source for UI)
-//   GET  /health        — M2 health check
+//   POST /execute       — Unified conversation execution (M2 routes to S5 or S2)
 //
 // Design:
-//   - M2Client.execute() is the sole primary execution path (AD-3.2)
-//   - M2Client.getProfiles() is the sole profile source for UI (WP 3.3ax)
-//   - HeavyClient.chat() REMOVED in WP 3.3bx1 (was dead code)
-//   - UI sends ALL execution to M2 — no routing logic in frontend
-//   - model_id (HuggingFace ID) is the canonical public identifier
+//   - M2Client.execute() is the sole primary execution path (AD-3.2).
+//     The architectural decision is binding: UI delegates all conversation
+//     execution to M2; M2 routes to S5 (worker) or S2 (chat) based on
+//     governance policy + runtime availability + device topology. UI MUST
+//     NOT perform routing decisions.
+//   - Profile discovery moved to RuntimeClient in BL-051 AP-8
+//     (RuntimeClient.getProfiles → GET /router/api/profiles, typed
+//     RuntimeProfileDTO[]). M2Client.getProfiles() retired in BL-051 AP-9
+//     after final caller-site greps confirmed no consumers remained.
+//   - M2Client.getHealth() retired in BL-051 AP-9 (no callers).
+//   - HeavyClient.chat() removed in WP 3.3bx1 (was dead code).
+//   - model_id (HuggingFace ID) is the canonical public identifier.
+//
+// AD-3.2 status: BL-051 AP-9 Cleanup-Liste forderte `m2-client.js` als
+// Datei zu retiren. Live-Code-Verifikation zeigte: das war ein
+// Wortlaut-Fehler im Concept (Concept v0.8.6) — execute() ist der aktive
+// Send-Pfad und AD-3.2 ist die zementierende Architektur-Entscheidung.
+// Datei bleibt; nur die toten Helfer (getProfiles/getHealth) entfernt.
+// Concept-Patch v0.8.7 dokumentiert die Korrektur. Eine etwaige Ablehnung
+// von AD-3.2 (Send-Pfad-Migration weg von M2) wäre ein eigenes BL nach
+// AP-10.5, kein AP-9-Item.
 
 class M2Client extends GepettoApiClient {
   constructor() {
@@ -86,47 +100,6 @@ class M2Client extends GepettoApiClient {
       error.status = response.status;
       error.detail = data;
       throw error;
-    }
-
-    return await response.json();
-  }
-
-  /**
-   * Unified profile view (WP 3.3ax).
-   * Single source for UI — replaces separate S2 + M2 queries.
-   * Returns merged S2 runtime facts + MK governance overlay.
-   *
-   * Each profile has:
-   *   model_id          — Canonical ID, use for execute()
-   *   display_name      — Human-readable name
-   *   runtime_profile_id — S2 profile ID for start/stop (null if MK-only)
-   *   runtime_status    — running|idle|loading|not_deployed|...
-   *   capabilities      — ["chat"] or ["chat", "worker"]
-   *   worker_ready      — true if worker-capable AND S5 online
-   *   governance_status  — recommended|supported|experimental|paused|null
-   *
-   * @returns {Promise<Array>} Array of unified profile objects
-   */
-  async getProfiles() {
-    const response = await this.request('GET', '/api/profiles');
-
-    if (!response.ok) {
-      console.warn('[M2Client] Unified profiles failed:', response.status);
-      return [];
-    }
-
-    return await response.json();
-  }
-
-  /**
-   * M2 health check.
-   * @returns {Promise<object>} { status, worker_models_loaded }
-   */
-  async getHealth() {
-    const response = await this.request('GET', '/health');
-
-    if (!response.ok) {
-      throw new Error('M2 health check failed');
     }
 
     return await response.json();

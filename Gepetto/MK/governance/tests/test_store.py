@@ -37,11 +37,13 @@ import pytest
 from Gepetto.MK.governance.models import Client
 from Gepetto.MK.governance.slots import ALL_SLOTS
 from Gepetto.MK.governance.store import MKStore
+from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
 # tests/ -> governance/
 _GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
+_GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
 
 
 # ==========================================================================
@@ -57,7 +59,7 @@ def seeded_db_path(tmp_path):
     apply_seeds(
         db_path,
         seeds_dir=_GOVERNANCE_DIR / "seeds",
-        expected_version=2,
+        expected_version=expected_version(_GOVERNANCE_SPEC),
         force=False,
         db_name="governance",
     )
@@ -150,26 +152,23 @@ class TestGetClient:
         assert client is not None
         assert client.display_name is None
 
-    def test_internal_0_has_policy_role_admin(self, mkstore):
-        """Migration 002 seeds internal_0.policy_role = 'admin'."""
-        client = mkstore.get_client("internal_0")
-        assert client is not None
-        assert client.policy_role == "admin"
+    def test_workspace_root_is_null_post_migration(self, mkstore):
+        """BL-051 AP-1: Migration 003 is schema-only, no pre-fill.
 
-    def test_reserved_and_unmigrated_slots_have_null_policy_role(self, mkstore):
-        """All slots except internal_0 have policy_role=None post-seed.
-
-        external_1/2 and internal_2 will be set by migrate-from-yaml (B-1c);
-        external_3, internal_1, internal_3 remain NULL as reserved slots.
+        Every slot starts at NULL after migration. Pre-fill happens via
+        ``bootstrap.pre_fill_workspace_root_bl051`` (operator-invoked CLI
+        subcommand), which runs separately. The Read-API surface
+        ``MKStore.get_client`` projects NULL through as Python ``None``.
         """
         for slot in (
             "external_1", "external_2", "external_3",
-            "internal_1", "internal_2", "internal_3",
+            "internal_0", "internal_1", "internal_2", "internal_3",
         ):
             client = mkstore.get_client(slot)
             assert client is not None
-            assert client.policy_role is None, (
-                f"{slot}.policy_role expected None, got {client.policy_role!r}"
+            assert client.workspace_root is None, (
+                f"{slot}.workspace_root expected None, "
+                f"got {client.workspace_root!r}"
             )
 
     def test_boolean_fields_are_python_bools(self, mkstore):

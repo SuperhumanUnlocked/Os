@@ -1,0 +1,40 @@
+-- ============================================================
+-- S0 Registry: BL-051 AP-11c — Cleanup orphan Ollama rows
+-- ============================================================
+-- Data-only migration. Deletes all rows in ``runtime_instances``
+-- where ``runtime = 'ollama'``. Ollama is handled in Gepetto as
+-- a separate Agent2-proxied daemon lane; it is NOT modelled in
+-- the ``runtime_instances`` lifecycle (no Worker-Bee binding,
+-- no UI start/stop semantics). The rows in this table for
+-- ``runtime = 'ollama'`` are leftover seed entries from the
+-- pre-BL-051 Profile-Generator era and have no live consumer.
+--
+-- Reference-sweep verification (AP-11c handoff §3.2 A2,
+-- performed 2026-05-06):
+--   * No production code path queries
+--     ``WHERE runtime = 'ollama'`` against runtime_instances.
+--   * The 3 hits in Gepetto/M2/tests/test_ap10_m2_routing.py
+--     are pass-through tests for the M2 /execute endpoint to
+--     S2; their inline comment "pass-through, no DB lookup"
+--     confirms they do not depend on these rows.
+--   * The 14 ``ollama-`` identifier hits are all in test
+--     fixtures + 1 doc-comment in spec_generator.py
+--     (``"won't be generated, agent_spec=NULL"``), confirming
+--     spec_generator already ignores Ollama rows.
+--
+-- Pre-conditions verified on live DB 2026-05-06:
+--   * Affected rows: 6 orphan Ollama entries.
+--   * No FK references inbound to these rows.
+--   * No live UI, S2 router, or Worker-Bee binding to them.
+--
+-- Migration runner contract:
+--   The Gepetto persistence MigrationRunner owns transactions
+--   and FK pragmas. This file therefore contains plain DML
+--   only -- no BEGIN/COMMIT/ROLLBACK, no PRAGMA foreign_keys.
+--   See Gepetto/persistence/runner.py docstring "Migration
+--   format restrictions".
+--
+-- Concept reference: workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md §AP-11c
+-- ============================================================
+
+DELETE FROM runtime_instances WHERE runtime = 'ollama';

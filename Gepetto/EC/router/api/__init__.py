@@ -27,6 +27,12 @@ from .routes import router
 from .models import ChatRequest, ChatResponse, ModelsResponse, HealthResponse
 from .heavy import router as heavy_router, set_runtime_manager
 from .ollama import router as ollama_router, set_config as set_ollama_config
+from .profiles import router as profiles_router, set_registry_store as set_profiles_registry_store
+from .clients import (
+    router as clients_router,
+    set_registry_store as set_clients_registry_store,
+    set_mk_store as set_clients_mk_store,
+)
 
 __all__ = [
     # Legacy router
@@ -41,4 +47,11 @@ __all__ = [
     # Ollama API
     "ollama_router",
     "set_ollama_config",
+    # Profiles API (BL-051 AP-7 7-β)
+    "profiles_router",
+    "set_profiles_registry_store",
+    # Clients API (BL-051 AP-7 7-γ)
+    "clients_router",
+    "set_clients_registry_store",
+    "set_clients_mk_store",
 ]

@@ -92,16 +92,16 @@ class TestHTTPAdapter:
         # (internal_2 / internal_0). Comments preserved for traceability.
         self.governance_db = make_test_governance_db(
             self.workspace,
+            default_workspace_root=self.workspace,
             activate=[
                 SlotActivation(
                     slot="internal_2",
                     display_name="Spark",
-                    policy_role="local_remote",
                     read_auto_approve=True,
                     write_auto_approve=False,
                 ),
                 # internal_0 is already seeded with display_name='Gepetto_UI'
-                # and policy_role='admin' (Seed 001 + Migration 002). We
+                # (Seed 001 + Migration 002). We
                 # only need to toggle auto-approve flags for test behaviour.
                 SlotActivation(
                     slot="internal_0",
@@ -428,11 +428,6 @@ http:
       - "external_2"
   ops:
     enabled: true
-    visible_client_ids:
-      - "internal_0"
-      - "external_1"
-    approve_client_ids:
-      - "internal_0"
 
 mcp:
   enabled: false
@@ -451,28 +446,10 @@ logging:
         
         (config_dir / "service.yaml").write_text(config_content)
         
-        # Create zones.yaml (correct PolicyEngine schema)
-        zones_content = """
-zones:
-  - name: "public"
-    path_prefix: ""
-    description: "Default catch-all zone"
-    priority: 0
-    policies:
-      external:
-        read: allow
-        write: require_confirmation
-        append: require_confirmation
-      local_remote:
-        read: allow
-        write: require_confirmation
-        append: require_confirmation
-      admin:
-        read: allow
-        write: allow
-        append: allow
-        """
-        (policies_dir / "zones.yaml").write_text(zones_content)
+        # zones.yaml fixture retired (BL-051 AP-11a: AccessService no longer
+        # loads zones.yaml — PolicyEngine code path retired). policies_dir
+        # still passed through to AccessService for backward-compatible
+        # constructor signature; will be cleaned up in AP-11b/d.
         
         # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
         # Legacy-ID → slot mapping (post C-4a, bodies use slot IDs directly):
@@ -484,6 +461,7 @@ zones:
         #                    but keeps the fixture reusable.
         governance_db = make_test_governance_db(
             tmp_path,
+            default_workspace_root=tmp_path,
             activate=[
                 SlotActivation(
                     slot="internal_0",
@@ -493,14 +471,12 @@ zones:
                 SlotActivation(
                     slot="external_1",
                     display_name="Claude",
-                    policy_role="external",
                     read_auto_approve=False,
                     write_auto_approve=False,
                 ),
                 SlotActivation(
                     slot="external_2",
                     display_name="Hidden",
-                    policy_role="external",
                     read_auto_approve=False,
                     write_auto_approve=False,
                 ),
@@ -610,6 +586,7 @@ zones:
         # is activated so AccessService can start cleanly.
         governance_db = make_test_governance_db(
             tmp_path,
+            default_workspace_root=tmp_path,
             activate=[
                 SlotActivation(
                     slot="internal_0",
@@ -682,12 +659,6 @@ http:
       - "external_1"
   ops:
     enabled: true
-    visible_client_ids:
-      - "internal_0"
-      - "internal_2"
-      - "external_1"
-    approve_client_ids:
-      - "internal_0"
 
 mcp:
   enabled: false
@@ -736,6 +707,7 @@ zones:
         #   external_2 (external)       -- hidden client for visibility tests
         governance_db = make_test_governance_db(
             tmp_path,
+            default_workspace_root=tmp_path,
             activate=[
                 SlotActivation(
                     slot="internal_0",
@@ -745,21 +717,18 @@ zones:
                 SlotActivation(
                     slot="internal_2",
                     display_name="Spark",
-                    policy_role="local_remote",
                     read_auto_approve=True,
                     write_auto_approve=False,
                 ),
                 SlotActivation(
                     slot="external_1",
                     display_name="Claude",
-                    policy_role="external",
                     read_auto_approve=True,
                     write_auto_approve=False,
                 ),
                 SlotActivation(
                     slot="external_2",
                     display_name="Hidden",
-                    policy_role="external",
                     read_auto_approve=True,
                     write_auto_approve=False,
                 ),
@@ -802,8 +771,8 @@ zones:
         
         return app, client, [request_id_1, request_id_2]
     
-    def test_ops_pending_list_returns_filtered_requests(self, app_with_pending):
-        """GET /ops/pending returns only visible requests."""
+    def test_ops_pending_list_returns_request_metadata(self, app_with_pending):
+        """GET /ops/pending returns metadata for all pending requests (no payload)."""
         app, client, request_ids = app_with_pending
         
         response = client.get(
@@ -855,10 +824,6 @@ http:
       - "internal_0"
   ops:
     enabled: true
-    visible_client_ids:
-      - "internal_0"
-    approve_client_ids:
-      - "internal_0"
 mcp:
   enabled: false
 sessions:
@@ -892,6 +857,7 @@ zones:
         # (→ internal_0) is the admin slot issuing the ops call.
         governance_db = make_test_governance_db(
             tmp_path,
+            default_workspace_root=tmp_path,
             activate=[
                 SlotActivation(
                     slot="internal_0",
@@ -956,35 +922,6 @@ zones:
         data = response.json()
         assert data["status"] == "error"
         assert data["error"] == "NotFound"
-    
-    def test_ops_pending_detail_not_visible_returns_404(self, app_with_pending):
-        """GET /ops/pending/{id} returns 404 if not visible (security - no leak)."""
-        app, client, request_ids = app_with_pending
-        
-        # Create request from external_2 (not in visible_client_ids)
-        # First, we need to add external_2 to IP binding for this test
-        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
-        
-        # Create pending from external_2
-        response_hidden = client.post(
-            "/access_write",
-            headers={"X-Access-Client-Id": "external_2"},
-            json={"path": "hidden.txt", "content": "Hidden content"}
-        )
-        assert response_hidden.status_code == 202
-        hidden_request_id = response_hidden.json()["request_id"]
-        
-        # Try to access as internal_0
-        response = client.get(
-            f"/ops/pending/{hidden_request_id}",
-            headers={"X-Access-Client-Id": "internal_0"}
-        )
-        
-        # MUST return 404 (not 403) to avoid leaking existence
-        assert response.status_code == 404
-        data = response.json()
-        assert data["status"] == "error"
-        assert data["error"] == "NotFound"
 
 
 @pytest.fixture
@@ -1032,10 +969,6 @@ http:
       - "internal_2"
   ops:
     enabled: true
-    visible_client_ids:
-      - "internal_2"
-    approve_client_ids:
-      - "internal_0"
 mcp:
   enabled: false
 sessions:
@@ -1079,6 +1012,7 @@ zones:
     #   external_2 (external) -- hidden client for visibility tests
     governance_db = make_test_governance_db(
         tmp_path,
+        default_workspace_root=workspace,
         activate=[
             SlotActivation(
                 slot="internal_0",
@@ -1088,7 +1022,6 @@ zones:
             SlotActivation(
                 slot="internal_2",
                 display_name="Spark",
-                policy_role="local_remote",
                 read_auto_approve=True,
                 write_auto_approve=False,
                 governance_authorized=True,
@@ -1096,7 +1029,6 @@ zones:
             SlotActivation(
                 slot="external_2",
                 display_name="Hidden",
-                policy_role="external",
                 read_auto_approve=True,
                 write_auto_approve=False,
             ),
@@ -1195,38 +1127,6 @@ class TestOpsActionEndpoints:
         assert data["status"] == "error"
         assert data["error"] == "NotFound"
     
-    def test_ops_approve_request_not_visible(self, app_with_pending):
-        """Approve request from external_2 returns 404 (no leak)."""
-        app, client, request_ids = app_with_pending
-        
-        # IP binding mutation: allow external_2 to send requests from
-        # the TestClient IP. (Governance registration of external_2 as
-        # external slot happens in the app_with_pending fixture; BL-046
-        # Slice 1 C-2 removed the clients_config mutation that used to
-        # live here.)
-        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
-        
-        # Create pending from external_2
-        response_hidden = client.post(
-            "/access_write",
-            headers={"X-Access-Client-Id": "external_2"},
-            json={"path": "hidden.txt", "content": "Hidden content"}
-        )
-        assert response_hidden.status_code == 202
-        hidden_request_id = response_hidden.json()["request_id"]
-        
-        # Try to approve as internal_0 (request not visible)
-        response = client.post(
-            f"/ops/pending/{hidden_request_id}/approve",
-            headers={"X-Access-Client-Id": "internal_0"}
-        )
-        
-        # MUST return 404 (not 403) to avoid leaking existence
-        assert response.status_code == 404
-        data = response.json()
-        assert data["status"] == "error"
-        assert data["error"] == "NotFound"
-    
     def test_ops_approve_same_actor_denied(self, app_with_pending):
         """Client cannot approve own request (Actor!=Actor invariant).
         
@@ -1237,7 +1137,7 @@ class TestOpsActionEndpoints:
         """
         app, client, request_ids = app_with_pending
         
-        # Create request from internal_2 (already in visible_client_ids, governance_authorized)
+        # Create request from internal_2 (governance_authorized)
         response_create = client.post(
             "/access_write",
             headers={"X-Access-Client-Id": "internal_2"},
@@ -1337,38 +1237,6 @@ class TestOpsActionEndpoints:
         assert data["status"] == "error"
         assert data["error"] == "NotFound"
     
-    def test_ops_reject_request_not_visible(self, app_with_pending):
-        """Reject request from external_2 returns 404 (no leak)."""
-        app, client, request_ids = app_with_pending
-        
-        # IP binding mutation: allow external_2 to send requests from
-        # the TestClient IP. (Governance registration of external_2 as
-        # external slot happens in the app_with_pending fixture; BL-046
-        # Slice 1 C-2 removed the clients_config mutation that used to
-        # live here.)
-        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
-        
-        # Create pending from external_2
-        response_hidden = client.post(
-            "/access_write",
-            headers={"X-Access-Client-Id": "external_2"},
-            json={"path": "hidden.txt", "content": "Hidden content"}
-        )
-        assert response_hidden.status_code == 202
-        hidden_request_id = response_hidden.json()["request_id"]
-        
-        # Try to reject as internal_0 (request not visible)
-        response = client.post(
-            f"/ops/pending/{hidden_request_id}/reject",
-            headers={"X-Access-Client-Id": "internal_0"}
-        )
-        
-        # MUST return 404 (not 403) to avoid leaking existence
-        assert response.status_code == 404
-        data = response.json()
-        assert data["status"] == "error"
-        assert data["error"] == "NotFound"
-    
     def test_ops_reject_same_actor_denied(self, app_with_pending):
         """Client cannot reject own request (Actor!=Actor invariant).
         
@@ -1378,7 +1246,7 @@ class TestOpsActionEndpoints:
         """
         app, client, request_ids = app_with_pending
         
-        # Create request from internal_2 (already in visible_client_ids, governance_authorized)
+        # Create request from internal_2 (governance_authorized)
         response_create = client.post(
             "/access_write",
             headers={"X-Access-Client-Id": "internal_2"},
@@ -1424,6 +1292,81 @@ class TestOpsActionEndpoints:
         remaining_ids = [r["request_id"] for r in data["pending_requests"]]
         assert request_ids[1] not in remaining_ids
         assert request_ids[0] in remaining_ids  # First one still pending
+
+
+# ============================================
+# TestHttpResponseDiagnostics
+# BL-051 AP-10.5b F1 + F6/F7: HTTP responses carry the 5 diagnostic
+# fields (resolved_path, client_workspace_root, requested_path_kind,
+# approval_mode, approval_outcome) on success AND non-success paths.
+# ============================================
+
+
+class TestHttpResponseDiagnostics(TestHTTPAdapter):
+    """Verify HTTP responses carry the 5 diagnostic fields end-to-end.
+
+    Inherits the full setup_method/teardown_method/config from
+    TestHTTPAdapter so we get the same internal_2 (local_remote,
+    read_auto_approve=True, write_auto_approve=False) test fixture.
+    """
+
+    def test_http_response_includes_diagnostics_and_mode_outcome(self):
+        """A successful read (200) AND a non-success response (denied/
+        pending_confirmation) both carry the 5 diagnostic fields.
+
+        Internal_2 is configured with read_auto_approve=True, so:
+          - read_preview on existing file -> 200, mode=auto, outcome=approved
+          - write on new file -> 202 pending_confirmation,
+            mode=workflow, outcome=pending
+        """
+        # 1. Successful read (HTTP 200, success-path through
+        #    http_endpoints_fileops.py manual JSONResponse).
+        response = self.client.post(
+            "/access_read_preview",
+            json={"client_id": "internal_2", "path": "test.txt", "lines": 10},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        # client_id is mandatory on the AccessDecision and is now
+        # surfaced symmetrically with decision_to_http (which already
+        # emits it on non-success paths).
+        assert data["client_id"] == "internal_2"
+        # All 5 diagnostic fields present.
+        assert "resolved_path" in data
+        assert "test.txt" in data["resolved_path"]
+        assert "client_workspace_root" in data
+        assert data["client_workspace_root"] == str(self.workspace)
+        assert "requested_path_kind" in data
+        assert data["requested_path_kind"] == "relative"
+        assert data["approval_mode"] == "auto"
+        assert data["approval_outcome"] == "approved"
+
+        # 2. Pending write (HTTP 202, non-success-path through
+        #    decision_to_http). Verifies that the same 5 fields are
+        #    forwarded by the central mapper.
+        response = self.client.post(
+            "/access_write",
+            json={
+                "client_id": "internal_2",
+                "path": "new_file.md",
+                "content": "hello",
+            },
+        )
+        assert response.status_code == 202, response.json()
+        data = response.json()
+        assert data["status"] == "pending_confirmation"
+        # client_id has been forwarded by decision_to_http since the
+        # adapter was first written; assert it explicitly to lock in the
+        # symmetric contract with the success path.
+        assert data["client_id"] == "internal_2"
+        assert "resolved_path" in data
+        assert "new_file.md" in data["resolved_path"]
+        assert "client_workspace_root" in data
+        assert "requested_path_kind" in data
+        assert data["requested_path_kind"] == "relative"
+        assert data["approval_mode"] == "workflow"
+        assert data["approval_outcome"] == "pending"
 
 
 if __name__ == "__main__":

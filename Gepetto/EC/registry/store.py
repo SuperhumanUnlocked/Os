@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "RegistryStore: SQLite CRUD on unified runtime_instances, exclusive slot, status transitions."
+# Summary: "RegistryStore: SQLite CRUD on unified runtime_instances, status transitions, write isolation."
 # DocID: "c2d3e4f5a6b7890123456789012cdef0"
 # Visibility: "Visible"
 # Calls: []
@@ -25,7 +25,9 @@ carries identity + provider binding + capabilities + KV-cache + worker
 governance + denormalized sedcard + provenance.
 
 Key invariants:
-  - Exclusive Slot: max 1 running Heavy per device (atomically enforced)
+  - Multi-active per device allowed (BL-051 AP-7 7-α): status writes are
+    scoped to the target instance only; no cross-instance side-effects.
+    Single-active is a UI-state-machine concern (Concept v0.8.4 §2.5).
   - Running Heavy MUST have non-empty endpoint
   - Valid status transitions
   - model_id is a denormalized handle (no SQL FK after Phase 5)
@@ -43,16 +45,20 @@ from Gepetto.EC.registry.models import RuntimeInstance
 _DEFAULT_DB_DIR = Path(__file__).parent / "data"
 _DEFAULT_DB_PATH = _DEFAULT_DB_DIR / "registry.db"
 
-# Valid status values and transitions
-VALID_STATUSES = {"idle", "running", "loading", "error"}
+# Valid status values and transitions (canonical uppercase since BL-051 AP-2).
+# Migration 007 canonicalised the value set; lowercase is forbidden.
+VALID_STATUSES = {"OFF", "LOADING", "RUNNING", "ERROR"}
 VALID_TRANSITIONS = {
-    "idle": {"loading"},
-    "loading": {"running", "error"},
-    "running": {"idle", "error"},
-    "error": {"idle"},
+    "OFF":     {"LOADING"},
+    "LOADING": {"RUNNING", "ERROR"},
+    "RUNNING": {"OFF", "ERROR"},
+    "ERROR":   {"OFF"},
 }
 
-# Runtimes excluded from exclusive slot constraint
+# Runtimes considered always-on. Pre-AP-7 this set excluded a runtime from
+# the Exclusive-Slot demotion side-effect; that side-effect was removed in
+# AP-7 7-α. The set is retained because the endpoint invariant in
+# update_status() still skips always-on runtimes (Ollama has no endpoint).
 ALWAYS_ON_RUNTIMES = {"ollama"}
 
 # Column lists for dataclass construction. Order matches RuntimeInstance
@@ -72,13 +78,15 @@ _INSTANCE_COLUMNS = [
     "start_script", "stop_script",
     # Capabilities
     "max_seq_len", "capabilities", "worker_capable", "fc_parser",
-    # KV-cache + Profile-Start
+    # KV-cache + Profile-Start (bounds + UI-values)
     "context_max_technical", "context_ui_max",
+    "max_context_ui_value", "max_context_ui_min",
     "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
-    "kv_cache_dtype", "kv_cache_dtype_allowed",
+    "kv_cache_budget_ui_value", "kv_cache_budget_ui_min",
+    "kv_cache_dtype", "kv_cache_dtype_allowed", "kv_cache_dtype_ui_value",
     # Worker Governance
     "worker_status", "default_max_tokens", "default_temperature",
-    "worker_context_limit",
+    "worker_context_limit", "worker_context_ui_value",
     # Runtime extras
     "cli_flags", "quirks",
     # Sedcard (denormalized)
@@ -87,14 +95,15 @@ _INSTANCE_COLUMNS = [
     "work_quality", "response_time_avg",
     # Warmup
     "warmup_prompt", "warmup_max_tokens", "warmup_timeout_sec",
-    # State
-    "runtime_status",
+    # State (incl. lifecycle timestamp)
+    "runtime_status", "runtime_status_since",
     # Provenance
     "created_via", "created_by", "created_at",
 ]
 
 # Fields that update_instance() may set. Excludes identity, FK, runtime_status
-# (which has its own dedicated method), and registered_at (immutable).
+# and runtime_status_since (lifecycle has its own writer — update_status), and
+# registered_at (immutable).
 _UPDATABLE_INSTANCE_FIELDS = {
     # Identity (mutable subset)
     "device", "runtime", "last_updated",
@@ -108,13 +117,15 @@ _UPDATABLE_INSTANCE_FIELDS = {
     "start_script", "stop_script",
     # Capabilities
     "max_seq_len", "capabilities", "worker_capable", "fc_parser",
-    # KV-cache + Profile-Start
+    # KV-cache + Profile-Start (bounds + UI-values)
     "context_max_technical", "context_ui_max",
+    "max_context_ui_value", "max_context_ui_min",
     "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
-    "kv_cache_dtype", "kv_cache_dtype_allowed",
+    "kv_cache_budget_ui_value", "kv_cache_budget_ui_min",
+    "kv_cache_dtype", "kv_cache_dtype_allowed", "kv_cache_dtype_ui_value",
     # Worker Governance
     "worker_status", "default_max_tokens", "default_temperature",
-    "worker_context_limit",
+    "worker_context_limit", "worker_context_ui_value",
     # Runtime extras
     "cli_flags", "quirks",
     # Sedcard
@@ -125,6 +136,24 @@ _UPDATABLE_INSTANCE_FIELDS = {
     "warmup_prompt", "warmup_max_tokens", "warmup_timeout_sec",
     # Provenance (mutable subset — created_via is set at insert and stays)
     "created_by", "created_at",
+}
+
+# UI-value fields settable via update_runtime_ui_values (BL-051 AP-2).
+# Disjoint from bounds (Assessment-Center-written) and from lifecycle (writer:
+# update_status / RuntimeLifecycleStore).
+_UI_VALUE_FIELDS = {
+    "kv_cache_budget_ui_value", "kv_cache_budget_ui_min",
+    "kv_cache_dtype_ui_value",
+    "max_context_ui_value", "max_context_ui_min",
+    "worker_context_ui_value",
+}
+
+# Bounds fields settable via update_runtime_bounds (BL-051 AP-2).
+# Disjoint from UI-values; written by Assessment Center, not by S2.
+_BOUNDS_FIELDS = {
+    "context_max_technical", "context_ui_max",
+    "kv_cache_budget_max_technical", "kv_cache_budget_ui_max",
+    "kv_cache_dtype_allowed",
 }
 
 
@@ -165,18 +194,24 @@ def _row_to_instance(row: sqlite3.Row) -> RuntimeInstance:
         capabilities=row["capabilities"] or "{}",
         worker_capable=bool(row["worker_capable"]),
         fc_parser=row["fc_parser"],
-        # KV-cache + Profile-Start
+        # KV-cache + Profile-Start (bounds + UI-values)
         context_max_technical=row["context_max_technical"],
         context_ui_max=row["context_ui_max"],
+        max_context_ui_value=row["max_context_ui_value"],
+        max_context_ui_min=row["max_context_ui_min"],
         kv_cache_budget_max_technical=row["kv_cache_budget_max_technical"],
         kv_cache_budget_ui_max=row["kv_cache_budget_ui_max"],
+        kv_cache_budget_ui_value=row["kv_cache_budget_ui_value"],
+        kv_cache_budget_ui_min=row["kv_cache_budget_ui_min"],
         kv_cache_dtype=row["kv_cache_dtype"],
         kv_cache_dtype_allowed=row["kv_cache_dtype_allowed"] or "[]",
+        kv_cache_dtype_ui_value=row["kv_cache_dtype_ui_value"],
         # Worker Governance
         worker_status=row["worker_status"],
         default_max_tokens=row["default_max_tokens"],
         default_temperature=row["default_temperature"],
         worker_context_limit=row["worker_context_limit"],
+        worker_context_ui_value=row["worker_context_ui_value"],
         # Runtime extras
         cli_flags=row["cli_flags"] or "{}",
         quirks=row["quirks"] or "{}",
@@ -196,7 +231,8 @@ def _row_to_instance(row: sqlite3.Row) -> RuntimeInstance:
         warmup_max_tokens=row["warmup_max_tokens"] or 8,
         warmup_timeout_sec=row["warmup_timeout_sec"] or 30,
         # State
-        runtime_status=row["runtime_status"] or "idle",
+        runtime_status=row["runtime_status"] or "OFF",
+        runtime_status_since=row["runtime_status_since"],
         # Provenance
         created_via=row["created_via"] or "migration",
         created_by=row["created_by"],
@@ -208,9 +244,13 @@ class RegistryStore:
     """SQLite-backed registry for runtime profile data.
 
     Enforces:
-      - Exclusive Slot: max 1 running Heavy per device
       - Running Heavy must have non-empty endpoint
-      - Valid status transitions
+      - Valid status transitions (per VALID_TRANSITIONS)
+      - Idempotency on same-status writes
+
+    Does NOT enforce (BL-051 AP-7 7-α — was removed):
+      - Exclusive Slot per device. Multi-active is allowed at the data
+        layer; single-active is a UI concern (Concept v0.8.4 §2.5).
     """
 
     def __init__(self, db_path: str | Path | None = None):
@@ -398,20 +438,32 @@ class RegistryStore:
         return cur.rowcount > 0
 
     # ==================================================================
-    # STATUS + EXCLUSIVE SLOT INVARIANT
+    # STATUS WRITER (target-only; multi-active per device allowed)
     # ==================================================================
 
     def update_status(
-        self, runtime_profile_id: str, status: str
+        self, runtime_profile_id: str, status: str,
+        status_since: Optional[str] = None,
     ) -> bool:
         """Update runtime status with invariant enforcement.
 
-        Exclusive Slot: Setting a Heavy instance to 'running' on device X
-        atomically demotes any other running Heavy on the same device to 'idle'.
+        Scope (BL-051 AP-7 7-α): writes ONLY the target instance. No
+        cross-instance side-effects. Multi-active per device is allowed at
+        the data layer; single-active is a UI-state-machine concern
+        (Concept v0.8.4 §2.5). The Exclusive-Slot demotion side-effect
+        that previously demoted other RUNNING Heavies on the same device
+        was removed in 7-α (was AP-7-NOTE pflichtpunkt from AP-2).
 
         Running Heavy must have non-empty endpoint.
 
-        Returns True if the instance existed and was updated.
+        Idempotency (BL-051 AP-2): if the requested status equals the current
+        status, no DB write occurs and runtime_status_since is preserved.
+
+        runtime_status_since (BL-051 AP-2): set to status_since if provided,
+        else to _now_iso(). Only written on actual transitions.
+
+        Returns True if the instance existed (and was updated or already in
+        the requested state).
         Raises ValueError for invalid status or transition.
         """
         if status not in VALID_STATUSES:
@@ -420,6 +472,7 @@ class RegistryStore:
             )
 
         now = _now_iso()
+        since = status_since if status_since is not None else now
 
         with self._conn:
             # Fetch current instance
@@ -431,48 +484,41 @@ class RegistryStore:
             if not row:
                 return False
 
-            current_status = row["runtime_status"] or "idle"
+            current_status = row["runtime_status"] or "OFF"
             runtime = row["runtime"]
             device = row["device"]
             endpoint = row["endpoint"]
 
+            # Idempotency: same status → no write, timestamp preserved.
+            if status == current_status:
+                return True
+
             # Validate transition
-            if status != current_status:
-                allowed = VALID_TRANSITIONS.get(current_status, set())
-                if status not in allowed:
-                    raise ValueError(
-                        f"Invalid transition: '{current_status}' → '{status}'. "
-                        f"Allowed from '{current_status}': {allowed}"
-                    )
+            allowed = VALID_TRANSITIONS.get(current_status, set())
+            if status not in allowed:
+                raise ValueError(
+                    f"Invalid transition: '{current_status}' → '{status}'. "
+                    f"Allowed from '{current_status}': {allowed}"
+                )
 
             # Endpoint invariant: running Heavy must have endpoint
-            if status == "running" and runtime not in ALWAYS_ON_RUNTIMES:
+            if status == "RUNNING" and runtime not in ALWAYS_ON_RUNTIMES:
                 if not endpoint:
                     raise ValueError(
-                        f"Cannot set '{runtime_profile_id}' to 'running': "
+                        f"Cannot set '{runtime_profile_id}' to 'RUNNING': "
                         "endpoint is empty. Running Heavy requires a non-empty endpoint."
                     )
 
-            # Exclusive Slot enforcement
-            if status == "running" and runtime not in ALWAYS_ON_RUNTIMES:
-                self._conn.execute(
-                    "UPDATE runtime_instances "
-                    "SET runtime_status = 'idle', last_updated = ? "
-                    "WHERE device = ? "
-                    "  AND runtime NOT IN ({}) "
-                    "  AND runtime_status = 'running' "
-                    "  AND runtime_profile_id != ?".format(
-                        ",".join("?" for _ in ALWAYS_ON_RUNTIMES)
-                    ),
-                    (now, device, *ALWAYS_ON_RUNTIMES, runtime_profile_id),
-                )
-
-            # Update the target instance
+            # Update the target instance (incl. lifecycle timestamp).
+            # No cross-instance side-effects: BL-051 AP-7 7-α removed the
+            # Exclusive-Slot demotion that previously sat here.
             self._conn.execute(
                 "UPDATE runtime_instances "
-                "SET runtime_status = ?, last_updated = ? "
+                "SET runtime_status = ?, "
+                "    runtime_status_since = ?, "
+                "    last_updated = ? "
                 "WHERE runtime_profile_id = ?",
-                (status, now, runtime_profile_id),
+                (status, since, now, runtime_profile_id),
             )
 
         return True
@@ -484,19 +530,156 @@ class RegistryStore:
     def get_running_heavy_instance(
         self, device: str
     ) -> Optional[RuntimeInstance]:
-        """Return the single running Heavy instance on a device, or None.
+        """Return the deterministic first running Heavy on a device, or None.
 
-        Guaranteed at most 1 result by Exclusive Slot invariant.
+        Pre-AP-7: returned the single running Heavy guaranteed by the
+        Exclusive-Slot invariant. AP-7 7-α removed that invariant; the
+        data layer now allows multiple RUNNING Heavies per device. This
+        method orders by `runtime_profile_id` and returns the first match
+        so that interim consumers (M² `_resolve_llm_endpoint`) get a
+        deterministic choice without breaking on multi-active.
+
+        Final per-client routing is a Catch-Up item (BL-051 post-Phase-2).
+        Until then, this method exists as an interim single-heavy lookup.
         """
         placeholders = ",".join("?" for _ in ALWAYS_ON_RUNTIMES)
         cur = self._conn.execute(
             "SELECT * FROM runtime_instances "
             "WHERE device = ? "
-            "  AND runtime_status = 'running' "
-            f"  AND runtime NOT IN ({placeholders})",
+            "  AND runtime_status = 'RUNNING' "
+            f"  AND runtime NOT IN ({placeholders}) "
+            "ORDER BY runtime_profile_id "
+            "LIMIT 1",
             (device, *ALWAYS_ON_RUNTIMES),
         )
         row = cur.fetchone()
         return _row_to_instance(row) if row else None
+
+    # ==================================================================
+    # BL-051 AP-2 — UI-VALUE + BOUNDS WRITERS
+    # ==================================================================
+
+    def update_runtime_ui_values(
+        self, runtime_profile_id: str, /, **fields: Any
+    ) -> bool:
+        """Update operator-chosen UI values on a runtime instance.
+
+        Allowed fields (BL-051 AP-2): _UI_VALUE_FIELDS —
+        kv_cache_budget_ui_value, kv_cache_budget_ui_min,
+        kv_cache_dtype_ui_value, max_context_ui_value,
+        max_context_ui_min, worker_context_ui_value.
+
+        This method writes neither bounds (Assessment-Center-owned) nor
+        lifecycle columns (RuntimeLifecycleStore-owned). Attempts to set
+        anything outside _UI_VALUE_FIELDS raise ValueError.
+
+        Validation:
+          - kv_cache_dtype_ui_value (when not None) must appear in the
+            instance's kv_cache_dtype_allowed JSON list.
+          - worker_context_ui_value (when not None) must be ≤ the
+            instance's worker_context_limit (when set).
+
+        Returns True if the instance existed.
+        """
+        bad = set(fields) - _UI_VALUE_FIELDS
+        if bad:
+            raise ValueError(
+                f"update_runtime_ui_values: forbidden fields {bad}. "
+                f"Allowed: {sorted(_UI_VALUE_FIELDS)}"
+            )
+        if not fields:
+            return self.get_instance(runtime_profile_id) is not None
+
+        # Validation needs the current instance for cap/allowed-list checks.
+        inst = self.get_instance(runtime_profile_id)
+        if inst is None:
+            return False
+
+        dtype_value = fields.get("kv_cache_dtype_ui_value")
+        if dtype_value is not None:
+            allowed = inst.kv_cache_dtype_allowed_list
+            if dtype_value not in allowed:
+                raise ValueError(
+                    f"kv_cache_dtype_ui_value '{dtype_value}' not in "
+                    f"kv_cache_dtype_allowed {allowed} for "
+                    f"'{runtime_profile_id}'."
+                )
+
+        wctx_value = fields.get("worker_context_ui_value")
+        if wctx_value is not None and inst.worker_context_limit is not None:
+            if wctx_value > inst.worker_context_limit:
+                raise ValueError(
+                    f"worker_context_ui_value {wctx_value} exceeds "
+                    f"worker_context_limit {inst.worker_context_limit} for "
+                    f"'{runtime_profile_id}'."
+                )
+
+        fields["last_updated"] = _now_iso()
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        vals = list(fields.values()) + [runtime_profile_id]
+        cur = self._conn.execute(
+            f"UPDATE runtime_instances SET {sets} "
+            f"WHERE runtime_profile_id = ?",
+            vals,
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def update_runtime_bounds(
+        self, runtime_profile_id: str, /, **fields: Any
+    ) -> bool:
+        """Update Assessment-Center-owned bounds on a runtime instance.
+
+        Allowed fields (BL-051 AP-2): _BOUNDS_FIELDS —
+        context_max_technical, context_ui_max,
+        kv_cache_budget_max_technical, kv_cache_budget_ui_max,
+        kv_cache_dtype_allowed.
+
+        Disjoint from _UI_VALUE_FIELDS. Written by the Assessment Center,
+        not by S2. AP-2 introduces the surface; consumers wire up later.
+
+        Returns True if the instance existed.
+        """
+        bad = set(fields) - _BOUNDS_FIELDS
+        if bad:
+            raise ValueError(
+                f"update_runtime_bounds: forbidden fields {bad}. "
+                f"Allowed: {sorted(_BOUNDS_FIELDS)}"
+            )
+        if not fields:
+            return self.get_instance(runtime_profile_id) is not None
+
+        fields["last_updated"] = _now_iso()
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        vals = list(fields.values()) + [runtime_profile_id]
+        cur = self._conn.execute(
+            f"UPDATE runtime_instances SET {sets} "
+            f"WHERE runtime_profile_id = ?",
+            vals,
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def read_lifecycle_for_client(
+        self, client_id: str
+    ) -> list[tuple[str, str, Optional[str]]]:
+        """Return (profile_id, runtime_status, runtime_status_since) per profile.
+
+        Read-only helper used by RuntimeLifecycleStore (BL-051 AP-2). No SQL
+        write surface. Consumers needing full RuntimeInstance rows should use
+        list_instances_by_device or list_instances.
+        """
+        cur = self._conn.execute(
+            "SELECT runtime_profile_id, runtime_status, runtime_status_since "
+            "FROM runtime_instances WHERE client_id = ? "
+            "ORDER BY runtime_profile_id",
+            (client_id,),
+        )
+        return [
+            (r["runtime_profile_id"],
+             r["runtime_status"] or "OFF",
+             r["runtime_status_since"])
+            for r in cur.fetchall()
+        ]
 
 

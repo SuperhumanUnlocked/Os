@@ -91,15 +91,18 @@ const ChatViewRenderer = {
 
     const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
 
-    // BL-045: Derive state from own polling data, not stale rtPanel
+    // BL-051 AP-9: derive state from own polling data; both lanes
+    // converge on `active_runtime` and `active_profile_id` (Ollama
+    // wrapper synthesizes active_runtime explicitly, see chat-view.js
+    // pollStatus). K5 fallback chain (|| .runtime, || .profile_id) removed.
     const state = this.lastStatus?.state || 'OFF';
-    const isOllama = (this.lastStatus?.active_runtime || this.lastStatus?.runtime) === 'ollama';
+    const isOllama = this.lastStatus?.active_runtime === 'ollama';
     let activeProfile, healthChecks;
 
     if (isOllama) {
-      activeProfile = rtPanel?.getActiveModelId?.() || 'Ollama';
+      activeProfile = rtPanel?.getActiveModelId?.(this.panel.slotId) || 'Ollama';
     } else {
-      activeProfile = this.lastStatus?.active_profile_id || this.lastStatus?.profile_id;
+      activeProfile = this.lastStatus?.active_profile_id;
       healthChecks = this.lastStatus?.health_checks;
     }
 

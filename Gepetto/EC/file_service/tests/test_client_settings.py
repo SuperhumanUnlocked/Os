@@ -94,25 +94,23 @@ def ws(tmp_path):
     # internal_1 stays NULL during BL-046 per Tracker).
     governance_db = make_test_governance_db(
         tmp_path,
+        default_workspace_root=workspace,
         activate=[
             SlotActivation(
                 slot="internal_2",
                 display_name="auto_client",
-                policy_role="local_remote",
                 read_auto_approve=True,
                 write_auto_approve=True,
             ),
             SlotActivation(
                 slot="internal_3",
                 display_name="confirm_client",
-                policy_role="local_remote",
                 read_auto_approve=True,
                 write_auto_approve=False,
             ),
             SlotActivation(
                 slot="external_1",
                 display_name="ext_client",
-                policy_role="external",
                 read_auto_approve=True,
                 write_auto_approve=False,
             ),
@@ -245,30 +243,12 @@ class TestCheckAccessStep4:
 
 
 # ============================================================================
-# #5 Zone Deny Overrides Auto-Approve (INV-1)
+# #5 Zone Deny Overrides Auto-Approve — RETIRED (BL-051 AP-11a)
 # ============================================================================
-
-
-class TestZoneDenyOverridesAuto:
-    """INV-1: Zone denial is terminal, precedes approval policy."""
-
-    def test_zone_deny_blocks_auto_approved_write(self, svc):
-        """Even with write_auto_approve=True, zone deny -> denied."""
-        # subdir has zone deny for write
-        (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
-        decision = svc.check_access("internal_2", "write", "subdir/blocked.txt")
-        assert decision.status == "denied"
-        assert decision.reason == "policy_deny"
-
-    def test_zone_deny_blocks_auto_approved_edit(self, svc):
-        (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
-        decision = svc.check_access("internal_2", "edit", "subdir/blocked.txt")
-        assert decision.status == "denied"
-
-    def test_zone_deny_blocks_auto_approved_delete(self, svc):
-        (svc.workspace_root / "subdir" / "blocked.txt").write_text("x\n")
-        decision = svc.check_access("internal_2", "delete", "subdir/blocked.txt")
-        assert decision.status == "denied"
+# Tests for INV-1 (Zone denial precedes approval policy) deleted because
+# zone-based policy was retired in BL-051 AP-11a (PolicyEngine code path
+# removed). Per-client governance via MKStore (workspace_root +
+# read/write_auto_approve flags) is now the sole authorization surface.
 
 
 # ============================================================================
@@ -296,18 +276,17 @@ class TestDualPathWriteEndpoints:
         # Slot mapping: auto_client -> internal_2, confirm_client -> internal_3.
         self.governance_db = make_test_governance_db(
             self.workspace,
+            default_workspace_root=self.workspace,
             activate=[
                 SlotActivation(
                     slot="internal_2",
                     display_name="auto_client",
-                    policy_role="local_remote",
                     read_auto_approve=True,
                     write_auto_approve=True,
                 ),
                 SlotActivation(
                     slot="internal_3",
                     display_name="confirm_client",
-                    policy_role="local_remote",
                     read_auto_approve=True,
                     write_auto_approve=False,
                 ),
@@ -342,8 +321,6 @@ class TestDualPathWriteEndpoints:
                 },
                 "ops": {
                     "enabled": True,
-                    "visible_client_ids": ["internal_2", "internal_3"],
-                    "approve_client_ids": ["internal_2"],
                 },
             },
             "sessions": {"timeout_minutes": 240},

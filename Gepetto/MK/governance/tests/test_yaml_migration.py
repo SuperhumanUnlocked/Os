@@ -46,11 +46,13 @@ import pytest
 import yaml as yaml_lib
 
 from Gepetto.MK.governance.tooling import GovernanceTooling
+from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
 # tests/ -> governance/
 _GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
+_GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
 
 
 # ==========================================================================
@@ -66,7 +68,7 @@ def seeded_db_path(tmp_path):
     apply_seeds(
         db_path,
         seeds_dir=_GOVERNANCE_DIR / "seeds",
-        expected_version=2,
+        expected_version=expected_version(_GOVERNANCE_SPEC),
         force=False,
         db_name="governance",
     )
@@ -539,119 +541,6 @@ class TestDisplayNameSource:
         tooling.migrate_from_yaml(
             p, access_db=valid_access_db_path, actor="tester"
         )
-
-
-# ==========================================================================
-# TestPolicyRoleSource (A-8 / Concept v0.6.0 §3.7)
-# ==========================================================================
-
-
-class TestPolicyRoleSource:
-    """YAML `type` field migrates to `policy_role` for the 3 populated slots.
-
-    internal_0 is exempt (Migration 002's seed of 'admin' wins), same
-    principle as display_name (Q10). Missing or invalid type raises.
-    """
-
-    def test_policy_role_from_yaml(
-        self, tooling, valid_yaml_path, valid_access_db_path, read_row
-    ):
-        tooling.migrate_from_yaml(
-            valid_yaml_path, access_db=valid_access_db_path, actor="tester"
-        )
-        assert read_row("external_1")["policy_role"] == "external"
-        assert read_row("external_2")["policy_role"] == "external"
-        assert read_row("internal_2")["policy_role"] == "local_remote"
-
-    def test_internal_0_policy_role_remains_admin(
-        self, tooling, valid_yaml_path, valid_access_db_path, read_row
-    ):
-        """internal_0.policy_role was seeded by Migration 002 to 'admin';
-        YAML type=admin is the same value, but even if it differed the
-        seed would win (same rule as display_name — Q10)."""
-        assert read_row("internal_0")["policy_role"] == "admin"
-        tooling.migrate_from_yaml(
-            valid_yaml_path, access_db=valid_access_db_path, actor="tester"
-        )
-        assert read_row("internal_0")["policy_role"] == "admin"
-
-    def test_internal_0_yaml_type_silently_ignored(
-        self, tooling, tmp_path, valid_access_db_path, read_row
-    ):
-        """YAML `type` for gepetto_ui is ignored — seed/Migration 002 wins."""
-        p = tmp_path / "override.yaml"
-        _write_yaml(p, {"clients": {
-            "gepetto_ui": {
-                "type": "local_remote",  # would-be override
-                "display_name": "Gepetto_UI",
-                "limits": {"max_lines": 0, "max_bytes": 0, "allow_full_file": True},
-                "confirmation": {"read": "auto", "write": "require"},
-            },
-        }})
-        tooling.migrate_from_yaml(
-            p, access_db=valid_access_db_path, actor="tester"
-        )
-        # Seed value 'admin' survived.
-        assert read_row("internal_0")["policy_role"] == "admin"
-
-    def test_missing_type_for_migration_slot_raises(
-        self, tooling, tmp_path, valid_access_db_path
-    ):
-        bad = tmp_path / "no_type.yaml"
-        _write_yaml(bad, {"clients": {
-            "claude_desktop": _minimal_client(drop=("type",)),
-        }})
-        with pytest.raises(ValueError, match="type"):
-            tooling.migrate_from_yaml(
-                bad, access_db=valid_access_db_path, actor="tester"
-            )
-
-    @pytest.mark.parametrize(
-        "bad_type",
-        [
-            "cloud",            # not in enum
-            "EXTERNAL",         # case-sensitive
-            "",                 # empty
-            42,                 # wrong type
-            None,               # None is treated as missing → ValueError
-        ],
-    )
-    def test_invalid_type_raises(
-        self, tooling, tmp_path, valid_access_db_path, bad_type
-    ):
-        bad = tmp_path / "bad_type.yaml"
-        entry = _minimal_client()
-        entry["type"] = bad_type
-        _write_yaml(bad, {"clients": {"claude_desktop": entry}})
-        with pytest.raises(ValueError):
-            tooling.migrate_from_yaml(
-                bad, access_db=valid_access_db_path, actor="tester"
-            )
-
-    def test_dry_run_plan_includes_policy_role(
-        self, tooling, valid_yaml_path, valid_access_db_path
-    ):
-        r = tooling.migrate_from_yaml(
-            valid_yaml_path,
-            access_db=valid_access_db_path,
-            dry_run=True,
-            actor="tester",
-        )
-        assert r["plan"]["external_1"]["policy_role"] == "external"
-        assert r["plan"]["external_2"]["policy_role"] == "external"
-        assert r["plan"]["internal_2"]["policy_role"] == "local_remote"
-
-    def test_dry_run_internal_0_has_no_policy_role_in_plan(
-        self, tooling, valid_yaml_path, valid_access_db_path
-    ):
-        """internal_0 is excluded from policy_role migration (seed wins)."""
-        r = tooling.migrate_from_yaml(
-            valid_yaml_path,
-            access_db=valid_access_db_path,
-            dry_run=True,
-            actor="tester",
-        )
-        assert "policy_role" not in r["plan"]["internal_0"]
 
 
 # ==========================================================================

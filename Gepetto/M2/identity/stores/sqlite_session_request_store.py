@@ -247,6 +247,30 @@ class SQLiteSessionRequestStore(SessionRequestStore):
             conn.commit()
             return True
     
+    def get_latest_denial(self, client_id: str) -> Optional[datetime]:
+        """
+        Return the timestamp of the most recent denied session_request for
+        this client, or None if no denial exists.
+        
+        Reads from the executed_requests log (action='session_request',
+        result='denied'). Used by AccessService to enforce a deny grace
+        period before allowing a new pending request.
+        """
+        with self._connect() as conn:
+            row = conn.execute("""
+                SELECT executed_at FROM executed_requests
+                WHERE client_id = ?
+                  AND action = 'session_request'
+                  AND result = 'denied'
+                ORDER BY executed_at DESC
+                LIMIT 1
+            """, (client_id,)).fetchone()
+            
+            if not row:
+                return None
+            
+            return datetime.fromisoformat(row['executed_at'])
+    
     def check_request_status(self, client_id: str) -> Optional[dict]:
         """
         Check status of request (for Bug #1 - LLM Status Feedback).
@@ -311,6 +335,9 @@ class SQLiteSessionRequestStore(SessionRequestStore):
         
         with self._connect() as conn:
             # Atomic upsert with ON CONFLICT
+            # NOTE: WHERE status != 'denied' protects denied requests from being
+            # silently re-pended by repeated check_access polling. The grace
+            # period and cleanup of denied rows is enforced in AccessService.
             conn.execute("""
                 INSERT INTO session_requests 
                 (client_id, requested_at, source_ip, scopes, reason, status)
@@ -319,6 +346,7 @@ class SQLiteSessionRequestStore(SessionRequestStore):
                     requested_at = excluded.requested_at,
                     source_ip = excluded.source_ip,
                     status = 'pending'
+                WHERE session_requests.status != 'denied'
             """, (
                 client_id,
                 now.isoformat(),

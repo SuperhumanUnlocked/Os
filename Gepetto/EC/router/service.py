@@ -50,7 +50,18 @@ logging.basicConfig(
     datefmt="%H:%M:%S"
 )
 
-from .api import router, heavy_router, ollama_router, set_runtime_manager, set_ollama_config
+from .api import (
+    router,
+    heavy_router,
+    ollama_router,
+    profiles_router,
+    clients_router,
+    set_runtime_manager,
+    set_ollama_config,
+    set_profiles_registry_store,
+    set_clients_registry_store,
+    set_clients_mk_store,
+)
 from .config import load_config, RuntimesConfig
 from .config.runtimes_loader import load_from_registry
 from .core.health import HealthProber
@@ -167,10 +178,18 @@ async def lifespan(app: FastAPI):
     _runtimes_config = runtimes_config
     _registry_store = registry_store
 
+    # BL-051 AP-7 7-δ: lifecycle single-writer surface for S2.
+    # Concept §2.5: status transitions go through RuntimeLifecycleStore.
+    # No fallback path on RegistryStore.update_status() in RuntimeManager.
+    from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
+    lifecycle_store = RuntimeLifecycleStore(registry_store)
+
     # Create RuntimeManager with Agent2 HTTP (AD-3.18, SSH eliminated)
     agent_url = runtimes_config.spark.get_agent_url()
     _runtime_manager = RuntimeManager(
-        runtimes_config, agent_url, registry_store=registry_store
+        runtimes_config, agent_url,
+        registry_store=registry_store,
+        lifecycle_store=lifecycle_store,
     )
 
     # AP-12a: Store agent_url on app.state for Ollama lifecycle endpoints
@@ -179,6 +198,39 @@ async def lifespan(app: FastAPI):
     # Inject into API modules
     set_runtime_manager(_runtime_manager)
     set_ollama_config(runtimes_config)
+    set_profiles_registry_store(registry_store)
+
+    # BL-051 AP-7 7-γ: clients endpoint reads RegistryStore (active
+    # profiles) + MKStore (display_name only). MKStore is constructed
+    # repo-relative, identical layout to S1's resolution path.
+    from Gepetto.MK.governance.store import MKStore
+    mk_db_path = (
+        Path(__file__).resolve().parents[2]
+        / "MK" / "governance" / "data" / "governance.db"
+    )
+    mk_store = MKStore(mk_db_path)
+    set_clients_registry_store(registry_store)
+    set_clients_mk_store(mk_store)
+
+    # BL-051 AP-7 7-ε: bootstrap stale-state cleanup (Concept §2.5).
+    # Demotes runtime_instances rows that claim LOADING/RUNNING but have no
+    # live container on the Spark-Agent. Best-effort — a dead agent yields
+    # all-probe-failed and leaves rows untouched, never blocking startup
+    # beyond the per-probe timeout budget.
+    from .bootstrap import cleanup_stale_runtime_state
+    try:
+        cleanup_counters = await cleanup_stale_runtime_state(
+            registry_store, lifecycle_store, agent_url,
+        )
+        logger.info(
+            "Bootstrap stale-state cleanup: %s", cleanup_counters,
+        )
+    except Exception as e:
+        # Defensive: cleanup is best-effort by contract, but if it ever
+        # raises (it shouldn't), bootstrap must continue.
+        logger.warning(
+            "Bootstrap stale-state cleanup raised unexpectedly: %s", e,
+        )
 
     logger.info("Router service ready (agent_url=%s)", agent_url)
 
@@ -241,6 +293,8 @@ def create_app() -> FastAPI:
     app.include_router(router)          # Legacy /api/* routes
     app.include_router(heavy_router)    # /api/heavy/* routes
     app.include_router(ollama_router)   # /api/ollama/* routes
+    app.include_router(profiles_router) # /api/profiles (BL-051 AP-7 7-β)
+    app.include_router(clients_router)  # /api/clients/{slot_id}/status (BL-051 AP-7 7-γ)
 
     @app.get("/")
     async def root():

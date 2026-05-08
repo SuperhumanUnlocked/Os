@@ -87,6 +87,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from Gepetto.MK.governance.bootstrap import pre_fill_workspace_root_bl051
 from Gepetto.MK.governance.models import Client
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
@@ -106,6 +107,14 @@ _DEFAULT_YAML_PATH = (
 )
 _DEFAULT_ACCESS_DB_PATH = (
     _REPO_ROOT / "Gepetto" / "EC" / "file_service" / "data" / "access.db"
+)
+
+# pre-fill-workspace-root-bl051 default (BL-051 AP-1). Reads the legacy
+# global workspace.root from S1's service.yaml. Operator can override
+# with --service-yaml.
+_DEFAULT_SERVICE_YAML_PATH = (
+    _REPO_ROOT / "Gepetto" / "EC" / "file_service"
+    / "config" / "service.yaml"
 )
 
 
@@ -182,7 +191,6 @@ def _format_list_line(client: Client) -> str:
     display = client.display_name if client.display_name else "(empty)"
     return (
         f"{client.client_id} | {client.client_type} "
-        f"| role={_format_none(client.policy_role)} "
         f"| visible={_format_bool(client.visible_in_ui)} "
         f"| read={_format_bool(client.read_auto_approve)} "
         f"write={_format_bool(client.write_auto_approve)} "
@@ -197,7 +205,6 @@ def _format_show_block(client: Client) -> str:
         f"client_id:              {client.client_id}",
         f"display_name:           {_format_none(client.display_name)}",
         f"client_type:            {client.client_type}",
-        f"policy_role:            {_format_none(client.policy_role)}",
         f"visible_in_ui:          {_format_bool(client.visible_in_ui)}",
         f"active_profile_id:      {_format_none(client.active_profile_id)}",
         f"max_lines:              {_format_none(client.max_lines)}",
@@ -260,33 +267,6 @@ def cmd_client_set_name(
         return 2
     new_name = None if args.clear else args.name
     tooling.set_display_name(args.slot, new_name, actor=args.actor)
-    return 0
-
-
-def cmd_client_set_policy_role(
-    args: argparse.Namespace, tooling: GovernanceTooling
-) -> int:
-    """Set or clear ``policy_role``.
-
-    Same mutex pattern as ``set-name`` / ``set-profile``: either a
-    positional role or ``--clear``, not both. argparse ``choices``
-    restricts the positional to the three valid role names; the
-    tooling layer re-validates for defence in depth.
-    """
-    if args.clear and args.role is not None:
-        print(
-            "error: cannot combine a role argument with --clear",
-            file=sys.stderr,
-        )
-        return 2
-    if not args.clear and args.role is None:
-        print(
-            "error: must provide either a role or --clear",
-            file=sys.stderr,
-        )
-        return 2
-    new_role = None if args.clear else args.role
-    tooling.set_policy_role(args.slot, new_role, actor=args.actor)
     return 0
 
 
@@ -433,6 +413,84 @@ def _print_migration_result(result: dict) -> None:
         print()
 
 
+def cmd_inspect_schema(
+    args: argparse.Namespace, db_path: Path
+) -> int:
+    """Dump ``PRAGMA table_info(<table>)`` as a pipe-delimited table.
+
+    BL-051 AP-1 (Concept v0.8.3 §4 AP-1). Operator-facing schema
+    inspection: shows column name, declared type, NOT NULL flag,
+    default value, and PK position for every column in the named
+    table. Default table is ``clients``.
+
+    No diagnostic logic beyond the PRAGMA dump. The subcommand is the
+    operator-facing surface for verifying schema state across migrations
+    (e.g. confirming a column drop or addition); reusing one inspection
+    surface keeps the workflow uniform.
+    """
+    import sqlite3
+    from contextlib import closing
+
+    if not db_path.exists():
+        print(
+            f"error: governance.db not found at {db_path}",
+            file=sys.stderr,
+        )
+        return 1
+
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        rows = conn.execute(
+            f"PRAGMA table_info({args.table})"
+        ).fetchall()
+
+    if not rows:
+        print(
+            f"error: table {args.table!r} not found in {db_path}",
+            file=sys.stderr,
+        )
+        return 1
+
+    # PRAGMA table_info columns: cid | name | type | notnull | dflt_value | pk
+    print(f"Table: {args.table}")
+    print("column | type | not_null | default | pk")
+    print("-" * 60)
+    for row in rows:
+        _cid, name, ctype, notnull, dflt, pk = row
+        print(
+            f"{name} | {ctype or '-'} | {notnull} "
+            f"| {dflt if dflt is not None else '-'} | {pk}"
+        )
+    return 0
+
+
+def cmd_pre_fill_workspace_root_bl051(
+    args: argparse.Namespace, tooling: GovernanceTooling
+) -> int:
+    """Pre-fill ``clients.workspace_root`` from ``service.yaml`` (BL-051 AP-1).
+
+    Default is dry-run: the operator surface requires two affirmations
+    to mutate (the helper's own ``dry_run=True`` default plus the
+    absence of ``--apply``). Without ``--apply`` the helper only
+    prints the plan; with ``--apply`` it writes via
+    ``GovernanceTooling.set_workspace_root``.
+
+    Error handling delegates to the helper: missing file, malformed
+    ``workspace.root``, empty actor all surface as exceptions caught
+    in ``main``'s try block.
+    """
+    yaml_path = (
+        Path(args.service_yaml) if args.service_yaml
+        else _DEFAULT_SERVICE_YAML_PATH
+    )
+    pre_fill_workspace_root_bl051(
+        yaml_path,
+        tooling,
+        actor=args.actor,
+        dry_run=not args.apply,
+    )
+    return 0
+
+
 # ==========================================================================
 # Argparse
 # ==========================================================================
@@ -516,33 +574,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Set display_name to NULL.",
     )
     _add_actor_arg(p_set_name)
-
-    # --- client set-policy-role ------------------------------------------
-    p_set_policy_role = client_subs.add_parser(
-        "set-policy-role",
-        help="Set or clear policy_role (zone-policy classification).",
-        description=(
-            "Set policy_role to one of external/local_remote/admin, or "
-            "clear with --clear. Exactly one of <role> or --clear is "
-            "required. policy_role is structural slot truth (Charter "
-            "v0.7.1 §3.3) — it is orthogonal to client_type and to the "
-            "authz flags, and is NOT reset by `client clear`."
-        ),
-    )
-    p_set_policy_role.add_argument("slot", help="Slot ID.")
-    p_set_policy_role.add_argument(
-        "role",
-        nargs="?",
-        choices=["external", "local_remote", "admin"],
-        default=None,
-        help="New policy_role (omit when using --clear).",
-    )
-    p_set_policy_role.add_argument(
-        "--clear",
-        action="store_true",
-        help="Set policy_role to NULL.",
-    )
-    _add_actor_arg(p_set_policy_role)
 
     # --- client set-approval ---------------------------------------------
     p_set_approval = client_subs.add_parser(
@@ -706,6 +737,63 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_actor_arg(p_migrate)
 
+    # ----------------------------------------------------------------------
+    # Top-level: inspect-schema (BL-051 AP-1) — no sub-subcommands
+    # ----------------------------------------------------------------------
+    p_inspect = group_subs.add_parser(
+        "inspect-schema",
+        help=(
+            "Dump PRAGMA table_info for a table in governance.db."
+        ),
+        description=(
+            "Operator-facing schema inspection. Default table is "
+            "'clients'. Use --table to inspect another table. Output "
+            "is pipe-delimited: column | type | not_null | default | pk."
+        ),
+    )
+    p_inspect.add_argument(
+        "--table",
+        default="clients",
+        metavar="NAME",
+        help="Table to inspect (default: clients).",
+    )
+
+    # ----------------------------------------------------------------------
+    # Top-level: pre-fill-workspace-root-bl051 (BL-051 AP-1)
+    # ----------------------------------------------------------------------
+    p_prefill = group_subs.add_parser(
+        "pre-fill-workspace-root-bl051",
+        help=(
+            "BL-051 AP-1: pre-fill workspace_root for occupied slots "
+            "from the legacy global service.yaml.workspace.root."
+        ),
+        description=(
+            "Read workspace.root from service.yaml and write it to "
+            "every slot that has display_name set and workspace_root "
+            "still NULL. Reserved slots (no display_name) are "
+            "deliberately not touched. Default is dry-run; pass --apply "
+            "to actually write to governance.db."
+        ),
+    )
+    p_prefill.add_argument(
+        "--service-yaml",
+        default=None,
+        metavar="PATH",
+        help=(
+            f"Path to service.yaml (default: "
+            f"{_DEFAULT_SERVICE_YAML_PATH})."
+        ),
+    )
+    p_prefill.add_argument(
+        "--apply",
+        action="store_true",
+        help=(
+            "Actually write to governance.db. Without this flag the "
+            "command runs in dry-run mode and prints the plan only."
+        ),
+    )
+    _add_actor_arg(p_prefill)
+
     return parser
 
 
@@ -749,6 +837,17 @@ def main(
             t = tooling if tooling is not None else GovernanceTooling(db_path)
             return cmd_migrate_from_yaml(args, t)
 
+        if args.group == "inspect-schema":
+            # inspect-schema does not need store or tooling — it opens
+            # its own short-lived sqlite connection. Pass the resolved
+            # db_path so the test/DI surface stays consistent with
+            # other commands.
+            return cmd_inspect_schema(args, db_path)
+
+        if args.group == "pre-fill-workspace-root-bl051":
+            t = tooling if tooling is not None else GovernanceTooling(db_path)
+            return cmd_pre_fill_workspace_root_bl051(args, t)
+
         # args.group == "client" (only other registered group).
         if args.command in _READ_COMMANDS:
             s = store if store is not None else MKStore(db_path)
@@ -760,8 +859,6 @@ def main(
             t = tooling if tooling is not None else GovernanceTooling(db_path)
             if args.command == "set-name":
                 return cmd_client_set_name(args, t)
-            if args.command == "set-policy-role":
-                return cmd_client_set_policy_role(args, t)
             if args.command == "set-approval":
                 return cmd_client_set_approval(args, t)
             if args.command == "set-profile":

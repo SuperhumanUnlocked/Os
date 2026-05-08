@@ -61,7 +61,6 @@ from ..access_service import AccessService
 from ..file_ops import FileOperations, ClientLimits, PathValidationError
 
 # Cross-domain imports: M2 components
-from Gepetto.M2.policy.policy_engine import PolicyEngine
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.audit_logger import AuditLogger
 
@@ -73,7 +72,6 @@ from .http_common import (
     decision_to_http,
     normalize_path,
     extract_and_validate_ops_client,
-    check_ops_visibility,
 )
 # Note: check_actor_non_identity (formerly check_ops_authorization) is
 # imported directly by the M2/flow router that needs it. http_adapter does
@@ -83,7 +81,6 @@ from .http_endpoints_ops_clients import router as ops_clients_router
 
 # M2 endpoint routers (cross-domain)
 from Gepetto.M2.flow.http_endpoints_ops_pending import router as ops_pending_router
-from Gepetto.M2.boundary.http_endpoints_ops_workspace import router as ops_workspace_router
 from Gepetto.M2.identity.http_endpoints_ops_sessions import router as ops_sessions_router
 
 
@@ -133,9 +130,6 @@ app.include_router(fileops_router)
 
 # Ops Pending router (/ops/pending/*)
 app.include_router(ops_pending_router)
-
-# Ops Workspace router (/ops/workspace/*)
-app.include_router(ops_workspace_router)
 
 # Ops Sessions router (/ops/sessions/*)
 app.include_router(ops_sessions_router)
@@ -344,7 +338,6 @@ def create_app(
     ops_enabled = new_app.state.config.get('http', {}).get('ops', {}).get('enabled', False)
     if ops_enabled:
         new_app.include_router(ops_pending_router)
-        new_app.include_router(ops_workspace_router)
         new_app.include_router(ops_sessions_router)
         new_app.include_router(ops_clients_router)
     _register_ops_routes(new_app)

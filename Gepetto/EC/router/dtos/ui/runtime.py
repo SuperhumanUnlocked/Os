@@ -1,0 +1,297 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "S2 UI DTOs — Runtime Surface"
+# DocType: "Code"
+# CodeType: "Component"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Router.Dtos.Ui.Runtime"
+# FilePath: "Gepetto/EC/router/dtos/ui/runtime.py"
+# Layer: "Domain"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   UI-facing DTOs for the S2 runtime/lifecycle surface (BL-051 AP-4).
+#   RuntimeProfileDTO is the per-profile projection used by
+#   `/router/api/profiles` and `/router/api/profiles/{profile_id}`.
+#   ClientRuntimeStatusDTO + ActiveProfileDTO compose the per-client
+#   read-only view used by `/router/api/clients/{slot_id}/status`.
+#   RuntimeStatusUiDTO is the published mediator for `/router/api/heavy/status`
+#   and mirrors today's HeavyStatusResponse field-for-field — the existing
+#   internal model in `config/runtimes_schema.py` stays untouched.
+#   Purely structural at AP-4 — not yet consumed by endpoints (AP-6/7).
+# Version: "0.1.0"
+# DocID: "bl051-ap4-dto-runtime-001"
+# Visibility: "Visible"
+# DependsOn:
+#   - "pip:pydantic@>=2.0,<3.0"
+# ---
+
+"""S2 UI DTOs covering the runtime/lifecycle surface (BL-051 AP-4)."""
+
+from typing import List, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict
+
+
+RuntimeStatusLiteral = Literal["OFF", "LOADING", "RUNNING", "ERROR"]
+"""Per-profile runtime status (Migration 007, AP-2 canonicalised uppercase)."""
+
+
+class ActiveProfileDTO(BaseModel):
+    """Sub-DTO for a single per-profile lifecycle entry inside
+    :class:`ClientRuntimeStatusDTO`.
+
+    Carries only the fields the UI needs to render a per-profile status
+    badge — no governance, no profile parameters. Profile parameters are
+    served separately via :class:`RuntimeProfileDTO`.
+    """
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "profile_id": "vllm-qwen3-8b-fp4",
+                    "runtime_status": "RUNNING",
+                    "runtime_status_since": "2026-05-03T12:14:08+00:00",
+                },
+                {
+                    "profile_id": "trt-llama-3.1-70b",
+                    "runtime_status": "LOADING",
+                    "runtime_status_since": "2026-05-03T12:18:42+00:00",
+                },
+            ]
+        }
+    )
+
+    profile_id: str
+    runtime_status: RuntimeStatusLiteral
+    runtime_status_since: str
+
+
+class RuntimeProfileDTO(BaseModel):
+    """Per-profile UI projection of a runtime instance.
+
+    Field set follows BL-051 Concept §AP-4 and §2.3 (v0.8.4 Option D).
+
+    UI-rendering metadata for numeric parameters (`kv_cache_budget`,
+    `max_context`, `worker_context`) is delivered as a quadruple
+    (`*_ui_value`, `*_min` or `*_limit`, `*_max`, `*_step`). The `*_step`
+    values are NOT persisted in the DB — they come from
+    :data:`Gepetto.EC.router.ui_param_schema.UI_PARAM_STEPS`. AP-4 is
+    purely structural; the wiring (DTO factory pulling steps from the
+    constant) lands in AP-6/7.
+
+    `worker_context` uses `worker_context_limit` instead of a min/max
+    pair because today the runtime exposes only an upper bound; the
+    field name is kept distinct on purpose to surface that asymmetry
+    in the contract.
+    """
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "profile_id": "vllm-qwen3-8b-fp4",
+                    "client_id": "internal_2",
+                    "runtime": "vllm",
+                    "model_id": "qwen3-8b",
+                    "model_display_name": "Qwen3 8B",
+                    "kv_cache_budget_ui_value": 0.85,
+                    "kv_cache_budget_min": 0.10,
+                    "kv_cache_budget_max": 0.95,
+                    "kv_cache_budget_step": 0.05,
+                    "kv_cache_dtype_ui_value": "fp8_e4m3",
+                    "kv_cache_dtype_allowed": ["auto", "fp8_e4m3", "fp8_e5m2"],
+                    "max_context_ui_value": 32768,
+                    "max_context_min": 4096,
+                    "max_context_max": 32768,
+                    "max_context_step": 1024,
+                    "worker_context_ui_value": 8192,
+                    "worker_context_limit": 16384,
+                    "worker_context_step": 1024,
+                    "worker_capable": True,
+                    "runtime_status": "RUNNING",
+                    "runtime_status_since": "2026-05-03T12:14:08+00:00",
+                },
+                {
+                    "profile_id": "trt-llama-3.1-70b",
+                    "client_id": "internal_2",
+                    "runtime": "tensorrt",
+                    "model_id": "llama-3.1-70b",
+                    "model_display_name": "Llama 3.1 70B",
+                    "kv_cache_budget_ui_value": 0.90,
+                    "kv_cache_budget_min": 0.50,
+                    "kv_cache_budget_max": 0.95,
+                    "kv_cache_budget_step": 0.05,
+                    "kv_cache_dtype_ui_value": "auto",
+                    "kv_cache_dtype_allowed": ["auto"],
+                    "max_context_ui_value": 16384,
+                    "max_context_min": 4096,
+                    "max_context_max": 32768,
+                    "max_context_step": 1024,
+                    "worker_context_ui_value": 0,
+                    "worker_context_limit": 0,
+                    "worker_context_step": 1024,
+                    "worker_capable": False,
+                    "runtime_status": "OFF",
+                    "runtime_status_since": "2026-05-03T09:02:11+00:00",
+                },
+            ]
+        }
+    )
+
+    profile_id: str
+    client_id: str
+
+    # Runtime type discriminator + canonical model handle. Both NOT NULL
+    # in DB; surfaced here so the UI does not need to infer runtime from
+    # the profile_id string. `model_display_name` is the human-readable
+    # model name (denormalized from former models table); NULL-tolerant
+    # because not every row has it backfilled.
+    runtime: str
+    model_id: str
+    model_display_name: Optional[str]
+
+    # KV-cache budget (fraction of VRAM, 0.0 - 1.0)
+    kv_cache_budget_ui_value: float
+    kv_cache_budget_min: float
+    kv_cache_budget_max: float
+    kv_cache_budget_step: float
+
+    # KV-cache dtype (str chosen from allowed list)
+    kv_cache_dtype_ui_value: str
+    kv_cache_dtype_allowed: List[str]
+
+    # Max context (tokens)
+    max_context_ui_value: int
+    max_context_min: int
+    max_context_max: int
+    max_context_step: int
+
+    # Worker context (tokens). Single upper bound, no min — see class docstring.
+    worker_context_ui_value: int
+    worker_context_limit: int
+    worker_context_step: int
+
+    # Worker capability flag (whether this profile can serve worker traffic)
+    worker_capable: bool
+
+    # Lifecycle
+    runtime_status: RuntimeStatusLiteral
+    runtime_status_since: str
+
+
+class ClientRuntimeStatusDTO(BaseModel):
+    """Per-client read-only runtime view for `/router/api/clients/{slot_id}/status`.
+
+    Carries the read-only client metadata the UI needs for display/gating
+    (`client_id`, `display_name`) plus the list of currently active profiles
+    for that client. Active profiles include any profile in `LOADING`,
+    `RUNNING`, or `ERROR` state; `OFF` profiles are not listed.
+
+    No governance fields (`worker_authorized`, `can_start_runtime`, etc.) —
+    authorisation decisions stay on S1/M²/MK paths (BL-051 §2.5,
+    ChatGPT-Pass-3 clarification).
+
+    Multi-profile support: `active_profiles` may carry zero, one, or many
+    entries — the single-active invariant is a UI state-machine concern,
+    not a backend constraint (BL-051 §2.5).
+    """
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "client_id": "internal_2",
+                    "display_name": "Spark",
+                    "active_profiles": [
+                        {
+                            "profile_id": "vllm-qwen3-8b-fp4",
+                            "runtime_status": "RUNNING",
+                            "runtime_status_since": "2026-05-03T12:14:08+00:00",
+                        }
+                    ],
+                },
+                {
+                    "client_id": "internal_2",
+                    "display_name": "Spark",
+                    "active_profiles": [],
+                },
+                {
+                    "client_id": "internal_2",
+                    "display_name": "Spark",
+                    "active_profiles": [
+                        {
+                            "profile_id": "vllm-qwen3-8b-fp4",
+                            "runtime_status": "RUNNING",
+                            "runtime_status_since": "2026-05-03T12:14:08+00:00",
+                        },
+                        {
+                            "profile_id": "trt-llama-3.1-70b",
+                            "runtime_status": "LOADING",
+                            "runtime_status_since": "2026-05-03T12:18:42+00:00",
+                        },
+                    ],
+                },
+            ]
+        }
+    )
+
+    client_id: str
+    display_name: Optional[str]
+    active_profiles: List[ActiveProfileDTO]
+
+
+class RuntimeStatusUiDTO(BaseModel):
+    """Mediator DTO for `GET /router/api/heavy/status`.
+
+    Mirrors the field set of today's
+    :class:`Gepetto.EC.router.config.runtimes_schema.HeavyStatusResponse`
+    so the migration in AP-6 is a pure type swap. The legacy heavy-slot
+    state machine (lower-case states like ``"idle"`` / ``"loading"``)
+    stays untouched and is intentionally NOT mapped onto the per-profile
+    `RuntimeStatusLiteral` (uppercase) — these are two distinct state
+    machines (BL-051 AP-4 handoff, decision point 1).
+
+    `state` is kept as `str` rather than `Literal[...]` for now: the
+    legacy heavy state machine is broader than the per-profile one and
+    a precise enum here would be a contract tightening that AP-4 does
+    not need to take on.
+    """
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "state": "running",
+                    "active_profile_id": "vllm-qwen3-8b-fp4",
+                    "active_runtime": "vllm",
+                    "since": "2026-05-03T12:14:08+00:00",
+                    "last_error": None,
+                    "activity": "serving",
+                    "health_checks": {"http_ready": True, "model_loaded": True},
+                    "warnings": [],
+                },
+                {
+                    "state": "idle",
+                    "active_profile_id": None,
+                    "active_runtime": None,
+                    "since": "2026-05-03T09:02:11+00:00",
+                    "last_error": None,
+                    "activity": None,
+                    "health_checks": None,
+                    "warnings": [],
+                },
+            ]
+        }
+    )
+
+    state: str
+    active_profile_id: Optional[str]
+    active_runtime: Optional[str]
+    since: str
+    last_error: Optional[str]
+    activity: Optional[str]
+    health_checks: Optional[dict]
+    warnings: List[dict]

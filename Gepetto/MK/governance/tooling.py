@@ -94,15 +94,6 @@ _AUTHZ_FLAGS: frozenset[str] = frozenset({
     "registry_authorized",
 })
 
-# Whitelist of values accepted by ``set_policy_role`` and by the
-# ``type`` → ``policy_role`` mapping in ``migrate_from_yaml``. SQLite
-# ALTER TABLE ADD COLUMN cannot carry a CHECK constraint (§3.5), so
-# enum enforcement lives in the Python layer — consistent with the
-# slot-ID validation pattern (§3.4). ``NULL`` is permitted at the DB
-# layer (reserved slots) but is not a member of this set; callers
-# pass ``None`` explicitly to clear.
-POLICY_ROLES: frozenset[str] = frozenset({"external", "local_remote", "admin"})
-
 # ----------------------------------------------------------------------
 # Constants for migrate_from_yaml (A-6 / Concept v0.5.2 §3.9)
 # ----------------------------------------------------------------------
@@ -190,49 +181,53 @@ class GovernanceTooling:
             slot=slot,
         )
 
-    def set_policy_role(
+    def set_workspace_root(
         self,
         slot: str,
-        role: Optional[str],
+        root: Optional[str],
         *,
         actor: str,
     ) -> None:
-        """Set the ``policy_role`` for a slot. ``None`` clears it.
+        """Set the per-client ``workspace_root`` for a slot. ``None`` clears it.
 
-        ``policy_role`` is the zone-policy classification dimension
-        (Charter v0.7.1 §3.3) — it is orthogonal to ``client_type`` and
-        to the authz flags. Values map 1:1 to ``zones.yaml`` keys.
+        BL-051 AP-1 (Concept v0.8.3 §2.2 + AP-1). Replaces the global
+        ``service.yaml.workspace.root`` value with a per-client filesystem
+        boundary stored in ``governance.db.clients.workspace_root``.
 
-        ``role`` must be either ``None`` (clear) or a member of
-        ``POLICY_ROLES``. Empty or whitespace-only strings are rejected
-        with ``ValueError`` — they are ambiguous between "unset" and
-        "typo" (same rule as ``set_display_name``).
+        Semantic of the stored value:
+            ``None`` (NULL in DB) means "no active workspace boundary
+            assigned for this client" — AP-6 makes ``check_access`` Step 0
+            reject every access attempt for clients with NULL boundary.
+            NULL is the safe default; it does not mean "unrestricted
+            access". Empty or whitespace-only strings are rejected with
+            ``ValueError`` — they are ambiguous between "unset" and
+            "typo" and must not silently reach the DB.
 
-        Unlike ``set_display_name``, this setter does NOT protect
-        ``internal_0`` from being reset to ``None``: ``internal_0``'s
-        role is set by Migration 002 (not by the seed), and a future
-        admin-level reconfiguration is a legitimate operator act.
-        ``clear_slot`` deliberately does not touch ``policy_role``
-        (§3.9) so the two paths cannot collide.
+        Path-level semantics (existence on disk, canonicalisation,
+        symlink resolution, containment) are deliberately NOT enforced
+        here. They live in AP-6's ``AccessService.check_access`` Step 0,
+        co-located with the actual access check. This setter persists
+        the operator-supplied string unchanged — same contract as
+        ``set_display_name``.
+
+        Idempotency: SQLite ``rowcount`` reflects matched rows, not
+        changed rows; calling with the same value twice is a clean
+        no-op at the data level (only ``updated_at`` / ``updated_by``
+        change). The single-row UPDATE remains atomic via
+        ``connect_write`` autocommit.
         """
         self._require_nonempty_actor(actor)
-        if role is not None:
-            if not isinstance(role, str) or not role.strip():
-                raise ValueError(
-                    "policy_role must be a non-empty, non-whitespace "
-                    "string; use None to clear"
-                )
-            if role not in POLICY_ROLES:
-                raise ValueError(
-                    f"unknown policy_role {role!r}; "
-                    f"must be one of {sorted(POLICY_ROLES)} or None"
-                )
+        if root is not None and not root.strip():
+            raise ValueError(
+                "workspace_root must be a non-empty, non-whitespace "
+                "string; use None to clear"
+            )
         self._require_valid_slot(slot)
         self._execute_update(
-            "UPDATE clients SET policy_role = ?, "
+            "UPDATE clients SET workspace_root = ?, "
             "updated_at = datetime('now'), updated_by = ? "
             "WHERE client_id = ?",
-            (role, actor, slot),
+            (root, actor, slot),
             slot=slot,
         )
 
@@ -407,9 +402,18 @@ class GovernanceTooling:
           ``max_bytes``            → 0
           ``allow_full_file``      → 0
           ``description``          → NULL
+          ``workspace_root``       → NULL  (BL-051 AP-1)
 
         Structural columns are untouched: ``client_type``,
         ``visible_in_ui``, and the four authz flags.
+
+        ``workspace_root`` is occupant-boundary state — it must not
+        survive a slot clear, otherwise a re-populated slot would
+        silently inherit the previous occupant's filesystem root.
+        NULL is the safe default; AP-6's ``check_access`` Step 0
+        rejects access for slots without a boundary, so a cleared
+        slot is correctly inaccessible until re-configured via
+        ``set_workspace_root``.
 
         ``internal_0`` is the Bootstrap-Admin slot (Charter v0.7 §3.3)
         and is rejected with ``ValueError`` — clearing it would leave
@@ -434,6 +438,7 @@ class GovernanceTooling:
             "max_bytes = 0, "
             "allow_full_file = 0, "
             "description = NULL, "
+            "workspace_root = NULL, "
             "updated_at = datetime('now'), "
             "updated_by = ? "
             "WHERE client_id = ?",
@@ -710,23 +715,6 @@ class GovernanceTooling:
                     f"{yaml_display_name!r}"
                 )
             entry["display_name"] = yaml_display_name
-
-        # policy_role: sourced from YAML `type` field, validated against
-        # POLICY_ROLES. Required for migration-populated slots
-        # (external_1/2, internal_2); for internal_0 the seed/Migration-002
-        # value 'admin' wins (same principle as display_name — Q10).
-        if slot != "internal_0":
-            yaml_type = cdata.get("type")
-            if (
-                not isinstance(yaml_type, str)
-                or yaml_type not in POLICY_ROLES
-            ):
-                raise ValueError(
-                    f"{yaml_key}.type must be one of "
-                    f"{sorted(POLICY_ROLES)} for migration-populated "
-                    f"slots; got {yaml_type!r}"
-                )
-            entry["policy_role"] = yaml_type
 
         if "description" in cdata:
             entry["description"] = cdata["description"]

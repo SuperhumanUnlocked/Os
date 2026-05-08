@@ -1,10 +1,13 @@
 # Architecture Charter — Profiles, Clients, Execution
 
-**Version:** v0.8.0
-**Date:** 2026-04-28
+**Version:** v0.9.0
+**Date:** 2026-05-08
+**Status:** CLOSED — superseded by `workspace/Governance_Process.md` v2.0 + `workspace/Target_Architecture.md` v1.3 at BL-051 closure (AP-14, 2026-05-08).
 **Scope:** Target architecture for profiles, clients, and the execution layer across devices.
 **Validated against:** `Target_Architecture.md` v1.1
-**Governance:** Charter for BL-046 (Gepetto Data Architecture Rebuild). UI Consumer Boundary deferred to BL-051 — see §13.
+**Governance:** Charter for BL-046 (Gepetto Data Architecture Rebuild). UI Consumer Boundary delegated to BL-051 (closed 2026-05-08).
+
+**Closure note (2026-05-08, BL-051 AP-14):** This Charter is preserved as historic context. Active references for current architecture decisions: `Governance_Process.md` v2.0 (IST-Snapshot post-BL-051), `Target_Architecture.md` v1.3 (Soll-Architektur), `Coding_Invariants.md` v1.0 (code-level rules). Process Document referenced in §13 was promoted from `BL-046_Governance_Process_v1.0.md` to `Governance_Process.md` v2.0 at BL-051 AP-12.
 
 ---
 

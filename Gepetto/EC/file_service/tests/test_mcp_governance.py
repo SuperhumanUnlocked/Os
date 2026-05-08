@@ -76,102 +76,8 @@ class TestMCPSessionEnforcement:
         assert result['status'] == 'session_required'
 
 
-class TestMCPZoneDeny:
-    """Zone policy denial tests."""
-
-    @patch('time.sleep')
-    def test_access_write_denied_zone(self, mock_sleep, temp_workspace):
-        """Write to denied zone must be rejected by policy (never reach pending)"""
-        zones_config = {
-            'zones': [
-                {
-                    'name': 'denied_zone',
-                    'path_prefix': 'secrets/',
-                    'priority': 100,
-                    'policies': {
-                        'external': {'read': 'deny', 'write': 'deny'},
-                        'local_remote': {'read': 'deny', 'write': 'deny'}
-                    }
-                },
-                {
-                    'name': 'default',
-                    'path_prefix': '',
-                    'priority': 0,
-                    'policies': {
-                        'external': {'read': 'allow', 'write': 'deny'},
-                        'local_remote': {'read': 'allow', 'write': 'require_confirmation'}
-                    }
-                }
-            ]
-        }
-        with open(temp_workspace['policies_dir'] / 'zones.yaml', 'w') as f:
-            yaml.dump(zones_config, f)
-
-        audit_file = temp_workspace['workspace'] / "data" / "denied_access_log.jsonl"
-        env_patch = {'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir'])}
-        with patch.dict('os.environ', env_patch):
-            with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
-                mock_path.return_value.parent.parent = temp_workspace['workspace']
-                adapter = MCPAdapter(
-                    'external_1',
-                    audit_log_path=audit_file,
-                    mk_db_path=temp_workspace['governance_db'],
-                )
-
-        result = adapter.handle_write("secrets/password.txt", "Secret Content")
-
-        assert result['status'] == 'denied'
-        assert ('policy_deny' in result.get('reason', '').lower()
-                or 'denied' in result.get('reason', '').lower())
-
-    @patch('time.sleep')
-    def test_access_append_denied_zone(self, mock_sleep, temp_workspace):
-        """Append to denied zone must be rejected by policy"""
-        secrets_dir = temp_workspace['workspace'] / "secrets"
-        secrets_dir.mkdir(exist_ok=True)
-        (secrets_dir / "log.txt").write_text("existing content", encoding='utf-8')
-
-        zones_config = {
-            'zones': [
-                {
-                    'name': 'denied_zone',
-                    'path_prefix': 'secrets/',
-                    'priority': 100,
-                    'policies': {
-                        'external': {'read': 'deny', 'write': 'deny', 'append': 'deny'},
-                        'local_remote': {'read': 'deny', 'write': 'deny', 'append': 'deny'}
-                    }
-                },
-                {
-                    'name': 'default',
-                    'path_prefix': '',
-                    'priority': 0,
-                    'policies': {
-                        'external': {'read': 'allow', 'write': 'require_confirmation', 'append': 'require_confirmation'},
-                        'local_remote': {'read': 'allow', 'write': 'require_confirmation'}
-                    }
-                }
-            ]
-        }
-        with open(temp_workspace['policies_dir'] / 'zones.yaml', 'w') as f:
-            yaml.dump(zones_config, f)
-
-        audit_file = temp_workspace['workspace'] / "data" / "denied_append_log.jsonl"
-        env_patch = {'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir'])}
-        with patch.dict('os.environ', env_patch):
-            with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
-                mock_path.return_value.parent.parent = temp_workspace['workspace']
-                adapter = MCPAdapter(
-                    'external_1',
-                    audit_log_path=audit_file,
-                    mk_db_path=temp_workspace['governance_db'],
-                )
-
-        result = adapter.handle_append("secrets/log.txt", "\nappended")
-
-        assert result['status'] == 'denied'
-        assert ('policy_deny' in result.get('reason', '').lower()
-                or 'denied' in result.get('reason', '').lower())
+# TestMCPZoneDeny RETIRED (BL-051 AP-11a): zone-based policy removed.
+# Per-client governance via MKStore is the sole authorization surface.
 
 
 class TestMCPPathAndAudit:
@@ -590,3 +496,189 @@ class TestMCPPolling:
         result = mcp_adapter.handle_write("test_fail.txt", "Content")
 
         assert result['status'] == 'execution_failed'
+
+
+class TestSessionRequestDenyGrace:
+    """Grace-window enforcement after a session_request was denied.
+    
+    Regression coverage for F2: prior to the fix, a denied session request
+    was silently reset to pending on the next check_access poll, producing
+    a deny -> re-pend infinite loop. AccessService.check_access now respects
+    a SESSION_REQUEST_DENY_GRACE_SECONDS window during which it returns
+    denied/session_request_recently_denied; after the window the stale
+    denied row is cleared and a fresh pending request is created.
+    """
+
+    def test_check_access_denies_during_grace_window(self, mcp_adapter):
+        """Within the grace window after a denial, check_access returns
+        denied with reason 'session_request_recently_denied' and does NOT
+        create a new pending request.
+        """
+        store = mcp_adapter.access_service.session_request_store
+        
+        # Establish a denied state
+        store.upsert(client_id="external_1", source_ip="unknown")
+        assert store.deny("external_1") is True
+        assert store.count() == 0  # no pending
+        
+        # check_access during grace window
+        decision = mcp_adapter.access_service.check_access(
+            "external_1", "read_preview", "test.txt"
+        )
+        
+        assert decision.status == "denied"
+        assert decision.reason == "session_request_recently_denied"
+        assert "denied_at" in decision.meta
+        assert "grace_seconds" in decision.meta
+        assert "retry_after_seconds" in decision.meta
+        
+        # Crucially: NO new pending request was created
+        assert store.count() == 0
+
+    def test_check_access_creates_new_pending_after_grace_expires(self, mcp_adapter):
+        """Once the grace window has elapsed, the stale denied row is
+        cleared and a fresh pending session_request is created.
+        """
+        from Gepetto.EC.file_service import access_service as access_service_module
+        
+        store = mcp_adapter.access_service.session_request_store
+        
+        # Establish a denied state
+        store.upsert(client_id="external_1", source_ip="unknown")
+        assert store.deny("external_1") is True
+        
+        # Simulate elapsed grace by patching the grace constant to 0
+        with patch.object(
+            access_service_module,
+            "SESSION_REQUEST_DENY_GRACE_SECONDS",
+            0
+        ):
+            decision = mcp_adapter.access_service.check_access(
+                "external_1", "read_preview", "test.txt"
+            )
+        
+        # New pending request was created
+        assert decision.status == "session_required"
+        assert store.count() == 1
+        
+        # The pending row is fresh (status='pending', not the stale denied row)
+        pending = store.get("external_1")
+        assert pending is not None
+        assert pending.status == "pending"
+
+    def test_check_access_unaffected_when_no_prior_denial(self, mcp_adapter):
+        """Regression: with no prior denial, check_access creates a pending
+        session_request as before. The grace logic is invisible on the
+        normal path.
+        """
+        store = mcp_adapter.access_service.session_request_store
+        
+        assert store.count() == 0
+        assert store.get_latest_denial("external_1") is None
+        
+        decision = mcp_adapter.access_service.check_access(
+            "external_1", "read_preview", "test.txt"
+        )
+        
+        assert decision.status == "session_required"
+        assert store.count() == 1
+
+
+# ============================================
+# TestMCPResponseDiagnostics
+# BL-051 AP-10.5b F1 + F6/F7: MCP tool responses carry the 6 diagnostic
+# fields (client_id, resolved_path, client_workspace_root,
+# requested_path_kind, approval_mode, approval_outcome) symmetrically
+# with the HTTP success path (decision_to_http + diagnostics_dict).
+# ============================================
+
+
+class TestMCPResponseDiagnostics:
+    """Verify MCP tool responses carry the diagnostic fields.
+    
+    Two representative paths are exercised:
+      - Auto-approved read (mode=auto, outcome=approved) — built
+        directly by the read handler via _response_with_diagnostics.
+      - Workflow write polled to executed (mode=workflow,
+        outcome=approved via override) — built by
+        _poll_for_write_approval. confirmation_hub.get_request is
+        patched so the real polling method runs and emits the override.
+    """
+
+    @patch('time.sleep')
+    def test_mcp_response_includes_mode_outcome_auto(
+        self, mock_sleep, temp_workspace
+    ):
+        """Auto-approved read: response carries mode=auto, outcome=approved
+        plus the resolver diagnostic fields.
+        
+        Uses internal_2 (read_auto_approve=True, write_auto_approve=False)
+        per the canonical fixture in conftest.make_test_governance_db.
+        """
+        env_patch = {
+            'ACCESS_CLIENT_ID': 'internal_2',
+            'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir']),
+            'GEPETTO_WORKSPACE_ROOT': str(temp_workspace['workspace']),
+        }
+        with patch.dict('os.environ', env_patch):
+            with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
+                mock_path.return_value.parent.parent = temp_workspace['workspace']
+                adapter = MCPAdapter(
+                    'internal_2',
+                    audit_log_path=temp_workspace['audit_file'],
+                    mk_db_path=temp_workspace['governance_db'],
+                )
+        
+        result = adapter.handle_read_preview("test.txt", lines=5)
+        
+        assert result['status'] == 'success'
+        # Approval-axis fields (F1, AccessDecision is single source of truth).
+        assert result['approval_mode'] == 'auto'
+        assert result['approval_outcome'] == 'approved'
+        # Identity field (mandatory on AccessDecision).
+        assert result['client_id'] == 'internal_2'
+        # Resolver diagnostic fields (F6/F7).
+        assert 'resolved_path' in result
+        assert 'test.txt' in result['resolved_path']
+        assert result['client_workspace_root'] == str(temp_workspace['workspace'])
+        assert result['requested_path_kind'] == 'relative'
+
+    @patch('time.sleep')
+    def test_mcp_response_includes_mode_outcome_workflow_executed(
+        self, mock_sleep, mcp_adapter
+    ):
+        """Pending write that polls to executed: response carries
+        mode=workflow, outcome=approved (override applied by
+        _poll_for_write_approval) plus diagnostic fields propagated from
+        the original pending_confirmation AccessDecision.
+        
+        confirmation_hub.get_request is patched directly so the real
+        polling method runs and emits the override via the helper.
+        Mocking _poll_for_write_approval would bypass exactly the code
+        under test.
+        
+        Uses external_1 (write_auto_approve=False) from the standard
+        mcp_adapter fixture.
+        """
+        # Patch confirmation_hub.get_request so the real polling loop
+        # observes 'executed' on its first iteration.
+        mcp_adapter.confirmation_hub.get_request = Mock(
+            return_value={"status": "executed"}
+        )
+        
+        result = mcp_adapter.handle_write("workflow_test.md", "hello")
+        
+        assert result['status'] == 'executed'
+        # Override values applied by _poll_for_write_approval.
+        assert result['approval_mode'] == 'workflow'
+        assert result['approval_outcome'] == 'approved'
+        # Identity propagates from the original pending decision.
+        assert result['client_id'] == 'external_1'
+        # Resolver diagnostic fields propagated from the original
+        # pending_confirmation AccessDecision.
+        assert 'resolved_path' in result
+        assert 'workflow_test.md' in result['resolved_path']
+        assert result['client_workspace_root'] == str(
+            mcp_adapter.access_service.workspace_root
+        )
+        assert result['requested_path_kind'] == 'relative'

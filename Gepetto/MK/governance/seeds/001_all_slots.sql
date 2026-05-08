@@ -16,16 +16,16 @@
 -- access.db.client_settings.
 
 INSERT INTO clients (
-    client_id, display_name, client_type, policy_role, visible_in_ui, active_profile_id,
+    client_id, display_name, client_type, visible_in_ui, active_profile_id,
     max_lines, max_bytes, allow_full_file,
     read_auto_approve, write_auto_approve,
     ollama_authorized, worker_authorized, governance_authorized, registry_authorized,
     description, created_at, updated_at, updated_by
 ) VALUES
-    ('external_1', NULL,         'external', NULL,    1, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, datetime('now'), datetime('now'), 'seed'),
-    ('external_2', NULL,         'external', NULL,    1, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, datetime('now'), datetime('now'), 'seed'),
-    ('external_3', NULL,         'external', NULL,    0, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, datetime('now'), datetime('now'), 'seed'),
-    ('internal_0', 'Gepetto_UI', 'internal', 'admin', 0, NULL, 0, 0, 0, 0, 0, 0, 1, 1, 1, NULL, datetime('now'), datetime('now'), 'seed'),
-    ('internal_1', NULL,         'internal', NULL,    1, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, datetime('now'), datetime('now'), 'seed'),
-    ('internal_2', NULL,         'internal', NULL,    1, NULL, 0, 0, 0, 0, 0, 0, 1, 0, 0, NULL, datetime('now'), datetime('now'), 'seed'),
-    ('internal_3', NULL,         'internal', NULL,    0, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, datetime('now'), datetime('now'), 'seed');
+    ('external_1', NULL,         'external', 1, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, datetime('now'), datetime('now'), 'seed'),
+    ('external_2', NULL,         'external', 1, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, datetime('now'), datetime('now'), 'seed'),
+    ('external_3', NULL,         'external', 0, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, datetime('now'), datetime('now'), 'seed'),
+    ('internal_0', 'Gepetto_UI', 'internal', 0, NULL, 0, 0, 0, 0, 0, 0, 1, 1, 1, NULL, datetime('now'), datetime('now'), 'seed'),
+    ('internal_1', NULL,         'internal', 1, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, datetime('now'), datetime('now'), 'seed'),
+    ('internal_2', NULL,         'internal', 1, NULL, 0, 0, 0, 0, 0, 0, 1, 0, 0, NULL, datetime('now'), datetime('now'), 'seed'),
+    ('internal_3', NULL,         'internal', 0, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, datetime('now'), datetime('now'), 'seed');

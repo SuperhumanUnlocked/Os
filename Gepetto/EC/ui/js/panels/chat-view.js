@@ -21,18 +21,57 @@ Calls:
 DependsOn: []
 ---
 */
-// ARCHITECTURE (AP-11):
+// ARCHITECTURE (BL-051 AP-9):
 // - ChatView is the single unified view (replaces ChatHeavyView + ChatOllamaView)
 // - All execution through M2 /execute (AD-3.2)
-// - Panel-API coupling: only rtPanel.getActiveRuntime()/getActiveModelId()/isReady()
 // - Messages passthrough with truncateHistory() (50 msgs / 100k chars)
 // - History-Sanitization: only {role, content} — no UI artifacts, no telemetry
 // - Worker-Isolation: messages[] NOT sent to S5
 // - Content-Typ: WorkerResult final_answer always String() (Gemini Leitplanke)
 //
+// STATUS LANES (BL-051 AP-9):
+// Two parallel status lanes, consumed independently:
+//   (1) Heavy lane: typed RuntimeStatusUiDTO via runtimeClient.getHeavyStatus().
+//       state values are HeavyState uppercase (STOPPED, STARTING, CHECKING,
+//       WARMING, READY, STOPPING, ERROR).
+//   (2) Ollama lane: thin Agent2 daemon proxy via heavyClient.ollamaStatus()
+//       returning {active: bool}. Ollama is NOT modeled in runtime_instances
+//       lifecycle — see BL-051 AP-11c which removes the orphan Ollama rows.
+//       Daemon status comes from Agent2, not from the typed DTO surface.
+//       The synthetic wrapper {state:'READY', runtime:'ollama'} is built
+//       explicitly here, not inherited from a defensive fallback chain.
+//
+// PER-CLIENT STATE (BL-051 AP-9, AP-10.5 outlook):
+// Per-client multi-profile state from ClientRuntimeStatusDTO via
+// runtimeClient.getClientStatus(slotId). This panel is bound to a single
+// client slot — SLOT_ID below. Per-client multi-panel structure (one chat
+// panel per bound client, e.g. "Chat I2-Spark") lands in AP-10.5; the
+// constant becomes a constructor property then.
+//
+// MULTI-PROFILE GATING (BL-051 AP-9, defensive):
+// Backend allows multiple profiles RUNNING per client (Concept §2.5).
+// ChatView picks the first RUNNING profile from active_profiles[] and
+// renders a warn indicator if more than one is active. Cross-card
+// start-button lock for single-active enforcement is deferred to
+// AP-10.5 (per-client card model). K5 fallback chain
+// (lastStatus.active_runtime || lastStatus.runtime) removed on Heavy lane.
+//
+// PANEL-API COUPLING (post AP-9):
+// ChatView no longer calls rtPanel.getWorkerInfo(). Worker capability and
+// canonical model_id are read directly from RuntimeProfileDTO via the
+// runtime-launch panel's profiles cache (window.serviceHub.getPanel
+// ('runtime-launch').profiles). The legacy adapter stub on the panel is
+// retired in this AP. Ollama model selection still comes from
+// rtPanel.getActiveModelId() — Ollama models are not RuntimeProfileDTO
+// citizens.
+//
 // MIXINS (Object.assign pattern, loaded via separate script tags):
 // - ChatViewRenderer: render(), renderStatus(), renderMessages(), appendMessageBubble(), ...
 // - ChatViewWorker: handleWorkerResult(), appendWorkerResultBubble(), showWorkerLoading(), ...
+
+// Slot binding for this chat panel. AP-10.5a: slotId is now a property on
+// the parent ChatPanel (constructor parameter, default 'internal_2'). The
+// module-level CHAT_VIEW_SLOT_ID constant from AP-9 is retired.
 
 class ChatView {
   /**
@@ -41,7 +80,13 @@ class ChatView {
   constructor(panel) {
     this.panel = panel;
     this.heavyClient = new HeavyClient();
+    this.runtimeClient = new RuntimeClient();
     this.m2Client = new M2Client();
+
+    // Slot this chat panel is bound to. Sourced from parent ChatPanel
+    // (BL-051 AP-10.5a). Each ChatPanel instance is bound to exactly one
+    // client; ChatView mirrors that binding for runtime status polling.
+    this.slotId = panel.slotId;
 
     // Bound handlers (for clean removal)
     this.boundSendHandler = null;
@@ -51,6 +96,10 @@ class ChatView {
     // Status polling
     this.pollInterval = null;
     this.lastStatus = null;
+    // Per-client active profiles (ClientRuntimeStatusDTO.active_profiles).
+    // Refreshed alongside lastStatus; used for multi-profile warn indicator.
+    this.activeProfiles = [];
+    this.multipleProfilesActive = false;
 
     // Loading state (local, not persisted)
     this.isLoading = false;
@@ -155,27 +204,53 @@ class ChatView {
 
   /**
    * Poll status from API.
-   * BL-045: Independent polling — Heavy always polled, Ollama checked when Heavy idle.
-   * Does not rely on RuntimeLaunchPanel state for readiness decisions.
+   *
+   * Two lanes consumed in parallel (see ARCHITECTURE block):
+   *   Heavy lane:  runtimeClient.getHeavyStatus() → RuntimeStatusUiDTO
+   *   Ollama lane: heavyClient.ollamaStatus() → {active: bool}
+   *
+   * Per-client multi-profile view (ClientRuntimeStatusDTO) is fetched
+   * alongside Heavy. Used only for the multi-profile warn indicator;
+   * gating still keys on RuntimeStatusUiDTO.state (Heavy lane).
+   *
+   * BL-051 AP-9: K5 — the legacy fallback chain on the Heavy lane is
+   * removed. The Heavy DTO is consumed as-is (active_runtime,
+   * active_profile_id). The Ollama wrapper is built explicitly when
+   * the Heavy lane reports the daemon is not active.
    */
   async pollStatus() {
-    // BL-045: Poll independently — don't rely on stale rtPanel for readiness
-
-    // Heavy (vLLM/TRT) — always poll
+    // Heavy lane (vLLM / TRT) — typed DTO via runtimeClient.
     let heavyStatus = null;
     try {
-      heavyStatus = await this.heavyClient.getStatus();
+      heavyStatus = await this.runtimeClient.getHeavyStatus();
     } catch (e) { /* silent */ }
 
+    // Per-client lane — multi-profile view for this slot. Used purely
+    // for the warn indicator; failures here must not block gating.
+    let clientStatus = null;
+    try {
+      clientStatus = await this.runtimeClient.getClientStatus(this.slotId);
+    } catch (e) { /* silent */ }
+    this.activeProfiles = clientStatus?.active_profiles || [];
+    const runningProfiles = this.activeProfiles.filter(
+      p => p.runtime_status === 'RUNNING'
+    );
+    this.multipleProfilesActive = runningProfiles.length > 1;
+
+    // Heavy active = anything other than the off-states. We compare the
+    // canonical HeavyState enum (uppercase). The DTO carries `state` as
+    // a free-form str on purpose (mediator), so unknown values are
+    // treated as "active" to fail safe rather than silently drop.
     const heavyActive = heavyStatus
-      && heavyStatus.state !== 'OFF'
-      && heavyStatus.state !== 'STOPPED';
+      && heavyStatus.state !== 'STOPPED'
+      && heavyStatus.state !== 'OFF';
 
     let newStatus;
     if (heavyActive) {
       newStatus = heavyStatus;
     } else {
-      // No Heavy active — check Ollama independently
+      // Heavy idle — check Ollama daemon independently. Ollama is the
+      // Agent2-proxied lane, not part of the runtime_instances lifecycle.
       let ollamaActive = false;
       try {
         const ollamaData = await this.heavyClient.ollamaStatus();
@@ -183,8 +258,8 @@ class ChatView {
       } catch (e) { /* silent */ }
 
       newStatus = ollamaActive
-        ? { state: 'READY', runtime: 'ollama' }
-        : (heavyStatus || { state: 'OFF' });
+        ? { state: 'READY', active_runtime: 'ollama' }
+        : (heavyStatus || { state: 'STOPPED' });
     }
 
     this.handleStatusChange(this.lastStatus, newStatus);
@@ -241,17 +316,40 @@ class ChatView {
   }
 
   /**
-   * Check if the active model is worker-ready (rendering hint, not routing).
-   * Returns null for Ollama (never worker-ready).
-   * @returns {object|null} Unified profile info or null
+   * Look up the RuntimeProfileDTO for the currently active Heavy profile.
+   *
+   * Reads directly from the runtime-launch panel's profiles cache
+   * (RuntimeProfileDTO[] from runtimeClient.getProfiles()). The legacy
+   * rtPanel.getWorkerInfo() adapter is retired in BL-051 AP-9.
+   *
+   * Returns null for Ollama (Ollama models are not RuntimeProfileDTO
+   * citizens — they live in the Agent2-proxied daemon lane).
+   *
+   * @returns {object|null} Matching RuntimeProfileDTO entry or null.
+   */
+  _getActiveProfileDto() {
+    if (this.lastStatus?.active_runtime === 'ollama') return null;
+    const profileId = this.lastStatus?.active_profile_id;
+    if (!profileId) return null;
+    const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
+    const profiles = rtPanel?.profiles;
+    if (!Array.isArray(profiles) || profiles.length === 0) return null;
+    return profiles.find(p => p.profile_id === profileId) || null;
+  }
+
+  /**
+   * Worker-readiness hint for rendering decisions (worker bubble vs. chat).
+   * Mirrors the previous return shape so the renderer mixin stays unchanged.
+   *
+   * @returns {{worker_ready: boolean, model_id: string}|null}
    */
   _getActiveWorkerInfo() {
-    // BL-045: Use own status for Ollama check, not stale rtPanel
-    if ((this.lastStatus?.active_runtime || this.lastStatus?.runtime) === 'ollama') return null;
-    const s2ProfileId = this.lastStatus?.active_profile_id || this.lastStatus?.profile_id;
-    const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
-    if (!s2ProfileId || !rtPanel) return null;
-    return rtPanel.getWorkerInfo(s2ProfileId);
+    const dto = this._getActiveProfileDto();
+    if (!dto) return null;
+    return {
+      worker_ready: Boolean(dto.worker_capable),
+      model_id: dto.model_id,
+    };
   }
 
   /**
@@ -269,23 +367,37 @@ class ChatView {
     if (!message) return;
     if (this.isLoading) return;
 
-    // BL-045: Readiness from own polled status, not stale rtPanel
+    // Readiness from polled Heavy DTO (or Ollama wrapper) —
+    // HeavyState.READY is the gate.
     if (this.lastStatus?.state !== 'READY') {
       this.showSystemMessage('\u26A0\uFE0F No runtime ready. Start one in RuntimeLaunch.');
       return;
     }
 
-    // Model-ID: Heavy from own status (resolved to canonical model_id), Ollama from rtPanel selection
-    const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
-    const isOllama = (this.lastStatus?.active_runtime || this.lastStatus?.runtime) === 'ollama';
+    // Multi-profile warn indicator (BL-051 AP-9, defensive). Backend
+    // allows multiple RUNNING profiles per client — cross-card start-
+    // button lock for single-active enforcement lands in AP-10.5.
+    if (this.multipleProfilesActive) {
+      const ids = this.activeProfiles
+        .filter(p => p.runtime_status === 'RUNNING')
+        .map(p => p.profile_id)
+        .join(', ');
+      this.showSystemMessage(
+        `\u26A0\uFE0F Multiple runtimes active (${ids}) — using ${this.lastStatus.active_profile_id || ids.split(',')[0]}.`
+      );
+    }
+
+    // Resolve canonical model_id.
+    //   Heavy: from RuntimeProfileDTO cache via _getActiveProfileDto().
+    //   Ollama: rtPanel.getActiveModelId() — Ollama is not in the DTO surface.
+    const isOllama = this.lastStatus?.active_runtime === 'ollama';
     let modelId;
     if (isOllama) {
-      modelId = rtPanel?.getActiveModelId?.() || 'Ollama';
+      const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
+      modelId = rtPanel?.getActiveModelId?.(this.panel.slotId) || 'Ollama';
     } else {
-      // Resolve runtime_profile_id → canonical model_id via cached unified profiles
-      const pid = this.lastStatus?.active_profile_id || this.lastStatus?.profile_id;
-      const info = pid ? rtPanel?.getWorkerInfo?.(pid) : null;
-      modelId = info?.model_id || pid;
+      const dto = this._getActiveProfileDto();
+      modelId = dto?.model_id || this.lastStatus?.active_profile_id;
     }
     if (!modelId) {
       this.showSystemMessage('\u26A0\uFE0F Could not resolve active model. Check RuntimeLaunch.');
@@ -317,7 +429,7 @@ class ChatView {
       const maxTokensEl = document.getElementById('chat-max-tokens');
       const maxTokens = maxTokensEl ? parseInt(maxTokensEl.value) : null;
       const history = this.truncateHistory();
-      const runtime = this.lastStatus?.active_runtime || this.lastStatus?.runtime;
+      const runtime = this.lastStatus?.active_runtime;
       const response = await this.m2Client.execute(message, modelId, { runtime, maxTokens, messages: history });
 
       this.removeLoadingMessage();

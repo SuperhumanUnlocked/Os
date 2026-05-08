@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "4 - Mature"
 Status: "Active"
-Summary: "Core orchestrator for RuntimeLaunch panel. Manages lifecycle, polling, state, tooltips. Mixes in Renderer and Overrides via prototype."
+Summary: "Per-client accordion orchestrator for RuntimeLaunch panel. Manages lifecycle, polling, slot-scoped state, tooltips. Mixes in Renderer and Overrides via prototype."
 DocID: "a1b2c3d4e5f6789001020304050607a1"
 Visibility: "Visible"
 Calls:
@@ -22,14 +22,31 @@ DependsOn: []
 ---
 */
 // Design Philosophy:
+// - Top-level structure: one accordion per client slot. Inside each
+//   accordion the operator picks a runtime, then a profile, then params.
+// - Single-active-per-client is a UI rule (Start/Stop on the slot,
+//   sibling runtimes get locked while one is busy).
 // - Ollama = zero-tuning (read-only), vLLM/TRT = operator runtimes with overrides
 // - Preview is display only; Start always uses server truth (no cached resolved)
 // - UI uses canonical names: kv_cache_budget, max_context, kv_cache_dtype
+//
+// BL-051 AP-10.5c P7-2..P7-5: per-client restructure. All state buckets
+// gain a [slot] dimension. LocalStorage keys gain a `${slot}.` segment.
+// DOM ids gain a `${slot}-` prefix. Public-API methods take a verbatim
+// `slotId` argument. The slot list comes from GovernanceClientDTO via
+// AccessClient.getClientSettings, filtered on `is_bound && visible_in_ui`
+// (same filter as Governance Panel G3). Today: one slot, internal_2.
+// Backend per-client architecture lives in BL-036 — frontend is
+// already shaped for it.
 //
 // Split structure (loaded via <script> tags, global scope):
 //   runtime-launch-renderer.js  → RuntimeLaunchRenderer (render methods)
 //   runtime-launch-overrides.js → RuntimeLaunchOverrides (override/resolve logic)
 //   runtime-launch-panel.js     → RuntimeLaunchPanel class (this file, loaded last)
+
+// Module-level constant: the runtimes a client can run. BL-036 will
+// replace this with a DTO-driven list per slot.
+const RUNTIME_OPTIONS = ['vllm', 'tensorrt', 'ollama'];
 
 class RuntimeLaunchPanel {
   constructor() {
@@ -39,63 +56,44 @@ class RuntimeLaunchPanel {
     this.specs = null;
     this.profiles = [];
 
-    this.selectedProfiles = {
-      vllm: null,
-      tensorrt: null,
-      ollama: null
-    };
+    // Slot list, populated in activate() via _loadClientSlots().
+    // Each entry: { slot_id, display_name }.
+    this._clientSlots = [];
 
-    this.pendingRuntime = null;
-
-    // AP-12a: Initial state UNKNOWN until first poll (ChatGPT guardrail #4)
-    this.runtimeStates = {
-      ollama: { state: 'UNKNOWN', profile: null, healthChecks: null },
-      vllm: { state: 'UNKNOWN', profile: null, healthChecks: null },
-      tensorrt: { state: 'UNKNOWN', profile: null, healthChecks: null }
-    };
-
-    this._previousStates = { vllm: null, tensorrt: null, ollama: null };
-    this._ollamaModelsLoaded = false;
-    this._errorRefreshRetries = { vllm: 0, tensorrt: 0 };
-
-    this.overrideState = {
-      vllm: {
-        kv_cache_budget: null,
-        kv_cache_dtype: null,
-        max_context: null,
-        lastResolved: null,
-        resolving: false
-      },
-      tensorrt: {
-        kv_cache_budget: null,
-        max_context: null,
-        batch_size: null,
-        lastResolved: null,
-        resolving: false
-      }
-    };
+    // Per-slot state buckets. All initialised lazily by _ensureSlotState
+    // once the slot list is known.
+    this.selectedProfiles = {};      // { [slot]: { vllm, tensorrt, ollama } }
+    this.selectedRuntime = {};       // { [slot]: 'vllm'|'tensorrt'|'ollama' }
+    this.runtimeStates = {};         // { [slot]: { vllm, tensorrt, ollama } }
+    this.overrideState = {};         // { [slot]: { vllm, tensorrt } }
+    this._previousStates = {};       // { [slot]: { vllm, tensorrt, ollama } }
+    this._errorRefreshRetries = {};  // { [slot]: { vllm, tensorrt } }
+    this._ollamaModelsLoaded = {};   // { [slot]: bool }
+    this.lastSavedReadyProfile = {}; // { [slot]: { vllm, tensorrt } }
+    this.pendingRuntime = {};        // { [slot]: 'vllm'|'tensorrt'|'ollama'|null }
 
     this.pollTimer = null;
     this.resolveDebounceTimer = null;
 
     this.heavyClient = new HeavyClient();
     this.routerClient = new RouterClient();
-    this.m2Client = new M2Client();
-
-    // Worker discovery state (WP 3.3a AP-2)
-    // Unified profiles from M2 /api/profiles (WP 3.3ax)
-    // Keyed by model_id for O(1) lookup during badge rendering
-    this.unifiedProfiles = [];
-
-    // Bound handlers for leak-free removal
-    this.lastSavedReadyProfile = { vllm: null, tensorrt: null };
+    // BL-051 AP-8 B1: m2Client retired, runtimeClient is the new
+    // profile-data source (RuntimeProfileDTO via /router/api/profiles).
+    this.runtimeClient = new RuntimeClient();
+    // BL-051 AP-10.5c: AccessClient is consumed for the slot list.
+    this.accessClient = new AccessClient();
 
     this.boundHandleTooltip = null;
     this.boundHideTooltip = null;
+    // Composite key `${slot}-${runtime}` for all per-slot-per-runtime handlers.
     this.boundStartHandlers = {};
     this.boundStopHandlers = {};
     this.boundProfileChangeHandlers = {};
     this.boundLowLevelHandlers = {};
+    // Composite key `${slot}` for runtime-selector dropdowns.
+    this.boundRuntimeSelectHandlers = {};
+    // Composite keys: `card-${slot}`, `pg-${slot}-${runtime}`, `el-${slot}-${runtime}`.
+    this.boundCollapseHandlers = {};
   }
 
   init() {
@@ -108,19 +106,25 @@ class RuntimeLaunchPanel {
 
   async activate() {
     console.log('[RuntimeLaunchPanel] Activated');
+    await this._loadClientSlots();
+    this._ensureSlotState();
     this.restorePersistedState();
     await this.loadSpecs();
     await this.loadProfiles();
     this.renderContent();
     this.attachTooltipHandlers();
     this.attachButtonHandlers();
+    this.attachRuntimeSelectHandlers();
     this.attachCollapseHandlers();
     this.attachOverrideHandlers();
     this.startPolling();
 
-    for (const rt of ['vllm', 'tensorrt']) {
-      if (this.selectedProfiles[rt]) {
-        this.executeResolvePreview(rt);
+    // Initial preview for any slot+runtime combo where the operator's
+    // selected runtime is vllm/tensorrt and a profile is already chosen.
+    for (const { slot_id: slot } of this._clientSlots) {
+      const rt = this.selectedRuntime[slot];
+      if ((rt === 'vllm' || rt === 'tensorrt') && this.selectedProfiles[slot]?.[rt]) {
+        this.executeResolvePreview(slot, rt);
       }
     }
   }
@@ -130,6 +134,7 @@ class RuntimeLaunchPanel {
     this.stopPolling();
     this.removeTooltipHandlers();
     this.removeButtonHandlers();
+    this.removeRuntimeSelectHandlers();
     this.removeCollapseHandlers();
     this.removeOverrideHandlers();
 
@@ -139,32 +144,118 @@ class RuntimeLaunchPanel {
     }
   }
 
+  // === Client Slot Discovery ===
+
+  /**
+   * Load the visible client slot list once per activate(). Mirrors the
+   * Governance Panel G3 filter (`is_bound && visible_in_ui`) and adds
+   * a RuntimeLauncher-specific filter: only `internal_*` slots host
+   * runtimes. External clients (Claude, ChatGPT) consume runtimes on
+   * internal slots — they don't run any themselves.
+   */
+  async _loadClientSlots() {
+    try {
+      const data = await this.accessClient.getClientSettings();
+      const clients = data.clients || [];
+      this._clientSlots = clients
+        .filter(c => c.is_bound && c.visible_in_ui)
+        .filter(c => typeof c.client_id === 'string' && c.client_id.startsWith('internal_'))
+        .map(c => ({ slot_id: c.client_id, display_name: c.display_name }));
+      console.log(`[RuntimeLaunchPanel] Slots loaded: ${this._clientSlots.length}`,
+                  this._clientSlots.map(s => s.slot_id));
+    } catch (e) {
+      console.warn('[RuntimeLaunchPanel] Failed to load client slots:', e);
+      this._clientSlots = [];
+    }
+  }
+
+  /**
+   * Lazy-initialise all per-slot state buckets. Called once after slot
+   * discovery and before any state read. Idempotent.
+   */
+  _ensureSlotState() {
+    for (const { slot_id: slot } of this._clientSlots) {
+      if (!this.selectedProfiles[slot]) {
+        this.selectedProfiles[slot] = { vllm: null, tensorrt: null, ollama: null };
+      }
+      if (!this.selectedRuntime[slot]) {
+        this.selectedRuntime[slot] = null;
+      }
+      if (!this.runtimeStates[slot]) {
+        this.runtimeStates[slot] = {
+          ollama: { state: 'UNKNOWN', profile: null, healthChecks: null },
+          vllm: { state: 'UNKNOWN', profile: null, healthChecks: null },
+          tensorrt: { state: 'UNKNOWN', profile: null, healthChecks: null },
+        };
+      }
+      if (!this.overrideState[slot]) {
+        this.overrideState[slot] = {
+          vllm: {
+            kv_cache_budget: null,
+            kv_cache_dtype: null,
+            max_context: null,
+            worker_context: null,
+            lastResolved: null,
+            resolving: false,
+          },
+          tensorrt: {
+            kv_cache_budget: null,
+            kv_cache_dtype: null,
+            max_context: null,
+            worker_context: null,
+            lastResolved: null,
+            resolving: false,
+          },
+        };
+      }
+      if (!this._previousStates[slot]) {
+        this._previousStates[slot] = { vllm: null, tensorrt: null, ollama: null };
+      }
+      if (!this._errorRefreshRetries[slot]) {
+        this._errorRefreshRetries[slot] = { vllm: 0, tensorrt: 0 };
+      }
+      if (this._ollamaModelsLoaded[slot] === undefined) {
+        this._ollamaModelsLoaded[slot] = false;
+      }
+      if (!this.lastSavedReadyProfile[slot]) {
+        this.lastSavedReadyProfile[slot] = { vllm: null, tensorrt: null };
+      }
+      if (this.pendingRuntime[slot] === undefined) {
+        this.pendingRuntime[slot] = null;
+      }
+    }
+  }
+
   // === Persisted State ===
 
   restorePersistedState() {
-    // Restore Ollama selection (no overrides)
-    const savedOllama = localStorage.getItem('gepetto.rtl.selected.ollama');
-    if (savedOllama) this.selectedProfiles.ollama = savedOllama;
+    for (const { slot_id: slot } of this._clientSlots) {
+      const savedRuntime = localStorage.getItem(`gepetto.rtl.${slot}.runtime`);
+      if (savedRuntime && RUNTIME_OPTIONS.includes(savedRuntime)) {
+        this.selectedRuntime[slot] = savedRuntime;
+      }
 
-    for (const rt of ['vllm', 'tensorrt']) {
-      const savedProfile = localStorage.getItem(`gepetto.rtl.selected.${rt}`);
-      if (savedProfile) this.selectedProfiles[rt] = savedProfile;
+      const savedOllama = localStorage.getItem(`gepetto.rtl.${slot}.selected.ollama`);
+      if (savedOllama) this.selectedProfiles[slot].ollama = savedOllama;
 
-      try {
-        const savedOverrides = localStorage.getItem(`gepetto.rtl.overrides.${rt}`);
-        if (savedOverrides) {
-          const parsed = JSON.parse(savedOverrides);
-          const state = this.overrideState[rt];
-          const keys = rt === 'vllm'
-            ? ['kv_cache_budget', 'kv_cache_dtype', 'max_context']
-            : ['kv_cache_budget', 'max_context', 'batch_size'];
-          for (const k of keys) {
-            if (parsed[k] !== undefined) state[k] = parsed[k];
+      for (const rt of ['vllm', 'tensorrt']) {
+        const savedProfile = localStorage.getItem(`gepetto.rtl.${slot}.selected.${rt}`);
+        if (savedProfile) this.selectedProfiles[slot][rt] = savedProfile;
+
+        try {
+          const savedOverrides = localStorage.getItem(`gepetto.rtl.${slot}.overrides.${rt}`);
+          if (savedOverrides) {
+            const parsed = JSON.parse(savedOverrides);
+            const state = this.overrideState[slot][rt];
+            const keys = ['kv_cache_budget', 'kv_cache_dtype', 'max_context', 'worker_context'];
+            for (const k of keys) {
+              if (parsed[k] !== undefined && k in state) state[k] = parsed[k];
+            }
           }
+        } catch (e) {
+          console.warn(`[RuntimeLaunchPanel] Failed to restore overrides for ${slot}/${rt}:`, e);
+          localStorage.removeItem(`gepetto.rtl.${slot}.overrides.${rt}`);
         }
-      } catch (e) {
-        console.warn(`[RuntimeLaunchPanel] Failed to restore overrides for ${rt}:`, e);
-        localStorage.removeItem(`gepetto.rtl.overrides.${rt}`);
       }
     }
   }
@@ -185,54 +276,74 @@ class RuntimeLaunchPanel {
 
   async loadProfiles() {
     try {
-      const data = await this.heavyClient.getProfiles();
-      this.profiles = data.profiles || [];
+      const dtos = await this.runtimeClient.getProfiles();
+      this.profiles = dtos.map(dto => ({
+        ...dto,
+        id: dto.profile_id,
+        display: dto.model_display_name || dto.profile_id,
+      }));
       console.log('[RuntimeLaunchPanel] Profiles loaded:', this.profiles.length);
 
-      for (const rt of ['vllm', 'tensorrt', 'ollama']) {
-        const rtProfiles = this.profiles.filter(p => p.runtime === rt);
-        if (rtProfiles.length === 0) continue;
-        const profileIds = rtProfiles.map(p => p.id);
+      for (const { slot_id: slot } of this._clientSlots) {
+        for (const rt of ['vllm', 'tensorrt', 'ollama']) {
+          const rtProfiles = this.profiles.filter(
+            p => p.runtime === rt && p.client_id === slot
+          );
+          if (rtProfiles.length === 0) continue;
+          const profileIds = rtProfiles.map(p => p.id);
 
-        // Priority: persisted selection (from restorePersistedState) > lastSuccess > first
-        if (this.selectedProfiles[rt] && profileIds.includes(this.selectedProfiles[rt])) continue;
+          if (this.selectedProfiles[slot][rt]
+              && profileIds.includes(this.selectedProfiles[slot][rt])) continue;
 
-        try {
-          const lastSuccess = localStorage.getItem(`gepetto.rtl.lastSuccess.${rt}`);
-          if (lastSuccess) {
-            const parsed = JSON.parse(lastSuccess);
-            if (parsed.profileId && profileIds.includes(parsed.profileId)) {
-              this.selectedProfiles[rt] = parsed.profileId;
-              if (!localStorage.getItem(`gepetto.rtl.overrides.${rt}`) && parsed.overrides) {
-                const state = this.overrideState[rt];
-                Object.entries(parsed.overrides).forEach(([k, v]) => { if (k in state) state[k] = v; });
+          try {
+            const lastSuccess = localStorage.getItem(`gepetto.rtl.${slot}.lastSuccess.${rt}`);
+            if (lastSuccess) {
+              const parsed = JSON.parse(lastSuccess);
+              if (parsed.profileId && profileIds.includes(parsed.profileId)) {
+                this.selectedProfiles[slot][rt] = parsed.profileId;
+                if (!localStorage.getItem(`gepetto.rtl.${slot}.overrides.${rt}`) && parsed.overrides) {
+                  const state = this.overrideState[slot][rt];
+                  Object.entries(parsed.overrides).forEach(([k, v]) => {
+                    if (state && k in state) state[k] = v;
+                  });
+                }
+                continue;
               }
-              continue;
             }
-          }
-        } catch (e) { /* corrupted → ignore */ }
+          } catch (e) { /* corrupted → ignore */ }
 
-        this.selectedProfiles[rt] = rtProfiles[0].id;
+          this.selectedProfiles[slot][rt] = rtProfiles[0].id;
+        }
+
+        if (!this.selectedRuntime[slot]) {
+          const firstWithProfile = RUNTIME_OPTIONS.find(rt =>
+            this.profiles.some(p => p.runtime === rt && p.client_id === slot)
+          );
+          this.selectedRuntime[slot] = firstWithProfile || 'vllm';
+        }
       }
     } catch (e) {
       console.warn('[RuntimeLaunchPanel] Failed to load profiles:', e);
       this.profiles = [];
     }
-    // AP-11: Also load Ollama models from Agent2
-    await this.loadOllamaModels();
+    for (const { slot_id: slot } of this._clientSlots) {
+      await this.loadOllamaModels(slot);
+    }
   }
 
   /**
-   * Load installed Ollama models from Agent2 and inject into profiles list.
-   * Called on initial load and when Ollama transitions to READY.
+   * Load installed Ollama models from Agent2 and inject into the profiles
+   * cache for one slot. Today the heavyClient.ollamaModels endpoint is
+   * global; per-slot Agent routing arrives in BL-036.
    */
-  async loadOllamaModels() {
-    // BL-035: Skip model load if Ollama is not running
-    const ollamaState = this.runtimeStates.ollama?.state;
+  async loadOllamaModels(slot) {
+    const ollamaState = this.runtimeStates[slot]?.ollama?.state;
     if (ollamaState !== 'READY') {
-      this.profiles = this.profiles.filter(p => p.runtime !== 'ollama');
-      this._ollamaModelsLoaded = false;
-      const selector = document.getElementById('profile-select-ollama');
+      this.profiles = this.profiles.filter(
+        p => !(p.runtime === 'ollama' && p.client_id === slot)
+      );
+      this._ollamaModelsLoaded[slot] = false;
+      const selector = document.getElementById(`profile-select-${slot}-ollama`);
       if (selector) {
         selector.innerHTML = '<option value="">Ollama stopped</option>';
         selector.disabled = true;
@@ -244,84 +355,132 @@ class RuntimeLaunchPanel {
       const data = await this.heavyClient.ollamaModels();
       const models = data.models || [];
 
-      // Remove old Ollama entries from profiles
-      this.profiles = this.profiles.filter(p => p.runtime !== 'ollama');
+      this.profiles = this.profiles.filter(
+        p => !(p.runtime === 'ollama' && p.client_id === slot)
+      );
 
-      // Inject as profile-like objects
       for (const m of models) {
         this.profiles.push({
           id: m.id || m.display,
+          profile_id: m.id || m.display,
           display: m.display || m.id,
-          runtime: 'ollama'
+          runtime: 'ollama',
+          client_id: slot,
         });
       }
 
-      // Auto-select first if none selected
-      if (!this.selectedProfiles.ollama && models.length > 0) {
-        this.selectedProfiles.ollama = models[0].id || models[0].display;
+      if (!this.selectedProfiles[slot].ollama && models.length > 0) {
+        this.selectedProfiles[slot].ollama = models[0].id || models[0].display;
       }
 
-      this._ollamaModelsLoaded = true;
-      console.log(`[RuntimeLaunchPanel] Ollama models loaded: ${models.length}`);
+      this._ollamaModelsLoaded[slot] = true;
+      console.log(`[RuntimeLaunchPanel] Ollama models loaded for ${slot}: ${models.length}`);
 
-      // Re-render Ollama dropdown
-      const selector = document.getElementById('profile-select-ollama');
+      const selector = document.getElementById(`profile-select-${slot}-ollama`);
       if (selector) {
-        const filtered = this.profiles.filter(p => p.runtime === 'ollama');
+        const filtered = this.profiles.filter(
+          p => p.runtime === 'ollama' && p.client_id === slot
+        );
         selector.innerHTML = filtered.map(p => {
-          const sel = p.id === this.selectedProfiles.ollama ? 'selected' : '';
+          const sel = p.id === this.selectedProfiles[slot].ollama ? 'selected' : '';
           return `<option value="${p.id}" ${sel}>${this.escapeHtml(p.display)}</option>`;
         }).join('') || '<option value="">No models installed</option>';
         selector.disabled = filtered.length === 0;
       }
     } catch (e) {
-      console.warn('[RuntimeLaunchPanel] Failed to load Ollama models:', e);
-      // Silently fail — dropdown stays empty, user sees "No profiles available"
+      console.warn(`[RuntimeLaunchPanel] Failed to load Ollama models for ${slot}:`, e);
+    }
+  }
+
+  // === Runtime Selector Handlers ===
+
+  attachRuntimeSelectHandlers() {
+    for (const { slot_id: slot } of this._clientSlots) {
+      const sel = document.getElementById(`runtime-select-${slot}`);
+      if (sel) {
+        const handler = (e) => this.handleRuntimeSelect(slot, e.target.value);
+        this.boundRuntimeSelectHandlers[slot] = handler;
+        sel.addEventListener('change', handler);
+      }
+    }
+  }
+
+  removeRuntimeSelectHandlers() {
+    for (const [slot, handler] of Object.entries(this.boundRuntimeSelectHandlers)) {
+      const sel = document.getElementById(`runtime-select-${slot}`);
+      if (sel && handler) sel.removeEventListener('change', handler);
+    }
+    this.boundRuntimeSelectHandlers = {};
+  }
+
+  handleRuntimeSelect(slot, runtime) {
+    if (!RUNTIME_OPTIONS.includes(runtime)) return;
+    console.log(`[RuntimeLaunchPanel] Runtime selected for ${slot}: ${runtime}`);
+    this.selectedRuntime[slot] = runtime;
+    localStorage.setItem(`gepetto.rtl.${slot}.runtime`, runtime);
+
+    // Re-render and re-attach all DOM-coupled handlers.
+    this.removeButtonHandlers();
+    this.removeRuntimeSelectHandlers();
+    this.removeCollapseHandlers();
+    this.removeOverrideHandlers();
+    this.renderContent();
+    this.attachButtonHandlers();
+    this.attachRuntimeSelectHandlers();
+    this.attachCollapseHandlers();
+    this.attachOverrideHandlers();
+
+    if ((runtime === 'vllm' || runtime === 'tensorrt')
+        && this.selectedProfiles[slot]?.[runtime]) {
+      this.executeResolvePreview(slot, runtime);
     }
   }
 
   // === Button Handlers ===
 
   attachButtonHandlers() {
-    for (const rt of ['vllm', 'tensorrt', 'ollama']) {
-      const startBtn = document.getElementById(`btn-start-${rt}`);
-      if (startBtn) {
-        this.boundStartHandlers[rt] = (e) => { e.preventDefault(); e.stopPropagation(); this.handleStart(rt); };
-        startBtn.addEventListener('click', this.boundStartHandlers[rt]);
-      }
+    for (const { slot_id: slot } of this._clientSlots) {
+      for (const rt of RUNTIME_OPTIONS) {
+        const key = `${slot}-${rt}`;
 
-      const stopBtn = document.getElementById(`btn-stop-${rt}`);
-      if (stopBtn) {
-        this.boundStopHandlers[rt] = (e) => { e.preventDefault(); e.stopPropagation(); this.handleStop(rt); };
-        stopBtn.addEventListener('click', this.boundStopHandlers[rt]);
-      }
+        const startBtn = document.getElementById(`btn-start-${slot}-${rt}`);
+        if (startBtn) {
+          this.boundStartHandlers[key] = (e) => {
+            e.preventDefault(); e.stopPropagation(); this.handleStart(slot, rt);
+          };
+          startBtn.addEventListener('click', this.boundStartHandlers[key]);
+        }
 
-      const selector = document.getElementById(`profile-select-${rt}`);
-      if (selector) {
-        this.boundProfileChangeHandlers[rt] = (e) => this.handleProfileChange(rt, e);
-        selector.addEventListener('change', this.boundProfileChangeHandlers[rt]);
+        const stopBtn = document.getElementById(`btn-stop-${slot}-${rt}`);
+        if (stopBtn) {
+          this.boundStopHandlers[key] = (e) => {
+            e.preventDefault(); e.stopPropagation(); this.handleStop(slot, rt);
+          };
+          stopBtn.addEventListener('click', this.boundStopHandlers[key]);
+        }
+
+        const selector = document.getElementById(`profile-select-${slot}-${rt}`);
+        if (selector) {
+          this.boundProfileChangeHandlers[key] = (e) => this.handleProfileChange(slot, rt, e);
+          selector.addEventListener('change', this.boundProfileChangeHandlers[key]);
+        }
       }
     }
   }
 
   removeButtonHandlers() {
-    for (const rt of ['vllm', 'tensorrt', 'ollama']) {
-      const startBtn = document.getElementById(`btn-start-${rt}`);
-      if (startBtn && this.boundStartHandlers[rt]) {
-        startBtn.removeEventListener('click', this.boundStartHandlers[rt]);
-      }
-
-      const stopBtn = document.getElementById(`btn-stop-${rt}`);
-      if (stopBtn && this.boundStopHandlers[rt]) {
-        stopBtn.removeEventListener('click', this.boundStopHandlers[rt]);
-      }
-
-      const selector = document.getElementById(`profile-select-${rt}`);
-      if (selector && this.boundProfileChangeHandlers[rt]) {
-        selector.removeEventListener('change', this.boundProfileChangeHandlers[rt]);
-      }
+    for (const [key, handler] of Object.entries(this.boundStartHandlers)) {
+      const btn = document.getElementById(`btn-start-${key}`);
+      if (btn && handler) btn.removeEventListener('click', handler);
     }
-
+    for (const [key, handler] of Object.entries(this.boundStopHandlers)) {
+      const btn = document.getElementById(`btn-stop-${key}`);
+      if (btn && handler) btn.removeEventListener('click', handler);
+    }
+    for (const [key, handler] of Object.entries(this.boundProfileChangeHandlers)) {
+      const sel = document.getElementById(`profile-select-${key}`);
+      if (sel && handler) sel.removeEventListener('change', handler);
+    }
     this.boundStartHandlers = {};
     this.boundStopHandlers = {};
     this.boundProfileChangeHandlers = {};
@@ -329,149 +488,141 @@ class RuntimeLaunchPanel {
 
   // === Start/Stop ===
 
-  async handleStart(runtimeId) {
-    // AP-12a: Ollama uses different lifecycle (Agent2 daemon control)
+  async handleStart(slot, runtimeId) {
     if (runtimeId === 'ollama') {
-      return this.handleOllamaStart();
+      return this.handleOllamaStart(slot);
     }
 
-    const profileId = this.selectedProfiles[runtimeId];
-    const state = this.overrideState[runtimeId];
+    const profileId = this.selectedProfiles[slot]?.[runtimeId];
+    const state = this.overrideState[slot]?.[runtimeId];
 
     if (!profileId) {
-      this.showFeedback(runtimeId, 'error', 'No profile selected');
+      this.showFeedback(slot, runtimeId, 'error', 'No profile selected');
       return;
     }
 
-    const overrides = this.getApiOverrides(runtimeId);
+    const overrides = this.getApiOverrides(slot, runtimeId);
     const hasOverrides = Object.keys(overrides).length > 0;
 
     if (state?.lastResolved?.agent_down && hasOverrides) {
-      this.showFeedback(runtimeId, 'error', 'Agent unavailable - cannot apply overrides');
+      this.showFeedback(slot, runtimeId, 'error', 'Agent unavailable - cannot apply overrides');
       return;
     }
 
-    console.log(`[RuntimeLaunchPanel] Starting ${runtimeId}:`, profileId, 'overrides:', overrides);
-
-    // Auto-clear removed (Step 5b): user controls chat history via "New Chat" button.
+    console.log(`[RuntimeLaunchPanel] Starting ${slot}/${runtimeId}:`, profileId, 'overrides:', overrides);
 
     try {
-      this.pendingRuntime = runtimeId;
-      this.runtimeStates[runtimeId] = { state: 'STARTING', profile: profileId };
+      this.pendingRuntime[slot] = runtimeId;
+      this.runtimeStates[slot][runtimeId] = { state: 'STARTING', profile: profileId };
       this.updateUI();
 
       await this.heavyClient.load(profileId, hasOverrides ? overrides : null);
 
       if (state?.lastResolved?.agent_down) {
-        this.showFeedback(runtimeId, 'info', 'Started with safe defaults (agent unavailable)');
+        this.showFeedback(slot, runtimeId, 'info', 'Started with safe defaults (agent unavailable)');
       } else {
-        this.showFeedback(runtimeId, 'info', `Loading ${profileId}...`);
+        this.showFeedback(slot, runtimeId, 'info', `Loading ${profileId}...`);
       }
 
       setTimeout(() => this.pollStatus(), 500);
 
     } catch (e) {
       console.error(`[RuntimeLaunchPanel] Start failed:`, e);
-      this.pendingRuntime = null;
-      this.runtimeStates[runtimeId] = { state: 'OFF', profile: null };
+      this.pendingRuntime[slot] = null;
+      this.runtimeStates[slot][runtimeId] = { state: 'OFF', profile: null };
       this.updateUI();
 
       if (e.status === 409) {
-        this.showFeedback(runtimeId, 'warning', 'Operation in progress');
+        this.showFeedback(slot, runtimeId, 'warning', 'Operation in progress');
       } else {
-        this.showFeedback(runtimeId, 'error', `Start failed: ${e.message}`);
+        this.showFeedback(slot, runtimeId, 'error', `Start failed: ${e.message}`);
       }
     }
   }
 
-  async handleStop(runtimeId) {
-    // AP-12a: Ollama uses different lifecycle
+  async handleStop(slot, runtimeId) {
     if (runtimeId === 'ollama') {
-      return this.handleOllamaStop();
+      return this.handleOllamaStop(slot);
     }
 
-    console.log(`[RuntimeLaunchPanel] Stopping ${runtimeId}`);
+    console.log(`[RuntimeLaunchPanel] Stopping ${slot}/${runtimeId}`);
 
     try {
-      const oldState = this.runtimeStates[runtimeId];
-      this.runtimeStates[runtimeId] = { state: 'STOPPING', profile: oldState.profile };
+      const oldState = this.runtimeStates[slot][runtimeId];
+      this.runtimeStates[slot][runtimeId] = { state: 'STOPPING', profile: oldState.profile };
       this.updateUI();
 
       await this.heavyClient.stop();
-      this.showFeedback(runtimeId, 'info', 'Stopping...');
-      this.pendingRuntime = null;
+      this.showFeedback(slot, runtimeId, 'info', 'Stopping...');
+      this.pendingRuntime[slot] = null;
 
       setTimeout(() => this.pollStatus(), 500);
 
     } catch (e) {
       console.error(`[RuntimeLaunchPanel] Stop failed:`, e);
-      this.showFeedback(runtimeId, 'error', `Stop failed: ${e.message}`);
+      this.showFeedback(slot, runtimeId, 'error', `Stop failed: ${e.message}`);
       this.pollStatus();
     }
   }
 
-  // === Ollama Lifecycle (AP-12a) ===
+  // === Ollama Lifecycle ===
 
-  async handleOllamaStart() {
-    console.log('[RuntimeLaunchPanel] Starting Ollama daemon via Agent2');
+  async handleOllamaStart(slot) {
+    console.log(`[RuntimeLaunchPanel] Starting Ollama daemon for ${slot} via Agent2`);
     try {
-      this.runtimeStates.ollama = { state: 'STARTING', profile: null };
+      this.runtimeStates[slot].ollama = { state: 'STARTING', profile: null };
       this.updateUI();
       await this.heavyClient.ollamaStart();
-      this.showFeedback('ollama', 'info', 'Ollama daemon starting...');
+      this.showFeedback(slot, 'ollama', 'info', 'Ollama daemon starting...');
       setTimeout(() => this.pollStatus(), 1000);
     } catch (e) {
-      console.error('[RuntimeLaunchPanel] Ollama start failed:', e);
-      this.runtimeStates.ollama = { state: 'OFF', profile: null };
+      console.error(`[RuntimeLaunchPanel] Ollama start failed for ${slot}:`, e);
+      this.runtimeStates[slot].ollama = { state: 'OFF', profile: null };
       this.updateUI();
-      this.showFeedback('ollama', 'error', `Start failed: ${e.message}`);
+      this.showFeedback(slot, 'ollama', 'error', `Start failed: ${e.message}`);
     }
   }
 
-  async handleOllamaStop() {
-    console.log('[RuntimeLaunchPanel] Stopping Ollama daemon via Agent2');
+  async handleOllamaStop(slot) {
+    console.log(`[RuntimeLaunchPanel] Stopping Ollama daemon for ${slot} via Agent2`);
     try {
-      this.runtimeStates.ollama = { state: 'STOPPING', profile: null };
+      this.runtimeStates[slot].ollama = { state: 'STOPPING', profile: null };
       this.updateUI();
       await this.heavyClient.ollamaStop();
-      this.showFeedback('ollama', 'info', 'Ollama daemon stopping...');
+      this.showFeedback(slot, 'ollama', 'info', 'Ollama daemon stopping...');
       setTimeout(() => this.pollStatus(), 1000);
     } catch (e) {
-      console.error('[RuntimeLaunchPanel] Ollama stop failed:', e);
-      this.showFeedback('ollama', 'error', `Stop failed: ${e.message}`);
+      console.error(`[RuntimeLaunchPanel] Ollama stop failed for ${slot}:`, e);
+      this.showFeedback(slot, 'ollama', 'error', `Stop failed: ${e.message}`);
       this.pollStatus();
     }
   }
 
-  showFeedback(runtimeId, type, message) {
-    console.log(`[RuntimeLaunchPanel] Feedback (${runtimeId}): ${type} - ${message}`);
+  showFeedback(slot, runtimeId, type, message) {
+    console.log(`[RuntimeLaunchPanel] Feedback (${slot}/${runtimeId}): ${type} - ${message}`);
 
-    const card = document.querySelector(`.runtime-card[data-runtime="${runtimeId}"]`);
-    if (!card) return;
+    const accordion = document.getElementById(`rtl-accordion-${slot}`);
+    if (!accordion) return;
 
-    // Auto-open collapsed card so user sees feedback
-    const details = card.querySelector('.runtime-card-details');
-    if (details && !details.open) {
-      details.open = true;
-      localStorage.setItem(`gepetto.rtl.collapsed.${runtimeId}`, 'open');
+    if (!accordion.open) {
+      accordion.open = true;
+      localStorage.setItem(`gepetto.rtl.${slot}.accordion`, 'open');
     }
 
-    const existing = card.querySelector('.runtime-feedback');
+    const existing = accordion.querySelector('.runtime-feedback');
     if (existing) existing.remove();
 
     const feedback = document.createElement('div');
     feedback.className = `runtime-feedback feedback-${type}`;
     feedback.textContent = message;
 
-    const cardBody = card.querySelector('.runtime-card-body');
-    const profileSelector = card.querySelector('.profile-selector');
-
+    const profileSelector = accordion.querySelector('.profile-selector');
     if (profileSelector) {
       profileSelector.insertAdjacentElement('afterend', feedback);
-    } else if (cardBody) {
-      cardBody.prepend(feedback);
     } else {
-      card.prepend(feedback);
+      const body = accordion.querySelector('.runtime-card-body');
+      if (body) body.prepend(feedback);
+      else accordion.appendChild(feedback);
     }
 
     setTimeout(() => {
@@ -498,156 +649,145 @@ class RuntimeLaunchPanel {
     }
   }
 
-  // === Worker Discovery (WP 3.3a AP-2) ===
-
-  /**
-   * Poll M2 unified profiles for worker badges.
-   * Non-blocking, fire-and-forget — badge state updates on next render cycle.
-   * Failures are silent (badges disappear, no error shown).
-   */
-  async pollDiscovery() {
-    try {
-      this.unifiedProfiles = await this.m2Client.getProfiles();
-    } catch (e) {
-      // Silent fail — M2 may be down, badges just won't show
-      this.unifiedProfiles = [];
-    }
-  }
-
-  /**
-   * Look up unified profile for an S2 runtime profile ID.
-   * Uses runtime_profile_id as join key (WP 3.3ax contract).
-   * @param {string} s2ProfileId - S2 profile ID (e.g. "vllm-qwen8b-fp4")
-   * @returns {object|null} Unified profile or null if no match
-   */
-  getWorkerInfo(s2ProfileId) {
-    if (!s2ProfileId || !this.unifiedProfiles.length) return null;
-    return this.unifiedProfiles.find(p => p.runtime_profile_id === s2ProfileId) || null;
-  }
-
   async pollStatus() {
-    // Worker Discovery (WP 3.3a AP-2) — piggyback on existing 2s cycle
-    this.pollDiscovery();
-
-    // Ollama — AP-12a: Use Agent2 status instead of model list
-    try {
-      const ollamaData = await this.heavyClient.ollamaStatus();
-      const prevOllamaState = this.runtimeStates.ollama?.state;
-      if (ollamaData.active) {
-        // Don't snap back to READY if we just requested stop (race condition)
-        if (prevOllamaState !== 'STOPPING') {
-          this.runtimeStates.ollama = { state: 'READY', profile: 'daemon' };
-          // AP-11: Load models on first READY transition
-          if (prevOllamaState !== 'READY' || !this._ollamaModelsLoaded) {
-            this.loadOllamaModels();
+    // Ollama — global endpoint today; for n=1 it covers the only slot.
+    // BL-036 turns this into a per-slot Agent2 call.
+    if (this._clientSlots.length > 0) {
+      const { slot_id: slot } = this._clientSlots[0];
+      try {
+        const ollamaData = await this.heavyClient.ollamaStatus();
+        const prevState = this.runtimeStates[slot].ollama?.state;
+        if (ollamaData.active) {
+          if (prevState !== 'STOPPING') {
+            this.runtimeStates[slot].ollama = { state: 'READY', profile: 'daemon' };
+            if (prevState !== 'READY' || !this._ollamaModelsLoaded[slot]) {
+              this.loadOllamaModels(slot);
+            }
+          }
+        } else {
+          if (prevState !== 'STARTING') {
+            this.runtimeStates[slot].ollama = { state: 'OFF', profile: null };
+            this._ollamaModelsLoaded[slot] = false;
           }
         }
-      } else {
-        // Don't snap to OFF if we just requested start (daemon still booting)
-        if (prevOllamaState !== 'STARTING') {
-          this.runtimeStates.ollama = { state: 'OFF', profile: null };
-          this._ollamaModelsLoaded = false;
-        }
+      } catch (e) {
+        this.runtimeStates[slot].ollama = { state: 'OFF', profile: null };
       }
-    } catch (e) {
-      this.runtimeStates.ollama = { state: 'OFF', profile: null };
     }
 
-    // Heavy (vLLM / TensorRT)
+    // Heavy (vLLM / TensorRT). Today the /heavy/status endpoint is global.
+    // The owning slot is discovered via dto.client_id from the profiles cache.
     try {
       const status = await this.heavyClient.getStatus();
       const state = status.state || 'OFF';
       const profileId = status.active_profile_id || status.profile_id;
 
       let runtime = null;
+      let owningSlot = null;
 
       if (profileId) {
-        runtime = profileId.startsWith('trt-') ? 'tensorrt' : 'vllm';
-      } else if (this.pendingRuntime && state !== 'OFF' && state !== 'STOPPED') {
-        runtime = this.pendingRuntime;
+        const dto = this.profiles.find(p => p.profile_id === profileId);
+        runtime = dto?.runtime || null;
+        owningSlot = dto?.client_id || null;
+      } else if (state !== 'OFF' && state !== 'STOPPED') {
+        for (const { slot_id: slot } of this._clientSlots) {
+          if (this.pendingRuntime[slot]) {
+            owningSlot = slot;
+            runtime = this.pendingRuntime[slot];
+            break;
+          }
+        }
       }
 
-      if (runtime) {
-        this.runtimeStates[runtime] = {
+      if (owningSlot && runtime) {
+        this.runtimeStates[owningSlot][runtime] = {
           state: state,
           profile: profileId || '(loading...)',
           healthChecks: status.health_checks || null,
-          last_error: status.last_error || null
+          last_error: status.last_error || null,
         };
 
-        // Sync dropdown to active profile
-        if (profileId && this.selectedProfiles[runtime] !== profileId) {
-          console.log(`[RuntimeLaunchPanel] Syncing dropdown: ${runtime} → ${profileId}`);
-          this.selectedProfiles[runtime] = profileId;
-          const selector = document.getElementById(`profile-select-${runtime}`);
+        if (profileId && this.selectedProfiles[owningSlot][runtime] !== profileId) {
+          console.log(`[RuntimeLaunchPanel] Syncing dropdown: ${owningSlot}/${runtime} → ${profileId}`);
+          this.selectedProfiles[owningSlot][runtime] = profileId;
+          const selector = document.getElementById(`profile-select-${owningSlot}-${runtime}`);
           if (selector) selector.value = profileId;
-          if (this.overrideState[runtime]) {
-            this.executeResolvePreview(runtime);
+          if (this.overrideState[owningSlot]?.[runtime]) {
+            this.executeResolvePreview(owningSlot, runtime);
           }
         }
 
-        const other = runtime === 'tensorrt' ? 'vllm' : 'tensorrt';
-        if (this.runtimeStates[other].state !== 'OFF') {
-          this.runtimeStates[other] = { state: 'OFF', profile: null, healthChecks: null };
+        const other = runtime === 'tensorrt' ? 'vllm' : (runtime === 'vllm' ? 'tensorrt' : null);
+        if (other && this.runtimeStates[owningSlot][other]?.state !== 'OFF') {
+          this.runtimeStates[owningSlot][other] = { state: 'OFF', profile: null, healthChecks: null };
         }
 
-        // Save lastSuccess on READY transition (once per profile)
-        if (state === 'READY' && profileId) {
-          if (this.lastSavedReadyProfile[runtime] !== profileId) {
-            const overrides = this.getApiOverrides(runtime);
-            localStorage.setItem(`gepetto.rtl.lastSuccess.${runtime}`, JSON.stringify({
-              profileId, overrides: Object.keys(overrides).length > 0 ? overrides : null, timestamp: Date.now()
-            }));
-            this.lastSavedReadyProfile[runtime] = profileId;
+        if (state === 'READY' && profileId && (runtime === 'vllm' || runtime === 'tensorrt')) {
+          if (this.lastSavedReadyProfile[owningSlot][runtime] !== profileId) {
+            const overrides = this.getApiOverrides(owningSlot, runtime);
+            localStorage.setItem(
+              `gepetto.rtl.${owningSlot}.lastSuccess.${runtime}`,
+              JSON.stringify({
+                profileId,
+                overrides: Object.keys(overrides).length > 0 ? overrides : null,
+                timestamp: Date.now(),
+              })
+            );
+            this.lastSavedReadyProfile[owningSlot][runtime] = profileId;
           }
         }
-        if (state !== 'READY') {
-          this.lastSavedReadyProfile[runtime] = null;
+        if (state !== 'READY' && (runtime === 'vllm' || runtime === 'tensorrt')) {
+          this.lastSavedReadyProfile[owningSlot][runtime] = null;
         }
 
         if (['READY', 'ERROR', 'STOPPED', 'OFF'].includes(state)) {
-          this.pendingRuntime = null;
+          this.pendingRuntime[owningSlot] = null;
         }
       } else {
-        this.runtimeStates.vllm = { state: 'OFF', profile: null, healthChecks: null };
-        this.runtimeStates.tensorrt = { state: 'OFF', profile: null, healthChecks: null };
-        this.pendingRuntime = null;
-      }
-
-    } catch (e) {
-      this.runtimeStates.vllm = { state: 'OFF', profile: null, healthChecks: null };
-      this.runtimeStates.tensorrt = { state: 'OFF', profile: null, healthChecks: null };
-      this.pendingRuntime = null;
-    }
-
-    // Poll-based retry for dropdown refresh after ERROR
-    for (const rt of ['vllm', 'tensorrt']) {
-      const newState = this.runtimeStates[rt]?.state;
-      const prevState = this._previousStates[rt];
-
-      if (newState === 'ERROR' && prevState !== 'ERROR') {
-        console.log(`[RuntimeLaunchPanel] ERROR transition for ${rt}, arming dropdown refresh (3 retries)`);
-        this._errorRefreshRetries[rt] = 3;
-      }
-
-      if (newState === 'ERROR' && this._errorRefreshRetries[rt] > 0) {
-        const overState = this.overrideState[rt];
-        if (!overState?.resolving) {
-          console.log(`[RuntimeLaunchPanel] Dropdown refresh for ${rt} (${this._errorRefreshRetries[rt]} retries left)`);
-          try {
-            await this.executeResolvePreview(rt);
-          } catch (e) {
-            console.warn(`[RuntimeLaunchPanel] resolvePreview failed for ${rt} (non-fatal):`, e);
-          }
-          this._errorRefreshRetries[rt]--;
+        for (const { slot_id: slot } of this._clientSlots) {
+          this.runtimeStates[slot].vllm = { state: 'OFF', profile: null, healthChecks: null };
+          this.runtimeStates[slot].tensorrt = { state: 'OFF', profile: null, healthChecks: null };
+          this.pendingRuntime[slot] = null;
         }
       }
-
-      if (newState !== 'ERROR') {
-        this._errorRefreshRetries[rt] = 0;
+    } catch (e) {
+      for (const { slot_id: slot } of this._clientSlots) {
+        this.runtimeStates[slot].vllm = { state: 'OFF', profile: null, healthChecks: null };
+        this.runtimeStates[slot].tensorrt = { state: 'OFF', profile: null, healthChecks: null };
+        this.pendingRuntime[slot] = null;
       }
+    }
 
-      this._previousStates[rt] = newState;
+    // Per-slot+runtime ERROR-state dropdown refresh.
+    for (const { slot_id: slot } of this._clientSlots) {
+      for (const rt of ['vllm', 'tensorrt']) {
+        const newState = this.runtimeStates[slot][rt]?.state;
+        const prevState = this._previousStates[slot][rt];
+
+        if (newState === 'ERROR' && prevState !== 'ERROR') {
+          console.log(`[RuntimeLaunchPanel] ERROR transition for ${slot}/${rt}, arming dropdown refresh (3 retries)`);
+          this._errorRefreshRetries[slot][rt] = 3;
+        }
+
+        if (newState === 'ERROR' && this._errorRefreshRetries[slot][rt] > 0) {
+          const overState = this.overrideState[slot]?.[rt];
+          if (!overState?.resolving) {
+            console.log(`[RuntimeLaunchPanel] Dropdown refresh for ${slot}/${rt} (${this._errorRefreshRetries[slot][rt]} retries left)`);
+            try {
+              await this.executeResolvePreview(slot, rt);
+            } catch (e) {
+              console.warn(`[RuntimeLaunchPanel] resolvePreview failed for ${slot}/${rt} (non-fatal):`, e);
+            }
+            this._errorRefreshRetries[slot][rt]--;
+          }
+        }
+
+        if (newState !== 'ERROR') {
+          this._errorRefreshRetries[slot][rt] = 0;
+        }
+
+        this._previousStates[slot][rt] = newState;
+      }
     }
 
     this.updateUI();
@@ -659,37 +799,98 @@ class RuntimeLaunchPanel {
     this.updateLamps();
     this.updateStateDisplay();
     this.updateButtonStates();
+    this.updateAccordionTitles();
   }
 
   updateLamps() {
-    for (const [runtimeId, state] of Object.entries(this.runtimeStates)) {
-      const card = document.querySelector(`.runtime-card[data-runtime="${runtimeId}"]`);
-      if (!card) continue;
+    for (const { slot_id: slot } of this._clientSlots) {
+      const rt = this.selectedRuntime[slot];
+      if (!rt) continue;
+      const state = this.runtimeStates[slot]?.[rt];
+      if (!state) continue;
 
-      const lamp = card.querySelector('.runtime-lamp');
-      const profile = card.querySelector('.profile-value');
+      const accordion = document.getElementById(`rtl-accordion-${slot}`);
+      if (!accordion) continue;
+
+      const lamp = accordion.querySelector('.runtime-lamp');
+      const profile = accordion.querySelector('.profile-value');
 
       if (lamp) lamp.className = `runtime-lamp ${this.getLampClass(state.state)}`;
       if (profile) {
         const profileId = state.profile || 'n/a';
-        const workerInfo = this.getWorkerInfo(profileId);
-        const badge = workerInfo?.worker_ready ? ' \u{1F41D}' : '';
+        const dto = profileId !== 'n/a'
+          ? this.profiles.find(p => p.profile_id === profileId)
+          : null;
+        const badge = dto?.worker_capable ? ' \u{1F41D}' : '';
         profile.textContent = profileId + badge;
       }
     }
   }
 
   updateStateDisplay() {
-    for (const [runtimeId, state] of Object.entries(this.runtimeStates)) {
-      const card = document.querySelector(`.runtime-card[data-runtime="${runtimeId}"]`);
-      if (!card) continue;
+    for (const { slot_id: slot } of this._clientSlots) {
+      const rt = this.selectedRuntime[slot];
+      if (!rt) continue;
+      const state = this.runtimeStates[slot]?.[rt];
+      if (!state) continue;
+
+      const accordion = document.getElementById(`rtl-accordion-${slot}`);
+      if (!accordion) continue;
 
       const text = this.getSmartStateText(state);
-      const bodyText = card.querySelector('.state-text');
-      const inlineText = card.querySelector('.state-text-inline');
+      const bodyText = accordion.querySelector('.state-text');
+      const inlineText = accordion.querySelector('.state-text-inline');
       if (bodyText) bodyText.textContent = text;
       if (inlineText) inlineText.textContent = text;
     }
+  }
+
+  /**
+   * Update accordion summary titles. Format:
+   *   idle:   "I2 Spark"
+   *   active: "I2 Spark · vLLM"
+   *
+   * The runtime-state lamp at the start of the summary already carries
+   * the colour signal; the inline state text reports lifecycle state.
+   * The model name lives in the body's Profile dropdown and Active
+   * Profile line — we don't repeat it in the title.
+   */
+  updateAccordionTitles() {
+    for (const { slot_id: slot, display_name } of this._clientSlots) {
+      const titleEl = document.getElementById(`rtl-title-${slot}`);
+      if (!titleEl) continue;
+
+      const prefix = this.toSlotPrefix(slot);
+      const baseName = display_name || slot;
+      let title = `${prefix} ${baseName}`;
+
+      let activeRt = null;
+      for (const rt of RUNTIME_OPTIONS) {
+        const s = this.runtimeStates[slot]?.[rt]?.state;
+        if (s && !['OFF', 'STOPPED', 'UNKNOWN'].includes(s)) {
+          activeRt = rt;
+          break;
+        }
+      }
+      if (activeRt) {
+        const rtLabel = activeRt === 'vllm' ? 'vLLM'
+                      : activeRt === 'tensorrt' ? 'TensorRT'
+                      : 'Ollama';
+        title = `${prefix} ${baseName} · ${rtLabel}`;
+      }
+      titleEl.textContent = title;
+    }
+  }
+
+  /**
+   * Compact slot prefix mirroring ChatPanel.toSlotPrefix.
+   */
+  toSlotPrefix(slotId) {
+    if (typeof slotId !== 'string') return '?';
+    const m = slotId.match(/^(internal|external)_(\d+)$/);
+    if (!m) return slotId;
+    const head = m[1] === 'internal' ? 'I' : 'E';
+    return `${head}${m[2]}`;
   }
 
   getSmartStateText(state) {
@@ -712,35 +913,43 @@ class RuntimeLaunchPanel {
     }
   }
 
+  /**
+   * Single-active-per-client UI rule. Within one slot, when any runtime is
+   * busy, sibling Start buttons and the runtime selector are locked.
+   * Cross-slot lanes are independent.
+   */
   updateButtonStates() {
-    // AP-12a: Check if any runtime is active (for exclusive enforcement)
-    const anyActive = Object.entries(this.runtimeStates).some(
-      ([_, s]) => ['READY', 'STARTING', 'CHECKING', 'WARMING'].includes(s.state)
-    );
+    for (const { slot_id: slot } of this._clientSlots) {
+      const slotStates = this.runtimeStates[slot] || {};
+      const slotActive = Object.values(slotStates).some(
+        s => ['READY', 'STARTING', 'CHECKING', 'WARMING'].includes(s?.state)
+      );
 
-    for (const rt of ['vllm', 'tensorrt', 'ollama']) {
-      const state = this.runtimeStates[rt]?.state || 'UNKNOWN';
-      const thisActive = ['READY', 'STARTING', 'CHECKING', 'WARMING'].includes(state);
-      // Disable start if: own runtime busy, UNKNOWN (pre-poll), or another runtime is active
-      const otherActive = anyActive && !thisActive;
+      const runtimeSel = document.getElementById(`runtime-select-${slot}`);
+      if (runtimeSel) runtimeSel.disabled = slotActive;
 
-      const startBtn = document.getElementById(`btn-start-${rt}`);
-      if (startBtn) {
-        startBtn.disabled = thisActive || state === 'UNKNOWN' || otherActive;
-      }
+      for (const rt of RUNTIME_OPTIONS) {
+        const state = slotStates[rt]?.state || 'UNKNOWN';
+        const thisActive = ['READY', 'STARTING', 'CHECKING', 'WARMING'].includes(state);
+        const otherActive = slotActive && !thisActive;
 
-      const stopBtn = document.getElementById(`btn-stop-${rt}`);
-      if (stopBtn) {
-        stopBtn.disabled = ['OFF', 'STOPPED', 'STOPPING', 'UNKNOWN'].includes(state);
-      }
+        const startBtn = document.getElementById(`btn-start-${slot}-${rt}`);
+        if (startBtn) {
+          startBtn.disabled = thisActive || state === 'UNKNOWN' || otherActive;
+        }
 
-      const selector = document.getElementById(`profile-select-${rt}`);
-      if (selector) {
-        // Ollama dropdown always editable (on-demand model switching)
-        if (rt === 'ollama') {
-          selector.disabled = false;
-        } else {
-          selector.disabled = !['OFF', 'STOPPED', 'ERROR'].includes(state);
+        const stopBtn = document.getElementById(`btn-stop-${slot}-${rt}`);
+        if (stopBtn) {
+          stopBtn.disabled = ['OFF', 'STOPPED', 'STOPPING', 'UNKNOWN'].includes(state);
+        }
+
+        const profileSel = document.getElementById(`profile-select-${slot}-${rt}`);
+        if (profileSel) {
+          if (rt === 'ollama') {
+            profileSel.disabled = false;
+          } else {
+            profileSel.disabled = !['OFF', 'STOPPED', 'ERROR'].includes(state);
+          }
         }
       }
     }
@@ -762,42 +971,41 @@ class RuntimeLaunchPanel {
   // === Collapse Handlers ===
 
   attachCollapseHandlers() {
-    this.boundCollapseHandlers = {};
-    for (const rt of ['ollama', 'vllm', 'tensorrt']) {
-      // Outer card details
-      const details = document.getElementById(`rtl-details-${rt}`);
-      if (details) {
+    for (const { slot_id: slot } of this._clientSlots) {
+      const accordion = document.getElementById(`rtl-accordion-${slot}`);
+      if (accordion) {
         const handler = () => {
-          localStorage.setItem(`gepetto.rtl.collapsed.${rt}`, details.open ? 'open' : 'closed');
+          localStorage.setItem(`gepetto.rtl.${slot}.accordion`, accordion.open ? 'open' : 'closed');
         };
-        details.addEventListener('toggle', handler);
-        this.boundCollapseHandlers[`card-${rt}`] = { el: details, handler };
+        accordion.addEventListener('toggle', handler);
+        this.boundCollapseHandlers[`card-${slot}`] = { el: accordion, handler };
       }
 
-      // Inner: param-group
-      const paramGroup = document.getElementById(`param-group-${rt}`);
+      const rt = this.selectedRuntime[slot];
+      if (!rt) continue;
+
+      const paramGroup = document.getElementById(`param-group-${slot}-${rt}`);
       if (paramGroup) {
         const pgHandler = () => {
-          localStorage.setItem(`gepetto.rtl.paramgroup.${rt}`, paramGroup.open ? 'open' : 'closed');
+          localStorage.setItem(`gepetto.rtl.${slot}.paramgroup.${rt}`, paramGroup.open ? 'open' : 'closed');
         };
         paramGroup.addEventListener('toggle', pgHandler);
-        this.boundCollapseHandlers[`pg-${rt}`] = { el: paramGroup, handler: pgHandler };
+        this.boundCollapseHandlers[`pg-${slot}-${rt}`] = { el: paramGroup, handler: pgHandler };
       }
 
-      // Inner: effective-launch
-      const effectiveLaunch = document.getElementById(`effective-launch-${rt}`);
+      const effectiveLaunch = document.getElementById(`effective-launch-${slot}-${rt}`);
       if (effectiveLaunch) {
         const elHandler = () => {
-          localStorage.setItem(`gepetto.rtl.effectivelaunch.${rt}`, effectiveLaunch.open ? 'open' : 'closed');
+          localStorage.setItem(`gepetto.rtl.${slot}.effectivelaunch.${rt}`, effectiveLaunch.open ? 'open' : 'closed');
         };
         effectiveLaunch.addEventListener('toggle', elHandler);
-        this.boundCollapseHandlers[`el-${rt}`] = { el: effectiveLaunch, handler: elHandler };
+        this.boundCollapseHandlers[`el-${slot}-${rt}`] = { el: effectiveLaunch, handler: elHandler };
       }
     }
   }
 
   removeCollapseHandlers() {
-    for (const [key, entry] of Object.entries(this.boundCollapseHandlers || {})) {
+    for (const [, entry] of Object.entries(this.boundCollapseHandlers || {})) {
       if (entry.el && entry.handler) entry.el.removeEventListener('toggle', entry.handler);
     }
     this.boundCollapseHandlers = {};
@@ -872,41 +1080,46 @@ class RuntimeLaunchPanel {
     return div.innerHTML;
   }
 
-  // === Panel-API (AP-12a, ChatGPT guardrail #3) ===
-  // Public interface for ChatView coupling. ChatView uses ONLY these methods.
+  // === Panel-API (Per-Slot, BL-051 AP-10.5c P7-4) ===
+  // Public interface for ChatView coupling. All methods take a verbatim
+  // slot id argument. Calling without a slot id returns null/false.
 
   /**
-   * Which runtime is currently active (READY)?
+   * Which runtime is currently READY for the given slot?
+   * @param {string} slotId
    * @returns {"ollama"|"vllm"|"tensorrt"|null}
    */
-  getActiveRuntime() {
-    for (const [rt, state] of Object.entries(this.runtimeStates)) {
-      if (state.state === 'READY') return rt;
+  getActiveRuntime(slotId) {
+    if (!slotId || !this.runtimeStates[slotId]) return null;
+    for (const rt of RUNTIME_OPTIONS) {
+      if (this.runtimeStates[slotId][rt]?.state === 'READY') return rt;
     }
     return null;
   }
 
   /**
-   * Canonical model_id of the active runtime's selected profile.
+   * Canonical model_id of the active runtime's selected profile in the slot.
+   * @param {string} slotId
    * @returns {string|null}
    */
-  getActiveModelId() {
-    const rt = this.getActiveRuntime();
+  getActiveModelId(slotId) {
+    const rt = this.getActiveRuntime(slotId);
     if (!rt) return null;
-    if (rt === 'ollama') return this.selectedProfiles.ollama || null;
-    // vLLM/TRT: resolve runtime_profile_id → canonical model_id via unified profiles
-    const profileId = this.selectedProfiles[rt] || this.runtimeStates[rt]?.profile;
+    if (rt === 'ollama') return this.selectedProfiles[slotId]?.ollama || null;
+    const profileId = this.selectedProfiles[slotId]?.[rt]
+                   || this.runtimeStates[slotId][rt]?.profile;
     if (!profileId) return null;
-    const info = this.getWorkerInfo(profileId);
-    return info?.model_id || profileId;
+    const dto = this.profiles.find(p => p.profile_id === profileId);
+    return dto?.model_id || profileId;
   }
 
   /**
-   * Is any runtime ready for chat?
+   * Is any runtime ready for chat in the given slot?
+   * @param {string} slotId
    * @returns {boolean}
    */
-  isReady() {
-    return this.getActiveRuntime() !== null;
+  isReady(slotId) {
+    return this.getActiveRuntime(slotId) !== null;
   }
 }
 

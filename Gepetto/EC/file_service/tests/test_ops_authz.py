@@ -41,9 +41,8 @@ Matrix:
     5.  unoccupied_slot caller          -> 403 (Layer-3 negative case)
     6.  /ops/pending GET   unauthorized -> 403 (M2/flow router covered)
     7.  Actor!=Actor still enforced (rename regression)
-    8.  /ops/workspace GET unauthorized -> 403 (M2/boundary router covered)
-    9.  /ops/sessions  GET unauthorized -> 403 (M2/identity router covered)
-    10. /ops/* across all 4 routers, authorized caller -> not 403
+    8.  /ops/sessions  GET unauthorized -> 403 (M2/identity router covered)
+    9.  /ops/* across all 3 routers, authorized caller -> not 403
 
 Fixture strategy: each test builds its own AccessService via the shared
 _make_app() helper. The helper accepts a list of SlotActivation objects
@@ -73,8 +72,6 @@ def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
     ip_client_binding allows the three slot IDs that tests use as callers
     (internal_0 = admin, internal_2 = local, external_1 = external) on
     the loopback IP. ops.enabled = True so all routers mount.
-    visible_client_ids and approve_client_ids are present but ignored
-    by C-3 code paths (Dead Config per DR-4).
 
     TestClient sends requests from 'testclient' (sometimes resolved as
     127.0.0.1 by the IP allowlist middleware). Both must be in allowed_ips.
@@ -100,8 +97,6 @@ def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
             },
             "ops": {
                 "enabled": True,
-                "visible_client_ids": ["internal_0", "internal_2", "external_1"],
-                "approve_client_ids": ["internal_0"],  # Dead Config (DR-4)
             },
             "mcp": {"enabled": False},
         },
@@ -151,7 +146,11 @@ def _make_app(
     _write_service_yaml(config_dir, workspace)
     _write_zones_yaml(policies_dir)
 
-    governance_db = make_test_governance_db(tmp_path, activate=list(activations))
+    governance_db = make_test_governance_db(
+        tmp_path,
+        default_workspace_root=workspace,
+        activate=list(activations),
+    )
 
     app = create_app(
         config_dir=str(config_dir),
@@ -172,13 +171,11 @@ _AUTHORIZED_ADMIN = SlotActivation(
 _OCCUPIED_LOCAL_AUTHORIZED = SlotActivation(
     slot="internal_2",
     display_name="Spark",
-    policy_role="local_remote",
     governance_authorized=True,
 )
 _OCCUPIED_LOCAL_UNAUTHORIZED = SlotActivation(
     slot="internal_2",
     display_name="Spark",
-    policy_role="local_remote",
     governance_authorized=False,
 )
 
@@ -201,9 +198,22 @@ class TestOpsClientsGetAuthz:
         body = resp.json()
         assert body["status"] == "success"
         assert len(body["clients"]) == 7  # All 7 slots, no filter
-        # DTO field set is curated (no runtime fields)
+        # BL-051 AP-6: DTO is GovernanceClientDTO (trust + boundary only).
+        # Runtime fields (active_profile_id, max_lines, allow_full_file)
+        # remain excluded; AP-6 additionally drops *_authorized fields and
+        # adds the computed `is_bound` plus per-client `workspace_root`.
         first = body["clients"][0]
-        assert "governance_authorized" in first
+        # Present:
+        assert "client_id" in first
+        assert "display_name" in first
+        assert "client_type" in first
+        assert "read_auto_approve" in first
+        assert "write_auto_approve" in first
+        assert "workspace_root" in first
+        assert "is_bound" in first  # computed field surfaces in model_dump()
+        # Absent (excluded by AP-6 GovernanceClientDTO contract):
+        assert "governance_authorized" not in first
+        assert "policy_role" not in first
         assert "max_lines" not in first
         assert "active_profile_id" not in first
 
@@ -359,25 +369,7 @@ class TestActorNonIdentityRegression:
 
 
 # ============================================
-# Test 8: /ops/workspace GET unauthorized (M2/boundary router)
-# ============================================
-
-class TestOpsWorkspaceAuthz:
-    """M2/boundary router /ops/workspace/* inherits the central authz gate."""
-
-    def test_ops_workspace_unauthorized_returns_403(self, tmp_path):
-        """governance_authorized=False -> 403 for /ops/workspace/current."""
-        client = _make_app(tmp_path, [_OCCUPIED_LOCAL_UNAUTHORIZED])
-        resp = client.get(
-            "/ops/workspace/current",
-            headers={"X-Access-Client-Id": "internal_2"},
-        )
-        assert resp.status_code == 403, resp.text
-        assert resp.json()["reason"] == "not_governance_authorized"
-
-
-# ============================================
-# Test 9: /ops/sessions GET unauthorized (M2/identity router)
+# Test 8: /ops/sessions GET unauthorized (M2/identity router)
 # ============================================
 
 class TestOpsSessionsAuthz:
@@ -395,7 +387,7 @@ class TestOpsSessionsAuthz:
 
 
 # ============================================
-# Test 10: All 4 routers, authorized happy path
+# Test 9: All 3 routers, authorized happy path
 # ============================================
 
 class TestAllOpsRoutersAuthorized:
@@ -418,10 +410,6 @@ class TestAllOpsRoutersAuthorized:
         # /ops/pending (M2/flow) -> 2xx or non-403 4xx, never 403 from authz
         r2 = client.get("/ops/pending", headers=headers)
         assert r2.status_code != 403, f"/ops/pending blocked by authz: {r2.text}"
-
-        # /ops/workspace/current (M2/boundary) -> not 403 from authz
-        r3 = client.get("/ops/workspace/current", headers=headers)
-        assert r3.status_code != 403, f"/ops/workspace/current blocked by authz: {r3.text}"
 
         # /ops/sessions/list (M2/identity) -> not 403 from authz
         r4 = client.get("/ops/sessions/list", headers=headers)

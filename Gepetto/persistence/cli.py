@@ -147,6 +147,15 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
 }
 
 
+# Public re-exports for test-fixture and tooling consumers (BL-051 AP-1).
+# Tests must not duplicate hardcoded ``expected_version`` literals — they
+# read the value from this single source via ``DEFAULT_DB_REGISTRY[name]``
+# combined with ``expected_version(spec)``. The underscore-prefixed
+# originals remain in place to avoid touching this module's own call
+# sites; the public names are thin aliases.
+DEFAULT_DB_REGISTRY = _DEFAULT_DB_REGISTRY
+
+
 # ==========================================================================
 # Shared helpers
 # ==========================================================================
@@ -173,6 +182,14 @@ def _expected_version(spec: DbSpec) -> int:
             f"{spec.migrations_dir}"
         )
     return migrations[-1].version
+
+
+# Public alias for test-fixture consumers (BL-051 AP-1). Same signature
+# and semantics as the underscore original; introduced so tests can read
+# the canonical schema version per DB without re-implementing or
+# hardcoding it. Internal call sites in this module continue to use the
+# underscore name.
+expected_version = _expected_version
 
 
 def _format_status_line(name: str, state: str, current: str, expected: str) -> str:

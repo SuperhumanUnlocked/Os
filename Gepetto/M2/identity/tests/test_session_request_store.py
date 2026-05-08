@@ -210,17 +210,57 @@ def test_deny_removes_request(store):
     assert store.count() == 0
 
 
-def test_upsert_resets_denied_to_pending(store):
-    """upsert() resets denied request to pending"""
+def test_upsert_does_not_reset_denied_to_pending(store):
+    """upsert() must NOT silently reset a denied request back to pending.
+    
+    Regression test for F2 (deny -> re-pend infinite loop). The SQL upsert
+    in SQLiteSessionRequestStore.upsert is guarded by
+    `WHERE session_requests.status != 'denied'` so a repeated check_access
+    polling cannot overwrite an explicit operator denial. The grace period
+    and eventual cleanup of stale denied rows is the responsibility of
+    AccessService.check_access, not this store method.
+    """
     # Create and deny request
     store.upsert("test_client", "192.168.1.100")
-    store.deny("test_client")
+    assert store.deny("test_client") is True
     
-    # Re-upsert should reset to pending
-    req = store.upsert("test_client", "192.168.1.100")
+    # Re-upsert must NOT reset to pending
+    store.upsert("test_client", "192.168.1.100")
     
-    assert req.status == "pending"
-    assert store.count() == 1
+    # Pending count remains 0; the denied row is untouched
+    assert store.count() == 0
+    
+    # The denied row is still in the table with status='denied'
+    with store._connect() as conn:
+        row = conn.execute(
+            "SELECT status FROM session_requests WHERE client_id = ?",
+            ("test_client",)
+        ).fetchone()
+    assert row is not None
+    assert row['status'] == 'denied'
+
+
+def test_get_latest_denial_returns_executed_at(store):
+    """get_latest_denial() returns the executed_at timestamp of the most
+    recent denied session_request from the executed_requests log.
+    Returns None if no denial exists.
+    """
+    # No denial yet
+    assert store.get_latest_denial("test_client") is None
+    
+    # Create + deny
+    store.upsert("test_client", "192.168.1.100")
+    before = datetime.now()
+    assert store.deny("test_client") is True
+    after = datetime.now()
+    
+    # get_latest_denial returns a timestamp within [before, after]
+    denial_time = store.get_latest_denial("test_client")
+    assert denial_time is not None
+    assert before <= denial_time <= after
+    
+    # Other clients are unaffected
+    assert store.get_latest_denial("other_client") is None
 
 
 def test_list_pending_returns_all(store):

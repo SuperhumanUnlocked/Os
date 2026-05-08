@@ -22,8 +22,13 @@ S0 Registry Data Models.
 
 Unified dataclass for the runtime_instances table:
   - RuntimeInstance: identity + provider binding + container + network + lifecycle
-    + capabilities + KV-cache + worker governance + runtime extras + sedcard
-    (denormalized) + warmup + state + provenance (49 columns).
+    + capabilities + KV-cache (incl. UI-values + UI-mins) + worker governance
+    (incl. worker_context_ui_value) + runtime extras + sedcard (denormalized)
+    + warmup + state (incl. runtime_status_since) + provenance (56 columns).
+
+Lifecycle states (canonical, BL-051 AP-2): OFF, LOADING, RUNNING, ERROR.
+Lowercase values are forbidden; the migration runner canonicalised the
+value set in 007_bl051_runtime_ui_values_and_lifecycle.sql.
 """
 from __future__ import annotations
 
@@ -72,21 +77,32 @@ class RuntimeInstance:
     max_seq_len: Optional[int] = None
     capabilities: str = "{}"                # JSON string
     worker_capable: bool = False
+    # NOTE: fc_parser currently not backfilled, all rows NULL. Required
+    # before production worker-FC use. See Catch-Up backlog (BL-05Z).
     fc_parser: Optional[str] = None         # operator-set: hermes | qwen3_xml | ...
 
     # --- KV-cache + Profile-Start -------------------------------------
+    # *_max_technical / *_ui_max are bounds (Assessment-Center-written).
+    # *_ui_value / *_ui_min are UI-chosen state (operator-written via S2).
+    # Cap relation: *_ui_min ≤ *_ui_value ≤ *_ui_max ≤ *_max_technical.
     context_max_technical: Optional[int] = None
     context_ui_max: Optional[int] = None
+    max_context_ui_value: Optional[int] = None     # NEW BL-051 AP-2
+    max_context_ui_min: Optional[int] = None       # NEW BL-051 AP-2
     kv_cache_budget_max_technical: Optional[float] = None
     kv_cache_budget_ui_max: Optional[float] = None
+    kv_cache_budget_ui_value: Optional[float] = None  # NEW BL-051 AP-2
+    kv_cache_budget_ui_min: Optional[float] = None    # NEW BL-051 AP-2
     kv_cache_dtype: Optional[str] = None
     kv_cache_dtype_allowed: str = "[]"      # JSON array string
+    kv_cache_dtype_ui_value: Optional[str] = None  # NEW BL-051 AP-2; ∈ kv_cache_dtype_allowed
 
     # --- Worker Governance --------------------------------------------
     worker_status: Optional[str] = None     # recommended|supported|experimental|paused
     default_max_tokens: Optional[int] = None
     default_temperature: Optional[float] = None
-    worker_context_limit: Optional[int] = None
+    worker_context_limit: Optional[int] = None     # authoritative cap
+    worker_context_ui_value: Optional[int] = None  # NEW BL-051 AP-2; ≤ worker_context_limit
 
     # --- Runtime extras -----------------------------------------------
     cli_flags: str = "{}"                   # JSON object string
@@ -110,7 +126,10 @@ class RuntimeInstance:
     warmup_timeout_sec: int = 30
 
     # --- Runtime state (mutated via SQL only, see update_status) ------
-    runtime_status: str = "idle"            # idle | running | loading | error
+    # Canonical states since BL-051 AP-2: OFF | LOADING | RUNNING | ERROR.
+    # Lowercase values are forbidden (migration 007 canonicalised the set).
+    runtime_status: str = "OFF"
+    runtime_status_since: Optional[str] = None  # NEW BL-051 AP-2; ISO timestamp
 
     # --- Provenance ---------------------------------------------------
     created_via: str = "migration"          # assessment|admin_bootstrap|admin_hotfix|migration

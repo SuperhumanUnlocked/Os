@@ -141,7 +141,27 @@ def decision_to_http(decision: 'AccessDecision') -> tuple[int, dict]:
     # Encapsulate meta (don't leak internals)
     if decision.meta:
         response["meta"] = decision.meta
-    
+
+    # BL-051 AP-10.5b F6/F7: resolver diagnostics so HTTP callers can
+    # distinguish file-not-found-because-deleted from
+    # file-not-found-because-root-changed without re-running the resolver.
+    # Identity-only failures above the resolver leave these fields None
+    # in the AccessDecision; we only emit them when set.
+    if decision.resolved_path is not None:
+        response["resolved_path"] = decision.resolved_path
+    if decision.client_workspace_root is not None:
+        response["client_workspace_root"] = decision.client_workspace_root
+    if decision.requested_path_kind is not None:
+        response["requested_path_kind"] = decision.requested_path_kind
+
+    # BL-051 AP-10.5b F1: approval-axis fields. AccessDecision is the
+    # single source of truth (Option I). HTTP forwards verbatim; the
+    # decision_to_http mapper does not interpret reason strings.
+    if decision.approval_mode is not None:
+        response["approval_mode"] = decision.approval_mode
+    if decision.approval_outcome is not None:
+        response["approval_outcome"] = decision.approval_outcome
+
     # Map status to HTTP code (ChatGPT-corrected)
     status_code_map = {
         "allow": 200,
@@ -154,6 +174,52 @@ def decision_to_http(decision: 'AccessDecision') -> tuple[int, dict]:
     status_code = status_code_map.get(decision.status, 500)
     
     return status_code, response
+
+
+def diagnostics_dict(decision: 'AccessDecision') -> dict:
+    """
+    Extract the 6 diagnostic fields from an AccessDecision as a dict
+    suitable for **-spreading into a success-path response.
+
+    BL-051 AP-10.5b F1 + F6/F7: success responses (HTTP 200, MCP
+    success) are built manually by individual endpoints/handlers. To
+    keep diagnostic propagation consistent with decision_to_http (which
+    handles non-success responses and already emits client_id), this
+    helper returns the same fields in the same `is not None`-guarded
+    form (client_id is required on AccessDecision and therefore always
+    set).
+
+    Both the HTTP success-path endpoints in http_endpoints_fileops.py
+    and the MCP adapter in mcp_adapter.py call this helper so the
+    diagnostic fields appear identically across all response
+    surfaces.
+
+    Args:
+        decision: AccessDecision dataclass from check_access().
+
+    Returns:
+        Dict with up to 6 keys:
+          - client_id               (always set; required dataclass field)
+          - resolved_path           (only if not None)
+          - client_workspace_root   (only if not None)
+          - requested_path_kind     (only if not None)
+          - approval_mode           (only if not None)
+          - approval_outcome        (only if not None)
+        Caller spreads with **diagnostics_dict(decision) into the
+        response dict.
+    """
+    out: dict = {"client_id": decision.client_id}
+    if decision.resolved_path is not None:
+        out["resolved_path"] = decision.resolved_path
+    if decision.client_workspace_root is not None:
+        out["client_workspace_root"] = decision.client_workspace_root
+    if decision.requested_path_kind is not None:
+        out["requested_path_kind"] = decision.requested_path_kind
+    if decision.approval_mode is not None:
+        out["approval_mode"] = decision.approval_mode
+    if decision.approval_outcome is not None:
+        out["approval_outcome"] = decision.approval_outcome
+    return out
 
 
 # ============================================
@@ -211,7 +277,6 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
     Layer 3 applies to ALL /ops/* routes via this single helper:
       - /ops/clients/*   (EC/file_service)
       - /ops/pending/*   (M2/flow, includes approve/reject)
-      - /ops/workspace/* (M2/boundary)
       - /ops/sessions/*  (M2/identity)
     
     Failure modes (all 403):
@@ -255,7 +320,6 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
         return None, JSONResponse(error, status_code=403)
     
     # Layer 3: Governance authorization (BL-046 Slice 1 C-3, Q3-B).
-    # Replaces the legacy approve_client_ids check that lived per-endpoint.
     # MKStore is the single source of truth for who may operate /ops/*.
     svc = request.app.state.access_service
     client = svc.mk_store.get_client(client_id)
@@ -277,37 +341,6 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
         )
     
     return client_id, None
-
-
-def check_ops_visibility(
-    pending_request: dict,
-    ops_config: dict
-) -> Optional['JSONResponse']:
-    """
-    Check if requesting client is visible (server-side filtering).
-    
-    Args:
-        pending_request: Request metadata from ConfirmationHub
-        ops_config: ops section from service.yaml
-    
-    Returns:
-        None if visible, JSONResponse(404) if not visible (no leak)
-    
-    Security: 404 hides request existence (info protection).
-    """
-    from fastapi.responses import JSONResponse
-    
-    requesting_client_id = pending_request.get('client_id')
-    visible_client_ids = ops_config.get('visible_client_ids', [])
-    
-    if requesting_client_id not in visible_client_ids:
-        # Not visible → 404 (no leak, treat as "not found")
-        return JSONResponse(
-            {"status": "error", "error": "NotFound", "message": "Request not found"},
-            status_code=404
-        )
-    
-    return None  # Visible
 
 
 def check_actor_non_identity(
