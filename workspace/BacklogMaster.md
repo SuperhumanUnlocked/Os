@@ -513,7 +513,7 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
 - **Pflicht-Reads für v1.0-Persist-Schritt (Step 5) und ersten Implementation-Chat:**
   1. Concept v0.8.3 (`workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md`; wird in Step 5 als `workspace/BL-051_Concept.md` v1.0 persistiert)
   2. `workspace/BL-051_IST_Analysis.md` v1.4 mit §8 Cross-Reference, §8.10 Querschnittsbefunde, §8.11 Operator-Vetos
-  3. `workspace/Finished/BL-046_Governance_Process_v1.0.md` (UI Consumer Boundary Process Contract — wird in Phase 3 AP-12 zu `Governance_Process.md` v2.0 promotet)
+  3. `workspace/Governance_Process.md` (v2.0, IST-Snapshot nach BL-051 Phase 2; supersedes `workspace/Finished/BL-046_Governance_Process_v1.0.md`)
   4. `workspace/BL-046_Charter.md` (v0.8.0)
   5. `workspace/Target_Architecture.md` (v1.3) — Quality Gate, mit §6/§10 N3/§10 EC/§11 Klarstellungen (read + write access)
   6. `workspace/Coding_Invariants.md` (v1.0) — Coding-Invariants-Check ausgeführt in Concept v0.8.3 §10
@@ -826,6 +826,74 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
   - Pfad-Resolution-Caching oder Performance-Optimierung (eigenes BL falls nötig).
 - **Dependencies:** **BL-051 fully merged.** Verlangt insbesondere AP-11d-Closure (operative Achse retired) und AP-12/13/14-Closure (Process-Doc v2.0 plus Live-Smoke), damit der IST-Stand sauber definiert ist gegen den BL-060 ansetzt.
 - **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), primärer Folge-AP nach BL-051-Closure. Erwartete Reihenfolge innerhalb #3: BL-060 vor BL-053 (Documentation Refresh Sweep), weil BL-060 Code ändert das in BL-053-Doku-Refresh ohnehin gelesen wird.
+
+---
+
+### BL-061 — M² UI-DTO Layer
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
+
+- **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befund S-1 in `workspace/Governance_Process.md` v2.0). M² ist der einzige UI-facing Service, der **keinen** Pydantic-DTO-Layer hat. Endpoint `GET /m2/api/profiles` liefert hand-built `list[dict]` mit 12 Feldern, definiert in `_build_profiles_from_registry()` in `Gepetto/M2/service.py`. Code-Kommentar dort: "DTO fields kept stable for UI compatibility". Stabilität durch Disziplin, kein Typsystem-Schutz.
+- **Motivation:** S1 hat seit BL-051 AP-3 ein DTO-Paket (`Gepetto/EC/file_service/dtos/ui/`), S2 hat seit AP-4 eines (`Gepetto/EC/router/dtos/ui/`). M² fehlt diese Symmetrie. Bei Spalten-Renames in `runtime_instances` oder Hinzufügen weiterer `_ui_value`-Spalten droht stille Drift, die Pytest nicht fängt — die UI bräche zur Laufzeit ohne Warnung. BL-05Y (DTO Discipline Hook) ist als Pre-commit-Check geplant, aber kann erst prüfen, was als DTO existiert; der M²-Endpoint würde von BL-05Y durchgewunken, weil er gar keinen DTO-Import hat.
+- **Goal:** Pydantic-Modul `Gepetto/M2/dtos/ui/` mit `UnifiedProfileDTO` (12 Felder) plus `WorkerModelDTO` (für `/api/worker/models`) plus `ExecuteResponseDTO` (für `/execute`). M²-Endpoints liefern die DTOs direkt. UI-Konsumenten (Frontend) profitieren von OpenAPI-Schema-Generierung.
+- **Risk Axis:** K (Konsistenz/Encapsulation), M (sich ändernde LLM-Modelle: bei jedem neuen Profil-Feld kommt es auf die UI-Sichtbarkeit an).
+- **Affected Files (preliminary):**
+  - NEW: `Gepetto/M2/dtos/__init__.py`, `Gepetto/M2/dtos/ui/__init__.py`, `Gepetto/M2/dtos/ui/profiles.py`, `Gepetto/M2/dtos/ui/execute.py`
+  - EDIT: `Gepetto/M2/service.py` (`_build_profiles_from_registry`, `_build_ollama_profiles`, `/api/profiles`-Handler, `/execute`-Handler, `/api/worker/models`-Handler liefern DTOs)
+  - NEW: Tests im M²-Test-Suite
+- **Estimated effort:** S. Klein, gezielt. Kein Triangle-Review-Pflicht (mechanisches Refactor mit klarem Pattern aus S1/S2 als Vorbild). Operator-Entscheidung kann reichen.
+- **Why this is its own BL:** BL-051 hat M² bewusst ausgelassen, weil der Scope-Fokus auf S1/S2/UI lag. Nachzuholen, ohne in einen anderen BL gequetscht zu werden.
+- **Not in scope:** Erweiterung der Felder auf `RuntimeProfileDTO`-Vollständigkeit (das wäre eine andere Architektur-Frage). M² bleibt mit aggregierter Sicht (DB + Live-Ollama), nicht S2-Pendant.
+- **Dependencies:** **BL-051 fully merged.** Optional vor oder nach BL-05Y (DTO Discipline Hook); wenn vor, profitiert BL-05Y davon, alle drei DTO-Pakete prüfen zu können.
+- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), niedrige Priorität innerhalb der Cohort.
+
+---
+
+### BL-062 — Identity & Trust Model
+
+**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
+
+- **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befunde S-10, S-11 in `workspace/Governance_Process.md` v2.0). Zwei verbundene Trust-Lücken im IST-Stand: **(S-10)** `internal_0` (Gepetto_UI) trägt alle vier Authz-Flags (`governance_authorized`, `worker_authorized`, `registry_authorized`, `ollama_authorized` — obwohl `ollama_authorized=0` heute, das ist nur Default). Wer `X-Client-Id: internal_0` an Ops-Endpoints sendet, hat Vollzugriff. Trust-Modell: Header-basiert, ohne Signatur. Bei Multi-Device (BL-036) schickt ProArt `X-Client-Id: internal_0`, ist aber nicht der Original-Bootstrap. Zwei Maschinen, eine Identität. **(S-11)** External-Client-Identität kommt als `X-Client-Id` aus dem MCP-Adapter, ohne Signatur, ohne Replay-Schutz. Implizites Trust auf den Adapter selbst. Bei Hinzunahme weiterer External-Adapter (Cursor, weitere MCP-Varianten) skaliert das Modell schlecht.
+- **Background:** BL-058 (MCP/HTTP Adapter S1-Routing-Erzwingung) adressiert einen Teil davon (S1 als Single-Point-of-Audit, beide Adapter sind reine Wire-Clients), aber **nicht** die Identitäts-Authentifizierung an sich. BL-058 erzwingt, dass der Adapter über S1 geht; BL-062 erzwingt, dass der Adapter beweisen kann, **wer** er ist.
+- **Goal:** Klarer Identitäts-Vertrag pro Client-Slot. Optionen für das Concept: signierte Tokens (HMAC oder Public-Key), bestimmte Bootstrap-Mechanik für `internal_0` mit Maschinen-Bindung, Adapter-spezifische Sub-Identitäten (z.B. `external_1.adapter_id=claude_desktop_xyz`). Triangle-Review entscheidet, welche Variante.
+- **Risk Axis:** C (sich ändernde Clients) primär. Trust-Modell ist zentral für Multi-Device und Multi-External-Adapter.
+- **Affected Files (preliminary, abhängig von Concept-Entscheidung):**
+  - EDIT: `Gepetto/EC/file_service/adapters/http_common.py` (`extract_client_id` und Validierungs-Pfad)
+  - EDIT: `Gepetto/EC/file_service/adapters/mcp_adapter.py` (Identitäts-Übergabe an S1)
+  - NEW: Identitäts-Provisioning-Mechanik (CLI-Subcommand, Token-Store, je nach Variante)
+  - EDIT: `Gepetto.MK.governance.bootstrap` falls `internal_0`-Initialisierung Maschinen-bindend wird
+  - DOCS: Sicherheits-Section in `Target_Architecture.md` oder eigenes Sicherheits-Dokument
+- **Estimated effort:** M. Triangle-Review-Pflicht (Sicherheits-Architektur).
+- **Why this is its own BL:** Cross-cutting Sicherheits-Thema, betrifft sowohl Bootstrap-Identität (internal_0) als auch External-Adapter-Trust. Eigenes BL erlaubt sauberen Concept-Schreibungs-Pass plus Triangle-Review, bevor Code geschrieben wird.
+- **Not in scope:**
+  - Encryption/TLS auf Wire-Ebene (orthogonal, eigenes BL).
+  - Audit-Log-Format-Änderungen (BL-058 oder eigenes BL).
+- **Dependencies:** **BL-051 fully merged**, **BL-036 Concept ready** (Multi-Device-Design beeinflusst Identitäts-Modell), idealerweise **BL-058 abgeschlossen oder co-designed** (S1 als Single-Point-of-Audit als Voraussetzung für sinnvolle Identitäts-Verifikation).
+- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), hohe Priorität innerhalb der Cohort wegen Sicherheits-Charakter und Kopplung zu BL-036.
+
+---
+
+### BL-063 — Correlation ID Discipline
+
+**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
+
+- **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befund S-15 in `workspace/Governance_Process.md` v2.0). Nur S1 setzt durchgängig Correlation-IDs. M² und S2 haben keine durchgängige Propagation. Bei verteilten Workflows (`/execute` → S2 → Spark-Agent → Container) ist Tracing nicht durchgängig. `Target_Architecture.md` §14 fordert es; v1.0 §8.1 hatte es als deferred markiert; BL-051 hat es nicht angegangen.
+- **Goal:** Jede UI-Operation trägt eine Correlation-ID, die durch alle Services propagiert wird (UI → M² → S5/S2 → Spark-Agent → Container). Format und Propagations-Mechanik (HTTP-Header? Request-Body-Field?) als Concept zu klären. Empfänger-Services geben die ID in Logs, Audit-Einträge und ggf. Response-Headers zurück.
+- **Risk Axis:** R (Resilience/Reconstructability), K (Konsistenz über Service-Boundary).
+- **Affected Files (preliminary):**
+  - EDIT: `Gepetto/EC/file_service/*` (S1 hat schon partielle Implementation; Vereinheitlichung)
+  - EDIT: `Gepetto/M2/service.py` (`/execute`, `/api/profiles`, `/api/worker/models` propagation)
+  - EDIT: `Gepetto/EC/router/api/*` (S2 propagation)
+  - EDIT: `Gepetto/EC/workerbee/*` (S5 propagation)
+  - EDIT: Spark-Agent (Spark-Repo) für End-to-End-Trace
+  - DOCS: `Target_Architecture.md` §14 konkretisiert, ggf. neues Doku-Stk für Tracing-Konvention
+- **Estimated effort:** M. Touches alle Services. Triangle-Review-optional (mechanisches Pattern, aber Cross-Service-Reichweite rechtfertigt einen Review-Pass).
+- **Why this is its own BL:** Cross-Service-Querschnitt. Nicht in einen anderen BL absorbierbar, weil es keinen "Tracing-Owner"-Service gibt; alle Services sind betroffen.
+- **Not in scope:**
+  - Distributed-Tracing-Backend (Jaeger, Tempo etc.) — das wäre eine Epoptis-Frage und eigenes BL.
+  - Log-Aggregation (eigenes BL, ggf. Teil von Epoptis).
+- **Dependencies:** **BL-051 fully merged** (DTO-Verträge stabil als Anker). Synergisch mit BL-058 (S1-Audit) und BL-062 (Identity — IDs können mit Identity-Tokens kombiniert werden).
+- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), mittlere Priorität.
 
 ---
 

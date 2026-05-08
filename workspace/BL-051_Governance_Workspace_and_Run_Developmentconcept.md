@@ -891,7 +891,7 @@ Select-String -Path D:\Lab\Gepetto\EC\file_service\access_service.py -Pattern "a
   - per-Client `clients.workspace_root` als authoritativ (kein Safety Ceiling — Operator-Entscheidung 2026-05-01)
   - In BL-051 resolved Open Decisions als RESOLVED markiert; deferred ODs weiter als deferred markiert
   - Repository-Surface-Disziplin als Pattern dokumentiert
-- `git mv workspace/Finished/BL-046_Governance_Process_v1.0.md workspace/Governance_Process.md`
+- v2.0 als Neuschrift in `workspace/Governance_Process.md` persistiert (kein `git mv` — das alte Dokument bleibt als Historie in `workspace/Finished/`, weil Inhalt und Struktur substantiell anders sind als v1.0; Operator-Entscheidung 2026-05-08)
 - Header-Update: Titel ohne BL-Prefix, Versions-Block v2.0, Related-Block aktualisieren
 - Reference-Sweep: `workspace/BacklogMaster.md`, `workspace/master.md` §6, `workspace/BL-046_Charter.md`, `workspace/BL-051_IST_Analysis.md` §7 Replaces-Block
 
@@ -1139,7 +1139,7 @@ Diese Sektion ist nach Triangle-Review-Closing post-mortem. Sie dokumentiert die
 3. **Relevante Dateien:**
    - Concept (working): `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` v0.8.3 (dieses Artefakt; wird in Step 5 als `workspace/BL-051_Concept.md` v1.0 persistiert)
    - Faktenbasis: `workspace/BL-051_IST_Analysis.md` v1.4 (→ v1.5 mit v0.8.3-Sync)
-   - Process Spec (bis Promotion): `workspace/Finished/BL-046_Governance_Process_v1.0.md`
+   - Process Spec: `workspace/Governance_Process.md` v2.0 (persistiert in AP-12; supersedes `workspace/Finished/BL-046_Governance_Process_v1.0.md`)
    - Charter: `workspace/BL-046_Charter.md` v0.8.0
    - Quality Gates: `workspace/Target_Architecture.md` v1.3, `workspace/Coding_Invariants.md` v1.0
    - Backlog: `workspace/BacklogMaster.md` v0.37.0
