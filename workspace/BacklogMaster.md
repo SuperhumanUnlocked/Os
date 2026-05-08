@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.45.0  
+**Version:** v0.46.0  
 **Date:** 2026-05-08  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.46.0 changes (2026-05-08):** **BL-05Y Concept v1.0 persisted** as `workspace/BL-05Y_Concept.md` after Triangle Pass 1 + Pass 2 (ChatGPT + Gemini + DeepSeek) and Coding Invariants Check (7 PASS, 3 PARTIAL accepted by Operator: #2 Semantic Ownership, #3 Observable Encapsulation `NEEDS-EPOPTIS-CONTRACT`, #4 No Cross-Domain Shortcuts). **BL-05Y scope expanded** from "DTO Discipline Hook (S, OPS)" to **"UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (M+, REF/OPS)"** — absorbs BL-057 per Operator decision Option B 2026-05-08. **BL-057 (S1 Ops Endpoint Ownership Realignment) removed** from active backlog (absorbed into BL-05Y AP-2a). Detail Card replaced; Cluster I row updated; Strategic Sequence Phase A re-numbered (A3 was BL-057, removed; sequence shrinks from 8 to 7 entries). Concept covers 5 APs after Lifecycle Step 5: AP-1 mechanical inventory verification, AP-2a physical relocation M²→S1, AP-2b S1 ops + relocated M² wrapper DTOs (14 explicit), AP-3 S2 DTO relocation, AP-4 Pytest discipline hook with allowlist, AP-5 closure.
 
 **v0.45.0 changes (2026-05-08):** **BL-061 (M² UI-DTO Layer) closed 2026-05-08** — ersatzlos entfernt gemäss §0 Document Rules ("Done items are removed, not archived"). Implementation: Pydantic-Modul `Gepetto/M2/dtos/ui/profiles.py` mit `UnifiedProfileDTO` (12 Felder für `/api/profiles`) und `WorkerModelDTO` (6 Felder für `/api/worker/models`); 3 Endpoints umgestellt; Pytest 1604 → 1617 (+13 Tests, alle grün); Live-Smoke 2026-05-08 verifiziert: beide Endpoints liefern korrektes Schema, OpenAPI-Schema unter `/m2/docs` typisiert. Phase A re-nummeriert: BL-05Y wird neuer A1-Sequence-Head. BL-064 Dependencies-Vermerk auf BL-061 closed aktualisiert.
 
@@ -171,9 +173,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-05V | `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen) | MK | — | REF | LOCAL | M | IDEA | 2026-05-02 |
 | BL-05W | Legacy Profile-Binding Retire (`active_profile_id` + CLI `client set-profile`) | MK | — | REF | LOCAL | S | IDEA | 2026-05-01 |
 | BL-05X | Storage Consolidation (Pending JSONL → SQLite) | EC | S1 | REF | CROSS | M | IDEA | 2026-05-01 |
-| BL-05Y | DTO Discipline Hook (Pre-commit static check) | INFRA | — | OPS | CROSS | S | IDEA | 2026-05-01 |
+| BL-05Y | UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (absorbs BL-057) | EC | S1+S2+M2 | REF/OPS | CROSS | M+ | READY | 2026-05-08 |
 | BL-05Z | fc_parser Backfill + Consumer Path | EC | — | FEAT | CROSS | M | IDEA | 2026-05-01 |
-| BL-057 | S1 Ops Endpoint Ownership Realignment | EC | S1 | REF | LOCAL | S | IDEA | 2026-05-03 |
 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
@@ -188,14 +189,13 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-05Y | S | DTO Discipline Hook (Pre-commit static check) |
+| A1 | BL-05Y | M+ | UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (absorbs BL-057) |
 | A2 | BL-05W | S | Legacy Profile-Binding Retire |
-| A3 | BL-057 | S | S1 Ops Endpoint Realignment |
-| A4 | BL-05Z | S/M | fc_parser Backfill |
-| A5 | BL-053 | M | Documentation Refresh Sweep — nach A1–A4 |
-| A6 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A7 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A8 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A3 | BL-05Z | S/M | fc_parser Backfill |
+| A4 | BL-053 | M | Documentation Refresh Sweep — nach A1–A3 |
+| A5 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A6 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A7 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Phase B — Strategic Architecture Items (after Phase A or parallel from A7+):*
 
@@ -602,26 +602,24 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 
 ---
 
-### BL-05Y — DTO Discipline Hook (Pre-commit static check)
+### BL-05Y — UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (absorbs BL-057)
 
-**Type:** `OPS` | **Maturity:** `IDEA` | **Last verified:** 2026-05-01
+**Type:** `REF`/`OPS` | **Maturity:** `READY` | **Last verified:** 2026-05-08 | **Concept:** `workspace/BL-05Y_Concept.md` v1.0 | **Triangle:** RESOLVED (Pass 1 + Pass 2)
 
-- **Trigger:** BL-051 closure. Catch-Up reserved during Concept v0.4 Triangle (2026-05-01).
-- **Motivation:** BL-051 establishes a DTO-Layer (`dtos/ui/`-Pakete in S1, S2, M²) and the Workflow-Regel: every UI-konsumierender Endpoint returns a DTO from `dtos.ui`, not Pydantic-internal-Klassen. Today this is **convention only, not type-checked**. Without enforcement, the discipline will erode as new endpoints are added.
-- **Vision:** Pre-commit hook (or CI step) that statically checks Endpoint-Files (`http_endpoints_*.py`) for DTO-import discipline. If a `@router.get/post/put`-decorated function does not import its return type from `dtos.ui`, the hook flags or blocks.
-- **Three implementation options:**
-  - **(a) Pre-commit framework hook:** Requires team-weite `pre-commit install`, eigene `.pre-commit-config.yaml`. Strongest guarantee; setup overhead.
-  - **(b) Static check as standalone script:** `scripts/check_dto_imports.py`, run manually or via CI. Lower overhead, weaker guarantee.
-  - **(c) Test in CI baseline:** Pytest test that walks endpoint files and asserts DTO-Imports. Integrated into existing test suite, runs always.
-- **Triangle Resolution:** DeepSeek argued for inclusion in BL-051. ChatGPT and Operator both pushed to Catch-Up because Pre-commit-Setup is its own Setup-Thema (eigene Adoption-Kurve, eigene Diskussion). DeepSeek's concern („Disziplin erodiert ohne Enforcement“) bleibt valid but not BL-051-blocking.
-- **Affected Files (preliminary):**
-  - `scripts/check_dto_imports.{py,sh}` or `.pre-commit-config.yaml` (depending on option)
-  - Possibly new test file in test suite (option c)
-  - Documentation in `master.md` or component fact sheets
-- **Estimated effort:** S. Script itself is 20-30 lines; decision between (a)/(b)/(c) is the substantial part.
-- **Why IDEA:** Option choice between (a)/(b)/(c) needs Operator decision. Solo-Project context might favor (c) over (a) due to simplicity.
-- **Dependencies:** BL-051 fully merged (so DTO baseline exists to enforce).
-- **Strategic Sequence Position:** Outside the binding sequence.
+- **Trigger:** Originally reserved during BL-051 Concept v0.4 Triangle (2026-05-01) as small Pre-commit/Pytest hook. Pre-Build IST analysis 2026-05-08 revealed the hook-only framing was insufficient — ~32 UI-relevant endpoints fall into three regimes (clean/partial/divergent), and a hook on the current state would either block too much or legitimize `_client_to_dto().model_dump()` forever. Re-scoped to **"normalize first, then enforce."**
+- **Scope:** (a) physical relocation of two M²-housed ops endpoint files to S1 (absorbs BL-057), (b) introduction of 14 explicit wrapper DTOs across S1 ops endpoints + relocated M² endpoints, (c) S2 DTO relocation (`runtimes_schema.py` response classes split, `api/models.py` partial drain, `/resolve-preview` typed, ollama daemon control endpoints typed), (d) Pytest-based DTO Discipline Hook with explicit allowlist of UI-stable endpoints.
+- **BL-057 Absorption:** Operator decision Option B 2026-05-08. Both BLs targeted identical files (`http_endpoints_ops_pending.py`, `http_endpoints_ops_sessions.py`); sequencing them separately would have forced double-edit of same code. AP-2a does the `git mv`, AP-2b does the DTO migration on the now-relocated files. BL-057 Detail Card removed.
+- **Cross-Domain Exception:** Relocated S1-mounted endpoints continue to read M²-owned state (`confirmation_hub`, `session_manager`, `session_request_store`) via `request.app.state`. Documented as **accepted temporary exception** to Coding Invariant #4. Repository-Interface refactor deferred to future BL.
+- **Triangle Resolutions:**
+  - Pass 1 (ChatGPT + Gemini, on v0.2): 9 ChatGPT corrective points + Gemini concurrence; generic `OpsListResponse[T]` proposal rejected in favor of explicit wrappers.
+  - Pass 2 (ChatGPT + Gemini + DeepSeek, on v0.3): 4 ChatGPT blockers (header sync, Coding Invariants name confusion, Q6 doc-scope, stale stop criterion) + 3 sharpenings + 4 DeepSeek refinements (M²-state explicit naming, circular-import gate, hook scope clarification, test-app-context risk).
+- **Coding Invariants Check (concept-level, re-validated at AP closure):** 7 PASS (#1, #5, #6, #7, #8, #9, #10), 3 PARTIAL accepted by Operator: #2 Semantic Ownership (Adapter-only relocation, M²-state stays M²-owned), #3 Observable Encapsulation (`NEEDS-EPOPTIS-CONTRACT` — no audit events added in BL-05Y), #4 No Cross-Domain Shortcuts (bounded temporary exception).
+- **AP Schnitt:** AP-1 Mechanical Endpoint Inventory Verification (no code, MUST produce: allowlist table + JSON shape capture + target DTO mapping + no-rename assertion + test inventory + sub-AP split decisions). AP-2a Physical relocation M²→S1 (file move + import fix + circular-import gate). AP-2b S1 ops + relocated M² wrapper DTOs. AP-3 S2 DTO relocation. AP-4 Pytest discipline hook. AP-5 Closure.
+- **Affected Files:** see Concept §5. Highlights: NEW `Gepetto/tests/test_dto_discipline.py`; EXTEND `Gepetto/EC/file_service/dtos/ui/governance.py` + `sessions.py` (13 wrapper DTOs); EXTEND `Gepetto/EC/router/dtos/ui/runtime.py` (5 relocated + 1 new `HeavyResolvePreviewResponse`); MOVE `http_endpoints_ops_pending.py` + `http_endpoints_ops_sessions.py` from M² to S1; EDIT `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` (drop `_client_to_dto().model_dump()`); EDIT S2 endpoint imports (`heavy.py`, `ollama.py`, `routes.py`); REMOVE relocated classes from `Gepetto/EC/router/config/runtimes_schema.py` and partially from `api/models.py`.
+- **Estimated effort:** **M+**. Original S-estimate revised after IST revealed migration scope. Triangle-Pflicht confirmed and completed.
+- **Out of scope:** MCP tool endpoints (`http_endpoints_fileops.py`), Health endpoints (`HealthResponse` stays in `api/models.py`), `/execute` (BL-064), Chat endpoints (BL-064), `ErrorResponse` (deferred to BL-064 or future error-contract BL), Pre-commit framework, Repository-Interface refactor for Cross-Domain reads.
+- **Dependencies:** BL-051 fully merged ✓, BL-061 closed ✓ (M² DTO package exists). Loosely coupled to BL-064, BL-053, BL-036.
+- **Strategic Sequence Position:** Phase A, A1 (current sequence head).
 
 ---
 
@@ -645,35 +643,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 - **Why IDEA:** Decision (a) vs. (b) requires Operator input. Coupled with BL-050 (Profile Generator) — if (a), the Generator must populate `fc_parser` per runtime/family.
 - **Dependencies:** BL-051 fully merged. Possibly coordinates with BL-050 + BL-052.
 - **Strategic Sequence Position:** Outside the binding sequence.
-
----
-
-### BL-057 — S1 Ops Endpoint Ownership Realignment
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-03
-
-- **Trigger:** Aufgekommen in BL-051 AP-3 (2026-05-03). Die in AP-3 erstellten DTOs `PendingRequestDTO` und `ActiveSessionDTO` liegen sauber im S1-DTO-Paket (`Gepetto/EC/file_service/dtos/ui/sessions.py`), aber die Endpoints, die sie servieren werden (`/ops/pending/*`, `/ops/sessions/*`), liegen physisch in M² (`Gepetto/M2/flow/http_endpoints_ops_pending.py`, `Gepetto/M2/identity/http_endpoints_ops_sessions.py`) und werden über `Gepetto/EC/file_service/adapters/http_adapter.py` als FastAPI-Router eingebunden. Wire-Pfad sagt S1, Code lebt M². Logische Boundary und physische Code-Verortung divergieren.
-- **Background:** Die M²-Endpoints importieren bereits aus `Gepetto/EC/file_service/adapters/http_common.py` (Cross-Domain-Import in beide Richtungen) und verwenden sowohl `request.app.state.access_service` (S1-owned) als auch `confirmation_hub` / `session_manager` (M²-owned). Die historische Verortung in M² stammt aus der Zeit, als Pending-Requests und Sessions als M²-Governance-Anliegen verstanden wurden; mit der BL-051-Klarstellung (DTOs in S1, UI-Boundary EC-eigen) ist diese Trennung nicht mehr semantisch konsistent.
-- **Question:** Sollen die `/ops/pending/*` und `/ops/sessions/*` Endpoint-Module physisch nach `Gepetto/EC/file_service/adapters/` verschoben werden, während die Backing-Services (`ConfirmationHub`, `SessionManager`) in M² verbleiben?
-- **Two outcomes possible:**
-  - **(a) Verschieben:** Endpoint-Module wandern nach `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py` und `Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py`. Cross-Domain-Imports werden sauber als Repository-Interface-Reads strukturiert (Endpoint hält Referenz auf MK-Service, ruft definierte Read/Action-Methoden, kein direkter Hub-Zugriff). Tests werden mit verschoben oder neu strukturiert. Wire-API ändert sich nicht.
-  - **(b) Status quo:** Verortung bleibt in M², dokumentiert als bewusste Inkonsistenz. Begründung wäre: Refactor-Aufwand überwiegt den Nutzen, weil Wire-API und Tests bereits sauber sind.
-- **Operator preference (preliminary):** lean toward (a). Reduziert kognitive Last beim Code-Einstieg — „Ops-Endpoint X gehört zu S1“ führt zu `Gepetto/EC/file_service/adapters/`, nicht zu Router-Mounting-Detektivarbeit in `http_adapter.py`. Konsistenz mit der durch BL-051 etablierten DTO-Verortung.
-- **Affected Files (preliminary, falls Aktivierung):**
-  - MOVE: `Gepetto/M2/flow/http_endpoints_ops_pending.py` → `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py`
-  - MOVE: `Gepetto/M2/identity/http_endpoints_ops_sessions.py` → `Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py`
-  - EDIT: `Gepetto/EC/file_service/adapters/http_adapter.py` (Import-Pfade angepasst, Router-Mounting bleibt strukturell gleich)
-  - EDIT: M²-Service-Wiring (`ConfirmationHub`, `SessionManager` werden weiterhin in `request.app.state.access_service` referenziert; saubere Repository-Interface-Definition prüfen)
-  - EDIT: Tests — Test-Datei-Verortung und Test-Imports anpassen (Referenz: `Gepetto/EC/file_service/tests/test_ops_authz.py` als Muster)
-- **Estimated effort:** S. Reine Code-Verschiebung mit Import-Anpassung. Verhalten ändert sich nicht; Test-Erfolgskriterium ist binar (vorher/nachher grün).
-- **Why this is its own BL:** Berechtigterweise zerfallend in 3–4 APs (Sessions verschieben, Pending verschieben, Tests konsolidieren, Smoke). Nicht in einen In-Flight-AP zu pressen. Triangle-Review-relevant, weil es Cross-Domain-Boundary-Diskussion berührt (S1 als Endpoint-Owner für M²-backed Services).
-- **Not in scope:**
-  - Verschieben von `ConfirmationHub` oder `SessionManager` selbst. Diese bleiben korrekt M²-owned.
-  - Änderungen an der Wire-API (`/ops/pending/*`, `/ops/sessions/*` Pfade bleiben).
-  - Authz-Logik in den Endpoints — das ist BL-051 AP-5 Scope.
-  - DTO-Konsumierung in den Endpoints — das ist BL-051 AP-6 Scope.
-- **Dependencies:** **BL-051 fully merged** (Pflicht). Andernfalls Konflikte mit AP-5 (Authz-Cleanup in genau diesen Dateien) und AP-6 (DTO-Konsum). Vorzeitige Ausführung würde BL-051-APs neu aufschieben.
-- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), zusammen mit BL-05V/W/X/Y/Z. Aktiviert auf BL-051 closure.
 
 ---
 

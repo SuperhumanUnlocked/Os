@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.72.2
+**Version:** v1.72.3
 **Date:** 2026-05-08
 **Maintainer:** Mirko Kubin
 
@@ -394,16 +394,15 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-05Y | S | DTO Discipline Hook (Pre-commit static check) — prüft S1/S2/M² DTO-Pakete |
+| A1 | BL-05Y | M+ | UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (absorbs BL-057) |
 | A2 | BL-05W | S | Legacy Profile-Binding Retire (Operator-Entscheidung vorab) |
-| A3 | BL-057 | S | S1 Ops Endpoint Realignment (Code-Verschiebung) |
-| A4 | BL-05Z | S/M | fc_parser Backfill (Operator-Entscheidung vorab) |
-| A5 | BL-053 | M | Documentation Refresh Sweep — erst nach A1–A4 |
-| A6 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A7 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A8 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A3 | BL-05Z | S/M | fc_parser Backfill (Operator-Entscheidung vorab) |
+| A4 | BL-053 | M | Documentation Refresh Sweep — erst nach A1–A3 |
+| A5 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A6 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A7 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
-*Phase B — Strategic Architecture Items (nach Phase A oder parallel zu A7–A10, je nach Kontext):*
+*Phase B — Strategic Architecture Items (nach Phase A oder parallel zu A5–A7, je nach Kontext):*
 
 | # | Item | Form |
 |---|------|------|
@@ -418,13 +417,13 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Next:** **BL-05Y** — DTO Discipline Hook (Phase A, A1). Pre-commit static check (oder CI-Test, oder Pytest-Walker), der UI-Endpoints in S1/S2/M² darauf prüft, dass sie DTOs aus `dtos/ui/`-Paketen verwenden. Operator-Entscheidung vorab: welche der drei Implementations-Optionen (Pre-commit-Hook / Standalone-Skript / Pytest-Test). Effort: S, kein Triangle.
+**Next:** **BL-05Y** — UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (Phase A, A1). M+, Triangle resolved (Pass 1 + Pass 2, ChatGPT + Gemini + DeepSeek), Concept v1.0 persisted at `workspace/BL-05Y_Concept.md`. Absorbs BL-057. Five APs after Lifecycle Step 5 (Persist + Branch): AP-1 mechanical endpoint inventory verification, AP-2a physical relocation of M² ops endpoint files (BL-057-absorbed) to S1, AP-2b S1 ops + relocated M² wrapper DTOs, AP-3 S2 DTO relocation (`runtimes_schema.py` split, `api/models.py` partial drain, `/resolve-preview` typed, ollama daemon control endpoints typed), AP-4 Pytest discipline hook with allowlist, AP-5 closure. Cross-Domain-Read pattern (S1 endpoints reading M²-owned `confirmation_hub`/`session_manager`/`session_request_store` via `request.app.state`) accepted as bounded temporary exception to Coding Invariant #4. Repository-Interface refactor deferred to future BL.
 
 *Erledigte Catch-Up-Items 2026-05-08: BL-048 (WITHDRAWN), BL-049 (MERGED INTO BL-051 AP-5), BL-059 (RESOLVED — verifiziert während BL-051 AP-6), BL-061 (M² UI-DTO Layer — closed mit Live-Smoke).*
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. BL-051-AP-Backups (`bl051-pre-AP-N` Tags + Z_Archiv-File-Backups) bleiben gemäss R10 erhalten bis BL-053 Closure.
 
-**Active WP:** *(none — BL-051 closed 2026-05-08, merged via tag `v1.55.0`. Awaiting next WP setup.)*
+**Active WP:** **BL-05Y** — UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook. Concept v1.0 persisted 2026-05-08 (`workspace/BL-05Y_Concept.md`). Branch `feature/bl-05y-contract-normalization` to be created at start of next chat. Triangle: RESOLVED (Pass 1 + Pass 2). Coding Invariants Check: COMPLETED (7 PASS, 3 PARTIAL accepted by Operator: #2 Semantic Ownership, #3 Observable Encapsulation `NEEDS-EPOPTIS-CONTRACT`, #4 No Cross-Domain Shortcuts). Absorbs BL-057.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
