@@ -1,6 +1,6 @@
 # BL-051 — Governance, Workspace and Runtime UI Rebuild: Concept
 
-**Version:** v0.8.13 (AP-10.5d Closure — Cross-Tab-Smoke verifiziert, Carry-Over-Inventur, AP-10.5-Tab-für-Tab-Cycle abgeschlossen)
+**Version:** v0.8.14 (AP-11d Pre-Build — Scope-Schärfung, Bootstrap-Anker als Carry-Over)
 **Date:** 2026-05-06
 **Author:** Claude (with Triangle Review feedback from ChatGPT, DeepSeek, Gemini; Operator-Plausibilitäts-Korrekturen 2026-05-01 + 2026-05-02; ChatGPT-Pass-3/4/5 Schärfungen + Pass-6 Mini-Fixes; DeepSeek-Pass-3/4 Bug-Fixes + Warnung; Gemini-Pass-1 Resolutions; Operator-Scope-Korrektur 2026-05-04 × 2)
 **Review 1:** ChatGPT — pass 1 ✅, pass 2 ✅, pass 3 ✅, pass 4 ✅, pass 5 ✅ (Repository-Surface in MK), pass 6 ✅ (5 Mini-Fixes vor AP-1 übernommen)
@@ -17,6 +17,8 @@
 **v0.8.8-Patch (AP-10 Closure 2026-05-04 — Governance-Panel UI auf typisierte DTOs):** Sub 2.4 UI Schritt: Governance-Panel konsumiert jetzt `GovernanceClientDTO` direkt aus `GET /ops/clients`. **G1 erledigt:** `display_name` aus DTO statt `client_id` als Klartext, `client_type` aus DTO statt `getClientType()`-Map. Die hardcoded Map (`claude_desktop`/`chatgpt_desktop`/`spark_llm`/`gepetto_ui`) war seit BL-046 Slice 1 stillschweigend tot — alle echten Slot-IDs (`internal_*`/`external_*`) gaben `'unknown'` zurück. **G2 erledigt:** `clients.filter(c => c.is_bound)` blendet ungebundene Slots aus; nur Slots mit `display_name IS NOT NULL` werden gerendert. **G5 erledigt:** Per-Client-Workspace-Root-Editor in 5. Tabellenspalte mit `Change…`-Button, der `showWorkspaceRootChangeModal(slotId, currentRoot)` öffnet. Modal mit Live-Preview on-blur/on-Enter via `accessClient.previewClientWorkspaceRoot()`, Apply-Button bleibt disabled bis Preview vorliegt. Banner zeigt `WorkspaceRootChangePreviewDTO`-Felder: betroffene Session-IDs, Pending-Session-Request-Invalidierung, Pending-Write-Request-Reject-IDs. Apply triggert `accessClient.updateClientWorkspaceRoot()` plus Refresh aller drei Sections. **Section 4 entfernt:** Globaler Workspace-Root-Editor inkl. `handleSetRoot()`, `boundSetRoot`-Plumbing und `getWorkspaceCurrent()`-Aufruf in `renderContent()` retired. `accessClient.setWorkspaceRoot()` und `accessClient.getWorkspaceCurrent()` bleiben im access-client (kein UI-Caller mehr; Concept sagt nichts zu Backend-Endpoint-Retire). **`access-client.js` erweitert:** zwei neue Methoden `previewClientWorkspaceRoot(slotId, body)` (POST `/ops/clients/{slot_id}/workspace_root/preview`) und `updateClientWorkspaceRoot(slotId, body)` (PUT `/ops/clients/{slot_id}/workspace_root`). Backend (AP-6) unverändert konsumiert. **Operator-Entscheidung 2026-05-04 (Modal-Variante ii):** Live-Preview on-blur/on-Enter statt zweistufigem Preview-Button-Flow. Concept-Wortlaut "vor Commit" gewahrt durch disabled-Apply-Gate bis Banner gerendert ist. **Smoke deferred bis nach AP-10.5** (Profile-Dropdown rendert datenseitig leer, kein vollwertiger Smoke vor DB-Backfill möglich). 1676 Tests grün (UI-only WP). Tag `bl051-pre-AP-10.5` nach Commits.
 
 **v0.8.7-Patch (AP-9 Closure-Korrektur 2026-05-04 — m2-client retire-list refinement):** Wortlaut-Fehler in v0.8.6 §AP-9 Cleanup-Liste korrigiert. v0.8.6 schrieb pauschal `m2-client.js Datei löschen` plus `<script>`-Import-Tag in index.html. Live-Code-Verifikation während AP-9-Implementation zeigte: `M2Client.execute()` ist der zementierte Send-Pfad für ChatView (AD-3.2 — *"All conversation execution requests flow through M² via a unified `/execute` endpoint"*, multi-device-roadmap-rationale aus WP 3.1 v0.6). Eine Datei-Löschung würde Send-Pfad sprengen und AD-3.2 implizit revidieren. **Korrigierte Cleanup-Liste:** (a) `m2-client.js` als Datei **bleibt** — Status-Owner für conversation execution. (b) `<script src="js/services/m2-client.js">`-Tag in index.html **bleibt** — ChatView konsumiert weiter. (c) **Tote Helfer in `m2-client.js`** werden retired: `M2Client.getProfiles()` (post-AP-8 abgelöst von `RuntimeClient.getProfiles()`) und `M2Client.getHealth()` (kein Caller). Header und Design-Block aktualisiert: Profile-Discovery ist jetzt RuntimeClient-Verantwortung; M2Client behält nur conversation execution via `/m2/execute`. **Option β (vollständige Send-Pfad-Migration weg von M2) ist explizit kein AP-9-Scope und auch kein BL-051-Scope** — das wäre eine AD-3.2-Revision (M² als unified conversation execution boundary aufgeben), erfordert Triangle-Review-Zyklus, Multi-device-Roadmap-Re-Evaluation und ein eigenes BL nach AP-10.5. AP-10.5-Per-Client-Restructure könnte das Argument für Option β frisch entstehen lassen, falls Per-Client-Routing-Kompetenz im Frontend ohnehin entsteht und M² dadurch nur noch verzögernd wirkt — aber das ist eine post-AP-10.5-Frage, nicht heute. Triangle-Review nicht für v0.8.7-Patch (Operator-überstimmt: ist Wortlaut-Korrektur, keine Design-Änderung; AD-3.2 wird bestätigt, nicht geändert).
+
+**v0.8.14-Patch (AP-11d Pre-Build 2026-05-08):** §AP-11d-Body geschärft auf die im AP-11a-Handoff deferierten Items. AP-11d retired die operative Workspace-Achse: tote Methoden in `access_service.py` (`apply_workspace_root_change`, `_update_workspace_root_in_config`, `_is_within_workspace`, `get_workspace_root`), kompletter Endpoint-Router `/ops/workspace/*`, `test_workspace_management.py` (5 Tests). **Bootstrap-Anker bleibt:** `self.workspace_root`, service.yaml `workspace.root`, `GEPETTO_WORKSPACE_ROOT` ENV — als interner Service-Boot-Anker für I/O-Komponenten. Vollständige Auflösung via zentralem `PathResolver` in Folge-BL nach BL-051-Closure (BacklogMaster-Eintrag separat). Triangle-Review nicht für v0.8.14-Patch (Operator-Entscheidung 2026-05-08).
 
 **v0.8.13-Patch (AP-10.5d Closure 2026-05-06 — Cross-Tab-Smoke + Carry-Over-Inventur):** AP-10.5-Tab-für-Tab-Cycle (Chat / Governance / RuntimeLaunch) abgeschlossen. **Cross-Tab-Smoke 2026-05-06:** alle drei Tabs gemeinsam live verifiziert — Chat-Tab Initialzustand (OFF/⚪/disabled-Input), RuntimeLauncher-Profile-Wechsel reflektiert in Chat (READY/🟢/editable-Input + Modellname in Status-Text), Runtime-Stop reflektiert in Chat (zurück OFF/⚪/disabled), Worker-Bee End-to-End mit Qwen3-14B-NVFP4, Governance-Workspace-Root-Wechsel wirkt in Chat-MCP-Operationen, Slot-Filter-Konsistenz (Governance: internal+external, RuntimeLauncher: nur internal, Chat: bind an internal_2), LocalStorage-Persistenz pro Slot (`gepetto.rtl.${slot}.*`-Keys halten über Hard-Refresh). Keine Cross-Tab-Inkonsistenzen. Pytest-Vollsuite 1717 grün (UI-only Cycle, kein Code-Test-Delta). **Carry-Over-Inventur:** F3 (MCP-Adapter Sicherheits-Architektur) wandert als eigenes BL nach BL-051-Closure mit Triangle-Review-Pflicht. F10 (ConfirmationHub Reason-String generisch für Auto-Reject-on-Root-Change) als BL-Item low priority. F8 (Doppel-Reject-Inzident TC1.1) bleibt als nicht-reproduzierbare Smoke-Note ohne BL — bei zukünftiger Ähnlichkeitsbeobachtung wieder aufgreifen. **Catch-Up-Items aus AP-10.5c:** (a) `toSlotPrefix()`-Helper-Duplikation in `chat-panel.js` und `runtime-launch-panel.js` → BL-053 (Documentation Refresh Sweep) Konsolidierung in `slot-utils.js`; (b) `runtime-launch-overrides.js` Header-Kommentar referenziert AP-8-Zustand → BL-053 Doku-Refresh; (c) σ-Seeding pauschale Defaults aus AP-10.5c P7-1 → BL-050 (Profile Generator) muss profilspezifische UI-Bound-Werte liefern; (d) Diagnose-Snippet-Pattern (Network-Trace + DTO/Backend-`last_error`-Lese) → BL-053 als wiederverwendbares Tool dokumentieren; (e) DB-Backup `Z_Archiv\BL-051_AP-10.5c_sigma_seeding_backup\` bleibt erhalten gemäss R10 Backup-Disziplin. **Closure-Verdict:** AP-10.5 als Tab-für-Tab vertical slicing erfolgreich abgeschlossen (AP-10.5a Chat / AP-10.5b Governance / AP-10.5c RuntimeLaunch / AP-10.5d Closure). Frontend ist jetzt vollständig per-Client strukturiert; n=1-Annahmen (`heavyClient.getStatus()`-global, `RUNTIME_OPTIONS`-Modul-Konstante, `break`-nach-erstem-Slot im Polling-Pfad) sind dokumentiert und fallen mit BL-036 (Multi-device setup, Backend-Per-Client-Architektur). Tag `bl051-pre-AP-11a` nach Closure-Commit. **Nächster AP:** AP-11a (Retire PolicyEngine Code Path). Triangle-Review nicht für v0.8.13-Patch (Operator-überstimmt: ist Closure-Dokumentation der bereits live-verifizierten Tab-Cycle-Vollständigkeit, keine Architektur-Entscheidung).
 
@@ -853,30 +855,27 @@ Test-Path D:\Lab\Gepetto\M2\policy                       # expect: False
 
 ---
 
-### AP-11d — Sub 2.5: Retire global workspace endpoint + service.yaml fields
+### AP-11d — Sub 2.5: Retire global workspace operative axis
 
 **What changes:**
 
-- Edit `Gepetto/M2/boundary/http_endpoints_ops_workspace.py`: retire `/ops/workspace/set` Endpoint
-- Edit `Gepetto/EC/file_service/config/service.yaml.example`: `workspace.root` raus
-- Edit `Gepetto/EC/file_service/config/service.yaml.template`: `workspace.root` raus
-- Manuelle Operator-Aktion (in AP-Body explizit benannt, nicht im Commit): Operator muss produktive `service.yaml` manuell bereinigen — sonst Smoke-Test #10 rot. Hinweis erscheint in der Commit-Message.
+- Delete `Gepetto/M2/boundary/http_endpoints_ops_workspace.py` plus Router-Registration in `Gepetto/M2/service.py`
+- Edit `Gepetto/EC/file_service/access_service.py`: entferne `apply_workspace_root_change`, `_update_workspace_root_in_config`, `_is_within_workspace`, `get_workspace_root`; `__main__` CLI-Block bereinigen
+- Delete `Gepetto/M2/boundary/tests/test_workspace_management.py` (5 Tests, alle retired — 4 aktiv + 1 in AP-11a skipped)
+- Edit `Gepetto/EC/file_service/config/service.yaml.example` + `service.yaml.template`: Header-Kommentar bei `workspace.root` umformulieren auf "Bootstrap-Anker für I/O-Komponenten — operativ ersetzt durch per-Client `governance.db.clients.workspace_root`". Field selbst bleibt.
 
-**Cleanup mit erledigt:** Globale Workspace-Endpoint und Config-Felder weg.
+**Bootstrap-Anker bleibt:** `self.workspace_root`, service.yaml `workspace.root`, `GEPETTO_WORKSPACE_ROOT` ENV. Folge-BL nach BL-051-Closure löst über `PathResolver` ab.
 
 **Verification:**
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests -v
-# Manuelle Verifikation
-Select-String -Path D:\Lab\Gepetto\EC\file_service\config\service.yaml -Pattern "workspace.root|http\.ops\.(approve|visible)_client_ids"
-# expect: nichts (NACH manueller Operator-Bereinigung)
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK -v
+Select-String -Path D:\Lab\Gepetto\EC\file_service\access_service.py -Pattern "apply_workspace_root_change\(|_update_workspace_root_in_config|_is_within_workspace|get_workspace_root"
+# expect: 0 Treffer
 ```
 
-**Commit:** `refactor(s1,m2): BL-051 AP-11d — retire global workspace endpoint and config fields. Operator: bereinige produktive service.yaml manuell.`
+**Commit:** `refactor(s1,m2): BL-051 AP-11d — retire global workspace operative axis`
 
-**State after AP:** Code-Base und DB-Schema clean. System wieder voll funktional auf neuer Baseline. Phase 2 abgeschlossen.
-
-**Working-State-Tag:** `bl051-pre-AP-12` after this commit.
+**Tag:** `bl051-pre-AP-12`
 
 ---
 

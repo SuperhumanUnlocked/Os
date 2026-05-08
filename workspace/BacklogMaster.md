@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.41.0  
-**Date:** 2026-05-06  
+**Version:** v0.42.0  
+**Date:** 2026-05-08  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.42.0 changes (2026-05-08):** Neu **BL-060 (PathResolver — I/O-Komponenten Workspace-stateless)** in Cluster I, aufgekommen bei BL-051 AP-11d Pre-Build Code-Survey 2026-05-08. AP-11d retired die operative Workspace-Achse (Endpoint-Router, tote Methoden in `access_service.py`), aber `self.workspace_root` als Bootstrap-Anker für I/O-Komponenten (`FileOperations`, `WriteExecutor`, `ConfirmationHub`) bleibt erhalten. BL-060 löst diese Architektur-Schuld via zentralem `PathResolver`, der `(client_id, requested_path) → AbsolutePath` macht; I/O-Komponenten werden dann Workspace-stateless. Triangle-Review-Pflicht. Sequence-Position #3 (Catch-Up post-BL-051), primärer Folge-AP nach BL-051-Closure.
 
 **v0.41.0 changes (2026-05-06):** **BL-036 (Multi-device setup) konkretisiert** von vager Vision zur Backend-Konsolidierungs-Architektur. Aufgekommen während BL-051 AP-10.5c P3 (Backend-IST-Lese 2026-05-06): Backend ist heute strukturell single-client (RuntimeManager-Singleton, Heavy-Endpoints ohne `slot_id`, Agent-URL hardcoded aus Config). Operator-Entscheidung 2026-05-06: AP-10.5c-Scope geschrumpft auf Frontend-only mit n=1 plus Migration-007-Backfill; Backend-Per-Client-Architektur wandert in BL-036, das von vager Vision zur konkreten BL aufgewertet wird. Triangle-Review-Pflicht vor Concept-Schreibung. ProArt P16 als Erst-Konsument. Strategic Sequence Position TBD nach BL-051-Closure.
 
@@ -170,6 +172,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-05Y | DTO Discipline Hook (Pre-commit static check) | INFRA | — | OPS | CROSS | S | IDEA | 2026-05-01 |
 | BL-05Z | fc_parser Backfill + Consumer Path | EC | — | FEAT | CROSS | M | IDEA | 2026-05-01 |
 | BL-057 | S1 Ops Endpoint Ownership Realignment | EC | S1 | REF | LOCAL | S | IDEA | 2026-05-03 |
+| BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
 
 ---
 
@@ -798,6 +801,31 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
   - Reason-Code-Schema-Vereinheitlichung über den ConfirmationHub hinaus (größere Refactor-Frage).
 - **Dependencies:** **BL-051 fully merged** (weil AP-10.5b den Mode/Outcome-Vertrag stabilisiert hat, gegen den die Reason-Strings gerendert werden).
 - **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), niedrige Priorität innerhalb der Cohort. Aktiviert auf BL-051 closure.
+
+---
+
+### BL-060 — PathResolver — I/O-Komponenten Workspace-stateless
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
+
+- **Trigger:** Aufgekommen bei BL-051 AP-11d Pre-Build Code-Survey 2026-05-08. AP-11d retired die operative Workspace-Achse (Endpoint-Router `/ops/workspace/*`, tote Methoden `apply_workspace_root_change`/`_update_workspace_root_in_config`/`_is_within_workspace`/`get_workspace_root`). Aber: `self.workspace_root` als Service-Attribut bleibt als Bootstrap-Anker für `FileOperations`, `WriteExecutor`, `ConfirmationHub`, weil diese Komponenten heute single-instance sind und beim Service-Start ein `workspace_root`-Konstruktor-Argument verlangen. service.yaml `workspace.root` und `GEPETTO_WORKSPACE_ROOT` ENV bleiben deshalb als Bootstrap-Quelle. Konzeptionell schwach: BL-051 §2.7 S3 sagt "per-Client-Root IST die Boundary", aber auf der I/O-Ausführungsebene gibt es noch einen globalen Workspace-Begriff.
+- **Goal:** Zentrale `PathResolver`-Komponente macht `(client_id, requested_path) → AbsolutePath | RejectionReason`. `check_access` ruft `PathResolver` auf statt selbst Pfad-Resolution zu machen. `FileOperations`/`WriteExecutor`/`ConfirmationHub` werden Workspace-stateless — sie nehmen nur absolute Pfade, kein `workspace_root`-Konstruktor-Argument mehr. `self.workspace_root`, service.yaml `workspace.root`, `GEPETTO_WORKSPACE_ROOT` ENV final retired.
+- **Why this is its own BL:** Architektur-Entscheidung über Komponenten-Vertrag (I/O-Komponenten kennen keinen Workspace mehr). Triangle-Review-Pflicht. Nicht in BL-051 hineinquetschen, weil AP-11/12 Aufräum- und Closure-Phase ist und dieser Refactor eigene Concept-Schreibung plus Test-Surface-Anpassung erfordert.
+- **Affected Files (preliminary):**
+  - NEW: `Gepetto/EC/file_service/path_resolver.py` (zentrale Komponente)
+  - EDIT: `Gepetto/EC/file_service/access_service.py` (`self.workspace_root` weg, `_is_within_client_root` in `PathResolver` migriert, `check_access` Step 0b umgestellt)
+  - EDIT: `Gepetto/EC/file_service/file_ops.py` (Konstruktor-Signatur ohne `workspace_root`)
+  - EDIT: `Gepetto/EC/file_service/write_executor.py` (analog)
+  - EDIT: `Gepetto/EC/file_service/confirmation_hub.py` (`workspace_root`-Attribut weg)
+  - EDIT: `Gepetto/config/loader.py` (`GEPETTO_WORKSPACE_ROOT` ENV-Mapping weg)
+  - DELETE: `workspace.root`-Field aus `service.yaml.example` und `service.yaml.template`
+  - EDIT: Tests in `test_granular_actions.py`, `conftest.py`, weitere File-Service-Tests (ENV-Fixture-Cleanup)
+- **Estimated effort:** M. Triangle-Review-Pflicht (Architektur-Entscheidung). Code-Änderung vergleichbar mit AP-11a oder AP-11c, aber zusätzliche Concept-Phase davor.
+- **Not in scope:**
+  - Änderung am per-Client-Workspace-Modell selbst (`governance.db.clients.workspace_root` bleibt unverändert).
+  - Pfad-Resolution-Caching oder Performance-Optimierung (eigenes BL falls nötig).
+- **Dependencies:** **BL-051 fully merged.** Verlangt insbesondere AP-11d-Closure (operative Achse retired) und AP-12/13/14-Closure (Process-Doc v2.0 plus Live-Smoke), damit der IST-Stand sauber definiert ist gegen den BL-060 ansetzt.
+- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), primärer Folge-AP nach BL-051-Closure. Erwartete Reihenfolge innerhalb #3: BL-060 vor BL-053 (Documentation Refresh Sweep), weil BL-060 Code ändert das in BL-053-Doku-Refresh ohnehin gelesen wird.
 
 ---
 
