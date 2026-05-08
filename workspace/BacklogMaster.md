@@ -135,7 +135,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
 | BL-046 | Gepetto Data Architecture Rebuild | CROSS | — | REF | ARCH | XL | DONE (v1) | 2026-04-29 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-29 |
-| BL-051 | Governance, Workspace and Runtime UI Rebuild | CROSS | UI | REF | ARCH | XL | READY | 2026-05-01 |
+| BL-051 | Governance, Workspace and Runtime UI Rebuild | CROSS | UI | REF | ARCH | XL | DONE | 2026-05-08 |
 | BL-052 | Phase 4.1.1 Reactivation: Profile + Runtime Refresh | CROSS | — | OPS | CROSS | L | IDEA | 2026-04-29 |
 
 ### Cluster F — Infrastructure, Data & Services
@@ -160,7 +160,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-053 | Documentation Refresh Sweep (post-BL-051) | CROSS | — | OPS | CROSS | M | IDEA | 2026-04-30 |
+| BL-053 | Documentation Refresh Sweep (post-BL-051) | CROSS | — | OPS | CROSS | M | READY | 2026-05-08 |
 
 ### Cluster I — Catch-Up from BL-051 (deferred-trigger-on-BL-051-closure)
 
@@ -183,7 +183,7 @@ The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 20
 | # | Item | Rationale |
 |---|------|-----------|
 | 1 | ~~BL-047~~ | DONE 2026-04-30 — promoted to `Gepetto/EC/registry/test_support.py`, 4 import sites updated, 1040 tests green |
-| 2 | BL-051 | Governance, Workspace and Runtime UI Rebuild — XL, absorbs BL-048 (dissolved) + BL-049 (AP-5) + Phase 0 Retire (PolicyEngine, zones.yaml, policy_role). Concept v0.8.3 post-ChatGPT-Pass-6 + Gemini-Pass-1 (2026-05-02); ready for Persist als v1.0. |
+| 2 | ~~BL-051~~ | DONE 2026-05-08 — 14 APs (AP-1…AP-14), Concept v0.8.14 in Working-Form nach `Finished/` archiviert (kein v1.0-Rename), tag `v1.55.0`, merged via `--no-ff`. Deliverables: per-Client Workspace-Boundary, RuntimeLifecycleStore in EC Registry, drei UI-Panels per-Client restrukturiert, Process-Doc v2.0 als IST-Snapshot, Catch-Up-Cohort BL-05V/W/X/Y/Z + BL-057/058/059 + BL-061/062/063 spawned, BL-053 auto-getriggert. |
 | 3 | Catch-Up post-BL-051 | Eight deferred items materialize at BL-051 closure: BL-05V (`GovernanceTooling`-Aufteilung, reserviert in v0.8.2-Patch 2026-05-02), BL-05W (Profile-Binding retire), BL-05X (Storage Consolidation), BL-05Y (DTO Hook), BL-05Z (fc_parser Backfill), **BL-057 (S1 Ops Endpoint Ownership Realignment, aufgekommen in BL-051 AP-3 2026-05-03)**, **BL-058 (MCP/HTTP Adapter S1-Routing-Erzwingung, F3 aus AP-10.5b Pre-Smoke 2026-05-04)**, **BL-059 (ConfirmationHub Reason-String generisch für Auto-Reject, F10 aus AP-10.5b Live-Smoke 2026-05-05)**. Plus BL-053 (Documentation Refresh Sweep) auto-triggered. |
 | 4 | **BL-055 → BL-054 → BL-056 (Database Resilience Sequence)** | Promoted 2026-05-01 von Catch-Up zu eigenständiger Sequence-Position. Begründung: BL-051 hat sichtbar gemacht, dass Schema-Änderungen pro WP einen Tag kosten und SQL-DBs als Single-Source-of-Truth ein Systemrisiko darstellen. Reihenfolge: **BL-055** (Reconstructability — Git-Tracked-Seed als Restore-Quelle) zuerst, weil sie BL-054 und BL-056 sicherer macht. **BL-054** (Resilience SPIKE) zweitens, gestützt auf BL-055-Seeds als Restore-Pfad. **BL-056** (Schema Change Generator) drittens, abhängig von BL-051-gelernten Patterns plus BL-055-Reconstructability als Sicherheitsnetz. |
 | 5 | **BL-050 + BL-052 coupled** | Generator built and used in the same breath on the Profile-Refresh use case (Phase 4.1.1). Generator avoids being built on hypotheses; 4.1.1 avoids being executed without tooling |
@@ -484,8 +484,9 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
 
 ### BL-051 — Governance, Workspace and Runtime UI Rebuild
 
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-05-01 | `PROTECTED`
+**Type:** `REF` | **Maturity:** `DONE` | **Last verified:** 2026-05-08 | `PROTECTED` (history)
 
+- **Closure (2026-05-08, AP-14):** All 14 APs (AP-1…AP-14) completed. Tag `v1.55.0` set; merged via `--no-ff` to `master`. Working concept archived as-is to `workspace/Finished/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (no v1.0 rename, Operator decision: Working-Concept retains value as Triangle-Review trail). IST-Analysis v1.4 archived to `Finished/`. Charter v0.9.0 (with closure note) archived. Smoke Protocol v1.1 archived. Process Doc v2.0 (`workspace/Governance_Process.md`) supersedes BL-046 v1.0 as authoritative IST-Snapshot. AP-13 Live-Smoke skipped — abgegolten durch begleitende Smokes während AP-1…AP-12. Catch-Up cohort spawned and integrated: BL-05V/W/X/Y/Z (Cluster I) plus BL-057/058/059 (organic from AP-3/10.5b/10.5b) plus BL-061/062/063 (from AP-12 Code Survey). BL-053 auto-triggered (status `READY`).
 - **Concept-Status (2026-05-02):** Concept v0.8.3 produced post-ChatGPT-Pass-6 + Gemini-Pass-1 (ChatGPT pass 6 ✅, DeepSeek pass 4 ⚠️, Gemini pass 1 ⚠️ — 5 Punkte mit Resolutions: 3 abgelehnt mit Begründung, 2 als Klarstellung in §2.5 übernommen). Coding-Invariants-Check ausgeführt (9× ✅, 1× ⚠️ mit TA-v1.2/v1.3-Resolution). Ready for Persist als v1.0; alle drei Pre-Persist-Mini-Tasks erledigt (TA v1.3 ✅ done, IST v1.4 ✅ done, BacklogMaster v0.38.0 ✅ done — IST v1.5 mit v0.8.3-Sync ist verbleibender Mini-Task). Working draft: `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` v0.8.3. IST-Faktenbasis: `workspace/BL-051_IST_Analysis.md` v1.4 (→ v1.5 mit v0.8.3-Sync).
 - **Konsolidierungen 2026-04-30 (Operator-Process-Review-Session):**
   - **Architektur-Vereinfachung:** Pfad-Sensitivitäts-Achse retired (PolicyEngine + zones.yaml + clients.policy_role) — Drei-Achsen-Modell statt vier (Client-Trust Read + Write, Workspace-Boundary).
