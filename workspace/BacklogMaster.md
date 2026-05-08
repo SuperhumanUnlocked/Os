@@ -133,9 +133,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-029 | Domain restructuring: EC Router→M2, Spark Agent→EC? | CROSS | — | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
-| BL-046 | Gepetto Data Architecture Rebuild | CROSS | — | REF | ARCH | XL | DONE (v1) | 2026-04-29 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-29 |
-| BL-051 | Governance, Workspace and Runtime UI Rebuild | CROSS | UI | REF | ARCH | XL | DONE | 2026-05-08 |
 | BL-052 | Phase 4.1.1 Reactivation: Profile + Runtime Refresh | CROSS | — | OPS | CROSS | L | IDEA | 2026-04-29 |
 
 ### Cluster F — Infrastructure, Data & Services
@@ -176,21 +174,41 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-## 2a. Strategic Sequence (post BL-046 v1, post-Konsolidierung 2026-04-30, post-Triangle 2026-05-01/02)
+## 2a. Strategic Sequence (Re-Sequenced 2026-05-08, post BL-051 closure)
 
-The agreed execution order following BL-046 Slice 2 Compact merge (`v1.53.0`, 2026-04-29) and post-Konsolidierung 2026-04-30 (BL-048 WITHDRAWN, BL-049 MERGED INTO BL-051) and post-Operator-Plausibilitäts-Läufen 2026-05-01 + 2026-05-02 plus Triangle-Reviews mit ChatGPT-Pass-3/4/5/6 + DeepSeek-Pass-3/4 + Gemini-Pass-1 (Concept v0.8.3 produced, five Catch-Up items reserved including BL-05V, TA v1.2 + v1.3 Klarstellungen) plus Database-Resilience-Sequence-Promotion 2026-05-01:
+The execution order was re-organized 2026-05-08 after BL-051 closure with explicit goal of fast backlog reduction: smallest/most mechanical items first, strategic architecture items after. The previous closure-list (BL-047 closed 2026-04-30, BL-051 closed 2026-05-08, BL-046 retention removed 2026-05-08) is preserved in commit history and master.md.
 
-| # | Item | Rationale |
-|---|------|-----------|
-| 1 | ~~BL-047~~ | DONE 2026-04-30 — promoted to `Gepetto/EC/registry/test_support.py`, 4 import sites updated, 1040 tests green |
-| 2 | ~~BL-051~~ | DONE 2026-05-08 — 14 APs (AP-1…AP-14), Concept v0.8.14 in Working-Form nach `Finished/` archiviert (kein v1.0-Rename), tag `v1.55.0`, merged via `--no-ff`. Deliverables: per-Client Workspace-Boundary, RuntimeLifecycleStore in EC Registry, drei UI-Panels per-Client restrukturiert, Process-Doc v2.0 als IST-Snapshot, Catch-Up-Cohort BL-05V/W/X/Y/Z + BL-057/058/059 + BL-061/062/063 spawned, BL-053 auto-getriggert. |
-| 3 | Catch-Up post-BL-051 | Eight deferred items materialize at BL-051 closure: BL-05V (`GovernanceTooling`-Aufteilung, reserviert in v0.8.2-Patch 2026-05-02), BL-05W (Profile-Binding retire), BL-05X (Storage Consolidation), BL-05Y (DTO Hook), BL-05Z (fc_parser Backfill), **BL-057 (S1 Ops Endpoint Ownership Realignment, aufgekommen in BL-051 AP-3 2026-05-03)**, **BL-058 (MCP/HTTP Adapter S1-Routing-Erzwingung, F3 aus AP-10.5b Pre-Smoke 2026-05-04)**, **BL-059 (ConfirmationHub Reason-String generisch für Auto-Reject, F10 aus AP-10.5b Live-Smoke 2026-05-05)**. Plus BL-053 (Documentation Refresh Sweep) auto-triggered. |
-| 4 | **BL-055 → BL-054 → BL-056 (Database Resilience Sequence)** | Promoted 2026-05-01 von Catch-Up zu eigenständiger Sequence-Position. Begründung: BL-051 hat sichtbar gemacht, dass Schema-Änderungen pro WP einen Tag kosten und SQL-DBs als Single-Source-of-Truth ein Systemrisiko darstellen. Reihenfolge: **BL-055** (Reconstructability — Git-Tracked-Seed als Restore-Quelle) zuerst, weil sie BL-054 und BL-056 sicherer macht. **BL-054** (Resilience SPIKE) zweitens, gestützt auf BL-055-Seeds als Restore-Pfad. **BL-056** (Schema Change Generator) drittens, abhängig von BL-051-gelernten Patterns plus BL-055-Reconstructability als Sicherheitsnetz. |
-| 5 | **BL-050 + BL-052 coupled** | Generator built and used in the same breath on the Profile-Refresh use case (Phase 4.1.1). Generator avoids being built on hypotheses; 4.1.1 avoids being executed without tooling |
+*Phase A — Operative Cohort (Quick-Win, smallest first):*
 
-Sequence is binding for ordering decisions. Items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Position #1 (BL-047) closed 2026-04-30; current sequence head is #2 (BL-051 Concept v0.8 — ready for Persist als v1.0).**
+| # | BL | Effort | Charakter |
+|---|----|--------|-----------|
+| A1 | BL-059 | XS (~1h) | ConfirmationHub Reason-String generisch für Auto-Reject |
+| A2 | BL-061 | S | M² UI-DTO Layer (Refactor mit S1/S2-Vorbild) |
+| A3 | BL-05Y | S | DTO Discipline Hook (Pre-commit static check) |
+| A4 | BL-05W | S | Legacy Profile-Binding Retire |
+| A5 | BL-057 | S | S1 Ops Endpoint Realignment |
+| A6 | BL-05Z | S/M | fc_parser Backfill |
+| A7 | BL-053 | M | Documentation Refresh Sweep — nach A1–A6 |
+| A8 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A9 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A10 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
-**Open sequence question (2026-05-06):** **BL-036 (Multi-device setup)** wurde 2026-05-06 von vager Vision zur konkreten Backend-Konsolidierungs-BL aufgewertet (AP-10.5c-Scope-Schrumpfung). Triangle-Review-Pflicht vor Concept-Schreibung. **Strategic Sequence Position TBD** — wird nach BL-051-Closure entschieden. Erwartete Kandidaten-Positionen: zwischen Catch-Up #3 und Database-Resilience-Sequence #4, oder parallel zu #4. Operator-Entscheidung verschoben auf BL-051-Closure-Zeitpunkt.
+*Phase B — Strategic Architecture Items (after Phase A or parallel from A7+):*
+
+| # | Item | Form |
+|---|------|------|
+| B1 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless (Triangle) |
+| B2 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung (Triangle, Sicherheit) |
+| B3 | BL-062 | Identity & Trust Model (Triangle, hängt teils an B2) |
+| B4 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
+| B5 | BL-036 | Multi-device setup (XL, eigener Concept-Pass + Triangle) |
+| B6 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
+
+*Off-Strategic-Sequence (langfristige Vision, kein heute geplanter Trigger):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
+
+Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-059).**
+
+**Open sequence question:** **BL-036 (Multi-device setup)** wurde 2026-05-06 von vager Vision zur konkreten Backend-Konsolidierungs-BL aufgewertet. Triangle-Review-Pflicht vor Concept-Schreibung. Position B5 ist eine Setzung; je nach Wert-Druck könnte BL-036 nach vorne gezogen werden (z.B. wenn ProArt produktiv werden soll).
 
 ---
 
@@ -393,27 +411,6 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
 
 ---
 
-### BL-046 — Gepetto Data Architecture Rebuild
-
-**Type:** `REF` | **Maturity:** `DONE (v1)` | **Last verified:** 2026-04-29 | `PROTECTED`
-
-- **Status (2026-04-29):** v1 closed via Path α′. Slice 2 Compact merged + tagged (`v1.53.0`, commit `c456830`). Slice 4 vacated and lifted into BL-051. Phase 4.3 Smoke D/E/F deferred to BL-051. UI-Consumer-Boundary defects G1/G2 (Governance Panel) carried into BL-051 Pre-Scope. Charter v0.8.0 closure language: *"BL-046 closes backend DB-truth migration. UI consumer process contract identified and deferred to BL-051. Known residual debt: UI DTO boundary + runtime lifecycle ownership."*
-- **Governing Document:** `workspace/BL-046_Charter.md` (v0.8.0, kept active in workspace because Charter content remains relevant for BL-051). All other BL-046 documents migrated to `workspace/Finished/`.
-- **Genesis:** Emerged from Phase 4.1.1x Breakout BL-032. During BL-032 execution, structural weaknesses in the profile/client/persistence architecture became apparent. Rather than patching, a full architecture alignment was concepted and approved (see Charter evolution history).
-- **Scope (executed):**
-  - Slice 0: Persistence infrastructure (migration runner, seed sources, bootstrap logic) ✅
-  - Slice 1: MK Governance DB + Client migration ✅
-  - Slice 2 Compact: EC Registry schema consolidation ✅
-  - Slice 3: Generator infrastructure → **deferred to BL-050** (separate item)
-  - Slice 4: Consumer migration + Read-Directness + DTO layer → **lifted to BL-051**
-  - Slice 5: Live DoD → **redefined as minimal stabilization**, executed within Path α′
-- **Absorbs (executed):** BL-032 (S0 LLM database expansion), BL-025 (Worker capability verification + max context). BL-041 partially absorbed (discovery + direct connect, streaming remains).
-- **Key Invariants delivered (KR-1 through KR-18):** Two physically separated stores (MK governance + EC registry). Unidirectional data flow (DB as master, scripts as derived artifacts). Tooling split (Governance Tooling vs. Registry Tooling). Public-Safe Discovery bypasses M² with curated DTOs (UI consumption deferred to BL-051). UI is normal EC service, not admin. Ollama is explicit special case. Persistence gate before DB changes ✅.
-- **Validated against:** Target_Architecture.md v1.1.
-- **Retention:** Item kept in backlog as `DONE (v1)` rather than removed because (a) Charter v0.8.0 is referenced from successor items (BL-050, BL-051, BL-052), (b) the v1-closure-context informs how those successors are scoped, (c) standard "delete-when-done" rule conflicts with Charter dependency. Removal once BL-051 + BL-050 + BL-052 are complete and Charter is no longer load-bearing.
-
----
-
 ### BL-048 — WITHDRAWN 2026-04-30
 
 **Type:** ~~`REF`~~ | **Maturity:** `WITHDRAWN` | **Last verified:** 2026-04-30
@@ -479,55 +476,6 @@ Sequence is binding for ordering decisions. Items can split into multiple WPs if
   - Auto-Profile-Discovery aus laufenden Containern (Reverse-Engineering)
   - Multi-Tenant-Generator (mehrere `EC/registry.db` parallel)
 - **Strategic Sequence Position:** #6a in the post-BL-046 strategic sequence (see §2a). Coupled with BL-052 (#6b).
-
----
-
-### BL-051 — Governance, Workspace and Runtime UI Rebuild
-
-**Type:** `REF` | **Maturity:** `DONE` | **Last verified:** 2026-05-08 | `PROTECTED` (history)
-
-- **Closure (2026-05-08, AP-14):** All 14 APs (AP-1…AP-14) completed. Tag `v1.55.0` set; merged via `--no-ff` to `master`. Working concept archived as-is to `workspace/Finished/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` (no v1.0 rename, Operator decision: Working-Concept retains value as Triangle-Review trail). IST-Analysis v1.4 archived to `Finished/`. Charter v0.9.0 (with closure note) archived. Smoke Protocol v1.1 archived. Process Doc v2.0 (`workspace/Governance_Process.md`) supersedes BL-046 v1.0 as authoritative IST-Snapshot. AP-13 Live-Smoke skipped — abgegolten durch begleitende Smokes während AP-1…AP-12. Catch-Up cohort spawned and integrated: BL-05V/W/X/Y/Z (Cluster I) plus BL-057/058/059 (organic from AP-3/10.5b/10.5b) plus BL-061/062/063 (from AP-12 Code Survey). BL-053 auto-triggered (status `READY`).
-- **Concept-Status (2026-05-02):** Concept v0.8.3 produced post-ChatGPT-Pass-6 + Gemini-Pass-1 (ChatGPT pass 6 ✅, DeepSeek pass 4 ⚠️, Gemini pass 1 ⚠️ — 5 Punkte mit Resolutions: 3 abgelehnt mit Begründung, 2 als Klarstellung in §2.5 übernommen). Coding-Invariants-Check ausgeführt (9× ✅, 1× ⚠️ mit TA-v1.2/v1.3-Resolution). Ready for Persist als v1.0; alle drei Pre-Persist-Mini-Tasks erledigt (TA v1.3 ✅ done, IST v1.4 ✅ done, BacklogMaster v0.38.0 ✅ done — IST v1.5 mit v0.8.3-Sync ist verbleibender Mini-Task). Working draft: `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` v0.8.3. IST-Faktenbasis: `workspace/BL-051_IST_Analysis.md` v1.4 (→ v1.5 mit v0.8.3-Sync).
-- **Konsolidierungen 2026-04-30 (Operator-Process-Review-Session):**
-  - **Architektur-Vereinfachung:** Pfad-Sensitivitäts-Achse retired (PolicyEngine + zones.yaml + clients.policy_role) — Drei-Achsen-Modell statt vier (Client-Trust Read + Write, Workspace-Boundary).
-  - **BL-048 dissolved:** Confirmation-Flow-Diskrepanzen D1/D2/D3 verschwinden mit dem Retire der Pfad-Sensitivität.
-  - **BL-049 absorbed:** ops-authz cleanup wird AP-5 von BL-051.
-  - **Pre-Phase A vorgezogen 2026-04-30:** IST-Inventur als Drei-Quellen-Analyse (UI/DB/Legacy-Files) vor Triangle-Review erledigt. Output: `workspace/BL-051_IST_Analysis.md` v1.3 (post-v0.6-Sync) mit §8 Cross-Reference IST→AP (mitlaufend).
-- **Triangle-Resolutions 2026-05-01 (in Concept v0.7 eingearbeitet):**
-  - **Daten-Trennung:** Trust-Flags + Workspace-Boundary in `governance.db.clients` via `GovernanceTooling` (MK Layer, v0.8.2-Pragmatismus); Profile-Definition + Runtime-Lifecycle in `registry.db.runtime_instances` via `RuntimeInstanceStore` + `RuntimeLifecycleStore` (EC Registry). ChatGPT-Vorschlag „EC-owned table“ initial abgelehnt, dann durch Operator-Plausibilitäts-Lauf 2026-05-01 (Lifecycle-Owner je-Profile statt je-Client) im Effekt umgesetzt: Lifecycle ist jetzt EC-owned in `runtime_instances`.
-  - **Repository-Surface zweistufig (Triangle Pass 2 + Operator-Korrektur 2026-05-02 in v0.8.2):** EC Registry mechanisch über eigene Klasse `RuntimeLifecycleStore` plus Cross-DB-Import-Guard (S2 importiert nur EC, kein MK). MK Governance ohne neue Klasse: `GovernanceTooling` bleibt einzige MK-Schreibfläche plus Import-Guard-Test (`Gepetto/EC/router/**` darf `GovernanceTooling` nicht importieren). Begründung: kein konkreter MK-Konsumenten-Anlass für Klassen-Mehrkosten heute; Solo-Operator-Kontext liefert mit Import-Guard gleichwertige Sicherheit. DeepSeek-Pass-4 ⚠️-Warnung dokumentiert; Operator-Resolution übernommen. Vollständige `GovernanceTooling`-Aufteilung als Catch-Up BL-05V für den Fall mehrerer konkurrierender MK-Schreibflächen.
-  - **Lifecycle-Owner je-Profile (Operator-Plausibilitäts-Lauf 2026-05-01):** Lifecycle-Spalten (`runtime_status` Werteliste-Erweiterung + `runtime_status_since`) auf `runtime_instances`, nicht auf `clients`. Begründung: zukunftsfähig für Multi-LLM-pro-Device. Single-Active-Invariante als UI-state-machine (Start-Button-Disable in UI), Backend kennt kein Enforcement.
-  - **Workspace Safety Ceiling abgelehnt:** Operator-Veto 2026-05-01. Auch Re-Evaluation-Trigger im Concept abgelehnt (YAGNI-on-YAGNI).
-  - **DType Allowed-Liste Authority:** `runtime_instances.kv_cache_dtype_allowed` bleibt DB-authoritativ (Assessment Center ist Single-Writer, UI ist Reader+Validator).
-  - **Active-Profile-Spalte:** Existierende `governance.db.clients.active_profile_id` bleibt unangetastet — Klärung in eigenem Catch-Up-BL (BL-05W).
-  - **S2 Stale-State-Cleanup beim Start:** S2-Bootstrap prüft `runtime_instances.runtime_status`-Werte; inkonsistente Reste auf `OFF` via `RuntimeLifecycleStore.mark_runtime_off`. Audit-Schema folgt mit Epoptis (`NEEDS-EPOPTIS-CONTRACT`).
-  - **M²-Pfad-Vorschau-Hinweis abgelehnt** (DeepSeek-Punkt-2b).
-  - **TA §11/§6 Klarstellung (TA v1.2, 2026-05-01):** „EC darf MK-Daten über eng definierte Repository-/Read-Interfaces konsumieren, aber keine Policy-Entscheidung selbst definieren.“ Triggered by Coding-Invariants-Check Inv #4 PARTIAL-Verdict; resolution dokumentiert in `Target_Architecture.md` v1.2 Document History.
-  - **TA §11 Write-Access-Klarstellung (TA v1.3, 2026-05-01):** Schreibzugriff auf MK-owned governance state bleibt auf MK-authorized tooling oder explizit genehmigte governance endpoints (S1 ops endpoints) beschränkt. Triggered by ChatGPT-Pass-3 auf Concept v0.7.
-  - **Querschnittsregeln pro Endpoint:** Idempotenz, Correlation-ID-Propagation, Schema-Drift-Check vor Migrationen.
-  - **AP-Split:** AP-11 in vier Sub-APs (11a/b/c/d). Plus AP-1 → AP-2 Scope-Verschiebung für Lifecycle-Spalten (Operator-Korrektur 2026-05-01).
-  - **ChatGPT-Pass-3-Schärfungen (Concept v0.7):** AP-11c-Titel-Fix (drop `policy_role` + cleanup orphan Ollama, NICHT `active_profile_id`); `runtime_status` Canonical-State-Mapping mit harten UPDATE-Statements (`idle→OFF`, `loading→LOADING`, NULL→OFF), Werteliste abgeschlossen auf `{OFF, LOADING, RUNNING, ERROR}`; Ollama-Delete-Precondition (Reference-Check vor DELETE in AP-11c); `ClientRuntimeStatusDTO`-Feldliste explizit (`client_id`, `display_name`, `active_profiles[]`, keine Governance-Felder); Operator-Responsibility-Note in §2.7 S3.
-  - **ChatGPT-Pass-6 Mini-Fixes (Concept v0.8.3, 2026-05-02):** Fünf operative Pre-AP-1 Bug-Fixes übernommen: (1) `bootstrap.py --check` Phantom-Befehl aus AP-1 Verification entfernt; (2) `inspect-schema` CLI-Subcommand neu in AP-1 implementiert (real existierender Befehl statt Phantom); (3) `pre_fill_workspace_root_bl051(dry_run=True)` Default-True für Mutation-Disziplin; (4) `workspace_root = NULL` semantisch geklart als „kein Zugriff“; (5) §9 Handoff bereinigt von v0.6/TA-v1.2-Drift.
-  - **Gemini-Pass-1 Resolutions (Concept v0.8.3, 2026-05-02):** Fünf strukturelle Risiken bewertet — 3 abgelehnt mit Begründung (Import-Guard-Anti-Pattern: nein, Test-Praxis ist legitim; `active_profile_id` Split-Brain: nein, Spalte ist 7/7 NULL ohne produktiven Reader; TA-v1.3 „Legalisierungs-Hack“: nein, TA-Updates auf Implementierungs-Erkenntnisse sind Lifecycle-Step-4b-Sinn). 2 akzeptiert in eng als §2.5-Klarstellungen (Port-Kollision-Klartext: `runtime_instances.port` ist eindeutig, Bind-Konflikt schlägt sauber fehl; Pending-Write-Invalidation: Workspace-Root-Wechsel invalidiert auch Pending-Writes des Clients).
-- **Phasen-Cut (Concept v0.8.3 §2.6):** 3 Phasen statt ursprünglich 8. Risiko-Achse Produktivsystem-Auswirkung. Pre-Phase A (IST-Inventur) erledigt 2026-04-30. Phase 1 (Schema additiv) + Phase 3 (Wiederherstellung + Promotion + Closure) ohne Wirkung. Phase 2 (Umbau) explizit als Downtime mit fünf Sub-Steps in 12 APs (DTO-Scaffold → Authz-Cleanup → Backend → UI panel-by-panel → Retire 11a/b/c/d).
-- **Catch-Up-Items reserved (entstehen bei AP-14 Closure):** **BL-05V** (`GovernanceTooling`-Aufteilung, neu in v0.8.2-Patch 2026-05-02), BL-05W (Profile-Binding-Retire), BL-05X (Storage Consolidation), BL-05Y (DTO Discipline Hook), BL-05Z (fc_parser Backfill). Plus BL-053 (Documentation Refresh Sweep) auto-getriggert.
-- **Pflicht-Reads für v1.0-Persist-Schritt (Step 5) und ersten Implementation-Chat:**
-  1. Concept v0.8.3 (`workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md`; wird in Step 5 als `workspace/BL-051_Concept.md` v1.0 persistiert)
-  2. `workspace/BL-051_IST_Analysis.md` v1.4 mit §8 Cross-Reference, §8.10 Querschnittsbefunde, §8.11 Operator-Vetos
-  3. `workspace/Governance_Process.md` (v2.0, IST-Snapshot nach BL-051 Phase 2; supersedes `workspace/Finished/BL-046_Governance_Process_v1.0.md`)
-  4. `workspace/BL-046_Charter.md` (v0.8.0)
-  5. `workspace/Target_Architecture.md` (v1.3) — Quality Gate, mit §6/§10 N3/§10 EC/§11 Klarstellungen (read + write access)
-  6. `workspace/Coding_Invariants.md` (v1.0) — Coding-Invariants-Check ausgeführt in Concept v0.8.3 §10
-- **Affected Components:** `Gepetto/EC/ui/*` (S3, AP-8 bis AP-10), `Gepetto/EC/router/*` (S2, AP-4 + AP-7), `Gepetto/M2/*` (AP-5 + AP-11d), `Gepetto/EC/file_service/*` (S1, AP-3 + AP-5 + AP-6 + AP-11a), `Gepetto/MK/governance/*` (Schema, AP-1 + AP-11c), `Gepetto/EC/registry/*` (Schema, AP-2 + AP-11c), DB-Migrations (003-008).
-- **Estimated effort:** XL, ~13-20 Sessions (Pre-Phase B 1-2, Pre-Phase C <1, Phase 1 1-2, Phase 2 10-15, Phase 3 1-2). Triangle-Review-pflichtig per ARCH scope — Triangle-Läufe 1+2+3 abgeschlossen 2026-05-01, plus Operator-Plausibilitäts-Lauf 2026-05-01.
-- **Dependencies:**
-  - BL-046 fully merged (`v1.53.0`) ✅
-  - BL-047 closed ✅
-  - Pre-Phase A IST-Analysis v1.4 committed ✅ (post-v0.7-Sync)
-  - TA v1.2 + v1.3 Klarstellungen committed ✅
-  - Folgt: v1.0 Persist als `BL-051_Concept.md` → Branch (AP-0) → AP-1 starten
-- **Risk:** Medium. Repository-Surface-Disziplin als Eng-Schreib-Surface-Pattern ist neu — Tests in AP-1+AP-2 enforcen, dass S2 nicht in MK-Trust-Spalten schreiben kann (Cross-DB-Import-Guard zwischen `Gepetto/MK/**` und `Gepetto/EC/registry/**`). AP-11-Split auf 11a/b/c/d reduziert das Risiko des grossen Retire-Commits. Working-State-Tags `bl051-pre-AP-N` zwischen jedem AP als Rollback-Punkte.
-- **Strategic Sequence Position:** #2 in der post-BL-046 Strategic Sequence (siehe §2a). Sequence-Head 2026-05-01.
 
 ---
 

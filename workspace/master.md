@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.71.9
+**Version:** v1.72.0
 **Date:** 2026-05-08
 **Maintainer:** Mirko Kubin
 
@@ -386,19 +386,41 @@ Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **froz
 
 **Bekannte Datenlücke ERLEDIGT durch AP-10.5c P7-1 σ-Seeding 2026-05-06:** Profile-Dropdown war leer, weil Bestandsdaten in `runtime_instances` die UI-Bound-Spalten nicht gefüllt hatten (Migration 007 hatte sie als nullable hinzugefügt ohne Backfill). σ-Pivot 2026-05-06: pragmatisches SQL-Seeding statt ursprünglich geplantem ~500-LOC-Backfill-Apparat. Drei Python/sqlite3-Skripte gegen `Gepetto/EC/registry/data/registry.db`, idempotent via `WHERE col IS NULL`, non-destructive: (1) 6 UI-Bound-Spalten pauschal aus `runtime_specs.v0.json`-Defaults; (2) `kv_cache_dtype_allowed=["auto"]` plus `kv_cache_dtype_ui_value="auto"` für 6 TRT-Rows mit NULL-Allowed (sachgerecht: TRT akzeptiert nur `auto`); (3) `worker_context_limit = context_ui_max` für 11 Rows mit NULL-Cap. Vor Seeding: `GET /api/profiles` lieferte `[]`. Nach Seeding: 16 Profile (10 vLLM + 6 TRT, Ollama by-design ausgeschlossen), Smoke 2026-05-06 verifiziert. DB-Backup vor Run, Skripte nach Verifikation gelöscht (Snapshot in AP-10.5c-Handoff dokumentiert). Tech-Debt für BL-050 Profile Generator: profilspezifische Werte statt Pauschal-Defaults, echte `kv_cache_dtype_allowed`-Listen aus Assessment Center, echte `worker_context_limit`-Werte aus `worker_governance.yaml`-Nachfolger. Operator korrigiert Einzelwerte heute über UI (`PUT /api/profiles/{id}`). Concept-Patch v0.8.11 dokumentiert σ-Pivot.
 
-**Strategic Sequence (post BL-046 v1, beschlossen 2026-04-29):**
+**Strategic Sequence (Re-Sequenced 2026-05-08, post BL-051 closure):**
+
+Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, strategische Architektur-Items danach. Operative Cohort liefert ~6 BL-Closures in geschätzt 6–8 Sessions ohne Triangle-Review und ohne Concept-Pass.
+
+*Phase A — Operative Cohort (Quick-Win, kleinste zuerst):*
+
+| # | BL | Effort | Charakter |
+|---|----|--------|-----------|
+| A1 | BL-059 | XS (~1h) | ConfirmationHub Reason-String generisch für Auto-Reject |
+| A2 | BL-061 | S | M² UI-DTO Layer (Refactor mit S1/S2-Vorbild) |
+| A3 | BL-05Y | S | DTO Discipline Hook (Pre-commit static check) — profitiert von BL-061 davor |
+| A4 | BL-05W | S | Legacy Profile-Binding Retire (Operator-Entscheidung vorab) |
+| A5 | BL-057 | S | S1 Ops Endpoint Realignment (Code-Verschiebung) |
+| A6 | BL-05Z | S/M | fc_parser Backfill (Operator-Entscheidung vorab) |
+| A7 | BL-053 | M | Documentation Refresh Sweep — erst nach A1–A6, damit nur einmal angefasst |
+| A8 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A9 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A10 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+
+*Phase B — Strategic Architecture Items (nach Phase A oder parallel zu A7–A10, je nach Kontext):*
 
 | # | Item | Form |
 |---|------|------|
-| 1 | BL-047 | DONE 2026-04-30 — Test-helper promoted to `Gepetto/EC/registry/test_support.py` |
-| 2 | BL-051 | Governance, Workspace and Runtime UI Rebuild (absorbed BL-048 + BL-049 + Phase 0 Retire on 2026-04-30) |
-| 3 | Catch-Up (TBD) | Organisch entstandene Themen aus 1–2, kein heute angelegtes Item |
-| 4 | **BL-055 → BL-054 → BL-056 (Database Resilience Sequence)** | Promoted 2026-05-01: Reconstructability → Resilience → Schema Generator. Aufgekommen aus BL-051-Erkenntnis: SQL-DBs als Single-Source-of-Truth + Schema-Änderungen pro WP einen Tag = Systemrisiko. |
-| 5 | BL-050 + BL-052 gekoppelt | Profile Generator gebaut + Phase 4.1.1 Reactivation als produktiver Erst-Use-Case |
+| B1 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless (Triangle-Pflicht) |
+| B2 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung (Triangle, Sicherheit) |
+| B3 | BL-062 | Identity & Trust Model (Triangle, Sicherheit, hängt teils an B2) |
+| B4 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence (Concept + Triangle pro Item) |
+| B5 | BL-036 | Multi-device setup (XL, eigener Concept-Pass + Triangle) |
+| B6 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
 
-Referenz: `BacklogMaster.md` v0.36.0 §2a Strategic Sequence.
+*Off-Strategic-Sequence (langfristige Vision, kein heute geplanter Trigger):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
-**Next:** **BL-055** — Registry Seed / Reconstructability (Database Resilience Sequence #1). Concept-Schreibungs-Pass kommt im nächsten WP-Setup. Catch-Up-Cohort (BL-053 Documentation Refresh Sweep + BL-05V/W/X/Y/Z + BL-057/058/059 + BL-061/062/063) als Sequence #3 in Reichweite, je nach Kontext-Reife.
+Referenz: `BacklogMaster.md` §2a Strategic Sequence.
+
+**Next:** **BL-059** — ConfirmationHub Reason-String generisch für Auto-Reject (Phase A, A1). Eine Stunde Implementation inkl. Tests, kein Concept, kein Triangle. Klein genug, um in einem Session-Anfang abgeschlossen zu werden. Danach A2 (BL-061 M² UI-DTO Layer) als nächster S-Brocken.
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. BL-051-AP-Backups (`bl051-pre-AP-N` Tags + Z_Archiv-File-Backups) bleiben gemäss R10 erhalten bis BL-053 Closure.
 
