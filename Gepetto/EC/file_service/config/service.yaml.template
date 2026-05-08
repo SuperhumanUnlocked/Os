@@ -29,6 +29,10 @@ service:
   description: Central filesystem governance layer for Gepetto OS
 
 workspace:
+  # Bootstrap-Anker für I/O-Komponenten (FileOperations, WriteExecutor,
+  # ConfirmationHub). Operative Workspace-Boundary ist per-Client —
+  # siehe governance.db.clients.workspace_root. BL-060 löst den
+  # Bootstrap-Anker via PathResolver ab.
   root: ""  # Set via GEPETTO_WORKSPACE_ROOT env var (preferred) or absolute path here
 
 http:

@@ -16,12 +16,13 @@ service:
   description: "Central filesystem governance layer for Gepetto OS"
 
 workspace:
-  # Current workspace root (absolute path)
-  # Can be changed via UI (/ops/workspace/set endpoint)
+  # Bootstrap-Anker für I/O-Komponenten (FileOperations, WriteExecutor,
+  # ConfirmationHub) beim Service-Start. Operative Workspace-Boundary ist
+  # per-Client (governance.db.clients.workspace_root) — dieser Wert ist
+  # nicht mehr per UI änderbar (Endpoint /ops/workspace/set retired in
+  # BL-051 AP-11d). BL-060 löst den Bootstrap-Anker via PathResolver ab.
   # IMPORTANT: Change this to your actual workspace path
   root: "D:\\Lab"  # ← Change to your workspace path
-  
-  # Note: Relative paths in zones.yaml are resolved against this root
 
 http:
   # HTTP interface for Spark LLMs (Phase 2.4 - ACCESS-4)

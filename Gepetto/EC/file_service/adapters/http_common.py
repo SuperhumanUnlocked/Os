@@ -277,7 +277,6 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
     Layer 3 applies to ALL /ops/* routes via this single helper:
       - /ops/clients/*   (EC/file_service)
       - /ops/pending/*   (M2/flow, includes approve/reject)
-      - /ops/workspace/* (M2/boundary)
       - /ops/sessions/*  (M2/identity)
     
     Failure modes (all 403):

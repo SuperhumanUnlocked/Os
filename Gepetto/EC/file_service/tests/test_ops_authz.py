@@ -41,9 +41,8 @@ Matrix:
     5.  unoccupied_slot caller          -> 403 (Layer-3 negative case)
     6.  /ops/pending GET   unauthorized -> 403 (M2/flow router covered)
     7.  Actor!=Actor still enforced (rename regression)
-    8.  /ops/workspace GET unauthorized -> 403 (M2/boundary router covered)
-    9.  /ops/sessions  GET unauthorized -> 403 (M2/identity router covered)
-    10. /ops/* across all 4 routers, authorized caller -> not 403
+    8.  /ops/sessions  GET unauthorized -> 403 (M2/identity router covered)
+    9.  /ops/* across all 3 routers, authorized caller -> not 403
 
 Fixture strategy: each test builds its own AccessService via the shared
 _make_app() helper. The helper accepts a list of SlotActivation objects
@@ -370,25 +369,7 @@ class TestActorNonIdentityRegression:
 
 
 # ============================================
-# Test 8: /ops/workspace GET unauthorized (M2/boundary router)
-# ============================================
-
-class TestOpsWorkspaceAuthz:
-    """M2/boundary router /ops/workspace/* inherits the central authz gate."""
-
-    def test_ops_workspace_unauthorized_returns_403(self, tmp_path):
-        """governance_authorized=False -> 403 for /ops/workspace/current."""
-        client = _make_app(tmp_path, [_OCCUPIED_LOCAL_UNAUTHORIZED])
-        resp = client.get(
-            "/ops/workspace/current",
-            headers={"X-Access-Client-Id": "internal_2"},
-        )
-        assert resp.status_code == 403, resp.text
-        assert resp.json()["reason"] == "not_governance_authorized"
-
-
-# ============================================
-# Test 9: /ops/sessions GET unauthorized (M2/identity router)
+# Test 8: /ops/sessions GET unauthorized (M2/identity router)
 # ============================================
 
 class TestOpsSessionsAuthz:
@@ -406,7 +387,7 @@ class TestOpsSessionsAuthz:
 
 
 # ============================================
-# Test 10: All 4 routers, authorized happy path
+# Test 9: All 3 routers, authorized happy path
 # ============================================
 
 class TestAllOpsRoutersAuthorized:
@@ -429,10 +410,6 @@ class TestAllOpsRoutersAuthorized:
         # /ops/pending (M2/flow) -> 2xx or non-403 4xx, never 403 from authz
         r2 = client.get("/ops/pending", headers=headers)
         assert r2.status_code != 403, f"/ops/pending blocked by authz: {r2.text}"
-
-        # /ops/workspace/current (M2/boundary) -> not 403 from authz
-        r3 = client.get("/ops/workspace/current", headers=headers)
-        assert r3.status_code != 403, f"/ops/workspace/current blocked by authz: {r3.text}"
 
         # /ops/sessions/list (M2/identity) -> not 403 from authz
         r4 = client.get("/ops/sessions/list", headers=headers)

@@ -385,27 +385,6 @@ class AccessService:
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
     
-    def _update_workspace_root_in_config(self, new_root: str) -> None:
-        """
-        Update workspace.root in active service.yaml.
-        
-        INVARIANTS:
-        - Only modifies service.yaml (NOT .example)
-        - Removes 'allowed_roots' if present
-        - Handles empty YAML files (safe_load → None)
-        """
-        config_path = os.path.join(self.config_dir, 'service.yaml')
-        
-        with open(config_path, 'r', encoding='utf-8') as f:
-            config = yaml.safe_load(f) or {}  # Handle None!
-        
-        config.setdefault('workspace', {})
-        config['workspace']['root'] = new_root
-        config['workspace'].pop('allowed_roots', None)  # Cleanup
-        
-        with open(config_path, 'w', encoding='utf-8') as f:
-            yaml.dump(config, f, default_flow_style=False, sort_keys=False)
-    
     def reload_config(self) -> None:
         """
         Reload config files and reinitialize workspace-root-dependent components.
@@ -461,122 +440,6 @@ class AccessService:
             old_root=str(old_root),
             new_root=str(self.workspace_root)
         )
-    
-    def apply_workspace_root_change(self, new_root: str) -> Dict[str, Any]:
-        """
-        Apply workspace root change and invalidate all sessions/requests.
-        
-        CRITICAL INVARIANT (WP-2.7):
-        1. Increment root_revision (DB first = master)
-        2. Delete ALL active sessions
-        3. Delete ALL pending session requests
-        4. Update workspace_root (in-memory)
-        5. Persist config (secondary)
-        6. Log audit trail
-        
-        Args:
-            new_root: New workspace root (must be absolute path)
-        
-        Returns:
-            dict with change summary
-        
-        Raises:
-            ValueError: If new_root invalid or not absolute
-            RuntimeError: If critical error during state update
-        """
-        # 1. Validate
-        new_root_path = Path(new_root)
-        if not new_root_path.is_absolute():
-            raise ValueError(f"Root must be absolute path: {new_root}")
-        
-        try:
-            new_root_path = new_root_path.resolve()
-        except Exception as e:
-            raise ValueError(f"Path resolution failed: {e}")
-        
-        if not new_root_path.exists():
-            raise ValueError(f"Root does not exist: {new_root}")
-        
-        if not new_root_path.is_dir():
-            raise ValueError(f"Root is not a directory: {new_root}")
-        
-        old_root = str(self.workspace_root)
-        new_root_resolved = str(new_root_path)
-        new_revision = None
-        sessions_deleted = 0
-        requests_deleted = 0
-        
-        try:
-            # DB operations first (DB is master state)
-            # 2. Increment revision
-            new_revision = self.session_store.increment_root_revision()
-            
-            # 3. Delete ALL sessions
-            sessions_deleted = self.session_store.delete_all_sessions()
-            
-            # 4. Delete ALL session requests
-            requests_deleted = self.session_request_store.delete_all_requests()
-            
-            # 5. Update workspace_root (in-memory)
-            self.workspace_root = new_root_path
-            
-            # 6. Persist config (secondary, best-effort)
-            try:
-                self._update_workspace_root_in_config(new_root_resolved)
-            except Exception as cfg_err:
-                import logging
-                logging.warning(f"Config persist failed (non-critical): {cfg_err}")
-            
-            # 7. Update ENV so reload_config() reads the new root (not the startup ENV override)
-            os.environ['GEPETTO_WORKSPACE_ROOT'] = new_root_resolved
-            
-            # 8. Reload config → reinitializes file_ops, write_executor, confirmation_hub
-            self.reload_config()
-            
-        except Exception as e:
-            # CRITICAL: DB state may be inconsistent with RAM
-            import logging
-            logging.critical(
-                f"CRITICAL ERROR during workspace_root_change: {e}\n"
-                f"  old_root: {old_root}\n"
-                f"  new_root: {new_root_resolved}\n"
-                f"  revision: {new_revision}\n"
-                f"  sessions_deleted: {sessions_deleted}\n"
-                f"  requests_deleted: {requests_deleted}\n"
-                f"  ACTION REQUIRED: Check DB state and restart service!"
-            )
-            raise RuntimeError(
-                f"Critical error during root change: {e}. "
-                f"Service restart required!"
-            ) from e
-        
-        # 9. Audit log for the root change itself (non-critical, best-effort)
-        #    (reload_config() already logs a separate 'config_reload' event)
-        try:
-            self.audit_logger.log_sync(
-                client_id="admin",
-                action="workspace_root_change",
-                path=new_root_resolved,
-                result="success",
-                event="workspace_root_changed",
-                old_root=old_root,
-                new_root=new_root_resolved,
-                root_revision=new_revision,
-                sessions_revoked=sessions_deleted,
-                requests_cleared=requests_deleted
-            )
-        except Exception as audit_err:
-            import logging
-            logging.warning(f"Audit log failed for root change: {audit_err}")
-        
-        return {
-            "status": "ok",
-            "old_root": old_root,
-            "new_root": new_root_resolved,
-            "root_revision": new_revision,
-            "sessions_revoked": sessions_deleted,
-            "requests_cleared": requests_deleted
-        }
     
     def apply_workspace_root_change_for_client(
         self,
@@ -858,90 +721,18 @@ class AccessService:
             affected_pending_request_ids=affected_pending_request_ids,
         )
     
-    def _is_within_workspace(self, requested_path: str) -> Tuple[bool, Optional[Path], str]:
-        """
-        Check if requested path is within workspace root.
-        
-        CRITICAL SECURITY:
-        - Handles path traversal attacks (../../)
-        - Handles symlinks (resolve both paths)
-        - Handles Windows drive letters (C: vs D:)
-        - Handles UNC paths (\\\\server\\share - may have empty drive)
-        
-        Args:
-            requested_path: Path from client (relative or absolute)
-            
-        Returns:
-            (is_valid, resolved_path, error_msg)
-            
-        Examples:
-            >>> _is_within_workspace("workspace/Status.md")
-            (True, Path("D:/ai/workspace/Status.md"), "")
-            
-            >>> _is_within_workspace("../../Windows/System32")
-            (False, Path("C:/Windows/System32"), "path outside workspace root")
-            
-            >>> _is_within_workspace("C:\\\\other")  # Different drive
-            (False, Path("C:/other"), "path on different drive: C: != D:")
-        """
-        try:
-            # 1. Convert to absolute
-            req_path = Path(requested_path)
-            
-            if not req_path.is_absolute():
-                # Relative path: join with workspace root
-                abs_path = (self.workspace_root / req_path).resolve()
-            else:
-                # Absolute path: resolve directly
-                abs_path = req_path.resolve()
-            
-            # 2. Resolve workspace root (handles symlinks in root path)
-            workspace_resolved = self.workspace_root.resolve()
-            
-            # 3. WINDOWS: Check drive letters match
-            # UNC paths may have empty drive - handle gracefully
-            if hasattr(abs_path, 'drive') and hasattr(workspace_resolved, 'drive'):
-                abs_drive = abs_path.drive.lower() if abs_path.drive else ""
-                ws_drive = workspace_resolved.drive.lower() if workspace_resolved.drive else ""
-                
-                # One has drive, other doesn't - DENY
-                if bool(abs_drive) != bool(ws_drive):
-                    return (
-                        False,
-                        abs_path,
-                        f"path drive mismatch: '{abs_drive}' vs '{ws_drive}'"
-                    )
-                
-                # Both have drives but different - DENY
-                if abs_drive and ws_drive and abs_drive != ws_drive:
-                    return (
-                        False,
-                        abs_path,
-                        f"path on different drive: {abs_drive} != {ws_drive}"
-                    )
-            
-            # 4. Boundary check
-            try:
-                abs_path.relative_to(workspace_resolved)
-                return (True, abs_path, "")
-            except ValueError:
-                return (False, abs_path, "path outside workspace root")
-                
-        except Exception as e:
-            return (False, None, f"path resolution failed: {e}")
-    
     def _is_within_client_root(
         self,
         client_root: str,
         requested_path: str,
     ) -> Tuple[bool, Optional[Path], str, str]:
         """
-        Per-client variant of _is_within_workspace (BL-051 AP-6).
+        Per-client workspace-root boundary check (BL-051 AP-6).
         
         Resolves both the client's workspace_root and the requested
-        path, then checks containment with the same Windows-aware drive
-        and UNC handling as the global helper. Used by check_access
-        Step 0b for per-client boundary enforcement.
+        path, then checks containment with Windows-aware drive
+        and UNC handling. Used by check_access Step 0b for per-client
+        boundary enforcement.
         
         The global self.workspace_root is intentionally NOT consulted
         (no defense-in-depth ceiling — per BL-051 §2.7 S3 the per-client
@@ -1165,8 +956,7 @@ class AccessService:
         client_type = client.client_type
         
         # 0b) PER-CLIENT WORKSPACE BOUNDARY CHECK (BL-051 AP-6).
-        #     Replaces the legacy global _is_within_workspace check. The
-        #     per-client root is THE boundary — no defence-in-depth via
+        #     The per-client root is THE boundary — no defence-in-depth via
         #     self.workspace_root (BL-051 §2.7 S3 explicit decision).
         is_valid, resolved_path, error_msg, requested_path_kind = self._is_within_client_root(
             client.workspace_root, path
@@ -1460,10 +1250,6 @@ class AccessService:
             max_bytes=client.max_bytes if client.max_bytes is not None else 0,
             allow_full_file=client.allow_full_file,
         )
-    
-    def get_workspace_root(self) -> str:
-        """Get current workspace root"""
-        return str(self.workspace_root)
     
     def get_active_sessions(self) -> list:
         """Get list of active sessions"""
