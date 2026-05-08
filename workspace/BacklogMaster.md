@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.44.0  
+**Version:** v0.45.0  
 **Date:** 2026-05-08  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.45.0 changes (2026-05-08):** **BL-061 (M² UI-DTO Layer) closed 2026-05-08** — ersatzlos entfernt gemäss §0 Document Rules ("Done items are removed, not archived"). Implementation: Pydantic-Modul `Gepetto/M2/dtos/ui/profiles.py` mit `UnifiedProfileDTO` (12 Felder für `/api/profiles`) und `WorkerModelDTO` (6 Felder für `/api/worker/models`); 3 Endpoints umgestellt; Pytest 1604 → 1617 (+13 Tests, alle grün); Live-Smoke 2026-05-08 verifiziert: beide Endpoints liefern korrektes Schema, OpenAPI-Schema unter `/m2/docs` typisiert. Phase A re-nummeriert: BL-05Y wird neuer A1-Sequence-Head. BL-064 Dependencies-Vermerk auf BL-061 closed aktualisiert.
 
 **v0.44.0 changes (2026-05-08):** BL-061 Pre-Build IST-Lese 2026-05-08 ergab Scope-Schnitt. Original-Scope (3 DTOs: Profiles + WorkerModels + Execute) reduziert auf 2 DTOs (Profiles + WorkerModels) — `ExecuteResponseDTO` ausgegliedert in **neue BL-064 (M² /execute Response Contract)**, weil `/execute`-Output Multi-Shape ist (3 Erfolgs-Varianten via `forward_to_s5`/`normalize_s2_response`, 4 Error-Codes mit Schema-Drift) und Cross-Service-Verträge zu S2/S5 berührt, die nicht mit-entschieden wurden. BL-064 ist `ARCH`-Type, Triangle-pflichtig, IDEA-Maturity. Strategic-Sequence-Einordnung deferred bis BL-061-Closure (Operator-Entscheidung 2026-05-08).
 
@@ -186,15 +188,14 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-061 | S | M² UI-DTO Layer (Refactor mit S1/S2-Vorbild) |
-| A2 | BL-05Y | S | DTO Discipline Hook (Pre-commit static check) |
-| A3 | BL-05W | S | Legacy Profile-Binding Retire |
-| A4 | BL-057 | S | S1 Ops Endpoint Realignment |
-| A5 | BL-05Z | S/M | fc_parser Backfill |
-| A6 | BL-053 | M | Documentation Refresh Sweep — nach A1–A5 |
-| A7 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A8 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A9 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-05Y | S | DTO Discipline Hook (Pre-commit static check) |
+| A2 | BL-05W | S | Legacy Profile-Binding Retire |
+| A3 | BL-057 | S | S1 Ops Endpoint Realignment |
+| A4 | BL-05Z | S/M | fc_parser Backfill |
+| A5 | BL-053 | M | Documentation Refresh Sweep — nach A1–A4 |
+| A6 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A7 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A8 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Phase B — Strategic Architecture Items (after Phase A or parallel from A7+):*
 
@@ -209,7 +210,7 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 *Off-Strategic-Sequence (langfristige Vision, kein heute geplanter Trigger):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
-Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-061).**
+Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-05Y).**
 
 **Open sequence question:** **BL-036 (Multi-device setup)** wurde 2026-05-06 von vager Vision zur konkreten Backend-Konsolidierungs-BL aufgewertet. Triangle-Review-Pflicht vor Concept-Schreibung. Position B5 ist eine Setzung; je nach Wert-Druck könnte BL-036 nach vorne gezogen werden (z.B. wenn ProArt produktiv werden soll).
 
@@ -730,27 +731,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 
 ---
 
-### BL-061 — M² UI-DTO Layer
-
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-05-08
-
-- **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befund S-1 in `workspace/Governance_Process.md` v2.0). M² ist der einzige UI-facing Service, der **keinen** Pydantic-DTO-Layer hat. Endpoints `GET /m2/api/profiles` und `GET /m2/api/worker/models` liefern hand-built `list[dict]`, definiert in `_build_profiles_from_registry()` / `_build_ollama_profiles()` / `worker_models_endpoint()` in `Gepetto/M2/service.py`. Code-Kommentar dort: "DTO fields kept stable for UI compatibility". Stabilität durch Disziplin, kein Typsystem-Schutz.
-- **Motivation:** S1 hat seit BL-051 AP-3 ein DTO-Paket (`Gepetto/EC/file_service/dtos/ui/`), S2 hat seit AP-4 eines (`Gepetto/EC/router/dtos/ui/`). M² fehlt diese Symmetrie. Bei Spalten-Renames in `runtime_instances` oder Hinzufügen weiterer `_ui_value`-Spalten droht stille Drift, die Pytest nicht fängt — die UI bräche zur Laufzeit ohne Warnung.
-- **Goal:** Pydantic-Modul `Gepetto/M2/dtos/ui/profiles.py` mit `UnifiedProfileDTO` (12 Felder, für `/api/profiles`) und `WorkerModelDTO` (6 Felder, für `/api/worker/models`). Beide DTOs in einer Datei, weil Profile-Domäne. M²-Endpoints liefern die DTOs direkt. UI-Konsumenten profitieren von OpenAPI-Schema-Generierung.
-- **Scope-Schnitt 2026-05-08:** `ExecuteResponseDTO` (ursprünglich Teil von BL-061) ausgegliedert in **BL-064**. Begründung im IST-Lese: `/execute` hat Multi-Shape-Response (3 Erfolgs-Varianten via `forward_to_s5` und `normalize_s2_response`, 4 Error-Codes mit Schema-Drift), Cross-Service-Verträge zu S2 und S5 nicht mit-entschieden. Gehört nicht zu mechanischem S-Refactor.
-- **Risk Axis:** K (Konsistenz/Encapsulation), M (sich ändernde LLM-Modelle: bei jedem neuen Profil-Feld kommt es auf die UI-Sichtbarkeit an).
-- **Affected Files:**
-  - NEW: `Gepetto/M2/dtos/__init__.py`, `Gepetto/M2/dtos/ui/__init__.py`, `Gepetto/M2/dtos/ui/profiles.py`
-  - EDIT: `Gepetto/M2/service.py` (`_build_profiles_from_registry`, `_build_ollama_profiles`, `/api/profiles`-Handler, `worker_models_endpoint`)
-  - NEW: `Gepetto/M2/tests/test_dtos_ui_profiles.py`
-- **Estimated effort:** S. Klein, gezielt. Kein Triangle-Review-Pflicht (mechanisches Refactor mit klarem Pattern aus S1/S2 als Vorbild). Operator-Entscheidung reicht.
-- **Why this is its own BL:** BL-051 hat M² bewusst ausgelassen, weil der Scope-Fokus auf S1/S2/UI lag. Nachzuholen, ohne in einen anderen BL gequetscht zu werden.
-- **Not in scope:** `ExecuteResponseDTO` (siehe BL-064). Erweiterung der Felder auf `RuntimeProfileDTO`-Vollständigkeit (das wäre eine andere Architektur-Frage). M² bleibt mit aggregierter Sicht (DB + Live-Ollama), nicht S2-Pendant.
-- **Dependencies:** **BL-051 fully merged.** Optional vor oder nach BL-05Y (DTO Discipline Hook); wenn vor, profitiert BL-05Y davon, beide DTO-Pakete prüfen zu können.
-- **Strategic Sequence Position:** Phase A, A1 (Sequence-Head 2026-05-08).
-
----
-
 ### BL-064 — M² /execute Response Contract
 
 **Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
@@ -772,7 +752,7 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Änderungen am Routing-Algorithmus (`decide_route`).
   - Streaming-Responses (BL-041).
 - **Dependencies:** **BL-051 fully merged**, **BL-061 closed** (DTO-Pattern in M² etabliert, dient als Grundlage). Synergie mit **BL-063** (Correlation ID Discipline) — wenn BL-063 vor BL-064 läuft, kann der DTO `correlation_id` als Pflichtfeld führen.
-- **Strategic Sequence Position:** Sequence-Position deferred bis BL-061-Closure (Operator-Entscheidung 2026-05-08, „flexibel arbeiten und später restrukturieren“).
+- **Strategic Sequence Position:** Phase B (deferred bis BL-061-Closure war Bedingung; BL-061 closed 2026-05-08). Operator-Re-Sequencing folgt später („flexibel arbeiten“).
 
 ---
 
