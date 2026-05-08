@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.42.0  
+**Version:** v0.43.0  
 **Date:** 2026-05-08  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.43.0 changes (2026-05-08):** Backlog-Hygiene-Pass post-BL-051-closure. **BL-048 (WITHDRAWN 2026-04-30)**, **BL-049 (MERGED INTO BL-051 AP-5)** und **BL-059 (RESOLVED — verifiziert 2026-05-08)** ersatzlos entfernt gemäss §0 Document Rules ("Done items are removed, not archived"). BL-059-Verifikation: Code-Lese in `access_service.py:131` zeigt `WORKSPACE_ROOT_CHANGE_REJECT_REASON = "rejected_workspace_change"` als spezifische Konstante (gesetzt während BL-051 AP-6 `df35c4f` per Concept v0.8.4 §2.5 / Gemini-Pass-1 #4); Test-Pin in `test_workspace_root_per_client.py:506` aktiv. Original-Befund F10 ("Reason ist generisch `Request rejected`, nicht von Operator-Reject unterscheidbar") ist damit aufgelöst — Operator-Reject liefert `"manually_rejected"`, Auto-Reject-on-Root-Change liefert `"rejected_workspace_change"`, Diskriminierbarkeit gegeben. Cluster-A-Restspur ("empty after BL-047 closure 2026-04-30") und Cluster-C-Notiz zu BL-048/049 ebenfalls entfernt. **BL-058-Drift behoben:** war seit v0.40.0 mit Detail-Card aber nicht in der Cluster-I-Tabelle in §2 — jetzt ergänzt. **Strategic Sequence Phase A re-nummeriert:** A1=BL-061 (war A2), A2=BL-05Y (war A3) etc.; A10 entfällt. Sequence-Head wechselt von BL-059 auf BL-061 (M² UI-DTO Layer).
 
 **v0.42.0 changes (2026-05-08):** Neu **BL-060 (PathResolver — I/O-Komponenten Workspace-stateless)** in Cluster I, aufgekommen bei BL-051 AP-11d Pre-Build Code-Survey 2026-05-08. AP-11d retired die operative Workspace-Achse (Endpoint-Router, tote Methoden in `access_service.py`), aber `self.workspace_root` als Bootstrap-Anker für I/O-Komponenten (`FileOperations`, `WriteExecutor`, `ConfirmationHub`) bleibt erhalten. BL-060 löst diese Architektur-Schuld via zentralem `PathResolver`, der `(client_id, requested_path) → AbsolutePath` macht; I/O-Komponenten werden dann Workspace-stateless. Triangle-Review-Pflicht. Sequence-Position #3 (Catch-Up post-BL-051), primärer Folge-AP nach BL-051-Closure.
 
@@ -98,7 +100,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### Cluster A — Refactoring Sprint (small, fast, low-risk)
 
-*(empty after BL-047 closure 2026-04-30)*
+*(empty)*
 
 ### Cluster B — UI/UX Polish
 
@@ -111,8 +113,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-037 | Security audit for Gepetto OS | CROSS | — | SPIKE | CROSS | M | IDEA | 2026-03-24 |
-
-*(BL-048 WITHDRAWN 2026-04-30, BL-049 MERGED INTO BL-051 AP-5 on 2026-04-30 — see Detail Cards below)*
 
 ### Cluster D — Spark Housekeeping
 
@@ -170,6 +170,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-05Y | DTO Discipline Hook (Pre-commit static check) | INFRA | — | OPS | CROSS | S | IDEA | 2026-05-01 |
 | BL-05Z | fc_parser Backfill + Consumer Path | EC | — | FEAT | CROSS | M | IDEA | 2026-05-01 |
 | BL-057 | S1 Ops Endpoint Ownership Realignment | EC | S1 | REF | LOCAL | S | IDEA | 2026-05-03 |
+| BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
 
 ---
@@ -182,16 +183,15 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-059 | XS (~1h) | ConfirmationHub Reason-String generisch für Auto-Reject |
-| A2 | BL-061 | S | M² UI-DTO Layer (Refactor mit S1/S2-Vorbild) |
-| A3 | BL-05Y | S | DTO Discipline Hook (Pre-commit static check) |
-| A4 | BL-05W | S | Legacy Profile-Binding Retire |
-| A5 | BL-057 | S | S1 Ops Endpoint Realignment |
-| A6 | BL-05Z | S/M | fc_parser Backfill |
-| A7 | BL-053 | M | Documentation Refresh Sweep — nach A1–A6 |
-| A8 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A9 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A10 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-061 | S | M² UI-DTO Layer (Refactor mit S1/S2-Vorbild) |
+| A2 | BL-05Y | S | DTO Discipline Hook (Pre-commit static check) |
+| A3 | BL-05W | S | Legacy Profile-Binding Retire |
+| A4 | BL-057 | S | S1 Ops Endpoint Realignment |
+| A5 | BL-05Z | S/M | fc_parser Backfill |
+| A6 | BL-053 | M | Documentation Refresh Sweep — nach A1–A5 |
+| A7 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A8 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A9 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Phase B — Strategic Architecture Items (after Phase A or parallel from A7+):*
 
@@ -206,7 +206,7 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 *Off-Strategic-Sequence (langfristige Vision, kein heute geplanter Trigger):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
-Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-059).**
+Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-061).**
 
 **Open sequence question:** **BL-036 (Multi-device setup)** wurde 2026-05-06 von vager Vision zur konkreten Backend-Konsolidierungs-BL aufgewertet. Triangle-Review-Pflicht vor Concept-Schreibung. Position B5 ist eine Setzung; je nach Wert-Druck könnte BL-036 nach vorne gezogen werden (z.B. wenn ProArt produktiv werden soll).
 
@@ -408,34 +408,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 - **Motivation:** Current request/response requires full response before display. Streaming improves UX for reasoning-heavy models.
 - **Scope reduction (2026-04-20):** The original scope covered three topics — streaming, direct UI-to-EC connect, and service discovery. The latter two are now **absorbed by BL-046** (Public-Safe-Discovery via direct EC endpoints with curated DTOs). BL-041 retains only the streaming aspect, which is a transport-layer question independent of BL-046's data architecture work.
 - **Dependencies:** Related to BL-036.
-
----
-
-### BL-048 — WITHDRAWN 2026-04-30
-
-**Type:** ~~`REF`~~ | **Maturity:** `WITHDRAWN` | **Last verified:** 2026-04-30
-
-**Original Title:** Normalize AccessService confirmation flow after MK governance migration
-
-**Withdrawal Reason:** During Operator-Process-Review-Session 2026-04-30, the architectural simplification of retiring the path-sensitivity axis (PolicyEngine + zones.yaml + clients.policy_role) was decided. With this simplification, the discrepancies D1/D2/D3 that BL-048 was scoped to fix dissolve at their source: there is no longer a Zone-vs-Client conflict to consume, because there is no longer a Zone-Policy axis. PolicyEngine is retired entirely (BL-051 Sub 3.5).
-
-**What replaces BL-048:** The retire of PolicyEngine + zones.yaml + policy_role is part of BL-051 Phase 3 Sub 3.5. AccessService.check_access loses Schritt 3 (PolicyEngine.evaluate call). Schritt 4 (Write-Gate) and Schritt 5 (Read-Allow) consume only client.read_auto_approve / client.write_auto_approve. The original D1/D2/D3 scenarios cannot occur in the post-retire model.
-
-**Documentation trail:** This withdrawal is recorded here; the analysis that led to it is in `workspace/BL-051_Pre_Concept_Analysis.md` (§3 Achse A) and `workspace/BL-051_Governance_Workspace_and_Run_Developmentconcept.md` v0.1.1 (§1.1 Genesis). The decision is final.
-
----
-
-### BL-049 — MERGED INTO BL-051 AP-5 (2026-04-30, formalized 2026-05-01)
-
-**Type:** ~~`REF`~~ | **Maturity:** `MERGED` | **Last verified:** 2026-05-01
-
-**Original Title:** Normalize /ops/* authorization to MK governance (remove legacy YAML authz)
-
-**Merge Reason:** Operator-Phasen-Schnitt 2026-04-30 entschied, BL-051 als zusammenhängenden Workflow zu fahren statt operationale Trennungen aufrechtzuerhalten, die Doppelarbeit erzeugen würden. BL-049's Affected Files (`http_common.py`, `http_endpoints_ops_pending.py`, `http_endpoints_ops_workspace.py`, `http_endpoints_ops_sessions.py`, `service.yaml.example/template`, ops-authz Tests) überlappen exakt mit den Files, die BL-051 AP-6/AP-7 (Backend-Workflows + Endpoints) erweitert. Zwei separate WPs am gleichen File-Set hätten den Code zweimal angefasst.
-
-**What replaces BL-049:** BL-051 Phase 2 AP-5 (Authz-Cleanup, BL-049-Inhalt). Inhaltlich identisch zu der hier ursprünglich geplanten Arbeit: `MKStore.governance_authorized` als Single-Source-of-Truth, `approve_client_ids` + `visible_client_ids` + `check_ops_visibility` Helper retired, `check_actor_non_identity` (Actor≠Actor Invariant) bleibt unberührt.
-
-**Documentation trail:** Merge formalized 2026-05-01 als Triangle-Blocker-4-Auflösung (ChatGPT review). Substantive content of original BL-049 plan is preserved in BL-051 Concept v0.7 §4 AP-5. Original BL-049 Detail Card content (Affected Files List, Design Decisions, Verification) is implicit in BL-051 AP-5 specification.
 
 ---
 
@@ -726,30 +698,7 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Audit-Log-Format-Änderungen in S1.
   - Multi-Process-Isolation-Diskussion auf OS-Ebene (Container, User-IDs etc.).
 - **Dependencies:** **BL-051 fully merged** (Pflicht, weil AccessDecision-Vertrag aus AP-10.5b stabil sein muss als Grundlage). Beste Position: nach AP-11 (Cleanup), weil dort alter Code retired wird und neue Strukturierung präziser ansetzen kann.
-- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), zusammen mit BL-05V/W/X/Y/Z/BL-057/BL-059. Aktiviert auf BL-051 closure. **Hohe Priorität innerhalb der Catch-Up-Cohort** wegen Sicherheits-Charakter.
-
----
-
-### BL-059 — ConfirmationHub Reason-String generisch für Auto-Reject-on-Root-Change
-
-**Type:** `BUG` | **Maturity:** `IDEA` | **Last verified:** 2026-05-05
-
-- **Trigger:** Smoke-Finding F10 aus BL-051 AP-10.5b Live-Smoke (2026-05-05, low priority eingestuft). Bei Workspace-Root-Änderung gegen einen pending Write-Request reicht der ConfirmationHub einen Auto-Reject-Reason an den MCP-Adapter, dessen String-Form spezifisch für eine bestimmte Aufruf-Variante formuliert ist und bei der allgemeinen Root-Change-Variante semantisch leicht schief sitzt. Verhalten ist korrekt (Auto-Reject erfolgt), nur die Reason-String-Formulierung ist asymmetrisch zwischen den Aufruf-Pfaden.
-- **Question:** Soll der Reason-String generischer formuliert werden oder pro-Pfad spezifischer?
-- **Two outcomes possible:**
-  - **(a) Generisch:** Ein Reason-String, der für alle Root-Change-Auto-Rejects passt. Reduziert kognitive Last beim Lesen, kostet wenig Spezifität.
-  - **(b) Pro-Pfad:** Mehrere Reason-Codes, jeweils passend zum Aufruf-Pfad. Höhere Spezifität, mehr String-Konstanten zu pflegen.
-- **Operator preference (preliminary):** lean toward (a). Ein einziger generischer Code ist diagnostisch ausreichend, weil das Detail aus den AccessDecision-Diagnostic-Feldern (resolved_path, client_id) ohnehin im Trace landet.
-- **Affected Files (preliminary, falls Aktivierung):**
-  - EDIT: `Gepetto/M2/flow/confirmation_hub.py` (oder ähnliche Verortung) — Reason-String-Konstanten und Setze-Stellen.
-  - EDIT: Tests die auf den exakten Reason-String matchen (falls vorhanden).
-- **Estimated effort:** XS. Eine Stunde Arbeit inkl. Tests, kein Triangle-Review nötig.
-- **Why this is its own BL:** Klein genug, um in einem Kontext-Wechsel verloren zu gehen, wenn nicht als Item geführt. Nicht in BL-053 absorbieren, weil BL-053 Doku-Sweep ist, nicht Code-Bug-Fixing.
-- **Not in scope:**
-  - Änderungen am Auto-Reject-Verhalten selbst.
-  - Reason-Code-Schema-Vereinheitlichung über den ConfirmationHub hinaus (größere Refactor-Frage).
-- **Dependencies:** **BL-051 fully merged** (weil AP-10.5b den Mode/Outcome-Vertrag stabilisiert hat, gegen den die Reason-Strings gerendert werden).
-- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), niedrige Priorität innerhalb der Cohort. Aktiviert auf BL-051 closure.
+- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), zusammen mit BL-05V/W/X/Y/Z/BL-057. Aktiviert auf BL-051 closure. **Hohe Priorität innerhalb der Catch-Up-Cohort** wegen Sicherheits-Charakter.
 
 ---
 

@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.72.0
+**Version:** v1.72.1
 **Date:** 2026-05-08
 **Maintainer:** Mirko Kubin
 
@@ -394,16 +394,15 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-059 | XS (~1h) | ConfirmationHub Reason-String generisch für Auto-Reject |
-| A2 | BL-061 | S | M² UI-DTO Layer (Refactor mit S1/S2-Vorbild) |
-| A3 | BL-05Y | S | DTO Discipline Hook (Pre-commit static check) — profitiert von BL-061 davor |
-| A4 | BL-05W | S | Legacy Profile-Binding Retire (Operator-Entscheidung vorab) |
-| A5 | BL-057 | S | S1 Ops Endpoint Realignment (Code-Verschiebung) |
-| A6 | BL-05Z | S/M | fc_parser Backfill (Operator-Entscheidung vorab) |
-| A7 | BL-053 | M | Documentation Refresh Sweep — erst nach A1–A6, damit nur einmal angefasst |
-| A8 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A9 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A10 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-061 | S | M² UI-DTO Layer (Refactor mit S1/S2-Vorbild) |
+| A2 | BL-05Y | S | DTO Discipline Hook (Pre-commit static check) — profitiert von BL-061 davor |
+| A3 | BL-05W | S | Legacy Profile-Binding Retire (Operator-Entscheidung vorab) |
+| A4 | BL-057 | S | S1 Ops Endpoint Realignment (Code-Verschiebung) |
+| A5 | BL-05Z | S/M | fc_parser Backfill (Operator-Entscheidung vorab) |
+| A6 | BL-053 | M | Documentation Refresh Sweep — erst nach A1–A5, damit nur einmal angefasst |
+| A7 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A8 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A9 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Phase B — Strategic Architecture Items (nach Phase A oder parallel zu A7–A10, je nach Kontext):*
 
@@ -420,7 +419,9 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Next:** **BL-059** — ConfirmationHub Reason-String generisch für Auto-Reject (Phase A, A1). Eine Stunde Implementation inkl. Tests, kein Concept, kein Triangle. Klein genug, um in einem Session-Anfang abgeschlossen zu werden. Danach A2 (BL-061 M² UI-DTO Layer) als nächster S-Brocken.
+**Next:** **BL-061** — M² UI-DTO Layer (Phase A, A1). S-Brocken: Pydantic-DTO-Paket für M² nach Vorbild S1/S2 (`UnifiedProfileDTO`, `WorkerModelDTO`, `ExecuteResponseDTO`); kein Triangle-Review, kein Concept-Pass. Adressiert Schwachstelle S-1 aus `Governance_Process.md` v2.0. Danach A2 (BL-05Y DTO Discipline Hook) profitiert davon, alle drei DTO-Pakete prüfen zu können.
+
+*BL-059 (war A1) wurde 2026-05-08 als bereits während BL-051 AP-6 implementiert verifiziert (`WORKSPACE_ROOT_CHANGE_REJECT_REASON = "rejected_workspace_change"`, gesetzt per Concept v0.8.4 §2.5) und ersatzlos aus dem Backlog entfernt. BL-048 (WITHDRAWN 2026-04-30) und BL-049 (MERGED INTO BL-051 AP-5) ebenfalls entfernt.*
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. BL-051-AP-Backups (`bl051-pre-AP-N` Tags + Z_Archiv-File-Backups) bleiben gemäss R10 erhalten bis BL-053 Closure.
 
