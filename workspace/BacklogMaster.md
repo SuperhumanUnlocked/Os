@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.43.0  
+**Version:** v0.44.0  
 **Date:** 2026-05-08  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.44.0 changes (2026-05-08):** BL-061 Pre-Build IST-Lese 2026-05-08 ergab Scope-Schnitt. Original-Scope (3 DTOs: Profiles + WorkerModels + Execute) reduziert auf 2 DTOs (Profiles + WorkerModels) — `ExecuteResponseDTO` ausgegliedert in **neue BL-064 (M² /execute Response Contract)**, weil `/execute`-Output Multi-Shape ist (3 Erfolgs-Varianten via `forward_to_s5`/`normalize_s2_response`, 4 Error-Codes mit Schema-Drift) und Cross-Service-Verträge zu S2/S5 berührt, die nicht mit-entschieden wurden. BL-064 ist `ARCH`-Type, Triangle-pflichtig, IDEA-Maturity. Strategic-Sequence-Einordnung deferred bis BL-061-Closure (Operator-Entscheidung 2026-05-08).
 
 **v0.43.0 changes (2026-05-08):** Backlog-Hygiene-Pass post-BL-051-closure. **BL-048 (WITHDRAWN 2026-04-30)**, **BL-049 (MERGED INTO BL-051 AP-5)** und **BL-059 (RESOLVED — verifiziert 2026-05-08)** ersatzlos entfernt gemäss §0 Document Rules ("Done items are removed, not archived"). BL-059-Verifikation: Code-Lese in `access_service.py:131` zeigt `WORKSPACE_ROOT_CHANGE_REJECT_REASON = "rejected_workspace_change"` als spezifische Konstante (gesetzt während BL-051 AP-6 `df35c4f` per Concept v0.8.4 §2.5 / Gemini-Pass-1 #4); Test-Pin in `test_workspace_root_per_client.py:506` aktiv. Original-Befund F10 ("Reason ist generisch `Request rejected`, nicht von Operator-Reject unterscheidbar") ist damit aufgelöst — Operator-Reject liefert `"manually_rejected"`, Auto-Reject-on-Root-Change liefert `"rejected_workspace_change"`, Diskriminierbarkeit gegeben. Cluster-A-Restspur ("empty after BL-047 closure 2026-04-30") und Cluster-C-Notiz zu BL-048/049 ebenfalls entfernt. **BL-058-Drift behoben:** war seit v0.40.0 mit Detail-Card aber nicht in der Cluster-I-Tabelle in §2 — jetzt ergänzt. **Strategic Sequence Phase A re-nummeriert:** A1=BL-061 (war A2), A2=BL-05Y (war A3) etc.; A10 entfällt. Sequence-Head wechselt von BL-059 auf BL-061 (M² UI-DTO Layer).
 
@@ -172,6 +174,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-057 | S1 Ops Endpoint Ownership Realignment | EC | S1 | REF | LOCAL | S | IDEA | 2026-05-03 |
 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
+| BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
 
 ---
 
@@ -729,21 +732,47 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 
 ### BL-061 — M² UI-DTO Layer
 
+**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-05-08
+
+- **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befund S-1 in `workspace/Governance_Process.md` v2.0). M² ist der einzige UI-facing Service, der **keinen** Pydantic-DTO-Layer hat. Endpoints `GET /m2/api/profiles` und `GET /m2/api/worker/models` liefern hand-built `list[dict]`, definiert in `_build_profiles_from_registry()` / `_build_ollama_profiles()` / `worker_models_endpoint()` in `Gepetto/M2/service.py`. Code-Kommentar dort: "DTO fields kept stable for UI compatibility". Stabilität durch Disziplin, kein Typsystem-Schutz.
+- **Motivation:** S1 hat seit BL-051 AP-3 ein DTO-Paket (`Gepetto/EC/file_service/dtos/ui/`), S2 hat seit AP-4 eines (`Gepetto/EC/router/dtos/ui/`). M² fehlt diese Symmetrie. Bei Spalten-Renames in `runtime_instances` oder Hinzufügen weiterer `_ui_value`-Spalten droht stille Drift, die Pytest nicht fängt — die UI bräche zur Laufzeit ohne Warnung.
+- **Goal:** Pydantic-Modul `Gepetto/M2/dtos/ui/profiles.py` mit `UnifiedProfileDTO` (12 Felder, für `/api/profiles`) und `WorkerModelDTO` (6 Felder, für `/api/worker/models`). Beide DTOs in einer Datei, weil Profile-Domäne. M²-Endpoints liefern die DTOs direkt. UI-Konsumenten profitieren von OpenAPI-Schema-Generierung.
+- **Scope-Schnitt 2026-05-08:** `ExecuteResponseDTO` (ursprünglich Teil von BL-061) ausgegliedert in **BL-064**. Begründung im IST-Lese: `/execute` hat Multi-Shape-Response (3 Erfolgs-Varianten via `forward_to_s5` und `normalize_s2_response`, 4 Error-Codes mit Schema-Drift), Cross-Service-Verträge zu S2 und S5 nicht mit-entschieden. Gehört nicht zu mechanischem S-Refactor.
+- **Risk Axis:** K (Konsistenz/Encapsulation), M (sich ändernde LLM-Modelle: bei jedem neuen Profil-Feld kommt es auf die UI-Sichtbarkeit an).
+- **Affected Files:**
+  - NEW: `Gepetto/M2/dtos/__init__.py`, `Gepetto/M2/dtos/ui/__init__.py`, `Gepetto/M2/dtos/ui/profiles.py`
+  - EDIT: `Gepetto/M2/service.py` (`_build_profiles_from_registry`, `_build_ollama_profiles`, `/api/profiles`-Handler, `worker_models_endpoint`)
+  - NEW: `Gepetto/M2/tests/test_dtos_ui_profiles.py`
+- **Estimated effort:** S. Klein, gezielt. Kein Triangle-Review-Pflicht (mechanisches Refactor mit klarem Pattern aus S1/S2 als Vorbild). Operator-Entscheidung reicht.
+- **Why this is its own BL:** BL-051 hat M² bewusst ausgelassen, weil der Scope-Fokus auf S1/S2/UI lag. Nachzuholen, ohne in einen anderen BL gequetscht zu werden.
+- **Not in scope:** `ExecuteResponseDTO` (siehe BL-064). Erweiterung der Felder auf `RuntimeProfileDTO`-Vollständigkeit (das wäre eine andere Architektur-Frage). M² bleibt mit aggregierter Sicht (DB + Live-Ollama), nicht S2-Pendant.
+- **Dependencies:** **BL-051 fully merged.** Optional vor oder nach BL-05Y (DTO Discipline Hook); wenn vor, profitiert BL-05Y davon, beide DTO-Pakete prüfen zu können.
+- **Strategic Sequence Position:** Phase A, A1 (Sequence-Head 2026-05-08).
+
+---
+
+### BL-064 — M² /execute Response Contract
+
 **Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
 
-- **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befund S-1 in `workspace/Governance_Process.md` v2.0). M² ist der einzige UI-facing Service, der **keinen** Pydantic-DTO-Layer hat. Endpoint `GET /m2/api/profiles` liefert hand-built `list[dict]` mit 12 Feldern, definiert in `_build_profiles_from_registry()` in `Gepetto/M2/service.py`. Code-Kommentar dort: "DTO fields kept stable for UI compatibility". Stabilität durch Disziplin, kein Typsystem-Schutz.
-- **Motivation:** S1 hat seit BL-051 AP-3 ein DTO-Paket (`Gepetto/EC/file_service/dtos/ui/`), S2 hat seit AP-4 eines (`Gepetto/EC/router/dtos/ui/`). M² fehlt diese Symmetrie. Bei Spalten-Renames in `runtime_instances` oder Hinzufügen weiterer `_ui_value`-Spalten droht stille Drift, die Pytest nicht fängt — die UI bräche zur Laufzeit ohne Warnung. BL-05Y (DTO Discipline Hook) ist als Pre-commit-Check geplant, aber kann erst prüfen, was als DTO existiert; der M²-Endpoint würde von BL-05Y durchgewunken, weil er gar keinen DTO-Import hat.
-- **Goal:** Pydantic-Modul `Gepetto/M2/dtos/ui/` mit `UnifiedProfileDTO` (12 Felder) plus `WorkerModelDTO` (für `/api/worker/models`) plus `ExecuteResponseDTO` (für `/execute`). M²-Endpoints liefern die DTOs direkt. UI-Konsumenten (Frontend) profitieren von OpenAPI-Schema-Generierung.
-- **Risk Axis:** K (Konsistenz/Encapsulation), M (sich ändernde LLM-Modelle: bei jedem neuen Profil-Feld kommt es auf die UI-Sichtbarkeit an).
-- **Affected Files (preliminary):**
-  - NEW: `Gepetto/M2/dtos/__init__.py`, `Gepetto/M2/dtos/ui/__init__.py`, `Gepetto/M2/dtos/ui/profiles.py`, `Gepetto/M2/dtos/ui/execute.py`
-  - EDIT: `Gepetto/M2/service.py` (`_build_profiles_from_registry`, `_build_ollama_profiles`, `/api/profiles`-Handler, `/execute`-Handler, `/api/worker/models`-Handler liefern DTOs)
-  - NEW: Tests im M²-Test-Suite
-- **Estimated effort:** S. Klein, gezielt. Kein Triangle-Review-Pflicht (mechanisches Refactor mit klarem Pattern aus S1/S2 als Vorbild). Operator-Entscheidung kann reichen.
-- **Why this is its own BL:** BL-051 hat M² bewusst ausgelassen, weil der Scope-Fokus auf S1/S2/UI lag. Nachzuholen, ohne in einen anderen BL gequetscht zu werden.
-- **Not in scope:** Erweiterung der Felder auf `RuntimeProfileDTO`-Vollständigkeit (das wäre eine andere Architektur-Frage). M² bleibt mit aggregierter Sicht (DB + Live-Ollama), nicht S2-Pendant.
-- **Dependencies:** **BL-051 fully merged.** Optional vor oder nach BL-05Y (DTO Discipline Hook); wenn vor, profitiert BL-05Y davon, alle drei DTO-Pakete prüfen zu können.
-- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), niedrige Priorität innerhalb der Cohort.
+- **Trigger:** Aufgekommen 2026-05-08 bei BL-061 Pre-Build IST-Lese. Original-BL-061-Scope umfasste auch `ExecuteResponseDTO`; während Code-Lese in `Gepetto/M2/service.py` zeigte sich, dass `/execute` keine einheitliche Response-Form hat: drei Erfolgs-Varianten (S5-Worker via `forward_to_s5`, S2-Heavy-Chat via `normalize_s2_response`, Ollama-Pass-Through via `normalize_s2_response`), vier Error-Codes (`missing_model_id` 400, `model_not_found` 404, `registry_unavailable` 503, `execution_routing_failed` 503/400) mit nicht-uniformem Feld-Set. Zwei Helper (`forward_to_s5`, `normalize_s2_response`) leben in Cross-Service-Modulen und ihre Schemas sind nicht in M² mit-entschieden.
+- **Motivation:** Anders als `/api/profiles` und `/api/worker/models` (rein M²-owned Aggregat-Reads) ist `/execute` ein Routing-Endpoint, dessen Response-Schema strukturell von S2 und S5 mitbestimmt wird. Ein `ExecuteResponseDTO` würde diese Verträge implizit fixieren, ohne dass S2/S5-Owner mit-entschieden haben. Vereinheitlichung der vier Error-Codes gehört zu Verhalten, nicht zu reinem REF.
+- **Goal:** Concept-Pass + Triangle-Review für ein Response-Vertrags-Modell, das (a) Erfolgs-Shapes von S5/S2/Ollama als diskriminierte Union abbildet, (b) Error-Shapes vereinheitlicht (uniformes `error`/`reason`/`correlation_id`-Feld-Set), (c) keine S2/S5-Internals leakt, (d) `correlation_id` durchgängig macht (Synergie mit BL-063). Implementation als zweite Phase nach Concept-Approval.
+- **Risk Axis:** K (Konsistenz/Encapsulation über Service-Grenzen), R (Resilience: Error-Shape-Drift macht UI-Fehlerbehandlung brüchig).
+- **Affected Files (preliminary, abhängig von Concept):**
+  - NEW: `Gepetto/M2/dtos/ui/execute.py` mit `ExecuteResponseDTO` (Discriminated Union) und `ExecuteErrorDTO`
+  - EDIT: `Gepetto/M2/service.py` (`/execute`-Handler vereinheitlicht, alle `JSONResponse`-Returns auf DTO-Konstrukte)
+  - EDIT: ggf. `forward_to_s5`-Helper für Schema-Compliance
+  - EDIT: ggf. `normalize_s2_response` für Schema-Compliance
+  - NEW: Tests für alle Response-Shapes plus Error-Pfade
+- **Estimated effort:** M. Concept-Pass 1 Session, Triangle-Review 1 Session, Implementation 1–2 Sessions. Cross-Service-Vertrag rechtfertigt Triangle.
+- **Why this is its own BL:** Original-BL-061-Scope war "mechanisches REF mit Pattern-Vorbild aus S1/S2". `/execute` ist kein mechanisches Refactor — Multi-Shape-Response erfordert Discriminated Union, Error-Vereinheitlichung ist Verhaltensänderung, Cross-Service-Verkettung erfordert Triangle. In ein S-Item gequetscht wäre das ein Scope-Lecker.
+- **Not in scope:**
+  - Änderungen an `forward_to_s5`-Bundle-Schema oder S5-Worker-Vertrag (eigenes BL).
+  - Änderungen am Routing-Algorithmus (`decide_route`).
+  - Streaming-Responses (BL-041).
+- **Dependencies:** **BL-051 fully merged**, **BL-061 closed** (DTO-Pattern in M² etabliert, dient als Grundlage). Synergie mit **BL-063** (Correlation ID Discipline) — wenn BL-063 vor BL-064 läuft, kann der DTO `correlation_id` als Pflichtfeld führen.
+- **Strategic Sequence Position:** Sequence-Position deferred bis BL-061-Closure (Operator-Entscheidung 2026-05-08, „flexibel arbeiten und später restrukturieren“).
 
 ---
 

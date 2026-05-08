@@ -119,7 +119,7 @@ def _make_store(instances=None):
 def _find(profiles, model_id):
     """Find profile by model_id in result list."""
     for p in profiles:
-        if p["model_id"] == model_id:
+        if p.model_id == model_id:
             return p
     return None
 
@@ -138,10 +138,10 @@ class TestBuildProfilesFromColumns:
 
         p = _find(result, "nvidia/Qwen3-8B-NVFP4")
         assert p is not None
-        assert p["governance_status"] == "recommended"
-        assert p["max_tokens"] == 4096
-        assert p["context_limit"] == 32768
-        assert p["runtime_profile_id"] == "vllm-qwen8b-nvfp4"
+        assert p.governance_status == "recommended"
+        assert p.max_tokens == 4096
+        assert p.context_limit == 32768
+        assert p.runtime_profile_id == "vllm-qwen8b-nvfp4"
 
     def test_worker_capable_without_governance_fields(self):
         """worker_capable=True but governance fields NULL → nulls rendered."""
@@ -150,10 +150,10 @@ class TestBuildProfilesFromColumns:
 
         p = _find(result, "nvidia/Qwen3-32B-NVFP4")
         assert p is not None
-        assert p["governance_status"] is None
-        assert p["max_tokens"] is None
+        assert p.governance_status is None
+        assert p.max_tokens is None
         # context_limit falls back to context_ui_max
-        assert p["context_limit"] == 32768
+        assert p.context_limit == 32768
 
     def test_ollama_filtered_out(self):
         """Charter §8: Ollama rows are NOT in DB output."""
@@ -167,7 +167,7 @@ class TestBuildProfilesFromColumns:
     def test_result_sorted_by_model_id(self):
         store = _make_store(REGISTRY_INSTANCES)
         result = _build_profiles_from_registry(store, s5_online=False)
-        ids = [p["model_id"] for p in result]
+        ids = [p.model_id for p in result]
         assert ids == sorted(ids)
 
 
@@ -184,8 +184,8 @@ class TestCapabilitiesFromColumn:
         result = _build_profiles_from_registry(store, s5_online=False)
 
         p = _find(result, "nvidia/Qwen3-8B-NVFP4")
-        assert "worker" in p["capabilities"]
-        assert "chat" in p["capabilities"]
+        assert "worker" in p.capabilities
+        assert "chat" in p.capabilities
 
     def test_worker_capable_false_chat_only(self):
         """worker_capable=False → capabilities is ['chat'] only."""
@@ -193,7 +193,7 @@ class TestCapabilitiesFromColumn:
         result = _build_profiles_from_registry(store, s5_online=False)
 
         p = _find(result, "nvidia/Llama-3.3-70B-Instruct-NVFP4")
-        assert p["capabilities"] == ["chat"]
+        assert p.capabilities == ["chat"]
 
 
 # ============================================================================
@@ -207,19 +207,19 @@ class TestWorkerReadiness:
         store = _make_store(REGISTRY_INSTANCES)
         result = _build_profiles_from_registry(store, s5_online=True)
         p = _find(result, "nvidia/Qwen3-8B-NVFP4")
-        assert p["worker_ready"] is True
+        assert p.worker_ready is True
 
     def test_worker_not_ready_when_s5_offline(self):
         store = _make_store(REGISTRY_INSTANCES)
         result = _build_profiles_from_registry(store, s5_online=False)
         p = _find(result, "nvidia/Qwen3-8B-NVFP4")
-        assert p["worker_ready"] is False
+        assert p.worker_ready is False
 
     def test_worker_capable_false_never_ready(self):
         store = _make_store(REGISTRY_INSTANCES)
         result = _build_profiles_from_registry(store, s5_online=True)
         p = _find(result, "nvidia/Llama-3.3-70B-Instruct-NVFP4")
-        assert p["worker_ready"] is False
+        assert p.worker_ready is False
 
 
 # ============================================================================
@@ -233,7 +233,7 @@ class TestDisplayName:
         store = _make_store(REGISTRY_INSTANCES)
         result = _build_profiles_from_registry(store, s5_online=False)
         p = _find(result, "nvidia/Qwen3-8B-NVFP4")
-        assert p["display_name"] == "Qwen3-8B-NVFP4"
+        assert p.display_name == "Qwen3-8B-NVFP4"
 
     def test_display_name_falls_back_to_model_id(self):
         """NULL model_display_name → model_id used as display."""
@@ -244,7 +244,7 @@ class TestDisplayName:
         )])
         result = _build_profiles_from_registry(store, s5_online=False)
         p = _find(result, "nvidia/X")
-        assert p["display_name"] == "nvidia/X"
+        assert p.display_name == "nvidia/X"
 
 
 # ============================================================================

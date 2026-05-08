@@ -95,6 +95,7 @@ from .flow.execution_router import (
 # would break imports elsewhere first, so the optional-import pattern
 # from earlier drafts has been removed (BL-046 Slice 0).
 from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.M2.dtos.ui import UnifiedProfileDTO, WorkerModelDTO
 
 logging.basicConfig(
     level=logging.INFO,
@@ -522,31 +523,32 @@ async def execute(req: ExecuteRequest):
 
 
 @app.get("/api/worker/models")
-async def worker_models_endpoint():
+async def worker_models_endpoint() -> list[WorkerModelDTO]:
     """
     Worker Discovery API (Phase 3.1).
 
     Returns worker-eligible RuntimeInstances with their governance fields.
     worker_ready = worker_capable AND S5 reachable.
     Ollama is excluded by Charter §8.5 (never a worker target).
+    Returns WorkerModelDTO instances (BL-061).
     """
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
     s5_online = await check_s5_available(s5_url)
 
-    result = []
+    result: list[WorkerModelDTO] = []
     try:
         with RegistryStore() as s:
             for inst in s.list_instances():
                 if not inst.worker_capable or inst.runtime == "ollama":
                     continue
-                result.append({
-                    "model_id": inst.model_id,
-                    "status": inst.worker_status or "unknown",
-                    "max_tokens": inst.default_max_tokens or 4096,
-                    "temperature": inst.default_temperature if inst.default_temperature is not None else 0,
-                    "context_limit": inst.worker_context_limit,
-                    "worker_ready": s5_online,
-                })
+                result.append(WorkerModelDTO(
+                    model_id=inst.model_id,
+                    status=inst.worker_status or "unknown",
+                    max_tokens=inst.default_max_tokens or 4096,
+                    temperature=inst.default_temperature if inst.default_temperature is not None else 0.0,
+                    context_limit=inst.worker_context_limit,
+                    worker_ready=s5_online,
+                ))
     except Exception as e:
         logger.warning("worker_models endpoint: registry read failed: %s", e)
 
@@ -561,7 +563,7 @@ async def worker_models_endpoint():
 def _build_profiles_from_registry(
     store: "RegistryStore",
     s5_online: bool,
-) -> list[dict]:
+) -> list[UnifiedProfileDTO]:
     """
     Build profile DTOs from RuntimeInstance rows (Phase 3.1).
 
@@ -569,12 +571,10 @@ def _build_profiles_from_registry(
     Ollama rows are filtered out here—Ollama profiles are appended live by
     the caller via Agent shortcut (Charter §8.3, Option A).
 
-    DTO fields kept stable for UI compatibility:
-      - model_id, display_name, runtime, device, runtime_profile_id
-      - runtime_status, max_seq_len, capabilities (semantic)
-      - governance_status, context_limit, max_tokens, worker_ready
+    Returns UnifiedProfileDTO instances (BL-061). The DTO field set
+    is the contract surface for /api/profiles consumers.
     """
-    result: list[dict] = []
+    result: list[UnifiedProfileDTO] = []
 
     for inst in store.list_instances():
         # Charter §8: Ollama is served live from Agent, not from DB.
@@ -584,57 +584,59 @@ def _build_profiles_from_registry(
         # Semantic capabilities derived from worker_capable
         semantic_caps = ["chat", "worker"] if inst.worker_capable else ["chat"]
 
-        result.append({
-            "model_id": inst.model_id,
-            "display_name": inst.model_display_name or inst.model_id,
-            "runtime": inst.runtime,
-            "device": inst.device,
-            "runtime_profile_id": inst.runtime_profile_id,
-            "runtime_status": inst.runtime_status,
-            "max_seq_len": inst.max_seq_len,
-            "capabilities": semantic_caps,
-            "governance_status": inst.worker_status,
-            "context_limit": inst.worker_context_limit or inst.context_ui_max,
-            "max_tokens": inst.default_max_tokens,
-            "worker_ready": bool(inst.worker_capable) and s5_online,
-        })
+        result.append(UnifiedProfileDTO(
+            model_id=inst.model_id,
+            display_name=inst.model_display_name or inst.model_id,
+            runtime=inst.runtime,
+            device=inst.device,
+            runtime_profile_id=inst.runtime_profile_id,
+            runtime_status=inst.runtime_status,
+            max_seq_len=inst.max_seq_len,
+            capabilities=semantic_caps,
+            governance_status=inst.worker_status,
+            context_limit=inst.worker_context_limit or inst.context_ui_max,
+            max_tokens=inst.default_max_tokens,
+            worker_ready=bool(inst.worker_capable) and s5_online,
+        ))
 
-    return sorted(result, key=lambda p: p["model_id"])
+    return sorted(result, key=lambda p: p.model_id)
 
 
-def _build_ollama_profiles(model_names: list[str]) -> list[dict]:
+def _build_ollama_profiles(model_names: list[str]) -> list[UnifiedProfileDTO]:
     """
     Build Ollama profile DTOs from a live model list (Charter §8.3).
 
     Ollama is special: discovery happens live via Agent (`/runtime/ollama/models`),
     no DB persistence, no worker eligibility (Charter §8.5).
+    Returns UnifiedProfileDTO instances (BL-061).
     """
-    result = []
+    result: list[UnifiedProfileDTO] = []
     for name in model_names:
-        result.append({
-            "model_id": name,
-            "display_name": name,
-            "runtime": "ollama",
-            "device": "spark",
-            "runtime_profile_id": None,
-            "runtime_status": "available",
-            "max_seq_len": None,
-            "capabilities": ["chat"],
-            "governance_status": None,
-            "context_limit": None,
-            "max_tokens": None,
-            "worker_ready": False,
-        })
+        result.append(UnifiedProfileDTO(
+            model_id=name,
+            display_name=name,
+            runtime="ollama",
+            device="spark",
+            runtime_profile_id=None,
+            runtime_status="available",
+            max_seq_len=None,
+            capabilities=["chat"],
+            governance_status=None,
+            context_limit=None,
+            max_tokens=None,
+            worker_ready=False,
+        ))
     return result
 
 
 @app.get("/api/profiles")
-async def get_profiles():
+async def get_profiles() -> list[UnifiedProfileDTO]:
     """
     Unified profile view (Phase 3.1).
 
     DB-backed (vllm/trt/sglang) merged with live Ollama list from Agent.
     Registry DB is mandatory.
+    Returns UnifiedProfileDTO instances (BL-061).
     """
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
 
@@ -650,7 +652,7 @@ async def get_profiles():
         db_profiles = _build_profiles_from_registry(store=store, s5_online=s5_online)
 
     # Live Ollama discovery (Charter §8.3): non-blocking, best-effort.
-    ollama_profiles: list[dict] = []
+    ollama_profiles: list[UnifiedProfileDTO] = []
     agent_url = getattr(app.state, "agent_url", None)
     if agent_url:
         try:
