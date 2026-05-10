@@ -48,7 +48,15 @@ from pydantic import BaseModel
 
 from Gepetto.EC.file_service.adapters.http_common import extract_and_validate_ops_client
 from Gepetto.EC.file_service.access_service import WorkspaceRootValidationError
-from Gepetto.EC.file_service.dtos.ui.governance import GovernanceClientDTO
+from Gepetto.EC.file_service.dtos.ui.governance import (
+    GovernanceClientDTO,
+    GovernanceClientListResponse,
+    GovernanceClientUpdateEcho,
+    GovernanceClientUpdateResponse,
+    WorkspaceRootChangeResponse,
+    WorkspaceRootChangeResult,
+    WorkspaceRootChangePreviewResponse,
+)
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
 # ============================================
@@ -110,7 +118,7 @@ def _client_to_dto(client) -> GovernanceClientDTO:
 # Endpoints
 # ============================================
 
-@router.get("")
+@router.get("", response_model=GovernanceClientListResponse)
 async def get_client_settings(request: Request):
     """
     List all 7 governance slots.
@@ -120,7 +128,7 @@ async def get_client_settings(request: Request):
     included so the UI can show them as adoptable placeholders.
 
     Returns:
-        200: {"status": "success", "clients": [GovernanceClientDTO, ...]}
+        200: GovernanceClientListResponse
         400: Missing client_id header
         403: IP binding fails OR caller is unknown / unoccupied /
              not governance_authorized
@@ -143,7 +151,7 @@ async def get_client_settings(request: Request):
         return error_resp
 
     svc = request.app.state.access_service
-    clients = [_client_to_dto(c).model_dump() for c in svc.mk_store.list_clients()]
+    clients = [_client_to_dto(c) for c in svc.mk_store.list_clients()]
 
     audit_logger.log_with_context(
         client_id=client_id,
@@ -155,13 +163,13 @@ async def get_client_settings(request: Request):
         count=len(clients)
     )
 
-    return JSONResponse({
-        "status": "success",
-        "clients": clients
-    })
+    return GovernanceClientListResponse(
+        status="success",
+        clients=clients,
+    )
 
 
-@router.put("/{slot_id}")
+@router.put("/{slot_id}", response_model=GovernanceClientUpdateResponse)
 async def update_client_settings(
     slot_id: str,
     req: UpdateClientSettingsRequest,
@@ -276,17 +284,17 @@ async def update_client_settings(
         write_auto_approve=req.write_auto_approve
     )
 
-    return JSONResponse({
-        "status": "success",
-        "slot_id": slot_id,
-        "updated": {
-            "read_auto_approve": req.read_auto_approve,
-            "write_auto_approve": req.write_auto_approve,
-        }
-    })
+    return GovernanceClientUpdateResponse(
+        status="success",
+        slot_id=slot_id,
+        updated=GovernanceClientUpdateEcho(
+            read_auto_approve=req.read_auto_approve,
+            write_auto_approve=req.write_auto_approve,
+        ),
+    )
 
 
-@router.put("/{slot_id}/workspace_root")
+@router.put("/{slot_id}/workspace_root", response_model=WorkspaceRootChangeResponse)
 async def update_workspace_root(
     slot_id: str,
     req: UpdateWorkspaceRootRequest,
@@ -440,14 +448,14 @@ async def update_workspace_root(
         change_status=result["status"],
     )
 
-    return JSONResponse({
-        "status": "success",
-        "slot_id": slot_id,
-        "result": result,
-    })
+    return WorkspaceRootChangeResponse(
+        status="success",
+        slot_id=slot_id,
+        result=WorkspaceRootChangeResult(**result),
+    )
 
 
-@router.post("/{slot_id}/workspace_root/preview")
+@router.post("/{slot_id}/workspace_root/preview", response_model=WorkspaceRootChangePreviewResponse)
 async def preview_workspace_root(
     slot_id: str,
     req: UpdateWorkspaceRootRequest,
@@ -569,8 +577,8 @@ async def preview_workspace_root(
         target_slot_id=slot_id,
     )
 
-    return JSONResponse({
-        "status": "success",
-        "slot_id": slot_id,
-        "preview": preview_dto.model_dump(),
-    })
+    return WorkspaceRootChangePreviewResponse(
+        status="success",
+        slot_id=slot_id,
+        preview=preview_dto,
+    )
