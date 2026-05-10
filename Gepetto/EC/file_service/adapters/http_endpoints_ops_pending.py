@@ -43,6 +43,14 @@ from Gepetto.EC.file_service.adapters.http_common import (
     check_actor_non_identity,
 )
 from Gepetto.EC.file_service.adapters.http_deps import get_access_service
+from Gepetto.EC.file_service.dtos.ui.sessions import (
+    PendingApproveResponse,
+    PendingDetailResponse,
+    PendingListResponse,
+    PendingRejectResponse,
+    PendingRequestDTO,
+    PendingRequestDetailDTO,
+)
 
 
 # ============================================
@@ -56,7 +64,7 @@ router = APIRouter(prefix="/ops/pending")
 # Endpoints
 # ============================================
 
-@router.get("")
+@router.get("", response_model=PendingListResponse)
 async def get_pending_list(request: Request, limit: int = 50):
     """
     List pending requests.
@@ -93,13 +101,17 @@ async def get_pending_list(request: Request, limit: int = 50):
         reverse=True
     )[:limit]
     
-    # Normalize paths in responses (defense in depth)
+    # Normalize paths in copies (defense in depth, no in-place mutation
+    # of ConfirmationHub-owned dicts).
+    items = []
     for req in sorted_requests:
+        item = dict(req)
         try:
-            req['path'] = normalize_path(req['path'])
+            item['path'] = normalize_path(item['path'])
         except ValueError:
             # If normalization fails, leave as-is (shouldn't happen)
             pass
+        items.append(PendingRequestDTO(**item))
     
     # Log access (audit trail)
     request.app.state.access_service.audit_logger.log_with_context(
@@ -109,17 +121,17 @@ async def get_pending_list(request: Request, limit: int = 50):
         result="success",
         client_ip=request.state.client_ip,
         correlation_id=request.state.request_id,
-        count=len(sorted_requests)
+        count=len(items)
     )
     
-    return JSONResponse({
-        "status": "success",
-        "count": len(sorted_requests),
-        "pending_requests": sorted_requests
-    })
+    return PendingListResponse(
+        status="success",
+        count=len(items),
+        pending_requests=items,
+    )
 
 
-@router.get("/{request_id}")
+@router.get("/{request_id}", response_model=PendingDetailResponse)
 async def get_pending_detail(request: Request, request_id: str):
     """
     Get single pending request details (metadata only, NO payload).
@@ -150,9 +162,10 @@ async def get_pending_detail(request: Request, request_id: str):
             status_code=404
         )
     
-    # Normalize path (defense in depth)
+    # Normalize path on a copy (no in-place mutation of hub-owned dict).
+    item = dict(pending)
     try:
-        pending['path'] = normalize_path(pending['path'])
+        item['path'] = normalize_path(item['path'])
     except ValueError:
         # If normalization fails, leave as-is (shouldn't happen)
         pass
@@ -168,13 +181,13 @@ async def get_pending_detail(request: Request, request_id: str):
         request_id=request_id
     )
     
-    return JSONResponse({
-        "status": "success",
-        "request": pending
-    })
+    return PendingDetailResponse(
+        status="success",
+        request=PendingRequestDetailDTO(**item),
+    )
 
 
-@router.post("/{request_id}/approve")
+@router.post("/{request_id}/approve", response_model=PendingApproveResponse)
 async def approve_request(request: Request, request_id: str):
     """
     Approve and execute pending request.
@@ -274,12 +287,12 @@ async def approve_request(request: Request, request_id: str):
             request_id=request_id
         )
         
-        return JSONResponse({
-            "status": "executed",
-            "request_id": request_id,
-            "correlation_id": correlation_id,
-            "message": "Request approved and executed"
-        })
+        return PendingApproveResponse(
+            status="executed",
+            request_id=request_id,
+            correlation_id=correlation_id,
+            message="Request approved and executed",
+        )
     
     except Exception as e:
         # Execution error
@@ -299,7 +312,7 @@ async def approve_request(request: Request, request_id: str):
         )
 
 
-@router.post("/{request_id}/reject")
+@router.post("/{request_id}/reject", response_model=PendingRejectResponse)
 async def reject_request(request: Request, request_id: str):
     """
     Reject and cleanup pending request.
@@ -399,12 +412,12 @@ async def reject_request(request: Request, request_id: str):
             request_id=request_id
         )
         
-        return JSONResponse({
-            "status": "rejected",
-            "request_id": request_id,
-            "correlation_id": correlation_id,
-            "message": "Request rejected and removed"
-        })
+        return PendingRejectResponse(
+            status="rejected",
+            request_id=request_id,
+            correlation_id=correlation_id,
+            message="Request rejected and removed",
+        )
     
     except Exception as e:
         # Cleanup error

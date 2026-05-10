@@ -28,7 +28,7 @@
 
 """S1 UI DTOs covering the sessions and pending-request surfaces."""
 
-from typing import Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict
 
@@ -121,3 +121,111 @@ class ActiveSessionDTO(BaseModel):
     last_activity: str
     expires_at: str
     status: str
+
+
+# ============================================
+# BL-05Y AP-2b-ii — Response wrapper DTOs for /ops/pending/* endpoints
+# ============================================
+#
+# Top-level wrappers (4): used as ``response_model`` on the four
+# ops_pending endpoints so OpenAPI exposes typed schemas and the
+# AP-4 discipline hook can verify ``response_model`` membership in
+# ``Gepetto.EC.file_service.dtos.ui.*``.
+#
+# Item DTO (1): :class:`PendingRequestDetailDTO` is a separate item
+# DTO for the Detail endpoint, which returns more fields than the
+# List endpoint (see ConfirmationHub.get_request vs
+# get_pending_requests). The List form is :class:`PendingRequestDTO`
+# (defined above).
+#
+# Drift against Concept v2.0 §3.2: AP-2b-ii produces 5 DTO classes
+# instead of the planned 4. The Detail-vs-List split was not visible
+# until IST-Verification (Step 0 of AP-2b-ii). Approve/Reject inner
+# ``status`` values are domain-specific ("executed", "rejected")
+# rather than the generic "success" assumed in Concept §3.2.
+#
+# All five DTOs use ``extra="forbid"`` for Domain-zu-DTO drift
+# protection (ChatGPT Pass-3 P1).
+
+
+class PendingRequestDetailDTO(BaseModel):
+    """UI projection of a single pending request — DETAIL form.
+
+    Mirrors ``ConfirmationHub.get_request()`` (different shape than
+    ``get_pending_requests()``; see :class:`PendingRequestDTO` for
+    the List form). Detail form has hash + bytes fields for forensic
+    traceability; no ``preview`` field by IST.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str
+    # Domain status from ConfirmationHub (e.g. "pending", "executed",
+    # "rejected"). Intentionally not narrowed to a Literal: the Detail
+    # endpoint returns the request regardless of state, so any
+    # ConfirmationHub status value is valid here.
+    status: str
+    client_id: str
+    action: str
+    path: str
+    payload_hash: str
+    target_pre_hash: Optional[str]
+    created_at: str
+    expires_at: str
+    payload_bytes: int
+
+
+class PendingListResponse(BaseModel):
+    """Response shape for GET /ops/pending.
+
+    The ``count`` field mirrors ``len(pending_requests)`` and is
+    preserved from the IST hand-built dict shape (existing HTTP tests
+    assert it explicitly).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["success"]
+    count: int
+    pending_requests: List[PendingRequestDTO]
+
+
+class PendingDetailResponse(BaseModel):
+    """Response shape for GET /ops/pending/{request_id}."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["success"]
+    request: PendingRequestDetailDTO
+
+
+class PendingApproveResponse(BaseModel):
+    """Response shape for POST /ops/pending/{request_id}/approve.
+
+    Inner ``status`` is the domain-specific ``"executed"`` rather
+    than the generic ``"success"`` (matches IST and existing HTTP
+    tests).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["executed"]
+    request_id: str
+    correlation_id: str
+    message: str
+
+
+class PendingRejectResponse(BaseModel):
+    """Response shape for POST /ops/pending/{request_id}/reject.
+
+    Inner ``status`` is the domain-specific ``"rejected"`` rather
+    than the generic ``"success"`` (matches IST and existing HTTP
+    tests).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["rejected"]
+    request_id: str
+    correlation_id: str
+    message: str
