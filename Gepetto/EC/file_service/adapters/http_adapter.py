@@ -78,10 +78,8 @@ from .http_common import (
 # not call it (BL-046 Slice 1 C-3).
 from .http_endpoints_fileops import router as fileops_router
 from .http_endpoints_ops_clients import router as ops_clients_router
-
-# M2 endpoint routers (cross-domain)
-from Gepetto.M2.flow.http_endpoints_ops_pending import router as ops_pending_router
-from Gepetto.M2.identity.http_endpoints_ops_sessions import router as ops_sessions_router
+from .http_endpoints_ops_pending import router as ops_pending_router
+from .http_endpoints_ops_sessions import router as ops_sessions_router
 
 
 # ============================================
