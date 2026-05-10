@@ -229,3 +229,139 @@ class PendingRejectResponse(BaseModel):
     request_id: str
     correlation_id: str
     message: str
+
+
+# ============================================
+# BL-05Y AP-2b-iii — Response wrapper DTOs for /ops/sessions/* endpoints
+# ============================================
+#
+# Top-level wrappers (5): used as response_model on the five
+# ops_sessions endpoints.
+#
+# Item DTO (1): SessionRequestDTO is necessary because
+# SessionRequest.to_dict() (M2/identity/stores/session_request_store.py)
+# has different fields than PendingRequestDTO (write-confirmation
+# domain in M2/flow/confirmation_hub.py). Different domain, separate
+# DTO.
+#
+# Request DTO (1): SessionRequestActionRequest typing the body of
+# approve+deny (today: req: dict untyped — OQ-A β from Concept §A.4).
+# Note: The endpoint signatures keep ``req: dict`` and use
+# ``model_validate`` internally, to preserve the wire-stable 400 error
+# response shape (Pass-3 P2 explicit choice).
+#
+# Drift against Concept v2.0 §3.2: AP-2b-iii produces 7 DTOs instead
+# of the planned 6 (SessionRequestDTO is new). Action-endpoint inner
+# status is "ok" rather than "success" (matches IST, drift D-η).
+# Approve returns nested ActiveSessionDTO instead of session_id
+# (drift D-ε); deny returns only denied:bool (drift D-ζ).
+#
+# All seven DTOs use extra="forbid".
+
+
+class SessionRequestDTO(BaseModel):
+    """UI projection of a single pending session request.
+
+    Mirrors ``SessionRequest.to_dict()`` in
+    ``Gepetto/M2/identity/stores/session_request_store.py``.
+    Domain != PendingRequestDTO (write-confirmation).
+
+    ``source_ip`` and ``reason`` are non-nullable per IST (verified
+    Pass-3 P3): SessionRequest dataclass declares them as str without
+    Optional, with reason carrying a default value.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    client_id: str
+    requested_at: str  # ISO-8601
+    source_ip: str
+    scopes: List[str]
+    reason: str
+    # Domain status from SessionRequestStore. Intentionally not
+    # narrowed: store may return non-pending rows in future.
+    status: str
+
+
+class SessionsListResponse(BaseModel):
+    """Response shape for GET /ops/sessions/list.
+
+    No ``count`` field by IST (asymmetry to /requests-endpoint
+    in the same file).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["success"]
+    sessions: List[ActiveSessionDTO]
+
+
+class SessionRevokeResponse(BaseModel):
+    """Response shape for POST /ops/sessions/revoke.
+
+    Inner ``status`` is the domain-specific ``"ok"`` rather than
+    the generic ``"success"`` (matches IST, drift D-η). Single-client
+    by IST (drift D-β: §3.2 had revoked_session_ids: list[str]).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["ok"]
+    revoked: bool
+
+
+class SessionRequestsListResponse(BaseModel):
+    """Response shape for GET /ops/sessions/requests.
+
+    Has ``count`` field per IST.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["success"]
+    count: int
+    requests: List[SessionRequestDTO]
+
+
+class SessionRequestApproveResponse(BaseModel):
+    """Response shape for POST /ops/sessions/requests/approve.
+
+    Inner ``status`` is ``"ok"`` per IST (drift D-η). Returns
+    nested ``session: ActiveSessionDTO | None`` rather than
+    ``session_id: str`` (drift D-ε against §3.2). ``approved`` is
+    hardcoded True in the endpoint (denial path uses 404 with
+    JSONResponse, not this DTO).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["ok"]
+    approved: Literal[True]
+    client_id: str
+    session: Optional[ActiveSessionDTO]
+
+
+class SessionRequestDenyResponse(BaseModel):
+    """Response shape for POST /ops/sessions/requests/deny.
+
+    Inner ``status`` is ``"ok"`` per IST (drift D-η). Drift D-ζ:
+    only ``denied: bool``, no request_id-Echo (§3.2 had request_id: str).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["ok"]
+    denied: bool
+
+
+class SessionRequestActionRequest(BaseModel):
+    """Shared request body for approve+deny (OQ-A β).
+
+    Today: ``req: dict`` untyped at the endpoint. Validated via
+    ``model_validate`` internally — endpoint signature keeps ``dict``
+    to preserve wire-stable 400 error shape (Pass-3 P2).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_client_id: str
