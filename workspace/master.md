@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.72.3
-**Date:** 2026-05-08
+**Version:** v1.73.0
+**Date:** 2026-05-10
 **Maintainer:** Mirko Kubin
 
 ---
@@ -423,7 +423,7 @@ Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
 **Backups:** Tag `bl046-pre-phase5` (lokal) bleibt erhalten. File-Backup `Z_Archiv\BL-046_Slice2_Compact_backup\pre_phase5_20260428-164023\` (registry.db + WAL + SHM, governance.db, registry_dump.sql) bleibt erhalten. BL-051-AP-Backups (`bl051-pre-AP-N` Tags + Z_Archiv-File-Backups) bleiben gemäss R10 erhalten bis BL-053 Closure.
 
-**Active WP:** **BL-05Y** — UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook. Concept v1.0 persisted 2026-05-08 (`workspace/BL-05Y_Concept.md`). Branch `feature/bl-05y-contract-normalization` to be created at start of next chat. Triangle: RESOLVED (Pass 1 + Pass 2). Coding Invariants Check: COMPLETED (7 PASS, 3 PARTIAL accepted by Operator: #2 Semantic Ownership, #3 Observable Encapsulation `NEEDS-EPOPTIS-CONTRACT`, #4 No Cross-Domain Shortcuts). Absorbs BL-057.
+**Active WP:** **BL-05Y** — UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook. Concept v2.0 Operator-Approved 2026-05-10 nach Verdichtung von v1.0 plus IST-Verification (Phase 2) plus Triangle-Pass-3-Korrekturen (ChatGPT 2026-05-10). Concept im Workspace bereits aktualisiert (`workspace/BL-05Y_Concept.md` v2.0); Branch `feature/bl-05y-contract-normalization` erstellt 2026-05-10. **Test-Baseline auf Branch:** 1617 Tests grün (verifiziert auf Branch HEAD = master HEAD = `74a75a0`). Triangle: RESOLVED (Pass 1 + Pass 2 auf v0.x; Pass 3 ChatGPT auf v2.0-draft, alle sechs Corrective-Points integriert). Coding Invariants Check: COMPLETED (7 PASS, 3 PARTIAL accepted by Operator: #2 Semantic Ownership, #3 Observable Encapsulation `NEEDS-EPOPTIS-CONTRACT`, #4 No Cross-Domain Shortcuts). Absorbs BL-057. **Konzept-Struktur:** v2.0 verdichtet (≈430 statt 750 Zeilen), Triangle-Historie entfernt, Q1–Q14 als Faktentabelle (statt diskussions-pfad-orientiert), §A IST-Verification mit 20 Drift-Befunden, Final Allowlist (27 Class-A + 3 Class-B + 19+ Class-C), Sub-AP-Splits (AP-2b in 3 Stücke, AP-3 in 3 Stücke), Total 17 neue DTOs (16 Response + 1 Request). AP-1 als separates AP entfallen (IST-Verification = §A). **Nächster Schritt (im neuen Chat):** AP-2a Code-Phase — zwei `git mv`-Operationen (M² → S1) plus Import-Pfad-Fix in `http_adapter.py` plus Header-Updates in den verschobenen Files plus Circular-Import-Verifikation plus Pytest-Lauf. Concept v2.0 ist im Workspace persistiert; AP-2a-Commit nimmt nur die Code-Bewegung mit.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -439,7 +439,7 @@ Branch: `master` (BL-051 merged 2026-05-08 via tag `v1.55.0`).
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1604 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK` (Stand nach BL-051 AP-11d; 19 Tests retired durch Boundary-Konsolidierung). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-053 Documentation Refresh Sweep adressiert.
+**Test Baseline:** **1617 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK` (Stand BL-05Y Branch-Start 2026-05-10, verifiziert auf `feature/bl-05y-contract-normalization` HEAD). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-053 Documentation Refresh Sweep adressiert.
 
 **Known Issues (Status nach BL-046 Merge):**
 - **4.3.A/B/C:** ✅ Path α′ abgeschlossen.
