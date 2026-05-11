@@ -20,9 +20,10 @@
 #   (type swap from HeavyStatusResponse done in BL-051 AP-7 7-γ; legacy
 #   class retired in BL-05Y AP-3a).
 #   HeavyProfileResponse / HeavyProfilesResponse / HeavyLoadResponse /
-#   HeavyStopResponse are response wrappers for the corresponding
-#   `/router/api/heavy/*` endpoints, relocated from
-#   `config/runtimes_schema.py` in BL-05Y AP-3a.
+#   HeavyStopResponse are response wrappers for `/router/api/heavy/*`.
+#   OllamaModelResponse / OllamaModelsResponse / OllamaDaemonStartResponse /
+#   OllamaDaemonStopResponse / OllamaDaemonStatusResponse cover
+#   `/router/api/ollama/*`.
 # Version: "0.1.0"
 # DocID: "bl051-ap4-dto-runtime-001"
 # Visibility: "Visible"
@@ -34,7 +35,7 @@
 
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 
 RuntimeStatusLiteral = Literal["OFF", "LOADING", "RUNNING", "ERROR"]
@@ -345,3 +346,35 @@ class HeavyStopResponse(BaseModel):
     ok: bool
     was_running: bool
     was_cancelled: bool
+
+
+# ---- /router/api/ollama/* response wrappers ----
+
+
+class OllamaModelResponse(BaseModel):
+    """Single model in models list."""
+    id: str
+    display: str
+
+
+class OllamaModelsResponse(BaseModel):
+    """Response model for GET /api/ollama/models."""
+    models: List[OllamaModelResponse]
+
+
+class OllamaDaemonStartResponse(BaseModel):
+    """Response model for POST /api/ollama/start."""
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["started"]
+
+
+class OllamaDaemonStopResponse(BaseModel):
+    """Response model for POST /api/ollama/stop."""
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["stopped"]
+
+
+class OllamaDaemonStatusResponse(BaseModel):
+    """Response model for GET /api/ollama/status."""
+    model_config = ConfigDict(extra="forbid")
+    active: StrictBool = Field(..., description="Whether the Ollama daemon is active.")

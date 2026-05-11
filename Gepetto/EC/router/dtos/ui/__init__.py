@@ -15,9 +15,10 @@
 #   module groups DTOs by UI surface: runtime.py covers the per-profile
 #   runtime/lifecycle surface (`/router/api/profiles`,
 #   `/router/api/clients/{slot_id}/status`), the heavy-status response
-#   (`/router/api/heavy/status`), and the heavy lifecycle responses
+#   (`/router/api/heavy/status`), the heavy lifecycle responses
 #   (`/router/api/heavy/profiles`, `/router/api/heavy/load`,
-#   `/router/api/heavy/stop`). UI consumes these DTOs; it never
+#   `/router/api/heavy/stop`), plus the Ollama daemon surface
+#   (`/router/api/ollama/*`). UI consumes these DTOs; it never
 #   imports internal Pydantic models from `api/` or
 #   `config/runtimes_schema.py`.
 # Version: "0.1.0"
@@ -36,6 +37,11 @@ from Gepetto.EC.router.dtos.ui.runtime import (
     HeavyProfileResponse,
     HeavyProfilesResponse,
     HeavyStopResponse,
+    OllamaDaemonStartResponse,
+    OllamaDaemonStatusResponse,
+    OllamaDaemonStopResponse,
+    OllamaModelResponse,
+    OllamaModelsResponse,
     RuntimeProfileDTO,
     RuntimeStatusUiDTO,
 )
@@ -47,6 +53,11 @@ __all__ = [
     "HeavyProfileResponse",
     "HeavyProfilesResponse",
     "HeavyStopResponse",
+    "OllamaDaemonStartResponse",
+    "OllamaDaemonStatusResponse",
+    "OllamaDaemonStopResponse",
+    "OllamaModelResponse",
+    "OllamaModelsResponse",
     "RuntimeProfileDTO",
     "RuntimeStatusUiDTO",
 ]
