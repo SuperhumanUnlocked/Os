@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "RuntimeLifecycleStore Tests (BL-051 AP-2)"
+# Title: "RuntimeLifecycleStore Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.Registry.Tests"
@@ -17,15 +17,13 @@
 # DependsOn: ["pip:pytest@8.0.0"]
 # ---
 """
-Tests for RuntimeLifecycleStore (BL-051 AP-2).
+Tests for RuntimeLifecycleStore.
 
 The store is a facade over RegistryStore.update_status. Tests verify:
   - Delegation (lifecycle write goes through RegistryStore).
   - Idempotency (same status preserves runtime_status_since).
   - Public surface allow-list (only 3 methods).
   - read_lifecycle_for_client filtering and shape.
-
-Concept v0.8.4 §2.5 + §AP-2.
 """
 from __future__ import annotations
 
@@ -221,8 +219,8 @@ class TestReadLifecycleForClient:
 class TestPublicSurface:
     """RuntimeLifecycleStore exposes exactly the three documented methods.
 
-    Concept §2.5 + §AP-2: the class must not surface UI-value, bounds, or
-    trust write methods. Reflection enforces this mechanically.
+    The class must not surface UI-value, bounds, or trust write methods.
+    Reflection enforces this mechanically.
     """
 
     EXPECTED_METHODS = {

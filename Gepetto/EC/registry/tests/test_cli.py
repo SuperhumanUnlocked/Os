@@ -19,9 +19,7 @@
 """
 Unit tests for S0 Registry CLI (cli.py).
 
-After BL-046 Slice 2 Compact Phase 2.3, admin.py is a thin compat shim
-forwarding to cli.py. These tests exercise cli.main() directly with
-argv lists — no subprocess needed.
+Tests exercise cli.main() directly with argv lists — no subprocess needed.
 
 Categories:
   1. List / Show

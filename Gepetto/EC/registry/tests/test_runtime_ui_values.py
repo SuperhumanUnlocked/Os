@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "Runtime UI Values Tests (BL-051 AP-2)"
+# Title: "Runtime UI Values Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.Registry.Tests"
@@ -17,7 +17,7 @@
 # DependsOn: ["pip:pytest@8.0.0"]
 # ---
 """
-Tests for the new BL-051 AP-2 write surfaces on RegistryStore:
+Tests for the UI-value and bounds write surfaces on RegistryStore:
 
   - update_runtime_ui_values: only UI-value fields, with DType-Allowed
     and Worker-Context-Cap validation.

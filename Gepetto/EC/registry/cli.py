@@ -20,9 +20,8 @@
 """
 S0 Registry CLI — operator entry point for runtime_instances writes/reads.
 
-After BL-046 Slice 2 Compact this is the front door for all registry
-operations the operator runs by hand. Programmatic callers should use
-RegistryTooling directly.
+Front door for all registry operations the operator runs by hand.
+Programmatic callers should use RegistryTooling directly.
 
 Subcommands:
     list               — Tabular overview of all runtime_instances
@@ -32,8 +31,6 @@ Subcommands:
     delete-instance    — Remove an instance (auto pre-backup)
     export             — Snapshot to JSON
     import             — Restore from JSON snapshot (auto pre-backup, validated batch)
-
-Generate-specs is deferred to BL-046 Phase 3.7 — see spec_generator.py.
 
 Usage:
     python -m Gepetto.EC.registry.cli list

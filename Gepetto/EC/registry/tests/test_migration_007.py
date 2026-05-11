@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "Migration 007 Tests (BL-051 AP-2)"
+# Title: "Migration 007 Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.Registry.Tests"
@@ -17,7 +17,7 @@
 # DependsOn: ["pip:pytest@8.0.0"]
 # ---
 """
-Migration 007 tests (BL-051 AP-2).
+Migration 007 tests.
 
 Verifies:
   - All 7 new columns exist on runtime_instances after migration.
@@ -25,9 +25,6 @@ Verifies:
     (idle/NULL → OFF, loading → LOADING).
   - No lowercase status values remain.
   - Re-applying the migration is idempotent (handled by MigrationRunner).
-
-The Pre/Post-Count-Check from Concept §AP-2 is operator-driven on the
-live DB; this test exercises the migration on a freshly-built test DB.
 """
 from __future__ import annotations
 

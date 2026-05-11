@@ -11,29 +11,20 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Generate Agent Spec YAML from Registry DB — deferred to Phase 3.7."
+# Summary: "Generate Agent Spec YAML from Registry DB — pending BL-050 reactivation."
 # DocID: "a1b2c3d4e5f6789012345678901abcd1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
 # DependsOn: ["pip:pyyaml@6.0"]
 # ---
 """
-S0 Spec Generator — Registry → Agent Spec YAML (DEFERRED).
+S0 Spec Generator — Registry → Agent Spec YAML.
 
-Deferred to BL-046 Slice 2 Compact Phase 3.7.
-
-Reason: The previous implementation read everything except identity
-from the `agent_spec` JSON column. Phase 1 unpacked only the structurally
-clean parts (KV-cache, context). Spec-YAML fields without a clean source
-in the new column model — `overridables`, `exec_template.argv`,
-`expansion`, `metadata` — require a separate datamodel migration that
-belongs to Phase 3.7 (Spec Generator Refactor) together with a Concept
-update.
-
-Until Phase 3.7 the three public functions raise NotImplementedError.
-Helper functions (`_derive_filename`, `_spec_to_yaml`,
-`_build_reference_index`, `_compare_specs`, `_truncate`) and the result
-dataclasses (`SpecResult`, `VerifyResult`) remain available for reuse.
+The three public functions (generate_spec, generate_specs, verify_specs)
+raise NotImplementedError pending BL-050 (Profile Generator) reactivation.
+Helper functions (_derive_filename, _spec_to_yaml, _build_reference_index,
+_compare_specs, _truncate) and the result dataclasses (SpecResult,
+VerifyResult) remain available for reuse.
 """
 from __future__ import annotations
 
@@ -81,18 +72,10 @@ class VerifyResult:
 # =====================================================================
 
 def _build_spec_dict(instance: RuntimeInstance) -> dict[str, Any]:
-    """Build a spec dictionary from a RuntimeInstance — DEFERRED to Phase 3.7.
-
-    The original implementation read `instance.agent_spec_dict`, which
-    no longer exists after Phase 2.1+2.2. Reconstruction from the new
-    column model requires datamodel decisions for `overridables`,
-    `exec_template.argv`, `expansion`, and `metadata`.
-    """
+    """Build a spec dictionary from a RuntimeInstance — pending BL-050."""
     raise NotImplementedError(
-        "spec_generator._build_spec_dict is deferred to BL-046 Slice 2 Compact "
-        "Phase 3.7. The agent_spec JSON unpacking is incomplete — see "
-        "workspace/BL-046_Slice_2_Compact_Concept.md §3.7 (Spec Generator) "
-        "and Tracker open issue."
+        "spec_generator._build_spec_dict is pending BL-050 (Profile Generator) "
+        "reactivation."
     )
 
 
@@ -125,11 +108,6 @@ def _derive_filename(runtime_profile_id: str) -> str:
     Examples:
       vllm-qwen32b-fp4 → vllm-qwen32b-fp4.yaml
       trt-llama70b-fp4 → trt-llama70b-fp4.yaml
-      ollama-qwen2.5:32b → ollama-qwen2.5:32b.yaml  (won't be generated, agent_spec=NULL)
-
-    After WP 3.4 harmonization, Registry PK = profile.id = filename stem.
-    The old dual-convention (underscores in specs, hyphens in runtimes.yaml)
-    is eliminated.
     """
     return runtime_profile_id + ".yaml"
 
@@ -139,9 +117,9 @@ def _derive_filename(runtime_profile_id: str) -> str:
 # =====================================================================
 
 def generate_spec(instance: RuntimeInstance) -> tuple[str, str]:
-    """Generate YAML content for a single instance — DEFERRED to Phase 3.7."""
+    """Generate YAML content for a single instance — pending BL-050."""
     raise NotImplementedError(
-        "spec_generator.generate_spec is deferred to BL-046 Slice 2 Compact Phase 3.7."
+        "spec_generator.generate_spec is pending BL-050 reactivation."
     )
 
 
@@ -151,9 +129,9 @@ def generate_specs(
     *,
     overwrite: bool = True,
 ) -> list[SpecResult]:
-    """Generate spec YAML files for all instances — DEFERRED to Phase 3.7."""
+    """Generate spec YAML files for all instances — pending BL-050."""
     raise NotImplementedError(
-        "spec_generator.generate_specs is deferred to BL-046 Slice 2 Compact Phase 3.7."
+        "spec_generator.generate_specs is pending BL-050 reactivation."
     )
 
 
@@ -161,9 +139,9 @@ def verify_specs(
     store: RegistryStore,
     reference_dir: Path,
 ) -> list[VerifyResult]:
-    """Verify generated specs against reference — DEFERRED to Phase 3.7."""
+    """Verify generated specs against reference — pending BL-050."""
     raise NotImplementedError(
-        "spec_generator.verify_specs is deferred to BL-046 Slice 2 Compact Phase 3.7."
+        "spec_generator.verify_specs is pending BL-050 reactivation."
     )
 
 

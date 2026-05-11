@@ -25,12 +25,11 @@ carries identity + provider binding + capabilities + KV-cache + worker
 governance + denormalized sedcard + provenance.
 
 Key invariants:
-  - Multi-active per device allowed (BL-051 AP-7 7-α): status writes are
-    scoped to the target instance only; no cross-instance side-effects.
-    Single-active is a UI-state-machine concern (Concept v0.8.4 §2.5).
+  - Status writes are scoped to the target instance only; no cross-instance
+    side-effects. Multi-active per device is allowed at the data layer.
   - Running Heavy MUST have non-empty endpoint
   - Valid status transitions
-  - model_id is a denormalized handle (no SQL FK after Phase 5)
+  - model_id is a denormalized handle (no SQL FK)
 """
 from __future__ import annotations
 
@@ -45,8 +44,7 @@ from Gepetto.EC.registry.models import RuntimeInstance
 _DEFAULT_DB_DIR = Path(__file__).parent / "data"
 _DEFAULT_DB_PATH = _DEFAULT_DB_DIR / "registry.db"
 
-# Valid status values and transitions (canonical uppercase since BL-051 AP-2).
-# Migration 007 canonicalised the value set; lowercase is forbidden.
+# Valid status values and transitions (canonical uppercase, lowercase forbidden).
 VALID_STATUSES = {"OFF", "LOADING", "RUNNING", "ERROR"}
 VALID_TRANSITIONS = {
     "OFF":     {"LOADING"},
@@ -55,10 +53,8 @@ VALID_TRANSITIONS = {
     "ERROR":   {"OFF"},
 }
 
-# Runtimes considered always-on. Pre-AP-7 this set excluded a runtime from
-# the Exclusive-Slot demotion side-effect; that side-effect was removed in
-# AP-7 7-α. The set is retained because the endpoint invariant in
-# update_status() still skips always-on runtimes (Ollama has no endpoint).
+# Runtimes considered always-on. The endpoint invariant in update_status()
+# skips always-on runtimes (Ollama has no endpoint).
 ALWAYS_ON_RUNTIMES = {"ollama"}
 
 # Column lists for dataclass construction. Order matches RuntimeInstance
@@ -138,7 +134,7 @@ _UPDATABLE_INSTANCE_FIELDS = {
     "created_by", "created_at",
 }
 
-# UI-value fields settable via update_runtime_ui_values (BL-051 AP-2).
+# UI-value fields settable via update_runtime_ui_values.
 # Disjoint from bounds (Assessment-Center-written) and from lifecycle (writer:
 # update_status / RuntimeLifecycleStore).
 _UI_VALUE_FIELDS = {
@@ -148,7 +144,7 @@ _UI_VALUE_FIELDS = {
     "worker_context_ui_value",
 }
 
-# Bounds fields settable via update_runtime_bounds (BL-051 AP-2).
+# Bounds fields settable via update_runtime_bounds.
 # Disjoint from UI-values; written by Assessment Center, not by S2.
 _BOUNDS_FIELDS = {
     "context_max_technical", "context_ui_max",
@@ -248,9 +244,9 @@ class RegistryStore:
       - Valid status transitions (per VALID_TRANSITIONS)
       - Idempotency on same-status writes
 
-    Does NOT enforce (BL-051 AP-7 7-α — was removed):
-      - Exclusive Slot per device. Multi-active is allowed at the data
-        layer; single-active is a UI concern (Concept v0.8.4 §2.5).
+    Status writes target only the named instance — no cross-instance
+    side-effects. Single-active per device is a UI-state-machine concern,
+    not a DB invariant.
     """
 
     def __init__(self, db_path: str | Path | None = None):
@@ -447,20 +443,16 @@ class RegistryStore:
     ) -> bool:
         """Update runtime status with invariant enforcement.
 
-        Scope (BL-051 AP-7 7-α): writes ONLY the target instance. No
-        cross-instance side-effects. Multi-active per device is allowed at
-        the data layer; single-active is a UI-state-machine concern
-        (Concept v0.8.4 §2.5). The Exclusive-Slot demotion side-effect
-        that previously demoted other RUNNING Heavies on the same device
-        was removed in 7-α (was AP-7-NOTE pflichtpunkt from AP-2).
+        Scope: writes ONLY the target instance. No cross-instance
+        side-effects.
 
         Running Heavy must have non-empty endpoint.
 
-        Idempotency (BL-051 AP-2): if the requested status equals the current
-        status, no DB write occurs and runtime_status_since is preserved.
+        Idempotency: if the requested status equals the current status,
+        no DB write occurs and runtime_status_since is preserved.
 
-        runtime_status_since (BL-051 AP-2): set to status_since if provided,
-        else to _now_iso(). Only written on actual transitions.
+        runtime_status_since: set to status_since if provided, else to
+        _now_iso(). Only written on actual transitions.
 
         Returns True if the instance existed (and was updated or already in
         the requested state).
@@ -510,8 +502,6 @@ class RegistryStore:
                     )
 
             # Update the target instance (incl. lifecycle timestamp).
-            # No cross-instance side-effects: BL-051 AP-7 7-α removed the
-            # Exclusive-Slot demotion that previously sat here.
             self._conn.execute(
                 "UPDATE runtime_instances "
                 "SET runtime_status = ?, "
@@ -532,15 +522,10 @@ class RegistryStore:
     ) -> Optional[RuntimeInstance]:
         """Return the deterministic first running Heavy on a device, or None.
 
-        Pre-AP-7: returned the single running Heavy guaranteed by the
-        Exclusive-Slot invariant. AP-7 7-α removed that invariant; the
-        data layer now allows multiple RUNNING Heavies per device. This
+        The data layer allows multiple RUNNING Heavies per device; this
         method orders by `runtime_profile_id` and returns the first match
         so that interim consumers (M² `_resolve_llm_endpoint`) get a
         deterministic choice without breaking on multi-active.
-
-        Final per-client routing is a Catch-Up item (BL-051 post-Phase-2).
-        Until then, this method exists as an interim single-heavy lookup.
         """
         placeholders = ",".join("?" for _ in ALWAYS_ON_RUNTIMES)
         cur = self._conn.execute(
@@ -556,7 +541,7 @@ class RegistryStore:
         return _row_to_instance(row) if row else None
 
     # ==================================================================
-    # BL-051 AP-2 — UI-VALUE + BOUNDS WRITERS
+    # UI-VALUE + BOUNDS WRITERS
     # ==================================================================
 
     def update_runtime_ui_values(
@@ -564,7 +549,7 @@ class RegistryStore:
     ) -> bool:
         """Update operator-chosen UI values on a runtime instance.
 
-        Allowed fields (BL-051 AP-2): _UI_VALUE_FIELDS —
+        Allowed fields: _UI_VALUE_FIELDS —
         kv_cache_budget_ui_value, kv_cache_budget_ui_min,
         kv_cache_dtype_ui_value, max_context_ui_value,
         max_context_ui_min, worker_context_ui_value.
@@ -630,13 +615,13 @@ class RegistryStore:
     ) -> bool:
         """Update Assessment-Center-owned bounds on a runtime instance.
 
-        Allowed fields (BL-051 AP-2): _BOUNDS_FIELDS —
+        Allowed fields: _BOUNDS_FIELDS —
         context_max_technical, context_ui_max,
         kv_cache_budget_max_technical, kv_cache_budget_ui_max,
         kv_cache_dtype_allowed.
 
         Disjoint from _UI_VALUE_FIELDS. Written by the Assessment Center,
-        not by S2. AP-2 introduces the surface; consumers wire up later.
+        not by S2.
 
         Returns True if the instance existed.
         """
@@ -665,8 +650,8 @@ class RegistryStore:
     ) -> list[tuple[str, str, Optional[str]]]:
         """Return (profile_id, runtime_status, runtime_status_since) per profile.
 
-        Read-only helper used by RuntimeLifecycleStore (BL-051 AP-2). No SQL
-        write surface. Consumers needing full RuntimeInstance rows should use
+        Read-only helper used by RuntimeLifecycleStore. No SQL write surface.
+        Consumers needing full RuntimeInstance rows should use
         list_instances_by_device or list_instances.
         """
         cur = self._conn.execute(

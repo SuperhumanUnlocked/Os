@@ -21,7 +21,7 @@
 S0 Registry Tooling — validated write-side library for runtime_instances.
 
 Three responsibilities:
-  1. Pydantic validators that enforce the invariants from Concept §4.3:
+  1. Pydantic validators that enforce the invariants:
        - value <= max_technical (context, kv_cache_budget)
        - worker_context_limit <= context_ui_max
        - cli_flags / quirks / kv_cache_dtype_allowed parseable as JSON
@@ -30,7 +30,7 @@ Three responsibilities:
      write reaches the DB.
   3. Reduced auto-backup: pre-import + pre-delete only. INSERT and
      UPDATE are not destructive — Phase-0 backup + provenance columns
-     cover those cases. See Concept §0.1 + §3.1 (provenance).
+     cover those cases.
 
 Cross-DB FK validation for client_id is performed against MKStore. The
 caller passes an MKStore instance; tooling does not own the connection
@@ -54,7 +54,7 @@ logger = logging.getLogger(__name__)
 
 
 # ======================================================================
-# Constants — fixed enums from Charter + migrations
+# Constants — fixed enums
 # ======================================================================
 
 WORKER_STATUS_VALUES = {"recommended", "supported", "experimental", "paused"}
@@ -180,7 +180,7 @@ def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
 
 
 # ======================================================================
-# Pydantic validation — local to tooling.py per Concept §4.3
+# Pydantic validation — local to tooling.py
 # ======================================================================
 
 def _is_parseable_json_object(value: str) -> bool:

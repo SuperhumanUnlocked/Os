@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "EC Registry Import-Guard Tests (BL-051 AP-2)"
+# Title: "EC Registry Import-Guard Tests"
 # DocType: "Code"
 # CodeType: "Test"
 # System: "Gepetto"
@@ -13,8 +13,8 @@
 # Status: "Active"
 # Summary: >
 #   Mechanical architecture verification: Gepetto/MK/** and Gepetto/EC/file_service/**
-#   must never import RuntimeLifecycleStore. Lifecycle is owned by EC Registry
-#   (S2 consumer at AP-7); MK and S1 have no lifecycle write/read responsibility.
+#   must never import RuntimeLifecycleStore. Lifecycle is owned by EC Registry;
+#   MK and S1 have no lifecycle write/read responsibility.
 # DocID: "17c8d9e0f1234567890123456701bcde"
 # Visibility: "Visible"
 # Calls: []
@@ -22,17 +22,14 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Import-guard tests for EC Registry RuntimeLifecycleStore (BL-051 AP-2).
+"""Import-guard tests for EC Registry RuntimeLifecycleStore.
 
-Concept v0.8.4 §2.5 + §AP-2:
+Verify that:
+    - Gepetto/MK/** does not import RuntimeLifecycleStore (Cross-DB discipline).
+    - Gepetto/EC/file_service/** does not import RuntimeLifecycleStore
+      (S1 has no lifecycle write/read responsibility).
 
-    "EC Registry (Profile + Lifecycle): Import-Guard-Test stellt sicher,
-    dass Gepetto/MK/** RuntimeLifecycleStore nicht importiert (Cross-DB-
-    Disziplin) und dass Gepetto/EC/file_service/** RuntimeLifecycleStore
-    nicht importiert (S1 hat dort nichts zu suchen)."
-
-Method: static AST scan. Pattern mirrors
-Gepetto/MK/governance/tests/test_import_guard.py introduced in AP-1.
+Method: static AST scan.
 """
 from __future__ import annotations
 

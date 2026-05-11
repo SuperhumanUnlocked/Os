@@ -30,8 +30,8 @@ Categories:
   8. Concurrency & WAL
   9. Data model properties (RuntimeInstance)
 
-Lifecycle states (canonical, BL-051 AP-2): OFF, LOADING, RUNNING, ERROR.
-Lowercase values (idle/running/loading/error) are forbidden after Migration 007.
+Lifecycle states (canonical): OFF, LOADING, RUNNING, ERROR.
+Lowercase values (idle/running/loading/error) are forbidden.
 """
 from __future__ import annotations
 
@@ -480,7 +480,7 @@ class TestStatusTransitions:
         assert store.get_instance("vllm-qwen32b-fp4").runtime_status == "OFF"
 
     def test_same_status_noop_preserves_since(self, store, ts):
-        """BL-051 AP-2: same-status update is idempotent; runtime_status_since unchanged."""
+        """Same-status update is idempotent; runtime_status_since unchanged."""
         store.add_instance(_make_instance(ts=ts))
         # Initial OFF state has no since (NULL on insert).
         # Transition to LOADING to populate since.
@@ -523,7 +523,7 @@ class TestInvalidTransitions:
             store.update_status("vllm-qwen32b-fp4", "bogus")
 
     def test_lowercase_status_rejected(self, store, ts):
-        """BL-051 AP-2: lowercase status values are forbidden after Migration 007."""
+        """Lowercase status values are forbidden."""
         store.add_instance(_make_instance(ts=ts))
         for bad in ("idle", "loading", "running", "error"):
             with pytest.raises(ValueError, match="Invalid status"):
@@ -536,13 +536,10 @@ class TestInvalidTransitions:
 class TestStatusWriteIsolation:
     """Status writes are scoped to the target instance only.
 
-    BL-051 AP-7 7-α removed the Exclusive-Slot demotion side-effect from
-    update_status. These tests pin the new contract: multi-active per
-    device is allowed; a status write on profile A must not touch any
-    column on profile B.
+    Multi-active per device is allowed at the data layer; a status write
+    on profile A must not touch any column on profile B.
 
-    Single-active is enforced by the UI state-machine (Concept v0.8.4
-    §2.5), not by the data layer.
+    Single-active is enforced by the UI state-machine, not by the data layer.
     """
 
     def test_multiple_heavy_profiles_can_remain_running_on_same_device(
@@ -560,7 +557,7 @@ class TestStatusWriteIsolation:
         store.update_status("vllm-a", "RUNNING")
         store.update_status("trt-a", "LOADING")
         store.update_status("trt-a", "RUNNING")
-        # Both stay RUNNING. Pre-AP-7 7-α vllm-a would have been demoted.
+        # Both stay RUNNING.
         assert store.get_instance("vllm-a").runtime_status == "RUNNING"
         assert store.get_instance("trt-a").runtime_status == "RUNNING"
 
@@ -759,7 +756,7 @@ class TestEdgeCases:
         assert got.warmup_timeout_sec == 30
 
     def test_default_status_is_off(self, ts):
-        """BL-051 AP-2: dataclass default is OFF, not idle."""
+        """Dataclass default is OFF, not idle."""
         inst = _make_instance(ts=ts)
         assert inst.runtime_status == "OFF"
         assert inst.runtime_status_since is None
