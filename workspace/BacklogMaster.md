@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.50.0  
+**Version:** v0.51.0  
 **Date:** 2026-05-11  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.51.0 changes (2026-05-11):** **BL-053 form changed** — von "Detail Card + Concept-on-demand" auf **Handoff-resident** (lebt im Chat, nicht als persistentes Concept-File). Scope-Erweiterung von ursprünglich "Documentation Refresh Sweep, M" auf **drei-phasiges Programm**: Phase I Fact-Sheet-Refresh + Inventar-Aufbau (D1 Code-Leichen, D2 BL/Phase-Kommentare, D3 Files >1000 Zeilen, D4 Drift) über 12 APs (AP-I-1 bis AP-I-12, kleinste Module zuerst, Spark gleichwertig zu Gepetto); Phase II mechanisches Aufräumen pro Modul mit Eskalations-Triggern; Phase III strukturelle Refactors als eigene BLs pro D3-File (Triangle-pflichtig). Lebens-Definition (Vier-Pfad-Check) und Eskalations-Trigger T1–T7 im Handoff. Triangle-Review für BL-053 selbst skipped (Operator-Entscheidung 2026-05-11; methodisches Aufräum-Programm, nicht architekturkritisch). Doku-Freeze hebt sich bei Phase-I-Closure (nicht erst Phase III). Maturity bleibt READY. Status: not started.
 
 **v0.50.0 changes (2026-05-11):** **BL-05Z (fc_parser Backfill + Consumer Path) absorbed into BL-050 (Profile Generator).** Operator-Entscheidung 2026-05-11 nach Code-Survey: `fc_parser` ist heute eine vorbereitete DB-Spalte ohne Konsumenten. Produktive Quellen für FC-Parser-Werte sind heute (a) `Spark/profiles/*_start.sh` mit hardcoded `--tool-call-parser <wert>` (Spark-Modelle) und (b) `Gepetto/EC/workerbee/profiles/execution_profiles.yaml` `parser:`-Feld (S5-Worker-Preflight auf Windows). Spark-Agent liest `execution_profiles.yaml` NICHT — der Datenfluss zum Container-Start hat keinen Berührungspunkt mit dem YAML. Entscheidung über Backfill vs. Spalten-Drop kann nicht eigenständig gefällt werden, weil sie an die DB→Skript+Spec-Pipeline gebunden ist, die BL-050 baut. **Mechanik:** BL-05Z Detail-Card gelöscht, Cluster-I-Zeile entfernt, Strategic Sequence Phase A re-numbered (A1=BL-053, A2=BL-05V, A3=BL-05X, A4=BL-063; Phase A shrinks from 5 to 4 entries). **Current sequence head: BL-053.** BL-050 Detail-Card erweitert um `fc_parser`-Eintrag in §Why IDEA (Konsument-Pfad-Frage absorbiert: Backfill aus YAML + Shell-Skripten vs. Spalten-Drop vs. anderes Datenmodell — Concept-Pass entscheidet).
 
@@ -495,6 +497,7 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 **Type:** `OPS` | **Maturity:** `IDEA` | **Last verified:** 2026-04-30
 
 - **Trigger:** BL-051 closure. Until then, all Fact Sheets are frozen per master.md §6 Documentation Freeze rule.
+- **Form (2026-05-11):** Handoff-resident, nicht als persistentes Concept-File. Drei Phasen (I Doku-Refresh + Inventar, II mechanisches Cleanup, III Refactor-BLs). 12 APs in Phase I. Phase-II-AP-Liste wird in AP-I-12 erstellt. Phase-III-BLs entstehen aus D3 + D1-escalated. Lebens-Definition und Eskalations-Trigger im Handoff. Triangle-Review für BL-053 selbst skipped.
 - **Vision:** Sweep of all Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) against the post-BL-051 code state. Re-establish documentation truth after the BL-046 + BL-047 + BL-048 + BL-049 + BL-051 cumulative changes.
 - **Known inconsistencies that will be resolved here (Catch-Up log):**
   - `Gepetto/EC/registry/FACT_SHEET.md` (lines 43–48, 161): references to `python -m Gepetto.EC.registry.admin <cmd>`. The `admin.py` compat shim was dropped 2026-04-30 inline with BL-047 closure work; references must be replaced by `python -m Gepetto.EC.registry.cli <cmd>`.
