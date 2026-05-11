@@ -259,7 +259,6 @@ def _make_client(
         display_name=display_name,
         client_type="internal",
         visible_in_ui=True,
-        active_profile_id=None,
         max_lines=None,
         max_bytes=None,
         allow_full_file=False,

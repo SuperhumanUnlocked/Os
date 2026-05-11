@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.48.0  
+**Version:** v0.49.0  
 **Date:** 2026-05-11  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.49.0 changes (2026-05-11):** **BL-05W closed 2026-05-11** — ersatzlos entfernt gemäss §0 Document Rules. Operator decision: dropped concept (Option α). Implementation: Migration 005 (native SQLite `ALTER TABLE clients DROP COLUMN active_profile_id`), seed 001 column synchronised, MK production code drops (`Client` dataclass field, `MKStore` row mapper, `GovernanceTooling.set_active_profile` method + `clear_slot` reset SQL + 3 docstrings, CLI subcommand `client set-profile` + `cmd_client_set_profile` + dispatcher + display block + module docstring), test drops across 7 files (MK `test_tooling.py` `TestSetActiveProfile` class + parametrize entry + clear_slot setup/assertion; MK `test_cli.py` `TestClientSetProfile` class + show null-dash assertion + header docstring; MK `test_persistence_integration.py` column set + seed-null test; S1 `test_ops_authz.py` + `test_workspace_root_per_client.py` negative-leakage assertions; Router `test_api_clients.py` + `test_dto_factory.py` `Client` kwarg). Tests 1732→1715 (−17). Pre-migration: DB-Backup created + NULL-count guard returned 0. Live-Smoke verified: `client show internal_0` no longer displays `active_profile_id` line; `client set-profile` rejected with argparse `invalid choice` (rc=2); `client clear external_2` rc=0. Single commit on master, tag `v1.57.0`. **Strategic Sequence Phase A re-numbered:** sequence head moves from BL-05W to BL-05Z (fc_parser Backfill, S/M); Phase A shrinks from 6 to 5 entries.
 
 **v0.48.0 changes (2026-05-11):** **BL-05Y closed 2026-05-11** — ersatzlos entfernt gemäss §0 Document Rules. Implementation across 5 APs: AP-2a M²→S1 file relocation (BL-057 absorbed), AP-2b 18 wrapper DTOs (S1 ops_clients/pending/sessions), AP-3a/b/c S2 DTO Relocation (Heavy 5 classes, Ollama 4 classes + 3 new daemon DTOs with adapter-pattern for `/status`, `api/models.py` drain + dead-code cleanup), AP-4 DTO Discipline Hook (`Gepetto/tests/test_dto_discipline.py`, AST-based, 27 Class-A endpoints + 1 count guard, parametrised). Tests 1617→1732 (+115). Live-Smoke verified across all touched surfaces (Ollama lifecycle+chat, vLLM worker lifecycle, file read/summarize). Merged to master with `--no-ff`, tag `v1.56.0`. BL-053 enriched with three Concept §A.2 drift catch-ups discovered during execution. **Strategic Sequence Phase A re-numbered:** sequence head moves from BL-05Y to BL-05W (Legacy Profile-Binding Retire, S); Phase A shrinks from 7 to 6 entries.
 
@@ -175,7 +177,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-05V | `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen) | MK | — | REF | LOCAL | M | IDEA | 2026-05-02 |
-| BL-05W | Legacy Profile-Binding Retire (`active_profile_id` + CLI `client set-profile`) | MK | — | REF | LOCAL | S | IDEA | 2026-05-01 |
 | BL-05X | Storage Consolidation (Pending JSONL → SQLite) | EC | S1 | REF | CROSS | M | IDEA | 2026-05-01 |
 | BL-05Z | fc_parser Backfill + Consumer Path | EC | — | FEAT | CROSS | M | IDEA | 2026-05-01 |
 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
@@ -192,12 +193,11 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-05W | S | Legacy Profile-Binding Retire |
-| A2 | BL-05Z | S/M | fc_parser Backfill |
-| A3 | BL-053 | M | Documentation Refresh Sweep — nach A1–A2 |
-| A4 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A5 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A6 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-05Z | S/M | fc_parser Backfill |
+| A2 | BL-053 | M | Documentation Refresh Sweep — nach A1 |
+| A3 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A4 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A5 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Phase B — Strategic Architecture Items (after Phase A or parallel from A7+):*
 
@@ -212,7 +212,7 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 *Off-Strategic-Sequence (langfristige Vision, kein heute geplanter Trigger):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
-Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-05W).**
+Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-05Z).**
 
 **Open sequence question:** **BL-036 (Multi-device setup)** wurde 2026-05-06 von vager Vision zur konkreten Backend-Konsolidierungs-BL aufgewertet. Triangle-Review-Pflicht vor Concept-Schreibung. Position B5 ist eine Setzung; je nach Wert-Druck könnte BL-036 nach vorne gezogen werden (z.B. wenn ProArt produktiv werden soll).
 
@@ -557,31 +557,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - `MKStore` (Read-Aggregat) — bleibt unberührt.
 - **Strategic Sequence Position:** Outside the binding sequence. Triggert nicht automatisch auf BL-051 closure (im Gegensatz zu BL-053). Aktiviert nur bei mindestens einer der oben gelisteten Trigger-Bedingungen.
 - **Dependencies:** BL-051 fully merged (damit `GovernanceTooling.set_workspace_root` als Schreib-Surface produktiv ist und dieselbe Klasse zur Aufteilung steht).
-
----
-
-### BL-05W — Legacy Profile-Binding Retire (`active_profile_id` + CLI `client set-profile`)
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-01
-
-- **Trigger:** BL-051 closure. Catch-Up reserved during Concept v0.4 Triangle (2026-05-01).
-- **Question:** Is the existing `governance.db.clients.active_profile_id` column plus its CLI command `governance client set-profile` a **dropped concept** or a **dormant feature**? Today: 7/7 NULL, no productive reader, no productive writer. CLI exists with help text „Bind a profile to the slot, or clear with --clear“.
-- **Why this is its own BL:** During BL-051 Triangle Review, the question was raised whether the column should be reused for the new Runtime-Lifecycle-State. The Operator decision was: no — the column has a different semantic meaning („Client is bound to this profile“, Operator-driven) than the new Lifecycle-State („Client is currently running on this profile“, S2-driven). BL-051 introduced new columns `active_runtime_profile_id`, `active_runtime_status`, `active_runtime_since` and left `active_profile_id` untouched. The Status-Klarung of the legacy column requires its own factual assessment.
-- **Two outcomes possible:**
-  - **(a) Dropped concept:** Operator confirms the binding feature was never productively used and is not planned. Result: DROP `active_profile_id`, retire CLI command `client set-profile`, clean up tests + display code.
-  - **(b) Dormant feature:** Operator identifies a use case (e.g., per-client profile assignment for multi-tenancy). Result: define productive writer + reader, document the workflow, possibly extend UI.
-- **Affected Files (preliminary):**
-  - `Gepetto/MK/governance/migrations/` (new migration if drop)
-  - `Gepetto/MK/governance/cli.py` (cmd_client_set_profile, parser p_set_profile)
-  - `Gepetto/MK/governance/models.py` + `store.py` (Client dataclass field)
-  - `Gepetto/MK/governance/tooling.py` (clear_slot reset logic mentions it)
-  - `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` (DTO mentions exclusion)
-  - Tests in `Gepetto/MK/governance/tests/`
-- **Estimated effort:** S. Either way (drop or activate), the work is bounded — column exists, CLI exists, all touchpoints are findable.
-- **Why IDEA:** Decision (a) vs. (b) needs Operator input before scoping further. Today's 7/7 NULL state suggests (a), but missing decision is missing decision.
-- **Dependencies:** BL-051 fully merged. Concept-phase coordinates with whether the dropped column would conflict with anything BL-051 introduced.
-- **Not in scope:** Multi-tenancy design beyond simple per-client profile binding.
-- **Strategic Sequence Position:** Outside the binding sequence. Triggered by BL-051 closure as Catch-Up.
 
 ---
 

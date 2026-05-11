@@ -14,7 +14,7 @@
 # Summary: >
 #   Unit tests for the MK Governance CLI (BL-046 Slice 1 A-5). Covers
 #   list/show output, every write subcommand, mutex validation on
-#   set-name / set-profile, tooling-error surfacing, argparse errors,
+#   set-name, tooling-error surfacing, argparse errors,
 #   and the --db-path / --actor mechanics.
 # DocID: "bca6510a0c0000000000000000000000"
 # Visibility: "Visible"
@@ -219,11 +219,10 @@ class TestClientShow:
         assert out == ""
 
     def test_show_renders_null_as_dash(self, invoke):
-        # external_1 has no display_name / profile in fresh seed
+        # external_1 has no display_name in fresh seed
         rc, out, _ = invoke(["client", "show", "external_1"])
         assert rc == 0
         assert "display_name:           -" in out
-        assert "active_profile_id:      -" in out
 
 
 # ==========================================================================
@@ -312,41 +311,6 @@ class TestClientSetApproval:
         # We can't easily read updated_by via MKStore (not modelled), but
         # the tooling write path was exercised; approval flag confirms it.
         assert store.get_client("external_1").read_auto_approve is True
-
-
-# ==========================================================================
-# TestClientSetProfile
-# ==========================================================================
-
-
-class TestClientSetProfile:
-
-    def test_set_profile_writes_value(self, invoke, store):
-        rc, _, _ = invoke(
-            ["client", "set-profile", "internal_2", "prof_qwen32b"]
-        )
-        assert rc == 0
-        assert store.get_client("internal_2").active_profile_id == "prof_qwen32b"
-
-    def test_set_profile_clear(self, invoke, store, tooling):
-        tooling.set_active_profile("internal_2", "prof_alpha", actor="seed")
-        rc, _, _ = invoke(
-            ["client", "set-profile", "internal_2", "--clear"]
-        )
-        assert rc == 0
-        assert store.get_client("internal_2").active_profile_id is None
-
-    def test_set_profile_both_is_usage_error(self, invoke):
-        rc, _, err = invoke(
-            ["client", "set-profile", "internal_2", "p1", "--clear"]
-        )
-        assert rc == 2
-        assert "cannot combine" in err
-
-    def test_set_profile_neither_is_usage_error(self, invoke):
-        rc, _, err = invoke(["client", "set-profile", "internal_2"])
-        assert rc == 2
-        assert "must provide either" in err
 
 
 # ==========================================================================

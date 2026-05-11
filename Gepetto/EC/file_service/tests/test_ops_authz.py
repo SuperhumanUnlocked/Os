@@ -199,7 +199,7 @@ class TestOpsClientsGetAuthz:
         assert body["status"] == "success"
         assert len(body["clients"]) == 7  # All 7 slots, no filter
         # BL-051 AP-6: DTO is GovernanceClientDTO (trust + boundary only).
-        # Runtime fields (active_profile_id, max_lines, allow_full_file)
+        # Runtime fields (max_lines, allow_full_file)
         # remain excluded; AP-6 additionally drops *_authorized fields and
         # adds the computed `is_bound` plus per-client `workspace_root`.
         first = body["clients"][0]
@@ -215,7 +215,6 @@ class TestOpsClientsGetAuthz:
         assert "governance_authorized" not in first
         assert "policy_role" not in first
         assert "max_lines" not in first
-        assert "active_profile_id" not in first
 
     def test_ops_clients_get_unauthorized(self, tmp_path):
         """governance_authorized=False -> 403 not_governance_authorized."""

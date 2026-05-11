@@ -160,16 +160,16 @@ class TestGovernanceMigration:
             assert row is not None
 
     def test_migration_creates_all_columns(self, migrated_db):
-        """All columns from Concept §3.5 + BL-051 AP-1 must exist.
+        """All columns from Concept §3.5 + BL-051 AP-1 + BL-05W must exist.
 
         Spalten-Set ist Single-Source-of-Truth-orientiert: BL-051 AP-1 erweitert
-        die clients-Tabelle um ``workspace_root`` (Migration 003). Bei jeder
-        weiteren Schema-Erweiterung wächst dieses Set entsprechend mit.
+        die clients-Tabelle um ``workspace_root`` (Migration 003). BL-05W
+        entfernt ``active_profile_id`` (Migration 005). Bei jeder weiteren
+        Schema-Erweiterung wächst dieses Set entsprechend mit.
         """
         expected = {
             "client_id", "display_name", "client_type",
             "visible_in_ui",
-            "active_profile_id",
             "max_lines", "max_bytes", "allow_full_file",
             "read_auto_approve", "write_auto_approve",
             "ollama_authorized", "worker_authorized",
@@ -312,15 +312,6 @@ class TestGovernanceSeed:
             "internal_1", "internal_3",
         ):
             assert flag_sums[cid] == 0, f"{cid} unexpectedly has authz flags set"
-
-    def test_seed_active_profile_id_is_null(self, seeded_db):
-        """active_profile_id is NULL in seed — Slice 2 binds profiles."""
-        with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
-            rows = conn.execute(
-                "SELECT client_id, active_profile_id FROM clients"
-            ).fetchall()
-        for cid, apid in rows:
-            assert apid is None, f"{cid} has unexpected active_profile_id {apid!r}"
 
     def test_seed_all_rows_marked_updated_by_seed(self, seeded_db):
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:

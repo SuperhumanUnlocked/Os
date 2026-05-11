@@ -1,0 +1,53 @@
+-- ============================================================
+-- MK Governance: BL-05W — Drop active_profile_id column
+-- ============================================================
+-- Schema-only migration. Drops the ``active_profile_id`` column
+-- from the ``clients`` table. The column was added by Migration
+-- 001 as the operator-driven binding "client X is bound to
+-- profile Y" (static 1:1 mapping). It was never wired up to a
+-- productive reader and never written outside its own CLI
+-- (``governance client set-profile``). Production state was
+-- 7/7 NULL across all client slots (verified 2026-05-11 via
+-- NULL-count guard returning 0).
+--
+-- Architectural context (BL-05W Concept §1):
+--   The runtime lifecycle now lives in
+--   ``registry.db.runtime_instances`` via the ``client_id`` FK
+--   plus the ``runtime_status`` column (canonical set
+--   {OFF, LOADING, RUNNING, ERROR}) plus ``runtime_status_since``.
+--   That model supports multiple profiles per client with
+--   independent lifecycle, owned by
+--   ``runtime_lifecycle_store.update_status()`` and written by
+--   the S2 RuntimeManager on lifecycle events. The static
+--   binding model in ``clients.active_profile_id`` has no
+--   semantic counterpart in this new world; it is residue of
+--   the pre-BL-046 single-profile-per-client world.
+--
+-- Migration runner contract:
+--   The Gepetto persistence MigrationRunner owns transactions
+--   and FK pragmas. This file therefore contains plain DDL
+--   only -- no BEGIN/COMMIT/ROLLBACK, no PRAGMA foreign_keys.
+--   See Gepetto/persistence/runner.py docstring "Migration
+--   format restrictions".
+--
+-- SQLite ALTER TABLE DROP COLUMN is supported natively from
+-- SQLite 3.35.0 (2021-03-12). The Gepetto venv ships with
+-- 3.50.4 (verified during BL-051 AP-11c, see Migration 004
+-- header), so the simple form below is safe -- no
+-- table-rebuild required.
+--
+-- Pre-conditions:
+--   * Migration 001 (initial_schema) has been applied.
+--   * The clients.active_profile_id column exists.
+--   * NULL-count guard returned 0 before applying
+--     (BL-05W Concept §3.2, AP-0 sign-off 2026-05-11).
+--   * No production code path reads or writes the column
+--     after BL-05W AP-3 (cli.py, tooling.py, models.py,
+--     store.py drops applied in the same commit).
+--
+-- Concept reference: BL-05W Concept v1.1 (chat artifact,
+-- not persisted per Lifecycle Step 5 -- mechanical retire
+-- without Triangle Review).
+-- ============================================================
+
+ALTER TABLE clients DROP COLUMN active_profile_id;

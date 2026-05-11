@@ -34,7 +34,6 @@ Subcommands (Concept §3.10 + A-4/A-5/A-6 execution decisions):
   client show <slot>
   client set-name     <slot> (<n> | --clear)  [--actor NAME]
   client set-approval <slot> [--read on|off] [--write on|off]  [--actor NAME]
-  client set-profile  <slot> (<profile_id> | --clear)  [--actor NAME]
   client set-limits   <slot> [--max-lines N] [--max-bytes N] [--allow-full-file on|off]  [--actor NAME]
   client set-authz    <slot> <flag> <on|off>  [--actor NAME]
   client clear        <slot>  [--actor NAME]
@@ -71,7 +70,7 @@ Design decisions mirrored from ``persistence/cli.py`` (unless noted):
     names internally. Short names match Concept §3.10's example
     wording and reduce operator typing. The tooling-layer whitelist
     still governs which column names are SQL-safe.
-  - ``set-name`` and ``set-profile`` accept either a positional value
+  - ``set-name`` accepts either a positional value
     or ``--clear`` (mutually exclusive, enforced at handler level
     because argparse's native mutex support for optional positionals
     is fragile).
@@ -206,7 +205,6 @@ def _format_show_block(client: Client) -> str:
         f"display_name:           {_format_none(client.display_name)}",
         f"client_type:            {client.client_type}",
         f"visible_in_ui:          {_format_bool(client.visible_in_ui)}",
-        f"active_profile_id:      {_format_none(client.active_profile_id)}",
         f"max_lines:              {_format_none(client.max_lines)}",
         f"max_bytes:              {_format_none(client.max_bytes)}",
         f"allow_full_file:        {_format_bool(client.allow_full_file)}",
@@ -284,27 +282,6 @@ def cmd_client_set_approval(
         write=_parse_on_off(args.write),
         actor=args.actor,
     )
-    return 0
-
-
-def cmd_client_set_profile(
-    args: argparse.Namespace, tooling: GovernanceTooling
-) -> int:
-    """Set or clear ``active_profile_id``. Same mutex pattern as set-name."""
-    if args.clear and args.profile_id is not None:
-        print(
-            "error: cannot combine a profile_id argument with --clear",
-            file=sys.stderr,
-        )
-        return 2
-    if not args.clear and args.profile_id is None:
-        print(
-            "error: must provide either a profile_id or --clear",
-            file=sys.stderr,
-        )
-        return 2
-    new_profile = None if args.clear else args.profile_id
-    tooling.set_active_profile(args.slot, new_profile, actor=args.actor)
     return 0
 
 
@@ -599,31 +576,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_actor_arg(p_set_approval)
 
-    # --- client set-profile -----------------------------------------------
-    p_set_profile = client_subs.add_parser(
-        "set-profile",
-        help="Set or clear active_profile_id.",
-        description=(
-            "Bind a profile to the slot, or clear with --clear. Exactly "
-            "one of <profile_id> or --clear is required. NOTE: cross-DB "
-            "validation against EC/registry.db is deliberately not done "
-            "at this layer (Slice 2 concern)."
-        ),
-    )
-    p_set_profile.add_argument("slot", help="Slot ID.")
-    p_set_profile.add_argument(
-        "profile_id",
-        nargs="?",
-        default=None,
-        help="Profile ID (omit when using --clear).",
-    )
-    p_set_profile.add_argument(
-        "--clear",
-        action="store_true",
-        help="Set active_profile_id to NULL.",
-    )
-    _add_actor_arg(p_set_profile)
-
     # --- client set-limits -----------------------------------------------
     p_set_limits = client_subs.add_parser(
         "set-limits",
@@ -683,7 +635,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "clear",
         help="Reset occupant data for a slot (internal_0 is protected).",
         description=(
-            "Reset display_name, active_profile_id, approvals, limits, "
+            "Reset display_name, approvals, limits, "
             "description to seed defaults. Structural columns (type, "
             "visible_in_ui, authz flags) are preserved. internal_0 is "
             "rejected by the tooling layer."
@@ -861,8 +813,6 @@ def main(
                 return cmd_client_set_name(args, t)
             if args.command == "set-approval":
                 return cmd_client_set_approval(args, t)
-            if args.command == "set-profile":
-                return cmd_client_set_profile(args, t)
             if args.command == "set-limits":
                 return cmd_client_set_limits(args, t)
             if args.command == "set-authz":

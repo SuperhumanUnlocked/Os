@@ -188,41 +188,6 @@ class TestSetApproval:
 
 
 # ==========================================================================
-# TestSetActiveProfile
-# ==========================================================================
-
-
-class TestSetActiveProfile:
-
-    def test_sets_and_clears_profile(self, tooling, read_row):
-        tooling.set_active_profile("external_1", "prof_alpha", actor="op")
-        assert read_row("external_1")["active_profile_id"] == "prof_alpha"
-        tooling.set_active_profile("external_1", None, actor="op")
-        assert read_row("external_1")["active_profile_id"] is None
-
-    @pytest.mark.parametrize("bad_id", ["", " ", "   ", "\t"])
-    def test_empty_or_whitespace_profile_id_rejected(self, tooling, bad_id):
-        with pytest.raises(ValueError, match="profile_id must be"):
-            tooling.set_active_profile("external_1", bad_id, actor="op")
-
-    def test_invalid_slot_rejected(self, tooling):
-        with pytest.raises(ValueError, match="unknown slot"):
-            tooling.set_active_profile("not_a_slot", "p1", actor="op")
-
-    def test_no_cross_db_validation(self, tooling, read_row):
-        """Slice 1 deliberately does not validate profile_id against
-        EC/registry.db. Arbitrary strings must persist unchanged.
-        """
-        tooling.set_active_profile(
-            "external_1", "profile_that_does_not_exist_anywhere", actor="op"
-        )
-        assert (
-            read_row("external_1")["active_profile_id"]
-            == "profile_that_does_not_exist_anywhere"
-        )
-
-
-# ==========================================================================
 # TestSetWorkspaceRoot (BL-051 AP-1)
 # ==========================================================================
 
@@ -455,7 +420,6 @@ class TestClearSlot:
             allow_full_file=True,
             actor="op",
         )
-        tooling.set_active_profile("external_1", "prof_alpha", actor="op")
         tooling.set_workspace_root(
             "external_1", "D:\\Lab\\workspace", actor="op"
         )
@@ -464,7 +428,6 @@ class TestClearSlot:
         row = read_row("external_1")
         # Occupant columns reset to seed defaults
         assert row["display_name"] is None
-        assert row["active_profile_id"] is None
         assert row["read_auto_approve"] == 0
         assert row["write_auto_approve"] == 0
         assert row["max_lines"] == 0
@@ -569,10 +532,6 @@ class TestActorValidation:
         pytest.param(
             lambda t, a: t.set_approval("external_1", read=True, actor=a),
             id="set_approval",
-        ),
-        pytest.param(
-            lambda t, a: t.set_active_profile("external_1", "p1", actor=a),
-            id="set_active_profile",
         ),
         pytest.param(
             lambda t, a: t.set_limits("external_1", max_lines=100, actor=a),

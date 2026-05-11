@@ -896,7 +896,6 @@ class TestEndpointsHttpContract:
             "governance_authorized",
             "policy_role",
             "max_lines",
-            "active_profile_id",
         ):
             assert key not in first, f"Unexpected leakage: {key}"
 

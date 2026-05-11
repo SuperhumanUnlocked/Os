@@ -40,7 +40,6 @@ class Client:
     display_name: Optional[str]
     client_type: str
     visible_in_ui: bool
-    active_profile_id: Optional[str]
     max_lines: Optional[int]
     max_bytes: Optional[int]
     allow_full_file: bool

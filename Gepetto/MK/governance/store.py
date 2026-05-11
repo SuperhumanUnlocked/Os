@@ -125,7 +125,6 @@ def _row_to_client(row: sqlite3.Row) -> Client:
         display_name=row["display_name"],
         client_type=row["client_type"],
         visible_in_ui=bool(row["visible_in_ui"]),
-        active_profile_id=row["active_profile_id"],
         max_lines=row["max_lines"],
         max_bytes=row["max_bytes"],
         allow_full_file=bool(row["allow_full_file"]),

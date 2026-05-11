@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.75.0
+**Version:** v1.76.0
 **Date:** 2026-05-11
 **Maintainer:** Mirko Kubin
 
@@ -389,7 +389,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Active WP:** none — BL-05Y closed 2026-05-11, merged to master, tagged `v1.56.0`. Phase A sequence head moves to **BL-05W** (Legacy Profile-Binding Retire, S).
+**Active WP:** none — BL-05W closed 2026-05-11, single commit on master, tagged `v1.57.0`. Phase A sequence head moves to **BL-05Z** (fc_parser Backfill, S/M).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -403,15 +403,15 @@ Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1732 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05Y Closure 2026-05-11, on master nach Merge). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-053 Documentation Refresh Sweep adressiert.
+**Test Baseline:** **1715 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05W Closure 2026-05-11, on master). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-053 Documentation Refresh Sweep adressiert.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-05W | 2026-05-11 | Legacy Profile-Binding Retire. `governance.db.clients.active_profile_id` column dropped (Migration 005, native SQLite DROP COLUMN). Residue of the retired static client→profile binding model — runtime lifecycle lives in `registry.db.runtime_instances.runtime_status` since BL-046 Slice 2 + BL-051. Production state 7/7 NULL pre-migration. Touchpoints: Migration 005, seed 001, `Client` dataclass field, `MKStore` row mapper, `GovernanceTooling.set_active_profile` method + `clear_slot` reset SQL + 3 docstrings, CLI subcommand `client set-profile` + `cmd_client_set_profile` + dispatcher + display block + module docstring. Test drops: MK `test_tooling.py` (TestSetActiveProfile class, parametrize entry, clear_slot setup+assertion), MK `test_cli.py` (TestClientSetProfile class, show null-dash assertion, header docstring), MK `test_persistence_integration.py` (column set, seed-null test); S1 `test_ops_authz.py` + `test_workspace_root_per_client.py` (negative-leakage assertions); Router `test_api_clients.py` + `test_dto_factory.py` (Client kwarg). Tests 1732→1715 (−17). DB-Backup pre-migration; NULL-count guard `0` pre-migration. Single commit on master, tag `v1.57.0`. |
 | BL-05Y | 2026-05-11 | UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook. AP-2a M²→S1 Relocation (BL-057 absorbed), AP-2b 18 wrapper DTOs (S1 ops_clients/pending/sessions), AP-3a/b/c S2 DTO Relocation (Heavy 5 Klassen, Ollama 4 Klassen + 3 neue Daemon-DTOs mit Adapter-Pattern für `/status`, `api/models.py` Drain + dead-code cleanup in `api/__init__.py`), AP-4 DTO Discipline Hook (`Gepetto/tests/test_dto_discipline.py`, AST-based, 27 Class-A-Endpoints + 1 count guard, parametrisiert). Tests 1617→1732 (+115). Live-Smoke gesamt grün. Tag `v1.56.0`. |
 | BL-05Y AP-2 | 2026-05-10 | UI DTO Contract Normalization für S1 ops + relocated M² ops endpoints. AP-2a Relocation (M²→S1, BL-057 absorbed), AP-2b-i (S1 ops_clients, 6 DTOs), AP-2b-ii (Pending, 5 DTOs), AP-2b-iii (Sessions, 7 DTOs inkl. shared body DTO). 18 neue DTO-Klassen total. Wire-Format unverändert (DTO-Pinning); approve/deny mit `model_validate` inline + `extra="forbid"` Body-Hardening. Tests 1617→1701. Tag `bl-05y-pre-AP-3a`. |
-| BL-061 | 2026-05-08 | M² UI-DTO Layer. Neues Pydantic-Modul `Gepetto/M2/dtos/ui/profiles.py` mit `UnifiedProfileDTO` und `WorkerModelDTO`. Drei Endpoints umgestellt (`_build_profiles_from_registry`, `_build_ollama_profiles`, `worker_models_endpoint`). +13 DTO-Disziplin-Tests. Live-Smoke verifiziert. Adressiert Schwachstelle S-1 aus `Governance_Process.md` v2.0. |
 
 ### Blockers
 

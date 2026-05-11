@@ -31,7 +31,7 @@ Implementation per Concept v0.5.2 §3.9 with execution-level refinements
 recorded in the Slice 1 Progress Tracker:
 
 - ``clear_slot`` is implemented and resets occupant data (display_name,
-  active_profile_id, approvals, limits, description) to seed defaults
+  approvals, limits, description) to seed defaults
   while preserving structural columns (client_type, visible_in_ui, the
   four authz flags). ``internal_0`` — the designated Bootstrap-Admin
   slot (Charter v0.7 §3.3) — is rejected with ``ValueError``; it must
@@ -39,8 +39,8 @@ recorded in the Slice 1 Progress Tracker:
 - ``actor`` is a mandatory per-call keyword argument on every setter.
   An empty or whitespace-only actor is rejected as ``ValueError``
   (garbage-in/garbage-out for the audit trail is not acceptable).
-- ``set_display_name`` and ``set_active_profile`` accept ``None`` as
-  a deliberate clear; they reject empty and whitespace-only strings
+- ``set_display_name`` accepts ``None`` as
+  a deliberate clear; it rejects empty and whitespace-only strings
   with ``ValueError``. Ambiguous values never silently reach the DB.
 - ``set_authz_flag`` uses a whitelist for the flag column — SQL
   identifiers cannot be parameterised, so membership check is the
@@ -272,36 +272,6 @@ class GovernanceTooling:
         )
         self._execute_update(sql, tuple(params), slot=slot)
 
-    def set_active_profile(
-        self,
-        slot: str,
-        profile_id: Optional[str],
-        *,
-        actor: str,
-    ) -> None:
-        """Bind (or clear) the active profile for a slot.
-
-        ``profile_id`` is NOT validated against ``EC/registry.db``:
-        cross-database referential integrity is a Slice 2 concern.
-        This layer persists whatever the caller supplies. Empty or
-        whitespace-only strings are rejected (``ValueError``); use
-        ``None`` explicitly to clear a binding.
-        """
-        self._require_nonempty_actor(actor)
-        if profile_id is not None and not profile_id.strip():
-            raise ValueError(
-                "profile_id must be a non-empty, non-whitespace string; "
-                "use None to clear"
-            )
-        self._require_valid_slot(slot)
-        self._execute_update(
-            "UPDATE clients SET active_profile_id = ?, "
-            "updated_at = datetime('now'), updated_by = ? "
-            "WHERE client_id = ?",
-            (profile_id, actor, slot),
-            slot=slot,
-        )
-
     def set_limits(
         self,
         slot: str,
@@ -395,7 +365,6 @@ class GovernanceTooling:
 
         Occupant columns reset to seed defaults:
           ``display_name``         → NULL
-          ``active_profile_id``    → NULL
           ``read_auto_approve``    → 0
           ``write_auto_approve``   → 0
           ``max_lines``            → 0
@@ -431,7 +400,6 @@ class GovernanceTooling:
         self._execute_update(
             "UPDATE clients SET "
             "display_name = NULL, "
-            "active_profile_id = NULL, "
             "read_auto_approve = 0, "
             "write_auto_approve = 0, "
             "max_lines = 0, "
