@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.76.3
+**Version:** v1.76.4
 **Date:** 2026-05-11
 **Maintainer:** Mirko Kubin
 
@@ -259,6 +259,7 @@ Component details live in each module's Fact Sheet. Active components:
 | S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready | `workspace/FACT_SHEET_S5_WorkerBee.md` |
 | Spark Agent | v0.5.0 | Active | `workspace/FACT_SHEET_SparkAgent.md` |
 | Config Layer | v1.0.0 | Stable | `Gepetto/config/FACT_SHEET.md` |
+| Persistence Framework | v1.0.0 | Stable | `Gepetto/persistence/FACT_SHEET.md` |
 | Ollama | v0.13.1 | Stable | — |
 
 ### Services & Ports

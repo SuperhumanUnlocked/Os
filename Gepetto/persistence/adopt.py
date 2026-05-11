@@ -9,7 +9,7 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: "One-shot adoption of pre-existing DBs with refusal + fingerprint verification."
 # DocID: "a1b2c3d4e5f67890123456789abc0004"
@@ -20,7 +20,7 @@
 """
 Adopt — bring a pre-existing database under framework control.
 
-Two-layer defense (Concept §3.7):
+Two-layer defense:
 
   1. Refusal layer
      Reject if ``_schema_version`` already exists and is non-empty.
@@ -40,14 +40,12 @@ On success: insert exactly one row into ``_schema_version``
 description>``). No other tables are touched. No data is moved,
 reconstructed, seeded, or transformed.
 
-Fingerprint scope (DQ-1, resolved to Variant A):
+Fingerprint scope:
   The schema comparison excludes any table whose name starts with
   ``sqlite_`` (SQLite internals) or ``_`` (framework-managed metadata,
   including the legacy ``_schema_meta`` and the framework-owned
   ``_schema_version``). Only domain tables and their indexes are
   compared.
-
-Design: ``workspace/BL-046_Slice0_Concept.md`` §3.7.
 """
 from __future__ import annotations
 
@@ -238,8 +236,7 @@ def _record_adoption(db_path: Path, migration: Migration) -> None:
     explicit transaction. If the INSERT fails (e.g. a primary-key
     collision from a race), the framework-metadata table creation is
     rolled back with it — no empty ``_schema_version`` table is left
-    behind. Mirrors the atomicity pattern of ``runner._apply_one``
-    (Patch B from AP-3).
+    behind. Mirrors the atomicity pattern of ``runner._apply_one``.
     """
     with closing(connect_write(db_path)) as conn:
         try:

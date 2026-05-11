@@ -9,7 +9,7 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: "Apply ordered seed files atomically to a DB at a known schema version."
 # DocID: "a1b2c3d4e5f67890123456789abc0006"
@@ -20,12 +20,11 @@
 """
 Seed — apply ordered seed files to a DB at a known schema version.
 
-Concept §3.5, §3.9: Seed files are plain ``.sql``, same format as
-migrations (``NNN_<desc>.sql``). The ``NNN`` prefix is an **ordering**
-convention, not a versioning scheme — seeds have no history and no
-tracking table.
+Seed files are plain ``.sql``, same format as migrations
+(``NNN_<desc>.sql``). The ``NNN`` prefix is an **ordering** convention,
+not a versioning scheme — seeds have no history and no tracking table.
 
-Defense (Concept §3.9 + AP-6 review):
+Defense:
 
   - Pre-check: DB file must exist.
   - Version check: DB must be at ``expected_version`` (``bootstrap.check``
@@ -44,22 +43,14 @@ Defense (Concept §3.9 + AP-6 review):
 Atomicity:
   The entire set of ordered seeds runs inside a **single** transaction.
   If any statement in any file fails, the whole run is rolled back — the
-  DB returns to its pre-seed state. Slice 0 has no seed history table,
-  so all-or-nothing is the only honest semantic. (Concept §3.5 does not
-  define incremental seed tracking.)
+  DB returns to its pre-seed state. There is no seed history table, so
+  all-or-nothing is the only honest semantic.
 
 Format restrictions:
   Same as migrations. Transaction control (``BEGIN``, ``COMMIT``,
   ``ROLLBACK``, ``SAVEPOINT``, ``RELEASE``, ``END``) and ``CREATE
   TRIGGER`` are rejected before execution. Validation is delegated to
   the runner's helper so seeds and migrations share one rule set.
-
-Slice 0 status:
-  No real seed files exist or are exercised. The module is implemented
-  and tested against synthetic seeds so Slice 1 can use it directly
-  for the MK bootstrap-operator seed.
-
-Design: ``workspace/BL-046_Slice0_Concept.md`` §3.5, §3.9.
 """
 from __future__ import annotations
 

@@ -9,7 +9,7 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: "MigrationRunner: discovers and applies pending SQL migrations in numeric order."
 # DocID: "a1b2c3d4e5f67890123456789abc0002"
@@ -53,8 +53,6 @@ Migration format restrictions:
   - Other constructs — line/block comments, multi-line statements, string
     literals containing semicolons — are handled correctly by
     ``sqlite3.complete_statement()``.
-
-Design: ``workspace/BL-046_Slice0_Concept.md`` §3.2, §3.4.
 """
 from __future__ import annotations
 

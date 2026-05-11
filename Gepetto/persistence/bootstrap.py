@@ -9,7 +9,7 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: "Strict read-only preflight check against expected schema version."
 # DocID: "a1b2c3d4e5f67890123456789abc0003"
@@ -21,7 +21,7 @@
 Persistence Bootstrap Check.
 
 Strict read-only verification of a system database against an expected
-schema version. Implements the 6-state table from Concept §3.6:
+schema version. Implements a 6-state classification:
 
     DB file state         | _schema_version    | Result
     ----------------------|--------------------|-----------------------
@@ -44,10 +44,8 @@ operator.
 
 Errors outside the 6-state table (for example, a file that exists but is
 not a valid SQLite database) propagate as ``sqlite3.DatabaseError``. The
-concept does not anticipate corruption; classification is left to the
+framework does not anticipate corruption; classification is left to the
 caller.
-
-Design: ``workspace/BL-046_Slice0_Concept.md`` §3.6.
 """
 from __future__ import annotations
 

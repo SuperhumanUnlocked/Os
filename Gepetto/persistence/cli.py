@@ -9,7 +9,7 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed)."
 # DocID: "a1b2c3d4e5f67890123456789abc0005"
@@ -20,17 +20,17 @@
 """
 Persistence CLI — ``python -m Gepetto.persistence <command> [options]``.
 
-Subcommands (Concept §3.9):
+Subcommands:
   status                         Show schema version of known DBs vs. expected.
   migrate up --db <n>            Apply pending migrations. [--dry-run] [--target N]
   adopt --db <n> --as-version N  One-shot adoption with fingerprint check.
   seed --db <n>                  Apply seed files. Refuses on non-empty target.
                                  [--force]
 
-Design decisions (Handoff §3.1):
+Design decisions:
   - DB registry is a small in-module dict of ``DbSpec`` dataclasses.
-    Slice 0 carries one entry (``registry``); Slice 1 will add
-    ``governance``. No YAML config for a two-entry table.
+    Two entries (``registry``, ``governance``); no YAML config for a
+    short table.
   - Paths resolved relative to ``Path(__file__).resolve()`` to the repo
     root, so the CLI works regardless of cwd.
   - Expected schema version is dynamic, computed via
@@ -38,16 +38,15 @@ Design decisions (Handoff §3.1):
     is the migration files on disk; ``discover_migrations`` also
     validates contiguity, duplicate versions, and version >= 1, so
     the CLI never re-implements those checks.
-  - ``seeds_dir`` is optional per DB (``Path | None``). The EC registry
-    has no seeds in Slice 0; ``seed --db registry`` prints
-    "seeds not configured" and exits 1.
+  - ``seeds_dir`` is optional per DB (``Path | None``). DBs without
+    seeds print "seeds not configured" and exit 1 on ``seed --db``.
   - ``main(argv=None, *, db_registry=None) -> int`` uses dependency
     injection: production gets the default registry, tests construct
     their own against ``tmp_path``. No monkey-patches, no global
     state leaks.
   - Exit codes: ``0`` success, ``1`` operational failure, ``2``
-    argparse usage error. AP-9's PowerShell preflight keys on this
-    contract.
+    argparse usage error. The startup PowerShell preflight keys on
+    this contract.
   - Output is simple line-based, one block per DB, format:
     ``name | state | current=N | expected=N``, recovery command on
     failure only. No ASCII tables (whitespace alignment would be
@@ -58,15 +57,13 @@ Design decisions (Handoff §3.1):
     a clean stderr message + exit 1. Genuine programming bugs still
     traceback.
 
-AP-7 transition state (between AP-7 and AP-8 commits):
-  ``_DEFAULT_DB_REGISTRY[registry].migrations_dir`` points at
-  ``Gepetto/EC/registry/migrations/``. AP-7 creates the directory
-  (``.gitkeep`` only); AP-8 fills it with ``001_initial_schema.sql``.
-  Between AP-7 and AP-8, ``status --db registry`` reports
-  ``registry | ERROR | No migrations configured ...``. This is
-  correctly a development-state error (configuration incomplete),
-  not a runtime DB-state error. ``TestEmptyMigrationsDir`` regression
-  -guards the behavior for future empty-dir scenarios.
+Empty migrations directory:
+  ``_expected_version`` reports a clean ``MigrationError`` (not a
+  crash) when ``migrations_dir`` is empty. ``status`` renders this as
+  ``<name> | ERROR | No migrations configured ...``. This is a
+  development-state error (configuration incomplete), not a runtime
+  DB-state error. ``TestEmptyMigrationsDir`` regression-guards the
+  behavior for synthetic DbSpecs with empty migration directories.
 """
 from __future__ import annotations
 
@@ -147,7 +144,7 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
 }
 
 
-# Public re-exports for test-fixture and tooling consumers (BL-051 AP-1).
+# Public re-exports for test-fixture and tooling consumers.
 # Tests must not duplicate hardcoded ``expected_version`` literals — they
 # read the value from this single source via ``DEFAULT_DB_REGISTRY[name]``
 # combined with ``expected_version(spec)``. The underscore-prefixed
@@ -171,8 +168,7 @@ def _expected_version(spec: DbSpec) -> int:
     Raises:
         MigrationError: ``migrations_dir`` is missing, empty, or
             contains a malformed filename. An empty directory is
-            reported with a clean message — the intended signal for
-            the AP-7 -> AP-8 transition state.
+            reported with a clean message.
     """
     runner = MigrationRunner(spec.db_path, spec.migrations_dir)
     migrations = runner.discover_migrations()
@@ -184,11 +180,10 @@ def _expected_version(spec: DbSpec) -> int:
     return migrations[-1].version
 
 
-# Public alias for test-fixture consumers (BL-051 AP-1). Same signature
-# and semantics as the underscore original; introduced so tests can read
-# the canonical schema version per DB without re-implementing or
-# hardcoding it. Internal call sites in this module continue to use the
-# underscore name.
+# Public alias for test-fixture consumers. Same signature and semantics
+# as the underscore original; introduced so tests can read the canonical
+# schema version per DB without re-implementing or hardcoding it.
+# Internal call sites in this module continue to use the underscore name.
 expected_version = _expected_version
 
 

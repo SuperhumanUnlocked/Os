@@ -1,0 +1,184 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Persistence Framework — Fact Sheet"
+# DocType: "Spec"
+# System: "Gepetto"
+# Component: "Gepetto.Persistence"
+# FilePath: "Gepetto/persistence/FACT_SHEET.md"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "3 - Stable"
+# Status: "Active"
+# Summary: "Persistence Framework — SQLite migration runner, bootstrap check, adoption, seed application. CLI + library."
+# Version: "1.0.0"
+# DocID: "a1b2c3d4e5f6789001persist0sheet01"
+# Visibility: "Visible"
+# ---
+
+# Persistence Framework — Fact Sheet
+
+**Component:** Gepetto.Persistence
+**Fact Sheet Version:** v1.0.0
+**Describes Code Version:** v1.0.0
+**Last Updated:** 2026-05-11
+**Maintainer:** Mirko Kubin
+**Status:** Stable
+
+---
+
+## Scope
+
+System databases only. Knowledge databases are out of scope.
+
+Currently managed:
+
+| DB | File | Migrations | Seeds |
+|----|------|------------|-------|
+| `registry` | `Gepetto/EC/registry/data/registry.db` | `Gepetto/EC/registry/migrations/` | — |
+| `governance` | `Gepetto/MK/governance/data/governance.db` | `Gepetto/MK/governance/migrations/` | `Gepetto/MK/governance/seeds/` |
+
+DB registry lives in `cli.py` as `_DEFAULT_DB_REGISTRY: dict[str, DbSpec]`.
+
+---
+
+## Interface
+
+### CLI
+
+```powershell
+python -m Gepetto.persistence <command> [options]
+```
+
+| Command | Purpose |
+|---------|---------|
+| `status [--db <n>]` | Report per-DB schema version vs. expected. Exit 0 iff all OK. |
+| `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations. |
+| `adopt --db <n> --as-version N` | One-shot adoption of pre-existing DB with fingerprint verification. |
+| `seed --db <n> [--force]` | Apply ordered seed files. Refuses on non-empty target unless `--force`. |
+
+Exit codes: `0` success, `1` operational failure, `2` argparse usage error.
+
+### Library
+
+```python
+from Gepetto.persistence.runner import MigrationRunner
+from Gepetto.persistence.bootstrap import check, BootstrapState
+from Gepetto.persistence.adopt import adopt
+from Gepetto.persistence.seed import apply_seeds
+from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
+```
+
+---
+
+## Bootstrap Check — 6-State Table
+
+`bootstrap.check(db_path, *, expected_version, db_name)` classifies a DB strictly read-only:
+
+| DB file | `_schema_version` | Version | Result | Recovery |
+|---------|-------------------|---------|--------|----------|
+| missing | — | — | `DB_MISSING` | `migrate up --db <n>` |
+| exists, no tables | — | — | `DB_EMPTY` | `migrate up --db <n>` |
+| exists, tables | absent | — | `NEEDS_ADOPTION` | `adopt --db <n> --as-version N` |
+| exists, version | present | `== expected` | `OK` | — |
+| exists, version | present | `< expected` | `NEEDS_MIGRATION` | `migrate up --db <n>` |
+| exists, version | present | `> expected` | `CODE_TOO_OLD` | manual investigation |
+
+Outside the table: a file that exists but is not a valid SQLite DB raises `sqlite3.DatabaseError` to the caller.
+
+---
+
+## Migration Format
+
+Files: `NNN_<description>.sql`, NNN = 3-digit version ≥ 001, linear history, no branching, no down-migrations.
+
+**Format restrictions (rejected before execution):**
+
+- Transaction control: `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`, `END`. The runner owns transactions.
+- `CREATE TRIGGER`. The simple statement splitter cannot parse `BEGIN…END` trigger bodies.
+
+Validation is implemented in `runner._validate_sql()` and reused by `seed._apply_all_atomically()` so migrations and seeds share one rule set.
+
+**Framework metadata:** `_schema_version (version, applied_at, description)`. Created by the runner on first write, never part of a migration file. One row per applied migration. Idempotent `CREATE TABLE IF NOT EXISTS` inside each migration transaction so ROLLBACK on a failed first migration leaves no empty metatable behind.
+
+---
+
+## Adopt — Two-Layer Defense
+
+Bring a pre-existing DB under framework control at a known version.
+
+1. **Refusal layer.** If `_schema_version` exists and has rows, refuse.
+2. **Fingerprint layer.** Apply migrations 1..N to a throwaway temp DB, dump the domain schema from both DBs (excluding `sqlite_*` and `_*`-prefixed tables), normalize (whitespace collapse, trailing semicolons stripped, structural punctuation tight), compare. Mismatch → unified diff in `AdoptFingerprintError.diff`.
+
+On success: exactly one row inserted into `_schema_version`. No data movement, no reconstruction, no seeding.
+
+---
+
+## Seed — Atomic Application
+
+Apply ordered `NNN_<desc>.sql` files inside a single transaction. All-or-nothing rollback. No seed history table.
+
+**Pre-checks:**
+
+1. DB file must exist.
+2. DB must be at `expected_version` (bootstrap state `OK`).
+3. Refusal on non-empty domain tables unless `force=True`. `force=True` overrides only this refusal; all other safeguards remain.
+
+**Non-framework table detection:** excludes `sqlite_*` and `_schema_version`. Other `_`-prefixed tables (including legacy `_schema_meta`) count as domain data.
+
+---
+
+## Connection Helpers (`_db.py`)
+
+Two helpers, distinct intent. Both autocommit (`isolation_level=None`), `timeout=5.0`.
+
+| Helper | Foreign keys | Used for |
+|--------|--------------|----------|
+| `connect_read(db_path)` | OFF (intentional — diagnostic paths must open non-FK-clean DBs) | All read paths in production modules |
+| `connect_write(db_path)` | ON | All write paths in production modules |
+
+Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect` calls — they simulate foreign DB states (pre-framework schemas, legacy `_schema_meta` rows) and must not be insulated by the helpers under test.
+
+---
+
+## Module Inventory
+
+| File | Purpose |
+|------|---------|
+| `__init__.py` | Package docstring. |
+| `__main__.py` | `python -m Gepetto.persistence` entry; delegates to `cli.main()`. |
+| `_db.py` | `connect_read` / `connect_write` helpers. |
+| `runner.py` | `MigrationRunner`, `Migration`, `MigrationError`, `_split_sql`, `_validate_sql`, `_SCHEMA_VERSION_DDL`. |
+| `bootstrap.py` | `check()`, `BootstrapState`, `BootstrapResult`. |
+| `adopt.py` | `adopt()`, `AdoptResult`, `AdoptError`, `AdoptAlreadyError`, `AdoptFingerprintError`. |
+| `seed.py` | `apply_seeds()`, `SeedError`, `SeedVersionMismatchError`, `SeedNonEmptyError`. |
+| `cli.py` | `main()`, `DbSpec`, `DEFAULT_DB_REGISTRY`, `expected_version()`, per-command handlers. |
+
+---
+
+## Dependencies
+
+**Requires:** Python stdlib only (`sqlite3`, `argparse`, `pathlib`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`).
+**Used By:**
+- `python -m Gepetto.persistence` CLI (operator-driven)
+- `Gepetto/Start_Gepetto_Workbench.ps1` calls `status` as startup preflight
+- Test fixtures across `Gepetto/EC/registry/tests/`, `Gepetto/MK/governance/tests/` consume `DEFAULT_DB_REGISTRY` + `expected_version()` to avoid hardcoded version literals.
+
+---
+
+## Gotchas
+
+- **No down-migrations.** Downgrade = restore from backup. Linear history only.
+- **`current_version()` is strictly read-only** — does not create the DB file, does not create `_schema_version`. Required so `bootstrap.check` can call it against pre-framework DBs without side-effects.
+- **Fingerprint comparison excludes framework + SQLite tables.** Only domain tables and indexes are compared. The exclusion rule is `name.startswith("sqlite_") or name.startswith("_")`.
+- **Empty migrations directory** = development-state error, reported as `ERROR | No migrations configured (migrations_dir is empty)`. Not a runtime failure.
+- **`seed --force` overrides only the non-empty refusal.** Version mismatch, missing DB, validation errors, malformed filenames all still fail.
+
+---
+
+## Test
+
+```powershell
+cd D:\Lab
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\persistence\tests -v
+```

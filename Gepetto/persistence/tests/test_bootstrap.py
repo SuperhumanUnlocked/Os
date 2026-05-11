@@ -325,7 +325,7 @@ class TestCorruptDB:
 
         Outside the 6-state table; bootstrap deliberately does not invent
         a 7th classification. The sqlite3.DatabaseError propagates for the
-        caller (CLI in AP-7) to handle.
+        caller to handle.
         """
         db_path = tmp_path / "corrupt.db"
         db_path.parent.mkdir(parents=True, exist_ok=True)

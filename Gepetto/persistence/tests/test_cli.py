@@ -32,8 +32,8 @@ Test classes follow Handoff §3.4:
   TestCorruptDB             : corrupt DB in status + in migrate up
   TestArgparse              : unknown command / unknown --db / --help
   TestExitCodes             : operational failure vs. usage error contract
-  TestEmptyMigrationsDir    : regression-guard for the AP-7 -> AP-8
-                              transition state (Handoff §3.2)
+  TestEmptyMigrationsDir    : regression-guard for the empty
+                              migrations_dir state
 
 Dependency injection:
   Tests construct a ``DbSpec`` dict anchored at ``tmp_path`` and pass it
@@ -660,17 +660,16 @@ class TestExitCodes:
 
 
 # ==========================================================================
-# TestEmptyMigrationsDir — AP-7 -> AP-8 transition state (Handoff §3.2)
+# TestEmptyMigrationsDir — empty migrations_dir is a clean error
 # ==========================================================================
 
 
 class TestEmptyMigrationsDir:
     """Empty ``migrations_dir`` is a development-state error, not a crash.
 
-    Regression-guard for the AP-7 -> AP-8 transition: once AP-8 ships
-    ``001_initial_schema.sql``, the production ``registry`` no longer
-    exercises this path, but synthetic DbSpecs with empty migration
-    directories will still exist in future tests and in Slice 1.
+    Production DBs always carry at least ``001_initial_schema.sql`` so this
+    path is not exercised by them, but synthetic DbSpecs with empty
+    migration directories will still exist in future tests.
     """
 
     def test_status_reports_no_migrations_configured(self, tmp_path, capsys):
