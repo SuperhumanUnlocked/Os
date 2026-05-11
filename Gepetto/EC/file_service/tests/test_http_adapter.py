@@ -793,6 +793,11 @@ zones:
             assert "action" in req
             assert "path" in req
             assert "created_at" in req
+            assert "expires_at" in req
+            assert "status" in req
+            # BL-05Y AP-2b-ii: List form carries `preview` (Detail form
+            # does not). Pin-test against ChatGPT Pass-3 P7.
+            assert "preview" in req
             # MUST NOT have payload content
             assert "content" not in req
             assert "payload" not in req
@@ -905,6 +910,16 @@ zones:
         assert req["action"] == "write"
         assert "path" in req
         assert "created_at" in req
+        assert "expires_at" in req
+        assert "status" in req
+        # BL-05Y AP-2b-ii: Detail form has hash + bytes fields (List form
+        # does not). Pin-test against ChatGPT Pass-3 P7.
+        assert isinstance(req["payload_hash"], str)
+        assert req["payload_hash"]  # non-empty
+        assert "target_pre_hash" in req  # required-nullable, may be None
+        assert isinstance(req["payload_bytes"], int)
+        # Detail form does NOT carry `preview` (preview is List-form only).
+        assert "preview" not in req
         # MUST NOT have payload content
         assert "content" not in req
         assert "payload" not in req

@@ -1,9 +1,13 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.46.0  
-**Date:** 2026-05-08  
+**Version:** v0.48.0  
+**Date:** 2026-05-11  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.48.0 changes (2026-05-11):** **BL-05Y closed 2026-05-11** — ersatzlos entfernt gemäss §0 Document Rules. Implementation across 5 APs: AP-2a M²→S1 file relocation (BL-057 absorbed), AP-2b 18 wrapper DTOs (S1 ops_clients/pending/sessions), AP-3a/b/c S2 DTO Relocation (Heavy 5 classes, Ollama 4 classes + 3 new daemon DTOs with adapter-pattern for `/status`, `api/models.py` drain + dead-code cleanup), AP-4 DTO Discipline Hook (`Gepetto/tests/test_dto_discipline.py`, AST-based, 27 Class-A endpoints + 1 count guard, parametrised). Tests 1617→1732 (+115). Live-Smoke verified across all touched surfaces (Ollama lifecycle+chat, vLLM worker lifecycle, file read/summarize). Merged to master with `--no-ff`, tag `v1.56.0`. BL-053 enriched with three Concept §A.2 drift catch-ups discovered during execution. **Strategic Sequence Phase A re-numbered:** sequence head moves from BL-05Y to BL-05W (Legacy Profile-Binding Retire, S); Phase A shrinks from 7 to 6 entries.
+
+**v0.47.0 changes (2026-05-10):** **BL-05Y Concept v2.0 produced** — Verdichtung von v1.0 plus IST-Verification (Phase 2). Triangle-Pass-3-Korrekturen (ChatGPT 2026-05-10) integriert: Header-V1.4-Konformität wiederhergestellt, Test-Move-Reste entfernt, `HeavyResolvePreviewResponse` komplett aus dem Scope entfernt, `/api/chat` von Class A nach Class C verschoben. Zwei Backlog-Verpflichtungen aus BL-05Y v2.0 §A.7 jetzt eingearbeitet: **(1) BL-064 erweitert** um Absorption von `/api/heavy/resolve-preview` Multi-Shape Discipline (Discriminated-Union-Schema); Operator-Decision OQ-B γ verschiebt Multi-Shape-Endpoint aus BL-05Y. **(2) BL-053 ergänzt** um Catch-Up-Eintrag: Q6 Coding-Invariants-Promotion der DTO-Discipline-Hook-Regel als sub-rule in `Coding_Invariants.md`. BL-05Y selbst bleibt READY/M+/A1, kein Status-Change. BL-057 war bereits in v0.46.0 entfernt.
 
 **v0.46.0 changes (2026-05-08):** **BL-05Y Concept v1.0 persisted** as `workspace/BL-05Y_Concept.md` after Triangle Pass 1 + Pass 2 (ChatGPT + Gemini + DeepSeek) and Coding Invariants Check (7 PASS, 3 PARTIAL accepted by Operator: #2 Semantic Ownership, #3 Observable Encapsulation `NEEDS-EPOPTIS-CONTRACT`, #4 No Cross-Domain Shortcuts). **BL-05Y scope expanded** from "DTO Discipline Hook (S, OPS)" to **"UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (M+, REF/OPS)"** — absorbs BL-057 per Operator decision Option B 2026-05-08. **BL-057 (S1 Ops Endpoint Ownership Realignment) removed** from active backlog (absorbed into BL-05Y AP-2a). Detail Card replaced; Cluster I row updated; Strategic Sequence Phase A re-numbered (A3 was BL-057, removed; sequence shrinks from 8 to 7 entries). Concept covers 5 APs after Lifecycle Step 5: AP-1 mechanical inventory verification, AP-2a physical relocation M²→S1, AP-2b S1 ops + relocated M² wrapper DTOs (14 explicit), AP-3 S2 DTO relocation, AP-4 Pytest discipline hook with allowlist, AP-5 closure.
 
@@ -173,7 +177,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-05V | `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen) | MK | — | REF | LOCAL | M | IDEA | 2026-05-02 |
 | BL-05W | Legacy Profile-Binding Retire (`active_profile_id` + CLI `client set-profile`) | MK | — | REF | LOCAL | S | IDEA | 2026-05-01 |
 | BL-05X | Storage Consolidation (Pending JSONL → SQLite) | EC | S1 | REF | CROSS | M | IDEA | 2026-05-01 |
-| BL-05Y | UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (absorbs BL-057) | EC | S1+S2+M2 | REF/OPS | CROSS | M+ | READY | 2026-05-08 |
 | BL-05Z | fc_parser Backfill + Consumer Path | EC | — | FEAT | CROSS | M | IDEA | 2026-05-01 |
 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
@@ -189,13 +192,12 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-05Y | M+ | UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (absorbs BL-057) |
-| A2 | BL-05W | S | Legacy Profile-Binding Retire |
-| A3 | BL-05Z | S/M | fc_parser Backfill |
-| A4 | BL-053 | M | Documentation Refresh Sweep — nach A1–A3 |
-| A5 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A6 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A7 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-05W | S | Legacy Profile-Binding Retire |
+| A2 | BL-05Z | S/M | fc_parser Backfill |
+| A3 | BL-053 | M | Documentation Refresh Sweep — nach A1–A2 |
+| A4 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A5 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A6 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Phase B — Strategic Architecture Items (after Phase A or parallel from A7+):*
 
@@ -210,7 +212,7 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 *Off-Strategic-Sequence (langfristige Vision, kein heute geplanter Trigger):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
-Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-05Y).**
+Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-05W).**
 
 **Open sequence question:** **BL-036 (Multi-device setup)** wurde 2026-05-06 von vager Vision zur konkreten Backend-Konsolidierungs-BL aufgewertet. Triangle-Review-Pflicht vor Concept-Schreibung. Position B5 ist eine Setzung; je nach Wert-Druck könnte BL-036 nach vorne gezogen werden (z.B. wenn ProArt produktiv werden soll).
 
@@ -496,6 +498,11 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 - **Known inconsistencies that will be resolved here (Catch-Up log):**
   - `Gepetto/EC/registry/FACT_SHEET.md` (lines 43–48, 161): references to `python -m Gepetto.EC.registry.admin <cmd>`. The `admin.py` compat shim was dropped 2026-04-30 inline with BL-047 closure work; references must be replaced by `python -m Gepetto.EC.registry.cli <cmd>`.
   - `Gepetto/EC/registry/FACT_SHEET.md` (line 47–48): `generate-specs` examples. The function is a `NotImplementedError` stub since BL-046 Slice 2 Phase 2.3, awaiting BL-050 reactivation. Either remove examples or annotate as "deferred to BL-050".
+  - **From BL-05Y (added 2026-05-10):** Q6 Coding-Invariants-Promotion. BL-05Y delivers `Gepetto/tests/test_dto_discipline.py` with header comment documenting the rule it enforces (UI-stable endpoints must declare `response_model` from `Gepetto.{EC.file_service|EC.router|M2}.dtos.ui.*`). BL-053 promotes this rule to a sub-rule in `workspace/Coding_Invariants.md` v1.0 — placement under either Invariant #1 (Interface First) or #8 (Deterministic Contracts), to be decided during BL-053 execution. NOT a new 11th invariant.
+  - **From BL-05Y closing (added 2026-05-11):** three Concept §A.2 drifts surfaced during execution, all cosmetic (no code impact, code is authoritative):
+    1. Class-A endpoint count: Concept says 28, actual is 27 (S2 was double-counted at 13 instead of 12).
+    2. S2 path drift: Concept lists `GET /api/clients/{slot_id}/runtime/status`, actual is `GET /api/clients/{slot_id}/status` (no `runtime/` segment).
+    3. M² path/function drift: Concept lists `/m2/api/profiles` with `get_profiles_endpoint`, actual is `/api/profiles` with `get_profiles` (the `/m2/` prefix comes from Caddy, not FastAPI).
   - Further inconsistencies expected from BL-051 UI Consumer Boundary Rebuild (S1 / S2 / M² endpoint descriptions, DTO contracts).
   - Further inconsistencies expected from BL-048 + BL-049 (auth and confirmation flow behaviour).
 - **Why IDEA now:** Full inconsistency inventory only constructible after BL-051 closes. Pre-categorization would be speculation.
@@ -602,27 +609,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 
 ---
 
-### BL-05Y — UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (absorbs BL-057)
-
-**Type:** `REF`/`OPS` | **Maturity:** `READY` | **Last verified:** 2026-05-08 | **Concept:** `workspace/BL-05Y_Concept.md` v1.0 | **Triangle:** RESOLVED (Pass 1 + Pass 2)
-
-- **Trigger:** Originally reserved during BL-051 Concept v0.4 Triangle (2026-05-01) as small Pre-commit/Pytest hook. Pre-Build IST analysis 2026-05-08 revealed the hook-only framing was insufficient — ~32 UI-relevant endpoints fall into three regimes (clean/partial/divergent), and a hook on the current state would either block too much or legitimize `_client_to_dto().model_dump()` forever. Re-scoped to **"normalize first, then enforce."**
-- **Scope:** (a) physical relocation of two M²-housed ops endpoint files to S1 (absorbs BL-057), (b) introduction of 14 explicit wrapper DTOs across S1 ops endpoints + relocated M² endpoints, (c) S2 DTO relocation (`runtimes_schema.py` response classes split, `api/models.py` partial drain, `/resolve-preview` typed, ollama daemon control endpoints typed), (d) Pytest-based DTO Discipline Hook with explicit allowlist of UI-stable endpoints.
-- **BL-057 Absorption:** Operator decision Option B 2026-05-08. Both BLs targeted identical files (`http_endpoints_ops_pending.py`, `http_endpoints_ops_sessions.py`); sequencing them separately would have forced double-edit of same code. AP-2a does the `git mv`, AP-2b does the DTO migration on the now-relocated files. BL-057 Detail Card removed.
-- **Cross-Domain Exception:** Relocated S1-mounted endpoints continue to read M²-owned state (`confirmation_hub`, `session_manager`, `session_request_store`) via `request.app.state`. Documented as **accepted temporary exception** to Coding Invariant #4. Repository-Interface refactor deferred to future BL.
-- **Triangle Resolutions:**
-  - Pass 1 (ChatGPT + Gemini, on v0.2): 9 ChatGPT corrective points + Gemini concurrence; generic `OpsListResponse[T]` proposal rejected in favor of explicit wrappers.
-  - Pass 2 (ChatGPT + Gemini + DeepSeek, on v0.3): 4 ChatGPT blockers (header sync, Coding Invariants name confusion, Q6 doc-scope, stale stop criterion) + 3 sharpenings + 4 DeepSeek refinements (M²-state explicit naming, circular-import gate, hook scope clarification, test-app-context risk).
-- **Coding Invariants Check (concept-level, re-validated at AP closure):** 7 PASS (#1, #5, #6, #7, #8, #9, #10), 3 PARTIAL accepted by Operator: #2 Semantic Ownership (Adapter-only relocation, M²-state stays M²-owned), #3 Observable Encapsulation (`NEEDS-EPOPTIS-CONTRACT` — no audit events added in BL-05Y), #4 No Cross-Domain Shortcuts (bounded temporary exception).
-- **AP Schnitt:** AP-1 Mechanical Endpoint Inventory Verification (no code, MUST produce: allowlist table + JSON shape capture + target DTO mapping + no-rename assertion + test inventory + sub-AP split decisions). AP-2a Physical relocation M²→S1 (file move + import fix + circular-import gate). AP-2b S1 ops + relocated M² wrapper DTOs. AP-3 S2 DTO relocation. AP-4 Pytest discipline hook. AP-5 Closure.
-- **Affected Files:** see Concept §5. Highlights: NEW `Gepetto/tests/test_dto_discipline.py`; EXTEND `Gepetto/EC/file_service/dtos/ui/governance.py` + `sessions.py` (13 wrapper DTOs); EXTEND `Gepetto/EC/router/dtos/ui/runtime.py` (5 relocated + 1 new `HeavyResolvePreviewResponse`); MOVE `http_endpoints_ops_pending.py` + `http_endpoints_ops_sessions.py` from M² to S1; EDIT `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` (drop `_client_to_dto().model_dump()`); EDIT S2 endpoint imports (`heavy.py`, `ollama.py`, `routes.py`); REMOVE relocated classes from `Gepetto/EC/router/config/runtimes_schema.py` and partially from `api/models.py`.
-- **Estimated effort:** **M+**. Original S-estimate revised after IST revealed migration scope. Triangle-Pflicht confirmed and completed.
-- **Out of scope:** MCP tool endpoints (`http_endpoints_fileops.py`), Health endpoints (`HealthResponse` stays in `api/models.py`), `/execute` (BL-064), Chat endpoints (BL-064), `ErrorResponse` (deferred to BL-064 or future error-contract BL), Pre-commit framework, Repository-Interface refactor for Cross-Domain reads.
-- **Dependencies:** BL-051 fully merged ✓, BL-061 closed ✓ (M² DTO package exists). Loosely coupled to BL-064, BL-053, BL-036.
-- **Strategic Sequence Position:** Phase A, A1 (current sequence head).
-
----
-
 ### BL-05Z — fc_parser Backfill + Consumer Path
 
 **Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-05-01
@@ -704,16 +690,17 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 
 **Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
 
-- **Trigger:** Aufgekommen 2026-05-08 bei BL-061 Pre-Build IST-Lese. Original-BL-061-Scope umfasste auch `ExecuteResponseDTO`; während Code-Lese in `Gepetto/M2/service.py` zeigte sich, dass `/execute` keine einheitliche Response-Form hat: drei Erfolgs-Varianten (S5-Worker via `forward_to_s5`, S2-Heavy-Chat via `normalize_s2_response`, Ollama-Pass-Through via `normalize_s2_response`), vier Error-Codes (`missing_model_id` 400, `model_not_found` 404, `registry_unavailable` 503, `execution_routing_failed` 503/400) mit nicht-uniformem Feld-Set. Zwei Helper (`forward_to_s5`, `normalize_s2_response`) leben in Cross-Service-Modulen und ihre Schemas sind nicht in M² mit-entschieden.
+- **Trigger:** Aufgekommen 2026-05-08 bei BL-061 Pre-Build IST-Lese. Original-BL-061-Scope umfasste auch `ExecuteResponseDTO`; während Code-Lese in `Gepetto/M2/service.py` zeigte sich, dass `/execute` keine einheitliche Response-Form hat: drei Erfolgs-Varianten (S5-Worker via `forward_to_s5`, S2-Heavy-Chat via `normalize_s2_response`, Ollama-Pass-Through via `normalize_s2_response`), vier Error-Codes (`missing_model_id` 400, `model_not_found` 404, `registry_unavailable` 503, `execution_routing_failed` 503/400) mit nicht-uniformem Feld-Set. Zwei Helper (`forward_to_s5`, `normalize_s2_response`) leben in Cross-Service-Modulen und ihre Schemas sind nicht in M² mit-entschieden. **Erweitert 2026-05-10 (aus BL-05Y v2.0 §A.7):** absorbiert `/api/heavy/resolve-preview` Multi-Shape Discipline. Der S2-Endpoint `POST /api/heavy/resolve-preview` (`Gepetto/EC/router/api/heavy.py`) gibt heute drei distinkte Shapes zurück (Agent-OK / agent_down / agent_error) und ist damit dasselbe Discriminated-Union-Problem-Muster wie `/execute` und `/chat`. Operator-Decision OQ-B γ (BL-05Y v2.0) verschiebt diesen Endpoint aus BL-05Y in BL-064.
 - **Motivation:** Anders als `/api/profiles` und `/api/worker/models` (rein M²-owned Aggregat-Reads) ist `/execute` ein Routing-Endpoint, dessen Response-Schema strukturell von S2 und S5 mitbestimmt wird. Ein `ExecuteResponseDTO` würde diese Verträge implizit fixieren, ohne dass S2/S5-Owner mit-entschieden haben. Vereinheitlichung der vier Error-Codes gehört zu Verhalten, nicht zu reinem REF.
-- **Goal:** Concept-Pass + Triangle-Review für ein Response-Vertrags-Modell, das (a) Erfolgs-Shapes von S5/S2/Ollama als diskriminierte Union abbildet, (b) Error-Shapes vereinheitlicht (uniformes `error`/`reason`/`correlation_id`-Feld-Set), (c) keine S2/S5-Internals leakt, (d) `correlation_id` durchgängig macht (Synergie mit BL-063). Implementation als zweite Phase nach Concept-Approval.
+- **Goal:** Concept-Pass + Triangle-Review für ein Response-Vertrags-Modell, das (a) Erfolgs-Shapes von S5/S2/Ollama als diskriminierte Union abbildet, (b) Error-Shapes vereinheitlicht (uniformes `error`/`reason`/`correlation_id`-Feld-Set), (c) keine S2/S5-Internals leakt, (d) `correlation_id` durchgängig macht (Synergie mit BL-063), **(e) Discriminated-Union-Schema für `/api/heavy/resolve-preview` mitnimmt** (drei Shapes: Agent-OK, agent_down, agent_error). Implementation als zweite Phase nach Concept-Approval.
 - **Risk Axis:** K (Konsistenz/Encapsulation über Service-Grenzen), R (Resilience: Error-Shape-Drift macht UI-Fehlerbehandlung brüchig).
 - **Affected Files (preliminary, abhängig von Concept):**
   - NEW: `Gepetto/M2/dtos/ui/execute.py` mit `ExecuteResponseDTO` (Discriminated Union) und `ExecuteErrorDTO`
   - EDIT: `Gepetto/M2/service.py` (`/execute`-Handler vereinheitlicht, alle `JSONResponse`-Returns auf DTO-Konstrukte)
   - EDIT: ggf. `forward_to_s5`-Helper für Schema-Compliance
   - EDIT: ggf. `normalize_s2_response` für Schema-Compliance
-  - NEW: Tests für alle Response-Shapes plus Error-Pfade
+  - **EDIT (added 2026-05-10):** `Gepetto/EC/router/api/heavy.py` `/resolve-preview`-Handler vereinheitlicht; NEW `HeavyResolvePreviewResponseDTO` als Discriminated Union in `Gepetto/EC/router/dtos/ui/runtime.py` (oder eigenes Modul)
+  - NEW: Tests für alle Response-Shapes plus Error-Pfade (inkl. `/resolve-preview` drei Shapes)
 - **Estimated effort:** M. Concept-Pass 1 Session, Triangle-Review 1 Session, Implementation 1–2 Sessions. Cross-Service-Vertrag rechtfertigt Triangle.
 - **Why this is its own BL:** Original-BL-061-Scope war "mechanisches REF mit Pattern-Vorbild aus S1/S2". `/execute` ist kein mechanisches Refactor — Multi-Shape-Response erfordert Discriminated Union, Error-Vereinheitlichung ist Verhaltensänderung, Cross-Service-Verkettung erfordert Triangle. In ein S-Item gequetscht wäre das ein Scope-Lecker.
 - **Not in scope:**

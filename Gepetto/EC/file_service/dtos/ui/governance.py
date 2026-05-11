@@ -25,7 +25,7 @@
 
 """S1 UI DTOs covering the governance surface (clients + workspace root)."""
 
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, computed_field
 
@@ -150,3 +150,104 @@ class WorkspaceRootChangePreviewDTO(BaseModel):
     would_invalidate_session_request: bool
     would_invalidate_pending_writes: bool
     affected_pending_request_ids: List[str]
+
+
+# ============================================
+# BL-05Y AP-2b-i — Response wrapper DTOs for /ops/clients/* endpoints
+# ============================================
+#
+# Top-level wrappers (4): used as ``response_model`` on the four
+# ops_clients endpoints so OpenAPI exposes typed schemas and the
+# AP-4 discipline hook can verify ``response_model`` membership in
+# ``Gepetto.EC.file_service.dtos.ui.*``.
+#
+# Inner helpers (2): ``GovernanceClientUpdateEcho`` and
+# ``WorkspaceRootChangeResult`` are component types of the wrappers;
+# they exist so verschachtelte JSON-Strukturen typisiert sind statt
+# als anonyme dicts. Not part of the AP-4 allowlist (only top-level
+# wrappers are checked).
+#
+# All six DTOs use ``extra="forbid"`` to fail loud on Domain-zu-DTO-
+# Drift: if the underlying source dict (e.g.
+# ``apply_workspace_root_change_for_client``'s return) gains a field
+# that is not modelled here, ``Model(**source)`` raises rather than
+# silently dropping or echoing it.
+
+
+class GovernanceClientUpdateEcho(BaseModel):
+    """Echo of the fields applied by PUT /ops/clients/{slot_id}.
+
+    Mirrors the request payload (`UpdateClientSettingsRequest`) — both
+    fields optional, both always present in the response (None when
+    not supplied). The endpoint enforces ``at least one not None``
+    via a 400 before reaching this echo.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    read_auto_approve: Optional[bool] = None
+    write_auto_approve: Optional[bool] = None
+
+
+class WorkspaceRootChangeResult(BaseModel):
+    """Per-client workspace_root change result.
+
+    Mirrors the dict shape returned by
+    ``AccessService.apply_workspace_root_change_for_client``. See that
+    method's docstring for field-by-field semantics.
+
+    Inner ``status`` is ``"ok"`` for an applied change and ``"noop"``
+    for an idempotent call (``new_root == client.workspace_root``).
+    The outer HTTP-level ``status: "success"`` lives on the wrapping
+    :class:`WorkspaceRootChangeResponse`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["ok", "noop"]
+    slot_id: str
+    old_root: Optional[str]
+    new_root: str
+    pending_writes_rejected: int
+    session_requests_cleared: int
+    sessions_revoked: int
+    correlation_id: Optional[str]
+
+
+class GovernanceClientListResponse(BaseModel):
+    """Response shape for GET /ops/clients."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["success"]
+    clients: List[GovernanceClientDTO]
+
+
+class GovernanceClientUpdateResponse(BaseModel):
+    """Response shape for PUT /ops/clients/{slot_id}."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["success"]
+    slot_id: str
+    updated: GovernanceClientUpdateEcho
+
+
+class WorkspaceRootChangeResponse(BaseModel):
+    """Response shape for PUT /ops/clients/{slot_id}/workspace_root."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["success"]
+    slot_id: str
+    result: WorkspaceRootChangeResult
+
+
+class WorkspaceRootChangePreviewResponse(BaseModel):
+    """Response shape for POST /ops/clients/{slot_id}/workspace_root/preview."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["success"]
+    slot_id: str
+    preview: WorkspaceRootChangePreviewDTO

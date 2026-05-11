@@ -316,7 +316,7 @@ class TestClientRuntimeStatusDTO:
 # ============================================
 
 class TestRuntimeStatusUiDTO:
-    """Mediator for /router/api/heavy/status (mirror of HeavyStatusResponse)."""
+    """Response model for /router/api/heavy/status (BL-051 AP-7 7-γ)."""
 
     EXPECTED_INPUT_FIELDS = {
         "state",
@@ -365,16 +365,3 @@ class TestRuntimeStatusUiDTO:
         for example in examples:
             dto = RuntimeStatusUiDTO(**example)
             assert dto.model_dump() == example
-
-    def test_state_field_set_matches_legacy_heavy_status_response(self):
-        """Mirror check against the legacy HeavyStatusResponse field set so
-        the AP-6 mediator swap stays a pure type swap. If the legacy model
-        gains a field, this test fails and AP-4 must follow."""
-        from Gepetto.EC.router.config.runtimes_schema import HeavyStatusResponse
-
-        legacy_fields = set(HeavyStatusResponse.model_fields.keys())
-        dto_fields = set(RuntimeStatusUiDTO.model_fields.keys())
-        assert dto_fields == legacy_fields, (
-            f"RuntimeStatusUiDTO ({dto_fields}) must mirror "
-            f"HeavyStatusResponse ({legacy_fields})."
-        )

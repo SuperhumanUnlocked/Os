@@ -28,38 +28,6 @@ from typing import List, Optional, Dict, Any, Literal
 
 
 # ============================================================================
-# /api/models Response
-# ============================================================================
-
-class EngineInfo(BaseModel):
-    """
-    Engine information for /api/models response.
-    
-    UI expects:
-    - id: REQUIRED (engine identifier)
-    - display_name: Optional (human-readable name)
-    - available: Optional (for disabled state)
-    - backend: Optional (backend identifier)
-    - model: Optional (model name on backend)
-    - role: Optional (worker/planner)
-    - tags: Optional (for filtering/grouping)
-    """
-    id: str = Field(..., description="Unique engine identifier")
-    display_name: str = Field(..., description="Human-readable name")
-    primary: bool = Field(default=False, description="Primary engine flag for UI")
-    available: bool = Field(default=True, description="Availability status")
-    backend: Optional[str] = Field(default=None, description="Backend identifier")
-    model: Optional[str] = Field(default=None, description="Model name")
-    role: Optional[str] = Field(default=None, description="Role descriptor")
-    tags: List[str] = Field(default_factory=list, description="Tags for filtering")
-
-
-class ModelsResponse(BaseModel):
-    """Response model for /api/models endpoint."""
-    engines: List[EngineInfo] = Field(..., description="List of available engines")
-
-
-# ============================================================================
 # /api/health Response
 # ============================================================================
 

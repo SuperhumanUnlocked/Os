@@ -4,8 +4,8 @@
 # DocType: "Code"
 # CodeType: "Service"
 # System: "Gepetto"
-# Component: "Gepetto.M2.Identity.HttpEndpointsOpsSessions"
-# FilePath: "Gepetto/M2/identity/http_endpoints_ops_sessions.py"
+# Component: "Gepetto.EC.FileService.HttpEndpointsOpsSessions"
+# FilePath: "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py"
 # Layer: "Presentation"
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
@@ -35,10 +35,22 @@ All endpoints use Depends for dependency injection.
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 # Cross-domain imports: shared HTTP infrastructure from EC/file_service
 from Gepetto.EC.file_service.adapters.http_common import extract_and_validate_ops_client
+
+# BL-05Y AP-2b-iii: typed response/request DTOs for /ops/sessions/* surface.
+from Gepetto.EC.file_service.dtos.ui.sessions import (
+    ActiveSessionDTO,
+    SessionRequestActionRequest,
+    SessionRequestApproveResponse,
+    SessionRequestDenyResponse,
+    SessionRequestDTO,
+    SessionRequestsListResponse,
+    SessionRevokeResponse,
+    SessionsListResponse,
+)
 
 
 # ============================================
@@ -61,7 +73,7 @@ class RevokeSessionRequest(BaseModel):
 # Session Management Endpoints
 # ============================================
 
-@router.get("/list")
+@router.get("/list", response_model=SessionsListResponse)
 async def get_sessions_list(request: Request):
     """
     List all active sessions.
@@ -96,6 +108,10 @@ async def get_sessions_list(request: Request):
     # Get active sessions
     svc = request.app.state.access_service
     sessions = svc.session_manager.list_active_sessions()
+    # session_manager.list_active_sessions() returns list[Dict] (already
+    # serialized via SessionData.to_dict() upstream), so **s splat is
+    # the correct construction path.
+    items = [ActiveSessionDTO(**s) for s in sessions]
     
     # Audit
     audit_logger.log_with_context(
@@ -108,13 +124,13 @@ async def get_sessions_list(request: Request):
         count=len(sessions)
     )
     
-    return JSONResponse({
-        "status": "success",
-        "sessions": sessions
-    })
+    return SessionsListResponse(
+        status="success",
+        sessions=items,
+    )
 
 
-@router.post("/revoke")
+@router.post("/revoke", response_model=SessionRevokeResponse)
 async def revoke_session(req: RevokeSessionRequest, request: Request):
     """
     Revoke session for a client (idempotent).
@@ -166,17 +182,17 @@ async def revoke_session(req: RevokeSessionRequest, request: Request):
         revoked=revoked
     )
     
-    return JSONResponse({
-        "status": "ok",
-        "revoked": revoked
-    })
+    return SessionRevokeResponse(
+        status="ok",
+        revoked=revoked,
+    )
 
 
 # ============================================
 # Session Request Endpoints (WP-2.7.3)
 # ============================================
 
-@router.get("/requests")
+@router.get("/requests", response_model=SessionRequestsListResponse)
 async def list_session_requests(request: Request):
     """
     List pending session requests.
@@ -205,6 +221,7 @@ async def list_session_requests(request: Request):
     # Get pending requests
     svc = request.app.state.access_service
     requests = svc.session_request_store.list_pending()
+    items = [SessionRequestDTO(**r.to_dict()) for r in requests]
     
     # Audit
     audit_logger.log_with_context(
@@ -217,14 +234,14 @@ async def list_session_requests(request: Request):
         count=len(requests)
     )
     
-    return JSONResponse({
-        "status": "success",
-        "count": len(requests),
-        "requests": [r.to_dict() for r in requests]
-    })
+    return SessionRequestsListResponse(
+        status="success",
+        count=len(items),
+        requests=items,
+    )
 
 
-@router.post("/requests/approve")
+@router.post("/requests/approve", response_model=SessionRequestApproveResponse)
 async def approve_session_request(req: dict, request: Request):
     """
     Approve session request → create active session.
@@ -234,9 +251,16 @@ async def approve_session_request(req: dict, request: Request):
     
     Returns:
         200: {"status": "ok", "approved": true, "session": {...}}
-        400: Missing target_client_id or invalid request
+        400: Missing target_client_id, invalid request, or unknown extra fields
         403: Not authorized
         404: Request not found
+    
+    Body validation:
+        BL-05Y AP-2b-iii (Pass-3 P2): ``req: dict`` signature is preserved
+        for wire-stable 400 (instead of FastAPI's default 422 on typed body).
+        SessionRequestActionRequest uses ``extra="forbid"`` intentionally:
+        previously tolerated unknown body fields now produce 400. Accepted
+        as contract hardening for an ops endpoint.
     """
     audit_logger = request.app.state.access_service.audit_logger
     client_ip = request.state.client_ip
@@ -255,18 +279,17 @@ async def approve_session_request(req: dict, request: Request):
         )
         return error_resp
     
-    # Extract target_client_id from body
-    if isinstance(req, dict):
-        target_client_id = req.get('target_client_id')
-    else:
-        target_client_id = None
-    
-    if not target_client_id:
+    # BL-05Y AP-2b-iii P2: model_validate inline; wire-stable 400 on
+    # missing/invalid/extra fields.
+    try:
+        body = SessionRequestActionRequest.model_validate(req)
+    except ValidationError:
         return JSONResponse(
             {"status": "error", "error": "BadRequest",
              "message": "Missing 'target_client_id' in request body"},
             status_code=400
         )
+    target_client_id = body.target_client_id
     
     # Approve request (removes from store)
     svc = request.app.state.access_service
@@ -305,15 +328,16 @@ async def approve_session_request(req: dict, request: Request):
         session_id=session_id
     )
     
-    return JSONResponse({
-        "status": "ok",
-        "approved": True,
-        "client_id": target_client_id,
-        "session": session.to_dict() if session else None
-    })
+    session_dto = ActiveSessionDTO(**session.to_dict()) if session else None
+    return SessionRequestApproveResponse(
+        status="ok",
+        approved=True,
+        client_id=target_client_id,
+        session=session_dto,
+    )
 
 
-@router.post("/requests/deny")
+@router.post("/requests/deny", response_model=SessionRequestDenyResponse)
 async def deny_session_request(req: dict, request: Request):
     """
     Deny session request → cleanup without creating session.
@@ -323,8 +347,15 @@ async def deny_session_request(req: dict, request: Request):
     
     Returns:
         200: {"status": "ok", "denied": true}
-        400: Missing target_client_id
+        400: Missing target_client_id or unknown extra fields
         403: Not authorized
+    
+    Body validation:
+        BL-05Y AP-2b-iii (Pass-3 P2): ``req: dict`` signature is preserved
+        for wire-stable 400 (instead of FastAPI's default 422 on typed body).
+        SessionRequestActionRequest uses ``extra="forbid"`` intentionally:
+        previously tolerated unknown body fields now produce 400. Accepted
+        as contract hardening for an ops endpoint.
     """
     audit_logger = request.app.state.access_service.audit_logger
     client_ip = request.state.client_ip
@@ -343,18 +374,16 @@ async def deny_session_request(req: dict, request: Request):
         )
         return error_resp
     
-    # Extract target_client_id from body
-    if isinstance(req, dict):
-        target_client_id = req.get('target_client_id')
-    else:
-        target_client_id = None
-    
-    if not target_client_id:
+    # BL-05Y AP-2b-iii P2: model_validate inline; wire-stable 400.
+    try:
+        body = SessionRequestActionRequest.model_validate(req)
+    except ValidationError:
         return JSONResponse(
             {"status": "error", "error": "BadRequest",
              "message": "Missing 'target_client_id' in request body"},
             status_code=400
         )
+    target_client_id = body.target_client_id
     
     # Deny request (removes from store)
     svc = request.app.state.access_service
@@ -372,7 +401,7 @@ async def deny_session_request(req: dict, request: Request):
         denied=denied
     )
     
-    return JSONResponse({
-        "status": "ok",
-        "denied": denied
-    })
+    return SessionRequestDenyResponse(
+        status="ok",
+        denied=denied,
+    )

@@ -31,13 +31,12 @@ DependsOn:
 from fastapi import APIRouter, HTTPException, status
 from typing import Dict
 import httpx
+from ..dtos.ui import EngineInfo, ModelsResponse
 from .models import (
     ChatRequest,
     ChatResponse,
-    ModelsResponse,
     HealthResponse,
     ErrorResponse,
-    EngineInfo,
 )
 
 

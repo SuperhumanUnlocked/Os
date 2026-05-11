@@ -29,10 +29,17 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 import httpx
 
 from ..config.runtimes_schema import RuntimesConfig
+from ..dtos.ui import (
+    OllamaDaemonStartResponse,
+    OllamaDaemonStatusResponse,
+    OllamaDaemonStopResponse,
+    OllamaModelResponse,
+    OllamaModelsResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -67,17 +74,6 @@ def _get_config() -> RuntimesConfig:
 # =============================================================================
 # Request/Response Models
 # =============================================================================
-
-class OllamaModelResponse(BaseModel):
-    """Single model in models list."""
-    id: str
-    display: str
-
-
-class OllamaModelsResponse(BaseModel):
-    """Response for GET /api/ollama/models."""
-    models: list[OllamaModelResponse]
-
 
 class OllamaChatRequest(BaseModel):
     """Request for POST /api/ollama/chat."""
@@ -218,7 +214,7 @@ def _get_agent_url(request: Request) -> str:
     return url
 
 
-@router.post("/start")
+@router.post("/start", response_model=OllamaDaemonStartResponse)
 async def start_ollama(request: Request):
     """Start Ollama daemon via Agent2 (systemctl start ollama).
 
@@ -230,7 +226,7 @@ async def start_ollama(request: Request):
             resp = await client.post(f"{agent_url}/runtime/ollama/start")
             resp.raise_for_status()
         logger.info("Ollama daemon started via Agent2")
-        return {"status": "started"}
+        return OllamaDaemonStartResponse(status="started")
     except httpx.HTTPStatusError as e:
         logger.warning("Agent2 Ollama start failed: %s", e.response.status_code)
         raise HTTPException(
@@ -245,7 +241,7 @@ async def start_ollama(request: Request):
         raise HTTPException(status_code=504, detail="Agent2 timeout")
 
 
-@router.post("/stop")
+@router.post("/stop", response_model=OllamaDaemonStopResponse)
 async def stop_ollama(request: Request):
     """Stop Ollama daemon via Agent2 (systemctl stop ollama).
 
@@ -257,7 +253,7 @@ async def stop_ollama(request: Request):
             resp = await client.post(f"{agent_url}/runtime/ollama/stop")
             resp.raise_for_status()
         logger.info("Ollama daemon stopped via Agent2")
-        return {"status": "stopped"}
+        return OllamaDaemonStopResponse(status="stopped")
     except httpx.HTTPStatusError as e:
         logger.warning("Agent2 Ollama stop failed: %s", e.response.status_code)
         raise HTTPException(
@@ -272,19 +268,31 @@ async def stop_ollama(request: Request):
         raise HTTPException(status_code=504, detail="Agent2 timeout")
 
 
-@router.get("/status")
+@router.get("/status", response_model=OllamaDaemonStatusResponse)
 async def ollama_status(request: Request):
-    """Ollama daemon status via Agent2 (systemctl is-active ollama).
-
-    Returns {"active": true/false}.
-    AP-12a: Thin proxy, no S0 interaction.
-    """
+    """Ollama daemon status via Agent2."""
     agent_url = _get_agent_url(request)
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
             resp = await client.get(f"{agent_url}/runtime/ollama/status")
             resp.raise_for_status()
-        return resp.json()
+        payload = resp.json()
+        try:
+            return OllamaDaemonStatusResponse.model_validate(
+                {"active": payload["active"]}
+            )
+        except (KeyError, TypeError, ValueError, ValidationError):
+            logger.warning(
+                "Agent2 ollama status response failed shape validation",
+                exc_info=True,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "error": "invalid_agent_status_response",
+                    "message": "Agent2 status response did not contain required boolean field 'active'.",
+                },
+            )
     except httpx.HTTPStatusError as e:
         logger.warning("Agent2 Ollama status failed: %s", e.response.status_code)
         raise HTTPException(

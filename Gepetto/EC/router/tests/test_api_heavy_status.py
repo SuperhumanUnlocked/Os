@@ -13,11 +13,9 @@ Maturity: "2 - Draft"
 Status: "Active"
 Summary: >
   Endpoint smoke test for GET /api/heavy/status (BL-051 AP-7 7-γ).
-  The DTO mirror test in test_dtos_ui.py pins the field set against
-  the legacy HeavyStatusResponse; this test pins the live endpoint
-  contract — that the swap to RuntimeStatusUiDTO actually serves
-  RuntimeStatusUiDTO-shaped JSON via FastAPI's response_model
-  validation.
+  Pins the live endpoint contract — that the swap to RuntimeStatusUiDTO
+  actually serves RuntimeStatusUiDTO-shaped JSON via FastAPI's
+  response_model validation.
 DocID: "bl051-ap7-gamma-test-api-heavy-status-001"
 Visibility: "Visible"
 DependsOn:
