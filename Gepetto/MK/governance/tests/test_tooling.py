@@ -9,14 +9,14 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Unit tests for GovernanceTooling write API (BL-046 Slice 1 A-4).
-#   Covers init, the six setters, actor validation, provenance
-#   write-through, structural preservation in clear_slot, and SQLite
-#   rowcount semantics for idempotent updates. migrate_from_yaml tests
-#   live in test_yaml_migration.py (A-6).
+#   Unit tests for GovernanceTooling write API. Covers init, the six
+#   setters, actor validation, provenance write-through, structural
+#   preservation in clear_slot, and SQLite rowcount semantics for
+#   idempotent updates. migrate_from_yaml tests live in
+#   test_yaml_migration.py.
 # DocID: "bca6510a090000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -29,8 +29,8 @@
 
 """Unit tests for ``Gepetto.MK.governance.tooling.GovernanceTooling``.
 
-BL-046 Slice 1 AP A-4. Mirrors the fixture and class-grouping pattern
-of ``test_store.py`` (A-3) so the two files can be read side-by-side.
+Mirrors the fixture and class-grouping pattern of ``test_store.py`` so the
+two files can be read side-by-side.
 """
 from __future__ import annotations
 
@@ -195,10 +195,10 @@ class TestSetApproval:
 class TestSetWorkspaceRoot:
     """`set_workspace_root` — per-client filesystem boundary write API.
 
-    BL-051 AP-1 (Concept v0.8.3 §2.2 + AP-1). Mirrors `set_display_name`
-    semantics: nullable TEXT, ``None`` clears, empty/whitespace rejected.
-    Path-level validation (existence, canonicalisation, containment)
-    deliberately lives in AP-6's ``check_access`` Step 0, not here —
+    Mirrors `set_display_name` semantics: nullable TEXT, ``None`` clears,
+    empty/whitespace rejected. Path-level validation (existence,
+    canonicalisation, containment)
+    deliberately lives in S1's ``check_access`` Step 0, not here —
     this setter persists the operator-supplied string unchanged.
     """
 
@@ -243,9 +243,9 @@ class TestSetWorkspaceRoot:
             )
 
     def test_persists_arbitrary_string_unchanged(self, tooling, read_row):
-        """No path-level validation in this layer (Concept v0.8.3 §4 AP-1).
+        """No path-level validation in this layer.
 
-        Path semantics live in AP-6's ``check_access`` Step 0. The setter
+        Path semantics live in S1's ``check_access`` Step 0. The setter
         accepts any non-empty string — absolute paths, relative paths,
         Linux paths on Windows, non-existent paths, and even semantically
         nonsensical strings. The boundary check happens at access time,
@@ -473,7 +473,7 @@ class TestClearSlot:
         ``workspace_root`` is occupant-boundary state, not structural.
         It must not survive a slot clear, otherwise a re-populated slot
         would silently inherit the previous occupant's filesystem root
-        — a privilege-leak risk. NULL is the safe default; AP-6's
+        — a privilege-leak risk. NULL is the safe default; S1's
         ``check_access`` Step 0 rejects access for slots without a
         boundary, so a cleared slot is correctly inaccessible until
         re-configured.

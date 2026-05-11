@@ -9,12 +9,12 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Unit tests for MKStore read API (BL-046 Slice 1 A-3). Covers init
-#   failure modes, get_client lookup semantics, list_clients filtering
-#   and ordering, and Client dataclass projection completeness.
+#   Unit tests for MKStore read API. Covers init failure modes,
+#   get_client lookup semantics, list_clients filtering and ordering,
+#   and Client dataclass projection completeness.
 # DocID: "bca6510a080000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -26,7 +26,7 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Unit tests for ``Gepetto.MK.governance.store.MKStore`` (BL-046 Slice 1 A-3)."""
+"""Unit tests for ``Gepetto.MK.governance.store.MKStore``."""
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, fields, is_dataclass
@@ -139,7 +139,7 @@ class TestGetClient:
         assert client.worker_authorized is True
 
     def test_internal_2_is_worker_slot(self, mkstore):
-        """internal_2 has worker_authorized=1 only (Concept v0.5.1 §3.6)."""
+        """internal_2 has worker_authorized=1 only."""
         client = mkstore.get_client("internal_2")
         assert client is not None
         assert client.worker_authorized is True
@@ -212,8 +212,8 @@ class TestListClients:
         for c in visible:
             assert c.visible_in_ui is True
 
-    def test_visible_only_matches_concept_v051_spec(self, mkstore):
-        """Per Concept v0.5.1 §3.6: external_1/2 + internal_1/2 visible."""
+    def test_visible_only_matches_spec(self, mkstore):
+        """Visibility: external_1/2 + internal_1/2 visible."""
         visible = mkstore.list_clients(visible_only=True)
         assert {c.client_id for c in visible} == {
             "external_1", "external_2", "internal_1", "internal_2",

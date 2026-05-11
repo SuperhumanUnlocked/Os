@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "MK Governance Import-Guard Tests (BL-051 AP-1)"
+# Title: "MK Governance Import-Guard Tests"
 # DocType: "Code"
 # CodeType: "Test"
 # System: "Gepetto"
@@ -9,14 +9,14 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Mechanical architecture verification: Gepetto/EC/router/** must
 #   never import GovernanceTooling. S2 is not the actor that writes
-#   trust/boundary state — those come from S1/Ops endpoints. The guard
-#   replaces a missing class-level boundary (Concept v0.8.3 v0.8.2-Patch:
-#   GovernanceTooling stays one class for now; Import-Guard provides
+#   trust/boundary state — those come from S1/Ops endpoints. The
+#   guard substitutes for a missing class-level boundary
+#   (GovernanceTooling stays one class; Import-Guard provides
 #   equivalent mechanical isolation).
 # DocID: "bca6510a100000000000000000000000"
 # Visibility: "Visible"
@@ -25,14 +25,7 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Import-guard tests for MK governance (BL-051 AP-1).
-
-Concept v0.8.3 §2.5 + §4 AP-1 (v0.8.2-Patch):
-
-    "MK Governance Trust + Boundary: Schreibzugriff bleibt in der
-    bestehenden GovernanceTooling. Schutz gegen falsche Konsumenten
-    erfolgt nicht über Klassen-Trennung, sondern über Import-Guard-Test:
-    Gepetto/EC/router/** darf GovernanceTooling nicht importieren."
+"""Import-guard tests for MK governance.
 
 What this guard enforces:
     - ``Gepetto.EC.router`` (any submodule) MUST NOT import
@@ -44,11 +37,11 @@ What this guard enforces:
 What this guard does NOT enforce:
     - S1 (``Gepetto.EC.file_service``) may freely import
       ``GovernanceTooling`` — that is the legitimate ops-endpoint
-      surface, established since BL-046 Slice 1.
+      surface.
     - M² (``Gepetto.M2``) is unrestricted by this test.
     - Read-only access via ``MKStore`` is unrestricted everywhere.
-    - Cross-DB write isolation for ``RuntimeLifecycleStore`` is
-      a separate guard, introduced in AP-2.
+    - Cross-DB write isolation for ``RuntimeLifecycleStore`` is a
+      separate concern, guarded elsewhere.
 
 Method:
     Static AST scan, no module imports. We walk the source tree
@@ -175,9 +168,9 @@ def _find_forbidden_imports(py_file: Path) -> list[str]:
 class TestRouterDoesNotImportGovernanceTooling:
     """``Gepetto/EC/router/**`` may not import GovernanceTooling.
 
-    Concept v0.8.3 §2.5 + §4 AP-1: S2 is not the actor that writes
-    trust/boundary state. Workspace-Root is set via S1/Ops endpoints,
-    not via the runtime router. This test mechanically enforces that
+    S2 is not the actor that writes trust/boundary state. Workspace-Root
+    is set via S1/Ops endpoints, not via the runtime router. This test
+    mechanically enforces that
     architectural decision by scanning the source.
     """
 

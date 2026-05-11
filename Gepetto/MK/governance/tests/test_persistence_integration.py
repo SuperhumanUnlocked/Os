@@ -9,13 +9,13 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Integration tests for A-2: governance DbSpec in the persistence CLI,
-#   migration 001 schema creation, seed 001 seven-slot bootstrap.
-#   Verifies Concept v0.5.1 §3.6 per-slot seed values literally.
-#   Uses tmp_path-based DB against the real migration/seed source files.
+#   Integration tests for the governance DbSpec in the persistence CLI,
+#   migration 001 schema creation, and seed 001 seven-slot bootstrap.
+#   Verifies per-slot seed values literally. Uses tmp_path-based DB
+#   against the real migration/seed source files.
 # DocID: "bca6510a070000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -25,7 +25,7 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Integration tests for MK governance persistence (BL-046 Slice 1 A-2).
+"""Integration tests for MK governance persistence.
 
 Exercises the governance DbSpec end-to-end against the real migration/seed
 source files under ``Gepetto/MK/governance/``, using a tmp_path-based DB.
@@ -217,7 +217,7 @@ class TestGovernanceMigration:
 
 
 class TestGovernanceSeed:
-    """Seed 001 — 7-slot structural bootstrap (Concept v0.5.1 §3.6)."""
+    """Seed 001 — 7-slot structural bootstrap."""
 
     def test_seed_creates_seven_rows(self, seeded_db):
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
@@ -249,7 +249,7 @@ class TestGovernanceSeed:
         assert name == "Gepetto_UI"
 
     def test_seed_internal_2_has_worker_authorized(self, seeded_db):
-        """internal_2 is the worker slot (Concept v0.5.1 §3.6)."""
+        """internal_2 is the worker slot."""
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
             row = conn.execute(
                 "SELECT worker_authorized, governance_authorized, "
@@ -269,7 +269,7 @@ class TestGovernanceSeed:
             assert dn is None, f"{cid}: expected NULL display_name, got {dn!r}"
 
     def test_seed_visible_in_ui_matches_concept_table(self, seeded_db):
-        """visible_in_ui per Concept v0.5.1 §3.6 per-slot table."""
+        """visible_in_ui per-slot table."""
         expected = {
             "external_1": 1, "external_2": 1, "external_3": 0,
             "internal_0": 0, "internal_1": 1, "internal_2": 1,

@@ -9,15 +9,15 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Unit tests for Gepetto.MK.governance.bootstrap helpers
-#   (BL-051 AP-1). Currently covers
-#   pre_fill_workspace_root_bl051: YAML validation, plan
-#   construction (occupied + unbounded slots only), dry-run
-#   default discipline, real-run apply path, idempotency on
-#   re-run, actor validation, and result-dict shape.
+#   Unit tests for Gepetto.MK.governance.bootstrap helpers.
+#   Currently covers pre_fill_workspace_root_bl051: YAML
+#   validation, plan construction (occupied + unbounded slots
+#   only), dry-run default discipline, real-run apply path,
+#   idempotency on re-run, actor validation, and result-dict
+#   shape.
 # DocID: "bca6510a0f0000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -29,7 +29,7 @@
 #   - "pip:pyyaml@6.0.1"
 # ---
 
-"""Unit tests for ``Gepetto.MK.governance.bootstrap`` (BL-051 AP-1)."""
+"""Unit tests for ``Gepetto.MK.governance.bootstrap``."""
 from __future__ import annotations
 
 import sqlite3

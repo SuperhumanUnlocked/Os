@@ -9,14 +9,12 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Unit tests for MK governance slot constants. Originally scoped to A-1
-#   in Concept §10; moved to A-2 via Concept v0.5.1 correction (A-1
-#   delivered compilable stubs; tests ship with the test-heavy persistence
-#   AP). Verifies the 7-slot universe, is_valid_slot() membership, and
-#   rejection of legacy client IDs.
+#   Unit tests for MK governance slot constants. Verifies the 7-slot
+#   universe, is_valid_slot() membership, and rejection of legacy
+#   client IDs.
 # DocID: "bca6510a060000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -25,7 +23,7 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Unit tests for ``Gepetto.MK.governance.slots`` (BL-046 Slice 1 A-2)."""
+"""Unit tests for ``Gepetto.MK.governance.slots``."""
 
 from Gepetto.MK.governance.slots import (
     ALL_SLOTS,

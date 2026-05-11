@@ -8,14 +8,13 @@
 # Layer: "Governance"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
-#   Approved worker instruction bundle. Combines normative rules (A2),
-#   execution heuristics (A4), and static codebase orientation (A4).
-#   MK owns content authority. M2 loads at startup and delivers to S5
-#   as separate bootstrap key in /run payload. S5 injects into LLM.
-#   AD-3.10: Bootstrap Authority — MK owns, M2 delivers, S5 injects.
+#   Approved worker instruction bundle. Combines normative rules,
+#   execution heuristics, and static codebase orientation. MK owns
+#   content authority. M2 loads at startup and delivers to S5 as
+#   separate bootstrap key in /run payload. S5 injects into LLM.
 # DocID: "mk-workerinstructions-001"
 # Visibility: "Visible"
 # Calls: []

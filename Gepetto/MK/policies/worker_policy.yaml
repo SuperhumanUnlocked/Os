@@ -8,8 +8,8 @@
 # Layer: "Governance"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   MK-owned worker policy. Defines safety limits, stagnation thresholds,
 #   and tool permissions for worker execution. S5 reads these values
@@ -44,13 +44,12 @@ worker_policy:
     max_consecutive_errors: 3
     max_empty_turns: 2
 
-  # --- Execution Bounds (WP 3.3b AD-3.16) ---
+  # --- Execution Bounds ---
   execution_bounds:
     max_write_ops_per_task: 10
 
   # --- Tool Permissions per Client ---
   tool_permissions:
-    # BL-046 Slice 1 C-4a: was 'spark_llm' (legacy ID), now slot ID per canonical mapping
     internal_2:
       allowed_tools:
         - access_list

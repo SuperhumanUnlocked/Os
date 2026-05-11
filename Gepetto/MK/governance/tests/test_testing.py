@@ -8,12 +8,11 @@
 # FilePath: "Gepetto/MK/governance/tests/test_testing.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Contract tests for make_test_governance_db. BL-051 AP-6 adds the
-#   default_workspace_root parameter and the SlotActivation.workspace_root
-#   field; these tests pin the resolution heuristic (beta): explicit
+#   Contract tests for make_test_governance_db. Pins the
+#   workspace_root resolution heuristic for SlotActivation: explicit
 #   activation value wins, else default applies to bound slots only.
 # Version: "1.0.0"
 # DocID: "test-mk-governance-testing-001"
@@ -24,10 +23,9 @@
 
 """Contract tests for the MK governance test-DB factory.
 
-Scope: BL-051 AP-6 additions only. Older fields (display_name,
-approvals, governance_authorized) are exercised
-indirectly by every test fixture in the repo and need no dedicated
-contract test here.
+Scope: workspace_root resolution heuristic. Older fields (display_name,
+approvals, governance_authorized) are exercised indirectly by every test
+fixture in the repo and need no dedicated contract test here.
 """
 
 from __future__ import annotations

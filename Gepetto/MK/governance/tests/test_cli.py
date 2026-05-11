@@ -9,13 +9,12 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Unit tests for the MK Governance CLI (BL-046 Slice 1 A-5). Covers
-#   list/show output, every write subcommand, mutex validation on
-#   set-name, tooling-error surfacing, argparse errors,
-#   and the --db-path / --actor mechanics.
+#   Unit tests for the MK Governance CLI. Covers list/show output,
+#   every write subcommand, mutex validation on set-name, tooling-error
+#   surfacing, argparse errors, and the --db-path / --actor mechanics.
 # DocID: "bca6510a0c0000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -29,8 +28,8 @@
 
 """Unit tests for ``Gepetto.MK.governance.cli``.
 
-BL-046 Slice 1 AP A-5. Same fixture / class-grouping style as
-``test_store.py`` (A-3) and ``test_tooling.py`` (A-4).
+Same fixture / class-grouping style as ``test_store.py`` and
+``test_tooling.py``.
 """
 from __future__ import annotations
 
