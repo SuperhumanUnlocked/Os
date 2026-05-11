@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.76.1
+**Version:** v1.76.2
 **Date:** 2026-05-11
 **Maintainer:** Mirko Kubin
 
@@ -366,11 +366,10 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-05Z | S/M | fc_parser Backfill |
-| A2 | BL-053 | M | Documentation Refresh Sweep — nach A1 |
-| A3 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A4 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A5 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-053 | M | Documentation Refresh Sweep |
+| A2 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A3 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A4 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Phase B — Strategic Architecture Items (Triangle-Pflicht):*
 
@@ -387,7 +386,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Active WP:** none — BL-05W closed 2026-05-11, single commit on master, tagged `v1.57.0`. Phase A sequence head moves to **BL-05Z** (fc_parser Backfill, S/M).
+**Active WP:** none — BL-05W closed 2026-05-11, single commit on master, tagged `v1.57.0`. **BL-05Z absorbed into BL-050 2026-05-11** (Operator decision after Code-Survey: fc_parser is a prepared DB column without consumer; absorbed into the Profile-Generator concept pass). Phase A sequence head moves to **BL-053** (Documentation Refresh Sweep, M, READY).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 

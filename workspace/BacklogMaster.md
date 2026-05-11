@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.49.0  
+**Version:** v0.50.0  
 **Date:** 2026-05-11  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.50.0 changes (2026-05-11):** **BL-05Z (fc_parser Backfill + Consumer Path) absorbed into BL-050 (Profile Generator).** Operator-Entscheidung 2026-05-11 nach Code-Survey: `fc_parser` ist heute eine vorbereitete DB-Spalte ohne Konsumenten. Produktive Quellen für FC-Parser-Werte sind heute (a) `Spark/profiles/*_start.sh` mit hardcoded `--tool-call-parser <wert>` (Spark-Modelle) und (b) `Gepetto/EC/workerbee/profiles/execution_profiles.yaml` `parser:`-Feld (S5-Worker-Preflight auf Windows). Spark-Agent liest `execution_profiles.yaml` NICHT — der Datenfluss zum Container-Start hat keinen Berührungspunkt mit dem YAML. Entscheidung über Backfill vs. Spalten-Drop kann nicht eigenständig gefällt werden, weil sie an die DB→Skript+Spec-Pipeline gebunden ist, die BL-050 baut. **Mechanik:** BL-05Z Detail-Card gelöscht, Cluster-I-Zeile entfernt, Strategic Sequence Phase A re-numbered (A1=BL-053, A2=BL-05V, A3=BL-05X, A4=BL-063; Phase A shrinks from 5 to 4 entries). **Current sequence head: BL-053.** BL-050 Detail-Card erweitert um `fc_parser`-Eintrag in §Why IDEA (Konsument-Pfad-Frage absorbiert: Backfill aus YAML + Shell-Skripten vs. Spalten-Drop vs. anderes Datenmodell — Concept-Pass entscheidet).
 
 **v0.49.0 changes (2026-05-11):** **BL-05W closed 2026-05-11** — ersatzlos entfernt gemäss §0 Document Rules. Operator decision: dropped concept (Option α). Implementation: Migration 005 (native SQLite `ALTER TABLE clients DROP COLUMN active_profile_id`), seed 001 column synchronised, MK production code drops (`Client` dataclass field, `MKStore` row mapper, `GovernanceTooling.set_active_profile` method + `clear_slot` reset SQL + 3 docstrings, CLI subcommand `client set-profile` + `cmd_client_set_profile` + dispatcher + display block + module docstring), test drops across 7 files (MK `test_tooling.py` `TestSetActiveProfile` class + parametrize entry + clear_slot setup/assertion; MK `test_cli.py` `TestClientSetProfile` class + show null-dash assertion + header docstring; MK `test_persistence_integration.py` column set + seed-null test; S1 `test_ops_authz.py` + `test_workspace_root_per_client.py` negative-leakage assertions; Router `test_api_clients.py` + `test_dto_factory.py` `Client` kwarg). Tests 1732→1715 (−17). Pre-migration: DB-Backup created + NULL-count guard returned 0. Live-Smoke verified: `client show internal_0` no longer displays `active_profile_id` line; `client set-profile` rejected with argparse `invalid choice` (rc=2); `client clear external_2` rc=0. Single commit on master, tag `v1.57.0`. **Strategic Sequence Phase A re-numbered:** sequence head moves from BL-05W to BL-05Z (fc_parser Backfill, S/M); Phase A shrinks from 6 to 5 entries.
 
@@ -178,7 +180,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-05V | `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen) | MK | — | REF | LOCAL | M | IDEA | 2026-05-02 |
 | BL-05X | Storage Consolidation (Pending JSONL → SQLite) | EC | S1 | REF | CROSS | M | IDEA | 2026-05-01 |
-| BL-05Z | fc_parser Backfill + Consumer Path | EC | — | FEAT | CROSS | M | IDEA | 2026-05-01 |
 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
@@ -193,11 +194,10 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-05Z | S/M | fc_parser Backfill |
-| A2 | BL-053 | M | Documentation Refresh Sweep — nach A1 |
-| A3 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A4 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A5 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-053 | M | Documentation Refresh Sweep |
+| A2 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A3 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A4 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Phase B — Strategic Architecture Items (after Phase A or parallel from A7+):*
 
@@ -212,7 +212,7 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 *Off-Strategic-Sequence (langfristige Vision, kein heute geplanter Trigger):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
-Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-05Z).**
+Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-053).**
 
 **Open sequence question:** **BL-036 (Multi-device setup)** wurde 2026-05-06 von vager Vision zur konkreten Backend-Konsolidierungs-BL aufgewertet. Triangle-Review-Pflicht vor Concept-Schreibung. Position B5 ist eine Setzung; je nach Wert-Druck könnte BL-036 nach vorne gezogen werden (z.B. wenn ProArt produktiv werden soll).
 
@@ -432,6 +432,7 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Generator-Library: `Gepetto/EC/registry/generator/` with `base.py` (abstract Strategy with two emit methods: `emit_script()` and `emit_spec()`), `vllm.py`, `trt.py`, `sglang.py`.
   - Resurrection of `spec_generator.py` logic: helper functions + result-dataclasses preserved during Phase 2.3 are reused in the spec emitter. The Phase-2.3 `NotImplementedError` stubs in `generate_spec`, `generate_specs`, `verify_specs` get reactivated, possibly via the new generator package.
   - **Concept-Frage offen:** `overridables`, `exec_template.argv`, `expansion`, `metadata` from the old `agent_spec` JSON — wo leben die in der Spaltenwelt? Drei Optionen (siehe BL-046 Slice 2 Compact Concept v0.3 Phase 3.7 historical note before deletion): (a) neue Spalte `extras_json` als Catch-all, (b) aus `cli_flags`/`quirks` strukturell ableiten + neue Spalte für `argv`, (c) drei separate neue Spalten. Triangle-Review-pflichtig.
+  - **`fc_parser` Konsument-Pfad (absorbed from BL-05Z 2026-05-11):** DB-Spalte `runtime_instances.fc_parser` existiert seit BL-046 Slice 2, ist heute 22/22 NULL, hat keinen produktiven Reader. Produktive Quellen heute: `Spark/profiles/*_start.sh` hardcoded `--tool-call-parser <wert>` (Spark) und `Gepetto/EC/workerbee/profiles/execution_profiles.yaml` `parser:`-Feld (S5-Worker-Preflight, Windows). Spark-Agent liest die YAML nicht. Concept-Pass entscheidet: (a) DB-Spalte als Single-Source-of-Truth backfillen aus heutigen Werten und Generator emittiert `--tool-call-parser ${FC_PARSER}` in Skript; (b) Spalte droppen, Parser bleibt in `cli_flags`-JSON; (c) anderes Datenmodell. Symmetrische Frage für andere YAML-Felder (`parser`, `vllm_flags`, `kv_cache_dtype`, `quirks`) — Konsistenz mit dem gewählten Pfad pflicht.
   - CLI integration: `python -m Gepetto.EC.registry.cli generate-profile <runtime_profile_id> [--output-script <path>] [--output-spec <path>] [--verify]`. Default deploys both into the corresponding `Spark/profiles/` and `Spark/agent/specs/` directories.
   - Deployment mechanism: Decision Push (Windows-Host → Device via SSH/SCP) vs. Pull (Device polls/pulls from shared mount). Multi-Device-relevant.
   - Hand-edit detection: Hash-Compare. Operator-Warnung bei Drift. Optional: Force-Overwrite.
@@ -580,29 +581,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 - **Estimated effort:** M. Storage migration with payload-file handling, plus tests for transactional semantics.
 - **Why IDEA:** Migration design (event-log nachbilden vs. anderes Pattern) needs concept work. Question whether to migrate existing in-flight pending operations or only new ones requires Operator decision.
 - **Dependencies:** BL-051 closure (so new architecture is stable).
-- **Strategic Sequence Position:** Outside the binding sequence.
-
----
-
-### BL-05Z — fc_parser Backfill + Consumer Path
-
-**Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-05-01
-
-- **Trigger:** BL-051 closure. Catch-Up reserved during Concept v0.4 Triangle (2026-05-01) after factual clarification.
-- **Background:** `runtime_instances.fc_parser` exists since BL-046 Slice 2 Migration 003. Allowed values per `tooling.py`: `{hermes, qwen3_xml, llama3_json, mistral, pythonic}`. **Live verification (IST-Analysis §3.6.2):** all 22 rows NULL. **Code review (Concept v0.4 Q10 fact check):** no productive reader in S5, M², UI, or anywhere outside CLI display. The column is a **prepared spec for a feature that was never wired up**. The actual Worker-Capability marker is `worker_capable` Bool, which IS productively consumed by M² (`execution_router.py` D-1..D-7) and the UI.
-- **Question:** Should `fc_parser` be backfilled and wired up, or retired?
-  - **(a) Backfill + wire up:** S5 Worker uses `fc_parser` to select the correct Function-Call parser per profile. Operator backfills 22 rows according to model family. M² routing reads `fc_parser` for FC-aware bundles. Needs design.
-  - **(b) Retire:** 22/22 NULL is the productive truth. Drop the column, remove the CLI flags, remove from validation. Minimum work.
-- **Operator preference (preliminary):** lean toward (a) — the column was clearly intended for FC-aware Worker routing. But Operator decision is pending.
-- **Affected Files (preliminary):**
-  - `Gepetto/EC/registry/models.py` + `store.py` (column)
-  - `Gepetto/EC/registry/cli.py` (CLI flags `--fc-parser`)
-  - `Gepetto/EC/registry/tooling.py` (validation, FC_PARSER_VALUES)
-  - `Gepetto/EC/workerbee/*` (consumer path, if (a))
-  - `Gepetto/M2/flow/execution_router.py` (FC-aware routing, if (a))
-- **Estimated effort:** M (option a) or S (option b).
-- **Why IDEA:** Decision (a) vs. (b) requires Operator input. Coupled with BL-050 (Profile Generator) — if (a), the Generator must populate `fc_parser` per runtime/family.
-- **Dependencies:** BL-051 fully merged. Possibly coordinates with BL-050 + BL-052.
 - **Strategic Sequence Position:** Outside the binding sequence.
 
 ---
