@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.74.0
-**Date:** 2026-05-10
+**Version:** v1.75.0
+**Date:** 2026-05-11
 **Maintainer:** Mirko Kubin
 
 ---
@@ -202,7 +202,7 @@ curl http://127.0.0.1:8080/access/health     # Via Caddy (e2e)
 
 ```powershell
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests -v --basetemp=C:\Temp\pytest-gepetto
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -v --basetemp=C:\Temp\pytest-gepetto
 ```
 
 ### Golden Path: Deploy to Spark
@@ -389,7 +389,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Active WP:** **BL-05Y** — UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (Phase A, A1). Branch `feature/bl-05y-contract-normalization`. Concept v2.0 persisted at `workspace/BL-05Y_Concept.md`. Absorbs BL-057. **Status nach AP-2:** AP-2a (Relocation M²→S1) + AP-2b-i/ii/iii (18 wrapper DTOs für `/ops/clients/*`, `/ops/pending/*`, `/ops/sessions/*`) abgeschlossen 2026-05-10. **Test-Baseline:** 1701 Tests grün (HEAD `450aa7f`, Tag `bl-05y-pre-AP-3a`). **Nächster Schritt:** AP-3a S2 Heavy DTO Relocation — `runtimes_schema.py`-Split (5 Heavy-Responses → `dtos/ui/runtime.py`, Configs+Requests stay); `heavy.py`-Imports gesplittet; `/resolve-preview` als Class-C-out-of-scope dokumentiert. Tag `bl-05y-pre-AP-3b` nach Closure. Cross-Domain-Read pattern (S1 endpoints reading M²-owned stores via `request.app.state`) accepted as bounded temporary exception to Coding Invariant #4.
+**Active WP:** none — BL-05Y closed 2026-05-11, merged to master, tagged `v1.56.0`. Phase A sequence head moves to **BL-05W** (Legacy Profile-Binding Retire, S).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -403,15 +403,15 @@ Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1701 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK` (Stand BL-05Y AP-2b-iii Closure 2026-05-10, HEAD `450aa7f` auf `feature/bl-05y-contract-normalization`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-053 Documentation Refresh Sweep adressiert.
+**Test Baseline:** **1732 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05Y Closure 2026-05-11, on master nach Merge). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-053 Documentation Refresh Sweep adressiert.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-05Y | 2026-05-11 | UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook. AP-2a M²→S1 Relocation (BL-057 absorbed), AP-2b 18 wrapper DTOs (S1 ops_clients/pending/sessions), AP-3a/b/c S2 DTO Relocation (Heavy 5 Klassen, Ollama 4 Klassen + 3 neue Daemon-DTOs mit Adapter-Pattern für `/status`, `api/models.py` Drain + dead-code cleanup in `api/__init__.py`), AP-4 DTO Discipline Hook (`Gepetto/tests/test_dto_discipline.py`, AST-based, 27 Class-A-Endpoints + 1 count guard, parametrisiert). Tests 1617→1732 (+115). Live-Smoke gesamt grün. Tag `v1.56.0`. |
 | BL-05Y AP-2 | 2026-05-10 | UI DTO Contract Normalization für S1 ops + relocated M² ops endpoints. AP-2a Relocation (M²→S1, BL-057 absorbed), AP-2b-i (S1 ops_clients, 6 DTOs), AP-2b-ii (Pending, 5 DTOs), AP-2b-iii (Sessions, 7 DTOs inkl. shared body DTO). 18 neue DTO-Klassen total. Wire-Format unverändert (DTO-Pinning); approve/deny mit `model_validate` inline + `extra="forbid"` Body-Hardening. Tests 1617→1701. Tag `bl-05y-pre-AP-3a`. |
 | BL-061 | 2026-05-08 | M² UI-DTO Layer. Neues Pydantic-Modul `Gepetto/M2/dtos/ui/profiles.py` mit `UnifiedProfileDTO` und `WorkerModelDTO`. Drei Endpoints umgestellt (`_build_profiles_from_registry`, `_build_ollama_profiles`, `worker_models_endpoint`). +13 DTO-Disziplin-Tests. Live-Smoke verifiziert. Adressiert Schwachstelle S-1 aus `Governance_Process.md` v2.0. |
-| BL-051 AP-14 | 2026-05-08 | BL-051 Closure. Dokumentations-Archivierung nach `workspace/Finished/`. Document-Hierarchy in master.md auf drei post-BL-051-Anker reduziert. Tag `v1.55.0`, Merge auf `master`. |
 
 ### Blockers
 
