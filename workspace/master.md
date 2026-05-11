@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.76.0
+**Version:** v1.76.1
 **Date:** 2026-05-11
 **Maintainer:** Mirko Kubin
 
@@ -366,13 +366,11 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-05Y | M+ | UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (absorbs BL-057) |
-| A2 | BL-05W | S | Legacy Profile-Binding Retire |
-| A3 | BL-05Z | S/M | fc_parser Backfill |
-| A4 | BL-053 | M | Documentation Refresh Sweep — erst nach A1–A3 |
-| A5 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A6 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A7 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-05Z | S/M | fc_parser Backfill |
+| A2 | BL-053 | M | Documentation Refresh Sweep — nach A1 |
+| A3 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A4 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A5 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Phase B — Strategic Architecture Items (Triangle-Pflicht):*
 
