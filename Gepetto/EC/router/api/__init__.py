@@ -24,7 +24,6 @@ DependsOn:
 """
 
 from .routes import router
-from .models import ChatRequest, ChatResponse, ModelsResponse, HealthResponse
 from .heavy import router as heavy_router, set_runtime_manager
 from .ollama import router as ollama_router, set_config as set_ollama_config
 from .profiles import router as profiles_router, set_registry_store as set_profiles_registry_store
@@ -35,12 +34,7 @@ from .clients import (
 )
 
 __all__ = [
-    # Legacy router
     "router",
-    "ChatRequest",
-    "ChatResponse",
-    "ModelsResponse",
-    "HealthResponse",
     # Heavy API
     "heavy_router",
     "set_runtime_manager",

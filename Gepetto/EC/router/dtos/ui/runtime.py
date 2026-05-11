@@ -24,6 +24,7 @@
 #   OllamaModelResponse / OllamaModelsResponse / OllamaDaemonStartResponse /
 #   OllamaDaemonStopResponse / OllamaDaemonStatusResponse cover
 #   `/router/api/ollama/*`.
+#   EngineInfo / ModelsResponse back `/router/api/models`.
 # Version: "0.1.0"
 # DocID: "bl051-ap4-dto-runtime-001"
 # Visibility: "Visible"
@@ -378,3 +379,23 @@ class OllamaDaemonStatusResponse(BaseModel):
     """Response model for GET /api/ollama/status."""
     model_config = ConfigDict(extra="forbid")
     active: StrictBool = Field(..., description="Whether the Ollama daemon is active.")
+
+
+# ---- /router/api/models response wrappers ----
+
+
+class EngineInfo(BaseModel):
+    """Engine information for /api/models response."""
+    id: str = Field(..., description="Unique engine identifier")
+    display_name: str = Field(..., description="Human-readable name")
+    primary: bool = Field(default=False, description="Primary engine flag for UI")
+    available: bool = Field(default=True, description="Availability status")
+    backend: Optional[str] = Field(default=None, description="Backend identifier")
+    model: Optional[str] = Field(default=None, description="Model name")
+    role: Optional[str] = Field(default=None, description="Role descriptor")
+    tags: List[str] = Field(default_factory=list, description="Tags for filtering")
+
+
+class ModelsResponse(BaseModel):
+    """Response model for /api/models endpoint."""
+    engines: List[EngineInfo] = Field(..., description="List of available engines")
