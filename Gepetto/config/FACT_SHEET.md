@@ -1,17 +1,35 @@
-# Config Layer - Fact Sheet
+# ---
+# Header_Standard: "V1.4"
+# Title: "Config Layer — Fact Sheet"
+# DocType: "Spec"
+# System: "Gepetto"
+# Component: "Gepetto.Config"
+# FilePath: "Gepetto/config/FACT_SHEET.md"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "3 - Stable"
+# Status: "Active"
+# Summary: "Config Layer — runtime.json + local overrides + ENV merge. Shared library, no service."
+# Version: "1.0.0"
+# DocID: "a1b2c3d4e5f6789001config0sheet001"
+# Visibility: "Visible"
+# ---
 
-**Component:** Gepetto.Config  
-**Fact Sheet Version:** v1.0.0  
-**Describes Code Version:** v0.1.0  
-**Last Updated:** 2026-04-12  
-**Maintainer:** Mirko Kubin  
-**Status:** Stable (test count in loader tests)
+# Config Layer — Fact Sheet
+
+**Component:** Gepetto.Config
+**Fact Sheet Version:** v1.1.0
+**Describes Code Version:** v1.0.0
+**Last Updated:** 2026-05-11
+**Maintainer:** Mirko Kubin
+**Status:** Stable
 
 ---
 
 ## Interface
 
-**Shared library — no HTTP service.** Consumers import `load_config()` or `get(key)`.
+**Shared library — no HTTP service.** Consumers import `load_config()`.
 
 ```python
 from Gepetto.config.loader import load_config
@@ -36,52 +54,73 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 
 | Key | Purpose | Default |
 |-----|---------|---------|
+| `paths.logs_dir` | Log directory | `var/log` |
+| `paths.data_dir` | Data directory | `var/data` |
+| `paths.caddy_bin` | Caddy executable | `EC/caddy/caddy.exe` |
+| `paths.caddyfile` | Caddyfile path | `EC/caddy/Caddyfile` |
 | `paths.python_bin` | Python venv path | `venv/Scripts/python.exe` |
 | `paths.ui_root` | UI files directory | `EC/ui` |
-| `paths.caddy_bin` | Caddy executable | `EC/caddy/caddy.exe` |
-| `services.access.port` | S1 port | 8100 |
-| `services.router.port` | S2 port | 8000 |
-| `services.m2.port` | M² port | 8200 |
-| `services.workerbee.port` | S5 port | 8300 |
-| `services.caddy.port` | Caddy port | 8080 |
+| `services.access.{host,port}` | S1 endpoint | `127.0.0.1:8100` |
+| `services.router.{host,port}` | S2 endpoint | `127.0.0.1:8000` |
+| `services.m2.{host,port}` | M² endpoint | `127.0.0.1:8200` |
+| `services.workerbee.{host,port}` | S5 endpoint | `127.0.0.1:8300` |
+| `services.caddy.{host,port}` | Caddy endpoint | `127.0.0.1:8080` |
 | `spark.host` | Spark IP | `127.0.0.1` (safe default) |
-| `spark.agent_port` | Agent port | 8000 |
+| `spark.agent_port` | Agent port | `8000` |
 | `spark.endpoint` | Full Agent URL | `http://192.168.50.151:8000` |
+| `spark.timeout_ms` | Spark client timeout | `5000` |
 | `spark.health_defaults` | Backoff schedule + timeout | 900s timeout |
 | `ollama.endpoint` | Ollama URL | `http://127.0.0.1:11434` |
-| `workspace_root` | Workspace root override | `""` (auto-detect) |
+| `ollama.health_url` | Ollama health probe | `http://127.0.0.1:11434/api/tags` |
+| `workspace_root` | Workspace root override | `""` (unset — services decide) |
+| `ui.open_browser` | Auto-open browser on start | `true` |
 
 ### ENV Overrides
 
-| ENV Variable | Overrides | Purpose |
-|---|---|---|
-| `GEPETTO_SPARK_HOST` | `spark.host` | Spark IP portability |
-| `GEPETTO_SPARK_ENDPOINT` | `spark.endpoint` | Full Agent URL |
-| `GEPETTO_WORKSPACE_ROOT` | `workspace_root` | Workspace root |
-| `GEPETTO_UI_ROOT` | `paths.ui_root` | UI files path |
+| ENV Variable | Overrides | Cast | Notes |
+|---|---|------|-------|
+| `GEPETTO_ACCESS_HOST` | `services.access.host` | str | |
+| `GEPETTO_ACCESS_PORT` | `services.access.port` | int | |
+| `GEPETTO_ROUTER_HOST` | `services.router.host` | str | |
+| `GEPETTO_ROUTER_PORT` | `services.router.port` | int | |
+| `GEPETTO_CADDY_HOST` | `services.caddy.host` | str | |
+| `GEPETTO_CADDY_PORT` | `services.caddy.port` | int | |
+| `GEPETTO_SPARK_ENDPOINT` | `spark.endpoint` | str | |
+| `GEPETTO_WORKSPACE_ROOT` | `workspace_root` | str | |
+| `GEPETTO_UI_ROOT` | `paths.ui_root` | str | **Must be absolute** (`ENV_ABSOLUTE_ONLY` guard) |
+| `GEPETTO_ROOT` | BundleRoot resolution | path | Bypass marker-file walk; must point at a dir containing `config/runtime.json` |
 
 ---
 
 ## Key Concepts
 
-- **BundleRoot:** Auto-detected by walking up from `__file__` looking for `config/runtime.json` marker
-- **Path normalization:** All paths resolved to OS-native format relative to BundleRoot
-- **No machine-specific IPs in Git:** `runtime.local.json` is gitignored; safe default = `127.0.0.1`
+- **BundleRoot:** Auto-detected by walking up from `__file__` looking for `config/runtime.json` marker. Overridable via `GEPETTO_ROOT`.
+- **Path normalization:** Keys under `paths.*` are resolved to OS-native absolute paths relative to BundleRoot (when `normalize_paths=True`, default).
+- **Empty-string preservation:** `workspace_root: ""` means "unset — let services decide" and is NOT replaced with a default. Only a fully missing key gets defaulted.
+- **Secret redaction:** `print_resolved_config()` redacts values whose key matches `secret`, `token`, `password`, `key`, or `credential`.
+- **No machine-specific IPs in Git:** `runtime.local.json` is gitignored; safe default = `127.0.0.1`.
 
 ---
 
 ## Dependencies
 
-**Requires:** None (stdlib only)  
-**Used By:** Start script, S2 runtimes_loader, S5 http_adapter, M² service
+**Requires:** Python stdlib only (`json`, `os`, `pathlib`, `copy`).
+**Used By:**
+- `Gepetto/Start_Gepetto_Workbench.ps1` (ENV export to child services)
+- `Gepetto/smoke_test.ps1` (ENV export for smoke runs)
+- `Gepetto/EC/router/config/runtimes_loader.py` (Spark endpoint resolution)
+
+S1 Access, M², S5 Worker, Caddy receive config values via ENV exported by the start script — they do not import `Gepetto.config.loader` directly.
 
 ---
 
 ## Gotchas
 
-- **`runtime.local.json` gitignored** — must be created per machine from `runtime.local.template.json`
-- **Safe default `127.0.0.1`** — without Spark connectivity, services run in degraded mode
-- **ENV wins** — `Start_Gepetto_Workbench.ps1` exports ENV from config; ENV overrides everything
+- **`runtime.local.json` gitignored** — must be created per machine from `runtime.local.template.json`.
+- **Safe default `127.0.0.1`** — without Spark connectivity, services run in degraded mode.
+- **ENV wins** — `Start_Gepetto_Workbench.ps1` exports ENV from config; ENV overrides everything.
+- **`GEPETTO_UI_ROOT` must be absolute** — relative path raises `ValueError` at load time.
+- **`workspace_root=""` is sticky** — defaulting it would override service-local `service.yaml` values via the start script ENV export.
 
 ---
 
@@ -94,7 +133,7 @@ Gepetto/config/
 ├── runtime.local.json            # Machine-specific (gitignored)
 ├── runtime.local.template.json   # Template for new installs
 └── tests/
-    └── test_loader.py
+    └── test_loader.py            # 24 tests
 ```
 
 ---
@@ -103,5 +142,5 @@ Gepetto/config/
 
 ```powershell
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests\ -v
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests -v
 ```

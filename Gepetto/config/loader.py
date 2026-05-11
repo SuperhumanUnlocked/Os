@@ -233,9 +233,10 @@ def load_config(
                     )
 
     # 4. workspace_root: only default if key is entirely missing.
-    #    Empty string ("") means "unset — let services decide" and must NOT be overridden.
-    #    Defaulting to bundle_root.parent here caused Bug 2.10b: loader silently set
-    #    D:\ai as workspace, overriding Access service.yaml via ENV export in startscript.
+    #    Empty string ("") means "unset — let services decide" and must NOT be
+    #    overridden with a default — the start script exports this as ENV, and a
+    #    bundle-root-relative default would silently shadow service-local
+    #    service.yaml workspace settings.
     if "workspace_root" not in config:
         config["workspace_root"] = ""
 

@@ -21,7 +21,7 @@
 
 """
 Purpose: Unit tests for Gepetto config loader.
-Run: cd D:/ai/Gepetto && python -m pytest config/tests/test_loader.py -v
+Run: cd D:\\Lab && .\\Gepetto\\venv\\Scripts\\python.exe -m pytest Gepetto\\config\\tests -v
 Dependencies: pytest
 """
 
@@ -248,7 +248,7 @@ class TestLoadConfig:
         assert config["services"]["access"]["port"] == 8100
 
     def test_workspace_root_default(self, bundle_root, clean_env):
-        """Empty workspace_root stays empty (services decide). Bug 2.10b fix."""
+        """Empty workspace_root stays empty (services decide)."""
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
         assert config["workspace_root"] == ""
 
