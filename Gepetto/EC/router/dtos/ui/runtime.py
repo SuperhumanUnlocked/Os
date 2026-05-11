@@ -11,15 +11,18 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   UI-facing DTOs for the S2 runtime/lifecycle surface (BL-051 AP-4).
+#   UI-facing DTOs for the S2 runtime/lifecycle surface.
 #   RuntimeProfileDTO is the per-profile projection used by
 #   `/router/api/profiles` and `/router/api/profiles/{profile_id}`.
 #   ClientRuntimeStatusDTO + ActiveProfileDTO compose the per-client
 #   read-only view used by `/router/api/clients/{slot_id}/status`.
-#   RuntimeStatusUiDTO is the published mediator for `/router/api/heavy/status`
-#   and mirrors today's HeavyStatusResponse field-for-field — the existing
-#   internal model in `config/runtimes_schema.py` stays untouched.
-#   Purely structural at AP-4 — not yet consumed by endpoints (AP-6/7).
+#   RuntimeStatusUiDTO is the response_model for `/router/api/heavy/status`
+#   (type swap from HeavyStatusResponse done in BL-051 AP-7 7-γ; legacy
+#   class retired in BL-05Y AP-3a).
+#   HeavyProfileResponse / HeavyProfilesResponse / HeavyLoadResponse /
+#   HeavyStopResponse are response wrappers for the corresponding
+#   `/router/api/heavy/*` endpoints, relocated from
+#   `config/runtimes_schema.py` in BL-05Y AP-3a.
 # Version: "0.1.0"
 # DocID: "bl051-ap4-dto-runtime-001"
 # Visibility: "Visible"
@@ -27,11 +30,11 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""S2 UI DTOs covering the runtime/lifecycle surface (BL-051 AP-4)."""
+"""S2 UI DTOs covering the runtime/lifecycle surface."""
 
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 RuntimeStatusLiteral = Literal["OFF", "LOADING", "RUNNING", "ERROR"]
@@ -244,19 +247,18 @@ class ClientRuntimeStatusDTO(BaseModel):
 
 
 class RuntimeStatusUiDTO(BaseModel):
-    """Mediator DTO for `GET /router/api/heavy/status`.
+    """Response model for `GET /router/api/heavy/status`.
 
-    Mirrors the field set of today's
-    :class:`Gepetto.EC.router.config.runtimes_schema.HeavyStatusResponse`
-    so the migration in AP-6 is a pure type swap. The legacy heavy-slot
-    state machine (lower-case states like ``"idle"`` / ``"loading"``)
-    stays untouched and is intentionally NOT mapped onto the per-profile
-    `RuntimeStatusLiteral` (uppercase) — these are two distinct state
-    machines (BL-051 AP-4 handoff, decision point 1).
+    Active as FastAPI ``response_model`` since BL-051 AP-7 7-γ.
+    The legacy heavy-slot state machine (lower-case states like
+    ``"idle"`` / ``"loading"``) is intentionally NOT mapped onto
+    the per-profile `RuntimeStatusLiteral` (uppercase) — these are
+    two distinct state machines (BL-051 AP-4 handoff, decision
+    point 1).
 
-    `state` is kept as `str` rather than `Literal[...]` for now: the
-    legacy heavy state machine is broader than the per-profile one and
-    a precise enum here would be a contract tightening that AP-4 does
+    `state` is kept as `str` rather than `Literal[...]`: the legacy
+    heavy state machine is broader than the per-profile one and a
+    precise enum here would be a contract tightening that BL-051 did
     not need to take on.
     """
 
@@ -295,3 +297,51 @@ class RuntimeStatusUiDTO(BaseModel):
     activity: Optional[str]
     health_checks: Optional[dict]
     warnings: List[dict]
+
+
+# ============================================
+# BL-05Y AP-3a — Response wrappers for /router/api/heavy/* endpoints
+# ============================================
+#
+# Relocated from `config/runtimes_schema.py`. Field sets are
+# byte-identical to the previous definitions; the move is purely
+# a contract-stability discipline measure (BL-05Y AP-3a).
+#
+# `HeavyStatusResponse` is intentionally NOT relocated — it was
+# retired in AP-3a because `/api/heavy/status` already uses
+# `RuntimeStatusUiDTO` as response_model (BL-051 AP-7 7-γ) and the
+# mirror test that referenced it loses its purpose without a second
+# field-source to compare against.
+#
+# `HeavyLoadRequest` (request body) stays in `runtimes_schema.py` —
+# requests are out of UI-DTO scope.
+# `HeavyChatRequest` / `HeavyChatResponse` also stay — deferred to
+# BL-064 (multi-shape chat contract).
+
+
+class HeavyProfileResponse(BaseModel):
+    """Single profile in profiles list."""
+    id: str
+    runtime: str
+    display: str
+    model_name: str = Field(..., description="Canonical model ID (e.g. nvidia/Qwen3-8B-FP4). Join key for cross-service profile matching.")
+    max_seq_len: int = Field(..., description="Max sequence length (context window) from runtime config.")
+    capabilities: dict
+
+
+class HeavyProfilesResponse(BaseModel):
+    """Response model for GET /api/heavy/profiles."""
+    profiles: List[HeavyProfileResponse]
+
+
+class HeavyLoadResponse(BaseModel):
+    """Response model for POST /api/heavy/load."""
+    ok: bool
+    message: str
+
+
+class HeavyStopResponse(BaseModel):
+    """Response model for POST /api/heavy/stop."""
+    ok: bool
+    was_running: bool
+    was_cancelled: bool

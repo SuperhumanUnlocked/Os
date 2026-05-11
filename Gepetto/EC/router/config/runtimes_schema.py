@@ -160,53 +160,19 @@ class RuntimesConfig(BaseModel):
 
 
 # ============================================================================
-# API Response Models (for Heavy endpoints)
+# API Models (for Heavy endpoints)
 # ============================================================================
-
-class HeavyStatusResponse(BaseModel):
-    """Response model for GET /api/heavy/status."""
-    state: str = Field(..., description="Current state")
-    active_profile_id: Optional[str] = Field(None, description="Active profile ID if any")
-    active_runtime: Optional[str] = Field(None, description="Active runtime type")
-    since: str = Field(..., description="ISO timestamp of last state change")
-    last_error: Optional[str] = Field(None, description="Last error message (truncated)")
-    activity: Optional[str] = Field(None, description="Current activity description")
-    health_checks: Optional[dict] = Field(None, description="Health check progress")
-    warnings: list[dict] = Field(default_factory=list, description="Warnings from last resolve (C3-2)")
-
-
-class HeavyProfileResponse(BaseModel):
-    """Single profile in profiles list."""
-    id: str
-    runtime: str
-    display: str
-    model_name: str = Field(..., description="Canonical model ID (e.g. nvidia/Qwen3-8B-FP4). Join key for cross-service profile matching.")
-    max_seq_len: int = Field(..., description="Max sequence length (context window) from runtime config.")
-    capabilities: dict
-
-
-class HeavyProfilesResponse(BaseModel):
-    """Response model for GET /api/heavy/profiles."""
-    profiles: list[HeavyProfileResponse]
-
+# Response wrappers for /api/heavy/profiles, /load, /stop, /status were
+# relocated to `Gepetto/EC/router/dtos/ui/runtime.py` in BL-05Y AP-3a
+# (HeavyStatusResponse was retired — /status uses RuntimeStatusUiDTO
+# since BL-051 AP-7 7-γ). HeavyLoadRequest, HeavyChatRequest, and
+# HeavyChatResponse stay here (requests are out of UI-DTO scope;
+# HeavyChatResponse is deferred to BL-064).
 
 class HeavyLoadRequest(BaseModel):
     """Request model for POST /api/heavy/load."""
     profile_id: str = Field(..., description="Profile ID to load")
     overrides: dict = Field(default_factory=dict, description="Parameter overrides (e.g., kv_cache_budget)")
-
-
-class HeavyLoadResponse(BaseModel):
-    """Response model for POST /api/heavy/load."""
-    ok: bool
-    message: str
-
-
-class HeavyStopResponse(BaseModel):
-    """Response model for POST /api/heavy/stop."""
-    ok: bool
-    was_running: bool
-    was_cancelled: bool
 
 
 class HeavyChatRequest(BaseModel):

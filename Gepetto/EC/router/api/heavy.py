@@ -34,16 +34,18 @@ from fastapi import APIRouter, HTTPException
 import httpx
 
 from ..config.runtimes_schema import (
-    HeavyProfileResponse,
-    HeavyProfilesResponse,
-    HeavyLoadRequest,
-    HeavyLoadResponse,
-    HeavyStopResponse,
     HeavyChatRequest,
     HeavyChatResponse,
+    HeavyLoadRequest,
     HeavyState,
 )
-from ..dtos.ui import RuntimeStatusUiDTO
+from ..dtos.ui import (
+    HeavyLoadResponse,
+    HeavyProfileResponse,
+    HeavyProfilesResponse,
+    HeavyStopResponse,
+    RuntimeStatusUiDTO,
+)
 from ..core.runtime_manager import RuntimeManager
 
 logger = logging.getLogger(__name__)
@@ -307,6 +309,10 @@ async def stop_profile():
 # POST /api/heavy/resolve-preview
 # =============================================================================
 
+# BL-05Y AP-3a: no response_model — multi-shape agent pass-through.
+# The shape of /resolve-preview depends on agent state (ok / agent_down /
+# agent_error) with three distinct response variants. A typed contract for
+# this endpoint is deferred to BL-064 (multi-shape response DTOs).
 @router.post("/resolve-preview")
 async def resolve_preview(request: HeavyLoadRequest):
     """
