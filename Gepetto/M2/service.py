@@ -522,7 +522,7 @@ async def execute(req: ExecuteRequest):
         )
 
 
-@app.get("/api/worker/models")
+@app.get("/api/worker/models", response_model=list[WorkerModelDTO])
 async def worker_models_endpoint() -> list[WorkerModelDTO]:
     """
     Worker Discovery API (Phase 3.1).
@@ -629,7 +629,7 @@ def _build_ollama_profiles(model_names: list[str]) -> list[UnifiedProfileDTO]:
     return result
 
 
-@app.get("/api/profiles")
+@app.get("/api/profiles", response_model=list[UnifiedProfileDTO])
 async def get_profiles() -> list[UnifiedProfileDTO]:
     """
     Unified profile view (Phase 3.1).
