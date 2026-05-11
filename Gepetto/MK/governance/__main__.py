@@ -10,7 +10,7 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Module entry point for ``python -m Gepetto.MK.governance``.

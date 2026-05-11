@@ -9,12 +9,12 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Typed, read-only access library for MK/governance.db. Single-SELECT per
 #   lookup, no caching; returned Client instances are frozen dataclasses
-#   treated as immutable snapshots. Per Concept v0.5.1 §3.8.
+#   treated as immutable snapshots.
 # DocID: "bca6510a030000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -23,11 +23,10 @@
 # DependsOn: []
 # ---
 
-"""MKStore - read-only access library for MK/governance.db (BL-046 Slice 1).
+"""MKStore - read-only access library for MK/governance.db.
 
-Implementation per Concept v0.5.1 §3.8. Fail-fast on missing DB file:
-``__init__`` raises ``FileNotFoundError`` with a recovery hint pointing at
-the persistence CLI bootstrap sequence.
+Fail-fast on missing DB file: ``__init__`` raises ``FileNotFoundError``
+with a recovery hint pointing at the persistence CLI bootstrap sequence.
 
 Threading: not thread-safe beyond SQLite's own guarantees. Each call opens
 a fresh connection, so concurrent callers from different threads are safe

@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.76.4
+**Version:** v1.76.5
 **Date:** 2026-05-11
 **Maintainer:** Mirko Kubin
 
@@ -260,6 +260,7 @@ Component details live in each module's Fact Sheet. Active components:
 | Spark Agent | v0.5.0 | Active | `workspace/FACT_SHEET_SparkAgent.md` |
 | Config Layer | v1.0.0 | Stable | `Gepetto/config/FACT_SHEET.md` |
 | Persistence Framework | v1.0.0 | Stable | `Gepetto/persistence/FACT_SHEET.md` |
+| MK Governance | v1.0.0 | Stable | `Gepetto/MK/governance/FACT_SHEET.md` |
 | Ollama | v0.13.1 | Stable | — |
 
 ### Services & Ports

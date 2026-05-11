@@ -9,13 +9,13 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Test-only factory for ephemeral MK/governance.db instances. Consumes
 #   the canonical Persistence API (MigrationRunner + apply_seeds) and
 #   the real repo migrations + seed directories; no SQL duplication, no
-#   parallel migration logic. Built for BL-046 Slice 1 C-2 test fixtures.
+#   parallel migration logic.
 # Version: "1.0.0"
 # DocID: "bca6510a060000000000000000000000"
 # Visibility: "Visible"
@@ -26,12 +26,12 @@
 # DependsOn: []
 # ---
 
-"""MK governance test-DB fabric (BL-046 Slice 1 C-2).
+"""MK governance test-DB fabric.
 
 Single public entry point: :func:`make_test_governance_db`. Every other
 symbol is an implementation detail.
 
-Scope bounds (ChatGPT review 2026-04-24):
+Scope bounds:
 - Test-DB factory only. No production logic belongs here.
 - No parallel GovernanceTooling implementation. Slot activation uses
   the real :class:`~Gepetto.MK.governance.tooling.GovernanceTooling`.
@@ -43,11 +43,6 @@ Scope bounds (ChatGPT review 2026-04-24):
 
 The module deliberately does NOT import pytest. Callers (pytest
 fixtures) pass in a destination ``Path`` — typically ``tmp_path``.
-
-Rationale: keeping this module in the MK package (not in a test-tree
-subdirectory) follows the emerging pattern from BL-047 (Registry test
-helper promotion). Cross-tree imports of ``_helpers.py``-style private
-modules are not a stable foundation for fixture reuse.
 """
 
 from __future__ import annotations
@@ -77,7 +72,7 @@ _MIGRATIONS_DIR: Path = _MODULE_DIR / "migrations"
 #: Repo-relative path to the canonical seeds directory for governance.
 _SEEDS_DIR: Path = _MODULE_DIR / "seeds"
 
-#: Schema version produced by applying all canonical migrations (v2 as of A-8).
+#: Schema version produced by applying all canonical migrations.
 #: Computed dynamically at call time via ``MigrationRunner.discover_migrations``
 #: so this module stays in sync with future migration additions without edits.
 
@@ -106,11 +101,9 @@ class SlotActivation:
                                Boolean via :meth:`GovernanceTooling.set_approval`.
         governance_authorized: If not ``None``, sets the ``governance_authorized``
                                Boolean via :meth:`GovernanceTooling.set_authz_flag`.
-                               Required for /ops/* endpoint test fixtures since
-                               BL-046 Slice 1 C-3 (Q3-B / DR-4).
-        workspace_root:        BL-051 AP-6. If not ``None``, sets the
-                               ``workspace_root`` via
-                               :meth:`GovernanceTooling.set_workspace_root`.
+                               Required for /ops/* endpoint test fixtures.
+        workspace_root:        If not ``None``, sets the ``workspace_root``
+                               via :meth:`GovernanceTooling.set_workspace_root`.
                                If ``None`` AND the slot is bound
                                (``display_name is not None``) AND the
                                factory was called with
@@ -154,14 +147,14 @@ def make_test_governance_db(
         activate:   Optional slot activations. Each one triggers the
                     minimum set of GovernanceTooling setters for its
                     non-None fields. Order within the iterable is preserved.
-        default_workspace_root: BL-051 AP-6 — optional default workspace
-                    boundary applied to every bound slot (``display_name
+        default_workspace_root: Optional default workspace boundary
+                    applied to every bound slot (``display_name
                     is not None``) whose ``SlotActivation.workspace_root``
                     is ``None``. Reserved/unbound slots stay NULL.
                     Slots with an explicit non-None ``workspace_root``
-                    on the activation override this default. Mirrors the
-                    Concept §AP-1 pre-fill heuristic (``WHERE display_name
-                    IS NOT NULL AND workspace_root IS NULL``).
+                    on the activation override this default. Mirrors
+                    the pre-fill heuristic (``WHERE display_name IS NOT
+                    NULL AND workspace_root IS NULL``).
         filename:   Filename for the DB inside ``tmp_path``. Default
                     ``"governance.db"`` matches the canonical path leaf.
         actor:      ``updated_by`` value stamped on every activation UPDATE.
@@ -275,13 +268,13 @@ def _apply_activation(
     partial failure leaves a predictable intermediate state — helpful for
     test diagnostics when an activation raises.
 
-    BL-051 AP-6 workspace_root resolution (heuristic β'):
+    workspace_root resolution heuristic:
         1. Explicit ``activation.workspace_root`` wins.
         2. Else, if the slot is bound — either via this activation
            (``display_name is not None``) OR pre-bound in the seeded DB
            (e.g. ``internal_0`` carries ``display_name='Gepetto_UI'``
-           from Seed 001 + Migration 002) — AND ``default_workspace_root``
-           is provided → apply the default.
+           from the seed) — AND ``default_workspace_root`` is provided
+           → apply the default.
         3. Else → leave at NULL (reserved/unbound slot semantics).
 
     The pre-bound check requires a DB read (``db_path``). When ``db_path``
@@ -312,7 +305,7 @@ def _apply_activation(
             activation.governance_authorized,
             actor=actor,
         )
-    # BL-051 AP-6: workspace_root resolution (heuristic β').
+    # workspace_root resolution.
     # Explicit activation value wins. Otherwise, the slot is considered
     # bound if either this activation supplied a display_name OR the seeded
     # DB row already carries one (e.g. internal_0 = 'Gepetto_UI'). Bound
@@ -338,10 +331,10 @@ def _apply_activation(
 def _is_db_bound(db_path: Optional[Path], slot: str) -> bool:
     """Return True if ``slot`` already has ``display_name IS NOT NULL`` in DB.
 
-    Used by heuristic β' to detect seed-default bound slots
-    (e.g. ``internal_0`` carries ``display_name='Gepetto_UI'`` from
-    Seed 001 + Migration 002) when the caller's :class:`SlotActivation`
-    only toggles approvals and does not re-supply a ``display_name``.
+    Used to detect seed-default bound slots (e.g. ``internal_0`` carries
+    ``display_name='Gepetto_UI'`` from the seed) when the caller's
+    :class:`SlotActivation` only toggles approvals and does not re-supply
+    a ``display_name``.
 
     Returns False on any error (missing DB, missing row, SQLite issue) —
     the test factory falls back to the activation-only check, preserving

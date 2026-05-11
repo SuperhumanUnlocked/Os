@@ -9,14 +9,14 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Operator CLI for MK/governance.db. Subcommands: client list/show
-#   (read, via MKStore) and client set-name/set-approval/set-profile/
-#   set-limits/set-authz/clear (write, via GovernanceTooling).
-#   Top-level migrate-from-yaml imports clients.yaml +
-#   access.db.client_settings atomically (A-6).
+#   (read, via MKStore) and client set-name/set-approval/set-limits/
+#   set-authz/clear (write, via GovernanceTooling). Top-level
+#   migrate-from-yaml is a one-shot YAML/access.db import (scheduled
+#   for Phase III retirement).
 # DocID: "bca6510a0a0000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -28,7 +28,7 @@
 
 """MK Governance CLI — ``python -m Gepetto.MK.governance <group> <command> ...``.
 
-Subcommands (Concept §3.10 + A-4/A-5/A-6 execution decisions):
+Subcommands:
 
   client list [--visible-only]
   client show <slot>
@@ -39,6 +39,8 @@ Subcommands (Concept §3.10 + A-4/A-5/A-6 execution decisions):
   client clear        <slot>  [--actor NAME]
 
   migrate-from-yaml   [--yaml PATH] [--access-db PATH] [--dry-run]  [--actor NAME]
+  inspect-schema      [--table NAME]
+  pre-fill-workspace-root-bl051  [--service-yaml PATH] [--apply] [--actor NAME]
 
 Global: ``--db-path PATH`` (default: ``<module>/data/governance.db``).
 
@@ -52,8 +54,8 @@ Design decisions mirrored from ``persistence/cli.py`` (unless noted):
     also 'slot not found' on ``show``), ``2`` usage error. Two paths
     reach ``2``: argparse errors (unknown command, missing argument,
     choice violation) raise ``SystemExit(2)`` from inside
-    ``parse_args``; handler-level mutex violations in ``set-name`` /
-    ``set-profile`` use ``return 2``. Tests must distinguish.
+    ``parse_args``; handler-level mutex violations in ``set-name``
+    use ``return 2``. Tests must distinguish.
   - Output is plain text, pipe-delimited for ``list``, colon-aligned
     block for ``show``. No JSON — the CLI is operator tooling; other
     services use ``MKStore`` directly as a Python library.
@@ -67,9 +69,8 @@ Design decisions mirrored from ``persistence/cli.py`` (unless noted):
     not UI-projection. ``--visible-only`` filters to ``visible_in_ui = 1``.
   - ``client set-authz`` accepts short flag names (``ollama``,
     ``worker``, ``governance``, ``registry``) mapped to the DB column
-    names internally. Short names match Concept §3.10's example
-    wording and reduce operator typing. The tooling-layer whitelist
-    still governs which column names are SQL-safe.
+    names internally. The tooling-layer whitelist still governs which
+    column names are SQL-safe.
   - ``set-name`` accepts either a positional value
     or ``--clear`` (mutually exclusive, enforced at handler level
     because argparse's native mutex support for optional positionals
@@ -78,6 +79,11 @@ Design decisions mirrored from ``persistence/cli.py`` (unless noted):
 Error output format: ``error: <message>`` on stderr, no prefix DB name
 (single-DB tool). Operational exceptions from store/tooling propagate
 into the ``main`` try block and surface as the one-line error.
+
+Retirement scope: ``migrate-from-yaml`` and ``pre-fill-workspace-root-bl051``
+are one-shot operator helpers whose source state has already been
+consumed in production. Both are scheduled for removal via BL-053
+Phase III.
 """
 from __future__ import annotations
 

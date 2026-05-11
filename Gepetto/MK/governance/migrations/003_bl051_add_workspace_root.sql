@@ -1,5 +1,4 @@
 -- MK Governance - add per-client workspace_root column
--- BL-051 AP-1, Concept v0.8.3 §2.2 + AP-1
 --
 -- Adds the ``workspace_root`` column to the ``clients`` table as the
 -- per-Client filesystem boundary, replacing the global
@@ -14,17 +13,15 @@
 -- After this migration, ALL rows have ``workspace_root = NULL``
 -- (both the 4 occupied slots and the 3 reserved slots).
 --
--- Semantic of NULL (Concept v0.8.3 §2.5 + AP-1):
+-- Semantic of NULL:
 --   ``workspace_root IS NULL`` means "no active workspace boundary
---   assigned for this client". AP-6 will make ``check_access`` Step 0
---   reject every access attempt for clients with NULL boundary
---   (reason: "no workspace assigned for client"). NULL is therefore
---   the safe default — it does not mean "unrestricted access", it
---   means "client not production-ready".
+--   assigned for this client". S1's ``check_access`` Step 0 rejects
+--   every access attempt for clients with NULL boundary (reason:
+--   "no workspace assigned for client"). NULL is therefore the safe
+--   default — it does not mean "unrestricted access", it means
+--   "client not production-ready".
 --
--- Consumers: AP-6 (S1 ``check_access`` Step 0, ``GovernanceClientDTO``).
--- Writers:   AP-1 (``GovernanceTooling.set_workspace_root``).
--- Retire:    AP-11d retires ``service.yaml.workspace.root`` after
---            per-client roots are established.
+-- Consumers: S1 ``check_access`` Step 0, ``GovernanceClientDTO``.
+-- Writers:   ``GovernanceTooling.set_workspace_root``.
 
 ALTER TABLE clients ADD COLUMN workspace_root TEXT;

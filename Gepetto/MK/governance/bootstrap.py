@@ -9,14 +9,14 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   One-shot bootstrap helpers for governance.db invoked by operators
-#   via the persistence-domain CLI. BL-051 AP-1 introduces
-#   pre_fill_workspace_root_bl051 — a single-purpose helper that
-#   pre-fills the new workspace_root column for occupied slots from
-#   the legacy global service.yaml.workspace.root value.
+#   via the operator CLI. Currently hosts pre_fill_workspace_root_bl051
+#   — a single-purpose helper that pre-fills the workspace_root
+#   column for occupied slots from the legacy global service.yaml.
+#   Scheduled for retirement via BL-053 Phase III.
 # DocID: "bca6510a0e0000000000000000000000"
 # Visibility: "Visible"
 # Calls:

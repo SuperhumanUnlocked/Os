@@ -1,0 +1,238 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "MK Governance — Fact Sheet"
+# DocType: "Spec"
+# System: "Gepetto"
+# Component: "Gepetto.MK.Governance"
+# FilePath: "Gepetto/MK/governance/FACT_SHEET.md"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "3 - Stable"
+# Status: "Active"
+# Summary: "MK Governance — 7-slot client universe, governance.db read/write surface, operator CLI."
+# Version: "1.0.0"
+# DocID: "bca6510a000000000000000000000000"
+# Visibility: "Visible"
+# ---
+
+# MK Governance — Fact Sheet
+
+**Component:** Gepetto.MK.Governance
+**Fact Sheet Version:** v1.0.0
+**Describes Code Version:** v1.0.0
+**Last Updated:** 2026-05-11
+**Maintainer:** Mirko Kubin
+**Status:** Stable
+
+---
+
+## Scope
+
+MK Governance owns `governance.db` — the runtime authority for the 7-slot client universe. Schema-level invariants (slot membership, client_type, visible_in_ui, authz flag set) live here. Per-client policy state (approvals, limits, workspace_root, display_name) is mutable.
+
+External consumers:
+
+| Consumer | Access |
+|----------|--------|
+| S1 Access Service `/ops/clients` | Write via `GovernanceTooling` |
+| Other readers | Read via `MKStore` |
+| Operator | Direct via CLI `python -m Gepetto.MK.governance` |
+
+---
+
+## 7-Slot Universe
+
+| Slot | Type | Visible | Default authz | Default display_name |
+|------|------|---------|---------------|---------------------|
+| `external_1` | external | yes | — | (occupant-assigned) |
+| `external_2` | external | yes | — | (occupant-assigned) |
+| `external_3` | external | no | — | reserved |
+| `internal_0` | internal | no | governance, registry, worker | `Gepetto_UI` (Bootstrap-Admin) |
+| `internal_1` | internal | yes | — | reserved |
+| `internal_2` | internal | yes | worker | (occupant-assigned) |
+| `internal_3` | internal | no | — | reserved |
+
+Slot membership is Python-enforced via `Gepetto.MK.governance.slots.is_valid_slot()`. SQLite cannot ALTER CHECK constraints without table rebuild, so the slot set is a code-level invariant rather than a DB CHECK.
+
+`internal_0` is the Bootstrap-Admin slot — it is rejected by `clear_slot` to prevent leaving privileged identity in a half-empty state.
+
+---
+
+## Client Schema
+
+`Client` dataclass (`models.py`) — frozen, mirrors the row schema:
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `client_id` | str | PRIMARY KEY, slot ID |
+| `display_name` | str \| None | NULL for reserved slots |
+| `client_type` | str | `external` \| `internal` |
+| `visible_in_ui` | bool | UI projection filter |
+| `max_lines` | int \| None | output limit |
+| `max_bytes` | int \| None | output limit |
+| `allow_full_file` | bool | output limit |
+| `read_auto_approve` | bool | confirmation flag |
+| `write_auto_approve` | bool | confirmation flag |
+| `ollama_authorized` | bool | authz flag |
+| `worker_authorized` | bool | authz flag |
+| `governance_authorized` | bool | authz flag |
+| `registry_authorized` | bool | authz flag |
+| `description` | str \| None | free text |
+| `workspace_root` | str \| None | per-client filesystem boundary, NULL = no access |
+
+Housekeeping columns `created_at`, `updated_at`, `updated_by` exist in the DB but are not mirrored — they are write-internal to `GovernanceTooling`.
+
+---
+
+## Read Surface (`MKStore`)
+
+```python
+from Gepetto.MK.governance.store import MKStore
+store = MKStore(db_path)
+client = store.get_client("external_1")          # → Client | None
+all_clients = store.list_clients()                # → list[Client], sorted by client_id
+visible_only = store.list_clients(visible_only=True)
+```
+
+Single-SELECT per lookup. No caching. Returned dataclasses are immutable snapshots — callers needing cached values must manage their own lifetime. Fail-fast on missing DB: `__init__` raises `FileNotFoundError` with a recovery hint pointing at the persistence CLI bootstrap.
+
+---
+
+## Write Surface (`GovernanceTooling`)
+
+Sole writer for `governance.db`. Every mutation goes through one of these six setters or `clear_slot`:
+
+```python
+from Gepetto.MK.governance.tooling import GovernanceTooling
+t = GovernanceTooling(db_path)
+
+t.set_display_name(slot, name_or_None, actor="op")
+t.set_workspace_root(slot, root_or_None, actor="op")
+t.set_approval(slot, read=bool|None, write=bool|None, actor="op")
+t.set_limits(slot, max_lines=int|None, max_bytes=int|None, allow_full_file=bool|None, actor="op")
+t.set_authz_flag(slot, flag_name, value, actor="op")
+t.clear_slot(slot, actor="op")
+```
+
+Constraints:
+
+- `actor` is mandatory on every call. Empty or whitespace-only → `ValueError`.
+- `set_display_name(slot, None, ...)` clears the name; empty/whitespace string → `ValueError`.
+- `set_workspace_root(slot, None, ...)` clears the boundary; empty/whitespace string → `ValueError`.
+- `set_approval` requires at least one of `read`/`write` non-None.
+- `set_limits` requires at least one of three kwargs non-None; negative `max_lines`/`max_bytes` → `ValueError`.
+- `set_authz_flag` flag must be one of `ollama_authorized`, `worker_authorized`, `governance_authorized`, `registry_authorized`.
+- `clear_slot` resets occupant data to seed defaults; preserves structural columns (`client_type`, `visible_in_ui`, authz flags). `internal_0` is rejected.
+- Every setter records `updated_at = datetime('now')` and `updated_by = actor` atomically.
+
+Single-statement UPDATEs use SQLite autocommit (via `connect_write`). No explicit transaction control.
+
+---
+
+## Operator CLI
+
+```powershell
+python -m Gepetto.MK.governance client list [--visible-only]
+python -m Gepetto.MK.governance client show <slot>
+python -m Gepetto.MK.governance client set-name     <slot> (<n>|--clear)  [--actor NAME]
+python -m Gepetto.MK.governance client set-approval <slot> [--read on|off] [--write on|off]  [--actor NAME]
+python -m Gepetto.MK.governance client set-limits   <slot> [--max-lines N] [--max-bytes N] [--allow-full-file on|off]  [--actor NAME]
+python -m Gepetto.MK.governance client set-authz    <slot> <flag> <on|off>  [--actor NAME]
+python -m Gepetto.MK.governance client clear        <slot>  [--actor NAME]
+python -m Gepetto.MK.governance inspect-schema      [--table NAME]
+```
+
+`set-authz` accepts short flag names: `ollama`, `worker`, `governance`, `registry`. Mapped to DB column names internally.
+
+Global `--db-path PATH` override (default: `<module>/data/governance.db`).
+
+Exit codes: `0` success, `1` operational failure, `2` argparse or handler-level usage error.
+
+---
+
+## Deprecated Operator Subcommands
+
+Two subcommands are one-shot helpers whose source state has already been consumed in production. Both are scheduled for removal via BL-053 Phase III:
+
+| Subcommand | Purpose | Status |
+|------------|---------|--------|
+| `migrate-from-yaml` | One-shot YAML/access.db import (legacy `clients.yaml` consumed 2026-04-26) | Source retired; code path lives only for archaeology and is non-functional against current state |
+| `pre-fill-workspace-root-bl051` | One-shot pre-fill of `workspace_root` from legacy `service.yaml.workspace.root` | Idempotent re-runs produce empty plans; live system already pre-filled |
+
+These commands appear in `--help` but are not expected to be invoked again. Removal happens with two separate Phase III BLs (cascade: function + internal helpers + CLI subcommand + test file).
+
+---
+
+## Schema Migrations
+
+`governance.db` ships with five migrations under `migrations/`:
+
+| File | Effect |
+|------|--------|
+| `001_initial_schema.sql` | Create `clients` table with the original column set |
+| `002_add_policy_role.sql` | Add `policy_role` column with `internal_0='admin'` backfill |
+| `003_bl051_add_workspace_root.sql` | Add `workspace_root` column (all NULL) |
+| `004_bl051_drop_policy_role.sql` | Drop `policy_role` column (zone-policy retired) |
+| `005_bl05w_drop_active_profile_id.sql` | Drop `active_profile_id` column (static binding retired) |
+
+Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS).
+
+Seed: `seeds/001_all_slots.sql` creates all 7 slots with structural defaults plus `internal_0.display_name='Gepetto_UI'` and admin authz flags.
+
+---
+
+## Test Fabric
+
+`testing.make_test_governance_db(tmp_path, activate=[...], default_workspace_root=...)` builds an ephemeral `governance.db` for fixture use. Consumes the canonical `MigrationRunner` + `apply_seeds`; no parallel migration logic. Slot activation runs through the real `GovernanceTooling` setters.
+
+`SlotActivation` dataclass packs the activation kwargs:
+
+```python
+from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+
+db = make_test_governance_db(
+    tmp_path,
+    activate=[
+        SlotActivation(slot="external_1", display_name="Claude"),
+        SlotActivation(slot="internal_2", display_name="Spark", read_auto_approve=True),
+    ],
+    default_workspace_root=tmp_path / "workspace",
+)
+```
+
+`workspace_root` resolution heuristic in activation:
+
+1. Explicit `activation.workspace_root` wins.
+2. Else if the slot is bound (display_name set via activation or already in seeded DB, e.g. `internal_0`) AND `default_workspace_root` is provided → apply default.
+3. Else → NULL.
+
+---
+
+## Dependencies
+
+**Requires:** `Gepetto.persistence` (MigrationRunner, apply_seeds, connect_read, connect_write), `pyyaml` (only for the deprecated `migrate-from-yaml` and `pre-fill-workspace-root-bl051` paths).
+**Used By:**
+- `Gepetto/EC/file_service/` — S1 `/ops/clients` HTTP handler uses `GovernanceTooling`
+- `Gepetto/EC/router/` — Router consumers use `MKStore` for read paths
+- `Gepetto/M2/` — M² Governance Service composes MK reads/writes
+- Test fixtures across the repo use `testing.make_test_governance_db`
+
+---
+
+## Gotchas
+
+- **`workspace_root IS NULL`** means "no boundary assigned"; S1 `check_access` Step 0 rejects every access for clients with NULL boundary. NULL is the safe default, not "unrestricted".
+- **`clear_slot` resets `workspace_root` to NULL** — re-populated slots do not inherit prior occupant's filesystem root.
+- **`internal_0` is locked against `clear_slot`** — privileged identity must not end up in a half-empty state. Use individual setters for targeted changes.
+- **`migrate-from-yaml` and `pre-fill-workspace-root-bl051`** are operator-visible in `--help` but functionally retired. See "Deprecated Operator Subcommands" above.
+- **`pyyaml` dependency** is currently transitive (carried by EC/file_service). It is used only by the two deprecated paths plus `migrate_from_yaml`'s YAML parser.
+
+---
+
+## Test
+
+```powershell
+cd D:\Lab
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\MK\governance\tests -v
+```

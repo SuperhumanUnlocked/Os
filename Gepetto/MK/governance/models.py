@@ -9,19 +9,19 @@
 # Layer: "Data"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Typed domain models for MK/governance.db. Frozen ``Client`` dataclass
-#   matches the clients-table row schema per Concept §3.8 / Charter v0.7
-#   §3.3. Consumed by MKStore (A-3) and downstream (PolicyEngine, S1 DTOs).
+#   matches the clients-table row schema. Consumed by MKStore and
+#   downstream (PolicyEngine, S1 DTOs).
 # DocID: "bca6510a020000000000000000000000"
 # Visibility: "Visible"
 # Calls: []
 # DependsOn: []
 # ---
 
-"""MK governance domain models (BL-046 Slice 1)."""
+"""MK governance domain models."""
 
 from dataclasses import dataclass
 from typing import Optional

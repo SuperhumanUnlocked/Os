@@ -1,18 +1,16 @@
 -- MK Governance - 7-slot structural bootstrap
--- Concept v0.5.1 §3.6 (BL-046 Slice 1 A-2)
 --
 -- Seeds structural slot truth: client_id, client_type, visible_in_ui,
 -- and authz flags (governance_authorized, registry_authorized,
 -- worker_authorized, ollama_authorized).
 --
--- internal_0 is the Bootstrap-Admin identity per Charter v0.7 §3.3 —
--- it carries governance_authorized=1, registry_authorized=1,
--- worker_authorized=1, and the display_name 'Gepetto_UI' directly in
--- the seed, so the admin identity is observable from Slice 1 onwards
--- without waiting for migrate-from-yaml.
+-- internal_0 is the Bootstrap-Admin identity — it carries
+-- governance_authorized=1, registry_authorized=1, worker_authorized=1,
+-- and the display_name 'Gepetto_UI' directly in the seed, so the
+-- admin identity is observable immediately after seeding.
 --
 -- Other display_names, read/write_auto_approve, and limits are
--- populated later by migrate-from-yaml (AP A-6) from clients.yaml +
+-- populated later by migrate-from-yaml from clients.yaml +
 -- access.db.client_settings.
 
 INSERT INTO clients (

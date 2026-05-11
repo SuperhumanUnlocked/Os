@@ -9,14 +9,13 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Sole writer for MK/governance.db (Charter v0.7 §2 / KR-15). Six typed
-#   setters update the seven seeded client rows; actor identity is a
-#   mandatory per-call kwarg so updated_by reflects the true caller.
-#   migrate_from_yaml imports clients.yaml + access.db.client_settings
-#   atomically (BL-046 Slice 1 A-6).
+#   Sole writer for MK/governance.db. Six typed setters update the seven
+#   seeded client rows; actor identity is a mandatory per-call kwarg so
+#   updated_by reflects the true caller. migrate_from_yaml is a one-shot
+#   YAML/access.db import path (see Phase III for retirement).
 # DocID: "bca6510a040000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -25,17 +24,16 @@
 # DependsOn: []
 # ---
 
-"""GovernanceTooling — sole writer for MK/governance.db (BL-046 Slice 1 A-4 + A-6).
+"""GovernanceTooling — sole writer for MK/governance.db.
 
-Implementation per Concept v0.5.2 §3.9 with execution-level refinements
-recorded in the Slice 1 Progress Tracker:
+Execution-level refinements:
 
 - ``clear_slot`` is implemented and resets occupant data (display_name,
   approvals, limits, description) to seed defaults
   while preserving structural columns (client_type, visible_in_ui, the
   four authz flags). ``internal_0`` — the designated Bootstrap-Admin
-  slot (Charter v0.7 §3.3) — is rejected with ``ValueError``; it must
-  not end up in a half-empty state.
+  slot — is rejected with ``ValueError``; it must not end up in a
+  half-empty state.
 - ``actor`` is a mandatory per-call keyword argument on every setter.
   An empty or whitespace-only actor is rejected as ``ValueError``
   (garbage-in/garbage-out for the audit trail is not acceptable).
@@ -190,14 +188,14 @@ class GovernanceTooling:
     ) -> None:
         """Set the per-client ``workspace_root`` for a slot. ``None`` clears it.
 
-        BL-051 AP-1 (Concept v0.8.3 §2.2 + AP-1). Replaces the global
-        ``service.yaml.workspace.root`` value with a per-client filesystem
-        boundary stored in ``governance.db.clients.workspace_root``.
+        Replaces the legacy global ``service.yaml.workspace.root`` value
+        with a per-client filesystem boundary stored in
+        ``governance.db.clients.workspace_root``.
 
         Semantic of the stored value:
             ``None`` (NULL in DB) means "no active workspace boundary
-            assigned for this client" — AP-6 makes ``check_access`` Step 0
-            reject every access attempt for clients with NULL boundary.
+            assigned for this client" — S1's ``check_access`` Step 0
+            rejects every access attempt for clients with NULL boundary.
             NULL is the safe default; it does not mean "unrestricted
             access". Empty or whitespace-only strings are rejected with
             ``ValueError`` — they are ambiguous between "unset" and
@@ -205,7 +203,7 @@ class GovernanceTooling:
 
         Path-level semantics (existence on disk, canonicalisation,
         symlink resolution, containment) are deliberately NOT enforced
-        here. They live in AP-6's ``AccessService.check_access`` Step 0,
+        here. They live in the S1 ``AccessService.check_access`` Step 0,
         co-located with the actual access check. This setter persists
         the operator-supplied string unchanged — same contract as
         ``set_display_name``.
@@ -371,7 +369,7 @@ class GovernanceTooling:
           ``max_bytes``            → 0
           ``allow_full_file``      → 0
           ``description``          → NULL
-          ``workspace_root``       → NULL  (BL-051 AP-1)
+          ``workspace_root``       → NULL
 
         Structural columns are untouched: ``client_type``,
         ``visible_in_ui``, and the four authz flags.
@@ -379,16 +377,15 @@ class GovernanceTooling:
         ``workspace_root`` is occupant-boundary state — it must not
         survive a slot clear, otherwise a re-populated slot would
         silently inherit the previous occupant's filesystem root.
-        NULL is the safe default; AP-6's ``check_access`` Step 0
+        NULL is the safe default; S1's ``check_access`` Step 0
         rejects access for slots without a boundary, so a cleared
         slot is correctly inaccessible until re-configured via
         ``set_workspace_root``.
 
-        ``internal_0`` is the Bootstrap-Admin slot (Charter v0.7 §3.3)
-        and is rejected with ``ValueError`` — clearing it would leave
-        a privileged slot in a half-empty state. Individual setters
-        must be used if a specific field on ``internal_0`` really
-        needs to change.
+        ``internal_0`` is the Bootstrap-Admin slot and is rejected
+        with ``ValueError`` — clearing it would leave a privileged
+        slot in a half-empty state. Individual setters must be used
+        if a specific field on ``internal_0`` really needs to change.
         """
         self._require_nonempty_actor(actor)
         if slot == "internal_0":

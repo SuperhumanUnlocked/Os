@@ -1,10 +1,9 @@
 -- MK Governance - initial schema
--- Concept v0.5.1 §3.5 (BL-046 Slice 1 A-2)
 --
 -- 7-slot client universe (external_1..3, internal_0..3) is Python-enforced
 -- via Gepetto.MK.governance.slots; SQLite CHECK IN on client_id not usable
 -- because SQLite cannot ALTER CHECK constraints without a full table
--- rebuild (Concept §3.4).
+-- rebuild.
 
 CREATE TABLE clients (
     client_id               TEXT PRIMARY KEY,
