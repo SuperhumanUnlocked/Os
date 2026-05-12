@@ -9,8 +9,8 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Manages read sessions for external clients. Handles session creation,
 #   validation, timeout, and activity tracking. Works with any SessionStore implementation.

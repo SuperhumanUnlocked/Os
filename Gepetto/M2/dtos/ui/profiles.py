@@ -8,10 +8,10 @@
 # FilePath: "Gepetto/M2/dtos/ui/profiles.py"
 # Layer: "Domain"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   UI-facing DTOs for the M2 profile and worker-model surfaces (BL-061).
+#   UI-facing DTOs for the M2 profile and worker-model surfaces.
 #   UnifiedProfileDTO is the curated projection for GET /api/profiles —
 #   merged DB-backed profiles (vllm/trt/sglang) plus live Ollama list.
 #   WorkerModelDTO is the curated projection for GET /api/worker/models —
@@ -35,15 +35,15 @@ from pydantic import BaseModel, ConfigDict
 class UnifiedProfileDTO(BaseModel):
     """Curated UI projection of an M2 unified profile.
 
-    Field set follows BL-051 Concept §AP-3 / Phase 3.1 contract
-    (`_build_profiles_from_registry` + `_build_ollama_profiles`).
-    Profiles served by /m2/api/profiles are the union of DB-backed
-    Heavy runtimes (vllm/trt/sglang, sourced from `runtime_instances`)
-    and live Ollama discovery (sourced from Spark Agent).
+    The profile field set is the contract surface served by /m2/api/profiles
+    (see `_build_profiles_from_registry` + `_build_ollama_profiles` in
+    service.py). Profiles are the union of DB-backed Heavy runtimes
+    (vllm/trt/sglang, sourced from `runtime_instances`) and live Ollama
+    discovery (sourced from Spark Agent).
 
     `capabilities` is **semantic**, derived from `worker_capable`:
     `["chat", "worker"]` if worker-capable, `["chat"]` otherwise.
-    Ollama profiles are always `["chat"]` (Charter §8.5).
+    Ollama profiles are always `["chat"]` (never a worker target).
 
     `worker_ready` is the runtime gate for chat enablement: True only
     when the underlying instance is worker-capable AND S5 is reachable.
@@ -104,10 +104,10 @@ class UnifiedProfileDTO(BaseModel):
 class WorkerModelDTO(BaseModel):
     """Curated UI projection of a worker-eligible model.
 
-    Field set follows BL-051 Phase 3.1 contract (`worker_models_endpoint`
-    in service.py). Source is `runtime_instances` filtered by
-    `worker_capable=True AND runtime != 'ollama'` (Charter §8.5: Ollama
-    is never a worker target).
+    The DTO field set is the contract surface served by
+    `worker_models_endpoint` in service.py. Source is `runtime_instances`
+    filtered by `worker_capable=True AND runtime != 'ollama'`
+    (Ollama is never a worker target).
 
     `status` mirrors `runtime_instances.worker_status` with `"unknown"`
     fallback when NULL. `max_tokens` defaults to 4096 when the column

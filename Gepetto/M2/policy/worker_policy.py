@@ -9,8 +9,8 @@
 # Layer: "Orchestration"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Evaluates worker permissions from MK policy. Determines allowed/denied
 #   tools and safety limits for a given client. M2 reads MK-owned policy,
@@ -22,7 +22,7 @@
 # ---
 
 """
-Worker Policy Evaluation (WP 3.3 Step 11)
+Worker Policy Evaluation
 
 Evaluates tool permissions and safety limits from MK worker_policy.yaml.
 M2 reads these policies at startup and evaluates per request.
@@ -30,8 +30,7 @@ M2 reads these policies at startup and evaluates per request.
 Design:
   - MK owns the policy files, M2 reads only (Prohibition #1).
   - Returns structured permissions + limits for governance bundle assembly.
-  - Default client is "internal_2" (Spark slot in MK governance) for Phase 3.
-    BL-046 Slice 1 C-4a: was "spark_llm" (legacy ID), now slot ID per canonical mapping.
+  - Default client is "internal_2" (Spark slot in MK governance).
 """
 
 from __future__ import annotations
@@ -57,7 +56,7 @@ class WorkerLimits:
 
 def evaluate_permissions(
     worker_policy: dict[str, Any],
-    client_id: str = "internal_2",  # BL-046 Slice 1 C-4a: was "spark_llm"
+    client_id: str = "internal_2",
 ) -> WorkerPermissions:
     """
     Evaluate tool permissions for a client from MK policy.

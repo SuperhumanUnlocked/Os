@@ -8,7 +8,7 @@
 # FilePath: "Gepetto/M2/dtos/ui/__init__.py"
 # Layer: "Domain"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   UI-facing DTOs for M2 Service. Pydantic-v2, contract-stable.
@@ -24,7 +24,7 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""UI-facing DTOs for M2 Service (BL-061)."""
+"""UI-facing DTOs for M2 Service."""
 
 from Gepetto.M2.dtos.ui.profiles import (
     UnifiedProfileDTO,

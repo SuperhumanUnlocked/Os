@@ -9,14 +9,13 @@
 # Layer: "Orchestration"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Assembles the governance bundle that M2 passes inline to S5 (AD-3.6).
-#   WP 3.4x: Merges S0 Registry identity with MK governance overlay
+#   Merges S0 Registry identity with MK governance overlay
 #   into a single dict for the S5 /run request body.
-#   BL-046 Slice 2 Compact Phase 3.1: Worker-governance fields read directly
-#   from RuntimeInstance columns; worker_governance.yaml retired.
+#   Worker-governance fields read directly from RuntimeInstance columns.
 # DocID: "m2-govbundle-001"
 # Visibility: "Visible"
 # Calls:
@@ -25,16 +24,16 @@
 # ---
 
 """
-Governance Bundle Assembly (WP 3.4x, AD-3.6)
+Governance Bundle Assembly (AD-3.6)
 
 M2 assembles the governance bundle at routing time and passes it to S5
 in the /run request body. S5 does NOT call back to M2 for governance data.
 
-BL-046 Slice 2 Compact Phase 3.1:
+Design:
   - Worker-governance fields (worker_status, default_max_tokens,
     default_temperature, worker_context_limit) are read directly from the
-    RuntimeInstance columns. worker_governance.yaml retired.
-  - S0 RuntimeInstance now carries: model_id, model_display_name, runtime,
+    RuntimeInstance columns.
+  - S0 RuntimeInstance carries: model_id, model_display_name, runtime,
     context_ui_max, worker_status, default_max_tokens, default_temperature,
     worker_context_limit, capabilities, ...
   - worker_policy provides: permissions, limits.
@@ -57,7 +56,7 @@ from .worker_policy import evaluate_limits, evaluate_permissions
 def assemble_governance_bundle(
     s0_instance: RuntimeInstance,
     worker_policy: dict[str, Any],
-    client_id: str = "internal_2",  # BL-046 Slice 1 C-4a: was "spark_llm"
+    client_id: str = "internal_2",
 ) -> dict[str, Any] | None:
     """
     Assemble a complete governance bundle from RuntimeInstance + worker_policy.

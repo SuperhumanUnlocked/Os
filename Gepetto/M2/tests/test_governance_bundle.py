@@ -8,10 +8,10 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
-#   Unit tests for governance bundle assembly (WP 3.4x):
+#   Unit tests for governance bundle assembly:
 #   S0 identity + MK governance overlay merge, semantic capabilities,
 #   context_limit capping, default values.
 # DocID: "m2-test-govbundle-001"
@@ -24,7 +24,7 @@
 # ---
 
 """
-Tests for WP 3.4x — Governance Bundle Assembly (S0 + MK merge)
+Tests for Governance Bundle Assembly (S0 + MK merge)
 """
 
 import pytest
@@ -111,7 +111,7 @@ WORKER_POLICY = {
 
 
 # ============================================================================
-# Worker Policy Evaluation (unchanged from WP 3.3)
+# Worker Policy Evaluation
 # ============================================================================
 
 
@@ -149,7 +149,7 @@ class TestEvaluateLimits:
 
 
 # ============================================================================
-# Governance Bundle Assembly (WP 3.4x — S0 + MK merge)
+# Governance Bundle Assembly (S0 + MK merge)
 # ============================================================================
 
 

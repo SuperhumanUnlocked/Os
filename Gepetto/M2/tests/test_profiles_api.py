@@ -8,10 +8,10 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
-#   Unit tests for M2 GET /api/profiles — unified profile view (WP 3.4x).
+#   Unit tests for M2 GET /api/profiles — unified profile view.
 #   Tests Registry + MK governance merge, 3 coverage states, capabilities
 #   from S0, worker readiness, sorted output, not_deployed handling.
 #   BL-030: s5_online passed as bool (caller does async check).
@@ -28,7 +28,7 @@ Tests for Phase 3.1 — Unified Profiles API (Registry-backed, no YAML overlay)
 
 Testing checklist:
   - Registry instances rendered with semantic capabilities (worker_capable + S5 online)
-  - Ollama rows filtered out (Charter §8: served live by caller, not via DB)
+  - Ollama rows filtered out (served live by caller, not via DB)
   - display_name from RuntimeInstance.model_display_name
   - Result sorted by model_id
 
@@ -156,7 +156,7 @@ class TestBuildProfilesFromColumns:
         assert p.context_limit == 32768
 
     def test_ollama_filtered_out(self):
-        """Charter §8: Ollama rows are NOT in DB output."""
+        """Ollama rows are NOT in DB output."""
         store = _make_store(REGISTRY_INSTANCES)
         result = _build_profiles_from_registry(store, s5_online=False)
 
@@ -260,7 +260,7 @@ class TestEdgeCases:
         assert result == []
 
     def test_only_ollama_in_registry_returns_empty(self):
-        """Charter §8: only Ollama in DB → empty (Ollama is appended live by caller)."""
+        """Only Ollama in DB → empty (Ollama is appended live by caller)."""
         store = _make_store([
             _ri("ollama-x", "qwen2.5:7b", runtime="ollama", worker_capable=False),
         ])

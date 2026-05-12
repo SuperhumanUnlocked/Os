@@ -4,13 +4,13 @@
 # DocType: "Code"
 # CodeType: "Module"
 # System: "Gepetto"
-# Component: "Gepetto.Services.Access.SessionStore"
-# FilePath: "Gepetto/services/access/stores/session_store.py"
+# Component: "Gepetto.M2.Identity.Stores.SessionStore"
+# FilePath: "Gepetto/M2/identity/stores/session_store.py"
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Abstract interface for session storage. Enables future replacement of
 #   in-memory store with persistent storage without changing business logic.

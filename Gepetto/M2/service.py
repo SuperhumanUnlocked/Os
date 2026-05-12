@@ -9,8 +9,8 @@
 # Layer: "Orchestration"
 # C4_Level: "Container"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   M2 HTTP service. Port 8200. Unified execution entry point (AD-3.2).
 #   Thin structural router: /execute routes to S5 (worker) or S2 (chat).
@@ -18,8 +18,8 @@
 #   M2 is sole entry point for worker execution — S5 not Caddy-exposed.
 #   Coexists with existing library usage by S1 (file_service imports M2).
 #   Worker-governance fields are read directly from RuntimeInstance columns.
-#   Ollama profiles served live from Agent (Charter §8.3); no DB-side Ollama
-#   rows in /api/profiles output.
+#   Ollama profiles served live from Agent (Ollama is never a worker target,
+#   so no DB-side Ollama rows in /api/profiles output).
 # DocID: "m2-service-001"
 # Visibility: "Visible"
 # Calls:
@@ -36,13 +36,13 @@
 # ---
 
 """
-M2 HTTP Service (WP 3.3, AD-3.2, AD-3.5)
+M2 HTTP Service (AD-3.2, AD-3.5)
 
 Port 8200 | Unified Execution Entry Point
 
 Endpoints:
   POST /execute           — Route to S5 (worker) or S2 (chat)
-  GET  /api/profiles      — Unified profile view (WP 3.3ax)
+  GET  /api/profiles      — Unified profile view
   GET  /api/worker/models — Worker discovery (capabilities + status)
   GET  /health            — Health check
 
@@ -53,14 +53,14 @@ Design:
     import EC.workerbee (AD-3.8)
   - M2 starts without S5 and reports degraded capability (AD-3.9)
   - M2 /execute = 3 lookups + 1 forward (thin router)
-  - AP-5: Resolves dynamic LLM endpoint from Registry, passes to S5
+  - Dynamic LLM endpoint resolved from Registry per-request, passed to S5
 
 Start:
   python -m Gepetto.M2.service
 
 Coexistence:
-  M2 gains this HTTP surface IN ADDITION TO the existing library interface.
-  S1 (file_service) continues to import PolicyEngine as Python library.
+  M2 also exposes a Python library surface: S1 (file_service) imports
+  ConfirmationHub, SessionManager, session stores, and AuditLogger directly.
 """
 
 from __future__ import annotations
@@ -86,14 +86,14 @@ from .flow.execution_router import (
     decide_route,
     forward_to_s5,
     forward_to_s2,
-    forward_to_s2_ollama,  # AP-9
-    normalize_s2_response,  # AP-9 (IC-13)
+    forward_to_s2_ollama,
+    normalize_s2_response,
 )
 
 # Registry import (AD-3.8 amended — shared infra OK). The registry module
 # is part of the same Python package deployment as M²; a missing module
 # would break imports elsewhere first, so the optional-import pattern
-# from earlier drafts has been removed (BL-046 Slice 0).
+# from earlier drafts has been removed.
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.M2.dtos.ui import UnifiedProfileDTO, WorkerModelDTO
 
@@ -165,7 +165,6 @@ def _load_service_urls() -> tuple[str, str, str | None]:
             router = services.get("router", {})
             if router:
                 s2_url = f"http://{router['host']}:{router['port']}"
-            # AP-9: Agent2 URL for Ollama sync (IC-5)
             spark_ep = cfg.get("spark", {}).get("endpoint")
             if spark_ep:
                 agent_url = spark_ep.rstrip("/")
@@ -175,7 +174,7 @@ def _load_service_urls() -> tuple[str, str, str | None]:
 
 
 # ============================================================================
-# AP-5: Dynamic LLM Endpoint Resolution
+# Dynamic LLM Endpoint Resolution
 # ============================================================================
 
 
@@ -205,14 +204,12 @@ def _get_spark_host() -> str | None:
 
 def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
     """
-    Resolve the LLM endpoint for the currently running Heavy on Spark.
+    Resolve the LLM endpoint for a RUNNING Heavy on Spark.
 
-    Interim legacy-single-heavy consumer (BL-051 AP-7 7-α): the
-    Exclusive-Slot data-layer invariant was removed; the registry now
-    allows multiple RUNNING Heavies per device. If multiple are RUNNING
-    on `spark`, `get_running_heavy_instance` returns the deterministic
-    first by `runtime_profile_id`. Final per-client routing is deferred
-    (BL-051 post-Phase-2 Catch-Up).
+    The registry permits multiple RUNNING Heavies per device. If several
+    Heavies are RUNNING on `spark`, `get_running_heavy_instance` returns
+    the deterministic first by `runtime_profile_id`. M² is interim
+    single-Heavy routing — per-client routing is a future architectural step.
 
     Returns the endpoint with /v1 suffix (OpenAI-compat), or None.
 
@@ -276,7 +273,8 @@ class ExecuteRequest(BaseModel):
     """M2 /execute input — Phase 3.1.
 
     `runtime` is mandatory: UI knows the active runtime via lastStatus and is
-    the single source of truth (Charter §8 for Ollama, RuntimeInstance for the rest).
+    the single source of truth (Ollama is served live by Agent; the rest from
+    RuntimeInstance).
     M² routes on `runtime` first; only Heavy runtimes hit the DB.
     """
     message: str
@@ -284,7 +282,7 @@ class ExecuteRequest(BaseModel):
     model_id: str = ""              # Canonical: "nvidia/Qwen3-8B-NVFP4" or "qwen2.5:32b"
     correlation_id: str = ""
     max_tokens: int | None = None   # UI override for worker max_tokens, None = governance default
-    messages: list[dict] | None = None  # AP-11: Conversation history for S2 chat (NOT forwarded to S5)
+    messages: list[dict] | None = None  # Conversation history for S2 chat (NOT forwarded to S5)
 
 
 # ============================================================================
@@ -298,8 +296,7 @@ async def lifespan(app: FastAPI):
     logger.info("M2 Service starting...")
 
     # Load MK policies (M2 reads, MK owns)
-    # BL-046 Phase 3.1: worker_governance.yaml retired—worker-governance fields
-    # are now columns on runtime_instances, read at request time.
+    # worker-governance fields are columns on runtime_instances, read at request time.
     app.state.worker_policy = load_worker_policy()
     app.state.worker_instructions = load_worker_instructions()
     if app.state.worker_instructions:
@@ -318,14 +315,14 @@ async def lifespan(app: FastAPI):
     app.state.s5_base_url = s5_url
     app.state.s2_base_url = s2_url
     app.state.s2_client = S2ProfilesClient(s2_url)
-    # AP-9: Agent2 URL for Ollama sync on /api/profiles (IC-5)
+    # Agent2 URL for Ollama sync on /api/profiles (IC-5)
     app.state.agent_url = agent_url
     logger.info("S5 URL: %s", s5_url)
     logger.info("S2 URL: %s", s2_url)
     logger.info("Agent URL: %s", agent_url or "(not configured)")
 
     # Registry DB existence is preflight-checked by Start_Gepetto_Workbench.ps1
-    # via `python -m Gepetto.persistence status` (BL-046 Slice 0). M² does not
+    # via `python -m Gepetto.persistence status`. M² does not
     # duplicate the check — RegistryStore() below will fail with a clear
     # exception if the DB is missing at runtime.
     # Validate DB is openable + log worker-eligible inventory
@@ -385,12 +382,12 @@ async def execute(req: ExecuteRequest):
 
     Routing on req.runtime first:
       - "ollama" → pass-through to S2 Ollama, no DB lookup, no governance bundle
-        (Charter §8: Ollama is never a worker target; UI is single source of truth)
+        (Ollama is never a worker target; UI is single source of truth)
       - other (vllm/trt/sglang) → DB lookup via list_instances_for_model,
         decide_route on RuntimeInstance columns, S5 worker or S2 chat
 
     Response normalization via normalize_s2_response() (IC-13).
-    AP-5: Resolves dynamic LLM endpoint from Registry for S5 worker tasks.
+    Resolves dynamic LLM endpoint from Registry for S5 worker tasks.
     """
     import uuid as _uuid
     correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
@@ -504,7 +501,7 @@ async def execute(req: ExecuteRequest):
             message=req.message,
             correlation_id=correlation_id,
             max_tokens=req.max_tokens,
-            messages=req.messages,  # AP-11: conversation history
+            messages=req.messages,
         )
         return JSONResponse(
             content=normalize_s2_response(result, instance.runtime, correlation_id)
@@ -527,10 +524,10 @@ async def worker_models_endpoint() -> list[WorkerModelDTO]:
     """
     Worker Discovery API (Phase 3.1).
 
-    Returns worker-eligible RuntimeInstances with their governance fields.
+    Worker-eligible RuntimeInstances with their governance fields.
     worker_ready = worker_capable AND S5 reachable.
-    Ollama is excluded by Charter §8.5 (never a worker target).
-    Returns WorkerModelDTO instances (BL-061).
+    Ollama is excluded (never a worker target).
+    Returns WorkerModelDTO instances.
     """
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
     s5_online = await check_s5_available(s5_url)
@@ -569,15 +566,15 @@ def _build_profiles_from_registry(
 
     Reads worker-governance fields directly from RuntimeInstance columns.
     Ollama rows are filtered out here—Ollama profiles are appended live by
-    the caller via Agent shortcut (Charter §8.3, Option A).
+    the caller via Agent shortcut.
 
-    Returns UnifiedProfileDTO instances (BL-061). The DTO field set
+    Returns UnifiedProfileDTO instances. The DTO field set
     is the contract surface for /api/profiles consumers.
     """
     result: list[UnifiedProfileDTO] = []
 
     for inst in store.list_instances():
-        # Charter §8: Ollama is served live from Agent, not from DB.
+        # Ollama is served live from Agent, not from DB.
         if inst.runtime == "ollama":
             continue
 
@@ -604,11 +601,11 @@ def _build_profiles_from_registry(
 
 def _build_ollama_profiles(model_names: list[str]) -> list[UnifiedProfileDTO]:
     """
-    Build Ollama profile DTOs from a live model list (Charter §8.3).
+    Build Ollama profile DTOs from a live model list.
 
     Ollama is special: discovery happens live via Agent (`/runtime/ollama/models`),
-    no DB persistence, no worker eligibility (Charter §8.5).
-    Returns UnifiedProfileDTO instances (BL-061).
+    no DB persistence, no worker eligibility (Ollama is never a worker target).
+    Returns UnifiedProfileDTO instances.
     """
     result: list[UnifiedProfileDTO] = []
     for name in model_names:
@@ -636,7 +633,7 @@ async def get_profiles() -> list[UnifiedProfileDTO]:
 
     DB-backed (vllm/trt/sglang) merged with live Ollama list from Agent.
     Registry DB is mandatory.
-    Returns UnifiedProfileDTO instances (BL-061).
+    Returns UnifiedProfileDTO instances.
     """
     s5_url = getattr(app.state, "s5_base_url", DEFAULT_S5_URL)
 
@@ -651,7 +648,7 @@ async def get_profiles() -> list[UnifiedProfileDTO]:
         s5_online = await check_s5_available(s5_url)
         db_profiles = _build_profiles_from_registry(store=store, s5_online=s5_online)
 
-    # Live Ollama discovery (Charter §8.3): non-blocking, best-effort.
+    # Live Ollama discovery: non-blocking, best-effort.
     ollama_profiles: list[UnifiedProfileDTO] = []
     agent_url = getattr(app.state, "agent_url", None)
     if agent_url:

@@ -9,14 +9,14 @@
 # Layer: "Orchestration"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   HTTP client for reading S2 Router runtime facts. Fetches Heavy
 #   profiles (with model_name join key) and Ollama models. Used by
 #   M2 /api/profiles to aggregate infrastructure truth before MK
 #   governance overlay. Temporary stepping stone — will be replaced
-#   by Epoptis registry reads in WP 3.4.
+#   by Epoptis registry reads.
 # DocID: "m2-s2client-001"
 # Visibility: "Visible"
 # Calls:
@@ -28,13 +28,13 @@
 # ---
 
 """
-S2 Profiles Client (WP 3.3ax)
+S2 Profiles Client
 
 Reads runtime facts from S2 Router over HTTP.
 M2 MUST NOT import EC.router code — HTTP only (AD-3.8).
 
-This client is a temporary stepping stone. In WP 3.4 (Epoptis),
-M2 will read from Epoptis registry instead of polling S2.
+This client is a temporary stepping stone. It will be replaced by
+Epoptis registry reads once Epoptis comes online.
 
 Endpoints consumed:
   GET /api/heavy/profiles  → Heavy profile list with model_name join key

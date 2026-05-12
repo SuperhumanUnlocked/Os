@@ -8,13 +8,13 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Unit tests for M2 GET /api/worker/models — Phase 3.1.
 #   Reads worker-governance fields directly from RuntimeInstance columns;
 #   no YAML, no app.state.worker_governance. Filters worker_capable=True
-#   AND runtime != 'ollama' (Charter §8.5).
+#   AND runtime != 'ollama' (Ollama is never a worker target).
 # DocID: "m2-test-discovery-001"
 # Visibility: "Visible"
 # Calls:
@@ -97,7 +97,7 @@ WORKER_INSTANCES = [
     # Non-worker (chat-only) — must be filtered out
     _ri("trt-llama70b", "nvidia/Llama-3.3-70B-NVFP4",
         runtime="tensorrt", worker_capable=False, worker_status=None),
-    # Ollama — must be filtered out (Charter §8.5)
+    # Ollama — must be filtered out (never a worker target)
     _ri("ollama-qwen25", "qwen2.5:32b",
         runtime="ollama", worker_capable=False, worker_status=None),
 ]
@@ -243,7 +243,7 @@ class TestDiscoveryEdgeCases:
     @patch("Gepetto.M2.service.RegistryStore")
     @patch("Gepetto.M2.service.check_s5_available")
     def test_only_ollama_in_registry(self, mock_s5, mock_store_cls, client):
-        """Charter §8.5: Ollama never qualifies as worker target."""
+        """Ollama never qualifies as worker target."""
         mock_s5.return_value = True
         ollama_only = [
             _ri("ollama-q1", "qwen2.5:7b", runtime="ollama",

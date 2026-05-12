@@ -4,20 +4,20 @@
 # DocType: "Code"
 # CodeType: "Module"
 # System: "Gepetto"
-# Component: "Gepetto.Services.Access.InMemoryStore"
-# FilePath: "Gepetto/services/access/stores/in_memory_store.py"
+# Component: "Gepetto.M2.Identity.Stores.InMemoryStore"
+# FilePath: "Gepetto/M2/identity/stores/in_memory_store.py"
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   In-memory implementation of SessionStore interface for ACCESS-1.
 #   Thread-safe storage using dictionary with proper locking.
 # DocID: "acc1000002e5f6789012345678901234567890ab"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.Services.Access.SessionStore"
+#   - "Gepetto.M2.Identity.Stores.SessionStore"
 # DependsOn: []
 # ---
 

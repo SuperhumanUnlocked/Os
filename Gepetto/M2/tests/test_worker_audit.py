@@ -8,8 +8,8 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Unit tests for worker audit event logging: event types,
 #   required fields, JSONL format, optional fields.
@@ -22,10 +22,10 @@
 # ---
 
 """
-Tests for WP 3.3 Step 14 — Worker Audit Events
+Tests for Worker Audit Events
 
-Testing checklist coverage:
-  #30  Audit event logged with processing_stage
+Testing coverage:
+  Audit event logged with processing_stage
 """
 
 import json

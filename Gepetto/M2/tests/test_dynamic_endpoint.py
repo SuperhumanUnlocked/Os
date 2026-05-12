@@ -8,7 +8,7 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Tests for AP-5: Dynamic LLM endpoint resolution from Registry.
@@ -35,7 +35,7 @@ Key verifications:
   - _resolve_llm_endpoint: endpoint with trailing slash → normalized
   - forward_to_s5: llm_endpoint included in payload when provided
   - forward_to_s5: llm_endpoint absent when None
-  - Multi-active per device (BL-051 AP-7 7-α): deterministic first running
+  - Multi-active per device: deterministic first running
     Heavy by runtime_profile_id is returned
 
 S5 RunRequest model tests are in EC/workerbee/tests/test_run_request_endpoint.py
@@ -162,16 +162,15 @@ class TestResolveLlmEndpoint:
     def test_multi_active_returns_deterministic_first_by_profile_id(
         self, _mock, store,
     ):
-        """BL-051 AP-7 7-α: data layer allows multiple RUNNING Heavies
-        per device (Exclusive-Slot side-effect removed). M² is interim
-        legacy-single-heavy consumer and resolves via
+        """Data layer allows multiple RUNNING Heavies per device. M² is
+        interim single-Heavy routing and resolves via
         get_running_heavy_instance, which returns the first match
         ordered by runtime_profile_id.
 
         Seed has 'trt-qwen32b-nvfp4' and 'vllm-qwen32b-nvfp4'. After
         both are RUNNING, M² must deterministically pick 'trt-...'
         (alphabetically first) regardless of which one transitioned
-        last. Final per-client routing is deferred (Catch-Up).
+        last. Per-client routing is a future architectural step.
         """
         _seed(store)
         # Bring vllm RUNNING first — single-heavy steady state.

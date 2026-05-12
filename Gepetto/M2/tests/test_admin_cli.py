@@ -3,12 +3,12 @@
 # Title: "Admin CLI Unit Tests"
 # DocType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.Services.Access.AdminCLI"
-# FilePath: "Gepetto/services/access/tests/test_admin_cli.py"
+# Component: "Gepetto.M2.AdminCLI.Tests"
+# FilePath: "Gepetto/M2/tests/test_admin_cli.py"
 # Layer: "Presentation"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Unit tests for Admin CLI: list, show, approve, reject commands.

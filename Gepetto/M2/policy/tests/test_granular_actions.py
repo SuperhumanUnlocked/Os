@@ -3,19 +3,19 @@
 # Title: "Granular Actions Unit Tests"
 # DocType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.Services.Access.GranularActions.Tests"
-# FilePath: "Gepetto/services/access/tests/test_granular_actions.py"
+# Component: "Gepetto.M2.Policy.GranularActions.Tests"
+# FilePath: "Gepetto/M2/policy/tests/test_granular_actions.py"
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: "Unit tests for granular actions (list, read_preview, read_tail, read_range) with existence/type checks"
 # Version: "1.0.0"
 # DocID: "acc1100003e5f6789012345678901234567890ab"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.Services.Access"
+#   - "Gepetto.EC.FileService.AccessService"
 # DependsOn:
 #   - "pip:pytest@7.4.3"
 # ---
@@ -84,7 +84,7 @@ logging:
   audit_log_path: data/access_log.jsonl
 """)
     
-    # BL-046 Slice 1 C-4d: clients.yaml replaced by ephemeral governance.db.
+    # clients.yaml replaced by ephemeral governance.db.
     # Legacy-ID test_external -> external_1 (kanonisch, external semantics).
     governance_db = make_test_governance_db(
         temp_workspace,
@@ -287,7 +287,7 @@ def test_append_requires_existing_file(access_service):
 
 
 def test_unknown_action_denied(access_service):
-    """Defense-in-depth: unknown action -> denied (BL-051 AP-11a action whitelist)."""
+    """Defense-in-depth: unknown action -> denied (action whitelist)."""
     
     # Call check_access with unknown action
     decision = access_service.check_access(
@@ -296,13 +296,8 @@ def test_unknown_action_denied(access_service):
         path="test_file.txt"
     )
     
-    # Should be denied by VALID_ACTIONS whitelist (post-AP-11a defense-in-depth)
+    # Should be denied by VALID_ACTIONS whitelist (defense-in-depth)
     assert decision.status == "denied", "Unknown action should be denied"
-
-
-# test_write_denied_zone_returns_denied RETIRED (BL-051 AP-11a):
-# zone-based policy removed; per-client governance via MKStore is the sole
-# authz surface.
 
 
 if __name__ == "__main__":

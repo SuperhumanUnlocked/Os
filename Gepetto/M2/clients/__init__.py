@@ -9,8 +9,8 @@
 # Layer: "Orchestration"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   HTTP clients for M2 to consume other services. M2 MUST NOT
 #   import code from EC — HTTP clients only (AD-3.8).

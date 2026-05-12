@@ -4,12 +4,12 @@
 # DocType: "Code"
 # CodeType: "Module"
 # System: "Gepetto"
-# Component: "Gepetto.Services.Access.SessionRequestStore"
-# FilePath: "Gepetto/services/access/stores/session_request_store.py"
+# Component: "Gepetto.M2.Identity.Stores.SessionRequestStore"
+# FilePath: "Gepetto/M2/identity/stores/session_request_store.py"
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Manages pending session requests for external clients.

@@ -8,10 +8,10 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
-#   Unit tests for M2 execution routing (WP 3.4x): S0-based routing,
+#   Unit tests for M2 execution routing: S0-based routing,
 #   fail-closed governance, model mismatch detection, /execute endpoint
 #   integration, thin router boundary.
 # DocID: "m2-test-execrouter-001"
@@ -26,7 +26,7 @@
 # ---
 
 """
-Tests for WP 3.4x — S0-based Execution Router
+Tests for S0-based Execution Router
 
 Testing coverage:
   D-1  Routing based on S0 capabilities.tools
@@ -181,7 +181,7 @@ class TestDecideRouteWorkerCapableFalse:
         assert "paused" in decision.reason
 
     def test_ollama_routes_to_s2(self):
-        """Ollama (Charter §8.5) → chat path, never worker."""
+        """Ollama → chat path, never worker."""
         decision = decide_route(_ri_chat_only(), WORKER_POLICY, s5_online=True)
         assert decision.target == "s2"
         assert "Ollama" in decision.reason or "ollama" in decision.reason.lower()
@@ -233,7 +233,7 @@ class TestS5HealthCheck:
 
 
 # ============================================================================
-# /execute endpoint integration (WP 3.4x)
+# /execute endpoint integration
 # ============================================================================
 
 
@@ -405,7 +405,7 @@ class TestBootstrapInForward:
 
 
 class TestForwardToS2Payload:
-    """AP-9: forward_to_s2 is async with httpx.AsyncClient."""
+    """forward_to_s2 is async with httpx.AsyncClient."""
 
     def test_payload_matches_heavy_chat_request_schema(self):
         import asyncio

@@ -3,19 +3,19 @@
 # Title: "Session Request Store Unit Tests"
 # DocType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.Services.Access.SessionRequestStore.Tests"
-# FilePath: "Gepetto/services/access/tests/test_session_request_store.py"
+# Component: "Gepetto.M2.Identity.Stores.SessionRequestStore.Tests"
+# FilePath: "Gepetto/M2/identity/tests/test_session_request_store.py"
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: "Unit tests for SQLiteSessionRequestStore: upsert, cleanup, count, approve/deny"
 # Version: "1.0.0"
 # DocID: "acc1100002e5f6789012345678901234567890ab"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.Services.Access.SQLiteSessionRequestStore"
+#   - "Gepetto.M2.Identity.Stores.SQLiteSessionRequestStore"
 # DependsOn:
 #   - "pip:pytest@7.4.3"
 # ---

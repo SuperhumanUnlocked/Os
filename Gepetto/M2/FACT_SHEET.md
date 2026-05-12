@@ -3,9 +3,9 @@
 **Component:** Gepetto.M2  
 **Fact Sheet Version:** v1.0.0  
 **Describes Code Version:** v1.0.0  
-**Last Updated:** 2026-04-12  
+**Last Updated:** 2026-05-12  
 **Maintainer:** Mirko Kubin  
-**Status:** Production-Ready (82+55 tests)
+**Status:** Production-Ready
 
 ---
 
@@ -16,31 +16,38 @@
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
 | `/execute` | POST | Unified execution — routes to S5 (worker) or S2 (chat) | S5 WorkerResult or S2 chat response |
-| `/api/profiles` | GET | Unified profile view from S0 Registry | `{"profiles": [...], "source": "registry"}` |
-| `/api/worker/models` | GET | Worker-capable models (capabilities + status) | `{"models": [...]}` |
-| `/health` | GET | Health check (includes S5 reachability) | `{"status": "ok", "s5_reachable": bool}` |
+| `/api/profiles` | GET | Unified profile view from S0 Registry (+ live Ollama) | `list[UnifiedProfileDTO]` |
+| `/api/worker/models` | GET | Worker-capable models (capabilities + status) | `list[WorkerModelDTO]` |
+| `/health` | GET | Health check (worker-eligible count) | `{"status": "healthy", "worker_eligible_count": int}` |
 
-### Execution Routing (S0-based, AD-3.2)
+### Execution Routing
 
 ```
-POST /execute {model_id, messages, ...}
-  → S0 lookup: capabilities.tools?
-    → tools:true + MK governance entry → S5 Worker (/run)
-    → tools:true + no MK governance → S2 Chat (fail closed)
-    → tools:false → S2 Chat (messages passthrough)
-    → no running instance → error
+POST /execute {message, runtime, model_id, ...}
+  → runtime == "ollama"  → S2 Ollama pass-through (no DB, no governance)
+  → runtime in (vllm|trt|tensorrt|sglang):
+      → DB lookup via list_instances_for_model
+      → decide_route on RuntimeInstance.worker_capable + worker_status + S5 reachability
+          → S5 Worker (/run) with governance bundle + dynamic llm_endpoint
+          → S2 Chat (fail-closed if no governance)
+          → 404 if no instance, 503 if Registry/S5 unavailable
 ```
 
 **M² is a thin structural router** — 3 lookups + 1 forward. MUST NOT parse tasks, inspect tool history, preflight, manage worker loop state, or import `EC.workerbee` (AD-3.8).
 
-### Admin CLI (for S1 pending writes)
+### Admin CLI
 
 ```powershell
 $env:PYTHONPATH = "D:\Lab"
 .\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin list
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin show <request_id>
 .\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin approve <request_id>
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin reject <request_id>
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin reject <request_id> --reason "..."
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin cleanup
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin sessions
 ```
+
+CLI operates on S1 pending-write queue via `ConfirmationHub` (M² library usage by S1).
 
 ---
 
@@ -50,36 +57,50 @@ $env:PYTHONPATH = "D:\Lab"
 
 | Domain | Path | Purpose |
 |--------|------|---------|
-| Flow | `flow/` | ExecutionRouter, ConfirmationHub, pending ops endpoints |
-| Identity | `identity/` | SessionManager, session stores (SQLite + in-memory) |
-| Policy | `policy/` | PolicyEngine, WorkerPolicy, GovernanceBundle |
-| Boundary | `boundary/` | Workspace management endpoints |
-| Clients | `clients/` | S2ProfilesClient (HTTP) |
+| Flow | `flow/` | ExecutionRouter (routing decision + forwards), ConfirmationHub (S1 pending writes) |
+| Identity | `identity/` | SessionManager, session stores (SQLite + in-memory), SessionRequestStore |
+| Policy | `policy/` | WorkerPolicy evaluation, GovernanceBundle assembly |
+| Clients | `clients/` | S2ProfilesClient (HTTP client to S2) |
+| Boundary | `boundary/` | Reserved (no current components) |
 
 ### Key Components
 
 | Component | Purpose |
 |-----------|---------|
-| `ExecutionRouter` | S0-based routing: S5 or S2. Passes governance bundle + dynamic `llm_endpoint` to S5 |
-| `GovernanceBundle` | Assembles MK policy data for S5: system prompt, tool config, constraints |
-| `PolicyEngine` | Evaluates client access (read/write) against `clients.yaml` + `zones.yaml` |
-| `WorkerPolicy` | Loads `worker_policy.yaml` + `worker_governance.yaml` for S5 authorization |
-| `ConfirmationHub` | Manages S1 pending write queue (approve/reject lifecycle) |
-| `SessionManager` | External client session lifecycle (create, validate, expire) |
-| `S2ProfilesClient` | HTTP client to S2 for profile data (fallback, legacy) |
+| `service.py` | FastAPI app, port 8200, lifespan loads policies + service URLs, mandatory Registry DB |
+| `flow.ExecutionRouter` | S0-based routing decision (decide_route) + forwards (forward_to_s5, forward_to_s2, forward_to_s2_ollama) |
+| `flow.ConfirmationHub` | S1 pending write queue (create / approve / reject / cleanup) — used by S1 file_service |
+| `policy.GovernanceBundle` | Assembles MK policy + RuntimeInstance fields into S5 `/run` request body |
+| `policy.WorkerPolicy` | Loads `worker_policy.yaml`, evaluates permissions and limits per client |
+| `identity.SessionManager` | External client session lifecycle (create, validate, expire) |
+| `identity.stores.*` | SQLite + in-memory backends for sessions and session requests |
+| `audit_logger.AuditLogger` | Synchronous JSONL governance audit log (write events + worker events) |
+| `clients.S2ProfilesClient` | HTTP client to S2 for profile data (legacy path, kept for fallback) |
+| `dtos.ui.*` | `UnifiedProfileDTO`, `WorkerModelDTO` — wire contract for `/api/profiles` and `/api/worker/models` |
+| `admin.py` | CLI entry point for pending-write management (list/show/approve/reject/cleanup/sessions) |
 
 ---
 
 ## Config
 
-MK policy files at `MK/policies/`:
+### MK Policy Files (read by M²)
 
 | File | Purpose |
 |------|---------|
-| `clients.yaml` | Client definitions (type, limits, confirmation modes) |
-| `zones.yaml` | Filesystem zone access rules (path prefixes, actions) |
-| `worker_policy.yaml` | Worker authorization rules |
-| `worker_governance.yaml` | Worker system prompt, tool config, constraints |
+| `MK/policies/worker_policy.yaml` | Worker authorization, safety limits, stagnation thresholds, tool permissions |
+| `MK/policies/worker_instructions.yaml` | Approved worker instruction bundle (system prompt, codebase overview) — AD-3.10 |
+
+Worker-governance fields (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`, `worker_capable`) live on `runtime_instances` columns in `EC/registry/data/registry.db` — read at request time.
+
+### Runtime Service URLs (`Gepetto/config/runtime.json`)
+
+| Key | Used For |
+|-----|----------|
+| `services.workerbee.{host,port}` | S5 base URL (forward target for worker execution) |
+| `services.router.{host,port}` | S2 base URL (forward target for chat + S2ProfilesClient) |
+| `spark.endpoint` | Agent URL for live Ollama discovery (`/runtime/ollama/models`) |
+
+ENV overrides: `GEPETTO_SPARK_HOST` (Spark IP for endpoint host-substitution; consistent with S2 runtimes_loader and S5).
 
 ---
 
@@ -88,11 +109,14 @@ MK policy files at `MK/policies/`:
 | Dependency | Purpose | Failure Mode |
 |------------|---------|--------------|
 | S0 Registry DB (local SQLite) | Profile lookup, endpoint resolution | FATAL at startup |
-| S5 Worker (localhost:8300) | Worker execution (`/run`) | Degraded (worker models unavailable) |
-| S2 Router (localhost:8000) | Chat passthrough | Chat execution fails |
-| S1 Access (localhost:8100) | File operations (via S5) | Write tools unavailable |
+| S5 Worker (localhost:8300) | Worker execution (`/run`) | Degraded (worker_ready=false; chat-only) |
+| S2 Router (localhost:8000) | Chat passthrough + S2ProfilesClient | Chat execution fails |
+| Agent (Spark) | Live Ollama model list | Best-effort (Ollama profiles empty if unreachable) |
 
-**Used By:** UI (via Caddy `/m2/*`), S1 AccessService (imports M2 library directly for governance)
+**Used By:**
+- UI (via Caddy `/m2/*`) — primary HTTP consumer
+- S1 AccessService — imports `ConfirmationHub`, `SessionManager`, `SQLiteSessionStore`, `SQLiteSessionRequestStore`, `AuditLogger` as Python library
+- S5 Worker integration tests — import `service.app`, `flow.execution_router`, `policy.*` for end-to-end coverage
 
 **AD-3.8 (amended):** M² may import `EC.registry`. M² MUST NOT import `EC.workerbee`.
 
@@ -100,23 +124,27 @@ MK policy files at `MK/policies/`:
 
 ## Invariants
 
-- `/execute` MUST route on S0 `capabilities.tools` — no hardcoded routing
+- `/execute` MUST route on `req.runtime` first (Ollama short-circuits before DB)
+- Heavy routing MUST go via S0 `RuntimeInstance` columns — no hardcoded runtime/model rules
 - M² MUST NOT parse tasks, inspect tool history, or manage worker loop state (AD-3.8)
 - S5 not Caddy-exposed — M² is sole entry point for worker execution
-- Governance bundle MUST be assembled from MK policy files, not hardcoded
+- Governance bundle MUST be assembled from MK policy files + `runtime_instances` columns, not hardcoded
 - M² MUST start without S5 and report degraded capability (AD-3.9)
-- Dynamic `llm_endpoint` MUST be resolved from Registry per-request (AP-5)
-- Messages passthrough (S2 path): only `{role, content}` forwarded, sanitized
+- Dynamic `llm_endpoint` MUST be resolved from Registry per-request (fresh `RegistryStore` for WAL cross-process freshness)
+- Messages passthrough (S2 path): only `{role, content}` forwarded, sanitized (history truncated to 50 msgs / 100k chars)
+- Ollama is never a worker target — runtime `"ollama"` routes exclusively to S2 chat
 
 ---
 
 ## Gotchas
 
-- **Dual role:** M² is both HTTP service (port 8200) AND library (imported by S1 for governance)
+- **Dual role:** M² is both HTTP service (port 8200) AND library (imported by S1 for identity/audit/pending-hub)
 - **S5 not Caddy-exposed:** All worker requests go through M² — never directly to S5
 - **Registry DB mandatory:** M² fails fast at startup if `registry.db` missing
-- **`llm_endpoint` dynamic:** Resolved from Registry per-request, not cached
-- **Messages passthrough sanitization:** History truncated to 50 msgs / 100k chars, only `{role, content}`
+- **`llm_endpoint` dynamic:** Resolved from Registry per-request via fresh `RegistryStore` (WAL snapshot freshness across processes)
+- **Multi-active Heavies:** Registry permits multiple RUNNING Heavies per device; `get_running_heavy_instance` returns deterministic first by `runtime_profile_id` (interim single-Heavy routing — per-client routing is a future architectural step)
+- **Messages passthrough sanitization:** History truncated to 50 msgs / 100k chars, only `{role, content}` keys
+- **No Pydantic DTO layer on /execute input:** Only `/api/profiles` and `/api/worker/models` use DTOs (BL-05Y scope ended outside M²)
 
 ---
 
@@ -124,26 +152,33 @@ MK policy files at `MK/policies/`:
 
 ```
 Gepetto/M2/
-├── service.py                  # FastAPI app (port 8200), /execute, /api/profiles, /health
-├── admin.py                    # Admin CLI (list, approve, reject pending writes)
-├── audit_logger.py             # Audit log for governance actions
+├── service.py                  # FastAPI app (port 8200), /execute, /api/profiles, /api/worker/models, /health
+├── admin.py                    # Admin CLI (list, show, approve, reject, cleanup, sessions)
+├── audit_logger.py             # AuditLogger — synchronous JSONL governance log
 ├── flow/
-│   ├── execution_router.py     # S0-based routing: S5 or S2
-│   ├── confirmation_hub.py     # Pending write queue
-│   └── http_endpoints_ops_pending.py
+│   ├── execution_router.py     # decide_route + forward_to_s5/s2/s2_ollama + normalize_s2_response
+│   ├── confirmation_hub.py     # S1 pending write queue (create/approve/reject lifecycle)
+│   └── tests/
 ├── identity/
-│   ├── session_manager.py      # Session lifecycle
-│   ├── stores/                 # SQLite + in-memory session stores
-│   └── http_endpoints_ops_sessions.py
+│   ├── session_manager.py      # Session lifecycle (create, validate, expire)
+│   ├── stores/
+│   │   ├── session_store.py
+│   │   ├── sqlite_session_store.py
+│   │   ├── session_request_store.py
+│   │   ├── sqlite_session_request_store.py
+│   │   └── in_memory_store.py
+│   └── tests/
 ├── policy/
-│   ├── policy_engine.py        # Client access evaluation
-│   ├── worker_policy.py        # Worker authorization
-│   └── governance_bundle.py    # MK policy assembly for S5
-├── boundary/
-│   └── http_endpoints_ops_workspace.py
+│   ├── worker_policy.py        # WorkerPolicy evaluation (permissions, limits)
+│   ├── governance_bundle.py    # S5 /run bundle assembly (MK + RuntimeInstance)
+│   └── tests/
 ├── clients/
-│   └── s2_profiles_client.py   # S2 HTTP client
-└── tests/                      # 82+55 tests across subdomains
+│   └── s2_profiles_client.py   # HTTP client to S2 for profile data
+├── dtos/
+│   └── ui/
+│       └── profiles.py         # UnifiedProfileDTO, WorkerModelDTO
+├── boundary/                   # Reserved (empty)
+└── tests/                      # Service-level tests (execute, profiles, worker discovery, ...)
 ```
 
 ---
@@ -156,12 +191,13 @@ $env:PYTHONPATH = "D:\Lab"
 .\venv\Scripts\python.exe -m Gepetto.M2.service
 ```
 
-## Test/Smoke
+## Test / Smoke
 
 ```powershell
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\M2 -v
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\M2 -v --basetemp=C:\Temp\pytest-gepetto
 
 curl http://127.0.0.1:8200/health
 curl http://127.0.0.1:8200/api/profiles
+curl http://127.0.0.1:8200/api/worker/models
 ```

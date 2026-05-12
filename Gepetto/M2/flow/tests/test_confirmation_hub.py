@@ -3,12 +3,12 @@
 # Title: "ConfirmationHub Unit Tests"
 # DocType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.Services.Access.ConfirmationHub"
-# FilePath: "Gepetto/services/access/tests/test_confirmation_hub.py"
+# Component: "Gepetto.M2.Flow.ConfirmationHub.Tests"
+# FilePath: "Gepetto/M2/flow/tests/test_confirmation_hub.py"
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Unit tests for ConfirmationHub: event-based state machine, JSONL persistence,

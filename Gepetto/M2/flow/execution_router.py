@@ -9,12 +9,12 @@
 # Layer: "Orchestration"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
-#   Thin structural router for M2 /execute (AD-3.2, AD-3.8, WP 3.4x).
+#   Thin structural router for M2 /execute (AD-3.2, AD-3.8).
 #   S0-based routing: S0 capabilities.tools + MK governance → S5 or S2.
-#   AP-5: Passes dynamic llm_endpoint from Registry to S5.
+#   Passes dynamic llm_endpoint from Registry to S5.
 # DocID: "m2-execrouter-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,11 +24,11 @@
 # ---
 
 """
-Execution Router (WP 3.4x, AD-3.2, AD-3.8)
+Execution Router (AD-3.2, AD-3.8)
 
-S0-based routing (BL-046 Slice 2 Compact Phase 3.1):
+S0-based routing:
   D-1: Route on RuntimeInstance.worker_capable + worker_status
-  D-2: Ollama runtime → always S2 chat (Charter §8.5: never a worker target)
+  D-2: Ollama runtime → always S2 chat (never a worker target)
   D-3: worker_capable=False → S2 chat
   D-4: worker_capable=True + worker_status='paused' → S2 chat
   D-5: worker_capable=True + S5 unavailable → error
@@ -37,9 +37,9 @@ S0-based routing (BL-046 Slice 2 Compact Phase 3.1):
 
 Worker-governance fields (worker_status, default_max_tokens,
 default_temperature, worker_context_limit) are read directly from the
-RuntimeInstance columns; worker_governance.yaml retired.
+RuntimeInstance columns.
 
-AP-5: Passes dynamic llm_endpoint from Registry to S5 /run payload.
+Dynamic llm_endpoint is passed from Registry to S5 /run payload.
 
 MUST NOT (AD-3.8):
   - Parse or rewrite task content
@@ -98,7 +98,7 @@ async def check_s5_available(s5_base_url: str) -> bool:
 
 
 # ============================================================================
-# Routing Decision — S0-based (WP 3.4x)
+# Routing Decision — S0-based
 # ============================================================================
 
 
@@ -108,14 +108,13 @@ def decide_route(
     s5_online: bool,
 ) -> RoutingDecision:
     """
-    S0-based routing (BL-046 Slice 2 Compact Phase 3.1).
+    S0-based routing.
 
-    Worker-governance fields read directly from RuntimeInstance columns;
-    worker_governance.yaml retired.
+    Worker-governance fields read directly from RuntimeInstance columns.
 
     Decision tree:
       D-7: No running instance → error
-      D-2: Ollama runtime → S2 chat (Charter §8.5: never a worker target)
+      D-2: Ollama runtime → S2 chat (never a worker target)
       D-3: worker_capable=False → S2 chat
       D-4: worker_status='paused' → S2 chat
       D-5: worker_capable=True but S5 unavailable → error
@@ -129,7 +128,7 @@ def decide_route(
             bundle=None,
         )
 
-    # D-2: Ollama → always S2 (Charter §8.5)
+    # D-2: Ollama → always S2 (never a worker target)
     if s0_instance.runtime == "ollama":
         return RoutingDecision(
             target="s2",
@@ -201,7 +200,7 @@ def forward_to_s5(
     Bootstrap is a separate top-level key — not part of governance_bundle.
     governance_bundle = what's allowed. bootstrap = how to orient.
 
-    AP-5: llm_endpoint passed from Registry via M². S5 uses it instead
+    llm_endpoint is passed from Registry via M². S5 uses it instead
     of its hardcoded vLLM URL. If None, S5 falls back to runtime.json default.
 
     Returns the S5 response dict (WorkerResult) or an error dict.
@@ -220,7 +219,7 @@ def forward_to_s5(
             "pre_task_context": worker_instructions.get("codebase_overview"),
         }
 
-    # AP-5: Dynamic LLM endpoint from Registry
+    # Dynamic LLM endpoint from Registry
     if llm_endpoint:
         payload["llm_endpoint"] = llm_endpoint
 
@@ -250,7 +249,7 @@ def forward_to_s5(
 
 
 # ============================================================================
-# Response Normalization (IC-13) — AP-9
+# Response Normalization (IC-13)
 # ============================================================================
 
 
@@ -299,20 +298,20 @@ async def forward_to_s2(
     message: str,
     correlation_id: str,
     max_tokens: int | None = None,
-    messages: list[dict] | None = None,  # AP-11: conversation history
+    messages: list[dict] | None = None,
 ) -> dict[str, Any]:
     """
     Forward message to S2 Router for Heavy chat.
 
     Phase 3: minimal forward. Future phases add conversation context.
-    AP-9: Converted to async httpx.AsyncClient (IC-12).
-    AP-11: messages parameter for conversation history.
+    Async via httpx.AsyncClient (IC-12). The `messages` parameter
+    carries optional conversation history.
 
     BUGFIX 2026-03-22: Payload must match HeavyChatRequest schema
     (messages: list[dict], not message: str). Original code sent
     {"message": str, "model": str} which caused 422 on S2.
     """
-    # AP-11: Use provided conversation history, fallback to single-turn
+    # Use provided conversation history, fallback to single-turn
     chat_messages = messages if messages else [{"role": "user", "content": message}]
     payload = {
         "messages": chat_messages,
@@ -346,7 +345,7 @@ async def forward_to_s2(
 
 
 # ============================================================================
-# Forward to S2 Ollama (chat) — AP-9
+# Forward to S2 Ollama (chat)
 # ============================================================================
 
 
@@ -356,17 +355,17 @@ async def forward_to_s2_ollama(
     model_id: str,
     correlation_id: str,
     max_tokens: int | None = None,
-    messages: list[dict] | None = None,  # AP-11: conversation history
+    messages: list[dict] | None = None,
 ) -> dict[str, Any]:
     """
-    Forward message to S2 Router for Ollama chat (AP-9).
+    Forward message to S2 Router for Ollama chat.
 
     Endpoint: /api/ollama/chat (OllamaChatRequest schema).
     Unlike Heavy, Ollama requires explicit model selection per request.
-    Async via httpx.AsyncClient (IC-12).
-    AP-11: messages parameter for conversation history.
+    Async via httpx.AsyncClient (IC-12). The `messages` parameter
+    carries optional conversation history.
     """
-    # AP-11: Use provided conversation history, fallback to single-turn
+    # Use provided conversation history, fallback to single-turn
     chat_messages = messages if messages else [{"role": "user", "content": message}]
     payload = {
         "model": model_id,

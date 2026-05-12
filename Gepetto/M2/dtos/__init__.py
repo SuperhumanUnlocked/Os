@@ -8,7 +8,7 @@
 # FilePath: "Gepetto/M2/dtos/__init__.py"
 # Layer: "Domain"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Root package for M2 Service DTOs. Contains the `ui/` sub-package with
@@ -23,4 +23,4 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""M2 Service DTO package (BL-061)."""
+"""M2 Service DTO package."""

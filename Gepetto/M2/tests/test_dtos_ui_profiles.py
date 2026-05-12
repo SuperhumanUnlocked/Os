@@ -8,10 +8,10 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Unit tests for M2 UI DTOs (BL-061). Validates field discipline of
+#   Unit tests for M2 UI DTOs. Validates field discipline of
 #   UnifiedProfileDTO and WorkerModelDTO: required vs optional, type
 #   coercion, JSON Schema availability, importability through the
 #   public re-export at Gepetto.M2.dtos.ui.
@@ -25,7 +25,7 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""Tests for the M2 UI DTO layer (BL-061)."""
+"""Tests for the M2 UI DTO layer."""
 
 import pytest
 from pydantic import ValidationError

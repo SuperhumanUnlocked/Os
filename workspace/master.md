@@ -255,7 +255,7 @@ Component details live in each module's Fact Sheet. Active components:
 | S1 Access Service (EC/file_service) | v1.8.0 | Production-Ready | `workspace/FACT_SHEET_S1_AccessService.md` |
 | S2 Router vNext (EC/router) | v1.2.0 | Stable | `Gepetto/EC/router/FACT_SHEET.md` |
 | S3 UI (EC/ui) | v0.12.0 | Active | `workspace/FACT_SHEET_S3_UI.md` |
-| M² Governance | v1.0.0 | Production-Ready | `workspace/FACT_SHEET_M2.md` |
+| M² Governance | v1.0.0 | Production-Ready | `Gepetto/M2/FACT_SHEET.md` |
 | S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready | `Gepetto/EC/workerbee/FACT_SHEET.md` |
 | Spark Agent | v0.5.0 | Active | `workspace/FACT_SHEET_SparkAgent.md` |
 | Config Layer | v1.0.0 | Stable | `Gepetto/config/FACT_SHEET.md` |
