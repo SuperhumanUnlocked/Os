@@ -61,7 +61,7 @@ Watch-Item: prüfen ob `app.state.s2_base_url` andere Konsumenten hat — wenn j
 
 ## PIII-7 — `runtime-launch-panel.js` >1000 LOC (aus AP-I-8)
 
-Single-Class-Orchestrator in `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` ist ~1080 Zeilen und damit knapp über der Refactor-Schwelle von master.md §2 ("Any source file exceeding ~1000 lines goes on the refactor list"). Bereits in 3 Files aufgeteilt (Panel + Renderer-Mixin + Overrides-Mixin); weitere Trennung wäre möglich (z.B. Status-Polling-Mixin, Slot-Lifecycle-Mixin), aber kein akuter Schmerz. Trigger: T5. Niedrigste Prio.
+Single-Class-Orchestrator in `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` ist 1124 Zeilen (Stand post-AP-I-8) und damit über der Refactor-Schwelle von master.md §2 ("Any source file exceeding ~1000 lines goes on the refactor list"). Bereits in 3 Files aufgeteilt (Panel + Renderer-Mixin + Overrides-Mixin); weitere Trennung wäre möglich (z.B. Status-Polling-Mixin, Slot-Lifecycle-Mixin, Button-/Collapse-Handler-Mixin), aber kein akuter Schmerz. Trigger: T5. Niedrigste Prio. Refactor-BL Triangle-pflichtig, da Panel der Orchestrator für Heavy + Ollama + per-Slot-State ist und ein Split die Mixin-Grenzen neu ziehen muss.
 
 ---
 
