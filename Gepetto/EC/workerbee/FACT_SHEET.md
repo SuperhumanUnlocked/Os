@@ -1,11 +1,11 @@
 # S5 Worker Bee - Fact Sheet
 
 **Component:** Gepetto.EC.WorkerBee  
-**Fact Sheet Version:** v1.0.0  
+**Fact Sheet Version:** v1.0.1  
 **Describes Code Version:** v0.1.0  
-**Last Updated:** 2026-04-12  
+**Last Updated:** 2026-05-11  
 **Maintainer:** Mirko Kubin  
-**Status:** Production-Ready (195 tests)
+**Status:** Production-Ready
 
 ---
 
@@ -15,8 +15,8 @@
 
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
-| `/run` | POST | Execute worker task (from M² only) | WorkerResult (WP 3.1 §3.7) |
-| `/health` | GET | Health check | `{"status": "ok"}` |
+| `/run` | POST | Execute worker task (from M² only) | WorkerResult |
+| `/health` | GET | Health check | `{"status": "healthy", "profiles_loaded": N}` |
 
 **Not Caddy-exposed** — M² is sole entry point (AD-3.2). S5 receives governance bundle inline from M² (AD-3.6).
 
@@ -26,13 +26,37 @@
 {
   "task": "string",
   "model_id": "string",
-  "governance": { "system_prompt": "...", "tools": [...], "constraints": {...} },
-  "llm_endpoint": "http://...:8001",
-  "client_id": "gepetto_ui"
+  "correlation_id": "string",
+  "governance_bundle": {
+    "profile": {
+      "model_display_name": "string",
+      "runtime": "vllm",
+      "model_id": "string",
+      "capabilities": ["chat", "tool_use"],
+      "context_limit": 32768,
+      "max_tokens": 4096,
+      "temperature": 0.7
+    },
+    "permissions": {
+      "allowed_tools": ["access_list", "access_read_preview"],
+      "denied_tools": []
+    },
+    "limits": {
+      "max_turns": 15,
+      "max_single_tool_result_chars": 12000,
+      "max_write_ops_per_task": 10
+    }
+  },
+  "bootstrap": {
+    "system_prompt": "You are a Gepetto Worker Bee.",
+    "tool_descriptions": null,
+    "pre_task_context": null
+  },
+  "llm_endpoint": "http://192.168.50.151:8001/v1"
 }
 ```
 
-`llm_endpoint` from M² overrides default `vllm_base_url` (AP-5, dynamic from Registry).
+`llm_endpoint` from M² overrides default `vllm_base_url` (dynamic from Registry). `client_id` is NOT a request field — it is injected by S5 at S1 tool calls (governance, never exposed to LLM).
 
 ---
 
@@ -46,13 +70,13 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 
 | Component | Purpose |
 |-----------|---------|
-| `worker_loop.py` | Core multi-turn cycle: LLM calls, tool execution, stagnation check |
-| `preflight.py` | Task validation, context budget check, tool availability |
-| `tool_schema.py` | OpenAI-compatible tool definitions from S1 capabilities |
-| `stagnation.py` | Detects stuck loops (repeated actions, no progress) |
-| `result_envelope.py` | WorkerResult assembly: final_answer, tool_log, telemetry, termination reason |
-| `execution_profiles.py` | Per-model execution config (max_turns, temperature, etc.) |
-| `http_adapter.py` | FastAPI service (port 8300) |
+| `worker_loop.py` | Core multi-turn cycle: LLM calls, tool execution, stagnation check, write-approval polling |
+| `preflight.py` | S1 health, vLLM health + model loaded, execution profile match, context budget (AD-3.4), bootstrap budget (AD-3.10) |
+| `tool_schema.py` | Two-layer schema: canonical tool defs + OpenAI Function Calling formatter (11 tools, write-tool set) |
+| `stagnation.py` | Detects stuck loops: identical calls (3x), consecutive errors (3x), empty turns (2x) |
+| `result_envelope.py` | Domain contracts: ToolResultEnvelope (AD-3.3 pipeline), WorkerResult, GovernanceBundle, error taxonomy |
+| `execution_profiles.py` | Per-model execution config loader (parser, vllm_flags, quantization, quirks) |
+| `http_adapter.py` | FastAPI service (port 8300), Pydantic→domain conversion, lifespan profile loading |
 
 ### Execution Flow
 
@@ -62,6 +86,7 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 - Governance fields (`client_id`) injected at tool execution, never in LLM messages
 - Think blocks extracted and tracked (metadata always, content debug-only)
 - Tool results processed through AD-3.3 pipeline (Phase 1 = truncation)
+- Write operations: HTTP 202 → blocking poll on `/ops/pending/{request_id}` (AD-3.17)
 
 ---
 
@@ -69,9 +94,9 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 
 | Source | Purpose |
 |--------|---------|
-| `profiles/execution_profiles.yaml` | Per-model execution config (max_turns, temperature, token limits) |
-| `config/runtime.json` | `vllm_base_url`, `s1_base_url` defaults |
-| Governance bundle (from M²) | System prompt, tool config, constraints (per-request) |
+| `profiles/execution_profiles.yaml` | Per-model execution config: parser, vllm_flags, quantization, quirks |
+| `config/runtime.json` | `vllm_base_url`, `s1_base_url` defaults (overridable per-request via `llm_endpoint`) |
+| Governance bundle (from M²) | Profile, permissions, limits (per-request, inline AD-3.6) |
 
 ---
 
@@ -79,10 +104,10 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 
 | Dependency | Purpose | Failure Mode |
 |------------|---------|--------------|
-| LLM endpoint (Spark, dynamic) | `/v1/chat/completions` | Task fails |
-| S1 Access (localhost:8100) | Tool execution (HTTP) | Write tools unavailable |
+| LLM endpoint (Spark, dynamic) | `/v1/chat/completions` | Task fails (preflight: vllm_health) |
+| S1 Access (localhost:8100) | Tool execution (HTTP) | Task fails (preflight: s1_health) |
 
-**Used By:** M² only (via HTTP `/run`)
+**Used By:** M² only (via HTTP `/run`). Verified — no other consumer references `:8300` outside of tests and config.
 
 ---
 
@@ -92,17 +117,19 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 - S5 MUST NOT call back to M² during execution
 - Messages array MUST NOT include governance/client data in LLM calls
 - Tool results MUST pass through AD-3.3 pipeline
-- All termination paths MUST produce a WorkerResult
+- All termination paths MUST produce a WorkerResult (never raise)
 - `client_id` MUST be injected at S1 tool calls, not in LLM messages
+- Write operations MUST poll for approval (AD-3.17), never auto-execute
 
 ---
 
 ## Gotchas
 
-- **Synchronous execution** — blocking poll (AD-3.17). Async deferred to Phase 3.x.
-- **Messages array grows per turn** — ~4 chars/token heuristic for budget
-- **Stagnation detection** — kills loop if repeated identical tool calls detected
+- **Synchronous execution** — blocking poll on writes (AD-3.17), 45s timeout, 5s interval
+- **Messages array grows per turn** — ~4 chars/token heuristic for context budget
+- **Stagnation detection** — kills loop on 3x identical / 3x errors / 2x empty
 - **`llm_endpoint` per-request** — M² passes dynamic endpoint from Registry; overrides startup default
+- **Bootstrap budget** — 12000 chars combined (system_prompt + pre_task_context), AD-3.10
 
 ---
 
@@ -112,14 +139,15 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 Gepetto/EC/workerbee/
 ├── http_adapter.py           # FastAPI (port 8300)
 ├── worker_loop.py            # Core agentic loop
-├── preflight.py              # Task validation, budget check
-├── tool_schema.py            # OpenAI tool definitions
+├── preflight.py              # S1/vLLM health, profile match, budget checks
+├── tool_schema.py            # Canonical defs + OpenAI formatter
 ├── stagnation.py             # Stuck loop detection
-├── result_envelope.py        # WorkerResult assembly
+├── result_envelope.py        # WorkerResult, envelopes, error taxonomy
 ├── execution_profiles.py     # Per-model config loader
 ├── profiles/
 │   └── execution_profiles.yaml
-└── tests/                    # 195 tests
+└── tests/
+    └── integration/
 ```
 
 ---

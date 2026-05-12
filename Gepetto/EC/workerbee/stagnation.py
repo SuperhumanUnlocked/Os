@@ -9,13 +9,13 @@
 # Layer: "Execution"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Stagnation detection for the S5 worker loop. Three checks:
 #   identical tool calls (3x), consecutive errors (3x), empty turns (2x).
 #   Thresholds are configurable via governance limits. S5 executes
-#   detection, MK owns thresholds (WP 3.1 §3.3).
+#   detection, MK owns thresholds.
 # DocID: "wb-stagnation-001"
 # Visibility: "Visible"
 # Calls: []
@@ -23,7 +23,7 @@
 # ---
 
 """
-Stagnation Detection (WP 3.1 §3.3)
+Stagnation Detection
 
 Three independent checks, evaluated after each turn:
   1. Identical tool call — same name + same args N times in a row

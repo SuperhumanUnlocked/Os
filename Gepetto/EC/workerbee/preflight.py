@@ -9,8 +9,8 @@
 # Layer: "Execution"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Preflight verification before worker loop starts. Checks: S1 health,
 #   vLLM health + model loaded, execution profile exists, context budget
@@ -24,7 +24,7 @@
 # ---
 
 """
-Preflight Verification (WP 3.1 §3.4, AD-3.4)
+Preflight Verification (AD-3.4)
 
 Every check must pass before the worker loop starts.
 If any check fails → preflight_failed, task never executes.
@@ -96,7 +96,7 @@ def check_s1_health(s1_base_url: str) -> tuple[PreflightCheck, str | None]:
     """Check S1 Access Service is reachable and healthy.
 
     Returns (check_result, workspace_root). workspace_root is extracted
-    from S1 /health response for bootstrap injection (WP 3.3bx1 AP-3).
+    from S1 /health response for bootstrap injection.
     """
     url = f"{s1_base_url}/health"
     try:
@@ -196,7 +196,7 @@ def _extract_max_model_len(vllm_flags: list[str]) -> int | None:
 
 
 # ============================================================================
-# Bootstrap Budget Check (AD-3.10, WP 3.2)
+# Bootstrap Budget Check (AD-3.10)
 # ============================================================================
 
 # Max combined chars for system_prompt + pre_task_context (~3000 tokens at 4c/tok)
@@ -256,7 +256,7 @@ def run_preflight(
     exec_profile: ExecutionProfile | None = None
     workspace_root: str | None = None
 
-    # 1. S1 health (also extracts workspace_root, WP 3.3bx1 AP-3)
+    # 1. S1 health (also extracts workspace_root)
     s1_check, workspace_root = check_s1_health(s1_base_url)
     checks.append(s1_check)
 

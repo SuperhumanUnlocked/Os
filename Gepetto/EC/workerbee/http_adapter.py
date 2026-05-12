@@ -9,14 +9,14 @@
 # Layer: "Presentation"
 # C4_Level: "Container"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   S5 Worker Bee HTTP service. Port 8300. Two endpoints:
 #   POST /run (execute worker task), GET /health. Internal service,
 #   NOT exposed through Caddy — M2 is sole entry point (AD-3.2).
 #   Receives governance bundle inline from M2 (AD-3.6).
-#   AP-5: Accepts optional llm_endpoint from M2 (dynamic LLM endpoint).
+#   Accepts optional llm_endpoint from M2 (dynamic LLM endpoint).
 # DocID: "wb-httpadapter-001"
 # Visibility: "Visible"
 # Calls:
@@ -45,7 +45,7 @@ Design:
   - Execution profiles loaded at startup via app.state
   - Synchronous worker execution (Phase 3). Async deferred to Phase 3.x.
   - S1 and vLLM base URLs configurable via config/runtime.json
-  - AP-5: llm_endpoint from M2 overrides vllm_base_url per-request
+  - llm_endpoint from M2 overrides vllm_base_url per-request
 """
 
 from __future__ import annotations
@@ -161,7 +161,7 @@ class RunRequest(BaseModel):
     bootstrap: BootstrapModel = Field(default_factory=BootstrapModel)
     llm_endpoint: str | None = Field(
         default=None,
-        description="AP-5: Dynamic LLM endpoint from Registry via M2. "
+        description="Dynamic LLM endpoint from Registry via M2. "
                     "Overrides startup default. Format: http://host:port/v1",
     )
 
@@ -269,10 +269,10 @@ async def run_task(req: RunRequest):
     Execute a worker task. Synchronous in Phase 3.
 
     Receives full governance bundle inline (AD-3.6).
-    AP-5: Optional llm_endpoint overrides startup vLLM URL.
+    Optional llm_endpoint overrides startup vLLM URL.
     Returns WorkerResult as JSON.
     """
-    # AP-5: Per-request vLLM URL override
+    # Per-request vLLM URL override
     effective_vllm_url = req.llm_endpoint or app.state.vllm_base_url
     if req.llm_endpoint:
         logger.info(

@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "AP-5 S5 RunRequest LLM Endpoint Tests"
+# Title: "S5 RunRequest LLM Endpoint Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.WorkerBee.Tests.RunRequestEndpoint"
@@ -8,11 +8,11 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Tests for AP-5: S5 RunRequest accepts optional llm_endpoint field.
-#   Separated from M2 tests to respect AD-3.8 import boundary.
+#   Tests for S5 RunRequest llm_endpoint field. Separated from M2 tests
+#   to respect AD-3.8 import boundary (M2 must not import EC.workerbee).
 # DocID: "s5-test-runreq-endpoint-001"
 # Visibility: "Visible"
 # Calls:
@@ -22,7 +22,7 @@
 # ---
 
 """
-Tests for AP-5: S5 RunRequest llm_endpoint field.
+Tests for S5 RunRequest llm_endpoint field.
 
 Lives in EC/workerbee/tests/ because AD-3.8 forbids M2 from importing
 EC.workerbee — even in test code.

@@ -8,8 +8,8 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Unit tests for preflight verification: S1 health, vLLM health,
 #   execution profile match, context budget (AD-3.4). Network checks
@@ -23,12 +23,12 @@
 # ---
 
 """
-Tests for WP 3.1 §3.4 — Preflight Verification
+Tests for Preflight Verification
 
-Testing checklist coverage:
-  #12  Missing execution profile → preflight error (profile_not_found)
-  #13  Context budget mismatch → preflight_failed (AD-3.4)
-  + S1 health, vLLM health, offline preflight, extraction helpers
+Coverage:
+  - Missing execution profile → preflight error (profile_not_found)
+  - Context budget mismatch → preflight_failed (AD-3.4)
+  - S1 health, vLLM health, offline preflight, extraction helpers
 """
 
 from unittest.mock import patch, MagicMock
@@ -312,7 +312,7 @@ class TestOfflinePreflight:
 
 
 # ============================================================================
-# WP 3.2.3: Bootstrap Budget Check (AD-3.10)
+# Bootstrap Budget Check (AD-3.10)
 # ============================================================================
 
 

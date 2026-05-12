@@ -9,8 +9,8 @@
 # Layer: "Execution"
 # C4_Level: "Container"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   S5 Worker Bee — agentic execution loop for local LLMs.
 #   Receives tasks via HTTP POST /run, executes multi-turn

@@ -9,8 +9,8 @@
 # Layer: "Execution"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Data contracts for S5 Worker Bee: ToolResultEnvelope (with AD-3.3
 #   pipeline fields), WorkerResult, WorkerTaskRequest, GovernanceBundle,
@@ -22,7 +22,7 @@
 # ---
 
 """
-Result Envelope and Error Types (WP 3.1 §3.2, §3.7, §3.8)
+Result Envelope and Error Types
 
 Data contracts:
   - ToolResultEnvelope: uniform tool result with pipeline metadata (AD-3.3)
@@ -48,7 +48,7 @@ from typing import Any
 
 
 # ============================================================================
-# Termination Reasons (WP 3.1 §3.7)
+# Termination Reasons
 # ============================================================================
 
 
@@ -66,7 +66,7 @@ class Termination(str, Enum):
 
 
 # ============================================================================
-# Error Types (WP 3.1 §3.8)
+# Error Types
 # ============================================================================
 
 
@@ -107,7 +107,7 @@ class ProcessingStage(str, Enum):
 
 
 # ============================================================================
-# Tool Result Envelope (WP 3.1 §3.2)
+# Tool Result Envelope
 # ============================================================================
 
 
@@ -233,14 +233,14 @@ class GovernanceBundle:
 
 
 # ============================================================================
-# Bootstrap Slots (WP 3.1 §3.6 — injection points for WP 3.2)
+# Bootstrap Slots
 # ============================================================================
 
 
 @dataclass(frozen=True)
 class BootstrapSlots:
     """
-    Three bootstrap slots for WP 3.2 content.
+    Three bootstrap slots for injected content.
     All are dummy/None in Phase 1.
     """
     system_prompt: str = "You are a Gepetto Worker Bee."
@@ -274,7 +274,7 @@ class WorkerTaskRequest:
 
 
 # ============================================================================
-# Worker Result (WP 3.1 §3.7)
+# Worker Result
 # ============================================================================
 
 

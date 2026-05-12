@@ -8,8 +8,8 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Unit tests for tool schema contract: OpenAI format validity,
 #   subset filtering, governance field exclusion, HTTP endpoint lookup.
@@ -22,12 +22,12 @@
 # ---
 
 """
-Tests for WP 3.1 §3.2 — Tool Schema Contract
+Tests for Tool Schema Contract
 
-Testing checklist coverage:
-  #1  format_openai_tools → valid JSON Schema
-  #2  Subset filtering excludes denied tools
-  #3  Governance fields not in LLM output
+Coverage:
+  - format_openai_tools → valid JSON Schema
+  - Subset filtering excludes denied tools
+  - Governance fields not in LLM output
 """
 
 import json
@@ -206,12 +206,12 @@ class TestHTTPEndpointLookup:
 
 
 # ============================================================================
-# WP 3.2.2: Enhanced Tool Descriptions
+# Enhanced Tool Descriptions
 # ============================================================================
 
 
 class TestEnhancedDescriptions:
-    """Verify WP 3.2 enriched tool descriptions."""
+    """Verify enriched tool descriptions."""
 
     def test_all_11_tools_have_descriptions(self):
         """All 11 canonical tools have non-empty descriptions."""
@@ -266,7 +266,7 @@ class TestAllToolNames:
 
 
 # ============================================================================
-# WRITE_TOOL_NAMES (WP 3.3b)
+# WRITE_TOOL_NAMES
 # ============================================================================
 
 
@@ -296,7 +296,7 @@ class TestWriteToolNames:
 
 
 # ============================================================================
-# New tools: access_edit, access_delete (WP 3.3b AP-1)
+# Tools: access_edit, access_delete
 # ============================================================================
 
 

@@ -8,11 +8,12 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
-#   Integration tests for M2 -> S5/S2 routing flow.
-#   Charter section 8 runtime-first request contract: req.runtime is mandatory.
+#   Integration tests for M2 -> S5/S2 routing flow. Verifies that
+#   req.runtime is mandatory and that ollama runtimes pass through S2
+#   without ever being routed to a worker.
 # DocID: "wb-test-integ-e2e-001"
 # Visibility: "Visible"
 # Calls:
@@ -225,7 +226,7 @@ class TestM2ToS5Flow:
 
 
 class TestM2ToS2Flow:
-    """M2 /execute -> S2 ollama pass-through (Charter section 8: never a worker target)."""
+    """M2 /execute -> S2 ollama pass-through (ollama runtimes are never a worker target)."""
 
     def test_execute_chat_forwards_to_s2_ollama(self, m2_client):
         """Ollama runtime -> forward_to_s2_ollama, no DB lookup, no governance."""

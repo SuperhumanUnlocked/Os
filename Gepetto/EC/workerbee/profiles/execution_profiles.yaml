@@ -8,11 +8,11 @@
 # Layer: "Execution"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   S5-owned execution profiles. Technical details of HOW to talk to
-#   each LLM: parser, flags, quirks. Keyed by canonical model_id (WP 3.4x).
+#   each LLM: parser, flags, quirks. Keyed by canonical model_id.
 #   No MK approval needed for execution tuning.
 # DocID: "wb-profiles-001"
 # Visibility: "Visible"
@@ -21,13 +21,13 @@
 # ---
 
 # ============================================================================
-# Execution Profiles (S5-owned, WP 3.4x)
+# Execution Profiles (S5-owned)
 #
 # These define HOW to talk to each model (parser, flags, quirks).
 # The WHAT (permissions, limits, capabilities) comes from MK governance
 # overlay served by M2 in the governance_bundle.
 #
-# WP 3.4x: Keyed by canonical model_id.
+# Keyed by canonical model_id.
 # M2 sends model_id in /run payload.
 # Missing match → profile_not_found at preflight.
 # _derive_model_id() fallback in preflight.py still works as safety net.

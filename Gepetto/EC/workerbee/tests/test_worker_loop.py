@@ -8,8 +8,8 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Unit tests for the worker loop: termination conditions, abort rules,
 #   think block extraction, context estimation, tool execution with mocked
@@ -23,11 +23,11 @@
 # ---
 
 """
-Tests for WP 3.1 §3.3 — Worker Loop
+Tests for Worker Loop
 
-Testing checklist coverage:
-  #15  Safety abort → final_answer=null
-  + all termination conditions, think block extraction, context estimation,
+Coverage:
+  - Safety abort → final_answer=null
+  - All termination conditions, think block extraction, context estimation,
     tool execution, stagnation integration, preflight integration
 """
 
@@ -469,12 +469,12 @@ class TestSafetyAbortContract:
 
 
 # ============================================================================
-# AP-5: Blocking Poll for Write Approval (HTTP 202)
+# Blocking Poll for Write Approval (HTTP 202)
 # ============================================================================
 
 
 def _bundle_with_writes(max_turns: int = 15) -> GovernanceBundle:
-    """Bundle with write tools allowed (AP-5 tests)."""
+    """Bundle with write tools allowed."""
     return GovernanceBundle(
         profile=ProfileInfo(
             model_display_name="Qwen3-8B-FP4",
@@ -555,7 +555,7 @@ def _poll_404_response() -> MagicMock:
 
 
 class TestWritePollConstants:
-    """AP-5: Verify polling constants."""
+    """Verify polling constants."""
 
     def test_poll_interval(self):
         assert WRITE_POLL_INTERVAL == 5
@@ -569,7 +569,7 @@ class TestWritePollConstants:
 
 
 class TestBlockingPollForWrite:
-    """AP-5: S5 blocking poll for HTTP 202 pending writes."""
+    """S5 blocking poll for HTTP 202 pending writes."""
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")

@@ -8,8 +8,8 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Unit tests for stagnation detection: identical calls, consecutive
 #   errors, empty turns, normal sequences, configurable thresholds.
@@ -22,13 +22,13 @@
 # ---
 
 """
-Tests for WP 3.1 §3.3 — Stagnation Detection
+Tests for Stagnation Detection
 
-Testing checklist coverage:
-  #6   3x identical call → stagnation
-  #7   3x consecutive errors → stagnation
-  #8   Normal sequence → no stagnation
-  + empty turns, mixed sequences, configurable thresholds, reset
+Coverage:
+  - 3x identical call → stagnation
+  - 3x consecutive errors → stagnation
+  - Normal sequence → no stagnation
+  - Empty turns, mixed sequences, configurable thresholds, reset
 """
 
 import pytest

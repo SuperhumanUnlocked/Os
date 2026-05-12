@@ -8,8 +8,8 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Unit tests for execution profiles: YAML loading, validation,
 #   missing profile handling, default path resolution, frozen dataclass.
@@ -22,12 +22,12 @@
 # ---
 
 """
-Tests for WP 3.1 §3.4 — Execution Profiles
+Tests for Execution Profiles
 
-Testing checklist coverage:
-  #11  Execution Profile loads from YAML — all fields populated
-  #12  Missing execution profile → preflight error (profile_not_found)
-  + validation errors, frozen immutability, default YAML path
+Coverage:
+  - Execution Profile loads from YAML — all fields populated
+  - Missing execution profile → preflight error (profile_not_found)
+  - Validation errors, frozen immutability, default YAML path
 """
 
 from pathlib import Path

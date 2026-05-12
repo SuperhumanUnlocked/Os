@@ -8,8 +8,8 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Unit tests for S5 HTTP adapter: health endpoint, /run contract,
 #   error responses, Pydantic validation. Uses FastAPI TestClient
@@ -25,11 +25,11 @@
 # ---
 
 """
-Tests for WP 3.3 Step 8 — S5 HTTP Adapter
+Tests for S5 HTTP Adapter
 
-Testing checklist coverage:
-  #16  S5 /run returns valid WorkerResult JSON
-  #17  S5 /health returns healthy
+Coverage:
+  - S5 /run returns valid WorkerResult JSON
+  - S5 /health returns healthy
 """
 
 import json

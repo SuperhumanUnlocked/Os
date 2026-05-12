@@ -9,8 +9,8 @@
 # Layer: "Execution"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Core multi-turn agentic loop. Receives task + governance bundle,
 #   runs preflight, calls LLM in a loop, executes tools via S1 HTTP,
@@ -31,7 +31,7 @@
 # ---
 
 """
-Worker Loop (WP 3.1 §3.3)
+Worker Loop
 
 Core multi-turn agentic cycle:
   RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE
@@ -81,7 +81,7 @@ logger = logging.getLogger(__name__)
 # Timeouts
 LLM_REQUEST_TIMEOUT = 600  # seconds — large models (32B+) with high max_tokens need time
 TOOL_REQUEST_TIMEOUT = 15  # seconds — S1 calls are fast
-ACCESS_CLIENT_ID = "internal_2"  # BL-046 Slice 1 C-4a: was "spark_llm"
+ACCESS_CLIENT_ID = "internal_2"
 
 # Write approval polling (AD-3.17)
 WRITE_POLL_INTERVAL = 5   # seconds between polls
@@ -475,7 +475,7 @@ def run_worker_task(
         {"role": "system", "content": request.bootstrap.system_prompt},
     ]
 
-    # --- Workspace Context (WP 3.3bx1 AP-3) ---
+    # --- Workspace Context ---
     workspace_root = preflight_result.workspace_root
     workspace_info = ""
     if workspace_root:
@@ -486,7 +486,7 @@ def run_worker_task(
         )
         logger.info("Workspace root injected: %s", workspace_root)
 
-    # Pre-task context (WP 3.2 slot) + workspace info (WP 3.3bx1)
+    # Pre-task context + workspace info
     task_content = request.task
     prefix = workspace_info + (request.bootstrap.pre_task_context or "")
     if prefix:

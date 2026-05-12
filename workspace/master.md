@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.76.5
+**Version:** v1.76.6
 **Date:** 2026-05-11
 **Maintainer:** Mirko Kubin
 
@@ -256,7 +256,7 @@ Component details live in each module's Fact Sheet. Active components:
 | S2 Router vNext (EC/router) | v1.2.0 | Stable | `workspace/FACT_SHEET_S2_Router.md` |
 | S3 UI (EC/ui) | v0.12.0 | Active | `workspace/FACT_SHEET_S3_UI.md` |
 | M² Governance | v1.0.0 | Production-Ready | `workspace/FACT_SHEET_M2.md` |
-| S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready | `workspace/FACT_SHEET_S5_WorkerBee.md` |
+| S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready | `Gepetto/EC/workerbee/FACT_SHEET.md` |
 | Spark Agent | v0.5.0 | Active | `workspace/FACT_SHEET_SparkAgent.md` |
 | Config Layer | v1.0.0 | Stable | `Gepetto/config/FACT_SHEET.md` |
 | Persistence Framework | v1.0.0 | Stable | `Gepetto/persistence/FACT_SHEET.md` |

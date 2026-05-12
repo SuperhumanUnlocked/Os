@@ -8,8 +8,8 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Unit tests for result envelope and error types: envelope structure,
 #   pipeline fields (AD-3.3), frozen immutability, WorkerResult contract,
@@ -23,14 +23,14 @@
 # ---
 
 """
-Tests for WP 3.1 §3.2, §3.7, §3.8 — Result Envelope and Error Types
+Tests for Result Envelope and Error Types
 
-Testing checklist coverage:
-  #4   Error envelope uniform structure
-  #5   Success envelope with truncation + pipeline fields
-  #9   WorkerResult frozen
-  #14  Reserved pipeline fields present but null in Phase 1
-  #15  Safety abort → final_answer=null
+Coverage:
+  - Error envelope uniform structure
+  - Success envelope with truncation + pipeline fields
+  - WorkerResult frozen
+  - Reserved pipeline fields present but null in Phase 1
+  - Safety abort → final_answer=null
 """
 
 import time
@@ -356,7 +356,7 @@ class TestSafetyAbort:
 
 
 class TestTerminationEnum:
-    """All termination reasons from WP 3.1 §3.7 are present."""
+    """All termination reasons are present."""
 
     def test_all_terminations_exist(self):
         expected = {

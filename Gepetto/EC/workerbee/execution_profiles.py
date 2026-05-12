@@ -9,8 +9,8 @@
 # Layer: "Execution"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Loads S5-owned execution profiles from YAML. Each profile defines
 #   HOW to talk to a specific LLM (parser, flags, quirks). Linked to
@@ -24,7 +24,7 @@
 # ---
 
 """
-Execution Profiles Loader (WP 3.1 §3.4)
+Execution Profiles Loader
 
 S5 owns execution profiles — the technical details of how to talk to
 each LLM model (parser, vLLM flags, quirks). These are separate from

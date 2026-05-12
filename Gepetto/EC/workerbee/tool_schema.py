@@ -9,8 +9,8 @@
 # Layer: "Execution"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Two-layer tool schema: Layer 1 = canonical semantics (what the tool IS),
 #   Layer 2 = OpenAI formatter (JSON Schema Draft-07 for vLLM/Ollama).
@@ -24,7 +24,7 @@
 # ---
 
 """
-Tool Schema Contract (WP 3.1 §3.2)
+Tool Schema Contract
 
 Two-layer architecture:
   Layer 1: Canonical tool definitions — what each tool does, its parameters,
