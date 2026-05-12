@@ -388,7 +388,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Active WP:** **BL-053** Documentation Refresh Sweep (Phase A1, M). Phase I läuft — 8 von 11 Modul-APs abgeschlossen (zuletzt AP-I-8 UI, 2026-05-12). Nächster AP: AP-I-9 `Gepetto/EC/file_service/` (L). Phase-III-Sammler `workspace/BL-053_PhaseIII_Collector.md` mit 9 Einträgen + 3 Watch-Items. Handoff-Artifact in der laufenden Session.
+**Active WP:** **BL-053** Documentation Refresh Sweep (Phase A1, M). Phase I läuft — 8 von 11 Modul-APs abgeschlossen, AP-I-9 `Gepetto/EC/file_service/` (L) in Ausführung: AP-I-9a (Production + DTOs + FactSheet) committed 2026-05-12, AP-I-9b (Tests-Bereinigung, 21 Files) steht aus. Phase-III-Sammler `workspace/BL-053_PhaseIII_Collector.md` mit 15 Einträgen + Watch-Items. Handoff-Artifact in der laufenden Session.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
