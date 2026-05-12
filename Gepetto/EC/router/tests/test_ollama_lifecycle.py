@@ -8,22 +8,22 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Tests for AP-12a: Ollama lifecycle endpoints (start/stop/status).
+#   Tests for Ollama lifecycle endpoints (start/stop/status).
 #   Verifies thin Agent2 proxies, error handling, and 503 on unreachable.
 # DocID: "test-ollama-lifecycle-001"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.Services.Router.API.Ollama"
+#   - "Gepetto.EC.Router.API.Ollama"
 # DependsOn:
 #   - "pip:pytest@8.0.0"
 #   - "pip:httpx@0.25.0"
 # ---
 
 """
-AP-12a: Ollama Lifecycle Endpoint Tests.
+Ollama Lifecycle Endpoint Tests.
 
 Tests the S2 thin proxy endpoints that delegate to Agent2:
   - POST /api/ollama/start  -> Agent2 /runtime/ollama/start

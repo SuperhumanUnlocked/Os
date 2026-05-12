@@ -5,13 +5,13 @@ Title: "Ollama Backend Adapter"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.Adapters.Ollama"
-FilePath: "Gepetto/services/router/adapters/ollama.py"
+Component: "Gepetto.EC.Router.Adapters.Ollama"
+FilePath: "Gepetto/EC/router/adapters/ollama.py"
 Layer: "Adapters"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Stable"
+Status: "Active"
 Summary: >
   Ollama backend adapter for chat generation. Converts OpenAI-style messages
   to Ollama prompts, handles HTTP communication with /api/generate, and
@@ -20,10 +20,10 @@ DocID: "a1b2c3d4e5f67890abcdef1234567890"
 Visibility: "Visible"
 Calls:
   - "httpx.AsyncClient"
-  - "Gepetto.Services.Router.Core.Health.HealthProber.force_unhealthy"
+  - "Gepetto.EC.Router.Core.Health.HealthProber.force_unhealthy"
 DependsOn:
   - "pip:httpx@0.27.0"
-  - "Gepetto.Services.Router.Core.Health"
+  - "Gepetto.EC.Router.Core.Health"
 ---
 """
 

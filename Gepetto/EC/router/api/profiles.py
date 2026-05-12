@@ -10,18 +10,17 @@ FilePath: "Gepetto/EC/router/api/profiles.py"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  GET /api/profiles — list of RuntimeProfileDTO for the runtime-launch UI
-  (BL-051 AP-7 7-β, Concept §AP-7 Punkt C). Distinct from the legacy
-  /api/heavy/profiles endpoint, which keeps the HeavyProfileResponse
-  contract for existing consumers.
+  GET /api/profiles — list of RuntimeProfileDTO for the runtime-launch UI.
+  Distinct from the legacy /api/heavy/profiles endpoint, which keeps the
+  HeavyProfileResponse contract for existing consumers.
   Ollama profiles are excluded: Ollama runs as an always-on agent
   service and carries no KV-cache or context UI surface, so it has no
   meaningful RuntimeProfileDTO projection. The endpoint covers profiles
   the runtime-launch panel can actually start/stop.
-DocID: "bl051-ap7-beta-api-profiles-001"
+DocID: "api-profiles-001"
 Visibility: "Visible"
 Calls:
   - "Gepetto.EC.Registry.Store"
@@ -124,12 +123,12 @@ async def get_profiles() -> List[RuntimeProfileDTO]:
 
 
 # =============================================================================
-# PUT /api/profiles/{profile_id}  —  BL-051 AP-7 7-δ (Concept §AP-7 Punkt B)
+# PUT /api/profiles/{profile_id}
 # =============================================================================
 #
 # Patch-style UI-value update for a single runtime profile.
 #
-# Body contract (Concept §AP-7 + decision 2026-05-04):
+# Body contract:
 #   * Field absent in body  →  not changed (no-op for that field).
 #   * Field present, value=null  →  400 "Field '<name>' must not be null".
 #   * Field present, value set    →  validate (range / dtype-allowed / cap),
@@ -137,14 +136,13 @@ async def get_profiles() -> List[RuntimeProfileDTO]:
 #   * Empty body                  →  400 "No updatable fields provided".
 #   * Unknown fields              →  422 (Pydantic extra="forbid").
 #
-# Querschnittsregeln (Concept §2.4):
+# Cross-cutting rules:
 #   * Idempotent: identischer Body → 200, kein DB-Write (Diff-vor-Write).
 #   * Correlation-ID: X-Correlation-Id Header gelesen; bei Fehlen uuid4
 #                     generiert; in Logging und Response-Header propagiert.
 #
-# Step-Alignment ist in 7-δ advisory only — enforced werden ausschließlich
-# Range (min/max), DType-allowed-list und Worker-Cap (Concept §AP-4 §2.3
-# v0.8.4-Patch).
+# Step-Alignment is advisory only — enforced werden ausschließlich
+# Range (min/max), DType-allowed-list und Worker-Cap.
 # =============================================================================
 
 
@@ -191,7 +189,7 @@ def _validate_range(
 ) -> None:
     """Reject values outside [minimum, maximum]. NULL bound → not enforced.
 
-    Step-alignment is intentionally NOT enforced here (advisory in 7-δ).
+    Step-alignment is intentionally NOT enforced here (advisory).
     """
     if minimum is not None and value < minimum:
         raise HTTPException(

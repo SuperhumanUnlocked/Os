@@ -9,16 +9,16 @@
 # Layer: "Application"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Bootstrap-time stale-state cleanup for runtime_instances.
-#   BL-051 AP-7 7-ε, Concept §2.5: probes Spark-Agent for live containers
-#   on profiles claiming LOADING/RUNNING, demotes orphans to OFF via
-#   RuntimeLifecycleStore. Conservative: only confirmed-dead containers
-#   are demoted; probe failures, missing container_name, and exceptions
-#   leave the row untouched. Best-effort — never blocks bootstrap beyond
-#   the configured per-probe timeout budget.
+#   Probes Spark-Agent for live containers on profiles claiming
+#   LOADING/RUNNING, demotes orphans to OFF via RuntimeLifecycleStore.
+#   Conservative: only confirmed-dead containers are demoted; probe
+#   failures, missing container_name, and exceptions leave the row
+#   untouched. Best-effort — never blocks bootstrap beyond the
+#   configured per-probe timeout budget.
 # DocID: "router-bootstrap-001"
 # Visibility: "Visible"
 # Calls:
@@ -31,12 +31,11 @@
 # ---
 
 """
-S2 Bootstrap stale-state cleanup (BL-051 AP-7 7-ε).
+S2 Bootstrap stale-state cleanup.
 
 On every S2 startup, runtime_instances rows may carry stale LOADING/RUNNING
-status from a crashed previous run. Concept §2.5 mandates a probe-based
-cleanup that demotes orphan rows to OFF before the router starts serving
-requests.
+status from a crashed previous run. A probe-based cleanup demotes orphan
+rows to OFF before the router starts serving requests.
 
 Strategy: hybrid probe.
   - For each instance with runtime_status ∈ {LOADING, RUNNING}:
@@ -88,8 +87,7 @@ async def cleanup_stale_runtime_state(
 
     Args:
         registry_store: Source of all runtime_instances rows.
-        lifecycle_store: Single-writer surface for runtime_status mutations
-                         (Concept §2.5; cutover completed in 7-δ).
+        lifecycle_store: Single-writer surface for runtime_status mutations.
         agent_url: Spark-Agent base URL for the liveness probe.
         probe_timeout: Per-probe HTTP timeout in seconds. Default 3s.
 

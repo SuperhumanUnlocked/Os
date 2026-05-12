@@ -5,12 +5,12 @@ Title: "Heavy Slot API Endpoints"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.API.Heavy"
-FilePath: "Gepetto/services/router/api/heavy.py"
+Component: "Gepetto.EC.Router.API.Heavy"
+FilePath: "Gepetto/EC/router/api/heavy.py"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
   FastAPI routes for Heavy Slot runtime control. Provides endpoints for
@@ -18,7 +18,7 @@ Summary: >
 DocID: "api-heavy-2925-001"
 Visibility: "Visible"
 Calls:
-  - "Gepetto.Services.Router.Core.RuntimeManager"
+  - "Gepetto.EC.Router.Core.RuntimeManager"
 DependsOn:
   - "pip:fastapi@0.104.1"
   - "pip:httpx@0.25.0"
@@ -225,10 +225,9 @@ async def get_status():
 
     Returns state, active profile, timing, and health check progress.
 
-    BL-051 AP-7 7-γ: response model switched from legacy
-    ``HeavyStatusResponse`` to the published ``RuntimeStatusUiDTO``
-    mediator. Field set is identical (pinned by mirror test in
-    ``test_dtos_ui.py``); the swap is a pure type change.
+    Response model is the published ``RuntimeStatusUiDTO`` mediator;
+    the field set is identical to the legacy ``HeavyStatusResponse``
+    (pinned by mirror test in ``test_dtos_ui.py``).
     """
     manager = _get_manager()
     status = manager.get_status()
@@ -309,10 +308,10 @@ async def stop_profile():
 # POST /api/heavy/resolve-preview
 # =============================================================================
 
-# BL-05Y AP-3a: no response_model — multi-shape agent pass-through.
-# The shape of /resolve-preview depends on agent state (ok / agent_down /
-# agent_error) with three distinct response variants. A typed contract for
-# this endpoint is deferred to BL-064 (multi-shape response DTOs).
+# No response_model — multi-shape agent pass-through. The shape of
+# /resolve-preview depends on agent state (ok / agent_down / agent_error)
+# with three distinct response variants. A typed contract for this endpoint
+# is deferred to a future multi-shape response DTO work package.
 @router.post("/resolve-preview")
 async def resolve_preview(request: HeavyLoadRequest):
     """

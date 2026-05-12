@@ -4,21 +4,21 @@ Header_Standard: "V1.4"
 Title: "Config Loader Tests"
 DocType: "Test"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.ConfigLoaderTests"
-FilePath: "Gepetto/services/router/tests/test_config_loader.py"
+Component: "Gepetto.EC.Router.ConfigLoaderTests"
+FilePath: "Gepetto/EC/router/tests/test_config_loader.py"
 Layer: "Validation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Stable"
+Status: "Active"
 Summary: >
   Tests for configuration loader. Validates Env > YAML > Default precedence,
   JSON parsing for whitelisted keys, and error handling.
 DocID: "def1234567890a1b2c3d4e5f67890abcd"
 Visibility: "Visible"
 Calls:
-  - "Gepetto.Services.Router.ConfigLoader"
-  - "Gepetto.Services.Router.ConfigSchema"
+  - "Gepetto.EC.Router.ConfigLoader"
+  - "Gepetto.EC.Router.ConfigSchema"
 DependsOn:
   - "pip:pytest@7.4.0"
 ---

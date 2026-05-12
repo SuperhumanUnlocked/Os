@@ -5,12 +5,12 @@ Title: "Ollama API Endpoints"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.API.Ollama"
-FilePath: "Gepetto/services/router/api/ollama.py"
+Component: "Gepetto.EC.Router.API.Ollama"
+FilePath: "Gepetto/EC/router/api/ollama.py"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
   FastAPI routes for Ollama runtime. Provides endpoints for
@@ -151,7 +151,7 @@ async def chat(request: OllamaChatRequest):
                     "messages": request.messages,
                     "options": {
                         "temperature": request.temperature,
-                        "num_predict": request.max_tokens,  # AP-9: max_tokens → num_predict (Triangle Review override)
+                        "num_predict": request.max_tokens,  # max_tokens → num_predict (Ollama API)
                     },
                     "stream": False
                 }
@@ -196,10 +196,10 @@ async def chat(request: OllamaChatRequest):
 
 
 # =============================================================================
-# Ollama Lifecycle — AP-12a
+# Ollama Lifecycle
 # Thin proxies to Agent2 /runtime/ollama/* endpoints.
 # Agent URL from app.state (set in service.py lifespan).
-# S0 is NOT updated here (Ollama stays "registered"). See AP-12b.
+# S0 is NOT updated here (Ollama stays "registered").
 # =============================================================================
 
 
@@ -218,7 +218,7 @@ def _get_agent_url(request: Request) -> str:
 async def start_ollama(request: Request):
     """Start Ollama daemon via Agent2 (systemctl start ollama).
 
-    AP-12a: Thin proxy, no S0 status change.
+    Thin proxy, no S0 status change.
     """
     agent_url = _get_agent_url(request)
     try:
@@ -245,7 +245,7 @@ async def start_ollama(request: Request):
 async def stop_ollama(request: Request):
     """Stop Ollama daemon via Agent2 (systemctl stop ollama).
 
-    AP-12a: Thin proxy, no S0 status change.
+    Thin proxy, no S0 status change.
     """
     agent_url = _get_agent_url(request)
     try:

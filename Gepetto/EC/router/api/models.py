@@ -5,13 +5,13 @@ Title: "Router API Models"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.APIModels"
-FilePath: "Gepetto/services/router/api/models.py"
+Component: "Gepetto.EC.Router.APIModels"
+FilePath: "Gepetto/EC/router/api/models.py"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Stable"
+Status: "Active"
 Summary: >
   Pydantic models for Router API requests/responses. Defines /api/models,
   /api/health, /api/chat schemas with UI compatibility.

@@ -5,13 +5,13 @@ Title: "Backend Adapters Module"
 DocType: "Code"
 CodeType: "Module"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.Adapters"
-FilePath: "Gepetto/services/router/adapters/__init__.py"
+Component: "Gepetto.EC.Router.Adapters"
+FilePath: "Gepetto/EC/router/adapters/__init__.py"
 Layer: "Infrastructure"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Stable"
+Status: "Active"
 Summary: >
   Backend-specific adapters for Ollama, OpenAI, Anthropic. Handle
   protocol translation and backend-specific quirks.

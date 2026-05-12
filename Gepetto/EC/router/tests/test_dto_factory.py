@@ -8,10 +8,10 @@
 # FilePath: "Gepetto/EC/router/tests/test_dto_factory.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Tests for runtime_instance_to_profile_dto (BL-051 AP-7 7-β).
+#   Tests for runtime_instance_to_profile_dto.
 #   Covers full mapping, UI step injection from UI_PARAM_STEPS, NULL
 #   fallbacks for *_ui_value fields, and skip-with-None semantics for
 #   profiles that cannot be safely projected.
@@ -246,7 +246,7 @@ class TestStatusSince:
 
 
 # ---------------------------------------------------------------------------
-# 6. Per-client status mapper (BL-051 AP-7 7-γ)
+# 6. Per-client status mapper
 # ---------------------------------------------------------------------------
 
 def _make_client(
@@ -385,8 +385,8 @@ class TestClientRuntimeStatusMapping:
         assert dto.active_profiles[0].runtime_status_since == ""
 
     def test_multi_active_profiles_supported(self):
-        # Concept v0.8.4 §2.5: backend allows multi-active per device;
-        # single-active is a UI state-machine concern.
+        # Backend allows multi-active per device; single-active is a UI
+        # state-machine concern, not a backend invariant.
         inst_a = _make_instance(
             runtime_profile_id="vllm-a", runtime_status="RUNNING",
         )

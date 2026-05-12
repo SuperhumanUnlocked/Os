@@ -10,16 +10,15 @@ FilePath: "Gepetto/EC/router/api/clients.py"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
   GET /api/clients/{slot_id}/status — per-client read-only runtime view
-  for the runtime-launch UI (BL-051 AP-7 7-γ, Concept §AP-7 Punkt A).
-  Composes ClientRuntimeStatusDTO from RegistryStore (active profiles
-  via list_instances + filter) and MKStore (display_name only — no
-  trust / workspace / governance fields are read here, those live on
-  S1/M²/MK paths).
-DocID: "bl051-ap7-gamma-api-clients-001"
+  for the runtime-launch UI. Composes ClientRuntimeStatusDTO from
+  RegistryStore (active profiles via list_instances + filter) and
+  MKStore (display_name only — no trust / workspace / governance
+  fields are read here, those live on S1/M²/MK paths).
+DocID: "api-clients-001"
 Visibility: "Visible"
 Calls:
   - "Gepetto.EC.Registry.Store"
@@ -73,8 +72,7 @@ def set_mk_store(store: Optional["MKStore"]) -> None:
 
     The MKStore reference is used **read-only** for client metadata
     (``display_name``). Trust / workspace / governance flags are NOT
-    consulted from S2 (BL-051 §2.5; those decisions live on S1/M²/MK
-    paths).
+    consulted from S2 (those decisions live on S1/M²/MK paths).
     """
     global _mk_store
     _mk_store = store

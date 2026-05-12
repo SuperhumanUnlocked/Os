@@ -8,12 +8,12 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Tests for AP-4: S2 reads profiles from Registry DB.
-#   Verifies load_from_registry(), GEPETTO_SPARK_HOST override,
-#   status write-back, and fallback behavior.
+#   Integration tests for S2 Registry: verifies load_from_registry,
+#   GEPETTO_SPARK_HOST override, status write-back via lifecycle store,
+#   live registry reads, and URL-host replacement helper.
 # DocID: "s2-test-registry-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,7 +24,7 @@
 # ---
 
 """
-Tests for AP-4: S2 Registry Integration.
+Tests for S2 Registry Integration.
 
 Key verifications:
   - load_from_registry builds correct RuntimesConfig from Registry DB
@@ -445,8 +445,8 @@ class TestStatusWriteBack:
     def _make_manager(self, store):
         """Create a minimal RuntimeManager with lifecycle store wired up.
 
-        BL-051 AP-7 7-δ: status writes go through RuntimeLifecycleStore;
-        registry_store is no longer the writer surface.
+        Status writes go through RuntimeLifecycleStore; registry_store
+        is not the writer surface.
         """
         from unittest.mock import MagicMock
         from Gepetto.EC.router.core.runtime_manager import RuntimeManager
@@ -510,8 +510,8 @@ class TestStatusWriteBack:
     def test_no_store_is_noop(self, store):
         """Manager without lifecycle_store: writes are silently skipped.
 
-        BL-051 AP-7 7-δ: skipping is keyed on lifecycle_store, not
-        registry_store. Concept §2.5 forbids a fallback path on
+        Skipping is keyed on lifecycle_store, not registry_store. The
+        single-writer contract forbids a fallback path on
         RegistryStore.update_status() — leaving registry_store wired up
         without a lifecycle_store must NOT cause writes.
         """
@@ -534,7 +534,7 @@ class TestStatusWriteBack:
         assert pre == post  # no write happened
 
     def test_lifecycle_store_is_the_writer(self, store):
-        """BL-051 AP-7 7-δ: cutover proof.
+        """Cutover proof.
 
         With registry_store=None and lifecycle_store wired up, status
         writes must still succeed — because the writer path is the
@@ -557,23 +557,23 @@ class TestStatusWriteBack:
         assert inst.runtime_status == "LOADING"
 
     def test_multi_active_heavies_via_manager(self, store):
-        """BL-051 AP-7 7-α + 7-δ: backend allows multi-active per device.
+        """Backend allows multi-active per device.
 
         S2's `_registry_write_status` delegates to
-        RuntimeLifecycleStore.update_runtime_lifecycle (7-δ cutover),
-        which goes through RegistryStore.update_status, which post-7-α
-        writes only the target instance. Two Heavy profiles on the same
-        device can both reach RUNNING via the manager surface without
-        one demoting the other.
+        RuntimeLifecycleStore.update_runtime_lifecycle, which goes
+        through RegistryStore.update_status, which writes only the
+        target instance. Two Heavy profiles on the same device can
+        both reach RUNNING via the manager surface without one
+        demoting the other.
 
-        Single-active enforcement is a UI-state-machine concern
-        (Concept v0.8.4 §2.5), not a backend or S2-manager concern.
+        Single-active enforcement is a UI-state-machine concern,
+        not a backend or S2-manager concern.
         """
         mgr = self._make_manager(store)
         # Load profile A
         mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
         mgr._registry_write_status("vllm-qwen32b-fp4", "RUNNING")
-        # Load profile B — pre-7-α this would have demoted A.
+        # Load profile B — second active is allowed.
         mgr._registry_write_status("trt-qwen32b-fp4", "LOADING")
         mgr._registry_write_status("trt-qwen32b-fp4", "RUNNING")
         # Both stay RUNNING.
@@ -584,11 +584,11 @@ class TestStatusWriteBack:
 
 
 # =====================================================================
-# Live Registry Reads (BL-002)
+# Live Registry Reads
 # =====================================================================
 
 class TestLiveRegistryReads:
-    """BL-002: RuntimeManager reads profiles live from Registry DB."""
+    """RuntimeManager reads profiles live from Registry DB."""
 
     def _make_manager(self, store):
         from Gepetto.EC.router.core.runtime_manager import RuntimeManager

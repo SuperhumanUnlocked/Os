@@ -9,7 +9,7 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Stateless health polling and warmup functions extracted from RuntimeManager.
@@ -28,7 +28,7 @@
 """
 Health polling and warmup — stateless functions for RuntimeManager.
 
-Extracted from runtime_manager.py during RuntimeManager Refactoring WP.
+Extracted from runtime_manager.py.
 """
 
 import asyncio
@@ -55,9 +55,8 @@ async def is_container_running(
     Check via Agent2 HTTP whether a Docker container is still running.
 
     Used by Alive-Guard to detect early container exits during health polling,
-    and by S2 bootstrap stale-cleanup (BL-051 AP-7 7-ε, Concept §2.5).
-    Conservative: returns None on any error (caller keeps polling / leaves
-    state untouched).
+    and by S2 bootstrap stale-cleanup. Conservative: returns None on any error
+    (caller keeps polling / leaves state untouched).
 
     Args:
         agent_url: Agent2 base URL

@@ -5,32 +5,32 @@ Title: "Router FastAPI Service"
 DocType: "Code"
 CodeType: "Service"
 System: "Gepetto"
-Component: "Gepetto.Services.Router"
-FilePath: "Gepetto/services/router/service.py"
+Component: "Gepetto.EC.Router"
+FilePath: "Gepetto/EC/router/service.py"
 Layer: "Presentation"
 C4_Level: "Container"
 Owner: "Mirko Kubin"
-Maturity: "3 - Review"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
   FastAPI application for Router service. Initializes configuration,
   registers routes, configures CORS. Entry point for uvicorn.
-  AP-4/AP-7: Registry-first profile loading (fail-fast, no YAML fallback).
+  Registry-first profile loading (fail-fast, no YAML fallback).
   Status write-back to Registry DB via RuntimeManager.
-  WP 3.4.1: SSH eliminated. RuntimeManager uses Agent2 HTTP (AD-3.18).
+  RuntimeManager uses Agent2 HTTP (AD-3.18).
 DocID: "bcdef1234567890a1b2c3d4e5f67890ab"
 Visibility: "Visible"
 Calls:
-  - "Gepetto.Services.Router.Config"
-  - "Gepetto.Services.Router.API"
-  - "Gepetto.Services.Router.Core.RuntimeManager"
+  - "Gepetto.EC.Router.Config"
+  - "Gepetto.EC.Router.API"
+  - "Gepetto.EC.Router.Core.RuntimeManager"
   - "Gepetto.EC.Registry.Store"
 DependsOn:
   - "pip:fastapi@0.104.1"
   - "pip:uvicorn@0.24.0"
 ---
 
-Run: python -m uvicorn Gepetto.services.router.service:app --host 127.0.0.1 --port 8000
+Run: python -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000
 Dependencies: FastAPI, uvicorn, pydantic, pyyaml, httpx
 Environment: Optional ROUTER_* env vars override router.yaml config
 """
@@ -75,10 +75,10 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 _config = None                              # Legacy router.yaml config
-_runtimes_config: Optional[RuntimesConfig] = None  # Registry-backed runtimes config (AP-7)
+_runtimes_config: Optional[RuntimesConfig] = None  # Registry-backed runtimes config
 _health_prober = None
 _runtime_manager: Optional[RuntimeManager] = None
-_registry_store = None                      # AP-4: RegistryStore (lifecycle managed)
+_registry_store = None                      # RegistryStore (lifecycle managed)
 
 
 def get_config():
@@ -93,7 +93,7 @@ def get_config():
 def get_runtimes_config() -> RuntimesConfig:
     """Get runtimes configuration (singleton pattern).
 
-    AP-7: Must be set by lifespan() from Registry DB.
+    Must be set by lifespan() from Registry DB.
     If not set, it means lifespan didn't run (programming error).
     """
     global _runtimes_config
@@ -133,7 +133,7 @@ async def lifespan(app: FastAPI):
     Application lifespan handler.
 
     Startup:
-    - AP-7: Registry DB mandatory (fail-fast if missing)
+    - Registry DB mandatory (fail-fast if missing)
     - Initialize RuntimeManager with Agent2 URL + RegistryStore (AD-3.18)
     - Inject dependencies into API modules
 
@@ -147,14 +147,14 @@ async def lifespan(app: FastAPI):
     # === STARTUP ===
     logger.info("Router service starting...")
 
-    # AP-4: Registry-first profile loading
+    # Registry-first profile loading
     registry_store = None
     runtimes_config = None
 
     # Registry DB existence is preflight-checked by Start_Gepetto_Workbench.ps1
-    # via `python -m Gepetto.persistence status` (BL-046 Slice 0). Router does
-    # not duplicate the check — if the DB is missing at runtime, RegistryStore()
-    # below will fail with a clear exception.
+    # via `python -m Gepetto.persistence status`. Router does not duplicate the
+    # check — if the DB is missing at runtime, RegistryStore() below will fail
+    # with a clear exception.
     from Gepetto.EC.registry.store import RegistryStore
 
     try:
@@ -178,8 +178,8 @@ async def lifespan(app: FastAPI):
     _runtimes_config = runtimes_config
     _registry_store = registry_store
 
-    # BL-051 AP-7 7-δ: lifecycle single-writer surface for S2.
-    # Concept §2.5: status transitions go through RuntimeLifecycleStore.
+    # Lifecycle single-writer surface for S2.
+    # Status transitions go through RuntimeLifecycleStore.
     # No fallback path on RegistryStore.update_status() in RuntimeManager.
     from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
     lifecycle_store = RuntimeLifecycleStore(registry_store)
@@ -192,7 +192,7 @@ async def lifespan(app: FastAPI):
         lifecycle_store=lifecycle_store,
     )
 
-    # AP-12a: Store agent_url on app.state for Ollama lifecycle endpoints
+    # Store agent_url on app.state for Ollama lifecycle endpoints
     app.state.agent_url = agent_url
 
     # Inject into API modules
@@ -200,9 +200,9 @@ async def lifespan(app: FastAPI):
     set_ollama_config(runtimes_config)
     set_profiles_registry_store(registry_store)
 
-    # BL-051 AP-7 7-γ: clients endpoint reads RegistryStore (active
-    # profiles) + MKStore (display_name only). MKStore is constructed
-    # repo-relative, identical layout to S1's resolution path.
+    # Clients endpoint reads RegistryStore (active profiles) + MKStore
+    # (display_name only). MKStore is constructed repo-relative, identical
+    # layout to S1's resolution path.
     from Gepetto.MK.governance.store import MKStore
     mk_db_path = (
         Path(__file__).resolve().parents[2]
@@ -212,11 +212,10 @@ async def lifespan(app: FastAPI):
     set_clients_registry_store(registry_store)
     set_clients_mk_store(mk_store)
 
-    # BL-051 AP-7 7-ε: bootstrap stale-state cleanup (Concept §2.5).
-    # Demotes runtime_instances rows that claim LOADING/RUNNING but have no
-    # live container on the Spark-Agent. Best-effort — a dead agent yields
-    # all-probe-failed and leaves rows untouched, never blocking startup
-    # beyond the per-probe timeout budget.
+    # Bootstrap stale-state cleanup. Demotes runtime_instances rows that claim
+    # LOADING/RUNNING but have no live container on the Spark-Agent. Best-effort
+    # — a dead agent yields all-probe-failed and leaves rows untouched, never
+    # blocking startup beyond the per-probe timeout budget.
     from .bootstrap import cleanup_stale_runtime_state
     try:
         cleanup_counters = await cleanup_stale_runtime_state(
@@ -293,8 +292,8 @@ def create_app() -> FastAPI:
     app.include_router(router)          # Legacy /api/* routes
     app.include_router(heavy_router)    # /api/heavy/* routes
     app.include_router(ollama_router)   # /api/ollama/* routes
-    app.include_router(profiles_router) # /api/profiles (BL-051 AP-7 7-β)
-    app.include_router(clients_router)  # /api/clients/{slot_id}/status (BL-051 AP-7 7-γ)
+    app.include_router(profiles_router) # /api/profiles
+    app.include_router(clients_router)  # /api/clients/{slot_id}/status
 
     @app.get("/")
     async def root():

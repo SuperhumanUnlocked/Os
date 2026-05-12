@@ -5,17 +5,17 @@ Title: "Runtimes Configuration Schema"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.Config.RuntimesSchema"
-FilePath: "Gepetto/services/router/config/runtimes_schema.py"
+Component: "Gepetto.EC.Router.Config.RuntimesSchema"
+FilePath: "Gepetto/EC/router/config/runtimes_schema.py"
 Layer: "Infrastructure"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
   Pydantic models for runtimes configuration. Defines Spark Agent config,
   Ollama runtime, Heavy Slot profiles, and state machine types.
-  WP 3.4.1: SSH eliminated. SparkConfig reduced to host + agent_port.
+  Spark transport: Agent2 HTTP (no SSH).
 DocID: "runtimes-schema-2925-001"
 Visibility: "Visible"
 Calls: []
@@ -23,7 +23,7 @@ DependsOn:
   - "pip:pydantic@2.5.0"
 ---
 
-Purpose: Schema definitions for Phase 2.9.2.1 Multi-Runtime Support
+Purpose: Schema definitions for Multi-Runtime Support
 """
 
 from enum import Enum
@@ -37,7 +37,7 @@ from typing import Literal, Optional
 
 class HeavyState(str, Enum):
     """
-    Heavy Slot states for 2.9.2.1.
+    Heavy Slot states.
     
     State Machine:
     STOPPED → STARTING → CHECKING → WARMING → READY
@@ -56,7 +56,7 @@ class HeavyState(str, Enum):
 
 
 # ============================================================================
-# Spark Configuration (AD-3.18: Agent-based, SSH eliminated in WP 3.4.1)
+# Spark Configuration (AD-3.18: Agent-based)
 # ============================================================================
 
 class SparkConfig(BaseModel):
@@ -152,7 +152,7 @@ class RuntimesConfig(BaseModel):
     """
     Root configuration model for runtimes.yaml.
     
-    This is the primary config for Phase 2.9.2.1 Multi-Runtime Support.
+    This is the primary config for Multi-Runtime Support.
     """
     version: int = Field(default=1, description="Config schema version")
     spark: SparkConfig = Field(..., description="Spark host configuration")
@@ -162,12 +162,11 @@ class RuntimesConfig(BaseModel):
 # ============================================================================
 # API Models (for Heavy endpoints)
 # ============================================================================
-# Response wrappers for /api/heavy/profiles, /load, /stop, /status were
-# relocated to `Gepetto/EC/router/dtos/ui/runtime.py` in BL-05Y AP-3a
-# (HeavyStatusResponse was retired — /status uses RuntimeStatusUiDTO
-# since BL-051 AP-7 7-γ). HeavyLoadRequest, HeavyChatRequest, and
-# HeavyChatResponse stay here (requests are out of UI-DTO scope;
-# HeavyChatResponse is deferred to BL-064).
+# Response wrappers for /api/heavy/profiles, /load, /stop, /status are
+# defined in `Gepetto/EC/router/dtos/ui/runtime.py`. HeavyStatusResponse
+# was retired; /status uses RuntimeStatusUiDTO. HeavyLoadRequest,
+# HeavyChatRequest, and HeavyChatResponse stay here (requests are out of
+# UI-DTO scope; HeavyChatResponse typing is a future work item).
 
 class HeavyLoadRequest(BaseModel):
     """Request model for POST /api/heavy/load."""

@@ -9,10 +9,10 @@ Component: "Gepetto.EC.Router.Tests.TestApiClients"
 FilePath: "Gepetto/EC/router/tests/test_api_clients.py"
 Layer: "Test"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  Tests for GET /api/clients/{slot_id}/status (BL-051 AP-7 7-γ).
+  Tests for GET /api/clients/{slot_id}/status.
   Covers DTO shape, filter+sort behaviour, OFF exclusion, MK lookup
   for display_name, unknown-slot fallback (None display_name), and
   module-level DI isolation for both stores.

@@ -1,19 +1,18 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "S2 UI DTO Contract Tests (BL-051 AP-4)"
+# Title: "S2 UI DTO Contract Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.Router.Tests.DtosUi"
 # FilePath: "Gepetto/EC/router/tests/test_dtos_ui.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Contract tests for S2 UI DTOs introduced in BL-051 AP-4. Covers
-#   field presence, type stability, sub-DTO composition, the
-#   uppercase per-profile RuntimeStatusLiteral, and the
-#   json_schema_extra examples that the UI consumes as the
+#   Contract tests for S2 UI DTOs. Covers field presence, type stability,
+#   sub-DTO composition, the uppercase per-profile RuntimeStatusLiteral,
+#   and the json_schema_extra examples that the UI consumes as the
 #   authoritative shape contract.
 # Version: "1.0.0"
 # DocID: "test-bl051-ap4-dtos-ui-001"
@@ -23,7 +22,7 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""Contract tests for S2 UI DTOs (BL-051 AP-4).
+"""Contract tests for S2 UI DTOs.
 
 These tests pin the public shape of each DTO. They check field presence,
 type stability, sub-DTO composition, and the example payloads that ride
@@ -109,7 +108,7 @@ class TestActiveProfileDTO:
 # ============================================
 
 class TestRuntimeProfileDTO:
-    """Per-profile UI projection (Concept §AP-4 + §2.3 Option D)."""
+    """Per-profile UI projection."""
 
     EXPECTED_INPUT_FIELDS = {
         "profile_id",
@@ -227,7 +226,7 @@ class TestRuntimeProfileDTO:
 # ============================================
 
 class TestClientRuntimeStatusDTO:
-    """Per-client read-only view (Concept §AP-4, §2.5 ChatGPT-Pass-3)."""
+    """Per-client read-only view."""
 
     EXPECTED_INPUT_FIELDS = {
         "client_id",
@@ -239,7 +238,7 @@ class TestClientRuntimeStatusDTO:
         assert set(ClientRuntimeStatusDTO.model_fields.keys()) == self.EXPECTED_INPUT_FIELDS
 
     def test_no_governance_fields_on_dto(self):
-        """ChatGPT-Pass-3: no `worker_authorized`, `can_start_runtime`, etc."""
+        """DTO carries no governance fields."""
         forbidden = {
             "worker_authorized",
             "can_start_runtime",
@@ -278,7 +277,7 @@ class TestClientRuntimeStatusDTO:
         assert dto.active_profiles[0].profile_id == "p1"
 
     def test_supports_multiple_active_profiles(self):
-        """Backend has no single-active enforcement (Concept §2.5)."""
+        """Backend has no single-active enforcement."""
         dto = ClientRuntimeStatusDTO(
             client_id="internal_2",
             display_name="Spark",
@@ -316,7 +315,7 @@ class TestClientRuntimeStatusDTO:
 # ============================================
 
 class TestRuntimeStatusUiDTO:
-    """Response model for /router/api/heavy/status (BL-051 AP-7 7-γ)."""
+    """Response model for /router/api/heavy/status."""
 
     EXPECTED_INPUT_FIELDS = {
         "state",

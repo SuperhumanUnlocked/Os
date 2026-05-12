@@ -8,30 +8,29 @@
 # FilePath: "Gepetto/EC/router/dtos/ui/factory.py"
 # Layer: "Domain"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Factory mapping a Registry RuntimeInstance to a RuntimeProfileDTO
-#   (BL-051 AP-7 7-β). The DTO module itself stays purely structural
-#   (Pydantic-only, no domain imports); the Instance→DTO mapping lives
-#   here so the import graph is one-way: factory → DTO + RuntimeInstance.
+#   Factory mapping a Registry RuntimeInstance to a RuntimeProfileDTO.
+#   The DTO module itself stays purely structural (Pydantic-only, no
+#   domain imports); the Instance→DTO mapping lives here so the import
+#   graph is one-way: factory → DTO + RuntimeInstance.
 #   UI step values are pulled from UI_PARAM_STEPS, not the DB.
 #   NULL fallbacks for *_ui_value fields are handled here so /api/profiles
-#   stays robust during the AP-2-introduced rollout where pre-fill is
-#   still pending.
+#   stays robust when pre-fill is still pending.
 # Version: "0.1.0"
-# DocID: "bl051-ap7-beta-dto-factory-001"
+# DocID: "dto-factory-001"
 # Visibility: "Visible"
 # DependsOn: []
 # ---
 
-"""Factory mapping ``RuntimeInstance`` rows to UI DTOs (BL-051 AP-7 7-β).
+"""Factory mapping ``RuntimeInstance`` rows to UI DTOs.
 
 The mapper is intentionally separated from both the DTO module
 (``dtos/ui/runtime.py`` — purely structural) and the config loader
 (``config/runtimes_loader.py`` — produces the legacy ``ProfileConfig``).
 
-NULL fallbacks for ``*_ui_value`` columns follow Concept §AP-7 7-β:
+NULL fallbacks for ``*_ui_value`` columns:
   * ``kv_cache_budget_ui_value`` → ``kv_cache_budget_ui_max``
   * ``max_context_ui_value``     → ``context_ui_max``
   * ``worker_context_ui_value``  → ``worker_context_limit``
@@ -62,7 +61,7 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Active-profile statuses (BL-051 §2.5)
+# Active-profile statuses
 # ---------------------------------------------------------------------------
 
 #: Per-profile lifecycle states that count as "active" for the
@@ -201,7 +200,7 @@ def runtime_instance_to_profile_dto(
 
 
 # ---------------------------------------------------------------------------
-# Per-client status mapper (BL-051 AP-7 7-γ)
+# Per-client status mapper
 # ---------------------------------------------------------------------------
 
 def client_runtime_status_from_sources(
@@ -225,8 +224,8 @@ def client_runtime_status_from_sources(
         superset) is supported.
     client:
         Optional MK ``Client`` row. Only ``display_name`` is read — no
-        trust / workspace / governance fields are consulted (BL-051
-        AP-7 7-γ, S2→MK is read-only metadata).
+        trust / workspace / governance fields are consulted (S2→MK is
+        read-only metadata).
 
     Returns
     -------

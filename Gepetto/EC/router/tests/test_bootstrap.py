@@ -9,10 +9,10 @@ Component: "Gepetto.EC.Router.Tests.TestBootstrap"
 FilePath: "Gepetto/EC/router/tests/test_bootstrap.py"
 Layer: "Test"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  Tests for cleanup_stale_runtime_state (BL-051 AP-7 7-ε, Concept §2.5).
+  Tests for cleanup_stale_runtime_state.
   Covers per-state probe outcomes, exception-tolerance, counter accuracy,
   and the conservative "only confirmed-False demotes" contract. Probe is
   monkey-patched at the bootstrap-module import site.

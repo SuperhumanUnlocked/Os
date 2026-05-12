@@ -5,13 +5,13 @@ Title: "Router Service Package"
 DocType: "Code"
 CodeType: "Module"
 System: "Gepetto"
-Component: "Gepetto.Services.Router"
-FilePath: "Gepetto/services/router/__init__.py"
+Component: "Gepetto.EC.Router"
+FilePath: "Gepetto/EC/router/__init__.py"
 Layer: "Orchestration"
 C4_Level: "Container"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Stable"
+Status: "Active"
 Summary: >
   Platform-independent LLM router service. Routes requests to local Ollama 
   engines or external LLM providers. Config-driven, no hardcoded endpoints.
@@ -25,5 +25,5 @@ DependsOn:
 ---
 """
 
-__version__ = "1.0.0-dev"
+__version__ = "1.2.0"
 __all__ = []

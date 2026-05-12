@@ -8,7 +8,7 @@
 # FilePath: "Gepetto/EC/router/dtos/ui/runtime.py"
 # Layer: "Domain"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   UI-facing DTOs for the S2 runtime/lifecycle surface.
@@ -16,9 +16,7 @@
 #   `/router/api/profiles` and `/router/api/profiles/{profile_id}`.
 #   ClientRuntimeStatusDTO + ActiveProfileDTO compose the per-client
 #   read-only view used by `/router/api/clients/{slot_id}/status`.
-#   RuntimeStatusUiDTO is the response_model for `/router/api/heavy/status`
-#   (type swap from HeavyStatusResponse done in BL-051 AP-7 7-γ; legacy
-#   class retired in BL-05Y AP-3a).
+#   RuntimeStatusUiDTO is the response_model for `/router/api/heavy/status`.
 #   HeavyProfileResponse / HeavyProfilesResponse / HeavyLoadResponse /
 #   HeavyStopResponse are response wrappers for `/router/api/heavy/*`.
 #   OllamaModelResponse / OllamaModelsResponse / OllamaDaemonStartResponse /
@@ -26,7 +24,7 @@
 #   `/router/api/ollama/*`.
 #   EngineInfo / ModelsResponse back `/router/api/models`.
 # Version: "0.1.0"
-# DocID: "bl051-ap4-dto-runtime-001"
+# DocID: "dto-runtime-001"
 # Visibility: "Visible"
 # DependsOn:
 #   - "pip:pydantic@>=2.0,<3.0"
@@ -40,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 
 RuntimeStatusLiteral = Literal["OFF", "LOADING", "RUNNING", "ERROR"]
-"""Per-profile runtime status (Migration 007, AP-2 canonicalised uppercase)."""
+"""Per-profile runtime status (canonicalised uppercase, Migration 007)."""
 
 
 class ActiveProfileDTO(BaseModel):
@@ -77,15 +75,11 @@ class ActiveProfileDTO(BaseModel):
 class RuntimeProfileDTO(BaseModel):
     """Per-profile UI projection of a runtime instance.
 
-    Field set follows BL-051 Concept §AP-4 and §2.3 (v0.8.4 Option D).
-
     UI-rendering metadata for numeric parameters (`kv_cache_budget`,
     `max_context`, `worker_context`) is delivered as a quadruple
     (`*_ui_value`, `*_min` or `*_limit`, `*_max`, `*_step`). The `*_step`
     values are NOT persisted in the DB — they come from
-    :data:`Gepetto.EC.router.ui_param_schema.UI_PARAM_STEPS`. AP-4 is
-    purely structural; the wiring (DTO factory pulling steps from the
-    constant) lands in AP-6/7.
+    :data:`Gepetto.EC.router.ui_param_schema.UI_PARAM_STEPS`.
 
     `worker_context` uses `worker_context_limit` instead of a min/max
     pair because today the runtime exposes only an upper bound; the
@@ -196,12 +190,11 @@ class ClientRuntimeStatusDTO(BaseModel):
     `RUNNING`, or `ERROR` state; `OFF` profiles are not listed.
 
     No governance fields (`worker_authorized`, `can_start_runtime`, etc.) —
-    authorisation decisions stay on S1/M²/MK paths (BL-051 §2.5,
-    ChatGPT-Pass-3 clarification).
+    authorisation decisions stay on S1/M²/MK paths.
 
     Multi-profile support: `active_profiles` may carry zero, one, or many
     entries — the single-active invariant is a UI state-machine concern,
-    not a backend constraint (BL-051 §2.5).
+    not a backend constraint.
     """
 
     model_config = ConfigDict(
@@ -251,17 +244,15 @@ class ClientRuntimeStatusDTO(BaseModel):
 class RuntimeStatusUiDTO(BaseModel):
     """Response model for `GET /router/api/heavy/status`.
 
-    Active as FastAPI ``response_model`` since BL-051 AP-7 7-γ.
     The legacy heavy-slot state machine (lower-case states like
     ``"idle"`` / ``"loading"``) is intentionally NOT mapped onto
     the per-profile `RuntimeStatusLiteral` (uppercase) — these are
-    two distinct state machines (BL-051 AP-4 handoff, decision
-    point 1).
+    two distinct state machines.
 
     `state` is kept as `str` rather than `Literal[...]`: the legacy
     heavy state machine is broader than the per-profile one and a
-    precise enum here would be a contract tightening that BL-051 did
-    not need to take on.
+    precise enum here would be a contract tightening that the current
+    UI contract did not need to take on.
     """
 
     model_config = ConfigDict(
@@ -302,23 +293,19 @@ class RuntimeStatusUiDTO(BaseModel):
 
 
 # ============================================
-# BL-05Y AP-3a — Response wrappers for /router/api/heavy/* endpoints
+# Response wrappers for /router/api/heavy/* endpoints
 # ============================================
 #
-# Relocated from `config/runtimes_schema.py`. Field sets are
-# byte-identical to the previous definitions; the move is purely
-# a contract-stability discipline measure (BL-05Y AP-3a).
+# Field sets are byte-identical to the previous definitions in
+# `config/runtimes_schema.py`; the move was a contract-stability
+# discipline measure.
 #
-# `HeavyStatusResponse` is intentionally NOT relocated — it was
-# retired in AP-3a because `/api/heavy/status` already uses
-# `RuntimeStatusUiDTO` as response_model (BL-051 AP-7 7-γ) and the
-# mirror test that referenced it loses its purpose without a second
-# field-source to compare against.
+# `HeavyStatusResponse` was retired because `/api/heavy/status` already
+# uses `RuntimeStatusUiDTO` as response_model.
 #
 # `HeavyLoadRequest` (request body) stays in `runtimes_schema.py` —
-# requests are out of UI-DTO scope.
-# `HeavyChatRequest` / `HeavyChatResponse` also stay — deferred to
-# BL-064 (multi-shape chat contract).
+# requests are out of UI-DTO scope. `HeavyChatRequest` / `HeavyChatResponse`
+# also stay — typing them as DTOs is a future work item.
 
 
 class HeavyProfileResponse(BaseModel):

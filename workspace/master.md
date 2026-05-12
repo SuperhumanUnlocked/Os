@@ -253,7 +253,7 @@ Component details live in each module's Fact Sheet. Active components:
 |-----------|---------|--------|------------|
 | S0 Service Registry (EC/registry) | v0.1.0 | Production-Ready | `Gepetto/EC/registry/FACT_SHEET.md` |
 | S1 Access Service (EC/file_service) | v1.8.0 | Production-Ready | `workspace/FACT_SHEET_S1_AccessService.md` |
-| S2 Router vNext (EC/router) | v1.2.0 | Stable | `workspace/FACT_SHEET_S2_Router.md` |
+| S2 Router vNext (EC/router) | v1.2.0 | Stable | `Gepetto/EC/router/FACT_SHEET.md` |
 | S3 UI (EC/ui) | v0.12.0 | Active | `workspace/FACT_SHEET_S3_UI.md` |
 | M² Governance | v1.0.0 | Production-Ready | `workspace/FACT_SHEET_M2.md` |
 | S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready | `Gepetto/EC/workerbee/FACT_SHEET.md` |
@@ -408,9 +408,9 @@ Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-053 AP-I-6 | 2026-05-12 | Doc Refresh S2 Router. FS aktualisiert, 12 Test-Files Closed-Tag + Maturity/Status/FilePath/Component Drift bereinigt, `runtimes_loader.py` YAML-Drift, `runtime_manager.py` BL-002-Verweise. Drops: `config/runtimes.yaml.legacy`, `tests/smoke.md`. master.md FS-Pfad-Fix S2. |
 | BL-05W | 2026-05-11 | Legacy Profile-Binding Retire. `governance.db.clients.active_profile_id` column dropped (Migration 005, native SQLite DROP COLUMN). Residue of the retired static client→profile binding model — runtime lifecycle lives in `registry.db.runtime_instances.runtime_status` since BL-046 Slice 2 + BL-051. Production state 7/7 NULL pre-migration. Touchpoints: Migration 005, seed 001, `Client` dataclass field, `MKStore` row mapper, `GovernanceTooling.set_active_profile` method + `clear_slot` reset SQL + 3 docstrings, CLI subcommand `client set-profile` + `cmd_client_set_profile` + dispatcher + display block + module docstring. Test drops: MK `test_tooling.py` (TestSetActiveProfile class, parametrize entry, clear_slot setup+assertion), MK `test_cli.py` (TestClientSetProfile class, show null-dash assertion, header docstring), MK `test_persistence_integration.py` (column set, seed-null test); S1 `test_ops_authz.py` + `test_workspace_root_per_client.py` (negative-leakage assertions); Router `test_api_clients.py` + `test_dto_factory.py` (Client kwarg). Tests 1732→1715 (−17). DB-Backup pre-migration; NULL-count guard `0` pre-migration. Single commit on master, tag `v1.57.0`. |
 | BL-05Y | 2026-05-11 | UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook. AP-2a M²→S1 Relocation (BL-057 absorbed), AP-2b 18 wrapper DTOs (S1 ops_clients/pending/sessions), AP-3a/b/c S2 DTO Relocation (Heavy 5 Klassen, Ollama 4 Klassen + 3 neue Daemon-DTOs mit Adapter-Pattern für `/status`, `api/models.py` Drain + dead-code cleanup in `api/__init__.py`), AP-4 DTO Discipline Hook (`Gepetto/tests/test_dto_discipline.py`, AST-based, 27 Class-A-Endpoints + 1 count guard, parametrisiert). Tests 1617→1732 (+115). Live-Smoke gesamt grün. Tag `v1.56.0`. |
-| BL-05Y AP-2 | 2026-05-10 | UI DTO Contract Normalization für S1 ops + relocated M² ops endpoints. AP-2a Relocation (M²→S1, BL-057 absorbed), AP-2b-i (S1 ops_clients, 6 DTOs), AP-2b-ii (Pending, 5 DTOs), AP-2b-iii (Sessions, 7 DTOs inkl. shared body DTO). 18 neue DTO-Klassen total. Wire-Format unverändert (DTO-Pinning); approve/deny mit `model_validate` inline + `extra="forbid"` Body-Hardening. Tests 1617→1701. Tag `bl-05y-pre-AP-3a`. |
 
 ### Blockers
 

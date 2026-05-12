@@ -5,22 +5,20 @@ Title: "Runtime Manager for Heavy Slot Lifecycle"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.Core.RuntimeManager"
+Component: "Gepetto.EC.Router.Core.RuntimeManager"
 FilePath: "Gepetto/EC/router/core/runtime_manager.py"
 Layer: "Orchestration"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
   Manages Heavy Slot lifecycle with state machine, concurrency control,
-  health polling, and warmup. UI-state-machine layer (Concept v0.8.4 §2.5)
-  enforces single-active per client; backend allows multi-active per device
-  (BL-051 AP-7 7-α).
-  AP-4 (WP 3.4): Fire-and-forget status write-back to Registry DB.
-  AP-4 (WP 3.4.1): SSH eliminated. All runtime lifecycle operations
-  delegated to device-local Agent via HTTP (AD-3.18).
-  Agent2 HTTP helpers extracted to _agent_helpers.py.
+  health polling, and warmup. UI-state-machine layer enforces single-active
+  per client; backend allows multi-active per device.
+  Fire-and-forget status write-back to Registry DB.
+  Runtime lifecycle operations delegated to device-local Agent via HTTP
+  (AD-3.18). Agent2 HTTP helpers extracted to _agent_helpers.py.
 DocID: "runtime-manager-2925-001"
 Visibility: "Visible"
 Calls:
@@ -116,10 +114,10 @@ class RuntimeManager:
                             (profile listing etc.). NOT used for status
                             writes anymore — see lifecycle_store.
             lifecycle_store: Optional RuntimeLifecycleStore — produktive
-                             single-writer surface for status transitions
-                             (BL-051 AP-7 7-δ cutover). If None, status
-                             writes are silently skipped (no fallback to
-                             registry_store.update_status by design).
+                             single-writer surface for status transitions.
+                             If None, status writes are silently skipped
+                             (no fallback to registry_store.update_status
+                             by design).
         """
         self.config = config
         self._agent_url = agent_url
@@ -158,15 +156,14 @@ class RuntimeManager:
         """
         Fire-and-forget status write via the lifecycle single-writer surface.
 
-        BL-051 AP-7 7-δ cutover: writes go through
-        RuntimeLifecycleStore.update_runtime_lifecycle(), which is the
-        produktive single-writer per Concept §2.5. There is intentionally
-        NO fallback to RegistryStore.update_status() — keeping that path
-        alive would be a hidden second writer.
+        Writes go through RuntimeLifecycleStore.update_runtime_lifecycle(),
+        the produktive single-writer. There is intentionally NO fallback to
+        RegistryStore.update_status() — keeping that path alive would be a
+        hidden second writer.
 
-        S2 lifecycle MUST NOT depend on Registry writes succeeding (§3.14).
+        S2 lifecycle MUST NOT depend on Registry writes succeeding.
         Invalid transitions (e.g., stale status from crash) are logged
-        and swallowed. Status is "last-known, not authoritative" (§3.4).
+        and swallowed. Status is "last-known, not authoritative".
 
         Args:
             profile_id: runtime_profile_id in Registry
@@ -258,7 +255,7 @@ class RuntimeManager:
     # =========================================================================
 
     def _get_live_profiles(self) -> list[ProfileConfig]:
-        """Read Heavy profiles live from Registry DB (BL-002).
+        """Read Heavy profiles live from Registry DB.
 
         Opens a fresh RegistryStore per call to avoid WAL staleness.
         Returns empty list if Registry is unavailable (fail-closed).
@@ -283,14 +280,14 @@ class RuntimeManager:
         return profiles
 
     def _find_profile(self, profile_id: str) -> Optional[ProfileConfig]:
-        """Find profile by ID (live read from Registry, BL-002)."""
+        """Find profile by ID (live read from Registry)."""
         for profile in self._get_live_profiles():
             if profile.id == profile_id:
                 return profile
         return None
 
     def get_profiles(self) -> list[ProfileConfig]:
-        """Return all configured Heavy profiles (live read from Registry, BL-002)."""
+        """Return all configured Heavy profiles (live read from Registry)."""
         return self._get_live_profiles()
 
     def get_effective_max_seq_len(self) -> Optional[int]:

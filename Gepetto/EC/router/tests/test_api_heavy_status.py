@@ -9,10 +9,10 @@ Component: "Gepetto.EC.Router.Tests.TestApiHeavyStatus"
 FilePath: "Gepetto/EC/router/tests/test_api_heavy_status.py"
 Layer: "Test"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  Endpoint smoke test for GET /api/heavy/status (BL-051 AP-7 7-γ).
+  Endpoint smoke test for GET /api/heavy/status.
   Pins the live endpoint contract — that the swap to RuntimeStatusUiDTO
   actually serves RuntimeStatusUiDTO-shaped JSON via FastAPI's
   response_model validation.
@@ -62,7 +62,7 @@ def _reset_module_di():
 
 
 class TestHeavyStatusEndpointSwap:
-    """Endpoint-level pin for the AP-7 7-γ mediator swap.
+    """Endpoint-level pin for the mediator swap.
 
     Distinct from the structural DTO mirror test in test_dtos_ui.py:
     that test pins the field set, this one pins the wire contract.

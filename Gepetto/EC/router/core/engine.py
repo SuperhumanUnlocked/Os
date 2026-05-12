@@ -5,13 +5,13 @@ Title: "Engine Selection Logic"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.Core.Engine"
-FilePath: "Gepetto/services/router/core/engine.py"
+Component: "Gepetto.EC.Router.Core.Engine"
+FilePath: "Gepetto/EC/router/core/engine.py"
 Layer: "Core"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Stable"
+Status: "Active"
 Summary: >
   Engine selection logic with health-based failover. Resolves engine ID
   to backend, performs health checks, and follows fallback chains with
@@ -19,9 +19,9 @@ Summary: >
 DocID: "b2c3d4e5f67890abcdef1234567890ab"
 Visibility: "Visible"
 Calls:
-  - "Gepetto.Services.Router.Core.Health.HealthProber.probe_backend"
+  - "Gepetto.EC.Router.Core.Health.HealthProber.probe_backend"
 DependsOn:
-  - "Gepetto.Services.Router.Core.Health"
+  - "Gepetto.EC.Router.Core.Health"
 ---
 """
 
@@ -62,8 +62,8 @@ class EngineSelector:
     4. If unhealthy → follow fallback_engine chain (max 3 levels)
     5. Detect circular fallbacks (visited set)
     6. If no healthy backend found → raise BackendUnhealthyError
-    
-    V1 Constraints:
+
+    Constraints:
     - Max 3 fallback levels
     - Circular detection via visited set
     - Health probe per backend (cached by HealthProber)

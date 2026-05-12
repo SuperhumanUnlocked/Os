@@ -1,19 +1,19 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "S2 UI Parameter Schema Tests (BL-051 AP-4)"
+# Title: "S2 UI Parameter Schema Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.Router.Tests.UiParamSchema"
 # FilePath: "Gepetto/EC/router/tests/test_ui_param_schema.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Contract tests for `Gepetto/EC/router/ui_param_schema.py` (BL-051 AP-4,
-#   v0.8.4 Option D). Pins the constant values and the lookup helper, and
-#   reflects the constant keys against `RuntimeProfileDTO` field names so
-#   any rename on either side fails the suite.
+#   Contract tests for `Gepetto/EC/router/ui_param_schema.py`.
+#   Pins the constant values and the lookup helper, and reflects the
+#   constant keys against `RuntimeProfileDTO` field names so any rename
+#   on either side fails the suite.
 # Version: "1.0.0"
 # DocID: "test-bl051-ap4-ui-param-schema-001"
 # Visibility: "Visible"
@@ -21,7 +21,7 @@
 #   - "pip:pytest@8.0.0"
 # ---
 
-"""Contract tests for the S2 UI parameter schema constants (BL-051 AP-4).
+"""Contract tests for the S2 UI parameter schema constants.
 
 These tests are deliberately strict: drift in either the constants or the
 DTO field names should surface here before it reaches the UI.

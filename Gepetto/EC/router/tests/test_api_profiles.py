@@ -9,12 +9,13 @@ Component: "Gepetto.EC.Router.Tests.TestApiProfiles"
 FilePath: "Gepetto/EC/router/tests/test_api_profiles.py"
 Layer: "Test"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  Tests for GET /api/profiles (BL-051 AP-7 7-β). Covers DTO list shape,
-  Ollama exclusion, skip-on-unrenderable, and module-level DI isolation
-  (set_registry_store with None resets the ref).
+  Tests for GET and PUT /api/profiles. Covers DTO list shape,
+  Ollama exclusion, skip-on-unrenderable, module-level DI isolation
+  (set_registry_store with None resets the ref), and the PUT body
+  contract (range/dtype validation, diff-before-write, correlation id).
 DocID: "bl051-ap7-beta-test-api-profiles-001"
 Visibility: "Visible"
 DependsOn:
@@ -285,10 +286,10 @@ class TestModuleDIIsolation:
 
 
 # ===========================================================================
-# 5. PUT /api/profiles/{profile_id}  —  BL-051 AP-7 7-δ
+# 5. PUT /api/profiles/{profile_id}
 # ===========================================================================
 #
-# Body contract (Concept §AP-7 + decision 2026-05-04):
+# Body contract:
 #   * Field absent  → not changed.
 #   * Field present, value=null → 400.
 #   * Field present, value set → validate + diff + write only on diff.

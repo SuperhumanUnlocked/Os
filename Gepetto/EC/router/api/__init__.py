@@ -5,13 +5,13 @@ Title: "Router API Module"
 DocType: "Code"
 CodeType: "Module"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.API"
-FilePath: "Gepetto/services/router/api/__init__.py"
+Component: "Gepetto.EC.Router.API"
+FilePath: "Gepetto/EC/router/api/__init__.py"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Stable"
+Status: "Active"
 Summary: >
   FastAPI routes and models for Router service. Implements /api/models,
   /api/health, /api/chat endpoints with UI compatibility.
@@ -41,10 +41,10 @@ __all__ = [
     # Ollama API
     "ollama_router",
     "set_ollama_config",
-    # Profiles API (BL-051 AP-7 7-β)
+    # Profiles API
     "profiles_router",
     "set_profiles_registry_store",
-    # Clients API (BL-051 AP-7 7-γ)
+    # Clients API
     "clients_router",
     "set_clients_registry_store",
     "set_clients_mk_store",

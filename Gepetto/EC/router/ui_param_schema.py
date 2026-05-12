@@ -8,19 +8,19 @@
 # FilePath: "Gepetto/EC/router/ui_param_schema.py"
 # Layer: "Domain"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Server-side UI rendering constants for runtime profile parameters
-#   (BL-051 AP-4, v0.8.4 Option D). Defines the discrete UI step for
-#   numeric profile parameters (`kv_cache_budget`, `max_context`,
-#   `worker_context`). DB persists `value`, `min`, `max`; `step` is a
-#   UI rendering convention and lives here, not in the schema.
+#   Server-side UI rendering constants for runtime profile parameters.
+#   Defines the discrete UI step for numeric profile parameters
+#   (`kv_cache_budget`, `max_context`, `worker_context`). DB persists
+#   `value`, `min`, `max`; `step` is a UI rendering convention and lives
+#   here, not in the schema.
 #   Strictly minimal — no runtime resolution, no DB reads, no
 #   Spark-Agent calls. Consumed by `RuntimeProfileDTO` (carries `step`
-#   into the UI contract). Not yet wired into endpoints at AP-4.
+#   into the UI contract).
 # Version: "0.1.0"
-# DocID: "bl051-ap4-ui-param-schema-001"
+# DocID: "ui-param-schema-001"
 # Visibility: "Visible"
 # DependsOn: []
 # ---
@@ -30,8 +30,7 @@
 The values in :data:`UI_PARAM_STEPS` are mirrored into
 :class:`Gepetto.EC.router.dtos.ui.runtime.RuntimeProfileDTO` via the
 ``*_step`` fields so the UI can render sliders/inputs without hard-coding
-the increments. See BL-051 Concept §2.3 (v0.8.4 Option D) for the
-rationale.
+the increments.
 """
 
 from typing import Mapping, Union

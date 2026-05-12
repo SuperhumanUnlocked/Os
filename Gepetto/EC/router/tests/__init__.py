@@ -4,13 +4,13 @@ Header_Standard: "V1.4"
 Title: "Router Tests Module"
 DocType: "Test"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.Tests"
-FilePath: "Gepetto/services/router/tests/__init__.py"
+Component: "Gepetto.EC.Router.Tests"
+FilePath: "Gepetto/EC/router/tests/__init__.py"
 Layer: "Validation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Stable"
+Status: "Active"
 Summary: >
   Test suite for Router service. Includes config loader tests, engine
   selection tests, health probe tests, and API contract tests.

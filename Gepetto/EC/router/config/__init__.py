@@ -5,17 +5,17 @@ Title: "Router Configuration Module"
 DocType: "Code"
 CodeType: "Module"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.Config"
-FilePath: "Gepetto/services/router/config/__init__.py"
+Component: "Gepetto.EC.Router.Config"
+FilePath: "Gepetto/EC/router/config/__init__.py"
 Layer: "Infrastructure"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Stable"
+Status: "Active"
 Summary: >
   Configuration management for Router service. Handles YAML loading,
-  Registry-based loading (AP-4), environment variable override, and validation.
-  WP 3.4.1: SSH eliminated. SSHConfig removed.
+  Registry-based loading, environment variable override, and validation.
+  Spark transport: Agent2 HTTP (no SSH).
 DocID: "b2c3d4e5f67890abcdef1234567890a1"
 Visibility: "Visible"
 Calls: []

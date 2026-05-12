@@ -3,9 +3,9 @@
 **Component:** Gepetto.EC.Router  
 **Fact Sheet Version:** v2.0.0  
 **Describes Code Version:** v1.2.0  
-**Last Updated:** 2026-04-12  
+**Last Updated:** 2026-05-12  
 **Maintainer:** Mirko Kubin  
-**Status:** Stable (51+ tests)
+**Status:** Stable
 
 ---
 
@@ -90,14 +90,12 @@ curl http://127.0.0.1:8000/api/ollama/status
 
 ### Registry DB (Heavy + Ollama — primary source)
 
-Heavy profiles and Ollama models from S0 Registry DB (`EC/registry/data/registry.db`). RuntimeManager reads per-request via fresh `RegistryStore` (BL-002). Status write-back fire-and-forget.
+Heavy profiles and Ollama models from S0 Registry DB (`EC/registry/data/registry.db`). RuntimeManager reads per-request via fresh `RegistryStore`. Status write-back fire-and-forget.
 
 | ENV Variable | Overrides | Purpose |
 |---|---|---|
 | `GEPETTO_SPARK_HOST` | Registry spark.host | Spark IP portability |
 | `GEPETTO_SPARK_ENDPOINT` | Agent URL | Full Agent2 URL |
-
-**Legacy:** `runtimes.yaml` → `runtimes.yaml.legacy` (not loaded at runtime).
 
 ---
 
@@ -142,7 +140,6 @@ Heavy profiles and Ollama models from S0 Registry DB (`EC/registry/data/registry
 - **Agent Down + Overrides:** Agent2 unreachable + overrides specified → load ABORTED. Without overrides → safe defaults.
 - **Container Names:** Registry container_name MUST match start script output. Mismatch breaks alive-guard.
 - **Health Cold Start:** `/api/health` returns `"starting"` until first probe. UI must handle.
-- **Module path:** `Gepetto.EC.router` (some file headers still reference old `Gepetto.services.router`)
 
 ---
 
@@ -164,7 +161,6 @@ Gepetto/EC/router/
 │   └── health.py                       # HealthProber (legacy backends)
 ├── config/
 │   ├── router.yaml                     # Legacy engine config
-│   ├── runtimes.yaml.legacy            # Archived (replaced by Registry)
 │   ├── loader.py, schema.py            # router.yaml loader + schema
 │   └── runtimes_loader.py, runtimes_schema.py  # Registry mapping + Pydantic
 ├── adapters/

@@ -5,30 +5,27 @@ Title: "Runtimes Configuration Loader"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.Config.RuntimesLoader"
-FilePath: "Gepetto/services/router/config/runtimes_loader.py"
+Component: "Gepetto.EC.Router.Config.RuntimesLoader"
+FilePath: "Gepetto/EC/router/config/runtimes_loader.py"
 Layer: "Infrastructure"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  Configuration loader for runtimes. Primary path: Registry DB + runtime.json
-  (AP-4). Fallback: runtimes.yaml with path expansion and Pydantic validation.
-  YAML fallback is temporary scaffolding, removed in AP-7.
-  WP 3.4.1: SSH eliminated. SparkConfig built from host + agent_port only.
+  Configuration loader for runtimes. Primary path: Registry DB + runtime.json.
+  Fallback path retired. Spark transport: Agent2 HTTP (no SSH).
 DocID: "runtimes-loader-2925-001"
 Visibility: "Visible"
 Calls:
-  - "Gepetto.Services.Router.Config.RuntimesSchema"
+  - "Gepetto.EC.Router.Config.RuntimesSchema"
   - "Gepetto.EC.Registry.Store"
   - "Gepetto.Config.Loader"
 DependsOn:
   - "pip:pydantic@2.5.0"
-  - "pip:pyyaml@6.0.1"
 ---
 
-Purpose: Load runtimes config from Registry DB (primary) or runtimes.yaml (fallback).
+Purpose: Load runtimes config from Registry DB + runtime.json.
 """
 
 import json
@@ -65,7 +62,7 @@ class ConfigurationError(Exception):
 
 
 # ============================================================================
-# Path Expansion (shared by YAML and Registry paths)
+# Path Expansion
 # ============================================================================
 
 def expand_path(path: str) -> str:
@@ -125,10 +122,9 @@ def load_from_registry(
     """
     Build RuntimesConfig from Registry DB + runtime.json infrastructure config.
 
-    This is the primary loading path after AP-4. The YAML fallback
-    (load_runtimes) is temporary scaffolding removed in AP-7.
+    This is the loading path. The YAML fallback has been retired.
 
-    Config Priority Rule (Concept §3.13):
+    Config Priority Rule:
       1. Instance field in Registry DB       (highest — profile data)
       2. Runtime-specific global default     (runtime.json — infra config)
       3. System default in code              (lowest)
@@ -155,7 +151,7 @@ def load_from_registry(
     spark_section = runtime_config.get("spark", {})
     ollama_section = runtime_config.get("ollama", {})
 
-    # GEPETTO_SPARK_HOST override (same mechanism as YAML path)
+    # GEPETTO_SPARK_HOST override
     env_spark_host = os.environ.get("GEPETTO_SPARK_HOST")
 
     # --- SparkConfig from runtime.json ---

@@ -5,13 +5,13 @@ Title: "Router Configuration Schema"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.ConfigSchema"
-FilePath: "Gepetto/services/router/config/schema.py"
+Component: "Gepetto.EC.Router.ConfigSchema"
+FilePath: "Gepetto/EC/router/config/schema.py"
 Layer: "Infrastructure"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Stable"
+Status: "Active"
 Summary: >
   Pydantic models for router.yaml configuration schema. Defines backends,
   engines, runtime settings, and CORS policies. Validates config structure.

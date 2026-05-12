@@ -9,7 +9,7 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Stateless Agent2 HTTP helper functions extracted from RuntimeManager.
@@ -27,7 +27,7 @@
 """
 Agent2 HTTP helpers — stateless functions for RuntimeManager.
 
-Extracted from runtime_manager.py during RuntimeManager Refactoring WP.
+Extracted from runtime_manager.py.
 """
 
 import asyncio
@@ -60,7 +60,7 @@ class AgentResolveResult:
 
 
 # ============================================================================
-# HTTP Primitives (IC-14, AD-3.18)
+# HTTP Primitives (AD-3.18)
 # ============================================================================
 
 async def agent_post(

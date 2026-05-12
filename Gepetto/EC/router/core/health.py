@@ -5,13 +5,13 @@ Title: "Router Health Probe System"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.Core.Health"
-FilePath: "Gepetto/services/router/core/health.py"
+Component: "Gepetto.EC.Router.Core.Health"
+FilePath: "Gepetto/EC/router/core/health.py"
 Layer: "Core"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
-Status: "Draft"
+Maturity: "3 - Stable"
+Status: "Active"
 Summary: >
   Health probe system for backends. Performs async HTTP probes with timeout,
   retry logic (1 retry on timeout/connection errors only), and TTL-based caching.

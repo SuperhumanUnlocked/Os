@@ -5,12 +5,12 @@ Title: "Router Configuration Loader"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.Services.Router.ConfigLoader"
-FilePath: "Gepetto/services/router/config/loader.py"
+Component: "Gepetto.EC.Router.ConfigLoader"
+FilePath: "Gepetto/EC/router/config/loader.py"
 Layer: "Infrastructure"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "3 - Review"
+Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
   Configuration loader with precedence: Env > YAML > Default. Handles
@@ -18,7 +18,7 @@ Summary: >
 DocID: "d4e5f67890abcdef1234567890a1b2c3"
 Visibility: "Visible"
 Calls:
-  - "Gepetto.Services.Router.ConfigSchema"
+  - "Gepetto.EC.Router.ConfigSchema"
 DependsOn:
   - "pip:pydantic@2.5.0"
   - "pip:pyyaml@6.0.1"
@@ -175,10 +175,10 @@ def _apply_spark_host_override(config_dict: Dict[str, Any]) -> Dict[str, Any]:
     """
     Override Spark backend base_url host via GEPETTO_SPARK_HOST.
     
-    Part of the ENV Bridge (Phase 2.10.5, Triangle Review Decision #17).
-    The central Config Layer (runtime.local.json) is the Single Source of Truth
-    for machine-specific values. start.ps1 extracts the Spark host and exports
-    it as GEPETTO_SPARK_HOST. This function applies it to the Router config.
+    Part of the ENV Bridge. The central Config Layer (runtime.local.json)
+    is the Single Source of Truth for machine-specific values. start.ps1
+    extracts the Spark host and exports it as GEPETTO_SPARK_HOST. This
+    function applies it to the Router config.
     
     Only affects the backend with id == SPARK_BACKEND_ID (explicit match,
     no heuristic). Preserves scheme, port, and path from YAML.
