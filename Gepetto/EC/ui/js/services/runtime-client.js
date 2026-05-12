@@ -1,9 +1,8 @@
-// Gepetto/system/ui/js/services/runtime-client.js
+// Gepetto/EC/ui/js/services/runtime-client.js
 // Runtime API client for /api/profiles/*, /api/heavy/status, /api/clients/{slot}/status.
-// BL-051 AP-8-α: Standalone DTO-Surface for runtime-launch UI migration.
-// BL-051 AP-9:    Heavy status + per-client status added so ChatView consumes
-//                 typed DTOs through one client. HeavyClient stays for lifecycle/
-//                 control paths (load/stop, ollama daemon, resolve-preview).
+// Typed DTO surface for runtime-launch UI — ChatView consumes Heavy status and
+// per-client status through this client. HeavyClient remains the lifecycle/
+// control path (load/stop, ollama daemon, resolve-preview).
 // Version: 0.2.0
 
 class RuntimeClient extends GepettoApiClient {
@@ -97,8 +96,7 @@ class RuntimeClient extends GepettoApiClient {
 
   /**
    * GET /api/heavy/status
-   * Heavy-lane runtime daemon status as RuntimeStatusUiDTO (mediator DTO
-   * since BL-051 AP-7 7-γ).
+   * Heavy-lane runtime daemon status as RuntimeStatusUiDTO (mediator DTO).
    *
    * Mirrors the legacy heavy-slot state machine. `state` is uppercase
    * (HeavyState enum: STOPPED, STARTING, CHECKING, WARMING, READY,
@@ -129,10 +127,9 @@ class RuntimeClient extends GepettoApiClient {
    * `active_profiles[]` lists every profile of this client whose
    * runtime_status is LOADING / RUNNING / ERROR (OFF profiles are
    * not listed). Multi-profile is allowed at the backend; the
-   * single-active invariant is a UI-state-machine concern (see
-   * BL-051 Concept §2.5). AP-9 takes the defensive path: ChatView
-   * picks the first RUNNING entry and shows a warn indicator if
-   * multiple are active.
+   * single-active invariant is a UI-state-machine concern. ChatView
+   * takes the defensive path: it picks the first RUNNING entry and
+   * shows a warn indicator if multiple are active.
    *
    * @param {string} slotId - Client slot ID (e.g. "internal_2").
    * @returns {Promise<object>} ClientRuntimeStatusDTO. Carries:

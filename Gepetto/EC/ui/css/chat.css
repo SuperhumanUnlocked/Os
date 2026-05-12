@@ -6,7 +6,7 @@ DocType: "Code"
 CodeType: "Module"
 System: "Gepetto"
 Component: "Gepetto.UI.ChatStyles"
-FilePath: "Gepetto/System/ui/css/chat.css"
+FilePath: "Gepetto/EC/ui/css/chat.css"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
@@ -188,7 +188,7 @@ DependsOn: []
   cursor: not-allowed;
 }
 
-/* Input Row Layout (Step 5b) */
+/* Input Row Layout */
 .chat-input-row {
   display: flex;
   gap: 10px;
@@ -432,7 +432,7 @@ DependsOn: []
 }
 
 /* ==========================================================================
-   Worker Result (WP 3.3a AP-7)
+   Worker Result
    Rich message bubble for S5 WorkerResult responses.
    ========================================================================== */
 
@@ -523,7 +523,7 @@ DependsOn: []
   font-size: 10px;
 }
 
-/* Worker Loading / Progress (AP-6) */
+/* Worker Loading / Progress */
 .worker-loading {
   display: flex;
   align-items: center;

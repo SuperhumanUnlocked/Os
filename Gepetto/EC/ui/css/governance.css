@@ -6,7 +6,7 @@ DocType: "Code"
 CodeType: "Module"
 System: "Gepetto"
 Component: "Gepetto.UI.GovernanceStyles"
-FilePath: "Gepetto/System/ui/css/governance.css"
+FilePath: "Gepetto/EC/ui/css/governance.css"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
@@ -612,7 +612,7 @@ DependsOn: []
   padding: 40px;
 }
 
-/* Client Approval Settings (WP 3.3b) */
+/* Client Approval Settings */
 .toggle-switch {
   display: inline-flex;
   align-items: center;

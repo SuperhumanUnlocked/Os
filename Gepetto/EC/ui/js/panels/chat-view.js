@@ -21,7 +21,7 @@ Calls:
 DependsOn: []
 ---
 */
-// ARCHITECTURE (BL-051 AP-9):
+// ARCHITECTURE:
 // - ChatView is the single unified view (replaces ChatHeavyView + ChatOllamaView)
 // - All execution through M2 /execute (AD-3.2)
 // - Messages passthrough with truncateHistory() (50 msgs / 100k chars)
@@ -29,39 +29,33 @@ DependsOn: []
 // - Worker-Isolation: messages[] NOT sent to S5
 // - Content-Typ: WorkerResult final_answer always String() (Gemini Leitplanke)
 //
-// STATUS LANES (BL-051 AP-9):
+// STATUS LANES:
 // Two parallel status lanes, consumed independently:
 //   (1) Heavy lane: typed RuntimeStatusUiDTO via runtimeClient.getHeavyStatus().
 //       state values are HeavyState uppercase (STOPPED, STARTING, CHECKING,
 //       WARMING, READY, STOPPING, ERROR).
 //   (2) Ollama lane: thin Agent2 daemon proxy via heavyClient.ollamaStatus()
 //       returning {active: bool}. Ollama is NOT modeled in runtime_instances
-//       lifecycle — see BL-051 AP-11c which removes the orphan Ollama rows.
-//       Daemon status comes from Agent2, not from the typed DTO surface.
-//       The synthetic wrapper {state:'READY', runtime:'ollama'} is built
-//       explicitly here, not inherited from a defensive fallback chain.
+//       lifecycle. Daemon status comes from Agent2, not from the typed DTO
+//       surface. The synthetic wrapper {state:'READY', runtime:'ollama'} is
+//       built explicitly here, not inherited from a defensive fallback chain.
 //
-// PER-CLIENT STATE (BL-051 AP-9, AP-10.5 outlook):
+// PER-CLIENT STATE:
 // Per-client multi-profile state from ClientRuntimeStatusDTO via
 // runtimeClient.getClientStatus(slotId). This panel is bound to a single
-// client slot — SLOT_ID below. Per-client multi-panel structure (one chat
-// panel per bound client, e.g. "Chat I2-Spark") lands in AP-10.5; the
-// constant becomes a constructor property then.
+// client slot — sourced from parent ChatPanel.
 //
-// MULTI-PROFILE GATING (BL-051 AP-9, defensive):
-// Backend allows multiple profiles RUNNING per client (Concept §2.5).
-// ChatView picks the first RUNNING profile from active_profiles[] and
-// renders a warn indicator if more than one is active. Cross-card
-// start-button lock for single-active enforcement is deferred to
-// AP-10.5 (per-client card model). K5 fallback chain
-// (lastStatus.active_runtime || lastStatus.runtime) removed on Heavy lane.
+// MULTI-PROFILE GATING (defensive):
+// Backend allows multiple profiles RUNNING per client. ChatView picks the
+// first RUNNING profile from active_profiles[] and renders a warn indicator
+// if more than one is active. Cross-card start-button lock for single-active
+// enforcement is a separate concern of the runtime-launch per-client card model.
 //
-// PANEL-API COUPLING (post AP-9):
-// ChatView no longer calls rtPanel.getWorkerInfo(). Worker capability and
+// PANEL-API COUPLING:
+// ChatView does not call rtPanel.getWorkerInfo(). Worker capability and
 // canonical model_id are read directly from RuntimeProfileDTO via the
 // runtime-launch panel's profiles cache (window.serviceHub.getPanel
-// ('runtime-launch').profiles). The legacy adapter stub on the panel is
-// retired in this AP. Ollama model selection still comes from
+// ('runtime-launch').profiles). Ollama model selection still comes from
 // rtPanel.getActiveModelId() — Ollama models are not RuntimeProfileDTO
 // citizens.
 //
@@ -69,9 +63,8 @@ DependsOn: []
 // - ChatViewRenderer: render(), renderStatus(), renderMessages(), appendMessageBubble(), ...
 // - ChatViewWorker: handleWorkerResult(), appendWorkerResultBubble(), showWorkerLoading(), ...
 
-// Slot binding for this chat panel. AP-10.5a: slotId is now a property on
-// the parent ChatPanel (constructor parameter, default 'internal_2'). The
-// module-level CHAT_VIEW_SLOT_ID constant from AP-9 is retired.
+// Slot binding for this chat panel. slotId is a property on the parent
+// ChatPanel (constructor parameter, default 'internal_2').
 
 class ChatView {
   /**
@@ -83,9 +76,9 @@ class ChatView {
     this.runtimeClient = new RuntimeClient();
     this.m2Client = new M2Client();
 
-    // Slot this chat panel is bound to. Sourced from parent ChatPanel
-    // (BL-051 AP-10.5a). Each ChatPanel instance is bound to exactly one
-    // client; ChatView mirrors that binding for runtime status polling.
+    // Slot this chat panel is bound to. Sourced from parent ChatPanel.
+    // Each ChatPanel instance is bound to exactly one client; ChatView
+    // mirrors that binding for runtime status polling.
     this.slotId = panel.slotId;
 
     // Bound handlers (for clean removal)
@@ -136,7 +129,7 @@ class ChatView {
     if (input) input.addEventListener('keydown', this.boundKeyHandler);
     if (statusText) statusText.addEventListener('click', this.boundStatusClickHandler);
 
-    // Render messages only on first activation (BL-009: DOM cached on subsequent visits)
+    // Render messages only on first activation; DOM is cached on subsequent visits
     if (!this._activated) {
       this.renderMessages();
       this._activated = true;
@@ -213,9 +206,8 @@ class ChatView {
    * alongside Heavy. Used only for the multi-profile warn indicator;
    * gating still keys on RuntimeStatusUiDTO.state (Heavy lane).
    *
-   * BL-051 AP-9: K5 — the legacy fallback chain on the Heavy lane is
-   * removed. The Heavy DTO is consumed as-is (active_runtime,
-   * active_profile_id). The Ollama wrapper is built explicitly when
+   * The Heavy DTO is consumed as-is (active_runtime, active_profile_id).
+   * The Ollama wrapper is built explicitly when
    * the Heavy lane reports the daemon is not active.
    */
   async pollStatus() {
@@ -319,8 +311,7 @@ class ChatView {
    * Look up the RuntimeProfileDTO for the currently active Heavy profile.
    *
    * Reads directly from the runtime-launch panel's profiles cache
-   * (RuntimeProfileDTO[] from runtimeClient.getProfiles()). The legacy
-   * rtPanel.getWorkerInfo() adapter is retired in BL-051 AP-9.
+   * (RuntimeProfileDTO[] from runtimeClient.getProfiles()).
    *
    * Returns null for Ollama (Ollama models are not RuntimeProfileDTO
    * citizens — they live in the Agent2-proxied daemon lane).
@@ -374,9 +365,9 @@ class ChatView {
       return;
     }
 
-    // Multi-profile warn indicator (BL-051 AP-9, defensive). Backend
-    // allows multiple RUNNING profiles per client — cross-card start-
-    // button lock for single-active enforcement lands in AP-10.5.
+    // Multi-profile warn indicator (defensive). Backend allows multiple
+    // RUNNING profiles per client — cross-card start-button lock for
+    // single-active enforcement is the runtime-launch panel's concern.
     if (this.multipleProfilesActive) {
       const ids = this.activeProfiles
         .filter(p => p.runtime_status === 'RUNNING')
@@ -424,7 +415,7 @@ class ChatView {
     }
 
     try {
-      // Unified execution via M2 (AD-3.2, Phase 3.1)
+      // Unified execution via M2 (AD-3.2)
       // runtime is mandatory: UI is the single source of truth for runtime selection.
       const maxTokensEl = document.getElementById('chat-max-tokens');
       const maxTokens = maxTokensEl ? parseInt(maxTokensEl.value) : null;
@@ -435,7 +426,7 @@ class ChatView {
       this.removeLoadingMessage();
 
       // Response-type discrimination: termination → WorkerResult, else → Chat
-      // This is rendering, not routing (WP 3.3a §4.4)
+      // (rendering, not routing)
       if (response.termination) {
         this.handleWorkerResult(response);
       } else if (response.error) {

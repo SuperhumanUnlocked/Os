@@ -6,7 +6,7 @@ DocType: "Code"
 CodeType: "Module"
 System: "Gepetto"
 Component: "Gepetto.UI.RuntimeLaunchOverrides"
-FilePath: "Gepetto/System/ui/js/panels/runtime-launch-overrides.js"
+FilePath: "Gepetto/EC/ui/js/panels/runtime-launch-overrides.js"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
@@ -25,11 +25,10 @@ DependsOn: []
 // /router/api/profiles/{profile_id}. No direct DOM rendering — delegates
 // to panel's render/update methods.
 //
-// BL-051 AP-10.5c P7-2..P7-5: per-slot restructure. All public methods
-// take `slot` as the first argument. DOM ids carry a `${slot}-` prefix.
-// LocalStorage keys carry `${slot}.` segments.
+// Per-slot restructure: all public methods take `slot` as the first
+// argument. DOM ids carry a `${slot}-` prefix. LocalStorage keys carry
+// `${slot}.` segments.
 //
-// BL-051 AP-8 C2:
 //  - Canonical override keys (kv_cache_budget, kv_cache_dtype, max_context,
 //    worker_context). batch_size retired — no DTO field, no PUT contract.
 //  - Identical key list for vllm + tensorrt; runtime-specific spec ids retired.

@@ -1,6 +1,5 @@
-// Gepetto/system/ui/js/services/router-client.js
-// Router API client
-// Phase 2.9.1 WP-1: Simplified (no fallback, single router)
+// Gepetto/EC/ui/js/services/router-client.js
+// Router API client — single router, no fallback
 
 class RouterClient extends GepettoApiClient {
   constructor() {

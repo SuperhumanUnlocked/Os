@@ -2,12 +2,8 @@
   "version": "0.10.0",
   "_doc": {
     "scope": "Layout and fallback values only; not the source of truth.",
-    "truth_source": "RuntimeProfileDTO via /router/api/profiles (BL-051 AP-8).",
+    "truth_source": "RuntimeProfileDTO via /router/api/profiles.",
     "param_id_convention": "Canonical names (kv_cache_budget, max_context, worker_context, kv_cache_dtype). Runtime-specific flag mapping happens at backend resolve time.",
-    "removed_in_ap8": [
-      "batch_size — no DTO field, no PUT contract, no DB-persisted UI value. Reintroduce only via explicit DTO/API contract.",
-      "kv_cache_dtype.read_only flag — editability now derived from kv_cache_dtype_allowed.length."
-    ],
     "fallback_semantics": "fallback_min/max/step/value/allowed are used only when the matching DTO field is absent. DTO always wins.",
     "disabled_when_values": "Currently only 'not_worker_capable' is supported. Renderer checks this exact string; do not introduce a generic condition engine."
   },

@@ -12,7 +12,7 @@ C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "4 - Mature"
 Status: "Active"
-Summary: "Unified chat panel. Slot-bound to a single client (BL-051 AP-10.5a, default `internal_2`); tab title shows display_name from GovernanceClientDTO with slot-id fallback. Single storage, single view, no segment switch. AP-11 rewrite."
+Summary: "Unified chat panel. Slot-bound to a single client (default `internal_2`); tab title shows display_name from GovernanceClientDTO with slot-id fallback. Single storage, single view, no segment switch."
 DocID: "a7b8c9d0e1f2345607080910111213a7"
 Visibility: "Visible"
 Calls:
@@ -20,7 +20,7 @@ Calls:
 DependsOn: []
 ---
 */
-// ARCHITECTURE (AP-11):
+// ARCHITECTURE:
 // - ChatPanel is ServiceHub entry point (lifecycle owner)
 // - Single unified storage key (Clean Start, no migration)
 // - Delegates ALL rendering to ChatView
@@ -39,20 +39,19 @@ const CHAT_MAX_MESSAGES = 200;
 class ChatPanel {
   /**
    * @param {object} [opts]
-   * @param {string} [opts.slotId='internal_2'] - Bound client slot. AP-10.5a:
-   *   each ChatPanel instance is bound to exactly one client; tab title and
-   *   ChatView consume this slot.
+   * @param {string} [opts.slotId='internal_2'] - Bound client slot.
+   *   Each ChatPanel instance is bound to exactly one client; tab title
+   *   and ChatView consume this slot.
    */
   constructor(opts = {}) {
     this.id = 'chat';
     this.slotId = opts.slotId || 'internal_2';
     // Slot prefix for tab disambiguation across multiple Chat tabs (e.g.
     // I2, E1). Routing-relevant identity, not service metadata.
-    // BL-051 AP-10.5a Operator decision 2026-05-04 (Variante 1).
     this.slotPrefix = ChatPanel.toSlotPrefix(this.slotId);
     // Title is finalised by loadDisplayName() before ServiceHub renders tabs.
     // Fallback shape "I2 Chat \u2014 internal_2" guarantees slot identity even
-    // on backend failure (Operator decision 2026-05-04, Variante 2).
+    // on backend failure.
     this.title = `${this.slotPrefix} Chat \u2014 ${this.slotId}`;
 
     // AccessClient for display-name lookup. Reused across loadDisplayName

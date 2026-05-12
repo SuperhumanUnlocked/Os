@@ -6,7 +6,7 @@ DocType: "Code"
 CodeType: "Module"
 System: "Gepetto"
 Component: "Gepetto.UI.RuntimeLaunchRenderer"
-FilePath: "Gepetto/System/ui/js/panels/runtime-launch-renderer.js"
+FilePath: "Gepetto/EC/ui/js/panels/runtime-launch-renderer.js"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
@@ -22,10 +22,10 @@ DependsOn: []
 // GUARDRAILS: No state mutation here. All render methods are pure HTML generators.
 // Access panel state via `this` (bound to RuntimeLaunchPanel instance at runtime).
 //
-// BL-051 AP-10.5c P7-3: top-level structure is one accordion per client
-// slot, not one card per runtime. Inside each accordion the operator
-// picks a runtime, then a profile, then params. All DOM ids carry a
-// `${slot}-` prefix so multi-slot rendering can never alias.
+// Top-level structure is one accordion per client slot, not one card per
+// runtime. Inside each accordion the operator picks a runtime, then a profile,
+// then params. All DOM ids carry a `${slot}-` prefix so multi-slot rendering
+// can never alias.
 
 const RuntimeLaunchRenderer = {
 
@@ -262,9 +262,9 @@ const RuntimeLaunchRenderer = {
   },
 
   /**
-   * Resolve DTO-bound values for a canonical param id. Unchanged from
-   * AP-8 — DTO wins for value/min/max-or-limit/step/allowed; spec
-   * fallback_* fields are used only when the DTO field is absent.
+   * Resolve DTO-bound values for a canonical param id. DTO wins for
+   * value/min/max-or-limit/step/allowed; spec fallback_* fields are
+   * used only when the DTO field is absent.
    */
   resolveDtoBounds(paramId, dto) {
     if (!dto) return {};

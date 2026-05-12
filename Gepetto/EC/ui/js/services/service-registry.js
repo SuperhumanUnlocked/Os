@@ -1,4 +1,4 @@
-// Gepetto/system/ui/js/services/service-registry.js
+// Gepetto/EC/ui/js/services/service-registry.js
 // Central config facade for service base URLs
 // NO state, NO caching, NO retries
 

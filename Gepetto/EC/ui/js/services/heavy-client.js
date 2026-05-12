@@ -1,7 +1,5 @@
-// Gepetto/system/ui/js/services/heavy-client.js
+// Gepetto/EC/ui/js/services/heavy-client.js
 // Heavy Runtime API client for /api/heavy/* endpoints
-// Phase 2.9.2.2: UI Layer
-// Phase 2.9.4C3-3: Override Controls (resolvePreview, extended load)
 // Version: 1.1.0
 
 class HeavyClient extends GepettoApiClient {
@@ -13,8 +11,8 @@ class HeavyClient extends GepettoApiClient {
     super(baseUrl, clientId);
   }
 
-  // BL-051 AP-8 D: getProfiles() retired — RuntimeProfileDTO list is now
-  // served by /router/api/profiles (RuntimeClient.getProfiles).
+  // getProfiles() retired — RuntimeProfileDTO list is served by
+  // /router/api/profiles (RuntimeClient.getProfiles).
 
   /**
    * Get current Heavy runtime status
@@ -94,7 +92,7 @@ class HeavyClient extends GepettoApiClient {
     return await response.json();
   }
 
-  // === Ollama Lifecycle (AP-12a) ===
+  // === Ollama Lifecycle ===
 
   /**
    * Start Ollama daemon via Agent2
@@ -141,7 +139,7 @@ class HeavyClient extends GepettoApiClient {
   async ollamaModels() {
     const response = await this.request('GET', '/api/ollama/models');
     if (!response.ok) {
-      // BL-035: Graceful empty when Ollama is stopped (503) — no error spam
+      // Graceful empty when Ollama is stopped (503) — no error spam
       return { models: [] };
     }
     return await response.json();

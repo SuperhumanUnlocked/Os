@@ -19,7 +19,7 @@ Calls: []
 DependsOn: []
 ---
 */
-// ARCHITECTURE (AP-11):
+// ARCHITECTURE:
 // - Mixin for ChatView (Object.assign pattern)
 // - Worker-specific display logic only
 // - All methods have access to ChatView instance via `this`
@@ -31,7 +31,7 @@ const ChatViewWorker = {
   /**
    * Handle WorkerResult from S5 via M2.
    * Rich rendering with tool call log, termination badge, worker telemetry.
-   * @param {object} result - WorkerResult object (WP 3.1 §3.7)
+   * @param {object} result - WorkerResult object
    */
   handleWorkerResult(result) {
     // Content-Typ Leitplanke: always String (Gemini Review)
@@ -45,7 +45,7 @@ const ChatViewWorker = {
   },
 
   /**
-   * Render a WorkerResult as a rich message bubble (WP 3.3a §4.5).
+   * Render a WorkerResult as a rich message bubble.
    * @param {object} result - WorkerResult
    */
   appendWorkerResultBubble(result) {
@@ -155,7 +155,7 @@ const ChatViewWorker = {
   },
 
   /**
-   * Show loading indicator with elapsed timer (WP 3.3a AP-6).
+   * Show loading indicator with elapsed timer.
    */
   showWorkerLoading() {
     const container = document.getElementById('chat-messages');

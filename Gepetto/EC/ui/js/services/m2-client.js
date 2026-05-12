@@ -10,9 +10,9 @@ FilePath: "Gepetto/EC/ui/js/services/m2-client.js"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
-Maturity: "2 - Draft"
+Maturity: "3 - Stable"
 Status: "Active"
-Summary: "API client for M2 Service (port 8200 via Caddy /m2). Owns conversation execution via /m2/execute (AD-3.2). Profile discovery moved to RuntimeClient in BL-051 AP-8."
+Summary: "API client for M2 Service (port 8200 via Caddy /m2). Owns conversation execution via /m2/execute (AD-3.2). Profile discovery delegated to RuntimeClient."
 DocID: "ui-m2client-001"
 Visibility: "Visible"
 Calls: []
@@ -20,7 +20,7 @@ DependsOn:
   - "Gepetto.UI.GepettoApiClient"
 ---
 */
-// WP 3.3a AP-1 + WP 3.3ax + BL-051 AP-9: M2 Service Client
+// M2 Service Client
 //
 // Endpoints:
 //   POST /execute       — Unified conversation execution (M2 routes to S5 or S2)
@@ -31,22 +31,9 @@ DependsOn:
 //     execution to M2; M2 routes to S5 (worker) or S2 (chat) based on
 //     governance policy + runtime availability + device topology. UI MUST
 //     NOT perform routing decisions.
-//   - Profile discovery moved to RuntimeClient in BL-051 AP-8
-//     (RuntimeClient.getProfiles → GET /router/api/profiles, typed
-//     RuntimeProfileDTO[]). M2Client.getProfiles() retired in BL-051 AP-9
-//     after final caller-site greps confirmed no consumers remained.
-//   - M2Client.getHealth() retired in BL-051 AP-9 (no callers).
-//   - HeavyClient.chat() removed in WP 3.3bx1 (was dead code).
+//   - Profile discovery lives in RuntimeClient.getProfiles
+//     (GET /router/api/profiles, typed RuntimeProfileDTO[]).
 //   - model_id (HuggingFace ID) is the canonical public identifier.
-//
-// AD-3.2 status: BL-051 AP-9 Cleanup-Liste forderte `m2-client.js` als
-// Datei zu retiren. Live-Code-Verifikation zeigte: das war ein
-// Wortlaut-Fehler im Concept (Concept v0.8.6) — execute() ist der aktive
-// Send-Pfad und AD-3.2 ist die zementierende Architektur-Entscheidung.
-// Datei bleibt; nur die toten Helfer (getProfiles/getHealth) entfernt.
-// Concept-Patch v0.8.7 dokumentiert die Korrektur. Eine etwaige Ablehnung
-// von AD-3.2 (Send-Pfad-Migration weg von M2) wäre ein eigenes BL nach
-// AP-10.5, kein AP-9-Item.
 
 class M2Client extends GepettoApiClient {
   constructor() {
@@ -58,7 +45,7 @@ class M2Client extends GepettoApiClient {
   }
 
   /**
-   * Unified execution entry point (AD-3.2, Phase 3.1).
+   * Unified execution entry point (AD-3.2).
    * M2 routes on `runtime` first: ollama → S2 pass-through, others → DB lookup
    * + governance → S5 worker or S2 chat.
    * UI MUST NOT perform routing decisions.
@@ -82,7 +69,7 @@ class M2Client extends GepettoApiClient {
       model_id: modelId,
     };
     if (options.maxTokens) body.max_tokens = options.maxTokens;
-    if (options.messages) body.messages = options.messages;  // AP-11: conversation history
+    if (options.messages) body.messages = options.messages;  // conversation history
 
     const response = await this.request('POST', '/execute', body);
 

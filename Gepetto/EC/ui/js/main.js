@@ -6,7 +6,7 @@ DocType: "Code"
 CodeType: "Script"
 System: "Gepetto"
 Component: "Gepetto.UI.Main"
-FilePath: "Gepetto/System/ui/js/main.js"
+FilePath: "Gepetto/EC/ui/js/main.js"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
@@ -39,10 +39,10 @@ DependsOn: []
   const hub = new ServiceHub();
   hub.init('service-tabs', 'service-content');
   
-  // Register panels (WP-2: Chat + Governance, WP-2.9.4: RuntimeLaunch)
-  // BL-051 AP-10.5a: ChatPanel is slot-bound (default 'internal_2');
-  // loadDisplayName() must complete before registerPanel() so tabs render
-  // with the resolved "Chat \u2014 {display_name}" title.
+  // Register panels.
+  // ChatPanel is slot-bound (default 'internal_2'); loadDisplayName() must
+  // complete before registerPanel() so tabs render with the resolved
+  // "Chat — {display_name}" title.
   const chatPanel = new ChatPanel();
   await chatPanel.loadDisplayName();
   const governancePanel = new GovernancePanel();

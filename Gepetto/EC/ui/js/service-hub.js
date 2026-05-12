@@ -6,7 +6,7 @@ DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
 Component: "Gepetto.UI.ServiceHub"
-FilePath: "Gepetto/System/ui/js/service-hub.js"
+FilePath: "Gepetto/EC/ui/js/service-hub.js"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
@@ -24,7 +24,7 @@ DependsOn: []
 class ServiceHub {
   constructor() {
     this.panelsById = new Map();
-    this._panelElements = new Map(); // BL-009: DOM cache prevents state loss on tab switch
+    this._panelElements = new Map(); // DOM cache prevents state loss on tab switch
     this.activePanelId = null;
     
     // DOM containers (must exist in HTML)
@@ -100,7 +100,7 @@ class ServiceHub {
       return;
     }
     
-    // Deactivate current panel and hide its content (BL-009: hide, don't destroy)
+    // Deactivate current panel and hide its content (hide, don't destroy)
     if (this.activePanelId && this.activePanelId !== panelId) {
       const currentPanel = this.panelsById.get(this.activePanelId);
       if (currentPanel) {
@@ -115,7 +115,7 @@ class ServiceHub {
     // Update active panel
     this.activePanelId = panelId;
     
-    // Get or create panel element (BL-009: cache on first render)
+    // Get or create panel element (cache on first render)
     let panelEl = this._panelElements.get(panelId);
     
     if (!panelEl) {

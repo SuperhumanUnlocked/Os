@@ -6,13 +6,13 @@ DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
 Component: "Gepetto.UI.GovernancePanel"
-FilePath: "Gepetto/System/ui/js/panels/governance-panel.js"
+FilePath: "Gepetto/EC/ui/js/panels/governance-panel.js"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
 Maturity: "4 - Mature"
 Status: "Active"
-Summary: "Unified governance control center. Manages pending request approvals, active sessions, and per-client governance settings (display name, type, approval policies, workspace root) with preview-before-apply for root changes (BL-051 AP-10)."
+Summary: "Unified governance control center. Manages pending request approvals, active sessions, and per-client governance settings (display name, type, approval policies, workspace root) with preview-before-apply for root changes."
 DocID: "e5f6a7b8c9d0123405060708091011e5"
 Visibility: "Visible"
 Calls: []
@@ -177,7 +177,7 @@ class GovernancePanel {
           </div>
         </div>
         
-        <!-- Section 3: Client Approval Settings (BL-051 AP-10: per-client workspace root) -->
+        <!-- Section 3: Client Approval Settings (per-client workspace root) -->
         <div class="governance-section">
           <h3>Client Approval Settings</h3>
           <div id="governance-clients-container">
@@ -504,7 +504,7 @@ class GovernancePanel {
     }
   }
 
-  // ==================== CLIENT APPROVAL SETTINGS (WP 3.3b) ====================
+  // ==================== CLIENT APPROVAL SETTINGS ====================
 
   async refreshClientSettings() {
     const container = document.getElementById('governance-clients-container');
@@ -513,7 +513,7 @@ class GovernancePanel {
     try {
       const data = await this.accessClient.getClientSettings();
       const clients = data.clients || [];
-      // BL-051 AP-10.5b G3: filter on is_bound AND visible_in_ui.
+      // Filter on is_bound AND visible_in_ui.
       // The two flags are orthogonal: is_bound says "this slot has
       // an identity", visible_in_ui says "the operator is meant to
       // configure this slot". Hidden slots (e.g. internal_0 Gepetto
@@ -628,7 +628,7 @@ class GovernancePanel {
     }
   }
 
-  // ==================== PER-CLIENT WORKSPACE ROOT (BL-051 AP-10) ====================
+  // ==================== PER-CLIENT WORKSPACE ROOT ====================
 
   handleClientChangeRootClick(e) {
     const btn = e.target.closest('.btn-change-root');

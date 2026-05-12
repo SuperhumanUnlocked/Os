@@ -1,9 +1,9 @@
 # Gepetto Workbench UI — Fact Sheet
 
 **Component:** Gepetto.EC.UI  
-**Fact Sheet Version:** v3.0.0  
+**Fact Sheet Version:** v3.1.0  
 **Describes Code Version:** v0.12.0  
-**Last Updated:** 2026-04-12  
+**Last Updated:** 2026-05-12  
 **Maintainer:** Mirko Kubin  
 **Status:** Active (no automated tests — smoke test only)
 
@@ -19,7 +19,7 @@
 | GovernancePanel | `governance` | self-contained | AccessClient |
 | RuntimeLaunchPanel | `runtime-launch` | Renderer mixin, Overrides mixin | RouterClient, HeavyClient |
 
-### ChatView — Unified (AP-11)
+### ChatView — Unified
 
 ```
 ChatPanel (lifecycle owner, storage)
@@ -42,7 +42,7 @@ RuntimeLaunchPanel (orchestrator, owns state)
   └── RuntimeLaunchOverrides (mixin — override state + resolve preview)
 ```
 
-### ServiceHub — DOM Caching (BL-009)
+### ServiceHub — DOM Caching
 
 Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMessages()` on re-activation. State survives tab switches.
 
@@ -117,7 +117,7 @@ Hides/shows panel wrappers instead of destroying DOM. ChatView skips `renderMess
 - **DOM Caching:** ServiceHub hides panels, doesn't destroy — memory trade-off for state preservation
 - **M2Client is sole execution path:** UI never calls S2 or S5 directly for chat
 - **HeavyClient still used** for status polling (not via M2)
-- **Module path inconsistency:** Some file headers reference old `Gepetto/System/ui/` path
+- **RuntimeClient** is the typed DTO surface (`/router/api/profiles`, `/api/heavy/status`, per-client status)
 
 ---
 
@@ -138,8 +138,9 @@ Gepetto/EC/ui/
 │   ├── services/
 │   │   ├── api-client.js                   # Base HTTP client
 │   │   ├── router-client.js                # Router API (health, models)
-│   │   ├── heavy-client.js                 # Heavy status, profiles
-│   │   ├── m2-client.js                    # M2 execute, profiles (AD-3.2)
+│   │   ├── heavy-client.js                 # Heavy lifecycle (load/stop), Ollama daemon, resolve-preview
+│   │   ├── runtime-client.js               # Typed DTO surface (profiles, heavy status, client status)
+│   │   ├── m2-client.js                    # M2 execute (AD-3.2)
 │   │   ├── access-client.js                # Access ops
 │   │   └── service-registry.js             # Config facade
 │   └── panels/

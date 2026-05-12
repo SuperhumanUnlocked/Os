@@ -6,7 +6,7 @@ DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
 Component: "Gepetto.UI.RuntimeLaunchPanel"
-FilePath: "Gepetto/System/ui/js/panels/runtime-launch-panel.js"
+FilePath: "Gepetto/EC/ui/js/panels/runtime-launch-panel.js"
 Layer: "Presentation"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
@@ -30,14 +30,13 @@ DependsOn: []
 // - Preview is display only; Start always uses server truth (no cached resolved)
 // - UI uses canonical names: kv_cache_budget, max_context, kv_cache_dtype
 //
-// BL-051 AP-10.5c P7-2..P7-5: per-client restructure. All state buckets
-// gain a [slot] dimension. LocalStorage keys gain a `${slot}.` segment.
-// DOM ids gain a `${slot}-` prefix. Public-API methods take a verbatim
-// `slotId` argument. The slot list comes from GovernanceClientDTO via
-// AccessClient.getClientSettings, filtered on `is_bound && visible_in_ui`
-// (same filter as Governance Panel G3). Today: one slot, internal_2.
-// Backend per-client architecture lives in BL-036 — frontend is
-// already shaped for it.
+// Per-client restructure: all state buckets gain a [slot] dimension.
+// LocalStorage keys gain a `${slot}.` segment. DOM ids gain a `${slot}-`
+// prefix. Public-API methods take a verbatim `slotId` argument. The slot
+// list comes from GovernanceClientDTO via AccessClient.getClientSettings,
+// filtered on `is_bound && visible_in_ui` (same filter as Governance Panel).
+// Today: one slot, internal_2. Backend per-client architecture lives in
+// BL-036 — frontend is already shaped for it.
 //
 // Split structure (loaded via <script> tags, global scope):
 //   runtime-launch-renderer.js  → RuntimeLaunchRenderer (render methods)
@@ -77,10 +76,10 @@ class RuntimeLaunchPanel {
 
     this.heavyClient = new HeavyClient();
     this.routerClient = new RouterClient();
-    // BL-051 AP-8 B1: m2Client retired, runtimeClient is the new
-    // profile-data source (RuntimeProfileDTO via /router/api/profiles).
+    // RuntimeClient is the profile-data source (RuntimeProfileDTO via
+    // /router/api/profiles).
     this.runtimeClient = new RuntimeClient();
-    // BL-051 AP-10.5c: AccessClient is consumed for the slot list.
+    // AccessClient is consumed for the slot list.
     this.accessClient = new AccessClient();
 
     this.boundHandleTooltip = null;
@@ -148,8 +147,8 @@ class RuntimeLaunchPanel {
 
   /**
    * Load the visible client slot list once per activate(). Mirrors the
-   * Governance Panel G3 filter (`is_bound && visible_in_ui`) and adds
-   * a RuntimeLauncher-specific filter: only `internal_*` slots host
+   * Governance Panel filter (`is_bound && visible_in_ui`) and adds a
+   * RuntimeLauncher-specific filter: only `internal_*` slots host
    * runtimes. External clients (Claude, ChatGPT) consume runtimes on
    * internal slots — they don't run any themselves.
    */
@@ -1080,7 +1079,7 @@ class RuntimeLaunchPanel {
     return div.innerHTML;
   }
 
-  // === Panel-API (Per-Slot, BL-051 AP-10.5c P7-4) ===
+  // === Panel-API (Per-Slot) ===
   // Public interface for ChatView coupling. All methods take a verbatim
   // slot id argument. Calling without a slot id returns null/false.
 

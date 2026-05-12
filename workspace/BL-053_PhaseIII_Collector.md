@@ -59,6 +59,24 @@ Watch-Item: prüfen ob `app.state.s2_base_url` andere Konsumenten hat — wenn j
 
 ---
 
+## PIII-7 — `runtime-launch-panel.js` >1000 LOC (aus AP-I-8)
+
+Single-Class-Orchestrator in `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` ist ~1080 Zeilen und damit knapp über der Refactor-Schwelle von master.md §2 ("Any source file exceeding ~1000 lines goes on the refactor list"). Bereits in 3 Files aufgeteilt (Panel + Renderer-Mixin + Overrides-Mixin); weitere Trennung wäre möglich (z.B. Status-Polling-Mixin, Slot-Lifecycle-Mixin), aber kein akuter Schmerz. Trigger: T5. Niedrigste Prio.
+
+---
+
+## PIII-8 — `Gepetto/EC/ui/docs/IST-Analysis.md` (aus AP-I-8)
+
+~200 LOC IST-Snapshot vom 2025-12-15. Beschreibt die UI als Single-File-SPA (`index.html` 617 Zeilen, hardcoded `API_BASE = 'http://spark-509a.local:8000'`, keine LocalStorage, keine Config-Externalisierung). Aktuelle UI hat 21 Files, Config-Layer, vier Service-Clients, drei Panels, slot-bound state. Komplett historischer Sprint-Snapshot, kein lebender Inhalt mehr. Drop-Kandidat als Ganzes. Trigger: T7 (analog — reines Doku-File, kein Test, aber komplexe historische Substanz). Eigenes BL nicht zwingend; könnte zusammen mit PIII-9 als Sammel-Drop laufen.
+
+---
+
+## PIII-9 — `Gepetto/EC/ui/docs/Layout-Approval-Contract.md` (aus AP-I-8)
+
+v1.2.0 vom 2025-12-29, deklariert sich als "binding". Beschreibt WP-D-UI-Layout-Vertrag mit drei Panels Chat/Pending/Settings ("ONLY these 3 in WP-D!"). Aktuelles UI hat Chat/Governance/RuntimeLaunch mit komplett anderer Pending-Panel-Struktur (Side-by-Side List+Detail vs heutige Request-Cards). Vertrag ist faktisch obsolet; Drop oder Refresh. Trigger: T7. Eng gekoppelt an PIII-8 (gemeinsamer Sammel-Drop).
+
+---
+
 ## Watch-Items (niedrige Prio, kein eigener BL)
 
 **`inspect-schema` CLI-Subcommand** (aus AP-I-4)

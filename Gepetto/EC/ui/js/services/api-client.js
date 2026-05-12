@@ -1,4 +1,4 @@
-// Gepetto/system/ui/js/services/api-client.js
+// Gepetto/EC/ui/js/services/api-client.js
 // Base API client with unified request handling
 
 class GepettoApiClient {

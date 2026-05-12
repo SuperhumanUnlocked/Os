@@ -1,12 +1,12 @@
-// Gepetto/system/ui/js/services/access-client.js
+// Gepetto/EC/ui/js/services/access-client.js
 // Access Service API client for filesystem operations and pending approvals
 // Uses ServiceRegistry for base URL
 
 /**
- * Structured error for the per-client workspace_root apply path
- * (BL-051 AP-10.5b F5). Carries the HTTP status, the backend reason
- * code (`error`), and the human-readable backend message so callers
- * can render the message inline and classify the error.
+ * Structured error for the per-client workspace_root apply path.
+ * Carries the HTTP status, the backend reason code (`error`), and the
+ * human-readable backend message so callers can render the message
+ * inline and classify the error.
  */
 class WorkspaceRootError extends Error {
   constructor({ status, error, message, body }) {
@@ -205,7 +205,7 @@ class AccessClient extends GepettoApiClient {
     return await response.json();
   }
 
-  // === Client Settings Endpoints (WP 3.3b — AD-3.15) ===
+  // === Client Settings Endpoints (AD-3.15) ===
 
   /**
    * Get all client approval settings
@@ -235,7 +235,7 @@ class AccessClient extends GepettoApiClient {
   }
 
   /**
-   * Preview side-effects of a per-client workspace_root change (BL-051 AP-10).
+   * Preview side-effects of a per-client workspace_root change.
    * Read-only. Reports affected sessions and pending requests across the three
    * orthogonal pending-state stores. Advisory — apply recomputes at commit time.
    * @param {string} slotId - Target client slot ID (e.g. "external_1")
@@ -255,7 +255,7 @@ class AccessClient extends GepettoApiClient {
   }
 
   /**
-   * Apply a per-client workspace_root change (BL-051 AP-10).
+   * Apply a per-client workspace_root change.
    * Idempotent when proposed value matches current. Invalidates the slot's
    * active session (if any), pending session request, and pending write
    * requests on a real change. Side-effects are scoped to slot_id only.

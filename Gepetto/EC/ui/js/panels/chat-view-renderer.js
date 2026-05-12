@@ -19,7 +19,7 @@ Calls: []
 DependsOn: []
 ---
 */
-// ARCHITECTURE (AP-11):
+// ARCHITECTURE:
 // - Mixin for ChatView (Object.assign pattern)
 // - Pure rendering — no state management, no business logic
 // - All methods have access to ChatView instance via `this`
@@ -91,10 +91,9 @@ const ChatViewRenderer = {
 
     const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
 
-    // BL-051 AP-9: derive state from own polling data; both lanes
-    // converge on `active_runtime` and `active_profile_id` (Ollama
-    // wrapper synthesizes active_runtime explicitly, see chat-view.js
-    // pollStatus). K5 fallback chain (|| .runtime, || .profile_id) removed.
+    // Derive state from own polling data; both lanes converge on
+    // `active_runtime` and `active_profile_id` (Ollama wrapper synthesizes
+    // active_runtime explicitly, see chat-view.js pollStatus).
     const state = this.lastStatus?.state || 'OFF';
     const isOllama = this.lastStatus?.active_runtime === 'ollama';
     let activeProfile, healthChecks;
@@ -153,7 +152,7 @@ const ChatViewRenderer = {
     text.textContent = statusText;
     text.classList.toggle('clickable', isClickable);
 
-    // BL-045: Gate chat input from own polled status, not stale rtPanel
+    // Gate chat input from own polled status, not stale rtPanel
     const isReady = state === 'READY';
     const canSend = isReady && !this.isLoading;
 
@@ -174,7 +173,7 @@ const ChatViewRenderer = {
       maxTokensEl.style.display = workerInfo?.worker_ready ? '' : 'none';
     }
 
-    // Runtime badge (IC-6) — BL-045: derive from own status
+    // Runtime badge (IC-6) — derive from own status
     if (runtimeBadge) {
       let runtimeType = null;
       if (isOllama) {
