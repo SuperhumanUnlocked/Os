@@ -9,7 +9,7 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Executes approved write/append operations with integrity checks.
@@ -17,7 +17,7 @@
 # DocID: "d5e6f7a8b901234567890abcdef12345"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.Services.Access.FileOps"
+#   - "Gepetto.EC.FileService.FileOps"
 # DependsOn: []
 # ---
 

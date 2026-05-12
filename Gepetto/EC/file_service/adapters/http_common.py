@@ -8,7 +8,7 @@
 # FilePath: "Gepetto/EC/file_service/adapters/http_common.py"
 # Layer: "Presentation"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Shared utilities for HTTP adapter and routers.
@@ -110,7 +110,7 @@ def decision_to_http(decision: 'AccessDecision') -> tuple[int, dict]:
     Returns:
         tuple: (status_code, response_dict)
     
-    ChatGPT Corrections:
+    Behavior notes:
     - meta encapsulated (not blind update)
     - session_required → 401 (not 403)
     - expires_at string-safe
@@ -142,11 +142,11 @@ def decision_to_http(decision: 'AccessDecision') -> tuple[int, dict]:
     if decision.meta:
         response["meta"] = decision.meta
 
-    # BL-051 AP-10.5b F6/F7: resolver diagnostics so HTTP callers can
-    # distinguish file-not-found-because-deleted from
-    # file-not-found-because-root-changed without re-running the resolver.
-    # Identity-only failures above the resolver leave these fields None
-    # in the AccessDecision; we only emit them when set.
+    # Resolver diagnostics so HTTP callers can distinguish
+    # file-not-found-because-deleted from file-not-found-because-
+    # root-changed without re-running the resolver. Identity-only
+    # failures above the resolver leave these fields None in the
+    # AccessDecision; we only emit them when set.
     if decision.resolved_path is not None:
         response["resolved_path"] = decision.resolved_path
     if decision.client_workspace_root is not None:
@@ -154,15 +154,15 @@ def decision_to_http(decision: 'AccessDecision') -> tuple[int, dict]:
     if decision.requested_path_kind is not None:
         response["requested_path_kind"] = decision.requested_path_kind
 
-    # BL-051 AP-10.5b F1: approval-axis fields. AccessDecision is the
-    # single source of truth (Option I). HTTP forwards verbatim; the
-    # decision_to_http mapper does not interpret reason strings.
+    # Approval-axis fields. AccessDecision is the single source of
+    # truth; HTTP forwards verbatim. The decision_to_http mapper does
+    # not interpret reason strings.
     if decision.approval_mode is not None:
         response["approval_mode"] = decision.approval_mode
     if decision.approval_outcome is not None:
         response["approval_outcome"] = decision.approval_outcome
 
-    # Map status to HTTP code (ChatGPT-corrected)
+    # Map status to HTTP code
     status_code_map = {
         "allow": 200,
         "denied": 403,
@@ -181,9 +181,9 @@ def diagnostics_dict(decision: 'AccessDecision') -> dict:
     Extract the 6 diagnostic fields from an AccessDecision as a dict
     suitable for **-spreading into a success-path response.
 
-    BL-051 AP-10.5b F1 + F6/F7: success responses (HTTP 200, MCP
-    success) are built manually by individual endpoints/handlers. To
-    keep diagnostic propagation consistent with decision_to_http (which
+    Success responses (HTTP 200, MCP success) are built manually by
+    individual endpoints/handlers. To keep diagnostic propagation
+    consistent with decision_to_http (which handles non-success
     handles non-success responses and already emits client_id), this
     helper returns the same fields in the same `is not None`-guarded
     form (client_id is required on AccessDecision and therefore always
@@ -223,7 +223,7 @@ def diagnostics_dict(decision: 'AccessDecision') -> dict:
 
 
 # ============================================
-# Ops Helpers (Phase 2.6)
+# Ops Helpers
 # ============================================
 
 def normalize_path(path: str) -> str:
@@ -267,12 +267,12 @@ def normalize_path(path: str) -> str:
 def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Optional['JSONResponse']]:
     """
     Extract client_id for Ops endpoints (Header-only, NO body).
-    Validates IP binding AND governance authorization (BL-046 Slice 1 C-3).
+    Validates IP binding AND governance authorization.
     
     Three-layer authorization:
       Layer 1: Header extraction (X-Access-Client-Id or X-Client-Id)
       Layer 2: IP binding (validate_client_id_for_ip against ip_client_binding)
-      Layer 3: Governance authorization (MKStore.governance_authorized) [C-3]
+      Layer 3: Governance authorization (MKStore.governance_authorized)
     
     Layer 3 applies to ALL /ops/* routes via this single helper:
       - /ops/clients/*   (EC/file_service)
@@ -286,7 +286,7 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
     
     DB-level errors (FileNotFoundError, sqlite3 errors) propagate -> FastAPI 500.
     This is intentional fail-closed: a governance DB outage must alarm the
-    operator, not be masked as a benign 403. See Tracker DR-5.
+    operator, not be masked as a benign 403.
     
     Args:
         request: FastAPI request
@@ -296,7 +296,7 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
         - If valid: (client_id, None)
         - If error: (None, JSONResponse)
     
-    ChatGPT Correction: Ops endpoints use NO body client_id (security).
+    Security note: Ops endpoints use NO body client_id.
     """
     from fastapi.responses import JSONResponse
     
@@ -319,7 +319,7 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
     if error:
         return None, JSONResponse(error, status_code=403)
     
-    # Layer 3: Governance authorization (BL-046 Slice 1 C-3, Q3-B).
+    # Layer 3: Governance authorization.
     # MKStore is the single source of truth for who may operate /ops/*.
     svc = request.app.state.access_service
     client = svc.mk_store.get_client(client_id)
@@ -351,12 +351,11 @@ def check_actor_non_identity(
     Enforce Actor≠Actor governance invariant: a client may not approve
     or reject its own request.
     
-    BL-046 Slice 1 C-3 (Q3-B / DR-4): Renamed from check_ops_authorization
-    and stripped to its essence. The previous version conflated two
-    distinct concepts:
+    Splits the previous check_ops_authorization helper into two distinct
+    concepts:
     
       1. Ops authorization ("may this client perform Ops?")
-         → now lives in extract_and_validate_ops_client (Layer 3,
+         → lives in extract_and_validate_ops_client (Layer 3,
            MKStore.governance_authorized)
       2. Actor non-identity ("may this client approve its own request?")
          → stays here, separate, irreducible

@@ -8,7 +8,7 @@
 # FilePath: "Gepetto/EC/file_service/dtos/__init__.py"
 # Layer: "Domain"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Root package for S1 Access Service DTOs. Contains the `ui/` sub-package
@@ -23,4 +23,4 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""S1 Access Service DTO package (BL-051 AP-3)."""
+"""S1 Access Service DTO package."""

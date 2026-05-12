@@ -8,7 +8,7 @@
 # FilePath: "Gepetto/EC/file_service/adapters/http_endpoints_fileops.py"
 # Layer: "Presentation"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   FileOps HTTP endpoints (/access_*) for Access Service.
@@ -183,7 +183,7 @@ async def fs_edit(
     svc = Depends(get_access_service)
 ):
     """
-    Edit file (search-and-replace) — dual-path (WP 3.3b AP-3a).
+    Edit file (search-and-replace) — dual-path.
 
     dry_run=True  → read governance, returns preview/diff (always 200).
     dry_run=False → write governance:
@@ -688,7 +688,7 @@ async def fs_write(
     svc = Depends(get_access_service)
 ):
     """
-    Write file — dual-path (WP 3.3b).
+    Write file — dual-path.
     Auto-approved → execute directly → 200.
     Pending → ConfirmationHub → 202.
     """
@@ -778,7 +778,7 @@ async def fs_append(
     svc = Depends(get_access_service)
 ):
     """
-    Append to file — dual-path (WP 3.3b).
+    Append to file — dual-path.
     Auto-approved → execute directly → 200.
     Pending → ConfirmationHub → 202.
     """
@@ -866,7 +866,7 @@ async def fs_delete(
     svc = Depends(get_access_service)
 ):
     """
-    Delete file — dual-path (WP 3.3b AP-3b).
+    Delete file — dual-path.
     Auto-approved → delete directly → 200.
     Pending → ConfirmationHub → 202.
     Directories not supported.

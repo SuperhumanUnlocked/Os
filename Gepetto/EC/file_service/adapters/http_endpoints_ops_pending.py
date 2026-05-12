@@ -8,7 +8,7 @@
 # FilePath: "Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py"
 # Layer: "Presentation"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Ops Pending HTTP endpoints (/ops/pending/*) for Access Service.
@@ -252,7 +252,7 @@ async def approve_request(request: Request, request_id: str):
             status_code=404
         )
     
-    # Layer 4: Actor≠Actor invariant (BL-046 C-3 / DR-4: Ops-authz now in helper)
+    # Layer 4: Actor≠Actor invariant (Ops-authz handled in extract_and_validate_ops_client)
     requesting_client_id = pending.get('client_id')
     error_resp = check_actor_non_identity(
         approving_client_id=client_id,
@@ -377,7 +377,7 @@ async def reject_request(request: Request, request_id: str):
             status_code=404
         )
     
-    # Layer 4: Actor≠Actor invariant (BL-046 C-3 / DR-4: Ops-authz now in helper)
+    # Layer 4: Actor≠Actor invariant (Ops-authz handled in extract_and_validate_ops_client)
     requesting_client_id = pending.get('client_id')
     error_resp = check_actor_non_identity(
         approving_client_id=client_id,

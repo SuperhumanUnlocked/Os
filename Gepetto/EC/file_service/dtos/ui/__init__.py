@@ -8,7 +8,7 @@
 # FilePath: "Gepetto/EC/file_service/dtos/ui/__init__.py"
 # Layer: "Domain"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   UI-facing DTOs for S1 Access Service. Pydantic-v2, contract-stable.
@@ -23,7 +23,7 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""UI-facing DTOs for S1 Access Service (BL-051 AP-3)."""
+"""UI-facing DTOs for S1 Access Service."""
 
 from Gepetto.EC.file_service.dtos.ui.governance import (
     GovernanceClientDTO,

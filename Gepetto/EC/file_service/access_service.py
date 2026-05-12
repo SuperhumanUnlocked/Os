@@ -9,16 +9,15 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
-# Status: "Draft"
+# Maturity: "3 - Stable"
+# Status: "Active"
 # Summary: >
 #   Main access service module with request dispatch, config loading,
 #   session-gate logic, and audit logging. Orchestrates SessionManager,
-#   ConfirmationHub, and per-client governance via MKStore. BL-046 Slice 1
-#   C-2: reads client state from MKStore (MK/governance.db); clients.yaml
-#   no longer loaded. BL-051 AP-11a: PolicyEngine code path retired —
-#   per-client governance (workspace_root, read/write_auto_approve) is
-#   the sole authorization surface.
+#   ConfirmationHub, and per-client governance via MKStore. Reads client
+#   state from MKStore (MK/governance.db). Per-client governance
+#   (workspace_root, read/write_auto_approve flags) is the sole
+#   authorization surface.
 # Version: "2.0.0"
 # DocID: "acc1000005e5f6789012345678901234567890ab"
 # Visibility: "Visible"
@@ -70,7 +69,7 @@ from Gepetto.M2.identity.stores.sqlite_session_request_store import SQLiteSessio
 from Gepetto.M2.audit_logger import AuditLogger
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 
-# Cross-domain imports: MK governance (read-only, BL-046 Slice 1 C-2)
+# Cross-domain imports: MK governance (read-only)
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
@@ -92,10 +91,9 @@ SESSION_REQUEST_DENY_GRACE_SECONDS = 60
 
 
 # Whitelist of action verbs accepted by check_access. Defense-in-depth
-# fence (BL-051 AP-11a): unknown actions return denied with reason
-# 'unknown_action'. Replaces the implicit denial that PolicyEngine's
-# _ACTION_MAP provided pre-AP-11a. Keep in sync with the action branches
-# below (read family, list/tree/search_content, write/append/edit/delete).
+# fence: unknown actions return denied with reason 'unknown_action'.
+# Keep in sync with the action branches below (read family,
+# list/tree/search_content, write/append/edit/delete).
 VALID_ACTIONS = frozenset({
     "read",
     "read_preview",
@@ -124,10 +122,8 @@ DecisionStatus = Literal[
 ]
 
 
-# BL-051 AP-6: canonical reason string for ConfirmationHub pending requests
-# rejected as a side-effect of a per-client workspace_root change. Mirrors
-# Concept v0.8.4 §2.5 (Gemini-Pass-1 #4) which prescribes the status value
-# ``rejected_workspace_change`` for those rejections.
+# Canonical reason string for ConfirmationHub pending requests rejected
+# as a side-effect of a per-client workspace_root change.
 WORKSPACE_ROOT_CHANGE_REJECT_REASON = "rejected_workspace_change"
 
 
@@ -141,7 +137,7 @@ class WorkspaceRootValidationError(ValueError):
     ``message``, so HTTP adapters can translate to a stable 400-body
     contract: ``{"error": "<reason>", "message": "<message>"}``.
 
-    Reason codes (BL-051 AP-10.5b):
+    Reason codes:
       - ``workspace_root_not_found``     - path does not exist on disk
       - ``workspace_root_not_directory`` - path exists but is not a directory
       - ``workspace_root_invalid``       - resolver failure (UNC edge,
@@ -166,9 +162,9 @@ class AccessDecision:
     Returned by AccessService.check_access() to provide a deterministic
     decision that adapters translate into responses.
 
-    Diagnostics fields (BL-051 AP-10.5b F6/F7) carry resolver context
-    so callers can distinguish file-not-found-because-deleted from
-    file-not-found-because-root-changed without re-running the resolver:
+    Diagnostics fields carry resolver context so callers can distinguish
+    file-not-found-because-deleted from file-not-found-because-root-changed
+    without re-running the resolver:
         resolved_path:           absolute, canonicalised path the
                                  resolver produced (None when the
                                  resolver did not run, e.g. unknown
@@ -181,10 +177,10 @@ class AccessDecision:
     All three are set on BOTH success and failure when resolver info
     is available; they remain None for identity-only failure paths.
 
-    Approval-axis fields (BL-051 AP-10.5b F1) describe HOW the decision
-    was reached, separate from WHAT the decision was (status). Both are
-    orthogonal: a successful read may be `auto+approved`, `session+approved`,
-    or `workflow+approved` — the same status, three different paths.
+    Approval-axis fields describe HOW the decision was reached, separate
+    from WHAT the decision was (status). Both are orthogonal: a successful
+    read may be `auto+approved`, `session+approved`, or `workflow+approved`
+    — the same status, three different paths.
         approval_mode:    'auto'     — bypassed approval workflow
                           'session'  — served by an active read-session
                           'workflow' — went through pending approval
@@ -243,17 +239,16 @@ class AccessService:
                           Resolution order: parameter → ENV → relative fallback
             mk_db_path:   Path to MK/governance.db (default: repo-relative).
                           Resolution order: parameter → repo-relative default.
-                          No ENV override (BL-046 Slice 1 C-2: matches the
-                          pattern used by EC/registry/store.py — parameter
-                          override for tests/DI, module-relative default for
-                          production).
+                          No ENV override (matches the pattern used by
+                          EC/registry/store.py — parameter override for
+                          tests/DI, module-relative default for production).
         """
         if config_dir is None:
             config_dir = os.path.join(os.path.dirname(__file__), 'config')
         
         self.config_dir = config_dir
         
-        # Policy directory resolution (Phase 2.20):
+        # Policy directory resolution:
         # 1. Explicit parameter (tests, DI)
         # 2. ENV override (deployment portability)
         # 3. Fallback: relative to config_dir (production default)
@@ -267,7 +262,7 @@ class AccessService:
                 'MK', 'policies'
             )
         
-        # MK governance DB resolution (BL-046 Slice 1 C-2):
+        # MK governance DB resolution:
         # 1. Explicit parameter (tests, DI)
         # 2. Repo-relative default: <repo>/Gepetto/MK/governance/data/governance.db
         # No ENV override — the canonical location is fixed by the MK package
@@ -284,14 +279,12 @@ class AccessService:
             )
         
         # Load YAML configuration.
-        # clients.yaml is no longer loaded (C-2): MKStore is the source of
-        # truth for client identity, authz flags, approvals, and limits.
-        # The file stays on disk until E-1 but AccessService ignores it.
-        # zones.yaml is no longer loaded (BL-051 AP-11a): per-client
+        # MKStore is the source of truth for client identity, authz flags,
+        # approvals, and limits. Zone-based policy was retired — per-client
         # governance via MKStore replaces zone-based policy evaluation.
         self.service_config = self._load_yaml('service.yaml')
         
-        # Extract workspace root: ENV override > service.yaml (Phase 2.10 portability)
+        # Extract workspace root: ENV override > service.yaml
         workspace_root_str = (
             os.environ.get('GEPETTO_WORKSPACE_ROOT')
             or self.service_config.get('workspace', {}).get('root', '')
@@ -312,7 +305,7 @@ class AccessService:
         data_dir = config_path.parent / "data"
         data_dir.mkdir(exist_ok=True)
         
-        # Initialize components with SQLite (WP-2.7)
+        # Initialize components with SQLite
         db_file = data_dir / "access.db"
         self.session_store = SQLiteSessionStore(db_file)
         self.session_request_store = SQLiteSessionRequestStore(db_file)
@@ -327,28 +320,27 @@ class AccessService:
         if cleaned_sessions > 0:
             print(f"[AccessService] Startup: cleaned {cleaned_sessions} expired sessions")
         
-        # MKStore — read-only typed access to MK/governance.db
-        # (BL-046 Slice 1 C-2). Sole authorization surface for per-client
-        # workspace_root and auto-approve flags (BL-051 AP-11a: PolicyEngine
-        # code path retired).
+        # MKStore — read-only typed access to MK/governance.db.
+        # Sole authorization surface for per-client workspace_root and
+        # auto-approve flags.
         self.mk_store = MKStore(self.mk_db_path)
         
-        # Initialize file operations (ACCESS-2)
+        # Initialize file operations
         self.file_ops = FileOperations(self.workspace_root)
         
-        # Initialize audit logger (ACCESS-3)
+        # Initialize audit logger
         audit_log_path = config_path.parent / self.service_config['logging']['audit_log_path']
         audit_log_path.parent.mkdir(parents=True, exist_ok=True)
         self.audit_logger = AuditLogger(audit_log_path)
         
-        # Initialize write executor (ACCESS-3)
+        # Initialize write executor
         self.write_executor = WriteExecutor(
             workspace_root=self.workspace_root,
             file_ops=self.file_ops,
             audit_logger=self.audit_logger
         )
         
-        # Initialize confirmation hub (ACCESS-3)
+        # Initialize confirmation hub
         queue_file = data_dir / "pending_queue.jsonl"
         payload_dir = data_dir / "pending_payloads"
         payload_dir.mkdir(exist_ok=True)
@@ -362,8 +354,7 @@ class AccessService:
             audit_logger=self.audit_logger
         )
         
-        # access.db still holds sessions + session_requests (+ legacy
-        # client_settings table until E-1 drops it). Kept accessible
+        # access.db holds sessions + session_requests. Kept accessible
         # for MCPAdapter via session_store / session_request_store.
         self.db_file = db_file
         
@@ -389,9 +380,8 @@ class AccessService:
         """
         Reload config files and reinitialize workspace-root-dependent components.
         
-        FULL RELOAD (BL-046 Slice 1 C-2):
-        - Reloads service.yaml (clients.yaml removed in C-2,
-          zones.yaml removed in BL-051 AP-11a)
+        FULL RELOAD:
+        - Reloads service.yaml
         - ENV-first root resolution (consistent with __init__)
         - Re-instantiates WriteExecutor (no stale file_ops references)
         - Re-wires ConfirmationHub (preserves in-flight queue state)
@@ -399,8 +389,7 @@ class AccessService:
         MKStore is NOT rebuilt: the governance DB path does not change
         through config reload, and MKStore holds no cached state.
         """
-        # 1. Reload config files (clients.yaml removed in C-2,
-        # zones.yaml removed in BL-051 AP-11a)
+        # 1. Reload config files
         self.service_config = self._load_yaml('service.yaml')
         
         old_root = self.workspace_root
@@ -449,17 +438,15 @@ class AccessService:
         actor: str = "admin",
         correlation_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Apply a per-client workspace_root change (BL-051 AP-6).
+        """Apply a per-client workspace_root change.
 
-        Replaces the legacy global ``apply_workspace_root_change`` for the
-        per-client surface. Side-effects are scoped to the target slot:
-        sessions and pending requests of OTHER clients are untouched.
+        Side-effects are scoped to the target slot: sessions and pending
+        requests of OTHER clients are untouched.
 
         Idempotent: when ``new_root`` already equals ``client.workspace_root``
-        the call short-circuits before any session/pending invalidation
-        (Concept §2.4 querschnitt #1, no-side-effect rule).
+        the call short-circuits before any session/pending invalidation.
 
-        Side-effect order on a real change (Concept §2.5):
+        Side-effect order on a real change:
           1. ``GovernanceTooling.set_workspace_root`` writes the new root.
           2. Pending **write-confirmation** requests in ConfirmationHub
              (per-client) are rejected with reason
@@ -470,7 +457,7 @@ class AccessService:
              API exists; PRIMARY KEY is ``client_id``).
           4. The active session in ``session_store`` is deleted.
           5. An audit event is logged with ``correlation_id`` for
-             cross-system traceability (Concept §2.4 querschnitt #2).
+             cross-system traceability.
 
         ``self.workspace_root`` (global) is intentionally NOT touched —
         per-client roots live in ``governance.db.clients.workspace_root``
@@ -520,11 +507,11 @@ class AccessService:
         if client.display_name is None:
             raise ValueError(f"slot is unoccupied (no display_name): {slot_id}")
 
-        # F5 (BL-051 AP-10.5b): Eager path validation BEFORE idempotency
-        # check and BEFORE side-effects. An invalid new_root must never
-        # be persisted, even if it equals the current value (idempotency
-        # must not preserve a broken root, e.g. a directory deleted on
-        # disk after initial set).
+        # Eager path validation BEFORE idempotency check and BEFORE
+        # side-effects. An invalid new_root must never be persisted,
+        # even if it equals the current value (idempotency must not
+        # preserve a broken root, e.g. a directory deleted on disk
+        # after initial set).
         try:
             resolved = Path(new_root).expanduser().resolve(strict=False)
         except OSError as e:
@@ -637,7 +624,7 @@ class AccessService:
         a :class:`WorkspaceRootChangePreviewDTO` describing exactly what
         the corresponding ``apply_workspace_root_change_for_client`` call
         would invalidate, across the three orthogonal pending-state
-        stores (Concept §2.5, AP-6 extension):
+        stores:
 
           1. Active session in ``SessionStore`` (PRIMARY KEY ``client_id``,
              so the list holds 0 or 1 entry).
@@ -727,7 +714,7 @@ class AccessService:
         requested_path: str,
     ) -> Tuple[bool, Optional[Path], str, str]:
         """
-        Per-client workspace-root boundary check (BL-051 AP-6).
+        Per-client workspace-root boundary check.
         
         Resolves both the client's workspace_root and the requested
         path, then checks containment with Windows-aware drive
@@ -735,8 +722,7 @@ class AccessService:
         boundary enforcement.
         
         The global self.workspace_root is intentionally NOT consulted
-        (no defense-in-depth ceiling — per BL-051 §2.7 S3 the per-client
-        root is the boundary).
+        (no defense-in-depth ceiling — the per-client root is the boundary).
         
         Args:
             client_root: client.workspace_root from MK governance (must
@@ -754,7 +740,7 @@ class AccessService:
             (Step 0.5 file-existence checks) reuse it instead of
             re-resolving from raw input.
 
-            requested_path_kind (BL-051 AP-10.5b F6/F7) is one of:
+            requested_path_kind is one of:
                 'relative' — input was relative, joined to client_root
                              before resolution;
                 'absolute' — input was absolute, resolved directly.
@@ -833,27 +819,12 @@ class AccessService:
             )
     
     # ========================================================================
-    # Client Settings (removed in BL-046 Slice 1 C-2)
+    # Client Settings
     # ========================================================================
-    # The legacy _init_client_settings / _get_read_auto_approve /
-    # _get_write_auto_approve / get_all_client_settings /
-    # update_client_settings methods were removed here. Client state
-    # (identity, authz, approvals, limits) now lives in MK/governance.db
-    # and is read via self.mk_store. The client_settings table in
-    # access.db is superseded and will be dropped in E-1.
-    #
-    # The /ops/clients/* HTTP endpoint consumers of the removed methods
-    # (http_endpoints_ops_clients.py) break intentionally at C-2. They
-    # are rewired to MKStore.list_clients() / GovernanceTooling.set_approval
-    # in C-3.
-    #
-    # BL-046 Slice 1 C-3 (2026-04-24, DR-4): rewire complete. All /ops/*
-    # routes are additionally gated by MKStore.governance_authorized via
-    # extract_and_validate_ops_client. The Actor≠Actor invariant remains
-    # separately enforced via check_actor_non_identity in http_common.
-    #
-    # BL-051 AP-5 (2026-05-03): YAML-Mirror authz (approve_client_ids /
-    # visible_client_ids) retired. governance_authorized is the single
+    # Legacy in-memory client_settings was retired. Client state (identity,
+    # authz, approvals, limits) lives in MK/governance.db and is read via
+    # self.mk_store. YAML-mirror authz (approve_client_ids /
+    # visible_client_ids) is retired; governance_authorized is the single
     # source of truth for /ops/* authorization.
     
     # ========================================================================
@@ -875,27 +846,24 @@ class AccessService:
         Returns:
             AccessDecision with status and metadata
         
-        Decision Flow (BL-051 AP-6 — per-client boundary):
-            0a. Client lookup via MKStore (vorgezogen aus altem Step 1 —
-                per-client boundary needs client context). Reasons:
+        Decision Flow (per-client boundary):
+            0a. Client lookup via MKStore. Reasons:
                   - None                  → unknown_client
                   - display_name is None  → unoccupied_slot
                   - workspace_root None   → no_workspace_assigned
             0b. Per-client workspace boundary check via
                 _is_within_client_root. The global self.workspace_root
-                is NOT consulted (no Safety Ceiling — BL-051 §2.7 S3).
+                is NOT consulted (no Safety Ceiling).
             0.5 File existence + type check (BEFORE session gate!)
             2. Session gate (external + read_* and list)
             3. Per-client governance: write/read auto-approve flags decide
-               (BL-051 AP-11a: PolicyEngine code path retired)
             4. Write/Append/Edit → pending_confirmation (only if write_auto_approve is false)
             5. Read allowed → allow
         """
-        # 0) ACTION WHITELIST (BL-051 AP-11a defense-in-depth fence).
-        #    Pre-AP-11a, PolicyEngine._ACTION_MAP denied unknown actions
-        #    via Step 3. With Step 3 retired, validate the action verb
-        #    here — BEFORE any client lookup or boundary work — so an
-        #    unknown verb cannot fall through to Step 5 (read allow).
+        # 0) ACTION WHITELIST (defense-in-depth fence).
+        #    Validate the action verb here — BEFORE any client lookup or
+        #    boundary work — so an unknown verb cannot fall through to
+        #    Step 5 (read allow).
         if action not in VALID_ACTIONS:
             return AccessDecision(
                 status="denied",
@@ -908,10 +876,9 @@ class AccessService:
                 approval_outcome="denied",
             )
         
-        # 0a) CLIENT LOOKUP (vorgezogen aus altem Step 1).
+        # 0a) CLIENT LOOKUP.
         #     The per-client boundary check below requires client.workspace_root,
-        #     so identity must be resolved first. Order of identity reasons
-        #     mirrors the legacy Step 1 order to keep external behaviour stable.
+        #     so identity must be resolved first.
         client = self.mk_store.get_client(client_id)
         
         if client is None:
@@ -938,10 +905,9 @@ class AccessService:
                 approval_outcome="denied",
             )
         if client.workspace_root is None:
-            # BL-051 AP-6: NULL workspace_root means "no active boundary";
-            # access denied per Concept v0.8.3 §2.5 (semantics ChatGPT-Pass-6 #4).
-            # Reserved slots stay NULL; occupants must explicitly receive a root
-            # via PUT /ops/clients/{slot_id}/workspace_root.
+            # NULL workspace_root means "no active boundary"; access denied.
+            # Reserved slots stay NULL; occupants must explicitly receive
+            # a root via PUT /ops/clients/{slot_id}/workspace_root.
             return AccessDecision(
                 status="denied",
                 client_id=client_id,
@@ -955,27 +921,24 @@ class AccessService:
         
         client_type = client.client_type
         
-        # 0b) PER-CLIENT WORKSPACE BOUNDARY CHECK (BL-051 AP-6).
+        # 0b) PER-CLIENT WORKSPACE BOUNDARY CHECK.
         #     The per-client root is THE boundary — no defence-in-depth via
-        #     self.workspace_root (BL-051 §2.7 S3 explicit decision).
+        #     self.workspace_root.
         is_valid, resolved_path, error_msg, requested_path_kind = self._is_within_client_root(
             client.workspace_root, path
         )
 
-        # BL-051 AP-10.5b F6/F7: bundle resolver diagnostics so every
-        # AccessDecision below this point carries `resolved_path`,
-        # `client_workspace_root`, and `requested_path_kind`. This lets
-        # callers distinguish file-not-found-because-deleted from
-        # file-not-found-because-root-changed without re-running the
-        # resolver. Identity-only failure paths above (unknown_client,
-        # unoccupied_slot, no_workspace_assigned, unclassified_slot)
-        # leave these fields None.
+        # Bundle resolver diagnostics so every AccessDecision below this
+        # point carries `resolved_path`, `client_workspace_root`, and
+        # `requested_path_kind`. This lets callers distinguish
+        # file-not-found-because-deleted from file-not-found-because-
+        # root-changed without re-running the resolver. Identity-only
+        # failure paths above (unknown_client, unoccupied_slot,
+        # no_workspace_assigned) leave these fields None.
         #
-        # BL-051 AP-10.5b F1: resolver-stage denials (boundary,
-        # file_not_found, etc.) carry approval_mode='none' +
-        # approval_outcome='denied' — the approval pathway never
-        # came into play. Bundled here so all resolver-stage denied
-        # returns inherit it via **diagnostics.
+        # Resolver-stage denials (boundary, file_not_found, etc.) carry
+        # approval_mode='none' + approval_outcome='denied' — the approval
+        # pathway never came into play.
         diagnostics = {
             "resolved_path": str(resolved_path) if resolved_path is not None else None,
             "client_workspace_root": client.workspace_root,
@@ -1065,15 +1028,14 @@ class AccessService:
                     **diagnostics,
                 )
         
-        # 2) Read gate (ALL client types — INV-4 Unified Client Model)
+        # 2) Read gate (ALL client types)
         #    client.read_auto_approve=True  → skip gate entirely
         #    client.read_auto_approve=False → external: session workflow,
         #                                     local/admin: denied
         #
-        # BL-051 AP-10.5b F1: track which read-path was taken so the final
-        # allow-decision can populate approval_mode. None for non-read
-        # actions (write/append/edit/delete) — those set their own mode
-        # at the write-decision below.
+        # read_path_taken records whether the read came in via auto-approve,
+        # via an active session, or via a non-read action. For non-read
+        # actions control would not reach here — writes return earlier.
         read_path_taken: Optional[str] = None
         is_read_action = action in (
             "read_preview", "read_tail", "read_range",
@@ -1088,12 +1050,13 @@ class AccessService:
                 current_revision = self.session_store.get_current_root_revision()
                 session_id = self.session_manager.check_session(client_id, current_revision)
                 if not session_id:
-                    # F2 fix: respect a recent denial. If the most recent
-                    # session_request for this client was denied within the
-                    # grace window, return denied instead of re-creating a
-                    # pending request. This prevents the deny -> re-pend
-                    # infinite loop. After the grace window, drop the stale
-                    # denied row and proceed with a fresh pending request.
+                    # Respect a recent denial. If the most recent
+                    # session_request for this client was denied within
+                    # the grace window, return denied instead of
+                    # re-creating a pending request. This prevents the
+                    # deny -> re-pend infinite loop. After the grace
+                    # window, drop the stale denied row and proceed with
+                    # a fresh pending request.
                     last_denial = self.session_request_store.get_latest_denial(client_id)
                     if last_denial is not None:
                         elapsed = (datetime.now() - last_denial).total_seconds()
@@ -1115,8 +1078,8 @@ class AccessService:
                                 **{
                                     **diagnostics,
                                     "approval_mode": "workflow",
-                                    # ChatGPT-Schärfung: 'denied' (nicht 'rejected')
-                                    # — 'rejected' bleibt ConfirmationHub-Konvention.
+                                    # 'denied' (not 'rejected') — 'rejected'
+                                    # is reserved for ConfirmationHub.
                                     "approval_outcome": "denied",
                                 },
                             )
@@ -1149,8 +1112,7 @@ class AccessService:
                     )
                 # Refresh session activity
                 self.session_manager.refresh_session(client_id)
-                # BL-051 AP-10.5b F1: session-hit path — final allow will
-                # carry approval_mode='session'.
+                # session-hit path — final allow will carry approval_mode='session'.
                 read_path_taken = "session"
             else:
                 # Local/admin: read not auto-approved → denied
@@ -1164,11 +1126,10 @@ class AccessService:
                     **diagnostics,
                 )
         
-        # 3) Policy evaluation retired (BL-051 AP-11a). Per-client governance
-        #    via MKStore (workspace_root + auto-approve flags) is the sole
-        #    authorization surface. The boundary check (Step 0b) and the
-        #    write/read-auto-approve flags below replace the zone-based
-        #    deny path.
+        # 3) Per-client governance via MKStore (workspace_root +
+        #    auto-approve flags) is the sole authorization surface. The
+        #    boundary check (Step 0b) and the write/read-auto-approve
+        #    flags below replace the zone-based deny path.
         
         # 4) Write/Append/Edit/Delete → auto-approve or pending_confirmation
         if action in ("write", "append", "edit", "delete"):
@@ -1203,10 +1164,10 @@ class AccessService:
         
         # 5) Read operation allowed
         #
-        # BL-051 AP-10.5b F1: read_path_taken records whether the read
-        # came in via auto-approve (read_auto_approve=True), via an
-        # active session, or via a non-read action. For non-read actions
-        # control would not reach here — writes return earlier.
+        # read_path_taken records whether the read came in via
+        # auto-approve (read_auto_approve=True), via an active session,
+        # or via a non-read action. For non-read actions control would
+        # not reach here — writes return earlier.
         return AccessDecision(
             status="allow",
             client_id=client_id,
@@ -1224,11 +1185,11 @@ class AccessService:
         """
         Get client limits for file operations.
         
-        BL-046 Slice 1 C-2: reads from MKStore. Preserves the legacy
-        ``0 = unlimited`` semantics — the governance schema stores
-        ``max_lines`` / ``max_bytes`` as ``NOT NULL DEFAULT 0`` and
-        ClientLimits interprets 0 as "unlimited". Returns None for
-        unknown or unoccupied slots (caller treats as "no client").
+        Reads from MKStore. Preserves the legacy ``0 = unlimited``
+        semantics — the governance schema stores ``max_lines`` /
+        ``max_bytes`` as ``NOT NULL DEFAULT 0`` and ClientLimits
+        interprets 0 as "unlimited". Returns None for unknown or
+        unoccupied slots (caller treats as "no client").
         
         Args:
             client_id: Slot identifier (e.g. 'external_1', 'internal_2').
@@ -1271,7 +1232,7 @@ def test_config_loading():
         print(f"   Workspace Root: {service.workspace_root}")
         print(f"   Session Timeout: {service.service_config['sessions']['timeout_minutes']} minutes")
         
-        # BL-046 Slice 1 C-2: clients come from MKStore, not clients.yaml
+        # Clients come from MKStore
         all_clients = service.mk_store.list_clients()
         occupied = [c for c in all_clients if c.display_name is not None]
         print(f"\n✅ Clients Loaded from MKStore: "
@@ -1283,7 +1244,7 @@ def test_config_loading():
         print(f"\n✅ Session Manager Initialized")
         print(f"   Store Type: {type(service.session_store).__name__}")
         
-        print(f"\n✅ Write Components Initialized (ACCESS-3)")
+        print(f"\n✅ Write Components Initialized")
         print(f"   WriteExecutor: {type(service.write_executor).__name__}")
         print(f"   ConfirmationHub: {type(service.confirmation_hub).__name__}")
         print(f"   AuditLogger: {type(service.audit_logger).__name__}")
@@ -1304,5 +1265,5 @@ if __name__ == "__main__":
         success = test_config_loading()
         sys.exit(0 if success else 1)
     
-    print("Access Service (ACCESS-3)")
+    print("Access Service")
     print("Usage: python access_service.py --test-config")

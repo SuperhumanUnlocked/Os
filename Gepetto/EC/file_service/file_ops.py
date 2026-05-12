@@ -9,7 +9,7 @@
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Transport-neutral file operations with limit enforcement and path validation.
@@ -44,7 +44,7 @@ import os
 @dataclass
 class ClientLimits:
     """
-    Client limits from clients.yaml
+    Client limits from MK governance.
     
     Single source of truth for file operation constraints.
     """

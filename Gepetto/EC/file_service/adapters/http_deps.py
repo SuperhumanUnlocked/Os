@@ -8,7 +8,7 @@
 # FilePath: "Gepetto/EC/file_service/adapters/http_deps.py"
 # Layer: "Presentation"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Dependency injection for FastAPI endpoints.

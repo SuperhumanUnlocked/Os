@@ -77,6 +77,52 @@ v1.2.0 vom 2025-12-29, deklariert sich als "binding". Beschreibt WP-D-UI-Layout-
 
 ---
 
+## PIII-10 — `access_service.py` >1000 LOC (aus AP-I-9)
+
+`Gepetto/EC/file_service/access_service.py` ist ~1303 Zeilen und damit über der Refactor-Schwelle von master.md §2. Beherbergt heute mindestens fünf Verantwortlichkeiten: Konfig-Loader (`_load_yaml` + `reload_config`), per-Client-Boundary-Check (`_is_within_client_root`), zentrale Gatekeeper-Methode (`check_access`, Steps 0–5), Workspace-Root-Mutator + Preview (`apply_workspace_root_change_for_client` / `preview_workspace_root_change_for_client`), und Client-Limit-Resolver (`get_client_limits`). Trigger T5. Refactor-BL Triangle-pflichtig — `check_access` ist die einzige Authorization-Surface, jeder Split muss die Reihenfolge der Decision-Steps invariant halten.
+
+---
+
+## PIII-11 — `mcp_adapter.py` >1000 LOC (aus AP-I-9)
+
+`Gepetto/EC/file_service/adapters/mcp_adapter.py` ist ~1846 Zeilen und damit mit Abstand das größte File des Moduls. Single-Class-Orchestrator `MCPAdapter` mit 11 `handle_*`-Methoden (List/Tree/SearchContent/ReadMulti/ReadPreview/ReadTail/ReadRange für Read; Write/Append/Edit/Delete für Schreib-Ops), JIT-Config-Freshness, Session-Polling, Write-Polling, Diagnostics-Helper, Audit-Logging-Funnel. Trigger T5. Mögliche Splits: Read- vs Write-Handler-Mixin, Polling-Modul, Diagnostics+Audit-Helper-Modul. Triangle-pflichtig — Konsumenten sind externe MCP-Clients (Claude Desktop, ChatGPT Desktop), Wire-Format und Tool-Annotations dürfen sich nicht ändern.
+
+---
+
+## PIII-12 — Dead `policies_dir`-Parameter-Kette (aus AP-I-9)
+
+Konstruktor-Parameter `policies_dir` lebt in `AccessService.__init__`, `create_app`, allen Test-Fixtures, plus ENV-Var `GEPETTO_POLICIES_DIR` und `_load_yaml(filename, from_policies=False)`-Branch. Grep bestätigt: `from_policies=True` wird im gesamten Codebase nirgendwo aufgerufen. Der Branch + die ganze Parameter-Kette sind toter Konstruktor-Surface, übrig aus PolicyEngine-Ära (retired BL-051 AP-11a). Test-Kommentar in `test_http_adapter.py` Z. 449–451 referenziert das explizit als „will be cleaned up in AP-11b/d" — wurde nicht erledigt. Trigger T1 (Konstruktor-Signatur ändert sich) + T3 (Test-Fixtures müssen folgen). Eigener BL, klein. Triangle nicht zwingend (mechanisch + lokal), aber empfohlen wegen Konstruktor-Surface-Touch.
+
+---
+
+## PIII-13 — `tests/test_workspace_root_per_client.py` >1000 LOC (aus AP-I-9)
+
+`Gepetto/EC/file_service/tests/test_workspace_root_per_client.py` ist ~1300 Zeilen. Test-Subject ist die BL-051 AP-6 per-Client-Workspace-Root-Surface, organisiert in mehreren Test-Klassen (`TestAccessCheckPerClientBoundary`, `TestApplyWorkspaceRootChangeForClient`, `TestApplyWorkspaceRootPathValidation` ~7 Tests, `TestAccessDecisionDiagnostics` ~4 Tests, `TestApprovalModeOutcome` ~6 Tests, weitere). Trigger T5. T7 möglich — manche Klassen könnten in dedizierte Files wandern (z.B. `test_apply_workspace_root_path_validation.py`, `test_access_decision_diagnostics.py`), das wäre eher Test-Refactor als Logik-Refactor. Niedrigere Prio als PIII-10/11.
+
+---
+
+## PIII-14 — `tests/test_http_adapter.py` >1000 LOC (aus AP-I-9)
+
+`Gepetto/EC/file_service/tests/test_http_adapter.py` ist 1389 Zeilen. Kombiniert mindestens fünf disjunkte Test-Subjects: `TestHealthEndpoint`, `TestOpsEndpointsStubs` (Phase 2.6), `TestOpsReadEndpoints` (/ops/pending Lese-Pfad), `TestOpsActionEndpoints` (approve/reject), `TestHttpResponseDiagnostics` (BL-051 AP-10.5b F1/F6/F7). Natürlicher Split entlang Ops-vs-FileOps-vs-Diagnostics. Trigger T5. Niedrigere Prio als PIII-10/11 (Test-Refactor, kein Production-Code).
+
+---
+
+## PIII-15 — Tote API-Surface + unfertige Architektur-Reste in EC/file_service (aus AP-I-9)
+
+Mehrere zusammenhängende Befunde ohne aufgefundene Konsumenten im D:\Lab-Tree, deren Drop architektonische Entscheidungen impliziert:
+
+**Public Methoden ohne Konsumenten:**
+- `AccessService.get_active_sessions()` (access_service.py:1215) und `AccessService.cleanup_expired_sessions()` (access_service.py:1219) — Wrapper-Methoden auf `session_manager.*`. Kein Grep-Treffer außerhalb der Definitionen.
+- `http_deps.py` `get_confirmation_hub()` und `get_audit_logger()` — Depends-Provider. Importiert in `http_adapter.py` (Top-Level-Import) aber von keinem Endpoint via `Depends(...)` aufgerufen.
+
+**Tote Top-Level-Imports in http_adapter.py:** 14 Symbole importiert aber im File-Body nirgends genutzt: `extract_client_id`, `validate_client_id_for_ip`, `decision_to_http`, `normalize_path`, `extract_and_validate_ops_client`, `get_confirmation_hub`, `get_audit_logger`, `get_access_service`, `FileOperations`, `ClientLimits`, `PathValidationError`, `ConfirmationHub`, `AuditLogger`, `BaseModel`. Mechanisch lokal entfernbar, aber semantisch unklar — könnten Vorbereitungs-Imports für den noch unfertigen `ops_get_audit`-Stub sein (siehe unten).
+
+**Unfertiger Architektur-Stub `ops_get_audit`:** http_adapter.py definiert `ops_get_audit()` als Stub (Z. 230), gibt 501 zurück mit Nachricht `"Ops endpoint stub (Commit 1)"`. Wird via `_register_ops_routes` als `/ops/audit` registriert. Aus dem FS-Stand 2026-04-12 war ein vollständiges Audit-Endpoint geplant. Drop oder Vervollständigung ist eine Architektur-Entscheidung, nicht Phase-II-Material.
+
+Trigger: T1 (alle Items sind Teil der öffentlichen API von `AccessService`, `http_deps` bzw. `http_adapter`) + T3 (Imports könnten Vorbereitungs-Imports für den Stub sein — stille Drop-Entscheidung würde diese Intention verlieren). Eigener BL, Triangle-pflichtig. Der BL muss zuerst klären ob `ops_get_audit` vervollständigt oder verworfen wird; die Drop-Entscheidung für Imports/Methoden hängt davon ab.
+
+---
+
 ## Watch-Items (niedrige Prio, kein eigener BL)
 
 **`inspect-schema` CLI-Subcommand** (aus AP-I-4)

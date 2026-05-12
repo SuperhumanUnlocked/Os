@@ -8,14 +8,14 @@
 # FilePath: "Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py"
 # Layer: "Presentation"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Ops Client Settings HTTP endpoints (/ops/clients/*) for Access Service.
 #   GET lists all 7 governance slots, PUT updates per-slot read/write
-#   auto-approve flags. BL-046 Slice 1 C-3: rewired to MKStore (read) and
-#   GovernanceTooling (write); legacy clients.yaml + client_settings table
-#   are no longer consulted.
+#   auto-approve flags. Rewired to MKStore (read) and GovernanceTooling
+#   (write); legacy clients.yaml + client_settings table are no longer
+#   consulted.
 # Version: "2.0.0"
 # DocID: "ops-clients-001"
 # Visibility: "Visible"
@@ -33,7 +33,6 @@ Handles /ops/clients/* endpoints:
 
 Security: Authorization runs via extract_and_validate_ops_client (Layer 1
 header + Layer 2 IP binding + Layer 3 MKStore.governance_authorized).
-See BL-046 Slice 1 Tracker DR-4.
 
 Data source: MK/governance.db via AccessService.mk_store (read) and
 GovernanceTooling(AccessService.mk_db_path) (write). The legacy
@@ -81,7 +80,7 @@ class UpdateClientSettingsRequest(BaseModel):
 
 
 class UpdateWorkspaceRootRequest(BaseModel):
-    """Request body for PUT /ops/clients/{slot_id}/workspace_root (BL-051 AP-6).
+    """Request body for PUT /ops/clients/{slot_id}/workspace_root.
 
     The single mandatory field carries the new per-client filesystem
     root. Empty / whitespace-only values are rejected at the endpoint
@@ -95,7 +94,7 @@ class UpdateWorkspaceRootRequest(BaseModel):
 # ============================================
 
 def _client_to_dto(client) -> GovernanceClientDTO:
-    """Project an MKStore.Client dataclass to the BL-051 AP-6 UI DTO.
+    """Project an MKStore.Client dataclass to the UI DTO.
 
     Returns the curated :class:`GovernanceClientDTO` shape: identity +
     trust + boundary + computed ``is_bound``. Runtime/profile and the
@@ -301,23 +300,22 @@ async def update_workspace_root(
     request: Request,
     x_correlation_id: Optional[str] = Header(default=None),
 ):
-    """Update per-client workspace_root (BL-051 AP-6).
+    """Update per-client workspace_root.
 
     Idempotent: when the proposed value already matches
     ``client.workspace_root``, no sessions or pending requests are
-    invalidated (Concept §2.4 querschnitt #1, no-side-effect rule).
+    invalidated (no-side-effect rule).
 
     Side-effects on a real change are scoped to ``slot_id`` only —
-    other clients' sessions and pending requests are untouched
-    (Concept §2.5).
+    other clients' sessions and pending requests are untouched.
 
     The optional ``X-Correlation-Id`` header is propagated to the audit
-    event for cross-system traceability (Concept §2.4 querschnitt #2).
+    event for cross-system traceability.
 
     Returns:
         200: {"status": "success", "slot_id": ..., "result": {...}}
         400: Missing/empty workspace_root OR caller header missing OR
-             new_root is structurally invalid (BL-051 AP-10.5b F5).
+             new_root is structurally invalid.
              Body for invalid-root cases:
              {"error": <reason>, "message": <human readable>}
              Reasons:
@@ -408,10 +406,10 @@ async def update_workspace_root(
     # Apply via the AccessService method, which orchestrates set_workspace_root
     # plus per-client session/pending invalidation and audit logging.
     #
-    # WorkspaceRootValidationError (BL-051 AP-10.5b F5) signals an invalid
-    # new_root (does not exist on disk, is not a directory, or fails to
-    # resolve). Validation runs BEFORE any side-effect, so a 400 response
-    # leaves sessions/pending requests untouched.
+    # WorkspaceRootValidationError signals an invalid new_root (does not
+    # exist on disk, is not a directory, or fails to resolve). Validation
+    # runs BEFORE any side-effect, so a 400 response leaves sessions/pending
+    # requests untouched.
     try:
         result = svc.apply_workspace_root_change_for_client(
             slot_id,
@@ -461,12 +459,11 @@ async def preview_workspace_root(
     req: UpdateWorkspaceRootRequest,
     request: Request,
 ):
-    """Preview side-effects of a per-client workspace_root change (BL-051 AP-6).
+    """Preview side-effects of a per-client workspace_root change.
 
     Read-only. Returns a :class:`WorkspaceRootChangePreviewDTO` describing
     exactly what the corresponding ``PUT /ops/clients/{slot_id}/workspace_root``
-    would invalidate, across the three orthogonal pending-state stores
-    (Concept §2.5, AP-6 extension):
+    would invalidate, across the three orthogonal pending-state stores:
 
       1. Active session in ``SessionStore`` (PK ``client_id``).
       2. Pending read-session-approval request in

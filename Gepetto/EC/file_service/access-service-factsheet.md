@@ -1,11 +1,11 @@
 # Access Service - Fact Sheet
 
 **Component:** Gepetto.EC.FileService  
-**Fact Sheet Version:** v2.0.0  
-**Describes Code Version:** v1.8.0 (Post WP 3.3b)  
-**Last Updated:** 2026-04-12  
+**Fact Sheet Version:** v4.0.0  
+**Describes Code Version:** v1.8.0 (Post BL-046 + BL-051 + BL-05Y + BL-05W)  
+**Last Updated:** 2026-05-12  
 **Maintainer:** Mirko Kubin  
-**Status:** Production-Ready (315 tests)
+**Status:** Production-Ready (full suite green, 1715 tests)
 
 ---
 
@@ -22,12 +22,12 @@
 | `access_tree` | `path=".", max_depth=3, exclude_patterns=[]` | `{tree, entry_count}` | No |
 | `access_search_content` | `query, path=".", file_pattern="*", max_results=20, context_lines=2` | `{matches, match_count}` | No |
 | `access_read_multi` | `paths[], lines=80` | `{results[], total_success}` | No |
-| `access_write` | `path, content` | `{request_id, status: "pending_confirmation"}` | Yes |
-| `access_append` | `path, content` | `{request_id, status: "pending_confirmation"}` | Yes |
-| `access_edit` | `path, edits[{old_text, new_text}], dry_run=false` | `{status, diff}` or `{request_id}` | Yes |
-| `access_delete` | `path` | `{request_id, status: "pending_confirmation"}` | Yes |
+| `access_write` | `path, content` | `{status: "success"|"pending_confirmation", ...}` | Yes |
+| `access_append` | `path, content` | `{status: "success"|"pending_confirmation", ...}` | Yes |
+| `access_edit` | `path, edits[{old_text, new_text}], dry_run=false` | `{status: "success"|"pending_confirmation", diff}` | Yes |
+| `access_delete` | `path` | `{status: "success"|"pending_confirmation", ...}` | Yes |
 
-**Auth:** All MCP tools require active session (external clients only).
+**Auth:** External clients with `read_auto_approve=false` require an active session for read operations; sessions are created by operator approval via `/ops/sessions/requests/approve`. Clients with `read_auto_approve=true` bypass the session gate. Write operations resolve per `write_auto_approve`: when True, the tool executes directly and returns `"success"`; when False, it creates a pending request and returns `"pending_confirmation"`.
 
 ### HTTP Endpoints (Spark LLMs + UI)
 
@@ -49,25 +49,27 @@
 
 **Header:** `X-Access-Client-Id: <client_id>` OR `X-Client-Id: <client_id>` (fallback)
 
-**Granular action mapping:** Each endpoint passes its specific action (`list`, `read_preview`, `read_tail`, `read_range`, `write`, `append`, `edit`, `delete`) to `check_access()`. Read actions map to `read` policy; write actions map to their specific confirmation mode.
+**Granular action mapping:** Each endpoint passes its specific action (`list`, `read_preview`, `read_tail`, `read_range`, `tree`, `search_content`, `write`, `append`, `edit`, `delete`) to `check_access()`. Read actions resolve against per-client `read_auto_approve`; write actions resolve against `write_auto_approve`.
 
 #### Ops Endpoints (`/ops/*`)
 
 | Endpoint | Method | Auth | Purpose |
 |----------|--------|------|---------|
-| `/ops/pending` | GET | Visibility filter | List pending write requests |
-| `/ops/pending/{id}` | GET | Visibility filter | Get request details (no payload) |
-| `/ops/pending/{id}/approve` | POST | Approve filter + Actor≠Actor | Approve and execute write |
-| `/ops/pending/{id}/reject` | POST | Approve filter + Actor≠Actor | Reject and remove write |
-| `/ops/sessions/requests` | GET | Approve filter | List session requests |
-| `/ops/sessions/requests/approve` | POST | Approve filter | Approve session request |
-| `/ops/sessions/requests/deny` | POST | Approve filter | Deny session request |
-| `/ops/workspace/current` | GET | Visibility filter | Get current workspace root |
-| `/ops/workspace/change` | POST | Approve filter | Change workspace root |
-| `/ops/clients` | GET | Approve filter | List client settings (AD-3.15) |
-| `/ops/clients/{id}` | PUT | Approve filter | Update client confirmation modes |
+| `/ops/pending` | GET | Ops authz | List pending write requests |
+| `/ops/pending/{id}` | GET | Ops authz | Get request details (no payload) |
+| `/ops/pending/{id}/approve` | POST | Ops authz + Actor≠Actor | Approve and execute write |
+| `/ops/pending/{id}/reject` | POST | Ops authz + Actor≠Actor | Reject and remove write |
+| `/ops/sessions/list` | GET | Ops authz | List active sessions |
+| `/ops/sessions/revoke` | POST | Ops authz | Revoke session for a client (idempotent) |
+| `/ops/sessions/requests` | GET | Ops authz | List pending session requests |
+| `/ops/sessions/requests/approve` | POST | Ops authz | Approve session request → create session |
+| `/ops/sessions/requests/deny` | POST | Ops authz | Deny session request |
+| `/ops/clients` | GET | Ops authz | List all 7 governance slots |
+| `/ops/clients/{slot_id}` | PUT | Ops authz | Update read/write auto-approve flags |
+| `/ops/clients/{slot_id}/workspace_root` | PUT | Ops authz | Change per-client workspace root |
+| `/ops/clients/{slot_id}/workspace_root/preview` | POST | Ops authz | Preview side-effects of a workspace-root change |
 
-**Security:** Ops endpoints use `ops.visible_client_ids` (read) and `ops.approve_client_ids` (write). Actor≠Actor invariant prevents self-approval.
+**Security:** Ops authz runs via `extract_and_validate_ops_client` — three layers: header (`X-Access-Client-Id`), IP binding, and `MKStore.governance_authorized` lookup against `MK/governance.db`. Actor≠Actor invariant prevents self-approval on `/ops/pending/{id}/approve|reject`.
 
 #### Other Endpoints
 
@@ -77,7 +79,9 @@
 
 ### Admin CLI
 
-```bash
+Ops actions on governance.db (slot management, approval flags, workspace_root) live in the MK admin CLI — see MK Governance Fact Sheet. Pending-write approval and session lifecycle live in the M² admin CLI:
+
+```powershell
 cd D:\Lab\Gepetto
 $env:PYTHONPATH = "D:\Lab"
 .\venv\Scripts\python.exe -m Gepetto.M2.admin list                         # List pending write requests
@@ -95,36 +99,48 @@ $env:PYTHONPATH = "D:\Lab"
 ## State
 
 **DB:** SQLite `EC/file_service/data/access.db` (ACID, multi-process safe)  
-**Client Settings DB:** SQLite `EC/file_service/data/client_settings.db` (AD-3.15, WP 3.3b) — runtime-mutable confirmation modes per client  
-**Sessions:** SQLite-backed (active sessions + workspace root revision)  
-**Session Requests:** SQLite-backed (pending approval requests from external clients)  
+**Governance DB:** SQLite `MK/governance/data/governance.db` — single source of truth for client slots, identity, trust (read_auto_approve, write_auto_approve, workspace_root, governance_authorized, visible_in_ui). Replaces the retired `MK/policies/clients.yaml` and `EC/file_service/data/client_settings.db`.  
+**Sessions:** SQLite-backed in `access.db` (active sessions + workspace_root_revision)  
+**Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
 **Pending Writes:** `EC/file_service/data/pending_queue.jsonl` (JSONL event log) + SQLite-backed request metadata  
 **Pending Payloads:** `EC/file_service/data/pending_payloads/req_*.txt` (temp files, cleaned on success)  
 **Audit Log:** `EC/file_service/data/access_log.jsonl` (JSONL, append-only)  
-**Config:** `EC/file_service/config/service.yaml` (runtime), `MK/policies/clients.yaml`, `MK/policies/zones.yaml`
+**Config:** `EC/file_service/config/service.yaml` (runtime)
 
 **SQLite Tables (access.db):**
 - `sessions`: client_id, session_id, workspace_root_revision, status, expires_at
 - `session_requests`: client_id, requested_at, scopes, status (pending/approved/denied)
 - `workspace_config`: key-value store (root_revision)
 
-**SQLite Tables (client_settings.db):**
-- `client_settings`: client_id, write_mode, append_mode, edit_mode, delete_mode, read_mode, updated_by, updated_at
+**SQLite Tables (governance.db) — owned by MK, read by S1:**
+- `clients`: slot_id, display_name, client_type, visible_in_ui, read_auto_approve, write_auto_approve, workspace_root, governance_authorized + identity columns. 7 fixed slots (`external_1..3`, `internal_0/2/3`).
+- See MK Governance Fact Sheet for full schema and tooling (GovernanceTooling is the sole writer).
 
 ---
 
 ## Config
 
-### Clients (`MK/policies/clients.yaml`)
+### Clients (`MK/governance.db.clients`)
 
-| Client | Type | Session | Limits | Write | Append | Edit | Delete |
-|--------|------|---------|--------|-------|--------|------|--------|
-| `claude_desktop` | `external` | Required | 150 lines / 15KB | always | always | always | always |
-| `chatgpt_desktop` | `external` | Required | 180 lines / 20KB | always | always | always | always |
-| `spark_llm` | `local_remote` | No | Unlimited | require | auto | require | require |
-| `gepetto_ui` | `admin` | No | Unlimited | require | require | require | require |
+Client slots are fixed (7 total) and live in `MK/governance/data/governance.db`. Per-slot configuration is mutable via `/ops/clients/{slot_id}` (PUT) for approval flags and `/ops/clients/{slot_id}/workspace_root` (PUT) for workspace root. The legacy `MK/policies/clients.yaml` was retired in BL-046 Slice 1 E-1.
 
-**Runtime override (AD-3.15):** `client_settings.db` overrides `clients.yaml` confirmation modes at runtime. Seeded from YAML on first boot; DB wins on subsequent starts. Toggled via `/ops/clients/{id}` PUT or Governance Panel UI.
+| Slot ID | Type | Typical Use |
+|---------|------|-------------|
+| `external_1` | `external` | Claude Desktop (MCP) |
+| `external_2` | `external` | ChatGPT Desktop (MCP) |
+| `external_3` | `external` | Reserved (external MCP client) |
+| `internal_0` | `admin` | Gepetto UI (governance operator) |
+| `internal_2` | `local_remote` | Spark LLMs (HTTP) |
+| `internal_3` | `local_remote` | Reserved (internal client) |
+
+Per-slot flags read from `governance.db.clients`:
+- `read_auto_approve` (bool) — if True, bypasses session gate for read operations
+- `write_auto_approve` (bool) — if True, write/append/edit/delete execute directly; otherwise pending_confirmation
+- `workspace_root` (str, nullable) — per-client filesystem root; falls back to `service.yaml.workspace.root` when null
+- `governance_authorized` (bool) — enables Ops endpoints (`/ops/*`) for this slot
+- `visible_in_ui` (bool) — controls visibility in Governance Panel
+
+Flags are mutated through `GovernanceTooling` (the sole writer for governance.db) — via the `/ops/clients/*` endpoints or the MK admin CLI. Changes apply to new operations only (INV-4).
 
 ### Service Config (`EC/file_service/config/service.yaml`)
 
@@ -143,8 +159,7 @@ $env:PYTHONPATH = "D:\Lab"
 
 | ENV Variable | Overrides | Purpose |
 |--------------|-----------|---------|
-| `GEPETTO_WORKSPACE_ROOT` | `service.yaml → workspace.root` | Portability (Phase 2.10) |
-| `GEPETTO_POLICIES_DIR` | `MK/policies/ auto-resolve` | Deployment portability (Phase 2.20) |
+| `GEPETTO_WORKSPACE_ROOT` | `service.yaml → workspace.root` | Portability / default fallback when per-client `workspace_root` is NULL |
 
 ---
 
@@ -153,101 +168,110 @@ $env:PYTHONPATH = "D:\Lab"
 ```
 Request → check_access(client_id, action, path)
   ↓
-0. Workspace boundary check → Outside root: denied
+0. Per-client workspace_root resolution → falls back to service.yaml when null
+   Workspace boundary check → Outside root: denied
   ↓
 0.5. Existence + Type check (BEFORE session gate!)
      - read_preview/read_tail/read_range: require existing FILE
-     - list: require existing DIRECTORY
+     - list/tree: require existing DIRECTORY
      - append: require existing FILE
      - delete: require existing FILE
-     - edit: require existing FILE (+ dry_run bypasses confirmation)
+     - edit: require existing FILE (+ dry_run bypasses write governance)
      - If missing/wrong type: denied (NO session request created)
   ↓
-1. Client exists? → NO: denied (unknown_client)
+1. Client exists? (governance.db.clients lookup via MKStore)
+   - Unknown slot_id: denied
+   - Unoccupied slot (display_name IS NULL): denied
   ↓
-2. IF external + read operation → Session exists?
-     - NO: session_required (creates session REQUEST in DB)
-     - YES: refresh session, continue
+2. IF external + read operation → read_auto_approve check
+     - read_auto_approve=True: bypass session gate, continue
+     - read_auto_approve=False: session required?
+         - No session: session_required (creates session REQUEST in DB)
+         - Active session: refresh, continue
   ↓
-3. IF write/append/edit/delete → check confirmation mode (AD-3.15)
-     - client_settings.db lookup (runtime override)
-     - "auto": execute immediately (zone policy still applies)
-     - "always"/"require": pending_confirmation
+3. IF write/append/edit/delete → write_auto_approve check
+     - write_auto_approve=True: allow (execute directly)
+     - write_auto_approve=False: pending_confirmation
   ↓
-4. Policy eval (reads) / Zone eval (auto-approved writes) → deny: denied
-  ↓
-5. allow
+4. allow
 ```
+
+Decision flow uses a single governance source (governance.db via MKStore) for all per-client flags. No zone policy layer (PolicyEngine retired in BL-051 AP-11a). Auto-approval is a binary per-slot decision; granularity per action is achieved through separate read/write flags.
 
 ---
 
-## reload_config() Behavior (Phase 2.10c.3)
+## reload_config() Behavior
 
-Full reload of all config files with fresh component instances:
+Full reload of service.yaml + fresh component instances:
 
-1. Reloads `service.yaml`, `clients.yaml`, `zones.yaml`
+1. Reloads `service.yaml`
 2. ENV-first root resolution (`GEPETTO_WORKSPACE_ROOT` > `service.yaml`)
-3. Re-instantiates: PolicyEngine, FileOperations, WriteExecutor
+3. Re-instantiates: FileOperations, WriteExecutor
 4. Re-wires ConfirmationHub (preserves in-flight queue state)
-5. Client settings DB NOT re-seeded (DB is authoritative after first boot)
+5. Re-opens MKStore against `governance.db` (per-client flags refreshed on next `check_access`)
 6. Audit log entry for config_reloaded
 
 ---
 
 ## Dependencies
 
-**Runtime:** Python 3.14+, FastAPI 0.104.1+, FastMCP 2.14.0+, PyYAML 6.0.1+  
-**Requires:** None (standalone service)  
-**Used By:** Claude Desktop (MCP), ChatGPT Desktop (MCP), Spark LLMs (HTTP via S5), Gepetto UI (HTTP), Admin CLI
+**Runtime:** Python 3.14+, FastAPI 0.104.1+, FastMCP 2.14.0+, Pydantic 2.5+  
+**Requires:** MK Governance (governance.db read via MKStore)  
+**Used By:** Claude Desktop (MCP), ChatGPT Desktop (MCP), Spark LLMs (HTTP via S5), Gepetto UI (HTTP), MK Admin CLI
 
 ---
 
 ## Invariants
 
-- Policy evaluation MUST be deterministic given (client_id, action, path) and config
-- Session gate MUST apply only to external + read; MUST NOT affect write operations
-- Confirmation mode from `client_settings.db` overrides `clients.yaml` (AD-3.15)
+- `check_access(client_id, action, path)` MUST be deterministic given the inputs and governance.db state
+- Session gate MUST apply only to external clients + read operations with `read_auto_approve=False`; MUST NOT affect write operations
+- Per-slot flags (`read_auto_approve`, `write_auto_approve`, `workspace_root`) are read from `governance.db.clients` on every `check_access`
 - Existence checks MUST occur BEFORE session gate (prevents spurious session requests)
-- All write/append/edit/delete via MCP MUST result in pending_confirmation (external = always)
-- Workspace root change MUST increment root_revision AND clear all sessions + requests
-- reload_config() MUST reload ALL three YAMLs, use ENV-first root, re-instantiate WriteExecutor
-- ConfirmationHub MUST NOT be re-instantiated on reload (preserves queue state)
+- Write/append/edit/delete with `write_auto_approve=False` MUST produce pending_confirmation; with `write_auto_approve=True` MUST execute directly
+- Workspace root change via `/ops/clients/{slot_id}/workspace_root` MUST scope side-effects to that slot only: increment root_revision, revoke that slot's session, reject that slot's pending writes, cancel that slot's pending session request
+- Per-client `workspace_root` falls back to `service.yaml.workspace.root` when NULL
+- `reload_config()` MUST NOT re-instantiate ConfirmationHub (preserves queue state)
+- `GovernanceTooling` MUST be the sole writer to `governance.db`; all other code (including S1) reads via `MKStore`
 - Audit log MUST be append-only; MCP MUST NOT write to stdout
-- Zone matching MUST use longest-prefix; priority breaks ties
 - HTTP MUST enforce IP allowlist; non-whitelisted IPs = 403
-- Ops approve/reject MUST enforce Actor≠Actor (no self-approval)
-- `gepetto_ui` MUST be bound to localhost only (127.0.0.1, ::1)
+- Ops endpoints MUST verify governance_authorized (Layer 3 in `extract_and_validate_ops_client`)
+- Ops approve/reject on `/ops/pending/*` MUST enforce Actor≠Actor (no self-approval)
 - Edit dry_run MUST NOT create pending request (preview only)
 - Delete MUST NOT support directories (files only)
+- Append requires existing file (denied otherwise)
 
 ---
 
 ## Gotchas
 
-- **External reads require active session** → First request creates session REQUEST → Admin approves → Session active
-- **All writes require confirmation** → Even `admin` via MCP (security: external channel = always pending)
+- **External reads gated by `read_auto_approve`** → If False, first request creates session REQUEST → governance-authorized operator approves via `/ops/sessions/requests/approve` → Session active
+- **Writes gated by `write_auto_approve`** → If False, write/append/edit/delete go through ConfirmationHub regardless of channel (MCP or HTTP)
 - **Edit dry_run is free** → No confirmation needed, returns diff preview
 - **Delete is files only** → Directory delete = denied
-- **client_settings.db wins over YAML** → Runtime toggle via Governance Panel; YAML is seed-only
+- **Per-slot `workspace_root` scoping** → Each slot has its own root; if NULL, falls back to `service.yaml.workspace.root`
+- **Workspace root change is per-slot, not global** → Only the target slot's session/pending state is invalidated; other slots untouched
 - **Existence checks BEFORE session gate** → Read non-existent file = denied (no session request)
-- **Workspace root change invalidates ALL sessions** → Root revision increments, all sessions cleared
 - **IP whitelist strict** → HTTP requests from unlisted IPs = 403
 - **Append requires existing file** → Append to non-existent file = denied
-- **MCP uses module invocation** → `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH=D:\Lab`
+- **Ops endpoints require `governance_authorized`** → Layer 3 check in `extract_and_validate_ops_client`; not all slots may access `/ops/*`
+- **MCP uses module invocation** → `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH=D:\Lab` and `ACCESS_CLIENT_ID=<slot_id>`
 
 ---
 
 ## Test/Smoke
 
 ```powershell
-# Full test suite (315 tests)
+# Module test suite (component-scoped)
 cd D:\Lab
 .\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\EC\file_service -v
 
+# Full repo suite — baseline 1715 tests green (master.md §3)
+.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -v --basetemp=C:\Temp\pytest-gepetto
+
 # HTTP smoke tests
 curl.exe -s http://127.0.0.1:8100/health | python -m json.tool
-curl.exe -s -H "X-Client-Id: gepetto_ui" http://127.0.0.1:8100/ops/workspace/current | python -m json.tool
-curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Access-Client-Id: gepetto_ui" -d '{"path": "workspace"}' http://127.0.0.1:8100/access_list | python -m json.tool
+curl.exe -s -H "X-Access-Client-Id: internal_0" http://127.0.0.1:8100/ops/clients | python -m json.tool
+curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Access-Client-Id: internal_0" -d '{"path": "workspace"}' http://127.0.0.1:8100/access_list | python -m json.tool
 ```
 
 ---
@@ -261,59 +285,64 @@ Gepetto/EC/file_service/                # S1: File Operations
 ├── write_executor.py                   # Write/append/edit/delete execution
 ├── adapters/
 │   ├── mcp_adapter.py                  # MCP stdio (FastMCP) — 11 tools
-│   ├── http_adapter.py                 # FastAPI (port 8100)
-│   ├── http_common.py                  # Shared HTTP helpers
+│   ├── http_adapter.py                 # FastAPI (port 8100) — app + middleware
+│   ├── http_common.py                  # Shared HTTP helpers (extract_client_id, decision_to_http, ops authz)
 │   ├── http_deps.py                    # FastAPI dependency injection
 │   ├── http_endpoints_fileops.py       # /access_* endpoints (11)
-│   ├── http_endpoints_ops_pending.py   # /ops/pending/*
-│   ├── http_endpoints_ops_workspace.py # /ops/workspace/*
-│   ├── http_endpoints_ops_sessions.py  # /ops/sessions/*
-│   └── http_endpoints_ops_clients.py   # /ops/clients/* (AD-3.15)
+│   ├── http_endpoints_ops_pending.py   # /ops/pending/* (4 endpoints)
+│   ├── http_endpoints_ops_sessions.py  # /ops/sessions/* (5 endpoints)
+│   └── http_endpoints_ops_clients.py   # /ops/clients/* (4 endpoints incl. workspace_root + preview)
+├── dtos/
+│   └── ui/
+│       ├── governance.py               # GovernanceClientDTO + 5 response wrappers for /ops/clients/*
+│       └── sessions.py                 # PendingRequestDTO + ActiveSessionDTO + 11 response wrappers for /ops/pending/* and /ops/sessions/*
 ├── config/
 │   ├── service.yaml                    # Runtime config (gitignored)
 │   ├── service.yaml.template           # Template for new installs
 │   └── claude_desktop_mcp.json.template
 ├── data/                               # Runtime (gitignored)
-│   ├── access.db                       # Sessions, requests, workspace
-│   ├── client_settings.db              # Confirmation modes (AD-3.15)
+│   ├── access.db                       # Sessions, session_requests, workspace_config
 │   ├── access_log.jsonl
 │   ├── pending_queue.jsonl
 │   └── pending_payloads/
-└── tests/                              # 315 tests
+└── tests/
 ```
 
-**Governance layer:** `M2/` (SessionManager, PolicyEngine, ConfirmationHub, AuditLogger) and `MK/policies/` (clients.yaml, zones.yaml) are separate components — see M² Fact Sheet.
+**Governance layer:** `M2/` (SessionManager, ConfirmationHub, AuditLogger) and `MK/governance/` (MKStore, GovernanceTooling, governance.db) are separate components — see M² and MK Governance Fact Sheets. The retired PolicyEngine (BL-051 AP-11a) was removed; zone-based policy enforcement no longer applies.
 
 ---
 
 ## Recent Changes
 
-### WP 3.3b — Worker Write Access (2026-03-24)
+### BL-05W — Legacy Profile-Binding Retire (2026-05-11)
 
-- Added 4 write tools: `access_edit` (search-replace with dry_run), `access_delete` (file only)
-- Dual-path HTTP+MCP for all 11 tools
-- `client_settings.db` (AD-3.15): runtime-mutable confirmation modes per client
-- Governance Panel UI for toggling write permissions
-- Unified read gate (INV-4): single check_access path for reads
-- Write-ops counter (AD-3.16) for audit
+- Dropped `governance.db.clients.active_profile_id` column (Migration 005). Static client→profile binding model retired; runtime lifecycle lives in `registry.db.runtime_instances.runtime_status` since BL-046 Slice 2 + BL-051.
+- Test impact: 1732 → 1715.
 
-### Phase 2.20 — Structural Realignment (2026-03-12)
+### BL-05Y — UI DTO Contract Normalization (2026-05-11)
 
-- Decomposed `services/access/` into Target Architecture structure
-- `EC/file_service/`: Core file ops, adapters, write executor
-- `M2/`: Governance (sessions, policy, confirmation, audit)
-- `MK/policies/`: Policy YAMLs (clients, zones)
-- Added `policies_dir` DI parameter to AccessService (test seam)
-- MCP adapter: module invocation with PYTHONPATH
+- 18 wrapper DTOs introduced for S1 ops endpoints (`/ops/clients/*`, `/ops/pending/*`, `/ops/sessions/*`). All endpoints now declare `response_model=...` for OpenAPI typing.
+- DTOs live in `dtos/ui/governance.py` and `dtos/ui/sessions.py`. Owned by S1 (despite the routers being physically in M² in earlier iterations).
+- `extra="forbid"` discipline across all DTOs: Domain-to-DTO drift fails loud rather than silently dropping fields.
+- AP-4 DTO discipline hook (`Gepetto/tests/test_dto_discipline.py`, AST-based) verifies every Class-A endpoint has a `response_model` pointing to `Gepetto.EC.file_service.dtos.ui.*`. 27 endpoints + 1 count guard.
 
-### Phase 2.10c — Access Service Stabilization (2026-03-04)
+### BL-051 — Per-Client Workspace Roots, PolicyEngine Retire (2026-05-08)
 
-- Added `gepetto_ui` as `admin` client
-- FileOps endpoints pass granular actions
-- `reload_config()` full reload with fresh components
+- Per-client `workspace_root` (AP-6): each slot has its own filesystem root, mutable via `/ops/clients/{slot_id}/workspace_root`. Side-effects scoped to the target slot only.
+- `WorkspaceRootChangePreviewDTO` and the preview endpoint (`POST /ops/clients/{slot_id}/workspace_root/preview`) expose exactly which sessions / pending requests / session requests would be invalidated.
+- PolicyEngine retired (AP-11a): zone-based policy layer removed; governance reduced to per-slot `read_auto_approve` / `write_auto_approve` flags from `governance.db`.
+- AccessDecision diagnostic fields (AP-10.5b): `resolved_path`, `client_workspace_root`, `requested_path_kind`, `approval_mode`, `approval_outcome` flow through to HTTP responses and MCP results.
+- Session and pending state per-slot invalidation: workspace root change cleans only the affected slot, not the global pool.
+
+### BL-046 — Governance.db Consolidation (2026-04-26)
+
+- `MK/policies/clients.yaml` retired (Slice 1 E-1). Client state — identity, trust, boundary — lives in `MK/governance/data/governance.db` as the single source of truth.
+- `client_settings.db` (AD-3.15) absorbed into `governance.db`: confirmation modes simplified to `read_auto_approve` / `write_auto_approve` booleans on `clients` table.
+- `GovernanceTooling` introduced as the sole writer to `governance.db`. All other code (including S1) reads via `MKStore`.
+- Ops authorization layer 3 (`MKStore.governance_authorized`) replaces the earlier `clients.yaml` visible/approve allowlists.
 
 ---
 
 **Maintainer:** Mirko Kubin  
 **Contributors:** ChatGPT (Triangle Review), Claude (Implementation), Gemini (Review)  
-**Last Review:** 2026-04-12
+**Last Review:** 2026-05-12 (BL-053 AP-I-9)

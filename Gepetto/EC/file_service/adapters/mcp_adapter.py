@@ -9,12 +9,12 @@
 # Layer: "Presentation"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   MCP server adapter for external LLM clients (Claude, ChatGPT).
 #   Provides file operations with session and policy enforcement.
-#   Step 0 refactored to use central AccessService.check_access().
+#   Uses central AccessService.check_access() for governance.
 # Version: "0.3.0"
 # DocID: "b2c3d4e5f6a7889012345678901234bc"
 # Visibility: "Visible"
@@ -37,7 +37,7 @@ Read Tools:
 - access_read_tail: Read last N lines
 - access_read_range: Read line range
 
-Write Tools (ACCESS-3):
+Write Tools:
 - access_write: Overwrite file (requires confirmation)
 - access_append: Append to file (requires confirmation)
 - access_edit: Search-and-replace edits (requires confirmation)
@@ -45,8 +45,6 @@ Write Tools (ACCESS-3):
 
 Security:
 - Session-based read approval for external clients
-- Zone-based policy enforcement
-- Write operations ALWAYS pending (even for admin!)
 - Path validation (CRITICAL!)
 - Output limits (max_lines, max_bytes)
 """
@@ -80,7 +78,7 @@ class MCPAdapter:
     Coordinates between FastMCP and Access Service components.
     """
     
-    # B1: Polling configuration (Phase 2.20b)
+    # Polling configuration.
     # Session polling: binary approval, fast turnaround expected
     SESSION_POLL_INTERVAL = 3   # seconds between polls
     SESSION_POLL_MAX = 30       # max wait time
@@ -102,9 +100,8 @@ class MCPAdapter:
             audit_log_path: Optional path for audit log (for testing)
             mk_db_path:     Optional path to MK/governance.db. If None, the
                             AccessService resolves to the repo-relative
-                            default (BL-046 Slice 1 C-2). Tests pass an
-                            ephemeral governance.db built by
-                            ``make_test_governance_db``.
+                            default. Tests pass an ephemeral governance.db
+                            built by ``make_test_governance_db``.
         """
         self.client_id = client_id
         
@@ -112,21 +109,19 @@ class MCPAdapter:
         config_path = Path(__file__).parent.parent / "config"
         self.access_service = AccessService(config_path, mk_db_path=mk_db_path)
         
-        # JIT config freshness tracking (Phase 2.10d)
+        # JIT config freshness tracking
         self._config_yaml_path = config_path / "service.yaml"
         self._last_config_sig = self._get_config_signature()
         
-        # Get client via MKStore (BL-046 Slice 1 C-2).
-        # self.access_service.config.clients was removed along with the
-        # clients_config namespace hack; we read the Client snapshot
-        # directly from governance.db.
+        # Get client via MKStore. The client snapshot is read directly
+        # from governance.db.
         self.client = self.access_service.mk_store.get_client(client_id)
         if self.client is None or self.client.display_name is None:
             raise ValueError(f"Unknown or unoccupied client_id: {client_id}")
         
         self.client_type = self.client.client_type
         
-        # Get client limits via central method (Step 0 refactor)
+        # Get client limits via central method.
         self.client_limits = self.access_service.get_client_limits(client_id)
         
         # Get components
@@ -142,15 +137,14 @@ class MCPAdapter:
         
         self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
         
-        # Check if we should store absolute paths in audit
-        # BL-046 Slice 1 C-2: direct access to service_config (the
-        # config.raw namespace hack was removed).
+        # Check if we should store absolute paths in audit.
+        # Direct access to service_config.
         self.audit_store_absolute = self.access_service.service_config.get(
             "logging", {}
         ).get("audit", {}).get("store_absolute_paths", False)
     
     # ========================================================================
-    # JIT Config Freshness (Phase 2.10d)
+    # JIT Config Freshness
     # ========================================================================
     
     def _get_config_signature(self) -> tuple:
@@ -202,7 +196,6 @@ class MCPAdapter:
                       file=sys.stderr, flush=True)
     
     # ========================================================================
-    # Step 0 Refactor: Removed _check_session() and _check_policy()
     # All governance now handled by AccessService.check_access()
     # ========================================================================
     
@@ -257,10 +250,8 @@ class MCPAdapter:
         return f"sha256:{sha256.hexdigest()}"
     
     # ============================================================================
-    # B1: Approval Polling (Phase 2.20b)
-    # DR-1: ONLY for session_required and pending_confirmation
-    # DR-3: Read-only polling, no side effects, no create_request()
-    # DR-7: Observe-only — never changes approval mechanism
+    # Approval Polling — read-only observation of session_required and
+    # pending_confirmation states; never creates or modifies approvals.
     # ============================================================================
     
     def _poll_for_session(self, initial_decision, action: str, path: str):
@@ -305,10 +296,10 @@ class MCPAdapter:
         WRITE_POLL_INTERVAL seconds. Returns result dict if resolved,
         None if timeout (caller returns pending_confirmation).
         
-        BL-051 AP-10.5b F1: returned dicts carry diagnostic fields
-        (client_id, resolved_path, client_workspace_root,
-        requested_path_kind) from the original AccessDecision plus
-        adapter-specific approval_mode/approval_outcome overrides:
+        Returned dicts carry diagnostic fields (client_id, resolved_path,
+        client_workspace_root, requested_path_kind) from the original
+        AccessDecision plus adapter-specific approval_mode/approval_outcome
+        overrides:
           - executed         → workflow + approved
           - rejected         → workflow + rejected
           - other terminal   → workflow + pending
@@ -400,7 +391,7 @@ class MCPAdapter:
         return None
     
     # ============================================================================
-    # Diagnostics Helper (BL-051 AP-10.5b F1 + F6/F7)
+    # Diagnostics Helper
     # ============================================================================
     
     def _response_with_diagnostics(
@@ -421,12 +412,12 @@ class MCPAdapter:
         appear identically across HTTP 200 responses and MCP tool
         responses.
         
-        AccessDecision is the single source of truth (Option I) for
-        approval_mode and approval_outcome. The MCP adapter overrides
-        these fields ONLY in the write-polling specialcase: the
-        ConfirmationHub-asynchrony resolves AFTER check_access() returned,
-        so executed/rejected/timeout outcomes are adapter knowledge that
-        check_access could not have produced.
+        AccessDecision is the single source of truth for approval_mode and
+        approval_outcome. The MCP adapter overrides these fields ONLY in
+        the write-polling specialcase: the ConfirmationHub-asynchrony
+        resolves AFTER check_access() returned, so executed/rejected/timeout
+        outcomes are adapter knowledge that check_access could not have
+        produced.
         
         Args:
             decision:         AccessDecision from check_access().
@@ -449,18 +440,18 @@ class MCPAdapter:
         return out
     
     # ============================================================================
-    # Read Operations (ACCESS-2)
+    # Read Operations
     # ============================================================================
     
     def handle_list(self, path: str) -> dict:
-        """Handle access_list tool call (Step 0 refactored)"""
+        """Handle access_list tool call."""
         self._ensure_config_freshness()
         start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "list", path)
         
-        # B1: Poll for session approval if needed (DR-1: ONLY session_required)
+        # Poll for session approval if needed.
         if decision.status == "session_required":
             decision = self._poll_for_session(decision, "list", path)
         
@@ -527,14 +518,14 @@ class MCPAdapter:
             return {"status": "error", "message": str(e)}
     
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
-        """Handle access_read_preview tool call (Step 0 refactored)"""
+        """Handle access_read_preview tool call."""
         self._ensure_config_freshness()
         start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "read_preview", path)
         
-        # B1: Poll for session approval if needed (DR-1: ONLY session_required)
+        # Poll for session approval if needed.
         if decision.status == "session_required":
             decision = self._poll_for_session(decision, "read_preview", path)
         
@@ -615,14 +606,14 @@ class MCPAdapter:
             return {"status": "error", "message": str(e)}
     
     def handle_read_tail(self, path: str, lines: int = 80) -> dict:
-        """Handle access_read_tail tool call (Step 0 refactored)"""
+        """Handle access_read_tail tool call."""
         self._ensure_config_freshness()
         start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "read_tail", path)
         
-        # B1: Poll for session approval if needed (DR-1: ONLY session_required)
+        # Poll for session approval if needed.
         if decision.status == "session_required":
             decision = self._poll_for_session(decision, "read_tail", path)
         
@@ -702,14 +693,14 @@ class MCPAdapter:
             return {"status": "error", "message": str(e)}
     
     def handle_read_range(self, path: str, start: int, end: int) -> dict:
-        """Handle access_read_range tool call (Step 0 refactored)"""
+        """Handle access_read_range tool call."""
         self._ensure_config_freshness()
         start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "read_range", path)
         
-        # B1: Poll for session approval if needed (DR-1: ONLY session_required)
+        # Poll for session approval if needed.
         if decision.status == "session_required":
             decision = self._poll_for_session(decision, "read_range", path)
         
@@ -1004,14 +995,14 @@ class MCPAdapter:
             return {"status": "error", "message": str(e)}
     
     # ============================================================================
-    # Write Operations (ACCESS-3)
+    # Write Operations
     # ============================================================================
     
     def handle_write(self, path: str, content: str) -> dict:
         """
         Handle access_write tool call.
         
-        Dual-path (WP 3.3b — INV-4 Unified Client Model):
+        Dual-path:
         - write_auto_approve=True  → execute directly → success
         - write_auto_approve=False → ConfirmationHub → pending → poll
         
@@ -1028,7 +1019,7 @@ class MCPAdapter:
         # Check access via central gatekeeper
         decision = self.access_service.check_access(self.client_id, "write", path)
         
-        # Handle policy denial (zone forbidden)
+        # Handle access denial.
         if decision.status == "denied":
             self._write_audit_log({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -1046,7 +1037,7 @@ class MCPAdapter:
                 {"status": "denied", "reason": decision.reason},
             )
         
-        # Auto-approved: execute directly (WP 3.3b — INV-4)
+        # Auto-approved: execute directly.
         if decision.status == "allow":
             try:
                 self.file_ops.validate_and_resolve_path(path)
@@ -1130,7 +1121,7 @@ class MCPAdapter:
             "duration_ms": int((time.time() - start_time) * 1000)
         })
         
-        # B1: Poll for write approval (DR-1: ONLY pending_confirmation)
+        # Poll for write approval.
         poll_result = self._poll_for_write_approval(request_id, decision)
         if poll_result is not None:
             return poll_result
@@ -1151,7 +1142,7 @@ class MCPAdapter:
         """
         Handle access_append tool call.
         
-        Dual-path (WP 3.3b — INV-4 Unified Client Model):
+        Dual-path:
         - write_auto_approve=True  → execute directly → success
         - write_auto_approve=False → ConfirmationHub → pending → poll
         - Append to non-existent file → denied
@@ -1169,7 +1160,7 @@ class MCPAdapter:
         # Check access via central gatekeeper
         decision = self.access_service.check_access(self.client_id, "append", path)
         
-        # Handle policy denial (zone forbidden)
+        # Handle access denial.
         if decision.status == "denied":
             self._write_audit_log({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -1187,7 +1178,7 @@ class MCPAdapter:
                 {"status": "denied", "reason": decision.reason},
             )
         
-        # Auto-approved: execute directly (WP 3.3b — INV-4)
+        # Auto-approved: execute directly.
         if decision.status == "allow":
             try:
                 target_path = self.file_ops.validate_and_resolve_path(path)
@@ -1300,7 +1291,7 @@ class MCPAdapter:
             "duration_ms": int((time.time() - start_time) * 1000)
         })
         
-        # B1: Poll for write approval (DR-1: ONLY pending_confirmation)
+        # Poll for write approval.
         poll_result = self._poll_for_write_approval(request_id, decision)
         if poll_result is not None:
             return poll_result
@@ -1318,7 +1309,7 @@ class MCPAdapter:
         )
     
     # ============================================================================
-    # Edit Operations (WP-5)
+    # Edit Operations
     # ============================================================================
     
     def handle_edit(self, path: str, edits: list[dict], dry_run: bool = False) -> dict:
@@ -1351,7 +1342,7 @@ class MCPAdapter:
         # --- Governance ---
         if dry_run:
             # Dry-run: use read_preview access path (session gate, no pending)
-            # Pragmatic governance reuse for Phase 2.20b
+            # Pragmatic governance reuse for the dry-run path.
             decision = self.access_service.check_access(
                 self.client_id, "read_preview", path
             )
@@ -1493,7 +1484,7 @@ class MCPAdapter:
             except Exception as e:
                 return {"status": "error", "message": str(e)}
             
-            # Auto-approved: write content_after directly (WP 3.3b — INV-4)
+            # Auto-approved: write content_after directly.
             if decision.status == "allow":
                 self.file_ops.write_file(path, result["content_after"])
                 self._write_audit_log({
@@ -1578,7 +1569,7 @@ class MCPAdapter:
         """
         Handle access_delete tool call.
         
-        Dual-path (WP 3.3b — INV-4 Unified Client Model):
+        Dual-path:
         - write_auto_approve=True  → delete directly → success
         - write_auto_approve=False → ConfirmationHub → pending → poll
         - Directories not supported
@@ -1595,7 +1586,7 @@ class MCPAdapter:
         # Check access via central gatekeeper
         decision = self.access_service.check_access(self.client_id, "delete", path)
         
-        # Handle policy denial or file-not-found (from check_access)
+        # Handle access denial or file-not-found (from check_access)
         if decision.status == "denied":
             self._write_audit_log({
                 "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -1652,7 +1643,7 @@ class MCPAdapter:
                 "message": str(e)
             }
         
-        # Auto-approved: delete directly (WP 3.3b — INV-4)
+        # Auto-approved: delete directly.
         if decision.status == "allow":
             abs_path = meta["abs_path"]
             file_size = meta["size"]
@@ -1707,7 +1698,7 @@ class MCPAdapter:
             "duration_ms": int((time.time() - start_time) * 1000)
         })
         
-        # B1: Poll for write approval
+        # Poll for write approval.
         poll_result = self._poll_for_write_approval(request_id, decision)
         if poll_result is not None:
             return poll_result
@@ -1811,7 +1802,7 @@ def main():
         return adapter.handle_tree(path, max_depth, exclude_patterns)
     
     # ============================================================================
-    # Write Tools (ACCESS-3)
+    # Write Tools
     # ============================================================================
     
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))

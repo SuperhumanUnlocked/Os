@@ -252,7 +252,7 @@ Component details live in each module's Fact Sheet. Active components:
 | Component | Version | Status | Fact Sheet |
 |-----------|---------|--------|------------|
 | S0 Service Registry (EC/registry) | v0.1.0 | Production-Ready | `Gepetto/EC/registry/FACT_SHEET.md` |
-| S1 Access Service (EC/file_service) | v1.8.0 | Production-Ready | `workspace/FACT_SHEET_S1_AccessService.md` |
+| S1 Access Service (EC/file_service) | v1.8.0 | Production-Ready | `Gepetto/EC/file_service/access-service-factsheet.md` |
 | S2 Router vNext (EC/router) | v1.2.0 | Stable | `Gepetto/EC/router/FACT_SHEET.md` |
 | S3 UI (EC/ui) | v0.12.0 | Active | `Gepetto/EC/ui/FACT_SHEET.md` |
 | M² Governance | v1.0.0 | Production-Ready | `Gepetto/M2/FACT_SHEET.md` |

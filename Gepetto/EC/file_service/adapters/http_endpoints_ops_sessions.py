@@ -8,7 +8,7 @@
 # FilePath: "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py"
 # Layer: "Presentation"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Ops Sessions HTTP endpoints (/ops/sessions/*) for Access Service.
@@ -40,7 +40,7 @@ from pydantic import BaseModel, ValidationError
 # Cross-domain imports: shared HTTP infrastructure from EC/file_service
 from Gepetto.EC.file_service.adapters.http_common import extract_and_validate_ops_client
 
-# BL-05Y AP-2b-iii: typed response/request DTOs for /ops/sessions/* surface.
+# Typed response/request DTOs for /ops/sessions/* surface.
 from Gepetto.EC.file_service.dtos.ui.sessions import (
     ActiveSessionDTO,
     SessionRequestActionRequest,
@@ -189,7 +189,7 @@ async def revoke_session(req: RevokeSessionRequest, request: Request):
 
 
 # ============================================
-# Session Request Endpoints (WP-2.7.3)
+# Session Request Endpoints
 # ============================================
 
 @router.get("/requests", response_model=SessionRequestsListResponse)
@@ -256,11 +256,11 @@ async def approve_session_request(req: dict, request: Request):
         404: Request not found
     
     Body validation:
-        BL-05Y AP-2b-iii (Pass-3 P2): ``req: dict`` signature is preserved
-        for wire-stable 400 (instead of FastAPI's default 422 on typed body).
-        SessionRequestActionRequest uses ``extra="forbid"`` intentionally:
-        previously tolerated unknown body fields now produce 400. Accepted
-        as contract hardening for an ops endpoint.
+        ``req: dict`` signature is preserved for wire-stable 400 (instead
+        of FastAPI's default 422 on typed body). SessionRequestActionRequest
+        uses ``extra="forbid"`` intentionally: previously tolerated unknown
+        body fields now produce 400. Accepted as contract hardening for an
+        ops endpoint.
     """
     audit_logger = request.app.state.access_service.audit_logger
     client_ip = request.state.client_ip
@@ -279,8 +279,7 @@ async def approve_session_request(req: dict, request: Request):
         )
         return error_resp
     
-    # BL-05Y AP-2b-iii P2: model_validate inline; wire-stable 400 on
-    # missing/invalid/extra fields.
+    # model_validate inline; wire-stable 400 on missing/invalid/extra fields.
     try:
         body = SessionRequestActionRequest.model_validate(req)
     except ValidationError:
@@ -311,7 +310,7 @@ async def approve_session_request(req: dict, request: Request):
             status_code=404
         )
     
-    # Create ACTIVE session (WP-2.7: with root_revision)
+    # Create ACTIVE session (with root_revision)
     current_revision = svc.session_store.get_current_root_revision()
     session_id = svc.session_manager.create_session(target_client_id, current_revision)
     session = svc.session_manager.store.get(target_client_id)
@@ -351,11 +350,11 @@ async def deny_session_request(req: dict, request: Request):
         403: Not authorized
     
     Body validation:
-        BL-05Y AP-2b-iii (Pass-3 P2): ``req: dict`` signature is preserved
-        for wire-stable 400 (instead of FastAPI's default 422 on typed body).
-        SessionRequestActionRequest uses ``extra="forbid"`` intentionally:
-        previously tolerated unknown body fields now produce 400. Accepted
-        as contract hardening for an ops endpoint.
+        ``req: dict`` signature is preserved for wire-stable 400 (instead
+        of FastAPI's default 422 on typed body). SessionRequestActionRequest
+        uses ``extra="forbid"`` intentionally: previously tolerated unknown
+        body fields now produce 400. Accepted as contract hardening for an
+        ops endpoint.
     """
     audit_logger = request.app.state.access_service.audit_logger
     client_ip = request.state.client_ip
@@ -374,7 +373,7 @@ async def deny_session_request(req: dict, request: Request):
         )
         return error_resp
     
-    # BL-05Y AP-2b-iii P2: model_validate inline; wire-stable 400.
+    # model_validate inline; wire-stable 400.
     try:
         body = SessionRequestActionRequest.model_validate(req)
     except ValidationError:

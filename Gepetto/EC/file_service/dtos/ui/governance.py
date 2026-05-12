@@ -8,14 +8,13 @@
 # FilePath: "Gepetto/EC/file_service/dtos/ui/governance.py"
 # Layer: "Domain"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   UI-facing DTOs for the S1 governance surface (BL-051 AP-3).
+#   UI-facing DTOs for the S1 governance surface.
 #   GovernanceClientDTO is the curated projection of MK Governance client
 #   state for the Ops UI; WorkspaceRootChangePreviewDTO is the response
 #   shape of POST /ops/clients/{slot_id}/workspace_root/preview.
-#   Purely structural at AP-3 — not yet consumed by endpoints.
 # Version: "0.1.0"
 # DocID: "bl051-ap3-dto-governance-001"
 # Visibility: "Visible"
@@ -33,21 +32,21 @@ from pydantic import BaseModel, ConfigDict, computed_field
 class GovernanceClientDTO(BaseModel):
     """Curated UI projection of an MK Governance client.
 
-    Field set follows BL-051 Concept §AP-3. Trust + boundary fields only —
-    runtime/profile fields belong to the EC Registry surface and are
-    exposed via S2 DTOs (RuntimeProfileDTO, ClientRuntimeStatusDTO).
+    Trust + boundary fields only — runtime/profile fields belong to the
+    EC Registry surface and are exposed via S2 DTOs (RuntimeProfileDTO,
+    ClientRuntimeStatusDTO).
 
     `is_bound` is derived from `display_name` (not a DB column): a slot
     is bound when an operator has assigned a display name to it. The
     derivation lives in the DTO so it appears in `model_dump()` /
     serialized JSON without a separate computation step at the call site.
 
-    `visible_in_ui` (BL-051 AP-10.5b G3) is mirrored from the DB
-    ``clients.visible_in_ui`` column. It is orthogonal to ``is_bound``:
-    a slot can be bound (carries a display name) yet hidden from the
-    governance UI because it is a system client (e.g. ``internal_0``
-    Gepetto UI) or a placeholder (e.g. ``external_2`` ChatGPT not yet
-    activated). The UI filters with ``is_bound && visible_in_ui``.
+    `visible_in_ui` is mirrored from the DB ``clients.visible_in_ui``
+    column. It is orthogonal to ``is_bound``: a slot can be bound
+    (carries a display name) yet hidden from the governance UI because
+    it is a system client (e.g. ``internal_0`` Gepetto UI) or a
+    placeholder (e.g. ``external_2`` ChatGPT not yet activated). The UI
+    filters with ``is_bound && visible_in_ui``.
     """
 
     model_config = ConfigDict(
@@ -97,9 +96,7 @@ class WorkspaceRootChangePreviewDTO(BaseModel):
 
     Returned before the operator commits a per-client workspace-root
     change. Exposes exactly the side-effects the UI must surface across
-    the three orthogonal pending-state stores affected by a root change
-    (per BL-051 §2.5 workflow rules — Gemini Pass-1 #4 patch, AP-6
-    extension):
+    the three orthogonal pending-state stores affected by a root change:
 
     1. ``affected_session_ids`` — active sessions in ``SessionStore``
        (one row per client_id; list will hold 0 or 1 entry for a
@@ -153,19 +150,19 @@ class WorkspaceRootChangePreviewDTO(BaseModel):
 
 
 # ============================================
-# BL-05Y AP-2b-i — Response wrapper DTOs for /ops/clients/* endpoints
+# Response wrapper DTOs for /ops/clients/* endpoints
 # ============================================
 #
 # Top-level wrappers (4): used as ``response_model`` on the four
 # ops_clients endpoints so OpenAPI exposes typed schemas and the
-# AP-4 discipline hook can verify ``response_model`` membership in
+# DTO discipline hook can verify ``response_model`` membership in
 # ``Gepetto.EC.file_service.dtos.ui.*``.
 #
 # Inner helpers (2): ``GovernanceClientUpdateEcho`` and
 # ``WorkspaceRootChangeResult`` are component types of the wrappers;
 # they exist so verschachtelte JSON-Strukturen typisiert sind statt
-# als anonyme dicts. Not part of the AP-4 allowlist (only top-level
-# wrappers are checked).
+# als anonyme dicts. Not part of the discipline-hook allowlist (only
+# top-level wrappers are checked).
 #
 # All six DTOs use ``extra="forbid"`` to fail loud on Domain-zu-DTO-
 # Drift: if the underlying source dict (e.g.

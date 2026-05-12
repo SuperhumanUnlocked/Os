@@ -8,17 +8,16 @@
 # FilePath: "Gepetto/EC/file_service/dtos/ui/sessions.py"
 # Layer: "Domain"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   UI-facing DTOs for the S1 sessions/pending surface (BL-051 AP-3).
-#   Field shapes derived from today's M² endpoint responses:
+#   UI-facing DTOs for the S1 sessions/pending surface.
+#   Field shapes derived from M² endpoint responses:
 #   PendingRequestDTO mirrors ConfirmationHub.get_pending_requests()
 #   (Gepetto/M2/flow/confirmation_hub.py); ActiveSessionDTO mirrors
 #   SessionData.to_dict() (Gepetto/M2/identity/stores/session_store.py).
 #   The endpoint routers physically live in M² but are mounted on S1
-#   (http_adapter.py); DTO ownership stays in S1 per Concept §AP-3.
-#   Purely structural at AP-3 — not yet consumed by endpoints.
+#   (http_adapter.py); DTO ownership stays in S1.
 # Version: "0.1.0"
 # DocID: "bl051-ap3-dto-sessions-001"
 # Visibility: "Visible"
@@ -42,9 +41,8 @@ class PendingRequestDTO(BaseModel):
     surface (governance principle: preview is sufficient, full content
     requires confirmation flow).
 
-    Datetimes are ISO-8601 strings to match today's wire format
-    (``datetime.isoformat()`` server-side). A future AP may upgrade to
-    ``datetime`` types with strict serialization; out of scope for AP-3.
+    Datetimes are ISO-8601 strings (``datetime.isoformat()``
+    server-side).
     """
 
     model_config = ConfigDict(
@@ -92,10 +90,9 @@ class ActiveSessionDTO(BaseModel):
 
     ``workspace_root_revision`` ties the session to the workspace-root
     revision under which it was created — the basis for invalidation on
-    root changes (see BL-051 §2.5). ``status`` is the legacy SessionStore
-    enum (``active`` / ``expired`` / ``terminated``); a list endpoint
-    typically returns only ``active`` rows but the field is preserved
-    on the DTO for forward-compat.
+    root changes. ``status`` is the legacy SessionStore enum (``active`` /
+    ``expired`` / ``terminated``); a list endpoint typically returns only
+    ``active`` rows but the field is preserved on the DTO for forward-compat.
     """
 
     model_config = ConfigDict(
@@ -124,28 +121,25 @@ class ActiveSessionDTO(BaseModel):
 
 
 # ============================================
-# BL-05Y AP-2b-ii — Response wrapper DTOs for /ops/pending/* endpoints
+# Response wrapper DTOs for /ops/pending/* endpoints
 # ============================================
 #
 # Top-level wrappers (4): used as ``response_model`` on the four
 # ops_pending endpoints so OpenAPI exposes typed schemas and the
-# AP-4 discipline hook can verify ``response_model`` membership in
+# DTO discipline hook can verify ``response_model`` membership in
 # ``Gepetto.EC.file_service.dtos.ui.*``.
 #
 # Item DTO (1): :class:`PendingRequestDetailDTO` is a separate item
 # DTO for the Detail endpoint, which returns more fields than the
-# List endpoint (see ConfirmationHub.get_request vs
-# get_pending_requests). The List form is :class:`PendingRequestDTO`
-# (defined above).
+# List endpoint (see ``ConfirmationHub.get_request`` vs
+# ``get_pending_requests``). The List form is :class:`PendingRequestDTO`
+# (defined above) — hence 5 DTOs total, not 4.
 #
-# Drift against Concept v2.0 §3.2: AP-2b-ii produces 5 DTO classes
-# instead of the planned 4. The Detail-vs-List split was not visible
-# until IST-Verification (Step 0 of AP-2b-ii). Approve/Reject inner
-# ``status`` values are domain-specific ("executed", "rejected")
-# rather than the generic "success" assumed in Concept §3.2.
+# Approve/Reject inner ``status`` values are domain-specific
+# (``"executed"``, ``"rejected"``) rather than a generic ``"success"``.
 #
 # All five DTOs use ``extra="forbid"`` for Domain-zu-DTO drift
-# protection (ChatGPT Pass-3 P1).
+# protection.
 
 
 class PendingRequestDetailDTO(BaseModel):
@@ -232,7 +226,7 @@ class PendingRejectResponse(BaseModel):
 
 
 # ============================================
-# BL-05Y AP-2b-iii — Response wrapper DTOs for /ops/sessions/* endpoints
+# Response wrapper DTOs for /ops/sessions/* endpoints
 # ============================================
 #
 # Top-level wrappers (5): used as response_model on the five
@@ -244,17 +238,17 @@ class PendingRejectResponse(BaseModel):
 # domain in M2/flow/confirmation_hub.py). Different domain, separate
 # DTO.
 #
-# Request DTO (1): SessionRequestActionRequest typing the body of
-# approve+deny (today: req: dict untyped — OQ-A β from Concept §A.4).
-# Note: The endpoint signatures keep ``req: dict`` and use
-# ``model_validate`` internally, to preserve the wire-stable 400 error
-# response shape (Pass-3 P2 explicit choice).
+# Request DTO (1): SessionRequestActionRequest types the body of
+# approve+deny. The endpoint signatures keep ``req: dict`` and use
+# ``model_validate`` internally, to preserve the wire-stable 400
+# error response shape.
 #
-# Drift against Concept v2.0 §3.2: AP-2b-iii produces 7 DTOs instead
-# of the planned 6 (SessionRequestDTO is new). Action-endpoint inner
-# status is "ok" rather than "success" (matches IST, drift D-η).
-# Approve returns nested ActiveSessionDTO instead of session_id
-# (drift D-ε); deny returns only denied:bool (drift D-ζ).
+# Action-endpoint conventions (differ from /ops/pending/*):
+#   - inner ``status`` is ``"ok"`` rather than ``"success"``
+#   - approve returns nested ``session: ActiveSessionDTO | None``
+#     rather than ``session_id: str``
+#   - deny returns only ``denied: bool``
+#   - revoke returns ``revoked: bool`` (single-client by IST)
 #
 # All seven DTOs use extra="forbid".
 
@@ -266,9 +260,9 @@ class SessionRequestDTO(BaseModel):
     ``Gepetto/M2/identity/stores/session_request_store.py``.
     Domain != PendingRequestDTO (write-confirmation).
 
-    ``source_ip`` and ``reason`` are non-nullable per IST (verified
-    Pass-3 P3): SessionRequest dataclass declares them as str without
-    Optional, with reason carrying a default value.
+    ``source_ip`` and ``reason`` are non-nullable per IST: SessionRequest
+    dataclass declares them as str without Optional, with reason carrying
+    a default value.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -297,12 +291,7 @@ class SessionsListResponse(BaseModel):
 
 
 class SessionRevokeResponse(BaseModel):
-    """Response shape for POST /ops/sessions/revoke.
-
-    Inner ``status`` is the domain-specific ``"ok"`` rather than
-    the generic ``"success"`` (matches IST, drift D-η). Single-client
-    by IST (drift D-β: §3.2 had revoked_session_ids: list[str]).
-    """
+    """Response shape for POST /ops/sessions/revoke."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -326,11 +315,8 @@ class SessionRequestsListResponse(BaseModel):
 class SessionRequestApproveResponse(BaseModel):
     """Response shape for POST /ops/sessions/requests/approve.
 
-    Inner ``status`` is ``"ok"`` per IST (drift D-η). Returns
-    nested ``session: ActiveSessionDTO | None`` rather than
-    ``session_id: str`` (drift D-ε against §3.2). ``approved`` is
-    hardcoded True in the endpoint (denial path uses 404 with
-    JSONResponse, not this DTO).
+    ``approved`` is hardcoded True in the endpoint (denial path uses
+    404 with JSONResponse, not this DTO).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -342,11 +328,7 @@ class SessionRequestApproveResponse(BaseModel):
 
 
 class SessionRequestDenyResponse(BaseModel):
-    """Response shape for POST /ops/sessions/requests/deny.
-
-    Inner ``status`` is ``"ok"`` per IST (drift D-η). Drift D-ζ:
-    only ``denied: bool``, no request_id-Echo (§3.2 had request_id: str).
-    """
+    """Response shape for POST /ops/sessions/requests/deny."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -355,11 +337,10 @@ class SessionRequestDenyResponse(BaseModel):
 
 
 class SessionRequestActionRequest(BaseModel):
-    """Shared request body for approve+deny (OQ-A β).
+    """Shared request body for approve+deny.
 
-    Today: ``req: dict`` untyped at the endpoint. Validated via
-    ``model_validate`` internally — endpoint signature keeps ``dict``
-    to preserve wire-stable 400 error shape (Pass-3 P2).
+    Endpoint signature is ``req: dict``, validated via ``model_validate``
+    internally to preserve the wire-stable 400 error shape.
     """
 
     model_config = ConfigDict(extra="forbid")

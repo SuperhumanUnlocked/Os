@@ -9,7 +9,7 @@
 # Layer: "Presentation"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   HTTP adapter for Spark-based LLM access to filesystem.
@@ -35,10 +35,10 @@ Runs as separate process with shared config and separate service instance.
 Security Layers:
 1. IP Allowlist (exact match)
 2. IP→Client-ID Binding
-3. Zone-based Policy Enforcement
-4. Write Confirmation (ALWAYS pending)
+3. Per-client governance via MKStore (workspace_root + auto-approve flags)
+4. Write Confirmation (pending unless write_auto_approve is true)
 
-Key Design Decisions (from ChatGPT Review):
+Key Design Decisions:
 - Config via app.state + startup event (not global)
 - IP allowlist: exact match only (no CIDR in v1)
 - IP→client_id binding enforced
@@ -75,7 +75,7 @@ from .http_common import (
 )
 # Note: check_actor_non_identity (formerly check_ops_authorization) is
 # imported directly by the M2/flow router that needs it. http_adapter does
-# not call it (BL-046 Slice 1 C-3).
+# not call it.
 from .http_endpoints_fileops import router as fileops_router
 from .http_endpoints_ops_clients import router as ops_clients_router
 from .http_endpoints_ops_pending import router as ops_pending_router
@@ -104,7 +104,7 @@ async def lifespan(app: FastAPI):
     print(f"  Allowed IPs: {allowed_ips}")
     print(f"  Workspace: {app.state.config['workspace']['root']}")
     
-    # Register Ops routes conditionally (Phase 2.6 - WP-C1)
+    # Register Ops routes conditionally
     _register_ops_routes(app)
     
     yield
@@ -132,7 +132,7 @@ app.include_router(ops_pending_router)
 # Ops Sessions router (/ops/sessions/*)
 app.include_router(ops_sessions_router)
 
-# Ops Clients router (/ops/clients/*) — WP 3.3b
+# Ops Clients router (/ops/clients/*)
 app.include_router(ops_clients_router)
 
 # ============================================
@@ -202,7 +202,7 @@ async def health(
 
 
 # ============================================
-# Ops Routes Registration (Phase 2.6)
+# Ops Routes Registration
 # ============================================
 
 def _register_ops_routes(app_instance: FastAPI):
@@ -266,9 +266,9 @@ def create_app(
         config_dir:   Optional config directory path. If None, uses default.
         policies_dir: Optional MK/policies/ path. If None, auto-resolved.
         mk_db_path:   Optional MK/governance.db path. If None, AccessService
-                      resolves to the repo-relative default (BL-046 Slice 1
-                      C-2). Tests pass an ephemeral governance.db produced
-                      by ``Gepetto.MK.governance.testing.make_test_governance_db``.
+                      resolves to the repo-relative default. Tests pass an
+                      ephemeral governance.db produced by
+                      ``Gepetto.MK.governance.testing.make_test_governance_db``.
     
     Returns:
         FastAPI app instance ready for TestClient
@@ -332,7 +332,7 @@ def create_app(
     # Include routers (same as global app)
     new_app.include_router(fileops_router)
     
-    # Register Ops routes conditionally (Phase 2.6 - WP-C1)
+    # Register Ops routes conditionally
     ops_enabled = new_app.state.config.get('http', {}).get('ops', {}).get('enabled', False)
     if ops_enabled:
         new_app.include_router(ops_pending_router)
