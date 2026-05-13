@@ -123,6 +123,23 @@ Trigger: T1 (alle Items sind Teil der öffentlichen API von `AccessService`, `ht
 
 ---
 
+## PIII-16 — DocID-Format-Vereinheitlichung (aus AP-I-9b)
+
+Workspace-weiter Befund: V1.4-Header-`DocID`-Werte folgen aktuell drei nebeneinander gewachsenen Formaten ohne Konvention. Stichprobe über `Gepetto/` (155 Files mit `# DocID:`-Treffer in Python-Quelldateien, davon erste 100 klassifiziert; `Spark/` noch nicht ausgewertet):
+
+- **Format A — opaker Hex** (16- oder 32-stellig, maschinenlesbar aber semantisch leer): `a1b2c3d4e5f6789001config0init0001`, `f1e2d3c4b5a6978890abcdef12345678`, `acc1000005e5f6789012345678901234567890ab`. Dominiert in `config/`, `EC/file_service/` Production, `M2/identity/`. Stichproben-Anteil ~50%.
+- **Format B — funktionaler Slug** (lesbar, kein BL-Tag): `ops-clients-001`, `router-bootstrap-001`, `wb-pkg-001`, `s2-test-registry-001`, `m2-service-001`. Dominiert in `EC/workerbee/`, `EC/router/`, neueren `M2/`-Files. Stichproben-Anteil ~35%.
+- **Format C — BL-Tag-Slug** (Closed-BL-Referenz im DocID): `bl051-ap3-dtos-init-001`, `bl05y-ap2biii-test-dtos-001`, `bl051-ap7-beta-test-dto-factory-001`, `test-bl051-ap4-ui-param-schema-001`, `bl061-dtos-init-001`. Dominiert in den `dtos/`-Unterbäumen (S1, Router, M2). Stichproben-Anteil ~15%. Das ist das problematischste Format — es trägt das gleiche "Closed-BL-Token im Code"-Problem wie frühere Inline-Kommentar-Tags, nur tief im V1.4-Header verankert.
+
+Die Soll-Konvention ist offen. Drei Kandidaten als Diskussionsanker:
+- **K1**: Funktionaler Slug aus Component-Pfad ableiten (`ec.file_service.dtos.ui.governance` → `s1-dtos-ui-governance-001`). BL-Tags raus, Hex raus.
+- **K2**: Opaker Hex behalten als Identifier-without-meaning, aber Format-Länge vereinheitlichen (z.B. immer 32-Zeichen) und Generierungsregel fixieren.
+- **K3**: Status Quo akzeptieren, nur Format C migrieren (BL-Tag-Slugs → funktionale Slugs), A+B leben weiter.
+
+Trigger: T1 (DocID ist V1.4-Header-Vertrag) + T7 (workspace-weit, viele Files). Triangle-pflichtig — Konvention betrifft jede Code- und Test-Datei mit V1.4-Header. Der BL muss zuerst die Soll-Konvention beschließen, dann eine Migration mit Migrationsplan und Rückwärts-Kompatibilitäts-Erwartung (sind DocIDs irgendwo extern referenziert?) entwerfen. Spark-Tree muss in IST-Bestandsaufnahme ergänzt werden.
+
+---
+
 ## Watch-Items (niedrige Prio, kein eigener BL)
 
 **`inspect-schema` CLI-Subcommand** (aus AP-I-4)
