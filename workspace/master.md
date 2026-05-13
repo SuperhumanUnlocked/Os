@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.76.9
+**Version:** v1.76.10
 **Date:** 2026-05-13
 **Maintainer:** Mirko Kubin
 
@@ -388,7 +388,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Active WP:** **BL-053** Documentation Refresh Sweep (Phase A1, M). Phase I läuft — 10 von 12 Modul-APs abgeschlossen, AP-I-10 `Gepetto/Epoptis/` (S, kein FACT_SHEET, kein Tests-Modul) closed 2026-05-13: mechanische Sprint-Lehre entfernt (Spike-Provenance-Stempel, Triangle-Review-Stempel, Closed-BL-Token, Roadmap-Notiz), 19 Zeilen über 8 Files. Inhaltliche Beschreibungs-Schichten (Code-Block-Kommentare, Phase-4.1.1-Konzept, LLM Assessment Catalog) bewusst unangetastet — Konsolidierung erfolgt bei BL-052-Reaktivierung (siehe Collector PIII-17). Nächster AP: AP-I-11 Spark, danach AP-I-12 Closure. Phase-III-Sammler `workspace/BL-053_PhaseIII_Collector.md` mit 17 Einträgen (PIII-1..PIII-17) + Watch-Items.
+**Active WP:** **BL-053** Documentation Refresh Sweep (Phase A1, M). Phase I läuft — 11 von 12 Modul-APs abgeschlossen, AP-I-11 `D:\Lab\Spark` closed 2026-05-13 ohne Code-Touch (Defer-Entscheidung): Spark-Repo komplett auf BL-052 verschoben wegen Operations-Overhead (separater Repo `gepetto-spark`, Agent-Restart pro Änderung) und σ-Pivot (`tools/` + `docs/` sind Phase-3-Sediment vor Assessment Center, Cleanup-Konsument ist der 4.1.1-Vollzug). Inventar dokumentiert in Collector PIII-18. Nächster AP: AP-I-12 Phase-I-Closure. Phase-III-Sammler `workspace/BL-053_PhaseIII_Collector.md` mit 18 Einträgen (PIII-1..PIII-18) + Watch-Items.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 

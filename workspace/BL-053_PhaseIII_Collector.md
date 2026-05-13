@@ -155,6 +155,47 @@ Trigger: T7 (Doku) + T2 (multi-file textual). **Kein eigener BL** — eingebette
 
 ---
 
+## PIII-18 — Spark-Repo komplett auf BL-052 verschoben (BL-052-Kontext, aus AP-I-11)
+
+Das Spark-Repo (`D:\Lab\Spark`) wurde in AP-I-11 als BL-053-Sweep-Ziel **bewusst zurückgestellt**. AP-I-11 wurde ohne Code-Touch geschlossen.
+
+Begründung:
+- **Operations-Overhead**: Jede Spark-Änderung erfordert separate Repo-Operationen (`D:\Lab\Spark` ist eigener Repo `gepetto-spark`, Branch `main`), `git stash` auf der Spark-Seite, ggf. `bash profiles/install_profiles.sh`, dann `sudo systemctl restart spark-agent`. Für reinen Kommentar-Cleanup ist dieser Aufwand nicht gerechtfertigt.
+- **σ-Pivot**: Der echte Cleanup-Konsument ist der 4.1.1-Vollzug, der zeigt welche `tools/`, `docs/` und Skripte tatsächlich noch gebraucht werden vs. Phase-3-Sediment sind. Cleanup an Material, das im 4.1.1-Reopening sowieso konsolidiert oder archiviert wird, ist Negativ-Wert.
+- **Bundled Restart**: Im 4.1.1-Vollzug läuft der Spark-Agent ohnehin in aktiver Iteration. Restarts fallen sowieso an, Cleanups können sich an die produktive Arbeit anhängen.
+
+Inventar-Stand 2026-05-13 (5 Sub-Domänen):
+
+| Sub-Domain | Charakter | Lebt nachweislich? |
+|---|---|---|
+| `Spark/agent/` (13 Python + Tests + FACT_SHEET + uvicorn.service + requirements) | Spark Agent HTTP-Service | Ja (Production-Komponente, v0.5.0, master.md §4) |
+| `Spark/agent/specs/` (16 YAML) | Runtime-Spec-Files | Ja (Source of Truth, master.md §3) |
+| `Spark/profiles/` (18 Shell + README) | Per-Profile Start/Stop-Skripte | Ja (Source of Truth für Spark deployment, master.md §3) |
+| `Spark/tools/` (20 Files: Python + Shell, ~240k Bytes) | Benchmark-Skripte, Load-Tests | Verdacht: pre-Assessment-Center-Ära, teilweise obsolet |
+| `Spark/docs/` (8 Markdown, ~182k Bytes, davon `Spark_Model_Matrix_Tensor_v2.0.md` allein 59k) | Benchmark-Checklists, 3 parallele Model-Matrix-Docs | Verdacht: Phase-3-Sediment, mehrere Versionen koexistieren |
+| `Spark/Archiv/` | bereits archiviert | Tot |
+
+Auffällige Sprint-Spuren (nicht erschöpfend):
+- `tools/run_phase1_e1_minimal.sh`, `tools/run_phase2_role_reality.sh` (Phasen-Namen im Filename)
+- `tools/run_trtllm_qwen32b_parity.sh`, `run_vllm_qwen32b_parity.sh`, `run_vllm_qwen32b_verification.sh` (spezifische Sprint-Test-Läufe)
+- `tools/test_load_time.sh` + `tools/test_load_time_fixed.sh` (Original + Fixup-Variante)
+- `tools/benchmark_results_2025-12-08.json` (Dezember-2025-Result-Datei)
+- `tools/benchmark_trtllm.py` (~37k), `tools/benchmark_vllm.py` (~36k) — über 1000-LOC-Refactor-Schwellwert
+- 3 parallele Model-Matrix-Docs (`Spark_Model_Matrix.md`, `Spark_Model_Matrix_vLLM.md`, `Spark_Model_Matrix_Tensor_v2.0.md`) plus 1 archivierte v1
+
+FACT_SHEET-Doppel-Befund: `Spark/agent/FACT_SHEET.md` (4.5k Bytes) **und** `workspace/FACT_SHEET_SparkAgent.md` (laut master.md §4 Component Registry). Beide existieren, Konsistenz/Überschneidung unklar. Klärung im 4.1.1-Reopening (welches gilt als Master, welches retiren).
+
+Was im 4.1.1-Reopening getan werden sollte:
+- **`agent/` + `specs/` + `profiles/`**: regulärer BL-053-Sweep-Pass (Sprint-Lehre raus), bundled mit produktiven Agent-Restarts
+- **`tools/`**: jedes File auf „lebt nach AC-Praxistest noch?" prüfen; Sprint-spezifische Skripte nach `Spark/Archiv/` oder löschen
+- **`docs/`**: Model-Matrix-Konsolidierung (3 Versionen → eine), 4.1.1-relevante Operations-Guides aktualisieren
+- **FACT_SHEET-Doppel**: einen als Master deklarieren, anderen retiren
+- **>1000-LOC-Files** (`tools/benchmark_trtllm.py`, `tools/benchmark_vllm.py`): Refactor-Entscheidung im Kontext der AC-Anwendung
+
+Trigger: T7 (Doku) + T1 (FACT_SHEET-Doppel = Vertragsfläche) + T5 (>1000-LOC-Files). **Kein eigener BL** — eingebetteter Arbeitsschritt innerhalb BL-052. Triangle-pflichtig nur für die FACT_SHEET-Doppel-Auflösung und ggf. einzelne Refactor-Entscheidungen.
+
+---
+
 ## Watch-Items (niedrige Prio, kein eigener BL)
 
 **`inspect-schema` CLI-Subcommand** (aus AP-I-4)
