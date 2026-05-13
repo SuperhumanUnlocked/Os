@@ -153,6 +153,9 @@ AP-I-10 hat in BL-053 bewusst nur mechanische Sprint-Lehre entfernt (Spike-Prove
 
 Trigger: T7 (Doku) + T2 (multi-file textual). **Kein eigener BL** — eingebetteter Arbeitsschritt innerhalb BL-052. Triangle-pflichtig nur, falls bei der Konsolidierung die Test-Definitionen verändert werden (sonst rein redaktionell).
 
+Mini-Items, die bei dieser Konsolidierung mit zu erledigen sind:
+- `Gepetto/Epoptis/assessment/config.py` setzt `ACCESS_CLIENT_ID = "internal_2"` als Modul-Konstante. Bei Konsolidierung auf CLI-Flag oder Device-Profile umstellen, damit das AC für andere Slot-IDs ohne Code-Edit läuft.
+
 ---
 
 ## PIII-18 — Spark-Repo komplett auf BL-052 verschoben (BL-052-Kontext, aus AP-I-11)
@@ -194,21 +197,3 @@ Was im 4.1.1-Reopening getan werden sollte:
 
 Trigger: T7 (Doku) + T1 (FACT_SHEET-Doppel = Vertragsfläche) + T5 (>1000-LOC-Files). **Kein eigener BL** — eingebetteter Arbeitsschritt innerhalb BL-052. Triangle-pflichtig nur für die FACT_SHEET-Doppel-Auflösung und ggf. einzelne Refactor-Entscheidungen.
 
----
-
-## Watch-Items (niedrige Prio, kein eigener BL)
-
-**`inspect-schema` CLI-Subcommand** (aus AP-I-4)
-Eng gekoppelt an PIII-4 (gemeinsam in BL-051 AP-1 entstanden). Reines Diagnose-Tool, könnte bleiben falls Operator-Wert hat; bei PIII-4-Closure neu bewerten.
-
-**`test_s2_registry.py` Cutover-Pin-Konsolidierung** (aus AP-I-6)
-`TestStatusWriteBack` enthält 3 Methoden, die explizit als Cutover-Pins für die Lifecycle-Store-Migration entstanden. Cutover abgeschlossen — könnten zu einfacheren Contract-Tests konsolidiert werden. Bei nächster Test-Suite-Pflege mitziehen.
-
-**V1.4-Header-Migration für 2 SQLite-Stores in M²** (aus AP-I-7)
-`Gepetto/M2/identity/stores/sqlite_session_store.py` und `Gepetto/M2/identity/stores/sqlite_session_request_store.py` tragen das alte "6-Eyes-Workflow"-Header-Format statt V1.4. Funktional intakt (status: production), aber außerhalb der V1.4-Maturity-Drift-Konvention. Bei zukünftiger FS-/Header-Sweep mitziehen.
-
-**`ACCESS_CLIENT_ID`-Hardcoding in Epoptis AC** (aus AP-I-10)
-`Gepetto/Epoptis/assessment/config.py` setzt `ACCESS_CLIENT_ID = "internal_2"` als Modul-Konstante. Soll-Zustand: aus CLI-Flag oder Device-Profile ableiten, damit das AC auch für andere Slot-IDs (z.B. `internal_3`) ohne Code-Edit laufen kann. Mechanisch klein, lokal. Bei BL-052 mitziehen, wenn der zweite Device praktisch hinzukommt.
-
-**Master-Component-Registry-Spalte heisst "Fact Sheet" — Schema-Mismatch für Module mit anderer Doku-Form** (aus AP-I-10)
-`workspace/master.md` §4 Component Registry hat eine Spalte "Fact Sheet". Module wie das Epoptis Assessment Center werden vermutlich keine FACT_SHEET.md tragen, sondern eine Operator-README (Anleitung statt Spec). Spalten-Name passt nicht zur Heterogenität der Modul-Hauptdokumente. Niedrig. Bei nächster Master-Doku-Pflege mitüberlegen.

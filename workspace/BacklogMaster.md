@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.51.0  
-**Date:** 2026-05-11  
+**Version:** v0.52.0  
+**Date:** 2026-05-13  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.52.0 changes (2026-05-13):** New item **BL-065 (Test-Suite Plausibility & Sinnhaftigkeits-Audit)** added to Cluster F. Aufgekommen 2026-05-13 während BL-053 Phase-III Watch-Item-Review: Watch-Item "`test_s2_registry.py` Cutover-Pin-Konsolidierung" aus AP-I-6 wurde verworfen zugunsten eines breiteren Audits der gesamten Test-Suite (1715 Tests). Trigger: viele Tests stammen aus Sprint-Phasen vor dem Assessment-Center-Konzept und enthalten Cutover-Pins, Sprint-Spezifika, Smoke-Reste oder Redundanzen, die produktiv keinen Wert mehr liefern. Scope: jeden Test mit der Frage "lebt das noch sinnvoll, oder ist es Sprint-Pin/Cutover-Pin/dead-trigger/Redundanz?". Type RESEARCH (produziert Befunde, ggf. spawnt Folge-BLs für identifizierte Test-Cluster). Triangle-pflichtig wegen Test-Suite als einzige automatisierte Verifikations-Linie. Strategic-Sequence-Position offen, wird beim BL-053 Phase-III Konzept-Pass einsortiert.
 
 **v0.51.0 changes (2026-05-11):** **BL-053 form changed** — von "Detail Card + Concept-on-demand" auf **Handoff-resident** (lebt im Chat, nicht als persistentes Concept-File). Scope-Erweiterung von ursprünglich "Documentation Refresh Sweep, M" auf **drei-phasiges Programm**: Phase I Fact-Sheet-Refresh + Inventar-Aufbau (D1 Code-Leichen, D2 BL/Phase-Kommentare, D3 Files >1000 Zeilen, D4 Drift) über 12 APs (AP-I-1 bis AP-I-12, kleinste Module zuerst, Spark gleichwertig zu Gepetto); Phase II mechanisches Aufräumen pro Modul mit Eskalations-Triggern; Phase III strukturelle Refactors als eigene BLs pro D3-File (Triangle-pflichtig). Lebens-Definition (Vier-Pfad-Check) und Eskalations-Trigger T1–T7 im Handoff. Triangle-Review für BL-053 selbst skipped (Operator-Entscheidung 2026-05-11; methodisches Aufräum-Programm, nicht architekturkritisch). Doku-Freeze hebt sich bei Phase-I-Closure (nicht erst Phase III). Maturity bleibt READY. Status: not started.
 
@@ -163,6 +165,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-054 | Database Resilience & Recovery Strategy | INFRA | — | SPIKE | CROSS | M | IDEA | 2026-05-01 |
 | BL-055 | Registry Seed / Reconstructability | EC | S0 | NEW | CROSS | M | IDEA | 2026-05-01 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
+| BL-065 | Test-Suite Plausibility & Sinnhaftigkeits-Audit | CROSS | — | RESEARCH | CROSS | M | IDEA | 2026-05-13 |
 
 ### Cluster G — Research & Spikes
 
@@ -805,6 +808,35 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Code-Generation außerhalb des Schema-Änderungs-Use-Cases.
   - Pydantic-Schema-Validierung in API-Boundaries (das ist DTO-Disziplin, BL-05Y-Territorium).
 - **Strategic Sequence Position:** Strategic Sequence #4 (Database Resilience Sequence, third slot). Promoted 2026-05-01 from "new item, not yet sequenced" to third slot in Resilience-Sequence after BL-054.
+
+---
+
+### BL-065 — Test-Suite Plausibility & Sinnhaftigkeits-Audit
+
+**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-13
+
+- **Trigger:** Aufgekommen 2026-05-13 während BL-053 Phase-III Watch-Item-Review. Watch-Item aus AP-I-6 (`test_s2_registry.py` Cutover-Pin-Konsolidierung, 3 Methoden als Cutover-Pins für Lifecycle-Store-Migration nach abgeschlossenem Cutover) sollte ursprünglich "bei nächster Test-Suite-Pflege" mitgezogen werden. Operator-Beobachtung: viele Tests stammen aus Sprint-Phasen vor dem Assessment-Center-Konzept (BL-046, BL-051, früher) und enthalten ähnliche Cutover-Pins, Sprint-Spezifika, Smoke-Reste oder Redundanzen. Watch-Item zu eng — das ist kein punktuelles Cleanup, sondern ein systematisches Audit-Thema.
+- **Topic:** Plausibilitäts- und Sinnhaftigkeits-Audit der gesamten Pytest-Suite (1715 Tests Stand 2026-05-13) in `Gepetto/`-Repo. Pro Test die Frage: lebt das noch sinnvoll, oder ist es Sprint-Pin / Cutover-Pin / Dead-Trigger / Redundanz?
+- **Motivation:** Die Test-Suite ist die einzige automatisierte Verifikations-Linie der Codebase. Tests, die produktiv keinen Wert mehr liefern (z.B. Cutover-Pins nach abgeschlossenem Cutover, Smoke-Tests für längst gedroppte Endpoints, redundante Coverage durch BL-Hilfs-Tests), belasten den Pytest-Lauf, verschleiern echte Coverage-Lücken und erschweren das Lesen der Suite für neue Änderungen. Ein systematischer Pass kann die Suite verschlanken und gleichzeitig Lücken identifizieren, wo Coverage fehlt.
+- **Sub-questions to clarify before commitment:**
+  1. **Audit-Methodik:** File-by-File walk-through, oder Cluster-basiert (Sprint-Pins zuerst, dann Redundanzen, dann Smoke-Reste)? Stichprobe oder Vollabdeckung?
+  2. **Bewertungs-Kriterien:** Was qualifiziert einen Test als "nicht mehr sinnvoll"? Beispiele: prüft Cutover-Pfad ohne aktiven Konsumenten; prüft Endpoint/Methode, die nicht mehr existiert; dupliziert Coverage eines anderen Tests; Sprint-spezifisch ohne Generalisierungs-Wert.
+  3. **Coverage-Lücken:** Audit findet vermutlich nicht nur tote Tests, sondern auch Bereiche mit unzureichender Coverage. Wie werden Lücken klassifiziert und priorisiert?
+  4. **Spawning-Strategie:** Audit produziert vermutlich N Cluster (Drop-Kandidaten, Konsolidierungs-Kandidaten, Coverage-Lücken). Jeder Cluster ein Folge-BL, oder gemeinsamer Cleanup-BL nach Audit?
+  5. **Risk-Profil:** Test-Drop ist riskant — ein Test kann unentdeckte Regressionen verhindern, deren Fehlen niemand bemerkt bis das Verhalten produktiv bricht. Welche Schwelle für "sicher droppbar" vs. "unsicher, behalten"?
+- **Expected Output:** Audit-Bericht (vermutlich 2-3 Seiten) mit klassifizierten Befunden: (a) Liste der droppbaren Tests mit Begründung, (b) Liste der konsolidierbaren Test-Cluster mit Vorschlag, (c) Liste identifizierter Coverage-Lücken mit Priorität. Aus dem Bericht entstehen 0..N Folge-BLs für die konkrete Umsetzung. Der Audit selbst entfernt keine Tests.
+- **Triangle-Review-Pflicht:** Ja. Test-Suite ist die einzige automatisierte Verifikations-Linie. Audit-Methodik und Drop-Kriterien sollten reviewt sein, bevor Drops ausgeführt werden.
+- **Affected Components:**
+  - `Gepetto/config/tests/`, `Gepetto/EC/**/tests/`, `Gepetto/M2/tests/`, `Gepetto/persistence/tests/`, `Gepetto/MK/**/tests/`, `Gepetto/tests/` (alle 1715 Pytest-Files in Scope)
+  - Folge-BLs greifen je nach Cluster auf einzelne Test-Dateien zu
+- **Estimated Aufwand:** M für den Audit-Bericht (1-2 Sessions mit Cluster-orientiertem Walkthrough). Folge-BLs sind separat geschnitten.
+- **Dependencies:** Keine harten. Logisch sinnvoll nach BL-053-Closure, weil Phase-I die Sprint-Lehre aus dem Production-Code entfernt hat — die Test-Side-Bereinigung ist der Spiegel davon.
+- **Why IDEA:** Audit-Methodik, Bewertungs-Kriterien und Risk-Schwelle sind Concept-Level-Fragen, nicht Implementation. Pre-Audit-Triangle-Review nötig.
+- **Not in scope:**
+  - Drops oder Konsolidierungen selbst (Folge-BLs)
+  - Live-Smoke-Test-Strategie (separater Aspekt; Pytest != Live-System per Phase-4.3-Smoke-Lehre)
+  - Pytest-Infrastructure-Refactors (z.B. Fixture-Konsolidierung) — das wäre separates Hygiene-Item
+- **Strategic Sequence Position:** TBD. Wird beim BL-053 Phase-III Konzept-Pass einsortiert.
 
 ---
 
