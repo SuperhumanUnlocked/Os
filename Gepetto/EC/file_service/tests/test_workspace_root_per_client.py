@@ -1,18 +1,18 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "Per-Client Workspace Root Tests (BL-051 AP-6)"
+# Title: "Per-Client Workspace Root Tests"
 # DocType: "Test"
 # CodeType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests.WorkspaceRootPerClient"
 # FilePath: "Gepetto/EC/file_service/tests/test_workspace_root_per_client.py"
-# Layer: "Presentation"
+# Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Test matrix for the BL-051 AP-6 per-client workspace_root surface:
+#   Test matrix for the per-client workspace_root surface:
 #   check_access Step 0a/0b enforcement, idempotent
 #   apply_workspace_root_change_for_client, read-only
 #   preview_workspace_root_change_for_client, cross-client isolation,
@@ -29,7 +29,7 @@
 # ---
 
 """
-Per-Client Workspace Root Tests (BL-051 AP-6).
+Per-Client Workspace Root Tests.
 
 Test classes:
     TestStep0PerClientEnforcement (6):
@@ -902,7 +902,7 @@ class TestEndpointsHttpContract:
 
 # ============================================
 # TestApplyWorkspaceRootPathValidation (7 tests)
-# BL-051 AP-10.5b F5: eager path validation in apply_workspace_root_change_for_client.
+# Eager path validation in apply_workspace_root_change_for_client.
 # ============================================
 
 class TestApplyWorkspaceRootPathValidation:
@@ -1077,7 +1077,7 @@ class TestApplyWorkspaceRootPathValidation:
 
 # ============================================
 # TestAccessDecisionDiagnostics (4 tests)
-# BL-051 AP-10.5b F6/F7: AccessDecision carries resolver context.
+# AccessDecision carries resolver context.
 # ============================================
 
 class TestAccessDecisionDiagnostics:
@@ -1190,8 +1190,8 @@ class TestAccessDecisionDiagnostics:
 
 # ============================================
 # TestApprovalModeOutcome (6 tests)
-# BL-051 AP-10.5b F1: AccessDecision.approval_mode + approval_outcome
-# describe HOW the decision was reached, separate from WHAT it was.
+# AccessDecision.approval_mode + approval_outcome describe HOW the
+# decision was reached, separate from WHAT it was.
 # ============================================
 
 class TestApprovalModeOutcome:
@@ -1256,7 +1256,7 @@ class TestApprovalModeOutcome:
 
     def test_decision_mode_outcome_for_session_recently_denied(self, tmp_path):
         """Within the F2 grace window after a denied session_request ->
-        workflow + denied (NOT 'rejected' — ChatGPT-Schärfung).
+        workflow + denied (NOT 'rejected').
 
         'rejected' is reserved for ConfirmationHub-style active operator
         rejection of a write request; read-session deny within the grace
@@ -1293,7 +1293,7 @@ class TestApprovalModeOutcome:
         assert decision.status == "denied"
         assert decision.reason == "session_request_recently_denied"
         assert decision.approval_mode == "workflow"
-        # ChatGPT-Schärfung: 'denied', nicht 'rejected'.
+        # Read-session deny within the grace window: 'denied', not 'rejected'.
         assert decision.approval_outcome == "denied"
 
     def test_decision_mode_outcome_for_auto_write(self, tmp_path):

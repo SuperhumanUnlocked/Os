@@ -1,16 +1,16 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "S1 UI DTO Contract Tests (BL-051 AP-3)"
+# Title: "S1 UI DTO Contract Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests.DtosUi"
 # FilePath: "Gepetto/EC/file_service/tests/test_dtos_ui.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Contract tests for S1 UI DTOs introduced in BL-051 AP-3.
+#   Contract tests for S1 UI DTOs.
 #   Covers field presence, type stability, computed-field serialization,
 #   and the json_schema_extra examples that the UI consumes as the
 #   authoritative shape contract.
@@ -22,12 +22,11 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""Contract tests for S1 UI DTOs (BL-051 AP-3).
+"""Contract tests for S1 UI DTOs.
 
-These tests pin the public shape of each DTO. They check field presence,
-type stability, computed-field behaviour, and the example payloads that
-ride along in ``json_schema_extra``. Drift in any of these surfaces will
-fail the test rather than silently break the UI contract.
+Pins the public shape of each DTO: field presence, type stability,
+computed-field behaviour, and ``json_schema_extra`` examples.
+Drift fails the test rather than silently breaking the UI contract.
 """
 
 from typing import get_type_hints
@@ -71,19 +70,17 @@ class TestGovernanceClientDTO:
     }
 
     def test_input_fields_match_contract(self):
-        """Declared input fields are exactly the contract — no drift."""
+        """Declared input fields match the contract — no drift."""
         assert set(GovernanceClientDTO.model_fields.keys()) == self.EXPECTED_INPUT_FIELDS
 
     def test_field_types(self):
-        """Type annotations match the AP-3 contract."""
+        """Type annotations match the contract; Optional fields admit None."""
         hints = get_type_hints(GovernanceClientDTO)
         assert hints["client_id"] is str
         assert hints["client_type"] is str
         assert hints["read_auto_approve"] is bool
         assert hints["write_auto_approve"] is bool
-        # display_name and workspace_root are Optional[str] — assert nullability.
-        # get_type_hints exposes Optional[str] as Union[str, None]; we just
-        # check that None is admissible.
+        # display_name and workspace_root are Optional[str]: None must be admissible.
         assert type(None) in hints["display_name"].__args__
         assert type(None) in hints["workspace_root"].__args__
 
@@ -125,12 +122,7 @@ class TestGovernanceClientDTO:
         assert dto.is_bound is False
 
     def test_is_bound_appears_in_model_dump(self):
-        """Critical: computed_field MUST surface in serialized output.
-
-        Direct response to ChatGPT review point #3: a plain @property
-        would not appear in ``model_dump()`` / ``model_dump_json()``.
-        We use @computed_field so the UI sees ``is_bound`` in the JSON.
-        """
+        """is_bound is a computed_field, so it surfaces in model_dump() (plain @property would not)."""
         dto = GovernanceClientDTO(
             client_id="external_1",
             display_name="Claude (MCP)",
@@ -160,15 +152,14 @@ class TestGovernanceClientDTO:
         )
         json_str = dto.model_dump_json()
         assert "is_bound" in json_str
-        assert "false" in json_str  # JSON-encoded False
+        assert "false" in json_str
 
     def test_visible_in_ui_appears_in_model_dump(self):
-        """BL-051 AP-10.5b G3: visible_in_ui must surface in serialized output.
+        """visible_in_ui surfaces in model_dump(); UI panel filters hidden slots.
 
-        The Frontend filter relies on the field being present in the
-        DTO JSON so the governance panel can hide system clients
-        (internal_0 Gepetto UI) and inactive placeholders (external_2
-        ChatGPT) from the operator-configurable surface.
+        Hidden slots include system clients (e.g. internal_0 Gepetto UI) and
+        inactive placeholders. is_bound is orthogonal: a hidden slot may still
+        carry a display_name.
         """
         dto = GovernanceClientDTO(
             client_id="internal_0",
@@ -182,17 +173,14 @@ class TestGovernanceClientDTO:
         dumped = dto.model_dump()
         assert "visible_in_ui" in dumped
         assert dumped["visible_in_ui"] is False
-        # is_bound stays orthogonal: the slot has a display name even
-        # though it is hidden from the operator UI.
         assert dumped["is_bound"] is True
 
     def test_visible_in_ui_orthogonal_to_is_bound(self):
-        """BL-051 AP-10.5b G3: the two fields are independent flags.
+        """visible_in_ui and is_bound are independent flags.
 
-        Four corners of the matrix must all construct without error
-        and surface their distinct values:
-          (bound,   visible)   → operator-configurable client (Claude, Spark)
-          (bound,   hidden)    → system client / placeholder (internal_0, external_2)
+        Four corners of the matrix:
+          (bound,   visible)   → operator-configurable client
+          (bound,   hidden)    → system client / placeholder
           (unbound, visible)   → adoptable empty slot
           (unbound, hidden)    → reserved slot, not adoptable via UI
         """
@@ -216,12 +204,11 @@ class TestGovernanceClientDTO:
             assert dto.is_bound is expected_bound, slot
 
     def test_examples_validate_against_schema(self):
-        """All json_schema_extra examples parse back into the DTO."""
+        """All json_schema_extra examples round-trip through model_validate."""
         examples = _examples(GovernanceClientDTO)
         assert len(examples) >= 1, "DTO must ship at least one example"
         for example in examples:
-            # Strip the computed field before re-validating: model_validate
-            # rejects unknown fields by default; is_bound is computed, not input.
+            # is_bound is computed, not input: strip before re-validating.
             input_only = {k: v for k, v in example.items() if k != "is_bound"}
             dto = GovernanceClientDTO.model_validate(input_only)
             assert dto.is_bound == example["is_bound"], (
@@ -258,7 +245,6 @@ class TestWorkspaceRootChangePreviewDTO:
         assert hints["would_invalidate_pending_writes"] is bool
         # current_root is Optional[str]
         assert type(None) in hints["current_root"].__args__
-        # affected_session_ids and affected_pending_request_ids are List[str]
         for list_field in ("affected_session_ids", "affected_pending_request_ids"):
             origin = getattr(hints[list_field], "__origin__", None)
             assert origin is list, f"{list_field} must be List[str]"
@@ -297,14 +283,12 @@ class TestWorkspaceRootChangePreviewDTO:
         assert dto.affected_pending_request_ids == ["req_x", "req_y", "req_z"]
 
     def test_pending_writes_flag_independent_of_pending_list(self):
-        """Flag and list are independent inputs — caller sets both.
+        """Flag and list are independent inputs; the DTO trusts the caller for consistency.
 
-        Per AP-6 design (Mirko + ChatGPT-Pass): the boolean is not a
-        computed field. The DTO trusts the caller to set both fields
-        consistently. Apply-side enforces consistency; this test pins
-        that the DTO itself does not silently derive one from the other.
+        The boolean is not a computed field. Apply-side enforces consistency;
+        this test pins that the DTO itself does not silently derive one from the other.
         """
-        # Inconsistent state is structurally accepted (caller's job to keep coherent).
+        # DTO structurally accepts an inconsistent (flag=True, list=[]) combination.
         dto = WorkspaceRootChangePreviewDTO(
             current_root="D:\\Lab",
             proposed_root="D:\\Other",
@@ -312,9 +296,8 @@ class TestWorkspaceRootChangePreviewDTO:
             affected_session_ids=[],
             would_invalidate_session_request=False,
             would_invalidate_pending_writes=True,
-            affected_pending_request_ids=[],  # empty list, but flag True
+            affected_pending_request_ids=[],
         )
-        # DTO accepts this without complaint — design choice.
         assert dto.would_invalidate_pending_writes is True
         assert dto.affected_pending_request_ids == []
 
@@ -330,11 +313,7 @@ class TestWorkspaceRootChangePreviewDTO:
 # ============================================
 
 class TestPendingRequestDTO:
-    """Contract for the pending-write-request UI projection.
-
-    Field shape derived from ``ConfirmationHub.get_pending_requests``
-    (``Gepetto/M2/flow/confirmation_hub.py``).
-    """
+    """Pending-write-request UI projection. Source: ``ConfirmationHub.get_pending_requests`` (Gepetto/M2/flow/confirmation_hub.py)."""
 
     EXPECTED_FIELDS = {
         "request_id",
@@ -392,7 +371,6 @@ class TestPendingRequestDTO:
             PendingRequestDTO(
                 request_id="req_abc123",
                 status="pending",
-                # client_id missing
                 action="write",
                 path="workspace/notes/draft.md",
                 created_at="2026-05-03T14:22:11.482000+00:00",
@@ -412,11 +390,7 @@ class TestPendingRequestDTO:
 # ============================================
 
 class TestActiveSessionDTO:
-    """Contract for the active-session UI projection.
-
-    Field shape derived from ``SessionData.to_dict``
-    (``Gepetto/M2/identity/stores/session_store.py``).
-    """
+    """Active-session UI projection. Source: ``SessionData.to_dict`` (Gepetto/M2/identity/stores/session_store.py)."""
 
     EXPECTED_FIELDS = {
         "session_id",
@@ -455,7 +429,7 @@ class TestActiveSessionDTO:
         assert dto.status == "active"
 
     def test_revision_must_be_int(self):
-        """Revision is an integer counter — strings rejected."""
+        """workspace_root_revision is an int; strings raise ValidationError."""
         with pytest.raises(ValidationError):
             ActiveSessionDTO(
                 session_id="sess_abc123",

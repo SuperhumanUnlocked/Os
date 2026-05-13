@@ -6,16 +6,15 @@
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests.OpsSessionsWire"
 # FilePath: "Gepetto/EC/file_service/tests/test_ops_sessions_wire.py"
-# Layer: "Presentation"
+# Layer: "Test"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Wire-format pin tests for the five /ops/sessions/* endpoints
-#   (BL-05Y AP-2b-iii). Verifies that DTO migration preserves the
-#   externally observable response shape: status literals, field
-#   names, field presence/absence, types. Also pins Pass-3 P2
-#   wire-stable 400 (instead of FastAPI default 422) on body
+#   Wire-format pin tests for the five /ops/sessions/* endpoints.
+#   Verifies that the externally observable response shape stays stable:
+#   status literals, field names, field presence/absence, types. Also
+#   pins wire-stable 400 (instead of FastAPI default 422) on body
 #   validation failure for approve/deny, including extra="forbid"
 #   contract hardening for unknown body fields.
 # Version: "1.0.0"
@@ -29,12 +28,11 @@
 """
 HTTP wire-format pin tests for /ops/sessions/* endpoints.
 
-Pins behavior introduced in BL-05Y AP-2b-iii: response_model on all
-five endpoints, model_validate inline pattern for approve/deny with
-wire-stable 400 (Pass-3 P2), and extra="forbid" body hardening
-(intentional contract change accepted in AP-2b-iii).
+Pins the externally observable response shape across the five endpoints:
+response_model on all five, model_validate inline pattern for
+approve/deny with wire-stable 400, and extra="forbid" body hardening.
 
-Coverage targets per endpoint (Pass-3 P5):
+Coverage targets per endpoint:
   GET  /ops/sessions/list                  status, sessions, no count
   POST /ops/sessions/revoke                status="ok", revoked:bool
   GET  /ops/sessions/requests              status, count, items shape
@@ -121,8 +119,8 @@ logging:
 """
     (config_dir / "service.yaml").write_text(config_content)
 
-    # Minimal zones.yaml (Phase 2.20 DI requirement; PolicyEngine retired
-    # in BL-051 AP-11a but file/dir structure still expected by adapter).
+    # Minimal zones.yaml (DI requirement; PolicyEngine retired but the
+    # file/dir structure is still expected by the adapter).
     (policies_dir / "zones.yaml").write_text("""
 zones:
   - name: "public"
@@ -243,7 +241,7 @@ class TestOpsSessionsRevoke:
 
         assert response.status_code == 200
         data = response.json()
-        # Drift D-η: action endpoints use "ok", not "success".
+        # Action endpoints use "ok", not "success".
         assert data["status"] == "ok"
         assert data["revoked"] is True
 
@@ -304,8 +302,8 @@ class TestOpsSessionsRequestsList:
 class TestOpsSessionsRequestsApprove:
     """Wire-format tests for POST /ops/sessions/requests/approve.
 
-    Pins Pass-3 P2 (wire-stable 400 instead of FastAPI default 422)
-    and extra="forbid" body hardening (intentional contract change).
+    Pins wire-stable 400 (instead of FastAPI default 422) and
+    extra="forbid" body hardening for unknown fields.
     """
 
     def test_approve_happy_returns_ok_with_session(self, app_with_session_request):
@@ -342,7 +340,7 @@ class TestOpsSessionsRequestsApprove:
         assert response.status_code == 404
 
     def test_approve_missing_target_client_id_returns_400_not_422(self, app_with_session_request):
-        """Pass-3 P2: missing target_client_id → 400 (NOT FastAPI default 422)."""
+        """Missing target_client_id → 400 (NOT FastAPI default 422)."""
         app, client = app_with_session_request
 
         response = client.post(
@@ -351,7 +349,7 @@ class TestOpsSessionsRequestsApprove:
             json={},
         )
 
-        # Pass-3 P2: req: dict signature preserved, model_validate inline,
+        # req: dict signature preserved, model_validate inline,
         # hand-built JSONResponse with 400 — NOT FastAPI's default 422.
         assert response.status_code == 400
         data = response.json()
@@ -368,9 +366,8 @@ class TestOpsSessionsRequestsApprove:
             json={"target_client_id": "external_1", "junk_field": "x"},
         )
 
-        # Contract hardening accepted in AP-2b-iii: previously tolerated
-        # extra fields now produce 400 due to extra="forbid" on
-        # SessionRequestActionRequest.
+        # Contract hardening: previously tolerated extra fields now produce
+        # 400 due to extra="forbid" on SessionRequestActionRequest.
         assert response.status_code == 400
         data = response.json()
         assert data["status"] == "error"
@@ -385,7 +382,7 @@ class TestOpsSessionsRequestsDeny:
     """Wire-format tests for POST /ops/sessions/requests/deny."""
 
     def test_deny_happy_returns_ok_denied_true(self, app_with_session_request):
-        """Wire shape: status='ok', denied:bool=true (drift D-ζ: no request_id echo)."""
+        """Wire shape: status='ok', denied:bool=true (no request_id echo)."""
         app, client = app_with_session_request
 
         response = client.post(
@@ -398,11 +395,11 @@ class TestOpsSessionsRequestsDeny:
         data = response.json()
         assert data["status"] == "ok"
         assert data["denied"] is True
-        # Drift D-ζ: no request_id field in deny response.
+        # No request_id field in deny response.
         assert "request_id" not in data
 
     def test_deny_missing_target_client_id_returns_400_not_422(self, app_with_session_request):
-        """Pass-3 P2: missing target_client_id → 400 (NOT 422)."""
+        """Missing target_client_id → 400 (NOT 422)."""
         app, client = app_with_session_request
 
         response = client.post(

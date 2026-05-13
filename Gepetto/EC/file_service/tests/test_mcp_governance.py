@@ -5,10 +5,10 @@
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests"
 # FilePath: "Gepetto/EC/file_service/tests/test_mcp_governance.py"
-# Layer: "Presentation"
+# Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Governance tests: session enforcement, zone deny, JIT reload,
@@ -74,10 +74,6 @@ class TestMCPSessionEnforcement:
         """Read without session should return session_required"""
         result = mcp_adapter.handle_read_preview("test.txt", lines=5)
         assert result['status'] == 'session_required'
-
-
-# TestMCPZoneDeny RETIRED (BL-051 AP-11a): zone-based policy removed.
-# Per-client governance via MKStore is the sole authorization surface.
 
 
 class TestMCPPathAndAudit:
@@ -170,7 +166,7 @@ class TestMCPJITReload:
 
 
 class TestMCPWriteAutoApprove:
-    """AP-7b: MCP Write auto-approve respects client settings (INV-4)."""
+    """MCP Write auto-approve respects client settings (INV-4)."""
 
     def test_write_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
         """write_auto_approve=True → write executes directly, no pending request."""
@@ -586,8 +582,8 @@ class TestSessionRequestDenyGrace:
 
 # ============================================
 # TestMCPResponseDiagnostics
-# BL-051 AP-10.5b F1 + F6/F7: MCP tool responses carry the 6 diagnostic
-# fields (client_id, resolved_path, client_workspace_root,
+# MCP tool responses carry the 6 diagnostic fields
+# (client_id, resolved_path, client_workspace_root,
 # requested_path_kind, approval_mode, approval_outcome) symmetrically
 # with the HTTP success path (decision_to_http + diagnostics_dict).
 # ============================================

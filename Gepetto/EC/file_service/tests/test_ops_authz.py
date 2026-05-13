@@ -6,16 +6,16 @@
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests.OpsAuthz"
 # FilePath: "Gepetto/EC/file_service/tests/test_ops_authz.py"
-# Layer: "Presentation"
+# Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Test matrix for the BL-046 Slice 1 C-3 / Q3-B authorization gate:
-#   /ops/* routes are authorized via MKStore.governance_authorized,
-#   checked centrally in extract_and_validate_ops_client. Covers all 4
-#   Ops router families (clients, pending, workspace, sessions) plus the
+#   Test matrix for the /ops/* authorization gate via
+#   MKStore.governance_authorized, checked centrally in
+#   extract_and_validate_ops_client. Covers all 4 Ops router
+#   families (clients, pending, workspace, sessions) plus the
 #   Actor!=Actor invariant regression.
 # Version: "1.0.0"
 # DocID: "f0a1b2c3d4e5f60718293a4b5c6d7e8f"
@@ -26,7 +26,7 @@
 # ---
 
 """
-Ops Endpoint Authorization Tests (BL-046 Slice 1 C-3 / DR-4)
+Ops Endpoint Authorization Tests.
 
 The central helper extract_and_validate_ops_client gates every /ops/*
 router family. These tests verify the gate works end-to-end via the
@@ -198,10 +198,9 @@ class TestOpsClientsGetAuthz:
         body = resp.json()
         assert body["status"] == "success"
         assert len(body["clients"]) == 7  # All 7 slots, no filter
-        # BL-051 AP-6: DTO is GovernanceClientDTO (trust + boundary only).
-        # Runtime fields (max_lines, allow_full_file)
-        # remain excluded; AP-6 additionally drops *_authorized fields and
-        # adds the computed `is_bound` plus per-client `workspace_root`.
+        # GovernanceClientDTO contract: trust + boundary fields only.
+        # Runtime fields, *_authorized fields and policy_role are excluded;
+        # the computed `is_bound` plus per-client `workspace_root` are added.
         first = body["clients"][0]
         # Present:
         assert "client_id" in first
@@ -211,7 +210,7 @@ class TestOpsClientsGetAuthz:
         assert "write_auto_approve" in first
         assert "workspace_root" in first
         assert "is_bound" in first  # computed field surfaces in model_dump()
-        # Absent (excluded by AP-6 GovernanceClientDTO contract):
+        # Absent (excluded by GovernanceClientDTO contract):
         assert "governance_authorized" not in first
         assert "policy_role" not in first
         assert "max_lines" not in first

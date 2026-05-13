@@ -8,7 +8,7 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Unit tests for the four /ops/pending/* response wrapper DTOs and
@@ -30,7 +30,7 @@
 
 """Tests for the S1 pending response wrapper DTOs (BL-05Y AP-2b-ii).
 
-The four top-level wrappers are the AP-4 discipline-hook surface for
+The four top-level wrappers are the DTO discipline-hook surface for
 the four /ops/pending/* endpoints. PendingRequestDetailDTO is a new
 item DTO necessary because ConfirmationHub.get_request returns a
 different shape than ConfirmationHub.get_pending_requests \u2014 the

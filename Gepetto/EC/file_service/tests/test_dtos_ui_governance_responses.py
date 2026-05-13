@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "S1 UI DTO Tests \u2014 Governance Response Wrappers (BL-05Y AP-2b-i)"
+# Title: "S1 UI DTO Tests \u2014 Governance Response Wrappers"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests.DtosUiGovernanceResponses"
@@ -8,11 +8,11 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Unit tests for the four /ops/clients/* response wrapper DTOs and
-#   their two inner helper DTOs (BL-05Y AP-2b-i). Field discipline,
+#   their two inner helper DTOs. Field discipline,
 #   extra="forbid" enforcement, Literal validation, and is_bound
 #   propagation through GovernanceClientListResponse.
 # DocID: "bl05y-ap2bi-test-dtos-001"
@@ -27,14 +27,14 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""Tests for the S1 governance response wrapper DTOs (BL-05Y AP-2b-i).
+"""Tests for the S1 governance response wrapper DTOs.
 
-The four top-level wrappers are the AP-4 discipline-hook surface for
+The four top-level wrappers are the DTO discipline-hook surface for
 the four /ops/clients/* endpoints. The two inner helpers
 (GovernanceClientUpdateEcho, WorkspaceRootChangeResult) are not in the
 hook allowlist but participate in the wrapper schemas.
 
-extra="forbid" applies to all six DTOs: domain-zu-DTO drift (e.g. a
+extra="forbid" applies to all six DTOs: domain-to-DTO drift (e.g. a
 new field appearing in apply_workspace_root_change_for_client's return
 dict) raises rather than silently dropping or echoing.
 """
@@ -105,6 +105,7 @@ def _preview_dto() -> WorkspaceRootChangePreviewDTO:
 
 
 class TestGovernanceClientUpdateEcho:
+    """Inner echo DTO returned by PUT /ops/clients/{slot_id}; both fields default to None."""
 
     def test_construction_with_both_fields(self):
         echo = GovernanceClientUpdateEcho(
@@ -115,7 +116,7 @@ class TestGovernanceClientUpdateEcho:
         assert echo.write_auto_approve is False
 
     def test_construction_empty_defaults_to_none(self):
-        """Both fields default to None \u2014 the endpoint enforces at-least-one."""
+        """Both fields default to None; the endpoint enforces at-least-one upstream."""
         echo = GovernanceClientUpdateEcho()
         assert echo.read_auto_approve is None
         assert echo.write_auto_approve is None
@@ -134,6 +135,7 @@ class TestGovernanceClientUpdateEcho:
 
 
 class TestWorkspaceRootChangeResult:
+    """Inner result DTO from apply_workspace_root_change_for_client; 8-field payload."""
 
     def test_construction_from_ist_payload(self):
         """The 8-field payload from AccessService maps 1:1."""
@@ -151,12 +153,13 @@ class TestWorkspaceRootChangeResult:
 
     def test_status_invalid_rejected(self):
         payload = _result_payload()
-        payload["status"] = "success"  # outer envelope value, not allowed inside
+        # 'success' is the outer envelope value; inner result must reject it.
+        payload["status"] = "success"
         with pytest.raises(ValidationError):
             WorkspaceRootChangeResult(**payload)
 
     def test_old_root_can_be_none(self):
-        """First-time set: old_root is None."""
+        """old_root is None on first-time set."""
         payload = _result_payload()
         payload["old_root"] = None
         result = WorkspaceRootChangeResult(**payload)
@@ -169,8 +172,7 @@ class TestWorkspaceRootChangeResult:
         assert result.correlation_id is None
 
     def test_extra_field_rejected(self):
-        """Domain-zu-DTO drift fence: a new field in AccessService's
-        return dict must fail loud rather than be silently dropped."""
+        """Domain-to-DTO drift fence: an unknown field in the result payload raises."""
         payload = _result_payload()
         payload["new_field_added_later"] = "drift"
         with pytest.raises(ValidationError):
@@ -183,6 +185,7 @@ class TestWorkspaceRootChangeResult:
 
 
 class TestGovernanceClientListResponse:
+    """GET /ops/clients response wrapper. status='success', clients[] of GovernanceClientDTO."""
 
     def test_construction_with_clients_list(self):
         resp = GovernanceClientListResponse(
@@ -202,9 +205,7 @@ class TestGovernanceClientListResponse:
             GovernanceClientListResponse(status="error", clients=[])
 
     def test_is_bound_serialised_in_dump(self):
-        """Critical AP-2b-i contract: switching from .model_dump() to
-        DTO-return must NOT lose the GovernanceClientDTO computed_field
-        ``is_bound``. Pin-test for ChatGPT Pass-3 Punkt 5."""
+        """GovernanceClientDTO.is_bound (computed_field) propagates through the list response in model_dump()."""
         resp = GovernanceClientListResponse(
             status="success",
             clients=[_client_dto("external_1", bound=True), _client_dto("external_3", bound=False)],
@@ -228,6 +229,7 @@ class TestGovernanceClientListResponse:
 
 
 class TestGovernanceClientUpdateResponse:
+    """PUT /ops/clients/{slot_id} response wrapper. Carries the inner UpdateEcho."""
 
     def test_construction_with_echo(self):
         resp = GovernanceClientUpdateResponse(
@@ -242,8 +244,7 @@ class TestGovernanceClientUpdateResponse:
         assert resp.updated.read_auto_approve is True
 
     def test_updated_dict_shape_in_dump(self):
-        """Pin-test against test_ops_authz dict-equality assertion:
-        body['updated'] == {'read_auto_approve': True, 'write_auto_approve': True}"""
+        """updated serializes as the {read_auto_approve, write_auto_approve} dict (HTTP body shape)."""
         resp = GovernanceClientUpdateResponse(
             status="success",
             slot_id="internal_2",
@@ -274,6 +275,7 @@ class TestGovernanceClientUpdateResponse:
 
 
 class TestWorkspaceRootChangeResponse:
+    """PUT /ops/clients/{slot_id}/workspace_root response wrapper. Nested WorkspaceRootChangeResult."""
 
     def test_construction_from_result_payload(self):
         resp = WorkspaceRootChangeResponse(
@@ -286,9 +288,7 @@ class TestWorkspaceRootChangeResponse:
         assert resp.result.correlation_id == "corr-test-123"
 
     def test_result_field_is_nested_object(self):
-        """Wire-shape pin: result must be a nested object, not flattened.
-        Pin-test against test_workspace_root_per_client.test_put_200_with_correlation_id
-        which asserts body['result']['status'] and body['result']['correlation_id']."""
+        """result is a nested object (not flattened): body['result']['status'] / ['correlation_id']."""
         resp = WorkspaceRootChangeResponse(
             status="success",
             slot_id="external_1",
@@ -316,6 +316,7 @@ class TestWorkspaceRootChangeResponse:
 
 
 class TestWorkspaceRootChangePreviewResponse:
+    """POST /ops/clients/{slot_id}/workspace_root/preview response wrapper. Nested 7-field preview."""
 
     def test_construction_from_preview_dto(self):
         resp = WorkspaceRootChangePreviewResponse(
@@ -327,9 +328,7 @@ class TestWorkspaceRootChangePreviewResponse:
         assert resp.preview.proposed_root == "D:\\Projects\\Gepetto"
 
     def test_preview_field_is_nested_object_with_seven_fields(self):
-        """Wire-shape pin: preview must be the nested 7-field DTO.
-        Pin-test against test_workspace_root_per_client.test_post_preview_200
-        which iterates all 7 expected preview fields."""
+        """preview is the nested 7-field DTO: all expected keys present in model_dump()."""
         resp = WorkspaceRootChangePreviewResponse(
             status="success",
             slot_id="external_1",

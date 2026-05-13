@@ -5,10 +5,10 @@
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests"
 # FilePath: "Gepetto/EC/file_service/tests/test_mcp_reads.py"
-# Layer: "Presentation"
+# Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Read tool happy-path tests: list, read_preview, read_tail, read_range.
@@ -24,10 +24,9 @@ from .conftest import create_session
 
 
 class TestMCPReads:
-    """Read tool happy-path and format tests."""
+    """Read happy-paths: list/read_preview, limit enforcement, response shape."""
 
     def test_handle_list_with_session(self, mcp_adapter):
-        """List with active session should work"""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_list(".")
@@ -37,7 +36,6 @@ class TestMCPReads:
         assert 'directories' in result
 
     def test_handle_read_preview_with_session(self, mcp_adapter):
-        """Read with active session should work"""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_read_preview("test.txt", lines=5)
@@ -47,17 +45,16 @@ class TestMCPReads:
         assert 'Line 1' in result['content']
 
     def test_limit_enforcement(self, mcp_adapter):
-        """Limits should be enforced for external clients"""
+        """max_lines=10 caps an oversized request."""
         create_session(mcp_adapter)
 
-        # Client has max_lines=10
         result = mcp_adapter.handle_read_preview("test.txt", lines=100)
 
         assert result['status'] == 'success'
         assert result['lines_returned'] <= 10
 
     def test_response_format(self, mcp_adapter):
-        """Response should follow spec format"""
+        """Response carries the required fields; paths stay relative."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_read_preview("test.txt", lines=2)
@@ -75,13 +72,12 @@ class TestMCPReads:
         assert not result['path'].startswith('C:')
 
     def test_list_files_include_size(self, mcp_adapter, temp_workspace):
-        """access_list must return size field for each file entry"""
+        """access_list returns size for each file entry."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_list(".")
 
         assert result['status'] == 'success'
-        # test.txt was created by fixture
         file_entries = [f for f in result['files'] if f['name'] == 'test.txt']
         assert len(file_entries) == 1
         assert 'size' in file_entries[0]
@@ -89,7 +85,7 @@ class TestMCPReads:
         assert file_entries[0]['size'] > 0
 
     def test_list_directories_no_size(self, mcp_adapter):
-        """access_list directory entries should not have a size field"""
+        """access_list directory entries carry no size field."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_list(".")

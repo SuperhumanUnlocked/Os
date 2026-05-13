@@ -3,12 +3,12 @@
 # Title: "File Operations Unit Tests"
 # DocType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.Services.Access"
-# FilePath: "Gepetto/services/access/tests/test_file_ops.py"
-# Layer: "Infrastructure"
+# Component: "Gepetto.EC.FileService.Tests.FileOps"
+# FilePath: "Gepetto/EC/file_service/tests/test_file_ops.py"
+# Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Unit tests for file_ops.py including path validation, truncation,
@@ -17,7 +17,7 @@
 # DocID: "a2b3c4d5e6f7889012345678901234ab"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.Services.Access"
+#   - "Gepetto.EC.FileService.FileOps"
 # DependsOn:
 #   - "pip:pytest@7.4.3"
 # ---

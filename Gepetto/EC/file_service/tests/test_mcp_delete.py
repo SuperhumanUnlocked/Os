@@ -5,10 +5,10 @@
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests"
 # FilePath: "Gepetto/EC/file_service/tests/test_mcp_delete.py"
-# Layer: "Presentation"
+# Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Delete tool tests: pending flow, file-not-found, directory rejection,
@@ -31,11 +31,11 @@ from .conftest import create_session
 
 
 class TestMCPDelete:
-    """Delete tool pending-flow and behavior tests."""
+    """Delete tool: pending vs approved vs rejected flows, denied edges, hash capture."""
 
-    @patch('time.sleep')  # B1: prevent real polling delay
+    @patch('time.sleep')  # prevent real polling delay
     def test_delete_existing_file_pending(self, mock_sleep, mcp_adapter, temp_workspace):
-        """Delete existing file creates pending_confirmation request"""
+        """Existing file: pending_confirmation, file untouched, audit row recorded."""
         target = temp_workspace['workspace'] / "to_delete.txt"
         target.write_text("doomed content", encoding='utf-8')
 
@@ -58,14 +58,14 @@ class TestMCPDelete:
         assert last_entry['result'] == 'pending'
 
     def test_delete_nonexistent_file_denied(self, mcp_adapter):
-        """Delete non-existent file returns denied (from check_access gate)"""
+        """Non-existent file: denied at check_access gate (file_not_found)."""
         result = mcp_adapter.handle_delete("does_not_exist.txt")
 
         assert result['status'] == 'denied'
         assert 'file_not_found' in result['reason'].lower()
 
     def test_delete_directory_denied(self, mcp_adapter, temp_workspace):
-        """Delete directory returns denied (from check_access gate)"""
+        """Directory target: denied at check_access gate (not_a_file)."""
         subdir = temp_workspace['workspace'] / "mydir"
         subdir.mkdir(exist_ok=True)
 
@@ -75,23 +75,19 @@ class TestMCPDelete:
         assert 'not_a_file' in result['reason'].lower()
 
     def test_delete_path_traversal_denied(self, mcp_adapter):
-        """Path traversal attempt returns denied (R8: real MCP status)"""
+        """Path traversal: denied with boundary/outside reason."""
         result = mcp_adapter.handle_delete("../etc/passwd")
 
         assert result['status'] == 'denied'
         assert ('boundary' in result['reason'].lower()
                 or 'outside' in result['reason'].lower())
 
-    # test_delete_zone_deny RETIRED (BL-051 AP-11a): zone-based policy
-    # removed; per-client governance via MKStore is the sole authz surface.
-
-    @patch('time.sleep')  # B1: prevent real polling delay
+    @patch('time.sleep')  # prevent real polling delay
     def test_delete_approved_executes(self, mock_sleep, mcp_adapter, temp_workspace):
-        """Approved delete returns executed status"""
+        """Approval poll returns executed: handler returns executed status."""
         target = temp_workspace['workspace'] / "approved_delete.txt"
         target.write_text("delete me please", encoding='utf-8')
 
-        # Mock poll to return executed immediately
         mcp_adapter._poll_for_write_approval = Mock(return_value={
             "status": "executed",
             "request_id": "req_mock",
@@ -102,13 +98,12 @@ class TestMCPDelete:
 
         assert result['status'] == 'executed'
 
-    @patch('time.sleep')  # B1: prevent real polling delay
+    @patch('time.sleep')  # prevent real polling delay
     def test_delete_rejected_keeps_file(self, mock_sleep, mcp_adapter, temp_workspace):
-        """Rejected delete keeps file on disk"""
+        """Rejection poll: handler returns rejected and file survives on disk."""
         target = temp_workspace['workspace'] / "keep_me.txt"
         target.write_text("I should survive", encoding='utf-8')
 
-        # Mock poll to return rejected
         mcp_adapter._poll_for_write_approval = Mock(return_value={
             "status": "rejected",
             "request_id": "req_mock",
@@ -120,9 +115,9 @@ class TestMCPDelete:
         assert result['status'] == 'rejected'
         assert target.exists(), "File should still exist after rejection"
 
-    @patch('time.sleep')  # B1: prevent real polling delay
+    @patch('time.sleep')  # prevent real polling delay
     def test_delete_target_pre_hash_and_content_none(self, mock_sleep, mcp_adapter, temp_workspace):
-        """Delete captures target_pre_hash and passes content=None to create_request"""
+        """Delete request carries target_pre_hash and content=None into create_request."""
         target = temp_workspace['workspace'] / "hash_test.txt"
         target.write_text("hash me", encoding='utf-8')
 

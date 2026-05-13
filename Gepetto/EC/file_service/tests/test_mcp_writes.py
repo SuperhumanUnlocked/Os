@@ -5,10 +5,10 @@
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests"
 # FilePath: "Gepetto/EC/file_service/tests/test_mcp_writes.py"
-# Layer: "Presentation"
+# Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Write tool tests: write/append pending flows, nonexistent file,
@@ -28,11 +28,10 @@ from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 
 
 class TestMCPWrites:
-    """Write/append tool pending-flow and behavior tests."""
+    """Write/append pending vs auto flows, target_pre_hash capture, denied paths."""
 
-    @patch('time.sleep')  # B1: prevent real polling delay
+    @patch('time.sleep')  # prevent real polling delay
     def test_access_write_external_client_pending(self, mock_sleep, mcp_adapter, temp_workspace):
-        """Test that access_write with external client creates pending request"""
         result = mcp_adapter.handle_write("test_write.txt", "New Content")
 
         assert result['status'] == 'pending_confirmation'
@@ -46,9 +45,9 @@ class TestMCPWrites:
         assert last_entry['action'] == 'write'
         assert last_entry['result'] == 'pending'
 
-    @patch('time.sleep')  # B1: prevent real polling delay
+    @patch('time.sleep')  # prevent real polling delay
     def test_access_write_admin_client_also_pending(self, mock_sleep, temp_workspace):
-        """Test that even admin via MCP gets pending (no direct execution!)"""
+        """Even admin via MCP gets pending (no direct execution)."""
         audit_file = temp_workspace['workspace'] / "data" / "local_access_log.jsonl"
         env_patch = {'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir'])}
         with patch.dict('os.environ', env_patch):
@@ -65,17 +64,16 @@ class TestMCPWrites:
         assert result['status'] == 'pending_confirmation'
         assert 'request_id' in result
 
-    @patch('time.sleep')  # B1: prevent real polling delay
+    @patch('time.sleep')  # prevent real polling delay
     def test_access_write_allowed_zone_still_pending(self, mock_sleep, mcp_adapter):
-        """Write in allowed zone must still go through pending_confirmation"""
+        """Even in an allowed zone the write still goes through pending_confirmation."""
         result = mcp_adapter.handle_write("test_allowed.txt", "Content")
 
         assert result['status'] == 'pending_confirmation'
         assert 'request_id' in result
 
-    @patch('time.sleep')  # B1: prevent real polling delay
+    @patch('time.sleep')  # prevent real polling delay
     def test_access_append_external_client_pending(self, mock_sleep, mcp_adapter, temp_workspace):
-        """Test that access_append with external client creates pending request"""
         target_file = temp_workspace['workspace'] / "append_test.txt"
         target_file.write_text("Original Content", encoding='utf-8')
 
@@ -91,7 +89,6 @@ class TestMCPWrites:
         assert last_entry['result'] == 'pending'
 
     def test_access_append_nonexistent_file_denied(self, mcp_adapter, temp_workspace):
-        """Test that append to non-existent file is denied"""
         result = mcp_adapter.handle_append("nonexistent.txt", "Content")
 
         assert result['status'] == 'denied'
@@ -105,9 +102,9 @@ class TestMCPWrites:
         assert last_entry['action'] == 'append'
         assert last_entry['result'] == 'denied'
 
-    @patch('time.sleep')  # B1: prevent real polling delay
+    @patch('time.sleep')  # prevent real polling delay
     def test_target_pre_hash_calculated_for_write(self, mock_sleep, mcp_adapter, temp_workspace):
-        """Test that target_pre_hash is calculated when file exists for write"""
+        """target_pre_hash is calculated when the target file exists."""
         target_file = temp_workspace['workspace'] / "existing.txt"
         target_file.write_text("Existing Content", encoding='utf-8')
 

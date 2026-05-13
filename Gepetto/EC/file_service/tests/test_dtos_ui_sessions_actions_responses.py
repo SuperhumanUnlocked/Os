@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "S1 UI DTO Tests \u2014 Sessions Action Response Wrappers (BL-05Y AP-2b-iii)"
+# Title: "S1 UI DTO Tests \u2014 Sessions Action Response Wrappers"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests.DtosUiSessionsActionsResponses"
@@ -8,14 +8,13 @@
 # Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Unit tests for the seven DTOs introduced in BL-05Y AP-2b-iii for
-#   the /ops/sessions/* endpoints: five response wrappers, one item
-#   DTO (SessionRequestDTO), and one shared request DTO
-#   (SessionRequestActionRequest). Field discipline, extra="forbid"
-#   enforcement, Literal pin checks (in particular the
+#   Unit tests for the seven DTOs covering /ops/sessions/* endpoints:
+#   five response wrappers, one item DTO (SessionRequestDTO), and one
+#   shared request DTO (SessionRequestActionRequest). Field discipline,
+#   extra="forbid" enforcement, Literal pin checks (in particular the
 #   action-endpoint "ok" literal vs the GET-endpoint "success"),
 #   and the approved=Literal[True] hardening on approve.
 # DocID: "bl05y-ap2biii-test-dtos-001"
@@ -33,9 +32,9 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""Tests for the S1 sessions action response wrapper DTOs (BL-05Y AP-2b-iii).
+"""Tests for the S1 sessions action response wrapper DTOs.
 
-The five top-level wrappers form the AP-4 discipline-hook surface for
+The five top-level wrappers form the DTO discipline-hook surface for
 the five /ops/sessions/* endpoints. SessionRequestDTO is a new item
 DTO necessary because SessionRequest.to_dict() has different fields
 than PendingRequestDTO (different domain: session-request lifecycle
@@ -44,11 +43,10 @@ shared body DTO for approve+deny; the endpoints keep ``req: dict``
 and validate inline via ``model_validate`` to preserve wire-stable 400.
 
 extra="forbid" applies to all seven DTOs:
-  - For response DTOs: domain-zu-DTO drift (e.g. a new field appearing
+  - For response DTOs: domain-to-DTO drift (e.g. a new field appearing
     in SessionRequest.to_dict()) raises rather than silently dropping.
   - For the SessionRequestActionRequest body DTO: unknown body fields
-    on approve/deny produce 400. This is intentional contract
-    hardening, accepted in AP-2b-iii.
+    on approve/deny produce 400. Intentional contract hardening.
 """
 
 import pytest
@@ -75,8 +73,7 @@ def _session_request_payload() -> dict:
     """IST-shape of a single SessionRequest.to_dict() item.
 
     Mirrors ``Gepetto/M2/identity/stores/session_request_store.py``
-    SessionRequest dataclass (verified Pass-3 P3): source_ip and
-    reason are non-nullable str.
+    SessionRequest dataclass: source_ip and reason are non-nullable str.
     """
     return {
         "client_id": "external_1",
@@ -121,15 +118,14 @@ class TestSessionRequestDTO:
 
     def test_scopes_must_be_list(self):
         payload = _session_request_payload()
-        payload["scopes"] = "read"  # str, not list
+        payload["scopes"] = "read"
         with pytest.raises(ValidationError):
             SessionRequestDTO(**payload)
 
     def test_status_field_is_open_string(self):
-        """Status is intentionally not narrowed to a Literal: store may
-        return non-pending rows in future."""
+        """status is intentionally not narrowed to a Literal: the store may return non-pending rows."""
         payload = _session_request_payload()
-        payload["status"] = "approved"  # any string accepted
+        payload["status"] = "approved"
         dto = SessionRequestDTO(**payload)
         assert dto.status == "approved"
 
@@ -146,7 +142,7 @@ class TestSessionRequestDTO:
 
 
 class TestSessionsListResponse:
-    """Response wrapper for GET /ops/sessions/list. No count field by IST."""
+    """GET /ops/sessions/list response wrapper. status='success', no count field."""
 
     def test_construction_with_sessions(self):
         item = ActiveSessionDTO(**_active_session_payload())
@@ -160,8 +156,7 @@ class TestSessionsListResponse:
         assert resp.sessions == []
 
     def test_status_literal_pin(self):
-        """status must be exactly 'success' \u2014 'ok' would be wrong here
-        (action endpoints use 'ok', GET endpoints use 'success')."""
+        """status must be 'success' on this GET wrapper; action endpoints use 'ok'."""
         with pytest.raises(ValidationError):
             SessionsListResponse(status="ok", sessions=[])
 
@@ -176,8 +171,7 @@ class TestSessionsListResponse:
 
 
 class TestSessionRevokeResponse:
-    """Drift D-\u03b7: action endpoints use 'ok', not 'success'.
-    Drift D-\u03b2: single-bool revoked, not list[str] of revoked IDs."""
+    """POST /ops/sessions/revoke response wrapper. status='ok', revoked: single bool (not list of IDs)."""
 
     def test_construction(self):
         resp = SessionRevokeResponse(status="ok", revoked=True)
@@ -185,8 +179,7 @@ class TestSessionRevokeResponse:
         assert resp.revoked is True
 
     def test_status_literal_pins_ok_against_success(self):
-        """Critical drift D-\u03b7 pin: status='success' is INVALID for
-        action endpoints \u2014 must be 'ok'."""
+        """status='ok' is mandatory on action endpoints; 'success' is invalid."""
         with pytest.raises(ValidationError):
             SessionRevokeResponse(status="success", revoked=True)
 
@@ -205,7 +198,7 @@ class TestSessionRevokeResponse:
 
 
 class TestSessionRequestsListResponse:
-    """Has count field (asymmetry to /list which doesn't)."""
+    """GET /ops/sessions/requests response wrapper. status='success', count + requests (SessionRequestDTO items)."""
 
     def test_construction(self):
         item = SessionRequestDTO(**_session_request_payload())
@@ -222,8 +215,7 @@ class TestSessionRequestsListResponse:
             SessionRequestsListResponse(status="success", requests=[item])
 
     def test_requests_must_be_session_request_dto_shape(self):
-        """Wrong item shape (a PendingRequestDTO-like dict missing
-        SessionRequestDTO required fields) should fail."""
+        """Items must be full SessionRequestDTO shape; PendingRequestDTO-like dicts are rejected."""
         with pytest.raises(ValidationError):
             SessionRequestsListResponse(
                 status="success",
@@ -244,9 +236,7 @@ class TestSessionRequestsListResponse:
 
 
 class TestSessionRequestApproveResponse:
-    """Drift D-\u03b5: nested ActiveSessionDTO instead of session_id.
-    approved is Literal[True] \u2014 the denial path goes through 404,
-    not through this DTO."""
+    """POST /ops/sessions/requests/approve response wrapper. approved=Literal[True]; nested ActiveSessionDTO (or None). Denial path returns 404, not this DTO."""
 
     def test_construction_with_session(self):
         session = ActiveSessionDTO(**_active_session_payload())
@@ -263,8 +253,7 @@ class TestSessionRequestApproveResponse:
         assert resp.session.session_id == "sess_8f3a2c91"
 
     def test_session_can_be_none(self):
-        """session: Optional[ActiveSessionDTO] \u2014 None is valid (matches
-        'session.to_dict() if session else None' in the endpoint)."""
+        """session: Optional[ActiveSessionDTO] — None is valid (endpoint emits None when session is absent)."""
         resp = SessionRequestApproveResponse(
             status="ok",
             approved=True,
@@ -274,8 +263,7 @@ class TestSessionRequestApproveResponse:
         assert resp.session is None
 
     def test_approved_false_rejected(self):
-        """approved: Literal[True] \u2014 False is INVALID. The denial
-        path returns 404 with hand-built JSONResponse, not this DTO."""
+        """approved: Literal[True]; False is invalid. The denial path uses a hand-built 404 JSONResponse."""
         with pytest.raises(ValidationError):
             SessionRequestApproveResponse(
                 status="ok",
@@ -287,7 +275,7 @@ class TestSessionRequestApproveResponse:
     def test_status_literal_pin(self):
         with pytest.raises(ValidationError):
             SessionRequestApproveResponse(
-                status="success",  # wrong, should be "ok"
+                status="success",
                 approved=True,
                 client_id="external_1",
                 session=None,
@@ -300,7 +288,7 @@ class TestSessionRequestApproveResponse:
                 approved=True,
                 client_id="external_1",
                 session=None,
-                session_id="sess_x",  # drift D-\u03b5 attempt: pre-relocation field
+                session_id="sess_x",
             )
 
 
@@ -310,7 +298,7 @@ class TestSessionRequestApproveResponse:
 
 
 class TestSessionRequestDenyResponse:
-    """Drift D-\u03b6: only denied:bool, no request_id echo."""
+    """POST /ops/sessions/requests/deny response wrapper. status='ok', denied: bool. No request_id echo."""
 
     def test_construction(self):
         resp = SessionRequestDenyResponse(status="ok", denied=True)
@@ -326,8 +314,7 @@ class TestSessionRequestDenyResponse:
             SessionRequestDenyResponse(status="ok")
 
     def test_extra_field_forbidden(self):
-        """request_id was in Concept \u00a73.2 but dropped per IST (drift D-\u03b6).
-        Verifying it's actually rejected here."""
+        """request_id is rejected (not in the response shape)."""
         with pytest.raises(ValidationError):
             SessionRequestDenyResponse(
                 status="ok", denied=True, request_id="req_x"
@@ -340,9 +327,7 @@ class TestSessionRequestDenyResponse:
 
 
 class TestSessionRequestActionRequest:
-    """Body DTO. Endpoints keep ``req: dict`` and validate via
-    model_validate inline; the wire-stable 400 contract is tested in
-    test_ops_sessions_wire.py (here we test the DTO itself)."""
+    """Shared body DTO for approve+deny. Endpoints keep ``req: dict`` and validate inline; wire-stable 400 lives in test_ops_sessions_wire.py."""
 
     def test_construction(self):
         body = SessionRequestActionRequest(target_client_id="external_1")
@@ -353,10 +338,7 @@ class TestSessionRequestActionRequest:
             SessionRequestActionRequest()
 
     def test_extra_field_forbidden_intentional_hardening(self):
-        """extra='forbid' is intentional contract hardening for ops
-        endpoints (AP-2b-iii). Previously tolerated unknown body
-        fields now raise; the endpoint translates the ValidationError
-        to a wire-stable 400."""
+        """extra='forbid' is intentional contract hardening; the endpoint translates ValidationError to wire-stable 400."""
         with pytest.raises(ValidationError):
             SessionRequestActionRequest(
                 target_client_id="external_1", junk="x"

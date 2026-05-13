@@ -7,7 +7,7 @@
 # FilePath: "Gepetto/EC/file_service/tests/test_client_settings.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Tests for WP 3.3b client settings DB, approval policy wiring,
@@ -21,9 +21,9 @@
 # ---
 
 """
-Tests for WP 3.3b — Client Settings & Approval Policy
+Tests for WP 3.3b — Client Settings & Approval Policy.
 
-Coverage (post BL-046 C-4b/c — obsolete client_settings/CRUD tests dropped):
+Coverage:
   #4  check_access() step 4 policy-driven (auto vs pending)
   #5  Zone deny overrides auto-approve (INV-1)
   #8  Dual-Path Write Endpoints (WP 3.3b AP-3a)
@@ -56,10 +56,9 @@ def clean_env(monkeypatch):
 
 @pytest.fixture
 def ws(tmp_path):
-    """Create workspace with config for client settings tests.
-    
-    BL-046 Slice 1 C-4d: clients.yaml replaced by ephemeral governance.db.
-    Legacy-ID -> slot mapping (canonical, see Tracker):
+    """Create workspace with config + ephemeral governance.db for client settings tests.
+
+    Legacy-ID -> slot mapping (canonical):
       auto_client    -> internal_2 (local_remote, read+write auto)
       confirm_client -> internal_3 (local_remote, read auto, write pending)
       ext_client     -> external_1 (external, read auto, write pending)
@@ -90,8 +89,6 @@ def ws(tmp_path):
     (config_dir / "service.yaml").write_text(yaml.dump(svc))
 
     # Build ephemeral governance.db with three slot activations.
-    # internal_3 used as second local_remote slot (no ProArt reservation;
-    # internal_1 stays NULL during BL-046 per Tracker).
     governance_db = make_test_governance_db(
         tmp_path,
         default_workspace_root=workspace,
@@ -179,12 +176,7 @@ def svc(ws):
 
 @pytest.fixture
 def gov_tooling(ws):
-    """GovernanceTooling instance bound to the test governance.db.
-    
-    Used by tests that toggle approval flags at runtime (replaces the
-    legacy svc.update_client_settings() AccessService method removed in
-    BL-046 Slice 1 C-2).
-    """
+    """GovernanceTooling bound to the test governance.db (toggle approval flags at runtime)."""
     return GovernanceTooling(ws["governance_db"])
 
 
@@ -243,15 +235,6 @@ class TestCheckAccessStep4:
 
 
 # ============================================================================
-# #5 Zone Deny Overrides Auto-Approve — RETIRED (BL-051 AP-11a)
-# ============================================================================
-# Tests for INV-1 (Zone denial precedes approval policy) deleted because
-# zone-based policy was retired in BL-051 AP-11a (PolicyEngine code path
-# removed). Per-client governance via MKStore (workspace_root +
-# read/write_auto_approve flags) is now the sole authorization surface.
-
-
-# ============================================================================
 # #8 Dual-Path Write Endpoints (WP 3.3b AP-3a)
 # ============================================================================
 
@@ -272,7 +255,6 @@ class TestDualPathWriteEndpoints:
 
         self._create_configs()
 
-        # BL-046 Slice 1 C-4d: clients.yaml replaced by ephemeral governance.db.
         # Slot mapping: auto_client -> internal_2, confirm_client -> internal_3.
         self.governance_db = make_test_governance_db(
             self.workspace,
@@ -331,10 +313,6 @@ class TestDualPathWriteEndpoints:
             },
         }
         (self.config_dir / "service.yaml").write_text(yaml.dump(svc))
-
-        # BL-046 Slice 1 C-4d: clients.yaml no longer written here.
-        # Client data now seeded directly into ephemeral governance.db
-        # in setup_method() via make_test_governance_db.
 
         zones = {
             "zones": [

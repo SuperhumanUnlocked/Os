@@ -5,10 +5,10 @@
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests"
 # FilePath: "Gepetto/EC/file_service/tests/test_mcp_read_multi.py"
-# Layer: "Presentation"
+# Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Tests for access_read_multi tool: batch-read with partial results,
@@ -26,11 +26,9 @@ from .conftest import create_session
 
 
 class TestMCPReadMulti:
-    """access_read_multi tool tests."""
+    """Batch read: aggregated success counts, per-file errors, line limit, empty/session/path-escape edges."""
 
     def test_read_multi_basic(self, mcp_adapter, temp_workspace):
-        """Batch read of multiple files returns content for each"""
-        # Create a second file
         (temp_workspace['workspace'] / "second.txt").write_text("Alpha\nBeta\n")
 
         create_session(mcp_adapter)
@@ -42,7 +40,6 @@ class TestMCPReadMulti:
         assert result['total_success'] == 2
         assert len(result['results']) == 2
 
-        # Verify content
         r0 = result['results'][0]
         assert r0['path'] == 'test.txt'
         assert r0['status'] == 'success'
@@ -54,7 +51,7 @@ class TestMCPReadMulti:
         assert 'Alpha' in r1['content']
 
     def test_read_multi_partial_error(self, mcp_adapter, temp_workspace):
-        """Missing file returns per-file error, other files still succeed"""
+        """Missing file produces a per-file error; sibling reads still succeed."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_read_multi(["test.txt", "nonexistent.txt"])
@@ -71,7 +68,7 @@ class TestMCPReadMulti:
         assert errors[0]['path'] == 'nonexistent.txt'
 
     def test_read_multi_lines_limit(self, mcp_adapter, temp_workspace):
-        """Lines parameter limits returned content per file"""
+        """lines parameter caps returned content per file."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_read_multi(["test.txt"], lines=1)
@@ -81,7 +78,7 @@ class TestMCPReadMulti:
         assert r['lines_returned'] == 1
 
     def test_read_multi_empty_list(self, mcp_adapter):
-        """Empty paths list returns empty results"""
+        """Empty paths list returns success with empty results."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_read_multi([])
@@ -93,7 +90,7 @@ class TestMCPReadMulti:
 
     @patch('time.sleep')
     def test_read_multi_session_required(self, mock_sleep, mcp_adapter):
-        """Without session, each file gets session_required"""
+        """Without session, every file in the batch yields session_required."""
         result = mcp_adapter.handle_read_multi(["test.txt"])
 
         assert result['total_requested'] == 1
@@ -101,7 +98,7 @@ class TestMCPReadMulti:
         assert result['results'][0]['status'] == 'session_required'
 
     def test_read_multi_path_escape(self, mcp_adapter, temp_workspace):
-        """Path escape in batch is denied per-file, others still succeed"""
+        """Path escape is denied per-file; sibling reads still succeed."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_read_multi(["test.txt", "../../etc/passwd"])

@@ -5,10 +5,10 @@
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests"
 # FilePath: "Gepetto/EC/file_service/tests/test_mcp_edit.py"
-# Layer: "Presentation"
+# Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Tests for access_edit tool: dry_run preview, write flow, atomicity,
@@ -37,7 +37,7 @@ class TestEditDryRun:
     """dry_run=True: preview flow (read governance)."""
 
     def test_single_edit_dry_run_returns_preview(self, mcp_adapter, temp_workspace):
-        """T1: Single edit dry_run returns preview with diff"""
+        """Single edit in dry_run returns success + diff preview, no write."""
         create_session(mcp_adapter)
         target = temp_workspace['workspace'] / "edit_test.txt"
         target.write_text("Hello World\nLine 2\n", encoding='utf-8')
@@ -56,7 +56,7 @@ class TestEditDryRun:
         assert '+Hello Gepetto' in result['diff']
 
     def test_multiple_edits_dry_run(self, mcp_adapter, temp_workspace):
-        """T2: Multiple edits in dry_run all reflected in diff"""
+        """All edits in a multi-edit dry_run reflect in the returned diff."""
         create_session(mcp_adapter)
         target = temp_workspace['workspace'] / "multi_edit.txt"
         target.write_text("AAA\nBBB\nCCC\n", encoding='utf-8')
@@ -79,7 +79,7 @@ class TestEditDryRun:
 
     @patch('time.sleep')
     def test_dry_run_no_session_returns_session_required(self, mock_sleep, mcp_adapter, temp_workspace):
-        """T13: dry_run without session → session_required"""
+        """dry_run is still read-governance: without session returns session_required."""
         target = temp_workspace['workspace'] / "no_session.txt"
         target.write_text("content", encoding='utf-8')
 
@@ -97,7 +97,7 @@ class TestEditWriteFlow:
 
     @patch('time.sleep')
     def test_single_edit_pending_confirmation(self, mock_sleep, mcp_adapter, temp_workspace):
-        """T2b: Single edit (dry_run=False) → pending_confirmation"""
+        """dry_run=False routes through write governance: pending_confirmation."""
         target = temp_workspace['workspace'] / "write_edit.txt"
         target.write_text("Old Value\n", encoding='utf-8')
 
@@ -115,7 +115,7 @@ class TestEditWriteFlow:
 
     @patch('time.sleep')
     def test_edit_pending_confirmation_audit(self, mock_sleep, mcp_adapter, temp_workspace):
-        """T14: Edit pending flow writes correct audit entry"""
+        """Edit pending flow writes audit row with action=edit, result=pending."""
         target = temp_workspace['workspace'] / "audit_edit.txt"
         target.write_text("before\n", encoding='utf-8')
 
@@ -134,7 +134,7 @@ class TestEditWriteFlow:
 
     @patch('time.sleep')
     def test_target_pre_hash_calculated_for_edit(self, mock_sleep, mcp_adapter, temp_workspace):
-        """T16: target_pre_hash is calculated and passed to create_request"""
+        """Edit request carries target_pre_hash and the post-edit content (not original)."""
         target = temp_workspace['workspace'] / "hash_edit.txt"
         target.write_text("hash me\n", encoding='utf-8')
 
@@ -156,7 +156,6 @@ class TestEditWriteFlow:
         assert len(requests_captured) == 1
         assert requests_captured[0]['target_pre_hash'] is not None
         assert requests_captured[0]['target_pre_hash'].startswith('sha256:')
-        # Verify content_after is the edited content, not the original
         assert 'hashed' in requests_captured[0]['content']
         assert 'hash me' not in requests_captured[0]['content']
 
@@ -165,7 +164,7 @@ class TestEditContentIntegrity:
     """Content correctness and surrounding content preservation."""
 
     def test_edits_preserve_surrounding_content(self, mcp_adapter, temp_workspace):
-        """T4: Edits only change targeted text, surrounding content unchanged"""
+        """Targeted lines change; surrounding lines stay out of the diff."""
         create_session(mcp_adapter)
         original = "Line 1: keep\nLine 2: change_me\nLine 3: keep\n"
         target = temp_workspace['workspace'] / "preserve.txt"
@@ -178,15 +177,13 @@ class TestEditContentIntegrity:
         )
 
         assert result['status'] == 'success'
-        # Verify via diff that only the targeted line changed
         assert '-Line 2: change_me' in result['diff']
         assert '+Line 2: changed' in result['diff']
-        # Lines 1 and 3 should not appear in diff (unchanged)
         assert '-Line 1: keep' not in result['diff']
         assert '-Line 3: keep' not in result['diff']
 
     def test_multiple_edits_applied_atomically(self, mcp_adapter, temp_workspace):
-        """T3: Multiple edits all applied in sequence"""
+        """All edits in a list apply in sequence on the same dry_run."""
         create_session(mcp_adapter)
         target = temp_workspace['workspace'] / "atomic.txt"
         target.write_text("first\nsecond\nthird\n", encoding='utf-8')
@@ -212,7 +209,7 @@ class TestEditValidation:
     """Validation error cases."""
 
     def test_old_text_not_found(self, mcp_adapter, temp_workspace):
-        """T5: old_text not in file → validation error"""
+        """old_text absent from file: edit_validation_failed with not_found."""
         create_session(mcp_adapter)
         target = temp_workspace['workspace'] / "notfound.txt"
         target.write_text("actual content\n", encoding='utf-8')
@@ -230,7 +227,7 @@ class TestEditValidation:
         assert result['details'][0]['matches_found'] == 0
 
     def test_old_text_multiple_matches(self, mcp_adapter, temp_workspace):
-        """T6: old_text with multiple matches → error with count"""
+        """old_text appears multiple times: edit_validation_failed with match count."""
         create_session(mcp_adapter)
         target = temp_workspace['workspace'] / "dupes.txt"
         target.write_text("word\nword\nword\n", encoding='utf-8')
@@ -248,7 +245,7 @@ class TestEditValidation:
         assert result['details'][0]['matches_found'] == 3
 
     def test_empty_edits_list(self, mcp_adapter, temp_workspace):
-        """T7: Empty edits list → error"""
+        """Empty edits list returns error."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_edit("test.txt", [], dry_run=True)
@@ -256,7 +253,7 @@ class TestEditValidation:
         assert result['status'] == 'error'
 
     def test_mixed_valid_invalid_edits_all_rejected(self, mcp_adapter, temp_workspace):
-        """T8: Mixed valid/invalid edits → ALL rejected (atomicity)"""
+        """One invalid edit in the list rejects ALL edits (atomicity); details name only the invalid."""
         create_session(mcp_adapter)
         target = temp_workspace['workspace'] / "mixed.txt"
         target.write_text("valid_target\nother_line\n", encoding='utf-8')
@@ -264,21 +261,20 @@ class TestEditValidation:
         result = mcp_adapter.handle_edit(
             "mixed.txt",
             [
-                {"old_text": "valid_target", "new_text": "replaced"},  # valid
-                {"old_text": "does_not_exist", "new_text": "nope"},    # invalid
+                {"old_text": "valid_target", "new_text": "replaced"},
+                {"old_text": "does_not_exist", "new_text": "nope"},
             ],
             dry_run=True,
         )
 
         assert result['status'] == 'error'
         assert result['error'] == 'edit_validation_failed'
-        # Only the invalid edit appears in details
         assert len(result['details']) == 1
         assert result['details'][0]['index'] == 1
         assert result['details'][0]['error'] == 'not_found'
 
     def test_edit_nonexistent_file(self, mcp_adapter, temp_workspace):
-        """T9: Edit on non-existent file → denied (governance rejects before edit logic)"""
+        """Non-existent target file: governance denies before edit logic runs."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_edit(
@@ -291,10 +287,10 @@ class TestEditValidation:
         assert 'not_found' in result.get('reason', '').lower() or 'not found' in result.get('reason', '').lower()
 
     def test_edit_file_over_1mb(self, mcp_adapter, temp_workspace):
-        """T10: Edit on file > 1MB → error"""
+        """File > 1MB rejected with 'too large' error."""
         create_session(mcp_adapter)
         target = temp_workspace['workspace'] / "large.txt"
-        target.write_text("x" * (1_048_577), encoding='utf-8')  # 1MB + 1 byte
+        target.write_text("x" * (1_048_577), encoding='utf-8')
 
         result = mcp_adapter.handle_edit(
             "large.txt",
@@ -306,7 +302,7 @@ class TestEditValidation:
         assert 'too large' in result['message'].lower()
 
     def test_edit_binary_file(self, mcp_adapter, temp_workspace):
-        """T11: Edit on binary file → error"""
+        """Binary file (null bytes present) rejected with 'binary' error."""
         create_session(mcp_adapter)
         target = temp_workspace['workspace'] / "binary.bin"
         target.write_bytes(b"Some text\x00with null bytes")
@@ -322,10 +318,10 @@ class TestEditValidation:
 
 
 class TestEditGovernance:
-    """Governance: path escape, zone deny, session, pending flow."""
+    """Governance edges: path escape, validation does not leak into pending state."""
 
     def test_edit_path_escape_denied(self, mcp_adapter, temp_workspace):
-        """T12: Path escape → denied"""
+        """Path escape denied at governance gate."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_edit(
@@ -336,11 +332,9 @@ class TestEditGovernance:
 
         assert result['status'] == 'denied'
 
-    # test_edit_zone_deny RETIRED (BL-051 AP-11a): zone-based policy removed.
-
     @patch('time.sleep')
     def test_validation_error_does_not_create_pending_request(self, mock_sleep, mcp_adapter, temp_workspace):
-        """Validation errors must NOT create a pending request"""
+        """Validation failure must NOT create a pending request."""
         target = temp_workspace['workspace'] / "no_pending.txt"
         target.write_text("content\n", encoding='utf-8')
 
@@ -361,4 +355,4 @@ class TestEditGovernance:
 
         assert result['status'] == 'error'
         assert result['error'] == 'edit_validation_failed'
-        assert len(requests_captured) == 0  # No pending request created!
+        assert len(requests_captured) == 0

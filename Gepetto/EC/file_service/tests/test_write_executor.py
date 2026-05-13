@@ -3,12 +3,12 @@
 # Title: "WriteExecutor Unit Tests"
 # DocType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.Services.Access.WriteExecutor"
-# FilePath: "Gepetto/services/access/tests/test_write_executor.py"
-# Layer: "Infrastructure"
+# Component: "Gepetto.EC.FileService.Tests.WriteExecutor"
+# FilePath: "Gepetto/EC/file_service/tests/test_write_executor.py"
+# Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Unit tests for WriteExecutor: clean execution layer with path validation,

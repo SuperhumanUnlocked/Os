@@ -3,12 +3,12 @@
 # Title: "HTTP Adapter Unit Tests"
 # DocType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.Services.Access.HttpAdapter"
-# FilePath: "Gepetto/services/access/tests/test_http_adapter.py"
-# Layer: "Presentation"
+# Component: "Gepetto.EC.FileService.Tests.HttpAdapter"
+# FilePath: "Gepetto/EC/file_service/tests/test_http_adapter.py"
+# Layer: "Test"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "2 - Draft"
+# Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
 #   Unit tests for HTTP adapter using create_app() factory.
@@ -17,7 +17,7 @@
 # DocID: "e5f6a7b8c9012345678901234567def0"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.Services.Access.HttpAdapter"
+#   - "Gepetto.EC.FileService.HttpAdapter"
 # DependsOn:
 #   - "pip:pytest@7.4.3"
 #   - "pip:fastapi@0.104.1"
@@ -53,7 +53,7 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).parent.parent))
     from adapters.http_adapter import create_app
 
-# BL-046 Slice 1 C-2: test governance.db factory
+# Test governance.db factory
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
@@ -84,12 +84,12 @@ class TestHTTPAdapter:
         # Create minimal configs
         self._create_test_configs()
         
-        # BL-046 Slice 1 C-2: build ephemeral governance.db.
-        # Legacy-ID → slot mapping (identical to migrate_from_yaml):
+        # Build ephemeral governance.db.
+        # Legacy-ID → slot mapping:
         #   spark_llm   → internal_2 (local_remote, read auto)
         #   gepetto_ui  → internal_0 (admin, both auto)
-        # BL-046 Slice 1 C-4a: bodies/headers now send slot IDs directly
-        # (internal_2 / internal_0). Comments preserved for traceability.
+        # Bodies/headers send slot IDs directly (internal_2 / internal_0);
+        # legacy display names preserved for traceability.
         self.governance_db = make_test_governance_db(
             self.workspace,
             default_workspace_root=self.workspace,
@@ -113,7 +113,7 @@ class TestHTTPAdapter:
         )
         
         # Create app using the REAL adapter factory (with DI for
-        # policies_dir AND governance DB — BL-046 Slice 1 C-2)
+        # policies_dir AND governance DB).
         self.app = create_app(
             self.config_dir,
             policies_dir=self.policies_dir,
@@ -193,10 +193,6 @@ class TestHTTPAdapter:
         with open(self.policies_dir / "zones.yaml", 'w') as f:
             yaml.dump(zones_config, f)
         
-        # BL-046 Slice 1 C-2: clients.yaml no longer written here.
-        # Client data is now seeded directly into the ephemeral
-        # governance.db by setup_method() via make_test_governance_db.
-    
     # ============================================
     # Tests
     # ============================================
@@ -446,13 +442,8 @@ logging:
         
         (config_dir / "service.yaml").write_text(config_content)
         
-        # zones.yaml fixture retired (BL-051 AP-11a: AccessService no longer
-        # loads zones.yaml — PolicyEngine code path retired). policies_dir
-        # still passed through to AccessService for backward-compatible
-        # constructor signature; will be cleaned up in AP-11b/d.
-        
-        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
-        # Legacy-ID → slot mapping (post C-4a, bodies use slot IDs directly):
+        # Ephemeral governance.db.
+        # Legacy-ID → slot mapping (bodies use slot IDs directly):
         #   gepetto_ui     → internal_0 (admin, both auto)
         #   claude_desktop → external_1 (external, no auto)
         #   hidden_client  → external_2 (external, no auto) — defensive
@@ -581,7 +572,7 @@ zones:
         """
         (policies_dir / "zones.yaml").write_text(zones_content)
         
-        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+        # Ephemeral governance.db.
         # This test only checks route mounting; gepetto_ui (→ internal_0)
         # is activated so AccessService can start cleanly.
         governance_db = make_test_governance_db(
@@ -699,7 +690,7 @@ zones:
         """
         (policies_dir / "zones.yaml").write_text(zones_content)
         
-        # BL-046 Slice 1 C-4d: ephemeral governance.db.
+        # Ephemeral governance.db.
         # Slot mapping for this fixture:
         #   internal_0 (admin, auto)    -- Ops caller (governance_authorized=1 by seed)
         #   internal_2 (local_remote)   -- second pending source (write require_confirmation)
@@ -795,8 +786,7 @@ zones:
             assert "created_at" in req
             assert "expires_at" in req
             assert "status" in req
-            # BL-05Y AP-2b-ii: List form carries `preview` (Detail form
-            # does not). Pin-test against ChatGPT Pass-3 P7.
+            # List form carries `preview` (Detail form does not).
             assert "preview" in req
             # MUST NOT have payload content
             assert "content" not in req
@@ -857,7 +847,7 @@ zones:
         write: allow
 """)
         
-        # BL-046 Slice 1 C-2: ephemeral governance.db replaces clients.yaml.
+        # Ephemeral governance.db.
         # This test verifies /ops/pending returns empty list; gepetto_ui
         # (→ internal_0) is the admin slot issuing the ops call.
         governance_db = make_test_governance_db(
@@ -912,8 +902,7 @@ zones:
         assert "created_at" in req
         assert "expires_at" in req
         assert "status" in req
-        # BL-05Y AP-2b-ii: Detail form has hash + bytes fields (List form
-        # does not). Pin-test against ChatGPT Pass-3 P7.
+        # Detail form has hash + bytes fields (List form does not).
         assert isinstance(req["payload_hash"], str)
         assert req["payload_hash"]  # non-empty
         assert "target_pre_hash" in req  # required-nullable, may be None
@@ -1016,7 +1005,7 @@ zones:
         write: allow
 """)
     
-    # BL-046 Slice 1 C-4d: ephemeral governance.db.
+    # Ephemeral governance.db.
     # Slot mapping for this fixture (Action endpoints):
     #   internal_0 (admin, auto, governance_authorized=1 by seed)
     #     -- Ops caller (approve/reject) and same-actor self-test source
@@ -1111,7 +1100,7 @@ class TestOpsActionEndpoints:
         assert data["message"] == "Request approved and executed"
     
     def test_ops_approve_unauthorized_client(self, app_with_pending):
-        """Client without governance_authorized returns 403 (Layer 3 authz, BL-046 C-3)."""
+        """Client without governance_authorized returns 403 (Layer 3 authz)."""
         app, client, request_ids = app_with_pending
         
         # Mutate IP binding to allow external_2 (governance_authorized=0 by seed default)
@@ -1221,7 +1210,7 @@ class TestOpsActionEndpoints:
         assert data["message"] == "Request rejected and removed"
     
     def test_ops_reject_unauthorized_client(self, app_with_pending):
-        """Client without governance_authorized returns 403 (Layer 3 authz, BL-046 C-3)."""
+        """Client without governance_authorized returns 403 (Layer 3 authz)."""
         app, client, request_ids = app_with_pending
         
         # Mutate IP binding to allow external_2 (governance_authorized=0 by seed default)
@@ -1311,8 +1300,8 @@ class TestOpsActionEndpoints:
 
 # ============================================
 # TestHttpResponseDiagnostics
-# BL-051 AP-10.5b F1 + F6/F7: HTTP responses carry the 5 diagnostic
-# fields (resolved_path, client_workspace_root, requested_path_kind,
+# HTTP responses carry the 5 diagnostic fields
+# (resolved_path, client_workspace_root, requested_path_kind,
 # approval_mode, approval_outcome) on success AND non-success paths.
 # ============================================
 
