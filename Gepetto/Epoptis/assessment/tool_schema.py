@@ -7,8 +7,6 @@
 # ============================================================================
 # Assessment Center — Tool Schema (Two-Layer Architecture)
 # ============================================================================
-# Ported from D:\Lab\Spike\tool_schema.py (Phase 3 Spike Gate 3.0b)
-#
 # Layer 1: Canonical tool semantics (what the tool IS + HTTP endpoint)
 #           Parameters match the real Pydantic models in
 #           EC/file_service/adapters/http_endpoints_fileops.py

@@ -15,8 +15,6 @@
 # INFRA-2: Model discovery (expected model_id found in /v1/models)
 # INFRA-3: Simple completion (non-FC chat request, content check)
 # INFRA-4: Access Service operational (health + list + repo structure)
-#
-# Triangle Review: APPROVED (ChatGPT + Gemini, 2026-04-15)
 # ============================================================================
 
 import json

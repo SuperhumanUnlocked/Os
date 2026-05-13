@@ -19,8 +19,6 @@
 # before and after inference (vram_delta ≈ 0). This is expected
 # behavior, not a measurement error. Ollama allocates dynamically
 # and will show a real delta.
-#
-# Triangle Review: APPROVED (ChatGPT + Gemini, 2026-04-15)
 # ============================================================================
 
 import json

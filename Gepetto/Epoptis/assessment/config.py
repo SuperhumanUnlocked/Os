@@ -100,7 +100,6 @@ TOOL_REQUEST_TIMEOUT = 15       # Access Service tool execution
 PREFLIGHT_TIMEOUT = 10          # Preflight health checks
 
 # --- Access Service ---
-# BL-046 Slice 1 C-4a: was "spark_llm" (legacy ID), now slot ID per canonical mapping
 ACCESS_CLIENT_ID = "internal_2"  # X-Access-Client-Id header (Spark slot in MK governance)
 ACCESS_HEALTH_ENDPOINT = "/health"
 

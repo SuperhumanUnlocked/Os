@@ -140,6 +140,21 @@ Trigger: T1 (DocID ist V1.4-Header-Vertrag) + T7 (workspace-weit, viele Files). 
 
 ---
 
+## PIII-17 — Epoptis AC: Beschreibungs-Schichten konsolidieren (BL-052-Kontext, aus AP-I-10)
+
+Das Assessment Center hat heute drei aktive Beschreibungs-Quellen, die nicht harmonisiert sind:
+- Phase-4.1.1-Konzept in `workspace/` (Hintergrund + Plan)
+- LLM Assessment Catalog in `workspace/` (Test-Definitionen)
+- Block-Kommentare in den 5 Code-Files unter `Gepetto/Epoptis/assessment/assessments/` (Methodik + Quirks, eng am Code)
+
+Der Vollzug von Phase 4.1.1 wurde abgebrochen, bevor diese drei Schichten sich gegeneinander gesetzt haben. Bei BL-052-Reaktivierung wird sich im Praxiseinsatz zeigen, welche Schicht welche Audience trägt — Operator-Anleitung vs. Spec vs. Code-nahe-Methodik. Erst dann ist eine Konsolidierung (z.B. Operator-README, schlanker Catalog, ausgedünnte Code-Block-Kommentare) sinnvoll.
+
+AP-I-10 hat in BL-053 bewusst nur mechanische Sprint-Lehre entfernt (Spike-Provenance-Stempel, Triangle-Review-Stempel, Closed-BL-Token, Roadmap-Notizen) und die inhaltlichen Beschreibungs-Blöcke unangetastet gelassen. Eine Konsolidierung ohne aktive Nutzung des AC würde Material vernichten, das im 4.1.1-Vollzug gebraucht wird.
+
+Trigger: T7 (Doku) + T2 (multi-file textual). **Kein eigener BL** — eingebetteter Arbeitsschritt innerhalb BL-052. Triangle-pflichtig nur, falls bei der Konsolidierung die Test-Definitionen verändert werden (sonst rein redaktionell).
+
+---
+
 ## Watch-Items (niedrige Prio, kein eigener BL)
 
 **`inspect-schema` CLI-Subcommand** (aus AP-I-4)
@@ -150,3 +165,9 @@ Eng gekoppelt an PIII-4 (gemeinsam in BL-051 AP-1 entstanden). Reines Diagnose-T
 
 **V1.4-Header-Migration für 2 SQLite-Stores in M²** (aus AP-I-7)
 `Gepetto/M2/identity/stores/sqlite_session_store.py` und `Gepetto/M2/identity/stores/sqlite_session_request_store.py` tragen das alte "6-Eyes-Workflow"-Header-Format statt V1.4. Funktional intakt (status: production), aber außerhalb der V1.4-Maturity-Drift-Konvention. Bei zukünftiger FS-/Header-Sweep mitziehen.
+
+**`ACCESS_CLIENT_ID`-Hardcoding in Epoptis AC** (aus AP-I-10)
+`Gepetto/Epoptis/assessment/config.py` setzt `ACCESS_CLIENT_ID = "internal_2"` als Modul-Konstante. Soll-Zustand: aus CLI-Flag oder Device-Profile ableiten, damit das AC auch für andere Slot-IDs (z.B. `internal_3`) ohne Code-Edit laufen kann. Mechanisch klein, lokal. Bei BL-052 mitziehen, wenn der zweite Device praktisch hinzukommt.
+
+**Master-Component-Registry-Spalte heisst "Fact Sheet" — Schema-Mismatch für Module mit anderer Doku-Form** (aus AP-I-10)
+`workspace/master.md` §4 Component Registry hat eine Spalte "Fact Sheet". Module wie das Epoptis Assessment Center werden vermutlich keine FACT_SHEET.md tragen, sondern eine Operator-README (Anleitung statt Spec). Spalten-Name passt nicht zur Heterogenität der Modul-Hauptdokumente. Niedrig. Bei nächster Master-Doku-Pflege mitüberlegen.

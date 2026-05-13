@@ -13,12 +13,6 @@
 # FC-1: Basic FC — one tool, one call, correct args
 # FC-2: Multi-step chain — search → read, 2+ sequential tool calls
 # FC-4: Hallucination resistance — don't invent tools, don't fabricate data
-#
-# Scope: Phase 1 "Admission Gate" — minimum viable FC capability.
-# Phase 2 "Suitability Assessments" (Error Recovery, Format Discipline,
-# Evidence Discipline, Chain Control, Role Fit) deferred to Backlog.
-#
-# Triangle Review: APPROVED (ChatGPT + Gemini, 2026-04-15)
 # ============================================================================
 
 from Gepetto.Epoptis.assessment.runner import (

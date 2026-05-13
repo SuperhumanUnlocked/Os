@@ -7,8 +7,6 @@
 # ============================================================================
 # Assessment Center — Unified Runner
 # ============================================================================
-# Ported from D:\Lab\Spike\spike_runner.py (Phase 3 Spike Gate 3.0b)
-#
 # Provides:
 #   1. TraceLogger — JSONL trace per assessment run
 #   2. Multi-turn loop — LLM → tool_call → Access Service → LLM → ...

@@ -28,8 +28,6 @@
 # provider's completion_tokens count (which may include reasoning
 # tokens, not just visible output). Suitable for operational
 # comparison within the same runtime, not for cross-family benchmarks.
-#
-# Triangle Review: APPROVED (ChatGPT + Gemini, 2026-04-15)
 # ============================================================================
 
 import json

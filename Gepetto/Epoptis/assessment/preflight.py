@@ -7,8 +7,6 @@
 # ============================================================================
 # Assessment Center — Preflight Checks
 # ============================================================================
-# Ported from D:\Lab\Spike\preflight.py (Phase 3 Spike Gate 3.0b)
-#
 # Every check must pass before the assessment runner starts.
 # If a check fails: STOP. Isolate the problem. Don't blame the LLM
 # when infrastructure is broken.
