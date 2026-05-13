@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.76.7
+**Version:** v1.76.8
 **Date:** 2026-05-13
 **Maintainer:** Mirko Kubin
 
@@ -388,7 +388,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Active WP:** **BL-053** Documentation Refresh Sweep (Phase A1, M). Phase I läuft — 9 von 11 Modul-APs abgeschlossen, AP-I-9 `Gepetto/EC/file_service/` (L) closed: AP-I-9a (Production + DTOs + FactSheet) committed 2026-05-12, AP-I-9b (Tests-Bereinigung, 20 Files, Schritte A–G) committed 2026-05-13. Nächster AP: AP-I-10 Epoptis. Phase-III-Sammler `workspace/BL-053_PhaseIII_Collector.md` mit 15 Einträgen + Watch-Items; PIII-16 (DocID-Format-Vereinheitlichung) noch anzulegen.
+**Active WP:** **BL-053** Documentation Refresh Sweep (Phase A1, M). Phase I läuft — 9 von 12 Modul-APs abgeschlossen, AP-I-9 `Gepetto/EC/file_service/` (L) closed: AP-I-9a (Production + DTOs + FactSheet) committed 2026-05-12, AP-I-9b (Tests-Bereinigung, 20 Files, Schritte A–G) committed 2026-05-13. Nächster AP: AP-I-10 Epoptis, danach AP-I-11 Spark, AP-I-12 Closure. Phase-III-Sammler `workspace/BL-053_PhaseIII_Collector.md` mit 16 Einträgen (PIII-1..PIII-16) + Watch-Items.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
