@@ -18,8 +18,7 @@
 # DocID: "f1e2d3c4b5a6978890abcdef12345678"
 # Visibility: "Visible"
 # Calls: []
-# DependsOn:
-#   - "pip:pyyaml@6.0.1"
+# DependsOn: []
 # ---
 
 """

@@ -23,7 +23,6 @@
 #   - "Gepetto.M2.Flow.ConfirmationHub"
 # DependsOn:
 #   - "pip:fastmcp@2.14.0"
-#   - "pip:pyyaml@6.0.1"
 # ---
 
 """
