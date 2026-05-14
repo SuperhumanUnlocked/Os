@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.76.10
+**Version:** v1.77.0
 **Date:** 2026-05-13
 **Maintainer:** Mirko Kubin
 
@@ -368,10 +368,9 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-053 | M | Documentation Refresh Sweep |
-| A2 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A3 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A4 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A2 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A3 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Phase B — Strategic Architecture Items (Triangle-Pflicht):*
 
@@ -388,7 +387,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Active WP:** **BL-053** Documentation Refresh Sweep (Phase A1, M). Phase I läuft — 11 von 12 Modul-APs abgeschlossen, AP-I-11 `D:\Lab\Spark` closed 2026-05-13 ohne Code-Touch (Defer-Entscheidung): Spark-Repo komplett auf BL-052 verschoben wegen Operations-Overhead (separater Repo `gepetto-spark`, Agent-Restart pro Änderung) und σ-Pivot (`tools/` + `docs/` sind Phase-3-Sediment vor Assessment Center, Cleanup-Konsument ist der 4.1.1-Vollzug). Inventar dokumentiert in Collector PIII-18. Nächster AP: AP-I-12 Phase-I-Closure. Phase-III-Sammler `workspace/BL-053_PhaseIII_Collector.md` mit 18 Einträgen (PIII-1..PIII-18) + Watch-Items.
+**Active WP:** *(none — between phases)*. BL-053 closed 2026-05-13. Next Strategic Sequence head: BL-05V (`GovernanceTooling`-Aufteilung), aber nur bei produktiver Notwendigkeit zu starten — sonst direkt zu BL-05X (Storage Consolidation).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -408,9 +407,9 @@ Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-053 | 2026-05-13 | Documentation Refresh Sweep (post-BL-051). Phase I: 11 Modul-APs (kleinste zuerst, Spark deferred auf BL-052 wegen σ-Pivot). Phase II ad acta (Aufräumen inline pro Modul, kein separater Pass). Phase III Belastbarkeits-Prüfung: 18 PIIIs durch Cluster R1–R8, 2 Andocks (PIII-1 → BL-055, PIII-11 → BL-058), 7 aufgelöst (PIII-2, 5, 8, 9, 10, 16, 7/13/14 als nicht-zwingende Refactors gedroppt), 2 Items via Andock-Block in BL-052 Stub (PIII-17, 18), 5 PIIIs gebündelt zu neuem **BL-066** (Post-BL-051 Dead-Code & One-Shot-Migration Sweep, M, REF, Sequence Position TBD bis eigener Sondierungschat). 2 obsolete UI-Doku-Files sofort gedroppt (`IST-Analysis.md`, `Layout-Approval-Contract.md`). BacklogMaster v0.50.0 → v0.52.3 (BL-053 absorbiert BL-05Z, BL-065 neu, BL-066 neu, 4 Andocks integriert). master.md v1.76.x → v1.77.0. Memory-Lehren: Pragmatismus-Heuristik, Auflösen-heißt-auflösen, Andock-vor-Cluster, `access_read_tail`-LOC-Trick. |
 | BL-05W | 2026-05-11 | Legacy Profile-Binding Retire. `governance.db.clients.active_profile_id` column dropped (Migration 005, native SQLite DROP COLUMN). Residue of the retired static client→profile binding model — runtime lifecycle lives in `registry.db.runtime_instances.runtime_status` since BL-046 Slice 2 + BL-051. Production state 7/7 NULL pre-migration. Touchpoints: Migration 005, seed 001, `Client` dataclass field, `MKStore` row mapper, `GovernanceTooling.set_active_profile` method + `clear_slot` reset SQL + 3 docstrings, CLI subcommand `client set-profile` + `cmd_client_set_profile` + dispatcher + display block + module docstring. Test drops: MK `test_tooling.py` (TestSetActiveProfile class, parametrize entry, clear_slot setup+assertion), MK `test_cli.py` (TestClientSetProfile class, show null-dash assertion, header docstring), MK `test_persistence_integration.py` (column set, seed-null test); S1 `test_ops_authz.py` + `test_workspace_root_per_client.py` (negative-leakage assertions); Router `test_api_clients.py` + `test_dto_factory.py` (Client kwarg). Tests 1732→1715 (−17). DB-Backup pre-migration; NULL-count guard `0` pre-migration. Single commit on master, tag `v1.57.0`. |
 | BL-05Y | 2026-05-11 | UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook. AP-2a M²→S1 Relocation (BL-057 absorbed), AP-2b 18 wrapper DTOs (S1 ops_clients/pending/sessions), AP-3a/b/c S2 DTO Relocation (Heavy 5 Klassen, Ollama 4 Klassen + 3 neue Daemon-DTOs mit Adapter-Pattern für `/status`, `api/models.py` Drain + dead-code cleanup in `api/__init__.py`), AP-4 DTO Discipline Hook (`Gepetto/tests/test_dto_discipline.py`, AST-based, 27 Class-A-Endpoints + 1 count guard, parametrisiert). Tests 1617→1732 (+115). Live-Smoke gesamt grün. Tag `v1.56.0`. |
-| BL-051 | 2026-05-08 | Governance, Workspace and Runtime UI Rebuild. Merge `439a053`, tag `v1.55.0`. |
 
 ### Blockers
 

@@ -1,9 +1,15 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.52.0  
+**Version:** v0.52.3  
 **Date:** 2026-05-13  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.52.3 changes (2026-05-13):** Neu **BL-066 (Post-BL-051 Dead-Code & One-Shot-Migration Sweep)** in Cluster I, aufgekommen während BL-053 Phase-III Belastbarkeits-Prüfung Stufe 3 (Cluster-Bildung der Reste). Bündelt 5 PIIIs (PIII-3, 4, 6, 12, 15) zu einem Paket-BL wegen Triangle/Smoke/Test-Baseline-Synergie. Maturity IDEA, Strategic Sequence Position TBD bis eigener Sondierungschat nach BL-053-Closure (deshalb NICHT in master.md §6 Phase-A-Tabelle eingefügt). Vorbedingung Triangle: Architektur-Entscheidung zu `ops_get_audit`-Stub (PIII-15).
+
+**v0.52.2 changes (2026-05-13):** **BL-052** erweitert um Input-Block aus BL-053 Phase III (PIII-17 Epoptis-AC-Beschreibungs-Schichten + Mini-Item `ACCESS_CLIENT_ID`, PIII-18 Spark-Repo-Inventar mit `tools/`/`docs/`-Sediment-Verdacht, FACT_SHEET-Doppel, >1000-LOC-Files). Stichwort-Dichte, kein Prosa-Audit-Trail.
+
+**v0.52.1 changes (2026-05-13):** Andock-Notizen aus BL-053 Phase-III Belastbarkeits-Prüfung integriert. **BL-055** erweitert um Input aus PIII-1 (`RegistryTooling` Konsumenten-Lücke; Option-γ koppelt Reconstructability mit Privatisierung der `RegistryStore`-Write-Methoden). **BL-058** erweitert um Input aus PIII-11 (`mcp_adapter.py` 1836 LOC über Refactor-Schwelle; Concept-Phase soll File-Split-Frage mit-entscheiden) plus LOC-Drift-Fix im "Affected Files"-Block (1599 → 1836).
 
 **v0.52.0 changes (2026-05-13):** New item **BL-065 (Test-Suite Plausibility & Sinnhaftigkeits-Audit)** added to Cluster F. Aufgekommen 2026-05-13 während BL-053 Phase-III Watch-Item-Review: Watch-Item "`test_s2_registry.py` Cutover-Pin-Konsolidierung" aus AP-I-6 wurde verworfen zugunsten eines breiteren Audits der gesamten Test-Suite (1715 Tests). Trigger: viele Tests stammen aus Sprint-Phasen vor dem Assessment-Center-Konzept und enthalten Cutover-Pins, Sprint-Spezifika, Smoke-Reste oder Redundanzen, die produktiv keinen Wert mehr liefern. Scope: jeden Test mit der Frage "lebt das noch sinnvoll, oder ist es Sprint-Pin/Cutover-Pin/dead-trigger/Redundanz?". Type RESEARCH (produziert Befunde, ggf. spawnt Folge-BLs für identifizierte Test-Cluster). Triangle-pflichtig wegen Test-Suite als einzige automatisierte Verifikations-Linie. Strategic-Sequence-Position offen, wird beim BL-053 Phase-III Konzept-Pass einsortiert.
 
@@ -188,6 +194,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
+| BL-066 | Post-BL-051 Dead-Code & One-Shot-Migration Sweep | CROSS | — | REF | CROSS | M | IDEA | 2026-05-13 |
 
 ---
 
@@ -492,6 +499,9 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Adding new LLM models beyond the current refresh set.
   - Container update automation (BL-039).
 - **Strategic Sequence Position:** #6b in the post-BL-046 strategic sequence (see §2a). Coupled with BL-050 (#6a).
+- **Input from BL-053 Phase III (2026-05-13):**
+  - **Epoptis AC (PIII-17):** drei Beschreibungs-Schichten unharmonisiert (Phase-4.1.1-Konzept / Assessment Catalog / Block-Kommentare in `Gepetto/Epoptis/assessment/assessments/`). Mini-Item: `assessment/config.py` `ACCESS_CLIENT_ID = "internal_2"` als Modul-Konstante → CLI-Flag oder Device-Profile.
+  - **Spark-Repo (PIII-18):** AP-I-11 ohne Code-Touch geschlossen. `agent/` + `specs/` + `profiles/` = Production. `tools/` (~240k) + `docs/` (~182k) = Sediment-Verdacht. Konkret: 3 parallele Model-Matrix-Docs in `docs/`, FACT_SHEET-Doppel (`Spark/agent/FACT_SHEET.md` vs. `workspace/FACT_SHEET_SparkAgent.md`), Sprint-Spuren in `tools/` (phase1/phase2-Skripte, parity-Skripte, `benchmark_results_2025-12-08.json`), >1000-LOC-Files `tools/benchmark_trtllm.py` (~37k) + `tools/benchmark_vllm.py` (~36k). Cleanup bundled mit Agent-Restarts im 4.1.1-Vollzug.
 
 ---
 
@@ -604,7 +614,7 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - **Soll-Eigenschaft 3:** Symmetrie zwischen HTTP- und MCP-Pfad in Bezug auf Authoritativität von S1 (Option A aus AP-10.5b-Concept v0.8.9 ist die Basis).
   - Konkrete Implementations-Variante (HTTP-Client gegen S1-FastAPI vs. RPC-ähnliche Variante mit eigenem Wire-Format vs. Domain-Socket) ist Concept-Entscheidung, nicht hier.
 - **Affected Files (preliminary, falls Aktivierung):**
-  - EDIT: `Gepetto/EC/file_service/adapters/mcp_adapter.py` (1599 Zeilen) — in-process `AccessService`-Aufrufe ersetzt durch HTTP-Calls gegen S1-Endpoints.
+  - EDIT: `Gepetto/EC/file_service/adapters/mcp_adapter.py` (1836 Zeilen, Stand 2026-05-13) — in-process `AccessService`-Aufrufe ersetzt durch HTTP-Calls gegen S1-Endpoints.
   - EDIT: MCP-Adapter-Bootstrap — keine `AccessService`-Bibliotheks-Instanziierung mehr im MCP-Prozess.
   - EDIT: Polling-Logik (`_poll_for_session`, `_poll_for_write_approval`) — muss über HTTP-Endpoints gegen S1 polling betreiben statt in-process. Eventuell entstehen dafür neue S1-Endpoints (`/ops/sessions/{id}/poll`, `/ops/pending/{id}/poll`).
   - NEW: Tests für S1-down-Verhalten beider Adapter (HTTP-Adapter hängt vom S1-Prozess strukturell ab; ob er heute schon korrekt fail-closed ist, ist im Rahmen dieses BLs zu verifizieren).
@@ -617,6 +627,7 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Multi-Process-Isolation-Diskussion auf OS-Ebene (Container, User-IDs etc.).
 - **Dependencies:** **BL-051 fully merged** (Pflicht, weil AccessDecision-Vertrag aus AP-10.5b stabil sein muss als Grundlage). Beste Position: nach AP-11 (Cleanup), weil dort alter Code retired wird und neue Strukturierung präziser ansetzen kann.
 - **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), zusammen mit BL-05V/W/X/Y/Z/BL-057. Aktiviert auf BL-051 closure. **Hohe Priorität innerhalb der Catch-Up-Cohort** wegen Sicherheits-Charakter.
+- **Input from BL-053 Phase III (PIII-11, 2026-05-13):** `mcp_adapter.py` ist 1836 LOC und damit über master.md §2 Refactor-Schwelle (~1000). BL-058 fasst alle 11 `handle_*`-Methoden grundlegend an (HTTP-Cutover) und baut die Polling-Logik strukturell um. Concept-Phase soll entscheiden, ob File-Split (mögliche Achsen: Read- vs Write-Handler-Mixin, Polling-Modul, Diagnostics+Audit-Helper-Modul) im selben Surgical Event mitgemacht wird oder als separater Folge-BL nach BL-058-Closure spawned. σ-Pivot-Argument für gleichzeitig: HTTP-Cutover ist der Konsument, der das Refactoring fachlich erzwingt. Argument für separat: BL-058 ist bereits Sicherheits-kritisch und Triangle-pflichtig — Aufpumpen könnte Sequence-Position destabilisieren.
 
 ---
 
@@ -778,6 +789,7 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Cross-DB consistency tooling.
   - MK governance seed evolution (already exists, separate concern).
 - **Strategic Sequence Position:** Strategic Sequence #4 (Database Resilience Sequence, first slot). Promoted 2026-05-01 from Catch-Up to dedicated sequence position because BL-051 surfaced concrete need for Reconstructability as foundation for BL-054 plus BL-056.
+- **Input from BL-053 Phase III (PIII-1, 2026-05-13):** `RegistryTooling` Write-Surface hat heute nur `cli.py` als Production-Konsument; S2 Router schreibt direkt über `RegistryStore` und umgeht damit Pydantic-Validation, Cross-DB-FK-Check und Auto-Backup. Concept-Phase BL-055 soll die vier Reaktionen mit-bewerten: α Status Quo, β Import-Guard-Test gegen weiteren Drift, γ Write-Methoden auf `RegistryStore` privatisieren (zwingt zukünftige Konsumenten durch `RegistryTooling`), δ eigener Refactor-BL mit Triangle. Option γ aus dem Hauptblock (JSON-Seeds via `import_instances()`) würde `RegistryTooling` als zweiten Production-Konsument etablieren und damit die Konsumenten-Lücke organisch schließen — γ und Konsumenten-Frage sind gekoppelt zu betrachten.
 
 ---
 
@@ -837,6 +849,38 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Live-Smoke-Test-Strategie (separater Aspekt; Pytest != Live-System per Phase-4.3-Smoke-Lehre)
   - Pytest-Infrastructure-Refactors (z.B. Fixture-Konsolidierung) — das wäre separates Hygiene-Item
 - **Strategic Sequence Position:** TBD. Wird beim BL-053 Phase-III Konzept-Pass einsortiert.
+
+---
+
+### BL-066 — Post-BL-051 Dead-Code & One-Shot-Migration Sweep
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Scope:** `CROSS` | **Last verified:** 2026-05-13
+
+- **Trigger:** 5 Befunde aus BL-053 Phase III Belastbarkeits-Prüfung 2026-05-13, gebündelt wegen Triangle/Smoke/Test-Baseline-Synergie statt 5 separater BLs.
+- **Inhalt (5 PIIIs):**
+  - **PIII-3 — MK `migrate_from_yaml` Cluster:** Methode in `Gepetto/MK/governance/tooling.py` + 7 Internal Helper + CLI-Subcommand `migrate-from-yaml` + `Gepetto/MK/governance/tests/test_yaml_migration.py` (~850 LOC) + Konstanten `_YAML_TO_SLOT` / `_VALID_CONFIRMATION_VALUES` / `_GUARDED_SLOTS` in `tooling.py`. Quelle `clients.yaml` retired 2026-04-26.
+  - **PIII-4 — MK `pre_fill_workspace_root_bl051`:** Funktion in `Gepetto/MK/governance/bootstrap.py` + CLI-Subcommand `pre-fill-workspace-root-bl051` + Tests in `Gepetto/MK/governance/tests/test_bootstrap.py`. One-shot, idempotente Re-Runs liefern empty plans. Funktion trägt `_bl051`-Suffix im Namen (Anti-Pattern).
+  - **PIII-6 — M² `S2ProfilesClient` toter Konsument:** `Gepetto/M2/clients/s2_profiles_client.py` (~80 LOC, dataclass-basierter Vertrag, httpx-Client für 3 S2-Endpoints) + Import in `Gepetto/M2/service.py` + `app.state.s2_client`-Zeile (`service.py:317`) + `MagicMock()`-Setup in `Gepetto/M2/tests/test_e2e.py:189`. `_build_profiles_from_registry` baut Profile heute direkt aus `RegistryStore`. Watch-Item: prüfen ob `app.state.s2_base_url` andere Konsumenten hat (wenn ja bleibt das, nur Client-Teil geht weg).
+  - **PIII-12 — file_service dead `policies_dir`-Parameter-Kette:** `AccessService.__init__` + `create_app` in `Gepetto/EC/file_service/access_service.py` + ENV `GEPETTO_POLICIES_DIR` + `_load_yaml(from_policies=...)`-Branch + alle Test-Fixtures. Grep: `from_policies=True` 0 Treffer im gesamten Codebase. Übrig aus PolicyEngine-Ära (BL-051 AP-11a retired). Test-Kommentar in `test_http_adapter.py` Z. 449–451 referenziert das explizit als „will be cleaned up in AP-11b/d“ — nie erledigt.
+  - **PIII-15 — file_service tote API-Surface + `ops_get_audit`-Stub:** `AccessService.get_active_sessions()` (`access_service.py:1215`) und `AccessService.cleanup_expired_sessions()` (`access_service.py:1219`) Wrapper-Methoden ohne Konsumenten. `get_confirmation_hub()` und `get_audit_logger()` in `http_deps.py` (Depends-Provider, kein Endpoint nutzt). 14 tote Top-Level-Imports in `Gepetto/EC/file_service/http_adapter.py` (`extract_client_id`, `validate_client_id_for_ip`, `decision_to_http`, `normalize_path`, `extract_and_validate_ops_client`, `get_confirmation_hub`, `get_audit_logger`, `get_access_service`, `FileOperations`, `ClientLimits`, `PathValidationError`, `ConfirmationHub`, `AuditLogger`, `BaseModel`). `ops_get_audit` 501-Stub an `/ops/audit` (`http_adapter.py:230`, via `_register_ops_routes`).
+- **Triangle-Vorbedingung:** Architektur-Entscheidung `ops_get_audit` vervollständigen vs. droppen? Davon hängt Drop-Entscheidung für tote Imports + Methoden ab (könnten Vorbereitungs-Imports für den Stub sein).
+- **Synergien (Begründung der Bündelung):** ein Triangle-Pass, ein Smoke-Durchlauf (UI Chat/Governance/RuntimeLaunch + `/ops/*`-Endpoints + `client`-CLI + Spark-Agent), eine Test-Baseline-Drift mit dokumentiertem Delta, Drop-Reihenfolge im Concept-Pass koordinierbar damit Tests nicht in Trümmer fallen.
+- **Affected Files (preliminary, gemäß 5 PIIIs):** `Gepetto/MK/governance/tooling.py`, `Gepetto/MK/governance/bootstrap.py`, MK CLI-Subcommands, `Gepetto/MK/governance/tests/test_yaml_migration.py` (drop), `Gepetto/MK/governance/tests/test_bootstrap.py`, `Gepetto/M2/clients/s2_profiles_client.py` (drop), `Gepetto/M2/clients/` (potentially drop), `Gepetto/M2/service.py`, `Gepetto/M2/tests/test_e2e.py`, `Gepetto/EC/file_service/access_service.py`, `Gepetto/EC/file_service/http_adapter.py`, `Gepetto/EC/file_service/http_deps.py`, `Gepetto/EC/file_service/tests/` (mehrere Files).
+- **AP-Struktur (preliminary, Sondierungschat finalisiert):**
+  - AP-1: MK `migrate_from_yaml` Cluster
+  - AP-2: MK `pre_fill_workspace_root_bl051`
+  - AP-3: file_service `policies_dir`-Parameter-Kette
+  - AP-4: file_service Dead-Surface (gemäß Triangle-Entscheidung zu `ops_get_audit`)
+  - AP-5: M² `S2ProfilesClient`
+- **BL-05V-Kollision:** falls BL-05V (`GovernanceTooling`-Aufteilung) vor BL-066 aktiviert wird, kann PIII-3 (`migrate_from_yaml`) dort absorbiert werden statt in BL-066. BL-066-AP-1 dann obsolet.
+- **Estimated effort:** M (5 Drop-APs + Triangle-Pass + Live-Smoke).
+- **Dependencies:** BL-051 merged (✓). BL-053 Phase III closed (Sondierungschat startet danach).
+- **Strategic Sequence Position:** TBD — wird im eigenen Sondierungschat nach BL-053-Closure festgelegt. **Bewusst NICHT in master.md §6 Phase-A-Tabelle geführt**, weil kein aktiver operativer Bezug bis Sondierung.
+- **Not in scope:**
+  - Refactoring von `mcp_adapter.py` aus File-Size-Gründen (→ BL-058 Concept-Phase entscheidet).
+  - Refactoring von `access_service.py` (>1000 LOC, kein eigener Refactor-BL gerechtfertigt; nach BL-060-Touch neu bewerten).
+  - UI-Refactor `runtime-launch-panel.js` (kein Konsument, σ-Pivot).
+  - Test-File-Splits `test_workspace_root_per_client.py` + `test_http_adapter.py` (warten auf BL-065 Sinn-Bereinigung).
 
 ---
 
