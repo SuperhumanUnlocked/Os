@@ -308,7 +308,7 @@ def main():
     
     # Load service
     try:
-        # Config is in EC/file_service/config/ (Phase 2.20)
+        # Config is in EC/file_service/config/
         config_path = Path(__file__).parent.parent / "EC" / "file_service" / "config"
         service = AccessService(config_path)
     except Exception as e:

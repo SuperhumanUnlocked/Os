@@ -37,8 +37,6 @@ from unittest.mock import Mock, patch
 from io import StringIO
 import sys
 
-# sys.path removed (Phase 2.20 — use absolute imports)
-
 # Note: We test the underlying logic, not subprocess calls to the CLI script
 
 
