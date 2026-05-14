@@ -23,7 +23,6 @@
 # DocID: "m2-service-001"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.M2.Clients.S2ProfilesClient"
 #   - "Gepetto.M2.Flow.ExecutionRouter"
 #   - "Gepetto.M2.Policy.GovernanceBundle"
 #   - "Gepetto.M2.Policy.WorkerPolicy"
@@ -80,7 +79,6 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .clients.s2_profiles_client import S2ProfilesClient
 from .flow.execution_router import (
     check_s5_available,
     decide_route,
@@ -314,7 +312,6 @@ async def lifespan(app: FastAPI):
     s5_url, s2_url, agent_url = _load_service_urls()
     app.state.s5_base_url = s5_url
     app.state.s2_base_url = s2_url
-    app.state.s2_client = S2ProfilesClient(s2_url)
     # Agent2 URL for Ollama sync on /api/profiles (IC-5)
     app.state.agent_url = agent_url
     logger.info("S5 URL: %s", s5_url)
