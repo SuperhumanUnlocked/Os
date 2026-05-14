@@ -15,8 +15,7 @@
 #   Unit tests for GovernanceTooling write API. Covers init, the six
 #   setters, actor validation, provenance write-through, structural
 #   preservation in clear_slot, and SQLite rowcount semantics for
-#   idempotent updates. migrate_from_yaml tests live in
-#   test_yaml_migration.py.
+#   idempotent updates.
 # DocID: "bca6510a090000000000000000000000"
 # Visibility: "Visible"
 # Calls:
