@@ -64,8 +64,6 @@ def access_service(temp_workspace):
     # Create minimal config
     config_dir = temp_workspace / "config"
     config_dir.mkdir()
-    policies_dir = temp_workspace / "policies"
-    policies_dir.mkdir()
     
     # service.yaml
     (config_dir / "service.yaml").write_text(f"""
@@ -99,20 +97,7 @@ logging:
         ],
     )
     
-    # zones.yaml (Phase 2.20: MK/policies/)
-    (policies_dir / "zones.yaml").write_text("""
-zones:
-  - name: default
-    path_prefix: ""
-    priority: 0
-    policies:
-      external:
-        read: allow
-        write: deny
-        append: deny
-""")
-    
-    service = AccessService(config_dir, policies_dir=policies_dir, mk_db_path=governance_db)
+    service = AccessService(config_dir, mk_db_path=governance_db)
     yield service
 
 

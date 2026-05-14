@@ -77,10 +77,6 @@ class TestHTTPAdapter:
         # Create data directory
         (self.workspace / "data").mkdir()
         
-        # Create policies directory (Phase 2.20 DI)
-        self.policies_dir = self.workspace / "policies"
-        self.policies_dir.mkdir()
-        
         # Create minimal configs
         self._create_test_configs()
         
@@ -112,11 +108,9 @@ class TestHTTPAdapter:
             filename="governance.db",
         )
         
-        # Create app using the REAL adapter factory (with DI for
-        # policies_dir AND governance DB).
+        # Create app using the REAL adapter factory (with DI for governance DB).
         self.app = create_app(
             self.config_dir,
-            policies_dir=self.policies_dir,
             mk_db_path=self.governance_db,
         )
         self.client = TestClient(self.app)
@@ -166,32 +160,6 @@ class TestHTTPAdapter:
         
         with open(self.config_dir / "service.yaml", 'w') as f:
             yaml.dump(service_config, f)
-        
-        # zones.yaml - uses 'policies' with client TYPES
-        zones_config = {
-            "zones": [
-                {
-                    "name": "workspace",
-                    "path_prefix": "",
-                    "priority": 0,
-                    "policies": {
-                        "local_remote": {
-                            "read": "allow",
-                            "write": "require_confirmation",
-                            "append": "require_confirmation"
-                        },
-                        "admin": {
-                            "read": "allow",
-                            "write": "allow",
-                            "append": "allow"
-                        }
-                    }
-                }
-            ]
-        }
-        
-        with open(self.policies_dir / "zones.yaml", 'w') as f:
-            yaml.dump(zones_config, f)
         
     # ============================================
     # Tests
@@ -398,8 +366,6 @@ class TestOpsEndpointsStubs:
         """Test config with Ops endpoints enabled."""
         config_dir = tmp_path / "config_ops"
         config_dir.mkdir()
-        policies_dir = tmp_path / "policies_ops"
-        policies_dir.mkdir()
         (tmp_path / "data").mkdir(exist_ok=True)
         
         config_content = f"""
@@ -475,15 +441,14 @@ logging:
             filename="governance_ops_enabled.db",
         )
         
-        return config_dir, policies_dir, governance_db
+        return config_dir, governance_db
     
     def test_ops_routes_mounted_when_enabled(self, config_with_ops_enabled):
         """[SEMANTIC] All 5 Ops routes are mounted when ops.enabled: true."""
-        config_dir, policies_dir, governance_db = config_with_ops_enabled
+        config_dir, governance_db = config_with_ops_enabled
         
         app = create_app(
             config_dir,
-            policies_dir=policies_dir,
             mk_db_path=governance_db,
         )
         
@@ -507,8 +472,6 @@ logging:
         # Config with ops.enabled: false
         config_dir = tmp_path / "config_ops_disabled"
         config_dir.mkdir()
-        policies_dir = tmp_path / "policies_ops_disabled"
-        policies_dir.mkdir()
         
         (tmp_path / "data").mkdir(exist_ok=True)
         
@@ -549,29 +512,6 @@ logging:
         
         (config_dir / "service.yaml").write_text(config_content)
         
-        # Correct zones.yaml schema
-        zones_content = """
-zones:
-  - name: "public"
-    path_prefix: ""
-    description: "Default zone"
-    priority: 0
-    policies:
-      external:
-        read: allow
-        write: deny
-        append: deny
-      local_remote:
-        read: allow
-        write: deny
-        append: deny
-      admin:
-        read: allow
-        write: allow
-        append: allow
-        """
-        (policies_dir / "zones.yaml").write_text(zones_content)
-        
         # Ephemeral governance.db.
         # This test only checks route mounting; gepetto_ui (→ internal_0)
         # is activated so AccessService can start cleanly.
@@ -590,7 +530,6 @@ zones:
         
         app = create_app(
             config_dir,
-            policies_dir=policies_dir,
             mk_db_path=governance_db,
         )
         
@@ -624,8 +563,6 @@ class TestOpsReadEndpoints:
         # Setup config
         config_dir = tmp_path / "config_ops"
         config_dir.mkdir()
-        policies_dir = tmp_path / "policies_ops"
-        policies_dir.mkdir()
         (tmp_path / "data").mkdir(exist_ok=True)
         
         config_content = f"""
@@ -667,29 +604,6 @@ logging:
         
         (config_dir / "service.yaml").write_text(config_content)
         
-        # Zones
-        zones_content = """
-zones:
-  - name: "public"
-    path_prefix: ""
-    description: "Default zone"
-    priority: 0
-    policies:
-      external:
-        read: allow
-        write: require_confirmation
-        append: require_confirmation
-      local_remote:
-        read: allow
-        write: require_confirmation
-        append: require_confirmation
-      admin:
-        read: allow
-        write: allow
-        append: allow
-        """
-        (policies_dir / "zones.yaml").write_text(zones_content)
-        
         # Ephemeral governance.db.
         # Slot mapping for this fixture:
         #   internal_0 (admin, auto)    -- Ops caller (governance_authorized=1 by seed)
@@ -729,7 +643,6 @@ zones:
         
         app = create_app(
             config_dir,
-            policies_dir=policies_dir,
             mk_db_path=governance_db,
         )
         client = TestClient(app)
@@ -797,8 +710,6 @@ zones:
         # Setup minimal config (no requests created)
         config_dir = tmp_path / "config_empty"
         config_dir.mkdir()
-        policies_dir = tmp_path / "policies_empty"
-        policies_dir.mkdir()
         (tmp_path / "data").mkdir(exist_ok=True)
         
         config_content = f"""
@@ -830,22 +741,6 @@ logging:
   level: "INFO"
         """
         (config_dir / "service.yaml").write_text(config_content)
-        (policies_dir / "zones.yaml").write_text("""
-zones:
-  - name: "public"
-    path_prefix: ""
-    priority: 0
-    policies:
-      external:
-        read: allow
-        write: deny
-      local_remote:
-        read: allow
-        write: deny
-      admin:
-        read: allow
-        write: allow
-""")
         
         # Ephemeral governance.db.
         # This test verifies /ops/pending returns empty list; gepetto_ui
@@ -865,7 +760,6 @@ zones:
         
         app = create_app(
             config_dir,
-            policies_dir=policies_dir,
             mk_db_path=governance_db,
         )
         client = TestClient(app)
@@ -947,8 +841,6 @@ def app_with_pending(tmp_path):
     # Setup config
     config_dir = tmp_path / "config"
     config_dir.mkdir()
-    policies_dir = tmp_path / "policies"
-    policies_dir.mkdir()
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     
@@ -984,26 +876,6 @@ logging:
   level: "INFO"
     """
     (config_dir / "service.yaml").write_text(config_content)
-    
-    # zones.yaml
-    (policies_dir / "zones.yaml").write_text("""
-zones:
-  - name: "public"
-    path_prefix: ""
-    priority: 0
-    policies:
-      local_remote:
-        read: allow
-        write: require_confirmation
-        append: require_confirmation
-      external:
-        read: allow
-        write: require_confirmation
-        append: require_confirmation
-      admin:
-        read: allow
-        write: allow
-""")
     
     # Ephemeral governance.db.
     # Slot mapping for this fixture (Action endpoints):
@@ -1043,7 +915,6 @@ zones:
     # Create app
     app = create_app(
         config_dir,
-        policies_dir=policies_dir,
         mk_db_path=governance_db,
     )
     client = TestClient(app)

@@ -104,25 +104,6 @@ def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
     (config_dir / "service.yaml").write_text(yaml.dump(cfg))
 
 
-def _write_zones_yaml(policies_dir: Path) -> None:
-    """Write a permissive zones.yaml so policy evaluation does not interfere."""
-    zones = {
-        "zones": [
-            {
-                "name": "default",
-                "path_prefix": "",
-                "priority": 0,
-                "policies": {
-                    "external": {"read": "allow", "write": "require_confirmation"},
-                    "local_remote": {"read": "allow", "write": "allow"},
-                    "admin": {"read": "allow", "write": "allow"},
-                },
-            }
-        ]
-    }
-    (policies_dir / "zones.yaml").write_text(yaml.dump(zones))
-
-
 def _make_app(
     tmp_path: Path,
     activations: Iterable[SlotActivation],
@@ -139,12 +120,9 @@ def _make_app(
 
     config_dir = workspace / "config"
     config_dir.mkdir()
-    policies_dir = workspace / "policies"
-    policies_dir.mkdir()
     (workspace / "data").mkdir()
 
     _write_service_yaml(config_dir, workspace)
-    _write_zones_yaml(policies_dir)
 
     governance_db = make_test_governance_db(
         tmp_path,
@@ -154,7 +132,6 @@ def _make_app(
 
     app = create_app(
         config_dir=str(config_dir),
-        policies_dir=str(policies_dir),
         mk_db_path=str(governance_db),
     )
     return TestClient(app)

@@ -613,7 +613,6 @@ class TestMCPResponseDiagnostics:
         """
         env_patch = {
             'ACCESS_CLIENT_ID': 'internal_2',
-            'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir']),
             'GEPETTO_WORKSPACE_ROOT': str(temp_workspace['workspace']),
         }
         with patch.dict('os.environ', env_patch):

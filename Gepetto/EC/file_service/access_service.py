@@ -227,7 +227,6 @@ class AccessService:
     def __init__(
         self,
         config_dir: str = None,
-        policies_dir: str = None,
         mk_db_path: str = None,
     ):
         """
@@ -235,8 +234,6 @@ class AccessService:
         
         Args:
             config_dir:   Path to config directory (default: ./config)
-            policies_dir: Path to MK/policies/ directory (default: auto-resolve)
-                          Resolution order: parameter → ENV → relative fallback
             mk_db_path:   Path to MK/governance.db (default: repo-relative).
                           Resolution order: parameter → repo-relative default.
                           No ENV override (matches the pattern used by
@@ -247,20 +244,6 @@ class AccessService:
             config_dir = os.path.join(os.path.dirname(__file__), 'config')
         
         self.config_dir = config_dir
-        
-        # Policy directory resolution:
-        # 1. Explicit parameter (tests, DI)
-        # 2. ENV override (deployment portability)
-        # 3. Fallback: relative to config_dir (production default)
-        if policies_dir:
-            self.policies_dir = str(policies_dir)
-        elif os.environ.get('GEPETTO_POLICIES_DIR'):
-            self.policies_dir = os.environ['GEPETTO_POLICIES_DIR']
-        else:
-            self.policies_dir = os.path.join(
-                os.path.dirname(os.path.dirname(os.path.dirname(config_dir))),
-                'MK', 'policies'
-            )
         
         # MK governance DB resolution:
         # 1. Explicit parameter (tests, DI)
@@ -364,15 +347,9 @@ class AccessService:
         # Ensure data directory exists
         os.makedirs(os.path.dirname(self.audit_log_path), exist_ok=True)
     
-    def _load_yaml(self, filename: str, from_policies: bool = False) -> Dict:
-        """Load YAML configuration file.
-        
-        Args:
-            filename: YAML filename to load
-            from_policies: If True, load from MK/policies/ instead of config/
-        """
-        base_dir = self.policies_dir if from_policies else self.config_dir
-        path = os.path.join(base_dir, filename)
+    def _load_yaml(self, filename: str) -> Dict:
+        """Load YAML configuration file from config_dir."""
+        path = os.path.join(self.config_dir, filename)
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
     

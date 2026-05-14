@@ -253,7 +253,6 @@ async def ops_get_audit(
 
 def create_app(
     config_dir: Path = None,
-    policies_dir: Path = None,
     mk_db_path: Path = None,
 ) -> FastAPI:
     """
@@ -264,7 +263,6 @@ def create_app(
     
     Args:
         config_dir:   Optional config directory path. If None, uses default.
-        policies_dir: Optional MK/policies/ path. If None, auto-resolved.
         mk_db_path:   Optional MK/governance.db path. If None, AccessService
                       resolves to the repo-relative default. Tests pass an
                       ephemeral governance.db produced by
@@ -275,8 +273,7 @@ def create_app(
     
     Example:
         from adapters.http_adapter import create_app
-        app = create_app(test_config_dir, policies_dir=test_policies_dir,
-                         mk_db_path=test_governance_db)
+        app = create_app(test_config_dir, mk_db_path=test_governance_db)
         client = TestClient(app)
     
     Note:
@@ -299,7 +296,6 @@ def create_app(
     # Set state SYNCHRONOUSLY - critical for middleware access!
     new_app.state.access_service = AccessService(
         actual_config_path,
-        policies_dir=policies_dir,
         mk_db_path=mk_db_path,
     )
     new_app.state.config = new_app.state.access_service.service_config

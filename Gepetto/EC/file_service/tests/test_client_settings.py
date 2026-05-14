@@ -50,7 +50,6 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 def clean_env(monkeypatch):
     """Prevent env leaks."""
     monkeypatch.delenv("GEPETTO_WORKSPACE_ROOT", raising=False)
-    monkeypatch.delenv("GEPETTO_POLICIES_DIR", raising=False)
     yield
 
 
@@ -71,9 +70,6 @@ def ws(tmp_path):
 
     config_dir = workspace / "config"
     config_dir.mkdir()
-
-    policies_dir = workspace / "policies"
-    policies_dir.mkdir()
 
     # service.yaml
     svc = {
@@ -114,51 +110,9 @@ def ws(tmp_path):
         ],
     )
 
-    # zones.yaml -- allow all for local_remote, allow reads for external
-    zones = {
-        "zones": [
-            {
-                "name": "default",
-                "path_prefix": "",
-                "priority": 0,
-                "policies": {
-                    "local_remote": {
-                        "read": "allow",
-                        "write": "require_confirmation",
-                        "append": "require_confirmation",
-                        "edit": "require_confirmation",
-                        "delete": "require_confirmation",
-                    },
-                    "external": {
-                        "read": "allow",
-                        "write": "require_confirmation",
-                        "append": "require_confirmation",
-                        "edit": "require_confirmation",
-                        "delete": "require_confirmation",
-                    },
-                },
-            },
-            {
-                "name": "forbidden",
-                "path_prefix": "subdir",
-                "priority": 10,
-                "policies": {
-                    "local_remote": {
-                        "read": "allow",
-                        "write": "deny",
-                        "edit": "deny",
-                        "delete": "deny",
-                    },
-                },
-            },
-        ]
-    }
-    (policies_dir / "zones.yaml").write_text(yaml.dump(zones))
-
     return {
         "workspace": workspace,
         "config_dir": config_dir,
-        "policies_dir": policies_dir,
         "db_file": workspace / "data" / "access.db",
         "governance_db": governance_db,
     }
@@ -169,7 +123,6 @@ def svc(ws):
     """Create AccessService with test config + governance.db."""
     return AccessService(
         config_dir=str(ws["config_dir"]),
-        policies_dir=str(ws["policies_dir"]),
         mk_db_path=ws["governance_db"],
     )
 
@@ -250,8 +203,6 @@ class TestDualPathWriteEndpoints:
 
         self.config_dir = self.workspace / "config"
         self.config_dir.mkdir()
-        self.policies_dir = self.workspace / "policies"
-        self.policies_dir.mkdir()
 
         self._create_configs()
 
@@ -280,7 +231,6 @@ class TestDualPathWriteEndpoints:
 
         self.app = create_app(
             self.config_dir,
-            policies_dir=self.policies_dir,
             mk_db_path=self.governance_db,
         )
         self.client = TestClient(self.app)
@@ -313,26 +263,6 @@ class TestDualPathWriteEndpoints:
             },
         }
         (self.config_dir / "service.yaml").write_text(yaml.dump(svc))
-
-        zones = {
-            "zones": [
-                {
-                    "name": "default",
-                    "path_prefix": "",
-                    "priority": 0,
-                    "policies": {
-                        "local_remote": {
-                            "read": "allow",
-                            "write": "require_confirmation",
-                            "append": "require_confirmation",
-                            "edit": "require_confirmation",
-                            "delete": "require_confirmation",
-                        },
-                    },
-                }
-            ]
-        }
-        (self.policies_dir / "zones.yaml").write_text(yaml.dump(zones))
 
     # --- /access_write ---
 
