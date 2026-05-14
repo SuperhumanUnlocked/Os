@@ -92,7 +92,6 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from Gepetto.MK.governance.bootstrap import pre_fill_workspace_root_bl051
 from Gepetto.MK.governance.models import Client
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
@@ -112,14 +111,6 @@ _DEFAULT_YAML_PATH = (
 )
 _DEFAULT_ACCESS_DB_PATH = (
     _REPO_ROOT / "Gepetto" / "EC" / "file_service" / "data" / "access.db"
-)
-
-# pre-fill-workspace-root-bl051 default (BL-051 AP-1). Reads the legacy
-# global workspace.root from S1's service.yaml. Operator can override
-# with --service-yaml.
-_DEFAULT_SERVICE_YAML_PATH = (
-    _REPO_ROOT / "Gepetto" / "EC" / "file_service"
-    / "config" / "service.yaml"
 )
 
 
@@ -446,34 +437,6 @@ def cmd_inspect_schema(
     return 0
 
 
-def cmd_pre_fill_workspace_root_bl051(
-    args: argparse.Namespace, tooling: GovernanceTooling
-) -> int:
-    """Pre-fill ``clients.workspace_root`` from ``service.yaml`` (BL-051 AP-1).
-
-    Default is dry-run: the operator surface requires two affirmations
-    to mutate (the helper's own ``dry_run=True`` default plus the
-    absence of ``--apply``). Without ``--apply`` the helper only
-    prints the plan; with ``--apply`` it writes via
-    ``GovernanceTooling.set_workspace_root``.
-
-    Error handling delegates to the helper: missing file, malformed
-    ``workspace.root``, empty actor all surface as exceptions caught
-    in ``main``'s try block.
-    """
-    yaml_path = (
-        Path(args.service_yaml) if args.service_yaml
-        else _DEFAULT_SERVICE_YAML_PATH
-    )
-    pre_fill_workspace_root_bl051(
-        yaml_path,
-        tooling,
-        actor=args.actor,
-        dry_run=not args.apply,
-    )
-    return 0
-
-
 # ==========================================================================
 # Argparse
 # ==========================================================================
@@ -716,42 +679,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Table to inspect (default: clients).",
     )
 
-    # ----------------------------------------------------------------------
-    # Top-level: pre-fill-workspace-root-bl051 (BL-051 AP-1)
-    # ----------------------------------------------------------------------
-    p_prefill = group_subs.add_parser(
-        "pre-fill-workspace-root-bl051",
-        help=(
-            "BL-051 AP-1: pre-fill workspace_root for occupied slots "
-            "from the legacy global service.yaml.workspace.root."
-        ),
-        description=(
-            "Read workspace.root from service.yaml and write it to "
-            "every slot that has display_name set and workspace_root "
-            "still NULL. Reserved slots (no display_name) are "
-            "deliberately not touched. Default is dry-run; pass --apply "
-            "to actually write to governance.db."
-        ),
-    )
-    p_prefill.add_argument(
-        "--service-yaml",
-        default=None,
-        metavar="PATH",
-        help=(
-            f"Path to service.yaml (default: "
-            f"{_DEFAULT_SERVICE_YAML_PATH})."
-        ),
-    )
-    p_prefill.add_argument(
-        "--apply",
-        action="store_true",
-        help=(
-            "Actually write to governance.db. Without this flag the "
-            "command runs in dry-run mode and prints the plan only."
-        ),
-    )
-    _add_actor_arg(p_prefill)
-
     return parser
 
 
@@ -801,10 +728,6 @@ def main(
             # db_path so the test/DI surface stays consistent with
             # other commands.
             return cmd_inspect_schema(args, db_path)
-
-        if args.group == "pre-fill-workspace-root-bl051":
-            t = tooling if tooling is not None else GovernanceTooling(db_path)
-            return cmd_pre_fill_workspace_root_bl051(args, t)
 
         # args.group == "client" (only other registered group).
         if args.command in _READ_COMMANDS:
