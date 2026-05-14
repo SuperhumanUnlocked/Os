@@ -390,7 +390,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Active WP:** *(none — between phases)*. BL-053 closed 2026-05-13. Next Strategic Sequence head: BL-05V (`GovernanceTooling`-Aufteilung), aber nur bei produktiver Notwendigkeit zu starten — sonst direkt zu BL-05X (Storage Consolidation).
+**Active WP:** **BL-066** (Post-BL-051 Dead-Code & One-Shot-Migration Sweep). Branch `feature/bl-066-cleanup`. Four APs: AP-1 `pre_fill_workspace_root_bl051` (PIII-4), AP-2 `migrate_from_yaml` (PIII-3), AP-3 `policies_dir`-Kette (PIII-12), AP-4 `S2ProfilesClient` (PIII-6). PIII-15 (`/ops/audit` stub) deliberately retained — forward-reserved for BL-001 (Epoptis), separate mini-commit adds code-comment marker. Concept lives in chat artifact (BL-053 form, not persisted). v3.0 Governance Process Check + v1.0 Coding Invariants Check completed in concept, PASS on R1.4 (Lifecycle Discipline). Triangle-Review skipped — four mechanical drops with v3.0 R1.4.1 classification. Started 2026-05-14.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
