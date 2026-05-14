@@ -33,6 +33,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 **Coding Invariants:** See `Workspace/Coding_Invariants.md` (v1.0) for the ten code-level rules that apply across every domain. Every concept includes a Coding Invariants Check at Lifecycle Step 4b — *after* Triangle Review, as a quality optimization step on the matured concept. Reading the document earlier is discouraged because it would constrain the solution space during free design exploration.
 
+**Governance Process:** See `Workspace/Governance_Process.md` (v3.0) for the normative governance contract (Single Source of Truth, UI as Intent Surface + Read-Only Consumer, Encapsulation Boundary + DTO Mandate, Lifecycle Discipline, Workflow Order by Client Type). Every concept that touches identity, trust, approval, workspace boundary, UI consumption of governance state, or code-element lifecycle includes a Governance Process Check at Lifecycle Step 4c — *after* Triangle Review, parallel to the Coding Invariants Check. Same rationale: reading the document earlier would constrain the solution space during free design exploration.
+
 **Phase 4 Strategic Framework:** See `Workspace/Phase4_Strategic_Framework.md` (v0.5) for the Cognitive Architecture — Dual-Node Context Separation strategy. Covers second compute node (ProArt P16), memory/context management, and Architect/Executor protocol.
 
 **Goal:** Autonomous, self-improving, locally anchored intelligences with controlled access to external models.
@@ -54,6 +56,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | **3. IST + Concept** | Claude analyzes codebase, creates development concept as **chat artifact** (NOT to repo!). | Claude | Concept artifact v0.1 |
 | **4. Triangle Review** | Concept sent to ChatGPT + Gemini. Integrate feedback. Iterate until all satisfied. | Mirko + all AIs | Concept vN (APPROVED) |
 | **4b. Coding Invariants Check** | Self-assess Triangle-approved concept against `Coding_Invariants.md`. Discuss FAILs explicitly (FAIL does not auto-block; forces documented decision). Quality optimization step, not a pre-filter. | Claude drafts, Mirko accepts | Filled gate table in concept |
+| **4c. Governance Process Check** | Self-assess Triangle-approved concept against `Governance_Process.md` (only if concept touches identity, trust, approval, workspace boundary, UI consumption of governance state, or code-element lifecycle). Discuss FAILs explicitly (FAIL does not auto-block; forces documented decision). Quality optimization step, not a pre-filter. Symmetric to 4b. | Claude drafts, Mirko accepts | Filled gate table in concept |
 | **5. Persist** | Only the final approved version is written to `workspace/`. Feature branch opened. | Claude + Mirko | WP file in repo + branch |
 | **6. Execute** | Implementation in work packages (APs). Per AP: code → commit → next AP. | Claude (code) + Mirko (commits) | Commits on feature branch |
 | **7. Verify** | E2E smoke test on target environment | Mirko | Tests passed |
