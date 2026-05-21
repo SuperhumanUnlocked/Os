@@ -119,28 +119,6 @@ def _write_service_yaml(
     (config_dir / "service.yaml").write_text(yaml.dump(cfg))
 
 
-def _write_zones_yaml(policies_dir: Path) -> None:
-    """Permissive zones.yaml so policy evaluation does not interfere."""
-    zones = {
-        "zones": [
-            {
-                "name": "default",
-                "path_prefix": "",
-                "priority": 0,
-                "policies": {
-                    "external": {
-                        "read": "allow",
-                        "write": "require_confirmation",
-                    },
-                    "local_remote": {"read": "allow", "write": "allow"},
-                    "admin": {"read": "allow", "write": "allow"},
-                },
-            }
-        ]
-    }
-    (policies_dir / "zones.yaml").write_text(yaml.dump(zones))
-
-
 def _make_workspace(tmp_path: Path, name: str = "workspace") -> Path:
     """Create a workspace directory with a sample file inside."""
     ws = tmp_path / name
@@ -168,8 +146,6 @@ def _make_app(
 
     config_dir = workspace / "config"
     config_dir.mkdir()
-    policies_dir = workspace / "policies"
-    policies_dir.mkdir()
     (workspace / "data").mkdir()
 
     _write_service_yaml(
@@ -177,7 +153,6 @@ def _make_app(
         workspace,
         extra_ip_clients=extra_ip_clients,
     )
-    _write_zones_yaml(policies_dir)
 
     governance_db = make_test_governance_db(
         tmp_path,
@@ -187,7 +162,6 @@ def _make_app(
 
     app = create_app(
         config_dir=str(config_dir),
-        policies_dir=str(policies_dir),
         mk_db_path=str(governance_db),
     )
     svc: AccessService = app.state.access_service
@@ -283,11 +257,8 @@ class TestStep0PerClientEnforcement:
         workspace = _make_workspace(tmp_path)
         config_dir = workspace / "config"
         config_dir.mkdir()
-        policies_dir = workspace / "policies"
-        policies_dir.mkdir()
         (workspace / "data").mkdir()
         _write_service_yaml(config_dir, workspace)
-        _write_zones_yaml(policies_dir)
         governance_db = make_test_governance_db(
             tmp_path,
             # default_workspace_root intentionally omitted → NULL stays NULL
@@ -301,7 +272,6 @@ class TestStep0PerClientEnforcement:
         )
         app = create_app(
             config_dir=str(config_dir),
-            policies_dir=str(policies_dir),
             mk_db_path=str(governance_db),
         )
         svc: AccessService = app.state.access_service

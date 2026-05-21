@@ -1,9 +1,13 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.52.3  
-**Date:** 2026-05-13  
+**Version:** v0.54.0  
+**Date:** 2026-05-21  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.54.0 changes (2026-05-21):** **BL-067 closed 2026-05-21** — Sondierungs-Pass bestätigte "alles tot, mechanisch" → BL-066-Modus (chat-resident, keine Triangle-Pflicht). 2 APs auf `feature/bl-066-cleanup`: AP-1 `Gepetto/M2/admin.py`-Cluster gedroppt (340 LOC CLI + 347 LOC Tests; 2 Tests zu produktiver Hub-Semantik nach `test_confirmation_hub.py` migriert, 4 redundante Tests gedroppt; Admin-CLI-Blöcke aus 2 Fact Sheets entfernt). AP-2 PIII-15 file_service-Surface gedroppt (2 Wrapper in `access_service.py`, 2 Provider in `http_deps.py`, `ops_get_audit`-501-Stub + Mount in `http_adapter.py`, 15 tote Top-Level-Imports). Tests 1590 → 1586 (−4, alle aus AP-1 Test-Migration-Bilanz). Strategische Klarstellung: Payload-Preview-Funktion nicht in UI implementiert — Operator-Workflow läuft indirekt über Auto-Approve-Policies, Code-Quality via Claude/Triangle, spätere Automatisierung via Epoptis (Konzept noch nicht detailliert — kein Pre-Empt). Strukturelle Erkenntnis aus AP-2: gedroppte Surface hatte null Test-Coverage — σ-Pivot-Pathologie in Reinform, Heuristik für künftige Backlog-Disziplin: ungetestete tote Surface ist Risiko-arm zum Droppen. BL-067 removes obsolete operator/admin surfaces only. No productive ops workflow removed; `/ops/audit` was a never-implemented 501 stub, not an active audit capability. Sammel-Branch `feature/bl-066-cleanup` contains BL-066 + BL-067. Memory-Korrektur: `access_delete` funktioniert auch außerhalb `workspace/` (Memory-Eintrag korrigiert).
+
+**v0.53.0 changes (2026-05-14):** **BL-066 closed 2026-05-14** — 4 mechanische APs erfolgreich (PIII-4 `pre_fill_workspace_root_bl051`, PIII-3 `migrate_from_yaml`-Cluster, PIII-12 `policies_dir`-Resolution-Chain, PIII-6 `S2ProfilesClient`), Tests 1715 → 1590 (−125), 5 Commits auf `feature/bl-066-cleanup`. Bonus-Cleanup während AP-3: 4 stale `Phase 2.20`-Marker gedropped (separater `chore`-Commit). BL-066 Detail-Card entfernt gemäss §0. **PIII-15 verlässt BL-066** (falsche Forward-Reserve auf BL-001 Epoptis korrigiert — Epoptis ist XL-Vision für System-Telemetry/Audit, nicht für operatives Confirmation-Access-Audit; semantisches Wort-Matching war Fehl-Andock). **Neu BL-067 (Post-BL-051 Operations-Surface Cleanup — Sondierung)** in Cluster I, bündelt PIII-15 (file_service tote API-Surface + `/ops/audit`-Stub) + neuen Andock-Befund A1 (`Gepetto/M2/admin.py` 340 LOC standalone-CLI + `test_admin_cli.py` 347 LOC, Operations-Pfad parallel zu `/ops/*`-HTTP-Endpoints seit BL-051). Beide thematisch **Reste der Pre-BL-051-Operations-Surface** ohne klaren Owner. Maturity `SONDIERUNG`, Form-Entscheidung (Triangle-Pflicht ja/nein) wird durch Sondierungs-Pass entschieden. **Branch `feature/bl-066-cleanup` bleibt offen** als Sammel-Branch für Post-BL-051-Aufräumarbeiten — BL-067 (und ggf. weitere) laufen auf demselben Branch, konsolidierter Live-Smoke + ein `--no-ff`-Merge am Schluss. Sammel-Branch-Konvention dokumentiert in Memory #13.
 
 **v0.52.3 changes (2026-05-13):** Neu **BL-066 (Post-BL-051 Dead-Code & One-Shot-Migration Sweep)** in Cluster I, aufgekommen während BL-053 Phase-III Belastbarkeits-Prüfung Stufe 3 (Cluster-Bildung der Reste). Bündelt 5 PIIIs (PIII-3, 4, 6, 12, 15) zu einem Paket-BL wegen Triangle/Smoke/Test-Baseline-Synergie. Maturity IDEA, Strategic Sequence Position TBD bis eigener Sondierungschat nach BL-053-Closure (deshalb NICHT in master.md §6 Phase-A-Tabelle eingefügt). Vorbedingung Triangle: Architektur-Entscheidung zu `ops_get_audit`-Stub (PIII-15).
 
@@ -194,7 +198,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
-| BL-066 | Post-BL-051 Dead-Code & One-Shot-Migration Sweep | CROSS | — | REF | CROSS | M | IDEA | 2026-05-13 |
 
 ---
 
@@ -849,38 +852,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Live-Smoke-Test-Strategie (separater Aspekt; Pytest != Live-System per Phase-4.3-Smoke-Lehre)
   - Pytest-Infrastructure-Refactors (z.B. Fixture-Konsolidierung) — das wäre separates Hygiene-Item
 - **Strategic Sequence Position:** TBD. Wird beim BL-053 Phase-III Konzept-Pass einsortiert.
-
----
-
-### BL-066 — Post-BL-051 Dead-Code & One-Shot-Migration Sweep
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Scope:** `CROSS` | **Last verified:** 2026-05-13
-
-- **Trigger:** 5 Befunde aus BL-053 Phase III Belastbarkeits-Prüfung 2026-05-13, gebündelt wegen Triangle/Smoke/Test-Baseline-Synergie statt 5 separater BLs.
-- **Inhalt (5 PIIIs):**
-  - **PIII-3 — MK `migrate_from_yaml` Cluster:** Methode in `Gepetto/MK/governance/tooling.py` + 7 Internal Helper + CLI-Subcommand `migrate-from-yaml` + `Gepetto/MK/governance/tests/test_yaml_migration.py` (~850 LOC) + Konstanten `_YAML_TO_SLOT` / `_VALID_CONFIRMATION_VALUES` / `_GUARDED_SLOTS` in `tooling.py`. Quelle `clients.yaml` retired 2026-04-26.
-  - **PIII-4 — MK `pre_fill_workspace_root_bl051`:** Funktion in `Gepetto/MK/governance/bootstrap.py` + CLI-Subcommand `pre-fill-workspace-root-bl051` + Tests in `Gepetto/MK/governance/tests/test_bootstrap.py`. One-shot, idempotente Re-Runs liefern empty plans. Funktion trägt `_bl051`-Suffix im Namen (Anti-Pattern).
-  - **PIII-6 — M² `S2ProfilesClient` toter Konsument:** `Gepetto/M2/clients/s2_profiles_client.py` (~80 LOC, dataclass-basierter Vertrag, httpx-Client für 3 S2-Endpoints) + Import in `Gepetto/M2/service.py` + `app.state.s2_client`-Zeile (`service.py:317`) + `MagicMock()`-Setup in `Gepetto/M2/tests/test_e2e.py:189`. `_build_profiles_from_registry` baut Profile heute direkt aus `RegistryStore`. Watch-Item: prüfen ob `app.state.s2_base_url` andere Konsumenten hat (wenn ja bleibt das, nur Client-Teil geht weg).
-  - **PIII-12 — file_service dead `policies_dir`-Parameter-Kette:** `AccessService.__init__` + `create_app` in `Gepetto/EC/file_service/access_service.py` + ENV `GEPETTO_POLICIES_DIR` + `_load_yaml(from_policies=...)`-Branch + alle Test-Fixtures. Grep: `from_policies=True` 0 Treffer im gesamten Codebase. Übrig aus PolicyEngine-Ära (BL-051 AP-11a retired). Test-Kommentar in `test_http_adapter.py` Z. 449–451 referenziert das explizit als „will be cleaned up in AP-11b/d“ — nie erledigt.
-  - **PIII-15 — file_service tote API-Surface + `ops_get_audit`-Stub:** `AccessService.get_active_sessions()` (`access_service.py:1215`) und `AccessService.cleanup_expired_sessions()` (`access_service.py:1219`) Wrapper-Methoden ohne Konsumenten. `get_confirmation_hub()` und `get_audit_logger()` in `http_deps.py` (Depends-Provider, kein Endpoint nutzt). 14 tote Top-Level-Imports in `Gepetto/EC/file_service/http_adapter.py` (`extract_client_id`, `validate_client_id_for_ip`, `decision_to_http`, `normalize_path`, `extract_and_validate_ops_client`, `get_confirmation_hub`, `get_audit_logger`, `get_access_service`, `FileOperations`, `ClientLimits`, `PathValidationError`, `ConfirmationHub`, `AuditLogger`, `BaseModel`). `ops_get_audit` 501-Stub an `/ops/audit` (`http_adapter.py:230`, via `_register_ops_routes`).
-- **Triangle-Vorbedingung:** Architektur-Entscheidung `ops_get_audit` vervollständigen vs. droppen? Davon hängt Drop-Entscheidung für tote Imports + Methoden ab (könnten Vorbereitungs-Imports für den Stub sein).
-- **Synergien (Begründung der Bündelung):** ein Triangle-Pass, ein Smoke-Durchlauf (UI Chat/Governance/RuntimeLaunch + `/ops/*`-Endpoints + `client`-CLI + Spark-Agent), eine Test-Baseline-Drift mit dokumentiertem Delta, Drop-Reihenfolge im Concept-Pass koordinierbar damit Tests nicht in Trümmer fallen.
-- **Affected Files (preliminary, gemäß 5 PIIIs):** `Gepetto/MK/governance/tooling.py`, `Gepetto/MK/governance/bootstrap.py`, MK CLI-Subcommands, `Gepetto/MK/governance/tests/test_yaml_migration.py` (drop), `Gepetto/MK/governance/tests/test_bootstrap.py`, `Gepetto/M2/clients/s2_profiles_client.py` (drop), `Gepetto/M2/clients/` (potentially drop), `Gepetto/M2/service.py`, `Gepetto/M2/tests/test_e2e.py`, `Gepetto/EC/file_service/access_service.py`, `Gepetto/EC/file_service/http_adapter.py`, `Gepetto/EC/file_service/http_deps.py`, `Gepetto/EC/file_service/tests/` (mehrere Files).
-- **AP-Struktur (preliminary, Sondierungschat finalisiert):**
-  - AP-1: MK `migrate_from_yaml` Cluster
-  - AP-2: MK `pre_fill_workspace_root_bl051`
-  - AP-3: file_service `policies_dir`-Parameter-Kette
-  - AP-4: file_service Dead-Surface (gemäß Triangle-Entscheidung zu `ops_get_audit`)
-  - AP-5: M² `S2ProfilesClient`
-- **BL-05V-Kollision:** falls BL-05V (`GovernanceTooling`-Aufteilung) vor BL-066 aktiviert wird, kann PIII-3 (`migrate_from_yaml`) dort absorbiert werden statt in BL-066. BL-066-AP-1 dann obsolet.
-- **Estimated effort:** M (5 Drop-APs + Triangle-Pass + Live-Smoke).
-- **Dependencies:** BL-051 merged (✓). BL-053 Phase III closed (Sondierungschat startet danach).
-- **Strategic Sequence Position:** TBD — wird im eigenen Sondierungschat nach BL-053-Closure festgelegt. **Bewusst NICHT in master.md §6 Phase-A-Tabelle geführt**, weil kein aktiver operativer Bezug bis Sondierung.
-- **Not in scope:**
-  - Refactoring von `mcp_adapter.py` aus File-Size-Gründen (→ BL-058 Concept-Phase entscheidet).
-  - Refactoring von `access_service.py` (>1000 LOC, kein eigener Refactor-BL gerechtfertigt; nach BL-060-Touch neu bewerten).
-  - UI-Refactor `runtime-launch-panel.js` (kein Konsument, σ-Pivot).
-  - Test-File-Splits `test_workspace_root_per_client.py` + `test_http_adapter.py` (warten auf BL-065 Sinn-Bereinigung).
 
 ---
 

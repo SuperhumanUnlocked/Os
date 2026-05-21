@@ -41,9 +41,9 @@ def clean_workspace_env(monkeypatch):
 
 @pytest.fixture
 def temp_workspace(tmp_path):
-    """Temp workspace + config dirs + audit file + governance.db.
+    """Temp workspace + config dir + audit file + governance.db.
     
-    Returns dict: workspace, config_dir, policies_dir, audit_file, governance_db.
+    Returns dict: workspace, config_dir, audit_file, governance_db.
     """
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -55,10 +55,6 @@ def temp_workspace(tmp_path):
     # Config directory
     config_dir = workspace / "config"
     config_dir.mkdir()
-    
-    # Policies directory
-    policies_dir = workspace / "policies"
-    policies_dir.mkdir()
     
     # Data directory + audit log
     (workspace / "data").mkdir()
@@ -109,34 +105,9 @@ def temp_workspace(tmp_path):
         ],
     )
     
-    # zones.yaml
-    zones_config = {
-        'zones': [
-            {
-                'name': 'default',
-                'path_prefix': '',
-                'priority': 0,
-                'policies': {
-                    'external': {
-                        'read': 'allow',
-                        'write': 'require_confirmation',
-                        'append': 'require_confirmation'
-                    },
-                    'local_remote': {
-                        'read': 'allow',
-                        'write': 'require_confirmation'
-                    }
-                }
-            }
-        ]
-    }
-    with open(policies_dir / 'zones.yaml', 'w') as f:
-        yaml.dump(zones_config, f)
-    
     return {
         'workspace': workspace,
         'config_dir': config_dir,
-        'policies_dir': policies_dir,
         'audit_file': audit_file,
         'governance_db': governance_db,
     }
@@ -147,7 +118,6 @@ def mcp_adapter(temp_workspace):
     """MCPAdapter on slot external_1 (Claude, no auto-approve)."""
     env_patch = {
         'ACCESS_CLIENT_ID': 'external_1',
-        'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir']),
         'GEPETTO_WORKSPACE_ROOT': str(temp_workspace['workspace']),
     }
     with patch.dict('os.environ', env_patch):

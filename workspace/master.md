@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.77.0
-**Date:** 2026-05-13
+**Version:** v1.79.0
+**Date:** 2026-05-21
 **Maintainer:** Mirko Kubin
 
 ---
@@ -390,7 +390,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Active WP:** *(none — between phases)*. BL-053 closed 2026-05-13. Next Strategic Sequence head: BL-05V (`GovernanceTooling`-Aufteilung), aber nur bei produktiver Notwendigkeit zu starten — sonst direkt zu BL-05X (Storage Consolidation).
+**Active WP:** **TBD** — BL-066 + BL-067 closed auf `feature/bl-066-cleanup` (Sammel-Branch, Memory #13). Branch bleibt offen für ggf. weitere Post-BL-051-Aufräumarbeiten. Konsolidierter Live-Smoke + `--no-ff`-Merge erst nach allen BLs auf dem Sammel-Branch — Smoke-Plan: UI (Chat-Panel/Governance-Panel/RuntimeLaunch-Panel), MK CLI (`client list/show/set-name/set-approval`), Spark-Agent Health.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -404,15 +404,15 @@ Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1715 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05W Closure 2026-05-11, on master). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-053 Documentation Refresh Sweep adressiert.
+**Test Baseline:** **1586 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-067 AP-2 Closure 2026-05-21, on `feature/bl-066-cleanup`). Vorher 1590 (BL-066 closure). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-053 Documentation Refresh Sweep adressiert.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-067 | 2026-05-21 | Post-BL-051 Operations-Surface Cleanup. Sondierungs-Pass bestätigte "alles tot, mechanisch" → BL-066-Modus (chat-resident, keine Triangle-Pflicht). 2 APs auf `feature/bl-066-cleanup`: AP-1 `Gepetto/M2/admin.py`-Cluster gedroppt (340 LOC CLI + 347 LOC Tests; 2 Tests zu produktiver Hub-Semantik nach `test_confirmation_hub.py` migriert, 4 redundante Tests gedroppt; Admin-CLI-Blöcke aus 2 Fact Sheets entfernt). AP-2 PIII-15 file_service-Surface gedroppt (2 Wrapper in `access_service.py`, 2 Provider in `http_deps.py`, `ops_get_audit`-501-Stub + Mount in `http_adapter.py`, 15 tote Top-Level-Imports). Tests 1590 → 1586 (−4). Strategische Klarstellung: Payload-Preview-Funktion nicht in UI implementiert — Operator-Workflow läuft indirekt via Auto-Approve-Policies, Code-Quality via Claude/Triangle, spätere Automatisierung via Epoptis. Strukturelle Erkenntnis: gedroppte PIII-15-Surface hatte null Test-Coverage — σ-Pivot-Pathologie in Reinform. `/ops/audit` war never-implemented 501 stub, not an active audit capability. Sammel-Branch enthält nun BL-066 + BL-067. Memory-Korrektur: `access_delete` funktioniert auch außerhalb `workspace/`. |
+| BL-066 | 2026-05-14 | Post-BL-051 Dead-Code & One-Shot-Migration Sweep. 4 mechanische APs auf `feature/bl-066-cleanup`: AP-1 `pre_fill_workspace_root_bl051` (PIII-4), AP-2 `migrate_from_yaml`-Cluster (PIII-3), AP-3 `policies_dir`-Resolution-Chain (PIII-12, repo-weiter Pre-Flight fand 76 Hits + Cross-Module-Dock `M2/policy/tests/test_granular_actions.py`), AP-4 `S2ProfilesClient` (PIII-6). Plus Bonus-`chore`-Commit für 4 stale `Phase 2.20`-Marker während AP-3 Final-Sweep. Tests 1715 → 1590 (−125). 5 Commits, kein Merge yet — Branch bleibt als Sammel-Branch offen für BL-067 (Sondierung). PIII-15 verlässt BL-066 (falsche BL-001-Forward-Reserve korrigiert), wandert mit Andock-Befund A1 (`M2/admin.py` 340 LOC standalone-CLI parallel zu `/ops/*`) in neuen BL-067. Memory-Lehren: repo-weite Pre-Flight-Pflicht bei öffentlichen Konstruktor-Parametern, Sammel-Branch-Konvention, Andock-Sammler-Konvention, Bonus-Commit-Disziplin (`chore` statt `refactor` bei abweichender Thematik). |
 | BL-053 | 2026-05-13 | Documentation Refresh Sweep (post-BL-051). Phase I: 11 Modul-APs (kleinste zuerst, Spark deferred auf BL-052 wegen σ-Pivot). Phase II ad acta (Aufräumen inline pro Modul, kein separater Pass). Phase III Belastbarkeits-Prüfung: 18 PIIIs durch Cluster R1–R8, 2 Andocks (PIII-1 → BL-055, PIII-11 → BL-058), 7 aufgelöst (PIII-2, 5, 8, 9, 10, 16, 7/13/14 als nicht-zwingende Refactors gedroppt), 2 Items via Andock-Block in BL-052 Stub (PIII-17, 18), 5 PIIIs gebündelt zu neuem **BL-066** (Post-BL-051 Dead-Code & One-Shot-Migration Sweep, M, REF, Sequence Position TBD bis eigener Sondierungschat). 2 obsolete UI-Doku-Files sofort gedroppt (`IST-Analysis.md`, `Layout-Approval-Contract.md`). BacklogMaster v0.50.0 → v0.52.3 (BL-053 absorbiert BL-05Z, BL-065 neu, BL-066 neu, 4 Andocks integriert). master.md v1.76.x → v1.77.0. Memory-Lehren: Pragmatismus-Heuristik, Auflösen-heißt-auflösen, Andock-vor-Cluster, `access_read_tail`-LOC-Trick. |
-| BL-05W | 2026-05-11 | Legacy Profile-Binding Retire. `governance.db.clients.active_profile_id` column dropped (Migration 005, native SQLite DROP COLUMN). Residue of the retired static client→profile binding model — runtime lifecycle lives in `registry.db.runtime_instances.runtime_status` since BL-046 Slice 2 + BL-051. Production state 7/7 NULL pre-migration. Touchpoints: Migration 005, seed 001, `Client` dataclass field, `MKStore` row mapper, `GovernanceTooling.set_active_profile` method + `clear_slot` reset SQL + 3 docstrings, CLI subcommand `client set-profile` + `cmd_client_set_profile` + dispatcher + display block + module docstring. Test drops: MK `test_tooling.py` (TestSetActiveProfile class, parametrize entry, clear_slot setup+assertion), MK `test_cli.py` (TestClientSetProfile class, show null-dash assertion, header docstring), MK `test_persistence_integration.py` (column set, seed-null test); S1 `test_ops_authz.py` + `test_workspace_root_per_client.py` (negative-leakage assertions); Router `test_api_clients.py` + `test_dto_factory.py` (Client kwarg). Tests 1732→1715 (−17). DB-Backup pre-migration; NULL-count guard `0` pre-migration. Single commit on master, tag `v1.57.0`. |
-| BL-05Y | 2026-05-11 | UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook. AP-2a M²→S1 Relocation (BL-057 absorbed), AP-2b 18 wrapper DTOs (S1 ops_clients/pending/sessions), AP-3a/b/c S2 DTO Relocation (Heavy 5 Klassen, Ollama 4 Klassen + 3 neue Daemon-DTOs mit Adapter-Pattern für `/status`, `api/models.py` Drain + dead-code cleanup in `api/__init__.py`), AP-4 DTO Discipline Hook (`Gepetto/tests/test_dto_discipline.py`, AST-based, 27 Class-A-Endpoints + 1 count guard, parametrisiert). Tests 1617→1732 (+115). Live-Smoke gesamt grün. Tag `v1.56.0`. |
 
 ### Blockers
 

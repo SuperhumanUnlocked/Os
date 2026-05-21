@@ -261,7 +261,7 @@ class TestMCPWriteAutoApprove:
 
 
 class TestMCPPolling:
-    """B1: Approval polling tests (Phase 2.20b) — T1 through T10."""
+    """Approval polling tests — T1 through T10."""
 
     @patch('time.sleep')
     def test_session_poll_approved(self, mock_sleep, mcp_adapter):
@@ -613,7 +613,6 @@ class TestMCPResponseDiagnostics:
         """
         env_patch = {
             'ACCESS_CLIENT_ID': 'internal_2',
-            'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir']),
             'GEPETTO_WORKSPACE_ROOT': str(temp_workspace['workspace']),
         }
         with patch.dict('os.environ', env_patch):

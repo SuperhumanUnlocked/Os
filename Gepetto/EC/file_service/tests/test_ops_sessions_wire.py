@@ -81,8 +81,6 @@ def app_with_session_request(tmp_path):
 
     config_dir = tmp_path / "config"
     config_dir.mkdir()
-    policies_dir = tmp_path / "policies"
-    policies_dir.mkdir()
     data_dir = tmp_path / "data"
     data_dir.mkdir()
 
@@ -119,25 +117,6 @@ logging:
 """
     (config_dir / "service.yaml").write_text(config_content)
 
-    # Minimal zones.yaml (DI requirement; PolicyEngine retired but the
-    # file/dir structure is still expected by the adapter).
-    (policies_dir / "zones.yaml").write_text("""
-zones:
-  - name: "public"
-    path_prefix: ""
-    priority: 0
-    policies:
-      local_remote:
-        read: allow
-        write: require_confirmation
-      external:
-        read: allow
-        write: require_confirmation
-      admin:
-        read: allow
-        write: allow
-""")
-
     governance_db = make_test_governance_db(
         tmp_path,
         default_workspace_root=workspace,
@@ -166,7 +145,6 @@ zones:
 
     app = create_app(
         config_dir,
-        policies_dir=policies_dir,
         mk_db_path=governance_db,
     )
     client = TestClient(app)

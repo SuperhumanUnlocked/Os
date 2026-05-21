@@ -14,9 +14,7 @@
 # Summary: >
 #   Operator CLI for MK/governance.db. Subcommands: client list/show
 #   (read, via MKStore) and client set-name/set-approval/set-limits/
-#   set-authz/clear (write, via GovernanceTooling). Top-level
-#   migrate-from-yaml is a one-shot YAML/access.db import (scheduled
-#   for Phase III retirement).
+#   set-authz/clear (write, via GovernanceTooling).
 # DocID: "bca6510a0a0000000000000000000000"
 # Visibility: "Visible"
 # Calls:
@@ -38,9 +36,7 @@ Subcommands:
   client set-authz    <slot> <flag> <on|off>  [--actor NAME]
   client clear        <slot>  [--actor NAME]
 
-  migrate-from-yaml   [--yaml PATH] [--access-db PATH] [--dry-run]  [--actor NAME]
   inspect-schema      [--table NAME]
-  pre-fill-workspace-root-bl051  [--service-yaml PATH] [--apply] [--actor NAME]
 
 Global: ``--db-path PATH`` (default: ``<module>/data/governance.db``).
 
@@ -79,11 +75,6 @@ Design decisions mirrored from ``persistence/cli.py`` (unless noted):
 Error output format: ``error: <message>`` on stderr, no prefix DB name
 (single-DB tool). Operational exceptions from store/tooling propagate
 into the ``main`` try block and surface as the one-line error.
-
-Retirement scope: ``migrate-from-yaml`` and ``pre-fill-workspace-root-bl051``
-are one-shot operator helpers whose source state has already been
-consumed in production. Both are scheduled for removal via BL-053
-Phase III.
 """
 from __future__ import annotations
 
@@ -92,7 +83,6 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from Gepetto.MK.governance.bootstrap import pre_fill_workspace_root_bl051
 from Gepetto.MK.governance.models import Client
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
@@ -101,26 +91,6 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 # The live DB sits at <repo>/Gepetto/MK/governance/data/governance.db.
 _MODULE_DIR = Path(__file__).resolve().parent
 _DEFAULT_DB_PATH = _MODULE_DIR / "data" / "governance.db"
-
-# migrate-from-yaml operator defaults (A-6 / Q8). Both paths resolve
-# relative to the repository root so the CLI behaves identically
-# regardless of the operator's CWD. Either can be overridden with
-# --yaml / --access-db.
-_REPO_ROOT = _MODULE_DIR.parent.parent.parent  # .../governance -> .../MK -> Gepetto -> repo
-_DEFAULT_YAML_PATH = (
-    _REPO_ROOT / "Gepetto" / "MK" / "policies" / "clients.yaml"
-)
-_DEFAULT_ACCESS_DB_PATH = (
-    _REPO_ROOT / "Gepetto" / "EC" / "file_service" / "data" / "access.db"
-)
-
-# pre-fill-workspace-root-bl051 default (BL-051 AP-1). Reads the legacy
-# global workspace.root from S1's service.yaml. Operator can override
-# with --service-yaml.
-_DEFAULT_SERVICE_YAML_PATH = (
-    _REPO_ROOT / "Gepetto" / "EC" / "file_service"
-    / "config" / "service.yaml"
-)
 
 
 # ==========================================================================
@@ -327,75 +297,6 @@ def cmd_client_clear(
     return 0
 
 
-def cmd_migrate_from_yaml(
-    args: argparse.Namespace, tooling: GovernanceTooling
-) -> int:
-    """Migrate clients.yaml + access.db.client_settings into governance.db (A-6).
-
-    Defaults are resolved to repo-relative paths so the CLI behaves
-    identically regardless of the operator's CWD. Pass ``--yaml`` /
-    ``--access-db`` to override.
-
-    Error handling is delegated to the tooling layer: missing files,
-    missing ``client_settings`` table, occupied-slot guard, YAML schema
-    violations, etc. all surface as exceptions caught in ``main``'s
-    try block and formatted as ``error: <message>`` on stderr.
-    """
-    yaml_path = (
-        Path(args.yaml) if args.yaml else _DEFAULT_YAML_PATH
-    )
-    access_db = (
-        Path(args.access_db) if args.access_db else _DEFAULT_ACCESS_DB_PATH
-    )
-    result = tooling.migrate_from_yaml(
-        yaml_path,
-        access_db=access_db,
-        dry_run=args.dry_run,
-        actor=args.actor,
-    )
-    _print_migration_result(result)
-    return 0
-
-
-def _print_migration_result(result: dict) -> None:
-    """Render the migrate_from_yaml return-value dict as human-readable text.
-
-    Dry-run and real-run share one layout (Q13): a status header, the
-    resolved input paths, and a per-slot block listing every column
-    the migration would set (dry-run) or has set (real run). The per-
-    slot block mirrors ``client show``'s colon-aligned style.
-
-    An empty plan / applied section is rendered with an explicit
-    ``(no slots to update)`` marker rather than silent blanks, so the
-    operator never wonders whether the tool swallowed output.
-    """
-    if result["dry_run"]:
-        print("DRY RUN — no changes written to governance.db")
-        verb = "would update"
-    else:
-        print("Migration applied")
-        verb = "updated"
-
-    print(f"  yaml_path:   {result['yaml_path']}")
-    print(f"  access_db:   {result.get('access_db') or '-'}")
-    print()
-
-    changes = (
-        result.get("plan") if result["dry_run"] else result.get("applied")
-    )
-    changes = changes or {}
-    if not changes:
-        print("(no slots to update)")
-        return
-
-    for slot in sorted(changes.keys()):
-        entry = changes[slot]
-        print(f"{slot} — {verb} {len(entry)} column(s):")
-        for col in sorted(entry.keys()):
-            print(f"  {col:<22} {entry[col]}")
-        print()
-
-
 def cmd_inspect_schema(
     args: argparse.Namespace, db_path: Path
 ) -> int:
@@ -443,34 +344,6 @@ def cmd_inspect_schema(
             f"{name} | {ctype or '-'} | {notnull} "
             f"| {dflt if dflt is not None else '-'} | {pk}"
         )
-    return 0
-
-
-def cmd_pre_fill_workspace_root_bl051(
-    args: argparse.Namespace, tooling: GovernanceTooling
-) -> int:
-    """Pre-fill ``clients.workspace_root`` from ``service.yaml`` (BL-051 AP-1).
-
-    Default is dry-run: the operator surface requires two affirmations
-    to mutate (the helper's own ``dry_run=True`` default plus the
-    absence of ``--apply``). Without ``--apply`` the helper only
-    prints the plan; with ``--apply`` it writes via
-    ``GovernanceTooling.set_workspace_root``.
-
-    Error handling delegates to the helper: missing file, malformed
-    ``workspace.root``, empty actor all surface as exceptions caught
-    in ``main``'s try block.
-    """
-    yaml_path = (
-        Path(args.service_yaml) if args.service_yaml
-        else _DEFAULT_SERVICE_YAML_PATH
-    )
-    pre_fill_workspace_root_bl051(
-        yaml_path,
-        tooling,
-        actor=args.actor,
-        dry_run=not args.apply,
-    )
     return 0
 
 
@@ -651,51 +524,6 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_actor_arg(p_clear)
 
     # ----------------------------------------------------------------------
-    # Top-level: migrate-from-yaml (A-6) — no sub-subcommands
-    # ----------------------------------------------------------------------
-    p_migrate = group_subs.add_parser(
-        "migrate-from-yaml",
-        help=(
-            "Import clients.yaml + access.db.client_settings into "
-            "governance.db (one-time, Slice 1)."
-        ),
-        description=(
-            "Import the 4 legacy clients declared in clients.yaml into "
-            "the 7-slot governance.db, letting access.db.client_settings "
-            "win over YAML for read/write auto-approve. All four UPDATEs "
-            "happen inside one BEGIN IMMEDIATE/COMMIT block. Use "
-            "--dry-run to preview the plan without writing."
-        ),
-    )
-    p_migrate.add_argument(
-        "--yaml",
-        default=None,
-        metavar="PATH",
-        help=(
-            f"Path to clients.yaml (default: {_DEFAULT_YAML_PATH})."
-        ),
-    )
-    p_migrate.add_argument(
-        "--access-db",
-        default=None,
-        metavar="PATH",
-        help=(
-            f"Path to S1 access.db (default: {_DEFAULT_ACCESS_DB_PATH}). "
-            f"If missing or lacking the client_settings table, migration "
-            f"aborts — no silent fallback."
-        ),
-    )
-    p_migrate.add_argument(
-        "--dry-run",
-        action="store_true",
-        help=(
-            "Compute the migration plan (including the occupied-slot "
-            "guard check) and print it; write nothing to governance.db."
-        ),
-    )
-    _add_actor_arg(p_migrate)
-
-    # ----------------------------------------------------------------------
     # Top-level: inspect-schema (BL-051 AP-1) — no sub-subcommands
     # ----------------------------------------------------------------------
     p_inspect = group_subs.add_parser(
@@ -715,42 +543,6 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="Table to inspect (default: clients).",
     )
-
-    # ----------------------------------------------------------------------
-    # Top-level: pre-fill-workspace-root-bl051 (BL-051 AP-1)
-    # ----------------------------------------------------------------------
-    p_prefill = group_subs.add_parser(
-        "pre-fill-workspace-root-bl051",
-        help=(
-            "BL-051 AP-1: pre-fill workspace_root for occupied slots "
-            "from the legacy global service.yaml.workspace.root."
-        ),
-        description=(
-            "Read workspace.root from service.yaml and write it to "
-            "every slot that has display_name set and workspace_root "
-            "still NULL. Reserved slots (no display_name) are "
-            "deliberately not touched. Default is dry-run; pass --apply "
-            "to actually write to governance.db."
-        ),
-    )
-    p_prefill.add_argument(
-        "--service-yaml",
-        default=None,
-        metavar="PATH",
-        help=(
-            f"Path to service.yaml (default: "
-            f"{_DEFAULT_SERVICE_YAML_PATH})."
-        ),
-    )
-    p_prefill.add_argument(
-        "--apply",
-        action="store_true",
-        help=(
-            "Actually write to governance.db. Without this flag the "
-            "command runs in dry-run mode and prints the plan only."
-        ),
-    )
-    _add_actor_arg(p_prefill)
 
     return parser
 
@@ -791,20 +583,12 @@ def main(
 
     try:
         # Top-level groups without sub-subcommands dispatch on args.group.
-        if args.group == "migrate-from-yaml":
-            t = tooling if tooling is not None else GovernanceTooling(db_path)
-            return cmd_migrate_from_yaml(args, t)
-
         if args.group == "inspect-schema":
             # inspect-schema does not need store or tooling — it opens
             # its own short-lived sqlite connection. Pass the resolved
             # db_path so the test/DI surface stays consistent with
             # other commands.
             return cmd_inspect_schema(args, db_path)
-
-        if args.group == "pre-fill-workspace-root-bl051":
-            t = tooling if tooling is not None else GovernanceTooling(db_path)
-            return cmd_pre_fill_workspace_root_bl051(args, t)
 
         # args.group == "client" (only other registered group).
         if args.command in _READ_COMMANDS:

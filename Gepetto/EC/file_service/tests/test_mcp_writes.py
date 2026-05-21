@@ -49,15 +49,13 @@ class TestMCPWrites:
     def test_access_write_admin_client_also_pending(self, mock_sleep, temp_workspace):
         """Even admin via MCP gets pending (no direct execution)."""
         audit_file = temp_workspace['workspace'] / "data" / "local_access_log.jsonl"
-        env_patch = {'GEPETTO_POLICIES_DIR': str(temp_workspace['policies_dir'])}
-        with patch.dict('os.environ', env_patch):
-            with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
-                mock_path.return_value.parent.parent = temp_workspace['workspace']
-                local_adapter = MCPAdapter(
-                    'internal_2',
-                    audit_log_path=audit_file,
-                    mk_db_path=temp_workspace['governance_db'],
-                )
+        with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
+            mock_path.return_value.parent.parent = temp_workspace['workspace']
+            local_adapter = MCPAdapter(
+                'internal_2',
+                audit_log_path=audit_file,
+                mk_db_path=temp_workspace['governance_db'],
+            )
 
         result = local_adapter.handle_write("test_admin.txt", "Admin Content")
 

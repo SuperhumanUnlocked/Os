@@ -35,20 +35,6 @@ POST /execute {message, runtime, model_id, ...}
 
 **M² is a thin structural router** — 3 lookups + 1 forward. MUST NOT parse tasks, inspect tool history, preflight, manage worker loop state, or import `EC.workerbee` (AD-3.8).
 
-### Admin CLI
-
-```powershell
-$env:PYTHONPATH = "D:\Lab"
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin list
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin show <request_id>
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin approve <request_id>
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin reject <request_id> --reason "..."
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin cleanup
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.M2.admin sessions
-```
-
-CLI operates on S1 pending-write queue via `ConfirmationHub` (M² library usage by S1).
-
 ---
 
 ## Architecture

@@ -59,30 +59,3 @@ def get_config(request: Request):
             workspace = config["workspace"]["root"]
     """
     return request.app.state.config
-
-
-def get_confirmation_hub(request: Request):
-    """
-    Get ConfirmationHub from app.state.
-    
-    Usage in endpoints:
-        async def my_endpoint(
-            hub = Depends(get_confirmation_hub)
-        ):
-            hub.reload()
-            pending = hub.get_pending_requests()
-    """
-    return request.app.state.access_service.confirmation_hub
-
-
-def get_audit_logger(request: Request):
-    """
-    Get AuditLogger from app.state.
-    
-    Usage in endpoints:
-        async def my_endpoint(
-            audit = Depends(get_audit_logger)
-        ):
-            audit.log_with_context(...)
-    """
-    return request.app.state.access_service.audit_logger

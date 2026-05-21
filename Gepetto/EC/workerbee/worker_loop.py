@@ -246,7 +246,7 @@ def _poll_for_write_approval(
     """
     Poll S1 for write approval after HTTP 202.
 
-    Mirrors MCP adapter's _poll_for_write_approval() pattern (Phase 2.20b).
+    Mirrors MCP adapter's _poll_for_write_approval() pattern.
     Polls GET /ops/pending/{request_id} every WRITE_POLL_INTERVAL seconds.
 
     Outcomes:

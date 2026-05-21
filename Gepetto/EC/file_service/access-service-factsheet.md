@@ -77,23 +77,6 @@
 |----------|--------|------|---------|
 | `/health` | GET | None | Health check |
 
-### Admin CLI
-
-Ops actions on governance.db (slot management, approval flags, workspace_root) live in the MK admin CLI — see MK Governance Fact Sheet. Pending-write approval and session lifecycle live in the M² admin CLI:
-
-```powershell
-cd D:\Lab\Gepetto
-$env:PYTHONPATH = "D:\Lab"
-.\venv\Scripts\python.exe -m Gepetto.M2.admin list                         # List pending write requests
-.\venv\Scripts\python.exe -m Gepetto.M2.admin show <request_id>            # Show request details
-.\venv\Scripts\python.exe -m Gepetto.M2.admin approve <request_id>         # Execute write/append/edit/delete
-.\venv\Scripts\python.exe -m Gepetto.M2.admin reject <request_id>          # Reject request
-.\venv\Scripts\python.exe -m Gepetto.M2.admin sessions                     # List active sessions
-.\venv\Scripts\python.exe -m Gepetto.M2.admin sessions-requests            # List pending session requests
-.\venv\Scripts\python.exe -m Gepetto.M2.admin approve-session <client_id>  # Approve session request
-.\venv\Scripts\python.exe -m Gepetto.M2.admin cleanup                      # Cleanup expired requests
-```
-
 ---
 
 ## State
