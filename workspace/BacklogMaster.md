@@ -5,50 +5,6 @@
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
-**v0.55.0 changes (2026-05-21):** **BL-053 closed** — ersatzlos entfernt gemäss §0 Document Rules ("Done items are removed, not archived"). Implementation auf master via 19 Commits (sequence head `71b73770` `docs(bl-053): close documentation refresh sweep, spawn BL-066 from Phase III`, 2026-05-13). Alle Module gerefresht: registry, config, persistence, MK governance (prod + tests/policies), S5 WorkerBee, S2 router, M² governance, UI, file_service (prod+DTOs+factsheet + tests), epoptis assessment. Spark-Modul auf BL-052 deferred (Commit `7e13358`, σ-Pivot). Phase III spawned BL-066 (closed 2026-05-14) + BL-067 (closed 2026-05-21). Strategic Sequence Phase A re-numbered: A1=BL-05V (war A2), A2=BL-05X (war A3), A3=BL-063 (war A4); sequence shrinks from 4 to 3 entries. **Current sequence head: BL-05V.** Cluster H bleibt strukturell stehen mit leerer Tabelle.
-
-**v0.54.0 changes (2026-05-21):** **BL-067 closed 2026-05-21** — Sondierungs-Pass bestätigte "alles tot, mechanisch" → BL-066-Modus (chat-resident, keine Triangle-Pflicht). 2 APs auf `feature/bl-066-cleanup`: AP-1 `Gepetto/M2/admin.py`-Cluster gedroppt (340 LOC CLI + 347 LOC Tests; 2 Tests zu produktiver Hub-Semantik nach `test_confirmation_hub.py` migriert, 4 redundante Tests gedroppt; Admin-CLI-Blöcke aus 2 Fact Sheets entfernt). AP-2 PIII-15 file_service-Surface gedroppt (2 Wrapper in `access_service.py`, 2 Provider in `http_deps.py`, `ops_get_audit`-501-Stub + Mount in `http_adapter.py`, 15 tote Top-Level-Imports). Tests 1590 → 1586 (−4, alle aus AP-1 Test-Migration-Bilanz). Strategische Klarstellung: Payload-Preview-Funktion nicht in UI implementiert — Operator-Workflow läuft indirekt über Auto-Approve-Policies, Code-Quality via Claude/Triangle, spätere Automatisierung via Epoptis (Konzept noch nicht detailliert — kein Pre-Empt). Strukturelle Erkenntnis aus AP-2: gedroppte Surface hatte null Test-Coverage — σ-Pivot-Pathologie in Reinform, Heuristik für künftige Backlog-Disziplin: ungetestete tote Surface ist Risiko-arm zum Droppen. BL-067 removes obsolete operator/admin surfaces only. No productive ops workflow removed; `/ops/audit` was a never-implemented 501 stub, not an active audit capability. Sammel-Branch `feature/bl-066-cleanup` contains BL-066 + BL-067. Memory-Korrektur: `access_delete` funktioniert auch außerhalb `workspace/` (Memory-Eintrag korrigiert).
-
-**v0.53.0 changes (2026-05-14):** **BL-066 closed 2026-05-14** — 4 mechanische APs erfolgreich (PIII-4 `pre_fill_workspace_root_bl051`, PIII-3 `migrate_from_yaml`-Cluster, PIII-12 `policies_dir`-Resolution-Chain, PIII-6 `S2ProfilesClient`), Tests 1715 → 1590 (−125), 5 Commits auf `feature/bl-066-cleanup`. Bonus-Cleanup während AP-3: 4 stale `Phase 2.20`-Marker gedropped (separater `chore`-Commit). BL-066 Detail-Card entfernt gemäss §0. **PIII-15 verlässt BL-066** (falsche Forward-Reserve auf BL-001 Epoptis korrigiert — Epoptis ist XL-Vision für System-Telemetry/Audit, nicht für operatives Confirmation-Access-Audit; semantisches Wort-Matching war Fehl-Andock). **Neu BL-067 (Post-BL-051 Operations-Surface Cleanup — Sondierung)** in Cluster I, bündelt PIII-15 (file_service tote API-Surface + `/ops/audit`-Stub) + neuen Andock-Befund A1 (`Gepetto/M2/admin.py` 340 LOC standalone-CLI + `test_admin_cli.py` 347 LOC, Operations-Pfad parallel zu `/ops/*`-HTTP-Endpoints seit BL-051). Beide thematisch **Reste der Pre-BL-051-Operations-Surface** ohne klaren Owner. Maturity `SONDIERUNG`, Form-Entscheidung (Triangle-Pflicht ja/nein) wird durch Sondierungs-Pass entschieden. **Branch `feature/bl-066-cleanup` bleibt offen** als Sammel-Branch für Post-BL-051-Aufräumarbeiten — BL-067 (und ggf. weitere) laufen auf demselben Branch, konsolidierter Live-Smoke + ein `--no-ff`-Merge am Schluss. Sammel-Branch-Konvention dokumentiert in Memory #13.
-
-**v0.52.3 changes (2026-05-13):** Neu **BL-066 (Post-BL-051 Dead-Code & One-Shot-Migration Sweep)** in Cluster I, aufgekommen während BL-053 Phase-III Belastbarkeits-Prüfung Stufe 3 (Cluster-Bildung der Reste). Bündelt 5 PIIIs (PIII-3, 4, 6, 12, 15) zu einem Paket-BL wegen Triangle/Smoke/Test-Baseline-Synergie. Maturity IDEA, Strategic Sequence Position TBD bis eigener Sondierungschat nach BL-053-Closure (deshalb NICHT in master.md §6 Phase-A-Tabelle eingefügt). Vorbedingung Triangle: Architektur-Entscheidung zu `ops_get_audit`-Stub (PIII-15).
-
-**v0.52.2 changes (2026-05-13):** **BL-052** erweitert um Input-Block aus BL-053 Phase III (PIII-17 Epoptis-AC-Beschreibungs-Schichten + Mini-Item `ACCESS_CLIENT_ID`, PIII-18 Spark-Repo-Inventar mit `tools/`/`docs/`-Sediment-Verdacht, FACT_SHEET-Doppel, >1000-LOC-Files). Stichwort-Dichte, kein Prosa-Audit-Trail.
-
-**v0.52.1 changes (2026-05-13):** Andock-Notizen aus BL-053 Phase-III Belastbarkeits-Prüfung integriert. **BL-055** erweitert um Input aus PIII-1 (`RegistryTooling` Konsumenten-Lücke; Option-γ koppelt Reconstructability mit Privatisierung der `RegistryStore`-Write-Methoden). **BL-058** erweitert um Input aus PIII-11 (`mcp_adapter.py` 1836 LOC über Refactor-Schwelle; Concept-Phase soll File-Split-Frage mit-entscheiden) plus LOC-Drift-Fix im "Affected Files"-Block (1599 → 1836).
-
-**v0.52.0 changes (2026-05-13):** New item **BL-065 (Test-Suite Plausibility & Sinnhaftigkeits-Audit)** added to Cluster F. Aufgekommen 2026-05-13 während BL-053 Phase-III Watch-Item-Review: Watch-Item "`test_s2_registry.py` Cutover-Pin-Konsolidierung" aus AP-I-6 wurde verworfen zugunsten eines breiteren Audits der gesamten Test-Suite (1715 Tests). Trigger: viele Tests stammen aus Sprint-Phasen vor dem Assessment-Center-Konzept und enthalten Cutover-Pins, Sprint-Spezifika, Smoke-Reste oder Redundanzen, die produktiv keinen Wert mehr liefern. Scope: jeden Test mit der Frage "lebt das noch sinnvoll, oder ist es Sprint-Pin/Cutover-Pin/dead-trigger/Redundanz?". Type RESEARCH (produziert Befunde, ggf. spawnt Folge-BLs für identifizierte Test-Cluster). Triangle-pflichtig wegen Test-Suite als einzige automatisierte Verifikations-Linie. Strategic-Sequence-Position offen, wird beim BL-053 Phase-III Konzept-Pass einsortiert.
-
-**v0.51.0 changes (2026-05-11):** **BL-053 form changed** — von "Detail Card + Concept-on-demand" auf **Handoff-resident** (lebt im Chat, nicht als persistentes Concept-File). Scope-Erweiterung von ursprünglich "Documentation Refresh Sweep, M" auf **drei-phasiges Programm**: Phase I Fact-Sheet-Refresh + Inventar-Aufbau (D1 Code-Leichen, D2 BL/Phase-Kommentare, D3 Files >1000 Zeilen, D4 Drift) über 12 APs (AP-I-1 bis AP-I-12, kleinste Module zuerst, Spark gleichwertig zu Gepetto); Phase II mechanisches Aufräumen pro Modul mit Eskalations-Triggern; Phase III strukturelle Refactors als eigene BLs pro D3-File (Triangle-pflichtig). Lebens-Definition (Vier-Pfad-Check) und Eskalations-Trigger T1–T7 im Handoff. Triangle-Review für BL-053 selbst skipped (Operator-Entscheidung 2026-05-11; methodisches Aufräum-Programm, nicht architekturkritisch). Doku-Freeze hebt sich bei Phase-I-Closure (nicht erst Phase III). Maturity bleibt READY. Status: not started.
-
-**v0.50.0 changes (2026-05-11):** **BL-05Z (fc_parser Backfill + Consumer Path) absorbed into BL-050 (Profile Generator).** Operator-Entscheidung 2026-05-11 nach Code-Survey: `fc_parser` ist heute eine vorbereitete DB-Spalte ohne Konsumenten. Produktive Quellen für FC-Parser-Werte sind heute (a) `Spark/profiles/*_start.sh` mit hardcoded `--tool-call-parser <wert>` (Spark-Modelle) und (b) `Gepetto/EC/workerbee/profiles/execution_profiles.yaml` `parser:`-Feld (S5-Worker-Preflight auf Windows). Spark-Agent liest `execution_profiles.yaml` NICHT — der Datenfluss zum Container-Start hat keinen Berührungspunkt mit dem YAML. Entscheidung über Backfill vs. Spalten-Drop kann nicht eigenständig gefällt werden, weil sie an die DB→Skript+Spec-Pipeline gebunden ist, die BL-050 baut. **Mechanik:** BL-05Z Detail-Card gelöscht, Cluster-I-Zeile entfernt, Strategic Sequence Phase A re-numbered (A1=BL-053, A2=BL-05V, A3=BL-05X, A4=BL-063; Phase A shrinks from 5 to 4 entries). **Current sequence head: BL-053.** BL-050 Detail-Card erweitert um `fc_parser`-Eintrag in §Why IDEA (Konsument-Pfad-Frage absorbiert: Backfill aus YAML + Shell-Skripten vs. Spalten-Drop vs. anderes Datenmodell — Concept-Pass entscheidet).
-
-**v0.49.0 changes (2026-05-11):** **BL-05W closed 2026-05-11** — ersatzlos entfernt gemäss §0 Document Rules. Operator decision: dropped concept (Option α). Implementation: Migration 005 (native SQLite `ALTER TABLE clients DROP COLUMN active_profile_id`), seed 001 column synchronised, MK production code drops (`Client` dataclass field, `MKStore` row mapper, `GovernanceTooling.set_active_profile` method + `clear_slot` reset SQL + 3 docstrings, CLI subcommand `client set-profile` + `cmd_client_set_profile` + dispatcher + display block + module docstring), test drops across 7 files (MK `test_tooling.py` `TestSetActiveProfile` class + parametrize entry + clear_slot setup/assertion; MK `test_cli.py` `TestClientSetProfile` class + show null-dash assertion + header docstring; MK `test_persistence_integration.py` column set + seed-null test; S1 `test_ops_authz.py` + `test_workspace_root_per_client.py` negative-leakage assertions; Router `test_api_clients.py` + `test_dto_factory.py` `Client` kwarg). Tests 1732→1715 (−17). Pre-migration: DB-Backup created + NULL-count guard returned 0. Live-Smoke verified: `client show internal_0` no longer displays `active_profile_id` line; `client set-profile` rejected with argparse `invalid choice` (rc=2); `client clear external_2` rc=0. Single commit on master, tag `v1.57.0`. **Strategic Sequence Phase A re-numbered:** sequence head moves from BL-05W to BL-05Z (fc_parser Backfill, S/M); Phase A shrinks from 6 to 5 entries.
-
-**v0.48.0 changes (2026-05-11):** **BL-05Y closed 2026-05-11** — ersatzlos entfernt gemäss §0 Document Rules. Implementation across 5 APs: AP-2a M²→S1 file relocation (BL-057 absorbed), AP-2b 18 wrapper DTOs (S1 ops_clients/pending/sessions), AP-3a/b/c S2 DTO Relocation (Heavy 5 classes, Ollama 4 classes + 3 new daemon DTOs with adapter-pattern for `/status`, `api/models.py` drain + dead-code cleanup), AP-4 DTO Discipline Hook (`Gepetto/tests/test_dto_discipline.py`, AST-based, 27 Class-A endpoints + 1 count guard, parametrised). Tests 1617→1732 (+115). Live-Smoke verified across all touched surfaces (Ollama lifecycle+chat, vLLM worker lifecycle, file read/summarize). Merged to master with `--no-ff`, tag `v1.56.0`. BL-053 enriched with three Concept §A.2 drift catch-ups discovered during execution. **Strategic Sequence Phase A re-numbered:** sequence head moves from BL-05Y to BL-05W (Legacy Profile-Binding Retire, S); Phase A shrinks from 7 to 6 entries.
-
-**v0.47.0 changes (2026-05-10):** **BL-05Y Concept v2.0 produced** — Verdichtung von v1.0 plus IST-Verification (Phase 2). Triangle-Pass-3-Korrekturen (ChatGPT 2026-05-10) integriert: Header-V1.4-Konformität wiederhergestellt, Test-Move-Reste entfernt, `HeavyResolvePreviewResponse` komplett aus dem Scope entfernt, `/api/chat` von Class A nach Class C verschoben. Zwei Backlog-Verpflichtungen aus BL-05Y v2.0 §A.7 jetzt eingearbeitet: **(1) BL-064 erweitert** um Absorption von `/api/heavy/resolve-preview` Multi-Shape Discipline (Discriminated-Union-Schema); Operator-Decision OQ-B γ verschiebt Multi-Shape-Endpoint aus BL-05Y. **(2) BL-053 ergänzt** um Catch-Up-Eintrag: Q6 Coding-Invariants-Promotion der DTO-Discipline-Hook-Regel als sub-rule in `Coding_Invariants.md`. BL-05Y selbst bleibt READY/M+/A1, kein Status-Change. BL-057 war bereits in v0.46.0 entfernt.
-
-**v0.46.0 changes (2026-05-08):** **BL-05Y Concept v1.0 persisted** as `workspace/BL-05Y_Concept.md` after Triangle Pass 1 + Pass 2 (ChatGPT + Gemini + DeepSeek) and Coding Invariants Check (7 PASS, 3 PARTIAL accepted by Operator: #2 Semantic Ownership, #3 Observable Encapsulation `NEEDS-EPOPTIS-CONTRACT`, #4 No Cross-Domain Shortcuts). **BL-05Y scope expanded** from "DTO Discipline Hook (S, OPS)" to **"UI DTO Contract Normalization + Ops Endpoint Realignment + Discipline Hook (M+, REF/OPS)"** — absorbs BL-057 per Operator decision Option B 2026-05-08. **BL-057 (S1 Ops Endpoint Ownership Realignment) removed** from active backlog (absorbed into BL-05Y AP-2a). Detail Card replaced; Cluster I row updated; Strategic Sequence Phase A re-numbered (A3 was BL-057, removed; sequence shrinks from 8 to 7 entries). Concept covers 5 APs after Lifecycle Step 5: AP-1 mechanical inventory verification, AP-2a physical relocation M²→S1, AP-2b S1 ops + relocated M² wrapper DTOs (14 explicit), AP-3 S2 DTO relocation, AP-4 Pytest discipline hook with allowlist, AP-5 closure.
-
-**v0.45.0 changes (2026-05-08):** **BL-061 (M² UI-DTO Layer) closed 2026-05-08** — ersatzlos entfernt gemäss §0 Document Rules ("Done items are removed, not archived"). Implementation: Pydantic-Modul `Gepetto/M2/dtos/ui/profiles.py` mit `UnifiedProfileDTO` (12 Felder für `/api/profiles`) und `WorkerModelDTO` (6 Felder für `/api/worker/models`); 3 Endpoints umgestellt; Pytest 1604 → 1617 (+13 Tests, alle grün); Live-Smoke 2026-05-08 verifiziert: beide Endpoints liefern korrektes Schema, OpenAPI-Schema unter `/m2/docs` typisiert. Phase A re-nummeriert: BL-05Y wird neuer A1-Sequence-Head. BL-064 Dependencies-Vermerk auf BL-061 closed aktualisiert.
-
-**v0.44.0 changes (2026-05-08):** BL-061 Pre-Build IST-Lese 2026-05-08 ergab Scope-Schnitt. Original-Scope (3 DTOs: Profiles + WorkerModels + Execute) reduziert auf 2 DTOs (Profiles + WorkerModels) — `ExecuteResponseDTO` ausgegliedert in **neue BL-064 (M² /execute Response Contract)**, weil `/execute`-Output Multi-Shape ist (3 Erfolgs-Varianten via `forward_to_s5`/`normalize_s2_response`, 4 Error-Codes mit Schema-Drift) und Cross-Service-Verträge zu S2/S5 berührt, die nicht mit-entschieden wurden. BL-064 ist `ARCH`-Type, Triangle-pflichtig, IDEA-Maturity. Strategic-Sequence-Einordnung deferred bis BL-061-Closure (Operator-Entscheidung 2026-05-08).
-
-**v0.43.0 changes (2026-05-08):** Backlog-Hygiene-Pass post-BL-051-closure. **BL-048 (WITHDRAWN 2026-04-30)**, **BL-049 (MERGED INTO BL-051 AP-5)** und **BL-059 (RESOLVED — verifiziert 2026-05-08)** ersatzlos entfernt gemäss §0 Document Rules ("Done items are removed, not archived"). BL-059-Verifikation: Code-Lese in `access_service.py:131` zeigt `WORKSPACE_ROOT_CHANGE_REJECT_REASON = "rejected_workspace_change"` als spezifische Konstante (gesetzt während BL-051 AP-6 `df35c4f` per Concept v0.8.4 §2.5 / Gemini-Pass-1 #4); Test-Pin in `test_workspace_root_per_client.py:506` aktiv. Original-Befund F10 ("Reason ist generisch `Request rejected`, nicht von Operator-Reject unterscheidbar") ist damit aufgelöst — Operator-Reject liefert `"manually_rejected"`, Auto-Reject-on-Root-Change liefert `"rejected_workspace_change"`, Diskriminierbarkeit gegeben. Cluster-A-Restspur ("empty after BL-047 closure 2026-04-30") und Cluster-C-Notiz zu BL-048/049 ebenfalls entfernt. **BL-058-Drift behoben:** war seit v0.40.0 mit Detail-Card aber nicht in der Cluster-I-Tabelle in §2 — jetzt ergänzt. **Strategic Sequence Phase A re-nummeriert:** A1=BL-061 (war A2), A2=BL-05Y (war A3) etc.; A10 entfällt. Sequence-Head wechselt von BL-059 auf BL-061 (M² UI-DTO Layer).
-
-**v0.42.0 changes (2026-05-08):** Neu **BL-060 (PathResolver — I/O-Komponenten Workspace-stateless)** in Cluster I, aufgekommen bei BL-051 AP-11d Pre-Build Code-Survey 2026-05-08. AP-11d retired die operative Workspace-Achse (Endpoint-Router, tote Methoden in `access_service.py`), aber `self.workspace_root` als Bootstrap-Anker für I/O-Komponenten (`FileOperations`, `WriteExecutor`, `ConfirmationHub`) bleibt erhalten. BL-060 löst diese Architektur-Schuld via zentralem `PathResolver`, der `(client_id, requested_path) → AbsolutePath` macht; I/O-Komponenten werden dann Workspace-stateless. Triangle-Review-Pflicht. Sequence-Position #3 (Catch-Up post-BL-051), primärer Folge-AP nach BL-051-Closure.
-
-**v0.41.0 changes (2026-05-06):** **BL-036 (Multi-device setup) konkretisiert** von vager Vision zur Backend-Konsolidierungs-Architektur. Aufgekommen während BL-051 AP-10.5c P3 (Backend-IST-Lese 2026-05-06): Backend ist heute strukturell single-client (RuntimeManager-Singleton, Heavy-Endpoints ohne `slot_id`, Agent-URL hardcoded aus Config). Operator-Entscheidung 2026-05-06: AP-10.5c-Scope geschrumpft auf Frontend-only mit n=1 plus Migration-007-Backfill; Backend-Per-Client-Architektur wandert in BL-036, das von vager Vision zur konkreten BL aufgewertet wird. Triangle-Review-Pflicht vor Concept-Schreibung. ProArt P16 als Erst-Konsument. Strategic Sequence Position TBD nach BL-051-Closure.
-
-**v0.40.0 changes (2026-05-05):** Two new catch-up items added to Cluster I, both surfaced during BL-051 AP-10.5b: **BL-058 (MCP/HTTP Adapter S1-Routing-Erzwingung)** addresses Smoke-Finding F3 — MCP-Adapter kann heute (Behauptung aus Handoff, nicht code-verifiziert) Tool-Calls auch dann ausführen, wenn der S1-Service down ist, weil keine HTTP-Trennung zwischen Adapter und S1-Bibliothek existiert; das umgeht Audit/Tracking. **BL-059 (ConfirmationHub Reason-String generisch für Auto-Reject)** addresses F10 — niedrige Priorität, Reason-String-Asymmetrie bei Auto-Reject-on-Root-Change. Strategic Sequence #3 catch-up list ergänzt um BL-058 + BL-059. ID-Bereich V–Z gefüllt; numerische IDs gewählt analog zu BL-057.
-
-**v0.39.0 changes (2026-05-03):** New catch-up item BL-057 (S1 Ops Endpoint Ownership Realignment) added to Cluster I. Aufgekommen während BL-051 AP-3 (2026-05-03): DTOs für Pending/Sessions liegen sauber in S1 (`Gepetto/EC/file_service/dtos/ui/sessions.py`), aber die Endpoints, die sie servieren werden, liegen physisch in M² (`Gepetto/M2/flow/http_endpoints_ops_pending.py`, `Gepetto/M2/identity/http_endpoints_ops_sessions.py`). ID-Bereich V–Z war gefüllt; numerische ID gewählt, weil der Trigger erst während Implementation entstand (nicht während Concept-Reservierung). Strategic Sequence #3 catch-up list ergänzt um BL-057.
-
-**v0.38.0 changes (2026-05-02):** Sync mit BL-051 Concept v0.8.3 (Repository-Surface-Pragmatismus + ChatGPT-Pass-6 Mini-Fixes + Gemini-Pass-1 Resolutions). BL-051-Detail-Card Concept-Status und Triangle-Resolutions auf v0.8.3 aktualisiert. Strategic Sequence #2 Concept-Versions-Verweis aktualisiert.
-
-**v0.37.0 changes (2026-05-02):** New catch-up item BL-05V (`GovernanceTooling`-Aufteilung) added to Cluster I, reflecting v0.8.2-Patch in BL-051 Concept (Repository-Surface in MK pragmatically uses Import-Guard instead of new `ClientGovernanceStore` class). Strategic Sequence #3 catch-up list ergänzt um BL-05V.
-
 ---
 
 ## 0. Document Rules
@@ -173,7 +129,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-006 | Git Service (Phase 2.9.5) | EC | — | NEW | CROSS | L | INSUFFICIENT | 2025-xx-xx |
 | BL-016 | Spark Wave 3: 14 new profiles | SPARK | Agent | OPS | LOCAL | L | INSUFFICIENT | 2026-03-20 |
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
-| BL-042 | ChatGPT as client via MCP or HTTP | EC | S1 | FEAT | CROSS | M | IDEA | 2026-03-24 |
 | BL-054 | Database Resilience & Recovery Strategy | INFRA | — | SPIKE | CROSS | M | IDEA | 2026-05-01 |
 | BL-055 | Registry Seed / Reconstructability | EC | S0 | NEW | CROSS | M | IDEA | 2026-05-01 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
@@ -202,91 +157,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-## 2a. Strategic Sequence (Re-Sequenced 2026-05-08, post BL-051 closure)
-
-The execution order was re-organized 2026-05-08 after BL-051 closure with explicit goal of fast backlog reduction: smallest/most mechanical items first, strategic architecture items after. The previous closure-list (BL-047 closed 2026-04-30, BL-051 closed 2026-05-08, BL-046 retention removed 2026-05-08) is preserved in commit history and master.md.
-
-*Phase A — Operative Cohort (Quick-Win, smallest first):*
-
-| # | BL | Effort | Charakter |
-|---|----|--------|-----------|
-| A1 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A2 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A3 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
-
-*Phase B — Strategic Architecture Items (after Phase A or parallel from A7+):*
-
-| # | Item | Form |
-|---|------|------|
-| B1 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless (Triangle) |
-| B2 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung (Triangle, Sicherheit) |
-| B3 | BL-062 | Identity & Trust Model (Triangle, hängt teils an B2) |
-| B4 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
-| B5 | BL-036 | Multi-device setup (XL, eigener Concept-Pass + Triangle) |
-| B6 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
-
-*Off-Strategic-Sequence (langfristige Vision, kein heute geplanter Trigger):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
-
-Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-05V).**
-
-**Open sequence question:** **BL-036 (Multi-device setup)** wurde 2026-05-06 von vager Vision zur konkreten Backend-Konsolidierungs-BL aufgewertet. Triangle-Review-Pflicht vor Concept-Schreibung. Position B5 ist eine Setzung; je nach Wert-Druck könnte BL-036 nach vorne gezogen werden (z.B. wenn ProArt produktiv werden soll).
-
----
-
 ## 3. Detail Cards
-
-### BL-001 — Epoptis: Observer subsystem
-
-**Type:** `NEW` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-24 | `PROTECTED`
-
-- **Vision:** Pure Observer for Gepetto OS — telemetry collection, audit trail, anomaly detection. No registry responsibility (moved to S0 in WP 3.4).
-- **Scope Boundary:** Strand 1 (System Inventory — what's running, health status) + Strand 2 (Nervous System — event streams, anomaly alerts). NOT a control plane.
-- **Strand 1 Concrete Ideas:** File/service dependency database — map which service depends on which files, configs, and other services. Foundation for impact analysis.
-- **Strand 2 Toolchain Ideas:** LSP server integration, linter, structure analyzer, Mermaid diagram generation, other static analysis tools. → RESEARCH needed to evaluate which tools exist and which are useful.
-- **Dependencies:** S0 Registry (✅ satisfied since WP 3.4). Needs access to all service health endpoints.
-- **Why INSUFFICIENT:** Architecture for event collection undefined (push vs pull?). Storage backend undecided. XL — must be broken into sub-WPs.
-
----
-
-### BL-006 — Git Service (Phase 2.9.5)
-
-**Type:** `NEW` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2025-xx-xx
-
-- **Why INSUFFICIENT:** Spec predates current architecture. Needs fresh IST analysis.
-
----
-
-### BL-014 — CORDIS rebuild (dialectical knowledge base)
-
-**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24 | `PROTECTED`
-
-- **Dependencies:** BL-001 (Epoptis first). No analysis yet.
-
----
-
-### BL-016 — Spark Wave 3: 14 new profiles
-
-**Type:** `OPS` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-20
-
-- **Why INSUFFICIENT:** Profile list not documented. Which models, which runtimes, priority order undefined.
-
----
-
-### BL-017 — SGLang runtime integration
-
-**Type:** `SPIKE` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
-
-- **Question:** Can SGLang complement vLLM? Container downloaded, untested. 1-day spike.
-
----
-
-### BL-018 — NVIDIA bugreport: Scout+rc7 MoE deadlock
-
-**Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-20
-
-- **External dependency.** Bugreport status unknown.
-
----
 
 ### BL-019 — Phi-4-reasoning-plus: vLLM model handle + reasoning timeout
 
@@ -398,7 +269,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Worker-Routing zwischen Devices — BL-051 hatte das für S5 vorbereitet, produktive Aktivierung ist eigene Phase
   - Agent-Auto-Discovery / mDNS / Service-Discovery — explizite DB-Eintrag-Variante ist die einfachere
   - Multi-Operator (mehrere Operator-UIs gleichzeitig) — separate Sicherheits-Frage
-- **Strategic Sequence Position:** **TBD** — zu entscheiden nach BL-051-Closure. Erwartete Position zwischen BL-051-Closure und BL-055/054/056 (Database Resilience), oder parallel dazu. Operator-Entscheidung 2026-05-06.
 - **Carry-over from earlier vision:** Original vision (Phase 3.4 Era) bezog sich auf BL-002 und WP-3.4.1 als Vorbedingungen. Beide sind heute durch BL-046 Slice 1+2 und BL-051 abgedeckt; BL-036 erbt damit den vollen post-BL-051-Kontext.
 
 ---
@@ -469,7 +339,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - UI-Edit-Workflow für Profile (eigenes FEAT)
   - Auto-Profile-Discovery aus laufenden Containern (Reverse-Engineering)
   - Multi-Tenant-Generator (mehrere `EC/registry.db` parallel)
-- **Strategic Sequence Position:** #6a in the post-BL-046 strategic sequence (see §2a). Coupled with BL-052 (#6b).
 
 ---
 
@@ -501,7 +370,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Multi-Device productive (ProArt rollout — separate item).
   - Adding new LLM models beyond the current refresh set.
   - Container update automation (BL-039).
-- **Strategic Sequence Position:** #6b in the post-BL-046 strategic sequence (see §2a). Coupled with BL-050 (#6a).
 - **Input from BL-053 Phase III (2026-05-13):**
   - **Epoptis AC (PIII-17):** drei Beschreibungs-Schichten unharmonisiert (Phase-4.1.1-Konzept / Assessment Catalog / Block-Kommentare in `Gepetto/Epoptis/assessment/assessments/`). Mini-Item: `assessment/config.py` `ACCESS_CLIENT_ID = "internal_2"` als Modul-Konstante → CLI-Flag oder Device-Profile.
   - **Spark-Repo (PIII-18):** AP-I-11 ohne Code-Touch geschlossen. `agent/` + `specs/` + `profiles/` = Production. `tools/` (~240k) + `docs/` (~182k) = Sediment-Verdacht. Konkret: 3 parallele Model-Matrix-Docs in `docs/`, FACT_SHEET-Doppel (`Spark/agent/FACT_SHEET.md` vs. `workspace/FACT_SHEET_SparkAgent.md`), Sprint-Spuren in `tools/` (phase1/phase2-Skripte, parity-Skripte, `benchmark_results_2025-12-08.json`), >1000-LOC-Files `tools/benchmark_trtllm.py` (~37k) + `tools/benchmark_vllm.py` (~36k). Cleanup bundled mit Agent-Restarts im 4.1.1-Vollzug.
@@ -536,7 +404,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 - **Not in scope:**
   - Mechanische Repository-Surface-Trennung in EC Registry (das ist BL-051 AP-2 Scope, mit eigener Klasse `RuntimeLifecycleStore`).
   - `MKStore` (Read-Aggregat) — bleibt unberührt.
-- **Strategic Sequence Position:** Outside the binding sequence. Triggert nicht automatisch auf BL-051 closure (im Gegensatz zu BL-053). Aktiviert nur bei mindestens einer der oben gelisteten Trigger-Bedingungen.
 - **Dependencies:** BL-051 fully merged (damit `GovernanceTooling.set_workspace_root` als Schreib-Surface produktiv ist und dieselbe Klasse zur Aufteilung steht).
 
 ---
@@ -561,7 +428,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 - **Estimated effort:** M. Storage migration with payload-file handling, plus tests for transactional semantics.
 - **Why IDEA:** Migration design (event-log nachbilden vs. anderes Pattern) needs concept work. Question whether to migrate existing in-flight pending operations or only new ones requires Operator decision.
 - **Dependencies:** BL-051 closure (so new architecture is stable).
-- **Strategic Sequence Position:** Outside the binding sequence.
 
 ---
 
@@ -590,7 +456,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Audit-Log-Format-Änderungen in S1.
   - Multi-Process-Isolation-Diskussion auf OS-Ebene (Container, User-IDs etc.).
 - **Dependencies:** **BL-051 fully merged** (Pflicht, weil AccessDecision-Vertrag aus AP-10.5b stabil sein muss als Grundlage). Beste Position: nach AP-11 (Cleanup), weil dort alter Code retired wird und neue Strukturierung präziser ansetzen kann.
-- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), zusammen mit BL-05V/W/X/Y/Z/BL-057. Aktiviert auf BL-051 closure. **Hohe Priorität innerhalb der Catch-Up-Cohort** wegen Sicherheits-Charakter.
 - **Input from BL-053 Phase III (PIII-11, 2026-05-13):** `mcp_adapter.py` ist 1836 LOC und damit über master.md §2 Refactor-Schwelle (~1000). BL-058 fasst alle 11 `handle_*`-Methoden grundlegend an (HTTP-Cutover) und baut die Polling-Logik strukturell um. Concept-Phase soll entscheiden, ob File-Split (mögliche Achsen: Read- vs Write-Handler-Mixin, Polling-Modul, Diagnostics+Audit-Helper-Modul) im selben Surgical Event mitgemacht wird oder als separater Folge-BL nach BL-058-Closure spawned. σ-Pivot-Argument für gleichzeitig: HTTP-Cutover ist der Konsument, der das Refactoring fachlich erzwingt. Argument für separat: BL-058 ist bereits Sicherheits-kritisch und Triangle-pflichtig — Aufpumpen könnte Sequence-Position destabilisieren.
 
 ---
@@ -616,7 +481,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Änderung am per-Client-Workspace-Modell selbst (`governance.db.clients.workspace_root` bleibt unverändert).
   - Pfad-Resolution-Caching oder Performance-Optimierung (eigenes BL falls nötig).
 - **Dependencies:** **BL-051 fully merged.** Verlangt insbesondere AP-11d-Closure (operative Achse retired) und AP-12/13/14-Closure (Process-Doc v2.0 plus Live-Smoke), damit der IST-Stand sauber definiert ist gegen den BL-060 ansetzt.
-- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), primärer Folge-AP nach BL-051-Closure. Erwartete Reihenfolge innerhalb #3: BL-060 vor BL-053 (Documentation Refresh Sweep), weil BL-060 Code ändert das in BL-053-Doku-Refresh ohnehin gelesen wird.
 
 ---
 
@@ -642,7 +506,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Änderungen am Routing-Algorithmus (`decide_route`).
   - Streaming-Responses (BL-041).
 - **Dependencies:** **BL-051 fully merged**, **BL-061 closed** (DTO-Pattern in M² etabliert, dient als Grundlage). Synergie mit **BL-063** (Correlation ID Discipline) — wenn BL-063 vor BL-064 läuft, kann der DTO `correlation_id` als Pflichtfeld führen.
-- **Strategic Sequence Position:** Phase B (deferred bis BL-061-Closure war Bedingung; BL-061 closed 2026-05-08). Operator-Re-Sequencing folgt später („flexibel arbeiten“).
 
 ---
 
@@ -666,7 +529,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Encryption/TLS auf Wire-Ebene (orthogonal, eigenes BL).
   - Audit-Log-Format-Änderungen (BL-058 oder eigenes BL).
 - **Dependencies:** **BL-051 fully merged**, **BL-036 Concept ready** (Multi-Device-Design beeinflusst Identitäts-Modell), idealerweise **BL-058 abgeschlossen oder co-designed** (S1 als Single-Point-of-Audit als Voraussetzung für sinnvolle Identitäts-Verifikation).
-- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), hohe Priorität innerhalb der Cohort wegen Sicherheits-Charakter und Kopplung zu BL-036.
 
 ---
 
@@ -690,16 +552,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Distributed-Tracing-Backend (Jaeger, Tempo etc.) — das wäre eine Epoptis-Frage und eigenes BL.
   - Log-Aggregation (eigenes BL, ggf. Teil von Epoptis).
 - **Dependencies:** **BL-051 fully merged** (DTO-Verträge stabil als Anker). Synergisch mit BL-058 (S1-Audit) und BL-062 (Identity — IDs können mit Identity-Tokens kombiniert werden).
-- **Strategic Sequence Position:** Sequence #3 (Catch-Up post-BL-051), mittlere Priorität.
-
----
-
-### BL-042 — ChatGPT as client via MCP or HTTP
-
-**Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
-
-- **Goal:** Integrate ChatGPT as client. `chatgpt_desktop` exists in `clients.yaml` as forward reservation (kept during BL-011 cleanup). This would bring it to life.
-- **Why IDEA:** ChatGPT MCP support status unknown. Research needed.
 
 ---
 
@@ -724,7 +576,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Implementation of any backup or recovery mechanism.
   - SQLite-internal corruption diagnostics tooling (this is library territory).
   - Multi-Device replication (separate concern, see BL-036).
-- **Strategic Sequence Position:** Strategic Sequence #4 (Database Resilience Sequence, second slot). Promoted 2026-05-01 from "outside binding sequence" to second slot in Resilience-Sequence after BL-055.
 
 ---
 
@@ -752,7 +603,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Backup/recovery mechanics (BL-054 territory).
   - Cross-DB consistency tooling.
   - MK governance seed evolution (already exists, separate concern).
-- **Strategic Sequence Position:** Strategic Sequence #4 (Database Resilience Sequence, first slot). Promoted 2026-05-01 from Catch-Up to dedicated sequence position because BL-051 surfaced concrete need for Reconstructability as foundation for BL-054 plus BL-056.
 - **Input from BL-053 Phase III (PIII-1, 2026-05-13):** `RegistryTooling` Write-Surface hat heute nur `cli.py` als Production-Konsument; S2 Router schreibt direkt über `RegistryStore` und umgeht damit Pydantic-Validation, Cross-DB-FK-Check und Auto-Backup. Concept-Phase BL-055 soll die vier Reaktionen mit-bewerten: α Status Quo, β Import-Guard-Test gegen weiteren Drift, γ Write-Methoden auf `RegistryStore` privatisieren (zwingt zukünftige Konsumenten durch `RegistryTooling`), δ eigener Refactor-BL mit Triangle. Option γ aus dem Hauptblock (JSON-Seeds via `import_instances()`) würde `RegistryTooling` als zweiten Production-Konsument etablieren und damit die Konsumenten-Lücke organisch schließen — γ und Konsumenten-Frage sind gekoppelt zu betrachten.
 
 ---
@@ -783,7 +633,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Migrations-Runner-Erweiterung (BL-046 hat den; bleibt unberührt).
   - Code-Generation außerhalb des Schema-Änderungs-Use-Cases.
   - Pydantic-Schema-Validierung in API-Boundaries (das ist DTO-Disziplin, BL-05Y-Territorium).
-- **Strategic Sequence Position:** Strategic Sequence #4 (Database Resilience Sequence, third slot). Promoted 2026-05-01 from "new item, not yet sequenced" to third slot in Resilience-Sequence after BL-054.
 
 ---
 
@@ -812,15 +661,3 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Drops oder Konsolidierungen selbst (Folge-BLs)
   - Live-Smoke-Test-Strategie (separater Aspekt; Pytest != Live-System per Phase-4.3-Smoke-Lehre)
   - Pytest-Infrastructure-Refactors (z.B. Fixture-Konsolidierung) — das wäre separates Hygiene-Item
-- **Strategic Sequence Position:** TBD. Wird beim BL-053 Phase-III Konzept-Pass einsortiert.
-
----
-
-## 4. Icebox
-
-Unstructured ideas. Not yet classified. Moves to Section 2 + 3 when clarified.
-
-- UI: Dark mode / theme support (someday)
-- M²: Multi-session support for parallel Worker executions?
-- Monitoring: Simple health-check dashboard (all services at a glance)
-- CROSS: Unified error response format across all services
