@@ -637,3 +637,74 @@ def test_approve_request_content_none_skips_payload_hash(confirmation_hub, temp_
     assert result["status"] == "success"
     assert result["result"]["bytes_deleted"] == 9
     assert confirmation_hub.state[request_id]["status"] == "executed"
+
+
+# ============================================================================
+# get_pending_requests() — shape, pending filter, client_id filter
+# (migrated from M2/tests/test_admin_cli.py during BL-067)
+# ============================================================================
+
+def test_get_pending_requests_shape_and_pending_filter(confirmation_hub):
+    """get_pending_requests() returns required fields and filters non-pending out."""
+    # Create two pending requests
+    confirmation_hub.create_request(
+        client_id="claude_desktop",
+        action="write",
+        path="test1.txt",
+        content="Content 1"
+    )
+    confirmation_hub.create_request(
+        client_id="chatgpt_desktop",
+        action="append",
+        path="test2.txt",
+        content="Content 2"
+    )
+
+    pending = confirmation_hub.get_pending_requests()
+    assert len(pending) == 2
+
+    # Verify required field set on every pending entry
+    for req in pending:
+        assert req["status"] == "pending"
+        assert "request_id" in req
+        assert "client_id" in req
+        assert "action" in req
+        assert "path" in req
+        assert "created_at" in req
+        assert "expires_at" in req
+        assert "preview" in req
+
+    # Approving one removes it from the pending list
+    request_id = pending[0]["request_id"]
+    confirmation_hub.approve_request(request_id)
+
+    pending_after = confirmation_hub.get_pending_requests()
+    assert len(pending_after) == 1
+    assert pending_after[0]["request_id"] != request_id
+
+
+def test_get_pending_requests_client_id_filter(confirmation_hub):
+    """get_pending_requests(client_id=...) returns only that client's pending requests."""
+    confirmation_hub.create_request(
+        client_id="claude_desktop",
+        action="write",
+        path="test1.txt",
+        content="Content 1"
+    )
+    confirmation_hub.create_request(
+        client_id="chatgpt_desktop",
+        action="append",
+        path="test2.txt",
+        content="Content 2"
+    )
+
+    all_pending = confirmation_hub.get_pending_requests()
+    assert len(all_pending) == 2
+
+    claude_pending = confirmation_hub.get_pending_requests(client_id="claude_desktop")
+    assert len(claude_pending) == 1
+    assert claude_pending[0]["client_id"] == "claude_desktop"
+
+    chatgpt_pending = confirmation_hub.get_pending_requests(client_id="chatgpt_desktop")
+    assert len(chatgpt_pending) == 1
+    assert chatgpt_pending[0]["client_id"] == "chatgpt_desktop"
