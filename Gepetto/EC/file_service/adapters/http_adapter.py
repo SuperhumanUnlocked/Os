@@ -19,7 +19,6 @@
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.FileService.AccessService"
-#   - "Gepetto.M2.Flow.ConfirmationHub"
 # DependsOn:
 #   - "pip:fastapi@0.104.1"
 #   - "pip:uvicorn@0.24.0"
@@ -53,26 +52,12 @@ from contextlib import asynccontextmanager
 import uvicorn
 import uuid
 from pathlib import Path
-from typing import Optional
-from pydantic import BaseModel
 
 # Same-domain imports: EC/file_service
 from ..access_service import AccessService
-from ..file_ops import FileOperations, ClientLimits, PathValidationError
-
-# Cross-domain imports: M2 components
-from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
-from Gepetto.M2.audit_logger import AuditLogger
 
 # Local adapter imports
-from .http_deps import get_access_service, get_config, get_confirmation_hub, get_audit_logger
-from .http_common import (
-    extract_client_id, 
-    validate_client_id_for_ip, 
-    decision_to_http,
-    normalize_path,
-    extract_and_validate_ops_client,
-)
+from .http_deps import get_config
 # Note: check_actor_non_identity (formerly check_ops_authorization) is
 # imported directly by the M2/flow router that needs it. http_adapter does
 # not call it.
@@ -220,31 +205,6 @@ def _register_ops_routes(app_instance: FastAPI):
         return
     
     print("  Ops endpoints: ENABLED")
-    
-    # Mount audit endpoint (stub)
-    app_instance.add_api_route("/ops/audit", ops_get_audit, methods=["GET"])
-
-
-
-
-
-# ============================================
-# Audit Ops Endpoint (Stub)
-# ============================================
-
-async def ops_get_audit(
-    request: Request,
-    limit: int = 50,
-    client_id: Optional[str] = None,
-    action: Optional[str] = None,
-    correlation_id: Optional[str] = None,
-    since: Optional[str] = None
-):
-    """[STUB] Get audit log entries with filters."""
-    return JSONResponse(
-        {"status": "not_implemented", "message": "Ops endpoint stub (Commit 1)"},
-        status_code=501
-    )
 
 
 # ============================================

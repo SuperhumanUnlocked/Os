@@ -444,7 +444,7 @@ logging:
         return config_dir, governance_db
     
     def test_ops_routes_mounted_when_enabled(self, config_with_ops_enabled):
-        """[SEMANTIC] All 5 Ops routes are mounted when ops.enabled: true."""
+        """[SEMANTIC] All 4 Ops routes are mounted when ops.enabled: true."""
         config_dir, governance_db = config_with_ops_enabled
         
         app = create_app(
@@ -455,13 +455,12 @@ logging:
         # Collect all route paths
         route_paths = [route.path for route in app.routes]
         
-        # All 5 Ops endpoints must be present
+        # All 4 Ops endpoints must be present
         expected_ops_routes = [
             "/ops/pending",
             "/ops/pending/{request_id}",
             "/ops/pending/{request_id}/approve",
-            "/ops/pending/{request_id}/reject",
-            "/ops/audit"
+            "/ops/pending/{request_id}/reject"
         ]
         
         for expected_route in expected_ops_routes:
@@ -541,8 +540,7 @@ logging:
             "/ops/pending",
             "/ops/pending/{request_id}",
             "/ops/pending/{request_id}/approve",
-            "/ops/pending/{request_id}/reject",
-            "/ops/audit"
+            "/ops/pending/{request_id}/reject"
         ]
         
         for ops_route in ops_routes:

@@ -1188,14 +1188,6 @@ class AccessService:
             max_bytes=client.max_bytes if client.max_bytes is not None else 0,
             allow_full_file=client.allow_full_file,
         )
-    
-    def get_active_sessions(self) -> list:
-        """Get list of active sessions"""
-        return self.session_manager.list_active_sessions()
-    
-    def cleanup_expired_sessions(self) -> int:
-        """Clean up expired sessions"""
-        return self.session_manager.cleanup_expired_sessions()
 
 
 def test_config_loading():
