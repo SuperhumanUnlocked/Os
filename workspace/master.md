@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.79.0
+**Version:** v1.80.0
 **Date:** 2026-05-21
 **Maintainer:** Mirko Kubin
 
@@ -348,21 +348,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-### Documentation Freeze (active until BL-051 closure)
-
-Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) are **frozen**. Inconsistencies between Fact Sheets and current code are accepted as known debt during this period.
-
-**Reason:** BL-046 + BL-051 produce massive changes to the documented surface; updating Fact Sheets before BL-051 closes would be wasted work.
-
-**Rules during freeze:**
-- Backlog items that touch Fact-Sheet-documented components do NOT update Fact Sheets.
-- Discrepancies discovered during execution are recorded as Catch-Up notes inside `BL-053` Detail Card (Documentation Refresh Sweep).
-- Code drops (e.g. removing deprecated modules) proceed without parallel Fact-Sheet updates — the resulting "Fact Sheet references nonexistent code" inconsistency is qualitatively equivalent to the existing freeze debt.
-
-**Freeze lifts at:** BL-051 closure, via BL-053 (Documentation Refresh Sweep).
-
----
-
 **Strategic Sequence (Re-Sequenced 2026-05-08, post BL-051 closure):**
 
 Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, strategische Architektur-Items danach.
@@ -404,7 +389,7 @@ Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1586 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-067 AP-2 Closure 2026-05-21, on `feature/bl-066-cleanup`). Vorher 1590 (BL-066 closure). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke wird in BL-053 Documentation Refresh Sweep adressiert.
+**Test Baseline:** **1586 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-067 AP-2 Closure 2026-05-21, on `feature/bl-066-cleanup`). Vorher 1590 (BL-066 closure). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 

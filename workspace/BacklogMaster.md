@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.54.0  
+**Version:** v0.55.0  
 **Date:** 2026-05-21  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.55.0 changes (2026-05-21):** **BL-053 closed** — ersatzlos entfernt gemäss §0 Document Rules ("Done items are removed, not archived"). Implementation auf master via 19 Commits (sequence head `71b73770` `docs(bl-053): close documentation refresh sweep, spawn BL-066 from Phase III`, 2026-05-13). Alle Module gerefresht: registry, config, persistence, MK governance (prod + tests/policies), S5 WorkerBee, S2 router, M² governance, UI, file_service (prod+DTOs+factsheet + tests), epoptis assessment. Spark-Modul auf BL-052 deferred (Commit `7e13358`, σ-Pivot). Phase III spawned BL-066 (closed 2026-05-14) + BL-067 (closed 2026-05-21). Strategic Sequence Phase A re-numbered: A1=BL-05V (war A2), A2=BL-05X (war A3), A3=BL-063 (war A4); sequence shrinks from 4 to 3 entries. **Current sequence head: BL-05V.** Cluster H bleibt strukturell stehen mit leerer Tabelle.
 
 **v0.54.0 changes (2026-05-21):** **BL-067 closed 2026-05-21** — Sondierungs-Pass bestätigte "alles tot, mechanisch" → BL-066-Modus (chat-resident, keine Triangle-Pflicht). 2 APs auf `feature/bl-066-cleanup`: AP-1 `Gepetto/M2/admin.py`-Cluster gedroppt (340 LOC CLI + 347 LOC Tests; 2 Tests zu produktiver Hub-Semantik nach `test_confirmation_hub.py` migriert, 4 redundante Tests gedroppt; Admin-CLI-Blöcke aus 2 Fact Sheets entfernt). AP-2 PIII-15 file_service-Surface gedroppt (2 Wrapper in `access_service.py`, 2 Provider in `http_deps.py`, `ops_get_audit`-501-Stub + Mount in `http_adapter.py`, 15 tote Top-Level-Imports). Tests 1590 → 1586 (−4, alle aus AP-1 Test-Migration-Bilanz). Strategische Klarstellung: Payload-Preview-Funktion nicht in UI implementiert — Operator-Workflow läuft indirekt über Auto-Approve-Policies, Code-Quality via Claude/Triangle, spätere Automatisierung via Epoptis (Konzept noch nicht detailliert — kein Pre-Empt). Strukturelle Erkenntnis aus AP-2: gedroppte Surface hatte null Test-Coverage — σ-Pivot-Pathologie in Reinform, Heuristik für künftige Backlog-Disziplin: ungetestete tote Surface ist Risiko-arm zum Droppen. BL-067 removes obsolete operator/admin surfaces only. No productive ops workflow removed; `/ops/audit` was a never-implemented 501 stub, not an active audit capability. Sammel-Branch `feature/bl-066-cleanup` contains BL-066 + BL-067. Memory-Korrektur: `access_delete` funktioniert auch außerhalb `workspace/` (Memory-Eintrag korrigiert).
 
@@ -187,7 +189,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-053 | Documentation Refresh Sweep (post-BL-051) | CROSS | — | OPS | CROSS | M | READY | 2026-05-08 |
 
 ### Cluster I — Catch-Up from BL-051 (deferred-trigger-on-BL-051-closure)
 
@@ -209,10 +210,9 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-053 | M | Documentation Refresh Sweep |
-| A2 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A3 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A4 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
+| A2 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
+| A3 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Phase B — Strategic Architecture Items (after Phase A or parallel from A7+):*
 
@@ -227,7 +227,7 @@ The execution order was re-organized 2026-05-08 after BL-051 closure with explic
 
 *Off-Strategic-Sequence (langfristige Vision, kein heute geplanter Trigger):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
-Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-053).**
+Sequence is binding for ordering decisions; items can split into multiple WPs if scope warrants, but the relative order does not change without explicit re-decision. **Current sequence head: A1 (BL-05V).**
 
 **Open sequence question:** **BL-036 (Multi-device setup)** wurde 2026-05-06 von vager Vision zur konkreten Backend-Konsolidierungs-BL aufgewertet. Triangle-Review-Pflicht vor Concept-Schreibung. Position B5 ist eine Setzung; je nach Wert-Druck könnte BL-036 nach vorne gezogen werden (z.B. wenn ProArt produktiv werden soll).
 
@@ -505,45 +505,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
 - **Input from BL-053 Phase III (2026-05-13):**
   - **Epoptis AC (PIII-17):** drei Beschreibungs-Schichten unharmonisiert (Phase-4.1.1-Konzept / Assessment Catalog / Block-Kommentare in `Gepetto/Epoptis/assessment/assessments/`). Mini-Item: `assessment/config.py` `ACCESS_CLIENT_ID = "internal_2"` als Modul-Konstante → CLI-Flag oder Device-Profile.
   - **Spark-Repo (PIII-18):** AP-I-11 ohne Code-Touch geschlossen. `agent/` + `specs/` + `profiles/` = Production. `tools/` (~240k) + `docs/` (~182k) = Sediment-Verdacht. Konkret: 3 parallele Model-Matrix-Docs in `docs/`, FACT_SHEET-Doppel (`Spark/agent/FACT_SHEET.md` vs. `workspace/FACT_SHEET_SparkAgent.md`), Sprint-Spuren in `tools/` (phase1/phase2-Skripte, parity-Skripte, `benchmark_results_2025-12-08.json`), >1000-LOC-Files `tools/benchmark_trtllm.py` (~37k) + `tools/benchmark_vllm.py` (~36k). Cleanup bundled mit Agent-Restarts im 4.1.1-Vollzug.
-
----
-
-### BL-053 — Documentation Refresh Sweep (post-BL-051)
-
-**Type:** `OPS` | **Maturity:** `IDEA` | **Last verified:** 2026-04-30
-
-- **Trigger:** BL-051 closure. Until then, all Fact Sheets are frozen per master.md §6 Documentation Freeze rule.
-- **Form (2026-05-11):** Handoff-resident, nicht als persistentes Concept-File. Drei Phasen (I Doku-Refresh + Inventar, II mechanisches Cleanup, III Refactor-BLs). 12 APs in Phase I. Phase-II-AP-Liste wird in AP-I-12 erstellt. Phase-III-BLs entstehen aus D3 + D1-escalated. Lebens-Definition und Eskalations-Trigger im Handoff. Triangle-Review für BL-053 selbst skipped.
-- **Vision:** Sweep of all Fact Sheets (`workspace/FACT_SHEET_*.md`, `Gepetto/**/FACT_SHEET.md`) against the post-BL-051 code state. Re-establish documentation truth after the BL-046 + BL-047 + BL-048 + BL-049 + BL-051 cumulative changes.
-- **Known inconsistencies that will be resolved here (Catch-Up log):**
-  - `Gepetto/EC/registry/FACT_SHEET.md` (lines 43–48, 161): references to `python -m Gepetto.EC.registry.admin <cmd>`. The `admin.py` compat shim was dropped 2026-04-30 inline with BL-047 closure work; references must be replaced by `python -m Gepetto.EC.registry.cli <cmd>`.
-  - `Gepetto/EC/registry/FACT_SHEET.md` (line 47–48): `generate-specs` examples. The function is a `NotImplementedError` stub since BL-046 Slice 2 Phase 2.3, awaiting BL-050 reactivation. Either remove examples or annotate as "deferred to BL-050".
-  - **From BL-05Y (added 2026-05-10):** Q6 Coding-Invariants-Promotion. BL-05Y delivers `Gepetto/tests/test_dto_discipline.py` with header comment documenting the rule it enforces (UI-stable endpoints must declare `response_model` from `Gepetto.{EC.file_service|EC.router|M2}.dtos.ui.*`). BL-053 promotes this rule to a sub-rule in `workspace/Coding_Invariants.md` v1.0 — placement under either Invariant #1 (Interface First) or #8 (Deterministic Contracts), to be decided during BL-053 execution. NOT a new 11th invariant.
-  - **From BL-05Y closing (added 2026-05-11):** three Concept §A.2 drifts surfaced during execution, all cosmetic (no code impact, code is authoritative):
-    1. Class-A endpoint count: Concept says 28, actual is 27 (S2 was double-counted at 13 instead of 12).
-    2. S2 path drift: Concept lists `GET /api/clients/{slot_id}/runtime/status`, actual is `GET /api/clients/{slot_id}/status` (no `runtime/` segment).
-    3. M² path/function drift: Concept lists `/m2/api/profiles` with `get_profiles_endpoint`, actual is `/api/profiles` with `get_profiles` (the `/m2/` prefix comes from Caddy, not FastAPI).
-  - Further inconsistencies expected from BL-051 UI Consumer Boundary Rebuild (S1 / S2 / M² endpoint descriptions, DTO contracts).
-  - Further inconsistencies expected from BL-048 + BL-049 (auth and confirmation flow behaviour).
-- **Why IDEA now:** Full inconsistency inventory only constructible after BL-051 closes. Pre-categorization would be speculation.
-- **Why READY when BL-051 closes:** Sweep methodology is mechanical — each Fact Sheet diffed against current code, discrepancies enumerated, content rewritten.
-- **Affected Files:**
-  - `workspace/FACT_SHEET_S1_AccessService.md`
-  - `workspace/FACT_SHEET_S2_Router.md`
-  - `workspace/FACT_SHEET_S3_UI.md`
-  - `workspace/FACT_SHEET_M2.md`
-  - `workspace/FACT_SHEET_S5_WorkerBee.md`
-  - `workspace/FACT_SHEET_SparkAgent.md`
-  - `workspace/FACT_SHEET_Config.md`
-  - `Gepetto/EC/registry/FACT_SHEET.md`
-  - Any further Fact Sheets that exist at BL-051 closure time.
-- **Estimated Aufwand:** M. Mostly mechanical write-work after the diff is established. Diff itself can be partly tooled (grep for now-stale names, classes, endpoint paths).
-- **Dependencies:** BL-051 fully merged. BL-048 + BL-049 also merged (so the AccessService / ops authz chapters reflect the post-normalization state).
-- **Not in scope:**
-  - Adding new Fact Sheets for components without one today.
-  - Documentation tooling (auto-generation from code, doc CI).
-  - User-facing documentation (README, tutorials).
-- **Strategic Sequence Position:** Outside the binding sequence. Triggers automatically on BL-051 closure.
 
 ---
 
