@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.53.0  
-**Date:** 2026-05-14  
+**Version:** v0.54.0  
+**Date:** 2026-05-21  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**v0.54.0 changes (2026-05-21):** **BL-067 closed 2026-05-21** — Sondierungs-Pass bestätigte "alles tot, mechanisch" → BL-066-Modus (chat-resident, keine Triangle-Pflicht). 2 APs auf `feature/bl-066-cleanup`: AP-1 `Gepetto/M2/admin.py`-Cluster gedroppt (340 LOC CLI + 347 LOC Tests; 2 Tests zu produktiver Hub-Semantik nach `test_confirmation_hub.py` migriert, 4 redundante Tests gedroppt; Admin-CLI-Blöcke aus 2 Fact Sheets entfernt). AP-2 PIII-15 file_service-Surface gedroppt (2 Wrapper in `access_service.py`, 2 Provider in `http_deps.py`, `ops_get_audit`-501-Stub + Mount in `http_adapter.py`, 15 tote Top-Level-Imports). Tests 1590 → 1586 (−4, alle aus AP-1 Test-Migration-Bilanz). Strategische Klarstellung: Payload-Preview-Funktion nicht in UI implementiert — Operator-Workflow läuft indirekt über Auto-Approve-Policies, Code-Quality via Claude/Triangle, spätere Automatisierung via Epoptis (Konzept noch nicht detailliert — kein Pre-Empt). Strukturelle Erkenntnis aus AP-2: gedroppte Surface hatte null Test-Coverage — σ-Pivot-Pathologie in Reinform, Heuristik für künftige Backlog-Disziplin: ungetestete tote Surface ist Risiko-arm zum Droppen. BL-067 removes obsolete operator/admin surfaces only. No productive ops workflow removed; `/ops/audit` was a never-implemented 501 stub, not an active audit capability. Sammel-Branch `feature/bl-066-cleanup` contains BL-066 + BL-067. Memory-Korrektur: `access_delete` funktioniert auch außerhalb `workspace/` (Memory-Eintrag korrigiert).
 
 **v0.53.0 changes (2026-05-14):** **BL-066 closed 2026-05-14** — 4 mechanische APs erfolgreich (PIII-4 `pre_fill_workspace_root_bl051`, PIII-3 `migrate_from_yaml`-Cluster, PIII-12 `policies_dir`-Resolution-Chain, PIII-6 `S2ProfilesClient`), Tests 1715 → 1590 (−125), 5 Commits auf `feature/bl-066-cleanup`. Bonus-Cleanup während AP-3: 4 stale `Phase 2.20`-Marker gedropped (separater `chore`-Commit). BL-066 Detail-Card entfernt gemäss §0. **PIII-15 verlässt BL-066** (falsche Forward-Reserve auf BL-001 Epoptis korrigiert — Epoptis ist XL-Vision für System-Telemetry/Audit, nicht für operatives Confirmation-Access-Audit; semantisches Wort-Matching war Fehl-Andock). **Neu BL-067 (Post-BL-051 Operations-Surface Cleanup — Sondierung)** in Cluster I, bündelt PIII-15 (file_service tote API-Surface + `/ops/audit`-Stub) + neuen Andock-Befund A1 (`Gepetto/M2/admin.py` 340 LOC standalone-CLI + `test_admin_cli.py` 347 LOC, Operations-Pfad parallel zu `/ops/*`-HTTP-Endpoints seit BL-051). Beide thematisch **Reste der Pre-BL-051-Operations-Surface** ohne klaren Owner. Maturity `SONDIERUNG`, Form-Entscheidung (Triangle-Pflicht ja/nein) wird durch Sondierungs-Pass entschieden. **Branch `feature/bl-066-cleanup` bleibt offen** als Sammel-Branch für Post-BL-051-Aufräumarbeiten — BL-067 (und ggf. weitere) laufen auf demselben Branch, konsolidierter Live-Smoke + ein `--no-ff`-Merge am Schluss. Sammel-Branch-Konvention dokumentiert in Memory #13.
 
@@ -196,7 +198,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
-| BL-067 | Post-BL-051 Operations-Surface Cleanup — Sondierung | CROSS | — | REF | CROSS | M | SONDIERUNG | 2026-05-14 |
 
 ---
 
@@ -851,34 +852,6 @@ Sequence is binding for ordering decisions; items can split into multiple WPs if
   - Live-Smoke-Test-Strategie (separater Aspekt; Pytest != Live-System per Phase-4.3-Smoke-Lehre)
   - Pytest-Infrastructure-Refactors (z.B. Fixture-Konsolidierung) — das wäre separates Hygiene-Item
 - **Strategic Sequence Position:** TBD. Wird beim BL-053 Phase-III Konzept-Pass einsortiert.
-
----
-
-### BL-067 — Post-BL-051 Operations-Surface Cleanup (Sondierung)
-
-**Type:** `REF` | **Maturity:** `SONDIERUNG` | **Scope:** `CROSS` | **Last verified:** 2026-05-14
-
-- **Trigger:** Zwei thematisch verwandte Befunde ohne Owner-BL nach BL-066-Closure.
-  - **PIII-15 (aus BL-066 ausgegliedert):** `AccessService.get_active_sessions()` und `AccessService.cleanup_expired_sessions()` Wrapper-Methoden ohne Konsumenten (`access_service.py:1215, 1219`). `get_confirmation_hub()` + `get_audit_logger()` in `http_deps.py` (Depends-Provider, kein Endpoint nutzt). 14 tote Top-Level-Imports in `Gepetto/EC/file_service/http_adapter.py` (`extract_client_id`, `validate_client_id_for_ip`, `decision_to_http`, `normalize_path`, `extract_and_validate_ops_client`, `get_confirmation_hub`, `get_audit_logger`, `get_access_service`, `FileOperations`, `ClientLimits`, `PathValidationError`, `ConfirmationHub`, `AuditLogger`, `BaseModel`). `ops_get_audit` 501-Stub an `/ops/audit` (`http_adapter.py:230`).
-  - **A1 (gefunden 2026-05-14 während BL-066 AP-3 Final-Sweep):** `Gepetto/M2/admin.py` (340 LOC, Status "Active") + `Gepetto/M2/tests/test_admin_cli.py` (347 LOC). Standalone-CLI gegen `AccessService` mit Subcommands `list`, `show`, `show-payload`, `show-context`, `approve`, `reject`, `cleanup`, `sessions`. 6 von 8 Subcommands überlappen mit `/ops/*`-HTTP-Endpoints (etabliert in BL-051). `show-payload`/`show-context` sind Unique-CLI-Capabilities (Payload-File-Inspection vom Filesystem). Greift unter Wrapper-Layer durch (direkt auf `confirmation_hub.state[id]` + `session_manager.list_active_sessions()`), Encapsulation-Boundary-Verstoss. Self-Doku-Inkonsistenz: Help-Output referenziert `access_admin.py` (nie existiert/umbenannt).
-- **Gemeinsamer Nenner:** Reste der Pre-BL-051-Operations-Surface. Vor BL-051 lief Confirmation-Management über CLI + Helper-Methoden; seit BL-051 über `/ops/*`-HTTP-Endpoints + UI-Governance-Panel. Niemand hat den alten Pfad explizit retired.
-- **Verifikations-Fragen (Sondierungs-Pass beantwortet):**
-  1. Wird `admin.py` von Start-Scripts oder externen Tools aufgerufen? (Grep `.ps1`/`.sh`/`.md` repo-weit.)
-  2. Wird das CLI von der Workbench-UI noch genutzt (z.B. via Subprocess)?
-  3. Hat das UI-Governance-Panel äquivalente Preview-Tiefe wie `show-payload`/`show-context` (Payload-File-Inspection vor Approval)?
-  4. Welche Wrapper-Methoden in `access_service.py` haben tatsächlich KEINE Konsumenten — weder Production-Code noch `admin.py`?
-- **Architektur-Frage (vor Cleanup-Entscheidung):** `ops_get_audit`-Stub vervollständigen vs. droppen? Operations-Surface gesamt retiren (Wrapper + Depends-Provider + CLI + tote Imports + Stub) oder ausbauen (Audit-Stub vervollständigen, CLI als headless-Fallback behalten, Wrapper wieder anschliessen)? Davon hängt die gesamte Drop-Reihenfolge ab.
-- **Form-Entscheidung (offen, nach Sondierung):**
-  - Wenn Sondierung ergibt "alles tot, mechanisch" → Triangle-Review skipped, chat-resident Handoff, BL-066-ähnlicher Modus mit AP-Sequenz auf demselben Branch.
-  - Wenn Sondierung echte Architektur-Frage bestätigt → strikter Lifecycle (Concept-Schreibung, Triangle-Review ChatGPT+Gemini, Coding Invariants Check, Governance Process Check, persistiertes `workspace/BL-067_*.md`).
-- **Branch:** `feature/bl-066-cleanup` (Sammel-Branch, bleibt offen nach BL-066-Closure). Memory #13 dokumentiert die Sammel-Branch-Konvention.
-- **Dependencies:** BL-066 closed (✓). Prä-Sondierung greift nicht in andere BLs ein.
-- **Strategic Sequence Position:** TBD nach Sondierungs-Pass. Nicht in master.md §6 Phase-A-Tabelle eingefügt bis Form-Entscheidung gefallen ist.
-- **Estimated effort:** S–M nach Sondierung (S wenn mechanischer Drop, M wenn Architektur-Refactor mit Audit-Endpoint-Vervollständigung).
-- **Not in scope:**
-  - File-Size-Refactoring von `access_service.py` (>1000 LOC, gleiche Begründung wie BL-066: kein eigener Refactor-BL gerechtfertigt; nach BL-060-Touch neu bewerten).
-  - `mcp_adapter.py`-Refactor (→ BL-058 Concept-Phase).
-  - Tatsachen-Audit der `/ops/*`-Endpoint-Surface jenseits von `ops_get_audit` (→ falls Sondierung weitere Befunde liefert, separater BL).
 
 ---
 
