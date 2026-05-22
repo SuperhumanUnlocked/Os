@@ -1,9 +1,19 @@
 # BL-05X — Pending Storage SQLite Migration
-## Concept Document v1.4 (Post-Triangle Pre-Implementation IST-Refresh)
+## Concept Document v1.5 (Post-Triangle Pass-6 Closure)
 
 **Scope after split (2026-05-21):** Persistence Framework Adoption of `access.db` + Pending Storage migration from JSONL to SQLite. Hub return semantics remain Exception-based as today (TQ-7 lifted to follow-up BL-05Y). AuditLogger Retirement lifted to follow-up BL-068 (parallel-executable).
 
 **v1.4 update (2026-05-23):** Triangle-approved v1.3 carried IST-numbers from 2026-05-21. Post-BL-068-merge IST-refresh corrected affected-component locations (M² stores, not S1), test-coverage scope (`test_mcp_governance.py` reload-mocks), LOC numbers, and `hub.reload()` line numbers. Two small in-scope mechanical findings added (`PRAGMA`-handling clarification, f-string SQL → parameter, header-summary cleanup). Architectural decisions, Triangle-resolved questions, and AP boundaries are unchanged. Larger Store-hygiene findings (`_connect()` DRY violation, UTC/localtime mismatch, `'expired'` status schema-lie) are deferred to BL-05W.
+
+**v1.5 update (2026-05-23, Pass-6 closure):** Triangle Pass-6 (ChatGPT + Gemini) identified three substantive rifts in v1.4 plus two doc-hygiene relics. All five resolved in v1.5:
+
+- **Ghost Approval (Gemini-1, ChatGPT-confirmed):** Lazy expiration was implicitly load-bearing for write-side integrity. Fixed: `approve` / `reject` now enforce `expires_at >= now_utc` directly in their SQL predicates. New `ApprovalResult.EXPIRED`; expired-pending records are transitioned `pending → expired` in the same logical step that detects expiry (no "logically expired, physically pending" state ever persists). Lazy expiration retained as a read-side optimisation only — explicitly documented as such.
+- **JSON Corruption (Gemini-2, ChatGPT-confirmed):** Truncating a serialised JSON string at a fixed byte length yields invalid JSON. Fixed: `mark_executed` / `mark_failed` accept `dict[str, Any]` / `str` respectively; the store serialises internally; field-level truncation happens on the dict before `json.dumps()`. Hard contract: stored `result_json` MUST always be valid JSON.
+- **Cross-Process Assassination (Gemini-3, ChatGPT-confirmed):** Accepted transitional risk. No heartbeat in BL-05X (would expand scope from storage-migration to execution-lifecycle). Mitigation: grace window raised from 60s to **300s** (pure config improvement, no architecture). Explicit risk entry added to §5. Heartbeat / `executing` state deferred to BL-05W or a dedicated lifecycle BL.
+- **ChatGPT-1 (doc relic):** §1.3 referenced `AP-4-pre live introspection` — corrected to `AP-1`.
+- **ChatGPT-2 (doc relic):** §5 risk row still said `(710 LOC)` — corrected to `(692 LOC post-BL-067)`.
+
+Additional disciplines tightened: **UTC discipline** — all `pending_writes` timestamps are UTC ISO-8601, produced via one central `_utc_now()` utility inside the store. Caller does not pass time (tests may inject `now_utc` as optional parameter; production code uses store-internal clock). AP-10 smoke test list extended with four new cases (expire-then-approve, expire-then-reject, result_json truncation stays valid JSON, crash reconciliation honours grace window). No new APs introduced.
 
 **Related BLs:**
 - **BL-05Y** (follow-up, depends on BL-05X) — Outcome-Consolidation: Hub returns `OperationResult`, MCP outcome-branches collapse, HTTP gets structured responses
@@ -47,7 +57,7 @@ The real driver is not "consolidation of two engines" but two concrete operation
 | Multi-process state sync (HTTP adapter + MCP adapter as separate processes) | `hub.reload()` called before every list/approve/reject in `http_endpoints_ops_pending.py:90, 198, 271` plus the MCP poll loop in `mcp_adapter.py:291` | Replay cost grows O(n) with JSONL size. Current state: 59 KB / 185 events. |
 | Schema discipline | `access.db` initialized via `CREATE TABLE IF NOT EXISTS` in code — outside Persistence Framework | No version, no bootstrap check, no migration discipline |
 
-**Note on `access.db` table inventory:** Current code-init creates `sessions`, `session_requests`, `executed_requests`, and `workspace_config`. Final list verified by AP-4-pre live introspection before adoption.
+**Note on `access.db` table inventory:** Current code-init creates `sessions`, `session_requests`, `executed_requests`, and `workspace_config`. Final list verified by AP-1 live/reference schema introspection before adoption.
 
 SQLite-backed pending store with WAL eliminates the replay pattern and aligns `access.db` with Persistence Framework discipline.
 
@@ -129,7 +139,18 @@ pending_writes (
   - `failed`: `error` (short message), `failed_at` (ISO timestamp of failure detection)
   - `rejected` / `expired`: typically empty or operator-supplied minimal context
 
-  Large error contexts belong in structured logging, not in this column. The `SQLitePendingStore` implementation hard-truncates `result_json` at 2000 characters before writing — if truncation occurs, the marker `"truncated": true` is set in the JSON (or appended to the string if non-JSON form was passed) and a warning is logged. Truncation is therefore observable, never silent.
+  Large error contexts belong in structured logging, not in this column.
+
+  **Truncation contract (v1.5):** Truncation happens at field level on the metadata dict *before* JSON serialisation — never by slicing the serialised string. The `SQLitePendingStore` implementation:
+
+  1. Accepts structured metadata (`dict[str, Any]` for `mark_executed`, `str` for `mark_failed.error` — the latter wrapped internally into `{"error": ..., "failed_at": ...}`).
+  2. Truncates long string fields inside the dict (e.g. `error` capped at 1000 chars, with `"... [truncated]"` suffix).
+  3. Sets `details["truncated"] = True` on any truncation.
+  4. Calls `json.dumps(details, ensure_ascii=False)`.
+  5. If the serialised result still exceeds 2000 chars (defensive backstop), replaces it with a minimal fallback dict `{"error": "result metadata exceeded max size", "truncated": true}` and re-serialises.
+  6. Logs a warning whenever truncation occurs.
+
+  **Hard contract:** Stored `result_json` MUST always be valid JSON. There is no path that produces a malformed string. Downstream `json.loads(row.result_json)` is therefore safe by construction.
 
 **Allowed state transitions:**
 
@@ -156,14 +177,16 @@ terminal: rejected, expired, executed, failed
 
 | Case | Behaviour |
 |---|---|
-| Service crashes after `approved` before execution | On next service startup, **automatic reconciliation in the HTTP adapter process only**: `approved` records older than 60 seconds are transitioned to `failed` with `result_json["error"] = "execution interrupted by service restart"` and `result_json["failed_at"] = <reconciliation timestamp>`. Records approved within the 60-second grace window are left untouched — they may still be in legitimate execution by another running instance. Audit integrity preserved (operator never has to fake-reject), state machine stays clean. |
+| Service crashes after `approved` before execution | On next service startup, **automatic reconciliation in the HTTP adapter process only**: `approved` records older than the grace window (**300 seconds**, v1.5) are transitioned to `failed` with `result_json["error"] = "execution interrupted by service restart"` and `result_json["failed_at"] = <reconciliation timestamp>`. Records approved within the 300-second grace window are left untouched — they may still be in legitimate execution by another running instance. Audit integrity preserved (operator never has to fake-reject), state machine stays clean. |
 | `approved` older than TTL (during runtime) | Not auto-expired in this BL. `expires_at` applies only to `pending`. If extended timeout policy is later needed, it can be added to the `expire_overdue` mechanism as a separate BL (deferred — see Risks). |
 
 **Multi-process discipline:** Like the orphan sweep (TQ-3), startup reconciliation runs **only in the HTTP adapter process**, not in every `AccessService` instance. Otherwise an MCP-process restart could fail-out a record that the HTTP process is legitimately executing. Same `run_startup_maintenance` parameter governs both reconciliation and sweep (see TQ-3).
 
+**Why 300 seconds (v1.5):** v1.4 used 60s. Triangle Pass-6 (Gemini-3) identified a cross-process assassination risk: if MCP is mid-execution on a large payload that takes >60s and HTTP restarts concurrently, HTTP's reconciliation marks the record `failed` and deletes the payload file mid-job. A robust solution (heartbeat, `executing` state) is out of scope for BL-05X — it would turn a storage migration into an execution-lifecycle redesign. The pragmatic mitigation: raise the grace window to 300s. Typical pending writes are small text files (sub-second to a few seconds), so 300s is multiple orders of magnitude above realistic execution time, while real zombies (crashed service) are still reconciled on the next restart. 300s is **fixed in code**, not configurable — if a future workload genuinely needs longer-running writes, the trigger is to activate the deferred heartbeat BL, not to tune a config knob.
+
 The startup reconciliation runs once per HTTP service start, after Persistence Framework bootstrap and before the service accepts requests. Same ordering position as the orphan-payload sweep (TQ-3).
 
-AP-10 smoke test verifies no `approved` records remain after E2E pending-write flow under normal conditions, and that the 60-second grace window protects fresh approvals during restart simulation.
+AP-10 smoke test verifies no `approved` records remain after E2E pending-write flow under normal conditions, and that the 300-second grace window protects fresh approvals during restart simulation.
 
 **`executed_requests` unaffected:** This BL introduces a new `pending_writes` table. The existing `executed_requests` table is not modified. Its consumers (`get_latest_denial`, `get_last_executed` in `access_service.py`) continue to work unchanged.
 
@@ -203,7 +226,7 @@ Trade-off: if the HTTP adapter is offline for an extended period and only MCP ru
 2. Persistence Framework bootstrap check + migration application
 3. `SQLitePendingStore` constructed
 4. **Existing pre-BL-05X startup-cleanup calls preserved in current order** (`session_request_store.cleanup_old_executed`, `session_store.cleanup_expired`) — these are independent maintenance for the M² session domain and run regardless of pending-store state. After Persistence-Framework adoption these calls remain at their current position (`access_service.py:306–311`); they sit *after* store construction (step 3) and *before* pending-store maintenance (steps 5–6). Documented here so the full startup ordering is auditable post-BL-05X.
-5. **Stale-approved reconciliation** (TQ-2): `approved` records older than 60 seconds → `failed`
+5. **Stale-approved reconciliation** (TQ-2): `approved` records older than the grace window (300 seconds, v1.5) → `failed`
 6. **Orphan payload sweep** (this section)
 7. Service accepts requests
 
@@ -235,64 +258,130 @@ No migration code written for the < 5 expected straggler case.
 class PendingStore(Protocol):
     """Storage contract for pending write approvals.
     Transaction-safe under SQLite WAL + busy_timeout.
+    All timestamps are UTC ISO-8601 strings (see UTC discipline below).
     """
 
     def create(self, request: PendingWriteRequest) -> None: ...
-    def approve(self, request_id: str, resolved_by: str) -> ApprovalResult:
-        """Transition pending → approved only."""
-    def reject(self, request_id: str, resolved_by: str, reason: str) -> ApprovalResult:
-        """Transition pending → rejected only."""
-    def mark_executed(self, request_id: str, result_json: str) -> ApprovalResult:
-        """Transition approved → executed only."""
-    def mark_failed(self, request_id: str, error: str) -> ApprovalResult:
-        """Transition approved → failed only."""
-    def expire_overdue(self, now: datetime) -> list[str]:
-        """Bulk transition pending → expired for all rows with expires_at < now."""
+
+    def approve(self,
+                request_id: str,
+                resolved_by: str,
+                now_utc: datetime | None = None) -> ApprovalResult:
+        """Transition pending → approved only.
+        Enforces expires_at >= now_utc atomically; expired-pending records
+        are transitioned pending → expired in the same logical step
+        and the call returns ApprovalResult.EXPIRED.
+        """
+
+    def reject(self,
+               request_id: str,
+               resolved_by: str,
+               reason: str,
+               now_utc: datetime | None = None) -> ApprovalResult:
+        """Transition pending → rejected only.
+        Same expires_at enforcement as approve.
+        """
+
+    def mark_executed(self,
+                      request_id: str,
+                      details: dict[str, Any]) -> ApprovalResult:
+        """Transition approved → executed only.
+        Store serialises details to result_json internally.
+        """
+
+    def mark_failed(self,
+                    request_id: str,
+                    error: str) -> ApprovalResult:
+        """Transition approved → failed only.
+        Store wraps error into {"error": ..., "failed_at": ...} dict
+        and serialises internally.
+        """
+
+    def expire_overdue(self, now_utc: datetime | None = None) -> list[str]:
+        """Bulk transition pending → expired for all rows with expires_at < now_utc.
+        Read-side optimisation only; write-side methods (approve/reject)
+        enforce expiry independently and do not rely on this method having
+        been called.
+        """
+
     def get(self, request_id: str) -> PendingWriteRecord | None: ...
     def list_by_status(self, status: str, client_id: str | None = None) -> list[PendingWriteRecord]: ...
     def list_active(self, client_id: str | None = None) -> list[PendingWriteRecord]: ...
 ```
 
+**UTC discipline (v1.5):** All timestamps in `pending_writes` are UTC ISO-8601 strings, produced via one central `_utc_now()` utility inside `SQLitePendingStore` (returns `datetime.now(timezone.utc)`). SQL comparisons use the same normalised UTC format. The `now_utc` parameter on `approve` / `reject` / `expire_overdue` is a **test seam** — production code passes `None` and the store uses its internal clock. Tests inject a fixed `now_utc` for deterministic time-based assertions. Caller does not pass time in production.
+
 **Valid transitions per method:**
 
-| Method | Valid source status | Target status |
-|---|---|---|
-| `create` | (none, new row) | `pending` |
-| `approve` | `pending` | `approved` |
-| `reject` | `pending` | `rejected` |
-| `expire_overdue` | `pending` | `expired` |
-| `mark_executed` | `approved` | `executed` |
-| `mark_failed` | `approved` | `failed` |
+| Method | Valid source status | Target status | Notes |
+|---|---|---|---|
+| `create` | (none, new row) | `pending` | |
+| `approve` | `pending` AND `expires_at >= now_utc` | `approved` | Expired-pending → transitioned to `expired` + return `EXPIRED` |
+| `reject` | `pending` AND `expires_at >= now_utc` | `rejected` | Expired-pending → transitioned to `expired` + return `EXPIRED` |
+| `expire_overdue` | `pending` AND `expires_at < now_utc` | `expired` | Read-side bulk cleanup |
+| `mark_executed` | `approved` | `executed` | |
+| `mark_failed` | `approved` | `failed` | |
 
-Each method enforces its source status via `UPDATE ... WHERE status='<source>'` + row-count check. Wrong source status returns `NOT_PENDING` (for pending-source methods) or `NOT_APPROVED` (for approved-source methods).
+Each method enforces its source status (and, for `approve` / `reject`, the `expires_at` predicate) via a single atomic SQL `UPDATE ... WHERE ...` with row-count check. The store never relies on prior `expire_overdue()` execution to guarantee write-side integrity.
 
-**`ApprovalResult` enum:** `SUCCESS`, `NOT_PENDING`, `NOT_APPROVED`, `NOT_FOUND`.
+**`ApprovalResult` enum (v1.5):**
+
+```python
+class ApprovalResult(Enum):
+    SUCCESS = "success"
+    NOT_PENDING = "not_pending"      # approve/reject: row exists, not in pending
+    NOT_APPROVED = "not_approved"    # mark_executed/mark_failed: row exists, not in approved
+    NOT_FOUND = "not_found"
+    EXPIRED = "expired"              # approve/reject: row was pending but expires_at < now_utc;
+                                     # row has been transitioned to expired by this call
+```
 
 The enum lives in `PendingStore` contract but is **not propagated through Hub return values in this BL**. `ConfirmationHub` maps `ApprovalResult` internally to its current Exception-based contract (preserved as-is). `OperationResult` consolidation is BL-05Y.
+
+**Lazy expiration semantics (v1.5):** `expire_overdue` is a **read-side cleanup optimisation only**. Write-side transitions (`approve`, `reject`) MUST enforce `expires_at` directly in their SQL predicates and cannot rely on prior `expire_overdue()` execution. This closes the v1.4 Ghost Approval rift: a pending record that is logically expired but physically still `status='pending'` (because no read has triggered `expire_overdue` yet) is correctly rejected as `EXPIRED` by `approve` / `reject` — and transitioned to `expired` in the same step.
+
+**`approve` / `reject` two-statement pattern:**
+
+The atomic operation is conceptually:
+
+```
+1. Try: UPDATE ... SET status='approved' WHERE id=? AND status='pending' AND expires_at >= ?
+   If row_count == 1: return SUCCESS
+
+2. Try: UPDATE ... SET status='expired', resolved_at=?, resolved_by='system'
+        WHERE id=? AND status='pending' AND expires_at < ?
+   If row_count == 1: return EXPIRED
+
+3. SELECT status FROM pending_writes WHERE id=?
+   If row missing: return NOT_FOUND
+   Else: return NOT_PENDING
+```
+
+Both UPDATEs share one transaction with `BEGIN IMMEDIATE` to prevent another writer interleaving between steps 1 and 2.
 
 **`expire_overdue` implementation:** Single atomic SQL with `RETURNING` clause:
 
 ```sql
 UPDATE pending_writes
-SET status = 'expired', resolved_at = ?
+SET status = 'expired', resolved_at = ?, resolved_by = 'system'
 WHERE expires_at < ? AND status = 'pending'
 RETURNING request_id;
 ```
 
-**`expire_overdue` trigger pattern:** The method is called via **lazy expiration**: `ConfirmationHub.list_active()` (and equivalent read paths used by the Governance Panel + adapters) invokes `store.expire_overdue(now)` at the start of the call, before returning results. This piggybacks expiration on natural read traffic — no background thread, no cron, no scheduling. In the solo-operator setup, expired records are reconciled the next time anyone looks at the pending list. Acceptable trade-off: an expired record may stay in `pending` status briefly until the next read; the actual `expires_at` is the authoritative time, status is eventual-consistent within seconds.
+**`expire_overdue` trigger pattern:** The method is called via **lazy expiration**: `ConfirmationHub.list_active()` (and equivalent read paths used by the Governance Panel + adapters) invokes `store.expire_overdue(now)` at the start of the call, before returning results. This piggybacks expiration on natural read traffic — no background thread, no cron, no scheduling. **This optimisation is now strictly read-side**: it keeps read results consistent without requiring a scheduler, but does not protect integrity — that responsibility moved to the write-side predicates above.
 
 **SQLite version dependency:** `RETURNING` requires SQLite ≥ 3.35.0 (released 2021-03). Python ≥ 3.11 ships with SQLite ≥ 3.37 in its built-in `sqlite3` module, which Gepetto's venv uses. AP-3 verifies the runtime SQLite version at migration time. If a future deployment ever runs against SQLite < 3.35, the fallback pattern is `SELECT request_id FROM pending_writes WHERE expires_at < ? AND status = 'pending'` followed by a same-transaction `UPDATE` — two statements, one transaction, equivalent semantics.
 
-**`result_json` size discipline:** The `SQLitePendingStore` implementation hard-truncates `result_json` at 2000 characters before writing. When truncation occurs, the store sets `"truncated": true` in the JSON (or appends a marker if non-JSON form was passed) and logs a warning. Truncation is observable, not silent. This protects the DB row size against runaway error traces that a careless caller might pass to `mark_failed`, while preserving the ability to detect downstream that information was lost. Large error contexts belong in structured logging, not in this column.
+**`result_json` serialisation discipline:** See TQ-2 “Truncation contract (v1.5)” above. The store accepts structured metadata (`dict` for `mark_executed`, `str` error for `mark_failed`), truncates at field level on the dict, serialises with `json.dumps`, and guarantees valid JSON in the stored value. No caller ever passes a serialised JSON string to the store.
 
 **Error semantics:**
 - `DuplicateRequestError` on create with existing request_id
-- All transitions return `ApprovalResult` enum, never raise on race-lost
+- All transitions return `ApprovalResult` enum, never raise on race-lost or expiry
 - DB errors propagate as `sqlite3` exceptions
 
 **Callers needing current status after race-lost:** When a transition returns `NOT_PENDING` or `NOT_APPROVED`, the contract does not embed the actual current status in the result. Callers that need it (notably BL-05Y, which populates `OperationResult.current_status`) must follow up with `get(request_id)` to read the actual DB state. This keeps the `ApprovalResult` enum simple and the contract row-count-driven.
 
-**Transaction boundaries:** Each method is its own transaction.
+**Transaction boundaries:** Each method is its own transaction. The `approve` / `reject` two-step pattern (try-approve, then try-expire) runs inside a single `BEGIN IMMEDIATE` transaction.
 
 **Hash verification:** Not in the contract. `ConfirmationHub` re-verifies `payload_hash` against filesystem before calling `mark_executed`.
 
@@ -328,12 +417,15 @@ RETURNING request_id;
 |---|---|---|
 | In-flight pending at cutover | Low (currently 0) | Pre-cutover assertion + manual hand-resolution |
 | WAL contention worse than JSONL replay | Low | `sessions`/`session_requests` already use WAL; `busy_timeout=5000` explicit |
-| Test regression in `test_confirmation_hub.py` (710 LOC) | Medium | AP-1 includes test-fixture reconnaissance; contract extraction (AP-4) decouples test fixtures from backend |
+| Test regression in `test_confirmation_hub.py` (692 LOC post-BL-067) | Medium | AP-1 includes test-fixture reconnaissance; contract extraction (AP-4) decouples test fixtures from backend |
 | `adopt --as-version 1` failure due to code-init drift | Low | AP-1 generates baseline via in-memory reference DB built from current code-init statements, fingerprint-verifies against live DB before adoption |
 | Schema drift between `001_initial.sql` and code-init | Medium | AP-1 reference-DB introspection (above) catches drift |
 | Orphan payloads accumulate when HTTP adapter is offline (only MCP running) | Low | HTTP-only sweep policy accepted (TQ-3). Orphans accumulate temporarily, reconciled when HTTP restarts. |
 | Startup sweep blocks service start on large dirs | Low | Chunked scan, hard timeout, incomplete sweep logged not fatal |
-| Stale `approved` records after service crash | Low | Auto-reconciliation to `failed` on startup (TQ-2) — preserves audit integrity |
+| Stale `approved` records after service crash | Low | Auto-reconciliation to `failed` on startup with 300-second grace window (TQ-2 v1.5) — preserves audit integrity |
+| Cross-process execution assassination during startup reconciliation | Low/Medium | **Accepted transitional risk (v1.5).** If MCP is mid-execution on a long-running payload (>300s) and HTTP restarts concurrently, HTTP's reconciliation may mark the `approved` record as `failed` and delete the payload file mid-job. Mitigation: grace window raised from 60s (v1.4) to 300s (v1.5) — typical pending writes are sub-second to a few seconds, so 300s is multiple orders of magnitude above realistic execution time. **Robust fix (execution heartbeat or explicit `executing` state) deferred to BL-05W or a dedicated Execution Lifecycle BL.** Trigger for activating the deferred fix: real long-running writes appear in production, or BL-036 Multi-Device-Setup expands the concurrency profile. |
+| Ghost Approval via lazy expiration (v1.4 rift, fixed in v1.5) | Closed | Write-side methods (`approve`, `reject`) enforce `expires_at >= now_utc` directly in their SQL predicates; expired-pending records are transitioned `pending → expired` in the same step (TQ-6 v1.5). No reliance on prior `expire_overdue()` execution. |
+| JSON corruption via blind string truncation (v1.4 rift, fixed in v1.5) | Closed | Store accepts structured metadata, truncates at field level on the dict before `json.dumps()`. Hard contract: stored `result_json` MUST always be valid JSON (TQ-2 v1.5). |
 | `approved` records stuck in runtime without crash | Low | No auto-expiration in this BL. Visible in pending list. Future BL may add timeout via `expire_overdue` mechanism if operational need emerges. |
 | TOCTOU race in Hub's Exception-mapping during BL-05X transition window | Low (briefly visible until BL-05Y merges) | `ApprovalResult` returns `NOT_PENDING` from `UPDATE`-row-count, then Hub does `get()` to read current status for Exception classification. Between the two calls, another process may have transitioned the record further. Result: Exception message may report a status that is "newer" than the moment of race-loss. Acceptable transitional behaviour — superseded by BL-05Y's `OperationResult` which carries `current_status` directly. |
 | Merge conflicts with parallel BL-068 (AuditLogger Retirement) | Medium | Both touch `confirmation_hub.py` + HTTP endpoints. Sequence: BL-068 merges first (smaller, mechanical), BL-05X rebases. |
@@ -358,13 +450,13 @@ If Triangle rejects in later passes:
 | **AP-1** | **Schema baseline & test reconnaissance.** Build a reference DB in-memory by running the current `CREATE TABLE IF NOT EXISTS` statements from `SQLiteSessionStore._init_db()` and `SQLiteSessionRequestStore._init_db()` (both in `Gepetto/M2/identity/stores/`). Introspect both the reference DB and the live `access.db`. Fingerprint-verify they match — any divergence indicates manual schema intervention and requires operator review before proceeding. Generate `001_initial.sql` from the verified schema. Identify `CREATE TABLE IF NOT EXISTS` neutralisation surface in the two store files. **Test-coverage reconnaissance:** scan `test_confirmation_hub.py` (692 LOC) for JSONL-coupled fixtures, file-path dependencies, and direct JSONL-content assertions; additionally scan `test_mcp_governance.py` (7 known mock-points on `confirmation_hub.reload`, lines 334/345/370/381/404/445/468) to estimate AP-8 mock-removal scope. **Beifang (in-scope mechanical):** (a) remove the stale `"audit logging"` reference from the `access_service.py` file-header `Summary` field (left over from BL-068); (b) convert the two f-string SQL statements in `sqlite_session_request_store.py` (`cleanup_expired`, `cleanup_old_executed`) to parameter binding — ints are int-typed so there is no SQLi risk today, but f-string-SQL is a code-smell and the Persistence-Framework adoption is the natural moment to retire it. | Migration ready, schema verified, neutralisation surface mapped, test migration scope estimated (both test files), header summary cleaned, f-string SQL retired |
 | **AP-2** | Neutralise code-init `CREATE TABLE IF NOT EXISTS` in `sqlite_session_store.py` and `sqlite_session_request_store.py` (the `_init_db()` methods become no-ops, or are dropped entirely — decided based on AP-1 reconnaissance). Verify service/tests run without schema mutation. Register `access` in `_DEFAULT_DB_REGISTRY`. Run `adopt --as-version 1`. Verify bootstrap check green. **PRAGMA discipline note:** the per-connection PRAGMAs in `SQLiteSessionStore._connect()` and `SQLiteSessionRequestStore._connect()` are *not* removed in this AP — they remain operational and harmless under WAL (PRAGMAs are connection-scoped, the framework's bootstrap PRAGMA-set runs once at adoption time and the per-connection re-setting is redundant but does not contradict it). De-duplication of `_connect()` is BL-05W's territory. | `access.db` versioned, code-init removed |
 | **AP-3** | New migration `002_pending_writes.sql` — table + indexes. WAL/busy_timeout PRAGMA review across all `access.db` connection layers. **Verify runtime SQLite version supports `RETURNING` (≥ 3.35).** If below threshold, document the SELECT+UPDATE fallback pattern for `expire_overdue`. | Schema deployed, PRAGMAs verified, SQLite version confirmed |
-| **AP-4** | Define + commit contract modules **before** backend implementation: `PendingStore` Protocol, `ApprovalResult` enum, `PendingWriteRequest`/`PendingWriteRecord` dataclasses. Then implement `SQLitePendingStore`. | Contract live, SQLite backend complete |
+| **AP-4** | Define + commit contract modules **before** backend implementation: `PendingStore` Protocol, `ApprovalResult` enum (incl. v1.5 `EXPIRED`), `PendingWriteRequest`/`PendingWriteRecord` dataclasses. Then implement `SQLitePendingStore`. **v1.5 implementation requirements:** (a) central `_utc_now()` utility produces all timestamps as UTC-aware `datetime` objects; (b) `approve` / `reject` use the two-statement pattern (try-approve with `expires_at >= now_utc`, then try-expire with `expires_at < now_utc`) inside one `BEGIN IMMEDIATE` transaction; (c) `mark_executed` accepts `dict[str, Any]`, `mark_failed` accepts `str` error; both serialise internally via field-level dict-truncation → `json.dumps()` with the defensive 2000-char backstop and `truncated: true` marker; (d) `now_utc` parameters on time-sensitive methods are test seams (default `None` = use store-internal clock). | Contract live, SQLite backend complete, UTC discipline enforced, Ghost-Approval and JSON-corruption rifts closed by construction |
 | **AP-5** | `ConfirmationHub` migrated to `PendingStore` contract. Internal mapping from `ApprovalResult` to current Exception-based public API. | Hub uses contract; public API preserved |
 | **AP-6** | Migrate `test_confirmation_hub.py` (692 LOC post-BL-067) to `PendingStore` contract + SQLite backend. | Test suite migrated |
 | **AP-7** | Pre-cutover assertion (zero in-flight pending). Cutover production wiring to SQLite. Remove `hub.reload()` calls from HTTP + MCP adapters. | SQLite live in production path |
 | **AP-8** | Delete legacy JSONL backend code from Hub. Add startup orphan-payload sweep with chunking + timeout. | Single backend, single source of truth |
 | **AP-9** | Docs (fact sheets, master.md) + BacklogMaster updates: mark BL-05X as merged/complete with new scope reflected; ensure BL-05Y card exists in BacklogMaster with dependency on BL-05X recorded; ensure BL-068 merge state is reflected (closed if already merged, active if pending). | Closure prep, backlog hygiene clean |
-| **AP-10** | Live smoke: Governance Panel + pending write E2E via MCP + HTTP. Confirm no stale `approved` records after normal flow. **Crash-recovery test:** kill service after `approved` (record older than 60s), restart, verify record auto-transitioned to `failed` with `failed_at` set. **Grace-window test:** approve a record, immediately restart HTTP — verify the fresh approval is NOT failed by reconciliation. **Symmetry verification:** pending write created via MCP is visible to HTTP adapter without `hub.reload()` calls (proves multi-process WAL works as JSONL-replay replacement). | Smoke green, multi-process consistency proven, reconciliation guard verified |
+| **AP-10** | Live smoke: Governance Panel + pending write E2E via MCP + HTTP. Confirm no stale `approved` records after normal flow. **Crash-recovery test:** kill service after `approved` (record older than 300s), restart, verify record auto-transitioned to `failed` with `failed_at` set. **Grace-window test:** approve a record, immediately restart HTTP — verify the fresh approval is NOT failed by reconciliation (record is well within the 300s window). **Symmetry verification:** pending write created via MCP is visible to HTTP adapter without `hub.reload()` calls (proves multi-process WAL works as JSONL-replay replacement). **v1.5 additions — Ghost-Approval & JSON-integrity verification:** (a) **expire-then-approve**: create pending with short expiry, wait past expiry without triggering any `list_active()` read, call `approve` directly; verify result is `EXPIRED`, record is now `status='expired'`, no approval happened; (b) **expire-then-reject**: same setup, call `reject` instead; verify result is `EXPIRED`, record is `status='expired'`; (c) **result_json truncation**: trigger `mark_failed` with an error string >2000 chars; verify stored `result_json` parses as valid JSON via `json.loads`, contains `"truncated": true`, and the truncation is visible; (d) **crash reconciliation honours 300s grace**: approve a record, restart HTTP within <300s of approval; verify record is NOT touched by reconciliation. | Smoke green, multi-process consistency proven, reconciliation guard verified, Ghost-Approval closure proven, JSON-integrity proven |
 | **AP-11** | Branch merge + tag | Merged |
 
-**AP count:** 11 (unchanged from v1.3; v1.4 adds Beifang sub-steps inside AP-1 and a PRAGMA discipline note inside AP-2, no new APs).
+**AP count:** 11 (unchanged from v1.3 / v1.4; v1.5 deepens AP-4 implementation requirements and extends AP-10 smoke-test list, no new APs).
