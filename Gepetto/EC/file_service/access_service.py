@@ -13,7 +13,7 @@
 # Status: "Active"
 # Summary: >
 #   Main access service module with request dispatch, config loading,
-#   session-gate logic, and audit logging. Orchestrates SessionManager,
+#   and session-gate logic. Orchestrates SessionManager,
 #   ConfirmationHub, and per-client governance via MKStore. Reads client
 #   state from MKStore (MK/governance.db). Per-client governance
 #   (workspace_root, read/write_auto_approve flags) is the sole
@@ -37,7 +37,7 @@ Access Service - Central Filesystem Governance
 Purpose: Request dispatch with session-gate and per-client governance
 Dependencies: session_manager.py, MKStore, config YAMLs
 Run: python access_service.py --test-config (for testing)
-Error Handling: Returns structured responses, logs all operations
+Error Handling: Returns structured responses, returns structured decisions to adapters
 
 Request Flow:
 1. Client request arrives (client_id, action, path)
@@ -45,7 +45,6 @@ Request Flow:
 3. IF external + read: Check session (return session_required if missing)
 4. Apply per-client governance (workspace_root + auto-approve flags)
 5. Return decision: allow, deny, require_confirmation, session_required
-6. Log operation to audit log
 
 Example:
   request("claude_desktop", "read", "workspace/Status.md")
@@ -401,14 +400,18 @@ class AccessService:
           1. ``GovernanceTooling.set_workspace_root`` writes the new root.
           2. Pending **write-confirmation** requests in ConfirmationHub
              (per-client) are rejected with reason
-             ``WORKSPACE_ROOT_CHANGE_REJECT_REASON``. Audit-trail is
-             preserved via ``ConfirmationHub.reject_request``.
+             ``WORKSPACE_ROOT_CHANGE_REJECT_REASON``. The rejection is
+             recorded as a state transition in the ConfirmationHub backend
+             (JSONL event today; SQLite row after BL-05X) via
+             ``ConfirmationHub.reject_request``.
           3. Pending **read-session-approval** requests in
              ``session_request_store`` are deleted (no per-record reject
              API exists; PRIMARY KEY is ``client_id``).
           4. The active session in ``session_store`` is deleted.
-          5. An audit event is logged with ``correlation_id`` for
-             cross-system traceability.
+          5. ``correlation_id`` is threaded through the call chain for
+             cross-system traceability (logged by callers / adapters as
+             appropriate; no central audit sink in this service after
+             BL-068).
 
         ``self.workspace_root`` (global) is intentionally NOT touched —
         per-client roots live in ``governance.db.clients.workspace_root``
@@ -421,7 +424,7 @@ class AccessService:
                      empty / whitespace-only strings).
             actor: Logical operator name written to ``updated_by``.
             correlation_id: Optional ``X-Correlation-Id`` value, threaded
-                           through to the audit event.
+                           through the call chain for traceability.
 
         Returns:
             Dict summarising the change. Keys:
@@ -501,8 +504,10 @@ class AccessService:
         tooling.set_workspace_root(slot_id, new_root, actor=actor)
 
         # 2. Reject pending write-confirmation requests for this client.
-        # ``reject_request`` writes a JSONL ``rejected`` event and
-        # cleans the payload file — audit trail preserved.
+        # ``reject_request`` records the rejection in the ConfirmationHub
+        # backend (JSONL event today; SQLite row after BL-05X) and
+        # cleans the payload file — rejection is observable in the
+        # ConfirmationHub state, not in a separate audit sink.
         pending = self.confirmation_hub.get_pending_requests(client_id=slot_id)
         pending_writes_rejected = 0
         for req in pending:
