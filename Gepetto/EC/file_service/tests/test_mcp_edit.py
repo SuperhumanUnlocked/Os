@@ -114,25 +114,6 @@ class TestEditWriteFlow:
         assert 'diff' in result
 
     @patch('time.sleep')
-    def test_edit_pending_confirmation_audit(self, mock_sleep, mcp_adapter, temp_workspace):
-        """Edit pending flow writes audit row with action=edit, result=pending."""
-        target = temp_workspace['workspace'] / "audit_edit.txt"
-        target.write_text("before\n", encoding='utf-8')
-
-        mcp_adapter.handle_edit(
-            "audit_edit.txt",
-            [{"old_text": "before", "new_text": "after"}],
-            dry_run=False,
-        )
-
-        lines = temp_workspace['audit_file'].read_text(encoding="utf-8").splitlines()
-        last_entry = json.loads(lines[-1])
-        assert last_entry['tool'] == 'access_edit'
-        assert last_entry['action'] == 'edit'
-        assert last_entry['result'] == 'pending'
-        assert last_entry['dry_run'] is False
-
-    @patch('time.sleep')
     def test_target_pre_hash_calculated_for_edit(self, mock_sleep, mcp_adapter, temp_workspace):
         """Edit request carries target_pre_hash and the post-edit content (not original)."""
         target = temp_workspace['workspace'] / "hash_edit.txt"

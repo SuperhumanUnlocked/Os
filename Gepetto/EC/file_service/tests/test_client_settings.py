@@ -77,9 +77,7 @@ def ws(tmp_path):
         "workspace": {"root": str(workspace)},
         "sessions": {"timeout_minutes": 240},
         "logging": {
-            "audit_log_path": "data/access_log.jsonl",
             "level": "INFO",
-            "audit": {"store_absolute_paths": False},
         },
     }
     (config_dir / "service.yaml").write_text(yaml.dump(svc))
@@ -258,7 +256,6 @@ class TestDualPathWriteEndpoints:
             "sessions": {"timeout_minutes": 240},
             "confirmations": {"default_timeout_minutes": 60},
             "logging": {
-                "audit_log_path": "data/access_log.jsonl",
                 "level": "INFO",
             },
         }

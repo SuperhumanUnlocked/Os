@@ -47,18 +47,16 @@ class WriteExecutor:
     def __init__(self,
                  workspace_root: Path,
                  file_ops,       # FileOperations instance
-                 audit_logger):  # AuditLogger instance
+                 ):
         """
         Initialize WriteExecutor.
         
         Args:
             workspace_root: Workspace root path
             file_ops: FileOperations instance
-            audit_logger: AuditLogger instance
         """
         self.workspace_root = workspace_root
         self.file_ops = file_ops
-        self.audit = audit_logger
     
     def execute(self, request: Dict) -> Dict:
         """

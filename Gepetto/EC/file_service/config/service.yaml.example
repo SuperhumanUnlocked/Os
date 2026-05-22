@@ -86,18 +86,8 @@ confirmations:
   default_timeout_minutes: 60
 
 logging:
-  # Audit log configuration
-  audit_log_path: "data/access_log.jsonl"
-  
   # Log level (DEBUG, INFO, WARNING, ERROR)
   level: "INFO"
-  
-  # Audit log settings
-  audit:
-    # Store absolute paths in audit log
-    # WARNING: Absolute paths may leak sensitive info in shared logs
-    # Only stored for non-external clients when enabled
-    store_absolute_paths: false
   
   # Log rotation (future improvement)
   rotation:

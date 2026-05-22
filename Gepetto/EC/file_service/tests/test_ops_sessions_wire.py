@@ -112,7 +112,6 @@ sessions:
 confirmations:
   default_timeout_minutes: 60
 logging:
-  audit_log_path: "{str(data_dir).replace(chr(92), '/')}/test_audit.jsonl"
   level: "INFO"
 """
     (config_dir / "service.yaml").write_text(config_content)

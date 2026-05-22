@@ -59,7 +59,7 @@ Start:
 
 Coexistence:
   M2 also exposes a Python library surface: S1 (file_service) imports
-  ConfirmationHub, SessionManager, session stores, and AuditLogger directly.
+  ConfirmationHub, SessionManager, and session stores directly.
 """
 
 from __future__ import annotations

@@ -147,7 +147,6 @@ class TestHTTPAdapter:
                 }
             },
             "logging": {
-                "audit_log_path": "data/access_log.jsonl",
                 "level": "INFO"
             },
             "sessions": {
@@ -402,7 +401,6 @@ confirmations:
   default_timeout_minutes: 60
 
 logging:
-  audit_log_path: "{str(tmp_path).replace(chr(92), '/')}/data/test_audit.jsonl"
   level: "INFO"
         """
         
@@ -505,7 +503,6 @@ confirmations:
   default_timeout_minutes: 60
 
 logging:
-  audit_log_path: "{str(tmp_path).replace(chr(92), '/')}/data/test_audit.jsonl"
   level: "INFO"
         """
         
@@ -596,7 +593,6 @@ confirmations:
   default_timeout_minutes: 60
 
 logging:
-  audit_log_path: "{str(tmp_path).replace(chr(92), '/')}/data/test_audit.jsonl"
   level: "INFO"
         """
         
@@ -735,7 +731,6 @@ sessions:
 confirmations:
   default_timeout_minutes: 60
 logging:
-  audit_log_path: "{str(tmp_path).replace(chr(92), '/')}/data/test_audit.jsonl"
   level: "INFO"
         """
         (config_dir / "service.yaml").write_text(config_content)
@@ -870,7 +865,6 @@ sessions:
 confirmations:
   default_timeout_minutes: 60
 logging:
-  audit_log_path: "{str(data_dir).replace(chr(92), '/')}/test_audit.jsonl"
   level: "INFO"
     """
     (config_dir / "service.yaml").write_text(config_content)

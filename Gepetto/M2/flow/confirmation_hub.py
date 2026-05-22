@@ -53,8 +53,7 @@ class ConfirmationHub:
                  payload_dir: Path,
                  workspace_root: Path,
                  config: dict,
-                 write_executor,  # WriteExecutor instance
-                 audit_logger):   # AuditLogger instance
+                 write_executor):  # WriteExecutor instance
         """
         Initialize ConfirmationHub.
         
@@ -64,7 +63,6 @@ class ConfirmationHub:
             workspace_root: Workspace root for validation
             config: Service configuration (timeout etc.)
             write_executor: WriteExecutor instance
-            audit_logger: AuditLogger instance
         """
         self.queue_file = queue_file
         self.payload_dir = payload_dir
@@ -73,7 +71,6 @@ class ConfirmationHub:
         confirmations_config = config.get('confirmations', {})
         self.timeout_minutes = confirmations_config.get('default_timeout_minutes', 60)
         self.write_executor = write_executor
-        self.audit = audit_logger
         
         # Ensure directories exist
         self.payload_dir.mkdir(parents=True, exist_ok=True)
@@ -357,16 +354,6 @@ class ConfirmationHub:
             # Cleanup payload only on success
             self._cleanup_payload(request_id)
             
-            # Audit log (SYNC!)
-            self.audit.log_sync(
-                client_id=created["client_id"],
-                action=created["action"],
-                path=created["path"],
-                result="executed",
-                request_id=request_id,
-                bytes_written=result.get("bytes_written")
-            )
-            
             return {"status": "success", "result": result}
         
         else:
@@ -384,16 +371,6 @@ class ConfirmationHub:
             self.state[request_id]["result"] = result
             
             # Payload NOT cleaned (for debug/retry)
-            
-            # Audit log (SYNC!)
-            self.audit.log_sync(
-                client_id=created["client_id"],
-                action=created["action"],
-                path=created["path"],
-                result="execution_failed",
-                request_id=request_id,
-                error=result.get("error")
-            )
             
             return {"status": "error", "result": result}
     

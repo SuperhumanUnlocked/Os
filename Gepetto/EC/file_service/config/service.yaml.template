@@ -72,10 +72,7 @@ confirmations:
   default_timeout_minutes: 60
 
 logging:
-  audit_log_path: data/access_log.jsonl
   level: INFO
-  audit:
-    store_absolute_paths: false
   rotation:
     enabled: false
     max_size_mb: 100

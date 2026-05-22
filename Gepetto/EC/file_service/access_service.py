@@ -66,7 +66,6 @@ from dataclasses import dataclass
 from Gepetto.M2.identity.session_manager import SessionManager
 from Gepetto.M2.identity.stores.sqlite_session_store import SQLiteSessionStore
 from Gepetto.M2.identity.stores.sqlite_session_request_store import SQLiteSessionRequestStore
-from Gepetto.M2.audit_logger import AuditLogger
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 
 # Cross-domain imports: MK governance (read-only)
@@ -311,16 +310,10 @@ class AccessService:
         # Initialize file operations
         self.file_ops = FileOperations(self.workspace_root)
         
-        # Initialize audit logger
-        audit_log_path = config_path.parent / self.service_config['logging']['audit_log_path']
-        audit_log_path.parent.mkdir(parents=True, exist_ok=True)
-        self.audit_logger = AuditLogger(audit_log_path)
-        
         # Initialize write executor
         self.write_executor = WriteExecutor(
             workspace_root=self.workspace_root,
             file_ops=self.file_ops,
-            audit_logger=self.audit_logger
         )
         
         # Initialize confirmation hub
@@ -334,18 +327,11 @@ class AccessService:
             workspace_root=self.workspace_root,
             config=self.service_config,
             write_executor=self.write_executor,
-            audit_logger=self.audit_logger
         )
         
         # access.db holds sessions + session_requests. Kept accessible
         # for MCPAdapter via session_store / session_request_store.
         self.db_file = db_file
-        
-        # Legacy audit log path (for old-style logging)
-        self.audit_log_path = str(audit_log_path)
-        
-        # Ensure data directory exists
-        os.makedirs(os.path.dirname(self.audit_log_path), exist_ok=True)
     
     def _load_yaml(self, filename: str) -> Dict:
         """Load YAML configuration file from config_dir."""
@@ -389,23 +375,11 @@ class AccessService:
         self.write_executor = WriteExecutor(
             workspace_root=self.workspace_root,
             file_ops=self.file_ops,
-            audit_logger=self.audit_logger
         )
         
         # Re-wire ConfirmationHub (NOT re-instantiated: preserves queue state)
         self.confirmation_hub.workspace_root = self.workspace_root
         self.confirmation_hub.write_executor = self.write_executor
-        
-        # 4. Audit log
-        self.audit_logger.log_sync(
-            client_id="system",
-            action="config_reload",
-            path="",
-            result="success",
-            event="config_reloaded",
-            old_root=str(old_root),
-            new_root=str(self.workspace_root)
-        )
     
     def apply_workspace_root_change_for_client(
         self,
@@ -556,28 +530,6 @@ class AccessService:
             sessions_revoked = 1
         else:
             sessions_revoked = 0
-
-        # 5. Audit event (best-effort, non-critical).
-        try:
-            self.audit_logger.log_sync(
-                client_id=actor,
-                action="workspace_root_change_for_client",
-                path=new_root,
-                result="success",
-                event="workspace_root_changed_for_client",
-                slot_id=slot_id,
-                old_root=old_root,
-                new_root=new_root,
-                pending_writes_rejected=pending_writes_rejected,
-                session_requests_cleared=session_requests_cleared,
-                sessions_revoked=sessions_revoked,
-                correlation_id=correlation_id,
-            )
-        except Exception as audit_err:
-            import logging
-            logging.warning(
-                f"Audit log failed for per-client root change: {audit_err}"
-            )
 
         return {
             "status": "ok",
@@ -1216,7 +1168,6 @@ def test_config_loading():
         print(f"\n✅ Write Components Initialized")
         print(f"   WriteExecutor: {type(service.write_executor).__name__}")
         print(f"   ConfirmationHub: {type(service.confirmation_hub).__name__}")
-        print(f"   AuditLogger: {type(service.audit_logger).__name__}")
         
         print("\n=== All Config Tests Passed ===")
         return True

@@ -82,9 +82,7 @@ def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
         "sessions": {"timeout_minutes": 240},
         "confirmations": {"default_timeout_minutes": 60},
         "logging": {
-            "audit_log_path": "data/access_log.jsonl",
             "level": "INFO",
-            "audit": {"store_absolute_paths": False},
         },
         "http": {
             "enabled": True,

@@ -88,21 +88,9 @@ async def get_sessions_list(request: Request):
         400: Missing client_id
         403: IP not allowed or client_id binding failed
     """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
     # Extract & validate client_id
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_get_sessions",
-            path="/ops/sessions/list",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
         return error_resp
     
     # Get active sessions
@@ -112,17 +100,6 @@ async def get_sessions_list(request: Request):
     # serialized via SessionData.to_dict() upstream), so **s splat is
     # the correct construction path.
     items = [ActiveSessionDTO(**s) for s in sessions]
-    
-    # Audit
-    audit_logger.log_with_context(
-        client_id=client_id,
-        action="ops_get_sessions",
-        path="/ops/sessions/list",
-        result="success",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        count=len(sessions)
-    )
     
     return SessionsListResponse(
         status="success",
@@ -149,38 +126,14 @@ async def revoke_session(req: RevokeSessionRequest, request: Request):
         400: Missing client_id
         403: Not authorized
     """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
     # Extract & validate client_id (the one performing the action)
     calling_client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
-        audit_logger.log_with_context(
-            client_id=calling_client_id or "unknown",
-            action="ops_revoke_session",
-            path="/ops/sessions/revoke",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
         return error_resp
     
     # Revoke session (idempotent)
     svc = request.app.state.access_service
     revoked = svc.session_manager.terminate_session(req.client_id)
-    
-    # Audit
-    audit_logger.log_with_context(
-        client_id=calling_client_id,
-        action="ops_revoke_session",
-        path="/ops/sessions/revoke",
-        result="success" if revoked else "not_found",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        target_client_id=req.client_id,
-        revoked=revoked
-    )
     
     return SessionRevokeResponse(
         status="ok",
@@ -201,38 +154,15 @@ async def list_session_requests(request: Request):
         200: {"status": "success", "count": N, "requests": [...]}
         403: Not authorized
     """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
     # Extract & validate client_id
     calling_client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
-        audit_logger.log_with_context(
-            client_id=calling_client_id or "unknown",
-            action="ops_list_session_requests",
-            path="/ops/sessions/requests",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
         return error_resp
     
     # Get pending requests
     svc = request.app.state.access_service
     requests = svc.session_request_store.list_pending()
     items = [SessionRequestDTO(**r.to_dict()) for r in requests]
-    
-    # Audit
-    audit_logger.log_with_context(
-        client_id=calling_client_id,
-        action="ops_list_session_requests",
-        path="/ops/sessions/requests",
-        result="success",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        count=len(requests)
-    )
     
     return SessionRequestsListResponse(
         status="success",
@@ -262,21 +192,9 @@ async def approve_session_request(req: dict, request: Request):
         body fields now produce 400. Accepted as contract hardening for an
         ops endpoint.
     """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
     # Extract & validate calling client
     calling_client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
-        audit_logger.log_with_context(
-            client_id=calling_client_id or "unknown",
-            action="ops_approve_session_request",
-            path="/ops/sessions/requests/approve",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
         return error_resp
     
     # model_validate inline; wire-stable 400 on missing/invalid/extra fields.
@@ -295,15 +213,6 @@ async def approve_session_request(req: dict, request: Request):
     session_req = svc.session_request_store.approve(target_client_id)
     
     if not session_req:
-        audit_logger.log_with_context(
-            client_id=calling_client_id,
-            action="ops_approve_session_request",
-            path="/ops/sessions/requests/approve",
-            result="not_found",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            target_client_id=target_client_id
-        )
         return JSONResponse(
             {"status": "error", "error": "NotFound",
              "message": f"Session request not found for client: {target_client_id}"},
@@ -314,18 +223,6 @@ async def approve_session_request(req: dict, request: Request):
     current_revision = svc.session_store.get_current_root_revision()
     session_id = svc.session_manager.create_session(target_client_id, current_revision)
     session = svc.session_manager.store.get(target_client_id)
-    
-    # Audit
-    audit_logger.log_with_context(
-        client_id=calling_client_id,
-        action="ops_approve_session_request",
-        path="/ops/sessions/requests/approve",
-        result="success",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        target_client_id=target_client_id,
-        session_id=session_id
-    )
     
     session_dto = ActiveSessionDTO(**session.to_dict()) if session else None
     return SessionRequestApproveResponse(
@@ -356,21 +253,9 @@ async def deny_session_request(req: dict, request: Request):
         body fields now produce 400. Accepted as contract hardening for an
         ops endpoint.
     """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-    
     # Extract & validate calling client
     calling_client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
-        audit_logger.log_with_context(
-            client_id=calling_client_id or "unknown",
-            action="ops_deny_session_request",
-            path="/ops/sessions/requests/deny",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
         return error_resp
     
     # model_validate inline; wire-stable 400.
@@ -387,18 +272,6 @@ async def deny_session_request(req: dict, request: Request):
     # Deny request (removes from store)
     svc = request.app.state.access_service
     denied = svc.session_request_store.deny(target_client_id)
-    
-    # Audit
-    audit_logger.log_with_context(
-        client_id=calling_client_id,
-        action="ops_deny_session_request",
-        path="/ops/sessions/requests/deny",
-        result="success" if denied else "not_found",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        target_client_id=target_client_id,
-        denied=denied
-    )
     
     return SessionRequestDenyResponse(
         status="ok",

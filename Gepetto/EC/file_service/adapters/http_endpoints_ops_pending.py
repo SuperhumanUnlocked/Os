@@ -113,17 +113,6 @@ async def get_pending_list(request: Request, limit: int = 50):
             pass
         items.append(PendingRequestDTO(**item))
     
-    # Log access (audit trail)
-    request.app.state.access_service.audit_logger.log_with_context(
-        client_id=client_id,
-        action="ops_list_pending",
-        path="/ops/pending",
-        result="success",
-        client_ip=request.state.client_ip,
-        correlation_id=request.state.request_id,
-        count=len(items)
-    )
-    
     return PendingListResponse(
         status="success",
         count=len(items),
@@ -170,17 +159,6 @@ async def get_pending_detail(request: Request, request_id: str):
         # If normalization fails, leave as-is (shouldn't happen)
         pass
     
-    # Log access (audit trail)
-    request.app.state.access_service.audit_logger.log_with_context(
-        client_id=client_id,
-        action="ops_get_pending",
-        path=f"/ops/pending/{request_id}",
-        result="success",
-        client_ip=request.state.client_ip,
-        correlation_id=request.state.request_id,
-        request_id=request_id
-    )
-    
     return PendingDetailResponse(
         status="success",
         request=PendingRequestDetailDTO(**item),
@@ -205,26 +183,12 @@ async def approve_request(request: Request, request_id: str):
         403: Not authorized or Actor≠Actor
         404: Request not found
         500: Execution error
-    
-    Audit: Logs ALL outcomes (404, 403, success, error).
     """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
     correlation_id = request.state.request_id
     
     # Layer 2: Extract & validate client_id
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
-        # Audit: validation error
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
         return error_resp
     
     # Get hub
@@ -238,15 +202,6 @@ async def approve_request(request: Request, request_id: str):
     
     if not pending:
         # Not found (or already resolved) → 404
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="not_found",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
         return JSONResponse(
             {"status": "error", "error": "NotFound", "message": "Request not found"},
             status_code=404
@@ -260,32 +215,12 @@ async def approve_request(request: Request, request_id: str):
     )
     if error_resp:
         # Actor≠Actor violated → 403
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
         return error_resp
     
     # Layer 5: Execute
     try:
         # Approve and execute via hub
         hub.approve_request(request_id)
-        
-        # Audit: success
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="executed",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
         
         return PendingApproveResponse(
             status="executed",
@@ -296,15 +231,6 @@ async def approve_request(request: Request, request_id: str):
     
     except Exception as e:
         # Execution error
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_approve",
-            path=f"/ops/pending/{request_id}/approve",
-            result="error",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
         return JSONResponse(
             {"status": "error", "error": "ExecutionFailed",
              "message": str(e)},
@@ -330,26 +256,12 @@ async def reject_request(request: Request, request_id: str):
         403: Not authorized or Actor≠Actor
         404: Request not found
         500: Cleanup error
-    
-    Audit: Logs ALL outcomes (404, 403, success, error).
     """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
     correlation_id = request.state.request_id
     
     # Layer 2: Extract & validate client_id
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
-        # Audit: validation error
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
         return error_resp
     
     # Get hub
@@ -363,15 +275,6 @@ async def reject_request(request: Request, request_id: str):
     
     if not pending:
         # Not found (or already resolved) → 404
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="not_found",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
         return JSONResponse(
             {"status": "error", "error": "NotFound", "message": "Request not found"},
             status_code=404
@@ -385,32 +288,12 @@ async def reject_request(request: Request, request_id: str):
     )
     if error_resp:
         # Actor≠Actor violated → 403
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="forbidden",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
         return error_resp
     
     # Layer 5: Reject
     try:
         # Reject and cleanup via hub
         hub.reject_request(request_id)
-        
-        # Audit: success
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="rejected",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
         
         return PendingRejectResponse(
             status="rejected",
@@ -421,15 +304,6 @@ async def reject_request(request: Request, request_id: str):
     
     except Exception as e:
         # Cleanup error
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_reject",
-            path=f"/ops/pending/{request_id}/reject",
-            result="error",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            request_id=request_id
-        )
         return JSONResponse(
             {"status": "error", "error": "CleanupFailed",
              "message": str(e)},

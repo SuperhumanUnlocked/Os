@@ -176,9 +176,9 @@ class TestNormalSequence:
         assert t.check() is None
         t.record_tool_call("access_list", {"path": "Gepetto/M2/"}, was_error=False)
         assert t.check() is None
-        t.record_tool_call("access_read_preview", {"path": "Gepetto/M2/policy/policy_engine.py"}, was_error=False)
+        t.record_tool_call("access_read_preview", {"path": "Gepetto/M2/service.py"}, was_error=False)
         assert t.check() is None
-        t.record_tool_call("access_read_multi", {"paths": ["Gepetto/M2/__init__.py", "Gepetto/M2/audit_logger.py"]}, was_error=False)
+        t.record_tool_call("access_read_multi", {"paths": ["Gepetto/M2/__init__.py", "Gepetto/M2/flow/confirmation_hub.py"]}, was_error=False)
         assert t.check() is None
 
     def test_one_error_in_normal_flow(self):

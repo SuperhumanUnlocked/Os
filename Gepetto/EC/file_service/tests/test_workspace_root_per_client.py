@@ -99,9 +99,7 @@ def _write_service_yaml(
         "sessions": {"timeout_minutes": 240},
         "confirmations": {"default_timeout_minutes": 60},
         "logging": {
-            "audit_log_path": "data/access_log.jsonl",
             "level": "INFO",
-            "audit": {"store_absolute_paths": False},
         },
         "http": {
             "enabled": True,
@@ -133,13 +131,12 @@ def _make_app(
     *,
     workspace: Optional[Path] = None,
     extra_ip_clients: Optional[Iterable[str]] = None,
-) -> Tuple[TestClient, AccessService, Path]:
-    """Build a TestClient + return its AccessService and audit-log path.
+) -> Tuple[TestClient, AccessService]:
+    """Build a TestClient + return its AccessService.
 
     Returning the AccessService lets service-layer tests bypass the HTTP
     surface and call apply_/preview_workspace_root_change_for_client
-    directly. Returning the audit-log path lets HTTP tests grep for
-    correlation-id values in JSONL events.
+    directly.
     """
     if workspace is None:
         workspace = _make_workspace(tmp_path)
@@ -165,8 +162,7 @@ def _make_app(
         mk_db_path=str(governance_db),
     )
     svc: AccessService = app.state.access_service
-    audit_log_path = workspace / "data" / "access_log.jsonl"
-    return TestClient(app), svc, audit_log_path
+    return TestClient(app), svc
 
 
 # Reusable activations.
@@ -213,28 +209,6 @@ def _make_session_request(client_id: str) -> SessionRequest:
         reason="test fixture",
         status="pending",
     )
-
-
-def _read_audit_events(audit_log_path: Path) -> list:
-    """Return all JSONL events from the audit log as a list of dicts.
-
-    Returns an empty list if the file does not yet exist (audit_logger
-    writes on demand). Each line is parsed independently — malformed
-    lines are silently skipped (defensive against a partial line on
-    interrupted writes; not expected in tests).
-    """
-    if not audit_log_path.exists():
-        return []
-    events = []
-    for line in audit_log_path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            events.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return events
 
 
 # ============================================
@@ -286,7 +260,7 @@ class TestStep0PerClientEnforcement:
 
     def test_path_within_client_root_allows(self, tmp_path):
         """A path inside the per-client workspace_root passes Step 0b."""
-        _, svc, _ = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
+        _, svc = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
         decision = svc.check_access(
             client_id="external_1",
             action="read_preview",
@@ -301,7 +275,7 @@ class TestStep0PerClientEnforcement:
 
     def test_path_outside_client_root_denies(self, tmp_path):
         """A path that escapes the per-client root via traversal → denied."""
-        _, svc, _ = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
+        _, svc = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
         # Absolute path to tmp_path itself is one level above workspace.
         outside_abs = str(tmp_path.resolve())
         decision = svc.check_access(
@@ -322,7 +296,7 @@ class TestStep0PerClientEnforcement:
         import sys
         if sys.platform != "win32":
             pytest.skip("Drive-letter mismatch only meaningful on Windows")
-        _, svc, _ = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
+        _, svc = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
         # tmp_path is typically on C: in CI; pick a different drive.
         # If the test machine puts tmp_path elsewhere, fall back to E:.
         ws_drive = Path(tmp_path).drive.lower()
@@ -339,7 +313,7 @@ class TestStep0PerClientEnforcement:
 
     def test_relative_traversal_denies(self, tmp_path):
         """A relative path with .. that escapes the root → denied."""
-        _, svc, _ = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
+        _, svc = _make_app(tmp_path, [_OCCUPIED_EXTERNAL_AUTHORIZED])
         decision = svc.check_access(
             client_id="external_1",
             action="read_preview",
@@ -360,7 +334,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
     def test_same_value_invalidates_nothing(self, tmp_path):
         """Idempotent identity call → status=='noop', no invalidation."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -397,7 +371,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
         """A real change drops the target's session + pending; other
         clients remain untouched."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED, _OCCUPIED_LOCAL_AUTHORIZED],
             workspace=workspace,
@@ -449,7 +423,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
     def test_different_value_rejects_pending_with_correct_reason(self, tmp_path):
         """Pending write rejection carries WORKSPACE_ROOT_CHANGE_REJECT_REASON."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -478,7 +452,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
     def test_other_clients_sessions_untouched(self, tmp_path):
         """Sessions of OTHER clients survive a per-client root change."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED, _OCCUPIED_LOCAL_AUTHORIZED],
             workspace=workspace,
@@ -503,7 +477,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
     def test_other_clients_pending_untouched(self, tmp_path):
         """Pending writes of OTHER clients survive a per-client root change."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED, _OCCUPIED_LOCAL_AUTHORIZED],
             workspace=workspace,
@@ -542,7 +516,7 @@ class TestPreviewWorkspaceRootChange:
     def test_same_root_returns_empty_lists(self, tmp_path):
         """Identity preview → all lists empty, all bool flags False."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -574,7 +548,7 @@ class TestPreviewWorkspaceRootChange:
     def test_different_root_returns_session_ids(self, tmp_path):
         """A real proposal lists the active session id."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -594,7 +568,7 @@ class TestPreviewWorkspaceRootChange:
     def test_different_root_returns_pending_ids(self, tmp_path):
         """A real proposal lists pending write-confirmation IDs."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -624,7 +598,7 @@ class TestPreviewWorkspaceRootChange:
     def test_would_invalidate_flags_correct(self, tmp_path):
         """Bool flags align with their corresponding list/state contents."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -665,7 +639,7 @@ class TestCrossClientIsolation:
         # _make_app's default_workspace_root is workspace_a (the one
         # passed in). We override internal_2's root explicitly to
         # workspace_b via SlotActivation.workspace_root.
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [
                 _OCCUPIED_EXTERNAL_AUTHORIZED,  # gets workspace_a default
@@ -710,7 +684,7 @@ class TestEndpointsHttpContract:
     def test_put_200_with_correlation_id(self, tmp_path):
         """PUT with X-Correlation-Id → 200, status=success, result.status=ok."""
         workspace = _make_workspace(tmp_path)
-        client, _, _ = _make_app(
+        client, _ = _make_app(
             tmp_path,
             [_AUTHORIZED_ADMIN, _OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -732,43 +706,10 @@ class TestEndpointsHttpContract:
         assert body["result"]["status"] == "ok"
         assert body["result"]["correlation_id"] == "corr-test-123"
 
-    def test_put_correlation_id_in_audit(self, tmp_path):
-        """Correlation-Id surfaces in the audit JSONL events."""
-        workspace = _make_workspace(tmp_path)
-        client, _, audit_log_path = _make_app(
-            tmp_path,
-            [_AUTHORIZED_ADMIN, _OCCUPIED_EXTERNAL_AUTHORIZED],
-            workspace=workspace,
-        )
-        new_root = workspace.parent / "new_root_http_b"
-        new_root.mkdir()
-        client.put(
-            "/ops/clients/external_1/workspace_root",
-            json={"workspace_root": str(new_root)},
-            headers={
-                "X-Access-Client-Id": "internal_0",
-                "X-Correlation-Id": "corr-audit-xyz",
-            },
-        )
-        events = _read_audit_events(audit_log_path)
-        # The service-layer audit event records correlation_id directly;
-        # the endpoint-layer audit event records it under x_correlation_id.
-        # Either surface is acceptable evidence — assert at least one event
-        # carries the value somewhere.
-        found = False
-        for ev in events:
-            if "corr-audit-xyz" in json.dumps(ev):
-                found = True
-                break
-        assert found, (
-            f"Correlation-Id 'corr-audit-xyz' not found in any of "
-            f"{len(events)} audit events"
-        )
-
     def test_post_preview_200(self, tmp_path):
         """POST preview → 200 with full DTO shape."""
         workspace = _make_workspace(tmp_path)
-        client, _, _ = _make_app(
+        client, _ = _make_app(
             tmp_path,
             [_AUTHORIZED_ADMIN, _OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -801,7 +742,7 @@ class TestEndpointsHttpContract:
     def test_put_unoccupied_slot_409(self, tmp_path):
         """PUT against a valid but unoccupied slot → 409."""
         workspace = _make_workspace(tmp_path)
-        client, _, _ = _make_app(
+        client, _ = _make_app(
             tmp_path,
             [_AUTHORIZED_ADMIN],  # external_1 stays unoccupied
             workspace=workspace,
@@ -818,7 +759,7 @@ class TestEndpointsHttpContract:
     def test_put_unknown_slot_404(self, tmp_path):
         """PUT against an unknown slot id → 404."""
         workspace = _make_workspace(tmp_path)
-        client, _, _ = _make_app(
+        client, _ = _make_app(
             tmp_path,
             [_AUTHORIZED_ADMIN],
             workspace=workspace,
@@ -840,7 +781,7 @@ class TestEndpointsHttpContract:
         fields. Mirrors test_ops_authz.test_ops_clients_get_authorized
         but lives here for AP-6 traceability.
         """
-        client, _, _ = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
+        client, _ = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
         resp = client.get(
             "/ops/clients",
             headers={"X-Access-Client-Id": "internal_0"},
@@ -889,7 +830,7 @@ class TestApplyWorkspaceRootPathValidation:
         """Path that does not exist on disk -> WorkspaceRootValidationError
         with reason workspace_root_not_found."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -908,7 +849,7 @@ class TestApplyWorkspaceRootPathValidation:
         """Path that exists but is a file -> WorkspaceRootValidationError
         with reason workspace_root_not_directory."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -927,7 +868,7 @@ class TestApplyWorkspaceRootPathValidation:
     def test_apply_accepts_valid_directory(self, tmp_path):
         """Existing directory path -> apply succeeds, status=='ok'."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -946,7 +887,7 @@ class TestApplyWorkspaceRootPathValidation:
         """Side-effect-protection: rejected validation leaves the active
         session and the pending session-request untouched."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -971,7 +912,7 @@ class TestApplyWorkspaceRootPathValidation:
         """Side-effect-protection: rejected validation leaves pending
         write-confirmation requests in 'pending' state."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -999,7 +940,7 @@ class TestApplyWorkspaceRootPathValidation:
         validation, because the path is no longer a directory.
         """
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -1028,7 +969,7 @@ class TestApplyWorkspaceRootPathValidation:
         """PUT with an invalid new_root -> HTTP 400 with structured body
         {"error": <reason>, "message": <human readable>}. Not 500."""
         workspace = _make_workspace(tmp_path)
-        client, _, _ = _make_app(
+        client, _ = _make_app(
             tmp_path,
             [_AUTHORIZED_ADMIN, _OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -1064,7 +1005,7 @@ class TestAccessDecisionDiagnostics:
         """Read against a non-existent path -> AccessDecision carries
         resolved_path, client_workspace_root, and requested_path_kind."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -1085,7 +1026,7 @@ class TestAccessDecisionDiagnostics:
         """Read of an absolute path outside the per-client root ->
         diagnostics fields are populated (boundary violation case)."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -1111,7 +1052,7 @@ class TestAccessDecisionDiagnostics:
         """Identity-only failure (unknown_client) -> diagnostics fields
         remain None because the resolver did not run."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -1136,7 +1077,7 @@ class TestAccessDecisionDiagnostics:
         so check_access returns status='allow' for an existing file.
         """
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -1179,7 +1120,7 @@ class TestApprovalModeOutcome:
     def test_decision_mode_outcome_for_auto_read(self, tmp_path):
         """Read with read_auto_approve=True -> auto + approved."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],  # read_auto_approve=True
             workspace=workspace,
@@ -1208,7 +1149,7 @@ class TestApprovalModeOutcome:
             read_auto_approve=False,
             governance_authorized=True,
         )
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [external_no_auto],
             workspace=workspace,
@@ -1239,7 +1180,7 @@ class TestApprovalModeOutcome:
             read_auto_approve=False,
             governance_authorized=True,
         )
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [external_no_auto],
             workspace=workspace,
@@ -1276,7 +1217,7 @@ class TestApprovalModeOutcome:
             write_auto_approve=True,
             governance_authorized=True,
         )
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [external_auto_write],
             workspace=workspace,
@@ -1296,7 +1237,7 @@ class TestApprovalModeOutcome:
         workspace = _make_workspace(tmp_path)
         # _OCCUPIED_EXTERNAL_AUTHORIZED has write_auto_approve unset
         # (default False), so writes go through ConfirmationHub.
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
@@ -1314,7 +1255,7 @@ class TestApprovalModeOutcome:
         """Identity-only and resolver-stage denials carry
         none + denied. Covers four representative reasons."""
         workspace = _make_workspace(tmp_path)
-        _, svc, _ = _make_app(
+        _, svc = _make_app(
             tmp_path,
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,

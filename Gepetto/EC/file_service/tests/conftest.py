@@ -41,9 +41,9 @@ def clean_workspace_env(monkeypatch):
 
 @pytest.fixture
 def temp_workspace(tmp_path):
-    """Temp workspace + config dir + audit file + governance.db.
+    """Temp workspace + config dir + governance.db.
     
-    Returns dict: workspace, config_dir, audit_file, governance_db.
+    Returns dict: workspace, config_dir, governance_db.
     """
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -56,9 +56,8 @@ def temp_workspace(tmp_path):
     config_dir = workspace / "config"
     config_dir.mkdir()
     
-    # Data directory + audit log
+    # Data directory
     (workspace / "data").mkdir()
-    audit_file = workspace / "data" / "access_log.jsonl"
     
     # service.yaml
     service_config = {
@@ -73,11 +72,7 @@ def temp_workspace(tmp_path):
             'timeout_minutes': 240
         },
         'logging': {
-            'audit_log_path': 'data/access_log.jsonl',
             'level': 'INFO',
-            'audit': {
-                'store_absolute_paths': False
-            }
         }
     }
     with open(config_dir / 'service.yaml', 'w') as f:
@@ -108,7 +103,6 @@ def temp_workspace(tmp_path):
     return {
         'workspace': workspace,
         'config_dir': config_dir,
-        'audit_file': audit_file,
         'governance_db': governance_db,
     }
 
@@ -125,7 +119,6 @@ def mcp_adapter(temp_workspace):
             mock_path.return_value.parent.parent = temp_workspace['workspace']
             adapter = MCPAdapter(
                 'external_1',
-                audit_log_path=temp_workspace['audit_file'],
                 mk_db_path=temp_workspace['governance_db'],
             )
     return adapter

@@ -87,22 +87,6 @@ class TestMCPPathAndAudit:
         assert ('boundary' in result['reason'].lower()
                 or 'escape' in result['reason'].lower())
 
-    def test_audit_log_written(self, mcp_adapter, temp_workspace):
-        """Audit log should be written to file for operations"""
-        create_session(mcp_adapter)
-        mcp_adapter.handle_read_preview("test.txt", lines=5)
-
-        assert temp_workspace['audit_file'].exists(), "Audit log file should exist"
-        lines = temp_workspace['audit_file'].read_text(encoding="utf-8").splitlines()
-        assert lines, "At least one audit entry should exist"
-
-        last_entry = json.loads(lines[-1])
-        assert last_entry['client_id'] == 'external_1'
-        assert last_entry['tool'] == 'access_read_preview'
-        assert last_entry['result'] == 'success'
-        assert last_entry['action'] == 'read'
-        assert last_entry['path'] == 'test.txt'
-
 
 class TestMCPJITReload:
     """JIT config freshness tests (Phase 2.10d)."""
@@ -243,21 +227,16 @@ class TestMCPWriteAutoApprove:
         if result['status'] == 'pending_confirmation':
             assert not (temp_workspace['workspace'] / "pending_write.txt").exists()
 
-    def test_write_auto_approve_audit_logged(self, mcp_adapter, temp_workspace):
-        """Auto-approved write has correct audit fields."""
+    def test_write_auto_approve_persists_immediately(self, mcp_adapter, temp_workspace):
+        """Auto-approved write executes directly (no pending)."""
         create_session(mcp_adapter)
         GovernanceTooling(temp_workspace['governance_db']).set_approval(
             "external_1", write=True, actor="test"
         )
 
-        mcp_adapter.handle_write("audit_auto.txt", "Audit test")
+        result = mcp_adapter.handle_write("audit_auto.txt", "Audit test")
 
-        lines = temp_workspace['audit_file'].read_text(encoding='utf-8').splitlines()
-        last_entry = __import__('json').loads(lines[-1])
-        assert last_entry['tool'] == 'access_write'
-        assert last_entry['result'] == 'success'
-        assert last_entry['confirmation_policy'] == 'auto'
-        assert last_entry['decision'] == 'auto_approved'
+        assert result['status'] == 'success'
 
 
 class TestMCPPolling:
@@ -620,7 +599,6 @@ class TestMCPResponseDiagnostics:
                 mock_path.return_value.parent.parent = temp_workspace['workspace']
                 adapter = MCPAdapter(
                     'internal_2',
-                    audit_log_path=temp_workspace['audit_file'],
                     mk_db_path=temp_workspace['governance_db'],
                 )
         

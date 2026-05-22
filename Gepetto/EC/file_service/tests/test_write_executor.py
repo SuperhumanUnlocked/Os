@@ -37,7 +37,6 @@ from unittest.mock import Mock, MagicMock
 
 from Gepetto.EC.file_service.write_executor import WriteExecutor
 from Gepetto.EC.file_service.file_ops import FileOperations, PathValidationError
-from Gepetto.M2.audit_logger import AuditLogger
 
 
 @pytest.fixture
@@ -79,20 +78,11 @@ def mock_file_ops(temp_dir):
 
 
 @pytest.fixture
-def mock_audit_logger():
-    """Mock AuditLogger"""
-    logger = Mock(spec=AuditLogger)
-    logger.log_sync = Mock()
-    return logger
-
-
-@pytest.fixture
-def write_executor(temp_dir, mock_file_ops, mock_audit_logger):
+def write_executor(temp_dir, mock_file_ops):
     """Create WriteExecutor instance for testing"""
     return WriteExecutor(
         workspace_root=temp_dir["workspace_root"],
         file_ops=mock_file_ops,
-        audit_logger=mock_audit_logger
     )
 
 

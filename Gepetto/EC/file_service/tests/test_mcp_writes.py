@@ -39,21 +39,13 @@ class TestMCPWrites:
         assert result['request_id'].startswith('req_')
         assert 'expires_in_minutes' in result
 
-        # Verify audit log
-        lines = temp_workspace['audit_file'].read_text(encoding="utf-8").splitlines()
-        last_entry = json.loads(lines[-1])
-        assert last_entry['action'] == 'write'
-        assert last_entry['result'] == 'pending'
-
     @patch('time.sleep')  # prevent real polling delay
     def test_access_write_admin_client_also_pending(self, mock_sleep, temp_workspace):
         """Even admin via MCP gets pending (no direct execution)."""
-        audit_file = temp_workspace['workspace'] / "data" / "local_access_log.jsonl"
         with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
             mock_path.return_value.parent.parent = temp_workspace['workspace']
             local_adapter = MCPAdapter(
                 'internal_2',
-                audit_log_path=audit_file,
                 mk_db_path=temp_workspace['governance_db'],
             )
 
@@ -80,12 +72,6 @@ class TestMCPWrites:
         assert result['status'] == 'pending_confirmation'
         assert 'request_id' in result
 
-        # Verify audit log
-        lines = temp_workspace['audit_file'].read_text(encoding="utf-8").splitlines()
-        last_entry = json.loads(lines[-1])
-        assert last_entry['action'] == 'append'
-        assert last_entry['result'] == 'pending'
-
     def test_access_append_nonexistent_file_denied(self, mcp_adapter, temp_workspace):
         result = mcp_adapter.handle_append("nonexistent.txt", "Content")
 
@@ -93,12 +79,6 @@ class TestMCPWrites:
         assert ('file_not_found' in result['reason'].lower()
                 or 'non-existent' in result['reason'].lower()
                 or 'not found' in result['reason'].lower())
-
-        # Verify audit log
-        lines = temp_workspace['audit_file'].read_text(encoding="utf-8").splitlines()
-        last_entry = json.loads(lines[-1])
-        assert last_entry['action'] == 'append'
-        assert last_entry['result'] == 'denied'
 
     @patch('time.sleep')  # prevent real polling delay
     def test_target_pre_hash_calculated_for_write(self, mock_sleep, mcp_adapter, temp_workspace):
