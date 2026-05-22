@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.81.0
+**Version:** v1.82.0
 **Date:** 2026-05-22
 **Maintainer:** Mirko Kubin
 
@@ -356,10 +356,9 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-068 | M | AuditLogger Retirement (σ-pivot-mechanisch, no Triangle) |
-| A2 | BL-05X | L | Pending Storage SQLite Migration (Persistence Framework Adoption + JSONL→SQLite) |
-| A3 | BL-05Y | M | Outcome-Consolidation (Hub liefert OperationResult, depends on BL-05X) |
-| A4 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-05X | L | Pending Storage SQLite Migration (Persistence Framework Adoption + JSONL→SQLite) |
+| A2 | BL-05Y | M | Outcome-Consolidation (Hub liefert OperationResult, depends on BL-05X) |
+| A3 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
 
 *Parked (out-of-sequence, kein Trigger erfüllt):* BL-05V (GovernanceTooling-Aufteilung — Veto-Bedingungen siehe BacklogMaster).
 
@@ -378,7 +377,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Active WP:** **BL-068** (AuditLogger Retirement). Konzepte für Phase-A-Block in `workspace/`: `BL-068_AuditLogger_Retirement.md`, `BL-05X_Pending_Storage_SQLite_Migration.md`, `BL-05Y_Outcome_Consolidation.md`. Reihenfolge fix: BL-068 → BL-05X → BL-05Y (BL-068 touched dieselben Files wie BL-05X — mechanisch zuerst spart Rebase-Aufwand). BL-068 öffnet eigenen Branch `feature/bl-068` von master.
+**Active WP:** **BL-05X** (Pending Storage SQLite Migration). Konzepte für Phase-A-Block in `workspace/`: `BL-05X_Pending_Storage_SQLite_Migration.md`, `BL-05Y_Outcome_Consolidation.md`. Reihenfolge fix: BL-05X → BL-05Y (BL-05Y depends on BL-05X Hub-Semantik).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -392,15 +391,15 @@ Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1586 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-067 AP-2 Closure 2026-05-21, on `feature/bl-066-cleanup`). Vorher 1590 (BL-066 closure). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **1573 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-068 Closure 2026-05-22, on `feature/bl-068`). Vorher 1586 (BL-067 closure). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-068 | 2026-05-22 | AuditLogger Retirement (σ-pivot-mechanisch, chat-resident, no Triangle). Eigener Branch `feature/bl-068` von master. AP-1 Konzept v1.2 (Writer-Pfade A+B getrennt, Affected Components durchnummeriert, AP-2 in 4 Substeps). AP-2 Code+Tests+Configs (1 Commit, 27 Files): `M2/audit_logger.py` (216 LOC) + `M2/tests/test_worker_audit.py` (200 LOC) gelöscht, `AuditLogger`-Refs aus `confirmation_hub.py` / `access_service.py` / `write_executor.py` / 4 HTTP-Endpoint-Files (61 `log_with_context`-Calls) / `mcp_adapter.py` (Constructor + Init + `_write_audit_log`-Methode + 33 Call-Sites) entfernt, `audit_log_path` aus 3 Produktiv-YAMLs + 6 Test-Configs gestrippt, `test_workspace_root_per_client._make_app` von 3-Tuple-Workaround auf sauberes 2-Tuple. Bonus-Cleanup: 11 tote `start_time = time.time()`-Zuweisungen + `datetime`-Import in `mcp_adapter.py`, Zombie-Pfade in `test_stagnation.py` (`policy_engine.py` / `audit_logger.py`) durch existente M²-Files ersetzt. AP-3 Doc-Refresh (1 Commit, 2 Files): `access-service-factsheet.md` + `M2/FACT_SHEET.md` Audit-Refs raus. AP-4 Live-Smoke grün (Service-Start ohne `audit_log_path`, MCP read+write+delete im Workflow-Modus durchgelaufen, repo-grep `AuditLogger`/`access_log.jsonl`/`audit_log_path` nur noch in `workspace/Finished/` + `Z_Archiv/`). Tests 1586 → 1573 (−9 `test_worker_audit` + 4 audit-assertion-Tests aus AP-2a-Iteration). Memory-Lehre: Import-Drop niemals nach `<module>.<method>` greppen, immer nach `<module>.` (mit Punkt) — sonst werden andere Methods desselben Moduls übersehen (mein Drop von `import time` traf `time.sleep` in beiden Poll-Loops, 27 Test-Failures). |
 | BL-067 | 2026-05-21 | Post-BL-051 Operations-Surface Cleanup. Sondierungs-Pass bestätigte "alles tot, mechanisch" → BL-066-Modus (chat-resident, keine Triangle-Pflicht). 2 APs auf `feature/bl-066-cleanup`: AP-1 `Gepetto/M2/admin.py`-Cluster gedroppt (340 LOC CLI + 347 LOC Tests; 2 Tests zu produktiver Hub-Semantik nach `test_confirmation_hub.py` migriert, 4 redundante Tests gedroppt; Admin-CLI-Blöcke aus 2 Fact Sheets entfernt). AP-2 PIII-15 file_service-Surface gedroppt (2 Wrapper in `access_service.py`, 2 Provider in `http_deps.py`, `ops_get_audit`-501-Stub + Mount in `http_adapter.py`, 15 tote Top-Level-Imports). Tests 1590 → 1586 (−4). Strategische Klarstellung: Payload-Preview-Funktion nicht in UI implementiert — Operator-Workflow läuft indirekt via Auto-Approve-Policies, Code-Quality via Claude/Triangle, spätere Automatisierung via Epoptis. Strukturelle Erkenntnis: gedroppte PIII-15-Surface hatte null Test-Coverage — σ-Pivot-Pathologie in Reinform. `/ops/audit` war never-implemented 501 stub, not an active audit capability. Sammel-Branch enthält nun BL-066 + BL-067. Memory-Korrektur: `access_delete` funktioniert auch außerhalb `workspace/`. |
 | BL-066 | 2026-05-14 | Post-BL-051 Dead-Code & One-Shot-Migration Sweep. 4 mechanische APs auf `feature/bl-066-cleanup`: AP-1 `pre_fill_workspace_root_bl051` (PIII-4), AP-2 `migrate_from_yaml`-Cluster (PIII-3), AP-3 `policies_dir`-Resolution-Chain (PIII-12, repo-weiter Pre-Flight fand 76 Hits + Cross-Module-Dock `M2/policy/tests/test_granular_actions.py`), AP-4 `S2ProfilesClient` (PIII-6). Plus Bonus-`chore`-Commit für 4 stale `Phase 2.20`-Marker während AP-3 Final-Sweep. Tests 1715 → 1590 (−125). 5 Commits, kein Merge yet — Branch bleibt als Sammel-Branch offen für BL-067 (Sondierung). PIII-15 verlässt BL-066 (falsche BL-001-Forward-Reserve korrigiert), wandert mit Andock-Befund A1 (`M2/admin.py` 340 LOC standalone-CLI parallel zu `/ops/*`) in neuen BL-067. Memory-Lehren: repo-weite Pre-Flight-Pflicht bei öffentlichen Konstruktor-Parametern, Sammel-Branch-Konvention, Andock-Sammler-Konvention, Bonus-Commit-Disziplin (`chore` statt `refactor` bei abweichender Thematik). |
-| BL-053 | 2026-05-13 | Documentation Refresh Sweep (post-BL-051). Phase I: 11 Modul-APs (kleinste zuerst, Spark deferred auf BL-052 wegen σ-Pivot). Phase II ad acta (Aufräumen inline pro Modul, kein separater Pass). Phase III Belastbarkeits-Prüfung: 18 PIIIs durch Cluster R1–R8, 2 Andocks (PIII-1 → BL-055, PIII-11 → BL-058), 7 aufgelöst (PIII-2, 5, 8, 9, 10, 16, 7/13/14 als nicht-zwingende Refactors gedroppt), 2 Items via Andock-Block in BL-052 Stub (PIII-17, 18), 5 PIIIs gebündelt zu neuem **BL-066** (Post-BL-051 Dead-Code & One-Shot-Migration Sweep, M, REF, Sequence Position TBD bis eigener Sondierungschat). 2 obsolete UI-Doku-Files sofort gedroppt (`IST-Analysis.md`, `Layout-Approval-Contract.md`). BacklogMaster v0.50.0 → v0.52.3 (BL-053 absorbiert BL-05Z, BL-065 neu, BL-066 neu, 4 Andocks integriert). master.md v1.76.x → v1.77.0. Memory-Lehren: Pragmatismus-Heuristik, Auflösen-heißt-auflösen, Andock-vor-Cluster, `access_read_tail`-LOC-Trick. |
 
 ### Blockers
 
