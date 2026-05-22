@@ -60,10 +60,8 @@ POST /execute {message, runtime, model_id, ...}
 | `policy.WorkerPolicy` | Loads `worker_policy.yaml`, evaluates permissions and limits per client |
 | `identity.SessionManager` | External client session lifecycle (create, validate, expire) |
 | `identity.stores.*` | SQLite + in-memory backends for sessions and session requests |
-| `audit_logger.AuditLogger` | Synchronous JSONL governance audit log (write events + worker events) |
 | `clients.S2ProfilesClient` | HTTP client to S2 for profile data (legacy path, kept for fallback) |
 | `dtos.ui.*` | `UnifiedProfileDTO`, `WorkerModelDTO` — wire contract for `/api/profiles` and `/api/worker/models` |
-| `admin.py` | CLI entry point for pending-write management (list/show/approve/reject/cleanup/sessions) |
 
 ---
 
@@ -101,7 +99,7 @@ ENV overrides: `GEPETTO_SPARK_HOST` (Spark IP for endpoint host-substitution; co
 
 **Used By:**
 - UI (via Caddy `/m2/*`) — primary HTTP consumer
-- S1 AccessService — imports `ConfirmationHub`, `SessionManager`, `SQLiteSessionStore`, `SQLiteSessionRequestStore`, `AuditLogger` as Python library
+- S1 AccessService — imports `ConfirmationHub`, `SessionManager`, `SQLiteSessionStore`, `SQLiteSessionRequestStore` as Python library
 - S5 Worker integration tests — import `service.app`, `flow.execution_router`, `policy.*` for end-to-end coverage
 
 **AD-3.8 (amended):** M² may import `EC.registry`. M² MUST NOT import `EC.workerbee`.
@@ -139,8 +137,6 @@ ENV overrides: `GEPETTO_SPARK_HOST` (Spark IP for endpoint host-substitution; co
 ```
 Gepetto/M2/
 ├── service.py                  # FastAPI app (port 8200), /execute, /api/profiles, /api/worker/models, /health
-├── admin.py                    # Admin CLI (list, show, approve, reject, cleanup, sessions)
-├── audit_logger.py             # AuditLogger — synchronous JSONL governance log
 ├── flow/
 │   ├── execution_router.py     # decide_route + forward_to_s5/s2/s2_ollama + normalize_s2_response
 │   ├── confirmation_hub.py     # S1 pending write queue (create/approve/reject lifecycle)

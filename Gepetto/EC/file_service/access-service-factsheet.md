@@ -87,7 +87,6 @@
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
 **Pending Writes:** `EC/file_service/data/pending_queue.jsonl` (JSONL event log) + SQLite-backed request metadata  
 **Pending Payloads:** `EC/file_service/data/pending_payloads/req_*.txt` (temp files, cleaned on success)  
-**Audit Log:** `EC/file_service/data/access_log.jsonl` (JSONL, append-only)  
 **Config:** `EC/file_service/config/service.yaml` (runtime)
 
 **SQLite Tables (access.db):**
@@ -285,13 +284,12 @@ Gepetto/EC/file_service/                # S1: File Operations
 │   └── claude_desktop_mcp.json.template
 ├── data/                               # Runtime (gitignored)
 │   ├── access.db                       # Sessions, session_requests, workspace_config
-│   ├── access_log.jsonl
 │   ├── pending_queue.jsonl
 │   └── pending_payloads/
 └── tests/
 ```
 
-**Governance layer:** `M2/` (SessionManager, ConfirmationHub, AuditLogger) and `MK/governance/` (MKStore, GovernanceTooling, governance.db) are separate components — see M² and MK Governance Fact Sheets. The retired PolicyEngine (BL-051 AP-11a) was removed; zone-based policy enforcement no longer applies.
+**Governance layer:** `M2/` (SessionManager, ConfirmationHub) and `MK/governance/` (MKStore, GovernanceTooling, governance.db) are separate components — see M² and MK Governance Fact Sheets. The retired PolicyEngine (BL-051 AP-11a) was removed; zone-based policy enforcement no longer applies.
 
 ---
 
