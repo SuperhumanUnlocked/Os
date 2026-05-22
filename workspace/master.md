@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.80.0
-**Date:** 2026-05-21
+**Version:** v1.81.0
+**Date:** 2026-05-22
 **Maintainer:** Mirko Kubin
 
 ---
@@ -348,7 +348,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Strategic Sequence (Re-Sequenced 2026-05-08, post BL-051 closure):**
+**Strategic Sequence (Re-Sequenced 2026-05-22, post BL-05X-Split):**
 
 Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, strategische Architektur-Items danach.
 
@@ -356,9 +356,12 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-05V | M | GovernanceTooling-Aufteilung (nur wenn produktiv nötig) |
-| A2 | BL-05X | M | Storage Consolidation (JSONL→SQLite) |
-| A3 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-068 | M | AuditLogger Retirement (σ-pivot-mechanisch, no Triangle) |
+| A2 | BL-05X | L | Pending Storage SQLite Migration (Persistence Framework Adoption + JSONL→SQLite) |
+| A3 | BL-05Y | M | Outcome-Consolidation (Hub liefert OperationResult, depends on BL-05X) |
+| A4 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+
+*Parked (out-of-sequence, kein Trigger erfüllt):* BL-05V (GovernanceTooling-Aufteilung — Veto-Bedingungen siehe BacklogMaster).
 
 *Phase B — Strategic Architecture Items (Triangle-Pflicht):*
 
@@ -375,7 +378,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` §2a Strategic Sequence.
 
-**Active WP:** **TBD** — BL-066 + BL-067 closed auf `feature/bl-066-cleanup` (Sammel-Branch, Memory #13). Branch bleibt offen für ggf. weitere Post-BL-051-Aufräumarbeiten. Konsolidierter Live-Smoke + `--no-ff`-Merge erst nach allen BLs auf dem Sammel-Branch — Smoke-Plan: UI (Chat-Panel/Governance-Panel/RuntimeLaunch-Panel), MK CLI (`client list/show/set-name/set-approval`), Spark-Agent Health.
+**Active WP:** **BL-068** (AuditLogger Retirement). Konzepte für Phase-A-Block in `workspace/`: `BL-068_AuditLogger_Retirement.md`, `BL-05X_Pending_Storage_SQLite_Migration.md`, `BL-05Y_Outcome_Consolidation.md`. Reihenfolge fix: BL-068 → BL-05X → BL-05Y (BL-068 touched dieselben Files wie BL-05X — mechanisch zuerst spart Rebase-Aufwand). BL-068 öffnet eigenen Branch `feature/bl-068` von master.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
