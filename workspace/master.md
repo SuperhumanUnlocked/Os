@@ -369,13 +369,14 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 | B1 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless |
 | B2 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung (Sicherheit) |
 | B3 | BL-062 | Identity & Trust Model (Sicherheit, hängt teils an B2) |
-| B4 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
-| B5 | BL-036 | Multi-device setup (XL) |
-| B6 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
+| B4 | BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings; Triangle für UTC/localtime + Header-Changelog-Policy) |
+| B5 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
+| B6 | BL-036 | Multi-device setup (XL) |
+| B7 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
 
 *Off-Strategic-Sequence (langfristige Vision):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
-Referenz: `BacklogMaster.md` §2a Strategic Sequence.
+Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
 **Active WP:** **BL-05X** (Pending Storage SQLite Migration). Konzepte für Phase-A-Block in `workspace/`: `BL-05X_Pending_Storage_SQLite_Migration.md`, `BL-05Y_Outcome_Consolidation.md`. Reihenfolge fix: BL-05X → BL-05Y (BL-05Y depends on BL-05X Hub-Semantik).
 

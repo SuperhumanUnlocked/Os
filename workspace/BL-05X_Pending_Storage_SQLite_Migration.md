@@ -1,7 +1,9 @@
 # BL-05X — Pending Storage SQLite Migration
-## Concept Document v1.3 (Post Triangle Pass 5)
+## Concept Document v1.4 (Post-Triangle Pre-Implementation IST-Refresh)
 
 **Scope after split (2026-05-21):** Persistence Framework Adoption of `access.db` + Pending Storage migration from JSONL to SQLite. Hub return semantics remain Exception-based as today (TQ-7 lifted to follow-up BL-05Y). AuditLogger Retirement lifted to follow-up BL-068 (parallel-executable).
+
+**v1.4 update (2026-05-23):** Triangle-approved v1.3 carried IST-numbers from 2026-05-21. Post-BL-068-merge IST-refresh corrected affected-component locations (M² stores, not S1), test-coverage scope (`test_mcp_governance.py` reload-mocks), LOC numbers, and `hub.reload()` line numbers. Two small in-scope mechanical findings added (`PRAGMA`-handling clarification, f-string SQL → parameter, header-summary cleanup). Architectural decisions, Triangle-resolved questions, and AP boundaries are unchanged. Larger Store-hygiene findings (`_connect()` DRY violation, UTC/localtime mismatch, `'expired'` status schema-lie) are deferred to BL-05W.
 
 **Related BLs:**
 - **BL-05Y** (follow-up, depends on BL-05X) — Outcome-Consolidation: Hub returns `OperationResult`, MCP outcome-branches collapse, HTTP gets structured responses
@@ -17,7 +19,7 @@ Original BL-05X card (BacklogMaster.md L411–429, dated 2026-05-01) contains th
 
 | Card claim | Actual state | Source |
 |---|---|---|
-| `ConfirmationHub` lives in `Gepetto/EC/file_service/` | Lives in `Gepetto/M2/flow/confirmation_hub.py` (666 LOC) | `access_service.py:70` |
+| `ConfirmationHub` lives in `Gepetto/EC/file_service/` | Lives in `Gepetto/M2/flow/confirmation_hub.py` (643 LOC post-BL-068) | `access_service.py:70` |
 | "Three pending storage forms: `sessions`, `session_requests`, JSONL+payloads" | `sessions` = session lifecycle. `session_requests` = session **applications** pre-auth. Pending **writes** live exclusively in JSONL+payloads. | `sqlite_session_store.py:42`, `sqlite_session_request_store.py:45` |
 | "UI must traverse two engines" | True, but driven by domain distinction (write vs session), not consolidation pain | `governance-panel.js:249–251` |
 
@@ -42,7 +44,7 @@ The real driver is not "consolidation of two engines" but two concrete operation
 
 | Property | Today | Cost |
 |---|---|---|
-| Multi-process state sync (HTTP adapter + MCP adapter as separate processes) | `hub.reload()` called before every read/approve in `http_endpoints_ops_pending.py:90, 233` | Replay cost grows O(n) with JSONL size. Current state: 59 KB / 185 events. |
+| Multi-process state sync (HTTP adapter + MCP adapter as separate processes) | `hub.reload()` called before every list/approve/reject in `http_endpoints_ops_pending.py:90, 198, 271` plus the MCP poll loop in `mcp_adapter.py:291` | Replay cost grows O(n) with JSONL size. Current state: 59 KB / 185 events. |
 | Schema discipline | `access.db` initialized via `CREATE TABLE IF NOT EXISTS` in code — outside Persistence Framework | No version, no bootstrap check, no migration discipline |
 
 **Note on `access.db` table inventory:** Current code-init creates `sessions`, `session_requests`, `executed_requests`, and `workspace_config`. Final list verified by AP-4-pre live introspection before adoption.
@@ -60,6 +62,8 @@ Coding Invariant #2 (Semantic Ownership) requires every persistent state to have
 | Executed decisions | S1 operational | `executed_requests` (today) | Consumed operational history. Untouched by this BL. |
 
 The split (M² owns flow state, S1 owns physical DB) is **accepted as a transitional architectural compromise in the current S1/M² integration state**. It is not a target-architecture endorsement.
+
+**Note on current state (2026-05-22 IST refresh):** The schema-DDL for `access.db` already lives in M² today — `SQLiteSessionStore._init_db()` and `SQLiteSessionRequestStore._init_db()` in `Gepetto/M2/identity/stores/` issue the `CREATE TABLE IF NOT EXISTS` statements. `AccessService.__init__` (`access_service.py:291–292`) only constructs the stores with the `data_dir / "access.db"` path; it does not own any DDL itself. The "S1 owns the DB file, M² owns the table contracts" split is therefore not introduced by this BL — it is the existing reality, formalised by Persistence-Framework adoption.
 
 ---
 
@@ -198,9 +202,10 @@ Trade-off: if the HTTP adapter is offline for an extended period and only MCP ru
 1. DB path resolved
 2. Persistence Framework bootstrap check + migration application
 3. `SQLitePendingStore` constructed
-4. **Stale-approved reconciliation** (TQ-2): `approved` records older than 60 seconds → `failed`
-5. **Orphan payload sweep** (this section)
-6. Service accepts requests
+4. **Existing pre-BL-05X startup-cleanup calls preserved in current order** (`session_request_store.cleanup_old_executed`, `session_store.cleanup_expired`) — these are independent maintenance for the M² session domain and run regardless of pending-store state. After Persistence-Framework adoption these calls remain at their current position (`access_service.py:306–311`); they sit *after* store construction (step 3) and *before* pending-store maintenance (steps 5–6). Documented here so the full startup ordering is auditable post-BL-05X.
+5. **Stale-approved reconciliation** (TQ-2): `approved` records older than 60 seconds → `failed`
+6. **Orphan payload sweep** (this section)
+7. Service accepts requests
 
 **Sweep safety:** Chunked scan (e.g. 500 files/batch), hard timeout (e.g. 30 seconds); incomplete sweep logged as warning, service proceeds. Subsequent restarts continue cleanup. Orphans older than 1 hour only are deleted (prevents accidental deletion of in-flight uploads in other processes).
 
@@ -297,18 +302,23 @@ RETURNING request_id;
 
 | File | Action | Notes |
 |---|---|---|
-| `Gepetto/M2/flow/confirmation_hub.py` (666 LOC) | EDIT | All write/read methods → SQLite-backed via `PendingStore` contract. `self.state` dict removed. Internal `ApprovalResult` → Exception mapping preserves current public Hub API. |
-| `Gepetto/M2/flow/tests/test_confirmation_hub.py` (710 LOC) | EDIT | Fixtures from `tmp_path/queue.jsonl` → `PendingStore` contract + temp-file SQLite |
-| `Gepetto/EC/file_service/access_service.py` | EDIT | `ConfirmationHub` constructor: `queue_file` dropped; `db_file` added. `SQLiteSessionStore._init_db()` + `SQLiteSessionRequestStore._init_db()` neutralised. Startup orphan-payload sweep added. |
-| `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py` | EDIT | All `hub.reload()` calls removed |
-| `Gepetto/EC/file_service/adapters/mcp_adapter.py` | EDIT | `hub.reload()` references removed. Outcome-branches in `_poll_for_session` **unchanged** (lifted to BL-05Y). |
+| `Gepetto/M2/flow/confirmation_hub.py` (643 LOC post-BL-068) | EDIT | All write/read methods → SQLite-backed via `PendingStore` contract. `self.state` dict removed. Internal `ApprovalResult` → Exception mapping preserves current public Hub API. The `reload()` method is removed in AP-8 once all production callers are gone. |
+| `Gepetto/M2/flow/tests/test_confirmation_hub.py` (692 LOC post-BL-067) | EDIT | Fixtures from `tmp_path/queue.jsonl` → `PendingStore` contract + temp-file SQLite |
+| `Gepetto/M2/identity/stores/sqlite_session_store.py` | EDIT | `_init_db()` neutralised (CREATE TABLE statements move to `001_initial.sql`). PRAGMA-setup remains in `_connect()` for now — Persistence-Framework bootstrap handles initial PRAGMAs at DB-open time, per-connection PRAGMAs here are *redundant but not harmful* in WAL mode (PRAGMAs are connection-scoped, the framework only sets them once at bootstrap). De-duplication of `_connect()` is deferred to BL-05W. |
+| `Gepetto/M2/identity/stores/sqlite_session_request_store.py` | EDIT | `_init_db()` neutralised (CREATE TABLE statements move to `001_initial.sql`). Same PRAGMA note as `sqlite_session_store.py`. Additionally: two f-string SQL statements in `cleanup_expired` and `cleanup_old_executed` migrated to parameter binding (in-scope mechanical hygiene, see AP-1). |
+| `Gepetto/EC/file_service/access_service.py` | EDIT | `ConfirmationHub` constructor: `queue_file` dropped; `db_file` added. Startup orphan-payload sweep added. **Beifang (in-scope mechanical):** file-header `Summary` field references retired "audit logging" responsibility — removed in AP-1. **NOT touched here:** the existing `session_request_store.cleanup_old_executed` / `session_store.cleanup_expired` calls remain at their current position (see TQ-3 sequence). |
+| `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py` | EDIT | All three `hub.reload()` calls (lines 90, 198, 271) removed |
+| `Gepetto/EC/file_service/adapters/mcp_adapter.py` | EDIT | `hub.reload()` reference in poll loop (line 291) removed. Outcome-branches in `_poll_for_session` **unchanged** (lifted to BL-05Y). Docstring on line 261 ("Calls confirmation_hub.reload() + get_request() every …") updated to reflect the SQLite-backed poll. |
+| `Gepetto/EC/file_service/tests/test_mcp_governance.py` | EDIT | **Seven mock points** (lines 334, 345, 370, 381, 404, 445, 468) reference `mcp_adapter.confirmation_hub.reload`. After `reload()` is removed from the Hub in AP-8, these mocks must be adapted — either dropped (if the SQLite-backed poll makes them obsolete) or rewritten against the new `PendingStore`-backed read path. Scope estimated during AP-1 reconnaissance alongside `test_confirmation_hub.py`. |
 | `Gepetto/EC/file_service/data/pending_queue.jsonl` | RETIRE | Frozen at cutover; operator cleanup post-merge |
 | `Gepetto/EC/file_service/data/pending_payloads/` | KEEP | Unchanged storage; cleanup contract now active |
 | `Gepetto/persistence/cli.py` | EDIT | `_DEFAULT_DB_REGISTRY` adds `access` entry |
-| NEW: `Gepetto/EC/file_service/migrations/001_initial.sql` | NEW | Adoption baseline for existing tables (verified by introspection) |
+| NEW: `Gepetto/EC/file_service/migrations/001_initial.sql` | NEW | Adoption baseline for existing tables (verified by introspection of M²-stores schema, see AP-1) |
 | NEW: `Gepetto/EC/file_service/migrations/002_pending_writes.sql` | NEW | New table + indexes |
 | NEW: pre-migration assertion script | NEW | Inline in AP or `scripts/bl05x_pre_migration_check.py` |
 | NEW: `PendingStore` contract module | NEW | Protocol + `ApprovalResult` enum + `PendingWriteRequest`/`PendingWriteRecord` dataclasses |
+
+**Note on migration ownership:** `001_initial.sql` baselines the existing M²-store schema. The migration file lives in `Gepetto/EC/file_service/migrations/` because the `access.db` *file* is owned by S1 (deployment-physical), even though the *tables* `sessions` / `session_requests` / `executed_requests` / `workspace_config` are written by M² code. This is the same transitional split documented in §1.4 — the migration directory follows the DB file, not the schema authors.
 
 ---
 
@@ -344,17 +354,17 @@ If Triangle rejects in later passes:
 
 | AP | Scope | Output |
 |---|---|---|
-| **AP-0** | Branch `feature/bl-05x` from `master`. Confirm BL-068 merge state (rebase if BL-068 already merged). | Branch ready |
-| **AP-1** | **Schema baseline & test reconnaissance.** Build a reference DB in-memory by running the current `CREATE TABLE IF NOT EXISTS` statements from `SQLiteSessionStore._init_db()` and `SQLiteSessionRequestStore._init_db()`. Introspect both the reference DB and the live `access.db`. Fingerprint-verify they match — any divergence indicates manual schema intervention and requires operator review before proceeding. Generate `001_initial.sql` from the verified schema. Identify `CREATE TABLE IF NOT EXISTS` neutralisation surface. **Parallel reconnaissance task:** scan `test_confirmation_hub.py` (710 LOC) for JSONL-coupled fixtures, file-path dependencies, and direct JSONL-content assertions to estimate AP-6 migration scope. | Migration ready, schema verified, neutralisation surface mapped, test migration scope estimated |
-| **AP-2** | Neutralise code-init `CREATE TABLE IF NOT EXISTS`. Verify service/tests run without schema mutation. Register `access` in `_DEFAULT_DB_REGISTRY`. Run `adopt --as-version 1`. Verify bootstrap check green. | `access.db` versioned, code-init removed |
+| **AP-0** | Branch `feature/bl-05x` from `master`. BL-068 is already merged into master (2026-05-22, commit `da0ef7b`), so no rebase is required — the branch starts on the post-BL-068 baseline. | Branch ready |
+| **AP-1** | **Schema baseline & test reconnaissance.** Build a reference DB in-memory by running the current `CREATE TABLE IF NOT EXISTS` statements from `SQLiteSessionStore._init_db()` and `SQLiteSessionRequestStore._init_db()` (both in `Gepetto/M2/identity/stores/`). Introspect both the reference DB and the live `access.db`. Fingerprint-verify they match — any divergence indicates manual schema intervention and requires operator review before proceeding. Generate `001_initial.sql` from the verified schema. Identify `CREATE TABLE IF NOT EXISTS` neutralisation surface in the two store files. **Test-coverage reconnaissance:** scan `test_confirmation_hub.py` (692 LOC) for JSONL-coupled fixtures, file-path dependencies, and direct JSONL-content assertions; additionally scan `test_mcp_governance.py` (7 known mock-points on `confirmation_hub.reload`, lines 334/345/370/381/404/445/468) to estimate AP-8 mock-removal scope. **Beifang (in-scope mechanical):** (a) remove the stale `"audit logging"` reference from the `access_service.py` file-header `Summary` field (left over from BL-068); (b) convert the two f-string SQL statements in `sqlite_session_request_store.py` (`cleanup_expired`, `cleanup_old_executed`) to parameter binding — ints are int-typed so there is no SQLi risk today, but f-string-SQL is a code-smell and the Persistence-Framework adoption is the natural moment to retire it. | Migration ready, schema verified, neutralisation surface mapped, test migration scope estimated (both test files), header summary cleaned, f-string SQL retired |
+| **AP-2** | Neutralise code-init `CREATE TABLE IF NOT EXISTS` in `sqlite_session_store.py` and `sqlite_session_request_store.py` (the `_init_db()` methods become no-ops, or are dropped entirely — decided based on AP-1 reconnaissance). Verify service/tests run without schema mutation. Register `access` in `_DEFAULT_DB_REGISTRY`. Run `adopt --as-version 1`. Verify bootstrap check green. **PRAGMA discipline note:** the per-connection PRAGMAs in `SQLiteSessionStore._connect()` and `SQLiteSessionRequestStore._connect()` are *not* removed in this AP — they remain operational and harmless under WAL (PRAGMAs are connection-scoped, the framework's bootstrap PRAGMA-set runs once at adoption time and the per-connection re-setting is redundant but does not contradict it). De-duplication of `_connect()` is BL-05W's territory. | `access.db` versioned, code-init removed |
 | **AP-3** | New migration `002_pending_writes.sql` — table + indexes. WAL/busy_timeout PRAGMA review across all `access.db` connection layers. **Verify runtime SQLite version supports `RETURNING` (≥ 3.35).** If below threshold, document the SELECT+UPDATE fallback pattern for `expire_overdue`. | Schema deployed, PRAGMAs verified, SQLite version confirmed |
 | **AP-4** | Define + commit contract modules **before** backend implementation: `PendingStore` Protocol, `ApprovalResult` enum, `PendingWriteRequest`/`PendingWriteRecord` dataclasses. Then implement `SQLitePendingStore`. | Contract live, SQLite backend complete |
 | **AP-5** | `ConfirmationHub` migrated to `PendingStore` contract. Internal mapping from `ApprovalResult` to current Exception-based public API. | Hub uses contract; public API preserved |
-| **AP-6** | Migrate `test_confirmation_hub.py` (710 LOC) to `PendingStore` contract + SQLite backend. | Test suite migrated |
+| **AP-6** | Migrate `test_confirmation_hub.py` (692 LOC post-BL-067) to `PendingStore` contract + SQLite backend. | Test suite migrated |
 | **AP-7** | Pre-cutover assertion (zero in-flight pending). Cutover production wiring to SQLite. Remove `hub.reload()` calls from HTTP + MCP adapters. | SQLite live in production path |
 | **AP-8** | Delete legacy JSONL backend code from Hub. Add startup orphan-payload sweep with chunking + timeout. | Single backend, single source of truth |
 | **AP-9** | Docs (fact sheets, master.md) + BacklogMaster updates: mark BL-05X as merged/complete with new scope reflected; ensure BL-05Y card exists in BacklogMaster with dependency on BL-05X recorded; ensure BL-068 merge state is reflected (closed if already merged, active if pending). | Closure prep, backlog hygiene clean |
 | **AP-10** | Live smoke: Governance Panel + pending write E2E via MCP + HTTP. Confirm no stale `approved` records after normal flow. **Crash-recovery test:** kill service after `approved` (record older than 60s), restart, verify record auto-transitioned to `failed` with `failed_at` set. **Grace-window test:** approve a record, immediately restart HTTP — verify the fresh approval is NOT failed by reconciliation. **Symmetry verification:** pending write created via MCP is visible to HTTP adapter without `hub.reload()` calls (proves multi-process WAL works as JSONL-replay replacement). | Smoke green, multi-process consistency proven, reconciliation guard verified |
 | **AP-11** | Branch merge + tag | Merged |
 
-**AP count:** 11 (down from 14 in v0.7).
+**AP count:** 11 (unchanged from v1.3; v1.4 adds Beifang sub-steps inside AP-1 and a PRAGMA discipline note inside AP-2, no new APs).
