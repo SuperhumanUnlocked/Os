@@ -153,14 +153,6 @@ async def fs_list(
     # Execute list
     try:
         result = svc.file_ops.list_directory(req.path, limits)
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="list",
-            path=req.path,
-            result="success",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id
-        )
         return {"status": "success", "path": req.path, **result, **diagnostics_dict(decision)}
     except PathValidationError as e:
         return JSONResponse(status_code=400, content={
@@ -224,16 +216,6 @@ async def fs_edit(
                 "message": str(e)
             })
 
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="edit",
-            path=req.path,
-            result="success",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            dry_run=True,
-            edits_applied=result["edits_applied"]
-        )
         return JSONResponse(status_code=200, content={
             "status": "success",
             "dry_run": True,
@@ -246,17 +228,6 @@ async def fs_edit(
     # --- Write path: edit governance ---
     decision = svc.check_access(client_id, "edit", req.path)
     if decision.status == "denied":
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="edit",
-            path=req.path,
-            result="denied",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            reason=decision.reason or "policy denied",
-            confirmation_policy="n/a",
-            decision="denied"
-        )
         status_code, response = decision_to_http(decision)
         return JSONResponse(status_code=status_code, content=response)
 
@@ -280,17 +251,6 @@ async def fs_edit(
         if decision.status == "allow":
             # Auto-approved: write content_after directly to disk
             svc.file_ops.write_file(req.path, result["content_after"])
-            svc.audit_logger.log_with_context(
-                client_id=client_id,
-                action="edit",
-                path=req.path,
-                result="success",
-                client_ip=request.state.client_ip,
-                correlation_id=request.state.request_id,
-                confirmation_policy="auto",
-                decision="auto_approved",
-                edits_applied=result["edits_applied"]
-            )
             return JSONResponse(status_code=200, content={
                 "status": "success",
                 "path": result["path"],
@@ -305,18 +265,6 @@ async def fs_edit(
                 action="write",  # WriteExecutor uses "write" = overwrite
                 path=req.path,
                 content=result["content_after"]
-            )
-            svc.audit_logger.log_with_context(
-                client_id=client_id,
-                action="edit",
-                path=req.path,
-                result="pending",
-                client_ip=request.state.client_ip,
-                correlation_id=request.state.request_id,
-                request_id=request_id,
-                confirmation_policy="always",
-                decision="pending_confirmation",
-                edits_applied=result["edits_applied"]
             )
             return JSONResponse(status_code=202, content={
                 "status": "pending_confirmation",
@@ -365,15 +313,6 @@ async def fs_read_preview(
     # Execute read
     try:
         result = svc.file_ops.read_preview(req.path, req.lines, limits)
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="read_preview",
-            path=req.path,
-            result="success",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            lines_returned=result.lines_returned
-        )
         return {"status": "success", **result.to_dict(), **diagnostics_dict(decision)}
     except PathValidationError as e:
         return JSONResponse(status_code=400, content={
@@ -423,14 +362,6 @@ async def fs_read_tail(
     
     try:
         result = svc.file_ops.read_tail(req.path, req.lines, limits)
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="read_tail",
-            path=req.path,
-            result="success",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id
-        )
         return {"status": "success", **result.to_dict(), **diagnostics_dict(decision)}
     except PathValidationError as e:
         return JSONResponse(status_code=400, content={
@@ -474,14 +405,6 @@ async def fs_read_range(
     
     try:
         result = svc.file_ops.read_range(req.path, req.start, req.end, limits)
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="read_range",
-            path=req.path,
-            result="success",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id
-        )
         return {"status": "success", **result.to_dict(), **diagnostics_dict(decision)}
     except PathValidationError as e:
         return JSONResponse(status_code=400, content={
@@ -523,15 +446,6 @@ async def access_tree(
             req.path,
             max_depth=req.max_depth,
             exclude_patterns=req.exclude_patterns
-        )
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="tree",
-            path=req.path,
-            result="success",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            entry_count=result["entry_count"]
         )
         return {"status": "success", **result, **diagnostics_dict(decision)}
     except PathValidationError as e:
@@ -576,15 +490,6 @@ async def access_search_content(
             file_pattern=req.file_pattern,
             max_results=req.max_results,
             context_lines=req.context_lines
-        )
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="search_content",
-            path=req.path,
-            result="success",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            match_count=result["match_count"]
         )
         return {"status": "success", **result, **diagnostics_dict(decision)}
     except PathValidationError as e:
@@ -658,17 +563,6 @@ async def access_read_multi(
     
     total_success = sum(1 for r in results if r["status"] == "success")
     
-    svc.audit_logger.log_with_context(
-        client_id=client_id,
-        action="read_multi",
-        path="(multi)",
-        result="success",
-        client_ip=request.state.client_ip,
-        correlation_id=request.state.request_id,
-        paths_requested=len(req.paths),
-        paths_success=total_success
-    )
-    
     return {
         "status": "success",
         "results": results,
@@ -703,17 +597,6 @@ async def fs_write(
     
     decision = svc.check_access(client_id, "write", req.path)
     if decision.status == "denied":
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="write",
-            path=req.path,
-            result="denied",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            reason=decision.reason or "policy denied",
-            confirmation_policy="n/a",
-            decision="denied"
-        )
         status_code, response = decision_to_http(decision)
         return JSONResponse(status_code=status_code, content=response)
     
@@ -721,17 +604,6 @@ async def fs_write(
         if decision.status == "allow":
             # Auto-approved: execute directly
             result = svc.file_ops.write_file(req.path, req.content)
-            svc.audit_logger.log_with_context(
-                client_id=client_id,
-                action="write",
-                path=req.path,
-                result="success",
-                client_ip=request.state.client_ip,
-                correlation_id=request.state.request_id,
-                confirmation_policy="auto",
-                decision="auto_approved",
-                bytes_written=len(req.content.encode('utf-8'))
-            )
             return JSONResponse(status_code=200, content={
                 "status": "success",
                 "path": req.path,
@@ -745,17 +617,6 @@ async def fs_write(
                 action="write",
                 path=req.path,
                 content=req.content
-            )
-            svc.audit_logger.log_with_context(
-                client_id=client_id,
-                action="write",
-                path=req.path,
-                result="pending",
-                client_ip=request.state.client_ip,
-                correlation_id=request.state.request_id,
-                request_id=request_id,
-                confirmation_policy="always",
-                decision="pending_confirmation"
             )
             return JSONResponse(status_code=202, content={
                 "status": "pending_confirmation",
@@ -793,34 +654,12 @@ async def fs_append(
     
     decision = svc.check_access(client_id, "append", req.path)
     if decision.status == "denied":
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="append",
-            path=req.path,
-            result="denied",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            reason=decision.reason or "policy denied",
-            confirmation_policy="n/a",
-            decision="denied"
-        )
         status_code, response = decision_to_http(decision)
         return JSONResponse(status_code=status_code, content=response)
     
     try:
         if decision.status == "allow":
             result = svc.file_ops.append_file(req.path, req.content)
-            svc.audit_logger.log_with_context(
-                client_id=client_id,
-                action="append",
-                path=req.path,
-                result="success",
-                client_ip=request.state.client_ip,
-                correlation_id=request.state.request_id,
-                confirmation_policy="auto",
-                decision="auto_approved",
-                bytes_written=len(req.content.encode('utf-8'))
-            )
             return JSONResponse(status_code=200, content={
                 "status": "success",
                 "path": req.path,
@@ -833,17 +672,6 @@ async def fs_append(
                 action="append",
                 path=req.path,
                 content=req.content
-            )
-            svc.audit_logger.log_with_context(
-                client_id=client_id,
-                action="append",
-                path=req.path,
-                result="pending",
-                client_ip=request.state.client_ip,
-                correlation_id=request.state.request_id,
-                request_id=request_id,
-                confirmation_policy="always",
-                decision="pending_confirmation"
             )
             return JSONResponse(status_code=202, content={
                 "status": "pending_confirmation",
@@ -882,17 +710,6 @@ async def fs_delete(
 
     decision = svc.check_access(client_id, "delete", req.path)
     if decision.status == "denied":
-        svc.audit_logger.log_with_context(
-            client_id=client_id,
-            action="delete",
-            path=req.path,
-            result="denied",
-            client_ip=request.state.client_ip,
-            correlation_id=request.state.request_id,
-            reason=decision.reason or "policy denied",
-            confirmation_policy="n/a",
-            decision="denied"
-        )
         status_code, response = decision_to_http(decision)
         return JSONResponse(status_code=status_code, content=response)
 
@@ -921,17 +738,6 @@ async def fs_delete(
             abs_path = delete_info["abs_path"]
             file_size = delete_info["size"]
             abs_path.unlink()
-            svc.audit_logger.log_with_context(
-                client_id=client_id,
-                action="delete",
-                path=req.path,
-                result="success",
-                client_ip=request.state.client_ip,
-                correlation_id=request.state.request_id,
-                confirmation_policy="auto",
-                decision="auto_approved",
-                bytes_deleted=file_size
-            )
             return JSONResponse(status_code=200, content={
                 "status": "success",
                 "path": delete_info["path"],
@@ -945,17 +751,6 @@ async def fs_delete(
                 action="delete",
                 path=req.path,
                 content=None
-            )
-            svc.audit_logger.log_with_context(
-                client_id=client_id,
-                action="delete",
-                path=req.path,
-                result="pending",
-                client_ip=request.state.client_ip,
-                correlation_id=request.state.request_id,
-                request_id=request_id,
-                confirmation_policy="always",
-                decision="pending_confirmation"
             )
             return JSONResponse(status_code=202, content={
                 "status": "pending_confirmation",

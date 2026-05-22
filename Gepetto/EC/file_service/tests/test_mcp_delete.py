@@ -51,12 +51,6 @@ class TestMCPDelete:
         # File still exists (not yet approved)
         assert target.exists()
 
-        # Verify audit log
-        lines = temp_workspace['audit_file'].read_text(encoding='utf-8').splitlines()
-        last_entry = json.loads(lines[-1])
-        assert last_entry['action'] == 'delete'
-        assert last_entry['result'] == 'pending'
-
     def test_delete_nonexistent_file_denied(self, mcp_adapter):
         """Non-existent file: denied at check_access gate (file_not_found)."""
         result = mcp_adapter.handle_delete("does_not_exist.txt")

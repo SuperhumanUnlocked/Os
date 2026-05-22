@@ -55,7 +55,6 @@ import time
 import hashlib
 from pathlib import Path
 from typing import Optional
-from datetime import datetime, timezone
 
 # FastMCP
 from mcp.server.fastmcp import FastMCP
@@ -88,19 +87,17 @@ class MCPAdapter:
     def __init__(
         self,
         client_id: str,
-        audit_log_path: Optional[Path] = None,
         mk_db_path: Optional[Path] = None,
     ):
         """
         Initialize MCP Adapter.
         
         Args:
-            client_id:      Client identifier from ACCESS_CLIENT_ID env var
-            audit_log_path: Optional path for audit log (for testing)
-            mk_db_path:     Optional path to MK/governance.db. If None, the
-                            AccessService resolves to the repo-relative
-                            default. Tests pass an ephemeral governance.db
-                            built by ``make_test_governance_db``.
+            client_id:  Client identifier from ACCESS_CLIENT_ID env var
+            mk_db_path: Optional path to MK/governance.db. If None, the
+                        AccessService resolves to the repo-relative
+                        default. Tests pass an ephemeral governance.db
+                        built by ``make_test_governance_db``.
         """
         self.client_id = client_id
         
@@ -126,21 +123,6 @@ class MCPAdapter:
         # Get components
         self.file_ops = self.access_service.file_ops
         self.confirmation_hub = self.access_service.confirmation_hub
-        
-        # Audit log setup (injectable for tests)
-        if audit_log_path is not None:
-            self.audit_log_path = audit_log_path
-        else:
-            # Use audit_log_path from AccessService (NOT workspace_root!)
-            self.audit_log_path = Path(self.access_service.audit_log_path)
-        
-        self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
-        
-        # Check if we should store absolute paths in audit.
-        # Direct access to service_config.
-        self.audit_store_absolute = self.access_service.service_config.get(
-            "logging", {}
-        ).get("audit", {}).get("store_absolute_paths", False)
     
     # ========================================================================
     # JIT Config Freshness
@@ -216,21 +198,6 @@ class MCPAdapter:
             "message": f"Read session required for {self.client_id}",
             "meta": decision.meta or {}
         }
-    
-    def _write_audit_log(self, entry: dict):
-        """
-        Write entry to audit log file.
-        
-        Args:
-            entry: Audit log entry
-        """
-        # Write to file (authoritative)
-        try:
-            with open(self.audit_log_path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(entry) + "\n")
-                f.flush()  # SYNC flush for governance events
-        except Exception as e:
-            print(f"Warning: Failed to write audit log: {e}", file=sys.stderr, flush=True)
     
     def _calculate_file_hash(self, file_path: Path) -> str:
         """
@@ -445,7 +412,6 @@ class MCPAdapter:
     def handle_list(self, path: str) -> dict:
         """Handle access_list tool call."""
         self._ensure_config_freshness()
-        start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "list", path)
@@ -456,18 +422,6 @@ class MCPAdapter:
         
         # Handle non-success decisions
         if decision.status != "allow":
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_list",
-                "action": "read",
-                "path": path,
-                "result": decision.status,
-                "reason": decision.reason,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
-            
             # Format response based on decision
             if decision.status == "session_required":
                 return self._response_with_diagnostics(
@@ -486,19 +440,6 @@ class MCPAdapter:
         # Execute operation (decision.status == "allow")
         try:
             result = self.file_ops.list_directory(path, self.client_limits)
-            
-            # Audit log
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_list",
-                "action": "read",
-                "path": result["path"],
-                "result": "success",
-                "items_returned": result["total_items"],
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             
             return self._response_with_diagnostics(
                 decision,
@@ -519,7 +460,6 @@ class MCPAdapter:
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_preview tool call."""
         self._ensure_config_freshness()
-        start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "read_preview", path)
@@ -530,18 +470,6 @@ class MCPAdapter:
         
         # Handle non-success decisions
         if decision.status != "allow":
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_read_preview",
-                "action": "read",
-                "path": path,
-                "result": decision.status,
-                "reason": decision.reason,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
-            
             if decision.status == "session_required":
                 return self._response_with_diagnostics(
                     decision,
@@ -556,32 +484,6 @@ class MCPAdapter:
         # Execute operation (decision.status == "allow")
         try:
             result = self.file_ops.read_preview(path, lines, self.client_limits)
-            
-            # Audit log
-            audit_entry = {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_read_preview",
-                "action": "read",
-                "path": path,
-                "result": "success",
-                "lines_requested": lines,
-                "lines_returned": result.lines_returned,
-                "bytes_returned": len(result.content.encode('utf-8')),
-                "truncated": result.truncated,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            }
-            
-            # Add absolute path only for non-external if configured
-            if self.audit_store_absolute and self.client_type != "external":
-                try:
-                    abs_path = (self.access_service.workspace_root / path).resolve()
-                    audit_entry["path_absolute"] = str(abs_path)
-                except:
-                    pass
-            
-            self._write_audit_log(audit_entry)
             
             return self._response_with_diagnostics(
                 decision,
@@ -607,7 +509,6 @@ class MCPAdapter:
     def handle_read_tail(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_tail tool call."""
         self._ensure_config_freshness()
-        start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "read_tail", path)
@@ -618,18 +519,6 @@ class MCPAdapter:
         
         # Handle non-success decisions
         if decision.status != "allow":
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_read_tail",
-                "action": "read",
-                "path": path,
-                "result": decision.status,
-                "reason": decision.reason,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
-            
             if decision.status == "session_required":
                 return self._response_with_diagnostics(
                     decision,
@@ -644,31 +533,6 @@ class MCPAdapter:
         # Execute operation (decision.status == "allow")
         try:
             result = self.file_ops.read_tail(path, lines, self.client_limits)
-            
-            # Audit log
-            audit_entry = {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_read_tail",
-                "action": "read",
-                "path": path,
-                "result": "success",
-                "lines_requested": lines,
-                "lines_returned": result.lines_returned,
-                "bytes_returned": len(result.content.encode('utf-8')),
-                "truncated": result.truncated,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            }
-            
-            if self.audit_store_absolute and self.client_type != "external":
-                try:
-                    abs_path = (self.access_service.workspace_root / path).resolve()
-                    audit_entry["path_absolute"] = str(abs_path)
-                except:
-                    pass
-            
-            self._write_audit_log(audit_entry)
             
             return self._response_with_diagnostics(
                 decision,
@@ -694,7 +558,6 @@ class MCPAdapter:
     def handle_read_range(self, path: str, start: int, end: int) -> dict:
         """Handle access_read_range tool call."""
         self._ensure_config_freshness()
-        start_time = time.time()
         
         # Check access via central gatekeeper (granular action!)
         decision = self.access_service.check_access(self.client_id, "read_range", path)
@@ -705,18 +568,6 @@ class MCPAdapter:
         
         # Handle non-success decisions
         if decision.status != "allow":
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_read_range",
-                "action": "read",
-                "path": path,
-                "result": decision.status,
-                "reason": decision.reason,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
-            
             if decision.status == "session_required":
                 return self._response_with_diagnostics(
                     decision,
@@ -731,32 +582,6 @@ class MCPAdapter:
         # Execute operation (decision.status == "allow")
         try:
             result = self.file_ops.read_range(path, start, end, self.client_limits)
-            
-            # Audit log
-            audit_entry = {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_read_range",
-                "action": "read",
-                "path": path,
-                "result": "success",
-                "range_start": start,
-                "range_end": end,
-                "lines_returned": result.lines_returned,
-                "bytes_returned": len(result.content.encode('utf-8')),
-                "truncated": result.truncated,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            }
-            
-            if self.audit_store_absolute and self.client_type != "external":
-                try:
-                    abs_path = (self.access_service.workspace_root / path).resolve()
-                    audit_entry["path_absolute"] = str(abs_path)
-                except:
-                    pass
-            
-            self._write_audit_log(audit_entry)
             
             return self._response_with_diagnostics(
                 decision,
@@ -784,7 +609,6 @@ class MCPAdapter:
                               context_lines: int = 2) -> dict:
         """Handle access_search_content tool call"""
         self._ensure_config_freshness()
-        start_time = time.time()
         
         decision = self.access_service.check_access(
             self.client_id, "search_content", path
@@ -794,18 +618,6 @@ class MCPAdapter:
             decision = self._poll_for_session(decision, "search_content", path)
         
         if decision.status != "allow":
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_search_content",
-                "action": "read",
-                "path": path,
-                "result": decision.status,
-                "reason": decision.reason,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
-            
             if decision.status == "session_required":
                 return self._response_with_diagnostics(
                     decision,
@@ -826,21 +638,6 @@ class MCPAdapter:
                 context_lines=context_lines,
             )
             
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_search_content",
-                "action": "read",
-                "path": result["path"],
-                "result": "success",
-                "query": query,
-                "match_count": result["match_count"],
-                "files_searched": result["files_searched"],
-                "truncated": result["truncated"],
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
-            
             return self._response_with_diagnostics(
                 decision,
                 {"status": "success", **result},
@@ -857,7 +654,6 @@ class MCPAdapter:
     def handle_read_multi(self, paths: list[str], lines: int = 80) -> dict:
         """Handle access_read_multi tool call"""
         self._ensure_config_freshness()
-        start_time = time.time()
         
         results = []
         for p in paths:
@@ -907,17 +703,6 @@ class MCPAdapter:
             except Exception as e:
                 results.append({"path": p, "status": "error", "reason": str(e)})
         
-        self._write_audit_log({
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "client_id": self.client_id,
-            "client_type": self.client_type,
-            "tool": "access_read_multi",
-            "action": "read",
-            "paths_requested": len(paths),
-            "paths_success": sum(1 for r in results if r["status"] == "success"),
-            "duration_ms": int((time.time() - start_time) * 1000)
-        })
-        
         return {
             "status": "success",
             "results": results,
@@ -929,7 +714,6 @@ class MCPAdapter:
                      exclude_patterns: list[str] = None) -> dict:
         """Handle access_tree tool call"""
         self._ensure_config_freshness()
-        start_time = time.time()
         
         decision = self.access_service.check_access(self.client_id, "tree", path)
         
@@ -937,18 +721,6 @@ class MCPAdapter:
             decision = self._poll_for_session(decision, "tree", path)
         
         if decision.status != "allow":
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_tree",
-                "action": "read",
-                "path": path,
-                "result": decision.status,
-                "reason": decision.reason,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
-            
             if decision.status == "session_required":
                 return self._response_with_diagnostics(
                     decision,
@@ -966,19 +738,6 @@ class MCPAdapter:
                 max_depth=max_depth,
                 exclude_patterns=exclude_patterns,
             )
-            
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_tree",
-                "action": "read",
-                "path": result["path"],
-                "result": "success",
-                "entry_count": result["entry_count"],
-                "truncated": result["truncated"],
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             
             return self._response_with_diagnostics(
                 decision,
@@ -1013,24 +772,12 @@ class MCPAdapter:
             {"status": "success"/"pending_confirmation"/"denied", ...}
         """
         self._ensure_config_freshness()
-        start_time = time.time()
         
         # Check access via central gatekeeper
         decision = self.access_service.check_access(self.client_id, "write", path)
         
         # Handle access denial.
         if decision.status == "denied":
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_write",
-                "action": "write",
-                "path": path,
-                "result": "denied",
-                "reason": decision.reason,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             return self._response_with_diagnostics(
                 decision,
                 {"status": "denied", "reason": decision.reason},
@@ -1048,19 +795,6 @@ class MCPAdapter:
             
             self.file_ops.write_file(path, content)
             bytes_written = len(content.encode('utf-8'))
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_write",
-                "action": "write",
-                "path": path,
-                "result": "success",
-                "confirmation_policy": "auto",
-                "decision": "auto_approved",
-                "bytes_written": bytes_written,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             return self._response_with_diagnostics(
                 decision,
                 {"status": "success", "path": path, "bytes_written": bytes_written},
@@ -1073,17 +807,6 @@ class MCPAdapter:
             target_path = self.file_ops.validate_and_resolve_path(path)
         except PathValidationError as e:
             # Path validation failed
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_write",
-                "action": "write",
-                "path": path,
-                "result": "denied",
-                "reason": f"path_validation_failed: {e}",
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             return self._response_with_diagnostics(
                 decision,
                 {
@@ -1106,19 +829,6 @@ class MCPAdapter:
             content=content,
             target_pre_hash=target_pre_hash
         )
-        
-        # Audit (SYNC!)
-        self._write_audit_log({
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "client_id": self.client_id,
-            "client_type": self.client_type,
-            "tool": "access_write",
-            "action": "write",
-            "path": path,
-            "result": "pending",
-            "request_id": request_id,
-            "duration_ms": int((time.time() - start_time) * 1000)
-        })
         
         # Poll for write approval.
         poll_result = self._poll_for_write_approval(request_id, decision)
@@ -1154,24 +864,12 @@ class MCPAdapter:
             {"status": "success"/"pending_confirmation"/"denied", ...}
         """
         self._ensure_config_freshness()
-        start_time = time.time()
         
         # Check access via central gatekeeper
         decision = self.access_service.check_access(self.client_id, "append", path)
         
         # Handle access denial.
         if decision.status == "denied":
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_append",
-                "action": "append",
-                "path": path,
-                "result": "denied",
-                "reason": decision.reason,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             return self._response_with_diagnostics(
                 decision,
                 {"status": "denied", "reason": decision.reason},
@@ -1199,19 +897,6 @@ class MCPAdapter:
             
             self.file_ops.append_file(path, content)
             bytes_written = len(content.encode('utf-8'))
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_append",
-                "action": "append",
-                "path": path,
-                "result": "success",
-                "confirmation_policy": "auto",
-                "decision": "auto_approved",
-                "bytes_written": bytes_written,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             return self._response_with_diagnostics(
                 decision,
                 {"status": "success", "path": path, "bytes_written": bytes_written},
@@ -1223,17 +908,6 @@ class MCPAdapter:
         try:
             target_path = self.file_ops.validate_and_resolve_path(path)
         except PathValidationError as e:
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_append",
-                "action": "append",
-                "path": path,
-                "result": "denied",
-                "reason": f"path_validation_failed: {e}",
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             return self._response_with_diagnostics(
                 decision,
                 {
@@ -1245,17 +919,6 @@ class MCPAdapter:
         
         # Append requires existing file
         if not target_path.exists():
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_append",
-                "action": "append",
-                "path": path,
-                "result": "denied",
-                "reason": "file_not_exists",
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             return self._response_with_diagnostics(
                 decision,
                 {
@@ -1276,19 +939,6 @@ class MCPAdapter:
             content=content,
             target_pre_hash=target_pre_hash
         )
-        
-        # Audit (SYNC!)
-        self._write_audit_log({
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "client_id": self.client_id,
-            "client_type": self.client_type,
-            "tool": "access_append",
-            "action": "append",
-            "path": path,
-            "result": "pending",
-            "request_id": request_id,
-            "duration_ms": int((time.time() - start_time) * 1000)
-        })
         
         # Poll for write approval.
         poll_result = self._poll_for_write_approval(request_id, decision)
@@ -1322,7 +972,6 @@ class MCPAdapter:
         Validation errors are returned BEFORE creating any pending request.
         """
         self._ensure_config_freshness()
-        start_time = time.time()
         
         # --- Input validation (adapter boundary) ---
         if not isinstance(edits, list) or len(edits) == 0:
@@ -1350,18 +999,6 @@ class MCPAdapter:
                 decision = self._poll_for_session(decision, "read_preview", path)
             
             if decision.status != "allow":
-                self._write_audit_log({
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "client_id": self.client_id,
-                    "client_type": self.client_type,
-                    "tool": "access_edit",
-                    "action": "read",
-                    "path": path,
-                    "dry_run": True,
-                    "result": decision.status,
-                    "reason": decision.reason,
-                    "duration_ms": int((time.time() - start_time) * 1000)
-                })
                 if decision.status == "session_required":
                     return self._response_with_diagnostics(
                         decision,
@@ -1376,17 +1013,6 @@ class MCPAdapter:
             try:
                 result = self.file_ops.edit_file(path, operations)
             except EditValidationError as e:
-                self._write_audit_log({
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "client_id": self.client_id,
-                    "client_type": self.client_type,
-                    "tool": "access_edit",
-                    "action": "read",
-                    "path": path,
-                    "dry_run": True,
-                    "result": "validation_error",
-                    "duration_ms": int((time.time() - start_time) * 1000)
-                })
                 return {
                     "status": "error",
                     "error": "edit_validation_failed",
@@ -1404,19 +1030,6 @@ class MCPAdapter:
                 return {"status": "error", "message": str(e)}
             
             # Success: return preview
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_edit",
-                "action": "read",
-                "path": result["path"],
-                "dry_run": True,
-                "result": "success",
-                "edits_applied": result["edits_applied"],
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
-            
             return self._response_with_diagnostics(
                 decision,
                 {
@@ -1435,18 +1048,6 @@ class MCPAdapter:
             )
             
             if decision.status == "denied":
-                self._write_audit_log({
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "client_id": self.client_id,
-                    "client_type": self.client_type,
-                    "tool": "access_edit",
-                    "action": "edit",
-                    "path": path,
-                    "dry_run": False,
-                    "result": "denied",
-                    "reason": decision.reason,
-                    "duration_ms": int((time.time() - start_time) * 1000)
-                })
                 return self._response_with_diagnostics(
                     decision,
                     {"status": "denied", "reason": decision.reason},
@@ -1456,17 +1057,6 @@ class MCPAdapter:
             try:
                 result = self.file_ops.edit_file(path, operations)
             except EditValidationError as e:
-                self._write_audit_log({
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "client_id": self.client_id,
-                    "client_type": self.client_type,
-                    "tool": "access_edit",
-                    "action": "edit",
-                    "path": path,
-                    "dry_run": False,
-                    "result": "validation_error",
-                    "duration_ms": int((time.time() - start_time) * 1000)
-                })
                 return {
                     "status": "error",
                     "error": "edit_validation_failed",
@@ -1486,20 +1076,6 @@ class MCPAdapter:
             # Auto-approved: write content_after directly.
             if decision.status == "allow":
                 self.file_ops.write_file(path, result["content_after"])
-                self._write_audit_log({
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "client_id": self.client_id,
-                    "client_type": self.client_type,
-                    "tool": "access_edit",
-                    "action": "edit",
-                    "path": result["path"],
-                    "dry_run": False,
-                    "result": "success",
-                    "confirmation_policy": "auto",
-                    "decision": "auto_approved",
-                    "edits_applied": result["edits_applied"],
-                    "duration_ms": int((time.time() - start_time) * 1000)
-                })
                 return self._response_with_diagnostics(
                     decision,
                     {
@@ -1530,21 +1106,6 @@ class MCPAdapter:
                 content=result["content_after"],
                 target_pre_hash=target_pre_hash
             )
-            
-            # Audit
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_edit",
-                "action": "edit",
-                "path": path,
-                "dry_run": False,
-                "result": "pending",
-                "request_id": request_id,
-                "edits_applied": result["edits_applied"],
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             
             # Poll for approval
             poll_result = self._poll_for_write_approval(request_id, decision)
@@ -1580,24 +1141,12 @@ class MCPAdapter:
             {"status": "success"/"pending_confirmation"/"denied"/"error", ...}
         """
         self._ensure_config_freshness()
-        start_time = time.time()
         
         # Check access via central gatekeeper
         decision = self.access_service.check_access(self.client_id, "delete", path)
         
         # Handle access denial or file-not-found (from check_access)
         if decision.status == "denied":
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_delete",
-                "action": "delete",
-                "path": path,
-                "result": "denied",
-                "reason": decision.reason,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             return self._response_with_diagnostics(
                 decision,
                 {"status": "denied", "reason": decision.reason},
@@ -1617,17 +1166,6 @@ class MCPAdapter:
                 "message": f"Cannot delete directories: {path}"
             }
         except PathValidationError as e:
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_delete",
-                "action": "delete",
-                "path": path,
-                "result": "denied",
-                "reason": f"path_validation_failed: {e}",
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             return self._response_with_diagnostics(
                 decision,
                 {
@@ -1647,19 +1185,6 @@ class MCPAdapter:
             abs_path = meta["abs_path"]
             file_size = meta["size"]
             abs_path.unlink()
-            self._write_audit_log({
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "client_id": self.client_id,
-                "client_type": self.client_type,
-                "tool": "access_delete",
-                "action": "delete",
-                "path": path,
-                "result": "success",
-                "confirmation_policy": "auto",
-                "decision": "auto_approved",
-                "bytes_deleted": file_size,
-                "duration_ms": int((time.time() - start_time) * 1000)
-            })
             return self._response_with_diagnostics(
                 decision,
                 {
@@ -1682,20 +1207,6 @@ class MCPAdapter:
             content=None,
             target_pre_hash=target_pre_hash
         )
-        
-        # Audit (SYNC!)
-        self._write_audit_log({
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "client_id": self.client_id,
-            "client_type": self.client_type,
-            "tool": "access_delete",
-            "action": "delete",
-            "path": path,
-            "result": "pending",
-            "request_id": request_id,
-            "file_size": meta["size"],
-            "duration_ms": int((time.time() - start_time) * 1000)
-        })
         
         # Poll for write approval.
         poll_result = self._poll_for_write_approval(request_id, decision)

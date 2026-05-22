@@ -46,7 +46,6 @@ from unittest.mock import Mock, MagicMock
 
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.EC.file_service.write_executor import WriteExecutor
-from Gepetto.M2.audit_logger import AuditLogger
 
 
 @pytest.fixture
@@ -85,15 +84,7 @@ def mock_write_executor():
 
 
 @pytest.fixture
-def mock_audit_logger():
-    """Mock AuditLogger"""
-    logger = Mock(spec=AuditLogger)
-    logger.log_sync = Mock()
-    return logger
-
-
-@pytest.fixture
-def confirmation_hub(temp_dir, mock_config, mock_write_executor, mock_audit_logger):
+def confirmation_hub(temp_dir, mock_config, mock_write_executor):
     """Create ConfirmationHub instance for testing"""
     return ConfirmationHub(
         queue_file=temp_dir["queue_file"],
@@ -101,7 +92,6 @@ def confirmation_hub(temp_dir, mock_config, mock_write_executor, mock_audit_logg
         workspace_root=temp_dir["workspace_root"],
         config=mock_config,
         write_executor=mock_write_executor,
-        audit_logger=mock_audit_logger
     )
 
 
@@ -155,7 +145,7 @@ def test_create_request_creates_event_and_payload(confirmation_hub, temp_dir):
 # Test 2: approve_request success → executes, cleans payload
 # ============================================================================
 
-def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir, mock_write_executor, mock_audit_logger):
+def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir, mock_write_executor):
     """Test that successful approval executes and cleans payload"""
     
     # Create request
@@ -197,11 +187,6 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
     # Verify payload cleaned
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     assert not payload_file.exists()
-    
-    # Verify audit log called
-    assert mock_audit_logger.log_sync.called
-    call_args = mock_audit_logger.log_sync.call_args[1]
-    assert call_args["result"] == "executed"
     
     # Verify state updated
     assert confirmation_hub.state[request_id]["status"] == "executed"
@@ -378,7 +363,7 @@ def test_cleanup_expired_marks_and_cleans(confirmation_hub, temp_dir):
 # Test 7: _load_queue → reconstructs state from events
 # ============================================================================
 
-def test_load_queue_reconstructs_state(temp_dir, mock_config, mock_write_executor, mock_audit_logger):
+def test_load_queue_reconstructs_state(temp_dir, mock_config, mock_write_executor):
     """Test that _load_queue correctly reconstructs state from JSONL"""
     
     # Create JSONL with event sequence
@@ -423,7 +408,6 @@ def test_load_queue_reconstructs_state(temp_dir, mock_config, mock_write_executo
         workspace_root=temp_dir["workspace_root"],
         config=mock_config,
         write_executor=mock_write_executor,
-        audit_logger=mock_audit_logger
     )
     
     # Verify state reconstructed
@@ -436,7 +420,7 @@ def test_load_queue_reconstructs_state(temp_dir, mock_config, mock_write_executo
 # Test 8: _load_queue with orphan events → warnings logged, skipped
 # ============================================================================
 
-def test_load_queue_handles_orphan_events(temp_dir, mock_config, mock_write_executor, mock_audit_logger):
+def test_load_queue_handles_orphan_events(temp_dir, mock_config, mock_write_executor):
     """Test that orphan events trigger warnings and are skipped"""
     
     # Create JSONL with orphan event (approved without created)
@@ -463,7 +447,6 @@ def test_load_queue_handles_orphan_events(temp_dir, mock_config, mock_write_exec
             workspace_root=temp_dir["workspace_root"],
             config=mock_config,
             write_executor=mock_write_executor,
-            audit_logger=mock_audit_logger
         )
         
         # Verify warning was raised
@@ -478,7 +461,7 @@ def test_load_queue_handles_orphan_events(temp_dir, mock_config, mock_write_exec
 # Test 9: duplicate request_id → prevented
 # ============================================================================
 
-def test_load_queue_prevents_duplicate_created(temp_dir, mock_config, mock_write_executor, mock_audit_logger):
+def test_load_queue_prevents_duplicate_created(temp_dir, mock_config, mock_write_executor):
     """Test that duplicate created events are detected and skipped"""
     
     # Create JSONL with duplicate created events
@@ -511,7 +494,6 @@ def test_load_queue_prevents_duplicate_created(temp_dir, mock_config, mock_write
             workspace_root=temp_dir["workspace_root"],
             config=mock_config,
             write_executor=mock_write_executor,
-            audit_logger=mock_audit_logger
         )
         
         # Verify warning

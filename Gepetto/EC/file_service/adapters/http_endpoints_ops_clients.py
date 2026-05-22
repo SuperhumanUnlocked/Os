@@ -132,35 +132,13 @@ async def get_client_settings(request: Request):
         403: IP binding fails OR caller is unknown / unoccupied /
              not governance_authorized
     """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-
     # Extract & validate caller (Layer 1+2+3)
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_get_client_settings",
-            path="/ops/clients",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
         return error_resp
 
     svc = request.app.state.access_service
     clients = [_client_to_dto(c) for c in svc.mk_store.list_clients()]
-
-    audit_logger.log_with_context(
-        client_id=client_id,
-        action="ops_get_client_settings",
-        path="/ops/clients",
-        result="success",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        count=len(clients)
-    )
 
     return GovernanceClientListResponse(
         status="success",
@@ -189,21 +167,9 @@ async def update_client_settings(
         404: slot_id is not a valid governance slot
         409: slot_id is a valid slot but is unoccupied (display_name IS NULL)
     """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-
     # Extract & validate caller (Layer 1+2+3)
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_update_client_settings",
-            path=f"/ops/clients/{slot_id}",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
         return error_resp
 
     svc = request.app.state.access_service
@@ -211,14 +177,6 @@ async def update_client_settings(
     # Existence + occupancy check (precondition for set_approval).
     target = svc.mk_store.get_client(slot_id)
     if target is None:
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_update_client_settings",
-            path=f"/ops/clients/{slot_id}",
-            result="not_found",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
         return JSONResponse(
             status_code=404,
             content={
@@ -227,14 +185,6 @@ async def update_client_settings(
             }
         )
     if target.display_name is None:
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_update_client_settings",
-            path=f"/ops/clients/{slot_id}",
-            result="unoccupied_slot",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
         return JSONResponse(
             status_code=409,
             content={
@@ -246,14 +196,6 @@ async def update_client_settings(
     # Reject all-None payloads with a clear 400 (mirrors GovernanceTooling
     # contract: ValueError on all-None becomes a 500 otherwise).
     if req.read_auto_approve is None and req.write_auto_approve is None:
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_update_client_settings",
-            path=f"/ops/clients/{slot_id}",
-            result="empty_update",
-            client_ip=client_ip,
-            correlation_id=correlation_id
-        )
         return JSONResponse(
             status_code=400,
             content={
@@ -269,18 +211,6 @@ async def update_client_settings(
         read=req.read_auto_approve,
         write=req.write_auto_approve,
         actor=client_id,
-    )
-
-    audit_logger.log_with_context(
-        client_id=client_id,
-        action="ops_update_client_settings",
-        path=f"/ops/clients/{slot_id}",
-        result="success",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        target_slot_id=slot_id,
-        read_auto_approve=req.read_auto_approve,
-        write_auto_approve=req.write_auto_approve
     )
 
     return GovernanceClientUpdateResponse(
@@ -328,21 +258,9 @@ async def update_workspace_root(
         409: slot_id is a valid slot but is unoccupied
              (display_name IS NULL)
     """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-
     # Extract & validate caller (Layer 1+2+3).
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_update_workspace_root",
-            path=f"/ops/clients/{slot_id}/workspace_root",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-        )
         return error_resp
 
     svc = request.app.state.access_service
@@ -350,14 +268,6 @@ async def update_workspace_root(
     # Existence + occupancy precondition.
     target = svc.mk_store.get_client(slot_id)
     if target is None:
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_update_workspace_root",
-            path=f"/ops/clients/{slot_id}/workspace_root",
-            result="not_found",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-        )
         return JSONResponse(
             status_code=404,
             content={
@@ -366,14 +276,6 @@ async def update_workspace_root(
             },
         )
     if target.display_name is None:
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_update_workspace_root",
-            path=f"/ops/clients/{slot_id}/workspace_root",
-            result="unoccupied_slot",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-        )
         return JSONResponse(
             status_code=409,
             content={
@@ -387,14 +289,6 @@ async def update_workspace_root(
     # but doing it here keeps the contract explicit and matches the
     # peer endpoint's all-None handling pattern.
     if not req.workspace_root or not req.workspace_root.strip():
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_update_workspace_root",
-            path=f"/ops/clients/{slot_id}/workspace_root",
-            result="invalid_payload",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-        )
         return JSONResponse(
             status_code=400,
             content={
@@ -404,7 +298,7 @@ async def update_workspace_root(
         )
 
     # Apply via the AccessService method, which orchestrates set_workspace_root
-    # plus per-client session/pending invalidation and audit logging.
+    # plus per-client session/pending invalidation.
     #
     # WorkspaceRootValidationError signals an invalid new_root (does not
     # exist on disk, is not a directory, or fails to resolve). Validation
@@ -418,33 +312,10 @@ async def update_workspace_root(
             correlation_id=x_correlation_id,
         )
     except WorkspaceRootValidationError as e:
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_update_workspace_root",
-            path=f"/ops/clients/{slot_id}/workspace_root",
-            result="invalid_root",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-            target_slot_id=slot_id,
-            x_correlation_id=x_correlation_id,
-            reason=e.reason,
-        )
         return JSONResponse(
             status_code=400,
             content={"error": e.reason, "message": e.message},
         )
-
-    audit_logger.log_with_context(
-        client_id=client_id,
-        action="ops_update_workspace_root",
-        path=f"/ops/clients/{slot_id}/workspace_root",
-        result="success",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        target_slot_id=slot_id,
-        x_correlation_id=x_correlation_id,
-        change_status=result["status"],
-    )
 
     return WorkspaceRootChangeResponse(
         status="success",
@@ -462,7 +333,7 @@ async def preview_workspace_root(
     """Preview side-effects of a per-client workspace_root change.
 
     Read-only. Returns a :class:`WorkspaceRootChangePreviewDTO` describing
-    exactly what the corresponding ``PUT /ops/clients/{slot_id}/workspace_root``
+    exactly what the corresponding ``PUT /ops/clients/{slot_id}/workspace_root``
     would invalidate, across the three orthogonal pending-state stores:
 
       1. Active session in ``SessionStore`` (PK ``client_id``).
@@ -486,21 +357,9 @@ async def preview_workspace_root(
         409: slot_id is a valid slot but is unoccupied
              (display_name IS NULL)
     """
-    audit_logger = request.app.state.access_service.audit_logger
-    client_ip = request.state.client_ip
-    correlation_id = request.state.request_id
-
     # Extract & validate caller (Layer 1+2+3).
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
-        audit_logger.log_with_context(
-            client_id=client_id or "unknown",
-            action="ops_preview_workspace_root",
-            path=f"/ops/clients/{slot_id}/workspace_root/preview",
-            result="denied",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-        )
         return error_resp
 
     svc = request.app.state.access_service
@@ -508,14 +367,6 @@ async def preview_workspace_root(
     # Existence + occupancy precondition (mirrors PUT endpoint).
     target = svc.mk_store.get_client(slot_id)
     if target is None:
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_preview_workspace_root",
-            path=f"/ops/clients/{slot_id}/workspace_root/preview",
-            result="not_found",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-        )
         return JSONResponse(
             status_code=404,
             content={
@@ -524,14 +375,6 @@ async def preview_workspace_root(
             },
         )
     if target.display_name is None:
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_preview_workspace_root",
-            path=f"/ops/clients/{slot_id}/workspace_root/preview",
-            result="unoccupied_slot",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-        )
         return JSONResponse(
             status_code=409,
             content={
@@ -542,14 +385,6 @@ async def preview_workspace_root(
 
     # Reject empty / whitespace-only payload (consistent with PUT).
     if not req.workspace_root or not req.workspace_root.strip():
-        audit_logger.log_with_context(
-            client_id=client_id,
-            action="ops_preview_workspace_root",
-            path=f"/ops/clients/{slot_id}/workspace_root/preview",
-            result="invalid_payload",
-            client_ip=client_ip,
-            correlation_id=correlation_id,
-        )
         return JSONResponse(
             status_code=400,
             content={
@@ -562,16 +397,6 @@ async def preview_workspace_root(
     preview_dto = svc.preview_workspace_root_change_for_client(
         slot_id,
         req.workspace_root,
-    )
-
-    audit_logger.log_with_context(
-        client_id=client_id,
-        action="ops_preview_workspace_root",
-        path=f"/ops/clients/{slot_id}/workspace_root/preview",
-        result="success",
-        client_ip=client_ip,
-        correlation_id=correlation_id,
-        target_slot_id=slot_id,
     )
 
     return WorkspaceRootChangePreviewResponse(

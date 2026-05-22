@@ -79,7 +79,7 @@ http:
   allowed_ips: ["127.0.0.1"]
 
 logging:
-  audit_log_path: data/access_log.jsonl
+  level: INFO
 """)
     
     # clients.yaml replaced by ephemeral governance.db.
