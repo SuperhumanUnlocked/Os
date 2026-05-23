@@ -29,6 +29,7 @@ from unittest.mock import patch
 
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
+from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
@@ -58,6 +59,11 @@ def temp_workspace(tmp_path):
     
     # Data directory
     (workspace / "data").mkdir()
+
+    # BL-05X AP-2: prepare access.db schema via persistence framework
+    # before any AccessService / MCPAdapter / TestClient instantiates the
+    # stores. The M² stores no longer create their schema in _init_db().
+    apply_access_migrations(workspace / "data" / "access.db")
     
     # service.yaml
     service_config = {

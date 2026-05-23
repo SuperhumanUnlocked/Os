@@ -59,6 +59,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
+from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
@@ -119,6 +120,7 @@ def _make_app(
     config_dir = workspace / "config"
     config_dir.mkdir()
     (workspace / "data").mkdir()
+    apply_access_migrations(workspace / "data" / "access.db")
 
     _write_service_yaml(config_dir, workspace)
 

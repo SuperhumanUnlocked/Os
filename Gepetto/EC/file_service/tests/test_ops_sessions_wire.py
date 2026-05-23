@@ -57,6 +57,7 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).parent.parent))
     from adapters.http_adapter import create_app
 
+from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
@@ -83,6 +84,7 @@ def app_with_session_request(tmp_path):
     config_dir.mkdir()
     data_dir = tmp_path / "data"
     data_dir.mkdir()
+    apply_access_migrations(data_dir / "access.db")
 
     config_content = f"""
 service:

@@ -68,6 +68,7 @@ from Gepetto.EC.file_service.access_service import (
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
 from Gepetto.M2.identity.stores.session_request_store import SessionRequest
 from Gepetto.M2.identity.stores.session_store import SessionData
+from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
@@ -144,6 +145,7 @@ def _make_app(
     config_dir = workspace / "config"
     config_dir.mkdir()
     (workspace / "data").mkdir()
+    apply_access_migrations(workspace / "data" / "access.db")
 
     _write_service_yaml(
         config_dir,
@@ -232,6 +234,7 @@ class TestStep0PerClientEnforcement:
         config_dir = workspace / "config"
         config_dir.mkdir()
         (workspace / "data").mkdir()
+        apply_access_migrations(workspace / "data" / "access.db")
         _write_service_yaml(config_dir, workspace)
         governance_db = make_test_governance_db(
             tmp_path,

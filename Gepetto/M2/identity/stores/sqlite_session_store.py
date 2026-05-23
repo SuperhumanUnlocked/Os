@@ -33,56 +33,6 @@ class SQLiteSessionStore(SessionStore):
     
     def __init__(self, db_file: Path):
         self.db_file = db_file
-        self._init_db()
-    
-    def _init_db(self):
-        """Initialize database schema (idempotent)"""
-        with self._connect() as conn:
-            # Sessions table
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS sessions (
-                    client_id TEXT PRIMARY KEY,
-                    session_id TEXT NOT NULL,
-                    workspace_root_revision INTEGER NOT NULL,
-                    started_at TEXT NOT NULL,
-                    last_activity TEXT NOT NULL,
-                    expires_at TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'active' 
-                        CHECK(status IN ('active', 'expired', 'terminated'))
-                )
-            """)
-            
-            conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_sessions_expires 
-                ON sessions(expires_at)
-            """)
-            
-            conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_sessions_status 
-                ON sessions(status)
-            """)
-            
-            conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_sessions_revision 
-                ON sessions(workspace_root_revision)
-            """)
-            
-            # Config table
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS workspace_config (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-            """)
-            
-            # Initialize root_revision if not exists
-            conn.execute("""
-                INSERT OR IGNORE INTO workspace_config (key, value, updated_at) 
-                VALUES ('root_revision', '0', ?)
-            """, (datetime.now().isoformat(),))
-            
-            conn.commit()
     
     @contextmanager
     def _connect(self):

@@ -38,6 +38,7 @@ import pytest
 from pathlib import Path
 
 from Gepetto.EC.file_service.access_service import AccessService
+from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
@@ -108,10 +109,19 @@ def ws(tmp_path):
         ],
     )
 
+    # BL-05X AP-2: AccessService no longer creates schema on construction
+    # (the M² store _init_db() methods were removed). Tests must prepare
+    # access.db via the persistence framework before AccessService runs
+    # its startup cleanup queries against the new tables.
+    data_dir = workspace / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    db_file = data_dir / "access.db"
+    apply_access_migrations(db_file)
+
     return {
         "workspace": workspace,
         "config_dir": config_dir,
-        "db_file": workspace / "data" / "access.db",
+        "db_file": db_file,
         "governance_db": governance_db,
     }
 
@@ -198,6 +208,10 @@ class TestDualPathWriteEndpoints:
         self.workspace = Path(self.temp_dir)
         (self.workspace / "test.txt").write_text("line one\nline two\nline three\n")
         (self.workspace / "data").mkdir()
+
+        # BL-05X AP-2: prepare access.db schema via persistence framework
+        # before create_app() instantiates AccessService internally.
+        apply_access_migrations(self.workspace / "data" / "access.db")
 
         self.config_dir = self.workspace / "config"
         self.config_dir.mkdir()

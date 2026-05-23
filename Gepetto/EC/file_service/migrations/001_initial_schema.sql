@@ -63,6 +63,17 @@ CREATE TABLE IF NOT EXISTS workspace_config (
     updated_at  TEXT NOT NULL
 );
 
+-- Bootstrap seed for the root_revision counter. Mirrors the
+-- INSERT OR IGNORE in the previous SQLiteSessionStore._init_db().
+-- The migration baseline owns this seed so fresh databases (e.g.
+-- test fixtures, future redeployments) start with the row that
+-- increment_root_revision expects to UPDATE. Adopt-fingerprint only
+-- compares DDL (see Gepetto/persistence/adopt.py::_dump_domain_schema),
+-- so this DML statement does not affect the adoption check against
+-- the live access.db.
+INSERT OR IGNORE INTO workspace_config (key, value, updated_at)
+VALUES ('root_revision', '0', CURRENT_TIMESTAMP);
+
 -- ============================================================
 -- Table 3: session_requests — Pre-auth session applications
 --                             (1 row per pending client_id)

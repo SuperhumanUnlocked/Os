@@ -41,13 +41,19 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from stores.sqlite_session_request_store import SQLiteSessionRequestStore
+from Gepetto.EC.file_service.test_support import apply_access_migrations
 
 
 @pytest.fixture
 def store():
-    """Fixture: SQLiteSessionRequestStore with temp DB"""
+    """Fixture: SQLiteSessionRequestStore with temp DB (schema via MigrationRunner)."""
     with tempfile.NamedTemporaryFile(delete=False, suffix='.db') as tmp:
         db_path = Path(tmp.name)
+    
+    # BL-05X AP-2: stores no longer create schema in _init_db().
+    # Tests must apply the access migrations against the tmp DB
+    # before constructing the store.
+    apply_access_migrations(db_path)
     
     store = SQLiteSessionRequestStore(db_path)
     yield store

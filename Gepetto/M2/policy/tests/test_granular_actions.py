@@ -42,6 +42,7 @@ import tempfile
 import os
 
 from Gepetto.EC.file_service.access_service import AccessService
+from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
@@ -97,6 +98,15 @@ logging:
         ],
     )
     
+    # BL-05X AP-2: prepare access.db schema via persistence framework
+    # before AccessService instantiates the M² stores (which no longer
+    # create their schema in _init_db()). AccessService.__init__ creates
+    # data/ implicitly; we must materialise it here so the migration
+    # runner has a parent directory to write to.
+    data_dir = temp_workspace / "data"
+    data_dir.mkdir(exist_ok=True)
+    apply_access_migrations(data_dir / "access.db")
+
     service = AccessService(config_dir, mk_db_path=governance_db)
     yield service
 
