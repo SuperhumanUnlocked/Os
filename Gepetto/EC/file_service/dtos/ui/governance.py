@@ -106,8 +106,9 @@ class WorkspaceRootChangePreviewDTO(BaseModel):
        (PRIMARY KEY client_id; structurally 0..1 per slot, hence a
        boolean rather than an ID list).
     3. ``affected_pending_request_ids`` — pending write-confirmation
-       requests in ``ConfirmationHub`` JSONL (0..N per slot; rejected
-       on apply with reason ``rejected_workspace_change``).
+       requests in ``ConfirmationHub`` SQLite-backed pending store
+       (0..N per slot; rejected on apply with reason
+       ``rejected_workspace_change``).
 
     Preview is **advisory**. Apply recomputes affected sessions and
     pending requests at commit time — no snapshot token is exchanged

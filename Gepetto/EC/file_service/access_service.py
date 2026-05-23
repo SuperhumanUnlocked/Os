@@ -604,8 +604,8 @@ class AccessService:
           2. Pending **write-confirmation** requests in ConfirmationHub
              (per-client) are rejected with reason
              ``WORKSPACE_ROOT_CHANGE_REJECT_REASON``. The rejection is
-             recorded as a state transition in the ConfirmationHub backend
-             (JSONL event today; SQLite row after BL-05X) via
+             recorded as a state transition in the ConfirmationHub
+             SQLite-backed pending store via
              ``ConfirmationHub.reject_request``.
           3. Pending **read-session-approval** requests in
              ``session_request_store`` are deleted (no per-record reject
@@ -708,9 +708,9 @@ class AccessService:
 
         # 2. Reject pending write-confirmation requests for this client.
         # ``reject_request`` records the rejection in the ConfirmationHub
-        # backend (JSONL event today; SQLite row after BL-05X) and
-        # cleans the payload file — rejection is observable in the
-        # ConfirmationHub state, not in a separate audit sink.
+        # SQLite-backed pending store and cleans the payload file —
+        # rejection is observable in the ConfirmationHub state, not in a
+        # separate audit sink.
         pending = self.confirmation_hub.get_pending_requests(client_id=slot_id)
         pending_writes_rejected = 0
         for req in pending:
@@ -769,7 +769,7 @@ class AccessService:
              ``SQLiteSessionRequestStore`` (PRIMARY KEY ``client_id``,
              so a flag is sufficient).
           3. Pending write-confirmation requests in ``ConfirmationHub``
-             JSONL (0..N per slot).
+             SQLite-backed pending store (0..N per slot).
 
         Preview is **advisory** — the apply call recomputes affected
         sessions and pending requests at commit time. No snapshot token

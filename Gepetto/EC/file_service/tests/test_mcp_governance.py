@@ -11,8 +11,9 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Governance tests: session enforcement, zone deny, JIT reload,
-#   handler freshness enforcement, path escape, audit log, polling T1-T10.
+#   Governance tests: adapter init, session enforcement, path escape,
+#   JIT config freshness, write auto-approve, polling T1-T10,
+#   session-request deny grace, response diagnostics.
 # Version: "0.1.0"
 # DocID: "b8c9d0e1f2a3456789012345678901b2"
 # Visibility: "Visible"
@@ -76,8 +77,8 @@ class TestMCPSessionEnforcement:
         assert result['status'] == 'session_required'
 
 
-class TestMCPPathAndAudit:
-    """Path escape prevention and audit log verification."""
+class TestMCPPathEscape:
+    """Path escape prevention."""
 
     def test_path_escape_prevention(self, mcp_adapter):
         """Path escape attempts should be denied"""
