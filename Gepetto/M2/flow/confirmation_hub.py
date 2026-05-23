@@ -12,8 +12,10 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Manages pending write/append requests with governance-grade integrity.
-#   Event-based state machine with append-only JSONL persistence and hash verification.
+#   Manages pending write/append/edit/delete requests with governance-grade
+#   integrity. SQLite-backed state machine via SQLitePendingStore with
+#   hash-verified payload integrity. Public API preserved (dict returns);
+#   ApprovalResult enum mapped internally.
 # DocID: "c4d5e6f7a8b9012345678901abcdef23"
 # Visibility: "Visible"
 # Calls: []
@@ -24,111 +26,116 @@
 """
 Confirmation Hub - Pending Write Request Management
 
-Manages the lifecycle of pending write/append operations with:
-- Event-based JSONL persistence (append-only, restart-safe)
+Manages the lifecycle of pending write/append/edit/delete operations with:
+- SQLite-backed state machine via SQLitePendingStore (BL-05X)
 - Payload integrity verification (SHA256 hash)
 - Optional target pre-hash for race condition prevention
-- Cleanup policies: success → delete payload, error → keep for debug
-- State machine with invalid sequence detection
+- Cleanup policy: every terminal-state record (rejected/expired/executed/
+  failed) gets its payload file deleted
 """
 
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-import json
 import hashlib
-from typing import Optional, Dict, List
+import uuid
 import warnings
+from typing import Optional, Dict, List
+
+from Gepetto.M2.flow.stores.pending_store import (
+    ApprovalResult,
+    PendingWriteRequest,
+)
+from Gepetto.M2.flow.stores.sqlite_pending_store import SQLitePendingStore
 
 
 class ConfirmationHub:
     """
-    Manages pending write/append requests with governance-grade integrity.
-    
-    Event-based state machine with append-only JSONL persistence.
-    Orchestrates WriteExecutor for approved operations.
+    Manages pending write/append/edit/delete requests with governance-grade
+    integrity.
+
+    SQLite-backed state machine (via SQLitePendingStore) with payload-hash
+    verification. Public methods return dicts in the legacy shape — the
+    underlying ApprovalResult enum is mapped to {"status": "success"|"error",
+    "reason": ...} so callers (HTTP/MCP adapters) need no changes in this BL.
+    BL-05Y will replace dict-returns with structured OperationResult.
     """
-    
+
     def __init__(self,
-                 queue_file: Path,
+                 db_file: Path,
                  payload_dir: Path,
                  workspace_root: Path,
                  config: dict,
                  write_executor):  # WriteExecutor instance
         """
         Initialize ConfirmationHub.
-        
+
         Args:
-            queue_file: Path to pending_queue.jsonl
-            payload_dir: Directory for temp payload files
-            workspace_root: Workspace root for validation
-            config: Service configuration (timeout etc.)
-            write_executor: WriteExecutor instance
+            db_file: Path to access.db (SQLite); pending_writes table
+                provisioned via Persistence Framework migration
+                002_pending_writes.sql.
+            payload_dir: Directory for temp payload files.
+            workspace_root: Workspace root for validation.
+            config: Service configuration (timeout etc.).
+            write_executor: WriteExecutor instance.
         """
-        self.queue_file = queue_file
+        self.db_file = db_file
         self.payload_dir = payload_dir
         self.workspace_root = workspace_root
         # Defensive config loading with fallback default
         confirmations_config = config.get('confirmations', {})
         self.timeout_minutes = confirmations_config.get('default_timeout_minutes', 60)
         self.write_executor = write_executor
-        
-        # Ensure directories exist
+
+        # Ensure payload directory exists
         self.payload_dir.mkdir(parents=True, exist_ok=True)
-        self.queue_file.parent.mkdir(parents=True, exist_ok=True)
-        
-        # Load current state from JSONL events
-        self.state = self._load_queue()
-    
-    def reload(self):
+
+        # SQLite-backed pending store
+        self.store = SQLitePendingStore(db_file)
+
+    def reload(self) -> None:
+        """No-op stub retained for HTTP/MCP adapter call-site compatibility.
+
+        Pre-BL-05X this method reloaded JSONL-backed state into the in-memory
+        dict. With SQLite as the single source of truth and lazy-expire on
+        every list_active() call, no reload is needed. The HTTP and MCP
+        adapter call sites (http_endpoints_ops_pending.py and
+        mcp_adapter.py) are removed in AP-7; this method itself is removed
+        in AP-8.
         """
-        Reload pending requests from JSONL (hot-reload for multi-process scenarios).
-        
-        Use when:
-        - HTTP adapter needs fresh state after MCP created requests
-        - Before approve/reject to ensure latest state
-        
-        NOTE: MCP and HTTP adapter run in separate processes.
-        Reload ensures JSONL-backed pending state is fresh.
-        
-        Design: Fail-soft (returns empty state on error, no exception).
-        """
-        try:
-            self.state = self._load_queue()
-        except Exception as e:
-            # Fail-soft: Log warning, reset to empty state
-            warnings.warn(f"Failed to reload pending queue: {e}")
-            self.state = {}
-    
+        return None
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
     def create_request(self,
-                      client_id: str,
-                      action: str,
-                      path: str,
-                      content: Optional[str],
-                      target_pre_hash: Optional[str] = None) -> str:
+                       client_id: str,
+                       action: str,
+                       path: str,
+                       content: Optional[str],
+                       target_pre_hash: Optional[str] = None) -> str:
         """
-        Create a pending write/append request.
-        
+        Create a pending write/append/edit/delete request.
+
         Args:
             client_id: Client requesting the operation
             action: "write", "append", "edit", or "delete"
             path: Target path (workspace-relative)
             content: Payload content (None for delete)
             target_pre_hash: Optional hash of current target file
-        
+
         Returns:
             request_id
-        
+
         Process:
             1. Generate request_id
-            2. Store content in temp file (payload_dir/request_id.txt)
+            2. Store content in temp file (payload_dir/<request_id>.txt)
             3. Calculate payload_hash
             4. Generate preview (first 200 chars)
-            5. Write "created" event to JSONL
-            6. Update in-memory state
+            5. Insert pending_writes row via store.create()
         """
-        import uuid
         request_id = f"req_{uuid.uuid4().hex[:12]}"
-        
+
         # Store payload in temp file (only if content provided)
         if content is not None:
             payload_file = self.payload_dir / f"{request_id}.txt"
@@ -136,508 +143,313 @@ class ConfirmationHub:
             payload_hash = self._calculate_hash(payload_file)
             preview = content[:200] if len(content) > 200 else content
             payload_bytes = len(content.encode('utf-8'))
-            payload_file_rel = str(payload_file.relative_to(self.workspace_root.parent))
         else:
-            payload_file = None
             payload_hash = None
             preview = None
             payload_bytes = 0
-            payload_file_rel = None
-        
-        # Calculate expiry
-        now = datetime.now(timezone.utc)
+
+        # Timestamps (UTC ISO-8601)
+        now = self._now()
         expires_at = now + timedelta(minutes=self.timeout_minutes)
-        
-        # Write "created" event
-        event = {
-            "event": "created",
-            "request_id": request_id,
-            "timestamp": now.isoformat(),
-            "client_id": client_id,
-            "action": action,
-            "path": path,
-            "payload_file": payload_file_rel,
-            "payload_hash": payload_hash,
-            "payload_bytes": payload_bytes,
-            "preview": preview,
-            "target_pre_hash": target_pre_hash,
-            "expires_at": expires_at.isoformat()
-        }
-        
-        self._write_event(event)
-        
-        # Update state
-        self.state[request_id] = {
-            "status": "pending",
-            "created_event": event
-        }
-        
+
+        self.store.create(PendingWriteRequest(
+            request_id=request_id,
+            client_id=client_id,
+            action=action,
+            path=path,
+            payload_hash=payload_hash,
+            payload_bytes=payload_bytes,
+            preview=preview,
+            target_pre_hash=target_pre_hash,
+            created_at=now.isoformat(),
+            expires_at=expires_at.isoformat(),
+        ))
+
         return request_id
-    
+
     def get_pending_requests(self, client_id: Optional[str] = None) -> List[Dict]:
         """
-        List pending requests.
-        
+        List pending requests (status == 'pending').
+
         Args:
             client_id: Optional filter by client
-        
+
         Returns:
-            List of request dicts with current state
+            List of request dicts with current state. Empty list if none.
         """
-        requests = []
-        
-        for request_id, request_state in self.state.items():
-            if request_state["status"] != "pending":
-                continue
-            
-            created = request_state["created_event"]
-            
-            if client_id and created["client_id"] != client_id:
-                continue
-            
-            requests.append({
-                "request_id": request_id,
-                "status": "pending",
-                "client_id": created["client_id"],
-                "action": created["action"],
-                "path": created["path"],
-                "created_at": created["timestamp"],
-                "expires_at": created["expires_at"],
-                "preview": created["preview"]
-            })
-        
-        return requests
-    
+        records = self.store.list_by_status("pending", client_id=client_id)
+        return [self._record_to_pending_dict(r) for r in records]
+
     def get_request(self, request_id: str) -> Optional[Dict]:
         """
-        Get a single pending request by ID.
-        
+        Get a single request by ID.
+
         Returns metadata without payload content (for Ops API).
-        Used by HTTP Ops endpoints to get requesting_client_id for Actor≠Actor gate.
-        
+        Used by HTTP Ops endpoints to get requesting_client_id for the
+        Actor≠Actor gate.
+
         Args:
             request_id: Request ID to retrieve
-        
+
         Returns:
             Request dict with metadata (no payload content)
             None if request not found
         """
-        if request_id not in self.state:
+        record = self.store.get(request_id)
+        if record is None:
             return None
-        
-        request = self.state[request_id]
-        created = request["created_event"]
-        
-        return {
-            "request_id": request_id,
-            "status": request["status"],
-            "client_id": created["client_id"],  # requesting_client_id for gate
-            "action": created["action"],
-            "path": created["path"],
-            "payload_hash": created["payload_hash"],
-            "target_pre_hash": created.get("target_pre_hash"),
-            "created_at": created["timestamp"],
-            "expires_at": created["expires_at"],
-            "payload_bytes": created["payload_bytes"]
-        }
-    
+        return self._record_to_detail_dict(record)
+
     def approve_request(self, request_id: str, approved_by: str = "admin") -> Dict:
         """
         Approve and execute a pending request.
-        
+
         Args:
             request_id: Request ID to approve
             approved_by: Who approved (for audit)
-        
+
         Returns:
-            {"status": "success"/"error", "result": {...}}
-        
+            {"status": "success", "result": {...}}  on success
+            {"status": "error", "reason": "..."}    on any failure
+
         Process:
-            1. Load request from state
-            2. Verify status == pending
-            3. Verify payload_hash (payload file unchanged?)
-            4. Optional: Verify target_pre_hash (target file unchanged?)
-            5. Execute operation via WriteExecutor
-            6. Write events AFTER execution:
-               - success: approved + executed, cleanup payload
-               - error: execution_failed, KEEP payload for debug
-        
-        Integrity Checks:
-            - payload_hash mismatch → reject, reason="payload_modified"
-            - target_pre_hash mismatch → reject, reason="target_modified"
+            1. Fetch record from store; verify it exists and is pending
+            2. Verify payload_hash (payload file unchanged?)
+            3. Optional: Verify target_pre_hash (target file unchanged?)
+            4. store.approve(...) — transitions pending → approved
+               (atomic, expiry-aware)
+            5. WriteExecutor.execute()
+            6. store.mark_executed(...) or store.mark_failed(...)
+            7. Cleanup payload on terminal state
+
+        Integrity checks (return error BEFORE store.approve):
+            - payload_hash mismatch → reason="payload_modified", payload cleaned
+            - target_pre_hash mismatch → reason="target_modified", payload cleaned
+              (BL-05X behavioural drift: legacy kept payload "for retry"; no
+              retry workflow exists, so payload is cleaned for symmetry.)
         """
-        if request_id not in self.state:
+        record = self.store.get(request_id)
+        if record is None:
             return {"status": "error", "reason": f"Request not found: {request_id}"}
-        
-        request = self.state[request_id]
-        
-        if request["status"] != "pending":
-            return {"status": "error", "reason": f"Request not pending: {request['status']}"}
-        
-        created = request["created_event"]
-        
+        if record.status != "pending":
+            return {"status": "error", "reason": f"Request not pending: {record.status}"}
+
         # Verify payload integrity (skip for payload-less actions like delete)
-        if created["payload_file"] is not None:
-            payload_file = Path(created["payload_file"])
-            if not payload_file.is_absolute():
-                payload_file = self.workspace_root.parent / payload_file
-            
-            expected_hash = created["payload_hash"]
-            
-            if not self._verify_hash(payload_file, expected_hash):
-                # Payload modified → reject
-                self._write_event({
-                    "event": "rejected",
-                    "request_id": request_id,
-                    "timestamp": self._now().isoformat(),
-                    "reason": "payload_modified",
-                    "rejected_by": "system"
-                })
-                self.state[request_id]["status"] = "rejected"
-                self.state[request_id]["reason"] = "payload_modified"
+        if record.payload_hash is not None:
+            payload_file = self.payload_dir / f"{request_id}.txt"
+            if not self._verify_hash(payload_file, record.payload_hash):
+                # Payload modified → reject via store, cleanup payload
+                self.store.reject(
+                    request_id,
+                    resolved_by="system",
+                    reason="payload_modified",
+                )
                 self._cleanup_payload(request_id)
-                
                 return {"status": "error", "reason": "Payload hash mismatch (file modified)"}
-        
+
         # Optional: Verify target integrity
-        target_pre_hash = created.get("target_pre_hash")
-        if target_pre_hash:
+        if record.target_pre_hash:
             # Validate path first (CRITICAL!)
             try:
                 from Gepetto.EC.file_service.file_ops import FileOperations
                 file_ops = FileOperations(self.workspace_root)
-                target_path = file_ops.validate_and_resolve_path(created["path"])
+                target_path = file_ops.validate_and_resolve_path(record.path)
             except Exception as e:
                 return {"status": "error", "reason": f"Path validation failed: {e}"}
-            
+
             if target_path.exists():
-                if not self._verify_hash(target_path, target_pre_hash):
-                    # Target modified → reject (but keep payload for retry)
-                    self._write_event({
-                        "event": "rejected",
-                        "request_id": request_id,
-                        "timestamp": self._now().isoformat(),
-                        "reason": "target_modified",
-                        "rejected_by": "system"
-                    })
-                    self.state[request_id]["status"] = "rejected"
-                    self.state[request_id]["reason"] = "target_modified"
-                    # Payload NOT cleaned (for retry)
-                    
+                if not self._verify_hash(target_path, record.target_pre_hash):
+                    # Target modified → reject via store, cleanup payload
+                    # (BL-05X behavioural drift, see method docstring)
+                    self.store.reject(
+                        request_id,
+                        resolved_by="system",
+                        reason="target_modified",
+                    )
+                    self._cleanup_payload(request_id)
                     return {"status": "error", "reason": "Target file changed since request (retry with new request)"}
-        
-        # Execute operation
-        result = self.write_executor.execute(created)
-        
-        # Write events AFTER execution (atomicity!)
-        now = self._now()
-        
-        if result["status"] == "success":
-            # Success: approved + executed
-            self._write_event({
-                "event": "approved",
-                "request_id": request_id,
-                "timestamp": now.isoformat(),
-                "approved_by": approved_by
-            })
-            self._write_event({
-                "event": "executed",
-                "request_id": request_id,
-                "timestamp": now.isoformat(),
-                "result": result
-            })
-            
-            # Update state
-            self.state[request_id]["status"] = "executed"
-            self.state[request_id]["result"] = result
-            
-            # Cleanup payload only on success
+
+        # Transition pending → approved (atomic, expiry-aware)
+        approve_result = self.store.approve(request_id, resolved_by=approved_by)
+        if approve_result is not ApprovalResult.SUCCESS:
+            return self._map_failure(approve_result, request_id, action="approve")
+
+        # Execute the operation. WriteExecutor consumes the same dict shape
+        # that the legacy 'created_event' carried; build it from the record.
+        created_event = self._record_to_executor_event(record)
+        result = self.write_executor.execute(created_event)
+
+        if result.get("status") == "success":
+            details = {
+                "written_bytes": result.get("bytes_written") or result.get("bytes_deleted") or 0,
+                "target_hash_after": result.get("target_hash_after"),
+                "result": result,
+            }
+            self.store.mark_executed(request_id, details)
+            # Cleanup payload on success
             self._cleanup_payload(request_id)
-            
             return {"status": "success", "result": result}
-        
         else:
-            # Execution failed
-            self._write_event({
-                "event": "execution_failed",
-                "request_id": request_id,
-                "timestamp": now.isoformat(),
-                "approved_by": approved_by,
-                "result": result
-            })
-            
-            # Update state
-            self.state[request_id]["status"] = "execution_failed"
-            self.state[request_id]["result"] = result
-            
-            # Payload NOT cleaned (for debug/retry)
-            
+            self.store.mark_failed(
+                request_id,
+                error=str(result.get("reason") or result.get("error") or "execution_failed"),
+            )
+            # Cleanup payload on failed execution too (BL-05X TQ-3 contract)
+            self._cleanup_payload(request_id)
             return {"status": "error", "result": result}
-    
+
     def reject_request(self, request_id: str, reason: Optional[str] = None) -> Dict:
         """
         Reject a pending request.
-        
+
         Args:
             request_id: Request ID to reject
             reason: Optional rejection reason
-        
+
         Returns:
-            {"status": "success"/"error"}
-        
+            {"status": "success"} on success
+            {"status": "error", "reason": "..."} on failure
+
         Process:
-            1. Write "rejected" event
+            1. store.reject(...) — transitions pending → rejected (atomic)
             2. Cleanup payload file
-            3. Update state
         """
-        if request_id not in self.state:
-            return {"status": "error", "reason": f"Request not found: {request_id}"}
-        
-        request = self.state[request_id]
-        
-        if request["status"] != "pending":
-            return {"status": "error", "reason": f"Request not pending: {request['status']}"}
-        
-        # Write "rejected" event
-        self._write_event({
-            "event": "rejected",
-            "request_id": request_id,
-            "timestamp": self._now().isoformat(),
-            "reason": reason or "manually_rejected",
-            "rejected_by": "admin"
-        })
-        
-        # Update state
-        self.state[request_id]["status"] = "rejected"
-        self.state[request_id]["reason"] = reason or "manually_rejected"
-        
-        # Cleanup payload
+        result = self.store.reject(
+            request_id,
+            resolved_by="admin",
+            reason=reason,
+        )
+        if result is not ApprovalResult.SUCCESS:
+            return self._map_failure(result, request_id, action="reject")
+
         self._cleanup_payload(request_id)
-        
         return {"status": "success"}
-    
+
     def cleanup_expired_requests(self) -> int:
         """
-        Mark expired requests as expired and cleanup payloads.
-        
+        Bulk-expire overdue pending requests and clean up their payloads.
+
         Returns:
-            Number of expired requests
-        
+            Number of requests expired by this call.
+
         Process:
-            1. Filter requests with expires_at < now
-            2. Write "expired" events
-            3. Cleanup temp payload files
+            1. store.expire_overdue() — bulk transitions pending → expired
+            2. For each expired request_id, delete the payload file
         """
-        now = self._now()
-        expired_count = 0
-        
-        for request_id, request in list(self.state.items()):
-            if request["status"] != "pending":
-                continue
-            
-            created = request["created_event"]
-            expires_at = datetime.fromisoformat(created["expires_at"])
-            
-            if now >= expires_at:
-                # Write "expired" event
-                self._write_event({
-                    "event": "expired",
-                    "request_id": request_id,
-                    "timestamp": now.isoformat()
-                })
-                
-                # Update state
-                self.state[request_id]["status"] = "expired"
-                
-                # Cleanup payload
-                self._cleanup_payload(request_id)
-                
-                expired_count += 1
-        
-        return expired_count
-    
-    # ============================================================================
-    # Private Helper Methods
-    # ============================================================================
-    
-    def _write_event(self, event: Dict) -> None:
+        expired_ids = self.store.expire_overdue()
+        for request_id in expired_ids:
+            self._cleanup_payload(request_id)
+        return len(expired_ids)
+
+    # ------------------------------------------------------------------
+    # Internal mapping helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _map_failure(result: ApprovalResult, request_id: str, *, action: str) -> Dict:
+        """Map non-SUCCESS ApprovalResult into the legacy dict-error shape.
+
+        The legacy reason strings are preserved for HTTP/MCP-callsite
+        compatibility. BL-05Y will replace this with OperationResult.
         """
-        Append event to JSONL (append-only).
-        
-        Args:
-            event: Event dict to append
+        if result is ApprovalResult.NOT_FOUND:
+            return {"status": "error", "reason": f"Request not found: {request_id}"}
+        if result is ApprovalResult.NOT_PENDING:
+            return {"status": "error", "reason": f"Request not pending: {request_id}"}
+        if result is ApprovalResult.NOT_APPROVED:
+            return {"status": "error", "reason": f"Request not approved: {request_id}"}
+        if result is ApprovalResult.EXPIRED:
+            return {"status": "error", "reason": f"Request expired: {request_id}"}
+        # Defensive fallback (should never happen)
+        return {"status": "error", "reason": f"{action} failed: {result}"}
+
+    @staticmethod
+    def _record_to_pending_dict(record) -> Dict:
+        """Map a PendingWriteRecord to the legacy get_pending_requests dict."""
+        return {
+            "request_id": record.request_id,
+            "status": record.status,
+            "client_id": record.client_id,
+            "action": record.action,
+            "path": record.path,
+            "created_at": record.created_at,
+            "expires_at": record.expires_at,
+            "preview": record.preview,
+        }
+
+    @staticmethod
+    def _record_to_detail_dict(record) -> Dict:
+        """Map a PendingWriteRecord to the legacy get_request dict."""
+        return {
+            "request_id": record.request_id,
+            "status": record.status,
+            "client_id": record.client_id,
+            "action": record.action,
+            "path": record.path,
+            "payload_hash": record.payload_hash,
+            "target_pre_hash": record.target_pre_hash,
+            "created_at": record.created_at,
+            "expires_at": record.expires_at,
+            "payload_bytes": record.payload_bytes,
+        }
+
+    def _record_to_executor_event(self, record) -> Dict:
+        """Build the dict shape WriteExecutor consumes from a record.
+
+        WriteExecutor expects the legacy 'created_event' dict — this builds
+        it from a PendingWriteRecord. payload_file is set to the on-disk
+        path; WriteExecutor reads it from there.
         """
-        with self.queue_file.open('a', encoding='utf-8') as f:
-            f.write(json.dumps(event) + '\n')
-    
-    def _load_queue(self) -> Dict:
-        """
-        Reconstruct current state from JSONL events.
-        
-        Returns:
-            {request_id: {"status": "...", "created_event": {...}, ...}}
-        
-        State Machine Rules:
-            1. created → pending
-            2. created → approved → executed → done
-            3. created → approved → execution_failed → failed
-            4. created → rejected → done
-            5. created → expired → done
-        
-        Invalid Sequences (log warning, skip):
-            - executed without approved
-            - approved after rejected/expired
-            - duplicate created for same request_id
-        """
-        if not self.queue_file.exists():
-            return {}
-        
-        state = {}
-        
-        for line in self.queue_file.read_text(encoding='utf-8').splitlines():
-            if not line.strip():
-                continue
-            
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                # Skip corrupted line
-                warnings.warn(f"Corrupted JSONL line in {self.queue_file}")
-                continue
-            
-            request_id = event.get("request_id")
-            if not request_id:
-                continue
-            
-            event_type = event.get("event")
-            
-            if event_type == "created":
-                if request_id in state:
-                    # Duplicate created → warning, skip
-                    warnings.warn(f"Duplicate 'created' event for {request_id}")
-                    continue
-                
-                state[request_id] = {
-                    "status": "pending",
-                    "created_event": event
-                }
-            
-            elif event_type == "approved":
-                if request_id not in state:
-                    # Orphan approved → warning, skip
-                    warnings.warn(f"Orphan 'approved' event for {request_id}")
-                    continue
-                
-                if state[request_id]["status"] in ["rejected", "expired", "executed"]:
-                    # Invalid: approved after final state
-                    warnings.warn(f"Invalid 'approved' after {state[request_id]['status']} for {request_id}")
-                    continue
-                
-                state[request_id]["status"] = "approved"
-                state[request_id]["approved_at"] = event["timestamp"]
-                state[request_id]["approved_by"] = event.get("approved_by")
-            
-            elif event_type == "executed":
-                if request_id not in state:
-                    warnings.warn(f"Orphan 'executed' event for {request_id}")
-                    continue
-                
-                if state[request_id].get("status") != "approved":
-                    # Invalid: executed without approved
-                    warnings.warn(f"Invalid 'executed' without 'approved' for {request_id}")
-                    continue
-                
-                state[request_id]["status"] = "executed"
-                state[request_id]["result"] = event.get("result")
-            
-            elif event_type == "execution_failed":
-                if request_id not in state:
-                    warnings.warn(f"Orphan 'execution_failed' event for {request_id}")
-                    continue
-                
-                state[request_id]["status"] = "execution_failed"
-                state[request_id]["result"] = event.get("result")
-            
-            elif event_type == "rejected":
-                if request_id not in state:
-                    warnings.warn(f"Orphan 'rejected' event for {request_id}")
-                    continue
-                
-                state[request_id]["status"] = "rejected"
-                state[request_id]["reason"] = event.get("reason")
-            
-            elif event_type == "expired":
-                if request_id not in state:
-                    warnings.warn(f"Orphan 'expired' event for {request_id}")
-                    continue
-                
-                state[request_id]["status"] = "expired"
-        
-        return state
-    
+        if record.payload_hash is not None:
+            payload_file_rel = str(
+                (self.payload_dir / f"{record.request_id}.txt").relative_to(
+                    self.workspace_root.parent
+                )
+            )
+        else:
+            payload_file_rel = None
+
+        return {
+            "request_id": record.request_id,
+            "client_id": record.client_id,
+            "action": record.action,
+            "path": record.path,
+            "payload_file": payload_file_rel,
+            "payload_hash": record.payload_hash,
+            "payload_bytes": record.payload_bytes,
+            "preview": record.preview,
+            "target_pre_hash": record.target_pre_hash,
+            "expires_at": record.expires_at,
+        }
+
+    # ------------------------------------------------------------------
+    # Private payload + hash helpers (unchanged from legacy)
+    # ------------------------------------------------------------------
+
     def _calculate_hash(self, file_path: Path) -> str:
-        """
-        Calculate SHA256 hash of file content.
-        
-        Args:
-            file_path: Path to file
-        
-        Returns:
-            Hash string in format "sha256:<hex>"
-        """
+        """SHA256 hash of file content, format 'sha256:<hex>'."""
         sha256 = hashlib.sha256()
         with file_path.open('rb') as f:
             while chunk := f.read(8192):
                 sha256.update(chunk)
         return f"sha256:{sha256.hexdigest()}"
-    
+
     def _verify_hash(self, file_path: Path, expected_hash: str) -> bool:
-        """
-        Verify file hash matches expected.
-        
-        Args:
-            file_path: Path to file
-            expected_hash: Expected hash in format "sha256:<hex>"
-        
-        Returns:
-            True if hash matches, False otherwise
-        """
+        """Verify file hash matches expected."""
         if not file_path.exists():
             return False
-        actual_hash = self._calculate_hash(file_path)
-        return actual_hash == expected_hash
-    
+        return self._calculate_hash(file_path) == expected_hash
+
     def _cleanup_payload(self, request_id: str) -> None:
-        """
-        Delete temp payload file.
-        
-        Args:
-            request_id: Request ID
-        """
-        if request_id not in self.state:
-            return
-        
-        created = self.state[request_id]["created_event"]
-        
-        if created["payload_file"] is None:
-            return  # No payload to clean (e.g., delete action)
-        
-        payload_file = Path(created["payload_file"])
-        
-        if not payload_file.is_absolute():
-            payload_file = self.workspace_root.parent / payload_file
-        
+        """Delete temp payload file deterministically by request_id."""
+        payload_file = self.payload_dir / f"{request_id}.txt"
         if payload_file.exists():
             try:
                 payload_file.unlink()
             except Exception as e:
                 warnings.warn(f"Failed to cleanup payload {payload_file}: {e}")
-    
-    def _now(self) -> datetime:
-        """
-        Current UTC datetime.
-        
-        Returns:
-            Current datetime in UTC
-        """
+
+    @staticmethod
+    def _now() -> datetime:
+        """Current UTC datetime."""
         return datetime.now(timezone.utc)

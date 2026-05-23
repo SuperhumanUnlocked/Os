@@ -315,13 +315,12 @@ class AccessService:
             file_ops=self.file_ops,
         )
         
-        # Initialize confirmation hub
-        queue_file = data_dir / "pending_queue.jsonl"
+        # Initialize confirmation hub (SQLite-backed via BL-05X)
         payload_dir = data_dir / "pending_payloads"
         payload_dir.mkdir(exist_ok=True)
         
         self.confirmation_hub = ConfirmationHub(
-            queue_file=queue_file,
+            db_file=db_file,
             payload_dir=payload_dir,
             workspace_root=self.workspace_root,
             config=self.service_config,
