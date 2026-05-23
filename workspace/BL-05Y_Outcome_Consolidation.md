@@ -1,10 +1,12 @@
 # BL-05Y — Outcome-Consolidation: From Adapter-Local to Hub-Central
-## Concept Document v1.4 (Post-Persist Cleanup)
+## Concept Document v1.5 (Post AP-0 Caller-Surface Findings)
 
 **Origin:** Lifted from BL-05X v0.7 (TQ-7) during BL-Split 2026-05-21.
 **Depends on:** BL-05X merged (Persistence Framework Adoption + Pending Storage SQLite Migration).
 **Triangle Pflicht:** Yes (architecture).
 **Estimated size:** M.
+
+**v1.5 changelog:** AP-0 caller-surface grep on `feature/bl-05y` surfaced two omissions absorbed here without Triangle re-review (Triangle Pass 3 line preserved). B1: in-service caller `access_service.py:717` added to §6, AP-2b scope extended. B2: §6 split by endpoint class — mutation endpoints get new `PendingOperationResultDTO`, read-detail endpoint extends `PendingRequestDetailDTO` with optional outcome fields (required for HTTP polling clients), read-list and fileops-create response shapes remain stable. AP-4 split into AP-4a (mutation) + AP-4b (read-detail extension). §5.3 explicitly names HTTP polling path as detail-DTO consumer. AP count 11 → 12.
 
 ---
 
@@ -256,9 +258,10 @@ The 500→409 transition (TQ-5) requires client-side adoption to deliver its pro
 |---|---|---|
 | UI Governance Panel (`governance-panel.js`) | Explicit 409 handling in `handleApprove`/`handleReject` catch-blocks. Display race-lost message with `resolved_by`/`resolved_at`. | AP-5 |
 | Worker Bee HTTP client (in Router path) | Inspect 409 response body for `outcome` + `resolved_by`. Logic for race-lost vs. integrity-failed vs. domain-failed recovery. | AP-6 |
+| Worker Bee HTTP polling client (`GET /ops/pending/{id}`) | **Async detail-poll consumer.** Reads the extended `PendingRequestDetailDTO` (with optional outcome fields populated once the request reaches a terminal state) to determine recovery strategy. This is the architectural reason `PendingRequestDetailDTO` MUST carry the outcome fields rather than mapping them away (see §6). | AP-4b |
 | MCP client (Claude, etc.) | No adoption needed — MCP adapter consolidates outcome into single terminal response per §5.2. | n/a |
 
-Worker Bee adoption is the largest external touch. AP-6 addresses it explicitly so that the BL is not "complete" with the Hub and HTTP adapter done but the client unable to use the new information.
+Worker Bee adoption is the largest external touch. AP-6 addresses the mutation-response side; AP-4b addresses the polling-read side. Both must land for the BL to deliver its full value to async HTTP clients.
 
 ### 5.4 Adapter-Specific Enrichment
 
@@ -279,15 +282,65 @@ This keeps `OperationResult` focused on outcome semantics. Adapter-specific enri
 
 ## 6. Affected Components
 
+Differentiated by endpoint class. Each row makes the wire-shape decision explicit.
+
+### 6.1 Hub + Hub Tests
+
 | File | Action | Notes |
 |---|---|---|
 | `Gepetto/M2/flow/confirmation_hub.py` | EDIT | Methods return typed `OperationResult` instead of current untyped dicts via `_map_failure()`. Exceptions reserved for true system errors. |
 | `Gepetto/M2/flow/tests/test_confirmation_hub.py` | EDIT | Tests assert `OperationResult` shape instead of dict-key checks |
-| `Gepetto/EC/file_service/adapters/mcp_adapter.py` (1836 LOC) | EDIT | Outcome-status-branches in `_poll_for_session` collapsed to `OperationResult` consumption. `_response_with_diagnostics` consumes `OperationResult.as_dict()`. Polling loop preserved. **~100–200 LOC reduction.** |
-| `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py` | EDIT | Response mapping from `OperationResult` to HTTP status + structured JSON body |
-| `Gepetto/EC/file_service/adapters/http_endpoints_fileops.py` | EDIT | Write/create-pending endpoints adopt `OperationResult` response shape |
-| `Gepetto/EC/ui/js/panels/governance-panel.js` | EDIT | **Required**, not optional. Current `handleApprove`/`handleReject` catch-blocks (Z. 358–359) display generic "Approval failed: <message>" toast for any error including 409. BL-05Y adds explicit 409 handling: distinguish race-lost ("Already resolved by <resolved_by> at <resolved_at>") from generic failures. Optional: display new outcome fields in pending list. |
-| NEW: `OperationResult` dataclass module | NEW | Shared between Hub, HTTP adapter, MCP adapter |
+
+### 6.2 In-Service Caller (B1 absorbed v1.5)
+
+| File | Action | Notes |
+|---|---|---|
+| `Gepetto/EC/file_service/access_service.py` | EDIT | **In-service Reject-Sweep caller (`handle_workspace_root_change`, ~line 717).** Today reads `result.get("status") == "success"` from the Hub dict. Migrate to `result.outcome == "rejected"` against the typed `OperationResult`. Race-lost (`not_pending`) is logged at `debug` level for forensic visibility but does not count toward the rejected counter — in IST-architecture (per-client workspace root + sequential client behaviour + solo operator) the race is effectively unreachable; the debug log exists in case future Multi-Device / Multi-Operator setups change this. Migrated in AP-2b. |
+
+### 6.3 Mutation HTTP Endpoints (α2: thin DTO over OperationResult)
+
+| File | Action | Notes |
+|---|---|---|
+| `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py` | EDIT | `POST /ops/pending/{id}/approve` and `POST /ops/pending/{id}/reject` map `OperationResult` to **NEW `PendingOperationResultDTO`** + HTTP status per TQ-2 table. Owned by AP-4a. |
+| `Gepetto/EC/file_service/dtos/ui/sessions.py` | EDIT | **NEW: `PendingOperationResultDTO`** added — thin Pydantic DTO mirroring `OperationResult` shape (`operation`, `outcome`, `current_status`, `request_id`, `resolved_by?`, `resolved_at?`, `reason?`, `failure_class?`, `details?`). `extra="forbid"` per BL-046/BL-051 DTO discipline. Owned by AP-4a. |
+
+### 6.4 Read HTTP Endpoints — Detail (extension required for polling)
+
+| File | Action | Notes |
+|---|---|---|
+| `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py` | EDIT | `GET /ops/pending/{id}` (the async-poll endpoint used by Worker Bee HTTP polling clients). Hub returns `OperationResult` for terminal states or pending record for still-pending; HTTP layer maps both shapes into the extended `PendingRequestDetailDTO`. Owned by AP-4b. |
+| `Gepetto/EC/file_service/dtos/ui/sessions.py` | EDIT | **`PendingRequestDetailDTO` EXTENDED** with optional outcome fields (`outcome`, `current_status`, `failure_class`, `reason`, `resolved_by`, `resolved_at`). All optional — absent during pending phase, populated once the request reaches a terminal state. UI continues to read today's fields; HTTP polling clients additionally read the outcome fields. `extra="forbid"` preserved (drift guard intact). Owned by AP-4b. |
+| `Gepetto/EC/file_service/tests/test_dtos_ui_sessions_pending_responses.py` | EDIT | Detail DTO test extended to cover the new optional outcome fields (presence in terminal phase, absence in pending phase). List DTO test unchanged. Owned by AP-4b. |
+
+### 6.5 Read HTTP Endpoints — List (unchanged wire-shape)
+
+| File | Action | Notes |
+|---|---|---|
+| `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py` | EDIT | `GET /ops/pending` (list of pending requests for governance UI). Returns pending-only records via `PendingRequestDTO`. **No outcome fields** — by definition this endpoint lists pending-phase items only. Hub may use `OperationResult` internally; HTTP maps to existing `PendingRequestDTO` (β). Owned by AP-4b. |
+
+### 6.6 FileOps Create Endpoints (response shape preserved)
+
+| File | Action | Notes |
+|---|---|---|
+| `Gepetto/EC/file_service/adapters/http_endpoints_fileops.py` | EDIT | 4 write/append/delete endpoints currently consume `hub.create_request()` and embed `request_id` in their endpoint-specific response shapes. Internally migrate to `OperationResult` consumption (extract `result.request_id`), but **HTTP wire-shape unchanged** — these endpoints serve the UI's file-upload flow, not the governance-poll flow. Avoids UI regression unrelated to outcome semantics. Owned by AP-4a. |
+
+### 6.7 MCP Adapter
+
+| File | Action | Notes |
+|---|---|---|
+| `Gepetto/EC/file_service/adapters/mcp_adapter.py` (1836 LOC) | EDIT | Outcome-status-branches in `_poll_for_session` collapsed to `OperationResult` consumption. `_response_with_diagnostics` consumes `OperationResult.as_dict()`. Polling loop preserved. **~100–200 LOC reduction.** Owned by AP-3. |
+
+### 6.8 UI Governance Panel
+
+| File | Action | Notes |
+|---|---|---|
+| `Gepetto/EC/ui/js/panels/governance-panel.js` | EDIT | **Required**, not optional. Current `handleApprove`/`handleReject` catch-blocks display generic "Approval failed: <message>" toast for any error including 409. Add explicit 409 handling: distinguish race-lost ("Already resolved by <resolved_by> at <resolved_at>") from generic failures. Optional: display new outcome fields in pending list using the extended `PendingRequestDetailDTO`. Owned by AP-5. |
+
+### 6.9 New Module
+
+| File | Action | Notes |
+|---|---|---|
+| NEW: `OperationResult` dataclass module | NEW | Shared between Hub, HTTP adapter, MCP adapter. Domain-internal vocabulary (TQ-1). HTTP boundary translates via DTOs (§6.3, §6.4); MCP boundary uses `.as_dict()` + adapter enrichment per §5.4. |
 
 ---
 
@@ -319,13 +372,14 @@ If Triangle rejects:
 | **AP-0** | Branch `feature/bl-05y` from `master` (after BL-05X merge). Verify BL-05X preconditions (§1.3) are met. **Repo-wide grep** for all callers of `hub.approve_request`, `hub.reject_request`, `hub.get_request`, and equivalents — finalise list of modules that depend on the current dict-returning API. Verify all callers are within M² / EC adapters (no S1 surprise dependencies). | Branch ready, preconditions verified, caller surface mapped |
 | **AP-1** | Define + commit `OperationResult` dataclass module with `PendingStatus`, `OperationName`, `OperationOutcome`, `FailureClass` Literals. Schema frozen before adapters change. | Contract live |
 | **AP-2a** | Define + commit Hub exception taxonomy (§5.1): `HubError`, `IntegrityError`, `DomainError`. Identify existing exception sources (hash check, payload read, etc.) and reclassify them to the new hierarchy. **Tests adapted in same AP** to assert the new exception types fire correctly on existing failure paths. | Exception taxonomy live, classification verified |
-| **AP-2b** | `ConfirmationHub` methods return typed `OperationResult` for domain outcomes. Internal mapping from `ApprovalResult` (PendingStore) + caught `HubError` subclasses to `OperationResult` with correct `operation` + `outcome` + `failure_class`. Existing dict-return path via `_map_failure()` removed. **Tests migrated in same AP** to assert `OperationResult` shape — avoids artificial red intermediate state. | Hub API typed, tests green |
+| **AP-2b** | `ConfirmationHub` methods return typed `OperationResult` for domain outcomes. Internal mapping from `ApprovalResult` (PendingStore) + caught `HubError` subclasses to `OperationResult` with correct `operation` + `outcome` + `failure_class`. Existing dict-return path via `_map_failure()` removed. **Includes in-service caller migration** in `access_service.py:717` Reject-Sweep (B1 v1.5): switch from `result.get("status") == "success"` to `result.outcome == "rejected"`, add `logger.debug` for race-lost forensic visibility per §6.2. **Tests migrated in same AP** to assert `OperationResult` shape — avoids artificial red intermediate state. | Hub API typed, in-service caller migrated, tests green |
 | **AP-3** | MCP adapter: collapse outcome-status-branches in `_poll_for_session`. `_response_with_diagnostics` consumes `OperationResult.as_dict()` (top-level flatten) and enriches with MCP-specific diagnostics per §5.4. Polling output discipline per §5.2 — only terminal outcomes emitted to client. Polling loop preserved. MCP adapter tests verify backward-compatible response shape. | MCP adapter lighter (~100–200 LOC), tests green, no token bloat during polling |
-| **AP-4** | HTTP adapter: response mapping from `OperationResult` to structured JSON + correct HTTP status per TQ-2 table. Verify HTTP adapter tests assert new outcomes and HTTP status codes. | HTTP structured outcomes live |
+| **AP-4a** | HTTP **mutation endpoints**: `approve` + `reject` map `OperationResult` to **NEW `PendingOperationResultDTO`** (§6.3) + HTTP status per TQ-2 table. FileOps create endpoints internally consume `OperationResult` but preserve their existing wire-shape (§6.6, avoids UI file-upload regression). Verify HTTP adapter tests for mutation endpoints assert new outcomes and status codes. | Mutation HTTP outcomes structured |
+| **AP-4b** | HTTP **read endpoints**: `GET /ops/pending/{id}` extended `PendingRequestDetailDTO` carries optional outcome fields for HTTP polling clients (§6.4). `GET /ops/pending` (list) preserves `PendingRequestDTO` wire-shape — pending-only by definition (§6.5). DTO test extended to cover terminal-phase outcome fields. | Read HTTP detail-poll path delivers structured outcomes; list wire-shape stable |
 | **AP-5** | UI Governance Panel: explicit 409 handling in `handleApprove`/`handleReject` catch-blocks. Differentiate race-lost ("Already resolved by X at Y") from generic failures. Optional: display new structured outcome fields in pending list. | UI 409-aware |
 | **AP-6** | Worker Bee HTTP client (Router path): inspect 409 response body for `outcome` + `resolved_by`. Implement recovery logic per outcome category: race-lost (no retry, treat as completed-by-other), integrity-failed (re-upload), domain-failed (escalate). Per §5.3 adoption path. | Worker Bee uses structured outcomes |
 | **AP-7** | Docs (fact sheets, master.md) + BL card retirement. No history/rationale in fact sheets per documentation discipline. | Closure prep |
 | **AP-8** | Live smoke: pending-write E2E via MCP + HTTP. **Symmetry verification**: trigger the same logical state transitions (approve, reject, race) and verify that the Hub returns the *same* `OperationResult` shape regardless of which adapter triggered the resolution — only the protocol wrapper (HTTP status + body vs. MCP tool result dict) differs. Verify backward compatibility (old MCP client shape still parses). Verify UI shows race-lost message correctly. Verify Worker Bee recovery logic on 409. | Smoke green, symmetry proven |
 | **AP-9** | Branch merge + tag | Merged |
 
-**AP count:** 11 (AP-0 through AP-9, with AP-2 split into 2a/2b).
+**AP count:** 12 (AP-0 through AP-9, with AP-2 split into 2a/2b and AP-4 split into 4a/4b).
