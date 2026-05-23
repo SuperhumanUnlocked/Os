@@ -92,18 +92,6 @@ class ConfirmationHub:
         # SQLite-backed pending store
         self.store = SQLitePendingStore(db_file)
 
-    def reload(self) -> None:
-        """No-op stub retained for HTTP/MCP adapter call-site compatibility.
-
-        Pre-BL-05X this method reloaded JSONL-backed state into the in-memory
-        dict. With SQLite as the single source of truth and lazy-expire on
-        every list_active() call, no reload is needed. The HTTP and MCP
-        adapter call sites (http_endpoints_ops_pending.py and
-        mcp_adapter.py) are removed in AP-7; this method itself is removed
-        in AP-8.
-        """
-        return None
-
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
