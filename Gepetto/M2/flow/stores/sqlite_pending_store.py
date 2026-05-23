@@ -45,6 +45,8 @@ stores. De-duplication is deferred to BL-05W (see BL-05X concept §4).
 
 from __future__ import annotations
 
+import json
+import logging
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -62,6 +64,16 @@ from Gepetto.M2.flow.stores.pending_store import (
 # available from SQLite 3.35 (released 2021-03). Python 3.11+ ships
 # with SQLite >= 3.37 in its built-in sqlite3 module.
 _MIN_SQLITE = (3, 35, 0)
+
+# Truncation contract for result_json (TQ-2 v1.5).
+# FIELD_MAX:    per-string-field hard cap, suffix included.
+# TOTAL_MAX:    serialised-result defensive backstop.
+# TRUNC_SUFFIX: appended to truncated strings; itself fits inside FIELD_MAX.
+FIELD_MAX = 1000
+TOTAL_MAX = 2000
+TRUNC_SUFFIX = "... [truncated]"
+
+logger = logging.getLogger(__name__)
 
 
 def _utc_now() -> datetime:
@@ -84,6 +96,77 @@ def _iso(dt: datetime) -> str:
     is intended as UTC).
     """
     return dt.isoformat()
+
+
+def _truncate_field(value: str) -> str:
+    """Truncate a string to FIELD_MAX including TRUNC_SUFFIX.
+
+    Caller is responsible for the len(value) > FIELD_MAX precheck.
+    Always returns a string of length exactly FIELD_MAX.
+    """
+    cut = FIELD_MAX - len(TRUNC_SUFFIX)
+    return value[:cut] + TRUNC_SUFFIX
+
+
+def _serialise_details(
+    details: dict[str, Any],
+    *,
+    audit_keys: tuple[str, ...],
+) -> str:
+    """Field-truncation pipeline for result_json (TQ-2 v1.5).
+
+    Process:
+      1. Truncate each top-level string field whose length exceeds
+         FIELD_MAX. Non-string fields and dict/list values pass through
+         unchanged (top-level string truncation only — deep walking is
+         out of scope per TQ-2).
+      2. If any truncation occurred, set details["truncated"] = True
+         and emit ONE aggregate warning.
+      3. json.dumps with ensure_ascii=False.
+      4. Defensive backstop: if serialised result exceeds TOTAL_MAX,
+         replace with a minimal fallback dict that preserves audit
+         timestamps (executed_at / failed_at) from the original input.
+         Emit a separate warning for the total-fallback case.
+
+    The function mutates its `details` argument in place. Callers that
+    must not mutate the input are responsible for copying first.
+    """
+    any_truncated = False
+    for key, value in list(details.items()):
+        if isinstance(value, str) and len(value) > FIELD_MAX:
+            details[key] = _truncate_field(value)
+            any_truncated = True
+
+    if any_truncated:
+        details["truncated"] = True
+        logger.warning(
+            "pending_writes result_json field-truncation applied: "
+            "one or more top-level string fields exceeded FIELD_MAX=%d",
+            FIELD_MAX,
+        )
+
+    serialised = json.dumps(details, ensure_ascii=False)
+    if len(serialised) <= TOTAL_MAX:
+        return serialised
+
+    # Total-Backstop. Field-truncation didn't bring the result under
+    # TOTAL_MAX (e.g. a very large number of fields). Build a minimal
+    # fallback dict that preserves audit timestamps if the original
+    # carried them.
+    fallback: dict[str, Any] = {
+        "error": "result metadata exceeded max size",
+        "truncated": True,
+    }
+    for key in audit_keys:
+        if key in details:
+            fallback[key] = details[key]
+
+    logger.warning(
+        "pending_writes result_json total-fallback applied: "
+        "serialised result exceeded TOTAL_MAX=%d after field-truncation",
+        TOTAL_MAX,
+    )
+    return json.dumps(fallback, ensure_ascii=False)
 
 
 class SQLitePendingStore:
@@ -237,30 +320,231 @@ class SQLitePendingStore:
         resolved_by: str,
         now_utc: Optional[datetime] = None,
     ) -> ApprovalResult:
-        raise NotImplementedError("approve is implemented in AP-4b-2")
+        """Transition pending -> approved (TQ-6 two-statement pattern).
+
+        See PendingStore.approve for contract. Implementation enforces
+        `expires_at >= now_utc` inside the same BEGIN IMMEDIATE that
+        performs the transition; an expired-pending record is moved to
+        'expired' in the same transaction and the call returns EXPIRED.
+
+        Vertragsdefinition: `expires_at >= now_utc` means a record whose
+        expires_at exactly equals now_utc is still approvable. The
+        'expires_at' column holds the LAST valid moment, not the first
+        invalid moment. Do not silently change this to '>'.
+        """
+        now = now_utc if now_utc is not None else _utc_now()
+        now_iso = _iso(now)
+
+        with self._connect() as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+
+                # Step 1: try-approve (pending AND not expired)
+                cur = conn.execute(
+                    "UPDATE pending_writes SET status='approved', "
+                    "resolved_at=?, resolved_by=? "
+                    "WHERE request_id=? AND status='pending' "
+                    "AND expires_at >= ?",
+                    (now_iso, resolved_by, request_id, now_iso),
+                )
+                if cur.rowcount == 1:
+                    conn.execute("COMMIT")
+                    return ApprovalResult.SUCCESS
+
+                # Step 2: try-expire (pending AND already expired)
+                cur = conn.execute(
+                    "UPDATE pending_writes SET status='expired', "
+                    "resolved_at=?, resolved_by='system' "
+                    "WHERE request_id=? AND status='pending' "
+                    "AND expires_at < ?",
+                    (now_iso, request_id, now_iso),
+                )
+                if cur.rowcount == 1:
+                    conn.execute("COMMIT")
+                    return ApprovalResult.EXPIRED
+
+                # Step 3: inspect actual state
+                row = conn.execute(
+                    "SELECT status FROM pending_writes WHERE request_id=?",
+                    (request_id,),
+                ).fetchone()
+                conn.execute("COMMIT")
+
+                if row is None:
+                    return ApprovalResult.NOT_FOUND
+                return ApprovalResult.NOT_PENDING
+
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
 
     def reject(
         self,
         request_id: str,
         resolved_by: str,
-        reason: str,
+        reason: Optional[str] = None,
         now_utc: Optional[datetime] = None,
     ) -> ApprovalResult:
-        raise NotImplementedError("reject is implemented in AP-4b-2")
+        """Transition pending -> rejected (TQ-6 two-statement pattern).
+
+        See PendingStore.reject for contract. Structurally identical to
+        approve() — same expires_at enforcement, same two-statement
+        pattern, same EXPIRED semantics.
+
+        Reason persistence (R2-mini, AP-4b-2):
+        If `reason` is provided, it is wrapped as {"reason": reason}
+        and serialised via json.dumps. No length cap is applied in this
+        slice — AP-4b-3 routes this through the canonical field-truncation
+        pipeline (FIELD_MAX=1000, TOTAL_MAX=2000, TRUNC_SUFFIX). Current
+        real-world reasons are constant short strings (e.g.
+        WORKSPACE_ROOT_CHANGE_REJECT_REASON, 26 chars), so the missing
+        cap has no operational impact until 4b-3 lands.
+        """
+        now = now_utc if now_utc is not None else _utc_now()
+        now_iso = _iso(now)
+
+        result_json = (
+            json.dumps({"reason": reason}, ensure_ascii=False)
+            if reason is not None
+            else None
+        )
+
+        with self._connect() as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+
+                # Step 1: try-reject (pending AND not expired)
+                cur = conn.execute(
+                    "UPDATE pending_writes SET status='rejected', "
+                    "resolved_at=?, resolved_by=?, result_json=? "
+                    "WHERE request_id=? AND status='pending' "
+                    "AND expires_at >= ?",
+                    (now_iso, resolved_by, result_json, request_id, now_iso),
+                )
+                if cur.rowcount == 1:
+                    conn.execute("COMMIT")
+                    return ApprovalResult.SUCCESS
+
+                # Step 2: try-expire (pending AND already expired) —
+                # reason is intentionally NOT persisted on an expire path;
+                # the expiration is system-driven, not a rejection.
+                cur = conn.execute(
+                    "UPDATE pending_writes SET status='expired', "
+                    "resolved_at=?, resolved_by='system' "
+                    "WHERE request_id=? AND status='pending' "
+                    "AND expires_at < ?",
+                    (now_iso, request_id, now_iso),
+                )
+                if cur.rowcount == 1:
+                    conn.execute("COMMIT")
+                    return ApprovalResult.EXPIRED
+
+                # Step 3: inspect actual state
+                row = conn.execute(
+                    "SELECT status FROM pending_writes WHERE request_id=?",
+                    (request_id,),
+                ).fetchone()
+                conn.execute("COMMIT")
+
+                if row is None:
+                    return ApprovalResult.NOT_FOUND
+                return ApprovalResult.NOT_PENDING
+
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
 
     def mark_executed(
         self,
         request_id: str,
         details: dict[str, Any],
     ) -> ApprovalResult:
-        raise NotImplementedError("mark_executed is implemented in AP-4b-3")
+        """Transition approved -> executed.
+
+        Caller's dict is NOT mutated (shallow copy on entry). The store
+        sets `executed_at` (UTC ISO-8601) if absent. Field-truncation
+        and JSON serialisation are handled internally; stored
+        result_json is always valid JSON.
+
+        resolved_at is NOT modified — TQ-2 invariant: resolved_at marks
+        the FIRST non-pending transition (set by approve()) and is
+        preserved across approved -> executed.
+        """
+        # Caller-immutable: shallow copy before any mutation
+        details = dict(details)
+        details.setdefault("executed_at", _iso(_utc_now()))
+
+        result_json = _serialise_details(details, audit_keys=("executed_at",))
+        return self._transition_from_approved(
+            request_id=request_id,
+            target_status="executed",
+            result_json=result_json,
+        )
 
     def mark_failed(
         self,
         request_id: str,
         error: str,
     ) -> ApprovalResult:
-        raise NotImplementedError("mark_failed is implemented in AP-4b-3")
+        """Transition approved -> failed.
+
+        Wraps `error` into {"error": <str>, "failed_at": <iso>} and
+        serialises via the field-truncation pipeline. Stored
+        result_json is always valid JSON.
+
+        resolved_at is NOT modified — TQ-2 invariant (see mark_executed).
+        """
+        details = {"error": error, "failed_at": _iso(_utc_now())}
+        result_json = _serialise_details(details, audit_keys=("failed_at",))
+        return self._transition_from_approved(
+            request_id=request_id,
+            target_status="failed",
+            result_json=result_json,
+        )
+
+    def _transition_from_approved(
+        self,
+        *,
+        request_id: str,
+        target_status: str,
+        result_json: str,
+    ) -> ApprovalResult:
+        """Shared transition for mark_executed / mark_failed.
+
+        Both methods perform the same SQL shape (approved -> target,
+        only result_json + status change; resolved_at/resolved_by are
+        PRESERVED per TQ-2). Differences live above this call.
+        """
+        with self._connect() as conn:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+
+                # Single UPDATE: only status + result_json change.
+                # resolved_at/resolved_by are intentionally NOT touched.
+                cur = conn.execute(
+                    "UPDATE pending_writes "
+                    "SET status=?, result_json=? "
+                    "WHERE request_id=? AND status='approved'",
+                    (target_status, result_json, request_id),
+                )
+                if cur.rowcount == 1:
+                    conn.execute("COMMIT")
+                    return ApprovalResult.SUCCESS
+
+                # Inspect actual state to classify the race-loss
+                row = conn.execute(
+                    "SELECT status FROM pending_writes WHERE request_id=?",
+                    (request_id,),
+                ).fetchone()
+                conn.execute("COMMIT")
+
+                if row is None:
+                    return ApprovalResult.NOT_FOUND
+                return ApprovalResult.NOT_APPROVED
+
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
 
     def expire_overdue(
         self,

@@ -185,7 +185,7 @@ class PendingStore(Protocol):
         self,
         request_id: str,
         resolved_by: str,
-        reason: str,
+        reason: Optional[str] = None,
         now_utc: Optional[datetime] = None,
     ) -> ApprovalResult:
         """Transition pending -> rejected.
@@ -194,11 +194,20 @@ class PendingStore(Protocol):
         record is transitioned to 'expired' and the call returns
         ApprovalResult.EXPIRED.
 
+        Reason is optional: callers may reject without supplying one
+        (typical for operator UI-driven rejects, where the HTTP
+        endpoint does not expose a reason body). When None, the
+        backend writes NULL to result_json. When non-None, the backend
+        serialises {"reason": reason} as valid JSON. "No reason" and
+        "any reason" carry semantically distinct audit information and
+        must remain distinguishable — do not synthesise a default
+        reason in any layer.
+
         Args:
             request_id: Target record.
             resolved_by: Actor performing the rejection.
-            reason: Free-form rejection reason; backends MAY store this
-                in result_json (implementation-defined).
+            reason: Optional free-form rejection reason. Backends store
+                it in result_json if present, NULL otherwise.
             now_utc: Test seam (see approve()).
 
         Returns:
