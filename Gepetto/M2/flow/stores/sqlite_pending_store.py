@@ -550,17 +550,91 @@ class SQLitePendingStore:
         self,
         now_utc: Optional[datetime] = None,
     ) -> list[str]:
-        raise NotImplementedError("expire_overdue is implemented in AP-4b-4")
+        """Bulk transition pending -> expired for all overdue records.
+
+        Single atomic UPDATE with RETURNING. Read-side optimisation
+        only — write-side methods (approve, reject) enforce expiry
+        independently and do not rely on this method having been called.
+
+        Returns the list of request_ids that were transitioned by this
+        call. Callers responsible for downstream cleanup (e.g. payload
+        file deletion) consume the returned list.
+        """
+        now = now_utc if now_utc is not None else _utc_now()
+        now_iso = _iso(now)
+
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE pending_writes "
+                "SET status='expired', resolved_at=?, resolved_by='system' "
+                "WHERE status='pending' AND expires_at < ? "
+                "RETURNING request_id",
+                (now_iso, now_iso),
+            )
+            return [row["request_id"] for row in cur.fetchall()]
 
     def list_by_status(
         self,
         status: str,
         client_id: Optional[str] = None,
     ) -> list[PendingWriteRecord]:
-        raise NotImplementedError("list_by_status is implemented in AP-4b-4")
+        """Return all records in the given status, optionally filtered by client.
+
+        Pure read — does NOT invoke expire_overdue. Callers that need
+        lazy-expiry semantics use list_active() instead.
+        """
+        if client_id is None:
+            sql = (
+                "SELECT * FROM pending_writes WHERE status=? "
+                "ORDER BY created_at"
+            )
+            params: tuple[Any, ...] = (status,)
+        else:
+            sql = (
+                "SELECT * FROM pending_writes "
+                "WHERE status=? AND client_id=? "
+                "ORDER BY created_at"
+            )
+            params = (status, client_id)
+
+        with self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [self._row_to_record(row) for row in rows]
 
     def list_active(
         self,
         client_id: Optional[str] = None,
     ) -> list[PendingWriteRecord]:
-        raise NotImplementedError("list_active is implemented in AP-4b-4")
+        """Return all non-terminal records (pending or approved).
+
+        Triggers expire_overdue() before reading so that lazily-overdue
+        records are not reported as active. Expired request_ids from
+        the trigger are intentionally discarded — callers that need
+        them for downstream cleanup (e.g. payload-file deletion) must
+        invoke expire_overdue() directly.
+
+        Active status filter is positive (pending OR approved), not a
+        negation against terminal states. Adding a new non-terminal
+        status in the future will require this filter to be extended.
+        """
+        # Lazy-expire trigger; return value intentionally discarded
+        self.expire_overdue()
+
+        if client_id is None:
+            sql = (
+                "SELECT * FROM pending_writes "
+                "WHERE status IN ('pending', 'approved') "
+                "ORDER BY created_at"
+            )
+            params: tuple[Any, ...] = ()
+        else:
+            sql = (
+                "SELECT * FROM pending_writes "
+                "WHERE status IN ('pending', 'approved') AND client_id=? "
+                "ORDER BY created_at"
+            )
+            params = (client_id,)
+
+        with self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [self._row_to_record(row) for row in rows]
