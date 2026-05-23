@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.56.0  
+**Version:** v0.57.0  
 **Date:** 2026-05-23  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -151,7 +151,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-05V | `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen) | MK | — | REF | LOCAL | M | IDEA | 2026-05-02 |
 | BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings) | M2 | — | REF | LOCAL | M | IDEA | 2026-05-23 |
-| BL-05X | Pending Storage SQLite Migration | EC | S1 | REF | CROSS | L | READY | 2026-05-23 |
 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
@@ -439,22 +438,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - `_init_db()`-Neutralisierung in den beiden Stores (BL-05X-AP-2).
   - f-string SQL → Parameter in `cleanup_expired` / `cleanup_old_executed` (BL-05X-AP-1 Beifang).
   - `access_service.py` Header-Summary "audit logging" raus (BL-05X-AP-1 Beifang).
-
----
-
-### BL-05X — Pending Storage SQLite Migration
-
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-05-23
-
-- **Status:** Triangle-approved v1.3 (Pass 5), updated to v1.4 on 2026-05-23 (Pre-Implementation IST-Refresh — Affected-Components-Korrektur post-BL-068-merge, keine architekturellen Änderungen). Concept document: `workspace/BL-05X_Pending_Storage_SQLite_Migration.md`.
-- **Trigger:** BL-051 closure. Originally tracked as "Storage Consolidation" (2026-05-01); during Triangle Pass 1–5 (May 2026) split into three scopes: BL-05X (Persistence-Framework-Adoption + Pending JSONL→SQLite), BL-05Y (Outcome-Consolidation — follow-up, depends on BL-05X; concept lives in `workspace/BL-05Y_Outcome_Consolidation.md`, tracked in master.md §6 Strategic Sequence as A2), BL-068 (AuditLogger Retirement — closed 2026-05-22).
-- **Vision:** `access.db` adopted into Persistence Framework discipline; `pending_queue.jsonl` migrated to a `pending_writes` SQLite table with WAL + state-machine integrity; `hub.reload()` multi-process pattern eliminated.
-- **Implementation order:** 11 APs (AP-0 branch, AP-1–AP-8 implementation, AP-9 docs, AP-10 live smoke, AP-11 merge). See concept document §7.
-- **Affected Components (full table):** Concept document §4. Surface spans `Gepetto/M2/flow/confirmation_hub.py`, `Gepetto/M2/identity/stores/sqlite_session_*_store.py`, `Gepetto/EC/file_service/access_service.py`, two HTTP/MCP adapters, two test files, plus new migrations and `PendingStore` contract module.
-- **Estimated effort:** L. Was originally M; recategorised in v1.4 to reflect the post-Triangle-Pass-5 scope (Persistence-Framework-Adoption + new contract module + multi-process WAL discipline + reconciliation + orphan-sweep).
-- **Triangle-Review-Pflicht:** Yes, completed (Pass 5, 2026-05). v1.4 update added no architectural decisions; no Triangle re-pass required.
-- **Dependencies:** BL-051 fully merged (yes); BL-068 merged (yes, 2026-05-22 — commit `da0ef7b` on master).
-- **Follow-ups created:** BL-05Y (depends on this BL's `PendingStore` contract); BL-05W (Session-Store hygiene findings surfaced during v1.4 IST-refresh).
 
 ---
 

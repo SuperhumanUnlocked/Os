@@ -85,14 +85,15 @@
 **Governance DB:** SQLite `MK/governance/data/governance.db` — single source of truth for client slots, identity, trust (read_auto_approve, write_auto_approve, workspace_root, governance_authorized, visible_in_ui). Replaces the retired `MK/policies/clients.yaml` and `EC/file_service/data/client_settings.db`.  
 **Sessions:** SQLite-backed in `access.db` (active sessions + workspace_root_revision)  
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
-**Pending Writes:** `EC/file_service/data/pending_queue.jsonl` (JSONL event log) + SQLite-backed request metadata  
-**Pending Payloads:** `EC/file_service/data/pending_payloads/req_*.txt` (temp files, cleaned on success)  
+**Pending Writes:** SQLite-backed in `access.db` (table `pending_writes`, BL-05X) + payload files (see below)  
+**Pending Payloads:** `EC/file_service/data/pending_payloads/req_*.txt` (temp files, cleaned on every terminal state — rejected/expired/executed/failed)  
 **Config:** `EC/file_service/config/service.yaml` (runtime)
 
 **SQLite Tables (access.db):**
 - `sessions`: client_id, session_id, workspace_root_revision, status, expires_at
 - `session_requests`: client_id, requested_at, scopes, status (pending/approved/denied)
 - `workspace_config`: key-value store (root_revision)
+- `pending_writes`: request_id, client_id, action, path, payload_hash, status (pending/approved/rejected/expired/executed/failed), resolved_at/by, result_json. State-machine integrity via SQL CHECK + transactional row-count.
 
 **SQLite Tables (governance.db) — owned by MK, read by S1:**
 - `clients`: slot_id, display_name, client_type, visible_in_ui, read_auto_approve, write_auto_approve, workspace_root, governance_authorized + identity columns. 7 fixed slots (`external_1..3`, `internal_0/2/3`).
@@ -283,8 +284,7 @@ Gepetto/EC/file_service/                # S1: File Operations
 │   ├── service.yaml.template           # Template for new installs
 │   └── claude_desktop_mcp.json.template
 ├── data/                               # Runtime (gitignored)
-│   ├── access.db                       # Sessions, session_requests, workspace_config
-│   ├── pending_queue.jsonl
+│   ├── access.db                       # Sessions, session_requests, workspace_config, pending_writes
 │   └── pending_payloads/
 └── tests/
 ```
