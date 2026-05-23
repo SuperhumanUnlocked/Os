@@ -76,7 +76,10 @@ async def lifespan(app: FastAPI):
     """Initialize service on startup, cleanup on shutdown."""
     # Startup
     config_path = Path(__file__).parent.parent / "config"
-    app.state.access_service = AccessService(config_path)
+    app.state.access_service = AccessService(
+        config_path,
+        run_startup_maintenance=True,
+    )
     # Use raw service_config dict, not the Config object!
     app.state.config = app.state.access_service.service_config
     
@@ -257,6 +260,7 @@ def create_app(
     new_app.state.access_service = AccessService(
         actual_config_path,
         mk_db_path=mk_db_path,
+        run_startup_maintenance=True,
     )
     new_app.state.config = new_app.state.access_service.service_config
     
