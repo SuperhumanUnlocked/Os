@@ -54,6 +54,7 @@ except ImportError:
     from adapters.http_adapter import create_app
 
 # Test governance.db factory
+from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
@@ -76,6 +77,11 @@ class TestHTTPAdapter:
         
         # Create data directory
         (self.workspace / "data").mkdir()
+
+        # BL-05X AP-2: prepare access.db schema via persistence framework
+        # before AccessService instantiates the M² stores (which no longer
+        # create their schema in _init_db()).
+        apply_access_migrations(self.workspace / "data" / "access.db")
         
         # Create minimal configs
         self._create_test_configs()
@@ -366,6 +372,7 @@ class TestOpsEndpointsStubs:
         config_dir = tmp_path / "config_ops"
         config_dir.mkdir()
         (tmp_path / "data").mkdir(exist_ok=True)
+        apply_access_migrations(tmp_path / "data" / "access.db")
         
         config_content = f"""
 service:
@@ -471,6 +478,7 @@ logging:
         config_dir.mkdir()
         
         (tmp_path / "data").mkdir(exist_ok=True)
+        apply_access_migrations(tmp_path / "data" / "access.db")
         
         config_content = f"""
 service:
@@ -559,6 +567,7 @@ class TestOpsReadEndpoints:
         config_dir = tmp_path / "config_ops"
         config_dir.mkdir()
         (tmp_path / "data").mkdir(exist_ok=True)
+        apply_access_migrations(tmp_path / "data" / "access.db")
         
         config_content = f"""
 service:
@@ -705,6 +714,7 @@ logging:
         config_dir = tmp_path / "config_empty"
         config_dir.mkdir()
         (tmp_path / "data").mkdir(exist_ok=True)
+        apply_access_migrations(tmp_path / "data" / "access.db")
         
         config_content = f"""
 service:
@@ -836,6 +846,7 @@ def app_with_pending(tmp_path):
     config_dir.mkdir()
     data_dir = tmp_path / "data"
     data_dir.mkdir()
+    apply_access_migrations(data_dir / "access.db")
     
     # service.yaml with Ops config
     config_content = f"""

@@ -13,7 +13,7 @@
 # Status: "Active"
 # Summary: >
 #   Main access service module with request dispatch, config loading,
-#   session-gate logic, and audit logging. Orchestrates SessionManager,
+#   and session-gate logic. Orchestrates SessionManager,
 #   ConfirmationHub, and per-client governance via MKStore. Reads client
 #   state from MKStore (MK/governance.db). Per-client governance
 #   (workspace_root, read/write_auto_approve flags) is the sole
@@ -37,7 +37,7 @@ Access Service - Central Filesystem Governance
 Purpose: Request dispatch with session-gate and per-client governance
 Dependencies: session_manager.py, MKStore, config YAMLs
 Run: python access_service.py --test-config (for testing)
-Error Handling: Returns structured responses, logs all operations
+Error Handling: Returns structured responses, returns structured decisions to adapters
 
 Request Flow:
 1. Client request arrives (client_id, action, path)
@@ -45,7 +45,6 @@ Request Flow:
 3. IF external + read: Check session (return session_required if missing)
 4. Apply per-client governance (workspace_root + auto-approve flags)
 5. Return decision: allow, deny, require_confirmation, session_required
-6. Log operation to audit log
 
 Example:
   request("claude_desktop", "read", "workspace/Status.md")
@@ -227,6 +226,8 @@ class AccessService:
         self,
         config_dir: str = None,
         mk_db_path: str = None,
+        *,
+        run_startup_maintenance: bool = False,
     ):
         """
         Initialize Access Service
@@ -238,6 +239,14 @@ class AccessService:
                           No ENV override (matches the pattern used by
                           EC/registry/store.py — parameter override for
                           tests/DI, module-relative default for production).
+            run_startup_maintenance:
+                          Whether to run pending-store maintenance
+                          (stale-approved reconciliation + orphan-payload
+                          sweep) during __init__. Default False — only the
+                          HTTP adapter sets True. See Concept §3 TQ-2/TQ-3:
+                          maintenance is single-owner in the current
+                          multi-process deployment to avoid races between
+                          HTTP and MCP processes on the shared payload dir.
         """
         if config_dir is None:
             config_dir = os.path.join(os.path.dirname(__file__), 'config')
@@ -316,13 +325,12 @@ class AccessService:
             file_ops=self.file_ops,
         )
         
-        # Initialize confirmation hub
-        queue_file = data_dir / "pending_queue.jsonl"
+        # Initialize confirmation hub (SQLite-backed via BL-05X)
         payload_dir = data_dir / "pending_payloads"
         payload_dir.mkdir(exist_ok=True)
         
         self.confirmation_hub = ConfirmationHub(
-            queue_file=queue_file,
+            db_file=db_file,
             payload_dir=payload_dir,
             workspace_root=self.workspace_root,
             config=self.service_config,
@@ -332,12 +340,206 @@ class AccessService:
         # access.db holds sessions + session_requests. Kept accessible
         # for MCPAdapter via session_store / session_request_store.
         self.db_file = db_file
+
+        # BL-05X AP-8c: Startup maintenance on the pending-writes store.
+        # Only the HTTP adapter sets run_startup_maintenance=True; the MCP
+        # adapter and tests use the default False. See Concept §3 TQ-2/TQ-3.
+        if run_startup_maintenance:
+            self._run_pending_store_maintenance()
     
     def _load_yaml(self, filename: str) -> Dict:
         """Load YAML configuration file from config_dir."""
         path = os.path.join(self.config_dir, filename)
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
+    
+    # ------------------------------------------------------------------
+    # BL-05X AP-8c: Pending-store startup maintenance
+    # ------------------------------------------------------------------
+    
+    # Stale-approved reconciliation grace window (Concept §3 TQ-2 v1.5).
+    # Records approved within this window are left alone (may be in
+    # legitimate execution by another instance). Older records are
+    # reconciled to 'failed'.
+    _STALE_APPROVED_GRACE_SECONDS = 300
+    
+    # Orphan payload sweep threshold (Concept §3 TQ-3).
+    # Files younger than this may be in-flight uploads in another
+    # process and are not touched.
+    _ORPHAN_PAYLOAD_GRACE_SECONDS = 3600
+    
+    # Sweep safety limits (Concept §3 TQ-3 “Sweep safety”).
+    _ORPHAN_SWEEP_BATCH = 500
+    _ORPHAN_SWEEP_TIMEOUT_SECONDS = 30
+    
+    def _run_pending_store_maintenance(self) -> None:
+        """BL-05X AP-8c entry point for startup maintenance.
+        
+        Runs (in order):
+          1. Stale-approved reconciliation (Concept §3 TQ-2)
+          2. Orphan payload sweep (Concept §3 TQ-3)
+        
+        Called from __init__ only when run_startup_maintenance=True
+        (HTTP-adapter deployment).
+        """
+        self._reconcile_stale_approved()
+        self._sweep_orphan_payloads()
+    
+    def _reconcile_stale_approved(self) -> None:
+        """Transition stale 'approved' records to 'failed' (Concept §3 TQ-2).
+        
+        A record stuck in 'approved' for longer than the grace window
+        likely belongs to a previous service instance that crashed mid-
+        execution. Reconciling it to 'failed' (with a structured error
+        in result_json) keeps the state machine clean and surfaces the
+        record to operator review. Records within the grace window are
+        left alone — they may be in legitimate execution by another
+        running instance.
+        """
+        from datetime import datetime, timezone, timedelta
+        
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(seconds=self._STALE_APPROVED_GRACE_SECONDS)
+        
+        approved_records = self.confirmation_hub.store.list_by_status("approved")
+        reconciled = 0
+        for record in approved_records:
+            # resolved_at carries the approve() timestamp (TQ-2 invariant:
+            # preserved across approved → executed/failed). We compare
+            # against resolved_at because that is the moment the record
+            # became 'approved'; created_at would be wrong.
+            if record.resolved_at is None:
+                continue
+            try:
+                approved_at = datetime.fromisoformat(record.resolved_at)
+            except ValueError:
+                continue
+            if approved_at >= cutoff:
+                # Within grace window — may be in legitimate execution
+                continue
+            
+            # Reconcile to 'failed'. mark_failed() handles result_json
+            # serialisation (including "failed_at") via the store's
+            # field-truncation pipeline.
+            self.confirmation_hub.store.mark_failed(
+                record.request_id,
+                error="execution interrupted by service restart",
+            )
+            # Clean up the payload file (defensive: payload may still
+            # exist if the previous instance crashed before cleanup).
+            payload_file = self.confirmation_hub.payload_dir / f"{record.request_id}.txt"
+            if payload_file.exists():
+                try:
+                    payload_file.unlink()
+                except OSError:
+                    pass
+            reconciled += 1
+        
+        if reconciled > 0:
+            print(
+                f"[AccessService] Startup: reconciled {reconciled} "
+                f"stale 'approved' record(s) to 'failed'"
+            )
+    
+    def _sweep_orphan_payloads(self) -> None:
+        """Delete orphan payload files (Concept §3 TQ-3).
+        
+        Orphan = payload file in payload_dir without a corresponding
+        pending_writes row, AND older than _ORPHAN_PAYLOAD_GRACE_SECONDS.
+        The grace window prevents accidental deletion of in-flight
+        uploads being written by another process.
+        
+        Chunked scan with hard timeout; an incomplete sweep is logged
+        but does not block startup. Subsequent restarts continue cleanup.
+        """
+        import time
+        from datetime import datetime, timezone, timedelta
+        
+        payload_dir = self.confirmation_hub.payload_dir
+        if not payload_dir.exists():
+            return
+        
+        # Build the set of known request_ids from the store. We scan
+        # ALL non-terminal-or-payload-bearing statuses; conservatively
+        # we just enumerate the entire pending_writes table because
+        # payload files are addressed by request_id and any row may
+        # reference one. Cheap at current row counts.
+        known_ids: set[str] = set()
+        for status in ("pending", "approved", "executed", "failed",
+                       "rejected", "expired"):
+            for record in self.confirmation_hub.store.list_by_status(status):
+                known_ids.add(record.request_id)
+        
+        now = datetime.now(timezone.utc)
+        grace_cutoff_ts = (now - timedelta(
+            seconds=self._ORPHAN_PAYLOAD_GRACE_SECONDS)
+        ).timestamp()
+        
+        deadline = time.monotonic() + self._ORPHAN_SWEEP_TIMEOUT_SECONDS
+        deleted = 0
+        scanned = 0
+        timed_out = False
+        
+        # iterdir() is lazy on Windows; we batch our own time-check.
+        batch: list = []
+        for entry in payload_dir.iterdir():
+            batch.append(entry)
+            if len(batch) < self._ORPHAN_SWEEP_BATCH:
+                continue
+            scanned += len(batch)
+            deleted += self._sweep_batch(batch, known_ids, grace_cutoff_ts)
+            batch.clear()
+            if time.monotonic() >= deadline:
+                timed_out = True
+                break
+        else:
+            # Final partial batch
+            if batch:
+                scanned += len(batch)
+                deleted += self._sweep_batch(
+                    batch, known_ids, grace_cutoff_ts
+                )
+        
+        if deleted > 0 or timed_out:
+            msg = (
+                f"[AccessService] Startup: orphan payload sweep "
+                f"scanned={scanned} deleted={deleted}"
+            )
+            if timed_out:
+                msg += f" (TIMEOUT after {self._ORPHAN_SWEEP_TIMEOUT_SECONDS}s)"
+            print(msg)
+    
+    def _sweep_batch(
+        self,
+        batch,
+        known_ids: set,
+        grace_cutoff_ts: float,
+    ) -> int:
+        """Delete orphan files in a single batch. Returns deleted count."""
+        deleted = 0
+        for entry in batch:
+            if not entry.is_file():
+                continue
+            # Payload files are named '<request_id>.txt' (see
+            # ConfirmationHub.create_request). Skip anything else.
+            if entry.suffix != ".txt":
+                continue
+            request_id = entry.stem
+            if request_id in known_ids:
+                continue
+            try:
+                mtime = entry.stat().st_mtime
+            except OSError:
+                continue
+            if mtime > grace_cutoff_ts:
+                # Within grace window — may be in-flight upload
+                continue
+            try:
+                entry.unlink()
+                deleted += 1
+            except OSError:
+                pass
+        return deleted
     
     def reload_config(self) -> None:
         """
@@ -401,14 +603,18 @@ class AccessService:
           1. ``GovernanceTooling.set_workspace_root`` writes the new root.
           2. Pending **write-confirmation** requests in ConfirmationHub
              (per-client) are rejected with reason
-             ``WORKSPACE_ROOT_CHANGE_REJECT_REASON``. Audit-trail is
-             preserved via ``ConfirmationHub.reject_request``.
+             ``WORKSPACE_ROOT_CHANGE_REJECT_REASON``. The rejection is
+             recorded as a state transition in the ConfirmationHub
+             SQLite-backed pending store via
+             ``ConfirmationHub.reject_request``.
           3. Pending **read-session-approval** requests in
              ``session_request_store`` are deleted (no per-record reject
              API exists; PRIMARY KEY is ``client_id``).
           4. The active session in ``session_store`` is deleted.
-          5. An audit event is logged with ``correlation_id`` for
-             cross-system traceability.
+          5. ``correlation_id`` is threaded through the call chain for
+             cross-system traceability (logged by callers / adapters as
+             appropriate; no central audit sink in this service after
+             BL-068).
 
         ``self.workspace_root`` (global) is intentionally NOT touched —
         per-client roots live in ``governance.db.clients.workspace_root``
@@ -421,7 +627,7 @@ class AccessService:
                      empty / whitespace-only strings).
             actor: Logical operator name written to ``updated_by``.
             correlation_id: Optional ``X-Correlation-Id`` value, threaded
-                           through to the audit event.
+                           through the call chain for traceability.
 
         Returns:
             Dict summarising the change. Keys:
@@ -501,8 +707,10 @@ class AccessService:
         tooling.set_workspace_root(slot_id, new_root, actor=actor)
 
         # 2. Reject pending write-confirmation requests for this client.
-        # ``reject_request`` writes a JSONL ``rejected`` event and
-        # cleans the payload file — audit trail preserved.
+        # ``reject_request`` records the rejection in the ConfirmationHub
+        # SQLite-backed pending store and cleans the payload file —
+        # rejection is observable in the ConfirmationHub state, not in a
+        # separate audit sink.
         pending = self.confirmation_hub.get_pending_requests(client_id=slot_id)
         pending_writes_rejected = 0
         for req in pending:
@@ -561,7 +769,7 @@ class AccessService:
              ``SQLiteSessionRequestStore`` (PRIMARY KEY ``client_id``,
              so a flag is sufficient).
           3. Pending write-confirmation requests in ``ConfirmationHub``
-             JSONL (0..N per slot).
+             SQLite-backed pending store (0..N per slot).
 
         Preview is **advisory** — the apply call recomputes affected
         sessions and pending requests at commit time. No snapshot token

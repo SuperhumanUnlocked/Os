@@ -68,6 +68,7 @@ from Gepetto.EC.file_service.access_service import (
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
 from Gepetto.M2.identity.stores.session_request_store import SessionRequest
 from Gepetto.M2.identity.stores.session_store import SessionData
+from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
@@ -144,6 +145,7 @@ def _make_app(
     config_dir = workspace / "config"
     config_dir.mkdir()
     (workspace / "data").mkdir()
+    apply_access_migrations(workspace / "data" / "access.db")
 
     _write_service_yaml(
         config_dir,
@@ -232,6 +234,7 @@ class TestStep0PerClientEnforcement:
         config_dir = workspace / "config"
         config_dir.mkdir()
         (workspace / "data").mkdir()
+        apply_access_migrations(workspace / "data" / "access.db")
         _write_service_yaml(config_dir, workspace)
         governance_db = make_test_governance_db(
             tmp_path,
@@ -365,7 +368,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
         # Pre-existing state untouched.
         assert svc.session_store.get("external_1") is not None
         assert svc.session_request_store.get("external_1") is not None
-        assert svc.confirmation_hub.state[req_id]["status"] == "pending"
+        assert svc.confirmation_hub.store.get(req_id).status == "pending"
 
     def test_different_value_invalidates_only_target_client(self, tmp_path):
         """A real change drops the target's session + pending; other
@@ -414,11 +417,11 @@ class TestApplyWorkspaceRootChangeIdempotent:
         # Target wiped.
         assert svc.session_store.get("external_1") is None
         assert svc.session_request_store.get("external_1") is None
-        assert svc.confirmation_hub.state[ext_req]["status"] == "rejected"
+        assert svc.confirmation_hub.store.get(ext_req).status == "rejected"
         # Neighbour intact.
         assert svc.session_store.get("internal_2") is not None
         assert svc.session_request_store.get("internal_2") is not None
-        assert svc.confirmation_hub.state[int_req]["status"] == "pending"
+        assert svc.confirmation_hub.store.get(int_req).status == "pending"
 
     def test_different_value_rejects_pending_with_correct_reason(self, tmp_path):
         """Pending write rejection carries WORKSPACE_ROOT_CHANGE_REJECT_REASON."""
@@ -443,11 +446,13 @@ class TestApplyWorkspaceRootChangeIdempotent:
             actor="internal_0",
         )
 
-        # The reject_request call records reason in state; we read it
-        # back from the in-memory state dict (canonical surface).
-        rejected_state = svc.confirmation_hub.state[req_id]
-        assert rejected_state["status"] == "rejected"
-        assert rejected_state.get("reason") == WORKSPACE_ROOT_CHANGE_REJECT_REASON
+        # The reject_request call records reason in store.result_json as JSON;
+        # decode and read it back via the store (canonical surface post-BL-05X).
+        import json as _json
+        rejected_record = svc.confirmation_hub.store.get(req_id)
+        assert rejected_record.status == "rejected"
+        rj = _json.loads(rejected_record.result_json) if rejected_record.result_json else {}
+        assert rj.get("reason") == WORKSPACE_ROOT_CHANGE_REJECT_REASON
 
     def test_other_clients_sessions_untouched(self, tmp_path):
         """Sessions of OTHER clients survive a per-client root change."""
@@ -502,8 +507,8 @@ class TestApplyWorkspaceRootChangeIdempotent:
             new_root=str(new_root),
             actor="internal_0",
         )
-        assert svc.confirmation_hub.state[ext_req]["status"] == "rejected"
-        assert svc.confirmation_hub.state[int_req]["status"] == "pending"
+        assert svc.confirmation_hub.store.get(ext_req).status == "rejected"
+        assert svc.confirmation_hub.store.get(int_req).status == "pending"
 
 
 # ============================================
@@ -930,7 +935,7 @@ class TestApplyWorkspaceRootPathValidation:
                 new_root=str(bogus),
                 actor="internal_0",
             )
-        assert svc.confirmation_hub.state[req_id]["status"] == "pending"
+        assert svc.confirmation_hub.store.get(req_id).status == "pending"
 
     def test_apply_rejects_when_current_root_invalid_and_same_new_root(self, tmp_path):
         """Idempotency must NOT preserve a broken root.

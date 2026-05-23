@@ -86,9 +86,6 @@ async def get_pending_list(request: Request, limit: int = 50):
     # Get hub
     hub = request.app.state.access_service.confirmation_hub
     
-    # RELOAD from JSONL (MCP may have created new requests!)
-    hub.reload()
-    
     # Get all pending requests from hub
     all_requests = hub.get_pending_requests()
     
@@ -194,9 +191,6 @@ async def approve_request(request: Request, request_id: str):
     # Get hub
     hub = request.app.state.access_service.confirmation_hub
     
-    # RELOAD before approve (stale data protection!)
-    hub.reload()
-    
     # Layer 3: Get request from hub
     pending = hub.get_request(request_id)
     
@@ -266,9 +260,6 @@ async def reject_request(request: Request, request_id: str):
     
     # Get hub
     hub = request.app.state.access_service.confirmation_hub
-    
-    # RELOAD before reject (stale data protection!)
-    hub.reload()
     
     # Layer 3: Get request from hub
     pending = hub.get_request(request_id)

@@ -37,51 +37,6 @@ class SQLiteSessionRequestStore(SessionRequestStore):
     
     def __init__(self, db_file: Path):
         self.db_file = db_file
-        self._init_db()
-    
-    def _init_db(self):
-        """Initialize database schema (idempotent)"""
-        with self._connect() as conn:
-            # Session requests table
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS session_requests (
-                    client_id TEXT PRIMARY KEY,
-                    requested_at TEXT NOT NULL,
-                    source_ip TEXT NOT NULL,
-                    scopes TEXT NOT NULL,
-                    reason TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'pending'
-                        CHECK(status IN ('pending', 'approved', 'denied', 'expired'))
-                )
-            """)
-            
-            conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_requests_status 
-                ON session_requests(status)
-            """)
-            
-            # Executed requests log (for Bug #1)
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS executed_requests (
-                    request_id TEXT PRIMARY KEY,
-                    client_id TEXT NOT NULL,
-                    action TEXT NOT NULL,
-                    executed_at TEXT NOT NULL,
-                    result TEXT NOT NULL
-                )
-            """)
-            
-            conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_executed_client 
-                ON executed_requests(client_id)
-            """)
-            
-            conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_executed_at 
-                ON executed_requests(executed_at)
-            """)
-            
-            conn.commit()
     
     @contextmanager
     def _connect(self):
@@ -376,12 +331,15 @@ class SQLiteSessionRequestStore(SessionRequestStore):
             Number of requests cleaned up
         """
         with self._connect() as conn:
-            # Note: Use 'localtime' since Python datetime.now() is local, not UTC
-            cursor = conn.execute(f"""
+            # Note: Use 'localtime' since Python datetime.now() is local, not UTC.
+            # The modifier string is built in Python and bound as a parameter
+            # so the SQL itself is static (no f-string interpolation into SQL).
+            modifier = f"-{int(max_age_minutes)} minutes"
+            cursor = conn.execute("""
                 DELETE FROM session_requests 
                 WHERE status = 'pending' 
-                AND datetime(requested_at) < datetime('now', 'localtime', '-{max_age_minutes} minutes')
-            """)
+                AND datetime(requested_at) < datetime('now', 'localtime', ?)
+            """, (modifier,))
             conn.commit()
             return cursor.rowcount
     
@@ -415,10 +373,13 @@ class SQLiteSessionRequestStore(SessionRequestStore):
     def cleanup_old_executed(self, hours: int = 24) -> int:
         """Cleanup old executed log entries"""
         with self._connect() as conn:
-            # Use 'localtime' to match Python datetime.now()
-            cursor = conn.execute(f"""
+            # Use 'localtime' to match Python datetime.now().
+            # The modifier string is built in Python and bound as a parameter
+            # so the SQL itself is static (no f-string interpolation into SQL).
+            modifier = f"-{int(hours)} hours"
+            cursor = conn.execute("""
                 DELETE FROM executed_requests 
-                WHERE datetime(executed_at) < datetime('now', 'localtime', '-{hours} hours')
-            """)
+                WHERE datetime(executed_at) < datetime('now', 'localtime', ?)
+            """, (modifier,))
             conn.commit()
             return cursor.rowcount

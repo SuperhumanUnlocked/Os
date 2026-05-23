@@ -11,8 +11,9 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Governance tests: session enforcement, zone deny, JIT reload,
-#   handler freshness enforcement, path escape, audit log, polling T1-T10.
+#   Governance tests: adapter init, session enforcement, path escape,
+#   JIT config freshness, write auto-approve, polling T1-T10,
+#   session-request deny grace, response diagnostics.
 # Version: "0.1.0"
 # DocID: "b8c9d0e1f2a3456789012345678901b2"
 # Visibility: "Visible"
@@ -76,8 +77,8 @@ class TestMCPSessionEnforcement:
         assert result['status'] == 'session_required'
 
 
-class TestMCPPathAndAudit:
-    """Path escape prevention and audit log verification."""
+class TestMCPPathEscape:
+    """Path escape prevention."""
 
     def test_path_escape_prevention(self, mcp_adapter):
         """Path escape attempts should be denied"""
@@ -331,10 +332,6 @@ class TestMCPPolling:
     def test_write_poll_approved(self, mock_sleep, mcp_adapter):
         """T4: Write approved during polling returns executed"""
         poll_count = [0]
-        original_reload = mcp_adapter.confirmation_hub.reload
-
-        def mock_reload():
-            original_reload()
 
         def mock_get_request(request_id):
             poll_count[0] += 1
@@ -342,7 +339,6 @@ class TestMCPPolling:
                 return None  # Cleaned up after execution
             return {"status": "pending", "request_id": request_id}
 
-        mcp_adapter.confirmation_hub.reload = mock_reload
         mcp_adapter.confirmation_hub.get_request = mock_get_request
 
         result = mcp_adapter.handle_write("test_poll.txt", "Content")
@@ -367,7 +363,6 @@ class TestMCPPolling:
                 }
             return {"status": "pending", "request_id": request_id}
 
-        mcp_adapter.confirmation_hub.reload = Mock()
         mcp_adapter.confirmation_hub.get_request = mock_get_request
 
         result = mcp_adapter.handle_write("test_reject.txt", "Content")
@@ -378,7 +373,6 @@ class TestMCPPolling:
     @patch('time.sleep')
     def test_write_poll_timeout(self, mock_sleep, mcp_adapter):
         """T6: Write not approved within timeout returns pending_confirmation"""
-        mcp_adapter.confirmation_hub.reload = Mock()
         mcp_adapter.confirmation_hub.get_request = Mock(
             return_value={"status": "pending"}
         )
@@ -401,7 +395,6 @@ class TestMCPPolling:
                 return {"status": "expired", "request_id": request_id}
             return {"status": "pending", "request_id": request_id}
 
-        mcp_adapter.confirmation_hub.reload = Mock()
         mcp_adapter.confirmation_hub.get_request = mock_get_request
 
         result = mcp_adapter.handle_write("test_expired.txt", "Content")
@@ -442,7 +435,6 @@ class TestMCPPolling:
                 return None
             return {"status": "pending", "request_id": request_id}
 
-        mcp_adapter.confirmation_hub.reload = Mock()
         mcp_adapter.confirmation_hub.get_request = mock_get_request
 
         result = mcp_adapter.handle_append("append_poll.txt", "\nAppended")
@@ -465,7 +457,6 @@ class TestMCPPolling:
                 }
             return {"status": "pending", "request_id": request_id}
 
-        mcp_adapter.confirmation_hub.reload = Mock()
         mcp_adapter.confirmation_hub.get_request = mock_get_request
 
         result = mcp_adapter.handle_write("test_fail.txt", "Content")

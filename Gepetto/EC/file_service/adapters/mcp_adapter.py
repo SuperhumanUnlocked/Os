@@ -258,9 +258,13 @@ class MCPAdapter:
         """
         Poll for write/append request approval or rejection.
         
-        Calls confirmation_hub.reload() + get_request() every
+        Calls confirmation_hub.get_request() every
         WRITE_POLL_INTERVAL seconds. Returns result dict if resolved,
         None if timeout (caller returns pending_confirmation).
+        
+        Post-BL-05X: ConfirmationHub is SQLite-backed; multi-process
+        consistency is provided by SQLite WAL + busy_timeout, so no
+        explicit reload step is needed before each poll read.
         
         Returned dicts carry diagnostic fields (client_id, resolved_path,
         client_workspace_root, requested_path_kind) from the original
@@ -288,7 +292,6 @@ class MCPAdapter:
             time.sleep(self.WRITE_POLL_INTERVAL)
             elapsed += self.WRITE_POLL_INTERVAL
             
-            self.confirmation_hub.reload()
             request = self.confirmation_hub.get_request(request_id)
             
             if request is None:
