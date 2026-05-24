@@ -798,7 +798,17 @@ logging:
         assert "path" in req
         assert "created_at" in req
         assert "expires_at" in req
-        assert "status" in req
+        # BL-05Y AP-4b Revision F: `status` renamed to `current_status`.
+        assert "current_status" in req
+        # Pending phase — outcome is terminal-only (Option 2): the Hub returns
+        # outcome=None for pending records, the operation has no outcome yet.
+        # Wire shape per AP-2b-ii required-nullable discipline: all fields
+        # always present, null when not populated.
+        assert req["outcome"] is None
+        assert req["failure_class"] is None
+        assert req["reason"] is None
+        assert req["resolved_by"] is None
+        assert req["resolved_at"] is None
         # Detail form has hash + bytes fields (List form does not).
         assert isinstance(req["payload_hash"], str)
         assert req["payload_hash"]  # non-empty
@@ -809,7 +819,35 @@ logging:
         # MUST NOT have payload content
         assert "content" not in req
         assert "payload" not in req
-    
+
+    def test_ops_pending_detail_terminal_rejected_carries_outcome(self, app_with_pending):
+        """BL-05Y AP-4b Revision F: rejected request's detail-poll returns
+        outcome + reason + resolved_by/_at fields.
+        """
+        app, client, request_ids = app_with_pending
+        # Reject the first pending request.
+        reject_response = client.post(
+            f"/ops/pending/{request_ids[0]}/reject",
+            headers={"X-Access-Client-Id": "internal_0"},
+            json={"reason": "operator declined"},
+        )
+        assert reject_response.status_code == 200
+
+        # Poll detail.
+        response = client.get(
+            f"/ops/pending/{request_ids[0]}",
+            headers={"X-Access-Client-Id": "internal_0"}
+        )
+        assert response.status_code == 200
+        req = response.json()["request"]
+        assert req["current_status"] == "rejected"
+        assert req["outcome"] == "rejected"
+        assert req["reason"] == "operator declined"
+        assert req["resolved_by"] == "internal_0"
+        assert req["resolved_at"] is not None
+        # failure_class stays null for rejected (only set on failed).
+        assert req["failure_class"] is None
+
     def test_ops_pending_detail_not_found_returns_404(self, app_with_pending):
         """GET /ops/pending/{id} returns 404 for non-existent request."""
         app, client, request_ids = app_with_pending

@@ -537,3 +537,119 @@ def test_get_pending_requests_client_id_filter(confirmation_hub):
     chatgpt_pending = confirmation_hub.get_pending_requests(client_id="chatgpt_desktop")
     assert len(chatgpt_pending) == 1
     assert chatgpt_pending[0]["client_id"] == "chatgpt_desktop"
+
+
+# ============================================================================
+# BL-05Y AP-4b Revision F: get_request Read-Path-Wahrheit
+#
+# Verifies that terminal records reconstruct reason + failure_class from
+# result_json into the returned OperationResult.
+# ============================================================================
+
+def test_get_request_rejected_reconstructs_reason(confirmation_hub):
+    """get_request on a rejected record surfaces the operator reason."""
+    request_id = confirmation_hub.create_request(
+        client_id="external_1",
+        action="write",
+        path="reject_test.txt",
+        content="Some content",
+    )
+    confirmation_hub.reject_request(
+        request_id, reason="operator declined", rejected_by="admin"
+    )
+
+    result = confirmation_hub.get_request(request_id)
+
+    assert result.outcome == "rejected"
+    assert result.current_status == "rejected"
+    assert result.reason == "operator declined"
+    assert result.resolved_by == "admin"
+    assert result.resolved_at is not None
+    # failure_class stays None for rejected; it only applies to failed.
+    assert result.failure_class is None
+
+
+def test_get_request_failed_reconstructs_failure_class(confirmation_hub, temp_dir):
+    """get_request on a failed record surfaces failure_class + reason from result_json."""
+    request_id = confirmation_hub.create_request(
+        client_id="external_1",
+        action="write",
+        path="fail_test.txt",
+        content="Original Content",
+    )
+    # Force a failed terminal state via payload tampering.
+    payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
+    payload_file.write_text("Tampered Content", encoding='utf-8')
+    approve_result = confirmation_hub.approve_request(request_id)
+    assert approve_result.outcome == "failed"
+    assert approve_result.failure_class == "integrity"
+
+    # Now read it back via get_request — the Read-Path must reconstruct
+    # both failure_class and reason from result_json (BL-05Y AP-4b Revision F).
+    result = confirmation_hub.get_request(request_id)
+
+    assert result.outcome == "failed"
+    assert result.current_status == "failed"
+    assert result.failure_class == "integrity"
+    assert result.reason is not None
+    assert "hash mismatch" in result.reason.lower()
+
+
+def test_get_request_pending_has_no_outcome(confirmation_hub):
+    """get_request on a pending record returns outcome=None (terminal-only on Read-Path).
+
+    BL-05Y AP-4b Revision F: outcome is set only for terminal records.
+    Pending and approved records leave outcome=None because the operation
+    has not yet produced an outcome.
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="external_1",
+        action="write",
+        path="pending_test.txt",
+        content="Some content",
+    )
+
+    result = confirmation_hub.get_request(request_id)
+
+    assert result.outcome is None
+    assert result.current_status == "pending"
+    assert result.reason is None
+    assert result.failure_class is None
+    assert result.resolved_by is None
+    assert result.resolved_at is None
+
+
+def test_get_request_tolerates_malformed_result_json(confirmation_hub, monkeypatch):
+    """Read-Path helper returns (None, None) on malformed result_json instead of raising.
+
+    Future-drift safety net (BL-05Y AP-4b Revision F): a worker-bee that
+    writes via an older code path could leave non-JSON in result_json.
+    The Read-Path remains usable.
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="external_1",
+        action="write",
+        path="malformed_test.txt",
+        content="Some content",
+    )
+    confirmation_hub.reject_request(request_id, reason="will be corrupted", rejected_by="admin")
+
+    # Monkeypatch the store to return a malformed result_json on get().
+    original_get = confirmation_hub.store.get
+
+    def corrupt_get(req_id):
+        rec = original_get(req_id)
+        if rec is None:
+            return None
+        from dataclasses import replace
+        return replace(rec, result_json="{ not valid json }")
+
+    monkeypatch.setattr(confirmation_hub.store, "get", corrupt_get)
+
+    result = confirmation_hub.get_request(request_id)
+
+    assert result.outcome == "rejected"
+    assert result.current_status == "rejected"
+    # Tolerant read: malformed JSON yields None for both fields.
+    assert result.reason is None
+    assert result.failure_class is None

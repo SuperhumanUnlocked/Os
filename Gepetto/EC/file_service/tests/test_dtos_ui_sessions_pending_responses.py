@@ -77,7 +77,7 @@ def _detail_payload() -> dict:
     """IST-shape of ConfirmationHub.get_request()'s return dict."""
     return {
         "request_id": "req_8f3a2c91",
-        "status": "pending",
+        "current_status": "pending",
         "client_id": "external_1",
         "action": "write",
         "path": "workspace/notes/draft.md",
@@ -118,12 +118,77 @@ class TestPendingRequestDetailDTO:
             PendingRequestDetailDTO(**payload)
 
     def test_status_accepts_any_string(self):
-        """Domain status from ConfirmationHub is intentionally not narrowed."""
-        for status_val in ("pending", "executed", "rejected", "expired"):
+        """current_status is a PendingStatus Literal post-Revision F.
+
+        BL-05Y AP-4b Revision F: the legacy ``status: str`` was renamed to
+        ``current_status: PendingStatus`` for symmetry with
+        :class:`PendingOperationResultDTO`. The Literal narrows the wire
+        contract — only valid DB statuses are accepted.
+        """
+        for status_val in ("pending", "approved", "rejected", "expired", "executed", "failed"):
             payload = _detail_payload()
-            payload["status"] = status_val
+            payload["current_status"] = status_val
             dto = PendingRequestDetailDTO(**payload)
-            assert dto.status == status_val
+            assert dto.current_status == status_val
+
+    def test_status_rejects_unknown_value(self):
+        """PendingStatus Literal rejects strings outside the DB-status enum."""
+        payload = _detail_payload()
+        payload["current_status"] = "unknown_status"
+        with pytest.raises(ValidationError):
+            PendingRequestDetailDTO(**payload)
+
+    def test_outcome_fields_absent_in_pending_phase(self):
+        """Optional outcome fields default to None when not provided in payload.
+
+        Note: the *endpoint* populates ``outcome="pending"`` for pending
+        records (the Hub reports current state honestly). At the DTO level
+        all outcome fields remain Optional and default to None when omitted,
+        so the model accepts both shapes.
+        """
+        dto = PendingRequestDetailDTO(**_detail_payload())
+        assert dto.outcome is None
+        assert dto.failure_class is None
+        assert dto.reason is None
+        assert dto.resolved_by is None
+        assert dto.resolved_at is None
+
+    def test_outcome_fields_populated_terminal_rejected(self):
+        """Terminal rejected: outcome + resolved_by/_at + reason populate."""
+        payload = _detail_payload()
+        payload["current_status"] = "rejected"
+        payload["outcome"] = "rejected"
+        payload["reason"] = "operator declined"
+        payload["resolved_by"] = "admin_alice"
+        payload["resolved_at"] = "2026-05-10T14:25:00.000000+00:00"
+        dto = PendingRequestDetailDTO(**payload)
+        assert dto.outcome == "rejected"
+        assert dto.reason == "operator declined"
+        assert dto.resolved_by == "admin_alice"
+        assert dto.resolved_at is not None
+        # failure_class stays None for rejected (only set on failed).
+        assert dto.failure_class is None
+
+    def test_outcome_fields_populated_terminal_failed(self):
+        """Terminal failed: outcome + failure_class + reason populate."""
+        payload = _detail_payload()
+        payload["current_status"] = "failed"
+        payload["outcome"] = "failed"
+        payload["failure_class"] = "integrity"
+        payload["reason"] = "payload hash mismatch"
+        payload["resolved_by"] = "admin_bob"
+        payload["resolved_at"] = "2026-05-10T14:30:00.000000+00:00"
+        dto = PendingRequestDetailDTO(**payload)
+        assert dto.outcome == "failed"
+        assert dto.failure_class == "integrity"
+        assert dto.reason == "payload hash mismatch"
+
+    def test_failure_class_rejects_unknown(self):
+        """FailureClass Literal narrows to {domain, integrity}."""
+        payload = _detail_payload()
+        payload["failure_class"] = "system"
+        with pytest.raises(ValidationError):
+            PendingRequestDetailDTO(**payload)
 
     def test_extra_field_rejected(self):
         """Domain-zu-DTO drift fence."""

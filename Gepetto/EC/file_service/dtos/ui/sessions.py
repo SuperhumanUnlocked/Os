@@ -157,16 +157,27 @@ class PendingRequestDetailDTO(BaseModel):
     ``get_pending_requests()``; see :class:`PendingRequestDTO` for
     the List form). Detail form has hash + bytes fields for forensic
     traceability; no ``preview`` field by IST.
+
+    Outcome fields layer onto the pending-phase metadata. ``current_status``
+    is always populated (the DB has a status for every record). ``outcome``
+    is terminal-only: the Hub returns it set only for terminal states
+    (executed / rejected / expired / failed); for pending and approved
+    records it stays None — the operation has no outcome yet. Terminal-only
+    fields (``failure_class``, ``reason``, ``resolved_by``, ``resolved_at``)
+    follow the same rule. Wire shape per AP-2b-ii required-nullable
+    discipline: all fields always present on the wire, ``null`` when not
+    populated. HTTP polling clients (Worker Bee) check ``outcome`` against
+    None to determine whether the operation has terminated.
+
+    BL-05Y AP-4b Revision F: ``status`` renamed to ``current_status`` for
+    symmetry with :class:`PendingOperationResultDTO`. No vocabulary doubling.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     request_id: str
-    # Domain status from ConfirmationHub (e.g. "pending", "executed",
-    # "rejected"). Intentionally not narrowed to a Literal: the Detail
-    # endpoint returns the request regardless of state, so any
-    # ConfirmationHub status value is valid here.
-    status: str
+    # DB-side current status — always populated (every record has a status).
+    current_status: PendingStatus
     client_id: str
     action: str
     path: str
@@ -175,6 +186,17 @@ class PendingRequestDetailDTO(BaseModel):
     created_at: str
     expires_at: str
     payload_bytes: int
+    # Outcome — terminal-only. None for pending / approved (operation not
+    # yet terminated); populated for executed / rejected / expired / failed.
+    outcome: Optional[OperationOutcome] = None
+    # Terminal-only detail fields — populated only for the terminal status
+    # they apply to. None otherwise. Wire shape carries ``null`` for None
+    # values (AP-2b-ii required-nullable discipline; the endpoint does NOT
+    # use response_model_exclude_none).
+    failure_class: Optional[FailureClass] = None
+    reason: Optional[str] = None
+    resolved_by: Optional[str] = None
+    resolved_at: Optional[datetime] = None
 
 
 class PendingOperationResultDTO(BaseModel):

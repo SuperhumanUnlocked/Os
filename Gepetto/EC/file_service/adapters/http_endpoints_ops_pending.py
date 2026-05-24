@@ -119,7 +119,10 @@ async def get_pending_list(request: Request, limit: int = 50):
     )
 
 
-@router.get("/{request_id}", response_model=PendingDetailResponse)
+@router.get(
+    "/{request_id}",
+    response_model=PendingDetailResponse,
+)
 async def get_pending_detail(request: Request, request_id: str):
     """
     Get single pending request details (metadata only, NO payload).
@@ -151,10 +154,16 @@ async def get_pending_detail(request: Request, request_id: str):
         )
     
     # Build DTO from OperationResult: details carries the metadata fields,
-    # current_status carries the DB status. Normalize path on a copy.
+    # current_status carries the DB status, outcome fields populate for
+    # terminal records (BL-05Y AP-4b Revision F). Normalize path on a copy.
     item = {
         "request_id": pending.request_id,
-        "status": pending.current_status,
+        "current_status": pending.current_status,
+        "outcome": pending.outcome,
+        "failure_class": pending.failure_class,
+        "reason": pending.reason,
+        "resolved_by": pending.resolved_by,
+        "resolved_at": pending.resolved_at,
         **dict(pending.details),
     }
     try:

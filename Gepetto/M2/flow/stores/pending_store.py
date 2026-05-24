@@ -242,17 +242,25 @@ class PendingStore(Protocol):
         self,
         request_id: str,
         error: str,
+        *,
+        failure_class: str,
     ) -> ApprovalResult:
         """Transition approved -> failed.
 
-        The store wraps the error string into a dict shaped roughly as
-        {"error": <error>, "failed_at": <iso>} and serialises to
-        result_json internally.
+        The store wraps error + failure_class into a dict shaped
+        ``{"error": <error>, "failed_at": <iso>, "failure_class":
+        <failure_class>}`` and serialises to result_json internally.
 
         Args:
             request_id: Target record.
             error: Short error message. Long messages are truncated by
                 the store before serialisation.
+            failure_class: Keyword-only, mandatory. Hub-level failure
+                classification (``"domain"`` or ``"integrity"``) preserved
+                across persistence so terminal-record reads can reconstruct
+                ``OperationResult.failure_class``. No default — every Hub
+                call-site knows the class semantically (BL-05Y AP-4b
+                Revision F).
 
         Returns:
             SUCCESS, NOT_APPROVED, or NOT_FOUND.

@@ -37,9 +37,10 @@ Manages the lifecycle of pending write/append/edit/delete operations with:
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 import hashlib
+import json
 import uuid
 import warnings
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Tuple
 
 from Gepetto.M2.flow.stores.pending_store import (
     ApprovalResult,
@@ -47,7 +48,7 @@ from Gepetto.M2.flow.stores.pending_store import (
 )
 from Gepetto.M2.flow.stores.sqlite_pending_store import SQLitePendingStore
 from Gepetto.M2.flow.validation_outcome import ValidationOutcome
-from Gepetto.M2.flow.operation_result import OperationResult
+from Gepetto.M2.flow.operation_result import FailureClass, OperationResult
 
 
 class ConfirmationHub:
@@ -175,10 +176,15 @@ class ConfirmationHub:
         Get a single request by ID as OperationResult.
 
         Returns OperationResult with current_status reflecting the DB row.
-        Outcome mirrors current_status for terminal states; pending records
-        return outcome="pending", approved records (intermediate state)
-        return outcome="approved". Missing records return outcome="not_found"
-        with current_status=None.
+        Outcome is terminal-only: populated for terminal states (executed /
+        rejected / expired / failed); None for pending / approved records
+        (the operation has not produced an outcome yet). Missing records
+        return outcome="not_found" with current_status=None.
+
+        Terminal reason and failure_class are reconstructed from
+        record.result_json via the _record_terminal_fields helper (BL-05Y
+        AP-4b Revision F); the helper is tolerant of malformed/missing
+        JSON and yields (None, None) in those cases.
 
         Used by HTTP Ops endpoints to get requesting_client_id for the
         Actor≠Actor gate. Adapter-level diagnostics (payload_hash, paths,
@@ -188,7 +194,8 @@ class ConfirmationHub:
             request_id: Request ID to retrieve
 
         Returns:
-            OperationResult. operation="get" always; outcome reflects status.
+            OperationResult. operation="get" always; outcome is set only for
+            terminal states.
         """
         record = self.store.get(request_id)
         if record is None:
@@ -198,21 +205,27 @@ class ConfirmationHub:
                 request_id=request_id,
             )
 
-        # Outcome mirrors current_status. Approved is an intermediate state
-        # that may also be reported (rare but legal between approve and execute).
-        status_to_outcome = {
-            "pending": "pending",
-            "approved": "approved",
+        # Outcome is terminal-only on the Read-Path. Pending/approved records
+        # are not yet terminal — the operation has no outcome yet (BL-05Y AP-4b
+        # Revision F clarification). For terminal states, outcome mirrors
+        # current_status. Unknown statuses fall through to "failed" defensively.
+        terminal_status_to_outcome = {
             "rejected": "rejected",
             "expired": "expired",
             "executed": "executed",
             "failed": "failed",
         }
-        outcome = status_to_outcome.get(record.status, "failed")
+        if record.status in ("pending", "approved"):
+            outcome = None
+        else:
+            outcome = terminal_status_to_outcome.get(record.status, "failed")
+        reason, failure_class = self._record_terminal_fields(record)
         return self._record_to_operation_result(
             record,
             operation="get",
             outcome=outcome,
+            failure_class=failure_class,
+            reason=reason,
             details={
                 "client_id": record.client_id,
                 "action": record.action,
@@ -321,7 +334,11 @@ class ConfirmationHub:
         # 3. Validate payload hash (record now in 'approved' state)
         payload_check = self._verify_payload_hash(record)
         if not payload_check.ok:
-            self.store.mark_failed(request_id, error=payload_check.reason or "payload_modified")
+            self.store.mark_failed(
+                request_id,
+                error=payload_check.reason or "payload_modified",
+                failure_class=payload_check.failure_class,
+            )
             self._cleanup_payload(request_id)
             return OperationResult(
                 operation="approve",
@@ -336,7 +353,11 @@ class ConfirmationHub:
         # 4. Validate target pre-hash + path domain validation
         target_check = self._verify_target_pre_hash(record)
         if not target_check.ok:
-            self.store.mark_failed(request_id, error=target_check.reason or "target_or_path_invalid")
+            self.store.mark_failed(
+                request_id,
+                error=target_check.reason or "target_or_path_invalid",
+                failure_class=target_check.failure_class,
+            )
             self._cleanup_payload(request_id)
             return OperationResult(
                 operation="approve",
@@ -386,7 +407,11 @@ class ConfirmationHub:
         executor_reason = str(
             result.get("reason") or result.get("error") or "execution_failed"
         )
-        self.store.mark_failed(request_id, error=executor_reason)
+        self.store.mark_failed(
+            request_id,
+            error=executor_reason,
+            failure_class="domain",
+        )
         self._cleanup_payload(request_id)
         # Re-read record for resolved_by/_at on the failed-terminal result.
         fresh = self.store.get(request_id)
@@ -568,6 +593,45 @@ class ConfirmationHub:
             "expires_at": record.expires_at,
             "payload_bytes": record.payload_bytes,
         }
+
+    def _record_terminal_fields(
+        self,
+        record,
+    ) -> Tuple[Optional[str], Optional[FailureClass]]:
+        """Reconstruct terminal (reason, failure_class) from record.result_json.
+
+        BL-05Y AP-4b Revision F: the Read-Path must surface what the Write-Path
+        produced. Rejected records carry ``{"reason": <str>}``; failed records
+        carry ``{"error": <str>, "failed_at": <iso>, "failure_class": <str>}``.
+        For any other status (pending/approved/executed/expired) both fields
+        are None.
+
+        Read-Path is tolerant: missing/malformed ``result_json`` yields
+        ``(None, None)`` rather than raising. Pre-AP-4b legacy ``failed``
+        records lack ``failure_class`` in the persisted JSON; they read as
+        ``failure_class=None``. New records always carry it (Store contract).
+        """
+        if record.status not in ("rejected", "failed"):
+            return None, None
+
+        try:
+            payload = json.loads(record.result_json or "{}")
+        except (json.JSONDecodeError, TypeError):
+            return None, None
+        if not isinstance(payload, dict):
+            return None, None
+
+        if record.status == "rejected":
+            reason = payload.get("reason")
+            return (reason if isinstance(reason, str) else None), None
+
+        # status == "failed"
+        reason = payload.get("error")
+        failure_class = payload.get("failure_class")
+        return (
+            reason if isinstance(reason, str) else None,
+            failure_class if failure_class in ("domain", "integrity") else None,
+        )
 
     def _record_to_operation_result(
         self,

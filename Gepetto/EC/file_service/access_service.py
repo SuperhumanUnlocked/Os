@@ -423,10 +423,13 @@ class AccessService:
             
             # Reconcile to 'failed'. mark_failed() handles result_json
             # serialisation (including "failed_at") via the store's
-            # field-truncation pipeline.
+            # field-truncation pipeline. failure_class="domain" (BL-05Y
+            # AP-4b Revision F): interrupted execution is a domain-level
+            # incomplete-delivery condition, not a data-integrity failure.
             self.confirmation_hub.store.mark_failed(
                 record.request_id,
                 error="execution interrupted by service restart",
+                failure_class="domain",
             )
             # Clean up the payload file (defensive: payload may still
             # exist if the previous instance crashed before cleanup).
