@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.85.0
+**Version:** v1.85.1
 **Date:** 2026-05-24
 **Maintainer:** Mirko Kubin
 
@@ -377,7 +377,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **BL-05Y** (Outcome-Consolidation). Konzept: `workspace/BL-05Y_Outcome_Consolidation.md` v1.10. AP-0–AP-4a geschlossen (Contract + Hub migration + MCP write-poll consolidation + HTTP mutation Wahrheitsfluss). Next: AP-4b HTTP read-detail endpoint extension.
+**Active WP:** **BL-05Y** (Outcome-Consolidation). Konzept: `workspace/BL-05Y_Outcome_Consolidation.md` v1.11. AP-0–AP-4b geschlossen (Contract + Hub migration + MCP write-poll consolidation + HTTP mutation Wahrheitsfluss + HTTP read-detail Wahrheitsfluss mit Read-Path-Outcome-Completion Revision F). Next: AP-5 UI Governance Panel 409-Handling.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -391,7 +391,7 @@ Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strat
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1659 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05Y AP-4a In-flight 2026-05-24, `feature/bl-05y`). Vorher 1649 (AP-3 Closure 2026-05-24). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **1669 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05Y AP-4b Closure 2026-05-24, `feature/bl-05y`). Vorher 1659 (AP-4a Closure 2026-05-24). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
