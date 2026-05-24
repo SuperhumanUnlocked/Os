@@ -1,10 +1,12 @@
 # BL-05Y — Outcome-Consolidation: From Adapter-Local to Hub-Central
-## Concept Document v1.5 (Post AP-0 Caller-Surface Findings)
+## Concept Document v1.6 (Post AP-1 — ValidationOutcome Pivot)
 
 **Origin:** Lifted from BL-05X v0.7 (TQ-7) during BL-Split 2026-05-21.
 **Depends on:** BL-05X merged (Persistence Framework Adoption + Pending Storage SQLite Migration).
 **Triangle Pflicht:** Yes (architecture).
 **Estimated size:** M.
+
+**v1.6 changelog (2026-05-24, Triangle Pass 4):** AP-2a entry discussion surfaced that the v1.5 Hub Exception Taxonomy (HubError/DomainError/IntegrityError) would have driven control-flow-by-exception in `approve_request()`, since raise and except live in the same method scope today. Triangle (Claude + ChatGPT + Gemini) converged on Path β-refined: Validation logic extracted into Hub-internal helpers returning a typed `ValidationOutcome` (not exceptions). Domain outcomes are mapped centrally in the orchestrator from `ApprovalResult` (store) + `ValidationOutcome` (helpers) into `OperationResult`. Exceptions are reserved for true system errors (OSError, sqlite errors) which propagate untouched. §5.1 rewritten. §9 AP-Tabelle: AP-2a redefined as ValidationOutcome contract module; AP-2b absorbs Helper extraction in addition to outcome migration. AP count unchanged (12).
 
 **v1.5 changelog:** AP-0 caller-surface grep on `feature/bl-05y` surfaced two omissions absorbed here without Triangle re-review (Triangle Pass 3 line preserved). B1: in-service caller `access_service.py:717` added to §6, AP-2b scope extended. B2: §6 split by endpoint class — mutation endpoints get new `PendingOperationResultDTO`, read-detail endpoint extends `PendingRequestDetailDTO` with optional outcome fields (required for HTTP polling clients), read-list and fileops-create response shapes remain stable. AP-4 split into AP-4a (mutation) + AP-4b (read-detail extension). §5.3 explicitly names HTTP polling path as detail-DTO consumer. AP count 11 → 12.
 
@@ -213,30 +215,60 @@ This means:
 
 This section makes explicit the cross-component constraints that the implementation must respect. These are not new architectural decisions; they are honest articulations of constraints that emerge from TQ-1 through TQ-5.
 
-### 5.1 Hub Exception Taxonomy (internal contract)
+### 5.1 Hub Internal Validation Contract (ValidationOutcome)
 
-For the Hub to produce `OperationResult` with correct `failure_class`, it must catch and classify exceptions from its dependencies (FS, SQLite, payload verification) into a typed hierarchy. Generic `Exception` catches are not sufficient.
+For the Hub to produce `OperationResult` with correct `failure_class`, it must distinguish validation failures (domain/integrity) from genuine system errors (OSError, sqlite errors). v1.5 proposed an exception taxonomy for this; v1.6 (Triangle Pass 4) replaces that with a typed return-contract approach to avoid control-flow-by-exception in the Hub's own methods.
+
+**Validation helpers return `ValidationOutcome`, not exceptions.**
 
 ```python
-class HubError(Exception):
-    """Base for all Hub-internal classified errors."""
+ValidationStatus = Literal["ok", "payload_modified", "target_modified", "path_invalid"]
+ValidationFailureClass = Literal["domain", "integrity"]
 
-class IntegrityError(HubError):
-    """Payload hash mismatch, missing payload file, file-size mismatch.
-    Maps to OperationResult(outcome="failed", failure_class="integrity").
-    Recovery: re-upload payload."""
+@dataclass(frozen=True, slots=True)
+class ValidationOutcome:
+    status: ValidationStatus
+    failure_class: ValidationFailureClass | None = None  # None when status == "ok"
+    reason: str | None = None
+    details: Mapping[str, Any] = field(default_factory=dict)
 
-class DomainError(HubError):
-    """Domain-level failure: invalid transition attempted at execute time,
-    operator-side reason for failure. Maps to OperationResult(outcome="failed",
-    failure_class="domain"). Recovery: domain-specific."""
-
-# Note: SystemError (DB connection, disk full, unhandled OSError) is NOT
-# a subclass of HubError. It propagates as Exception through the Hub.
-# The HTTP adapter catches and returns 500. It never becomes OperationResult.
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
 ```
 
-**Mapping responsibility:** Hub methods catch `IntegrityError` / `DomainError` and produce the corresponding `OperationResult`. All other exceptions propagate. This taxonomy is defined and committed in AP-2a before the Hub method bodies are migrated in AP-2b.
+**Helper extraction** (delivered in AP-2b, contract delivered in AP-2a):
+
+| Helper | Returns ok when | Returns failure when |
+|---|---|---|
+| `_verify_payload_hash(record)` | payload-less action, or hash matches | hash mismatch → `status="payload_modified"`, `failure_class="integrity"` |
+| `_verify_target_pre_hash(record)` | no target_pre_hash, or target absent, or hash matches | hash mismatch → `status="target_modified"`, `failure_class="integrity"`; path validation domain failure → `status="path_invalid"`, `failure_class="domain"` |
+
+**Orchestrator pattern** (`approve_request()` after AP-2b):
+
+```python
+payload_check = self._verify_payload_hash(record)
+if not payload_check.ok:
+    self.store.reject(request_id, resolved_by="system", reason=payload_check.reason)
+    self._cleanup_payload(request_id)
+    return OperationResult(
+        operation="approve",
+        outcome="failed",
+        failure_class=payload_check.failure_class,
+        ...
+    )
+```
+
+**Why ValidationOutcome instead of exceptions:**
+
+- Raise and except would live in the same method scope (`approve_request()`). That is control-flow-by-exception, not domain-error propagation.
+- ValidationOutcome makes helper return-types honest: validation failures are *expected* return paths, not exceptional conditions.
+- Helper-level testability without exception fixtures — helpers can be unit-tested with pure assertions on `ValidationOutcome` fields.
+- `OperationResult.details` remains an opaque hint; `ValidationOutcome.details` is internal contract, never crosses the adapter boundary.
+
+**System errors stay exceptions.** OSError, PermissionError, sqlite3 errors, and any other infrastructure failure propagate untouched as Python exceptions. The HTTP adapter catches them and returns HTTP 500. They never become `OperationResult` or `ValidationOutcome`. This is the only exception path through the Hub.
+
+**No `HubError` taxonomy is defined.** AP-2a delivers the `ValidationOutcome` contract module instead. The Hub catches no Hub-domain exceptions because it raises none.
 
 ### 5.2 MCP Polling Output Discipline
 
@@ -371,8 +403,8 @@ If Triangle rejects:
 |---|---|---|
 | **AP-0** | Branch `feature/bl-05y` from `master` (after BL-05X merge). Verify BL-05X preconditions (§1.3) are met. **Repo-wide grep** for all callers of `hub.approve_request`, `hub.reject_request`, `hub.get_request`, and equivalents — finalise list of modules that depend on the current dict-returning API. Verify all callers are within M² / EC adapters (no S1 surprise dependencies). | Branch ready, preconditions verified, caller surface mapped |
 | **AP-1** | Define + commit `OperationResult` dataclass module with `PendingStatus`, `OperationName`, `OperationOutcome`, `FailureClass` Literals. Schema frozen before adapters change. | Contract live |
-| **AP-2a** | Define + commit Hub exception taxonomy (§5.1): `HubError`, `IntegrityError`, `DomainError`. Identify existing exception sources (hash check, payload read, etc.) and reclassify them to the new hierarchy. **Tests adapted in same AP** to assert the new exception types fire correctly on existing failure paths. | Exception taxonomy live, classification verified |
-| **AP-2b** | `ConfirmationHub` methods return typed `OperationResult` for domain outcomes. Internal mapping from `ApprovalResult` (PendingStore) + caught `HubError` subclasses to `OperationResult` with correct `operation` + `outcome` + `failure_class`. Existing dict-return path via `_map_failure()` removed. **Includes in-service caller migration** in `access_service.py:717` Reject-Sweep (B1 v1.5): switch from `result.get("status") == "success"` to `result.outcome == "rejected"`, add `logger.debug` for race-lost forensic visibility per §6.2. **Tests migrated in same AP** to assert `OperationResult` shape — avoids artificial red intermediate state. | Hub API typed, in-service caller migrated, tests green |
+| **AP-2a** | Define + commit `ValidationOutcome` contract module (§5.1): `ValidationStatus` + `ValidationFailureClass` Literals + `ValidationOutcome` frozen dataclass + `ok` property. No Hub changes, no helper extraction yet — pure contract artifact. Unit tests for the dataclass (instantiation, immutability, `ok` property, details-mapping discipline mirroring `OperationResult.__post_init__`). | ValidationOutcome contract live |
+| **AP-2b** | `ConfirmationHub` methods return typed `OperationResult` for domain outcomes. Validation logic extracted into Hub-internal helpers `_verify_payload_hash(record)` and `_verify_target_pre_hash(record)` returning `ValidationOutcome` (§5.1). `approve_request()` becomes thin orchestrator: helper calls + central mapping from `ApprovalResult` (store) + `ValidationOutcome` (helpers) into `OperationResult`. Existing dict-return path via `_map_failure()` removed. **Includes in-service caller migration** in `access_service.py:717` Reject-Sweep (B1 v1.5): switch from `result.get("status") == "success"` to `result.outcome == "rejected"`, add `logger.debug` for race-lost forensic visibility per §6.2. **Tests migrated in same AP** to assert `OperationResult` shape and helper-level `ValidationOutcome` shape — avoids artificial red intermediate state. | Hub API typed, validation isolated and testable, in-service caller migrated, tests green |
 | **AP-3** | MCP adapter: collapse outcome-status-branches in `_poll_for_session`. `_response_with_diagnostics` consumes `OperationResult.as_dict()` (top-level flatten) and enriches with MCP-specific diagnostics per §5.4. Polling output discipline per §5.2 — only terminal outcomes emitted to client. Polling loop preserved. MCP adapter tests verify backward-compatible response shape. | MCP adapter lighter (~100–200 LOC), tests green, no token bloat during polling |
 | **AP-4a** | HTTP **mutation endpoints**: `approve` + `reject` map `OperationResult` to **NEW `PendingOperationResultDTO`** (§6.3) + HTTP status per TQ-2 table. FileOps create endpoints internally consume `OperationResult` but preserve their existing wire-shape (§6.6, avoids UI file-upload regression). Verify HTTP adapter tests for mutation endpoints assert new outcomes and status codes. | Mutation HTTP outcomes structured |
 | **AP-4b** | HTTP **read endpoints**: `GET /ops/pending/{id}` extended `PendingRequestDetailDTO` carries optional outcome fields for HTTP polling clients (§6.4). `GET /ops/pending` (list) preserves `PendingRequestDTO` wire-shape — pending-only by definition (§6.5). DTO test extended to cover terminal-phase outcome fields. | Read HTTP detail-poll path delivers structured outcomes; list wire-shape stable |
