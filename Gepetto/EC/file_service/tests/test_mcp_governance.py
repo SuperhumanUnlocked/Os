@@ -28,6 +28,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from Gepetto.EC.file_service.access_service import AccessDecision
+from Gepetto.M2.flow.operation_result import OperationResult
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
 from Gepetto.MK.governance.tooling import GovernanceTooling
@@ -336,8 +337,11 @@ class TestMCPPolling:
         def mock_get_request(request_id):
             poll_count[0] += 1
             if poll_count[0] >= 2:
-                return None  # Cleaned up after execution
-            return {"status": "pending", "request_id": request_id}
+                return OperationResult(operation="get", outcome="not_found", request_id=request_id)
+            return OperationResult(
+                operation="get", outcome="pending", request_id=request_id,
+                current_status="pending",
+            )
 
         mcp_adapter.confirmation_hub.get_request = mock_get_request
 
@@ -356,12 +360,14 @@ class TestMCPPolling:
         def mock_get_request(request_id):
             poll_count[0] += 1
             if poll_count[0] >= 2:
-                return {
-                    "status": "rejected",
-                    "request_id": request_id,
-                    "reason": "manually_rejected"
-                }
-            return {"status": "pending", "request_id": request_id}
+                return OperationResult(
+                    operation="get", outcome="rejected", request_id=request_id,
+                    current_status="rejected", reason="manually_rejected",
+                )
+            return OperationResult(
+                operation="get", outcome="pending", request_id=request_id,
+                current_status="pending",
+            )
 
         mcp_adapter.confirmation_hub.get_request = mock_get_request
 
@@ -374,7 +380,10 @@ class TestMCPPolling:
     def test_write_poll_timeout(self, mock_sleep, mcp_adapter):
         """T6: Write not approved within timeout returns pending_confirmation"""
         mcp_adapter.confirmation_hub.get_request = Mock(
-            return_value={"status": "pending"}
+            return_value=OperationResult(
+                operation="get", outcome="pending", request_id="req-timeout",
+                current_status="pending",
+            )
         )
 
         result = mcp_adapter.handle_write("test_timeout.txt", "Content")
@@ -392,8 +401,14 @@ class TestMCPPolling:
         def mock_get_request(request_id):
             poll_count[0] += 1
             if poll_count[0] >= 2:
-                return {"status": "expired", "request_id": request_id}
-            return {"status": "pending", "request_id": request_id}
+                return OperationResult(
+                    operation="get", outcome="expired", request_id=request_id,
+                    current_status="expired",
+                )
+            return OperationResult(
+                operation="get", outcome="pending", request_id=request_id,
+                current_status="pending",
+            )
 
         mcp_adapter.confirmation_hub.get_request = mock_get_request
 
@@ -432,8 +447,11 @@ class TestMCPPolling:
         def mock_get_request(request_id):
             poll_count[0] += 1
             if poll_count[0] >= 2:
-                return None
-            return {"status": "pending", "request_id": request_id}
+                return OperationResult(operation="get", outcome="not_found", request_id=request_id)
+            return OperationResult(
+                operation="get", outcome="pending", request_id=request_id,
+                current_status="pending",
+            )
 
         mcp_adapter.confirmation_hub.get_request = mock_get_request
 
@@ -445,23 +463,31 @@ class TestMCPPolling:
 
     @patch('time.sleep')
     def test_write_poll_execution_failed(self, mock_sleep, mcp_adapter):
-        """T10: Write execution_failed during polling returns terminal state"""
+        """T10: Write execution_failed during polling returns terminal state.
+
+        BL-05Y AP-2b: terminal state is now reported as 'failed' (BL-05X TQ-3
+        ordering). The MCP adapter propagates current_status as-is, so the
+        outer assertion now expects 'failed', not legacy 'execution_failed'.
+        """
         poll_count = [0]
 
         def mock_get_request(request_id):
             poll_count[0] += 1
             if poll_count[0] >= 2:
-                return {
-                    "status": "execution_failed",
-                    "request_id": request_id
-                }
-            return {"status": "pending", "request_id": request_id}
+                return OperationResult(
+                    operation="get", outcome="failed", request_id=request_id,
+                    current_status="failed", failure_class="domain",
+                )
+            return OperationResult(
+                operation="get", outcome="pending", request_id=request_id,
+                current_status="pending",
+            )
 
         mcp_adapter.confirmation_hub.get_request = mock_get_request
 
         result = mcp_adapter.handle_write("test_fail.txt", "Content")
 
-        assert result['status'] == 'execution_failed'
+        assert result['status'] == 'failed'
 
 
 class TestSessionRequestDenyGrace:
@@ -627,7 +653,10 @@ class TestMCPResponseDiagnostics:
         # Patch confirmation_hub.get_request so the real polling loop
         # observes 'executed' on its first iteration.
         mcp_adapter.confirmation_hub.get_request = Mock(
-            return_value={"status": "executed"}
+            return_value=OperationResult(
+                operation="get", outcome="executed", request_id="req-workflow",
+                current_status="executed",
+            )
         )
         
         result = mcp_adapter.handle_write("workflow_test.md", "hello")

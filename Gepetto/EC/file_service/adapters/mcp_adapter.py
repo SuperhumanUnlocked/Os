@@ -294,7 +294,7 @@ class MCPAdapter:
             
             request = self.confirmation_hub.get_request(request_id)
             
-            if request is None:
+            if request.outcome == "not_found":
                 # NOTE: Current implementation assumption —
                 # ConfirmationHub cleans up requests only after
                 # successful execution. If cleanup behavior changes,
@@ -312,7 +312,7 @@ class MCPAdapter:
                     override_outcome="approved",
                 )
             
-            if request["status"] == "executed":
+            if request.current_status == "executed":
                 print(f"MCP Adapter: write poll -> executed after {elapsed}s",
                       file=sys.stderr, flush=True)
                 return self._response_with_diagnostics(
@@ -326,8 +326,8 @@ class MCPAdapter:
                     override_outcome="approved",
                 )
             
-            if request["status"] == "rejected":
-                reason = request.get("reason", "Request rejected")
+            if request.current_status == "rejected":
+                reason = request.reason or "Request rejected"
                 print(f"MCP Adapter: write poll -> rejected ({reason}) "
                       f"after {elapsed}s", file=sys.stderr, flush=True)
                 return self._response_with_diagnostics(
@@ -341,14 +341,14 @@ class MCPAdapter:
                     override_outcome="rejected",
                 )
             
-            if request["status"] not in ("pending",):
-                # Any other terminal state (expired, execution_failed)
-                print(f"MCP Adapter: write poll -> {request['status']} "
+            if request.current_status not in ("pending",):
+                # Any other terminal state (expired, failed)
+                print(f"MCP Adapter: write poll -> {request.current_status} "
                       f"after {elapsed}s", file=sys.stderr, flush=True)
                 return self._response_with_diagnostics(
                     decision,
                     {
-                        "status": request["status"],
+                        "status": request.current_status,
                         "request_id": request_id,
                     },
                     override_mode="workflow",

@@ -161,8 +161,9 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
 
     result = confirmation_hub.approve_request(request_id, approved_by="admin")
 
-    assert result["status"] == "success"
-    assert result["result"]["bytes_written"] == 12
+    assert result.outcome == "executed"
+    assert result.current_status == "executed"
+    assert result.details["written_bytes"] == 12
     assert mock_write_executor.execute.called
 
     # Store state transitioned to executed
@@ -199,14 +200,18 @@ def test_approve_request_payload_hash_mismatch_rejects(confirmation_hub, temp_di
 
     result = confirmation_hub.approve_request(request_id)
 
-    assert result["status"] == "error"
-    assert "hash mismatch" in result["reason"].lower()
+    assert result.outcome == "failed"
+    assert result.failure_class == "integrity"
+    assert result.current_status == "failed"
+    assert "hash mismatch" in (result.reason or "").lower()
 
-    # Store reflects rejection, reason persisted as JSON
+    # BL-05X TQ-3 ordering (AP-2b correction): hash-mismatch after store.approve
+    # transitions via mark_failed → status='failed', result_json carries 'error',
+    # NOT 'reason' (mark_failed schema).
     record = confirmation_hub.store.get(request_id)
-    assert record.status == "rejected"
+    assert record.status == "failed"
     rj = json.loads(record.result_json)
-    assert rj["reason"] == "payload_modified"
+    assert "hash mismatch" in rj["error"].lower()
 
     # Payload cleaned
     assert not payload_file.exists()
@@ -242,14 +247,17 @@ def test_approve_request_target_hash_mismatch_rejects_and_cleans(confirmation_hu
 
     result = confirmation_hub.approve_request(request_id)
 
-    assert result["status"] == "error"
-    assert "target file changed" in result["reason"].lower()
+    assert result.outcome == "failed"
+    assert result.failure_class == "integrity"
+    assert result.current_status == "failed"
+    assert "target file changed" in (result.reason or "").lower()
 
-    # Store reflects rejection, reason persisted as JSON
+    # BL-05X TQ-3 ordering (AP-2b correction): target-mismatch after store.approve
+    # transitions via mark_failed → status='failed', result_json carries 'error'.
     record = confirmation_hub.store.get(request_id)
-    assert record.status == "rejected"
+    assert record.status == "failed"
     rj = json.loads(record.result_json)
-    assert rj["reason"] == "target_modified"
+    assert "target file changed" in rj["error"].lower()
 
     # BL-05X drift: payload is NOW cleaned (legacy kept it)
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
@@ -272,7 +280,8 @@ def test_reject_request_updates_state_and_cleans(confirmation_hub, temp_dir):
 
     result = confirmation_hub.reject_request(request_id, reason="manual rejection")
 
-    assert result["status"] == "success"
+    assert result.outcome == "rejected"
+    assert result.current_status == "rejected"
 
     record = confirmation_hub.store.get(request_id)
     assert record.status == "rejected"
@@ -388,8 +397,9 @@ def test_approve_request_content_none_skips_payload_hash(confirmation_hub, temp_
     )
 
     result = confirmation_hub.approve_request(request_id)
-    assert result["status"] == "success"
-    assert result["result"]["bytes_deleted"] == 9
+    assert result.outcome == "executed"
+    assert result.current_status == "executed"
+    assert result.details["written_bytes"] == 9
 
     record = confirmation_hub.store.get(request_id)
     assert record.status == "executed"

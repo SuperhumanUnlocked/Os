@@ -56,6 +56,7 @@ import yaml
 import os
 import sys
 import sqlite3
+import logging
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Optional, Tuple, Literal, Any
@@ -74,6 +75,8 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 # Same-domain imports: EC/file_service components (S1)
 from .file_ops import FileOperations, ClientLimits
 from .write_executor import WriteExecutor
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -718,8 +721,21 @@ class AccessService:
                 req["request_id"],
                 reason=WORKSPACE_ROOT_CHANGE_REJECT_REASON,
             )
-            if result.get("status") == "success":
+            if result.outcome == "rejected":
                 pending_writes_rejected += 1
+            elif result.outcome == "not_pending":
+                # Race lost: another path resolved this request first.
+                # In IST per-client + sequential client setup the race is
+                # effectively unreachable; log at debug for forensic
+                # visibility if future Multi-Device / Multi-Operator setups
+                # change this (BL-05Y §6.2).
+                logger.debug(
+                    "workspace_root_change reject_request race lost: "
+                    "request_id=%s, current_status=%s, resolved_by=%s",
+                    req["request_id"],
+                    result.current_status,
+                    result.resolved_by,
+                )
 
         # 3. Drop pending read-session-approval requests for this client.
         # SQLiteSessionRequestStore has no per-record reject API; the

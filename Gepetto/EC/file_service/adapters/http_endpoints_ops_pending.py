@@ -141,15 +141,20 @@ async def get_pending_detail(request: Request, request_id: str):
     # Get request from hub (metadata only)
     pending = hub.get_request(request_id)
     
-    if not pending:
+    if pending.outcome == "not_found":
         # Not found → 404
         return JSONResponse(
             {"status": "error", "error": "NotFound", "message": "Request not found"},
             status_code=404
         )
     
-    # Normalize path on a copy (no in-place mutation of hub-owned dict).
-    item = dict(pending)
+    # Build DTO from OperationResult: details carries the metadata fields,
+    # current_status carries the DB status. Normalize path on a copy.
+    item = {
+        "request_id": pending.request_id,
+        "status": pending.current_status,
+        **dict(pending.details),
+    }
     try:
         item['path'] = normalize_path(item['path'])
     except ValueError:
@@ -194,7 +199,7 @@ async def approve_request(request: Request, request_id: str):
     # Layer 3: Get request from hub
     pending = hub.get_request(request_id)
     
-    if not pending:
+    if pending.outcome == "not_found":
         # Not found (or already resolved) → 404
         return JSONResponse(
             {"status": "error", "error": "NotFound", "message": "Request not found"},
@@ -202,7 +207,7 @@ async def approve_request(request: Request, request_id: str):
         )
     
     # Layer 4: Actor≠Actor invariant (Ops-authz handled in extract_and_validate_ops_client)
-    requesting_client_id = pending.get('client_id')
+    requesting_client_id = pending.details.get('client_id')
     error_resp = check_actor_non_identity(
         approving_client_id=client_id,
         requesting_client_id=requesting_client_id,
@@ -264,7 +269,7 @@ async def reject_request(request: Request, request_id: str):
     # Layer 3: Get request from hub
     pending = hub.get_request(request_id)
     
-    if not pending:
+    if pending.outcome == "not_found":
         # Not found (or already resolved) → 404
         return JSONResponse(
             {"status": "error", "error": "NotFound", "message": "Request not found"},
@@ -272,7 +277,7 @@ async def reject_request(request: Request, request_id: str):
         )
     
     # Layer 4: Actor≠Actor invariant (Ops-authz handled in extract_and_validate_ops_client)
-    requesting_client_id = pending.get('client_id')
+    requesting_client_id = pending.details.get('client_id')
     error_resp = check_actor_non_identity(
         approving_client_id=client_id,
         requesting_client_id=requesting_client_id,
