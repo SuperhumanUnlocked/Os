@@ -1,11 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.58.0  
+**Version:** v0.59.0  
 **Date:** 2026-05-24  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
-**Changelog v0.58.0:** Added BL-069 (Gepetto MCP Tooling Adapter Audit & Optimization) to Cluster F. Trigger: AI-disciplined comparison of gepetto-access vs fs-local during BL-05Y AP-2b implementation surfaced concrete adapter gaps and reflex-triggering ergonomic issues.
+**Changelog v0.59.0:** Added BL-05Z (Response Vocabulary Consolidation) to Cluster I. Trigger: BL-05Y AP-3 entry analysis exposed three distinct response vocabularies (AccessDecision.status, OperationResult.outcome, file_ops status) under conflated wire-keys in MCP/HTTP responses. BL-05Y AP-3 exposes the asymmetry at wire boundary (separate `outcome` key); BL-05Z consolidates the vocabularies into a unified Hub-side response contract. Phase A sequence: A1=BL-05Y → A2=BL-05Z.
 
 ---
 
@@ -154,6 +154,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-05V | `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen) | MK | — | REF | LOCAL | M | IDEA | 2026-05-02 |
 | BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings) | M2 | — | REF | LOCAL | M | IDEA | 2026-05-23 |
+| BL-05Z | Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops) | EC + M2 | S1 | ARCH | CROSS | M | IDEA | 2026-05-24 |
 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
@@ -442,6 +443,52 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - `_init_db()`-Neutralisierung in den beiden Stores (BL-05X-AP-2).
   - f-string SQL → Parameter in `cleanup_expired` / `cleanup_old_executed` (BL-05X-AP-1 Beifang).
   - `access_service.py` Header-Summary "audit logging" raus (BL-05X-AP-1 Beifang).
+
+---
+
+### BL-05Z — Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops)
+
+**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-24
+
+- **Trigger:** BL-05Y AP-3 entry analysis 2026-05-24. Beim Plan, den MCP-Write-Poll-Pfad auf `OperationResult.as_dict()` umzustellen, surfaced eine Architektur-Asymmetrie größer als BL-05Y-Scope: MCP-Tool-Responses tragen heute **drei distinkte Response-Vokabulare** unter überladenen Wire-Keys. Aus Client-Sicht ist jede Tool-Antwort dieselbe logische Frage ("was ist mit meinem Request passiert?"); die drei internen Sprachen reflektieren Implementations-Nähte, nicht Client-Semantik. BL-05Y AP-3 macht die Asymmetrie am Wire sichtbar (separater `outcome`-Key für Hub-Domain); BL-05Z konsolidiert.
+- **The three vocabularies today:**
+
+| Source | Axis | Examples |
+|---|---|---|
+| `AccessDecision.status` (sync gatekeeper) | Permission | `allow`, `denied`, `session_required`, `pending_confirmation` |
+| `OperationResult.outcome` (async Hub) | Domain | `executed`, `rejected`, `expired`, `failed`, `pending`, `approved` |
+| `file_ops`/`write_executor` (post-exec) | Filesystem | `success`, `error` |
+
+- **Goal:** Ein einheitliches Response-Vokabular Hub-seitig. Alle Adapter (MCP, HTTP, künftig gRPC/WebSocket) konsumieren *dieselbe* Shape und übersetzen nur protokoll-spezifisch. Eliminiert Outcome-Knowledge-Duplikation über Adapter hinweg (selbes Ziel wie BL-05Y, aber für die Pre-Approval / Read-Path-Achse, die BL-05Y bewusst ausgespart hat).
+- **Architectural shape (preliminary, Concept-Triangle decides):**
+  - **Option A:** `OperationOutcome` Literal erweitern um Permission-Axis-Werte (`allow`, `denied`, `session_required`). Ein Vokabular. Klar, aber das Hub-Domain-Konzept verwässert (`allow` ist keine Hub-Operation).
+  - **Option B:** Neuer Union-Type `SystemResponse = OperationResult | AccessOutcome`, beide tragen die 6 Diagnose-Felder, beide haben `as_dict()`. Adapter konsumieren via Duck-Typing (vorbereitet durch BL-05Y AP-3 `diagnostics_dict`-Generalisierung). Zwei Klassen, aber gleiche Wire-Shape.
+  - **Option C:** Neue Wrapper-Klasse `ToolResponse` hält entweder eine `AccessDecision` oder ein `OperationResult` und exponiert eine einheitliche `as_dict()`-API. Translation-Layer als eigene Klasse.
+  - Triangle-Pflicht: ja, da fundamentale Vokabular-Entscheidung mit Wirkung auf jeden Tool-Call-Response-Boundary.
+- **Affected Files (preliminary):**
+  - `Gepetto/M2/flow/operation_result.py` (Vokabular-Erweiterung oder neue Wrapper-Klasse)
+  - `Gepetto/EC/file_service/access_service.py` (~15 `AccessDecision`-Konstruktor-Sites, Return-Type von `check_access` umstellen)
+  - `Gepetto/EC/file_service/adapters/http_common.py` (`decision_to_http` → unified `result_to_http`)
+  - `Gepetto/EC/file_service/adapters/mcp_adapter.py` (Read-Path-`handle_*`-Methoden konsumieren neuen Type; Write-Path schon durch BL-05Y AP-3 auf neue Shape)
+  - `Gepetto/EC/file_service/adapters/http_endpoints_*.py` (8+ Files, mechanische Konsumenten)
+  - Tests: `test_mcp_governance.py`, `test_mcp_edit.py`, `test_mcp_delete.py`, `test_http_adapter.py`, `test_workspace_root_per_client.py` (~50 Asserts)
+- **What BL-05Y AP-3 already prepared:**
+  - Separate Wire-Keys (`status` für AccessDecision/file_ops, `outcome` für OperationResult) — Asymmetrie am Wire sichtbar gemacht
+  - `diagnostics_dict()` Duck-typed — Diagnose-Extraktion entkoppelt von Response-Vokabular
+  - `OperationResult.as_dict()` als Adapter-Konsum-Pattern etabliert
+  - `_response_with_diagnostics` Override-Mechanik entfernt
+- **Open questions for Concept phase:**
+  - Welche Option (A/B/C oder andere) für die Vereinigung? Triangle.
+  - Wo lebt die Translation? Hub-seitig oder Adapter-seitig? (Hub-seitig konsolidiert mehr, Adapter-seitig erhalt die heutige Trennung der Verantwortlichkeiten.)
+  - Bleibt das Wire-Format flach (alle Felder top-level) oder nested (`{vocabulary: "...", response: {...}}`)?
+  - Wie wird die Migration durchgeführt — Big-Bang oder per-Adapter (HTTP zuerst, MCP danach)?
+- **Estimated Aufwand:** M (geschnitten in 6-8 APs, mit AP-0 Concept + Triangle-Pass am Anfang).
+- **Why IDEA:** Concept- und Triangle-Pass stehen aus. Drei defensible Vereinigungs-Optionen, Migrations-Strategie offen.
+- **Dependencies:** **BL-05Y merged.** BL-05Z baut direkt auf BL-05Y-Closure auf und nutzt die in BL-05Y vorbereiteten Mechanismen (separate Wire-Keys, Duck-typed diagnostics_dict, OperationResult-Adapter-Konsum-Pattern). Sequence: BL-05Y → BL-05Z (Phase A: A1 → A2).
+- **Not in scope:**
+  - Reaktion auf neue Vokabular-Klassen außerhalb der Tool-Response-Achse (Audit-Events, Telemetry — die haben eigene Vokabulare und sind separate Architektur-Themen).
+  - HTTP-Status-Code-Mapping-Änderungen über das hinaus, was Vokabular-Konsolidierung nötig macht (BL-05Y hat TQ-2 dort schon entschieden).
+  - Wire-Protokoll-Wechsel (kein Umstieg auf JSON-RPC, gRPC, etc. — nur Vokabular-Konsolidierung im bestehenden MCP/HTTP-Wire-Format).
 
 ---
 

@@ -1,16 +1,10 @@
 # BL-05Y — Outcome-Consolidation: From Adapter-Local to Hub-Central
-## Concept Document v1.7 (Post AP-2b Caller-Reality)
 
+**Concept version:** 1.8
 **Origin:** Lifted from BL-05X v0.7 (TQ-7) during BL-Split 2026-05-21.
 **Depends on:** BL-05X merged (Persistence Framework Adoption + Pending Storage SQLite Migration).
 **Triangle Pflicht:** Yes (architecture).
 **Estimated size:** M.
-
-**v1.7 changelog (2026-05-24):** AP-2b implementation surfaced 23 broken tests at four caller sites consuming the Hub's legacy dict returns: `mcp_adapter.py:315`, `http_endpoints_ops_pending.py:152/205/275`, `access_service.py:721`. Original AP plan placed all caller migrations in AP-3 / AP-4a / AP-4b. Pragmatic correction: AP-2b additionally performs **minimal caller-call-site fixes** (replace dict-subscript with OperationResult-attribute access) so the branch stays green per commit. The full AP-3 / AP-4 scopes (MCP outcome-branch collapse + polling discipline, HTTP DTO construction + status mapping per TQ-2 table) remain intact — only the trivial call-site adaptation moves up. AP-3 / AP-4 still own their architectural deliverables.
-
-**v1.6 changelog (2026-05-24, Triangle Pass 4):** AP-2a entry discussion surfaced that the v1.5 Hub Exception Taxonomy (HubError/DomainError/IntegrityError) would have driven control-flow-by-exception in `approve_request()`, since raise and except live in the same method scope today. Triangle (Claude + ChatGPT + Gemini) converged on Path β-refined: Validation logic extracted into Hub-internal helpers returning a typed `ValidationOutcome` (not exceptions). Domain outcomes are mapped centrally in the orchestrator from `ApprovalResult` (store) + `ValidationOutcome` (helpers) into `OperationResult`. Exceptions are reserved for true system errors (OSError, sqlite errors) which propagate untouched. §5.1 rewritten. §9 AP-Tabelle: AP-2a redefined as ValidationOutcome contract module; AP-2b absorbs Helper extraction in addition to outcome migration. AP count unchanged (12).
-
-**v1.5 changelog:** AP-0 caller-surface grep on `feature/bl-05y` surfaced two omissions absorbed here without Triangle re-review (Triangle Pass 3 line preserved). B1: in-service caller `access_service.py:717` added to §6, AP-2b scope extended. B2: §6 split by endpoint class — mutation endpoints get new `PendingOperationResultDTO`, read-detail endpoint extends `PendingRequestDetailDTO` with optional outcome fields (required for HTTP polling clients), read-list and fileops-create response shapes remain stable. AP-4 split into AP-4a (mutation) + AP-4b (read-detail extension). §5.3 explicitly names HTTP polling path as detail-DTO consumer. AP count 11 → 12.
 
 ---
 
@@ -302,6 +296,8 @@ The MCP adapter polls `ConfirmationHub.get_request(request_id)` in a loop with `
 
 **Rationale:** A synchronous MCP tool call should produce one response to the LLM client, not a stream of intermediate `pending` snapshots. The full `OperationResult` shape is the *terminal* response, not the *during-polling* response. This preserves today's MCP behaviour (single resolution response) while letting the Hub produce structured outcomes.
 
+**Wire-key separation.** Terminal-write polling response uses wire-key `"outcome"` (from `OperationResult.outcome`), not `"status"`. `"status"` remains the Read-path key (from `AccessDecision.status`) and the FileOps-success key (from `file_ops`). Two response vocabularies under two wire-keys; consolidation deferred to BL-05Z (§11).
+
 ### 5.3 HTTP Client Adoption Path
 
 The 500→409 transition (TQ-5) requires client-side adoption to deliver its promised value. The BL covers:
@@ -329,6 +325,8 @@ return response
 ```
 
 This keeps `OperationResult` focused on outcome semantics. Adapter-specific enrichment stays adapter-resident. MCP's `_response_with_diagnostics` continues this role, now consuming `OperationResult.as_dict()` as base.
+
+`diagnostics_dict()` in `http_common.py` is duck-typed (any object exposing the 6 diagnostic fields as attributes). Decouples diagnostic-extraction from response vocabulary; prepares BL-05Z where `OperationResult` may carry the diagnostic fields directly.
 
 ---
 
@@ -405,6 +403,7 @@ Differentiated by endpoint class. Each row makes the wire-shape decision explici
 | HTTP 500→409 transition surprises a client | Low | Behavioural improvement; clients that fail on 500 now get useful 409 |
 | Test regression in MCP adapter tests | Medium | MCP test fixtures assert outcome dict shape; new fields added, old preserved |
 | Hub Dict→Typed-Result API change in `ConfirmationHub` | Medium | All internal callers identified in AP-0 (grep `hub.approve_request`, `hub.reject_request` etc.) |
+| Wire-key `outcome` introduced alongside `status` in MCP write-poll responses | Low | External MCP clients parsing only `status` continue to work for Read-path. Terminal-write responses require parsing `outcome`. Verify at AP-8 smoke. |
 
 ---
 
@@ -424,8 +423,8 @@ If Triangle rejects:
 | **AP-0** | Branch `feature/bl-05y` from `master` (after BL-05X merge). Verify BL-05X preconditions (§1.3) are met. **Repo-wide grep** for all callers of `hub.approve_request`, `hub.reject_request`, `hub.get_request`, and equivalents — finalise list of modules that depend on the current dict-returning API. Verify all callers are within M² / EC adapters (no S1 surprise dependencies). | Branch ready, preconditions verified, caller surface mapped |
 | **AP-1** | Define + commit `OperationResult` dataclass module with `PendingStatus`, `OperationName`, `OperationOutcome`, `FailureClass` Literals. Schema frozen before adapters change. | Contract live |
 | **AP-2a** | Define + commit `ValidationOutcome` contract module (§5.1): `ValidationStatus` + `ValidationFailureClass` Literals + `ValidationOutcome` frozen dataclass + `ok` property. No Hub changes, no helper extraction yet — pure contract artifact. Unit tests for the dataclass (instantiation, immutability, `ok` property, details-mapping discipline mirroring `OperationResult.__post_init__`). | ValidationOutcome contract live |
-| **AP-2b** | `ConfirmationHub` methods return typed `OperationResult` for domain outcomes (`approve_request`, `reject_request`, `get_request`). `create_request` keeps str return until AP-4a (per §6.6). Validation logic extracted into Hub-internal helpers `_verify_payload_hash(record)` and `_verify_target_pre_hash(record)` returning `ValidationOutcome` (§5.1). `approve_request()` becomes thin orchestrator: helper calls + central mapping. BL-05X TQ-3 ordering enforced (`approve` → validate → `mark_failed`). Existing dict-return path via `_map_failure()` removed. **In-service caller migration** in `access_service.py:721` Reject-Sweep (B1 v1.5): `result.outcome == "rejected"`, `logger.debug` for race-lost. **Minimal caller call-site fixes (v1.7):** `mcp_adapter.py:315`, `http_endpoints_ops_pending.py:152/205/275` updated from dict-subscript to OperationResult-attribute access — enough for full suite green per commit. Full AP-3 / AP-4 architectural deliverables (outcome-branch collapse, DTO construction, status mapping) NOT in AP-2b. **Tests migrated in same AP** to assert `OperationResult` shape and helper-level `ValidationOutcome` shape — avoids artificial red intermediate state. | Hub API typed, validation isolated and testable, in-service caller migrated, full suite green |
-| **AP-3** | MCP adapter: collapse outcome-status-branches in `_poll_for_session`. `_response_with_diagnostics` consumes `OperationResult.as_dict()` (top-level flatten) and enriches with MCP-specific diagnostics per §5.4. Polling output discipline per §5.2 — only terminal outcomes emitted to client. Polling loop preserved. MCP adapter tests verify backward-compatible response shape. | MCP adapter lighter (~100–200 LOC), tests green, no token bloat during polling |
+| **AP-2b** | `ConfirmationHub` methods return typed `OperationResult` for domain outcomes (`approve_request`, `reject_request`, `get_request`). `create_request` keeps str return until AP-4a (per §6.6). Validation logic extracted into Hub-internal helpers `_verify_payload_hash(record)` and `_verify_target_pre_hash(record)` returning `ValidationOutcome` (§5.1). `approve_request()` becomes thin orchestrator: helper calls + central mapping. BL-05X TQ-3 ordering enforced (`approve` → validate → `mark_failed`). Existing dict-return path via `_map_failure()` removed. **In-service caller migration** in `access_service.py:721` Reject-Sweep (B1 v1.5): `result.outcome == "rejected"`, `logger.debug` for race-lost. **Minimal caller call-site fixes:** `mcp_adapter.py:315`, `http_endpoints_ops_pending.py:152/205/275` updated from dict-subscript to OperationResult-attribute access — enough for full suite green per commit. Full AP-3 / AP-4 architectural deliverables (outcome-branch collapse, DTO construction, status mapping) NOT in AP-2b. **Tests migrated in same AP** to assert `OperationResult` shape and helper-level `ValidationOutcome` shape — avoids artificial red intermediate state. | Hub API typed, validation isolated and testable, in-service caller migrated, full suite green |
+| **AP-3** | MCP adapter Write-poll path. **Targets:** `_poll_for_write_approval` (mcp_adapter.py ~Z.257–356), `_response_with_diagnostics` (~Z.366–410), `diagnostics_dict` (http_common.py ~Z.179). **Steps (in order):** (1) Collapse 4 outcome branches in `_poll_for_write_approval` to one terminal check: `if result.is_terminal(): return {**result.as_dict(), **diagnostics_dict(decision)}`. (2) Replace wire-key `"status"` with `"outcome"` in terminal-write response only (Read-path unchanged). (3) Remove `not_found→executed` legacy inference; propagate `not_found` honestly. (4) Remove `override_mode`/`override_outcome` parameters from `_response_with_diagnostics` (no caller needs them after step 1). (5) Generalize `diagnostics_dict` to `def diagnostics_dict(source: Any)` using `getattr(source, field, None)` per §5.4. **Test migration:** T4/T9 (test_mcp_governance.py Z.333, Z.438) switch mock from `outcome="not_found"` to `current_status="executed"`; assertions switch from `result['status']` to `result['outcome']` for terminal-write paths (T4/T5/T7/T10). TestMCPResponseDiagnostics::test_mcp_response_includes_mode_outcome_workflow_executed switches to `result['outcome']` for the outcome axis (approval_mode/approval_outcome unchanged — those come from diagnostics_dict). **Done when:** full pytest green, `_poll_for_write_approval` ≤30 LOC, no `override_*` parameters anywhere. | MCP adapter lighter (~100 LOC), vocab asymmetry exposed at wire boundary, BL-05Z prepared |
 | **AP-4a** | HTTP **mutation endpoints**: `approve` + `reject` map `OperationResult` to **NEW `PendingOperationResultDTO`** (§6.3) + HTTP status per TQ-2 table. FileOps create endpoints internally consume `OperationResult` but preserve their existing wire-shape (§6.6, avoids UI file-upload regression). Verify HTTP adapter tests for mutation endpoints assert new outcomes and status codes. | Mutation HTTP outcomes structured |
 | **AP-4b** | HTTP **read endpoints**: `GET /ops/pending/{id}` extended `PendingRequestDetailDTO` carries optional outcome fields for HTTP polling clients (§6.4). `GET /ops/pending` (list) preserves `PendingRequestDTO` wire-shape — pending-only by definition (§6.5). DTO test extended to cover terminal-phase outcome fields. | Read HTTP detail-poll path delivers structured outcomes; list wire-shape stable |
 | **AP-5** | UI Governance Panel: explicit 409 handling in `handleApprove`/`handleReject` catch-blocks. Differentiate race-lost ("Already resolved by X at Y") from generic failures. Optional: display new structured outcome fields in pending list. | UI 409-aware |
@@ -435,3 +434,52 @@ If Triangle rejects:
 | **AP-9** | Branch merge + tag | Merged |
 
 **AP count:** 12 (AP-0 through AP-9, with AP-2 split into 2a/2b and AP-4 split into 4a/4b).
+
+---
+
+## 11. Open Architectural Findings
+
+### 11.1 Response Vocabulary Asymmetry (→ BL-05Z)
+
+MCP tool responses today carry three distinct vocabularies:
+
+| Source | Vocabulary | Examples |
+|---|---|---|
+| `AccessDecision.status` (sync gatekeeper) | Permission-axis | `allow`, `denied`, `session_required`, `pending_confirmation` |
+| `OperationResult.outcome` (async Hub) | Domain-axis | `executed`, `rejected`, `expired`, `failed`, `pending`, `approved` |
+| `file_ops`/`write_executor` (post-exec) | Filesystem-axis | `success`, `error` |
+
+AP-3 exposes the asymmetry by giving OperationResult a separate wire-key. Consolidation is BL-05Z scope:
+
+- Extend or replace `OperationResult.OperationOutcome` literal to absorb permission-axis outcomes
+- Refactor `access_service.check_access()` return type (~15 constructor sites in access_service.py)
+- Replace `decision_to_http` with unified mapper in `http_common.py`
+- Migrate all HTTP endpoints (mutation + read) + MCP adapter Read-path
+- Triangle Pflicht: yes
+
+Sequence: BL-05Y → BL-05Z (A1 → A2). No A3 planned.
+
+
+---
+
+## 11. Open Architectural Findings
+
+### 11.1 Response Vocabulary Asymmetry (→ BL-05Z)
+
+MCP tool responses today carry three distinct vocabularies:
+
+| Source | Vocabulary | Examples |
+|---|---|---|
+| `AccessDecision.status` (sync gatekeeper) | Permission-axis | `allow`, `denied`, `session_required`, `pending_confirmation` |
+| `OperationResult.outcome` (async Hub) | Domain-axis | `executed`, `rejected`, `expired`, `failed`, `pending`, `approved` |
+| `file_ops`/`write_executor` (post-exec) | Filesystem-axis | `success`, `error` |
+
+AP-3 exposes the asymmetry by giving OperationResult a separate wire-key. Consolidation is BL-05Z scope:
+
+- Extend or replace `OperationResult.OperationOutcome` literal to absorb permission-axis outcomes
+- Refactor `access_service.check_access()` return type (~15 constructor sites in access_service.py)
+- Replace `decision_to_http` with unified mapper in `http_common.py`
+- Migrate all HTTP endpoints (mutation + read) + MCP adapter Read-path
+- Triangle Pflicht: yes
+
+Sequence: BL-05Y → BL-05Z (A1 → A2). No A3 planned.

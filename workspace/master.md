@@ -357,7 +357,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
 | A1 | BL-05Y | M | Outcome-Consolidation (Hub liefert OperationResult, baut auf BL-05X auf) |
-| A2 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A2 | BL-05Z | M | Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops, vorbereitet durch BL-05Y AP-3) |
 
 *Parked (out-of-sequence, kein Trigger erfüllt):* BL-05V (GovernanceTooling-Aufteilung — Veto-Bedingungen siehe BacklogMaster).
 
