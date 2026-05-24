@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.83.1
-**Date:** 2026-05-23
+**Version:** v1.84.0
+**Date:** 2026-05-24
 **Maintainer:** Mirko Kubin
 
 ---
@@ -377,7 +377,7 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 
 Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **BL-05Y** (Outcome-Consolidation). Konzept: `workspace/BL-05Y_Outcome_Consolidation.md`. Baut auf BL-05X-Closure auf (Hub liefert heute Dict-Returns; BL-05Y ersetzt das durch strukturierte `OperationResult`).
+**Active WP:** **BL-05Y** (Outcome-Consolidation). Konzept: `workspace/BL-05Y_Outcome_Consolidation.md` v1.9. AP-0–AP-3 geschlossen (Contract + Hub migration + MCP write-poll consolidation + wire-key separation). Next: AP-4a HTTP mutation endpoints + `PendingOperationResultDTO`.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -391,7 +391,7 @@ Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strat
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1581 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05X Closure 2026-05-23, master). Vorher 1573 (BL-068 Closure). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **1649 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05Y AP-3 In-flight 2026-05-24, `feature/bl-05y`). Vorher 1581 (BL-05X Closure). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
