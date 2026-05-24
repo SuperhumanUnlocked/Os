@@ -27,9 +27,17 @@
 
 """S1 UI DTOs covering the sessions and pending-request surfaces."""
 
-from typing import List, Literal, Optional
+from datetime import datetime
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict
+
+from Gepetto.M2.flow.operation_result import (
+    FailureClass,
+    OperationName,
+    OperationOutcome,
+    PendingStatus,
+)
 
 
 class PendingRequestDTO(BaseModel):
@@ -169,6 +177,55 @@ class PendingRequestDetailDTO(BaseModel):
     payload_bytes: int
 
 
+class PendingOperationResultDTO(BaseModel):
+    """HTTP wire representation of ``OperationResult`` for mutation endpoints.
+
+    Mirrors ``Gepetto.M2.flow.operation_result.OperationResult`` 1:1 — the
+    domain result of ConfirmationHub.approve_request / reject_request
+    translated to the HTTP boundary. Adapter-specific tracking (correlation
+    id) lives in HTTP headers, not in this DTO (BL-05Y AP-4a S2 decision):
+    the existing ``X-Request-ID`` response header (set by
+    ``request_id_middleware`` in ``http_adapter.py``) is the canonical source.
+
+    Field discipline (concept §3 TQ-1): emitted only when populated. Endpoints
+    use ``response_model=PendingOperationResultDTO`` with
+    ``response_model_exclude_none=True`` so the wire output stays compact and
+    consistent with ``OperationResult.as_dict()``-filtered shape from AP-3
+    (Revision B).
+
+    HTTP status code is set per TQ-2 table via ``operation_result_to_pending_dto``
+    in ``http_common.py`` (single source of truth for status mapping).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    operation: OperationName
+    outcome: OperationOutcome
+    request_id: str
+    current_status: Optional[PendingStatus] = None
+    resolved_by: Optional[str] = None
+    resolved_at: Optional[datetime] = None
+    reason: Optional[str] = None
+    failure_class: Optional[FailureClass] = None
+    details: Optional[Dict[str, Any]] = None
+
+
+class PendingRejectRequest(BaseModel):
+    """Optional request body for ``POST /ops/pending/{id}/reject``.
+
+    Accepts a structured rejection reason from the operator (UI / Worker Bee).
+    Body itself is optional on the endpoint — callers without a reason can
+    omit the body entirely; FastAPI then synthesizes a default instance with
+    ``reason=None``. This preserves backwards compatibility with existing
+    HTTP clients that POST without a body (BL-05Y AP-4a IST-Revision D:
+    structured reason replaces the historical None-default data-loss).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Optional[str] = None
+
+
 class PendingListResponse(BaseModel):
     """Response shape for GET /ops/pending.
 
@@ -191,38 +248,6 @@ class PendingDetailResponse(BaseModel):
 
     status: Literal["success"]
     request: PendingRequestDetailDTO
-
-
-class PendingApproveResponse(BaseModel):
-    """Response shape for POST /ops/pending/{request_id}/approve.
-
-    Inner ``status`` is the domain-specific ``"executed"`` rather
-    than the generic ``"success"`` (matches IST and existing HTTP
-    tests).
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    status: Literal["executed"]
-    request_id: str
-    correlation_id: str
-    message: str
-
-
-class PendingRejectResponse(BaseModel):
-    """Response shape for POST /ops/pending/{request_id}/reject.
-
-    Inner ``status`` is the domain-specific ``"rejected"`` rather
-    than the generic ``"success"`` (matches IST and existing HTTP
-    tests).
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    status: Literal["rejected"]
-    request_id: str
-    correlation_id: str
-    message: str
 
 
 # ============================================

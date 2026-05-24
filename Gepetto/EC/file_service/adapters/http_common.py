@@ -33,7 +33,10 @@ Functions:
 """
 
 from fastapi import Request
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
+
+if TYPE_CHECKING:
+    from Gepetto.M2.flow.operation_result import OperationResult
 
 
 def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[Optional[str], Optional[dict]]:
@@ -226,6 +229,71 @@ def diagnostics_dict(source: Any) -> dict:
         if value is not None:
             out[field] = value
     return out
+
+
+def operation_result_http_status(result: 'OperationResult') -> int:
+    """
+    Map an OperationResult to its HTTP status code per BL-05Y §3 TQ-2.
+
+    Single source of truth for the TQ-2 status mapping. Mutation endpoints
+    (POST /ops/pending/{id}/approve, /reject) and any future OperationResult-
+    consuming HTTP path call this helper instead of inlining the mapping.
+
+    Centralisation per BL-05Y AP-4a: prevents the TQ-2 table from drifting
+    into two parallel if/elif chains across endpoints — the kind of adapter
+    schimmel that BL-05Y is removing, not reintroducing.
+
+    Status mapping (concept v1.9 §3 TQ-2):
+      - executed / approved / rejected / expired  → 200
+      - created / pending                         → 202
+      - not_pending / not_approved                → 409  (race-lost / state conflict)
+      - not_found                                 → 404
+      - failed + failure_class="domain"           → 200
+      - failed + failure_class="integrity"        → 422
+
+    True system errors (DB, disk, OS) propagate as Python exceptions through
+    the Hub and are caught at the endpoint as HTTP 500. They never reach this
+    helper — see concept §5.1.
+
+    Args:
+        result: OperationResult from a Hub mutation call.
+
+    Returns:
+        HTTP status code (int).
+
+    Raises:
+        ValueError: if outcome == "failed" without a valid failure_class.
+                    Per concept §3 TQ-1, failed must carry failure_class;
+                    a missing one is a Hub-contract violation and is surfaced
+                    loudly rather than mapped silently to a default code.
+    """
+    outcome = result.outcome
+
+    if outcome in ("executed", "approved", "rejected", "expired"):
+        return 200
+    if outcome in ("created", "pending"):
+        return 202
+    if outcome in ("not_pending", "not_approved"):
+        return 409
+    if outcome == "not_found":
+        return 404
+    if outcome == "failed":
+        if result.failure_class == "integrity":
+            return 422
+        if result.failure_class == "domain":
+            return 200
+        raise ValueError(
+            f"OperationResult(request_id={result.request_id!r}) has "
+            f"outcome='failed' without a valid failure_class "
+            f"(got {result.failure_class!r}). Hub contract violation — "
+            f"failed must carry failure_class per concept §3 TQ-1."
+        )
+
+    raise ValueError(
+        f"Unknown OperationResult.outcome {outcome!r} — not in TQ-2 table. "
+        f"Update operation_result_http_status() if OperationOutcome literal "
+        f"was extended."
+    )
 
 
 # ============================================

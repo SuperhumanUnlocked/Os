@@ -360,11 +360,25 @@ class ConfirmationHub:
             }
             self.store.mark_executed(request_id, executed_details)
             self._cleanup_payload(request_id)
-            return OperationResult(
+            # Re-read record to surface accurate resolved_by/_at on the result.
+            # Symmetric to the reject_request SUCCESS path: the store is the
+            # single source of truth for terminal-state diagnostics, including
+            # the actual approving actor passed via store.approve(resolved_by=).
+            # (BL-05Y AP-4a IST-Revision D: Hub-API truth-flow symmetry.)
+            fresh = self.store.get(request_id)
+            if fresh is None:
+                # Should not happen post-mark_executed; defensive fallback.
+                return OperationResult(
+                    operation="approve",
+                    outcome="executed",
+                    request_id=request_id,
+                    current_status="executed",
+                    details=executed_details,
+                )
+            return self._record_to_operation_result(
+                fresh,
                 operation="approve",
                 outcome="executed",
-                request_id=request_id,
-                current_status="executed",
                 details=executed_details,
             )
 
@@ -374,26 +388,49 @@ class ConfirmationHub:
         )
         self.store.mark_failed(request_id, error=executor_reason)
         self._cleanup_payload(request_id)
-        return OperationResult(
+        # Re-read record for resolved_by/_at on the failed-terminal result.
+        fresh = self.store.get(request_id)
+        failed_details = {
+            "executor_status": result.get("status"),
+            "executor_reason": executor_reason,
+        }
+        if fresh is None:
+            # Defensive fallback.
+            return OperationResult(
+                operation="approve",
+                outcome="failed",
+                request_id=request_id,
+                current_status="failed",
+                failure_class="domain",
+                reason=executor_reason,
+                details=failed_details,
+            )
+        return self._record_to_operation_result(
+            fresh,
             operation="approve",
             outcome="failed",
-            request_id=request_id,
-            current_status="failed",
             failure_class="domain",
             reason=executor_reason,
-            details={
-                "executor_status": result.get("status"),
-                "executor_reason": executor_reason,
-            },
+            details=failed_details,
         )
 
-    def reject_request(self, request_id: str, reason: Optional[str] = None) -> OperationResult:
+    def reject_request(
+        self,
+        request_id: str,
+        reason: Optional[str] = None,
+        rejected_by: str = "admin",
+    ) -> OperationResult:
         """
         Reject a pending request.
 
         Args:
             request_id: Request ID to reject
             reason: Optional rejection reason
+            rejected_by: Client identifier of the rejecting actor.
+                Default "admin" preserved for backwards compatibility;
+                HTTP/MCP adapters should pass the actual approving client_id
+                so OperationResult.resolved_by reflects truth, not a hardcoded
+                placeholder. (BL-05Y AP-4a IST-Revision D.)
 
         Returns:
             OperationResult. operation="reject".
@@ -411,7 +448,7 @@ class ConfirmationHub:
         """
         result = self.store.reject(
             request_id,
-            resolved_by="admin",
+            resolved_by=rejected_by,
             reason=reason,
         )
 

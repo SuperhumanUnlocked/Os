@@ -180,6 +180,38 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
     assert not payload_file.exists()
 
 
+def test_approve_request_propagates_approved_by_to_result(
+    confirmation_hub, temp_dir, mock_write_executor
+):
+    """approve_request passes approved_by to the store and back through the result.
+
+    Pin-test for BL-05Y AP-4a IST-Revision D (Hub-API truth-flow symmetry):
+    the approve_request success path re-reads the record after mark_executed
+    so OperationResult.resolved_by reflects the actual approving actor rather
+    than being silently dropped. Without this, HTTP/MCP callers cannot tell
+    who approved a write — the AP-2b mechanical migration left this hole.
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="write",
+        path="test.txt",
+        content="Test Content",
+    )
+
+    mock_write_executor.execute.return_value = {
+        "status": "success",
+        "bytes_written": 12,
+    }
+
+    result = confirmation_hub.approve_request(request_id, approved_by="internal_0")
+
+    assert result.outcome == "executed"
+    # Truth-flow: the approving actor surfaces on the result, not just in
+    # the store. Mirrors the reject_request behaviour.
+    assert result.resolved_by == "internal_0"
+    assert result.resolved_at is not None
+
+
 # ============================================================================
 # Test 3: approve_request with payload_hash mismatch → rejects, cleans payload
 # ============================================================================
@@ -293,6 +325,41 @@ def test_reject_request_updates_state_and_cleans(confirmation_hub, temp_dir):
     # Payload cleaned
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     assert not payload_file.exists()
+
+
+def test_reject_request_propagates_rejected_by(
+    confirmation_hub, temp_dir
+):
+    """reject_request passes rejected_by to the store and back through the result.
+
+    Pin-test for BL-05Y AP-4a IST-Revision D (Hub-API truth-flow):
+    rejected_by is the new parameter on reject_request. Previously the Hub
+    hardcoded resolved_by="admin" regardless of caller — HTTP rejects always
+    looked like admin rejected. Now the caller's identity propagates end-to-end.
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="write",
+        path="test.txt",
+        content="Test Content",
+    )
+
+    result = confirmation_hub.reject_request(
+        request_id,
+        reason="stale draft",
+        rejected_by="internal_0",
+    )
+
+    assert result.outcome == "rejected"
+    assert result.current_status == "rejected"
+    # Truth-flow: rejected_by surfaces on the result, not just in the store.
+    assert result.resolved_by == "internal_0"
+    assert result.resolved_at is not None
+    assert result.reason == "stale draft"
+
+    # Store record reflects the actual rejecter, not hardcoded "admin".
+    record = confirmation_hub.store.get(request_id)
+    assert record.resolved_by == "internal_0"
 
 
 # ============================================================================

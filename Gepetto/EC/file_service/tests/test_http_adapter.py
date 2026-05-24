@@ -957,7 +957,7 @@ class TestOpsActionEndpoints:
     # ========================================
     
     def test_ops_approve_success(self, app_with_pending):
-        """Approve executes request and returns 200."""
+        """Approve executes request and returns 200 with OperationResult shape."""
         app, client, request_ids = app_with_pending
         
         # Approve first pending request (internal_2 write)
@@ -968,10 +968,15 @@ class TestOpsActionEndpoints:
         
         assert response.status_code == 200
         data = response.json()
-        assert data["status"] == "executed"
+        # New wire shape: OperationResult mirror (BL-05Y AP-4a)
+        assert data["outcome"] == "executed"
+        assert data["operation"] == "approve"
         assert data["request_id"] == request_ids[0]
-        assert "correlation_id" in data
-        assert data["message"] == "Request approved and executed"
+        # IST-Revision D: resolved_by reflects actual approver, not hardcoded "admin"
+        assert data["resolved_by"] == "internal_0"
+        # correlation_id moved from body to X-Request-ID response header
+        assert "X-Request-ID" in response.headers
+        assert "correlation_id" not in data
     
     def test_ops_approve_unauthorized_client(self, app_with_pending):
         """Client without governance_authorized returns 403 (Layer 3 authz)."""
@@ -1078,11 +1083,64 @@ class TestOpsActionEndpoints:
         
         assert response.status_code == 200
         data = response.json()
-        assert data["status"] == "rejected"
+        # New wire shape: OperationResult mirror (BL-05Y AP-4a)
+        assert data["outcome"] == "rejected"
+        assert data["operation"] == "reject"
         assert data["request_id"] == request_ids[1]
-        assert "correlation_id" in data
-        assert data["message"] == "Request rejected and removed"
+        # IST-Revision D: resolved_by reflects actual rejecter, not hardcoded "admin"
+        assert data["resolved_by"] == "internal_0"
+        # correlation_id moved from body to X-Request-ID response header
+        assert "X-Request-ID" in response.headers
+        assert "correlation_id" not in data
     
+    def test_ops_reject_with_reason_body_propagates(self, app_with_pending):
+        """Reject with structured reason body propagates reason through to result.
+
+        BL-05Y AP-4a IST-Revision D: reject endpoint now accepts an optional
+        PendingRejectRequest body so operators (UI / Worker Bee) can attach a
+        structured rejection reason. Previously the endpoint accepted no body,
+        and the Hub recorded reason=None for every HTTP reject — data loss
+        between operator intent and persisted record.
+        """
+        app, client, request_ids = app_with_pending
+
+        response = client.post(
+            f"/ops/pending/{request_ids[1]}/reject",
+            headers={"X-Access-Client-Id": "internal_0"},
+            json={"reason": "Stale draft, superseded by req X"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["outcome"] == "rejected"
+        # The operator's reason propagates end-to-end through the result.
+        assert data["reason"] == "Stale draft, superseded by req X"
+        assert data["resolved_by"] == "internal_0"
+
+    def test_ops_reject_without_body_preserves_backwards_compat(self, app_with_pending):
+        """Reject without body still works (legacy callers): reason omitted.
+
+        BL-05Y AP-4a: PendingRejectRequest body is optional on the endpoint.
+        Callers that POST without a JSON body get reason=None propagated to
+        the Hub — identical to the pre-AP-4a behaviour. Backwards-compat for
+        existing tests and clients (UI may not send a reason in v1).
+        """
+        app, client, request_ids = app_with_pending
+
+        # POST with no body at all
+        response = client.post(
+            f"/ops/pending/{request_ids[1]}/reject",
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["outcome"] == "rejected"
+        # No reason in the response — field is filtered out by
+        # response_model_exclude_none=True because Hub stored reason=None.
+        assert "reason" not in data
+
+
     def test_ops_reject_unauthorized_client(self, app_with_pending):
         """Client without governance_authorized returns 403 (Layer 3 authz)."""
         app, client, request_ids = app_with_pending

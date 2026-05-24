@@ -33,7 +33,9 @@ Extracted from http_adapter.py as part of modularization effort.
 All endpoints use Depends for dependency injection.
 """
 
-from fastapi import APIRouter, Request
+from typing import Optional
+
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
 # Cross-domain imports: shared HTTP infrastructure from EC/file_service
@@ -41,13 +43,13 @@ from Gepetto.EC.file_service.adapters.http_common import (
     normalize_path,
     extract_and_validate_ops_client,
     check_actor_non_identity,
+    operation_result_http_status,
 )
-from Gepetto.EC.file_service.adapters.http_deps import get_access_service
 from Gepetto.EC.file_service.dtos.ui.sessions import (
-    PendingApproveResponse,
     PendingDetailResponse,
     PendingListResponse,
-    PendingRejectResponse,
+    PendingOperationResultDTO,
+    PendingRejectRequest,
     PendingRequestDTO,
     PendingRequestDetailDTO,
 )
@@ -167,8 +169,12 @@ async def get_pending_detail(request: Request, request_id: str):
     )
 
 
-@router.post("/{request_id}/approve", response_model=PendingApproveResponse)
-async def approve_request(request: Request, request_id: str):
+@router.post(
+    "/{request_id}/approve",
+    response_model=PendingOperationResultDTO,
+    response_model_exclude_none=True,
+)
+async def approve_request(request: Request, request_id: str, response: Response):
     """
     Approve and execute pending request.
     
@@ -177,17 +183,22 @@ async def approve_request(request: Request, request_id: str):
     2. Extract & validate client_id (IP binding + governance_authorized)
     3. Request existence check (404)
     4. Actor≠Actor check (403)
-    5. Execute
+    5. Execute via Hub; consume OperationResult; map outcome → HTTP status
+       per BL-05Y §3 TQ-2 (operation_result_http_status).
+    
+    Truth-flow (BL-05Y AP-4a IST-Revision D):
+    - `client_id` is passed to the Hub as `approved_by`, so OperationResult.
+      resolved_by reflects the actual approving actor, not a hardcoded "admin".
+    - OperationResult is consumed end-to-end; race-lost (not_pending) and
+      failures (failed) are mapped to 409 / 422 instead of being masked as
+      static "executed".
     
     Returns:
-        200: Request approved and executed
-        400: Missing client_id
-        403: Not authorized or Actor≠Actor
-        404: Request not found
-        500: Execution error
+        Per TQ-2 table. 200 / 202 / 409 / 422 are OperationResult-shaped
+        (PendingOperationResultDTO). 400 / 403 / 404 are pre-Hub Layer 2/3/4
+        errors using the legacy JSONResponse shape. 500 is a true exception
+        from the Hub (DB, disk, OS).
     """
-    correlation_id = request.state.request_id
-    
     # Layer 2: Extract & validate client_id
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
@@ -216,48 +227,57 @@ async def approve_request(request: Request, request_id: str):
         # Actor≠Actor violated → 403
         return error_resp
     
-    # Layer 5: Execute
+    # Layer 5: Approve via hub, consume OperationResult
     try:
-        # Approve and execute via hub
-        hub.approve_request(request_id)
-        
-        return PendingApproveResponse(
-            status="executed",
-            request_id=request_id,
-            correlation_id=correlation_id,
-            message="Request approved and executed",
-        )
-    
+        result = hub.approve_request(request_id, approved_by=client_id)
     except Exception as e:
-        # Execution error
+        # True system error (DB, disk, OS) — not an OperationResult outcome
         return JSONResponse(
             {"status": "error", "error": "ExecutionFailed",
              "message": str(e)},
             status_code=500
         )
+    
+    response.status_code = operation_result_http_status(result)
+    return PendingOperationResultDTO(**result.as_dict())
 
 
-@router.post("/{request_id}/reject", response_model=PendingRejectResponse)
-async def reject_request(request: Request, request_id: str):
+@router.post(
+    "/{request_id}/reject",
+    response_model=PendingOperationResultDTO,
+    response_model_exclude_none=True,
+)
+async def reject_request(
+    request: Request,
+    request_id: str,
+    response: Response,
+    body: Optional[PendingRejectRequest] = None,
+):
     """
-    Reject and cleanup pending request.
+    Reject pending request.
     
     Security Layers (identical to approve):
     1. IP Allowlist (middleware)
     2. Extract & validate client_id (IP binding + governance_authorized)
     3. Request existence check (404)
     4. Actor≠Actor check (403)
-    5. Reject
+    5. Reject via Hub; consume OperationResult; map outcome → HTTP status
+       per BL-05Y §3 TQ-2.
+    
+    Truth-flow (BL-05Y AP-4a IST-Revision D):
+    - `client_id` is passed to the Hub as `rejected_by`, so OperationResult.
+      resolved_by reflects the actual rejecting actor, not a hardcoded "admin".
+    - Optional request body (PendingRejectRequest) carries a structured `reason`
+      from operator (UI / Worker Bee) to the Hub. Body is optional — legacy
+      callers without body get reason=None, preserved as today.
+    - OperationResult consumed end-to-end; race-lost (not_pending) mapped to 409.
     
     Returns:
-        200: Request rejected and removed
-        400: Missing client_id
-        403: Not authorized or Actor≠Actor
-        404: Request not found
-        500: Cleanup error
+        Per TQ-2 table. 200 / 202 / 409 / 422 are OperationResult-shaped
+        (PendingOperationResultDTO). 400 / 403 / 404 are pre-Hub Layer 2/3/4
+        errors using the legacy JSONResponse shape. 500 is a true exception
+        from the Hub.
     """
-    correlation_id = request.state.request_id
-    
     # Layer 2: Extract & validate client_id
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
@@ -286,22 +306,21 @@ async def reject_request(request: Request, request_id: str):
         # Actor≠Actor violated → 403
         return error_resp
     
-    # Layer 5: Reject
+    # Layer 5: Reject via hub, consume OperationResult
+    reason = body.reason if body is not None else None
     try:
-        # Reject and cleanup via hub
-        hub.reject_request(request_id)
-        
-        return PendingRejectResponse(
-            status="rejected",
-            request_id=request_id,
-            correlation_id=correlation_id,
-            message="Request rejected and removed",
+        result = hub.reject_request(
+            request_id,
+            reason=reason,
+            rejected_by=client_id,
         )
-    
     except Exception as e:
-        # Cleanup error
+        # True system error (DB, disk, OS) — not an OperationResult outcome
         return JSONResponse(
             {"status": "error", "error": "CleanupFailed",
              "message": str(e)},
             status_code=500
         )
+    
+    response.status_code = operation_result_http_status(result)
+    return PendingOperationResultDTO(**result.as_dict())
