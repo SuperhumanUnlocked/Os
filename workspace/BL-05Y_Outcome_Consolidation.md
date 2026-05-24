@@ -249,14 +249,24 @@ class ValidationOutcome:
 **Orchestrator pattern** (`approve_request()` after AP-2b):
 
 ```python
+# 1. Atomic transition pending → approved FIRST (BL-05X TQ-3 ordering)
+approve_result = self.store.approve(request_id, resolved_by=approved_by)
+if approve_result is not ApprovalResult.SUCCESS:
+    # Map NOT_FOUND / NOT_PENDING / EXPIRED to OperationResult
+    return ...
+
+# 2. Validate after approve (record is now in 'approved' state)
 payload_check = self._verify_payload_hash(record)
 if not payload_check.ok:
-    self.store.reject(request_id, resolved_by="system", reason=payload_check.reason)
+    self.store.mark_failed(request_id, error=payload_check.reason)
     self._cleanup_payload(request_id)
     return OperationResult(
         operation="approve",
         outcome="failed",
+        current_status="failed",
         failure_class=payload_check.failure_class,
+        reason=payload_check.reason,
+        details=dict(payload_check.details),
         ...
     )
 ```
@@ -282,7 +292,7 @@ This is implementation-pflicht arising from the architecture, not new architectu
 
 ### 5.2 MCP Polling Output Discipline
 
-The MCP adapter polls `ConfirmationHub.get_operation_result(request_id)` in a loop with `WRITE_POLL_INTERVAL`. To avoid token bloat in the LLM client's context window, the adapter applies this discipline:
+The MCP adapter polls `ConfirmationHub.get_request(request_id)` in a loop with `WRITE_POLL_INTERVAL`. To avoid token bloat in the LLM client's context window, the adapter applies this discipline:
 
 | Polling state | MCP adapter behaviour |
 |---|---|
