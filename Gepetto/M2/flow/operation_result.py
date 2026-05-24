@@ -172,17 +172,32 @@ class OperationResult:
     def as_dict(self) -> dict[str, Any]:
         """Serialize to a plain dict (datetime -> ISO 8601 string).
 
+        Field discipline by outcome category (concept §3 TQ-1): only fields
+        with informational value for the current outcome are emitted. Pflicht
+        fields (operation, outcome, request_id) are always present; optional
+        fields are omitted when None; details is omitted when empty.
+
+        Consumers should use ``result.get("field")`` rather than
+        ``result["field"]`` for optional fields.
+
         Adapter-consumable. Returns a fresh dict each call — safe for the
         adapter to mutate downstream without affecting this result.
         """
-        return {
+        out: dict[str, Any] = {
             "operation": self.operation,
             "outcome": self.outcome,
             "request_id": self.request_id,
-            "current_status": self.current_status,
-            "resolved_by": self.resolved_by,
-            "resolved_at": self.resolved_at.isoformat() if self.resolved_at else None,
-            "reason": self.reason,
-            "failure_class": self.failure_class,
-            "details": dict(self.details),
         }
+        if self.current_status is not None:
+            out["current_status"] = self.current_status
+        if self.resolved_by is not None:
+            out["resolved_by"] = self.resolved_by
+        if self.resolved_at is not None:
+            out["resolved_at"] = self.resolved_at.isoformat()
+        if self.reason is not None:
+            out["reason"] = self.reason
+        if self.failure_class is not None:
+            out["failure_class"] = self.failure_class
+        if self.details:
+            out["details"] = dict(self.details)
+        return out

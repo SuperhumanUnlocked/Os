@@ -83,14 +83,13 @@ class TestMCPDelete:
         target.write_text("delete me please", encoding='utf-8')
 
         mcp_adapter._poll_for_write_approval = Mock(return_value={
-            "status": "executed",
+            "outcome": "executed",
             "request_id": "req_mock",
-            "message": "Write operation was approved and executed."
         })
 
         result = mcp_adapter.handle_delete("approved_delete.txt")
 
-        assert result['status'] == 'executed'
+        assert result['outcome'] == 'executed'
 
     @patch('time.sleep')  # prevent real polling delay
     def test_delete_rejected_keeps_file(self, mock_sleep, mcp_adapter, temp_workspace):
@@ -99,14 +98,14 @@ class TestMCPDelete:
         target.write_text("I should survive", encoding='utf-8')
 
         mcp_adapter._poll_for_write_approval = Mock(return_value={
-            "status": "rejected",
+            "outcome": "rejected",
             "request_id": "req_mock",
             "reason": "Operator rejected"
         })
 
         result = mcp_adapter.handle_delete("keep_me.txt")
 
-        assert result['status'] == 'rejected'
+        assert result['outcome'] == 'rejected'
         assert target.exists(), "File should still exist after rejection"
 
     @patch('time.sleep')  # prevent real polling delay

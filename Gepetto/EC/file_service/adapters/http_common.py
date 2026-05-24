@@ -33,7 +33,7 @@ Functions:
 """
 
 from fastapi import Request
-from typing import Optional
+from typing import Any, Optional
 
 
 def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[Optional[str], Optional[dict]]:
@@ -176,49 +176,55 @@ def decision_to_http(decision: 'AccessDecision') -> tuple[int, dict]:
     return status_code, response
 
 
-def diagnostics_dict(decision: 'AccessDecision') -> dict:
+def diagnostics_dict(source: Any) -> dict:
     """
-    Extract the 6 diagnostic fields from an AccessDecision as a dict
-    suitable for **-spreading into a success-path response.
+    Extract diagnostic fields from any object exposing them as attributes,
+    returning a dict suitable for **-spreading into a success-path response.
+
+    Duck-typed: any object exposing the 6 diagnostic field names as
+    attributes is accepted. Today's callers pass AccessDecision; BL-05Z may
+    extend OperationResult to carry these fields directly. Fields are
+    emitted only when present (not None), so callers that lack a given
+    attribute, or carry it as None, contribute no noise to the response.
 
     Success responses (HTTP 200, MCP success) are built manually by
     individual endpoints/handlers. To keep diagnostic propagation
-    consistent with decision_to_http (which handles non-success
-    handles non-success responses and already emits client_id), this
-    helper returns the same fields in the same `is not None`-guarded
-    form (client_id is required on AccessDecision and therefore always
-    set).
+    consistent with decision_to_http (which handles non-success responses
+    and already emits client_id), this helper returns the same fields in
+    the same `is not None`-guarded form.
 
     Both the HTTP success-path endpoints in http_endpoints_fileops.py
     and the MCP adapter in mcp_adapter.py call this helper so the
-    diagnostic fields appear identically across all response
-    surfaces.
+    diagnostic fields appear identically across all response surfaces.
 
     Args:
-        decision: AccessDecision dataclass from check_access().
+        source: Any object exposing the diagnostic field names as
+                attributes. Typically an AccessDecision; BL-05Z may pass
+                an extended OperationResult.
 
     Returns:
         Dict with up to 6 keys:
-          - client_id               (always set; required dataclass field)
-          - resolved_path           (only if not None)
-          - client_workspace_root   (only if not None)
-          - requested_path_kind     (only if not None)
-          - approval_mode           (only if not None)
-          - approval_outcome        (only if not None)
-        Caller spreads with **diagnostics_dict(decision) into the
+          - client_id               (only if attribute present and not None)
+          - resolved_path           (only if attribute present and not None)
+          - client_workspace_root   (only if attribute present and not None)
+          - requested_path_kind     (only if attribute present and not None)
+          - approval_mode           (only if attribute present and not None)
+          - approval_outcome        (only if attribute present and not None)
+        Caller spreads with **diagnostics_dict(source) into the
         response dict.
     """
-    out: dict = {"client_id": decision.client_id}
-    if decision.resolved_path is not None:
-        out["resolved_path"] = decision.resolved_path
-    if decision.client_workspace_root is not None:
-        out["client_workspace_root"] = decision.client_workspace_root
-    if decision.requested_path_kind is not None:
-        out["requested_path_kind"] = decision.requested_path_kind
-    if decision.approval_mode is not None:
-        out["approval_mode"] = decision.approval_mode
-    if decision.approval_outcome is not None:
-        out["approval_outcome"] = decision.approval_outcome
+    out: dict = {}
+    for field in (
+        "client_id",
+        "resolved_path",
+        "client_workspace_root",
+        "requested_path_kind",
+        "approval_mode",
+        "approval_outcome",
+    ):
+        value = getattr(source, field, None)
+        if value is not None:
+            out[field] = value
     return out
 
 

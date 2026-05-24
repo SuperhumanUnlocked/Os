@@ -258,102 +258,52 @@ class MCPAdapter:
         """
         Poll for write/append request approval or rejection.
         
-        Calls confirmation_hub.get_request() every
-        WRITE_POLL_INTERVAL seconds. Returns result dict if resolved,
-        None if timeout (caller returns pending_confirmation).
+        Calls confirmation_hub.get_request() every WRITE_POLL_INTERVAL
+        seconds. Returns the consolidated terminal response dict when the
+        request reaches a terminal DB state (executed/rejected/expired/
+        failed) or when the Hub reports not_found; returns None on poll
+        timeout (caller produces a pending_confirmation response).
+        
+        Terminal response shape: {**OperationResult.as_dict(),
+        **diagnostics_dict(decision)}. The OperationResult contributes the
+        domain-axis fields (outcome, current_status, reason, etc.); the
+        AccessDecision contributes the diagnostic-axis fields (client_id,
+        resolved_path, approval_mode, approval_outcome, ...). Wire-key
+        separation per BL-05Y §5.2: domain outcome lives under 'outcome',
+        AccessDecision status under 'status' (Read path only).
         
         Post-BL-05X: ConfirmationHub is SQLite-backed; multi-process
         consistency is provided by SQLite WAL + busy_timeout, so no
         explicit reload step is needed before each poll read.
         
-        Returned dicts carry diagnostic fields (client_id, resolved_path,
-        client_workspace_root, requested_path_kind) from the original
-        AccessDecision plus adapter-specific approval_mode/approval_outcome
-        overrides:
-          - executed         → workflow + approved
-          - rejected         → workflow + rejected
-          - other terminal   → workflow + pending
-        ConfirmationHub-asynchrony makes these adapter knowledge:
-        check_access() returned pending_confirmation; the resolution
-        happened later, when the operator acted on the pending request.
+        not_found handling (BL-05Y AP-3): not_found is Hub-non-terminal
+        (it is the absence of state, not a state), but is Adapter-terminal
+        for polling — under atomic SQLite a request that returns not_found
+        cannot later "reappear". Propagating not_found immediately gives
+        the client an honest answer (false ID or cleaned-up record)
+        instead of forcing a sinnloser one-minute Timeout-Wait.
         
         Args:
             request_id: The pending request ID
             decision:   The pending_confirmation AccessDecision that
-                        produced this poll. Used by
-                        _response_with_diagnostics() for symmetric
-                        diagnostic propagation.
+                        produced this poll. Used for symmetric diagnostic
+                        propagation via diagnostics_dict().
         
         Returns:
-            dict with status if resolved, None on timeout
+            dict with consolidated OperationResult+diagnostics when
+            resolved or not_found, None on poll timeout.
         """
         elapsed = 0
         while elapsed < self.WRITE_POLL_MAX:
             time.sleep(self.WRITE_POLL_INTERVAL)
             elapsed += self.WRITE_POLL_INTERVAL
             
-            request = self.confirmation_hub.get_request(request_id)
+            result = self.confirmation_hub.get_request(request_id)
             
-            if request.outcome == "not_found":
-                # NOTE: Current implementation assumption —
-                # ConfirmationHub cleans up requests only after
-                # successful execution. If cleanup behavior changes,
-                # this inference must be revisited.
-                print(f"MCP Adapter: write poll -> executed (request gone) "
+            if result.is_terminal() or result.outcome == "not_found":
+                print(f"MCP Adapter: write poll -> {result.outcome} "
                       f"after {elapsed}s", file=sys.stderr, flush=True)
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": "executed",
-                        "request_id": request_id,
-                        "message": "Write operation was approved and executed.",
-                    },
-                    override_mode="workflow",
-                    override_outcome="approved",
-                )
-            
-            if request.current_status == "executed":
-                print(f"MCP Adapter: write poll -> executed after {elapsed}s",
-                      file=sys.stderr, flush=True)
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": "executed",
-                        "request_id": request_id,
-                        "message": "Write approved and executed.",
-                    },
-                    override_mode="workflow",
-                    override_outcome="approved",
-                )
-            
-            if request.current_status == "rejected":
-                reason = request.reason or "Request rejected"
-                print(f"MCP Adapter: write poll -> rejected ({reason}) "
-                      f"after {elapsed}s", file=sys.stderr, flush=True)
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": "rejected",
-                        "request_id": request_id,
-                        "reason": reason,
-                    },
-                    override_mode="workflow",
-                    override_outcome="rejected",
-                )
-            
-            if request.current_status not in ("pending",):
-                # Any other terminal state (expired, failed)
-                print(f"MCP Adapter: write poll -> {request.current_status} "
-                      f"after {elapsed}s", file=sys.stderr, flush=True)
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": request.current_status,
-                        "request_id": request_id,
-                    },
-                    override_mode="workflow",
-                    override_outcome="pending",
-                )
+                return {**result.as_dict(), **diagnostics_dict(decision)}
         
         print(f"MCP Adapter: write poll timeout after {elapsed}s",
               file=sys.stderr, flush=True)
@@ -367,46 +317,31 @@ class MCPAdapter:
         self,
         decision: AccessDecision,
         response: dict,
-        *,
-        override_mode: Optional[str] = None,
-        override_outcome: Optional[str] = None,
     ) -> dict:
         """
         Build a new response dict augmented with diagnostic fields from
         the AccessDecision.
         
-        Symmetric with the HTTP success path: uses diagnostics_dict()
-        from http_common so client_id, approval_mode, approval_outcome,
-        resolved_path, client_workspace_root, and requested_path_kind
-        appear identically across HTTP 200 responses and MCP tool
-        responses.
+        Used by non-polling code paths (read-success, list-success, etc.)
+        to keep diagnostic propagation symmetric with the HTTP success
+        path via diagnostics_dict() from http_common. Write-polling no
+        longer uses this helper — _poll_for_write_approval consumes
+        OperationResult directly and spreads diagnostics inline.
         
-        AccessDecision is the single source of truth for approval_mode and
-        approval_outcome. The MCP adapter overrides these fields ONLY in
-        the write-polling specialcase: the ConfirmationHub-asynchrony
-        resolves AFTER check_access() returned, so executed/rejected/timeout
-        outcomes are adapter knowledge that check_access could not have
-        produced.
+        AccessDecision is the single source of truth for approval_mode
+        and approval_outcome on this path. No overrides.
         
         Args:
-            decision:         AccessDecision from check_access().
-            response:         Base response dict (e.g. {"status": "success",
-                              "path": ..., "content": ...}).
-            override_mode:    If set, replaces approval_mode from decision.
-            override_outcome: If set, replaces approval_outcome from decision.
+            decision: AccessDecision from check_access().
+            response: Base response dict (e.g. {"status": "success",
+                      "path": ..., "content": ...}).
         
         Returns:
-            New dict = {**response, **diagnostics_dict(decision)} with
-            optional overrides applied last. Does not mutate the input
-            response dict. If both response and diagnostics carry
-            client_id, the diagnostics value wins (canonical).
+            New dict = {**response, **diagnostics_dict(decision)}. Does
+            not mutate the input response dict. If both carry client_id,
+            the diagnostics value wins (canonical).
         """
-        out = {**response, **diagnostics_dict(decision)}
-        if override_mode is not None:
-            out["approval_mode"] = override_mode
-        if override_outcome is not None:
-            out["approval_outcome"] = override_outcome
-        return out
+        return {**response, **diagnostics_dict(decision)}
     
     # ============================================================================
     # Read Operations

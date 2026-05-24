@@ -337,7 +337,10 @@ class TestMCPPolling:
         def mock_get_request(request_id):
             poll_count[0] += 1
             if poll_count[0] >= 2:
-                return OperationResult(operation="get", outcome="not_found", request_id=request_id)
+                return OperationResult(
+                    operation="get", outcome="executed", request_id=request_id,
+                    current_status="executed",
+                )
             return OperationResult(
                 operation="get", outcome="pending", request_id=request_id,
                 current_status="pending",
@@ -347,7 +350,7 @@ class TestMCPPolling:
 
         result = mcp_adapter.handle_write("test_poll.txt", "Content")
 
-        assert result['status'] == 'executed'
+        assert result['outcome'] == 'executed'
         assert 'request_id' in result
         assert mock_sleep.call_count >= 1
         mock_sleep.assert_called_with(5)
@@ -373,7 +376,7 @@ class TestMCPPolling:
 
         result = mcp_adapter.handle_write("test_reject.txt", "Content")
 
-        assert result['status'] == 'rejected'
+        assert result['outcome'] == 'rejected'
         assert result['reason'] == 'manually_rejected'
 
     @patch('time.sleep')
@@ -414,7 +417,7 @@ class TestMCPPolling:
 
         result = mcp_adapter.handle_write("test_expired.txt", "Content")
 
-        assert result['status'] == 'expired'
+        assert result['outcome'] == 'expired'
 
     @patch('time.sleep')
     def test_no_polling_on_denied(self, mock_sleep, mcp_adapter):
@@ -447,7 +450,10 @@ class TestMCPPolling:
         def mock_get_request(request_id):
             poll_count[0] += 1
             if poll_count[0] >= 2:
-                return OperationResult(operation="get", outcome="not_found", request_id=request_id)
+                return OperationResult(
+                    operation="get", outcome="executed", request_id=request_id,
+                    current_status="executed",
+                )
             return OperationResult(
                 operation="get", outcome="pending", request_id=request_id,
                 current_status="pending",
@@ -457,7 +463,7 @@ class TestMCPPolling:
 
         result = mcp_adapter.handle_append("append_poll.txt", "\nAppended")
 
-        assert result['status'] == 'executed'
+        assert result['outcome'] == 'executed'
         assert mock_sleep.call_count >= 1
         mock_sleep.assert_called_with(5)
 
@@ -487,7 +493,33 @@ class TestMCPPolling:
 
         result = mcp_adapter.handle_write("test_fail.txt", "Content")
 
-        assert result['status'] == 'failed'
+        assert result['outcome'] == 'failed'
+
+    @patch('time.sleep')
+    def test_write_poll_not_found_terminates_immediately(self, mock_sleep, mcp_adapter):
+        """BL-05Y AP-3: not_found is Adapter-terminal for polling.
+
+        Under atomic SQLite (post-BL-05X) a request that returns not_found
+        cannot later "reappear". The MCP adapter therefore treats not_found
+        as a polling abort condition — even though OperationResult.is_terminal()
+        is False for not_found (no DB state at all). This test pins that
+        design decision: removing the `or result.outcome == "not_found"`
+        guard in _poll_for_write_approval would cause the loop to run to
+        WRITE_POLL_MAX before returning, wasting client wall-clock time on
+        information that was already known after the first poll.
+        """
+        mcp_adapter.confirmation_hub.get_request = Mock(
+            return_value=OperationResult(
+                operation="get", outcome="not_found", request_id="req-missing",
+            )
+        )
+
+        result = mcp_adapter.handle_write("test_missing.txt", "Content")
+
+        assert result['outcome'] == 'not_found'
+        # Exactly one poll iteration — not_found terminates immediately, no
+        # second sleep occurs.
+        assert mock_sleep.call_count == 1
 
 
 class TestSessionRequestDenyGrace:
@@ -661,10 +693,14 @@ class TestMCPResponseDiagnostics:
         
         result = mcp_adapter.handle_write("workflow_test.md", "hello")
         
-        assert result['status'] == 'executed'
-        # Override values applied by _poll_for_write_approval.
+        assert result['outcome'] == 'executed'
+        # AccessDecision is single source of truth for the approval-axis
+        # fields (BL-05Y §5.2 wire-key separation). pending_confirmation
+        # decisions set approval_mode='workflow', approval_outcome='pending';
+        # the later positive outcome lives in the new 'outcome' wire-key,
+        # not as an override on the AccessDecision-axis fields.
         assert result['approval_mode'] == 'workflow'
-        assert result['approval_outcome'] == 'approved'
+        assert result['approval_outcome'] == 'pending'
         # Identity propagates from the original pending decision.
         assert result['client_id'] == 'external_1'
         # Resolver diagnostic fields propagated from the original

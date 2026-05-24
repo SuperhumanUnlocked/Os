@@ -265,7 +265,7 @@ def test_is_terminal_pending_outcome_with_pending_status():
 # ---------------------------------------------------------------------------
 
 def test_as_dict_shape_full():
-    """as_dict() produces flat dict with all contract keys."""
+    """as_dict() produces flat dict with all populated contract keys."""
     ts = datetime(2026, 5, 24, 12, 0, 0, tzinfo=timezone.utc)
     result = OperationResult(
         operation="approve",
@@ -286,25 +286,28 @@ def test_as_dict_shape_full():
         "current_status": "executed",
         "resolved_by": "mirko",
         "resolved_at": "2026-05-24T12:00:00+00:00",
-        "reason": None,
-        "failure_class": None,
         "details": {"bytes_written": 1024},
     }
 
 
-def test_as_dict_datetime_none_handled():
-    """as_dict() must not crash when resolved_at is None."""
+def test_as_dict_datetime_none_omitted():
+    """as_dict() omits resolved_at when None.
+
+    Field discipline (concept §3 TQ-1): optional fields with no informational
+    value are not emitted. Consumers use result.get("resolved_at").
+    """
     result = OperationResult(
         operation="create",
         outcome="created",
         request_id="req-010",
     )
     d = result.as_dict()
-    assert d["resolved_at"] is None
+    assert "resolved_at" not in d
+    assert d.get("resolved_at") is None
 
 
 def test_as_dict_minimal_shape():
-    """as_dict() with minimal construction: all optional fields None/empty."""
+    """as_dict() with minimal construction: only Pflicht fields emitted."""
     result = OperationResult(
         operation="get",
         outcome="not_found",
@@ -315,12 +318,6 @@ def test_as_dict_minimal_shape():
         "operation": "get",
         "outcome": "not_found",
         "request_id": "req-missing",
-        "current_status": None,
-        "resolved_by": None,
-        "resolved_at": None,
-        "reason": None,
-        "failure_class": None,
-        "details": {},
     }
 
 
