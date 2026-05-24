@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.57.1  
-**Date:** 2026-05-23  
+**Version:** v0.58.0  
+**Date:** 2026-05-24  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**Changelog v0.58.0:** Added BL-069 (Gepetto MCP Tooling Adapter Audit & Optimization) to Cluster F. Trigger: AI-disciplined comparison of gepetto-access vs fs-local during BL-05Y AP-2b implementation surfaced concrete adapter gaps and reflex-triggering ergonomic issues.
 
 ---
 
@@ -133,6 +135,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-055 | Registry Seed / Reconstructability | EC | S0 | NEW | CROSS | M | IDEA | 2026-05-01 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
 | BL-065 | Test-Suite Plausibility & Sinnhaftigkeits-Audit | CROSS | — | RESEARCH | CROSS | M | IDEA | 2026-05-13 |
+| BL-069 | Gepetto MCP Tooling Adapter Audit & Optimization (gepetto-access + HTTP-Adapter) | INFRA | — | RESEARCH | CROSS | M | IDEA | 2026-05-24 |
 
 ### Cluster G — Research & Spikes
 
@@ -672,3 +675,68 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Drops oder Konsolidierungen selbst (Folge-BLs)
   - Live-Smoke-Test-Strategie (separater Aspekt; Pytest != Live-System per Phase-4.3-Smoke-Lehre)
   - Pytest-Infrastructure-Refactors (z.B. Fixture-Konsolidierung) — das wäre separates Hygiene-Item
+
+---
+
+### BL-069 — Gepetto MCP Tooling Adapter Audit & Optimization
+
+**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-24
+
+- **Trigger:** Aufgekommen 2026-05-24 während BL-05Y AP-2b Implementation. Operator-Beobachtung: Claude greift wiederholt zu `fs-local`-Tools, obwohl Memory #6 `gepetto-access` als Default vorschreibt. Drift-Analyse zeigte, dass die Ursache nicht reine Disziplin-Schwäche ist, sondern dass einzelne `fs-local`-Tools im praktischen AI-Gebrauch tatsächlich ergonomischer/effizienter sind als ihre `gepetto-access`-Entsprechungen, und in einigen Fällen `gepetto-access` Equivalente fehlen. Ziel: gepetto-access (MCP-Adapter) UND die HTTP-Adapter-Pendants auf Vollständigkeit, Effizienz und Token-Freundlichkeit auditieren.
+
+- **Topic:** Vollständiges Audit der Gepetto-eigenen Tooling-Adapter mit dem Ziel, dass keine AI mehr zu fremden Tools greifen muss, weil eigene überlegen sind. Adapter-Symmetrie: MCP (`gepetto-access`) und HTTP (S1 file_service) sollen funktional und ergonomisch gleichwertig sein.
+
+- **Motivation:** Zielgruppe ist ausschließlich AI. Jede Drift-Triggernde Ergonomie-Lücke ist ein produktivitätsrelevanter Bug. Tokens sind die Hauptknappheit; jede Round-Trip-Reduktion und jeder Response-Format-Gewinn rechnet sich über die Lebenszeit der Adapter unmittelbar.
+
+- **Sub-questions to clarify before commitment:**
+  1. **Befehlsvollständigkeit:** Welche sinnvollen File-Operations fehlen heute? Erster Befund (BL-05Y AP-2b): `access_stat` / `access_file_info` (Existenz + Metadata in einem Call ohne Read-Misuse), `access_read_multi` mit `full=true` oder Volltext-Default (heute Default-80-Zeilen-Limit zwingt zu Workarounds bei Bootstrap-Reads), möglicherweise weitere bei systematischer Sichtung.
+  2. **Response-Format-Effizienz:** Wie verbrauchen heutige Responses Tokens? Beispiele: `access_search_content` mit `truncated: true` ohne Total-Match-Count zwingt zu Spekulation; redundante Metadaten in jedem Tool-Response (z.B. `client_id`, `client_workspace_root`, `approval_outcome` in jeder Antwort — wann nötig, wann Lärm?); ist `git-style diff`-Output bei `access_edit` immer optimal oder bei Bulk-Edits kompakter aggregierbar?
+  3. **Symmetrie MCP ↔ HTTP:** Welche Funktionen hat heute der eine Adapter, die der andere nicht hat? HTTP-Endpoints in `Gepetto/EC/file_service/adapters/http_endpoints_*` müssen mit der MCP-Surface in `Gepetto/EC/file_service/adapters/mcp_adapter.py` symmetrisch sein, damit AI-Konsumenten beider Wege (z.B. Worker Bee via HTTP vs. Claude via MCP) gleichwertige Möglichkeiten haben. Drift hier ist Coding-Invariant #1 (Interface First) Verletzung.
+  4. **Reflex-Trigger-Identifikation:** Konkrete Listen, welche `fs-local`/`bash`-Tool-Aufrufe Claude in der Praxis statt `gepetto-access` macht und warum (Default-Lese-Limits, fehlende Tools, ungewohnte Parameter-Namen, Diff-Output etc.). Memory #6 erfasst nur das Verhalten — das Audit findet die strukturellen Ursachen.
+  5. **HTTP-Adapter-API-Ergonomie:** HTTP-Caller (Worker Bee, UI, künftige Adapter) sind ebenfalls AI-Konsumenten. Gleiche Effizienz-/Token-Disziplin gilt: Response-Shapes, Error-Surfaces, Read/Write-Symmetrie. BL-064 (Discriminated-Union-Schema für `/execute`-class Endpoints) ist verwandt aber Domain-spezifisch; BL-069 ist tooling-spezifisch.
+
+- **Initial Examples (from BL-05Y AP-2b observation, non-exhaustive):**
+
+  **Befehls-Lücken (MCP-Side, `gepetto-access`):**
+  - `access_stat` / `access_file_info` fehlt — Existenz+Größe+mtime in einem Call. Heute Workaround: `access_read_preview lines=1` (semantisches Misuse).
+  - `access_read_multi` Default-80-Zeilen-Limit zu eng für Bootstrap-Read von langen Dokumenten (master.md, Konzepte, Code-Files). Vorschlag: `full=true` Parameter oder per-Path `lines`-Override, oder lines=None = Volltext.
+  - `access_list` Output-Format vs. `fs-local:list_directory` `[FILE]`/`[DIR]`-Prefixe: zu vergleichen, ob Klarheit gleichwertig.
+
+  **Response-Token-Effizienz:**
+  - `access_search_content` `truncated: true` + `match_count: 20` ohne Total-Match-Count — AI weiß nicht, ob feinerer Filter nötig oder ob 20 ausreichend sind.
+  - Audit-Metadaten (`client_id`, `client_workspace_root`, `requested_path_kind`, `approval_mode`, `approval_outcome`) in *jedem* Tool-Response — bei `auto`-Approval und stabilem Workspace-Root sind diese 4-5 Felder pure Token-Last. Idee: Audit-Felder nur bei Abweichungen vom Erwartungswert (z.B. `approval_outcome != "approved"`) oder nur in expliziten Debug-Modi.
+
+  **HTTP-Adapter-Pendant (`Gepetto/EC/file_service/adapters/http_endpoints_*`):**
+  - Symmetrie zu MCP prüfen: welche `access_*`-Operations sind über HTTP verfügbar, welche nicht?
+  - Response-Shapes: heute z.T. `{"status": "success", "data": {...}}`-Pattern, z.T. direkte DTOs — Konsistenz-Audit.
+  - Error-Shapes: dito (siehe BL-064 für /execute, hier für tooling-Endpoints).
+
+- **Expected Output:** Audit-Bericht (~3-5 Seiten) mit:
+  - (a) Liste fehlender Befehle (MCP + HTTP), priorisiert nach AI-Use-Case-Häufigkeit
+  - (b) Liste ergonomischer Schwächen mit Reflex-Trigger-Identifikation (welche fs-local/bash-Reflexe sie auslösen)
+  - (c) Response-Format-Optimierungsvorschläge mit Token-Schätzung
+  - (d) Symmetrie-Lücken MCP↔HTTP mit Konvergenz-Empfehlungen
+  - (e) Vorschlag für Folge-BLs (Implementation), gruppiert nach Aufwand/Impact
+
+  Aus dem Bericht entstehen 0..N Implementation-BLs.
+
+- **Triangle-Review-Pflicht:** Ja, vor Implementation. Tooling-Adapter sind Coding-Invariant #1 (Interface First) Territorium; Änderungen am Interface betreffen ALLE AI-Konsumenten (Claude, ChatGPT, Gemini, Worker Bees, künftige Agents). Audit-Methodik und Priorisierungs-Kriterien sind Concept-Level.
+
+- **Affected Components (preliminary):**
+  - MCP-Side: `Gepetto/EC/file_service/adapters/mcp_adapter.py` (gepetto-access tool definitions), `Gepetto/MK/policies/worker_governance.yaml` (falls Policy-relevant)
+  - HTTP-Side: `Gepetto/EC/file_service/adapters/http_endpoints_fileops.py`, `http_endpoints_ops_pending.py`, weitere `http_endpoints_*.py` falls existent
+  - DTOs: `Gepetto/EC/file_service/dtos/`
+  - Tests: alle adapter-tests in `Gepetto/EC/file_service/tests/`
+
+- **Estimated Aufwand:** M für den Audit selbst (1-2 Sessions mit systematischer Tool-Surface-Sichtung + Response-Analyse). Implementation-Folge-BLs separat geschnitten, einzeln vermutlich S-M.
+
+- **Dependencies:** Keine harten. Logisch sinnvoll nach BL-05Y-Closure (HTTP-Adapter werden in AP-3 bis AP-6 ohnehin angefasst — Audit kann auf den Post-BL-05Y-Stand aufbauen). Synergie mit **BL-058** (MCP/HTTP Adapter S1-Routing-Erzwingung — adressiert Sicherheits-Aspekt der gleichen Adapter-Surfaces), **BL-064** (/execute Response Contract — adressiert Response-Shape-Disziplin für eine spezifische Endpoint-Klasse).
+
+- **Why IDEA:** Audit-Scope, Befehlsvollständigkeits-Kriterien und Token-Optimierungs-Schwelle sind Concept-Level-Fragen. Pre-Audit-Triangle-Review nötig, weil Tooling-Interfaces ALLE AI-Konsumenten betreffen.
+
+- **Not in scope:**
+  - S1-Routing-Erzwingung-Sicherheitsaspekt (BL-058)
+  - /execute-class Response Contracts (BL-064 — Domain-Endpoint-spezifisch, nicht Tooling)
+  - Pytest-Infrastructure (BL-065)
+  - Profile-Generator und Container-Tooling (BL-050)
+  - Implementation der gefundenen Optimierungen — das sind Folge-BLs
