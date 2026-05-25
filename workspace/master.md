@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.86.0
+**Version:** v1.87.0
 **Date:** 2026-05-25
 **Maintainer:** Mirko Kubin
 
@@ -350,14 +350,14 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Strategic Sequence (Re-Sequenced 2026-05-25, post BL-05Y scope-disclaim):**
 
-BL-05Y closed with scope disclaimer (Hub-Outcome-Konsolidierung delivered, Adapter-Thinness NOT delivered — see BL-05Y v1.13 Revision H). Adapter-Konsolidierung wird in BL-058 (re-targeted) und BL-070 nachgeholt. BL-05Z verschoben, weil Vocabulary-Konsolidierung anders aussieht wenn Routing in M² lebt.
+BL-05Y closed with scope disclaimer (Hub-Outcome-Konsolidierung delivered, Adapter-Thinness NOT delivered — see BL-05Y v1.13 Revision H). Adapter-Konsolidierung wird in BL-058 (re-targeted) und BL-070 nachgeholt. BL-058 Concept v2.0 Triangle-approved 2026-05-25 — Variante M² mit eigenem `operation_router.py`, Übergangsklausel für `check_access`-Policy-Ownership. BL-05Z verschoben, weil Vocabulary-Konsolidierung anders aussieht wenn Routing in M² lebt.
 
 *Phase A — Operative Cohort (Quick-Win, kleinste zuerst):*
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
 | A1 | BL-05Y | (closed, scope-disclaimed) | Hub-Outcome-Konsolidierung erreicht; Adapter-Konsolidierung verfehlt. Branch `feature/bl-05y` bleibt offen bis A2 + A3 durch. |
-| A2 | BL-058 (re-targeted) | L | MCP-Adapter Routing-Konsolidierung in M² Hub. Concept-Phase + Triangle vor Implementation. Handoff existiert. |
+| A2 | BL-058 (re-targeted) | L | MCP-Adapter Routing-Konsolidierung in M² Hub via `operation_router.py`. **Concept v2.0 Triangle-approved 2026-05-25.** 4b/4c-Checks offen, dann Implementation. |
 | A3 | BL-070 | L | HTTP-Adapter Routing-Konsolidierung in M² Hub, sync auf BL-058-Pattern. Inkl. Worker-Authz-Endpoint. |
 | A4 | BL-05Z | M | Response Vocabulary Consolidation. Evtl. nach A2+A3 revidiert. |
 
@@ -378,7 +378,7 @@ BL-05Y closed with scope disclaimer (Hub-Outcome-Konsolidierung delivered, Adapt
 
 Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **BL-05Y** (Outcome-Consolidation) **closed with scope disclaimer** (Hub-Outcome-Konsolidierung delivered, Adapter-Thinness NOT delivered — see BL-05Y v1.13 Revision H). Konzept: `workspace/BL-05Y_Outcome_Consolidation.md` v1.13. AP-0–AP-7 geschlossen. AP-8 (Live-Smoke) und AP-9 (Branch-Merge) zurückgestellt, Branch `feature/bl-05y` bleibt offen bis A2 (BL-058 re-targeted) und A3 (BL-070) durch. Next strategischer Schritt: BL-058 Re-Targeting Concept-Phase (Handoff-Artifact im Chat existiert).
+**Active WP:** **BL-058** (MCP-Adapter Routing-Konsolidierung in M²). Konzept: `workspace/BL-058_MCP_Adapter_Routing_Konsolidation.md` v2.0 (Triangle-approved 2026-05-25). Variante M² gewählt, `operation_router.py` als eigener Subsystem-Knoten, `ConfirmationHub` bleibt schlank. Übergangsklausel: `check_access` wird als bestehender Vertrag konsumiert, BL-058 zementiert keinen langfristigen Policy-Eigentümer. Branch `feature/bl-05y` (Sammel-Container, kein Merge bis BL-070 durch). Next: 4b Coding-Invariants-Check + 4c Governance-Process-Check, dann Stufe-2-Mini-Konzept für AP-0/AP-1.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
