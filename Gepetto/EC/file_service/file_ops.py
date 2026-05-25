@@ -894,16 +894,14 @@ class FileOperations:
     
     def delete_file(self, path: str) -> dict:
         """
-        Validate path and return metadata for deletion. Does NOT delete.
-        
-        The actual deletion is performed by WriteExecutor after approval.
-        
+        Validate path and delete the target file.
+
         Args:
             path: Workspace-relative path
-        
+
         Returns:
-            {"path": rel_path, "abs_path": Path, "size": int}
-        
+            {"path": rel_path, "bytes_deleted": int}
+
         Raises:
             FileNotFoundError: If file does not exist
             IsADirectoryError: If path is a directory
@@ -912,17 +910,19 @@ class FileOperations:
         abs_path, rel_path = resolve_and_validate_path(
             self.workspace_root, path
         )
-        
+
         if not abs_path.exists():
             raise FileNotFoundError(f"File not found: {rel_path}")
-        
+
         if abs_path.is_dir():
             raise IsADirectoryError(f"Cannot delete directory: {rel_path}")
-        
+
+        bytes_deleted = abs_path.stat().st_size
+        abs_path.unlink()
+
         return {
             "path": str(rel_path),
-            "abs_path": abs_path,   # internal use only, not in tool response
-            "size": abs_path.stat().st_size
+            "bytes_deleted": bytes_deleted,
         }
     
     @staticmethod

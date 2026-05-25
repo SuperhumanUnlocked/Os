@@ -91,25 +91,24 @@ class WriteExecutor:
         path = request["path"]
         
         try:
-            # Validate path (CRITICAL - prevents path traversal!)
-            target_path = self.file_ops.validate_and_resolve_path(path)
-            
-            # DELETE: no payload involved, just remove target
+            # DELETE: delegate to file_ops.delete_file (validates path,
+            # checks existence + file-type, then deletes).
             if action == "delete":
-                if not target_path.exists():
+                try:
+                    result = self.file_ops.delete_file(path)
+                except FileNotFoundError:
                     return {"status": "error", "error": f"File no longer exists: {path}"}
-                if not target_path.is_file():
+                except IsADirectoryError:
                     return {"status": "error", "error": f"Not a file: {path}"}
-                
-                file_size = target_path.stat().st_size
-                target_path.unlink()
-                
                 return {
                     "status": "success",
                     "action": "delete",
-                    "bytes_deleted": file_size
+                    "bytes_deleted": result["bytes_deleted"],
                 }
-            
+
+            # WRITE/APPEND/EDIT: validate path before reading payload.
+            target_path = self.file_ops.validate_and_resolve_path(path)
+
             # WRITE/APPEND/EDIT: require payload file (R4 defensive assertion)
             if request.get("payload_file") is None:
                 return {

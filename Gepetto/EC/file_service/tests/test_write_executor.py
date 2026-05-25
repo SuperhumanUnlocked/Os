@@ -73,6 +73,22 @@ def mock_file_ops(temp_dir):
     # Mock write_file and append_file
     file_ops.write_file = Mock(return_value={"status": "success"})
     file_ops.append_file = Mock(return_value={"status": "success"})
+
+    # Mock delete_file: emulate the real semantics (BL-058 AP-3.4c).
+    # delete_file now validates + deletes, returning {path, bytes_deleted}.
+    def delete_file_side_effect(path):
+        resolved = temp_dir["workspace_root"] / path
+        if ".." in str(path):
+            raise PathValidationError("Path traversal not allowed")
+        if not resolved.exists():
+            raise FileNotFoundError(f"File not found: {path}")
+        if resolved.is_dir():
+            raise IsADirectoryError(f"Cannot delete directory: {path}")
+        size = resolved.stat().st_size
+        resolved.unlink()
+        return {"path": path, "bytes_deleted": size}
+
+    file_ops.delete_file = Mock(side_effect=delete_file_side_effect)
     
     return file_ops
 

@@ -1081,20 +1081,42 @@ class MCPAdapter:
                 decision,
                 {"status": "denied", "reason": decision.reason},
             )
-        
-        # Validate file exists and is deletable
+
+        # Auto-approved: delete directly via file_ops.
+        if decision.status == "allow":
+            try:
+                result = self.file_ops.delete_file(path)
+            except FileNotFoundError:
+                return {
+                    "status": "error", "error": "file_not_found",
+                    "message": f"File not found: {path}"
+                }
+            except IsADirectoryError:
+                return {
+                    "status": "error", "error": "directory_not_supported",
+                    "message": f"Cannot delete directories: {path}"
+                }
+            except PathValidationError as e:
+                return self._response_with_diagnostics(
+                    decision,
+                    {
+                        "status": "denied",
+                        "reason": f"Invalid path: {e}",
+                        "path": path,
+                    },
+                )
+            return self._response_with_diagnostics(
+                decision,
+                {
+                    "status": "success",
+                    "path": result["path"],
+                    "bytes_deleted": result["bytes_deleted"],
+                },
+            )
+
+        # Pending confirmation: validate target without deleting, then hand off to Hub.
         try:
-            meta = self.file_ops.delete_file(path)
-        except FileNotFoundError:
-            return {
-                "status": "error", "error": "file_not_found",
-                "message": f"File not found: {path}"
-            }
-        except IsADirectoryError:
-            return {
-                "status": "error", "error": "directory_not_supported",
-                "message": f"Cannot delete directories: {path}"
-            }
+            target_path = self.file_ops.validate_and_resolve_path(path)
         except PathValidationError as e:
             return self._response_with_diagnostics(
                 decision,
@@ -1104,31 +1126,20 @@ class MCPAdapter:
                     "path": path,
                 },
             )
-        except Exception as e:
+        if not target_path.exists():
             return {
-                "status": "error", "error": "validation_failed",
-                "message": str(e)
+                "status": "error", "error": "file_not_found",
+                "message": f"File not found: {path}"
             }
-        
-        # Auto-approved: delete directly.
-        if decision.status == "allow":
-            abs_path = meta["abs_path"]
-            file_size = meta["size"]
-            abs_path.unlink()
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    "path": meta.get("path", path),
-                    "bytes_deleted": file_size,
-                },
-            )
-        
-        # Pending confirmation: ConfirmationHub workflow
-        
+        if target_path.is_dir():
+            return {
+                "status": "error", "error": "directory_not_supported",
+                "message": f"Cannot delete directories: {path}"
+            }
+
         # Calculate target_pre_hash (for pending request)
-        target_pre_hash = self._calculate_file_hash(meta["abs_path"])
-        
+        target_pre_hash = self._calculate_file_hash(target_path)
+
         # Create pending request (content=None for delete)
         request_id = self.confirmation_hub.create_request(
             client_id=self.client_id,
@@ -1137,12 +1148,12 @@ class MCPAdapter:
             content=None,
             target_pre_hash=target_pre_hash
         )
-        
+
         # Poll for write approval.
         poll_result = self._poll_for_write_approval(request_id, decision)
         if poll_result is not None:
             return poll_result
-        
+
         # Timeout: return pending
         return self._response_with_diagnostics(
             decision,

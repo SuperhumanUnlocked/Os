@@ -375,5 +375,73 @@ class TestCalculateFileHash:
             FileOperations.calculate_file_hash(target)
 
 
+class TestDeleteFile:
+    """Test FileOperations.delete_file (BL-058 AP-3.4c: actually deletes)."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations(self.workspace)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def test_delete_existing_file_removes_target(self):
+        """delete_file removes the file from disk and returns metadata."""
+        target = self.workspace / "victim.txt"
+        target.write_text("goodbye", encoding="utf-8")
+        assert target.exists()
+
+        result = self.file_ops.delete_file("victim.txt")
+
+        assert not target.exists()
+        assert result["path"] == "victim.txt"
+        assert result["bytes_deleted"] == len(b"goodbye")
+
+    def test_delete_returns_path_and_bytes_deleted_only(self):
+        """Return dict contains exactly path and bytes_deleted (no abs_path)."""
+        target = self.workspace / "small.txt"
+        target.write_text("x", encoding="utf-8")
+
+        result = self.file_ops.delete_file("small.txt")
+
+        assert set(result.keys()) == {"path", "bytes_deleted"}
+
+    def test_delete_missing_file_raises_and_no_side_effect(self):
+        """Missing file raises FileNotFoundError without touching anything."""
+        (self.workspace / "sibling.txt").write_text("untouched", encoding="utf-8")
+        with pytest.raises(FileNotFoundError):
+            self.file_ops.delete_file("nonexistent.txt")
+        # Sibling must remain untouched.
+        assert (self.workspace / "sibling.txt").exists()
+
+    def test_delete_directory_raises(self):
+        """Directory path raises IsADirectoryError, directory is preserved."""
+        target_dir = self.workspace / "mydir"
+        target_dir.mkdir()
+        (target_dir / "keep.txt").write_text("keep", encoding="utf-8")
+
+        with pytest.raises(IsADirectoryError):
+            self.file_ops.delete_file("mydir")
+
+        assert target_dir.is_dir()
+        assert (target_dir / "keep.txt").exists()
+
+    def test_delete_boundary_violation_raises(self):
+        """Path outside workspace raises PathValidationError."""
+        with pytest.raises(PathValidationError):
+            self.file_ops.delete_file("../etc/passwd")
+
+    def test_delete_empty_file(self):
+        """Empty file deletes cleanly with bytes_deleted=0."""
+        target = self.workspace / "empty.txt"
+        target.write_bytes(b"")
+
+        result = self.file_ops.delete_file("empty.txt")
+
+        assert not target.exists()
+        assert result["bytes_deleted"] == 0
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

@@ -713,39 +713,52 @@ async def fs_delete(
         status_code, response = decision_to_http(decision)
         return JSONResponse(status_code=status_code, content=response)
 
-    # Validate file exists and is a file (not directory)
-    try:
-        delete_info = svc.file_ops.delete_file(req.path)
-    except FileNotFoundError as e:
-        return JSONResponse(status_code=404, content={
-            "status": "error",
-            "message": str(e)
-        })
-    except IsADirectoryError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error",
-            "message": str(e)
-        })
-    except PathValidationError as e:
-        return JSONResponse(status_code=403, content={
-            "status": "denied",
-            "reason": str(e)
-        })
-
     try:
         if decision.status == "allow":
-            # Auto-approved: delete directly
-            abs_path = delete_info["abs_path"]
-            file_size = delete_info["size"]
-            abs_path.unlink()
+            # Auto-approved: delete directly via file_ops.
+            try:
+                result = svc.file_ops.delete_file(req.path)
+            except FileNotFoundError as e:
+                return JSONResponse(status_code=404, content={
+                    "status": "error",
+                    "message": str(e)
+                })
+            except IsADirectoryError as e:
+                return JSONResponse(status_code=400, content={
+                    "status": "error",
+                    "message": str(e)
+                })
+            except PathValidationError as e:
+                return JSONResponse(status_code=403, content={
+                    "status": "denied",
+                    "reason": str(e)
+                })
             return JSONResponse(status_code=200, content={
                 "status": "success",
-                "path": delete_info["path"],
-                "bytes_deleted": file_size,
+                "path": result["path"],
+                "bytes_deleted": result["bytes_deleted"],
                 **diagnostics_dict(decision),
             })
         else:
-            # Pending: ConfirmationHub workflow
+            # Pending: validate target without deleting, then hand off to Hub.
+            try:
+                target_path = svc.file_ops.validate_and_resolve_path(req.path)
+            except PathValidationError as e:
+                return JSONResponse(status_code=403, content={
+                    "status": "denied",
+                    "reason": str(e)
+                })
+            if not target_path.exists():
+                return JSONResponse(status_code=404, content={
+                    "status": "error",
+                    "message": f"File not found: {req.path}"
+                })
+            if target_path.is_dir():
+                return JSONResponse(status_code=400, content={
+                    "status": "error",
+                    "message": f"Cannot delete directory: {req.path}"
+                })
+            file_size = target_path.stat().st_size
             request_id = svc.confirmation_hub.create_request(
                 client_id=client_id,
                 action="delete",
@@ -755,8 +768,8 @@ async def fs_delete(
             return JSONResponse(status_code=202, content={
                 "status": "pending_confirmation",
                 "request_id": request_id,
-                "path": delete_info["path"],
-                "size": delete_info["size"],
+                "path": req.path,
+                "size": file_size,
                 "message": "Delete requires confirmation.",
                 **diagnostics_dict(decision),
             })
