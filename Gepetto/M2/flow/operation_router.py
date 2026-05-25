@@ -17,7 +17,8 @@
 #   contract, dispatches to FileOperations, orchestrates
 #   ConfirmationHub for write approvals. Transport-neutral.
 #   route_read implemented for 6 read actions (AP-2);
-#   route_write still NotImplementedError (AP-3).
+#   route_write implemented for write/append/delete (AP-3.2);
+#   edit deferred to AP-3.3.
 # DocID: "bl058-op-router-001"
 # Visibility: "Visible"
 # Calls:
@@ -27,14 +28,15 @@
 # DependsOn: []
 # ---
 
-"""Operation Router (BL-058 AP-2).
+"""Operation Router (BL-058 AP-3.2).
 
-route_read routes 6 read actions end-to-end via check_access -> dispatch
--> FileOperations -> RoutedReadResult. read_multi is structurally
-deferred. route_write remains NotImplementedError (AP-3).
+route_read routes 6 read actions end-to-end (AP-2). route_write routes
+write/append/delete end-to-end via check_access -> dispatch helper:
+auto-approve via FileOperations directly, pending via ConfirmationHub.
+edit returns unsupported_action until AP-3.3.
 
 See workspace/BL-058_MCP_Adapter_Routing_Konsolidation.md (concept v2.0)
-and workspace/BL-058_AP-2.md (this AP).
+and the AP-3 concept artifact.
 """
 
 from __future__ import annotations
@@ -64,7 +66,7 @@ WriteOutcome = Literal["success", "denied", "pending_confirmation", "error"]
 Hub-issued request_id for adapter polling."""
 
 
-# Failure-class vocabulary (module-private; AP-2 only).
+# Failure-class vocabulary (module-private).
 # Inline-Strings stayed in route_read's match arms during early drafts,
 # but pinning them as constants protects against typo-drift across the
 # growing test surface. BL-05Z may consolidate across modules.
@@ -75,8 +77,11 @@ _FC_S1_UNAVAILABLE = "s1_unavailable"
 including in-process exceptions. Name reflects external-facing semantics
 (per BL-058 concept Section 3), not transport state."""
 _FC_UNEXPECTED_PENDING_ON_READ = "unexpected_pending_on_read"
+_FC_UNEXPECTED_SESSION_REQUIRED_ON_WRITE = "unexpected_session_required_on_write"
 _FC_ACCESS_DECISION_ERROR = "access_decision_error"
 _FC_LIMITS_UNAVAILABLE = "limits_unavailable"
+_FC_HASH_UNAVAILABLE = "hash_unavailable"
+_FC_HUB_UNAVAILABLE = "hub_unavailable"
 _FC_OPERATION_FAILED = "operation_failed"
 
 
@@ -205,9 +210,11 @@ class RoutedReadResult:
 @dataclass(frozen=True, slots=True)
 class RoutedWriteResult:
     """Write result. `request_id` populated when outcome ==
-    'pending_confirmation'."""
+    'pending_confirmation'; `data` populated when outcome == 'success'
+    (auto-approve path)."""
     outcome: WriteOutcome
     request_id: Optional[str] = None
+    data: Optional[dict[str, Any]] = None
     failure_class: Optional[str] = None
     reason: Optional[str] = None
     diagnostics: dict[str, Any] = field(default_factory=dict)
@@ -218,6 +225,8 @@ class RoutedWriteResult:
         out: dict[str, Any] = {"outcome": self.outcome}
         if self.request_id is not None:
             out["request_id"] = self.request_id
+        if self.data is not None:
+            out["data"] = self.data
         if self.failure_class is not None:
             out["failure_class"] = self.failure_class
         if self.reason is not None:
@@ -242,6 +251,20 @@ _READ_PARAM_TYPES: dict[str, type[ReadParams]] = {
     "search_content": SearchContentParams,
     "read_multi": ReadMultiParams,
     "tree": TreeParams,
+}
+
+
+# Write-action -> expected WriteParams subclass.
+# Doubles as router-known-action whitelist: actions not in this dict
+# return RoutedWriteResult(outcome="denied", reason="unknown_action")
+# without consulting check_access (symmetric with _READ_PARAM_TYPES).
+# `write` and `append` share WriteContentParams; the action string
+# dispatches to the matching file_ops method.
+_WRITE_PARAM_TYPES: dict[str, type[WriteParams]] = {
+    "write": WriteContentParams,
+    "append": WriteContentParams,
+    "edit": EditParams,
+    "delete": DeleteParams,
 }
 
 
@@ -478,6 +501,223 @@ class OperationRouter:
         action: str,
         params: WriteParams,
     ) -> RoutedWriteResult:
-        raise NotImplementedError(
-            "BL-058 AP-3: implement write slice"
+        # Step 1: validate action + params type (router-side structural check).
+        expected_type = _WRITE_PARAM_TYPES.get(action)
+        if expected_type is None:
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_UNKNOWN_ACTION,
+            )
+        if not isinstance(params, expected_type):
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_ACTION_PARAM_MISMATCH,
+            )
+
+        # Edit is structurally a write action but with content_after
+        # materialization. AP-3.3 implements it. Until then, keep edit
+        # explicitly out of route_write so a stray dispatch can't silently
+        # mis-execute as write.
+        if action == "edit":
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_UNSUPPORTED_ACTION,
+                reason="edit_deferred_to_ap_3_3",
+            )
+
+        # Step 2: extract path (all remaining actions have params.path).
+        path = params.path  # type: ignore[attr-defined]
+
+        # Step 3: access decision (fail-closed on any exception).
+        try:
+            decision = self._access_service.check_access(client_id, action, path)
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_S1_UNAVAILABLE,
+            )
+
+        diagnostics = _diagnostics_from_decision(decision)
+
+        # Step 4: branch on decision.status.
+        if decision.status == "denied":
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=decision.reason,
+                diagnostics=diagnostics,
+            )
+        if decision.status == "session_required":
+            # Defense in depth: writes never legitimately enter the session
+            # gate (check_access write-path is binary: allow/pending).
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_UNEXPECTED_SESSION_REQUIRED_ON_WRITE,
+                diagnostics=diagnostics,
+            )
+        if decision.status == "allow":
+            return self._dispatch_auto_approve_write(
+                action, params, diagnostics,
+            )
+        if decision.status == "pending_confirmation":
+            return self._dispatch_pending_write(
+                client_id, action, params, diagnostics,
+            )
+        return RoutedWriteResult(
+            outcome="error",
+            failure_class=_FC_ACCESS_DECISION_ERROR,
+            diagnostics=diagnostics,
         )
+
+    def _dispatch_auto_approve_write(
+        self,
+        action: str,
+        params: WriteParams,
+        diagnostics: dict[str, Any],
+    ) -> RoutedWriteResult:
+        """Execute auto-approved write/append/delete via file_ops.
+
+        Edit is filtered out in route_write; this helper handles the three
+        AP-3.2 actions. Each branch maps known file_ops exceptions to
+        stable router vocabulary; the path-validation/file-not-found/
+        is-directory exceptions arrive as denied/<reason>/race because
+        check_access's pre-checks already cleared the target. A miss here
+        means the world changed between check_access and dispatch.
+        """
+        path = params.path  # type: ignore[attr-defined]
+        race_diag = {**diagnostics, "race_after_access_check": True}
+
+        try:
+            if action == "write":
+                raw = self._file_ops.write_file(
+                    path, params.content,  # type: ignore[attr-defined]
+                )
+            elif action == "append":
+                raw = self._file_ops.append_file(
+                    path, params.content,  # type: ignore[attr-defined]
+                )
+            elif action == "delete":
+                raw = self._file_ops.delete_file(path)
+            else:
+                # Unreachable: validated in route_write step 1 + edit-filter.
+                return RoutedWriteResult(
+                    outcome="error",
+                    failure_class=_FC_OPERATION_FAILED,
+                    diagnostics=diagnostics,
+                )
+        except PathValidationError:
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics=race_diag,
+            )
+        except FileNotFoundError:
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_FILE_NOT_FOUND,
+                diagnostics=race_diag,
+            )
+        except IsADirectoryError:
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_IS_DIRECTORY,
+                diagnostics=race_diag,
+            )
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_OPERATION_FAILED,
+                diagnostics=diagnostics,
+            )
+
+        return RoutedWriteResult(
+            outcome="success",
+            data=dict(raw) if isinstance(raw, dict) else None,
+            diagnostics=diagnostics,
+        )
+
+    def _dispatch_pending_write(
+        self,
+        client_id: str,
+        action: str,
+        params: WriteParams,
+        diagnostics: dict[str, Any],
+    ) -> RoutedWriteResult:
+        """Stage a pending write/append/delete request via ConfirmationHub.
+
+        check_access already validated existence for append/delete and
+        boundary for all three; the re-checks below are defense in depth
+        against races between check_access and request creation. Polling
+        is the adapter's concern; this method returns immediately after
+        the Hub call.
+        """
+        path = params.path  # type: ignore[attr-defined]
+        race_diag = {**diagnostics, "race_after_access_check": True}
+
+        # P1: re-resolve path (boundary check at this moment).
+        try:
+            target_abs = self._file_ops.validate_and_resolve_path(path)
+        except PathValidationError:
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics=race_diag,
+            )
+
+        target_exists = target_abs.exists()
+
+        # P2: existence/type checks (defense in depth).
+        if action in ("append", "delete") and not target_exists:
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_FILE_NOT_FOUND,
+                diagnostics=race_diag,
+            )
+        if action == "delete" and target_abs.is_dir():
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_IS_DIRECTORY,
+                diagnostics=race_diag,
+            )
+
+        # P3: target_pre_hash. write into a non-existent file legitimately
+        # has no pre-hash; for append/delete (and write into an existing
+        # file) we hash to let the hub detect target drift before exec.
+        if action == "write" and not target_exists:
+            pre_hash: Optional[str] = None
+        else:
+            try:
+                pre_hash = self._file_ops.calculate_file_hash(target_abs)
+            except Exception:
+                return RoutedWriteResult(
+                    outcome="error",
+                    failure_class=_FC_HASH_UNAVAILABLE,
+                    diagnostics=diagnostics,
+                )
+
+        # P4: stage the pending request with the hub.
+        content = (
+            params.content  # type: ignore[attr-defined]
+            if action in ("write", "append")
+            else None
+        )
+        try:
+            request_id = self._confirmation_hub.create_request(
+                client_id=client_id,
+                action=action,
+                path=path,
+                content=content,
+                target_pre_hash=pre_hash,
+            )
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_HUB_UNAVAILABLE,
+                diagnostics=diagnostics,
+            )
+
+        return RoutedWriteResult(
+            outcome="pending_confirmation",
+            request_id=request_id,
+            diagnostics=diagnostics,
+        )
+

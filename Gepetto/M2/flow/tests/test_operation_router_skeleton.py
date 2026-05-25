@@ -53,7 +53,7 @@ EXPECTED_READ_RESULT_FIELDS = {
 }
 
 EXPECTED_WRITE_RESULT_FIELDS = {
-    "outcome", "request_id", "failure_class", "reason", "diagnostics",
+    "outcome", "request_id", "data", "failure_class", "reason", "diagnostics",
 }
 
 TRANSPORT_BLACKLIST = {
@@ -148,17 +148,3 @@ def test_public_api_minimal() -> None:
         if callable(value) and not name.startswith("_")
     }
     assert public == {"route_read", "route_write"}, f"public API drift: {public}"
-
-
-def test_route_write_not_implemented() -> None:
-    """route_write raises NotImplementedError with AP-3 hint.
-
-    AP-2 made route_read productive; route_write remains skeleton
-    until AP-3.
-    """
-    router = opr.OperationRouter(
-        access_service=Mock(), file_ops=Mock(), confirmation_hub=Mock(),
-    )
-    with pytest.raises(NotImplementedError) as exc_info:
-        router.route_write(client_id="c1", action="delete", params=opr.DeleteParams(path="/x"))
-    assert "AP-3" in str(exc_info.value)

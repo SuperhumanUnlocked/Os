@@ -1,0 +1,546 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Operation Router route_write Tests"
+# DocType: "Code"
+# CodeType: "Tests"
+# System: "Gepetto"
+# Component: "Gepetto.M2.Flow.OperationRouter.Tests.Write"
+# FilePath: "Gepetto/M2/flow/tests/test_operation_router_write.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Stabilizing"
+# Status: "Active"
+# Summary: >
+#   Behavioral tests for OperationRouter.route_write (BL-058 AP-3.2).
+#   Covers write/append/delete via auto-approve + pending workflow.
+#   Edit is deferred to AP-3.3.
+# DocID: "bl058-op-router-write-tests-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.M2.Flow.OperationRouter"
+# DependsOn:
+#   - "pip:pytest"
+# ---
+
+"""Behavioral tests for route_write (BL-058 AP-3.2)."""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest.mock import MagicMock, Mock
+
+import pytest
+
+from Gepetto.EC.file_service.access_service import AccessDecision
+from Gepetto.EC.file_service.file_ops import PathValidationError
+from Gepetto.M2.flow import operation_router as opr
+
+
+def _make_decision(status: str, **overrides: Any) -> AccessDecision:
+    """Build an AccessDecision with sane defaults plus overrides."""
+    defaults: dict[str, Any] = {
+        "status": status,
+        "client_id": "c1",
+        "client_type": "external",
+        "action": "write",
+        "path": "/x",
+        "reason": None,
+        "request_id": None,
+        "expires_at": None,
+        "meta": None,
+        "resolved_path": "/abs/x",
+        "client_workspace_root": "/abs",
+        "requested_path_kind": "relative",
+        "approval_mode": "auto",
+        "approval_outcome": "approved",
+    }
+    defaults.update(overrides)
+    return AccessDecision(**defaults)
+
+
+def _make_router(
+    *,
+    decision: AccessDecision | None = None,
+    check_access_raises: Exception | None = None,
+    file_ops_returns: dict[str, Any] | None = None,
+    file_ops_raises: dict[str, Exception] | None = None,
+    hub_request_id: str = "req_abc123",
+    hub_raises: Exception | None = None,
+    target_exists: bool = True,
+    target_is_dir: bool = False,
+    hash_raises: Exception | None = None,
+    hash_value: str = "sha256:deadbeef",
+    validate_raises: Exception | None = None,
+) -> tuple[opr.OperationRouter, MagicMock, MagicMock, MagicMock]:
+    """Build a router with mocked dependencies.
+
+    Returns (router, access_service, file_ops, confirmation_hub).
+
+    file_ops_returns/file_ops_raises: per-method dict keyed by method name
+    (write_file/append_file/delete_file). Default returns: dicts with
+    status=success. Default raises: none.
+    """
+    access_service = MagicMock()
+    file_ops = MagicMock()
+    confirmation_hub = MagicMock()
+
+    if check_access_raises is not None:
+        access_service.check_access.side_effect = check_access_raises
+    else:
+        access_service.check_access.return_value = (
+            decision if decision is not None else _make_decision("allow")
+        )
+
+    # Configure write/append/delete defaults.
+    defaults = {
+        "write_file": {"status": "success", "path": "x", "bytes_written": 10},
+        "append_file": {"status": "success", "path": "x", "bytes_written": 5},
+        "delete_file": {"path": "x", "bytes_deleted": 7},
+    }
+    for method_name, default_return in defaults.items():
+        method = getattr(file_ops, method_name)
+        if file_ops_raises and method_name in file_ops_raises:
+            method.side_effect = file_ops_raises[method_name]
+        elif file_ops_returns and method_name in file_ops_returns:
+            method.return_value = file_ops_returns[method_name]
+        else:
+            method.return_value = default_return
+
+    # Configure validate_and_resolve_path + calculate_file_hash for pending.
+    target_mock = MagicMock()
+    target_mock.exists.return_value = target_exists
+    target_mock.is_dir.return_value = target_is_dir
+    if validate_raises is not None:
+        file_ops.validate_and_resolve_path.side_effect = validate_raises
+    else:
+        file_ops.validate_and_resolve_path.return_value = target_mock
+
+    if hash_raises is not None:
+        file_ops.calculate_file_hash.side_effect = hash_raises
+    else:
+        file_ops.calculate_file_hash.return_value = hash_value
+
+    # Configure hub.
+    if hub_raises is not None:
+        confirmation_hub.create_request.side_effect = hub_raises
+    else:
+        confirmation_hub.create_request.return_value = hub_request_id
+
+    router = opr.OperationRouter(
+        access_service=access_service,
+        file_ops=file_ops,
+        confirmation_hub=confirmation_hub,
+    )
+    return router, access_service, file_ops, confirmation_hub
+
+
+# ----------------------------------------------------------------------
+# Step 1 validation tests
+# ----------------------------------------------------------------------
+
+def test_route_write_unknown_action_denied() -> None:
+    """Unknown action denied without consulting check_access."""
+    router, access_service, _, _ = _make_router()
+    result = router.route_write(
+        client_id="c1",
+        action="bogus",
+        params=opr.WriteContentParams(path="/x", content="y"),
+    )
+    assert result.outcome == "denied"
+    assert result.reason == "unknown_action"
+    assert not access_service.check_access.called
+
+
+def test_route_write_action_param_mismatch() -> None:
+    """Action/params type mismatch returns error/action_param_mismatch."""
+    router, _, _, _ = _make_router()
+    result = router.route_write(
+        client_id="c1",
+        action="write",
+        params=opr.DeleteParams(path="/x"),  # wrong type for write
+    )
+    assert result.outcome == "error"
+    assert result.failure_class == "action_param_mismatch"
+
+
+def test_route_write_edit_deferred_to_ap_3_3() -> None:
+    """Edit returns unsupported_action with AP-3.3 reason."""
+    router, _, _, _ = _make_router()
+    result = router.route_write(
+        client_id="c1",
+        action="edit",
+        params=opr.EditParams(path="/x", edits=()),
+    )
+    assert result.outcome == "error"
+    assert result.failure_class == "unsupported_action"
+    assert result.reason == "edit_deferred_to_ap_3_3"
+
+
+# ----------------------------------------------------------------------
+# check_access exception + status branching
+# ----------------------------------------------------------------------
+
+def test_route_write_check_access_exception_fail_closed() -> None:
+    """check_access exception maps to error/s1_unavailable."""
+    router, _, _, _ = _make_router(check_access_raises=RuntimeError("db down"))
+    result = router.route_write(
+        client_id="c1",
+        action="write",
+        params=opr.WriteContentParams(path="/x", content="y"),
+    )
+    assert result.outcome == "error"
+    assert result.failure_class == "s1_unavailable"
+
+
+def test_route_write_denied_propagates_reason() -> None:
+    """denied decision propagates reason + diagnostics."""
+    decision = _make_decision("denied", reason="boundary_violation")
+    router, _, _, _ = _make_router(decision=decision)
+    result = router.route_write(
+        client_id="c1",
+        action="write",
+        params=opr.WriteContentParams(path="/x", content="y"),
+    )
+    assert result.outcome == "denied"
+    assert result.reason == "boundary_violation"
+    assert result.diagnostics  # populated from decision
+
+
+def test_route_write_unexpected_session_required() -> None:
+    """session_required on write maps to error/unexpected_session_required_on_write."""
+    decision = _make_decision("session_required")
+    router, _, _, _ = _make_router(decision=decision)
+    result = router.route_write(
+        client_id="c1",
+        action="write",
+        params=opr.WriteContentParams(path="/x", content="y"),
+    )
+    assert result.outcome == "error"
+    assert result.failure_class == "unexpected_session_required_on_write"
+
+
+def test_route_write_unknown_status_access_decision_error() -> None:
+    """Unknown decision.status maps to error/access_decision_error."""
+    decision = _make_decision("weird_status")
+    router, _, _, _ = _make_router(decision=decision)
+    result = router.route_write(
+        client_id="c1",
+        action="write",
+        params=opr.WriteContentParams(path="/x", content="y"),
+    )
+    assert result.outcome == "error"
+    assert result.failure_class == "access_decision_error"
+
+
+# ----------------------------------------------------------------------
+# Auto-approve success paths
+# ----------------------------------------------------------------------
+
+PRODUCTIVE_WRITE_ACTIONS = [
+    ("write", opr.WriteContentParams(path="/x", content="y"), "write_file"),
+    ("append", opr.WriteContentParams(path="/x", content="y"), "append_file"),
+    ("delete", opr.DeleteParams(path="/x"), "delete_file"),
+]
+
+
+@pytest.mark.parametrize("action,params,fileops_method", PRODUCTIVE_WRITE_ACTIONS)
+def test_route_write_auto_approve_success(action, params, fileops_method) -> None:
+    """Each auto-approved write action dispatches to the correct file_ops method."""
+    router, _, file_ops, hub = _make_router(decision=_make_decision("allow"))
+    result = router.route_write(client_id="c1", action=action, params=params)
+
+    assert result.outcome == "success"
+    assert result.data is not None
+    assert isinstance(result.data, dict)
+    assert getattr(file_ops, fileops_method).called
+    assert not hub.create_request.called  # auto-approve must not call hub
+
+
+# ----------------------------------------------------------------------
+# Auto-approve error paths
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("action,params,fileops_method", PRODUCTIVE_WRITE_ACTIONS)
+def test_route_write_auto_approve_path_validation_error(
+    action, params, fileops_method,
+) -> None:
+    """PathValidationError from file_ops -> denied/path_validation_error/race."""
+    router, _, _, _ = _make_router(
+        decision=_make_decision("allow"),
+        file_ops_raises={fileops_method: PathValidationError("escape")},
+    )
+    result = router.route_write(client_id="c1", action=action, params=params)
+    assert result.outcome == "denied"
+    assert result.reason == "path_validation_error"
+    assert result.diagnostics.get("race_after_access_check") is True
+
+
+def test_route_write_auto_approve_append_file_not_found() -> None:
+    """FileNotFoundError on append -> denied/file_not_found/race."""
+    router, _, _, _ = _make_router(
+        decision=_make_decision("allow"),
+        file_ops_raises={"append_file": FileNotFoundError("gone")},
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="append",
+        params=opr.WriteContentParams(path="/x", content="y"),
+    )
+    assert result.outcome == "denied"
+    assert result.reason == "file_not_found"
+    assert result.diagnostics.get("race_after_access_check") is True
+
+
+def test_route_write_auto_approve_delete_file_not_found() -> None:
+    """FileNotFoundError on delete -> denied/file_not_found/race."""
+    router, _, _, _ = _make_router(
+        decision=_make_decision("allow"),
+        file_ops_raises={"delete_file": FileNotFoundError("gone")},
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="delete",
+        params=opr.DeleteParams(path="/x"),
+    )
+    assert result.outcome == "denied"
+    assert result.reason == "file_not_found"
+
+
+def test_route_write_auto_approve_delete_is_directory() -> None:
+    """IsADirectoryError on delete -> denied/is_directory/race."""
+    router, _, _, _ = _make_router(
+        decision=_make_decision("allow"),
+        file_ops_raises={"delete_file": IsADirectoryError("is dir")},
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="delete",
+        params=opr.DeleteParams(path="/x"),
+    )
+    assert result.outcome == "denied"
+    assert result.reason == "is_directory"
+    assert result.diagnostics.get("race_after_access_check") is True
+
+
+def test_route_write_auto_approve_generic_exception() -> None:
+    """Generic Exception from file_ops -> error/operation_failed."""
+    router, _, _, _ = _make_router(
+        decision=_make_decision("allow"),
+        file_ops_raises={"write_file": RuntimeError("disk full")},
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="write",
+        params=opr.WriteContentParams(path="/x", content="y"),
+    )
+    assert result.outcome == "error"
+    assert result.failure_class == "operation_failed"
+
+
+# ----------------------------------------------------------------------
+# Pending workflow
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("action,params,fileops_method", PRODUCTIVE_WRITE_ACTIONS)
+def test_route_write_pending_creates_hub_request(
+    action, params, fileops_method,
+) -> None:
+    """Pending decision routes through hub.create_request and returns request_id."""
+    router, _, file_ops, hub = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=True,
+        target_is_dir=False,
+    )
+    result = router.route_write(client_id="c1", action=action, params=params)
+
+    assert result.outcome == "pending_confirmation"
+    assert result.request_id == "req_abc123"
+    assert hub.create_request.called
+    # Hub must receive the literal action (no edit-style rewriting in 3.2).
+    call_kwargs = hub.create_request.call_args.kwargs
+    assert call_kwargs["action"] == action
+    # No file_ops mutation in pending path.
+    assert not getattr(file_ops, fileops_method).called
+
+
+@pytest.mark.parametrize("action,params", [
+    ("write", opr.WriteContentParams(path="/x", content="y")),
+    ("append", opr.WriteContentParams(path="/x", content="y")),
+    ("delete", opr.DeleteParams(path="/x")),
+])
+def test_route_write_pending_no_filesystem_mutation(action, params) -> None:
+    """Pending path must not touch write_file/append_file/delete_file."""
+    router, _, file_ops, _ = _make_router(
+        decision=_make_decision("pending_confirmation"),
+    )
+    router.route_write(client_id="c1", action=action, params=params)
+    assert not file_ops.write_file.called
+    assert not file_ops.append_file.called
+    assert not file_ops.delete_file.called
+
+
+def test_route_write_pending_hub_exception_fail_closed() -> None:
+    """hub.create_request exception -> error/hub_unavailable."""
+    router, _, _, _ = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        hub_raises=RuntimeError("hub down"),
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="write",
+        params=opr.WriteContentParams(path="/x", content="y"),
+    )
+    assert result.outcome == "error"
+    assert result.failure_class == "hub_unavailable"
+
+
+def test_route_write_pending_hash_exception_fail_closed() -> None:
+    """calculate_file_hash exception (when needed) -> error/hash_unavailable."""
+    router, _, _, _ = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=True,
+        hash_raises=OSError("io error"),
+    )
+    # append always needs pre-hash (existing target)
+    result = router.route_write(
+        client_id="c1",
+        action="append",
+        params=opr.WriteContentParams(path="/x", content="y"),
+    )
+    assert result.outcome == "error"
+    assert result.failure_class == "hash_unavailable"
+
+
+def test_route_write_pending_append_target_missing_denied() -> None:
+    """Pending append on missing target -> denied/file_not_found/race (defense in depth)."""
+    router, _, _, _ = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=False,
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="append",
+        params=opr.WriteContentParams(path="/x", content="y"),
+    )
+    assert result.outcome == "denied"
+    assert result.reason == "file_not_found"
+    assert result.diagnostics.get("race_after_access_check") is True
+
+
+def test_route_write_pending_delete_target_missing_denied() -> None:
+    """Pending delete on missing target -> denied/file_not_found/race."""
+    router, _, _, _ = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=False,
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="delete",
+        params=opr.DeleteParams(path="/x"),
+    )
+    assert result.outcome == "denied"
+    assert result.reason == "file_not_found"
+
+
+def test_route_write_pending_delete_directory_denied() -> None:
+    """Pending delete on directory target -> denied/is_directory/race."""
+    router, _, _, _ = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=True,
+        target_is_dir=True,
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="delete",
+        params=opr.DeleteParams(path="/x"),
+    )
+    assert result.outcome == "denied"
+    assert result.reason == "is_directory"
+
+
+def test_route_write_pending_write_no_pre_hash_if_not_exists() -> None:
+    """Pending write into non-existent target passes pre_hash=None."""
+    router, _, _, hub = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=False,
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="write",
+        params=opr.WriteContentParams(path="/new.txt", content="y"),
+    )
+    assert result.outcome == "pending_confirmation"
+    call_kwargs = hub.create_request.call_args.kwargs
+    assert call_kwargs["target_pre_hash"] is None
+
+
+def test_route_write_pending_write_existing_target_has_pre_hash() -> None:
+    """Pending write onto existing target sends a pre_hash."""
+    router, _, _, hub = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=True,
+        hash_value="sha256:cafe",
+    )
+    router.route_write(
+        client_id="c1",
+        action="write",
+        params=opr.WriteContentParams(path="/x", content="y"),
+    )
+    call_kwargs = hub.create_request.call_args.kwargs
+    assert call_kwargs["target_pre_hash"] == "sha256:cafe"
+
+
+def test_route_write_pending_validate_path_error_denied() -> None:
+    """validate_and_resolve_path raising PathValidationError -> denied/race."""
+    router, _, _, _ = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        validate_raises=PathValidationError("traversal"),
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="write",
+        params=opr.WriteContentParams(path="../etc", content="y"),
+    )
+    assert result.outcome == "denied"
+    assert result.reason == "path_validation_error"
+    assert result.diagnostics.get("race_after_access_check") is True
+
+
+def test_route_write_diagnostics_propagated() -> None:
+    """Diagnostics dict from AccessDecision is propagated to result."""
+    decision = _make_decision(
+        "allow",
+        resolved_path="/abs/foo",
+        client_workspace_root="/abs",
+        approval_mode="auto",
+        approval_outcome="approved",
+    )
+    router, _, _, _ = _make_router(decision=decision)
+    result = router.route_write(
+        client_id="c1",
+        action="write",
+        params=opr.WriteContentParams(path="foo", content="y"),
+    )
+    assert result.diagnostics.get("resolved_path") == "/abs/foo"
+    assert result.diagnostics.get("approval_mode") == "auto"
+
+
+def test_route_write_pending_hub_receives_delete_action_with_none_content() -> None:
+    """Pending delete: hub gets action=delete and content=None."""
+    router, _, _, hub = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=True,
+    )
+    router.route_write(
+        client_id="c1",
+        action="delete",
+        params=opr.DeleteParams(path="/x"),
+    )
+    call_kwargs = hub.create_request.call_args.kwargs
+    assert call_kwargs["action"] == "delete"
+    assert call_kwargs["content"] is None
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])
