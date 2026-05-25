@@ -1,0 +1,170 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Operation Router Skeleton Tests"
+# DocType: "Code"
+# CodeType: "Tests"
+# System: "Gepetto"
+# Component: "Gepetto.M2.Flow.OperationRouter.Tests"
+# FilePath: "Gepetto/M2/flow/tests/test_operation_router_skeleton.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "1 - Experimental"
+# Status: "Active"
+# Summary: >
+#   Structural skeleton tests for operation_router (BL-058 AP-1).
+#   No behavioral coverage -- begins in AP-2.
+# DocID: "bl058-op-router-tests-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.M2.Flow.OperationRouter"
+# DependsOn:
+#   - "pip:pytest"
+# ---
+
+"""Skeleton tests for operation_router (BL-058 AP-1)."""
+
+from __future__ import annotations
+
+from unittest.mock import Mock
+
+import pytest
+
+from Gepetto.M2.flow import operation_router as opr
+
+
+PUBLIC_SYMBOLS = [
+    "OperationParams", "ReadParams", "WriteParams",
+    "ListParams", "ReadPreviewParams", "ReadTailParams", "ReadRangeParams",
+    "SearchContentParams", "ReadMultiParams", "TreeParams",
+    "WriteContentParams", "EditParams", "DeleteParams",
+    "OperationRouter",
+]
+
+READ_PARAM_CLASSES = [
+    "ListParams", "ReadPreviewParams", "ReadTailParams", "ReadRangeParams",
+    "SearchContentParams", "ReadMultiParams", "TreeParams",
+]
+
+WRITE_PARAM_CLASSES = ["WriteContentParams", "EditParams", "DeleteParams"]
+
+EXPECTED_READ_RESULT_FIELDS = {
+    "outcome", "data", "failure_class", "reason", "diagnostics",
+}
+
+EXPECTED_WRITE_RESULT_FIELDS = {
+    "outcome", "request_id", "failure_class", "reason", "diagnostics",
+}
+
+TRANSPORT_BLACKLIST = {
+    "mcp", "fastapi", "httpx", "jsonresponse", "textcontent",
+    "tool_response", "starlette",
+}
+
+
+@pytest.mark.parametrize("symbol", PUBLIC_SYMBOLS)
+def test_module_imports(symbol: str) -> None:
+    """Public symbol importable."""
+    assert hasattr(opr, symbol), f"missing public symbol: {symbol}"
+
+
+@pytest.mark.parametrize("cls_name", READ_PARAM_CLASSES)
+def test_read_param_hierarchy(cls_name: str) -> None:
+    """Read subclass -> ReadParams -> OperationParams; not WriteParams."""
+    cls = getattr(opr, cls_name)
+    assert issubclass(cls, opr.ReadParams)
+    assert issubclass(cls, opr.OperationParams)
+    assert not issubclass(cls, opr.WriteParams)
+
+
+@pytest.mark.parametrize("cls_name", WRITE_PARAM_CLASSES)
+def test_write_param_hierarchy(cls_name: str) -> None:
+    """Write subclass -> WriteParams -> OperationParams; not ReadParams."""
+    cls = getattr(opr, cls_name)
+    assert issubclass(cls, opr.WriteParams)
+    assert issubclass(cls, opr.OperationParams)
+    assert not issubclass(cls, opr.ReadParams)
+
+
+def test_result_fields_complete() -> None:
+    """Result dataclasses expose exactly the documented field set."""
+    assert set(opr.RoutedReadResult.__dataclass_fields__.keys()) == EXPECTED_READ_RESULT_FIELDS
+    assert set(opr.RoutedWriteResult.__dataclass_fields__.keys()) == EXPECTED_WRITE_RESULT_FIELDS
+
+
+def test_result_transport_neutral() -> None:
+    """Result annotations contain no wire-protocol terms."""
+    for cls in (opr.RoutedReadResult, opr.RoutedWriteResult):
+        for field_name, annotation in cls.__annotations__.items():
+            text = str(annotation).lower()
+            for forbidden in TRANSPORT_BLACKLIST:
+                assert forbidden not in text, (
+                    f"{cls.__name__}.{field_name}: forbidden '{forbidden}' in {annotation}"
+                )
+
+
+def test_as_dict_returns_dict_and_omits_none() -> None:
+    """as_dict() returns dict; outcome mandatory; None/empty fields omitted."""
+    assert opr.RoutedReadResult(outcome="success").as_dict() == {"outcome": "success"}
+    assert opr.RoutedWriteResult(outcome="success").as_dict() == {"outcome": "success"}
+
+    full = opr.RoutedReadResult(
+        outcome="error", data={"k": "v"}, failure_class="s1_unavailable",
+        reason="db locked", diagnostics={"trace": "abc"},
+    ).as_dict()
+    assert set(full.keys()) == {"outcome", "data", "failure_class", "reason", "diagnostics"}
+
+
+def test_as_dict_diagnostics_defensive_copy() -> None:
+    """as_dict() defensively copies diagnostics; mutation does not leak back."""
+    read = opr.RoutedReadResult(outcome="success", diagnostics={"original": "value"})
+    out = read.as_dict()
+    out["diagnostics"]["original"] = "MUTATED"
+    out["diagnostics"]["injected"] = "value"
+    assert read.diagnostics == {"original": "value"}
+
+    write = opr.RoutedWriteResult(
+        outcome="pending_confirmation", request_id="req-1",
+        diagnostics={"original": "value"},
+    )
+    out = write.as_dict()
+    out["diagnostics"]["original"] = "MUTATED"
+    out["diagnostics"]["injected"] = "value"
+    assert write.diagnostics == {"original": "value"}
+
+
+def test_router_construction_with_three_deps() -> None:
+    """OperationRouter accepts the three required dependencies."""
+    router = opr.OperationRouter(
+        access_service=Mock(), file_ops=Mock(), confirmation_hub=Mock(),
+    )
+    assert router is not None
+
+
+def test_public_api_minimal() -> None:
+    """Public API is exactly {route_read, route_write}."""
+    public = {
+        name for name, value in opr.OperationRouter.__dict__.items()
+        if callable(value) and not name.startswith("_")
+    }
+    assert public == {"route_read", "route_write"}, f"public API drift: {public}"
+
+
+def test_route_read_not_implemented() -> None:
+    """route_read raises NotImplementedError with AP-2 hint."""
+    router = opr.OperationRouter(
+        access_service=Mock(), file_ops=Mock(), confirmation_hub=Mock(),
+    )
+    with pytest.raises(NotImplementedError) as exc_info:
+        router.route_read(client_id="c1", action="list", params=opr.ListParams(path="/x"))
+    assert "AP-2" in str(exc_info.value)
+
+
+def test_route_write_not_implemented() -> None:
+    """route_write raises NotImplementedError with AP-2 hint."""
+    router = opr.OperationRouter(
+        access_service=Mock(), file_ops=Mock(), confirmation_hub=Mock(),
+    )
+    with pytest.raises(NotImplementedError) as exc_info:
+        router.route_write(client_id="c1", action="delete", params=opr.DeleteParams(path="/x"))
+    assert "AP-2" in str(exc_info.value)
