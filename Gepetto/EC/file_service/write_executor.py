@@ -129,6 +129,13 @@ class WriteExecutor:
             elif action == "append":
                 result = self.file_ops.append_file(path, content)
                 bytes_written = len(content.encode('utf-8'))
+            elif action == "edit":
+                # Hub stores edit payloads with the materialized
+                # content_after (BL-058 AP-3.3). Apply as a write of the
+                # final content; semantically the operation is an edit,
+                # mechanically it's an overwrite with the post-edit text.
+                result = self.file_ops.write_file(path, content)
+                bytes_written = len(content.encode('utf-8'))
             else:
                 return {
                     "status": "error",

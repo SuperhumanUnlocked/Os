@@ -106,6 +106,7 @@ VALID_ACTIONS = frozenset({
     "write",
     "append",
     "edit",
+    "edit_dry_run",
     "delete",
 })
 
@@ -1117,7 +1118,7 @@ class AccessService:
         # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
         # Prevents session requests for non-existent paths.
         # Uses the canonicalised resolved_path from Step 0b — no re-resolve.
-        if action in ("read_preview", "read_tail", "read_range"):
+        if action in ("read_preview", "read_tail", "read_range", "edit_dry_run"):
             if not resolved_path.exists():
                 return AccessDecision(
                     status="denied",
@@ -1201,6 +1202,7 @@ class AccessService:
         is_read_action = action in (
             "read_preview", "read_tail", "read_range",
             "list", "tree", "search_content", "read",
+            "edit_dry_run",
         )
         if is_read_action and client.read_auto_approve:
             read_path_taken = "auto"

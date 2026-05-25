@@ -322,3 +322,87 @@ def test_route_read_unsupported_return_type_caught() -> None:
 
     assert result.outcome == "error"
     assert result.failure_class == "operation_failed"
+
+
+# ----------------------------------------------------------------------
+# edit_dry_run (BL-058 AP-3.3): routes via route_read, calls
+# file_ops.edit_file without limits, returns diff payload.
+# ----------------------------------------------------------------------
+
+from Gepetto.EC.file_service.file_ops import EditOperation, EditValidationError
+
+
+def test_route_read_edit_dry_run_success() -> None:
+    """edit_dry_run dispatches to file_ops.edit_file and returns diff/content_after."""
+    dry_run_result = {
+        "path": "x",
+        "content_after": "new",
+        "diff": "-old\n+new",
+        "edits_applied": 1,
+    }
+    router, _, file_ops = _make_router(file_ops_return=dry_run_result)
+    # _make_router does not configure edit_file specifically; do it now.
+    file_ops.edit_file.return_value = dry_run_result
+
+    params = opr.EditDryRunParams(
+        path="/x",
+        edits=(EditOperation("old", "new"),),
+    )
+    result = router.route_read("c1", "edit_dry_run", params)
+
+    assert result.outcome == "success"
+    assert result.data == dry_run_result
+    file_ops.edit_file.assert_called_once()
+    call_args = file_ops.edit_file.call_args
+    assert call_args[0][0] == "/x"
+    assert call_args[0][1] == [EditOperation("old", "new")]
+
+
+def test_route_read_edit_dry_run_validation_error() -> None:
+    """EditValidationError surfaces as error/edit_validation_failed with details."""
+    router, _, file_ops = _make_router()
+    details = [{"index": 0, "error": "not_found"}]
+    file_ops.edit_file.side_effect = EditValidationError(
+        "validation failed", details=details,
+    )
+
+    params = opr.EditDryRunParams(
+        path="/x",
+        edits=(EditOperation("old", "new"),),
+    )
+    result = router.route_read("c1", "edit_dry_run", params)
+
+    assert result.outcome == "error"
+    assert result.failure_class == "edit_validation_failed"
+    assert result.diagnostics.get("edit_details") == details
+
+
+def test_route_read_edit_dry_run_file_not_found_denied() -> None:
+    """FileNotFoundError -> denied/file_not_found/race (defense in depth)."""
+    router, _, file_ops = _make_router()
+    file_ops.edit_file.side_effect = FileNotFoundError("gone")
+
+    params = opr.EditDryRunParams(
+        path="/x",
+        edits=(EditOperation("old", "new"),),
+    )
+    result = router.route_read("c1", "edit_dry_run", params)
+
+    assert result.outcome == "denied"
+    assert result.reason == "file_not_found"
+    assert result.diagnostics.get("race_after_access_check") is True
+
+
+def test_route_read_edit_dry_run_value_error_invalid() -> None:
+    """ValueError (binary/too large/empty) -> error/edit_invalid."""
+    router, _, file_ops = _make_router()
+    file_ops.edit_file.side_effect = ValueError("binary file")
+
+    params = opr.EditDryRunParams(
+        path="/x",
+        edits=(EditOperation("old", "new"),),
+    )
+    result = router.route_read("c1", "edit_dry_run", params)
+
+    assert result.outcome == "error"
+    assert result.failure_class == "edit_invalid"

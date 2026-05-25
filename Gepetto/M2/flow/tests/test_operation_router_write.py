@@ -164,17 +164,28 @@ def test_route_write_action_param_mismatch() -> None:
     assert result.failure_class == "action_param_mismatch"
 
 
-def test_route_write_edit_deferred_to_ap_3_3() -> None:
-    """Edit returns unsupported_action with AP-3.3 reason."""
-    router, _, _, _ = _make_router()
+def test_route_write_edit_dispatches_to_edit_helper() -> None:
+    """Edit action is routed through _dispatch_edit (smoke test)."""
+    router, _, file_ops, _ = _make_router(decision=_make_decision("allow"))
+    file_ops.edit_file.return_value = {
+        "path": "x",
+        "content_after": "new",
+        "diff": "-a\n+b",
+        "edits_applied": 1,
+    }
+    from Gepetto.EC.file_service.file_ops import EditOperation
+
     result = router.route_write(
         client_id="c1",
         action="edit",
-        params=opr.EditParams(path="/x", edits=()),
+        params=opr.EditParams(
+            path="/x",
+            edits=(EditOperation("a", "b"),),
+        ),
     )
-    assert result.outcome == "error"
-    assert result.failure_class == "unsupported_action"
-    assert result.reason == "edit_deferred_to_ap_3_3"
+    # No more unsupported_action for edit.
+    assert result.outcome == "success"
+    assert result.failure_class is None
 
 
 # ----------------------------------------------------------------------
@@ -540,6 +551,165 @@ def test_route_write_pending_hub_receives_delete_action_with_none_content() -> N
     call_kwargs = hub.create_request.call_args.kwargs
     assert call_kwargs["action"] == "delete"
     assert call_kwargs["content"] is None
+
+
+# ----------------------------------------------------------------------
+# Edit dispatch (BL-058 AP-3.3): materialize content_after, then
+# auto-approve via write_file or pending with action='edit'.
+# ----------------------------------------------------------------------
+
+from Gepetto.EC.file_service.file_ops import EditOperation, EditValidationError
+
+
+def _edit_result(content_after="new content", diff="-old\n+new"):
+    return {
+        "path": "x",
+        "content_after": content_after,
+        "diff": diff,
+        "edits_applied": 1,
+    }
+
+
+def test_route_write_edit_auto_approve_success() -> None:
+    """Edit auto-approve: edit_file -> write_file(content_after) -> success."""
+    router, _, file_ops, _ = _make_router(decision=_make_decision("allow"))
+    file_ops.edit_file.return_value = _edit_result()
+
+    result = router.route_write(
+        client_id="c1",
+        action="edit",
+        params=opr.EditParams(
+            path="/x",
+            edits=(EditOperation("old", "new"),),
+        ),
+    )
+    assert result.outcome == "success"
+    assert result.data["diff"] == "-old\n+new"
+    assert result.data["edits_applied"] == 1
+    # write_file called with content_after.
+    file_ops.write_file.assert_called_once()
+    call_args = file_ops.write_file.call_args
+    assert call_args[0][1] == "new content"
+
+
+def test_route_write_edit_pending_creates_hub_request_with_edit_action() -> None:
+    """Pending edit: hub.create_request gets action='edit' and content_after."""
+    router, _, file_ops, hub = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=True,
+    )
+    file_ops.edit_file.return_value = _edit_result(content_after="new c")
+
+    result = router.route_write(
+        client_id="c1",
+        action="edit",
+        params=opr.EditParams(
+            path="/x",
+            edits=(EditOperation("old", "new"),),
+        ),
+    )
+    assert result.outcome == "pending_confirmation"
+    assert result.request_id == "req_abc123"
+    call_kwargs = hub.create_request.call_args.kwargs
+    assert call_kwargs["action"] == "edit"   # AP-3.3 / OQ-5: edit verbatim
+    assert call_kwargs["content"] == "new c"
+    assert call_kwargs["target_pre_hash"] is not None
+    # write_file NOT called in pending path.
+    assert not file_ops.write_file.called
+
+
+def test_route_write_edit_pending_no_filesystem_mutation() -> None:
+    """Edit pending must not call write_file / append_file / delete_file."""
+    router, _, file_ops, _ = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=True,
+    )
+    file_ops.edit_file.return_value = _edit_result()
+    router.route_write(
+        client_id="c1",
+        action="edit",
+        params=opr.EditParams(
+            path="/x",
+            edits=(EditOperation("old", "new"),),
+        ),
+    )
+    assert not file_ops.write_file.called
+    assert not file_ops.append_file.called
+    assert not file_ops.delete_file.called
+
+
+def test_route_write_edit_validation_error_before_hub() -> None:
+    """EditValidationError surfaces before hub is consulted."""
+    router, _, file_ops, hub = _make_router(
+        decision=_make_decision("pending_confirmation"),
+    )
+    details = [{"index": 0, "error": "not_found"}]
+    file_ops.edit_file.side_effect = EditValidationError(
+        "validation failed", details=details,
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="edit",
+        params=opr.EditParams(
+            path="/x",
+            edits=(EditOperation("old", "new"),),
+        ),
+    )
+    assert result.outcome == "error"
+    assert result.failure_class == "edit_validation_failed"
+    assert result.diagnostics.get("edit_details") == details
+    assert not hub.create_request.called
+
+
+def test_route_write_edit_file_not_found_denied() -> None:
+    """FileNotFoundError on edit_file -> denied/file_not_found/race."""
+    router, _, file_ops, _ = _make_router(decision=_make_decision("allow"))
+    file_ops.edit_file.side_effect = FileNotFoundError("gone")
+    result = router.route_write(
+        client_id="c1",
+        action="edit",
+        params=opr.EditParams(
+            path="/x",
+            edits=(EditOperation("old", "new"),),
+        ),
+    )
+    assert result.outcome == "denied"
+    assert result.reason == "file_not_found"
+    assert result.diagnostics.get("race_after_access_check") is True
+
+
+def test_route_write_edit_value_error_invalid() -> None:
+    """ValueError (binary/too large) -> error/edit_invalid."""
+    router, _, file_ops, _ = _make_router(decision=_make_decision("allow"))
+    file_ops.edit_file.side_effect = ValueError("binary file")
+    result = router.route_write(
+        client_id="c1",
+        action="edit",
+        params=opr.EditParams(
+            path="/x",
+            edits=(EditOperation("old", "new"),),
+        ),
+    )
+    assert result.outcome == "error"
+    assert result.failure_class == "edit_invalid"
+
+
+def test_route_write_edit_denied_short_circuits() -> None:
+    """Edit with denied decision returns denied without calling edit_file."""
+    router, _, file_ops, _ = _make_router(
+        decision=_make_decision("denied", reason="boundary_violation"),
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="edit",
+        params=opr.EditParams(
+            path="/x",
+            edits=(EditOperation("old", "new"),),
+        ),
+    )
+    assert result.outcome == "denied"
+    assert result.reason == "boundary_violation"
+    assert not file_ops.edit_file.called
 
 
 if __name__ == "__main__":

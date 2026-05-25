@@ -529,3 +529,35 @@ class TestReadAutoApproveBypass:
         assert svc.check_access("internal_2", "read_preview", "test.txt").status == "session_required"
         gov_tooling.set_approval("internal_2", read=True, actor="test")
         assert svc.check_access("internal_2", "read_preview", "test.txt").status == "allow"
+
+
+class TestEditDryRunGovernance:
+    """check_access for edit_dry_run treats it as a read action (BL-058 AP-3.3).
+
+    edit_dry_run is state-less from the target's perspective, so its policy
+    follows read_auto_approve + session state — symmetric to read_preview.
+    """
+
+    def test_edit_dry_run_read_auto_approve_true_allows(self, svc):
+        """read_auto_approve=True → allow without session."""
+        decision = svc.check_access("internal_2", "edit_dry_run", "test.txt")
+        assert decision.status == "allow"
+
+    def test_edit_dry_run_read_auto_approve_false_requires_session(self, svc, gov_tooling):
+        """read_auto_approve=False, no session → session_required."""
+        gov_tooling.set_approval("internal_2", read=False, actor="test")
+        decision = svc.check_access("internal_2", "edit_dry_run", "test.txt")
+        assert decision.status == "session_required"
+        assert decision.reason == "no_active_session_pending_approval"
+
+    def test_edit_dry_run_file_not_found_denied(self, svc):
+        """Missing target → denied/file_not_found (Step 0.5 pre-check)."""
+        decision = svc.check_access("internal_2", "edit_dry_run", "does_not_exist.txt")
+        assert decision.status == "denied"
+        assert decision.reason == "file_not_found"
+
+    def test_edit_dry_run_boundary_violation_denied(self, svc):
+        """Path outside workspace → denied at boundary check."""
+        decision = svc.check_access("internal_2", "edit_dry_run", "../escape.txt")
+        assert decision.status == "denied"
+        assert "workspace_boundary_violation" in decision.reason

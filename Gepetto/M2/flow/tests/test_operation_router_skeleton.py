@@ -37,6 +37,7 @@ PUBLIC_SYMBOLS = [
     "OperationParams", "ReadParams", "WriteParams",
     "ListParams", "ReadPreviewParams", "ReadTailParams", "ReadRangeParams",
     "SearchContentParams", "ReadMultiParams", "TreeParams",
+    "EditDryRunParams",
     "WriteContentParams", "EditParams", "DeleteParams",
     "OperationRouter",
 ]
@@ -44,6 +45,7 @@ PUBLIC_SYMBOLS = [
 READ_PARAM_CLASSES = [
     "ListParams", "ReadPreviewParams", "ReadTailParams", "ReadRangeParams",
     "SearchContentParams", "ReadMultiParams", "TreeParams",
+    "EditDryRunParams",
 ]
 
 WRITE_PARAM_CLASSES = ["WriteContentParams", "EditParams", "DeleteParams"]

@@ -16,9 +16,9 @@
 #   (MCP, HTTP). Consumes AccessService.check_access as policy
 #   contract, dispatches to FileOperations, orchestrates
 #   ConfirmationHub for write approvals. Transport-neutral.
-#   route_read implemented for 6 read actions (AP-2);
-#   route_write implemented for write/append/delete (AP-3.2);
-#   edit deferred to AP-3.3.
+#   route_read implemented for 6 read actions + edit_dry_run
+#   (AP-2, AP-3.3); route_write implemented for write/append/
+#   delete (AP-3.2) and edit (AP-3.3).
 # DocID: "bl058-op-router-001"
 # Visibility: "Visible"
 # Calls:
@@ -28,12 +28,13 @@
 # DependsOn: []
 # ---
 
-"""Operation Router (BL-058 AP-3.2).
+"""Operation Router (BL-058 AP-3.3).
 
-route_read routes 6 read actions end-to-end (AP-2). route_write routes
-write/append/delete end-to-end via check_access -> dispatch helper:
-auto-approve via FileOperations directly, pending via ConfirmationHub.
-edit returns unsupported_action until AP-3.3.
+route_read routes 6 read actions plus edit_dry_run end-to-end. route_write
+routes write/append/delete via dispatch helpers and edit via a dedicated
+helper that materializes content_after before branching on auto-approve
+vs pending. The Hub receives action='edit' verbatim; the WriteExecutor
+maps it to a write of the materialized content_after.
 
 See workspace/BL-058_MCP_Adapter_Routing_Konsolidation.md (concept v2.0)
 and the AP-3 concept artifact.
@@ -47,6 +48,7 @@ from typing import Any, Literal, Optional
 from Gepetto.EC.file_service.access_service import AccessDecision, AccessService
 from Gepetto.EC.file_service.file_ops import (
     EditOperation,
+    EditValidationError,
     FileOperations,
     PathValidationError,
 )
@@ -82,6 +84,8 @@ _FC_ACCESS_DECISION_ERROR = "access_decision_error"
 _FC_LIMITS_UNAVAILABLE = "limits_unavailable"
 _FC_HASH_UNAVAILABLE = "hash_unavailable"
 _FC_HUB_UNAVAILABLE = "hub_unavailable"
+_FC_EDIT_VALIDATION_FAILED = "edit_validation_failed"
+_FC_EDIT_INVALID = "edit_invalid"
 _FC_OPERATION_FAILED = "operation_failed"
 
 
@@ -167,10 +171,20 @@ class WriteContentParams(WriteParams):
 
 
 @dataclass(frozen=True, slots=True)
+class EditDryRunParams(ReadParams):
+    """Edit dry-run: computes content_after + diff without disk write.
+
+    Routed via route_read because the operation is state-less from the
+    target file's perspective (in-memory replace, no disk mutation).
+    """
+    path: str
+    edits: tuple[EditOperation, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class EditParams(WriteParams):
     path: str
     edits: tuple[EditOperation, ...]
-    dry_run: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,6 +265,7 @@ _READ_PARAM_TYPES: dict[str, type[ReadParams]] = {
     "search_content": SearchContentParams,
     "read_multi": ReadMultiParams,
     "tree": TreeParams,
+    "edit_dry_run": EditDryRunParams,
 }
 
 
@@ -427,6 +442,24 @@ class OperationRouter:
                 reason=_R_IS_DIRECTORY,
                 diagnostics={**diagnostics, "race_after_access_check": True},
             )
+        except EditValidationError as e:
+            # edit_dry_run only: validation feedback (not_found, multiple
+            # matches per edit). Surfaced with structured details so the
+            # caller can show per-edit errors without parsing strings.
+            return RoutedReadResult(
+                outcome="error",
+                failure_class=_FC_EDIT_VALIDATION_FAILED,
+                reason=str(e),
+                diagnostics={**diagnostics, "edit_details": list(e.details)},
+            )
+        except ValueError as e:
+            # edit_dry_run only: file too large / binary / not regular file.
+            return RoutedReadResult(
+                outcome="error",
+                failure_class=_FC_EDIT_INVALID,
+                reason=str(e),
+                diagnostics=diagnostics,
+            )
         except Exception:
             return RoutedReadResult(
                 outcome="error",
@@ -491,6 +524,13 @@ class OperationRouter:
                 list(params.exclude_patterns),  # type: ignore[attr-defined]
                 limits,
             )
+        if action == "edit_dry_run":
+            # edit_file is pure: in-memory replace, no disk write.
+            # limits unused (no read-byte/line limits for diff materialization).
+            return self._file_ops.edit_file(
+                params.path,  # type: ignore[attr-defined]
+                list(params.edits),  # type: ignore[attr-defined]
+            )
         # Should be unreachable -- step 1 + 2 in route_read filter all
         # other cases. Defense-in-depth.
         raise ValueError(f"unroutable read action: {action}")
@@ -515,15 +555,10 @@ class OperationRouter:
             )
 
         # Edit is structurally a write action but with content_after
-        # materialization. AP-3.3 implements it. Until then, keep edit
-        # explicitly out of route_write so a stray dispatch can't silently
-        # mis-execute as write.
+        # materialization. The dry_run variant routes via route_read as
+        # edit_dry_run; the non-dry path goes through this handler.
         if action == "edit":
-            return RoutedWriteResult(
-                outcome="error",
-                failure_class=_FC_UNSUPPORTED_ACTION,
-                reason="edit_deferred_to_ap_3_3",
-            )
+            return self._dispatch_edit(client_id, params)  # type: ignore[arg-type]
 
         # Step 2: extract path (all remaining actions have params.path).
         path = params.path  # type: ignore[attr-defined]
@@ -719,5 +754,167 @@ class OperationRouter:
             outcome="pending_confirmation",
             request_id=request_id,
             diagnostics=diagnostics,
+        )
+
+    def _dispatch_edit(
+        self,
+        client_id: str,
+        params: "EditParams",
+    ) -> RoutedWriteResult:
+        """Route an edit: materialize content_after, then auto-approve or pending.
+
+        Structure:
+        1. check_access (fail-closed on exception)
+        2. branch on decision.status:
+           - denied/session_required/other -> short-circuit
+           - allow/pending -> continue
+        3. file_ops.edit_file(...) -> result['content_after'] + diff
+           known exceptions surface as denied/race or error/edit_*
+        4. Allow: file_ops.write_file(path, content_after) -> success
+           Pending: hub.create_request(action='edit', content=content_after,
+                    target_pre_hash=...) -> pending_confirmation
+
+        Edit-action semantics (BL-058 AP-3.3 / OQ-5): the Hub sees
+        action='edit' verbatim. WriteExecutor maps 'edit' to a write of
+        the materialized content_after.
+        """
+        path = params.path
+        race_diag_base: dict[str, Any] = {}
+
+        # 1. Access decision.
+        try:
+            decision = self._access_service.check_access(client_id, "edit", path)
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_S1_UNAVAILABLE,
+            )
+
+        diagnostics = _diagnostics_from_decision(decision)
+        race_diag_base = {**diagnostics, "race_after_access_check": True}
+
+        # 2. Status branching.
+        if decision.status == "denied":
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=decision.reason,
+                diagnostics=diagnostics,
+            )
+        if decision.status == "session_required":
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_UNEXPECTED_SESSION_REQUIRED_ON_WRITE,
+                diagnostics=diagnostics,
+            )
+        if decision.status not in ("allow", "pending_confirmation"):
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_ACCESS_DECISION_ERROR,
+                diagnostics=diagnostics,
+            )
+
+        # 3. Materialize content_after (pure: no disk write).
+        try:
+            edit_result = self._file_ops.edit_file(path, list(params.edits))
+        except EditValidationError as e:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_EDIT_VALIDATION_FAILED,
+                reason=str(e),
+                diagnostics={**diagnostics, "edit_details": list(e.details)},
+            )
+        except PathValidationError:
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics=race_diag_base,
+            )
+        except FileNotFoundError:
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_FILE_NOT_FOUND,
+                diagnostics=race_diag_base,
+            )
+        except ValueError as e:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_EDIT_INVALID,
+                reason=str(e),
+                diagnostics=diagnostics,
+            )
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_OPERATION_FAILED,
+                diagnostics=diagnostics,
+            )
+
+        content_after = edit_result["content_after"]
+
+        # 4a. Allow: write content_after directly.
+        if decision.status == "allow":
+            try:
+                self._file_ops.write_file(path, content_after)
+            except PathValidationError:
+                return RoutedWriteResult(
+                    outcome="denied",
+                    reason=_R_PATH_VALIDATION_ERROR,
+                    diagnostics=race_diag_base,
+                )
+            except Exception:
+                return RoutedWriteResult(
+                    outcome="error",
+                    failure_class=_FC_OPERATION_FAILED,
+                    diagnostics=diagnostics,
+                )
+            return RoutedWriteResult(
+                outcome="success",
+                data={
+                    "path": edit_result["path"],
+                    "diff": edit_result["diff"],
+                    "edits_applied": edit_result["edits_applied"],
+                },
+                diagnostics=diagnostics,
+            )
+
+        # 4b. Pending: pre-hash + hub.create_request(action='edit').
+        try:
+            target_abs = self._file_ops.validate_and_resolve_path(path)
+        except PathValidationError:
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics=race_diag_base,
+            )
+        try:
+            pre_hash = self._file_ops.calculate_file_hash(target_abs)
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_HASH_UNAVAILABLE,
+                diagnostics=diagnostics,
+            )
+        try:
+            request_id = self._confirmation_hub.create_request(
+                client_id=client_id,
+                action="edit",
+                path=path,
+                content=content_after,
+                target_pre_hash=pre_hash,
+            )
+        except Exception:
+            return RoutedWriteResult(
+                outcome="error",
+                failure_class=_FC_HUB_UNAVAILABLE,
+                diagnostics=diagnostics,
+            )
+        return RoutedWriteResult(
+            outcome="pending_confirmation",
+            request_id=request_id,
+            diagnostics={
+                **diagnostics,
+                "diff": edit_result["diff"],
+                "edits_applied": edit_result["edits_applied"],
+            },
         )
 

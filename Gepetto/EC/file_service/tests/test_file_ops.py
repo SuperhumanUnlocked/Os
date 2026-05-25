@@ -443,5 +443,44 @@ class TestDeleteFile:
         assert result["bytes_deleted"] == 0
 
 
+class TestEditFilePurity:
+    """Regression guard: edit_file must NOT mutate disk (BL-058 AP-3.3 Gemini guard).
+
+    The router calls edit_file before branching auto-approve vs pending.
+    If edit_file ever writes the target, a pending edit would silently
+    materialize before approval. This test pins the in-memory semantics.
+    """
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations(self.workspace)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def test_edit_file_does_not_mutate_disk(self):
+        """After successful edit_file, the target file still contains the original."""
+        from Gepetto.EC.file_service.file_ops import EditOperation
+
+        target = self.workspace / "sample.txt"
+        original_content = "hello world"
+        target.write_text(original_content, encoding="utf-8")
+        original_mtime = target.stat().st_mtime_ns
+
+        result = self.file_ops.edit_file(
+            "sample.txt",
+            [EditOperation("world", "there")],
+        )
+
+        # Result reflects the post-edit content.
+        assert result["content_after"] == "hello there"
+        # Disk is untouched.
+        on_disk = target.read_text(encoding="utf-8")
+        assert on_disk == original_content
+        # mtime unchanged (no write occurred).
+        assert target.stat().st_mtime_ns == original_mtime
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
