@@ -448,7 +448,7 @@ class TestDualPathWriteEndpoints:
 
 
 class TestReadAutoApproveBypass:
-    """Verify read_auto_approve bypasses session gate for external clients."""
+    """Verify read_auto_approve bypasses session gate uniformly across client_types."""
 
     def test_external_read_auto_bypasses_session(self, svc):
         """ext_client (external_1, external, read_auto_approve=True) reads without session."""
@@ -480,24 +480,29 @@ class TestReadAutoApproveBypass:
         decision = svc.check_access("internal_2", "read_preview", "test.txt")
         assert decision.status == "allow"
 
-    def test_local_read_auto_false_denies(self, svc, gov_tooling):
-        """local_remote with read_auto_approve=False -> reads denied (INV-4)."""
+    def test_local_read_auto_false_requires_session(self, svc, gov_tooling):
+        """internal_2 with read_auto_approve=False -> session_required (BL-058 AP-3.1).
+
+        Previously denied with reason 'read_not_auto_approved' (INV-4).
+        Symmetry with external: client_type is no longer a read-policy axis.
+        """
         gov_tooling.set_approval("internal_2", read=False, actor="test")
         decision = svc.check_access("internal_2", "read_preview", "test.txt")
-        assert decision.status == "denied"
-        assert decision.reason == "read_not_auto_approved"
+        assert decision.status == "session_required"
+        assert decision.reason == "no_active_session_pending_approval"
 
-    def test_local_list_auto_false_denies(self, svc, gov_tooling):
-        """local_remote with read_auto=False -> list denied."""
+    def test_local_list_auto_false_requires_session(self, svc, gov_tooling):
+        """internal with read_auto=False -> list session_required (BL-058 AP-3.1)."""
         gov_tooling.set_approval("internal_3", read=False, actor="test")
         decision = svc.check_access("internal_3", "list", ".")
-        assert decision.status == "denied"
-        assert decision.reason == "read_not_auto_approved"
+        assert decision.status == "session_required"
+        assert decision.reason == "no_active_session_pending_approval"
 
-    def test_local_tree_auto_false_denies(self, svc, gov_tooling):
+    def test_local_tree_auto_false_requires_session(self, svc, gov_tooling):
+        """internal with read_auto=False -> tree session_required (BL-058 AP-3.1)."""
         gov_tooling.set_approval("internal_2", read=False, actor="test")
         decision = svc.check_access("internal_2", "tree", ".")
-        assert decision.status == "denied"
+        assert decision.status == "session_required"
 
     def test_local_write_unaffected_by_read_setting(self, svc, gov_tooling):
         """Turning off read_auto does NOT affect write operations."""
@@ -514,9 +519,13 @@ class TestReadAutoApproveBypass:
         assert svc.check_access("external_1", "read_preview", "test.txt").status == "allow"
 
     def test_runtime_toggle_read_auto_local(self, svc, gov_tooling):
-        """Toggling read_auto_approve at runtime affects next read (local)."""
+        """Toggling read_auto_approve at runtime affects next read (local).
+
+        Post BL-058 AP-3.1: internal client toggles through session_required
+        (symmetric to external), not denied.
+        """
         assert svc.check_access("internal_2", "read_preview", "test.txt").status == "allow"
         gov_tooling.set_approval("internal_2", read=False, actor="test")
-        assert svc.check_access("internal_2", "read_preview", "test.txt").status == "denied"
+        assert svc.check_access("internal_2", "read_preview", "test.txt").status == "session_required"
         gov_tooling.set_approval("internal_2", read=True, actor="test")
         assert svc.check_access("internal_2", "read_preview", "test.txt").status == "allow"

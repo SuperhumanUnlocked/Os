@@ -1184,10 +1184,15 @@ class AccessService:
                     **diagnostics,
                 )
         
-        # 2) Read gate (ALL client types)
-        #    client.read_auto_approve=True  → skip gate entirely
-        #    client.read_auto_approve=False → external: session workflow,
-        #                                     local/admin: denied
+        # 2) Read gate (ALL client types, symmetrically)
+        #    client.read_auto_approve=True  → skip gate entirely (auto path)
+        #    client.read_auto_approve=False → session workflow:
+        #                                       active session    → allow (session path)
+        #                                       recent denial     → denied
+        #                                       no session        → session_required
+        #
+        # Policy depends solely on read_auto_approve + session state.
+        # client_type is NOT a read-policy axis (BL-058 AP-3.1).
         #
         # read_path_taken records whether the read came in via auto-approve,
         # via an active session, or via a non-read action. For non-read
@@ -1201,86 +1206,75 @@ class AccessService:
             read_path_taken = "auto"
 
         if is_read_action and not client.read_auto_approve:
-            if client_type == "external":
-                # External: session gate — create request, wait for approval
-                current_revision = self.session_store.get_current_root_revision()
-                session_id = self.session_manager.check_session(client_id, current_revision)
-                if not session_id:
-                    # Respect a recent denial. If the most recent
-                    # session_request for this client was denied within
-                    # the grace window, return denied instead of
-                    # re-creating a pending request. This prevents the
-                    # deny -> re-pend infinite loop. After the grace
-                    # window, drop the stale denied row and proceed with
-                    # a fresh pending request.
-                    last_denial = self.session_request_store.get_latest_denial(client_id)
-                    if last_denial is not None:
-                        elapsed = (datetime.now() - last_denial).total_seconds()
-                        if elapsed < SESSION_REQUEST_DENY_GRACE_SECONDS:
-                            return AccessDecision(
-                                status="denied",
-                                client_id=client_id,
-                                client_type=client_type,
-                                action=action,
-                                path=path,
-                                reason="session_request_recently_denied",
-                                meta={
-                                    "denied_at": last_denial.isoformat(),
-                                    "grace_seconds": SESSION_REQUEST_DENY_GRACE_SECONDS,
-                                    "retry_after_seconds": int(
-                                        SESSION_REQUEST_DENY_GRACE_SECONDS - elapsed
-                                    )
-                                },
-                                **{
-                                    **diagnostics,
-                                    "approval_mode": "workflow",
-                                    # 'denied' (not 'rejected') — 'rejected'
-                                    # is reserved for ConfirmationHub.
-                                    "approval_outcome": "denied",
-                                },
-                            )
-                        # Grace window elapsed — clear the stale denied row
-                        # so the upsert below can create a fresh pending row.
-                        self.session_request_store.delete(client_id)
-                    
-                    req = self.session_request_store.upsert(
-                        client_id=client_id,
-                        source_ip="unknown",  # TODO: Pass from adapter context
-                        scopes=["read"],
-                        reason="MCP read operation"
-                    )
-                    return AccessDecision(
-                        status="session_required",
-                        client_id=client_id,
-                        client_type=client_type,
-                        action=action,
-                        path=path,
-                        reason="no_active_session_pending_approval",
-                        meta={
-                            "request_created": True,
-                            "requested_at": req.requested_at.isoformat()
-                        },
-                        **{
-                            **diagnostics,
-                            "approval_mode": "workflow",
-                            "approval_outcome": "pending",
-                        },
-                    )
-                # Refresh session activity
-                self.session_manager.refresh_session(client_id)
-                # session-hit path — final allow will carry approval_mode='session'.
-                read_path_taken = "session"
-            else:
-                # Local/admin: read not auto-approved → denied
+            # Session gate (uniform across client_types).
+            current_revision = self.session_store.get_current_root_revision()
+            session_id = self.session_manager.check_session(client_id, current_revision)
+            if not session_id:
+                # Respect a recent denial. If the most recent
+                # session_request for this client was denied within
+                # the grace window, return denied instead of
+                # re-creating a pending request. This prevents the
+                # deny -> re-pend infinite loop. After the grace
+                # window, drop the stale denied row and proceed with
+                # a fresh pending request.
+                last_denial = self.session_request_store.get_latest_denial(client_id)
+                if last_denial is not None:
+                    elapsed = (datetime.now() - last_denial).total_seconds()
+                    if elapsed < SESSION_REQUEST_DENY_GRACE_SECONDS:
+                        return AccessDecision(
+                            status="denied",
+                            client_id=client_id,
+                            client_type=client_type,
+                            action=action,
+                            path=path,
+                            reason="session_request_recently_denied",
+                            meta={
+                                "denied_at": last_denial.isoformat(),
+                                "grace_seconds": SESSION_REQUEST_DENY_GRACE_SECONDS,
+                                "retry_after_seconds": int(
+                                    SESSION_REQUEST_DENY_GRACE_SECONDS - elapsed
+                                )
+                            },
+                            **{
+                                **diagnostics,
+                                "approval_mode": "workflow",
+                                # 'denied' (not 'rejected') — 'rejected'
+                                # is reserved for ConfirmationHub.
+                                "approval_outcome": "denied",
+                            },
+                        )
+                    # Grace window elapsed — clear the stale denied row
+                    # so the upsert below can create a fresh pending row.
+                    self.session_request_store.delete(client_id)
+
+                req = self.session_request_store.upsert(
+                    client_id=client_id,
+                    source_ip="unknown",  # TODO: Pass from adapter context
+                    scopes=["read"],
+                    reason="read operation"
+                )
                 return AccessDecision(
-                    status="denied",
+                    status="session_required",
                     client_id=client_id,
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="read_not_auto_approved",
-                    **diagnostics,
+                    reason="no_active_session_pending_approval",
+                    meta={
+                        "request_created": True,
+                        "requested_at": req.requested_at.isoformat()
+                    },
+                    **{
+                        **diagnostics,
+                        "approval_mode": "workflow",
+                        "approval_outcome": "pending",
+                    },
                 )
+            # Refresh session activity
+            self.session_manager.refresh_session(client_id)
+            # session-hit path — final allow will carry approval_mode='session'.
+            read_path_taken = "session"
+
         
         # 3) Per-client governance via MKStore (workspace_root +
         #    auto-approve flags) is the sole authorization surface. The
