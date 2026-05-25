@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.59.0  
-**Date:** 2026-05-24  
+**Version:** v0.60.0  
+**Date:** 2026-05-25  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+**Changelog v0.60.0:** BL-058 re-targeted from "MCP/HTTP Adapter S1-Routing-Erzwingung" (Wire-Client-against-S1 thesis, 2026-05-05) to "MCP-Adapter Routing-Konsolidierung in M² Hub" (Hub-consumer thesis, 2026-05-25). Trigger: BL-05Y closed with scope disclaimer — Hub-Outcome-Konsolidierung delivered, Adapter-Thinness NOT delivered (mcp_adapter.py still 1285 LOC with full routing duplicated across 11 handlers). BL-058's original thesis (S1 as routing-single-point) contradicts Soll-Architektur (M² as routing layer). Original Trigger (F3-Smoke-Finding S1-down security gap) remains valid — new architecture must solve it. Added BL-070 (HTTP-Adapter Routing-Konsolidierung) as synchronous follow-up to BL-058 (sync on emerging pattern). BL-070 absorbs Worker-Authz-Endpoint Findings from BL-05Y AP-8 Smoke (worker_authorized role exists in DB but no endpoint consumes it). Phase A sequence: A1=BL-05Y (closed, scope-disclaimed) → A2=BL-058 (re-targeted) → A3=BL-070 → A4=BL-05Z.
 
 **Changelog v0.59.0:** Added BL-05Z (Response Vocabulary Consolidation) to Cluster I. Trigger: BL-05Y AP-3 entry analysis exposed three distinct response vocabularies (AccessDecision.status, OperationResult.outcome, file_ops status) under conflated wire-keys in MCP/HTTP responses. BL-05Y AP-3 exposes the asymmetry at wire boundary (separate `outcome` key); BL-05Z consolidates the vocabularies into a unified Hub-side response contract. Phase A sequence: A1=BL-05Y → A2=BL-05Z.
 
@@ -155,9 +157,10 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-05V | `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen) | MK | — | REF | LOCAL | M | IDEA | 2026-05-02 |
 | BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings) | M2 | — | REF | LOCAL | M | IDEA | 2026-05-23 |
 | BL-05Z | Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops) | EC + M2 | S1 | ARCH | CROSS | M | IDEA | 2026-05-24 |
-| BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
+| BL-058 | MCP-Adapter Routing-Konsolidierung in M² Hub (re-targeted from S1-Wire-Cutover 2026-05-25) | EC + M2 | S1+M2 | ARCH | CROSS | L | IDEA | 2026-05-25 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
+| BL-070 | HTTP-Adapter Routing-Konsolidierung in M² Hub (sync on BL-058, incl. Worker-Authz-Endpoint) | EC + M2 | S1+M2 | ARCH | CROSS | L | IDEA | 2026-05-25 |
 
 ---
 
@@ -492,32 +495,56 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-058 — MCP/HTTP Adapter S1-Routing-Erzwingung
+### BL-058 — MCP-Adapter Routing-Konsolidierung in M² Hub
 
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-05
+**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-25 (re-targeted)
 
-- **Trigger:** Smoke-Finding F3 aus BL-051 AP-10.5b Pre-Smoke (2026-05-04, kritisch eingestuft, als Carry-Over bestätigt). Behauptung aus dem AP-10.5b-Handoff (Block 3c-Code-Lese): Der MCP-Adapter ruft `AccessService.check_access` direkt in-process auf, nicht über HTTP zu S1. Daraus folgt: wenn der S1-FastAPI-Service down ist, während der MCP-Adapter-Prozess weiter läuft (separate Prozesse, separate Lifecycles), können MCP-Tool-Calls auf Auto-Approve weiterhin ausgeführt werden. Audit-Logging und Policy-Re-Checks finden in dieser Konstellation nicht statt, weil der S1-Prozess, der das Logging und die zentrale Policy-Auswertung macht, nicht läuft. Das ist ein Sicherheits-Gap: Operator hat keine Möglichkeit, MCP-Aktivität zu tracken, wenn Gepetto down ist.
-- **Verification status:** Behauptung steht als Code-Lese-Notiz im Handoff, ist **nicht** durch Live-Test reproduziert worden. Erste Aufgabe in einem zukünftigen AP wäre die IST-Verifikation: MCP-Adapter-Prozess läuft, S1-Service stoppen, beobachten ob MCP-Tool-Calls weiter durchgehen.
-- **Question:** Wie soll der Daten-Flow zwischen MCP-Adapter und S1 strukturiert werden, damit S1 zwingend Single Point of Audit/Policy ist?
-- **Architectural shape (preliminary, not authoritative):**
-  - **Soll-Eigenschaft 1:** S1 ist alleinige Policy- und Audit-Stelle. Beide Adapter (HTTP + MCP) sind reine Wire-Clients dagegen.
-  - **Soll-Eigenschaft 2:** S1-down = beide Adapter blocken hart, kein Adapter-internes Fallback.
-  - **Soll-Eigenschaft 3:** Symmetrie zwischen HTTP- und MCP-Pfad in Bezug auf Authoritativität von S1 (Option A aus AP-10.5b-Concept v0.8.9 ist die Basis).
-  - Konkrete Implementations-Variante (HTTP-Client gegen S1-FastAPI vs. RPC-ähnliche Variante mit eigenem Wire-Format vs. Domain-Socket) ist Concept-Entscheidung, nicht hier.
-- **Affected Files (preliminary, falls Aktivierung):**
-  - EDIT: `Gepetto/EC/file_service/adapters/mcp_adapter.py` (1836 Zeilen, Stand 2026-05-13) — in-process `AccessService`-Aufrufe ersetzt durch HTTP-Calls gegen S1-Endpoints.
-  - EDIT: MCP-Adapter-Bootstrap — keine `AccessService`-Bibliotheks-Instanziierung mehr im MCP-Prozess.
-  - EDIT: Polling-Logik (`_poll_for_session`, `_poll_for_write_approval`) — muss über HTTP-Endpoints gegen S1 polling betreiben statt in-process. Eventuell entstehen dafür neue S1-Endpoints (`/ops/sessions/{id}/poll`, `/ops/pending/{id}/poll`).
-  - NEW: Tests für S1-down-Verhalten beider Adapter (HTTP-Adapter hängt vom S1-Prozess strukturell ab; ob er heute schon korrekt fail-closed ist, ist im Rahmen dieses BLs zu verifizieren).
-  - DOCS: Sicherheits-Section in Target_Architecture.md oder eigenes Sicherheits-Dokument: "S1 ist Single Point of Audit; Adapter sind nicht Audit-autonom".
-- **Estimated effort:** M–L. Reine Code-Verschiebung wäre S, aber Polling-Logik mit Pending-Session-/Write-Approval-Workflows über HTTP statt in-process aufzubauen erfordert sorgfältige Test-Coverage. Triangle-Review-pflichtig.
-- **Why this is its own BL:** Touches die Sicherheits-Architektur an einer Stelle, die bisher unterspezifiziert war (in-process-Bibliotheks-Coupling als Implementation, ohne dass die Architektur-Dokumentation die Implikationen für S1-down-Szenarien festhält). Eigenes BL erlaubt sauberen Triangle-Review-Pass und IST-Verifikation als ersten Schritt, bevor Code geschrieben wird.
+- **Re-Targeting Background (2026-05-25):** BL-058 was originally formulated 2026-05-05 as "MCP/HTTP Adapter S1-Routing-Erzwingung" with the thesis "S1 ist alleinige Policy- und Audit-Stelle, beide Adapter werden Wire-Clients dagegen". This thesis is now superseded. BL-05Y closure exposed that the adapter-thinness goal (Konzept-Header: "adapters as thin translators") was NOT delivered: mcp_adapter.py remains 1285 LOC with full routing duplicated across 11 handlers (each calls check_access, branches on AccessDecision-status, executes operation, injects diagnostics). The Soll-Architektur per master.md + Target-Architecture lists M² as routing layer, not S1. BL-058's old thesis therefore architecturally mis-aimed: making adapters Wire-Clients against S1 would cement S1 as routing-single-point, contradicting Soll-Architektur. Re-target: Routing-Logik lives in M² Hub; adapters become Hub-consumers, not S1-consumers.
+
+- **Original Trigger (preserved):** Smoke-Finding F3 aus BL-051 AP-10.5b Pre-Smoke (2026-05-04, kritisch eingestuft). Behauptung: Der MCP-Adapter ruft `AccessService.check_access` direkt in-process auf, nicht über HTTP zu S1. Bei S1-down weiterhin auto-approve ohne Audit-Logging. Sicherheits-Gap bleibt valide unter dem re-targeted Konzept — die neue Hub-Architektur muss S1-down sauber behandeln.
+
+- **Goal (revised):** Routing-Logik vom MCP-Adapter in den M² Hub verschieben. MCP-Adapter wird auf SDK-spezifische Konvertierung + Hub-Aufruf reduziert (geschaetzte Ziel-LOC < 400). Die Architektur-Achse (Variante S1-Policy / Variante M²-Routing / Hybrid) ist Concept-Phase-Entscheidung mit Triangle-Approval.
+
+- **Verification status:** IST-Befund 2026-05-25 (Drift-Diagnose im Chat): mcp_adapter.py 1285 LOC, 11 Handler-Methoden (handle_list, handle_read_preview/tail/range, handle_search_content, handle_read_multi, handle_tree, handle_write, handle_append, handle_edit, handle_delete) je 50–165 LOC mit dupliziertem Routing. Konfirmation: in-process AccessService-Coupling (F3-Behauptung) ist real, plus dupliziertes Routing ist real — beide Symptome derselben Krankheit.
+
+- **Concept Phase Required Before Implementation:**
+  - Phase 1: IST-Aufnahme MCP-Adapter (alle 11 Handler, AccessDecision-Vokabular, Routing-vs-MCP-spezifische LOC-Anteile)
+  - Phase 2: Architektur-Achse formulieren (S1-Policy / M²-Routing / Hybrid) mit Begründung
+  - Phase 3: Konzept-Draft (Hub-Boundary-Vertrag, Ziel-Shape MCP-Adapter, AP-Reihenfolge, Sync-Punkte mit BL-070)
+  - Phase 4: Triangle-Review (ChatGPT + Gemini), Mirko koordiniert
+  - Handoff-Artifact existiert im aktuellen Chat (BL-058 Re-Targeting Handoff)
+
+- **Architectural shape (preliminary, pending Concept Phase):**
+  - **Soll-Eigenschaft 1:** M² ist Routing-Schicht; MCP-Adapter ruft Hub-Boundary-Methode (nicht direkt AccessService.check_access)
+  - **Soll-Eigenschaft 2:** Hub-Boundary konsumiert AccessService für Policy-Auswertung; Adapter sehen AccessDecision nicht mehr direkt
+  - **Soll-Eigenschaft 3:** F3-Sicherheits-Gap (S1-down) wird durch Architektur strukturell gelöst: M²-Hub-Aufruf braucht S1-Reachability, fail-closed bei S1-down
+  - **Soll-Eigenschaft 4:** MCP-Adapter behält nur SDK-Format-Konvertierung (z.B. MCP-Tool-Result-Dict-Bau) und Polling-Helper (von BL-05Y AP-3 bereits konsolidiert auf Hub.get_request())
+
+- **Affected Components (preliminary):**
+  - EDIT: `Gepetto/EC/file_service/adapters/mcp_adapter.py` — 11 Handler werden zu Hub-Boundary-Aufrufen reduziert. Erwartete LOC-Reduktion: 1285 → ~400.
+  - NEW: M² Hub-Boundary-Methode(n) für Routing-Entry. Form abhängig von Concept-Phase-Entscheidung.
+  - EDIT: `Gepetto/M2/flow/confirmation_hub.py` oder neuer M²-Modul — Routing-Logik einziehen.
+  - EDIT: Tests — Hub-Tests für Routing-Logik, MCP-Adapter-Tests auf SDK-Konvertierungs-Smoke reduziert.
+
+- **Estimated Aufwand:** L. Multi-AP-Implementation nach Triangle-Approval. Concept-Phase selbst: mehrere Sessions.
+
+- **Triangle-Pflicht:** JA, zentral. Architektur-Achse S1/M²/Hybrid ist Soll-Architektur-Entscheidung mit Konsequenzen für alle künftigen Adapter (HTTP, gRPC, WebSocket).
+
+- **Synchronization with BL-070:** BL-070 (HTTP-Adapter-Konsolidierung) folgt synchron auf BL-058. BL-058-Konzept legt das Pattern, BL-070 adoptiert es. Worker-Authz-Endpoint-Findings (worker_authorized DB-Spalte existiert, kein Endpoint konsumiert sie) sind BL-070-Scope.
+
+- **Dependencies:**
+  - BL-05Y closure (with scope disclaimer) — done.
+  - BL-051 fully merged (Pflicht, AccessDecision-Vertrag) — done.
+  - Coordination mit BL-05Z (Response Vocabulary Consolidation): BL-05Z muss evtl. nach BL-058 + BL-070 revidiert werden, weil Vocabulary-Konsolidierung anders aussieht wenn Routing in M² lebt.
+
 - **Not in scope:**
-  - Refactor von `mcp_adapter.py` aus File-Size-Gründen (>1000 Zeilen). Das gehört zu BL-053 (Documentation Refresh Sweep), wo Code ohnehin gelesen wird.
-  - Audit-Log-Format-Änderungen in S1.
-  - Multi-Process-Isolation-Diskussion auf OS-Ebene (Container, User-IDs etc.).
-- **Dependencies:** **BL-051 fully merged** (Pflicht, weil AccessDecision-Vertrag aus AP-10.5b stabil sein muss als Grundlage). Beste Position: nach AP-11 (Cleanup), weil dort alter Code retired wird und neue Strukturierung präziser ansetzen kann.
-- **Input from BL-053 Phase III (PIII-11, 2026-05-13):** `mcp_adapter.py` ist 1836 LOC und damit über master.md §2 Refactor-Schwelle (~1000). BL-058 fasst alle 11 `handle_*`-Methoden grundlegend an (HTTP-Cutover) und baut die Polling-Logik strukturell um. Concept-Phase soll entscheiden, ob File-Split (mögliche Achsen: Read- vs Write-Handler-Mixin, Polling-Modul, Diagnostics+Audit-Helper-Modul) im selben Surgical Event mitgemacht wird oder als separater Folge-BL nach BL-058-Closure spawned. σ-Pivot-Argument für gleichzeitig: HTTP-Cutover ist der Konsument, der das Refactoring fachlich erzwingt. Argument für separat: BL-058 ist bereits Sicherheits-kritisch und Triangle-pflichtig — Aufpumpen könnte Sequence-Position destabilisieren.
+  - HTTP-Adapter (→ BL-070)
+  - Worker-Authz-Endpoint (→ BL-070)
+  - Response Vocabulary Consolidation (→ BL-05Z, post-BL-070)
+  - Audit-Log-Format-Aenderungen in S1
+  - Multi-Process-Isolation auf OS-Ebene
+
+- **Why IDEA:** Architektur-Achse-Entscheidung (S1/M²/Hybrid) steht aus, Triangle-Pflicht steht aus, IST-Analyse-Phase steht aus.
 
 ---
 
@@ -787,3 +814,49 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Pytest-Infrastructure (BL-065)
   - Profile-Generator und Container-Tooling (BL-050)
   - Implementation der gefundenen Optimierungen — das sind Folge-BLs
+
+---
+
+### BL-070 — HTTP-Adapter Routing-Konsolidierung in M² Hub
+
+**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-25
+
+- **Trigger:** Symmetrisch zu BL-058. BL-05Y closure (with scope disclaimer) exposed that the adapter-thinness goal was NOT delivered. HTTP-Adapter zeigt dasselbe Muster wie MCP-Adapter: dupliziertes Routing, AccessDecision-Branching pro Endpoint, in-process AccessService-Aufrufe. BL-070 ist die HTTP-Seite der Konsolidierung, synchron zum BL-058-Pattern.
+
+- **Sequence position:** **NACH BL-058**, nicht parallel. BL-058 etabliert die Hub-Boundary und das MCP-Migrations-Pattern; BL-070 adoptiert es für die HTTP-Seite. Parallel-Lauf würde zu zwei verschiedenen Konsolidierungs-Reifegraden führen und das Konsolidierungs-Ziel selbst verfehlen.
+
+- **Goal:** HTTP-Adapter (`http_endpoints_*.py`) wird ebenfalls auf Hub-Boundary-Konsum reduziert. Endpoint-Handler werden dünn, Routing-Logik lebt in M² (Pattern aus BL-058 übernommen). Plus: Worker-Authz-Endpoint wird im Zuge des HTTP-Refactors angelegt.
+
+- **Worker-Authz-Endpoint (BL-05Y AP-8 Smoke-Finding 2026-05-25):** `worker_authorized` ist eine designte Authz-Rolle in `client_governance` (Spalte existiert, CLI exponiert sie, Tests verifizieren sie), aber **kein Endpoint prüft sie als Authz-Schleuse**. Worker-Bee (internal_2) hat `authz=worker` aber kein `gov`, was bedeutet: Worker kann seinen eigenen pending request über `GET /ops/pending/{id}` nicht lesen (Layer-3-Authz `governance_authorized` schlägt fehl). BL-05Y AP-6 hat die alte "404=executed"-Heuristik entfernt und damit den darunterliegenden Authz-Bug freigelegt. Im Zuge der HTTP-Routing-Konsolidierung wird die Authz-Schicht ohnehin angefasst — Worker-Endpoint passt in BL-070's Scope.
+
+- **Verification status (preliminary):** HTTP-Adapter-IST-Aufnahme ist Teil von BL-070's Concept-Phase. Aus BL-058 IST-Phase wird parallel die HTTP-Vergleichs-Sicht entstehen (siehe Bootstrap-Read 11 im BL-058 Handoff). Vollständige HTTP-IST kommt in BL-070 Concept-Phase 1.
+
+- **Concept Phase Required Before Implementation:**
+  - Phase 1: IST-Aufnahme HTTP-Endpoints (alle Routing-Verzweigungen, AccessDecision-Konsum)
+  - Phase 2: Adoption-Plan auf BL-058-Pattern (welche Hub-Boundary-Methoden werden gerufen, welche bleiben HTTP-spezifisch wie Request-Header-Extraktion)
+  - Phase 3: Worker-Authz-Endpoint-Design (worker-spezifischer Read-Pfad oder Erweiterung der Layer-3-Authz-Funktion)
+  - Phase 4: Konzept-Draft mit AP-Reihenfolge
+  - Phase 5: Triangle-Review
+
+- **Affected Components (preliminary):**
+  - EDIT: `Gepetto/EC/file_service/adapters/http_endpoints_file_ops.py` (oder analoge Endpoint-Datei) — Routing wird zu Hub-Aufrufen.
+  - EDIT: `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py` — ops/pending-Pfad konsumiert Hub-Boundary direkt.
+  - EDIT: `Gepetto/EC/file_service/adapters/http_common.py` — Layer-3-Authz erweitert um worker-Pfad.
+  - NEW (optional): Worker-spezifisches Read-Endpoint oder Erweiterung von `GET /ops/pending/{id}` um worker-authz-Variante.
+  - EDIT: Tests — Hub-zentrierte Test-Strategie, HTTP-Endpoint-Tests auf Wire-Transport reduziert.
+
+- **Estimated Aufwand:** L. Multi-AP-Implementation nach BL-058 + Triangle-Approval.
+
+- **Triangle-Pflicht:** JA, weil Authz-Architektur berührt + Hub-Boundary erweitert.
+
+- **Dependencies:**
+  - **BL-058 closed** (Hub-Boundary-Pattern muss stehen).
+  - BL-05Y closure (with scope disclaimer) — done.
+  - BL-051 fully merged — done.
+
+- **Not in scope:**
+  - MCP-Adapter-Refactor (→ BL-058)
+  - Response Vocabulary Consolidation (→ BL-05Z, post-BL-070)
+  - Audit-Log-Format-Aenderungen
+
+- **Why IDEA:** Concept-Phase steht aus, Pattern muss von BL-058 erst etabliert werden.

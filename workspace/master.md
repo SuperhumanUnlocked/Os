@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.85.2
-**Date:** 2026-05-24
+**Version:** v1.86.0
+**Date:** 2026-05-25
 **Maintainer:** Mirko Kubin
 
 ---
@@ -348,16 +348,18 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Strategic Sequence (Re-Sequenced 2026-05-22, post BL-05X-Split):**
+**Strategic Sequence (Re-Sequenced 2026-05-25, post BL-05Y scope-disclaim):**
 
-Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, strategische Architektur-Items danach.
+BL-05Y closed with scope disclaimer (Hub-Outcome-Konsolidierung delivered, Adapter-Thinness NOT delivered — see BL-05Y v1.13 Revision H). Adapter-Konsolidierung wird in BL-058 (re-targeted) und BL-070 nachgeholt. BL-05Z verschoben, weil Vocabulary-Konsolidierung anders aussieht wenn Routing in M² lebt.
 
 *Phase A — Operative Cohort (Quick-Win, kleinste zuerst):*
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-05Y | M | Outcome-Consolidation (Hub liefert OperationResult, baut auf BL-05X auf) |
-| A2 | BL-05Z | M | Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops, vorbereitet durch BL-05Y AP-3) |
+| A1 | BL-05Y | (closed, scope-disclaimed) | Hub-Outcome-Konsolidierung erreicht; Adapter-Konsolidierung verfehlt. Branch `feature/bl-05y` bleibt offen bis A2 + A3 durch. |
+| A2 | BL-058 (re-targeted) | L | MCP-Adapter Routing-Konsolidierung in M² Hub. Concept-Phase + Triangle vor Implementation. Handoff existiert. |
+| A3 | BL-070 | L | HTTP-Adapter Routing-Konsolidierung in M² Hub, sync auf BL-058-Pattern. Inkl. Worker-Authz-Endpoint. |
+| A4 | BL-05Z | M | Response Vocabulary Consolidation. Evtl. nach A2+A3 revidiert. |
 
 *Parked (out-of-sequence, kein Trigger erfüllt):* BL-05V (GovernanceTooling-Aufteilung — Veto-Bedingungen siehe BacklogMaster).
 
@@ -366,18 +368,17 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 | # | Item | Form |
 |---|------|------|
 | B1 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless |
-| B2 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung (Sicherheit) |
-| B3 | BL-062 | Identity & Trust Model (Sicherheit, hängt teils an B2) |
-| B4 | BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings; Triangle für UTC/localtime + Header-Changelog-Policy) |
-| B5 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
-| B6 | BL-036 | Multi-device setup (XL) |
-| B7 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
+| B2 | BL-062 | Identity & Trust Model |
+| B3 | BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings; Triangle für UTC/localtime + Header-Changelog-Policy) |
+| B4 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
+| B5 | BL-036 | Multi-device setup (XL) |
+| B6 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
 
 *Off-Strategic-Sequence (langfristige Vision):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
 Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **BL-05Y** (Outcome-Consolidation). Konzept: `workspace/BL-05Y_Outcome_Consolidation.md` v1.12. AP-0–AP-6 geschlossen (Contract + Hub migration + MCP write-poll consolidation + HTTP mutation Wahrheitsfluss + HTTP read-detail Wahrheitsfluss mit Read-Path-Outcome-Completion Revision F + UI access-client.js body-parse repair Revision G + Worker-Bee polling adoption auf current_status/outcome). Next: AP-7 Docs + Cleanup (in-flight).
+**Active WP:** **BL-05Y** (Outcome-Consolidation) **closed with scope disclaimer** (Hub-Outcome-Konsolidierung delivered, Adapter-Thinness NOT delivered — see BL-05Y v1.13 Revision H). Konzept: `workspace/BL-05Y_Outcome_Consolidation.md` v1.13. AP-0–AP-7 geschlossen. AP-8 (Live-Smoke) und AP-9 (Branch-Merge) zurückgestellt, Branch `feature/bl-05y` bleibt offen bis A2 (BL-058 re-targeted) und A3 (BL-070) durch. Next strategischer Schritt: BL-058 Re-Targeting Concept-Phase (Handoff-Artifact im Chat existiert).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 

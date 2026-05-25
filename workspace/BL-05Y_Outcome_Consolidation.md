@@ -1,6 +1,6 @@
 # BL-05Y — Outcome-Consolidation: From Adapter-Local to Hub-Central
 
-**Concept version:** 1.12
+**Concept version:** 1.13
 **Origin:** Lifted from BL-05X v0.7 (TQ-7) during BL-Split 2026-05-21.
 **Depends on:** BL-05X merged (Persistence Framework Adoption + Pending Storage SQLite Migration).
 **Triangle Pflicht:** Yes (architecture).
@@ -443,9 +443,9 @@ If Triangle rejects:
 | **AP-4b** | HTTP **read endpoints**: `GET /ops/pending/{id}` extended `PendingRequestDetailDTO` carries optional outcome fields for HTTP polling clients (§6.4). `GET /ops/pending` (list) preserves `PendingRequestDTO` wire-shape — pending-only by definition (§6.5). **AP-4b extension (Revision F): Read-Path-Outcome-Completion** — `PendingStore.mark_failed` signature gains keyword-only `failure_class` (§6.10); Hub Write-Path call-sites pass `failure_class`; Hub Read-Path helper `_record_terminal_fields` reconstructs `reason` + `failure_class` from `result_json` (§6.1); Detail-DTO `status` field renamed to `current_status` for symmetry with `PendingOperationResultDTO` (no UI follow-up: Detail endpoint has no UI caller per IST). Live DB cleaned via one-shot script (§6.10). DTO test extended to cover terminal-phase outcome fields. | Read HTTP detail-poll path delivers structured outcomes end-to-end (DB ↔ Hub ↔ DTO ↔ wire); list wire-shape stable; vocabulary clean. |
 | **AP-5** | UI Governance Panel: `access-client.js` `approvePending`/`rejectPending` reparse failure body and throw `PendingOperationError` with `reason`-preferred message (race-lost synthesis as fallback, legacy shapes handled). Existing panel toast picks up better text via `e.message`. **Revision G:** `governance-panel.js` unchanged (σ-pivot, no durable UI consumer for structured outcome fields beyond the toast). | UI toast carries backend reason / race-lost line without panel surgery |
 | **AP-6** | Worker Bee HTTP client (Router path): inspect 409 response body for `outcome` + `resolved_by`. Implement recovery logic per outcome category: race-lost (no retry, treat as completed-by-other), integrity-failed (re-upload), domain-failed (escalate). Per §5.3 adoption path. | Worker Bee uses structured outcomes |
-| **AP-7** | Docs (fact sheets, master.md) + BL card retirement. No history/rationale in fact sheets per documentation discipline. | Closure prep |
-| **AP-8** | Live smoke: pending-write E2E via MCP + HTTP. **Symmetry verification**: trigger the same logical state transitions (approve, reject, race) and verify that the Hub returns the *same* `OperationResult` shape regardless of which adapter triggered the resolution — only the protocol wrapper (HTTP status + body vs. MCP tool result dict) differs. Verify backward compatibility (old MCP client shape still parses). Verify UI shows race-lost message correctly. Verify Worker Bee recovery logic on 409. | Smoke green, symmetry proven |
-| **AP-9** | Branch merge + tag | Merged |
+| **AP-7** | Docs (fact sheets, master.md) + BL card retirement. No history/rationale in fact sheets per documentation discipline. | Closure prep — geöffnet 2026-05-25 |
+| **AP-8** | **DEFERRED — see Revision H.** Originally: Live smoke + symmetry verification. AP-8 Live-Smoke deckte stattdessen den Drift auf, der zur Scope-Disclaimer-Erkenntnis führte (Adapter-Thinness-Ziel nicht eingelöst). Smoke + Symmetry-Verification werden in BL-058 + BL-070 nach Triangle-Approval erneut durchgeführt. | Deferred |
+| **AP-9** | **DEFERRED — see Revision H.** Originally: Branch merge + tag. Branch `feature/bl-05y` bleibt offen bis BL-058 (re-targeted) + BL-070 durch sind. Merge erfolgt frühestens nach BL-070-Closure. | Deferred |
 
 **AP count:** 12 (AP-0 through AP-9, with AP-2 split into 2a/2b and AP-4 split into 4a/4b).
 
@@ -502,6 +502,26 @@ Wire shape clarification (added during AP-4b implementation): `outcome` is termi
 **Symmetry with Revision F.** Revision F documented that Detail-DTO has no UI caller (`access-client.js:getPending()` exists but is unused) and that the rename `status` → `current_status` therefore had no UI follow-up. Revision G is the same shape: §6.8's `governance-panel.js`-differentiation has no durable UI surface, so it collapses to the `access-client.js`-level repair only. The §5.3 row for UI adoption is rewritten accordingly. AP-5 closes with one file touched and one new error class (`PendingOperationError`, symmetric to existing `WorkspaceRootError`).
 
 **Worker Bee path is unaffected.** AP-6 still adopts the structured 409-body for programmatic recovery logic (race-lost → no retry, integrity-failed → re-upload, domain-failed → escalate). The σ-pivot is UI-specific: the Worker Bee is a machine consumer with non-toast persistence options, the UI panel is a human operator with a refreshing list.
+
+### AP-8 Scope-Disclaimer-Closure (added 2026-05-25)
+
+**Revision H — BL-05Y closure mit ehrlichem Scope-Disclaimer: Adapter-Thinness-Ziel nicht eingelöst, AP-8 + AP-9 deferred bis BL-058 + BL-070.** BL-05Y endet mit AP-7 (Closure-Prep). AP-8 (Live-Smoke) und AP-9 (Branch-Merge) werden zurückgestellt. Branch `feature/bl-05y` bleibt offen bis die Adapter-Konsolidierung in BL-058 (re-targeted) und BL-070 nachgeholt ist.
+
+**Was BL-05Y geliefert hat:** Outcome-Konsolidierung im Hub. `OperationResult` als Hub-side single source of truth für terminal records (§6.1–6.4). Wire-key-Separation `outcome` vs `status` (§5.2). HTTP mutation + read endpoints liefern strukturierte Outcome-Felder (`outcome`, `failure_class`, `reason`, `resolved_by`, `resolved_at`). Read-Path-Outcome-Completion (Revision F): `current_status` als symmetrische DB-row-state-Bezeichnung, Hub-Read-Pfad rekonstruiert terminal-fields aus `result_json`. UI `access-client.js` body-parse repair (Revision G). Worker-Bee polling adoption auf `current_status`/`outcome` (AP-6 — das war auch der Test-Lauf, in dem die Live-Wire-Drift aus AP-4b zutage trat und repariert wurde).
+
+**Was BL-05Y NICHT geliefert hat:** Adapter-Thinness. Konzept-Header v1.0 sagt: *"outcome-knowledge centralized in Hub, adapters as thin translators"*. Outcome-knowledge ist konsolidiert, **routing-knowledge ist es nicht**. IST-Befund 2026-05-25: `Gepetto/EC/file_service/adapters/mcp_adapter.py` ist 1285 LOC mit 11 Handler-Methoden, die je 50–165 LOC tragen. Jeder Handler ruft selbst `check_access()`, verzweigt selbst auf AccessDecision-Status (`granted` / `denied` / `session_required` / `pending_confirmation`), führt selbst die Operation aus, spritzt selbst Diagnostics ein. Dasselbe Pattern lebt im HTTP-Adapter dupliziert. BL-05Y AP-3 hat den **Polling-Helper** konsolidiert (`get_request()` als single source of truth, ~15 LOC), aber das **Entscheidungs-Routing pro Tool-Call** wurde nicht angefasst — das ist die Hauptmasse der Adapter-LOC.
+
+**Konzept-Defekt-Diagnose.** Konzept v1.0 hatte die Adapter-Thinness-These im Header, aber die §6.6/§6.7-Adapter-Sektionen waren kurze "Removed override_mode/override_outcome"-Notizen — keine vollständige Vision für Adapter-Konsolidierung. Jedes AP wurde nach Konzept-Buchstaben implementiert; jeder AP-Closure-Pass war Erfolg per Buchstabe. Das BL-Ziel als Ganzes wurde dabei nicht eingelöst. Die Memory-Lehre daraus (jetzt explizit dokumentiert): **wenn das BL-Ziel im Konzept-Header nicht zur Detail-Tiefe der relevanten Konzept-Sektionen passt, ist das Konzept defekt, nicht das Ziel**. Beim Bootstrap melden, nicht stillschweigend implementieren.
+
+**Folge-BLs.** Die Adapter-Konsolidierung wandert in zwei Folge-BLs:
+
+- **BL-058 (re-targeted 2026-05-25):** MCP-Adapter Routing-Konsolidierung in M² Hub. BL-058 existierte bereits als IDEA-Maturity-Karte mit "MCP/HTTP Adapter S1-Routing-Erzwingung" (Wire-Client-against-S1 These, 2026-05-05). Diese These ist architekturell mis-aimed (S1 als routing-single-point widerspricht Soll-Architektur "M² ist Routing-Schicht"). BL-058 re-targeted auf Hub-Konsumenten-These. Original Trigger (F3-Smoke-Finding S1-down-Sicherheits-Gap) bleibt valide — neue Architektur muss S1-down sauber behandeln.
+
+- **BL-070 (new 2026-05-25):** HTTP-Adapter Routing-Konsolidierung in M² Hub, synchron auf BL-058-Pattern. Inkl. Worker-Authz-Endpoint (AP-6-Smoke-Befund: `worker_authorized` ist designte Authz-Rolle ohne Endpoint-Konsument). BL-070 folgt **nach** BL-058, nicht parallel — BL-058 etabliert das Hub-Boundary-Pattern, BL-070 adoptiert es.
+
+**AP-8 + AP-9 Reformulierung.** AP-8 Live-Smoke wird in BL-058/BL-070 nach Triangle-Approval erneut durchgeführt. AP-9 Branch-Merge erfolgt frühestens nach BL-070-Closure — Branch `feature/bl-05y` bleibt offen als Container für den unfertigen Stand. Smoke-Befund aus dem AP-8-Versuch 2026-05-25 (Worker-Polling-Wire-Drift) wurde bereits in AP-6 nachträglich geheilt; weitere Smoke-Erkenntnisse stehen aus.
+
+**Strategic Sequence Update.** master.md v1.86.0 Phase A: A1=BL-05Y (closed, scope-disclaimed) → A2=BL-058 (re-targeted) → A3=BL-070 → A4=BL-05Z. BL-05Z (Response Vocabulary Consolidation) bleibt valide, wird aber nach BL-070-Closure evtl. revidiert, weil Vocabulary-Konsolidierung anders aussieht wenn Routing in M² lebt.
 
 ---
 
