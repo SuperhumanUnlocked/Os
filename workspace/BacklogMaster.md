@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.61.0  
+**Version:** v0.62.0  
 **Date:** 2026-05-25  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
@@ -856,6 +856,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - EDIT: BL-058 Hub-Inline-Mapping wird durch Registry-Lookup ersetzt (von BL-058 hinterlassen).
   - EDIT: MCP-Tool-Decorators in `mcp_adapter.py` (aus Registry generiert) — synchron zum HTTP-Adapter-Refactor.
   - EDIT: Tests — Hub-zentrierte Test-Strategie, HTTP-Endpoint-Tests auf Wire-Transport reduziert, Registry-Konsistenz-Tests neu.
+
+- **Input from BL-058 AP-3 (2026-05-25) — Auto-Approve vs Pending Asymmetrie:** OperationRouter today routes auto-approved writes directly through `file_ops.write_file/append_file/delete_file`, while pending writes go through `ConfirmationHub → WriteExecutor → file_ops`. Two execution paths for the same operation. Unifying would require `WriteExecutor.execute()` to accept content-from-memory (today it reads `payload_file: Path`) so the router can call it for both paths. BL-070 territory because the HTTP-adapter consolidation touches the same execution layer; doing it in BL-058 would have ballooned an already large AP. Concrete scope: extend `WriteExecutor.execute()` with a content-in-memory variant or a synthetic-request constructor, then have `OperationRouter._dispatch_auto_approve_write` and `_dispatch_edit` (auto-approve branch) route through it.
 
 - **Estimated Aufwand:** L. Multi-AP-Implementation nach BL-058 + Triangle-Approval.
 
