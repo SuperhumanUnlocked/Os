@@ -9,15 +9,15 @@
 # Layer: "Orchestration"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
-# Maturity: "1 - Experimental"
+# Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
 #   Routing node for filesystem operations from wire adapters
 #   (MCP, HTTP). Consumes AccessService.check_access as policy
 #   contract, dispatches to FileOperations, orchestrates
 #   ConfirmationHub for write approvals. Transport-neutral.
-#   Skeleton (BL-058 AP-1): route_read/route_write raise
-#   NotImplementedError.
+#   route_read implemented for 6 read actions (AP-2);
+#   route_write still NotImplementedError (AP-3).
 # DocID: "bl058-op-router-001"
 # Visibility: "Visible"
 # Calls:
@@ -27,11 +27,14 @@
 # DependsOn: []
 # ---
 
-"""Operation Router (BL-058 AP-1 Skeleton).
+"""Operation Router (BL-058 AP-2).
 
-Public surface only -- routing logic begins in AP-2.
-See workspace/BL-058_MCP_Adapter_Routing_Konsolidation.md (concept)
-and workspace/BL-058_AP-1.md (this AP).
+route_read routes 6 read actions end-to-end via check_access -> dispatch
+-> FileOperations -> RoutedReadResult. read_multi is structurally
+deferred. route_write remains NotImplementedError (AP-3).
+
+See workspace/BL-058_MCP_Adapter_Routing_Konsolidation.md (concept v2.0)
+and workspace/BL-058_AP-2.md (this AP).
 """
 
 from __future__ import annotations
@@ -39,8 +42,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
-from Gepetto.EC.file_service.access_service import AccessService
-from Gepetto.EC.file_service.file_ops import EditOperation, FileOperations
+from Gepetto.EC.file_service.access_service import AccessDecision, AccessService
+from Gepetto.EC.file_service.file_ops import (
+    EditOperation,
+    FileOperations,
+    PathValidationError,
+)
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 
 
@@ -50,11 +57,36 @@ from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 
 ReadOutcome = Literal["success", "denied", "session_required", "error"]
 """Router-public read outcome. No `pending_confirmation` -- confirmation
-is write-only; AP-2 must map it to error or denied."""
+is write-only; route_read maps it to error/unexpected_pending_on_read."""
 
 WriteOutcome = Literal["success", "denied", "pending_confirmation", "error"]
 """Router-public write outcome. `pending_confirmation` carries
 Hub-issued request_id for adapter polling."""
+
+
+# Failure-class vocabulary (module-private; AP-2 only).
+# Inline-Strings stayed in route_read's match arms during early drafts,
+# but pinning them as constants protects against typo-drift across the
+# growing test surface. BL-05Z may consolidate across modules.
+_FC_ACTION_PARAM_MISMATCH = "action_param_mismatch"
+_FC_UNSUPPORTED_ACTION = "unsupported_action"
+_FC_S1_UNAVAILABLE = "s1_unavailable"
+"""External failure class for any AccessService decision-path failure,
+including in-process exceptions. Name reflects external-facing semantics
+(per BL-058 concept Section 3), not transport state."""
+_FC_UNEXPECTED_PENDING_ON_READ = "unexpected_pending_on_read"
+_FC_ACCESS_DECISION_ERROR = "access_decision_error"
+_FC_LIMITS_UNAVAILABLE = "limits_unavailable"
+_FC_OPERATION_FAILED = "operation_failed"
+
+
+# Reason vocabulary (module-private; stable strings, not raw str(exc)).
+_R_UNKNOWN_ACTION = "unknown_action"
+_R_READ_MULTI_DEFERRED = "read_multi_deferred"
+_R_PATH_VALIDATION_ERROR = "path_validation_error"
+_R_FILE_NOT_FOUND = "file_not_found"
+_R_NOT_A_DIRECTORY = "not_a_directory"
+_R_IS_DIRECTORY = "is_directory"
 
 
 # Param hierarchy (discriminated union).
@@ -195,15 +227,67 @@ class RoutedWriteResult:
         return out
 
 
+# Read-action -> expected ReadParams subclass.
+# Doubles as router-known-action whitelist: actions not in this dict
+# return RoutedReadResult(outcome="denied", reason="unknown_action")
+# without consulting check_access (clean separation: router validates
+# structurally, check_access validates policy).
+# read_multi is intentionally listed (known to router) but caught as
+# deferred in route_read step 2.
+_READ_PARAM_TYPES: dict[str, type[ReadParams]] = {
+    "list": ListParams,
+    "read_preview": ReadPreviewParams,
+    "read_tail": ReadTailParams,
+    "read_range": ReadRangeParams,
+    "search_content": SearchContentParams,
+    "read_multi": ReadMultiParams,
+    "tree": TreeParams,
+}
+
+
+def _diagnostics_from_decision(decision: AccessDecision) -> dict[str, Any]:
+    """Build adapter-consumable diagnostics dict from an AccessDecision.
+
+    AccessDecision has no diagnostics_dict() helper (verified against
+    access_service.py). This router-local builder is the fallback per
+    AP-2 concept Section 3.4 -- AccessDecision itself stays untouched.
+    """
+    return {
+        "resolved_path": decision.resolved_path,
+        "client_workspace_root": decision.client_workspace_root,
+        "requested_path_kind": decision.requested_path_kind,
+        "approval_mode": decision.approval_mode,
+        "approval_outcome": decision.approval_outcome,
+    }
+
+
+def _normalize_read_result(raw: Any) -> dict[str, Any]:
+    """Normalize a file_ops return value to a plain dict.
+
+    Duck-typed: accepts dict directly or any object with a to_dict()
+    method returning dict. Avoids importing EC's FileOpResult into the
+    router boundary.
+    """
+    if isinstance(raw, dict):
+        return raw
+    to_dict = getattr(raw, "to_dict", None)
+    if callable(to_dict):
+        result = to_dict()
+        if isinstance(result, dict):
+            return result
+    raise TypeError(
+        f"FileOps return type not normalizable: {type(raw).__name__}"
+    )
+
+
 class OperationRouter:
     """Routing node for filesystem operations.
 
     Public API (Z1): only route_read + route_write. All future methods
     must be `_`-prefixed.
 
-    AP-2 must add: (action, type(params)) cross-check; pending_confirmation
-    mapping on read paths; S1-unavailable fail-closed (failure_class=
-    's1_unavailable'). Adapter parsing is not trusted (Z2).
+    AP-2: route_read fully implemented for 6 read actions. read_multi
+    deferred via structured error result. AP-3: route_write.
     """
 
     def __init__(
@@ -222,9 +306,171 @@ class OperationRouter:
         action: str,
         params: ReadParams,
     ) -> RoutedReadResult:
-        raise NotImplementedError(
-            "BL-058 AP-2: implement first vertical read slice"
+        # Step 1: validate action + params type (router-side structural check).
+        expected_type = _READ_PARAM_TYPES.get(action)
+        if expected_type is None:
+            return RoutedReadResult(
+                outcome="denied",
+                reason=_R_UNKNOWN_ACTION,
+            )
+        if not isinstance(params, expected_type):
+            return RoutedReadResult(
+                outcome="error",
+                failure_class=_FC_ACTION_PARAM_MISMATCH,
+            )
+
+        # Step 2: deferred actions (structured result, not exception).
+        if action == "read_multi":
+            return RoutedReadResult(
+                outcome="error",
+                failure_class=_FC_UNSUPPORTED_ACTION,
+                reason=_R_READ_MULTI_DEFERRED,
+            )
+
+        # Step 3: extract path (all remaining actions have params.path).
+        path = params.path  # type: ignore[attr-defined]
+
+        # Step 4: access decision (fail-closed on any exception).
+        try:
+            decision = self._access_service.check_access(client_id, action, path)
+        except Exception:
+            return RoutedReadResult(
+                outcome="error",
+                failure_class=_FC_S1_UNAVAILABLE,
+            )
+
+        diagnostics = _diagnostics_from_decision(decision)
+
+        # Step 5: branch on decision.status.
+        if decision.status == "denied":
+            return RoutedReadResult(
+                outcome="denied",
+                reason=decision.reason,
+                diagnostics=diagnostics,
+            )
+        if decision.status == "session_required":
+            return RoutedReadResult(
+                outcome="session_required",
+                reason=decision.reason,
+                diagnostics=diagnostics,
+            )
+        if decision.status == "pending_confirmation":
+            return RoutedReadResult(
+                outcome="error",
+                failure_class=_FC_UNEXPECTED_PENDING_ON_READ,
+                diagnostics=diagnostics,
+            )
+        if decision.status != "allow":
+            return RoutedReadResult(
+                outcome="error",
+                failure_class=_FC_ACCESS_DECISION_ERROR,
+                diagnostics=diagnostics,
+            )
+
+        # Step 6: limits (fail-closed).
+        try:
+            limits = self._access_service.get_client_limits(client_id)
+        except Exception:
+            return RoutedReadResult(
+                outcome="error",
+                failure_class=_FC_LIMITS_UNAVAILABLE,
+                diagnostics=diagnostics,
+            )
+
+        # Step 7: dispatch + map known file_ops exceptions.
+        try:
+            raw = self._dispatch_read(action, params, limits)
+        except PathValidationError:
+            return RoutedReadResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics={**diagnostics, "race_after_access_check": True},
+            )
+        except FileNotFoundError:
+            return RoutedReadResult(
+                outcome="denied",
+                reason=_R_FILE_NOT_FOUND,
+                diagnostics={**diagnostics, "race_after_access_check": True},
+            )
+        except NotADirectoryError:
+            return RoutedReadResult(
+                outcome="denied",
+                reason=_R_NOT_A_DIRECTORY,
+                diagnostics={**diagnostics, "race_after_access_check": True},
+            )
+        except IsADirectoryError:
+            return RoutedReadResult(
+                outcome="denied",
+                reason=_R_IS_DIRECTORY,
+                diagnostics={**diagnostics, "race_after_access_check": True},
+            )
+        except Exception:
+            return RoutedReadResult(
+                outcome="error",
+                failure_class=_FC_OPERATION_FAILED,
+                diagnostics=diagnostics,
+            )
+
+        # Step 8: normalize and return success.
+        try:
+            data = _normalize_read_result(raw)
+        except TypeError:
+            return RoutedReadResult(
+                outcome="error",
+                failure_class=_FC_OPERATION_FAILED,
+                diagnostics=diagnostics,
+            )
+
+        return RoutedReadResult(
+            outcome="success",
+            data=data,
+            diagnostics=diagnostics,
         )
+
+    def _dispatch_read(
+        self,
+        action: str,
+        params: ReadParams,
+        limits: Any,
+    ) -> Any:
+        """Call the FileOperations method matching the action.
+
+        Action/params compatibility is guaranteed by route_read step 1.
+        read_multi is filtered out in step 2 and never reaches here.
+        """
+        if action == "list":
+            return self._file_ops.list_directory(params.path, limits)  # type: ignore[attr-defined]
+        if action == "read_preview":
+            return self._file_ops.read_preview(
+                params.path, params.lines, limits  # type: ignore[attr-defined]
+            )
+        if action == "read_tail":
+            return self._file_ops.read_tail(
+                params.path, params.lines, limits  # type: ignore[attr-defined]
+            )
+        if action == "read_range":
+            return self._file_ops.read_range(
+                params.path, params.start, params.end, limits  # type: ignore[attr-defined]
+            )
+        if action == "search_content":
+            return self._file_ops.search_content(
+                params.path,  # type: ignore[attr-defined]
+                params.query,  # type: ignore[attr-defined]
+                params.file_pattern,  # type: ignore[attr-defined]
+                params.max_results,  # type: ignore[attr-defined]
+                params.context_lines,  # type: ignore[attr-defined]
+                limits,
+            )
+        if action == "tree":
+            return self._file_ops.directory_tree(
+                params.path,  # type: ignore[attr-defined]
+                params.max_depth,  # type: ignore[attr-defined]
+                list(params.exclude_patterns),  # type: ignore[attr-defined]
+                limits,
+            )
+        # Should be unreachable -- step 1 + 2 in route_read filter all
+        # other cases. Defense-in-depth.
+        raise ValueError(f"unroutable read action: {action}")
 
     def route_write(
         self,
@@ -233,5 +479,5 @@ class OperationRouter:
         params: WriteParams,
     ) -> RoutedWriteResult:
         raise NotImplementedError(
-            "BL-058 AP-2 or later: implement write slice"
+            "BL-058 AP-3: implement write slice"
         )

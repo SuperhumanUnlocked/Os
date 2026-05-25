@@ -1,0 +1,324 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Operation Router route_read Tests"
+# DocType: "Code"
+# CodeType: "Tests"
+# System: "Gepetto"
+# Component: "Gepetto.M2.Flow.OperationRouter.Tests.Read"
+# FilePath: "Gepetto/M2/flow/tests/test_operation_router_read.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Stabilizing"
+# Status: "Active"
+# Summary: >
+#   Behavioral tests for OperationRouter.route_read (BL-058 AP-2).
+#   Covers 6 read actions via parametrized success dispatch + branch
+#   coverage (denied, session_required, exceptions, edge cases).
+# DocID: "bl058-op-router-read-tests-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.M2.Flow.OperationRouter"
+# DependsOn:
+#   - "pip:pytest"
+# ---
+
+"""Behavioral tests for route_read (BL-058 AP-2)."""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest.mock import MagicMock, Mock
+
+import pytest
+
+from Gepetto.EC.file_service.access_service import AccessDecision
+from Gepetto.EC.file_service.file_ops import PathValidationError
+from Gepetto.M2.flow import operation_router as opr
+
+
+def _make_decision(status: str, **overrides: Any) -> AccessDecision:
+    """Build an AccessDecision with sane defaults plus overrides."""
+    defaults: dict[str, Any] = {
+        "status": status,
+        "client_id": "c1",
+        "client_type": "external",
+        "action": "list",
+        "path": "/x",
+        "reason": None,
+        "request_id": None,
+        "expires_at": None,
+        "meta": None,
+        "resolved_path": "/abs/x",
+        "client_workspace_root": "/abs",
+        "requested_path_kind": "relative",
+        "approval_mode": "auto",
+        "approval_outcome": "approved",
+    }
+    defaults.update(overrides)
+    return AccessDecision(**defaults)
+
+
+def _make_router(
+    *,
+    decision: AccessDecision | None = None,
+    check_access_raises: Exception | None = None,
+    limits_raises: Exception | None = None,
+    file_ops_return: Any = None,
+    file_ops_raises: Exception | None = None,
+) -> tuple[opr.OperationRouter, MagicMock, MagicMock]:
+    """Build a router with mocked access_service + file_ops.
+
+    Returns (router, access_service_mock, file_ops_mock) so tests can
+    assert call counts/args.
+    """
+    access_service = MagicMock()
+    file_ops = MagicMock()
+
+    if check_access_raises is not None:
+        access_service.check_access.side_effect = check_access_raises
+    else:
+        access_service.check_access.return_value = (
+            decision if decision is not None else _make_decision("allow")
+        )
+
+    if limits_raises is not None:
+        access_service.get_client_limits.side_effect = limits_raises
+    else:
+        access_service.get_client_limits.return_value = Mock(name="ClientLimits")
+
+    # Configure all file_ops read methods uniformly.
+    read_methods = (
+        "list_directory", "read_preview", "read_tail", "read_range",
+        "search_content", "directory_tree",
+    )
+    for method_name in read_methods:
+        method = getattr(file_ops, method_name)
+        if file_ops_raises is not None:
+            method.side_effect = file_ops_raises
+        else:
+            method.return_value = (
+                file_ops_return if file_ops_return is not None else {"ok": True}
+            )
+
+    router = opr.OperationRouter(
+        access_service=access_service,
+        file_ops=file_ops,
+        confirmation_hub=Mock(),
+    )
+    return router, access_service, file_ops
+
+
+# Test fixtures for the 6 productive read actions: (action, params, file_ops method name).
+PRODUCTIVE_READ_ACTIONS = [
+    ("list", opr.ListParams(path="/x"), "list_directory"),
+    ("read_preview", opr.ReadPreviewParams(path="/x", lines=10), "read_preview"),
+    ("read_tail", opr.ReadTailParams(path="/x", lines=10), "read_tail"),
+    ("read_range", opr.ReadRangeParams(path="/x", start=1, end=5), "read_range"),
+    (
+        "search_content",
+        opr.SearchContentParams(path="/x", query="q"),
+        "search_content",
+    ),
+    ("tree", opr.TreeParams(path="/x"), "directory_tree"),
+]
+
+
+@pytest.mark.parametrize("action,params,fileops_method", PRODUCTIVE_READ_ACTIONS)
+def test_route_read_success_dispatch(action, params, fileops_method) -> None:
+    """Each productive read action dispatches to the correct file_ops method."""
+    router, access_service, file_ops = _make_router(
+        file_ops_return={"data": "payload"},
+    )
+    result = router.route_read("c1", action, params)
+
+    assert result.outcome == "success"
+    assert result.data == {"data": "payload"}
+    access_service.check_access.assert_called_once_with("c1", action, "/x")
+    # Verify the right file_ops method was hit (and only that one).
+    getattr(file_ops, fileops_method).assert_called_once()
+
+
+def test_route_read_denied_propagates_reason() -> None:
+    """check_access denied -> outcome=denied, reason+diagnostics propagated, no dispatch."""
+    decision = _make_decision("denied", reason="boundary_violation")
+    router, _, file_ops = _make_router(decision=decision)
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "denied"
+    assert result.reason == "boundary_violation"
+    assert result.diagnostics["resolved_path"] == "/abs/x"
+    file_ops.list_directory.assert_not_called()
+
+
+def test_route_read_session_required() -> None:
+    """check_access session_required -> outcome=session_required, no dispatch."""
+    decision = _make_decision(
+        "session_required", reason="no_active_session_pending_approval"
+    )
+    router, _, file_ops = _make_router(decision=decision)
+
+    result = router.route_read(
+        "c1", "read_preview", opr.ReadPreviewParams(path="/x")
+    )
+
+    assert result.outcome == "session_required"
+    assert result.reason == "no_active_session_pending_approval"
+    file_ops.read_preview.assert_not_called()
+
+
+def test_route_read_check_access_exception_fail_closed() -> None:
+    """check_access raising any exception -> outcome=error/s1_unavailable, no dispatch."""
+    router, _, file_ops = _make_router(
+        check_access_raises=RuntimeError("db lock"),
+    )
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "error"
+    assert result.failure_class == "s1_unavailable"
+    file_ops.list_directory.assert_not_called()
+
+
+def test_route_read_unknown_action_denied_without_check_access() -> None:
+    """Unknown action -> outcome=denied/unknown_action, check_access never called."""
+    router, access_service, file_ops = _make_router()
+
+    # ListParams is a valid ReadParams, but the action string is unknown.
+    result = router.route_read("c1", "frobnicate", opr.ListParams(path="/x"))
+
+    assert result.outcome == "denied"
+    assert result.reason == "unknown_action"
+    access_service.check_access.assert_not_called()
+    file_ops.list_directory.assert_not_called()
+
+
+def test_route_read_read_multi_returns_deferred_error() -> None:
+    """read_multi -> structured error result with unsupported_action / read_multi_deferred."""
+    router, access_service, _ = _make_router()
+
+    result = router.route_read(
+        "c1", "read_multi", opr.ReadMultiParams(paths=("a", "b"))
+    )
+
+    assert result.outcome == "error"
+    assert result.failure_class == "unsupported_action"
+    assert result.reason == "read_multi_deferred"
+    access_service.check_access.assert_not_called()
+
+
+def test_route_read_action_param_mismatch() -> None:
+    """action=list with ReadPreviewParams -> outcome=error/action_param_mismatch."""
+    router, access_service, file_ops = _make_router()
+
+    result = router.route_read("c1", "list", opr.ReadPreviewParams(path="/x"))
+
+    assert result.outcome == "error"
+    assert result.failure_class == "action_param_mismatch"
+    access_service.check_access.assert_not_called()
+    file_ops.list_directory.assert_not_called()
+
+
+def test_route_read_unexpected_pending_mapped_to_error() -> None:
+    """check_access pending_confirmation on read -> outcome=error/unexpected_pending_on_read."""
+    decision = _make_decision("pending_confirmation")
+    router, _, file_ops = _make_router(decision=decision)
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "error"
+    assert result.failure_class == "unexpected_pending_on_read"
+    file_ops.list_directory.assert_not_called()
+
+
+def test_route_read_path_validation_error_denied() -> None:
+    """PathValidationError from file_ops -> denied/path_validation_error + race marker."""
+    router, _, _ = _make_router(
+        file_ops_raises=PathValidationError("escape"),
+    )
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "denied"
+    assert result.reason == "path_validation_error"
+    assert result.diagnostics.get("race_after_access_check") is True
+
+
+def test_route_read_file_not_found_denied() -> None:
+    """FileNotFoundError from file_ops -> denied/file_not_found + race marker."""
+    router, _, _ = _make_router(file_ops_raises=FileNotFoundError("gone"))
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "denied"
+    assert result.reason == "file_not_found"
+    assert result.diagnostics.get("race_after_access_check") is True
+
+
+def test_route_read_generic_exception_error() -> None:
+    """Generic exception from file_ops -> error/operation_failed."""
+    router, _, _ = _make_router(file_ops_raises=RuntimeError("boom"))
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "error"
+    assert result.failure_class == "operation_failed"
+
+
+def test_route_read_limits_unavailable() -> None:
+    """get_client_limits raising -> outcome=error/limits_unavailable, no dispatch."""
+    router, _, file_ops = _make_router(
+        limits_raises=RuntimeError("limits store down"),
+    )
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "error"
+    assert result.failure_class == "limits_unavailable"
+    file_ops.list_directory.assert_not_called()
+
+
+def test_route_read_fileopresult_normalized_to_dict() -> None:
+    """Object with to_dict() -> data is the dict result of to_dict()."""
+    class FakeFileOpResult:
+        def to_dict(self) -> dict:
+            return {"content": "abc", "lines_returned": 1}
+
+    router, _, _ = _make_router(file_ops_return=FakeFileOpResult())
+
+    result = router.route_read(
+        "c1", "read_preview", opr.ReadPreviewParams(path="/x")
+    )
+
+    assert result.outcome == "success"
+    assert result.data == {"content": "abc", "lines_returned": 1}
+
+
+def test_route_read_diagnostics_propagated() -> None:
+    """Resolver fields from AccessDecision flow into diagnostics."""
+    decision = _make_decision(
+        "allow",
+        resolved_path="/abs/specific/x",
+        client_workspace_root="/abs",
+        requested_path_kind="relative",
+    )
+    router, _, _ = _make_router(decision=decision, file_ops_return={"ok": True})
+
+    result = router.route_read("c1", "list", opr.ListParams(path="x"))
+
+    assert result.outcome == "success"
+    assert result.diagnostics["resolved_path"] == "/abs/specific/x"
+    assert result.diagnostics["client_workspace_root"] == "/abs"
+    assert result.diagnostics["requested_path_kind"] == "relative"
+
+
+def test_route_read_unsupported_return_type_caught() -> None:
+    """file_ops returning non-dict / non-to_dict object -> error/operation_failed."""
+    # Plain string -- no to_dict, not a dict.
+    router, _, _ = _make_router(file_ops_return="just a string")
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "error"
+    assert result.failure_class == "operation_failed"
