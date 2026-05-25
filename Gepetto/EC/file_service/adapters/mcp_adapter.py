@@ -52,7 +52,6 @@ import sys
 import os
 import json
 import time
-import hashlib
 from pathlib import Path
 from typing import Optional
 
@@ -201,19 +200,12 @@ class MCPAdapter:
     
     def _calculate_file_hash(self, file_path: Path) -> str:
         """
-        Calculate SHA256 hash of file content.
-        
-        Args:
-            file_path: Path to file
-        
-        Returns:
-            Hash string in format "sha256:<hex>"
+        Thin wrapper around FileOperations.calculate_file_hash.
+
+        Kept until AP-5 (adapter migration to OperationRouter), at which
+        point all callers move to the router and this wrapper is removed.
         """
-        sha256 = hashlib.sha256()
-        with file_path.open('rb') as f:
-            while chunk := f.read(8192):
-                sha256.update(chunk)
-        return f"sha256:{sha256.hexdigest()}"
+        return self.file_ops.calculate_file_hash(file_path)
     
     # ============================================================================
     # Approval Polling — read-only observation of session_required and

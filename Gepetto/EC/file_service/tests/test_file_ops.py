@@ -342,5 +342,38 @@ class TestFileOperations:
         assert "more lines" in result.truncation_marker
 
 
+class TestCalculateFileHash:
+    """Test FileOperations.calculate_file_hash (BL-058 AP-3.4a)."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def test_hash_known_content(self):
+        """Hash of known content matches precomputed SHA256."""
+        target = self.workspace / "hello.txt"
+        target.write_text("hello", encoding="utf-8")
+        # SHA256(b"hello") = 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+        result = FileOperations.calculate_file_hash(target)
+        assert result == "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+
+    def test_hash_empty_file(self):
+        """Empty file hashes to SHA256 of empty bytes."""
+        target = self.workspace / "empty.txt"
+        target.write_bytes(b"")
+        # SHA256(b"") = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        result = FileOperations.calculate_file_hash(target)
+        assert result == "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+    def test_hash_missing_file_raises(self):
+        """Hash of missing file raises FileNotFoundError."""
+        target = self.workspace / "nonexistent.txt"
+        with pytest.raises(FileNotFoundError):
+            FileOperations.calculate_file_hash(target)
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

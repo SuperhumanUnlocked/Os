@@ -37,6 +37,7 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Optional, List
 import difflib
+import hashlib
 import os
 
 
@@ -933,4 +934,25 @@ class FileOperations:
             fromfile=f"a/{path}",
             tofile=f"b/{path}",
         ))
+
+    @staticmethod
+    def calculate_file_hash(abs_path: Path) -> str:
+        """
+        Calculate SHA256 hash of file content.
+
+        Args:
+            abs_path: Absolute path to file (caller validates).
+
+        Returns:
+            Hash string in format "sha256:<hex>".
+
+        Raises:
+            FileNotFoundError: file does not exist
+            OSError: file unreadable
+        """
+        sha256 = hashlib.sha256()
+        with abs_path.open('rb') as f:
+            while chunk := f.read(8192):
+                sha256.update(chunk)
+        return f"sha256:{sha256.hexdigest()}"
 
