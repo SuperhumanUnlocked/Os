@@ -33,7 +33,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 from Gepetto.EC.file_service.access_service import AccessDecision
-from Gepetto.EC.file_service.file_ops import PathValidationError
+from Gepetto.EC.file_service.file_ops import FileOperations, PathValidationError
 from Gepetto.M2.flow import operation_router as opr
 
 
@@ -73,7 +73,12 @@ def _make_router(
     assert call counts/args.
     """
     access_service = MagicMock()
-    file_ops = MagicMock()
+    # spec=FileOperations enforces signature compatibility on every
+    # dispatched call. Catches positional/keyword mismatches that a
+    # bare MagicMock() would silently accept (BL-058 AP-4.5 fallout:
+    # search_content / directory_tree args were swapped and only
+    # surfaced when the adapter switched to the real FileOperations).
+    file_ops = MagicMock(spec=FileOperations)
 
     if check_access_raises is not None:
         access_service.check_access.side_effect = check_access_raises

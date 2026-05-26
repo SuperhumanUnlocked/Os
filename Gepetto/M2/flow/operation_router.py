@@ -160,7 +160,11 @@ class ReadMultiParams(ReadParams):
 class TreeParams(ReadParams):
     path: str
     max_depth: int = 5
-    exclude_patterns: tuple[str, ...] = ()
+    # None => use file_ops default exclude list (__pycache__, .git, ...).
+    # Empty tuple => explicit "no excludes". Distinct semantics; the
+    # adapter is responsible for choosing between them based on whether
+    # the caller passed exclude_patterns.
+    exclude_patterns: Optional[tuple[str, ...]] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,14 +315,23 @@ def _diagnostics_from_decision(decision: AccessDecision) -> dict[str, Any]:
     AccessDecision has no diagnostics_dict() helper (verified against
     access_service.py). This router-local builder is the fallback per
     AP-2 concept Section 3.4 -- AccessDecision itself stays untouched.
+
+    Field set kept symmetric with http_common.diagnostics_dict so the
+    router code-path and the HTTP success-path produce identical
+    diagnostic surfaces. client_id is emitted only when present
+    (not None), matching diagnostics_dict's is-not-None guard.
     """
-    return {
+    out: dict[str, Any] = {
         "resolved_path": decision.resolved_path,
         "client_workspace_root": decision.client_workspace_root,
         "requested_path_kind": decision.requested_path_kind,
         "approval_mode": decision.approval_mode,
         "approval_outcome": decision.approval_outcome,
     }
+    client_id = getattr(decision, "client_id", None)
+    if client_id is not None:
+        out["client_id"] = client_id
+    return out
 
 
 def _normalize_read_result(raw: Any) -> dict[str, Any]:
@@ -536,20 +549,34 @@ class OperationRouter:
                 params.path, params.start, params.end, limits  # type: ignore[attr-defined]
             )
         if action == "search_content":
+            # file_ops.search_content signature:
+            # (query, path, file_pattern, max_results, context_lines,
+            #  max_file_size_bytes). ClientLimits carries max_lines/
+            # max_bytes/allow_full_file -- nothing tunable for the
+            # search byte ceiling, so the file_ops default (1MB) stands.
             return self._file_ops.search_content(
-                params.path,  # type: ignore[attr-defined]
                 params.query,  # type: ignore[attr-defined]
+                params.path,  # type: ignore[attr-defined]
                 params.file_pattern,  # type: ignore[attr-defined]
                 params.max_results,  # type: ignore[attr-defined]
                 params.context_lines,  # type: ignore[attr-defined]
-                limits,
             )
         if action == "tree":
+            # file_ops.directory_tree signature:
+            # (path, max_depth, max_entries, exclude_patterns). Use
+            # exclude_patterns= kwarg to guard against future positional
+            # reorders. max_entries left at its file_ops default (1000).
+            # exclude_patterns is passed through verbatim: None lets
+            # file_ops apply its default exclude list, () means "no
+            # excludes" (explicit override).
             return self._file_ops.directory_tree(
                 params.path,  # type: ignore[attr-defined]
                 params.max_depth,  # type: ignore[attr-defined]
-                list(params.exclude_patterns),  # type: ignore[attr-defined]
-                limits,
+                exclude_patterns=(
+                    list(params.exclude_patterns)  # type: ignore[attr-defined]
+                    if params.exclude_patterns is not None  # type: ignore[attr-defined]
+                    else None
+                ),
             )
         if action == "edit_dry_run":
             # edit_file is pure: in-memory replace, no disk write.

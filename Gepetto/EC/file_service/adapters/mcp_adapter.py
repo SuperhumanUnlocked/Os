@@ -67,9 +67,16 @@ from .http_common import diagnostics_dict
 # Cross-domain imports: M2 components
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.operation_router import (
+    EditDryRunParams,
+    ListParams,
     OperationRouter,
     ReadParams,
+    ReadPreviewParams,
+    ReadRangeParams,
+    ReadTailParams,
     RoutedReadResult,
+    SearchContentParams,
+    TreeParams,
 )
 
 
@@ -202,26 +209,7 @@ class MCPAdapter:
     # ========================================================================
     # All governance now handled by AccessService.check_access()
     # ========================================================================
-    
-    def _session_required_response(self, decision: AccessDecision) -> dict:
-        """
-        Build standardized session_required response.
-        
-        Handles both old (session_id in meta) and new (request flow) patterns.
-        
-        Args:
-            decision: AccessDecision with status="session_required"
-        
-        Returns:
-            MCP response dict with status, session_id, message, and meta
-        """
-        return {
-            "status": "session_required",
-            "session_id": decision.meta.get("session_id") if decision.meta else None,
-            "message": f"Read session required for {self.client_id}",
-            "meta": decision.meta or {}
-        }
-    
+
     def _calculate_file_hash(self, file_path: Path) -> str:
         """
         Thin wrapper around FileOperations.calculate_file_hash.
@@ -230,46 +218,13 @@ class MCPAdapter:
         point all callers move to the router and this wrapper is removed.
         """
         return self.file_ops.calculate_file_hash(file_path)
-    
+
     # ============================================================================
-    # Approval Polling — read-only observation of session_required and
-    # pending_confirmation states; never creates or modifies approvals.
+    # Approval Polling — read-only observation of pending_confirmation
+    # states; never creates or modifies approvals. Session-required polling
+    # now lives in _handle_session_required (read path goes through router).
     # ============================================================================
-    
-    def _poll_for_session(self, initial_decision, action: str, path: str):
-        """
-        Poll for session approval after session_required.
-        
-        Re-calls check_access() every SESSION_POLL_INTERVAL seconds.
-        Returns as soon as status changes from session_required,
-        or returns initial_decision on timeout.
-        
-        Args:
-            initial_decision: The session_required AccessDecision
-            action: Original action (read_preview, list, etc.)
-            path: Original path
-        
-        Returns:
-            AccessDecision — allow if approved, original if timeout
-        """
-        elapsed = 0
-        while elapsed < self.SESSION_POLL_MAX:
-            time.sleep(self.SESSION_POLL_INTERVAL)
-            elapsed += self.SESSION_POLL_INTERVAL
-            
-            decision = self.access_service.check_access(
-                self.client_id, action, path
-            )
-            
-            if decision.status != "session_required":
-                print(f"MCP Adapter: session poll resolved -> {decision.status} "
-                      f"after {elapsed}s", file=sys.stderr, flush=True)
-                return decision
-        
-        print(f"MCP Adapter: session poll timeout after {elapsed}s",
-              file=sys.stderr, flush=True)
-        return initial_decision
-    
+
     def _poll_for_write_approval(self, request_id: str, decision: AccessDecision):
         """
         Poll for write/append request approval or rejection.
@@ -377,10 +332,13 @@ class MCPAdapter:
         a final response — no recursion into this mapper.
 
         BL-058 AP-4.4. The action + params arguments enable re-routing
-        from the polling helper without param reconstruction (OQ-A).
+        from the polling helper without param reconstruction (OQ-A) and
+        let _build_success_response inject params.path when the
+        underlying file_ops method does not include it in its data
+        (FileOpResult-based reads: read_preview / read_tail / read_range).
         """
         if routed.outcome == "success":
-            return self._build_success_response(routed)
+            return self._build_success_response(routed, params=params)
         if routed.outcome == "denied":
             response = {"status": "denied"}
             if routed.reason is not None:
@@ -392,18 +350,33 @@ class MCPAdapter:
         # outcome == "error"
         return self._build_error_response(routed)
 
-    def _build_success_response(self, routed: RoutedReadResult) -> dict:
+    def _build_success_response(
+        self,
+        routed: RoutedReadResult,
+        params: Optional[ReadParams] = None,
+    ) -> dict:
         """Compose a success response with explicit merge order.
 
-        Order: status → data → diagnostics. On collisions, diagnostics
-        keys win. This mirrors the legacy _response_with_diagnostics
-        behaviour where diagnostics_dict was spread last. Known
-        collision set today: empty (data and diagnostics carry disjoint
-        keys). The three-update pattern is explicit so future
-        extensions see the contract.
+        Order: status → data → path-from-params (if missing) →
+        diagnostics. On collisions, diagnostics keys win. This mirrors
+        the legacy _response_with_diagnostics behaviour where
+        diagnostics_dict was spread last. Known collision set today:
+        empty (data and diagnostics carry disjoint keys).
+
+        The path injection covers the FileOpResult-returning reads
+        (read_preview / read_tail / read_range) whose data does not
+        carry path. Adapter-side wire tests expect path to be present.
+        Skipped when data already provides path or params has no path
+        attribute (e.g. ReadMultiParams or none).
         """
         response: dict = {"status": "success"}
         response.update(routed.data or {})
+        if (
+            params is not None
+            and "path" not in response
+            and hasattr(params, "path")
+        ):
+            response["path"] = params.path
         response.update(routed.diagnostics or {})
         return response
 
@@ -460,7 +433,7 @@ class MCPAdapter:
                     f"after {elapsed}s",
                     file=sys.stderr, flush=True,
                 )
-                return self._build_success_response(routed)
+                return self._build_success_response(routed, params=params)
             if routed.outcome == "denied":
                 print(
                     f"MCP Adapter: session poll resolved -> denied "
@@ -500,346 +473,95 @@ class MCPAdapter:
     def handle_list(self, path: str) -> dict:
         """Handle access_list tool call."""
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper (granular action!)
-        decision = self.access_service.check_access(self.client_id, "list", path)
-        
-        # Poll for session approval if needed.
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "list", path)
-        
-        # Handle non-success decisions
-        if decision.status != "allow":
-            # Format response based on decision
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": decision.status,
-                        "reason": decision.reason,
-                    },
-                )
-        
-        # Execute operation (decision.status == "allow")
-        try:
-            result = self.file_ops.list_directory(path, self.client_limits)
-            
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    **result,
-                },
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        params = ListParams(path=path)
+        routed = self.router.route_read(self.client_id, "list", params)
+        return self._routed_read_to_mcp_response(routed, "list", params)
+
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_preview tool call."""
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper (granular action!)
-        decision = self.access_service.check_access(self.client_id, "read_preview", path)
-        
-        # Poll for session approval if needed.
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "read_preview", path)
-        
-        # Handle non-success decisions
-        if decision.status != "allow":
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-        
-        # Execute operation (decision.status == "allow")
-        try:
-            result = self.file_ops.read_preview(path, lines, self.client_limits)
-            
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    "path": path,
-                    "content": result.content,
-                    "lines_returned": result.lines_returned,
-                    "total_lines": result.total_lines,
-                    "truncated": result.truncated,
-                    "truncation_marker": result.truncation_marker,
-                },
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        params = ReadPreviewParams(path=path, lines=lines)
+        routed = self.router.route_read(self.client_id, "read_preview", params)
+        return self._routed_read_to_mcp_response(routed, "read_preview", params)
+
     def handle_read_tail(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_tail tool call."""
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper (granular action!)
-        decision = self.access_service.check_access(self.client_id, "read_tail", path)
-        
-        # Poll for session approval if needed.
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "read_tail", path)
-        
-        # Handle non-success decisions
-        if decision.status != "allow":
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-        
-        # Execute operation (decision.status == "allow")
-        try:
-            result = self.file_ops.read_tail(path, lines, self.client_limits)
-            
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    "path": path,
-                    "content": result.content,
-                    "lines_returned": result.lines_returned,
-                    "total_lines": result.total_lines,
-                    "truncated": result.truncated,
-                    "truncation_marker": result.truncation_marker,
-                },
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        params = ReadTailParams(path=path, lines=lines)
+        routed = self.router.route_read(self.client_id, "read_tail", params)
+        return self._routed_read_to_mcp_response(routed, "read_tail", params)
+
     def handle_read_range(self, path: str, start: int, end: int) -> dict:
         """Handle access_read_range tool call."""
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper (granular action!)
-        decision = self.access_service.check_access(self.client_id, "read_range", path)
-        
-        # Poll for session approval if needed.
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "read_range", path)
-        
-        # Handle non-success decisions
-        if decision.status != "allow":
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-        
-        # Execute operation (decision.status == "allow")
-        try:
-            result = self.file_ops.read_range(path, start, end, self.client_limits)
-            
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    "path": path,
-                    "content": result.content,
-                    "lines_returned": result.lines_returned,
-                    "total_lines": result.total_lines,
-                    "truncated": result.truncated,
-                    "truncation_marker": result.truncation_marker,
-                },
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        params = ReadRangeParams(path=path, start=start, end=end)
+        routed = self.router.route_read(self.client_id, "read_range", params)
+        return self._routed_read_to_mcp_response(routed, "read_range", params)
+
     def handle_search_content(self, query: str, path: str = ".",
                               file_pattern: str = "*", max_results: int = 20,
                               context_lines: int = 2) -> dict:
         """Handle access_search_content tool call"""
         self._ensure_config_freshness()
-        
-        decision = self.access_service.check_access(
-            self.client_id, "search_content", path
+        params = SearchContentParams(
+            path=path,
+            query=query,
+            file_pattern=file_pattern,
+            max_results=max_results,
+            context_lines=context_lines,
         )
-        
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "search_content", path)
-        
-        if decision.status != "allow":
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-        
-        try:
-            result = self.file_ops.search_content(
-                query=query,
-                path=path,
-                file_pattern=file_pattern,
-                max_results=max_results,
-                context_lines=context_lines,
-            )
-            
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "success", **result},
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        routed = self.router.route_read(self.client_id, "search_content", params)
+        return self._routed_read_to_mcp_response(routed, "search_content", params)
+
     def handle_read_multi(self, paths: list[str], lines: int = 80) -> dict:
-        """Handle access_read_multi tool call"""
+        """Handle access_read_multi tool call.
+
+        Aggregator: iterates over the requested paths and dispatches each
+        single read via the router as a read_preview operation. The
+        per-path governance check, dispatch, exception mapping, and
+        wire-encoding all live in the router + wire mapper; this method
+        only owns multi-path aggregation semantics (partial-failure,
+        total counts). See BL-058 v2.0 §4.9.
+        """
         self._ensure_config_freshness()
-        
+
         results = []
         for p in paths:
-            # Per-file governance check
-            decision = self.access_service.check_access(
-                self.client_id, "read_preview", p
+            params = ReadPreviewParams(path=p, lines=lines)
+            routed = self.router.route_read(self.client_id, "read_preview", params)
+            per_path = self._routed_read_to_mcp_response(
+                routed, "read_preview", params,
             )
-            
-            if decision.status == "session_required":
-                decision = self._poll_for_session(decision, "read_preview", p)
-            
-            if decision.status != "allow":
-                results.append(
-                    self._response_with_diagnostics(
-                        decision,
-                        {
-                            "path": p,
-                            "status": decision.status,
-                            "reason": decision.reason,
-                        },
-                    )
-                )
-                continue
-            
-            try:
-                result = self.file_ops.read_preview(p, lines, self.client_limits)
-                results.append(
-                    self._response_with_diagnostics(
-                        decision,
-                        {
-                            "path": p,
-                            "status": "success",
-                            "content": result.content,
-                            "lines_returned": result.lines_returned,
-                            "total_lines": result.total_lines,
-                            "truncated": result.truncated,
-                        },
-                    )
-                )
-            except PathValidationError as e:
-                results.append(
-                    self._response_with_diagnostics(
-                        decision,
-                        {"path": p, "status": "denied", "reason": str(e)},
-                    )
-                )
-            except Exception as e:
-                results.append({"path": p, "status": "error", "reason": str(e)})
-        
+            # Ensure each per-path entry carries its path even on
+            # outcomes where the wire mapper did not set one
+            # (denied/error paths leave path absent).
+            per_path.setdefault("path", p)
+            results.append(per_path)
+
         return {
             "status": "success",
             "results": results,
             "total_requested": len(paths),
             "total_success": sum(1 for r in results if r["status"] == "success"),
         }
-    
+
     def handle_tree(self, path: str = ".", max_depth: int = 3,
                      exclude_patterns: list[str] = None) -> dict:
         """Handle access_tree tool call"""
         self._ensure_config_freshness()
-        
-        decision = self.access_service.check_access(self.client_id, "tree", path)
-        
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "tree", path)
-        
-        if decision.status != "allow":
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-        
-        try:
-            result = self.file_ops.directory_tree(
-                path,
-                max_depth=max_depth,
-                exclude_patterns=exclude_patterns,
-            )
-            
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "success", **result},
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        # Preserve the caller's intent: None means "use file_ops default
+        # excludes" (__pycache__, .git, etc.), empty list means "no
+        # excludes". TreeParams.exclude_patterns carries the same
+        # distinction down to the router and file_ops.
+        params = TreeParams(
+            path=path,
+            max_depth=max_depth,
+            exclude_patterns=(
+                tuple(exclude_patterns) if exclude_patterns is not None else None
+            ),
+        )
+        routed = self.router.route_read(self.client_id, "tree", params)
+        return self._routed_read_to_mcp_response(routed, "tree", params)
     # ============================================================================
     # Write Operations
     # ============================================================================
@@ -1077,58 +799,26 @@ class MCPAdapter:
         
         # --- Governance ---
         if dry_run:
-            # Dry-run: use read_preview access path (session gate, no pending)
-            # Pragmatic governance reuse for the dry-run path.
-            decision = self.access_service.check_access(
-                self.client_id, "read_preview", path
+            # Dry-run is a state-less read action (BL-058 AP-3.3:
+            # edit_dry_run is routed via route_read). The router handles
+            # session_gate, in-memory diff materialization, and exception
+            # mapping; the adapter only translates wire shape.
+            params = EditDryRunParams(path=path, edits=tuple(operations))
+            routed = self.router.route_read(
+                self.client_id, "edit_dry_run", params,
             )
-            
-            if decision.status == "session_required":
-                decision = self._poll_for_session(decision, "read_preview", path)
-            
-            if decision.status != "allow":
-                if decision.status == "session_required":
-                    return self._response_with_diagnostics(
-                        decision,
-                        self._session_required_response(decision),
-                    )
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-            
-            # Execute edit (pure logic, no disk write)
-            try:
-                result = self.file_ops.edit_file(path, operations)
-            except EditValidationError as e:
-                return {
-                    "status": "error",
-                    "error": "edit_validation_failed",
-                    "message": str(e),
-                    "details": e.details,
-                }
-            except PathValidationError as e:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": str(e)},
-                )
-            except (FileNotFoundError, ValueError) as e:
-                return {"status": "error", "message": str(e)}
-            except Exception as e:
-                return {"status": "error", "message": str(e)}
-            
-            # Success: return preview
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    "dry_run": True,
-                    "path": result["path"],
-                    "diff": result["diff"],
-                    "edits_preview": result["edits_applied"],
-                },
+            response = self._routed_read_to_mcp_response(
+                routed, "edit_dry_run", params,
             )
-        
+            # Adapter-side wire shaping: dry_run replies historically
+            # carry dry_run=True and the diff payload remapped to
+            # edits_preview. Preserve that on success.
+            if response.get("status") == "success":
+                response["dry_run"] = True
+                if "edits_applied" in response:
+                    response["edits_preview"] = response.pop("edits_applied")
+            return response
+
         else:
             # Write flow: edit governance → validate → pending_confirmation
             decision = self.access_service.check_access(
