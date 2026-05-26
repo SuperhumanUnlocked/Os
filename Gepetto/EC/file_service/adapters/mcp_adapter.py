@@ -66,6 +66,7 @@ from .http_common import diagnostics_dict
 
 # Cross-domain imports: M2 components
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
+from Gepetto.M2.flow.operation_router import OperationRouter
 
 
 class MCPAdapter:
@@ -122,6 +123,15 @@ class MCPAdapter:
         # Get components
         self.file_ops = self.access_service.file_ops
         self.confirmation_hub = self.access_service.confirmation_hub
+
+        # Operation router (BL-058 AP-4.2): one router per adapter
+        # process, sharing the three dependencies above. Rebuilt by
+        # _ensure_config_freshness when file_ops is replaced.
+        self.router = OperationRouter(
+            access_service=self.access_service,
+            file_ops=self.file_ops,
+            confirmation_hub=self.confirmation_hub,
+        )
     
     # ========================================================================
     # JIT Config Freshness
@@ -163,6 +173,16 @@ class MCPAdapter:
                 self.file_ops = self.access_service.file_ops
                 self.client_limits = self.access_service.get_client_limits(self.client_id)
                 self.client = self.access_service.mk_store.get_client(self.client_id)
+
+                # Rebuild the router so it points at the new file_ops
+                # instance. access_service and confirmation_hub stay
+                # identity-stable across reload (confirmation_hub is
+                # re-wired in place, not re-instantiated).
+                self.router = OperationRouter(
+                    access_service=self.access_service,
+                    file_ops=self.file_ops,
+                    confirmation_hub=self.confirmation_hub,
+                )
                 
                 self._last_config_sig = current_sig
                 

@@ -45,6 +45,41 @@ class TestMCPGovernanceInit:
         assert mcp_adapter.client_type == 'external'
         assert isinstance(mcp_adapter.client_limits, ClientLimits)
 
+    def test_adapter_has_operation_router(self, mcp_adapter):
+        """BL-058 AP-4.2: adapter constructs OperationRouter wired to
+        access_service, file_ops, and confirmation_hub."""
+        from Gepetto.M2.flow.operation_router import OperationRouter
+        assert isinstance(mcp_adapter.router, OperationRouter)
+        # Verify all three deps point at the adapter's component cache.
+        # Router stores them under _-prefixed names per public-API
+        # discipline; this test reaches in deliberately to guard the
+        # wiring contract.
+        assert mcp_adapter.router._access_service is mcp_adapter.access_service
+        assert mcp_adapter.router._file_ops is mcp_adapter.file_ops
+        assert mcp_adapter.router._confirmation_hub is mcp_adapter.confirmation_hub
+
+    def test_router_rebuilt_on_config_reload(self, mcp_adapter):
+        """BL-058 AP-4.2 / Z6: when _ensure_config_freshness detects a
+        config change and reload_config replaces file_ops with a new
+        instance, the router must be rebuilt so it no longer holds the
+        stale file_ops reference."""
+        old_router = mcp_adapter.router
+        old_file_ops = mcp_adapter.file_ops
+
+        # Force the freshness check to trigger by invalidating the
+        # cached signature; the actual yaml mtime/size does not need to
+        # change for this test — the divergence is what matters.
+        mcp_adapter._last_config_sig = (0.0, -1)
+        mcp_adapter._ensure_config_freshness()
+
+        # reload_config re-instantiates file_ops (verified against
+        # access_service.reload_config Z582), so adapter.file_ops must
+        # have moved to a new object and the router must point at the
+        # new one.
+        assert mcp_adapter.file_ops is not old_file_ops
+        assert mcp_adapter.router is not old_router
+        assert mcp_adapter.router._file_ops is mcp_adapter.file_ops
+
 
 class TestMCPSessionEnforcement:
     """Session gate enforcement for external clients."""
