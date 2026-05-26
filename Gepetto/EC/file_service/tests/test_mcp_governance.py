@@ -792,6 +792,136 @@ class TestMCPWireMapping:
         assert response["message"] == "s1_unavailable"
         assert response["resolved_path"] == "/abs/x"
 
+    def test_build_denied_response_shape_stable_for_read(self, mcp_adapter):
+        """BL-058 AP-5.2: extracted _build_denied_response keeps the
+        read-side denied wire shape 1:1 (status, reason, diagnostics)."""
+        from Gepetto.M2.flow.operation_router import RoutedReadResult
+
+        routed = RoutedReadResult(
+            outcome="denied",
+            reason="boundary_violation",
+            diagnostics={
+                "resolved_path": "/abs/x",
+                "approval_mode": "auto",
+            },
+        )
+        response = mcp_adapter._build_denied_response(routed)
+
+        assert response["status"] == "denied"
+        assert response["reason"] == "boundary_violation"
+        assert response["resolved_path"] == "/abs/x"
+        assert response["approval_mode"] == "auto"
+
+    def test_build_denied_response_shape_stable_for_write(self, mcp_adapter):
+        """BL-058 AP-5.2: same helper composes the write-side denied wire
+        identically (drives the read+write share)."""
+        from Gepetto.M2.flow.operation_router import RoutedWriteResult
+
+        routed = RoutedWriteResult(
+            outcome="denied",
+            reason="path_validation_error",
+            diagnostics={
+                "resolved_path": "/abs/x",
+                "race_after_access_check": True,
+            },
+        )
+        response = mcp_adapter._build_denied_response(routed)
+
+        assert response["status"] == "denied"
+        assert response["reason"] == "path_validation_error"
+        assert response["resolved_path"] == "/abs/x"
+        assert response["race_after_access_check"] is True
+
+    def test_build_pending_timeout_response_merges_three_fields(self, mcp_adapter):
+        """BL-058 AP-5.2: pending-timeout response merges status →
+        request_id → data → diagnostics → meta. No path, no message."""
+        from Gepetto.M2.flow.operation_router import RoutedWriteResult
+
+        routed = RoutedWriteResult(
+            outcome="pending_confirmation",
+            request_id="req_xyz",
+            data={"diff": "-a\n+b", "edits_applied": 1},
+            diagnostics={"resolved_path": "/abs/x"},
+            meta={"expires_in_minutes": 45},
+        )
+        response = mcp_adapter._build_pending_timeout_response(routed)
+
+        assert response["status"] == "pending_confirmation"
+        assert response["request_id"] == "req_xyz"
+        assert response["diff"] == "-a\n+b"
+        assert response["edits_applied"] == 1
+        assert response["resolved_path"] == "/abs/x"
+        assert response["expires_in_minutes"] == 45
+        # γ wire-shape cleanup: no path, no message.
+        assert "path" not in response
+        assert "message" not in response
+
+    def test_build_pending_timeout_response_defensive_unpacking(self, mcp_adapter):
+        """BL-058 AP-5.2: data=None on non-edit pending must not raise."""
+        from Gepetto.M2.flow.operation_router import RoutedWriteResult
+
+        routed = RoutedWriteResult(
+            outcome="pending_confirmation",
+            request_id="req_abc",
+            data=None,  # write/append/delete pending: data is None
+            diagnostics={"resolved_path": "/abs/y"},
+            meta={"expires_in_minutes": 60, "target_pre_hash": "sha256:cafe"},
+        )
+        response = mcp_adapter._build_pending_timeout_response(routed)
+
+        assert response["status"] == "pending_confirmation"
+        assert response["request_id"] == "req_abc"
+        assert response["resolved_path"] == "/abs/y"
+        assert response["expires_in_minutes"] == 60
+        assert response["target_pre_hash"] == "sha256:cafe"
+
+    def test_routed_write_to_mcp_response_dispatches_success(self, mcp_adapter):
+        """BL-058 AP-5.2: success routes through _build_success_response."""
+        from Gepetto.M2.flow.operation_router import RoutedWriteResult
+
+        routed = RoutedWriteResult(
+            outcome="success",
+            data={"path": "x.txt", "bytes_written": 12},
+            diagnostics={"resolved_path": "/abs/x.txt"},
+        )
+        response = mcp_adapter._routed_write_to_mcp_response(routed)
+
+        assert response["status"] == "success"
+        assert response["path"] == "x.txt"
+        assert response["bytes_written"] == 12
+        assert response["resolved_path"] == "/abs/x.txt"
+
+    def test_routed_write_to_mcp_response_dispatches_denied(self, mcp_adapter):
+        """BL-058 AP-5.2: denied routes through _build_denied_response."""
+        from Gepetto.M2.flow.operation_router import RoutedWriteResult
+
+        routed = RoutedWriteResult(
+            outcome="denied",
+            reason="boundary_violation",
+            diagnostics={"resolved_path": "/abs/x"},
+        )
+        response = mcp_adapter._routed_write_to_mcp_response(routed)
+
+        assert response["status"] == "denied"
+        assert response["reason"] == "boundary_violation"
+        assert response["resolved_path"] == "/abs/x"
+
+    def test_routed_write_to_mcp_response_dispatches_error(self, mcp_adapter):
+        """BL-058 AP-5.2: error routes through _build_error_response."""
+        from Gepetto.M2.flow.operation_router import RoutedWriteResult
+
+        routed = RoutedWriteResult(
+            outcome="error",
+            failure_class="s1_unavailable",
+            diagnostics={"resolved_path": "/abs/x"},
+        )
+        response = mcp_adapter._routed_write_to_mcp_response(routed)
+
+        assert response["status"] == "error"
+        assert response["failure_class"] == "s1_unavailable"
+        assert response["message"] == "s1_unavailable"
+        assert response["resolved_path"] == "/abs/x"
+
     @patch('time.sleep')
     def test_session_polling_resolves_to_success(self, mock_sleep, mcp_adapter):
         """BL-058 AP-4.4: when re-routing during session polling returns

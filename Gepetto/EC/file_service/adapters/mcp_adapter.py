@@ -340,34 +340,45 @@ class MCPAdapter:
         if routed.outcome == "success":
             return self._build_success_response(routed, params=params)
         if routed.outcome == "denied":
-            response = {"status": "denied"}
-            if routed.reason is not None:
-                response["reason"] = routed.reason
-            response.update(routed.diagnostics or {})
-            return response
+            return self._build_denied_response(routed)
         if routed.outcome == "session_required":
             return self._handle_session_required(action, params)
         # outcome == "error"
         return self._build_error_response(routed)
 
+    def _build_denied_response(self, routed) -> dict:
+        """Compose a denied response shared by read + write paths.
+
+        BL-058 AP-5.2. The denied wire shape is identical across read,
+        write, and the session-poll terminal-denied branch: status,
+        optional reason, then diagnostics flattened on top. Extracted
+        from the read-inline form to remove the duplicate occurrence in
+        _handle_session_required and to let write handlers share the
+        same compose path.
+        """
+        response: dict = {"status": "denied"}
+        if routed.reason is not None:
+            response["reason"] = routed.reason
+        response.update(routed.diagnostics or {})
+        return response
+
     def _build_success_response(
         self,
-        routed: RoutedReadResult,
-        params: Optional[ReadParams] = None,
+        routed,
+        params=None,
     ) -> dict:
         """Compose a success response with explicit merge order.
 
-        Order: status → data → path-from-params (if missing) →
-        diagnostics. On collisions, diagnostics keys win. This mirrors
-        the legacy _response_with_diagnostics behaviour where
-        diagnostics_dict was spread last. Known collision set today:
+        Shared by read + write paths (BL-058 AP-5.2). Order: status →
+        data → path-from-params (if missing) → diagnostics. On
+        collisions, diagnostics keys win. Known collision set today:
         empty (data and diagnostics carry disjoint keys).
 
-        The path injection covers the FileOpResult-returning reads
+        The path injection covers FileOpResult-returning reads
         (read_preview / read_tail / read_range) whose data does not
-        carry path. Adapter-side wire tests expect path to be present.
-        Skipped when data already provides path or params has no path
-        attribute (e.g. ReadMultiParams or none).
+        carry path. Write data always carries path, so the injection is
+        a no-op there. Skipped when data already provides path or
+        params has no path attribute (e.g. ReadMultiParams or none).
         """
         response: dict = {"status": "success"}
         response.update(routed.data or {})
@@ -380,11 +391,11 @@ class MCPAdapter:
         response.update(routed.diagnostics or {})
         return response
 
-    def _build_error_response(self, routed: RoutedReadResult) -> dict:
+    def _build_error_response(self, routed) -> dict:
         """Compose an error response with failure_class surfaced.
 
-        BL-058 AP-4.4 / OQ-B: failure_class must be visible on the wire
-        so the F3 smoke (Concept v0.2 §6 scenario 4) can assert
+        Shared by read + write paths. BL-058 AP-4.4 / OQ-B: failure_class
+        must be visible on the wire so the F3 smoke can assert
         s1_unavailable end-to-end. The wider response-vocabulary
         consolidation is BL-05Z work; this is debug-surfacing, not
         vocabulary design.
@@ -396,6 +407,63 @@ class MCPAdapter:
         }
         response.update(routed.diagnostics or {})
         return response
+
+    def _routed_write_to_mcp_response(self, routed) -> dict:
+        """Central mapper from RoutedWriteResult to MCP-tool-response shape.
+
+        BL-058 AP-5.2. Symmetric to _routed_read_to_mcp_response but
+        without action/params: the write-side polling helper polls the
+        Hub by request_id (no re-routing), so no context needs to flow
+        through the mapper. The three-field contract
+        (data/diagnostics/meta) is consumed entirely from `routed`.
+        """
+        if routed.outcome == "success":
+            return self._build_success_response(routed)
+        if routed.outcome == "denied":
+            return self._build_denied_response(routed)
+        if routed.outcome == "pending_confirmation":
+            return self._handle_pending_confirmation(routed)
+        # outcome == "error"
+        return self._build_error_response(routed)
+
+    def _handle_pending_confirmation(self, routed) -> dict:
+        """Drive the write-side pending-confirmation polling loop.
+
+        BL-058 AP-5.2. Polls the Hub via request_id. On terminal
+        outcome (executed/rejected/expired/failed/not_found) the poll
+        helper returns the final wire dict; on poll timeout it returns
+        None and we surface a pending_confirmation timeout response
+        with the routed three-field payload defensively merged.
+
+        Asymmetric to _handle_session_required (read side): no
+        re-routing through the router because the policy decision was
+        already made at pending-create time. The Hub is the source of
+        truth for the request's terminal state.
+        """
+        poll_result = self._poll_for_write_approval(routed.request_id, routed)
+        if poll_result is not None:
+            return poll_result
+        return self._build_pending_timeout_response(routed)
+
+    def _build_pending_timeout_response(self, routed) -> dict:
+        """Compose a pending_confirmation response on poll timeout.
+
+        BL-058 AP-5.2 (γ wire-shape cleanup). Merge order:
+        status → request_id → data → diagnostics → meta. Defensive
+        `or {}` unpacking on all three routed fields guards against
+        future contract changes where data could become None on
+        non-edit pending. No `path` or `message` echo: both were
+        adapter-only redundancy under the historical wire and have
+        been dropped per the γ decision (request_id identifies the
+        request; resolved_path is in diagnostics if needed).
+        """
+        return {
+            "status": "pending_confirmation",
+            "request_id": routed.request_id,
+            **(routed.data or {}),
+            **(routed.diagnostics or {}),
+            **(routed.meta or {}),
+        }
 
     def _handle_session_required(
         self,
@@ -440,11 +508,7 @@ class MCPAdapter:
                     f"after {elapsed}s",
                     file=sys.stderr, flush=True,
                 )
-                response: dict = {"status": "denied"}
-                if routed.reason is not None:
-                    response["reason"] = routed.reason
-                response.update(routed.diagnostics or {})
-                return response
+                return self._build_denied_response(routed)
             if routed.outcome == "error":
                 print(
                     f"MCP Adapter: session poll resolved -> error "
