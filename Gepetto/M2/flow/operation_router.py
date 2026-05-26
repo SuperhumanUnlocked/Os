@@ -245,9 +245,12 @@ class RoutedWriteResult:
     (auto-approve path).
 
     Three-field separation identical to RoutedReadResult; see that
-    class for the data/diagnostics/meta contract. AP-5 will use `meta`
-    for pending-confirmation companion fields (expires_in_minutes,
-    target_pre_hash) once write-pending paths migrate.
+    class for the data/diagnostics/meta contract. As of AP-5.1, `meta`
+    carries pending-confirmation companion fields: `expires_in_minutes`
+    (all pending actions) and `target_pre_hash` (delete pending only).
+    Edit-pending also populates `data` with diff + edits_applied (the
+    edit was validated and content_after was materialized; only
+    application is gated on approval).
     """
     outcome: WriteOutcome
     request_id: Optional[str] = None
@@ -804,10 +807,20 @@ class OperationRouter:
                 diagnostics=diagnostics,
             )
 
+        # AP-5.1: pending companion fields in meta. expires_in_minutes
+        # always; target_pre_hash only for delete (write/append do not
+        # expose it on the wire historically).
+        meta: dict[str, Any] = {
+            "expires_in_minutes": self._confirmation_hub.timeout_minutes,
+        }
+        if action == "delete":
+            meta["target_pre_hash"] = pre_hash
+
         return RoutedWriteResult(
             outcome="pending_confirmation",
             request_id=request_id,
             diagnostics=diagnostics,
+            meta=meta,
         )
 
     def _dispatch_edit(
@@ -965,10 +978,13 @@ class OperationRouter:
         return RoutedWriteResult(
             outcome="pending_confirmation",
             request_id=request_id,
-            diagnostics={
-                **diagnostics,
+            data={
                 "diff": edit_result["diff"],
                 "edits_applied": edit_result["edits_applied"],
+            },
+            diagnostics=diagnostics,
+            meta={
+                "expires_in_minutes": self._confirmation_hub.timeout_minutes,
             },
         )
 

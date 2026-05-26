@@ -554,6 +554,60 @@ def test_route_write_pending_hub_receives_delete_action_with_none_content() -> N
 
 
 # ----------------------------------------------------------------------
+# AP-5.1: pending-confirmation companion fields in meta.
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("action,params", [
+    ("write", opr.WriteContentParams(path="/x", content="y")),
+    ("append", opr.WriteContentParams(path="/x", content="y")),
+    ("delete", opr.DeleteParams(path="/x")),
+])
+def test_route_write_pending_meta_carries_expires_in_minutes(action, params) -> None:
+    """Pending write/append/delete: meta.expires_in_minutes sourced from hub."""
+    router, _, _, hub = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=True,
+    )
+    hub.timeout_minutes = 45
+    result = router.route_write(client_id="c1", action=action, params=params)
+    assert result.outcome == "pending_confirmation"
+    assert result.meta["expires_in_minutes"] == 45
+
+
+def test_route_write_pending_delete_meta_carries_target_pre_hash() -> None:
+    """Pending delete: meta.target_pre_hash propagated from file_ops."""
+    router, _, _, hub = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=True,
+        hash_value="sha256:cafe",
+    )
+    hub.timeout_minutes = 60
+    result = router.route_write(
+        client_id="c1",
+        action="delete",
+        params=opr.DeleteParams(path="/x"),
+    )
+    assert result.outcome == "pending_confirmation"
+    assert result.meta["target_pre_hash"] == "sha256:cafe"
+
+
+@pytest.mark.parametrize("action,params", [
+    ("write", opr.WriteContentParams(path="/x", content="y")),
+    ("append", opr.WriteContentParams(path="/x", content="y")),
+])
+def test_route_write_pending_write_append_meta_no_target_pre_hash(action, params) -> None:
+    """Pending write/append do not expose target_pre_hash on the wire (alpha symmetry)."""
+    router, _, _, hub = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=True,
+    )
+    hub.timeout_minutes = 60
+    result = router.route_write(client_id="c1", action=action, params=params)
+    assert result.outcome == "pending_confirmation"
+    assert "target_pre_hash" not in result.meta
+
+
+# ----------------------------------------------------------------------
 # Edit dispatch (BL-058 AP-3.3): materialize content_after, then
 # auto-approve via write_file or pending with action='edit'.
 # ----------------------------------------------------------------------
@@ -636,6 +690,32 @@ def test_route_write_edit_pending_no_filesystem_mutation() -> None:
     assert not file_ops.write_file.called
     assert not file_ops.append_file.called
     assert not file_ops.delete_file.called
+
+
+def test_route_write_edit_pending_data_carries_diff_and_meta_carries_expires() -> None:
+    """AP-5.1: edit-pending puts diff/edits_applied in data (not diagnostics),
+    and expires_in_minutes in meta."""
+    router, _, file_ops, hub = _make_router(
+        decision=_make_decision("pending_confirmation"),
+        target_exists=True,
+    )
+    hub.timeout_minutes = 30
+    file_ops.edit_file.return_value = _edit_result(
+        content_after="new c", diff="-a\n+b",
+    )
+    result = router.route_write(
+        client_id="c1",
+        action="edit",
+        params=opr.EditParams(
+            path="/x",
+            edits=(EditOperation("old", "new"),),
+        ),
+    )
+    assert result.outcome == "pending_confirmation"
+    assert result.data == {"diff": "-a\n+b", "edits_applied": 1}
+    assert "diff" not in result.diagnostics
+    assert "edits_applied" not in result.diagnostics
+    assert result.meta == {"expires_in_minutes": 30}
 
 
 def test_route_write_edit_validation_error_before_hub() -> None:
