@@ -27,6 +27,8 @@ import inspect
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
+import pytest
+
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.M2.flow.operation_result import OperationResult
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
@@ -1032,3 +1034,58 @@ class TestF3AccessServiceFailureSmoke:
         # check_access was hit exactly once; file_ops was not hit at all.
         assert mcp_adapter.access_service.check_access.call_count == 1
         mcp_adapter.file_ops.read_preview.assert_not_called()
+
+    @pytest.mark.parametrize("handler_name,handler_args", [
+        ("handle_write", ("target.txt", "new content")),
+        ("handle_append", ("target.txt", "appended")),
+        ("handle_delete", ("target.txt",)),
+        ("handle_edit", ("target.txt", [{"old_text": "a", "new_text": "b"}])),
+    ])
+    def test_check_access_exception_surfaces_s1_unavailable_on_writes(
+        self, mcp_adapter, handler_name, handler_args,
+    ):
+        """BL-058 AP-5.5 F3 smoke (write side, Concept v2.0 §10 scenario 4).
+
+        AccessService.check_access raises -> wire response carries
+        status=error, failure_class=s1_unavailable; AND no file_ops
+        mutation method is called; AND confirmation_hub.create_request
+        is not called. Side-effect freedom is the second leg of the
+        smoke per ChatGPT review: a pretty error wire with a chainsaw
+        running behind it would still be a failure.
+        """
+        mcp_adapter.access_service.check_access = Mock(
+            side_effect=RuntimeError("simulated S1 outage"),
+        )
+        # Guard all four write-path file_ops methods. edit_file is the
+        # router's pure validation/materialization step on the edit path;
+        # it must also not run when check_access fails.
+        for method_name in (
+            "write_file", "append_file", "delete_file", "edit_file",
+        ):
+            setattr(
+                mcp_adapter.file_ops, method_name,
+                Mock(side_effect=AssertionError(
+                    f"file_ops.{method_name} must not be called when "
+                    f"check_access fails"
+                )),
+            )
+        # Guard the hub: a pending request must not be created either.
+        mcp_adapter.confirmation_hub.create_request = Mock(
+            side_effect=AssertionError(
+                "confirmation_hub.create_request must not be called "
+                "when check_access fails"
+            ),
+        )
+
+        handler = getattr(mcp_adapter, handler_name)
+        result = handler(*handler_args)
+
+        assert result["status"] == "error"
+        assert result["failure_class"] == "s1_unavailable"
+        assert result["message"] == "s1_unavailable"
+        assert mcp_adapter.access_service.check_access.call_count == 1
+        mcp_adapter.file_ops.write_file.assert_not_called()
+        mcp_adapter.file_ops.append_file.assert_not_called()
+        mcp_adapter.file_ops.delete_file.assert_not_called()
+        mcp_adapter.file_ops.edit_file.assert_not_called()
+        mcp_adapter.confirmation_hub.create_request.assert_not_called()
