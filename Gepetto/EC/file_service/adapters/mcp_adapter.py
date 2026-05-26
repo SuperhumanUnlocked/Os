@@ -20,6 +20,7 @@
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.FileService.AccessService"
+#   - "Gepetto.M2.Flow.OperationRouter"
 #   - "Gepetto.M2.Flow.ConfirmationHub"
 # DependsOn:
 #   - "pip:fastmcp@2.14.0"
@@ -35,6 +36,9 @@ Read Tools:
 - access_read_preview: Read first N lines
 - access_read_tail: Read last N lines
 - access_read_range: Read line range
+- access_read_multi: Read first N lines of multiple files
+- access_search_content: Grep-like content search
+- access_tree: Recursive directory tree
 
 Write Tools:
 - access_write: Overwrite file (requires confirmation)
@@ -50,7 +54,6 @@ Security:
 
 import sys
 import os
-import json
 import time
 from pathlib import Path
 from typing import Optional
@@ -61,10 +64,9 @@ from mcp.types import ToolAnnotations
 
 # Same-domain imports: EC/file_service
 from ..access_service import AccessService
-from ..file_ops import FileOperations, ClientLimits, EditOperation
+from ..file_ops import EditOperation
 
 # Cross-domain imports: M2 components
-from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.operation_router import (
     DeleteParams,
     EditDryRunParams,
@@ -209,7 +211,8 @@ class MCPAdapter:
                       file=sys.stderr, flush=True)
     
     # ========================================================================
-    # All governance now handled by AccessService.check_access()
+    # All governance now handled by OperationRouter.route_read / route_write
+    # (BL-058). Adapter holds AccessService only for bootstrap/reload.
     # ========================================================================
 
     # ============================================================================
