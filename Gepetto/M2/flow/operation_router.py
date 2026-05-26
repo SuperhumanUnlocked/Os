@@ -198,17 +198,28 @@ class DeleteParams(WriteParams):
 @dataclass(frozen=True, slots=True)
 class RoutedReadResult:
     """Read result. `data` is plain dict -- EC's FileOpResult must not
-    leak across the M2/EC boundary."""
+    leak across the M2/EC boundary.
+
+    Three-field separation:
+      - data:        operation result (file content, listing, diff, ...)
+      - diagnostics: governance/boundary explanation (resolved_path,
+                     approval_mode, approval_outcome, ...)
+      - meta:        flow control fields for adapter steering (e.g.
+                     session_required propagates the AccessDecision.meta
+                     payload here so the adapter can surface request
+                     state to clients)
+    """
     outcome: ReadOutcome
     data: Optional[dict[str, Any]] = None
     failure_class: Optional[str] = None
     reason: Optional[str] = None
     diagnostics: dict[str, Any] = field(default_factory=dict)
+    meta: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
-        """Serialize for adapter. Omits None fields and empty diagnostics.
-        Diagnostics is defensively copied (frozen does not freeze nested
-        containers)."""
+        """Serialize for adapter. Omits None fields and empty diagnostics/meta.
+        Diagnostics and meta are defensively copied (frozen does not freeze
+        nested containers)."""
         out: dict[str, Any] = {"outcome": self.outcome}
         if self.data is not None:
             out["data"] = self.data
@@ -218,6 +229,8 @@ class RoutedReadResult:
             out["reason"] = self.reason
         if self.diagnostics:
             out["diagnostics"] = dict(self.diagnostics)
+        if self.meta:
+            out["meta"] = dict(self.meta)
         return out
 
 
@@ -225,13 +238,20 @@ class RoutedReadResult:
 class RoutedWriteResult:
     """Write result. `request_id` populated when outcome ==
     'pending_confirmation'; `data` populated when outcome == 'success'
-    (auto-approve path)."""
+    (auto-approve path).
+
+    Three-field separation identical to RoutedReadResult; see that
+    class for the data/diagnostics/meta contract. AP-5 will use `meta`
+    for pending-confirmation companion fields (expires_in_minutes,
+    target_pre_hash) once write-pending paths migrate.
+    """
     outcome: WriteOutcome
     request_id: Optional[str] = None
     data: Optional[dict[str, Any]] = None
     failure_class: Optional[str] = None
     reason: Optional[str] = None
     diagnostics: dict[str, Any] = field(default_factory=dict)
+    meta: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         """Serialize for adapter. Defensive-copy discipline identical to
@@ -247,6 +267,8 @@ class RoutedWriteResult:
             out["reason"] = self.reason
         if self.diagnostics:
             out["diagnostics"] = dict(self.diagnostics)
+        if self.meta:
+            out["meta"] = dict(self.meta)
         return out
 
 
@@ -387,10 +409,15 @@ class OperationRouter:
                 diagnostics=diagnostics,
             )
         if decision.status == "session_required":
+            # Propagate AccessDecision.meta transparently so the adapter
+            # can surface request state (request_created, requested_at)
+            # to the client. Field stays empty if the decision did not
+            # carry meta payload.
             return RoutedReadResult(
                 outcome="session_required",
                 reason=decision.reason,
                 diagnostics=diagnostics,
+                meta=dict(decision.meta or {}),
             )
         if decision.status == "pending_confirmation":
             return RoutedReadResult(

@@ -153,9 +153,16 @@ def test_route_read_denied_propagates_reason() -> None:
 
 
 def test_route_read_session_required() -> None:
-    """check_access session_required -> outcome=session_required, no dispatch."""
+    """check_access session_required -> outcome=session_required, no dispatch.
+
+    Verifies that AccessDecision.meta payload (request_created,
+    requested_at) is propagated transparently into RoutedReadResult.meta
+    so the adapter can surface request state to clients.
+    """
     decision = _make_decision(
-        "session_required", reason="no_active_session_pending_approval"
+        "session_required",
+        reason="no_active_session_pending_approval",
+        meta={"request_created": True, "requested_at": "2026-05-26T12:00:00"},
     )
     router, _, file_ops = _make_router(decision=decision)
 
@@ -165,7 +172,45 @@ def test_route_read_session_required() -> None:
 
     assert result.outcome == "session_required"
     assert result.reason == "no_active_session_pending_approval"
+    assert result.meta == {
+        "request_created": True,
+        "requested_at": "2026-05-26T12:00:00",
+    }
     file_ops.read_preview.assert_not_called()
+
+
+def test_route_read_session_required_empty_meta_when_decision_meta_none() -> None:
+    """Decision.meta=None -> RoutedReadResult.meta is empty dict, not None."""
+    decision = _make_decision(
+        "session_required", reason="no_active_session_pending_approval",
+        # meta defaults to None in _make_decision fixture
+    )
+    router, _, _ = _make_router(decision=decision)
+
+    result = router.route_read(
+        "c1", "read_preview", opr.ReadPreviewParams(path="/x")
+    )
+
+    assert result.outcome == "session_required"
+    assert result.meta == {}
+
+
+def test_route_read_session_required_meta_defensive_copy() -> None:
+    """Mutating decision.meta after route_read must not leak into result."""
+    original_meta = {"request_created": True}
+    decision = _make_decision(
+        "session_required", reason="no_active_session_pending_approval",
+        meta=original_meta,
+    )
+    router, _, _ = _make_router(decision=decision)
+
+    result = router.route_read(
+        "c1", "read_preview", opr.ReadPreviewParams(path="/x")
+    )
+    original_meta["request_created"] = False
+    original_meta["injected"] = "value"
+
+    assert result.meta == {"request_created": True}
 
 
 def test_route_read_check_access_exception_fail_closed() -> None:

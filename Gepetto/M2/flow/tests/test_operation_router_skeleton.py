@@ -51,11 +51,11 @@ READ_PARAM_CLASSES = [
 WRITE_PARAM_CLASSES = ["WriteContentParams", "EditParams", "DeleteParams"]
 
 EXPECTED_READ_RESULT_FIELDS = {
-    "outcome", "data", "failure_class", "reason", "diagnostics",
+    "outcome", "data", "failure_class", "reason", "diagnostics", "meta",
 }
 
 EXPECTED_WRITE_RESULT_FIELDS = {
-    "outcome", "request_id", "data", "failure_class", "reason", "diagnostics",
+    "outcome", "request_id", "data", "failure_class", "reason", "diagnostics", "meta",
 }
 
 TRANSPORT_BLACKLIST = {
@@ -113,8 +113,39 @@ def test_as_dict_returns_dict_and_omits_none() -> None:
     full = opr.RoutedReadResult(
         outcome="error", data={"k": "v"}, failure_class="s1_unavailable",
         reason="db locked", diagnostics={"trace": "abc"},
+        meta={"request_created": True},
     ).as_dict()
-    assert set(full.keys()) == {"outcome", "data", "failure_class", "reason", "diagnostics"}
+    assert set(full.keys()) == {
+        "outcome", "data", "failure_class", "reason", "diagnostics", "meta",
+    }
+
+
+def test_as_dict_omits_empty_meta() -> None:
+    """Empty meta dict is omitted from as_dict() output."""
+    out_read = opr.RoutedReadResult(outcome="success", meta={}).as_dict()
+    assert "meta" not in out_read
+    out_write = opr.RoutedWriteResult(outcome="success", meta={}).as_dict()
+    assert "meta" not in out_write
+
+
+def test_as_dict_meta_defensive_copy() -> None:
+    """as_dict() defensively copies meta; mutation does not leak back."""
+    read = opr.RoutedReadResult(
+        outcome="session_required", meta={"request_created": True},
+    )
+    out = read.as_dict()
+    out["meta"]["request_created"] = False
+    out["meta"]["injected"] = "value"
+    assert read.meta == {"request_created": True}
+
+    write = opr.RoutedWriteResult(
+        outcome="pending_confirmation", request_id="req-1",
+        meta={"expires_in_minutes": 30},
+    )
+    out = write.as_dict()
+    out["meta"]["expires_in_minutes"] = 99
+    out["meta"]["injected"] = "value"
+    assert write.meta == {"expires_in_minutes": 30}
 
 
 def test_as_dict_diagnostics_defensive_copy() -> None:
