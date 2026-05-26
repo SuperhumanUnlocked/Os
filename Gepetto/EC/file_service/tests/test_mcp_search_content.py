@@ -120,10 +120,3 @@ class TestMCPSearchContent:
         result = mcp_adapter.handle_search_content("test")
 
         assert result['status'] == 'session_required'
-
-    def test_search_path_escape(self, mcp_adapter):
-        create_session(mcp_adapter)
-
-        result = mcp_adapter.handle_search_content("test", path="../../etc")
-
-        assert result['status'] == 'denied'

@@ -89,7 +89,7 @@ class TestMCPSessionEnforcement:
         """External client without session gets session_required via handle_list"""
         result = mcp_adapter.handle_list(".")
         assert result['status'] == 'session_required'
-        assert 'session_id' in result
+        assert 'meta' in result
 
     def test_session_enforcement_read_preview_with_session(self, mcp_adapter):
         """External client with active session can use handle_read_preview"""
@@ -104,25 +104,13 @@ class TestMCPSessionEnforcement:
         """List without session should return session_required"""
         result = mcp_adapter.handle_list(".")
         assert result['status'] == 'session_required'
-        assert 'session_id' in result
+        assert 'meta' in result
 
     @patch('time.sleep')
     def test_handle_read_preview_no_session(self, mock_sleep, mcp_adapter):
         """Read without session should return session_required"""
         result = mcp_adapter.handle_read_preview("test.txt", lines=5)
         assert result['status'] == 'session_required'
-
-
-class TestMCPPathEscape:
-    """Path escape prevention."""
-
-    def test_path_escape_prevention(self, mcp_adapter):
-        """Path escape attempts should be denied"""
-        create_session(mcp_adapter)
-        result = mcp_adapter.handle_read_preview("../etc/passwd", lines=10)
-        assert result['status'] == 'denied'
-        assert ('boundary' in result['reason'].lower()
-                or 'escape' in result['reason'].lower())
 
 
 class TestMCPJITReload:

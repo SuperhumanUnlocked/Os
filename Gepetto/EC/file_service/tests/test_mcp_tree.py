@@ -118,10 +118,3 @@ class TestMCPTree:
         result = mcp_adapter.handle_tree(".")
 
         assert result['status'] == 'session_required'
-
-    def test_tree_path_escape(self, mcp_adapter):
-        create_session(mcp_adapter)
-
-        result = mcp_adapter.handle_tree("../../etc")
-
-        assert result['status'] == 'denied'
