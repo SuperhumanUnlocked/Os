@@ -60,14 +60,15 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 # Same-domain imports: EC/file_service
-from ..access_service import AccessService, AccessDecision
-from ..file_ops import FileOperations, ClientLimits, PathValidationError, EditOperation, EditValidationError
-from .http_common import diagnostics_dict
+from ..access_service import AccessService
+from ..file_ops import FileOperations, ClientLimits, EditOperation
 
 # Cross-domain imports: M2 components
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.operation_router import (
+    DeleteParams,
     EditDryRunParams,
+    EditParams,
     ListParams,
     OperationRouter,
     ReadParams,
@@ -77,6 +78,7 @@ from Gepetto.M2.flow.operation_router import (
     RoutedReadResult,
     SearchContentParams,
     TreeParams,
+    WriteContentParams,
 )
 
 
@@ -210,24 +212,15 @@ class MCPAdapter:
     # All governance now handled by AccessService.check_access()
     # ========================================================================
 
-    def _calculate_file_hash(self, file_path: Path) -> str:
-        """
-        Thin wrapper around FileOperations.calculate_file_hash.
-
-        Kept until AP-5 (adapter migration to OperationRouter), at which
-        point all callers move to the router and this wrapper is removed.
-        """
-        return self.file_ops.calculate_file_hash(file_path)
-
     # ============================================================================
     # Approval Polling — read-only observation of pending_confirmation
     # states; never creates or modifies approvals. Session-required polling
     # now lives in _handle_session_required (read path goes through router).
     # ============================================================================
 
-    def _poll_for_write_approval(self, request_id: str, decision: AccessDecision):
+    def _poll_for_write_approval(self, request_id: str, routed):
         """
-        Poll for write/append request approval or rejection.
+        Poll for write/append/edit/delete request approval or rejection.
         
         Calls confirmation_hub.get_request() every WRITE_POLL_INTERVAL
         seconds. Returns the consolidated terminal response dict when the
@@ -236,12 +229,12 @@ class MCPAdapter:
         timeout (caller produces a pending_confirmation response).
         
         Terminal response shape: {**OperationResult.as_dict(),
-        **diagnostics_dict(decision)}. The OperationResult contributes the
+        **routed.diagnostics}. The OperationResult contributes the
         domain-axis fields (outcome, current_status, reason, etc.); the
-        AccessDecision contributes the diagnostic-axis fields (client_id,
-        resolved_path, approval_mode, approval_outcome, ...). Wire-key
-        separation per BL-05Y §5.2: domain outcome lives under 'outcome',
-        AccessDecision status under 'status' (Read path only).
+        routed result contributes the diagnostic-axis fields (client_id,
+        resolved_path, approval_mode, approval_outcome, ...). Field set is
+        byte-identical to the legacy diagnostics_dict(decision) form
+        (_diagnostics_from_decision in the router builds the same set).
         
         Post-BL-05X: ConfirmationHub is SQLite-backed; multi-process
         consistency is provided by SQLite WAL + busy_timeout, so no
@@ -256,12 +249,12 @@ class MCPAdapter:
         
         Args:
             request_id: The pending request ID
-            decision:   The pending_confirmation AccessDecision that
+            routed:     The pending_confirmation RoutedWriteResult that
                         produced this poll. Used for symmetric diagnostic
-                        propagation via diagnostics_dict().
+                        propagation via routed.diagnostics.
         
         Returns:
-            dict with consolidated OperationResult+diagnostics when
+            dict with consolidated OperationResult + diagnostics when
             resolved or not_found, None on poll timeout.
         """
         elapsed = 0
@@ -274,46 +267,12 @@ class MCPAdapter:
             if result.is_terminal() or result.outcome == "not_found":
                 print(f"MCP Adapter: write poll -> {result.outcome} "
                       f"after {elapsed}s", file=sys.stderr, flush=True)
-                return {**result.as_dict(), **diagnostics_dict(decision)}
+                return {**result.as_dict(), **routed.diagnostics}
         
         print(f"MCP Adapter: write poll timeout after {elapsed}s",
               file=sys.stderr, flush=True)
         return None
     
-    # ============================================================================
-    # Diagnostics Helper
-    # ============================================================================
-    
-    def _response_with_diagnostics(
-        self,
-        decision: AccessDecision,
-        response: dict,
-    ) -> dict:
-        """
-        Build a new response dict augmented with diagnostic fields from
-        the AccessDecision.
-        
-        Used by non-polling code paths (read-success, list-success, etc.)
-        to keep diagnostic propagation symmetric with the HTTP success
-        path via diagnostics_dict() from http_common. Write-polling no
-        longer uses this helper — _poll_for_write_approval consumes
-        OperationResult directly and spreads diagnostics inline.
-        
-        AccessDecision is the single source of truth for approval_mode
-        and approval_outcome on this path. No overrides.
-        
-        Args:
-            decision: AccessDecision from check_access().
-            response: Base response dict (e.g. {"status": "success",
-                      "path": ..., "content": ...}).
-        
-        Returns:
-            New dict = {**response, **diagnostics_dict(decision)}. Does
-            not mutate the input response dict. If both carry client_id,
-            the diagnostics value wins (canonical).
-        """
-        return {**response, **diagnostics_dict(decision)}
-
     # ============================================================================
     # Wire Mapping: RoutedReadResult → MCP Tool Response
     # ============================================================================
@@ -634,202 +593,25 @@ class MCPAdapter:
         """
         Handle access_write tool call.
         
-        Dual-path:
-        - write_auto_approve=True  → execute directly → success
-        - write_auto_approve=False → ConfirmationHub → pending → poll
-        
-        Args:
-            path: Relative path to file
-            content: New file content
-        
-        Returns:
-            {"status": "success"/"pending_confirmation"/"denied", ...}
+        Thin adapter: delegates all governance, file ops, and pending-
+        confirmation orchestration to the OperationRouter. Wire shaping
+        and pending-confirmation polling live in the wire-mapper helpers.
         """
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "write", path)
-        
-        # Handle access denial.
-        if decision.status == "denied":
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": decision.reason},
-            )
-        
-        # Auto-approved: execute directly.
-        if decision.status == "allow":
-            try:
-                self.file_ops.validate_and_resolve_path(path)
-            except PathValidationError as e:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": f"Invalid path: {e}", "path": path},
-                )
-            
-            self.file_ops.write_file(path, content)
-            bytes_written = len(content.encode('utf-8'))
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "success", "path": path, "bytes_written": bytes_written},
-            )
-        
-        # Pending confirmation: validate path and create request
-        
-        # Validate path (CRITICAL!)
-        try:
-            target_path = self.file_ops.validate_and_resolve_path(path)
-        except PathValidationError as e:
-            # Path validation failed
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "denied",
-                    "reason": f"Invalid path: {e}",
-                    "path": path,
-                },
-            )
-        
-        # Calculate target_pre_hash if file exists
-        target_pre_hash = None
-        if target_path.exists():
-            target_pre_hash = self._calculate_file_hash(target_path)
-        
-        # Create Pending Request
-        request_id = self.confirmation_hub.create_request(
-            client_id=self.client_id,
-            action="write",
-            path=path,
-            content=content,
-            target_pre_hash=target_pre_hash
-        )
-        
-        # Poll for write approval.
-        poll_result = self._poll_for_write_approval(request_id, decision)
-        if poll_result is not None:
-            return poll_result
-        
-        # Timeout: return pending as before (backward compatible)
-        return self._response_with_diagnostics(
-            decision,
-            {
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "message": f"Write to {path} requires confirmation. Use access_admin to approve.",
-                "path": path,
-                "expires_in_minutes": self.confirmation_hub.timeout_minutes,
-            },
-        )
+        params = WriteContentParams(path=path, content=content)
+        routed = self.router.route_write(self.client_id, "write", params)
+        return self._routed_write_to_mcp_response(routed)
     
     def handle_append(self, path: str, content: str) -> dict:
         """
         Handle access_append tool call.
         
-        Dual-path:
-        - write_auto_approve=True  → execute directly → success
-        - write_auto_approve=False → ConfirmationHub → pending → poll
-        - Append to non-existent file → denied
-        
-        Args:
-            path: Relative path to file
-            content: Content to append
-        
-        Returns:
-            {"status": "success"/"pending_confirmation"/"denied", ...}
+        Thin adapter: delegates to OperationRouter.route_write.
         """
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "append", path)
-        
-        # Handle access denial.
-        if decision.status == "denied":
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": decision.reason},
-            )
-        
-        # Auto-approved: execute directly.
-        if decision.status == "allow":
-            try:
-                target_path = self.file_ops.validate_and_resolve_path(path)
-            except PathValidationError as e:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": f"Invalid path: {e}", "path": path},
-                )
-            
-            if not target_path.exists():
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": "denied",
-                        "reason": f"Cannot append to non-existent file: {path}",
-                        "path": path,
-                    },
-                )
-            
-            self.file_ops.append_file(path, content)
-            bytes_written = len(content.encode('utf-8'))
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "success", "path": path, "bytes_written": bytes_written},
-            )
-        
-        # Pending confirmation: validate path and create request
-        
-        # Validate path (CRITICAL!)
-        try:
-            target_path = self.file_ops.validate_and_resolve_path(path)
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "denied",
-                    "reason": f"Invalid path: {e}",
-                    "path": path,
-                },
-            )
-        
-        # Append requires existing file
-        if not target_path.exists():
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "denied",
-                    "reason": f"Cannot append to non-existent file: {path}",
-                    "path": path,
-                },
-            )
-        
-        # Calculate target_pre_hash (REQUIRED for append!)
-        target_pre_hash = self._calculate_file_hash(target_path)
-        
-        # Create Pending Request
-        request_id = self.confirmation_hub.create_request(
-            client_id=self.client_id,
-            action="append",
-            path=path,
-            content=content,
-            target_pre_hash=target_pre_hash
-        )
-        
-        # Poll for write approval.
-        poll_result = self._poll_for_write_approval(request_id, decision)
-        if poll_result is not None:
-            return poll_result
-        
-        # Timeout: return pending as before (backward compatible)
-        return self._response_with_diagnostics(
-            decision,
-            {
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "message": f"Append to {path} requires confirmation. Use access_admin to approve.",
-                "path": path,
-                "expires_in_minutes": self.confirmation_hub.timeout_minutes,
-            },
-        )
+        params = WriteContentParams(path=path, content=content)
+        routed = self.router.route_write(self.client_id, "append", params)
+        return self._routed_write_to_mcp_response(routed)
     
     # ============================================================================
     # Edit Operations
@@ -884,200 +666,23 @@ class MCPAdapter:
             return response
 
         else:
-            # Write flow: edit governance → validate → pending_confirmation
-            decision = self.access_service.check_access(
-                self.client_id, "edit", path
-            )
-            
-            if decision.status == "denied":
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": decision.reason},
-                )
-            
-            # Validate + compute content_after BEFORE creating pending request
-            try:
-                result = self.file_ops.edit_file(path, operations)
-            except EditValidationError as e:
-                return {
-                    "status": "error",
-                    "error": "edit_validation_failed",
-                    "message": str(e),
-                    "details": e.details,
-                }
-            except PathValidationError as e:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": str(e)},
-                )
-            except (FileNotFoundError, ValueError) as e:
-                return {"status": "error", "message": str(e)}
-            except Exception as e:
-                return {"status": "error", "message": str(e)}
-            
-            # Auto-approved: write content_after directly.
-            if decision.status == "allow":
-                self.file_ops.write_file(path, result["content_after"])
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": "success",
-                        "path": result["path"],
-                        "diff": result["diff"],
-                        "edits_applied": result["edits_applied"],
-                    },
-                )
-            
-            # Pending confirmation: create request with content_after
-            
-            # Calculate target_pre_hash
-            try:
-                target_path = self.file_ops.validate_and_resolve_path(path)
-                target_pre_hash = self._calculate_file_hash(target_path)
-            except PathValidationError as e:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": str(e)},
-                )
-            
-            # Create pending request with computed content_after
-            request_id = self.confirmation_hub.create_request(
-                client_id=self.client_id,
-                action="write",  # WriteExecutor knows "write" = overwrite with content
-                path=path,
-                content=result["content_after"],
-                target_pre_hash=target_pre_hash
-            )
-            
-            # Poll for approval
-            poll_result = self._poll_for_write_approval(request_id, decision)
-            if poll_result is not None:
-                return poll_result
-            
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "pending_confirmation",
-                    "request_id": request_id,
-                    "message": f"Edit to {path} requires confirmation. Use access_admin to approve.",
-                    "path": path,
-                    "diff": result["diff"],
-                    "edits_applied": result["edits_applied"],
-                    "expires_in_minutes": self.confirmation_hub.timeout_minutes,
-                },
-            )
+            # Write flow: thin delegation to router.route_write with
+            # action='edit'. Router materializes content_after via
+            # file_ops.edit_file, then auto-approves or pending-creates.
+            params = EditParams(path=path, edits=tuple(operations))
+            routed = self.router.route_write(self.client_id, "edit", params)
+            return self._routed_write_to_mcp_response(routed)
     
     def handle_delete(self, path: str) -> dict:
         """
         Handle access_delete tool call.
         
-        Dual-path:
-        - write_auto_approve=True  → delete directly → success
-        - write_auto_approve=False → ConfirmationHub → pending → poll
-        - Directories not supported
-        
-        Args:
-            path: Relative path to file
-        
-        Returns:
-            {"status": "success"/"pending_confirmation"/"denied"/"error", ...}
+        Thin adapter: delegates to OperationRouter.route_write.
         """
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "delete", path)
-        
-        # Handle access denial or file-not-found (from check_access)
-        if decision.status == "denied":
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": decision.reason},
-            )
-
-        # Auto-approved: delete directly via file_ops.
-        if decision.status == "allow":
-            try:
-                result = self.file_ops.delete_file(path)
-            except FileNotFoundError:
-                return {
-                    "status": "error", "error": "file_not_found",
-                    "message": f"File not found: {path}"
-                }
-            except IsADirectoryError:
-                return {
-                    "status": "error", "error": "directory_not_supported",
-                    "message": f"Cannot delete directories: {path}"
-                }
-            except PathValidationError as e:
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": "denied",
-                        "reason": f"Invalid path: {e}",
-                        "path": path,
-                    },
-                )
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    "path": result["path"],
-                    "bytes_deleted": result["bytes_deleted"],
-                },
-            )
-
-        # Pending confirmation: validate target without deleting, then hand off to Hub.
-        try:
-            target_path = self.file_ops.validate_and_resolve_path(path)
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "denied",
-                    "reason": f"Invalid path: {e}",
-                    "path": path,
-                },
-            )
-        if not target_path.exists():
-            return {
-                "status": "error", "error": "file_not_found",
-                "message": f"File not found: {path}"
-            }
-        if target_path.is_dir():
-            return {
-                "status": "error", "error": "directory_not_supported",
-                "message": f"Cannot delete directories: {path}"
-            }
-
-        # Calculate target_pre_hash (for pending request)
-        target_pre_hash = self._calculate_file_hash(target_path)
-
-        # Create pending request (content=None for delete)
-        request_id = self.confirmation_hub.create_request(
-            client_id=self.client_id,
-            action="delete",
-            path=path,
-            content=None,
-            target_pre_hash=target_pre_hash
-        )
-
-        # Poll for write approval.
-        poll_result = self._poll_for_write_approval(request_id, decision)
-        if poll_result is not None:
-            return poll_result
-
-        # Timeout: return pending
-        return self._response_with_diagnostics(
-            decision,
-            {
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "message": f"Delete of {path} requires confirmation. Use access_admin to approve.",
-                "path": path,
-                "target_pre_hash": target_pre_hash,
-                "expires_in_minutes": self.confirmation_hub.timeout_minutes,
-            },
-        )
+        params = DeleteParams(path=path)
+        routed = self.router.route_write(self.client_id, "delete", params)
+        return self._routed_write_to_mcp_response(routed)
 
 
 def main():

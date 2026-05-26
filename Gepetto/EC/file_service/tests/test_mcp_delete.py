@@ -45,7 +45,10 @@ class TestMCPDelete:
         assert 'request_id' in result
         assert result['request_id'].startswith('req_')
         assert 'expires_in_minutes' in result
-        assert result['path'] == 'to_delete.txt'
+        # BL-058 AP-5.4 γ wire-shape cleanup: no path echo in pending
+        # timeout. resolved_path (diagnostics) carries the canonical
+        # path; the client already knows its own input path.
+        assert 'resolved_path' in result
         assert result['target_pre_hash'].startswith('sha256:')
 
         # File still exists (not yet approved)
