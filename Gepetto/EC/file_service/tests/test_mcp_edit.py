@@ -202,10 +202,10 @@ class TestEditValidation:
         )
 
         assert result['status'] == 'error'
-        assert result['error'] == 'edit_validation_failed'
-        assert len(result['details']) == 1
-        assert result['details'][0]['error'] == 'not_found'
-        assert result['details'][0]['matches_found'] == 0
+        assert result['failure_class'] == 'edit_validation_failed'
+        assert len(result['edit_details']) == 1
+        assert result['edit_details'][0]['error'] == 'not_found'
+        assert result['edit_details'][0]['matches_found'] == 0
 
     def test_old_text_multiple_matches(self, mcp_adapter, temp_workspace):
         """old_text appears multiple times: edit_validation_failed with match count."""
@@ -220,10 +220,10 @@ class TestEditValidation:
         )
 
         assert result['status'] == 'error'
-        assert result['error'] == 'edit_validation_failed'
-        assert len(result['details']) == 1
-        assert result['details'][0]['error'] == 'multiple_matches'
-        assert result['details'][0]['matches_found'] == 3
+        assert result['failure_class'] == 'edit_validation_failed'
+        assert len(result['edit_details']) == 1
+        assert result['edit_details'][0]['error'] == 'multiple_matches'
+        assert result['edit_details'][0]['matches_found'] == 3
 
     def test_empty_edits_list(self, mcp_adapter, temp_workspace):
         """Empty edits list returns error."""
@@ -249,10 +249,10 @@ class TestEditValidation:
         )
 
         assert result['status'] == 'error'
-        assert result['error'] == 'edit_validation_failed'
-        assert len(result['details']) == 1
-        assert result['details'][0]['index'] == 1
-        assert result['details'][0]['error'] == 'not_found'
+        assert result['failure_class'] == 'edit_validation_failed'
+        assert len(result['edit_details']) == 1
+        assert result['edit_details'][0]['index'] == 1
+        assert result['edit_details'][0]['error'] == 'not_found'
 
     def test_edit_nonexistent_file(self, mcp_adapter, temp_workspace):
         """Non-existent target file: governance denies before edit logic runs."""
