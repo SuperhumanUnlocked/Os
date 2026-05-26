@@ -25,7 +25,7 @@ import json
 import yaml
 import inspect
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.M2.flow.operation_result import OperationResult
@@ -746,3 +746,125 @@ class TestMCPResponseDiagnostics:
             mcp_adapter.access_service.workspace_root
         )
         assert result['requested_path_kind'] == 'relative'
+
+
+# ============================================
+# TestMCPWireMapping
+# BL-058 AP-4.4: wire mapping helpers translate RoutedReadResult into
+# MCP tool response shape. Helpers are tested with synthetic
+# RoutedReadResult values; full integration through the handlers is
+# covered by the existing per-handler tests once AP-4.5 wires them up.
+# ============================================
+
+
+class TestMCPWireMapping:
+    """Wire-mapping helpers: success, error, session_required terminal."""
+
+    def test_build_success_response_merges_data_and_diagnostics(self, mcp_adapter):
+        """Success response carries status, data fields, and diagnostics; on
+        key collisions, diagnostics wins (mirrors legacy
+        _response_with_diagnostics order)."""
+        from Gepetto.M2.flow.operation_router import RoutedReadResult
+
+        routed = RoutedReadResult(
+            outcome="success",
+            data={"content": "abc", "lines_returned": 3, "path": "x.txt"},
+            diagnostics={
+                "resolved_path": "/abs/x.txt",
+                "approval_mode": "session",
+                "approval_outcome": "approved",
+            },
+        )
+        response = mcp_adapter._build_success_response(routed)
+
+        assert response["status"] == "success"
+        assert response["content"] == "abc"
+        assert response["lines_returned"] == 3
+        assert response["path"] == "x.txt"
+        assert response["resolved_path"] == "/abs/x.txt"
+        assert response["approval_mode"] == "session"
+        assert response["approval_outcome"] == "approved"
+
+    def test_build_error_response_surfaces_failure_class(self, mcp_adapter):
+        """BL-058 AP-4.4 / OQ-B: failure_class is visible on the wire.
+        Used by the F3 smoke (Concept v0.2 §6 scenario 4) to assert
+        s1_unavailable end-to-end."""
+        from Gepetto.M2.flow.operation_router import RoutedReadResult
+
+        routed = RoutedReadResult(
+            outcome="error",
+            failure_class="s1_unavailable",
+            diagnostics={"resolved_path": "/abs/x"},
+        )
+        response = mcp_adapter._build_error_response(routed)
+
+        assert response["status"] == "error"
+        assert response["failure_class"] == "s1_unavailable"
+        # Message falls back to failure_class when no reason is set.
+        assert response["message"] == "s1_unavailable"
+        assert response["resolved_path"] == "/abs/x"
+
+    @patch('time.sleep')
+    def test_session_polling_resolves_to_success(self, mock_sleep, mcp_adapter):
+        """BL-058 AP-4.4: when re-routing during session polling returns
+        success, the helper builds a success wire response itself — no
+        recursion into _routed_read_to_mcp_response."""
+        from Gepetto.M2.flow.operation_router import (
+            ReadPreviewParams, RoutedReadResult,
+        )
+
+        # Stub the router so the first poll hit returns success.
+        success_routed = RoutedReadResult(
+            outcome="success",
+            data={"content": "hello", "lines_returned": 1, "path": "x.txt"},
+            diagnostics={"resolved_path": "/abs/x.txt"},
+        )
+        mcp_adapter.router = MagicMock()
+        mcp_adapter.router.route_read.return_value = success_routed
+
+        params = ReadPreviewParams(path="x.txt", lines=10)
+        response = mcp_adapter._handle_session_required("read_preview", params)
+
+        assert response["status"] == "success"
+        assert response["content"] == "hello"
+        assert response["resolved_path"] == "/abs/x.txt"
+        mcp_adapter.router.route_read.assert_called_once_with(
+            mcp_adapter.client_id, "read_preview", params,
+        )
+
+    @patch('time.sleep')
+    def test_session_polling_timeout_surfaces_meta(self, mock_sleep, mcp_adapter):
+        """BL-058 AP-4.4: persistent session_required across the polling
+        window terminates with a session_required wire response that
+        carries the latest RoutedReadResult.meta payload (the AccessDecision
+        meta the router propagated, e.g. request_created/requested_at).
+        No recursion, no infinite loop."""
+        from Gepetto.M2.flow.operation_router import (
+            ReadPreviewParams, RoutedReadResult,
+        )
+
+        # Stub the router so every poll hit stays session_required.
+        pending_routed = RoutedReadResult(
+            outcome="session_required",
+            reason="no_active_session_pending_approval",
+            diagnostics={"resolved_path": "/abs/x.txt"},
+            meta={
+                "request_created": True,
+                "requested_at": "2026-05-26T12:00:00",
+            },
+        )
+        mcp_adapter.router = MagicMock()
+        mcp_adapter.router.route_read.return_value = pending_routed
+
+        params = ReadPreviewParams(path="x.txt", lines=10)
+        response = mcp_adapter._handle_session_required("read_preview", params)
+
+        assert response["status"] == "session_required"
+        assert response["meta"] == {
+            "request_created": True,
+            "requested_at": "2026-05-26T12:00:00",
+        }
+        assert response["resolved_path"] == "/abs/x.txt"
+        # Router was hit SESSION_POLL_MAX // SESSION_POLL_INTERVAL times.
+        expected_calls = mcp_adapter.SESSION_POLL_MAX // mcp_adapter.SESSION_POLL_INTERVAL
+        assert mcp_adapter.router.route_read.call_count == expected_calls

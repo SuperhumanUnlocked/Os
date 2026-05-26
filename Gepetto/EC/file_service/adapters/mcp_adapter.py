@@ -66,7 +66,11 @@ from .http_common import diagnostics_dict
 
 # Cross-domain imports: M2 components
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
-from Gepetto.M2.flow.operation_router import OperationRouter
+from Gepetto.M2.flow.operation_router import (
+    OperationRouter,
+    ReadParams,
+    RoutedReadResult,
+)
 
 
 class MCPAdapter:
@@ -354,6 +358,140 @@ class MCPAdapter:
             the diagnostics value wins (canonical).
         """
         return {**response, **diagnostics_dict(decision)}
+
+    # ============================================================================
+    # Wire Mapping: RoutedReadResult → MCP Tool Response
+    # ============================================================================
+
+    def _routed_read_to_mcp_response(
+        self,
+        routed: RoutedReadResult,
+        action: str,
+        params: ReadParams,
+    ) -> dict:
+        """Central mapper from RoutedReadResult to MCP-tool-response shape.
+
+        Routing-logic terminal outcomes (success/denied/error) flow to
+        small build helpers. session_required triggers in-place polling
+        via _handle_session_required, which itself terminates by building
+        a final response — no recursion into this mapper.
+
+        BL-058 AP-4.4. The action + params arguments enable re-routing
+        from the polling helper without param reconstruction (OQ-A).
+        """
+        if routed.outcome == "success":
+            return self._build_success_response(routed)
+        if routed.outcome == "denied":
+            response = {"status": "denied"}
+            if routed.reason is not None:
+                response["reason"] = routed.reason
+            response.update(routed.diagnostics or {})
+            return response
+        if routed.outcome == "session_required":
+            return self._handle_session_required(action, params)
+        # outcome == "error"
+        return self._build_error_response(routed)
+
+    def _build_success_response(self, routed: RoutedReadResult) -> dict:
+        """Compose a success response with explicit merge order.
+
+        Order: status → data → diagnostics. On collisions, diagnostics
+        keys win. This mirrors the legacy _response_with_diagnostics
+        behaviour where diagnostics_dict was spread last. Known
+        collision set today: empty (data and diagnostics carry disjoint
+        keys). The three-update pattern is explicit so future
+        extensions see the contract.
+        """
+        response: dict = {"status": "success"}
+        response.update(routed.data or {})
+        response.update(routed.diagnostics or {})
+        return response
+
+    def _build_error_response(self, routed: RoutedReadResult) -> dict:
+        """Compose an error response with failure_class surfaced.
+
+        BL-058 AP-4.4 / OQ-B: failure_class must be visible on the wire
+        so the F3 smoke (Concept v0.2 §6 scenario 4) can assert
+        s1_unavailable end-to-end. The wider response-vocabulary
+        consolidation is BL-05Z work; this is debug-surfacing, not
+        vocabulary design.
+        """
+        response: dict = {
+            "status": "error",
+            "message": routed.reason or routed.failure_class or "operation_failed",
+            "failure_class": routed.failure_class,
+        }
+        response.update(routed.diagnostics or {})
+        return response
+
+    def _handle_session_required(
+        self,
+        action: str,
+        params: ReadParams,
+    ) -> dict:
+        """Poll for session approval by re-routing through the router.
+
+        The helper builds the final wire response itself for every
+        terminal outcome (success / denied / error) and for the timeout
+        case; it never returns into _routed_read_to_mcp_response. This
+        deliberately rules out a recursive Mapper-loop on persistent
+        session_required states (Triangle nachschärfung).
+
+        Polling cadence matches the legacy _poll_for_session: every
+        SESSION_POLL_INTERVAL seconds, up to SESSION_POLL_MAX. The
+        terminal session_required response on timeout carries the
+        AccessDecision.meta payload (request_created, requested_at)
+        which the router propagated into RoutedReadResult.meta.
+        """
+        elapsed = 0
+        # Holds the most recent routed result so the timeout branch
+        # can surface the final meta payload. Seeded with a placeholder
+        # that is overwritten on the first iteration.
+        routed: RoutedReadResult = RoutedReadResult(outcome="session_required")
+        while elapsed < self.SESSION_POLL_MAX:
+            time.sleep(self.SESSION_POLL_INTERVAL)
+            elapsed += self.SESSION_POLL_INTERVAL
+
+            routed = self.router.route_read(self.client_id, action, params)
+
+            if routed.outcome == "success":
+                print(
+                    f"MCP Adapter: session poll resolved -> success "
+                    f"after {elapsed}s",
+                    file=sys.stderr, flush=True,
+                )
+                return self._build_success_response(routed)
+            if routed.outcome == "denied":
+                print(
+                    f"MCP Adapter: session poll resolved -> denied "
+                    f"after {elapsed}s",
+                    file=sys.stderr, flush=True,
+                )
+                response: dict = {"status": "denied"}
+                if routed.reason is not None:
+                    response["reason"] = routed.reason
+                response.update(routed.diagnostics or {})
+                return response
+            if routed.outcome == "error":
+                print(
+                    f"MCP Adapter: session poll resolved -> error "
+                    f"after {elapsed}s",
+                    file=sys.stderr, flush=True,
+                )
+                return self._build_error_response(routed)
+            # outcome still session_required — continue polling.
+
+        print(
+            f"MCP Adapter: session poll timeout after {elapsed}s",
+            file=sys.stderr, flush=True,
+        )
+        response = {
+            "status": "session_required",
+            "message": f"Read session required for {self.client_id}",
+            "meta": dict(routed.meta or {}),
+        }
+        response.update(routed.diagnostics or {})
+        return response
     
     # ============================================================================
     # Read Operations
