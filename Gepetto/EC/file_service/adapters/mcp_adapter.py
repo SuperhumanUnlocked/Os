@@ -484,9 +484,11 @@ class MCPAdapter:
             f"MCP Adapter: session poll timeout after {elapsed}s",
             file=sys.stderr, flush=True,
         )
+        # BL-058 γ wire-shape cleanup (symmetric to write pending timeout):
+        # no `message` echo. status + meta + diagnostics carry the operative
+        # payload; the client already knows its own client_id.
         response = {
             "status": "session_required",
-            "message": f"Read session required for {self.client_id}",
             "meta": dict(routed.meta or {}),
         }
         response.update(routed.diagnostics or {})
