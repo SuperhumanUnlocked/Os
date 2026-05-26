@@ -856,3 +856,49 @@ class TestMCPWireMapping:
         # Router was hit SESSION_POLL_MAX // SESSION_POLL_INTERVAL times.
         expected_calls = mcp_adapter.SESSION_POLL_MAX // mcp_adapter.SESSION_POLL_INTERVAL
         assert mcp_adapter.router.route_read.call_count == expected_calls
+
+
+class TestF3AccessServiceFailureSmoke:
+    """BL-058 AP-4.6 F3 smoke (Concept v0.2 §6 scenario 4).
+
+    End-to-end integration: when the underlying AccessService.check_access
+    raises a generic exception (Service-Outage simulation), the routed
+    read path must surface failure_class=s1_unavailable on the MCP wire
+    and no file operation must be attempted.
+
+    Complements test_build_error_response_surfaces_failure_class (which
+    exercises the wire mapper with a synthetic RoutedReadResult) by
+    driving the full adapter -> router -> access_service path from
+    handle_read_preview down. The router converts the exception to an
+    error RoutedReadResult with _FC_S1_UNAVAILABLE; the adapter's wire
+    mapper renders it as the documented error response.
+    """
+
+    def test_check_access_exception_surfaces_s1_unavailable(self, mcp_adapter):
+        """AccessService.check_access raises -> wire response carries
+        status=error, failure_class=s1_unavailable, and no file_ops call
+        leaks through."""
+        # Patch check_access on the live AccessService instance the
+        # adapter holds. The router has a reference to the same object,
+        # so the patched method is what the router will hit.
+        mcp_adapter.access_service.check_access = Mock(
+            side_effect=RuntimeError("simulated S1 outage"),
+        )
+        # Guard against any file_ops leakage on the failure path.
+        mcp_adapter.file_ops.read_preview = Mock(
+            side_effect=AssertionError(
+                "file_ops.read_preview must not be called when "
+                "check_access fails"
+            ),
+        )
+
+        result = mcp_adapter.handle_read_preview("test.txt", lines=5)
+
+        assert result["status"] == "error"
+        assert result["failure_class"] == "s1_unavailable"
+        # Message falls back to failure_class when the router supplies
+        # no reason (matches _build_error_response behaviour).
+        assert result["message"] == "s1_unavailable"
+        # check_access was hit exactly once; file_ops was not hit at all.
+        assert mcp_adapter.access_service.check_access.call_count == 1
+        mcp_adapter.file_ops.read_preview.assert_not_called()
