@@ -23,16 +23,22 @@
 
 import yaml
 import inspect
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
+from Gepetto.M2.flow.operation_result import OperationResult
+from Gepetto.M2.flow.operation_router import (
+    RoutedPollResult,
+    RoutedReadResult,
+    RoutedWriteResult,
+)
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
-from .conftest import create_session
+from .conftest import approve_session_request, create_session
 
 
 class TestMCPGovernanceInit:
@@ -297,6 +303,351 @@ class TestMCPPolling:
 
         assert result['status'] == 'denied'
         mock_sleep.assert_not_called()
+
+    def test_handle_poll_maps_routed_result_to_mcp_response(self, mcp_adapter):
+        """BL-058 AP-6.1: handle_poll maps each RoutedPollResult outcome to
+        the documented MCP wire shape.
+
+        Pure wire-mapping test — the router is mocked to control the
+        outcome stream. Covers the seven productive outcomes plus the
+        error fallback. Each branch returns a different wire shape:
+
+          - approved             : status + meta.repeat_original_call
+          - session_required     : status + consumer-poll meta
+          - pending_confirmation : status + consumer-poll meta
+          - denied               : status + reason
+          - rejected             : status + reason
+          - expired              : status
+          - success              : status + flattened OperationResult data
+          - error                : status + failure_class + message
+        """
+        mcp_adapter.router = MagicMock()
+
+        # approved → read-session active, consumer must repeat call
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="approved",
+            meta={"repeat_original_call": True, "approved_at": "2026-05-26T12:00:00"},
+        )
+        result = mcp_adapter.handle_poll("session:external_1")
+        assert result['status'] == 'approved'
+        assert result['meta']['repeat_original_call'] is True
+
+        # session_required → consumer-poll context added by adapter
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="session_required",
+        )
+        result = mcp_adapter.handle_poll("session:external_1")
+        assert result['status'] == 'session_required'
+        assert result['meta']['request_id'] == 'session:external_1'
+        assert result['meta']['request_kind'] == 'read_session'
+        assert result['meta']['retry_after_seconds'] > 0
+        assert result['meta']['poll_tool'] == 'access_poll'
+
+        # pending_confirmation → same shape, different request_kind
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="pending_confirmation",
+        )
+        result = mcp_adapter.handle_poll("req_abc")
+        assert result['status'] == 'pending_confirmation'
+        assert result['meta']['request_id'] == 'req_abc'
+        assert result['meta']['request_kind'] == 'write_operation'
+        assert result['meta']['retry_after_seconds'] > 0
+        assert result['meta']['poll_tool'] == 'access_poll'
+
+        # denied / rejected → status + reason
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="denied",
+        )
+        result = mcp_adapter.handle_poll("session:external_1")
+        assert result['status'] == 'denied'
+
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="rejected",
+            reason="manually_rejected",
+        )
+        result = mcp_adapter.handle_poll("req_xyz")
+        assert result['status'] == 'rejected'
+        assert result['reason'] == 'manually_rejected'
+
+        # expired → status only
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="expired",
+        )
+        result = mcp_adapter.handle_poll("req_old")
+        assert result['status'] == 'expired'
+
+        # success → status + flattened data payload
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="success",
+            data={
+                "operation": "get",
+                "outcome": "executed",
+                "request_id": "req_done",
+                "current_status": "executed",
+            },
+        )
+        result = mcp_adapter.handle_poll("req_done")
+        assert result['status'] == 'success'
+        # Data payload is flattened into the top-level response.
+        assert result['outcome'] == 'executed'
+        assert result['request_id'] == 'req_done'
+
+        # error → status + failure_class + message fallback
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="error",
+            failure_class="ownership_violation",
+        )
+        result = mcp_adapter.handle_poll("req_foreign")
+        assert result['status'] == 'error'
+        assert result['failure_class'] == 'ownership_violation'
+        # message falls back to failure_class when no reason is set.
+        assert result['message'] == 'ownership_violation'
+
+    @patch('time.sleep')
+    def test_fast_path_resolves_within_window_returns_success(
+        self, mock_sleep, mcp_adapter, temp_workspace,
+    ):
+        """BL-058 AP-6.1: when route_poll returns terminal success inside the
+        5s fast-path window, the consumer sees the synchronous wire shape
+        (executed OperationResult payload merged with write diagnostics) —
+        no Pending-Response, no consumer-poll handoff.
+
+        Router is mocked at both entry points: route_write returns the
+        pending RoutedWriteResult, then route_poll resolves to success on
+        the first fast-path iteration. The Hub-executed payload comes from
+        poll.data and is what the consumer would have gotten from the
+        synchronous auto-approve path.
+        """
+        mcp_adapter.router = MagicMock()
+        mcp_adapter.router.route_write.return_value = RoutedWriteResult(
+            outcome="pending_confirmation",
+            request_id="req_fast_success",
+            diagnostics={"resolved_path": "/abs/x.txt"},
+            meta={"expires_in_minutes": 60},
+        )
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="success",
+            data={
+                "operation": "get",
+                "outcome": "executed",
+                "request_id": "req_fast_success",
+                "current_status": "executed",
+            },
+        )
+
+        result = mcp_adapter.handle_write("x.txt", "content")
+
+        # Consumer sees the executed OperationResult payload + write
+        # diagnostics. No status='pending_confirmation', no meta.poll_tool.
+        assert result['outcome'] == 'executed'
+        assert result['request_id'] == 'req_fast_success'
+        assert result['resolved_path'] == '/abs/x.txt'
+        assert 'poll_tool' not in result.get('meta', {})
+        # Fast-path slept at least once (one iteration to resolve).
+        assert mock_sleep.call_count >= 1
+
+    @patch('time.sleep')
+    def test_fast_path_timeout_returns_pending_with_request_kind(
+        self, mock_sleep, mcp_adapter, temp_workspace,
+    ):
+        """BL-058 AP-6.1: when the 5s fast-path elapses without a terminal
+        outcome, the adapter builds the consumer-poll Pending-Response.
+
+        Wire contract pinned by this test:
+          - status='pending_confirmation' (for write) / 'session_required' (for read)
+          - meta.request_id, meta.request_kind, meta.retry_after_seconds, meta.poll_tool
+          - existing routed.meta (expires_in_minutes, target_pre_hash) preserved
+
+        Router is mocked so route_poll always returns pending. Fast-path
+        runs to timeout (5 iterations × 1s = 5s elapsed under mock-sleep).
+        """
+        mcp_adapter.router = MagicMock()
+        mcp_adapter.router.route_write.return_value = RoutedWriteResult(
+            outcome="pending_confirmation",
+            request_id="req_stuck",
+            diagnostics={"resolved_path": "/abs/y.txt"},
+            meta={"expires_in_minutes": 60, "target_pre_hash": "sha256:deadbeef"},
+        )
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="pending_confirmation",
+        )
+
+        result = mcp_adapter.handle_delete("y.txt")
+
+        # Consumer-poll Pending-Response surface.
+        assert result['status'] == 'pending_confirmation'
+        assert result['request_id'] == 'req_stuck'
+        assert result['resolved_path'] == '/abs/y.txt'
+
+        # Consumer-poll contract in meta.
+        meta = result['meta']
+        assert meta['request_id'] == 'req_stuck'
+        assert meta['request_kind'] == 'write_operation'
+        assert meta['retry_after_seconds'] > 0
+        assert meta['poll_tool'] == 'access_poll'
+
+        # Existing routed.meta preserved (γ wire-shape cleanup did not
+        # drop the pending companion fields).
+        assert meta['expires_in_minutes'] == 60
+        assert meta['target_pre_hash'] == 'sha256:deadbeef'
+
+        # Fast-path ran the full window before handoff. With
+        # FAST_PATH_MAX_SECONDS=5 and FAST_PATH_POLL_INTERVAL=1, that's
+        # exactly 5 sleep calls.
+        assert mock_sleep.call_count == 5
+
+    @patch('time.sleep')
+    def test_fast_path_helper_handles_both_read_and_write_pending(
+        self, mock_sleep, mcp_adapter,
+    ):
+        """BL-058 AP-6.1: _fast_path_poll is symmetric — the same helper
+        bedient read-session AND write-pending entry paths.
+
+        Verified by triggering the helper from both call sites with a
+        common router mock; the helper's loop is shape-stable regardless
+        of which kind of pending was passed in.
+        """
+        mcp_adapter.router = MagicMock()
+
+        # Read-side: handle_read_preview → route_read returns
+        # session_required → _handle_session_required → _fast_path_poll.
+        mcp_adapter.router.route_read.return_value = RoutedReadResult(
+            outcome="session_required",
+            diagnostics={"resolved_path": "/abs/r.txt"},
+            meta={"request_created": True},
+        )
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="session_required",
+        )
+
+        result_read = mcp_adapter.handle_read_preview("r.txt")
+        assert result_read['status'] == 'session_required'
+        assert result_read['meta']['request_kind'] == 'read_session'
+        read_polls = mcp_adapter.router.route_poll.call_count
+        assert read_polls == 5  # full fast-path window
+
+        # Reset call counter for the write half.
+        mcp_adapter.router.route_poll.reset_mock()
+
+        # Write-side: handle_write → route_write returns
+        # pending_confirmation → _handle_pending_confirmation → _fast_path_poll.
+        mcp_adapter.router.route_write.return_value = RoutedWriteResult(
+            outcome="pending_confirmation",
+            request_id="req_sym",
+            diagnostics={"resolved_path": "/abs/w.txt"},
+            meta={"expires_in_minutes": 60},
+        )
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="pending_confirmation",
+        )
+
+        result_write = mcp_adapter.handle_write("w.txt", "content")
+        assert result_write['status'] == 'pending_confirmation'
+        assert result_write['meta']['request_kind'] == 'write_operation'
+        write_polls = mcp_adapter.router.route_poll.call_count
+        assert write_polls == 5  # identical fast-path window
+
+        # Symmetry: both halves ran the same number of poll iterations.
+        assert read_polls == write_polls
+
+
+class TestConsumerPollLoop:
+    """BL-058 AP-6.1: end-to-end consumer-poll cycles.
+
+    Integration tests that exercise the full Pending-Surface contract:
+    initial tool call → fast-path timeout → consumer receives Pending-
+    Response → operator/hub approves → consumer polls via access_poll →
+    consumer repeats the original call (read) or sees executed payload
+    (write).
+
+    Mock strategy: only time.sleep is mocked. The Router, AccessService,
+    ConfirmationHub, FileOperations all run real. Approval is simulated
+    via the conftest create_session helper (read) and
+    confirmation_hub.approve_request (write).
+    """
+
+    @patch('time.sleep')
+    def test_consumer_loop_read_session_full_cycle(
+        self, mock_sleep, mcp_adapter, temp_workspace,
+    ):
+        """Full read-session cycle: pending → approve → poll-approved → retry.
+
+        Steps:
+          1. access_read_preview without session → session_required
+             (Pending-Response with meta.request_id='session:<cid>').
+          2. create_session simulates operator approval.
+          3. access_poll(request_id) returns approved with
+             meta.repeat_original_call=True.
+          4. access_read_preview again → success with content.
+        """
+        # Step 1: initial read without session → Pending-Response.
+        result1 = mcp_adapter.handle_read_preview("test.txt")
+        assert result1['status'] == 'session_required'
+        meta1 = result1['meta']
+        assert meta1['request_kind'] == 'read_session'
+        assert meta1['poll_tool'] == 'access_poll'
+        request_id = meta1['request_id']
+        assert request_id.startswith('session:')
+
+        # Step 2: operator approves — simulated via the full workflow
+        # (session_request_store.approve + session_manager.create_session).
+        # The store side-effect is what makes route_poll see 'approved'.
+        approve_session_request(mcp_adapter)
+
+        # Step 3: consumer polls via access_poll → approved.
+        result2 = mcp_adapter.handle_poll(request_id)
+        assert result2['status'] == 'approved'
+        assert result2['meta']['repeat_original_call'] is True
+
+        # Step 4: consumer repeats the original read → success.
+        result3 = mcp_adapter.handle_read_preview("test.txt")
+        assert result3['status'] == 'success'
+        assert 'content' in result3
+
+    @patch('time.sleep')
+    def test_consumer_loop_write_full_cycle(
+        self, mock_sleep, mcp_adapter, temp_workspace,
+    ):
+        """Full write cycle: pending → hub-approve → poll-success with data.
+
+        Steps:
+          1. Establish session (write_auto_approve=False; pending path).
+          2. access_write → pending_confirmation (Pending-Response with
+             meta.request_id=<hub-uuid>, meta.request_kind='write_operation').
+          3. confirmation_hub.approve_request simulates operator approval;
+             the Hub executes the write synchronously.
+          4. access_poll(request_id) returns success with the executed
+             OperationResult payload in data.
+        """
+        # Step 1: session prerequisite.
+        create_session(mcp_adapter)
+
+        # Step 2: write → Pending-Response after fast-path timeout.
+        result1 = mcp_adapter.handle_write("new_file.txt", "hello")
+        assert result1['status'] == 'pending_confirmation'
+        meta1 = result1['meta']
+        assert meta1['request_kind'] == 'write_operation'
+        assert meta1['poll_tool'] == 'access_poll'
+        request_id = meta1['request_id']
+        assert request_id.startswith('req_')
+
+        # Step 3: operator approves via the hub. The hub executes the
+        # write synchronously inside approve_request.
+        mcp_adapter.confirmation_hub.approve_request(
+            request_id, approved_by="test_operator",
+        )
+
+        # Step 4: consumer polls → success with executed payload.
+        result2 = mcp_adapter.handle_poll(request_id)
+        assert result2['status'] == 'success'
+        # The Hub-executed OperationResult payload is flattened into
+        # the response (see handle_poll wire mapping).
+        assert result2['outcome'] == 'executed'
+        assert result2['request_id'] == request_id
+
+        # File was actually written.
+        written = (temp_workspace['workspace'] / "new_file.txt").read_text()
+        assert written == "hello"
 
 
 class TestSessionRequestDenyGrace:
