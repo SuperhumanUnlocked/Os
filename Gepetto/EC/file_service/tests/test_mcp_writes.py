@@ -42,8 +42,8 @@ class TestMCPWrites:
         result = mcp_adapter.handle_write("test_write.txt", "New Content")
 
         assert result['status'] == 'pending_confirmation'
-        assert 'request_id' in result
-        assert result['request_id'].startswith('req_')
+        assert 'meta' in result
+        assert result['meta']['request_id'].startswith('req_')
 
         # Consumer-poll contract.
         meta = result['meta']
@@ -65,7 +65,7 @@ class TestMCPWrites:
         result = local_adapter.handle_write("test_admin.txt", "Admin Content")
 
         assert result['status'] == 'pending_confirmation'
-        assert 'request_id' in result
+        assert result['meta']['request_id'].startswith('req_')
 
     @patch('time.sleep')  # prevent real polling delay
     def test_access_write_allowed_zone_still_pending(self, mock_sleep, mcp_adapter):
@@ -73,7 +73,7 @@ class TestMCPWrites:
         result = mcp_adapter.handle_write("test_allowed.txt", "Content")
 
         assert result['status'] == 'pending_confirmation'
-        assert 'request_id' in result
+        assert result['meta']['request_id'].startswith('req_')
 
     @patch('time.sleep')  # prevent real polling delay
     def test_access_append_external_client_pending(self, mock_sleep, mcp_adapter, temp_workspace):
@@ -83,7 +83,7 @@ class TestMCPWrites:
         result = mcp_adapter.handle_append("append_test.txt", "\nAppended Content")
 
         assert result['status'] == 'pending_confirmation'
-        assert 'request_id' in result
+        assert result['meta']['request_id'].startswith('req_')
 
     def test_access_append_nonexistent_file_denied(self, mcp_adapter, temp_workspace):
         result = mcp_adapter.handle_append("nonexistent.txt", "Content")

@@ -46,9 +46,9 @@ class TestMCPDelete:
         assert result['approval_mode'] == 'workflow'
         assert result['approval_outcome'] == 'pending'
 
-        # Polling anchor.
-        assert 'request_id' in result
-        assert result['request_id'].startswith('req_')
+        # Polling anchor in meta.
+        assert 'meta' in result
+        assert result['meta']['request_id'].startswith('req_')
 
         # Diagnostics (resolved_path canonical path; consumer already
         # knows its own input path).
@@ -56,7 +56,6 @@ class TestMCPDelete:
 
         # Consumer-poll contract (BL-058 AP-6.1 wire fields).
         meta = result['meta']
-        assert meta['request_id'] == result['request_id']
         assert meta['request_kind'] == 'write_operation'
         assert meta['retry_after_seconds'] > 0
         assert meta['poll_tool'] == 'access_poll'

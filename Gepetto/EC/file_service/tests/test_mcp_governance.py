@@ -476,7 +476,6 @@ class TestMCPPolling:
 
         # Consumer-poll Pending-Response surface.
         assert result['status'] == 'pending_confirmation'
-        assert result['request_id'] == 'req_stuck'
         assert result['resolved_path'] == '/abs/y.txt'
 
         # Consumer-poll contract in meta.

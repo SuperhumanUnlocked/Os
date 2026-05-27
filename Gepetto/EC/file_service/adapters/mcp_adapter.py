@@ -496,7 +496,6 @@ class MCPAdapter:
         })
         return {
             "status": "pending_confirmation",
-            "request_id": routed.request_id,
             **(routed.data or {}),
             **(routed.diagnostics or {}),
             "meta": meta,

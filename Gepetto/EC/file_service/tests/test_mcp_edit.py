@@ -108,8 +108,8 @@ class TestEditWriteFlow:
         )
 
         assert result['status'] == 'pending_confirmation'
-        assert 'request_id' in result
-        assert result['request_id'].startswith('req_')
+        assert 'meta' in result
+        assert result['meta']['request_id'].startswith('req_')
         assert result['edits_applied'] == 1
         assert 'diff' in result
 
