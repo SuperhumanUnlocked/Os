@@ -21,16 +21,13 @@
 #   - "pip:pytest@7.4.3"
 # ---
 
-import json
 import yaml
 import inspect
-from pathlib import Path
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import pytest
 
 from Gepetto.EC.file_service.access_service import AccessDecision
-from Gepetto.M2.flow.operation_result import OperationResult
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
 from Gepetto.MK.governance.tooling import GovernanceTooling
@@ -267,182 +264,20 @@ class TestMCPWriteAutoApprove:
 
 
 class TestMCPPolling:
-    """Approval polling tests — T1 through T10."""
+    """Adapter-side polling behavior.
 
-    @patch('time.sleep')
-    def test_session_poll_approved(self, mock_sleep, mcp_adapter):
-        """T1: Session approved within polling timeout returns file content"""
-        create_session(mcp_adapter)
+    BL-058 AP-6.1 (Pending-Surface-Korrektur) re-shaped the polling model:
+    blocking adapter-side loops were replaced by a 5s fast-path + consumer
+    poll handoff. The legacy T1-T10 polling tests were deleted in AP-6.1
+    step 3b because their substance moved to:
+      * router-level `route_poll` tests (Gepetto/M2/flow/tests/...)
+      * fast-path tests (this file, AP-6.1 step 4)
+      * consumer-loop integration tests (AP-6.1 step 4)
 
-        call_count = [0]
-        original_check = mcp_adapter.access_service.check_access
-
-        def mock_check_access(client_id, action, path):
-            call_count[0] += 1
-            if call_count[0] <= 2:
-                return AccessDecision(
-                    status="session_required",
-                    client_id=client_id,
-                    client_type="external",
-                    action=action,
-                    path=path,
-                    reason="no_active_session",
-                    meta={"request_created": True}
-                )
-            return original_check(client_id, action, path)
-
-        mcp_adapter.access_service.check_access = mock_check_access
-
-        result = mcp_adapter.handle_read_preview("test.txt")
-
-        assert result['status'] == 'success'
-        assert 'content' in result
-        assert mock_sleep.call_count >= 1
-        mock_sleep.assert_called_with(3)
-
-    @patch('time.sleep')
-    def test_session_poll_timeout(self, mock_sleep, mcp_adapter):
-        """T2: Session not approved within timeout returns session_required"""
-        mcp_adapter.access_service.check_access = Mock(
-            return_value=AccessDecision(
-                status="session_required",
-                client_id="external_1",
-                client_type="external",
-                action="read_preview",
-                path="test.txt",
-                reason="no_active_session",
-                meta={"request_created": True}
-            )
-        )
-
-        result = mcp_adapter.handle_read_preview("test.txt")
-
-        assert result['status'] == 'session_required'
-        expected_polls = mcp_adapter.SESSION_POLL_MAX // mcp_adapter.SESSION_POLL_INTERVAL
-        assert mock_sleep.call_count == expected_polls
-
-    @patch('time.sleep')
-    def test_session_poll_denied_during_poll(self, mock_sleep, mcp_adapter):
-        """T3: Session check returns denied during poll (not infinite loop)"""
-        call_count = [0]
-
-        def mock_check_access(client_id, action, path):
-            call_count[0] += 1
-            if call_count[0] <= 1:
-                return AccessDecision(
-                    status="session_required",
-                    client_id=client_id,
-                    client_type="external",
-                    action=action,
-                    path=path,
-                    reason="no_active_session",
-                    meta={"request_created": True}
-                )
-            return AccessDecision(
-                status="denied",
-                client_id=client_id,
-                client_type="external",
-                action=action,
-                path=path,
-                reason="policy_deny"
-            )
-
-        mcp_adapter.access_service.check_access = mock_check_access
-
-        result = mcp_adapter.handle_read_preview("test.txt")
-
-        assert result['status'] == 'denied'
-        assert mock_sleep.call_count == 1
-
-    @patch('time.sleep')
-    def test_write_poll_approved(self, mock_sleep, mcp_adapter):
-        """T4: Write approved during polling returns executed"""
-        poll_count = [0]
-
-        def mock_get_request(request_id):
-            poll_count[0] += 1
-            if poll_count[0] >= 2:
-                return OperationResult(
-                    operation="get", outcome="executed", request_id=request_id,
-                    current_status="executed",
-                )
-            return OperationResult(
-                operation="get", outcome="pending", request_id=request_id,
-                current_status="pending",
-            )
-
-        mcp_adapter.confirmation_hub.get_request = mock_get_request
-
-        result = mcp_adapter.handle_write("test_poll.txt", "Content")
-
-        assert result['outcome'] == 'executed'
-        assert 'request_id' in result
-        assert mock_sleep.call_count >= 1
-        mock_sleep.assert_called_with(5)
-
-    @patch('time.sleep')
-    def test_write_poll_rejected(self, mock_sleep, mcp_adapter):
-        """T5: Write rejected during polling returns rejected with reason"""
-        poll_count = [0]
-
-        def mock_get_request(request_id):
-            poll_count[0] += 1
-            if poll_count[0] >= 2:
-                return OperationResult(
-                    operation="get", outcome="rejected", request_id=request_id,
-                    current_status="rejected", reason="manually_rejected",
-                )
-            return OperationResult(
-                operation="get", outcome="pending", request_id=request_id,
-                current_status="pending",
-            )
-
-        mcp_adapter.confirmation_hub.get_request = mock_get_request
-
-        result = mcp_adapter.handle_write("test_reject.txt", "Content")
-
-        assert result['outcome'] == 'rejected'
-        assert result['reason'] == 'manually_rejected'
-
-    @patch('time.sleep')
-    def test_write_poll_timeout(self, mock_sleep, mcp_adapter):
-        """T6: Write not approved within timeout returns pending_confirmation"""
-        mcp_adapter.confirmation_hub.get_request = Mock(
-            return_value=OperationResult(
-                operation="get", outcome="pending", request_id="req-timeout",
-                current_status="pending",
-            )
-        )
-
-        result = mcp_adapter.handle_write("test_timeout.txt", "Content")
-
-        assert result['status'] == 'pending_confirmation'
-        assert 'request_id' in result
-        expected_polls = mcp_adapter.WRITE_POLL_MAX // mcp_adapter.WRITE_POLL_INTERVAL
-        assert mock_sleep.call_count == expected_polls
-
-    @patch('time.sleep')
-    def test_write_poll_expired(self, mock_sleep, mcp_adapter):
-        """T7: Write request expired during polling returns expired"""
-        poll_count = [0]
-
-        def mock_get_request(request_id):
-            poll_count[0] += 1
-            if poll_count[0] >= 2:
-                return OperationResult(
-                    operation="get", outcome="expired", request_id=request_id,
-                    current_status="expired",
-                )
-            return OperationResult(
-                operation="get", outcome="pending", request_id=request_id,
-                current_status="pending",
-            )
-
-        mcp_adapter.confirmation_hub.get_request = mock_get_request
-
-        result = mcp_adapter.handle_write("test_expired.txt", "Content")
-
-        assert result['outcome'] == 'expired'
+    What remains in this class is the denial short-circuit invariant:
+    a denied access decision MUST NOT trigger any polling. That assertion
+    is shape-stable across the old and new models and stays here.
+    """
 
     @patch('time.sleep')
     def test_no_polling_on_denied(self, mock_sleep, mcp_adapter):
@@ -462,89 +297,6 @@ class TestMCPPolling:
 
         assert result['status'] == 'denied'
         mock_sleep.assert_not_called()
-
-    @patch('time.sleep')
-    def test_append_poll_approved(self, mock_sleep, mcp_adapter, temp_workspace):
-        """T9: Append approved during polling returns executed"""
-        (temp_workspace['workspace'] / "append_poll.txt").write_text(
-            "Original", encoding='utf-8'
-        )
-
-        poll_count = [0]
-
-        def mock_get_request(request_id):
-            poll_count[0] += 1
-            if poll_count[0] >= 2:
-                return OperationResult(
-                    operation="get", outcome="executed", request_id=request_id,
-                    current_status="executed",
-                )
-            return OperationResult(
-                operation="get", outcome="pending", request_id=request_id,
-                current_status="pending",
-            )
-
-        mcp_adapter.confirmation_hub.get_request = mock_get_request
-
-        result = mcp_adapter.handle_append("append_poll.txt", "\nAppended")
-
-        assert result['outcome'] == 'executed'
-        assert mock_sleep.call_count >= 1
-        mock_sleep.assert_called_with(5)
-
-    @patch('time.sleep')
-    def test_write_poll_execution_failed(self, mock_sleep, mcp_adapter):
-        """T10: Write execution_failed during polling returns terminal state.
-
-        BL-05Y AP-2b: terminal state is now reported as 'failed' (BL-05X TQ-3
-        ordering). The MCP adapter propagates current_status as-is, so the
-        outer assertion now expects 'failed', not legacy 'execution_failed'.
-        """
-        poll_count = [0]
-
-        def mock_get_request(request_id):
-            poll_count[0] += 1
-            if poll_count[0] >= 2:
-                return OperationResult(
-                    operation="get", outcome="failed", request_id=request_id,
-                    current_status="failed", failure_class="domain",
-                )
-            return OperationResult(
-                operation="get", outcome="pending", request_id=request_id,
-                current_status="pending",
-            )
-
-        mcp_adapter.confirmation_hub.get_request = mock_get_request
-
-        result = mcp_adapter.handle_write("test_fail.txt", "Content")
-
-        assert result['outcome'] == 'failed'
-
-    @patch('time.sleep')
-    def test_write_poll_not_found_terminates_immediately(self, mock_sleep, mcp_adapter):
-        """BL-05Y AP-3: not_found is Adapter-terminal for polling.
-
-        Under atomic SQLite (post-BL-05X) a request that returns not_found
-        cannot later "reappear". The MCP adapter therefore treats not_found
-        as a polling abort condition — even though OperationResult.is_terminal()
-        is False for not_found (no DB state at all). This test pins that
-        design decision: removing the `or result.outcome == "not_found"`
-        guard in _poll_for_write_approval would cause the loop to run to
-        WRITE_POLL_MAX before returning, wasting client wall-clock time on
-        information that was already known after the first poll.
-        """
-        mcp_adapter.confirmation_hub.get_request = Mock(
-            return_value=OperationResult(
-                operation="get", outcome="not_found", request_id="req-missing",
-            )
-        )
-
-        result = mcp_adapter.handle_write("test_missing.txt", "Content")
-
-        assert result['outcome'] == 'not_found'
-        # Exactly one poll iteration — not_found terminates immediately, no
-        # second sleep occurs.
-        assert mock_sleep.call_count == 1
 
 
 class TestSessionRequestDenyGrace:
@@ -690,53 +442,6 @@ class TestMCPResponseDiagnostics:
         assert result['client_workspace_root'] == str(temp_workspace['workspace'])
         assert result['requested_path_kind'] == 'relative'
 
-    @patch('time.sleep')
-    def test_mcp_response_includes_mode_outcome_workflow_executed(
-        self, mock_sleep, mcp_adapter
-    ):
-        """Pending write that polls to executed: response carries
-        mode=workflow, outcome=approved (override applied by
-        _poll_for_write_approval) plus diagnostic fields propagated from
-        the original pending_confirmation AccessDecision.
-        
-        confirmation_hub.get_request is patched directly so the real
-        polling method runs and emits the override via the helper.
-        Mocking _poll_for_write_approval would bypass exactly the code
-        under test.
-        
-        Uses external_1 (write_auto_approve=False) from the standard
-        mcp_adapter fixture.
-        """
-        # Patch confirmation_hub.get_request so the real polling loop
-        # observes 'executed' on its first iteration.
-        mcp_adapter.confirmation_hub.get_request = Mock(
-            return_value=OperationResult(
-                operation="get", outcome="executed", request_id="req-workflow",
-                current_status="executed",
-            )
-        )
-        
-        result = mcp_adapter.handle_write("workflow_test.md", "hello")
-        
-        assert result['outcome'] == 'executed'
-        # AccessDecision is single source of truth for the approval-axis
-        # fields (BL-05Y §5.2 wire-key separation). pending_confirmation
-        # decisions set approval_mode='workflow', approval_outcome='pending';
-        # the later positive outcome lives in the new 'outcome' wire-key,
-        # not as an override on the AccessDecision-axis fields.
-        assert result['approval_mode'] == 'workflow'
-        assert result['approval_outcome'] == 'pending'
-        # Identity propagates from the original pending decision.
-        assert result['client_id'] == 'external_1'
-        # Resolver diagnostic fields propagated from the original
-        # pending_confirmation AccessDecision.
-        assert 'resolved_path' in result
-        assert 'workflow_test.md' in result['resolved_path']
-        assert result['client_workspace_root'] == str(
-            mcp_adapter.access_service.workspace_root
-        )
-        assert result['requested_path_kind'] == 'relative'
-
 
 # ============================================
 # TestMCPWireMapping
@@ -834,49 +539,6 @@ class TestMCPWireMapping:
         assert response["resolved_path"] == "/abs/x"
         assert response["race_after_access_check"] is True
 
-    def test_build_pending_timeout_response_merges_three_fields(self, mcp_adapter):
-        """BL-058 AP-5.2: pending-timeout response merges status →
-        request_id → data → diagnostics → meta. No path, no message."""
-        from Gepetto.M2.flow.operation_router import RoutedWriteResult
-
-        routed = RoutedWriteResult(
-            outcome="pending_confirmation",
-            request_id="req_xyz",
-            data={"diff": "-a\n+b", "edits_applied": 1},
-            diagnostics={"resolved_path": "/abs/x"},
-            meta={"expires_in_minutes": 45},
-        )
-        response = mcp_adapter._build_pending_timeout_response(routed)
-
-        assert response["status"] == "pending_confirmation"
-        assert response["request_id"] == "req_xyz"
-        assert response["diff"] == "-a\n+b"
-        assert response["edits_applied"] == 1
-        assert response["resolved_path"] == "/abs/x"
-        assert response["expires_in_minutes"] == 45
-        # γ wire-shape cleanup: no path, no message.
-        assert "path" not in response
-        assert "message" not in response
-
-    def test_build_pending_timeout_response_defensive_unpacking(self, mcp_adapter):
-        """BL-058 AP-5.2: data=None on non-edit pending must not raise."""
-        from Gepetto.M2.flow.operation_router import RoutedWriteResult
-
-        routed = RoutedWriteResult(
-            outcome="pending_confirmation",
-            request_id="req_abc",
-            data=None,  # write/append/delete pending: data is None
-            diagnostics={"resolved_path": "/abs/y"},
-            meta={"expires_in_minutes": 60, "target_pre_hash": "sha256:cafe"},
-        )
-        response = mcp_adapter._build_pending_timeout_response(routed)
-
-        assert response["status"] == "pending_confirmation"
-        assert response["request_id"] == "req_abc"
-        assert response["resolved_path"] == "/abs/y"
-        assert response["expires_in_minutes"] == 60
-        assert response["target_pre_hash"] == "sha256:cafe"
-
     def test_routed_write_to_mcp_response_dispatches_success(self, mcp_adapter):
         """BL-058 AP-5.2: success routes through _build_success_response."""
         from Gepetto.M2.flow.operation_router import RoutedWriteResult
@@ -923,71 +585,6 @@ class TestMCPWireMapping:
         assert response["failure_class"] == "s1_unavailable"
         assert response["message"] == "s1_unavailable"
         assert response["resolved_path"] == "/abs/x"
-
-    @patch('time.sleep')
-    def test_session_polling_resolves_to_success(self, mock_sleep, mcp_adapter):
-        """BL-058 AP-4.4: when re-routing during session polling returns
-        success, the helper builds a success wire response itself — no
-        recursion into _routed_read_to_mcp_response."""
-        from Gepetto.M2.flow.operation_router import (
-            ReadPreviewParams, RoutedReadResult,
-        )
-
-        # Stub the router so the first poll hit returns success.
-        success_routed = RoutedReadResult(
-            outcome="success",
-            data={"content": "hello", "lines_returned": 1, "path": "x.txt"},
-            diagnostics={"resolved_path": "/abs/x.txt"},
-        )
-        mcp_adapter.router = MagicMock()
-        mcp_adapter.router.route_read.return_value = success_routed
-
-        params = ReadPreviewParams(path="x.txt", lines=10)
-        response = mcp_adapter._handle_session_required("read_preview", params)
-
-        assert response["status"] == "success"
-        assert response["content"] == "hello"
-        assert response["resolved_path"] == "/abs/x.txt"
-        mcp_adapter.router.route_read.assert_called_once_with(
-            mcp_adapter.client_id, "read_preview", params,
-        )
-
-    @patch('time.sleep')
-    def test_session_polling_timeout_surfaces_meta(self, mock_sleep, mcp_adapter):
-        """BL-058 AP-4.4: persistent session_required across the polling
-        window terminates with a session_required wire response that
-        carries the latest RoutedReadResult.meta payload (the AccessDecision
-        meta the router propagated, e.g. request_created/requested_at).
-        No recursion, no infinite loop."""
-        from Gepetto.M2.flow.operation_router import (
-            ReadPreviewParams, RoutedReadResult,
-        )
-
-        # Stub the router so every poll hit stays session_required.
-        pending_routed = RoutedReadResult(
-            outcome="session_required",
-            reason="no_active_session_pending_approval",
-            diagnostics={"resolved_path": "/abs/x.txt"},
-            meta={
-                "request_created": True,
-                "requested_at": "2026-05-26T12:00:00",
-            },
-        )
-        mcp_adapter.router = MagicMock()
-        mcp_adapter.router.route_read.return_value = pending_routed
-
-        params = ReadPreviewParams(path="x.txt", lines=10)
-        response = mcp_adapter._handle_session_required("read_preview", params)
-
-        assert response["status"] == "session_required"
-        assert response["meta"] == {
-            "request_created": True,
-            "requested_at": "2026-05-26T12:00:00",
-        }
-        assert response["resolved_path"] == "/abs/x.txt"
-        # Router was hit SESSION_POLL_MAX // SESSION_POLL_INTERVAL times.
-        expected_calls = mcp_adapter.SESSION_POLL_MAX // mcp_adapter.SESSION_POLL_INTERVAL
-        assert mcp_adapter.router.route_read.call_count == expected_calls
 
 
 class TestF3AccessServiceFailureSmoke:

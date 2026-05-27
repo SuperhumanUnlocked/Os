@@ -30,14 +30,27 @@ from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 class TestMCPWrites:
     """Write/append pending vs auto flows, target_pre_hash capture, denied paths."""
 
-    @patch('time.sleep')  # prevent real polling delay
+    @patch('time.sleep')  # prevent real fast-path delay
     def test_access_write_external_client_pending(self, mock_sleep, mcp_adapter, temp_workspace):
+        """Pending write surfaces the consumer-poll wire contract.
+
+        BL-058 AP-6.1: pending_confirmation responses carry the polling
+        anchor (request_id) plus the consumer-poll contract in `meta`
+        (request_kind, retry_after_seconds, poll_tool) and the pending
+        companion field expires_in_minutes.
+        """
         result = mcp_adapter.handle_write("test_write.txt", "New Content")
 
         assert result['status'] == 'pending_confirmation'
         assert 'request_id' in result
         assert result['request_id'].startswith('req_')
-        assert 'expires_in_minutes' in result
+
+        # Consumer-poll contract.
+        meta = result['meta']
+        assert meta['request_kind'] == 'write_operation'
+        assert meta['poll_tool'] == 'access_poll'
+        assert meta['retry_after_seconds'] > 0
+        assert meta['expires_in_minutes'] > 0
 
     @patch('time.sleep')  # prevent real polling delay
     def test_access_write_admin_client_also_pending(self, mock_sleep, temp_workspace):

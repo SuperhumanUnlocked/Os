@@ -1333,6 +1333,23 @@ class AccessService:
             },
         )
     
+    def check_session_request_status(self, client_id: str) -> Optional[dict]:
+        """
+        Return current status of the read-session-approval request for ``client_id``.
+        
+        Thin pass-through to ``session_request_store.check_request_status``.
+        Used by ``OperationRouter.route_poll`` to dispatch read-session pollings
+        without giving the router direct store access. Maintains the established
+        Router → AccessService → Store layering (BL-058 §2).
+        
+        Returns:
+            dict with ``status`` field ("pending" / "approved" / "denied" / ...)
+            and context (``requested_at`` / ``executed_at``, ``reason`` / ``action``)
+            if a request or executed-log entry exists for the client. ``None`` if
+            no request was ever created.
+        """
+        return self.session_request_store.check_request_status(client_id)
+    
     def get_client_limits(self, client_id: str):
         """
         Get client limits for file operations.

@@ -175,9 +175,17 @@ def test_router_construction_with_three_deps() -> None:
 
 
 def test_public_api_minimal() -> None:
-    """Public API is exactly {route_read, route_write}."""
+    """Public API is exactly {route_read, route_write, route_poll}.
+
+    BL-058 AP-6.1: route_poll added as the third public router method,
+    symmetric to the two operation-axes. Status-dispatching for pending
+    operations lives in the router (not in the adapters) so MCP and HTTP
+    consumers share a single source of truth via RoutedPollResult.
+    """
     public = {
         name for name, value in opr.OperationRouter.__dict__.items()
         if callable(value) and not name.startswith("_")
     }
-    assert public == {"route_read", "route_write"}, f"public API drift: {public}"
+    assert public == {"route_read", "route_write", "route_poll"}, (
+        f"public API drift: {public}"
+    )

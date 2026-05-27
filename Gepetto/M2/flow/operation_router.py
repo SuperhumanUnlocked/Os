@@ -67,6 +67,22 @@ WriteOutcome = Literal["success", "denied", "pending_confirmation", "error"]
 """Router-public write outcome. `pending_confirmation` carries
 Hub-issued request_id for adapter polling."""
 
+PollOutcome = Literal[
+    "approved",              # read-session active → consumer repeats original call
+    "session_required",      # session still pending
+    "pending_confirmation",  # hub request still pending
+    "denied",                # session denied
+    "rejected",              # hub request rejected
+    "success",               # terminal hub success (executed write)
+    "expired",               # hub request expired
+    "error",                 # ownership_violation, etc.
+]
+"""Router-public poll outcome (BL-058 AP-6.1). Covers the union of
+read-session and write-pending terminal states. `approved` is the
+read-session-active signal: consumer is expected to repeat the original
+read call (sessions store no original params; the store is an
+entitlement token, not an operation cache)."""
+
 
 # Failure-class vocabulary (module-private).
 # Inline-Strings stayed in route_read's match arms during early drafts,
@@ -87,6 +103,10 @@ _FC_HUB_UNAVAILABLE = "hub_unavailable"
 _FC_EDIT_VALIDATION_FAILED = "edit_validation_failed"
 _FC_EDIT_INVALID = "edit_invalid"
 _FC_OPERATION_FAILED = "operation_failed"
+_FC_OWNERSHIP_VIOLATION = "ownership_violation"
+"""BL-058 AP-6.1: emitted by route_poll for both foreign-owner and
+unknown-request_id cases. Anti-IDOR: not-found and foreign-owner must
+be indistinguishable from outside."""
 
 
 # Reason vocabulary (module-private; stable strings, not raw str(exc)).
@@ -266,6 +286,61 @@ class RoutedWriteResult:
         out: dict[str, Any] = {"outcome": self.outcome}
         if self.request_id is not None:
             out["request_id"] = self.request_id
+        if self.data is not None:
+            out["data"] = self.data
+        if self.failure_class is not None:
+            out["failure_class"] = self.failure_class
+        if self.reason is not None:
+            out["reason"] = self.reason
+        if self.diagnostics:
+            out["diagnostics"] = dict(self.diagnostics)
+        if self.meta:
+            out["meta"] = dict(self.meta)
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class RoutedPollResult:
+    """Poll result (BL-058 AP-6.1).
+
+    Union of read-session and write-pending terminal states. Emitted by
+    OperationRouter.route_poll(client_id, request_id); consumed by the
+    MCP-Adapter's fast-path helper and the access_poll wire tool.
+
+    Outcome semantics:
+      - approved              : read-session active. `meta.repeat_original_call=True`.
+                                Consumer is expected to repeat the original
+                                read call (e.g. access_read_preview) with
+                                the same parameters. `data` stays None
+                                (sessions are entitlement tokens, not
+                                operation caches).
+      - session_required      : read-session pending (no operator decision yet)
+      - pending_confirmation  : hub-write request pending (no operator decision yet)
+      - denied                : read-session denied
+      - rejected              : hub-write request rejected
+      - success               : hub-write terminal success (executed). `data`
+                                carries the final OperationResult payload.
+      - expired               : hub-write request expired before execution
+      - error                 : ownership_violation (foreign owner *or*
+                                unknown request_id -- indistinguishable per
+                                anti-IDOR contract) or internal failure.
+                                `failure_class` carries the structured
+                                vocabulary; details (if any) stay internal
+                                for logging.
+
+    Three-field separation identical to RoutedReadResult / RoutedWriteResult.
+    """
+    outcome: PollOutcome
+    data: Optional[dict[str, Any]] = None
+    failure_class: Optional[str] = None
+    reason: Optional[str] = None
+    diagnostics: dict[str, Any] = field(default_factory=dict)
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialize for adapter. Defensive-copy discipline identical to
+        RoutedReadResult."""
+        out: dict[str, Any] = {"outcome": self.outcome}
         if self.data is not None:
             out["data"] = self.data
         if self.failure_class is not None:
@@ -988,3 +1063,217 @@ class OperationRouter:
             },
         )
 
+
+    # ====================================================================
+    # BL-058 AP-6.1 — Poll dispatch
+    # ====================================================================
+    #
+    # route_poll is non-blocking and zero-state: it consults the existing
+    # backing stores (session_request_store via AccessService, hub.get_request)
+    # and maps their state to a RoutedPollResult. The 5s fast-path used by
+    # the MCP-Adapter is implemented adapter-side (transport UX decision);
+    # the router never sleeps. HTTP-Adapter (BL-070) makes its own UX
+    # decision and may not poll at all.
+
+    _SESSION_ANCHOR_PREFIX = "session:"
+
+    def route_poll(
+        self,
+        client_id: str,
+        request_id: str,
+    ) -> RoutedPollResult:
+        """Poll the current status of a pending operation by request_id.
+
+        Two anchor kinds dispatched by request_id prefix:
+
+        * ``"session:<cid>"`` — read-session pending stored in
+          ``session_request_store`` (PK=client_id; the synthetic prefix
+          carries the cid since the store has no separate request_id
+          column).
+        * raw UUID — write-pending stored in ``ConfirmationHub``.
+
+        Anti-IDOR contract: foreign-owner and unknown-request_id collapse
+        to the same ``error/ownership_violation`` response, indistinguishable
+        from outside. Owner-check runs first in both branches; only after
+        ownership is confirmed is state revealed.
+
+        ``access_poll`` (MCP wire) and the HTTP poll endpoint (BL-070) both
+        flow into this method. Returns RoutedPollResult; the as_dict()
+        serialization is the adapter's concern.
+        """
+        # Anchor dispatch.
+        if request_id.startswith(self._SESSION_ANCHOR_PREFIX):
+            return self._route_poll_session(client_id, request_id)
+        return self._route_poll_hub(client_id, request_id)
+
+    def _route_poll_session(
+        self,
+        client_id: str,
+        request_id: str,
+    ) -> RoutedPollResult:
+        """Poll a read-session pending anchored by ``session:<cid>``.
+
+        Owner-check is the cid embedded in the anchor versus the caller's
+        client_id. AccessService.check_session_request_status() returns a
+        plain dict with a ``status`` key (one of pending / approved /
+        denied / rejected / expired) or ``None`` if no row was ever
+        created for the client.
+
+        Anti-IDOR: unknown-cid (no row) and foreign-cid (anchor cid !=
+        caller) both collapse to ownership_violation. Owner-check first,
+        then store lookup.
+        """
+        embedded_cid = request_id[len(self._SESSION_ANCHOR_PREFIX):]
+
+        # Owner-check first (foreign anchor → indistinguishable from
+        # unknown anchor).
+        if embedded_cid != client_id:
+            return RoutedPollResult(
+                outcome="error",
+                failure_class=_FC_OWNERSHIP_VIOLATION,
+            )
+
+        # AccessService boundary: thin wrapper over
+        # session_request_store.check_request_status. Returns None when no
+        # row exists for the client; treated as ownership_violation
+        # (Anti-IDOR collapsing).
+        try:
+            status_info = self._access_service.check_session_request_status(
+                client_id,
+            )
+        except Exception:
+            return RoutedPollResult(
+                outcome="error",
+                failure_class=_FC_S1_UNAVAILABLE,
+            )
+
+        if status_info is None:
+            return RoutedPollResult(
+                outcome="error",
+                failure_class=_FC_OWNERSHIP_VIOLATION,
+            )
+
+        # Map status_info to PollOutcome.
+        status = status_info.get("status")
+        if status == "pending":
+            # Propagate requested_at/reason verbatim into meta so the
+            # consumer can surface them. No defensive copy here — dict
+            # is freshly constructed by the store.
+            meta: dict[str, Any] = {}
+            if "requested_at" in status_info:
+                meta["requested_at"] = status_info["requested_at"]
+            if "reason" in status_info:
+                meta["reason"] = status_info["reason"]
+            return RoutedPollResult(
+                outcome="session_required",
+                meta=meta,
+            )
+        if status == "approved":
+            # Read-session is active. Consumer is expected to repeat the
+            # original tool call (e.g. access_read_preview) — sessions
+            # store no original params (entitlement token, not operation
+            # cache). repeat_original_call=True is the explicit hint.
+            meta = {"repeat_original_call": True}
+            if "executed_at" in status_info:
+                meta["approved_at"] = status_info["executed_at"]
+            return RoutedPollResult(
+                outcome="approved",
+                meta=meta,
+            )
+        if status == "denied":
+            return RoutedPollResult(
+                outcome="denied",
+            )
+        if status == "rejected":
+            return RoutedPollResult(
+                outcome="rejected",
+            )
+        if status == "expired":
+            return RoutedPollResult(
+                outcome="expired",
+            )
+
+        # Unknown status — defensive (the store contract is closed but
+        # tolerate drift). Reported as error/failure_class for triage.
+        return RoutedPollResult(
+            outcome="error",
+            failure_class=_FC_OPERATION_FAILED,
+        )
+
+    def _route_poll_hub(
+        self,
+        client_id: str,
+        request_id: str,
+    ) -> RoutedPollResult:
+        """Poll a write-pending anchored by Hub-UUID.
+
+        Hub.get_request() returns an OperationResult. outcome="not_found"
+        signals unknown id; otherwise current_status carries the DB truth
+        (pending / approved / executed / rejected / expired / failed).
+
+        Owner-check uses details["client_id"] (Hub returns it in details;
+        see ConfirmationHub.get_request body). Anti-IDOR: unknown id and
+        foreign owner collapse to ownership_violation.
+        """
+        try:
+            op_result = self._confirmation_hub.get_request(request_id)
+        except Exception:
+            return RoutedPollResult(
+                outcome="error",
+                failure_class=_FC_HUB_UNAVAILABLE,
+            )
+
+        # Unknown id → ownership_violation (Anti-IDOR).
+        if op_result.outcome == "not_found":
+            return RoutedPollResult(
+                outcome="error",
+                failure_class=_FC_OWNERSHIP_VIOLATION,
+            )
+
+        # Owner-check via details. Hub puts client_id into details on
+        # get_request (verified in confirmation_hub.py). Foreign owner
+        # collapses to ownership_violation, same wire response as
+        # unknown-id.
+        owner = op_result.details.get("client_id") if op_result.details else None
+        if owner != client_id:
+            return RoutedPollResult(
+                outcome="error",
+                failure_class=_FC_OWNERSHIP_VIOLATION,
+            )
+
+        # Map current_status. Non-terminal (pending/approved) → consumer
+        # should keep polling. Terminal → final outcome with payload.
+        current = op_result.current_status
+        if current in ("pending", "approved"):
+            return RoutedPollResult(
+                outcome="pending_confirmation",
+            )
+        if current == "executed":
+            # Success path: surface the OperationResult as the data
+            # payload so the consumer has the same shape it would have
+            # gotten from the original route_write success path.
+            return RoutedPollResult(
+                outcome="success",
+                data=op_result.as_dict(),
+            )
+        if current == "rejected":
+            return RoutedPollResult(
+                outcome="rejected",
+                reason=op_result.reason,
+            )
+        if current == "expired":
+            return RoutedPollResult(
+                outcome="expired",
+            )
+        if current == "failed":
+            return RoutedPollResult(
+                outcome="error",
+                failure_class=op_result.failure_class or _FC_OPERATION_FAILED,
+                reason=op_result.reason,
+            )
+
+        # Unknown current_status — defensive fall-through.
+        return RoutedPollResult(
+            outcome="error",
+            failure_class=_FC_OPERATION_FAILED,
+        )

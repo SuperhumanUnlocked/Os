@@ -77,6 +77,7 @@ from Gepetto.M2.flow.operation_router import (
     ReadPreviewParams,
     ReadRangeParams,
     ReadTailParams,
+    RoutedPollResult,
     RoutedReadResult,
     SearchContentParams,
     TreeParams,
@@ -91,13 +92,20 @@ class MCPAdapter:
     Coordinates between FastMCP and Access Service components.
     """
     
-    # Polling configuration.
-    # Session polling: binary approval, fast turnaround expected
-    SESSION_POLL_INTERVAL = 3   # seconds between polls
-    SESSION_POLL_MAX = 30       # max wait time
-    # Write polling: human review, stay under ~60s client timeout
-    WRITE_POLL_INTERVAL = 5     # seconds between polls
-    WRITE_POLL_MAX = 45         # max wait time
+    # BL-058 AP-6.1 — Fast-Path polling configuration.
+    # The adapter holds a short server-side fast-path on top of the
+    # consumer-poll model: if approval lands within FAST_PATH_MAX_SECONDS
+    # the response is the transparent terminal (success / denied / error);
+    # otherwise the adapter returns a structured Pending response with
+    # `meta.poll_tool = "access_poll"` and the consumer takes over polling.
+    #
+    # Read=3s / Write=5s retry_after hints reflect the typical operator
+    # latency: read-session approvals are binary clicks; write approvals
+    # often require content review.
+    FAST_PATH_MAX_SECONDS = 5
+    FAST_PATH_POLL_INTERVAL = 1
+    RETRY_AFTER_READ_SECONDS = 3
+    RETRY_AFTER_WRITE_SECONDS = 5
     
     def __init__(
         self,
@@ -221,61 +229,79 @@ class MCPAdapter:
     # now lives in _handle_session_required (read path goes through router).
     # ============================================================================
 
-    def _poll_for_write_approval(self, request_id: str, routed):
-        """
-        Poll for write/append/edit/delete request approval or rejection.
-        
-        Calls confirmation_hub.get_request() every WRITE_POLL_INTERVAL
-        seconds. Returns the consolidated terminal response dict when the
-        request reaches a terminal DB state (executed/rejected/expired/
-        failed) or when the Hub reports not_found; returns None on poll
-        timeout (caller produces a pending_confirmation response).
-        
-        Terminal response shape: {**OperationResult.as_dict(),
-        **routed.diagnostics}. The OperationResult contributes the
-        domain-axis fields (outcome, current_status, reason, etc.); the
-        routed result contributes the diagnostic-axis fields (client_id,
-        resolved_path, approval_mode, approval_outcome, ...). Field set is
-        byte-identical to the legacy diagnostics_dict(decision) form
-        (_diagnostics_from_decision in the router builds the same set).
-        
-        Post-BL-05X: ConfirmationHub is SQLite-backed; multi-process
-        consistency is provided by SQLite WAL + busy_timeout, so no
-        explicit reload step is needed before each poll read.
-        
-        not_found handling (BL-05Y AP-3): not_found is Hub-non-terminal
-        (it is the absence of state, not a state), but is Adapter-terminal
-        for polling — under atomic SQLite a request that returns not_found
-        cannot later "reappear". Propagating not_found immediately gives
-        the client an honest answer (false ID or cleaned-up record)
-        instead of forcing a sinnloser one-minute Timeout-Wait.
-        
-        Args:
-            request_id: The pending request ID
-            routed:     The pending_confirmation RoutedWriteResult that
-                        produced this poll. Used for symmetric diagnostic
-                        propagation via routed.diagnostics.
-        
-        Returns:
-            dict with consolidated OperationResult + diagnostics when
-            resolved or not_found, None on poll timeout.
+    # ============================================================================
+    # BL-058 AP-6.1 — Fast-Path Polling + Consumer-Poll
+    # ============================================================================
+    #
+    # Polling lives in two places now:
+    #
+    #   1. Server-side fast-path (this section) — a short, in-call loop
+    #      bounded by FAST_PATH_MAX_SECONDS. Resolves transparently into
+    #      success / denied / error for the typical "operator clicks
+    #      within seconds" case. On timeout, the adapter returns a
+    #      structured Pending response and hands control back to the
+    #      consumer.
+    #
+    #   2. Consumer-side poll (via access_poll tool) — the LLM consumer
+    #      polls explicitly using the request_id returned in the Pending
+    #      response. Each poll is a single zero-state call into
+    #      OperationRouter.route_poll; the router consults the existing
+    #      backing stores and reports current state.
+    #
+    # The fast-path is a transparency-and-token-efficiency UX choice for
+    # the MCP transport: small LLMs benefit from skipping a round-trip
+    # when approval is fast. HTTP-Adapter (BL-070) makes its own UX
+    # decision (likely no fast-path).
+
+    def _fast_path_poll(
+        self,
+        request_id: str,
+        retry_interval: int,
+    ) -> RoutedPollResult:
+        """Short server-side poll loop, bounded by FAST_PATH_MAX_SECONDS.
+
+        Symmetric across read-session and write-pending: both anchor
+        types flow through OperationRouter.route_poll, which dispatches
+        on the request_id prefix internally. Returns the most recent
+        RoutedPollResult; the caller distinguishes terminal vs
+        still-pending and builds the wire response accordingly.
+
+        The retry_interval parameter exists so callers can tune the poll
+        cadence per anchor type if needed; the default semantics are
+        "poll every retry_interval seconds for up to FAST_PATH_MAX_SECONDS".
+        Today both call sites pass FAST_PATH_POLL_INTERVAL (1s), giving
+        five polls before timeout.
         """
         elapsed = 0
-        while elapsed < self.WRITE_POLL_MAX:
-            time.sleep(self.WRITE_POLL_INTERVAL)
-            elapsed += self.WRITE_POLL_INTERVAL
-            
-            result = self.confirmation_hub.get_request(request_id)
-            
-            if result.is_terminal() or result.outcome == "not_found":
-                print(f"MCP Adapter: write poll -> {result.outcome} "
-                      f"after {elapsed}s", file=sys.stderr, flush=True)
-                return {**result.as_dict(), **routed.diagnostics}
-        
-        print(f"MCP Adapter: write poll timeout after {elapsed}s",
-              file=sys.stderr, flush=True)
-        return None
-    
+        # Initial state: assume still pending (the caller has just
+        # observed a session_required / pending_confirmation outcome).
+        # Concrete outcome is rewritten on each loop iteration.
+        result: RoutedPollResult = RoutedPollResult(outcome="session_required")
+        while elapsed < self.FAST_PATH_MAX_SECONDS:
+            time.sleep(retry_interval)
+            elapsed += retry_interval
+
+            result = self.router.route_poll(self.client_id, request_id)
+
+            # Terminal in either direction — stop polling.
+            if result.outcome not in (
+                "session_required",
+                "pending_confirmation",
+            ):
+                print(
+                    f"MCP Adapter: fast-path poll resolved -> "
+                    f"{result.outcome} after {elapsed}s",
+                    file=sys.stderr, flush=True,
+                )
+                return result
+
+        print(
+            f"MCP Adapter: fast-path poll timeout after {elapsed}s "
+            f"(consumer-poll handoff)",
+            file=sys.stderr, flush=True,
+        )
+        return result
+
     # ============================================================================
     # Wire Mapping: RoutedReadResult → MCP Tool Response
     # ============================================================================
@@ -289,15 +315,16 @@ class MCPAdapter:
         """Central mapper from RoutedReadResult to MCP-tool-response shape.
 
         Routing-logic terminal outcomes (success/denied/error) flow to
-        small build helpers. session_required triggers in-place polling
-        via _handle_session_required, which itself terminates by building
-        a final response — no recursion into this mapper.
+        small build helpers. session_required triggers in-place fast-path
+        polling via _handle_session_required, which itself terminates by
+        building a final response — no recursion into this mapper.
 
-        BL-058 AP-4.4. The action + params arguments enable re-routing
-        from the polling helper without param reconstruction (OQ-A) and
-        let _build_success_response inject params.path when the
-        underlying file_ops method does not include it in its data
-        (FileOpResult-based reads: read_preview / read_tail / read_range).
+        BL-058 AP-4.4. The action + params arguments enable transparent
+        re-routing from the fast-path helper on approved session without
+        param reconstruction (OQ-A) and let _build_success_response
+        inject params.path when the underlying file_ops method does not
+        include it in its data (FileOpResult-based reads: read_preview /
+        read_tail / read_range).
         """
         if routed.outcome == "success":
             return self._build_success_response(routed, params=params)
@@ -374,10 +401,11 @@ class MCPAdapter:
         """Central mapper from RoutedWriteResult to MCP-tool-response shape.
 
         BL-058 AP-5.2. Symmetric to _routed_read_to_mcp_response but
-        without action/params: the write-side polling helper polls the
-        Hub by request_id (no re-routing), so no context needs to flow
-        through the mapper. The three-field contract
-        (data/diagnostics/meta) is consumed entirely from `routed`.
+        without action/params: the write-side fast-path polls the Hub
+        by request_id and returns terminal results to the caller
+        directly — no re-routing context needed. The three-field
+        contract (data/diagnostics/meta) is consumed entirely from
+        `routed`.
         """
         if routed.outcome == "success":
             return self._build_success_response(routed)
@@ -389,42 +417,89 @@ class MCPAdapter:
         return self._build_error_response(routed)
 
     def _handle_pending_confirmation(self, routed) -> dict:
-        """Drive the write-side pending-confirmation polling loop.
+        """Drive the write-side fast-path polling for pending_confirmation.
 
-        BL-058 AP-5.2. Polls the Hub via request_id. On terminal
-        outcome (executed/rejected/expired/failed/not_found) the poll
-        helper returns the final wire dict; on poll timeout it returns
-        None and we surface a pending_confirmation timeout response
-        with the routed three-field payload defensively merged.
+        BL-058 AP-6.1. Runs the server-side fast-path via _fast_path_poll
+        and dispatches on the terminal outcome:
+
+          - success / rejected / expired / error: build the terminal
+            wire response transparently (the consumer sees the same
+            shape it would on the synchronous auto-approve path).
+          - still pending after FAST_PATH_MAX_SECONDS: build the
+            structured Pending response and hand control to the
+            consumer (access_poll).
 
         Asymmetric to _handle_session_required (read side): no
-        re-routing through the router because the policy decision was
-        already made at pending-create time. The Hub is the source of
-        truth for the request's terminal state.
+        re-routing of the original write call is needed — the Hub holds
+        the materialized operation and executes it on approval, so the
+        success outcome from route_poll already carries the executed
+        OperationResult payload.
         """
-        poll_result = self._poll_for_write_approval(routed.request_id, routed)
-        if poll_result is not None:
-            return poll_result
-        return self._build_pending_timeout_response(routed)
+        poll = self._fast_path_poll(
+            routed.request_id,
+            self.FAST_PATH_POLL_INTERVAL,
+        )
 
-    def _build_pending_timeout_response(self, routed) -> dict:
-        """Compose a pending_confirmation response on poll timeout.
+        if poll.outcome == "success":
+            # The Hub-executed OperationResult lives in poll.data.
+            # Merge the original write diagnostics so the consumer
+            # sees the same diagnostic surface as the synchronous
+            # auto-approve path.
+            response = dict(poll.data or {})
+            response.update(routed.diagnostics or {})
+            return response
+        if poll.outcome == "rejected":
+            return {
+                "status": "rejected",
+                "reason": poll.reason,
+                **(routed.diagnostics or {}),
+            }
+        if poll.outcome == "expired":
+            return {
+                "status": "expired",
+                **(routed.diagnostics or {}),
+            }
+        if poll.outcome == "error":
+            return {
+                "status": "error",
+                "failure_class": poll.failure_class,
+                "message": poll.reason or poll.failure_class or "operation_failed",
+                **(routed.diagnostics or {}),
+            }
 
-        BL-058 AP-5.2 (γ wire-shape cleanup). Merge order:
-        status → request_id → data → diagnostics → meta. Defensive
-        `or {}` unpacking on all three routed fields guards against
-        future contract changes where data could become None on
-        non-edit pending. No `path` or `message` echo: both were
-        adapter-only redundancy under the historical wire and have
-        been dropped per the γ decision (request_id identifies the
-        request; resolved_path is in diagnostics if needed).
+        # Still pending after fast-path timeout — consumer takes over.
+        return self._build_pending_response(routed)
+
+    def _build_pending_response(self, routed) -> dict:
+        """Compose a write-side pending_confirmation response for consumer-poll.
+
+        BL-058 AP-6.1. The wire payload now carries the consumer-poll
+        contract in meta:
+          - request_id          : Hub-issued UUID, the polling anchor
+          - request_kind        : 'write_operation' (explicit
+                                  discriminator; consumers don't infer
+                                  from request_id syntax)
+          - retry_after_seconds : suggested cadence for consumer-poll
+          - poll_tool           : 'access_poll' (MCP-specific; HTTP
+                                  uses poll_endpoint in BL-070)
+
+        Existing routed.data / routed.meta payloads are preserved (edit
+        pending carries diff + edits_applied in data; all pending kinds
+        carry expires_in_minutes in meta).
         """
+        meta: dict = dict(routed.meta or {})
+        meta.update({
+            "request_id": routed.request_id,
+            "request_kind": "write_operation",
+            "retry_after_seconds": self.RETRY_AFTER_WRITE_SECONDS,
+            "poll_tool": "access_poll",
+        })
         return {
             "status": "pending_confirmation",
             "request_id": routed.request_id,
             **(routed.data or {}),
             **(routed.diagnostics or {}),
-            **(routed.meta or {}),
+            "meta": meta,
         }
 
     def _handle_session_required(
@@ -432,67 +507,171 @@ class MCPAdapter:
         action: str,
         params: ReadParams,
     ) -> dict:
-        """Poll for session approval by re-routing through the router.
+        """Drive the read-side fast-path polling for session_required.
 
-        The helper builds the final wire response itself for every
-        terminal outcome (success / denied / error) and for the timeout
-        case; it never returns into _routed_read_to_mcp_response. This
-        deliberately rules out a recursive Mapper-loop on persistent
-        session_required states (Triangle nachschärfung).
+        BL-058 AP-6.1. Runs the server-side fast-path via _fast_path_poll
+        on the synthetic session anchor and dispatches on the terminal
+        outcome:
 
-        Polling cadence matches the legacy _poll_for_session: every
-        SESSION_POLL_INTERVAL seconds, up to SESSION_POLL_MAX. The
-        terminal session_required response on timeout carries the
-        AccessDecision.meta payload (request_created, requested_at)
-        which the router propagated into RoutedReadResult.meta.
+          - approved: re-route the original read through route_read so
+                     the now-active session resolves to the real file
+                     content. This is the transparent-success path —
+                     the consumer never sees the intermediate approved
+                     state. (Token efficiency for both small and large
+                     LLMs.)
+          - denied / error: build the terminal wire response
+                     transparently.
+          - still pending after FAST_PATH_MAX_SECONDS: build the
+                     structured Pending response and hand control to
+                     the consumer (access_poll).
+
+        The synthetic request_id 'session:<client_id>' encodes the
+        polling anchor; route_poll dispatches on the prefix to the
+        session-store path.
         """
-        elapsed = 0
-        # Holds the most recent routed result so the timeout branch
-        # can surface the final meta payload. Seeded with a placeholder
-        # that is overwritten on the first iteration.
-        routed: RoutedReadResult = RoutedReadResult(outcome="session_required")
-        while elapsed < self.SESSION_POLL_MAX:
-            time.sleep(self.SESSION_POLL_INTERVAL)
-            elapsed += self.SESSION_POLL_INTERVAL
-
-            routed = self.router.route_read(self.client_id, action, params)
-
-            if routed.outcome == "success":
-                print(
-                    f"MCP Adapter: session poll resolved -> success "
-                    f"after {elapsed}s",
-                    file=sys.stderr, flush=True,
-                )
-                return self._build_success_response(routed, params=params)
-            if routed.outcome == "denied":
-                print(
-                    f"MCP Adapter: session poll resolved -> denied "
-                    f"after {elapsed}s",
-                    file=sys.stderr, flush=True,
-                )
-                return self._build_denied_response(routed)
-            if routed.outcome == "error":
-                print(
-                    f"MCP Adapter: session poll resolved -> error "
-                    f"after {elapsed}s",
-                    file=sys.stderr, flush=True,
-                )
-                return self._build_error_response(routed)
-            # outcome still session_required — continue polling.
-
-        print(
-            f"MCP Adapter: session poll timeout after {elapsed}s",
-            file=sys.stderr, flush=True,
+        request_id = f"session:{self.client_id}"
+        poll = self._fast_path_poll(
+            request_id,
+            self.FAST_PATH_POLL_INTERVAL,
         )
-        # BL-058 γ wire-shape cleanup (symmetric to write pending timeout):
-        # no `message` echo. status + meta + diagnostics carry the operative
-        # payload; the client already knows its own client_id.
-        response = {
+
+        if poll.outcome == "approved":
+            # Transparent re-routing: the consumer asked to read a file;
+            # the session is now active; we deliver the file content as
+            # the response, exactly as if the session had been there from
+            # the start. This skips a consumer-side round-trip on the
+            # common fast-approval path.
+            routed = self.router.route_read(self.client_id, action, params)
+            return self._routed_read_to_mcp_response(routed, action, params)
+        if poll.outcome == "denied":
+            return {
+                "status": "denied",
+                "reason": poll.reason,
+            }
+        if poll.outcome == "error":
+            return {
+                "status": "error",
+                "failure_class": poll.failure_class,
+                "message": poll.reason or poll.failure_class or "operation_failed",
+            }
+
+        # Still pending after fast-path timeout — consumer takes over.
+        return self._build_session_required_response(poll, request_id)
+
+    def _build_session_required_response(
+        self,
+        poll: RoutedPollResult,
+        request_id: str,
+    ) -> dict:
+        """Compose a read-side session_required response for consumer-poll.
+
+        BL-058 AP-6.1. The wire payload carries the consumer-poll
+        contract in meta:
+          - request_id          : synthetic 'session:<client_id>' anchor
+          - request_kind        : 'read_session' (explicit discriminator)
+          - retry_after_seconds : suggested cadence for consumer-poll
+          - poll_tool           : 'access_poll'
+
+        Any meta payload from route_poll (e.g. requested_at, reason
+        from the underlying session-request store) is preserved.
+        """
+        meta: dict = dict(poll.meta or {})
+        meta.update({
+            "request_id": request_id,
+            "request_kind": "read_session",
+            "retry_after_seconds": self.RETRY_AFTER_READ_SECONDS,
+            "poll_tool": "access_poll",
+        })
+        return {
             "status": "session_required",
-            "meta": dict(routed.meta or {}),
+            "meta": meta,
         }
-        response.update(routed.diagnostics or {})
-        return response
+
+    # ============================================================================
+    # Consumer Poll Entry — access_poll tool implementation
+    # ============================================================================
+
+    def handle_poll(self, request_id: str) -> dict:
+        """Handle access_poll tool call.
+
+        BL-058 AP-6.1. Thin wrapper over router.route_poll. The router
+        is the single source of truth for poll status across both MCP
+        and HTTP transports (BL-070); the adapter only translates the
+        RoutedPollResult to the MCP wire shape.
+
+        Wire mapping:
+          - approved              : status='approved', meta.repeat_original_call=True
+                                    (consumer repeats the original tool call
+                                    — sessions are entitlement tokens, not
+                                    operation caches)
+          - session_required      : status='session_required', meta carries
+                                    poll context
+          - pending_confirmation  : status='pending_confirmation', meta carries
+                                    poll context
+          - denied / rejected     : status=<outcome>
+          - expired               : status='expired'
+          - success               : status='success', data carries the
+                                    executed OperationResult payload
+          - error                 : status='error', failure_class carries
+                                    the structured vocabulary
+                                    (ownership_violation is the typical case)
+        """
+        self._ensure_config_freshness()
+
+        poll = self.router.route_poll(self.client_id, request_id)
+
+        if poll.outcome == "approved":
+            return {
+                "status": "approved",
+                "meta": dict(poll.meta or {}),
+            }
+        if poll.outcome == "session_required":
+            return {
+                "status": "session_required",
+                "meta": {
+                    **(poll.meta or {}),
+                    "request_id": request_id,
+                    "request_kind": "read_session",
+                    "retry_after_seconds": self.RETRY_AFTER_READ_SECONDS,
+                    "poll_tool": "access_poll",
+                },
+            }
+        if poll.outcome == "pending_confirmation":
+            return {
+                "status": "pending_confirmation",
+                "meta": {
+                    **(poll.meta or {}),
+                    "request_id": request_id,
+                    "request_kind": "write_operation",
+                    "retry_after_seconds": self.RETRY_AFTER_WRITE_SECONDS,
+                    "poll_tool": "access_poll",
+                },
+            }
+        if poll.outcome == "denied":
+            return {
+                "status": "denied",
+                "reason": poll.reason,
+            }
+        if poll.outcome == "rejected":
+            return {
+                "status": "rejected",
+                "reason": poll.reason,
+            }
+        if poll.outcome == "expired":
+            return {
+                "status": "expired",
+            }
+        if poll.outcome == "success":
+            return {
+                "status": "success",
+                **(poll.data or {}),
+            }
+        # outcome == "error" (ownership_violation, hub_unavailable, ...)
+        return {
+            "status": "error",
+            "failure_class": poll.failure_class,
+            "message": poll.reason or poll.failure_class or "operation_failed",
+        }
     
     # ============================================================================
     # Read Operations
@@ -801,6 +980,28 @@ def main():
     def access_delete(path: str) -> dict:
         """Delete a file. Requires human approval. Directories not supported."""
         return adapter.handle_delete(path)
+    
+    # ============================================================================
+    # Poll Tool (BL-058 AP-6.1)
+    # ============================================================================
+    
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    def access_poll(request_id: str) -> dict:
+        """Poll the status of a pending operation by request_id.
+        
+        Use this when a previous tool call returned status='pending_confirmation'
+        or status='session_required' with a request_id in meta. Returns the
+        current state of the operation.
+        
+        On approved (read-session): meta.repeat_original_call=True signals
+        that you should repeat the original read tool call with the same
+        parameters; the now-active session will deliver the file content.
+        
+        On success (write): the executed operation result is in data.
+        On pending: meta.retry_after_seconds suggests when to poll again.
+        On denied/rejected/expired/error: terminal, do not retry.
+        """
+        return adapter.handle_poll(request_id)
     
     # Run server
     mcp.run()
