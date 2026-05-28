@@ -158,6 +158,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-070 | HTTP-Adapter Routing-Konsolidierung in M² Hub (sync on BL-058, incl. Worker-Authz-Endpoint + Action-Registry) | EC + M2 | S1+M2 | ARCH | CROSS | L | IDEA | 2026-05-25 |
+| BL-071 | OperationRouter Execution-Pfad-Unifizierung (auto-approve + pending durch einen WriteExecutor-Pfad) | M2 | M2 | REF | LOCAL | M | IDEA | 2026-05-28 |
 
 ---
 
@@ -803,7 +804,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - EDIT: MCP-Tool-Decorators in `mcp_adapter.py` (aus Registry generiert) — synchron zum HTTP-Adapter-Refactor.
   - EDIT: Tests — Hub-zentrierte Test-Strategie, HTTP-Endpoint-Tests auf Wire-Transport reduziert, Registry-Konsistenz-Tests neu.
 
-- **Input from BL-058 AP-3 (2026-05-25) — Auto-Approve vs Pending Asymmetrie:** OperationRouter today routes auto-approved writes directly through `file_ops.write_file/append_file/delete_file`, while pending writes go through `ConfirmationHub → WriteExecutor → file_ops`. Two execution paths for the same operation. Unifying would require `WriteExecutor.execute()` to accept content-from-memory (today it reads `payload_file: Path`) so the router can call it for both paths. BL-070 territory because the HTTP-adapter consolidation touches the same execution layer; doing it in BL-058 would have ballooned an already large AP. Concrete scope: extend `WriteExecutor.execute()` with a content-in-memory variant or a synthetic-request constructor, then have `OperationRouter._dispatch_auto_approve_write` and `_dispatch_edit` (auto-approve branch) route through it.
+- **Input from BL-058 AP-3 (2026-05-25) — Auto-Approve vs Pending Asymmetrie → ausgegliedert nach BL-071 (2026-05-28):** Ursprünglich BL-070-Scope. IST-Aufnahme BL-070 (2026-05-28) zeigte: BL-058 hat die Asymmetrie auf Router-Ebene bereits aufgelöst — `route_write` branched intern (`_dispatch_auto_approve_write` vs `_dispatch_pending_write`), Adapter sehen nur ein einheitliches `RoutedWriteResult`. Die HTTP-Asymmetrie verschwindet automatisch mit der HTTP-Thinness-Adoption (BL-070 AP-A), kein eigener Execution-Refactor nötig. Was bleibt — die router-interne Doppelung zweier Execution-Wege (auto via `file_ops` direkt, pending via Hub→WriteExecutor) — ist lebender M²-Code, kein toter Code, und gehört nicht in die HTTP-Adapter-Konsolidierung. → **BL-071**.
 
 - **Estimated Aufwand:** L. Multi-AP-Implementation nach BL-058 + Triangle-Approval.
 
@@ -821,3 +822,75 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Identity & Trust (signierte Tokens etc.) (→ BL-062)
 
 - **Why IDEA:** Concept-Phase steht aus, Pattern muss von BL-058 erst etabliert werden.
+
+
+---
+
+### BL-071 — OperationRouter Execution-Pfad-Unifizierung
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-28 (ausgegliedert aus BL-070)
+
+- **Trigger:** BL-058 AP-3 Input + BL-070 IST-Aufnahme (2026-05-28). `OperationRouter` hat heute zwei Execution-Wege für dieselbe Write-Operation: auto-approved writes laufen direkt durch `file_ops.write_file/append_file/delete_file` (`_dispatch_auto_approve_write` + auto-Branch in `_dispatch_edit`), pending writes durch `ConfirmationHub → WriteExecutor → file_ops` (`_dispatch_pending_write`). Beides ist lebender Code, aber dieselbe logische Operation wird auf zwei Pfaden ausgeführt — Drift-Quelle (z.B. Hash-Discipline, Exception-Mapping, Diagnostics nur in einem Pfad gepflegt).
+
+- **Abgrenzung zu BL-070:** BL-070 (HTTP-Adapter-Konsolidierung) löst die *Adapter-seitige* Asymmetrie automatisch mit, weil die dünnen Handler nur noch `route_write` rufen und den Fork nicht mehr sehen. BL-071 ist die *Router-interne* Restschuld: die zwei Execution-Wege unter `route_write` zu einem zusammenführen. Reine M²-Subsystem-Arbeit (`operation_router.py` + `WriteExecutor`), kein EC/HTTP-Bezug.
+
+- **Sequence position:** **NACH BL-070.** Solange die Adapter noch migriert werden, bleibt die Router-Innenseite stabil; erst wenn alle Konsumenten über `route_write` laufen, lohnt der interne Umbau ohne paralleles Risiko.
+
+- **Goal:** Auto-approve und pending teilen sich einen gemeinsamen Execution-Pfad durch `WriteExecutor`. Konkret: `WriteExecutor.execute()` akzeptiert content-from-memory (heute liest es `payload_file: Path`) — entweder als content-in-memory-Variante oder via synthetic-request-Konstruktor. Dann routen `_dispatch_auto_approve_write` und der auto-Branch von `_dispatch_edit` durch denselben `WriteExecutor`-Aufruf wie der pending-Pfad. Ein Execution-Weg, eine Stelle für Hash/Exception/Diagnostics-Discipline.
+
+- **Affected Components (preliminary):**
+  - EDIT: `Gepetto/M2/flow/write_executor.py` (oder analoge Verortung) — `execute()` um content-in-memory erweitern.
+  - EDIT: `Gepetto/M2/flow/operation_router.py` — `_dispatch_auto_approve_write` + `_dispatch_edit` auto-Branch auf gemeinsamen `WriteExecutor`-Pfad umstellen; toter direkter `file_ops`-Aufruf fällt im selben Commit.
+  - EDIT: Tests — Router-Write-Tests auf den unifizierten Pfad anpassen.
+
+- **Dead-Code-Disziplin:** Der bisherige direkte `file_ops`-Schreibaufruf im auto-approve-Branch fällt im selben Commit wie der Ersatz (gemeinsamer `WriteExecutor`-Pfad) — kein deferred Cleanup.
+
+- **Estimated Aufwand:** M. Single-Subsystem, klar abgegrenzt.
+
+- **Triangle-Pflicht:** JA — berührt die Execution-Schicht der Write-Pipeline (WriteExecutor-Contract-Änderung). Kein Authz/Identity-Bezug, aber Architektur-relevant.
+
+- **Dependencies:**
+  - **BL-070 closed** (Adapter laufen vollständig über `route_write`, Router-Innenseite kann gefahrlos umgebaut werden).
+
+- **Not in scope:**
+  - HTTP-Adapter-Konsolidierung (→ BL-070)
+  - Action-Registry (→ BL-070)
+  - Worker-Authz (→ BL-070)
+
+- **Why IDEA:** Concept-Phase steht aus, BL-070 muss erst durch.
+
+
+---
+
+### BL-071 — OperationRouter Execution-Pfad-Unifizierung
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-28 (ausgegliedert aus BL-070)
+
+- **Trigger:** BL-058 AP-3 Input + BL-070 IST-Aufnahme (2026-05-28). `OperationRouter` hat heute zwei Execution-Wege für dieselbe Write-Operation: auto-approved writes laufen direkt durch `file_ops.write_file/append_file/delete_file` (`_dispatch_auto_approve_write` + auto-Branch in `_dispatch_edit`), pending writes durch `ConfirmationHub → WriteExecutor → file_ops` (`_dispatch_pending_write`). Beides ist lebender Code, aber dieselbe logische Operation wird auf zwei Pfaden ausgeführt — Drift-Quelle (z.B. Hash-Discipline, Exception-Mapping, Diagnostics nur in einem Pfad gepflegt).
+
+- **Abgrenzung zu BL-070:** BL-070 (HTTP-Adapter-Konsolidierung) löst die *Adapter-seitige* Asymmetrie automatisch mit, weil die dünnen Handler nur noch `route_write` rufen und den Fork nicht mehr sehen. BL-071 ist die *Router-interne* Restschuld: die zwei Execution-Wege unter `route_write` zu einem zusammenführen. Reine M²-Subsystem-Arbeit (`operation_router.py` + `WriteExecutor`), kein EC/HTTP-Bezug.
+
+- **Sequence position:** **NACH BL-070.** Solange die Adapter noch migriert werden, bleibt die Router-Innenseite stabil; erst wenn alle Konsumenten über `route_write` laufen, lohnt der interne Umbau ohne paralleles Risiko.
+
+- **Goal:** Auto-approve und pending teilen sich einen gemeinsamen Execution-Pfad durch `WriteExecutor`. Konkret: `WriteExecutor.execute()` akzeptiert content-from-memory (heute liest es `payload_file: Path`) — entweder als content-in-memory-Variante oder via synthetic-request-Konstruktor. Dann routen `_dispatch_auto_approve_write` und der auto-Branch von `_dispatch_edit` durch denselben `WriteExecutor`-Aufruf wie der pending-Pfad. Ein Execution-Weg, eine Stelle für Hash-/Exception-/Diagnostics-Discipline.
+
+- **Affected Components (preliminary):**
+  - EDIT: `Gepetto/M2/flow/write_executor.py` (Verortung in Concept-Phase verifizieren) — `execute()` um content-in-memory erweitern.
+  - EDIT: `Gepetto/M2/flow/operation_router.py` — `_dispatch_auto_approve_write` + `_dispatch_edit` auto-Branch auf gemeinsamen `WriteExecutor`-Pfad umstellen; direkter `file_ops`-Schreibaufruf fällt im selben Commit.
+  - EDIT: Tests — Router-Write-Tests auf den unifizierten Pfad anpassen.
+
+- **Dead-Code-Disziplin:** Der bisherige direkte `file_ops`-Schreibaufruf im auto-approve-Branch fällt im selben Commit wie der Ersatz (gemeinsamer `WriteExecutor`-Pfad) — kein deferred Cleanup.
+
+- **Estimated Aufwand:** M. Single-Subsystem, klar abgegrenzt.
+
+- **Triangle-Pflicht:** JA — berührt die Execution-Schicht der Write-Pipeline (WriteExecutor-Contract-Änderung). Kein Authz-/Identity-Bezug, aber architektur-relevant.
+
+- **Dependencies:**
+  - **BL-070 closed** (Adapter laufen vollständig über `route_write`, Router-Innenseite kann gefahrlos umgebaut werden).
+
+- **Not in scope:**
+  - HTTP-Adapter-Konsolidierung (→ BL-070)
+  - Action-Registry (→ BL-070)
+  - Worker-Authz (→ BL-070)
+
+- **Why IDEA:** Concept-Phase steht aus, BL-070 muss erst durch.
