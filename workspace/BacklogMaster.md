@@ -562,6 +562,10 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Encryption/TLS auf Wire-Ebene (orthogonal, eigenes BL).
   - Audit-Log-Format-Änderungen (BL-058 oder eigenes BL).
 - **Dependencies:** **BL-051 fully merged**, **BL-036 Concept ready** (Multi-Device-Design beeinflusst Identitäts-Modell), idealerweise **BL-058 abgeschlossen oder co-designed** (S1 als Single-Point-of-Audit als Voraussetzung für sinnvolle Identitäts-Verifikation).
+- **Watch-Notes from BL-070 IST (2026-05-28):**
+  1. **Schema-Hygiene Authz-Flags:** `clients.{ollama,worker,governance,registry}_authorized` sind `INTEGER NOT NULL DEFAULT 0` **ohne** `CHECK (... IN (0,1))`-Constraint — anders als `visible_in_ui`, `allow_full_file`, `read_auto_approve`, `write_auto_approve` (alle mit Constraint). Authz-Flags akzeptieren beliebige Integer. Eng verwandt mit Identity-Trust-Discipline; sollte im BL-062-Concept als Schema-Mini-Migration mitgeführt werden oder als kleiner Schema-BL ausgegliedert werden.
+  2. **`ollama_authorized` post-Seed ungesetzt:** Im Seed (`seeds/001_all_slots.sql`) hat **kein** Slot `ollama_authorized=1`. Entweder Rolle komplett dormant, oder Inference-Pfad zu M² nutzt andere Schleuse. Klärungsfrage für BL-062-Concept-Phase: was bedeutet `ollama_authorized` operativ, wer prüft es, und wo wird es gesetzt (falls überhaupt)?
+  3. **Operator-Pfad post-Seed leer außer verstecktem Admin:** Post-Seed hat nur `internal_0` (Bootstrap-Admin "Gepetto_UI", `visible_in_ui=0`) `governance_authorized=1`. Alle sichtbaren Slots sind authz-blank — Operator-Identitäten entstehen erst durch explizite CLI-Edits. Vermutlich Absicht (least-privilege bootstrap), aber dokumentations-würdig: in einer frischen DB kann niemand außer dem versteckten `internal_0` governance-Operationen ausführen. Relevant für BL-062, weil Identity-Vertrag das Bootstrap-Verhalten formalisieren sollte.
 
 ---
 
