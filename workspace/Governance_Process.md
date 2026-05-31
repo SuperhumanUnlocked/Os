@@ -95,7 +95,7 @@ Out of scope: LLM-runtime lifecycle (→ `Target_Architecture.md` §3a). IST des
 
 ## 3. Quality-Gate Check
 
-Mandatory for every concept that touches §1 or §2. Inserted at master.md Lifecycle Step 4c, parallel to the Coding Invariants Check (Step 4b). Both run after Triangle Review as quality-optimization steps on the matured concept. Reading this document earlier is discouraged: it would constrain the solution space during free design exploration. The intent is continuous evolutionary pressure on both the concept and on this document — if reality has a good argument against a rule, the rule is questioned, not the reality.
+Mandatory mental check for every concept that touches §1 or §2. Performed at master.md Lifecycle Step 4c, parallel to the Coding Invariants Check (Step 4b). Both run *after* Triangle Review as quality-optimization passes on the matured concept. Where the check finds gaps, the concept is adjusted — adjustments land in the relevant AP. Passing checks are not separately documented in the concept; the concept itself reflects the result. Reading this document earlier is discouraged: it would constrain the solution space during free design exploration. The intent is continuous evolutionary pressure on both the concept and on this document — if reality has a good argument against a rule, the rule is questioned, not the reality.
 
 ### 3.1 Questions
 
@@ -105,30 +105,16 @@ Mandatory for every concept that touches §1 or §2. Inserted at master.md Lifec
 - **Q4 (R1.4)** Every retired element classified and trigger satisfied? Every new element's expected lifecycle declared?
 - **Q5 (R2)** Workflow order matches §2 table for affected client type? `workspace_root` respected as operative boundary?
 
-### 3.2 Template
+### 3.2 Internal verdict categories (used during the mental check, not written into the concept)
 
-```markdown
-## Governance Process Check (v3.0)
-
-| # | Question | Verdict | Notes |
-|---|---|:---:|---|
-| Q1 | Single Source of Truth | ⬜ | |
-| Q2 | UI as Intent Surface + Read-Only Consumer | ⬜ | |
-| Q3 | Encapsulation + DTO | ⬜ | |
-| Q4 | Lifecycle Discipline | ⬜ | |
-| Q5 | Workflow Order | ⬜ | |
-```
-
-### 3.3 Verdicts
-
-| Verdict | Action |
+| Verdict | Meaning |
 |---|---|
-| ✅ PASS | None |
-| ⚠️ PARTIAL | Document partial compliance + remediation path |
-| ❌ FAIL | Document violation + rationale + corrective plan OR operator-accepted trade-off |
-| 🟦 N/A | One-sentence justification |
+| ✅ PASS | Rule satisfied. |
+| ⚠️ PARTIAL | Partial compliance — adjustment in the AP, or remediation tracked. |
+| ❌ FAIL | Violation. Either corrective adjustment in the AP, or operator-accepted trade-off noted in the AP. |
+| 🟦 N/A | One-sentence-justifiable absence. |
 
-FAIL does not auto-block. FAIL forces documented decision. Triangle Review may escalate FAIL to blocking.
+FAIL does not auto-block. FAIL forces a documented decision in the relevant AP. Triangle Review may escalate FAIL to blocking.
 
 ---
 

@@ -64,43 +64,22 @@ Cross-service calls (S2↔S5, UI↔S1 writes, Spark Agent↔S2 lifecycle) must t
 
 ### Philosophy
 
-The check measures what we are doing. **A FAIL does not auto-block.** Its purpose is to force a documented, explicit decision: correct the code, or accept the deviation as a deliberate trade-off. Discipline is in the discussion, not in mechanical blocking. Triangle Review may escalate a FAIL to blocking when it looks like genuine drift rather than justified trade-off.
+The check is a mental quality-optimization pass on the matured concept after Triangle Review (master.md Lifecycle Step 4b). Where the check finds gaps, the concept is adjusted — adjustments land in the relevant AP. Passing checks are not separately documented; the concept itself reflects the result. Discipline is in the thinking, not in mechanical blocking. A finding that looks like genuine drift rather than justified trade-off may be escalated to Triangle Review.
 
-### Verdicts
+### Internal verdict categories (used during the mental check, not written into the concept)
 
-| Verdict | Action |
+| Verdict | Meaning |
 |---|---|
-| ✅ PASS | None. |
-| ⚠️ PARTIAL | Document partial compliance + remediation path (open item or known-debt entry). |
-| ❌ FAIL | Document violation + rationale + either corrective plan or operator-acknowledged trade-off. |
-| 🟦 N/A | One-sentence justification. |
+| ✅ PASS | Invariant satisfied as-is. |
+| ⚠️ PARTIAL | Partial compliance — adjustment in the AP, or remediation tracked as known debt. |
+| ❌ FAIL | Violation. Either corrective adjustment in the AP, or operator-accepted trade-off noted in the AP. |
+| 🟦 N/A | Invariant doesn't apply to this concept. |
 
-### Template (copy into every concept)
-
-```markdown
-## Coding Invariants Check
-
-| # | Invariant | Verdict | Notes / Rationale |
-|---|-----------|:-------:|-------------------|
-| 1 | Interface First | ⬜ | |
-| 2 | Semantic Ownership | ⬜ | |
-| 3 | Observable Encapsulation | ⬜ | (Forward-Looking — `NEEDS-EPOPTIS-CONTRACT` ok) |
-| 4 | No Cross-Domain Shortcuts | ⬜ | |
-| 5 | Adapter at Boundaries | ⬜ | |
-| 6 | Thin Orchestration | ⬜ | |
-| 7 | Local Cohesion | ⬜ | |
-| 8 | Deterministic Contracts | ⬜ | (incl. idempotency at distributed boundaries) |
-| 9 | Replaceable Implementations | ⬜ | |
-| 10 | Architecture Before Convenience | ⬜ | |
-```
+FAIL does not auto-block. FAIL forces a documented decision in the relevant AP.
 
 ### Lifecycle hook
 
-master.md §2 inserts Step 2c between 2b (Justification Gate) and 3 (IST + Concept):
-
-| Step | Activity | Who | Output |
-|---|---|---|---|
-| 2c | Coding Invariants Check. Self-assess, discuss FAILs explicitly. | Claude drafts, Triangle reviews, Mirko accepts | Filled gate table in concept |
+master.md Lifecycle Step 4b — *after* Triangle Review. Mental check of the matured concept against the ten invariants. Output: concept adjustments (if any). No separate gate table in the concept.
 
 ---
 
