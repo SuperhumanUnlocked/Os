@@ -60,9 +60,9 @@ Plus BL-058-Inline-Param-Mapping im Router (`_READ_PARAM_TYPES` / `_WRITE_PARAM_
 
 ---
 
-## 3. Lösung — drei AP-Cluster, Reihenfolge C → A → B
+## 3. Lösung — vier AP-Cluster, Reihenfolge C0 → C → A → B
 
-AP-C ist schlankes Klassifikations-Fundament. Mit drei Feldern in ActionSpec (siehe AP-C.1) klein genug, dass es vor AP-A keine Risiko-Inflation darstellt.
+AP-C0 stellt eine im Drift verlorene Whole-File-Read-Fähigkeit wieder her (additiv, ungeguarded) und schafft die Voraussetzung, dass `read` in AP-C ein funktionales Registry-Member wird — ohne Löschung, ohne Sonderfall. AP-C ist danach schlankes Klassifikations-Fundament. Mit drei Feldern in ActionSpec (siehe AP-C.1) klein genug, dass es vor AP-A keine Risiko-Inflation darstellt.
 
 ### AP-0 — Branch
 
@@ -103,6 +103,26 @@ Primärer Diskriminator ist `outcome`. `reason` differenziert `denied`, `failure
 - **edit_invalid → 422 Unprocessable Entity**: Validierungs-Fehler darf keinen 200 OK liefern. Body-Shape unverändert.
 - **unsupported_action → 400 + defensiver 500-Default**: Der Renderer ist eine reine Funktion `Routed*Result → HTTP` und darf keinen `failure_class`-Wert ohne Mapping haben. `read_multi` wird im Aggregator-Handler (AP-A.2) abgefangen, bevor `route_read("read_multi")` je aufgerufen wird; das 400-Mapping ist defensiver Fallback, falls eine nicht-routbare Action den Renderer doch erreicht. Jede unbekannte `error`-failure_class fällt auf 500 zurück — kein "sieht das nie"-Loch.
 
+### AP-C0 — Drift-Repair: Whole-File-Read wiederherstellen (`read`)
+
+**Precondition vor AP-C. Additiv, ungeguarded** — kein Behavior-Guard, AP-C0 fügt bewusst eine Fähigkeit hinzu; der Guard greift erst ab AP-C.
+
+**IST-Befund:** `read` ist in `access_service.py` als gültige Read-Action vollständig klassifiziert (`VALID_ACTIONS` Z.98, `is_read_action` Z.1202), hat aber **keine Execution-Seite**: keine `file_ops`-Methode, kein Router-Eintrag, kein Adapter-Tool. Drift — die monolithische „lies die Datei“-Operation wurde in `read_preview`/`read_tail`/`read_range` zerlegt, die Governance-Klassifikation von `read` blieb, die Ausführung verschwand. Heute liest man eine ganze Datei nur als Workaround über `read_preview` mit großem `lines`-Wert (nutzbar nur, weil `max_lines=0=unlimited` im Seed).
+
+**Designentscheidung (kein Gate):** Das Governance-Modell ist binär — read vs. write, Read unterscheidet sich nur im Session-Workflow, unter Auto-Approve sind beide identisch. Es kennt keine Unterscheidung *innerhalb* von Read. Ein Whole-File-Read ist darum keine privilegiertere Read-Variante, sondern eine gewöhnliche Read-Action. Kein Extra-Gate; `read_file` läuft über denselben Read-Session-Workflow wie preview/tail/range.
+
+- **C0.1** `file_ops.read_file(path, limits)`: liest alle Zeilen, respektiert `max_bytes` (Truncation-Marker wie bei allen Reads), ignoriert `max_lines` (das *ist* der Sinn von „ganze Datei“; `max_lines` bleibt der Pagination-Knopf für preview, `max_bytes` der harte Sicherheits-Deckel). Spiegelt `read_preview` minus Zeilen-Slicing.
+- **C0.2** `ReadFileParams(ReadParams)` mit `path: str` in `operation_router.py`.
+- **C0.3** `operation_router`: `"read" → ReadFileParams` in `_READ_PARAM_TYPES` + Dispatch-Zweig in `_dispatch_read` (`self._file_ops.read_file(params.path, limits)`).
+- **C0.4** `mcp_adapter`: Tool `access_read(path)` + `handle_read` (ruft `route_read("read", ReadFileParams(path))`, rendert wie die anderen Read-Tools).
+- **C0.5** Tests: `file_ops.read_file`-Unit (voller Read + byte-Truncation), `route_read("read")`-Routing, MCP-`access_read`.
+
+**Kein `access_service`-Touch:** `read` ist dort bereits als Read klassifiziert — nur die Execution-Seite fehlte.
+
+**Kein HTTP-Touch hier:** der dünne HTTP-Read-Handler für `read` entsteht in AP-A zusammen mit der Umstellung aller Read-Handler auf `route_read`.
+
+**Schema-Hygiene-Notiz (`allow_full_file`):** Die Spalte `allow_full_file` (`clients`, `migrations/001_initial_schema.sql:20`, `INTEGER NOT NULL DEFAULT 0 CHECK IN (0,1)`) war offensichtlich als Gate für genau diese Whole-File-Fähigkeit gedacht, überlebte aber den Drift, während die Action verschwand. Mit der Kein-Gate-Entscheidung (Binär-Modell) gatet sie nichts und widerspricht dem read/write-Modell — bestätigte Drift-Residue. **Nicht in AP-C0 migrieren** (Schema-Migration mit CHECK-Constraint, eigener Lifecycle). Dockt als Schema-Hygiene-Kandidat in BL-062 III.
+
 ### AP-C — Action-Registry (`M2/flow/`)
 
 **Behavior-Guard:** AP-C ist reine Klassifikations-Substitution. Keine semantische Verhaltensänderung erlaubt. Wenn Tests rot werden, muss die Ursache reine Referenz-/Import-/Registry-Umstellung sein. Jede semantische Drift stoppt AP-C, bevor sie committed wird. Ziel ist Code-Konsolidierung bei identischem Verhalten.
@@ -130,6 +150,8 @@ Primärer Diskriminator ist `outcome`. `reason` differenziert `denied`, `failure
   - Write-Branch Tuple (Z. 1287) → `REGISTRY[action].category == ActionCategory.WRITE`
 
   Hardcoded Stellen + `# Keep in sync`-Kommentare fallen.
+
+  **Registry-Key-Set & Behavior-Guard (IST-verifiziert):** Das Key-Set = die routebaren Router-Actions (inkl. `read` nach AP-C0, inkl. `read_multi`). `VALID_ACTIONS = frozenset(REGISTRY.keys())` weitet die gate-akzeptierte Menge um `read_multi` — inert: `handle_read_multi` aggregiert per-Pfad über `route_read("read_preview")`, `check_access("read_multi")` wird nie aufgerufen (verifiziert), also wird `is_read_action` für `read_multi` nie ausgewertet. `read` ist nach AP-C0 ein funktionales Member. Kein observabler Verhaltens-Shift → Guard grün.
 
 - **C.3** Router-Param-Maps (`operation_router.py`): `_READ_PARAM_TYPES` und `_WRITE_PARAM_TYPES` → `REGISTRY[action].params_type`. Nur `params_type` aus der Registry; `file_ops_method` bleibt in den Dispatch-Helpern explizit. Inline-Maps fallen.
 
@@ -213,6 +235,10 @@ Primärer Diskriminator ist `outcome`. `reason` differenziert `denied`, `failure
 
 | Datei | AP | Art |
 |---|---|---|
+| `Gepetto/EC/file_service/file_ops.py` | C0.1 | NEW METHOD (`read_file` — alle Zeilen, byte-gedeckelt) |
+| `Gepetto/M2/flow/operation_router.py` | C0.2/C0.3 | EDIT (`ReadFileParams` + `"read"`-Routing/Dispatch) |
+| `Gepetto/EC/file_service/adapters/mcp_adapter.py` | C0.4 | EDIT (Tool `access_read` + `handle_read`) |
+| `Gepetto/EC/file_service`-Tests + `M2/flow/tests` | C0.5 | NEW/EDIT (read_file unit, route_read("read"), MCP access_read) |
 | `Gepetto/M2/flow/action_registry.py` | C.1 | NEW (ActionSpec + Registry, 3 Felder) |
 | `Gepetto/EC/file_service/access_service.py` | C.2 | EDIT (3 Stellen → Registry-Lookup) |
 | `Gepetto/M2/flow/operation_router.py` | C.3 | EDIT (Param-Maps → Registry; file_ops_method-Mapping bleibt in Dispatch) |
