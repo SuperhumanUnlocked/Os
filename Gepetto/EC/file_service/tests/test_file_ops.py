@@ -273,6 +273,34 @@ class TestFileOperations:
         assert len(result.content.encode('utf-8')) <= 20
         assert result.truncated is True
     
+    def test_read_file_no_limit(self):
+        """read_file returns the whole file without limits"""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        result = self.file_ops.read_file("test.txt", limits=limits)
+
+        assert result.lines_returned == 5
+        assert result.total_lines == 5
+        assert result.truncated is False
+        assert "Line 1" in result.content
+        assert "Line 5" in result.content
+
+    def test_read_file_ignores_max_lines(self):
+        """read_file returns all lines even when max_lines is set"""
+        limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
+        result = self.file_ops.read_file("test.txt", limits=limits)
+
+        assert result.lines_returned == 5
+        assert result.truncated is False
+        assert "Line 5" in result.content
+
+    def test_read_file_with_byte_limit(self):
+        """read_file enforces max_bytes as the hard cap"""
+        limits = ClientLimits(max_lines=0, max_bytes=20, allow_full_file=False)
+        result = self.file_ops.read_file("test.txt", limits=limits)
+
+        assert len(result.content.encode('utf-8')) <= 20
+        assert result.truncated is True
+
     def test_read_tail_no_limit(self):
         """Read tail without limits"""
         limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)

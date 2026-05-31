@@ -35,6 +35,16 @@ class TestMCPReads:
         assert 'files' in result
         assert 'directories' in result
 
+    def test_handle_read_with_session(self, mcp_adapter):
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_read("test.txt")
+
+        assert result['status'] == 'success'
+        assert 'content' in result
+        assert 'Line 1' in result['content']
+        assert 'Line 3' in result['content']
+
     def test_handle_read_preview_with_session(self, mcp_adapter):
         create_session(mcp_adapter)
 

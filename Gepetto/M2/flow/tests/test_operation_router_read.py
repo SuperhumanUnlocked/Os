@@ -94,7 +94,7 @@ def _make_router(
 
     # Configure all file_ops read methods uniformly.
     read_methods = (
-        "list_directory", "read_preview", "read_tail", "read_range",
+        "list_directory", "read_file", "read_preview", "read_tail", "read_range",
         "search_content", "directory_tree",
     )
     for method_name in read_methods:
@@ -114,9 +114,10 @@ def _make_router(
     return router, access_service, file_ops
 
 
-# Test fixtures for the 6 productive read actions: (action, params, file_ops method name).
+# Test fixtures for the 7 productive read actions: (action, params, file_ops method name).
 PRODUCTIVE_READ_ACTIONS = [
     ("list", opr.ListParams(path="/x"), "list_directory"),
+    ("read", opr.ReadFileParams(path="/x"), "read_file"),
     ("read_preview", opr.ReadPreviewParams(path="/x", lines=10), "read_preview"),
     ("read_tail", opr.ReadTailParams(path="/x", lines=10), "read_tail"),
     ("read_range", opr.ReadRangeParams(path="/x", start=1, end=5), "read_range"),

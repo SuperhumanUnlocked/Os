@@ -73,6 +73,7 @@ from Gepetto.M2.flow.operation_router import (
     EditParams,
     ListParams,
     OperationRouter,
+    ReadFileParams,
     ReadParams,
     ReadPreviewParams,
     ReadRangeParams,
@@ -683,6 +684,13 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "list", params)
         return self._routed_read_to_mcp_response(routed, "list", params)
 
+    def handle_read(self, path: str) -> dict:
+        """Handle access_read tool call."""
+        self._ensure_config_freshness()
+        params = ReadFileParams(path=path)
+        routed = self.router.route_read(self.client_id, "read", params)
+        return self._routed_read_to_mcp_response(routed, "read", params)
+
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_preview tool call."""
         self._ensure_config_freshness()
@@ -906,6 +914,11 @@ def main():
     def access_list(path: str) -> dict:
         """List directory contents for a relative workspace path."""
         return adapter.handle_list(path)
+    
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    def access_read(path: str) -> dict:
+        """Read the complete contents of a file. Path is relative."""
+        return adapter.handle_read(path)
     
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def access_read_preview(path: str, lines: int = 80) -> dict:

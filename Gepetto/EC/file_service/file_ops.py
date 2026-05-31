@@ -263,6 +263,66 @@ class FileOperations:
             "total_items": len(files) + len(directories)
         }
     
+    def read_file(
+        self,
+        path: str,
+        limits: ClientLimits
+    ) -> FileOpResult:
+        """
+        Read the complete file (all lines) with byte-limit enforcement.
+
+        Whole-file read: ignores max_lines (reading the entire file is the
+        point); max_bytes still applies as the hard safety cap. Mirrors
+        read_preview without the line slicing.
+
+        Args:
+            path: Relative path to file
+            limits: Client limits
+
+        Returns:
+            FileOpResult with content and metadata
+
+        Raises:
+            PathValidationError: Path escapes workspace
+            FileNotFoundError: File doesn't exist
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+
+        if not abs_path.exists():
+            raise FileNotFoundError(f"File not found: {rel_path}")
+
+        if not abs_path.is_file():
+            raise ValueError(f"Not a file: {rel_path}")
+
+        # Read entire file
+        with open(abs_path, 'r', encoding='utf-8') as f:
+            all_lines = f.readlines()
+
+        total_lines = len(all_lines)
+        content = ''.join(all_lines)
+
+        # Apply byte limit (the only governance cap for whole-file reads;
+        # max_lines is intentionally ignored).
+        truncated_by_bytes = False
+        if limits.max_bytes > 0 and len(content.encode('utf-8')) > limits.max_bytes:
+            content, truncated_by_bytes = truncate_to_bytes_safe(
+                content, limits.max_bytes
+            )
+
+        truncation_marker = None
+        if truncated_by_bytes:
+            truncation_marker = "[... truncated to byte limit]"
+
+        return FileOpResult(
+            content=content,
+            lines_returned=total_lines,
+            total_lines=total_lines,
+            truncated=truncated_by_bytes,
+            truncation_marker=truncation_marker
+        )
+
     def read_preview(
         self, 
         path: str, 

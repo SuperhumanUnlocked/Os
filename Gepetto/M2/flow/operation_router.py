@@ -143,6 +143,12 @@ class ListParams(ReadParams):
 
 
 @dataclass(frozen=True, slots=True)
+class ReadFileParams(ReadParams):
+    """Whole-file read: all lines, byte-capped. No max_lines slicing."""
+    path: str
+
+
+@dataclass(frozen=True, slots=True)
 class ReadPreviewParams(ReadParams):
     path: str
     lines: int = 80
@@ -362,6 +368,7 @@ class RoutedPollResult:
 # read_multi is intentionally listed (known to router) but caught as
 # deferred in route_read step 2.
 _READ_PARAM_TYPES: dict[str, type[ReadParams]] = {
+    "read": ReadFileParams,
     "list": ListParams,
     "read_preview": ReadPreviewParams,
     "read_tail": ReadTailParams,
@@ -614,6 +621,8 @@ class OperationRouter:
         """
         if action == "list":
             return self._file_ops.list_directory(params.path, limits)  # type: ignore[attr-defined]
+        if action == "read":
+            return self._file_ops.read_file(params.path, limits)  # type: ignore[attr-defined]
         if action == "read_preview":
             return self._file_ops.read_preview(
                 params.path, params.lines, limits  # type: ignore[attr-defined]
