@@ -77,24 +77,31 @@ Kein neuer Branch. `feature/bl-05y` (Sammel-Container). BL-070 ist der letzte BL
 2. Verifiziere durch Code-Suche, an welchen Stellen jede Kombination konstruiert wird.
 3. Finalisiere die Renderer-Tabelle unten gegen das Aggregat. TBDs auflösen.
 
-**Vorläufige Mapping-Tabelle:**
+**Finalisierte Mapping-Tabelle (AP-A-0 — gegen `operation_router.py` + `access_service.py` verifiziert):**
 
-| `RoutedResult.outcome` / `failure_class` | HTTP Status | Body-Shape |
-|---|---|---|
-| `outcome=success` (read/write/edit) | 200 OK | `{status:"success", data:...}` |
-| `outcome=pending_confirmation` (write) | **202 Accepted** | `{status:"pending", request_id:...}` |
-| `outcome=denied`, `failure_class=session_required` | TBD aus AP-A-0 (403 oder 409) | `{status:"denied", reason:"session_required"}` |
-| `outcome=denied`, `failure_class=boundary` (path/limit) | 403 Forbidden | `{status:"denied", reason:...}` |
-| `outcome=denied`, `failure_class=recent_denial` | 403 Forbidden | `{status:"denied", reason:"recent_denial"}` |
-| `outcome=error`, `failure_class=not_found` | TBD aus AP-A-0 (404 oder als denied 403) | `{status:"error" \| "denied", reason:"file_not_found"}` |
-| `outcome=error`, `failure_class=edit_invalid` (dry_run validation) | **422 Unprocessable Entity** | `{status:"error", edit_details:[...]}` |
-| `outcome=error`, `failure_class=s1_unavailable` | 503 Service Unavailable | `{status:"error", reason:"s1_unavailable"}` |
-| `outcome=error`, `failure_class=operation_failed` | 500 Internal Server Error | `{status:"error", reason:...}` |
-| `outcome=error`, `failure_class=unsupported_action` (read_multi) | nicht relevant — HTTP-Aggregator-Handler sieht das nicht | — |
+Primärer Diskriminator ist `outcome`. `reason` differenziert `denied`, `failure_class` differenziert `error`. (`outcome`, `failure_class` und `reason` sind im Router orthogonale Felder: `failure_class` erscheint ausschließlich auf `outcome=error`, `denied` trägt nie `failure_class` sondern `reason`.)
+
+| `outcome` | Diskriminator | HTTP Status | Body-Shape |
+|---|---|---|---|
+| `success` | — | 200 OK | `{status:"success", data:...}` |
+| `pending_confirmation` (write) | — | **202 Accepted** | `{status:"pending", request_id:...}` |
+| `session_required` (read) | `reason=no_active_session_pending_approval` | **202 Accepted** | `{status:"session_required", meta:{request_created, requested_at, poll...}}` |
+| `denied` | `reason=session_request_recently_denied` | 403 Forbidden | `{status:"denied", reason, meta:{retry_after_seconds}}` |
+| `denied` | `reason=workspace_boundary_violation` / `no_workspace_assigned` | 403 Forbidden | `{status:"denied", reason}` |
+| `denied` | `reason=file_not_found` / `path_not_found` / `not_a_file` / `not_a_directory` / `is_directory` | 403 Forbidden | `{status:"denied", reason}` |
+| `denied` | `reason=unknown_client` / `unoccupied_slot` / `unknown_action` | 403 Forbidden | `{status:"denied", reason}` |
+| `error` | `failure_class=edit_invalid` / `edit_validation_failed` | **422 Unprocessable Entity** | `{status:"error", edit_details:[...]}` |
+| `error` | `failure_class=s1_unavailable` / `limits_unavailable` / `hub_unavailable` / `hash_unavailable` | 503 Service Unavailable | `{status:"error", reason}` |
+| `error` | `failure_class=unsupported_action` | 400 Bad Request | `{status:"error", reason}` |
+| `error` | `failure_class=operation_failed` / `access_decision_error` / `action_param_mismatch` / `unexpected_pending_on_read` / `unexpected_session_required_on_write` | 500 Internal Server Error | `{status:"error", reason}` |
+| `error` | unmapped `failure_class` (defensiver Default) | 500 Internal Server Error | `{status:"error", reason}` |
 
 **Status-Code-Begründungen:**
 - **Pending → 202 Accepted**: HTTP-Semantik präzise ("Anfrage akzeptiert, noch nicht abgeschlossen"). Body-Shape (`{status:"pending"}`) bleibt — Adapter-Symmetrie meint Body, nicht Status-Code. Client-Kompat (heutige Clients prüfen 2xx generisch, nicht hartcodiert `==200`) wird in AP-Z Smoke verifiziert.
+- **session_required → 202 Accepted**: Bewusste Symmetrieentscheidung. `session_required` (read) ist der funktionale Spiegel von `pending_confirmation` (write): die Anfrage ist nicht abgelehnt, sondern ein asynchroner Session-Workflow wurde initiiert (`request_created=True`), der Client pollt bis zur Operator-Entscheidung. 403 wäre eine Falschaussage (keine Ablehnung), 409 unnötig schief. Abgegrenzt von `session_request_recently_denied` (echtes `denied` mit `retry_after_seconds` → 403).
+- **not_found-Familie → 403 Forbidden (nicht 404)**: Bewusste Abweichung von REST-Purismus. Der Router klassifiziert `file_not_found`/`path_not_found`/`not_a_file`/`not_a_directory`/`is_directory` als `outcome=denied` mit `reason`, nicht als `error`. Der HTTP-Renderer deutet die Router-Semantik nicht um (denied → 403, einheitlich). Zusätzlich Anti-Enumeration: einheitliches 403 verhindert Filesystem-Enumeration über Status-Code-Differenzen. Der exakte Grund (`file_not_found` etc.) bleibt im JSON-Payload erhalten — semantische Klarheit ohne Status-Code-Leak.
 - **edit_invalid → 422 Unprocessable Entity**: Validierungs-Fehler darf keinen 200 OK liefern. Body-Shape unverändert.
+- **unsupported_action → 400 + defensiver 500-Default**: Der Renderer ist eine reine Funktion `Routed*Result → HTTP` und darf keinen `failure_class`-Wert ohne Mapping haben. `read_multi` wird im Aggregator-Handler (AP-A.2) abgefangen, bevor `route_read("read_multi")` je aufgerufen wird; das 400-Mapping ist defensiver Fallback, falls eine nicht-routbare Action den Renderer doch erreicht. Jede unbekannte `error`-failure_class fällt auf 500 zurück — kein "sieht das nie"-Loch.
 
 ### AP-C — Action-Registry (`M2/flow/`)
 
