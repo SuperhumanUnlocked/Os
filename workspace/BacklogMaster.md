@@ -161,6 +161,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-070 | HTTP-Adapter Routing-Konsolidierung in M² Hub (sync on BL-058, incl. Worker-Authz-Endpoint + Action-Registry) | EC + M2 | S1+M2 | ARCH | CROSS | L | IDEA | 2026-05-25 |
 | BL-071 | OperationRouter Execution-Pfad-Unifizierung (auto-approve + pending durch einen WriteExecutor-Pfad) | M2 | M2 | REF | LOCAL | M | IDEA | 2026-05-28 |
+| BL-072 | Post-BL-070 Architecture Consolidation (Router-Split + Approval-Workflow Unification) | M2 + EC | M2 | ARCH | CROSS | L | IDEA | 2026-05-28 |
 
 ---
 
@@ -905,3 +906,48 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Worker-Authz (→ BL-070)
 
 - **Why IDEA:** Concept-Phase steht aus, BL-070 muss erst durch.
+
+
+---
+
+### BL-072 — Post-BL-070 Architecture Consolidation
+
+**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-28 (ausgegliedert aus BL-070 Concept-Phase + OQ-4 + Workflow-Asymmetrie-Befund)
+
+- **Trigger:** Zwei zusammenhängende M²-Konsolidierungs-Themen, die in der BL-070-Concept-Phase identifiziert wurden, aber bewusst NICHT in BL-070 reingezogen werden (würden BL-070 HTTP-Thinness-Fokus verwässern, gegen Triangle-Empfehlung). Beide leben im M²-Subsystem, berühren `operation_router.py`, sind voneinander unabhängig realisierbar.
+
+- **Sub-Goal I — OperationRouter internal structure (>1000 LOC):** BL-058 hat `OperationRouter` als M²-Routing-Knoten etabliert; die Datei hat 1279 Zeilen, über master.md §2 Refactor-Schwelle (~1000 LOC). Param-Typen-Maps, Read-Routing, Write-Routing (auto + pending), Poll-Routing, Dispatch-Helper leben alle in einer Datei. Ziel: interne Struktur in mehrere Sub-Module aufteilen (params/results, read-routing, write-routing, poll-routing, registry-integration), öffentliche `route_*`-API stabil. Reine Code-Organisation, kein Verhaltens-Change.
+
+- **Sub-Goal II — Approval-Workflow Unification (Session ∪ Pending):** BL-070 IST 2026-05-28 hat verifiziert (`access_service.py:1207ff` vs `:1287ff`): Read- und Write-Workflows haben unterschiedliche Approval-Mechanismen — Read nutzt `session_store` (stateful "Lese-Session", batch-Approval, 4 Outcomes: auto / session-allow / session-required / denied), Write nutzt `confirmation_hub` (per-request Pending-Confirmation, 2 Outcomes: auto / pending). Zwei separat gewachsene Subsysteme für denselben konzeptionellen Schritt "Operator approved Action". Concept-Frage: lassen sich beide hinter eine gemeinsame Approval-Layer-Abstraktion bringen, oder ist die Risk-Asymmetrie (low-risk Reads → batch-Session, high-risk Writes → per-request) bewusst und soll erhalten bleiben (dann: Asymmetrie in `master.md` formalisieren statt verändern)? Concept-Phase entscheidet, Triangle-Review obligatorisch.
+
+- **Abgrenzung zu BL-071:** BL-071 unifiziert die Execution-Pfade *unter* `route_write` (auto via `file_ops` direkt vs pending via Hub → `WriteExecutor`). BL-072 Sub-Goal II unifiziert die *Approval*-Pfade auf höherer Ebene (Session vs Pending als Approval-Mechanismus). Verwandte Achsen, aber verschiedene Schichten.
+
+- **Sequence position:** **NACH BL-070 (zwingend) und idealerweise NACH BL-071.** BL-070 konsumiert die Router-API — soll während BL-072 nicht in Bewegung sein. BL-071 sollte vor Sub-Goal II durch sein, weil Execution-Pfad-Klarheit den Approval-Workflow-Umbau vereinfacht.
+
+- **Reihenfolge der Sub-Goals:** erst I (mechanisch, klein, M-Effort), dann II (konzeptionell, groß, L-Effort). Wenn Concept-Phase nahelegt, dass die zwei Sub-Goals unabhängig genug sind, können sie in zwei separate BLs gesplittet werden (BL-072a, BL-072b).
+
+- **Goal:** Konsolidierte M²-Architektur post-BL-070:
+  - **I.** `operation_router.py` < 1000 LOC, klare Sub-Modul-Grenzen, `route_*`-API stabil.
+  - **II.** Ein einheitlicher Approval-Layer **oder** dokumentierte bewusste Asymmetrie zwischen Read-Session und Write-Pending (mit klarer Architektur-Begründung in `master.md` / Target_Architecture).
+
+- **Triangle-Pflicht:** JA — Sub-Goal II berührt fundamentale Workflow-Architektur (Approval-Mechanismus über Subsysteme hinweg). Sub-Goal I könnte ohne Triangle gemacht werden (reiner mechanischer Refactor), wird aber im BL-072-Concept mitgeführt wegen Nähe zu Sub-Goal II.
+
+- **Affected Components (preliminary):**
+  - EDIT: `Gepetto/M2/flow/operation_router.py` (beide Sub-Goals)
+  - NEW: weitere `Gepetto/M2/flow/`-Module für Sub-Goal I (params/results, read-routing, write-routing, poll-routing)
+  - EDIT: `Gepetto/M2/flow/session_store.py` und `Gepetto/EC/file_service/confirmation_hub.py` (Sub-Goal II)
+  - EDIT: `Gepetto/EC/file_service/access_service.py` (Routing-Logik zwischen Session und Pending, Sub-Goal II)
+
+- **Estimated Aufwand:** L (Sub-Goal II dominiert). Sub-Goal I alleine wäre M.
+
+- **Dependencies:**
+  - **BL-070 closed** (Router-API stabil für Adapter-Konsumenten).
+  - **BL-071 closed** idealerweise (Execution-Pfad-Sauberkeit vor Approval-Workflow-Umbau).
+
+- **Not in scope:**
+  - HTTP-Adapter-Konsolidierung (→ BL-070)
+  - Action-Registry (→ BL-070)
+  - Worker-Authz (→ BL-070)
+  - Execution-Pfad-Unifizierung unter `route_write` (→ BL-071)
+
+- **Why IDEA:** Concept-Phase steht aus, BL-070 (+ BL-071) müssen erst durch.
