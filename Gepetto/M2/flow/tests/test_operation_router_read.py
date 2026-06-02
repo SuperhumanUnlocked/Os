@@ -34,7 +34,10 @@ import pytest
 
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.file_ops import FileOperations, PathValidationError
-from Gepetto.M2.flow import operation_router as opr
+# `opr` below is operation_params (param dataclasses; canonical home,
+# BL-070 AP-C). OperationRouter comes from operation_router via op_router.
+from Gepetto.M2.flow import operation_params as opr
+from Gepetto.M2.flow import operation_router as op_router
 
 
 def _make_decision(status: str, **overrides: Any) -> AccessDecision:
@@ -66,7 +69,7 @@ def _make_router(
     limits_raises: Exception | None = None,
     file_ops_return: Any = None,
     file_ops_raises: Exception | None = None,
-) -> tuple[opr.OperationRouter, MagicMock, MagicMock]:
+) -> tuple[op_router.OperationRouter, MagicMock, MagicMock]:
     """Build a router with mocked access_service + file_ops.
 
     Returns (router, access_service_mock, file_ops_mock) so tests can
@@ -106,7 +109,7 @@ def _make_router(
                 file_ops_return if file_ops_return is not None else {"ok": True}
             )
 
-    router = opr.OperationRouter(
+    router = op_router.OperationRouter(
         access_service=access_service,
         file_ops=file_ops,
         confirmation_hub=Mock(),

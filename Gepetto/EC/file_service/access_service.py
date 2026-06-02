@@ -67,6 +67,7 @@ from Gepetto.M2.identity.session_manager import SessionManager
 from Gepetto.M2.identity.stores.sqlite_session_store import SQLiteSessionStore
 from Gepetto.M2.identity.stores.sqlite_session_request_store import SQLiteSessionRequestStore
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
+from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
 
 # Cross-domain imports: MK governance (read-only)
 from Gepetto.MK.governance.store import MKStore
@@ -93,22 +94,8 @@ SESSION_REQUEST_DENY_GRACE_SECONDS = 60
 
 # Whitelist of action verbs accepted by check_access. Defense-in-depth
 # fence: unknown actions return denied with reason 'unknown_action'.
-# Keep in sync with the action branches below (read family,
-# list/tree/search_content, write/append/edit/delete).
-VALID_ACTIONS = frozenset({
-    "read",
-    "read_preview",
-    "read_tail",
-    "read_range",
-    "list",
-    "tree",
-    "search_content",
-    "write",
-    "append",
-    "edit",
-    "edit_dry_run",
-    "delete",
-})
+# SSOT: the routable action set is ActionRegistry.REGISTRY (BL-070 AP-C).
+VALID_ACTIONS = frozenset(REGISTRY.keys())
 
 
 # ============================================================================
@@ -1199,11 +1186,7 @@ class AccessService:
         # via an active session, or via a non-read action. For non-read
         # actions control would not reach here — writes return earlier.
         read_path_taken: Optional[str] = None
-        is_read_action = action in (
-            "read_preview", "read_tail", "read_range",
-            "list", "tree", "search_content", "read",
-            "edit_dry_run",
-        )
+        is_read_action = REGISTRY[action].category is ActionCategory.READ
         if is_read_action and client.read_auto_approve:
             read_path_taken = "auto"
 
@@ -1284,7 +1267,7 @@ class AccessService:
         #    flags below replace the zone-based deny path.
         
         # 4) Write/Append/Edit/Delete → auto-approve or pending_confirmation
-        if action in ("write", "append", "edit", "delete"):
+        if REGISTRY[action].category is ActionCategory.WRITE:
             if client.write_auto_approve:
                 return AccessDecision(
                     status="allow",

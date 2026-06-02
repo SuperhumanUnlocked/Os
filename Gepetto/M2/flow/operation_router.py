@@ -47,12 +47,17 @@ from typing import Any, Literal, Optional
 
 from Gepetto.EC.file_service.access_service import AccessDecision, AccessService
 from Gepetto.EC.file_service.file_ops import (
-    EditOperation,
     EditValidationError,
     FileOperations,
     PathValidationError,
 )
+from Gepetto.M2.flow.action_registry import ActionCategory, REGISTRY
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
+from Gepetto.M2.flow.operation_params import (
+    EditParams,
+    ReadParams,
+    WriteParams,
+)
 
 
 # Outcome literals (router-public; provisional, may converge in BL-05Z).
@@ -118,108 +123,8 @@ _R_NOT_A_DIRECTORY = "not_a_directory"
 _R_IS_DIRECTORY = "is_directory"
 
 
-# Param hierarchy (discriminated union).
-# All params are frozen+slots; collection defaults use tuple, not list.
-
-
-@dataclass(frozen=True, slots=True)
-class OperationParams:
-    """Discriminated-union base marker."""
-
-
-@dataclass(frozen=True, slots=True)
-class ReadParams(OperationParams):
-    """Read-side marker."""
-
-
-@dataclass(frozen=True, slots=True)
-class WriteParams(OperationParams):
-    """Write-side marker."""
-
-
-@dataclass(frozen=True, slots=True)
-class ListParams(ReadParams):
-    path: str
-
-
-@dataclass(frozen=True, slots=True)
-class ReadFileParams(ReadParams):
-    """Whole-file read: all lines, byte-capped. No max_lines slicing."""
-    path: str
-
-
-@dataclass(frozen=True, slots=True)
-class ReadPreviewParams(ReadParams):
-    path: str
-    lines: int = 80
-
-
-@dataclass(frozen=True, slots=True)
-class ReadTailParams(ReadParams):
-    path: str
-    lines: int = 80
-
-
-@dataclass(frozen=True, slots=True)
-class ReadRangeParams(ReadParams):
-    path: str
-    start: int
-    end: int
-
-
-@dataclass(frozen=True, slots=True)
-class SearchContentParams(ReadParams):
-    path: str
-    query: str
-    file_pattern: str = "*"
-    max_results: int = 20
-    context_lines: int = 2
-
-
-@dataclass(frozen=True, slots=True)
-class ReadMultiParams(ReadParams):
-    paths: tuple[str, ...]
-    lines: int = 80
-
-
-@dataclass(frozen=True, slots=True)
-class TreeParams(ReadParams):
-    path: str
-    max_depth: int = 5
-    # None => use file_ops default exclude list (__pycache__, .git, ...).
-    # Empty tuple => explicit "no excludes". Distinct semantics; the
-    # adapter is responsible for choosing between them based on whether
-    # the caller passed exclude_patterns.
-    exclude_patterns: Optional[tuple[str, ...]] = None
-
-
-@dataclass(frozen=True, slots=True)
-class WriteContentParams(WriteParams):
-    """Params for `write` and `append`. Action string carries the mode."""
-    path: str
-    content: str
-
-
-@dataclass(frozen=True, slots=True)
-class EditDryRunParams(ReadParams):
-    """Edit dry-run: computes content_after + diff without disk write.
-
-    Routed via route_read because the operation is state-less from the
-    target file's perspective (in-memory replace, no disk mutation).
-    """
-    path: str
-    edits: tuple[EditOperation, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class EditParams(WriteParams):
-    path: str
-    edits: tuple[EditOperation, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class DeleteParams(WriteParams):
-    path: str
+# Param hierarchy lives in operation_params (BL-070 AP-C leaf extraction);
+# imported above for the route_* signatures.
 
 
 # Result classes (transport-neutral).
@@ -360,38 +265,11 @@ class RoutedPollResult:
         return out
 
 
-# Read-action -> expected ReadParams subclass.
-# Doubles as router-known-action whitelist: actions not in this dict
-# return RoutedReadResult(outcome="denied", reason="unknown_action")
-# without consulting check_access (clean separation: router validates
-# structurally, check_access validates policy).
-# read_multi is intentionally listed (known to router) but caught as
-# deferred in route_read step 2.
-_READ_PARAM_TYPES: dict[str, type[ReadParams]] = {
-    "read": ReadFileParams,
-    "list": ListParams,
-    "read_preview": ReadPreviewParams,
-    "read_tail": ReadTailParams,
-    "read_range": ReadRangeParams,
-    "search_content": SearchContentParams,
-    "read_multi": ReadMultiParams,
-    "tree": TreeParams,
-    "edit_dry_run": EditDryRunParams,
-}
-
-
-# Write-action -> expected WriteParams subclass.
-# Doubles as router-known-action whitelist: actions not in this dict
-# return RoutedWriteResult(outcome="denied", reason="unknown_action")
-# without consulting check_access (symmetric with _READ_PARAM_TYPES).
-# `write` and `append` share WriteContentParams; the action string
-# dispatches to the matching file_ops method.
-_WRITE_PARAM_TYPES: dict[str, type[WriteParams]] = {
-    "write": WriteContentParams,
-    "append": WriteContentParams,
-    "edit": EditParams,
-    "delete": DeleteParams,
-}
+# Router-known-action whitelist + param-type validation now come from
+# REGISTRY (BL-070 AP-C): actions absent from REGISTRY (or in the wrong
+# category for the route) return outcome="denied", reason="unknown_action"
+# without consulting check_access (router validates structurally,
+# check_access validates policy).
 
 
 def _diagnostics_from_decision(decision: AccessDecision) -> dict[str, Any]:
@@ -465,7 +343,12 @@ class OperationRouter:
         params: ReadParams,
     ) -> RoutedReadResult:
         # Step 1: validate action + params type (router-side structural check).
-        expected_type = _READ_PARAM_TYPES.get(action)
+        spec = REGISTRY.get(action)
+        expected_type = (
+            spec.params_type
+            if spec is not None and spec.category is ActionCategory.READ
+            else None
+        )
         if expected_type is None:
             return RoutedReadResult(
                 outcome="denied",
@@ -683,7 +566,12 @@ class OperationRouter:
         params: WriteParams,
     ) -> RoutedWriteResult:
         # Step 1: validate action + params type (router-side structural check).
-        expected_type = _WRITE_PARAM_TYPES.get(action)
+        spec = REGISTRY.get(action)
+        expected_type = (
+            spec.params_type
+            if spec is not None and spec.category is ActionCategory.WRITE
+            else None
+        )
         if expected_type is None:
             return RoutedWriteResult(
                 outcome="denied",

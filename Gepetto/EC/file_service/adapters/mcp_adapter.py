@@ -67,23 +67,59 @@ from ..access_service import AccessService
 from ..file_ops import EditOperation
 
 # Cross-domain imports: M2 components
-from Gepetto.M2.flow.operation_router import (
+from Gepetto.M2.flow.operation_params import (
     DeleteParams,
     EditDryRunParams,
     EditParams,
     ListParams,
-    OperationRouter,
     ReadFileParams,
     ReadParams,
     ReadPreviewParams,
     ReadRangeParams,
     ReadTailParams,
-    RoutedPollResult,
-    RoutedReadResult,
     SearchContentParams,
     TreeParams,
     WriteContentParams,
 )
+from Gepetto.M2.flow.operation_router import (
+    OperationRouter,
+    RoutedPollResult,
+    RoutedReadResult,
+)
+
+
+# Per-action MCP tool annotations (BL-070 AP-C). The 8 read tools share
+# one read-only instance; writes differ only in destructiveHint (append
+# is non-destructive). access_poll is not a file action and keeps its
+# inline annotation. edit_dry_run is the dry_run flag on access_edit,
+# not a tool -> registry-only, no entry here.
+_READ_ONLY_ANNOTATION = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+_MCP_ANNOTATIONS: dict[str, ToolAnnotations] = {
+    "read": _READ_ONLY_ANNOTATION,
+    "list": _READ_ONLY_ANNOTATION,
+    "read_preview": _READ_ONLY_ANNOTATION,
+    "read_tail": _READ_ONLY_ANNOTATION,
+    "read_range": _READ_ONLY_ANNOTATION,
+    "search_content": _READ_ONLY_ANNOTATION,
+    "read_multi": _READ_ONLY_ANNOTATION,
+    "tree": _READ_ONLY_ANNOTATION,
+    "write": ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True,
+        idempotentHint=False, openWorldHint=False,
+    ),
+    "append": ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False,
+        idempotentHint=False, openWorldHint=False,
+    ),
+    "edit": ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True,
+        idempotentHint=False, openWorldHint=False,
+    ),
+    "delete": ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True,
+        idempotentHint=False, openWorldHint=False,
+    ),
+}
 
 
 class MCPAdapter:
@@ -910,32 +946,32 @@ def main():
     # Read Tools
     # ============================================================================
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["list"])
     def access_list(path: str) -> dict:
         """List directory contents for a relative workspace path."""
         return adapter.handle_list(path)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["read"])
     def access_read(path: str) -> dict:
         """Read the complete contents of a file. Path is relative."""
         return adapter.handle_read(path)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_preview"])
     def access_read_preview(path: str, lines: int = 80) -> dict:
         """Read the first N lines of a file for a quick preview. Path is relative."""
         return adapter.handle_read_preview(path, lines)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_tail"])
     def access_read_tail(path: str, lines: int = 80) -> dict:
         """Read the last N lines of a file. Useful for logs and recent entries."""
         return adapter.handle_read_tail(path, lines)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_range"])
     def access_read_range(path: str, start: int, end: int) -> dict:
         """Read a line range from a file. Lines are 1-based and inclusive."""
         return adapter.handle_read_range(path, start, end)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["search_content"])
     def access_search_content(
         query: str,
         path: str = ".",
@@ -948,7 +984,7 @@ def main():
             query, path, file_pattern, max_results, context_lines
         )
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_multi"])
     def access_read_multi(
         paths: list[str],
         lines: int = 80,
@@ -956,7 +992,7 @@ def main():
         """Read first N lines of multiple files. Returns partial results on per-file errors."""
         return adapter.handle_read_multi(paths, lines)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["tree"])
     def access_tree(
         path: str = ".",
         max_depth: int = 3,
@@ -969,17 +1005,17 @@ def main():
     # Write Tools
     # ============================================================================
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["write"])
     def access_write(path: str, content: str) -> dict:
         """Overwrite a file completely. Requires human approval before execution."""
         return adapter.handle_write(path, content)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["append"])
     def access_append(path: str, content: str) -> dict:
         """Append content to an existing file. Requires human approval before execution."""
         return adapter.handle_append(path, content)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["edit"])
     def access_edit(
         path: str,
         edits: list[dict],
@@ -988,7 +1024,7 @@ def main():
         """Apply search-and-replace edits. Set dry_run=True to preview changes without writing."""
         return adapter.handle_edit(path, edits, dry_run)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["delete"])
     def access_delete(path: str) -> dict:
         """Delete a file. Requires human approval. Directories not supported."""
         return adapter.handle_delete(path)

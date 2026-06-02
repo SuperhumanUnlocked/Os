@@ -13,11 +13,14 @@
 # Status: "Active"
 # Summary: >
 #   Structural skeleton tests for operation_router (BL-058 AP-1).
-#   No behavioral coverage -- begins in AP-2.
+#   No behavioral coverage -- begins in AP-2. BL-070 AP-C: the param
+#   dataclasses moved to operation_params (canonical home); the public-
+#   symbol guard is split to assert each symbol against its real module.
 # DocID: "bl058-op-router-tests-001"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.M2.Flow.OperationRouter"
+#   - "Gepetto.M2.Flow.OperationParams"
 # DependsOn:
 #   - "pip:pytest"
 # ---
@@ -30,16 +33,24 @@ from unittest.mock import Mock
 
 import pytest
 
+from Gepetto.M2.flow import operation_params as op
 from Gepetto.M2.flow import operation_router as opr
 
 
-PUBLIC_SYMBOLS = [
+# BL-070 AP-C: param dataclasses are owned by operation_params; router
+# types (OperationRouter + the Routed* results) by operation_router.
+# The guard asserts each symbol against its canonical module.
+PARAM_SYMBOLS = [
     "OperationParams", "ReadParams", "WriteParams",
-    "ListParams", "ReadPreviewParams", "ReadTailParams", "ReadRangeParams",
-    "SearchContentParams", "ReadMultiParams", "TreeParams",
+    "ListParams", "ReadFileParams", "ReadPreviewParams", "ReadTailParams",
+    "ReadRangeParams", "SearchContentParams", "ReadMultiParams", "TreeParams",
     "EditDryRunParams",
     "WriteContentParams", "EditParams", "DeleteParams",
+]
+
+ROUTER_SYMBOLS = [
     "OperationRouter",
+    "RoutedReadResult", "RoutedWriteResult", "RoutedPollResult",
 ]
 
 READ_PARAM_CLASSES = [
@@ -64,28 +75,34 @@ TRANSPORT_BLACKLIST = {
 }
 
 
-@pytest.mark.parametrize("symbol", PUBLIC_SYMBOLS)
-def test_module_imports(symbol: str) -> None:
-    """Public symbol importable."""
-    assert hasattr(opr, symbol), f"missing public symbol: {symbol}"
+@pytest.mark.parametrize("symbol", PARAM_SYMBOLS)
+def test_param_symbols_in_operation_params(symbol: str) -> None:
+    """Param dataclass exported from its canonical home (operation_params)."""
+    assert hasattr(op, symbol), f"missing param symbol: {symbol}"
+
+
+@pytest.mark.parametrize("symbol", ROUTER_SYMBOLS)
+def test_router_symbols_in_operation_router(symbol: str) -> None:
+    """Router type exported from operation_router."""
+    assert hasattr(opr, symbol), f"missing router symbol: {symbol}"
 
 
 @pytest.mark.parametrize("cls_name", READ_PARAM_CLASSES)
 def test_read_param_hierarchy(cls_name: str) -> None:
     """Read subclass -> ReadParams -> OperationParams; not WriteParams."""
-    cls = getattr(opr, cls_name)
-    assert issubclass(cls, opr.ReadParams)
-    assert issubclass(cls, opr.OperationParams)
-    assert not issubclass(cls, opr.WriteParams)
+    cls = getattr(op, cls_name)
+    assert issubclass(cls, op.ReadParams)
+    assert issubclass(cls, op.OperationParams)
+    assert not issubclass(cls, op.WriteParams)
 
 
 @pytest.mark.parametrize("cls_name", WRITE_PARAM_CLASSES)
 def test_write_param_hierarchy(cls_name: str) -> None:
     """Write subclass -> WriteParams -> OperationParams; not ReadParams."""
-    cls = getattr(opr, cls_name)
-    assert issubclass(cls, opr.WriteParams)
-    assert issubclass(cls, opr.OperationParams)
-    assert not issubclass(cls, opr.ReadParams)
+    cls = getattr(op, cls_name)
+    assert issubclass(cls, op.WriteParams)
+    assert issubclass(cls, op.OperationParams)
+    assert not issubclass(cls, op.ReadParams)
 
 
 def test_result_fields_complete() -> None:
