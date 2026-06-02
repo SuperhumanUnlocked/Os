@@ -122,6 +122,12 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 **Trigger:** Any source file exceeding ~1000 lines goes on the refactor list.
 **Process:** Refactoring is a separate project/WP — never mixed into feature work.
 
+### Comment Rule
+
+**Audience:** AI, not humans. Keep only what the code can't show — a non-obvious invariant, a WHY, a cross-component contract, or a flow map.
+**Cut:** provenance/history (BL/AP/Concept/person tags → git + concept docs), restating the next line, risk-theater.
+**Exempt:** the V1.4 header block (`Calls`/`DependsOn`/…) — structured machine-orientation, not prose.
+
 ### Definition of Done (per Work Package)
 
 - All APs complete (implemented, committed, checks pass)

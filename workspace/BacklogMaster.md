@@ -523,7 +523,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - **LOC-Re-Measure am BL-060-Close:** falls `access_service.py` danach noch >1000 rohe Zeilen → gezielter Split-BL als eigener WP.
   - **Effort dadurch eher M → L.**
   - **Bereits erledigt (2026-06-02, separater chore-Commit — in BL-060 NICHT wiederholen):** toter `import sqlite3` entfernt, `datetime`/`time`-Imports auf Modul-Ebene konsolidiert.
-  - **Comment-Standard ist codebase-weit, nicht BL-060-lokal:** das Prinzip („Kommentare adressieren AI; nur was nicht aus dem Code rekonstruierbar ist — Invariante / WHY / Cross-Component-Contract / Navigations-Karte; raus: Historie, Nacherzählung, Risk-Theater“, Erweiterung der `master.md`-Regel „if it's not actionable → delete it“) gehört in den BL-060-Triangle-Pass zur Ratifikation als allgemeine Konvention. BL-060 ist die erste Anwendung.
+  - **Comment-Standard ist codebase-weit, nicht BL-060-lokal:** das Prinzip („Kommentare adressieren AI; nur was nicht aus dem Code rekonstruierbar ist — Invariante / WHY / Cross-Component-Contract / Navigations-Karte; raus: Historie, Nacherzählung, Risk-Theater“, Erweiterung der `master.md`-Regel „if it's not actionable → delete it“) lebt jetzt in `master.md §2` (Comment Rule) als codebase-weite Konvention. BL-060 ist die erste Anwendung.
 
 ---
 
