@@ -29,11 +29,10 @@ Extracted to avoid circular imports between adapter and endpoint modules.
 Functions:
 - extract_client_id: Header-first, body-fallback extraction
 - validate_client_id_for_ip: IP binding validation
-- decision_to_http: AccessDecision to HTTP response mapping
 """
 
 from fastapi import Request
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
     from Gepetto.M2.flow.operation_result import OperationResult
@@ -99,137 +98,6 @@ def validate_client_id_for_ip(request: Request, client_id: str) -> Optional[dict
         }
     
     return None  # Valid
-
-
-def decision_to_http(decision: 'AccessDecision') -> tuple[int, dict]:
-    """
-    Convert AccessDecision to HTTP response.
-    
-    Central mapper - single source of truth for HTTP responses.
-    Ensures type safety and consistent status code mapping.
-    
-    Args:
-        decision: AccessDecision dataclass from check_access()
-    
-    Returns:
-        tuple: (status_code, response_dict)
-    
-    Behavior notes:
-    - meta encapsulated (not blind update)
-    - session_required → 401 (not 403)
-    - expires_at string-safe
-    """
-    # Base response (safe fields only)
-    response = {
-        "status": decision.status,
-        "client_id": decision.client_id,
-        "action": decision.action,
-        "path": decision.path
-    }
-    
-    # Add optional fields if present
-    if decision.reason:
-        response["reason"] = decision.reason
-    
-    if decision.request_id:
-        response["request_id"] = decision.request_id
-    
-    # Ensure expires_at is string (ISO format)
-    if decision.expires_at:
-        if isinstance(decision.expires_at, str):
-            response["expires_at"] = decision.expires_at
-        else:
-            # Convert datetime to ISO string
-            response["expires_at"] = decision.expires_at.isoformat()
-    
-    # Encapsulate meta (don't leak internals)
-    if decision.meta:
-        response["meta"] = decision.meta
-
-    # Resolver diagnostics so HTTP callers can distinguish
-    # file-not-found-because-deleted from file-not-found-because-
-    # root-changed without re-running the resolver. Identity-only
-    # failures above the resolver leave these fields None in the
-    # AccessDecision; we only emit them when set.
-    if decision.resolved_path is not None:
-        response["resolved_path"] = decision.resolved_path
-    if decision.client_workspace_root is not None:
-        response["client_workspace_root"] = decision.client_workspace_root
-    if decision.requested_path_kind is not None:
-        response["requested_path_kind"] = decision.requested_path_kind
-
-    # Approval-axis fields. AccessDecision is the single source of
-    # truth; HTTP forwards verbatim. The decision_to_http mapper does
-    # not interpret reason strings.
-    if decision.approval_mode is not None:
-        response["approval_mode"] = decision.approval_mode
-    if decision.approval_outcome is not None:
-        response["approval_outcome"] = decision.approval_outcome
-
-    # Map status to HTTP code
-    status_code_map = {
-        "allow": 200,
-        "denied": 403,
-        "session_required": 401,  # ← Changed from 403 (proper auth semantics)
-        "pending_confirmation": 202,
-        "error": 500
-    }
-    
-    status_code = status_code_map.get(decision.status, 500)
-    
-    return status_code, response
-
-
-def diagnostics_dict(source: Any) -> dict:
-    """
-    Extract diagnostic fields from any object exposing them as attributes,
-    returning a dict suitable for **-spreading into a success-path response.
-
-    Duck-typed: any object exposing the 6 diagnostic field names as
-    attributes is accepted. Today's callers pass AccessDecision; BL-05Z may
-    extend OperationResult to carry these fields directly. Fields are
-    emitted only when present (not None), so callers that lack a given
-    attribute, or carry it as None, contribute no noise to the response.
-
-    Success responses (HTTP 200, MCP success) are built manually by
-    individual endpoints/handlers. To keep diagnostic propagation
-    consistent with decision_to_http (which handles non-success responses
-    and already emits client_id), this helper returns the same fields in
-    the same `is not None`-guarded form.
-
-    Both the HTTP success-path endpoints in http_endpoints_fileops.py
-    and the MCP adapter in mcp_adapter.py call this helper so the
-    diagnostic fields appear identically across all response surfaces.
-
-    Args:
-        source: Any object exposing the diagnostic field names as
-                attributes. Typically an AccessDecision; BL-05Z may pass
-                an extended OperationResult.
-
-    Returns:
-        Dict with up to 6 keys:
-          - client_id               (only if attribute present and not None)
-          - resolved_path           (only if attribute present and not None)
-          - client_workspace_root   (only if attribute present and not None)
-          - requested_path_kind     (only if attribute present and not None)
-          - approval_mode           (only if attribute present and not None)
-          - approval_outcome        (only if attribute present and not None)
-        Caller spreads with **diagnostics_dict(source) into the
-        response dict.
-    """
-    out: dict = {}
-    for field in (
-        "client_id",
-        "resolved_path",
-        "client_workspace_root",
-        "requested_path_kind",
-        "approval_mode",
-        "approval_outcome",
-    ):
-        value = getattr(source, field, None)
-        if value is not None:
-            out[field] = value
-    return out
 
 
 def operation_result_http_status(result: 'OperationResult') -> int:

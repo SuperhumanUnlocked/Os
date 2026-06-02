@@ -279,10 +279,10 @@ def _diagnostics_from_decision(decision: AccessDecision) -> dict[str, Any]:
     access_service.py). This router-local builder is the fallback per
     AP-2 concept Section 3.4 -- AccessDecision itself stays untouched.
 
-    Field set kept symmetric with http_common.diagnostics_dict so the
-    router code-path and the HTTP success-path produce identical
-    diagnostic surfaces. client_id is emitted only when present
-    (not None), matching diagnostics_dict's is-not-None guard.
+    This builder is the sole producer of the diagnostic surface: the HTTP
+    renderers (http_common.routed_*_to_http) flatten routed.diagnostics
+    verbatim, so the router code-path and the HTTP path expose identical
+    diagnostic fields. client_id is emitted only when present (not None).
     """
     out: dict[str, Any] = {
         "resolved_path": decision.resolved_path,

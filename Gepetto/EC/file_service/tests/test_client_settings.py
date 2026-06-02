@@ -379,7 +379,7 @@ class TestDualPathWriteEndpoints:
             headers={"X-Access-Client-Id": "internal_2"},
         )
         assert resp.status_code == 422
-        assert resp.json()["error"] == "edit_validation_failed"
+        assert resp.json()["failure_class"] == "edit_validation_failed"
 
     def test_edit_file_not_found_returns_400(self):
         resp = self.client.post(

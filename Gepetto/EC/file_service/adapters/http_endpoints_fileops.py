@@ -41,13 +41,11 @@ from pydantic import BaseModel, Field
 from .http_common import (
     extract_client_id,
     validate_client_id_for_ip,
-    decision_to_http,
-    diagnostics_dict,
     routed_read_to_http,
     routed_write_to_http,
 )
-from .http_deps import get_access_service, get_operation_router
-from ..file_ops import PathValidationError, EditOperation, EditValidationError
+from .http_deps import get_operation_router
+from ..file_ops import EditOperation
 from Gepetto.M2.flow.operation_params import (
     ListParams,
     ReadFileParams,
@@ -58,6 +56,8 @@ from Gepetto.M2.flow.operation_params import (
     TreeParams,
     WriteContentParams,
     DeleteParams,
+    EditDryRunParams,
+    EditParams,
 )
 
 
@@ -165,15 +165,12 @@ async def fs_list(
 async def fs_edit(
     req: EditRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
-    """
-    Edit file (search-and-replace) — dual-path.
+    """Edit file (search-and-replace) — dual-path via the router.
 
-    dry_run=True  → read governance, returns preview/diff (always 200).
-    dry_run=False → write governance:
-      Auto-approved → validate + write to disk → 200.
-      Pending → validate + ConfirmationHub with content_after → 202.
+    dry_run=True  → route_read('edit_dry_run'): read governance, preview only.
+    dry_run=False → route_write('edit'): auto-approve 200 / pending 202.
     """
     client_id, error = extract_client_id(request, req.client_id)
     if error:
@@ -184,96 +181,32 @@ async def fs_edit(
     if error:
         return JSONResponse(status_code=403, content=error)
 
-    # Convert Pydantic EditItems to file_ops EditOperations
-    operations = [EditOperation(e.old_text, e.new_text) for e in req.edits]
+    operations = tuple(EditOperation(e.old_text, e.new_text) for e in req.edits)
 
-    # --- Dry-run path: read governance only ---
     if req.dry_run:
-        decision = svc.check_access(client_id, "read_preview", req.path)
-        if decision.status != "allow":
-            status_code, response = decision_to_http(decision)
-            return JSONResponse(status_code=status_code, content=response)
-
-        try:
-            result = svc.file_ops.edit_file(req.path, operations)
-        except EditValidationError as e:
-            return JSONResponse(status_code=422, content={
-                "status": "error",
-                "error": "edit_validation_failed",
-                "message": str(e),
-                "details": e.details,
-            })
-        except (PathValidationError, FileNotFoundError, ValueError) as e:
-            return JSONResponse(status_code=400, content={
-                "status": "error",
-                "message": str(e)
-            })
-
-        return JSONResponse(status_code=200, content={
-            "status": "success",
-            "dry_run": True,
-            "path": result["path"],
-            "diff": result["diff"],
-            "edits_applied": result["edits_applied"],
-            **diagnostics_dict(decision),
-        })
-
-    # --- Write path: edit governance ---
-    decision = svc.check_access(client_id, "edit", req.path)
-    if decision.status == "denied":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-
-    # Validate + compute content_after BEFORE creating pending or writing
-    try:
-        result = svc.file_ops.edit_file(req.path, operations)
-    except EditValidationError as e:
-        return JSONResponse(status_code=422, content={
-            "status": "error",
-            "error": "edit_validation_failed",
-            "message": str(e),
-            "details": e.details,
-        })
-    except (PathValidationError, FileNotFoundError, ValueError) as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error",
-            "message": str(e)
-        })
-
-    try:
-        if decision.status == "allow":
-            # Auto-approved: write content_after directly to disk
-            svc.file_ops.write_file(req.path, result["content_after"])
-            return JSONResponse(status_code=200, content={
+        result = router.route_read(
+            client_id, "edit_dry_run", EditDryRunParams(path=req.path, edits=operations)
+        )
+        status_code, body = routed_read_to_http(result)
+        if result.outcome == "success":
+            # Preserve the dry_run contract: flag + preview fields only
+            # (content_after stays internal, not part of the preview).
+            data = result.data or {}
+            body = {
                 "status": "success",
-                "path": result["path"],
-                "diff": result["diff"],
-                "edits_applied": result["edits_applied"],
-                **diagnostics_dict(decision),
-            })
-        else:
-            # Pending: ConfirmationHub with content_after as payload
-            request_id = svc.confirmation_hub.create_request(
-                client_id=client_id,
-                action="write",  # WriteExecutor uses "write" = overwrite
-                path=req.path,
-                content=result["content_after"]
-            )
-            return JSONResponse(status_code=202, content={
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "path": result["path"],
-                "diff": result["diff"],
-                "edits_applied": result["edits_applied"],
-                "message": "Edit requires confirmation.",
-                **diagnostics_dict(decision),
-            })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
+                "dry_run": True,
+                "path": data.get("path"),
+                "diff": data.get("diff"),
+                "edits_applied": data.get("edits_applied"),
+                **(result.diagnostics or {}),
+            }
+        return JSONResponse(status_code=status_code, content=body)
+
+    result = router.route_write(
+        client_id, "edit", EditParams(path=req.path, edits=operations)
+    )
+    status_code, body = routed_write_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_read_preview")
