@@ -354,34 +354,37 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Strategic Sequence (Re-Sequenced 2026-05-25, post BL-05Y scope-disclaim):**
+**Strategic Sequence (Re-Sequenced 2026-06-02, post BL-070 close):**
 
-BL-05Z verschoben, weil Vocabulary-Konsolidierung anders aussieht wenn Routing in M² lebt.
-
-*Phase A — Operative Cohort (Quick-Win, kleinste zuerst):*
+*Active line — Write-Pipeline Consolidation (Sammel-Branch `feature/bl-060`, thematischer Cluster):*
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A4 | BL-05Z | M | Response Vocabulary Consolidation. Evtl. nach BL-070 revidiert. |
+| 1 | BL-060 | L | PathResolver — I/O-Komponenten Workspace-stateless (+ `access_service.py` >1000 LOC: Maintenance-Block-Extraktion + Comment-Hygiene) |
+| 2 | BL-071 | M | OperationRouter Execution-Pfad-Unifizierung (auto ∪ pending durch `WriteExecutor`) |
+| 3 | BL-072 | L | Router-Split (>1000 LOC) + Approval-Workflow-Unification (Session ∪ Pending) |
 
-*Parked (out-of-sequence, kein Trigger erfüllt):* BL-05V (GovernanceTooling-Aufteilung — Veto-Bedingungen siehe BacklogMaster).
+Alle drei berühren dieselbe Write-Pipeline (`write_executor` / `confirmation_hub` / `operation_router` / `access_service`) → ein Sammel-Branch, BL-Disziplin pro BL, Live-Smoke + `--no-ff` am Ende. Reihenfolge: 060 (Komponenten stateless) → 071 (Execution unifizieren) → 072 (Router-Split + Approval).
 
-*Phase B — Strategic Architecture Items (Triangle-Pflicht):*
+*Phase B — weitere Strategic Architecture Items (Triangle-Pflicht), nach dem Cluster:*
 
 | # | Item | Form |
 |---|------|------|
-| B1 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless |
-| B2 | BL-062 | Identity & Trust Model |
-| B3 | BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings; Triangle für UTC/localtime + Header-Changelog-Policy) |
-| B4 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
-| B5 | BL-036 | Multi-device setup (XL) |
-| B6 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
+| B1 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) |
+| B2 | BL-05W | Session-Store Hygiene & Triage-Sammler (Triangle für UTC/localtime + Header-Changelog-Policy) |
+| B3 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
+| B4 | BL-036 | Multi-device setup (XL) |
+| B5 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
+
+*Deferred:* BL-05Z (Response Vocabulary Consolidation) — Re-Scope nach der Pfad-Konsolidierung; Prämisse durch Routing-in-M² verschoben, entschärft sich evtl. durch BL-071/072.
+
+*Parked (kein Trigger erfüllt):* BL-05V (GovernanceTooling-Aufteilung — Veto-Bedingungen siehe BacklogMaster).
 
 *Off-Strategic-Sequence (langfristige Vision):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
-Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
+Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **none** — BL-070 closed 2026-06-02. `feature/bl-05y` Sammel-Container (BL-05Y + BL-058 + BL-070) via `--no-ff` nach `master` gemerged. Nächstes Pick: **BL-05Z** (Phase A4, Response Vocabulary Consolidation — evtl. nach BL-070 revidiert).
+**Active WP:** **none** — BL-070 closed 2026-06-02, `feature/bl-05y` Sammel-Container (BL-05Y + BL-058 + BL-070) via `--no-ff` nach `master` gemerged. Nächstes Pick: **BL-060** (Write-Pipeline-Cluster Lead) — kippt auf Active, sobald `feature/bl-060` offen ist.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -411,6 +414,6 @@ Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strat
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md`. Strategic Sequence siehe oben (Phase A/B Tabellen). Backlog-Details bei Bedarf direkt lesen.
+**Document:** `workspace/BacklogMaster.md`. Strategic Sequence siehe oben (Active line + Phase B). Backlog-Details bei Bedarf direkt lesen.
 
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested or when consulting Strategic Sequence.
