@@ -517,6 +517,14 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Pfad-Resolution-Caching oder Performance-Optimierung (eigenes BL falls nötig).
 - **Dependencies:** **BL-051 fully merged.** Verlangt insbesondere AP-11d-Closure (operative Achse retired) und AP-12/13/14-Closure (Process-Doc v2.0 plus Live-Smoke), damit der IST-Stand sauber definiert ist gegen den BL-060 ansetzt.
 
+- **Input (2026-06-02, `access_service.py` Refactor-Analyse — Scope-Erweiterung):** `access_service.py` reißt die `master.md §2`-Refactor-Schwelle (1407 rohe Zeilen > 1000; Operator-Ruling 2026-06-02: **rohe** Zeilen zählen, Größe = Struktur-Smell wegen AI-Lesbarkeit/Drift). BL-060 öffnet die Datei ohnehin strukturell (PathResolver-Extraktion) — daher hier mit-erledigen statt die Datei mehrfach anzufassen:
+  - **(i) Maintenance-Block extrahieren:** der BL-05X-Startup-Maintenance-Block (`_run_pending_store_maintenance` + `_reconcile_stale_approved` + `_sweep_orphan_payloads` + `_sweep_batch` + zugehörige `_STALE_APPROVED_*`/`_ORPHAN_*`-Konstanten, ~180 Z) ist in sich geschlossen und wird von keinem anderen BL berührt → konfliktfrei in eigenes Modul (`pending_store_maintenance.py` o.ä.) heben, `AccessService` ruft es per Delegat.
+  - **(ii) Comment-Hygiene nach AI-as-reader-Standard (~100 Z):** inline Historie/Provenienz-Tags raus (`(BL-…)`, `(Concept §…)`, `(Gemini recommendation)` etc. → git + Concept-Docs), code-nachsprechende Step-Labels raus, BL-Pointer-Rationale in ausformulierte Invarianten umwandeln. Invarianten-/WHY-Docs bleiben (z.B. `AccessDecision` approval-axis-Semantik, „validation-before-idempotency“, „0=unlimited“) — das ist der eigentliche AI-Wert. V1.4-Header (`Calls`/`DependsOn`) unangetastet.
+  - **LOC-Re-Measure am BL-060-Close:** falls `access_service.py` danach noch >1000 rohe Zeilen → gezielter Split-BL als eigener WP.
+  - **Effort dadurch eher M → L.**
+  - **Bereits erledigt (2026-06-02, separater chore-Commit — in BL-060 NICHT wiederholen):** toter `import sqlite3` entfernt, `datetime`/`time`-Imports auf Modul-Ebene konsolidiert.
+  - **Comment-Standard ist codebase-weit, nicht BL-060-lokal:** das Prinzip („Kommentare adressieren AI; nur was nicht aus dem Code rekonstruierbar ist — Invariante / WHY / Cross-Component-Contract / Navigations-Karte; raus: Historie, Nacherzählung, Risk-Theater“, Erweiterung der `master.md`-Regel „if it's not actionable → delete it“) gehört in den BL-060-Triangle-Pass zur Ratifikation als allgemeine Konvention. BL-060 ist die erste Anwendung.
+
 ---
 
 ### BL-064 — M² /execute Response Contract
