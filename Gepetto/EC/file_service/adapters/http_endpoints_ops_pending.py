@@ -33,6 +33,7 @@ Extracted from http_adapter.py as part of modularization effort.
 All endpoints use Depends for dependency injection.
 """
 
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, Request, Response
@@ -42,6 +43,7 @@ from fastapi.responses import JSONResponse
 from Gepetto.EC.file_service.adapters.http_common import (
     normalize_path,
     extract_and_validate_ops_client,
+    extract_and_validate_worker_self_read,
     check_actor_non_identity,
     operation_result_http_status,
 )
@@ -60,6 +62,8 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
 # ============================================
 
 router = APIRouter(prefix="/ops/pending")
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================
@@ -126,33 +130,68 @@ async def get_pending_list(request: Request, limit: int = 50):
 async def get_pending_detail(request: Request, request_id: str):
     """
     Get single pending request details (metadata only, NO payload).
-    
+
+    Authorization (BL-070 AP-B) — two parallel paths, worker first:
+      1. Worker-Self-Read: a worker_authorized client may read its OWN
+         request (owner-match against the persisted owner), even without
+         governance. Capability-based, no hardcoded client_id.
+      2. Governance fallback: a governance_authorized client may read ANY
+         request (existing behaviour, incl. 404 on unknown id).
+
+    Anti-IDOR: for a non-governance client the governance fallback returns
+    403 before the not_found→404 check, so a worker reading a foreign id and
+    a worker reading an unknown id yield an identical response — no existence
+    leak. Owner-match never uses a wire-supplied owner.
+
     Args:
         request_id: Pending request ID
-    
+
     Returns:
         200: Request metadata (no payload content)
-        404: Request not found
-        403: IP not allowed or client_id binding failed
+        404: Unknown id (governance path only)
+        403: Not authorized (worker non-owner / unknown id / non-capable)
+        400: Missing client_id header
     """
-    # Extract and validate client_id
-    client_id, error = extract_and_validate_ops_client(request)
-    if error:
-        return error
-    
-    # Get hub
+    # Single fetch up front: the persisted owner is needed for the worker
+    # self-read gate, and the request is needed to build the response on
+    # either grant path. Avoids a double hub lookup.
     hub = request.app.state.access_service.confirmation_hub
-    
-    # Get request from hub (metadata only)
     pending = hub.get_request(request_id)
-    
-    if pending.outcome == "not_found":
-        # Not found → 404
-        return JSONResponse(
-            {"status": "error", "error": "NotFound", "message": "Request not found"},
-            status_code=404
-        )
-    
+    owner_client_id = (
+        pending.details.get("client_id")
+        if pending.outcome != "not_found"
+        else None
+    )
+
+    # Path 1 — Worker-Self-Read (own request only). On any failure we discard
+    # this error and defer to the governance fallback, which owns the surfaced
+    # denial (Anti-IDOR).
+    worker_client_id, worker_error = extract_and_validate_worker_self_read(
+        request, owner_client_id=owner_client_id
+    )
+    if worker_error is None:
+        granted_via, actor = "worker_self_read", worker_client_id
+    else:
+        # Path 2 — Governance fallback (full visibility).
+        client_id, gov_error = extract_and_validate_ops_client(request)
+        if gov_error:
+            logger.info(
+                "ops_pending_detail_denied",
+                extra={"request_id": request_id},
+            )
+            return gov_error
+        if pending.outcome == "not_found":
+            return JSONResponse(
+                {"status": "error", "error": "NotFound", "message": "Request not found"},
+                status_code=404
+            )
+        granted_via, actor = "governance", client_id
+
+    logger.info(
+        "ops_pending_detail_granted",
+        extra={"path": granted_via, "client_id": actor, "request_id": request_id},
+    )
+
     # Build DTO from OperationResult: details carries the metadata fields,
     # current_status carries the DB status, outcome fields populate for
     # terminal records (BL-05Y AP-4b Revision F). Normalize path on a copy.
@@ -171,7 +210,7 @@ async def get_pending_detail(request: Request, request_id: str):
     except ValueError:
         # If normalization fails, leave as-is (shouldn't happen)
         pass
-    
+
     return PendingDetailResponse(
         status="success",
         request=PendingRequestDetailDTO(**item),

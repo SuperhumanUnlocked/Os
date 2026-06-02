@@ -874,6 +874,85 @@ logging:
         assert data["status"] == "error"
         assert data["error"] == "NotFound"
 
+    # ------------------------------------------------------------------
+    # BL-070 AP-B — Worker-Self-Read on GET /ops/pending/{id}
+    # Fixture capabilities (canonical seed): internal_2 = pure worker
+    # (worker=1, gov=0, owns request_ids[1]); external_1 = non-cap
+    # (owns request_ids[0]); internal_0 = dual (worker=1, gov=1).
+    # ------------------------------------------------------------------
+
+    def test_worker_reads_own_request_returns_200(self, app_with_pending):
+        """(a) Pure worker (internal_2) reads its OWN request via the
+        worker-self-read path, without governance."""
+        app, client, request_ids = app_with_pending
+        response = client.get(
+            f"/ops/pending/{request_ids[1]}",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert response.status_code == 200
+        req = response.json()["request"]
+        assert req["request_id"] == request_ids[1]
+        assert req["client_id"] == "internal_2"
+
+    def test_worker_reads_foreign_request_returns_403(self, app_with_pending):
+        """(b) Pure worker reads a foreign request → 403 (owner-match fails,
+        governance fallback denies)."""
+        app, client, request_ids = app_with_pending
+        response = client.get(
+            f"/ops/pending/{request_ids[0]}",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert response.status_code == 403
+
+    def test_worker_unknown_id_identical_to_foreign(self, app_with_pending):
+        """(c) Anti-IDOR: a pure worker reading an unknown id gets a response
+        identical to reading a foreign id — no existence leak, never 404."""
+        app, client, request_ids = app_with_pending
+        foreign = client.get(
+            f"/ops/pending/{request_ids[0]}",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        unknown = client.get(
+            "/ops/pending/REQ-nonexistent",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert foreign.status_code == 403
+        assert unknown.status_code == foreign.status_code
+        assert unknown.json() == foreign.json()
+
+    def test_non_worker_non_gov_returns_403(self, app_with_pending):
+        """(d) A non-worker, non-governance client (external_1) is denied
+        regardless of ownership."""
+        app, client, request_ids = app_with_pending
+        response = client.get(
+            f"/ops/pending/{request_ids[1]}",
+            headers={"X-Access-Client-Id": "external_1"},
+        )
+        assert response.status_code == 403
+
+    def test_dual_carrier_reads_foreign_via_governance(self, app_with_pending):
+        """(e) A dual carrier (internal_0: worker + governance) whose
+        owner-match fails still reads a foreign request via the governance
+        fallback → 200."""
+        app, client, request_ids = app_with_pending
+        response = client.get(
+            f"/ops/pending/{request_ids[0]}",
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        assert response.status_code == 200
+        assert response.json()["request"]["client_id"] == "external_1"
+
+    def test_worker_cannot_approve_returns_403(self, app_with_pending):
+        """(f) Worker-self-read does not extend to approval: a worker
+        (internal_2) attempting to approve is denied by the governance gate.
+        Self-approval stays impossible."""
+        app, client, request_ids = app_with_pending
+        response = client.post(
+            f"/ops/pending/{request_ids[1]}/approve",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert response.status_code == 403
+
 
 @pytest.fixture
 def app_with_pending(tmp_path):

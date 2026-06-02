@@ -399,6 +399,90 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
     return client_id, None
 
 
+def extract_and_validate_worker_self_read(
+    request: Request,
+    owner_client_id: Optional[str],
+) -> tuple[Optional[str], Optional['JSONResponse']]:
+    """
+    Extract client_id for the Worker-Self-Read path on GET /ops/pending/{id}
+    (Header-only, NO body). Parallel to extract_and_validate_ops_client, but
+    Layer 3 checks worker_authorized (not governance_authorized) and a Layer 4
+    owner-match restricts the read to the client's own request.
+
+    Four-layer authorization:
+      Layer 1: Header extraction (X-Access-Client-Id or X-Client-Id)
+      Layer 2: IP binding (validate_client_id_for_ip)
+      Layer 3: Worker capability (MKStore.worker_authorized)
+      Layer 4: Owner-match against the server-persisted request owner
+
+    Capability-based: no hardcoded client_id checks. Works for any
+    worker_authorized carrier (internal_2 pure, internal_0 dual, future grants).
+
+    Anti-Spoof: owner_client_id MUST be the persisted client_id of the
+    PendingRequest (caller passes hub.get_request(id).details['client_id']),
+    never a wire-supplied value. For an unknown request the caller passes
+    None, which fails Layer 4.
+
+    Anti-IDOR: on the self-read path the handler discards this error and falls
+    back to extract_and_validate_ops_client, so the surfaced denial always
+    originates from the governance gate. Unknown id and foreign id thus yield
+    an identical response without any obfuscation logic here.
+
+    Returns:
+        tuple: (client_id, error_response)
+        - If granted: (client_id, None)
+        - If denied:  (None, JSONResponse)
+    """
+    from fastapi.responses import JSONResponse
+
+    # Layer 1: Header only (no body fallback for Ops)
+    client_id = (
+        request.headers.get("X-Access-Client-Id")
+        or request.headers.get("X-Client-Id")
+    )
+
+    if not client_id:
+        return None, JSONResponse(
+            {"status": "error", "error": "MissingClientId",
+             "message": "X-Access-Client-Id header required"},
+            status_code=400
+        )
+
+    # Layer 2: Validate IP binding
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return None, JSONResponse(error, status_code=403)
+
+    # Layer 3: Worker capability. MKStore is the single source of truth.
+    svc = request.app.state.access_service
+    client = svc.mk_store.get_client(client_id)
+
+    if client is None:
+        return None, JSONResponse(
+            {"status": "denied", "reason": "unknown_client"},
+            status_code=403
+        )
+    if client.display_name is None:
+        return None, JSONResponse(
+            {"status": "denied", "reason": "unoccupied_slot"},
+            status_code=403
+        )
+    if not client.worker_authorized:
+        return None, JSONResponse(
+            {"status": "denied", "reason": "not_worker_authorized"},
+            status_code=403
+        )
+
+    # Layer 4: Owner-match against the server-persisted owner (Anti-Spoof).
+    if owner_client_id is None or owner_client_id != client_id:
+        return None, JSONResponse(
+            {"status": "denied", "reason": "not_request_owner"},
+            status_code=403
+        )
+
+    return client_id, None
+
+
 def check_actor_non_identity(
     approving_client_id: str,
     requesting_client_id: str,
