@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.62.0  
-**Date:** 2026-05-25  
+**Version:** v0.63.0  
+**Date:** 2026-06-02  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
 
@@ -16,7 +16,7 @@
 - Items leave this document only by: promotion to WP (→ Strategic Plan) or deletion.
 - Done items are removed, not archived.
 - Tables > Prose. If it's not scannable → fix it.
-- Every item MUST have a Detail Card (Section 3). A row without card = incomplete.
+- Detail Cards (Section 3) carry an item's analysed substance. Add a card only when there is something worth recording (analysis, scope, dependencies); enrich it as the item matures. A bare table row with no card is fine for un-analysed items — do not create empty placeholder cards.
 - All content in English.
 
 ### Intake Gate (before assigning a BL-ID)
@@ -429,7 +429,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - **C5 — File-Header-Changelog-Pflege — retire oder weiterpflegen?** `sqlite_session_request_store.py:7–11` hat Header-Changelog von Januar 2025; File wurde seitdem mehrfach durch BLs angefasst ohne Changelog-Update. Vermutlich repo-weit ähnliches Bild. Strategische Frage: User-Memory-Linie ist klar ("history lives in git", "no historical BL references in fact sheets") — ist File-Header-Changelog die nächste konsequente Stufe (retiren) oder bleibt sie? Falls retiren: repo-weiter Grep + mechanisches Entfernen.
 - **Why one BL, not five:**
   - **B1+B2 belong together** — beide berühren die zwei `sqlite_session_*_store.py` Files, beide ändern `_connect()` und/oder Datetime-Handling. Splitting würde künstliche Schnitte ins gleiche Code-Territorium machen.
-  - **C2, C4, C5 are separable** — jeweils eigene Charakteristik (repo-weiter Sweep / Schema-Frage / Strategie-Frage). Bei Konzept-Ausarbeitung wahrscheinlich Splitting in eigene BLs (BL-069 "Logging Discipline Sweep" für C2, BL-070 "Header Changelog Retirement" falls C5-Entscheidung dafür).
+  - **C2, C4, C5 are separable** — jeweils eigene Charakteristik (repo-weiter Sweep / Schema-Frage / Strategie-Frage). Bei Konzept-Ausarbeitung wahrscheinlich Splitting in eigene Folge-BLs (Logging Discipline Sweep für C2, Header Changelog Retirement falls C5-Entscheidung dafür) — Nummern erst bei Anlage vergeben.
   - **BL-05W bündelt sie**, damit nichts vergessen geht. Triage findet im Konzept-Step statt, nicht im Backlog-Eintrag.
 - **Affected Files (preliminary):**
   - `Gepetto/M2/identity/stores/sqlite_session_store.py` (B1, C4)
@@ -785,43 +785,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### BL-071 — OperationRouter Execution-Pfad-Unifizierung
 
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-28 (ausgegliedert aus BL-070)
-
-- **Trigger:** BL-058 AP-3 Input + BL-070 IST-Aufnahme (2026-05-28). `OperationRouter` hat heute zwei Execution-Wege für dieselbe Write-Operation: auto-approved writes laufen direkt durch `file_ops.write_file/append_file/delete_file` (`_dispatch_auto_approve_write` + auto-Branch in `_dispatch_edit`), pending writes durch `ConfirmationHub → WriteExecutor → file_ops` (`_dispatch_pending_write`). Beides ist lebender Code, aber dieselbe logische Operation wird auf zwei Pfaden ausgeführt — Drift-Quelle (z.B. Hash-Discipline, Exception-Mapping, Diagnostics nur in einem Pfad gepflegt).
-
-- **Abgrenzung zu BL-070:** BL-070 (HTTP-Adapter-Konsolidierung) löst die *Adapter-seitige* Asymmetrie automatisch mit, weil die dünnen Handler nur noch `route_write` rufen und den Fork nicht mehr sehen. BL-071 ist die *Router-interne* Restschuld: die zwei Execution-Wege unter `route_write` zu einem zusammenführen. Reine M²-Subsystem-Arbeit (`operation_router.py` + `WriteExecutor`), kein EC/HTTP-Bezug.
-
-- **Sequence position:** **NACH BL-070.** Solange die Adapter noch migriert werden, bleibt die Router-Innenseite stabil; erst wenn alle Konsumenten über `route_write` laufen, lohnt der interne Umbau ohne paralleles Risiko.
-
-- **Goal:** Auto-approve und pending teilen sich einen gemeinsamen Execution-Pfad durch `WriteExecutor`. Konkret: `WriteExecutor.execute()` akzeptiert content-from-memory (heute liest es `payload_file: Path`) — entweder als content-in-memory-Variante oder via synthetic-request-Konstruktor. Dann routen `_dispatch_auto_approve_write` und der auto-Branch von `_dispatch_edit` durch denselben `WriteExecutor`-Aufruf wie der pending-Pfad. Ein Execution-Weg, eine Stelle für Hash/Exception/Diagnostics-Discipline.
-
-- **Affected Components (preliminary):**
-  - EDIT: `Gepetto/M2/flow/write_executor.py` (oder analoge Verortung) — `execute()` um content-in-memory erweitern.
-  - EDIT: `Gepetto/M2/flow/operation_router.py` — `_dispatch_auto_approve_write` + `_dispatch_edit` auto-Branch auf gemeinsamen `WriteExecutor`-Pfad umstellen; toter direkter `file_ops`-Aufruf fällt im selben Commit.
-  - EDIT: Tests — Router-Write-Tests auf den unifizierten Pfad anpassen.
-
-- **Dead-Code-Disziplin:** Der bisherige direkte `file_ops`-Schreibaufruf im auto-approve-Branch fällt im selben Commit wie der Ersatz (gemeinsamer `WriteExecutor`-Pfad) — kein deferred Cleanup.
-
-- **Estimated Aufwand:** M. Single-Subsystem, klar abgegrenzt.
-
-- **Triangle-Pflicht:** JA — berührt die Execution-Schicht der Write-Pipeline (WriteExecutor-Contract-Änderung). Kein Authz/Identity-Bezug, aber Architektur-relevant.
-
-- **Dependencies:**
-  - **BL-070 closed** (Adapter laufen vollständig über `route_write`, Router-Innenseite kann gefahrlos umgebaut werden).
-
-- **Not in scope:**
-  - HTTP-Adapter-Konsolidierung (→ BL-070)
-  - Action-Registry (→ BL-070)
-  - Worker-Authz (→ BL-070)
-
-- **Why IDEA:** Concept-Phase steht aus, BL-070 muss erst durch.
-
-
----
-
-### BL-071 — OperationRouter Execution-Pfad-Unifizierung
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-28 (ausgegliedert aus BL-070)
+**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-06-02 (ausgegliedert aus BL-070; BL-070 closed → Dependency erfüllt)
 
 - **Trigger:** BL-058 AP-3 Input + BL-070 IST-Aufnahme (2026-05-28). `OperationRouter` hat heute zwei Execution-Wege für dieselbe Write-Operation: auto-approved writes laufen direkt durch `file_ops.write_file/append_file/delete_file` (`_dispatch_auto_approve_write` + auto-Branch in `_dispatch_edit`), pending writes durch `ConfirmationHub → WriteExecutor → file_ops` (`_dispatch_pending_write`). Beides ist lebender Code, aber dieselbe logische Operation wird auf zwei Pfaden ausgeführt — Drift-Quelle (z.B. Hash-Discipline, Exception-Mapping, Diagnostics nur in einem Pfad gepflegt).
 
@@ -850,14 +814,14 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Action-Registry (→ BL-070)
   - Worker-Authz (→ BL-070)
 
-- **Why IDEA:** Concept-Phase steht aus, BL-070 muss erst durch.
+- **Why READY:** Dependency BL-070 closed; Scope + Sequence definiert. Concept + Triangle beim WP-Start.
 
 
 ---
 
 ### BL-072 — Post-BL-070 Architecture Consolidation
 
-**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-28 (ausgegliedert aus BL-070 Concept-Phase + OQ-4 + Workflow-Asymmetrie-Befund)
+**Type:** `ARCH` | **Maturity:** `READY` | **Last verified:** 2026-06-02 (ausgegliedert aus BL-070 Concept-Phase + OQ-4 + Workflow-Asymmetrie-Befund; BL-070 closed → Dependency erfüllt)
 
 - **Trigger:** Zwei zusammenhängende M²-Konsolidierungs-Themen, die in der BL-070-Concept-Phase identifiziert wurden, aber bewusst NICHT in BL-070 reingezogen werden (würden BL-070 HTTP-Thinness-Fokus verwässern, gegen Triangle-Empfehlung). Beide leben im M²-Subsystem, berühren `operation_router.py`, sind voneinander unabhängig realisierbar.
 
@@ -895,4 +859,4 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Worker-Authz (→ BL-070)
   - Execution-Pfad-Unifizierung unter `route_write` (→ BL-071)
 
-- **Why IDEA:** Concept-Phase steht aus, BL-070 (+ BL-071) müssen erst durch.
+- **Why READY:** Dependency BL-070 closed; Scope, Sub-Goals + Sequence definiert. Concept + Triangle beim WP-Start; BL-071 idealerweise davor.
