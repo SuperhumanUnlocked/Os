@@ -378,6 +378,42 @@ def routed_read_to_http(routed: 'RoutedReadResult') -> tuple[int, dict]:
     # outcome == "error"
     return _routed_error_to_http(routed)
 
+
+def routed_write_to_http(routed: 'RoutedWriteResult') -> tuple[int, dict]:
+    """Render a RoutedWriteResult to (status_code, body) per the AP-A-0 table.
+
+    Symmetric to routed_read_to_http:
+      - success              → 200, data + diagnostics flattened
+      - pending_confirmation → 202, request_id + pending meta + diagnostics.
+                               HTTP does not run the MCP fast-path poll loop
+                               (transport UX); the client polls /ops/pending.
+      - denied               → 403, reason verbatim
+      - error                → shared failure-class mapper
+    """
+    outcome = routed.outcome
+    if outcome == "success":
+        body: dict = {"status": "success"}
+        body.update(routed.data or {})
+        body.update(routed.diagnostics or {})
+        return 200, body
+    if outcome == "pending_confirmation":
+        body = {"status": "pending_confirmation"}
+        if routed.request_id is not None:
+            body["request_id"] = routed.request_id
+        body.update(routed.data or {})
+        if routed.meta:
+            body["meta"] = dict(routed.meta)
+        body.update(routed.diagnostics or {})
+        return 202, body
+    if outcome == "denied":
+        body = {"status": "denied"}
+        if routed.reason is not None:
+            body["reason"] = routed.reason
+        body.update(routed.diagnostics or {})
+        return 403, body
+    # outcome == "error"
+    return _routed_error_to_http(routed)
+
 def normalize_path(path: str) -> str:
     """
     Segment-based canonical path normalization for Ops responses.

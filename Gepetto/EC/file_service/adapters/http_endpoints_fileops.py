@@ -44,6 +44,7 @@ from .http_common import (
     decision_to_http,
     diagnostics_dict,
     routed_read_to_http,
+    routed_write_to_http,
 )
 from .http_deps import get_access_service, get_operation_router
 from ..file_ops import PathValidationError, EditOperation, EditValidationError
@@ -55,6 +56,8 @@ from Gepetto.M2.flow.operation_params import (
     ReadRangeParams,
     SearchContentParams,
     TreeParams,
+    WriteContentParams,
+    DeleteParams,
 )
 
 
@@ -491,126 +494,55 @@ async def access_read_multi(
 async def fs_write(
     req: WriteRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
-    """
-    Write file — dual-path.
-    Auto-approved → execute directly → 200.
-    Pending → ConfirmationHub → 202.
-    """
+    """Write file (overwrite) — auto-approve 200 / pending 202 via route_write."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
-    
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
-    
-    decision = svc.check_access(client_id, "write", req.path)
-    if decision.status == "denied":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    try:
-        if decision.status == "allow":
-            # Auto-approved: execute directly
-            result = svc.file_ops.write_file(req.path, req.content)
-            return JSONResponse(status_code=200, content={
-                "status": "success",
-                "path": req.path,
-                "bytes_written": len(req.content.encode('utf-8')),
-                **diagnostics_dict(decision),
-            })
-        else:
-            # Pending: ConfirmationHub workflow
-            request_id = svc.confirmation_hub.create_request(
-                client_id=client_id,
-                action="write",
-                path=req.path,
-                content=req.content
-            )
-            return JSONResponse(status_code=202, content={
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "message": f"Write requires confirmation.",
-                **diagnostics_dict(decision),
-            })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
+
+    result = router.route_write(
+        client_id, "write", WriteContentParams(path=req.path, content=req.content)
+    )
+    status_code, body = routed_write_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_append")
 async def fs_append(
     req: WriteRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
-    """
-    Append to file — dual-path.
-    Auto-approved → execute directly → 200.
-    Pending → ConfirmationHub → 202.
-    """
+    """Append to file — auto-approve 200 / pending 202 via route_write."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
-    
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
-    
-    decision = svc.check_access(client_id, "append", req.path)
-    if decision.status == "denied":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    try:
-        if decision.status == "allow":
-            result = svc.file_ops.append_file(req.path, req.content)
-            return JSONResponse(status_code=200, content={
-                "status": "success",
-                "path": req.path,
-                "bytes_written": len(req.content.encode('utf-8')),
-                **diagnostics_dict(decision),
-            })
-        else:
-            request_id = svc.confirmation_hub.create_request(
-                client_id=client_id,
-                action="append",
-                path=req.path,
-                content=req.content
-            )
-            return JSONResponse(status_code=202, content={
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "message": f"Append requires confirmation.",
-                **diagnostics_dict(decision),
-            })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
+
+    result = router.route_write(
+        client_id, "append", WriteContentParams(path=req.path, content=req.content)
+    )
+    status_code, body = routed_write_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_delete")
 async def fs_delete(
     req: DeleteRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
-    """
-    Delete file — dual-path.
-    Auto-approved → delete directly → 200.
-    Pending → ConfirmationHub → 202.
-    Directories not supported.
-    """
+    """Delete file — auto-approve 200 / pending 202 via route_write. Directories not supported."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
@@ -620,74 +552,6 @@ async def fs_delete(
     if error:
         return JSONResponse(status_code=403, content=error)
 
-    decision = svc.check_access(client_id, "delete", req.path)
-    if decision.status == "denied":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-
-    try:
-        if decision.status == "allow":
-            # Auto-approved: delete directly via file_ops.
-            try:
-                result = svc.file_ops.delete_file(req.path)
-            except FileNotFoundError as e:
-                return JSONResponse(status_code=404, content={
-                    "status": "error",
-                    "message": str(e)
-                })
-            except IsADirectoryError as e:
-                return JSONResponse(status_code=400, content={
-                    "status": "error",
-                    "message": str(e)
-                })
-            except PathValidationError as e:
-                return JSONResponse(status_code=403, content={
-                    "status": "denied",
-                    "reason": str(e)
-                })
-            return JSONResponse(status_code=200, content={
-                "status": "success",
-                "path": result["path"],
-                "bytes_deleted": result["bytes_deleted"],
-                **diagnostics_dict(decision),
-            })
-        else:
-            # Pending: validate target without deleting, then hand off to Hub.
-            try:
-                target_path = svc.file_ops.validate_and_resolve_path(req.path)
-            except PathValidationError as e:
-                return JSONResponse(status_code=403, content={
-                    "status": "denied",
-                    "reason": str(e)
-                })
-            if not target_path.exists():
-                return JSONResponse(status_code=404, content={
-                    "status": "error",
-                    "message": f"File not found: {req.path}"
-                })
-            if target_path.is_dir():
-                return JSONResponse(status_code=400, content={
-                    "status": "error",
-                    "message": f"Cannot delete directory: {req.path}"
-                })
-            file_size = target_path.stat().st_size
-            request_id = svc.confirmation_hub.create_request(
-                client_id=client_id,
-                action="delete",
-                path=req.path,
-                content=None
-            )
-            return JSONResponse(status_code=202, content={
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "path": req.path,
-                "size": file_size,
-                "message": "Delete requires confirmation.",
-                **diagnostics_dict(decision),
-            })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
+    result = router.route_write(client_id, "delete", DeleteParams(path=req.path))
+    status_code, body = routed_write_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
