@@ -159,9 +159,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) | EC + MK | S1+MK | ARCH | CROSS | L | IDEA | 2026-05-28 |
 | BL-063 | Correlation ID Discipline (Cross-Service Tracing) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
-| BL-070 | HTTP-Adapter Routing-Konsolidierung in M² Hub (sync on BL-058, incl. Worker-Authz-Endpoint + Action-Registry) | EC + M2 | S1+M2 | ARCH | CROSS | L | IDEA | 2026-05-25 |
-| BL-071 | OperationRouter Execution-Pfad-Unifizierung (auto-approve + pending durch einen WriteExecutor-Pfad) | M2 | M2 | REF | LOCAL | M | IDEA | 2026-05-28 |
-| BL-072 | Post-BL-070 Architecture Consolidation (Router-Split + Approval-Workflow Unification) | M2 + EC | M2 | ARCH | CROSS | L | IDEA | 2026-05-28 |
+| BL-071 | OperationRouter Execution-Pfad-Unifizierung (auto-approve + pending durch einen WriteExecutor-Pfad) | M2 | M2 | REF | LOCAL | M | READY | 2026-06-02 |
+| BL-072 | Post-BL-070 Architecture Consolidation (Router-Split + Approval-Workflow Unification) | M2 + EC | M2 | ARCH | CROSS | L | READY | 2026-06-02 |
 
 ---
 
@@ -711,7 +710,9 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### BL-069 — Gepetto MCP Tooling Adapter Audit & Optimization
 
-**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-24
+**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-06-02
+
+- **Input from BL-070 AP-A/AP-B (2026-06-02):** `http_common.py` ist durch die AP-A-Renderer (`routed_read_to_http`/`routed_write_to_http`/`_routed_error_to_http`) und die AP-B-Worker-Schleuse (`extract_and_validate_worker_self_read`) gewachsen. **LOC-Watch:** bei >500 Zeilen Split-Kandidat (BL-070 Concept §3 A.4). Zusätzlich für das Symmetrie-Audit (Sub-question 3): die neue `/access_read`-Route (Whole-File) und der Worker-Self-Read auf `GET /ops/pending/{id}` müssen gegen die MCP-Surface geprüft werden.
 
 - **Trigger:** Aufgekommen 2026-05-24 während BL-05Y AP-2b Implementation. Operator-Beobachtung: Claude greift wiederholt zu `fs-local`-Tools, obwohl Memory #6 `gepetto-access` als Default vorschreibt. Drift-Analyse zeigte, dass die Ursache nicht reine Disziplin-Schwäche ist, sondern dass einzelne `fs-local`-Tools im praktischen AI-Gebrauch tatsächlich ergonomischer/effizienter sind als ihre `gepetto-access`-Entsprechungen, und in einigen Fällen `gepetto-access` Equivalente fehlen. Ziel: gepetto-access (MCP-Adapter) UND die HTTP-Adapter-Pendants auf Vollständigkeit, Effizienz und Token-Freundlichkeit auditieren.
 
@@ -771,70 +772,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Pytest-Infrastructure (BL-065)
   - Profile-Generator und Container-Tooling (BL-050)
   - Implementation der gefundenen Optimierungen — das sind Folge-BLs
-
----
-
-### BL-070 — HTTP-Adapter Routing-Konsolidierung in M² Hub
-
-**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-25 (re-scoped: + Action-Registry)
-
-- **Trigger:** Symmetrisch zu BL-058. BL-05Y closure (with scope disclaimer) exposed that the adapter-thinness goal was NOT delivered. HTTP-Adapter zeigt dasselbe Muster wie MCP-Adapter: dupliziertes Routing, AccessDecision-Branching pro Endpoint, in-process AccessService-Aufrufe. BL-070 ist die HTTP-Seite der Konsolidierung, synchron zum BL-058-Pattern.
-
-- **Sequence position:** **NACH BL-058**, nicht parallel. BL-058 etabliert die Hub-Boundary und das MCP-Migrations-Pattern; BL-070 adoptiert es für die HTTP-Seite. Parallel-Lauf würde zu zwei verschiedenen Konsolidierungs-Reifegraden führen und das Konsolidierungs-Ziel selbst verfehlen.
-
-- **Goal:** HTTP-Adapter (`http_endpoints_*.py`) wird ebenfalls auf Hub-Boundary-Konsum reduziert. Endpoint-Handler werden dünn, Routing-Logik lebt in M² (Pattern aus BL-058 übernommen). Plus: Worker-Authz-Endpoint wird im Zuge des HTTP-Refactors angelegt.
-
-- **Worker-Authz-Endpoint (BL-05Y AP-8 Smoke-Finding 2026-05-25):** `worker_authorized` ist eine designte Authz-Rolle in `client_governance` (Spalte existiert, CLI exponiert sie, Tests verifizieren sie), aber **kein Endpoint prüft sie als Authz-Schleuse**. Worker-Bee (internal_2) hat `authz=worker` aber kein `gov`, was bedeutet: Worker kann seinen eigenen pending request über `GET /ops/pending/{id}` nicht lesen (Layer-3-Authz `governance_authorized` schlägt fehl). BL-05Y AP-6 hat die alte "404=executed"-Heuristik entfernt und damit den darunterliegenden Authz-Bug freigelegt. Im Zuge der HTTP-Routing-Konsolidierung wird die Authz-Schicht ohnehin angefasst — Worker-Endpoint passt in BL-070's Scope.
-
-- **Action-Registry (aufgekommen bei BL-058 Concept Phase 2026-05-25, re-scoped in BL-070):** Heute lebt die Action-Klassifikation hardcoded an 4+ Stellen:
-  1. `VALID_ACTIONS` frozenset (`access_service.py:98`, 11 Einträge)
-  2. `is_read_action` Tuple (`access_service.py:1196`, 7 Read-Actions)
-  3. Write-Branch Tuple `if action in ("write","append","edit","delete")` (`access_service.py:1290`)
-  4. MCP-Tool-Decorators (`mcp_adapter.py:main()`, 11× `@mcp.tool(annotations=...)`)
-  5. HTTP-Endpoint-Routes (HTTP-Adapter-Files, 11× `@router.post/get(...)`)
-  
-  Konsistenz wird per Code-Kommentar gehalten (*"Keep in sync with the action branches below"*). Eine neue Action erfordert Edits an 5+ Stellen — Drift-Quelle. **Goal Action-Registry:** zentrale `ActionSpec`-Dataclass (`name`, `category` READ/WRITE, `requires_confirmation`, `file_ops_method`, `params_type`, `mcp_annotations`, ggf. `worker_authorized_check`) als Single Source of Truth. `VALID_ACTIONS = REGISTRY.keys()`, `is_read_action = REGISTRY[action].category == READ`, Hub-Dispatch via Registry-Lookup, MCP-Tool-Decorators aus Registry generiert, HTTP-Routes aus Registry abgeleitet. Eine neue Action: ein Registry-Eintrag + `file_ops`-Methode + Params-Dataclass. **Warum in BL-070, nicht in BL-058:** BL-058 fasst Stelle 4 an (MCP-Adapter dünn), BL-070 fasst Stelle 5 an (HTTP-Adapter dünn). Action-Registry ersetzt 1+2+3+4+5 + BL-058-Inline-Mapping in einem Aufwasch. Komplexitäts-Verteilung sauber, BL-058 bleibt eng.
-
-- **Verification status (preliminary):** HTTP-Adapter-IST-Aufnahme ist Teil von BL-070's Concept-Phase. Aus BL-058 IST-Phase wird parallel die HTTP-Vergleichs-Sicht entstehen (siehe Bootstrap-Read 11 im BL-058 Handoff). Vollständige HTTP-IST kommt in BL-070 Concept-Phase 1.
-
-- **Concept Phase Required Before Implementation:**
-  - Phase 1: IST-Aufnahme HTTP-Endpoints (alle Routing-Verzweigungen, AccessDecision-Konsum)
-  - Phase 2: Adoption-Plan auf BL-058-Pattern (welche Hub-Boundary-Methoden werden gerufen, welche bleiben HTTP-spezifisch wie Request-Header-Extraktion)
-  - Phase 3: Worker-Authz-Endpoint-Design (worker-spezifischer Read-Pfad oder Erweiterung der Layer-3-Authz-Funktion)
-  - Phase 4: Action-Registry-Design (`ActionSpec`-Schema, Registry-Modul-Verortung, Migrations-Strategie für die 5 hardcoded Stellen + BL-058-Inline-Mapping)
-  - Phase 5: Konzept-Draft mit AP-Reihenfolge
-  - Phase 6: Triangle-Review
-
-- **Affected Components (preliminary):**
-  - EDIT: `Gepetto/EC/file_service/adapters/http_endpoints_file_ops.py` (oder analoge Endpoint-Datei) — Routing wird zu Hub-Aufrufen.
-  - EDIT: `Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py` — ops/pending-Pfad konsumiert Hub-Boundary direkt.
-  - EDIT: `Gepetto/EC/file_service/adapters/http_common.py` — Layer-3-Authz erweitert um worker-Pfad.
-  - NEW (optional): Worker-spezifisches Read-Endpoint oder Erweiterung von `GET /ops/pending/{id}` um worker-authz-Variante.
-  - NEW: Action-Registry-Modul (Pfad-Vorschlag: `Gepetto/EC/file_service/actions.py` oder Hub-nah in `Gepetto/M2/flow/`, abhängig von BL-058 OQ-1).
-  - EDIT: `Gepetto/EC/file_service/access_service.py` — `VALID_ACTIONS` + `is_read_action` + Write-Branch durch Registry-Lookups ersetzt.
-  - EDIT: BL-058 Hub-Inline-Mapping wird durch Registry-Lookup ersetzt (von BL-058 hinterlassen).
-  - EDIT: MCP-Tool-Decorators in `mcp_adapter.py` (aus Registry generiert) — synchron zum HTTP-Adapter-Refactor.
-  - EDIT: Tests — Hub-zentrierte Test-Strategie, HTTP-Endpoint-Tests auf Wire-Transport reduziert, Registry-Konsistenz-Tests neu.
-
-- **Input from BL-058 AP-3 (2026-05-25) — Auto-Approve vs Pending Asymmetrie → ausgegliedert nach BL-071 (2026-05-28):** Ursprünglich BL-070-Scope. IST-Aufnahme BL-070 (2026-05-28) zeigte: BL-058 hat die Asymmetrie auf Router-Ebene bereits aufgelöst — `route_write` branched intern (`_dispatch_auto_approve_write` vs `_dispatch_pending_write`), Adapter sehen nur ein einheitliches `RoutedWriteResult`. Die HTTP-Asymmetrie verschwindet automatisch mit der HTTP-Thinness-Adoption (BL-070 AP-A), kein eigener Execution-Refactor nötig. Was bleibt — die router-interne Doppelung zweier Execution-Wege (auto via `file_ops` direkt, pending via Hub→WriteExecutor) — ist lebender M²-Code, kein toter Code, und gehört nicht in die HTTP-Adapter-Konsolidierung. → **BL-071**.
-
-- **Estimated Aufwand:** L. Multi-AP-Implementation nach BL-058 + Triangle-Approval.
-
-- **Triangle-Pflicht:** JA, weil Authz-Architektur berührt + Hub-Boundary erweitert.
-
-- **Dependencies:**
-  - **BL-058 closed** (Hub-Boundary-Pattern muss stehen).
-  - BL-05Y closure (with scope disclaimer) — done.
-  - BL-051 fully merged — done.
-
-- **Not in scope:**
-  - MCP-Adapter-Refactor (→ BL-058)
-  - Response Vocabulary Consolidation (→ BL-05Z, post-BL-070)
-  - Audit-Log-Format-Aenderungen
-  - Identity & Trust (signierte Tokens etc.) (→ BL-062)
-
-- **Why IDEA:** Concept-Phase steht aus, Pattern muss von BL-058 erst etabliert werden.
-
 
 ---
 
