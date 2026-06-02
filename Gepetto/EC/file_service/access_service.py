@@ -55,10 +55,10 @@ Example:
 import yaml
 import os
 import sys
-import sqlite3
+import time
 import logging
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from typing import Dict, Optional, Tuple, Literal, Any
 from dataclasses import dataclass
 
@@ -387,8 +387,6 @@ class AccessService:
         left alone — they may be in legitimate execution by another
         running instance.
         """
-        from datetime import datetime, timezone, timedelta
-        
         now = datetime.now(timezone.utc)
         cutoff = now - timedelta(seconds=self._STALE_APPROVED_GRACE_SECONDS)
         
@@ -446,9 +444,6 @@ class AccessService:
         Chunked scan with hard timeout; an incomplete sweep is logged
         but does not block startup. Subsequent restarts continue cleanup.
         """
-        import time
-        from datetime import datetime, timezone, timedelta
-        
         payload_dir = self.confirmation_hub.payload_dir
         if not payload_dir.exists():
             return
