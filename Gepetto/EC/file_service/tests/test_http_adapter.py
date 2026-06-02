@@ -194,6 +194,18 @@ class TestHTTPAdapter:
         assert data["status"] == "success"
         assert "content" in data
         assert "Line 1" in data["content"]
+
+    def test_access_read_returns_full_content(self):
+        """BL-070: /access_read returns the whole file (route_read('read'))."""
+        response = self.client.post(
+            "/access_read",
+            json={"client_id": "internal_2", "path": "test.txt"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert "content" in data
+        assert "Line 1" in data["content"]
     
     def test_write_returns_pending_not_executed(self):
         """Test that write operation returns 202 pending, never executes directly"""

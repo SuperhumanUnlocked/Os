@@ -56,6 +56,9 @@ from pathlib import Path
 # Same-domain imports: EC/file_service
 from ..access_service import AccessService
 
+# Cross-domain import: M2 routing node (BL-070 AP-A)
+from Gepetto.M2.flow.operation_router import OperationRouter
+
 # Local adapter imports
 from .http_deps import get_config
 # Note: check_actor_non_identity (formerly check_ops_authorization) is
@@ -82,6 +85,19 @@ async def lifespan(app: FastAPI):
     )
     # Use raw service_config dict, not the Config object!
     app.state.config = app.state.access_service.service_config
+
+    # BL-070 AP-A: one OperationRouter per adapter process, sharing the
+    # AccessService's file_ops + confirmation_hub (symmetric to the MCP
+    # adapter, BL-058). HTTP lifecycle is static: unlike the MCP adapter,
+    # the HTTP path has no per-request config-freshness check and never
+    # replaces file_ops at runtime (no reload_config trigger on this side),
+    # so the router is built once and never needs rebuilding.
+    _svc = app.state.access_service
+    app.state.operation_router = OperationRouter(
+        access_service=_svc,
+        file_ops=_svc.file_ops,
+        confirmation_hub=_svc.confirmation_hub,
+    )
     
     host = app.state.config["http"]["host"]
     port = app.state.config["http"]["port"]
@@ -263,6 +279,15 @@ def create_app(
         run_startup_maintenance=True,
     )
     new_app.state.config = new_app.state.access_service.service_config
+
+    # BL-070 AP-A: OperationRouter built synchronously alongside the
+    # service (same static-lifecycle rationale as the lifespan path).
+    _svc = new_app.state.access_service
+    new_app.state.operation_router = OperationRouter(
+        access_service=_svc,
+        file_ops=_svc.file_ops,
+        confirmation_hub=_svc.confirmation_hub,
+    )
     
     # Register middleware (same logic as global app)
     @new_app.middleware("http")

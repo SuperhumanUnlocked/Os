@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
     from Gepetto.M2.flow.operation_result import OperationResult
+    from Gepetto.M2.flow.operation_router import RoutedReadResult, RoutedWriteResult
 
 
 def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[Optional[str], Optional[dict]]:
@@ -299,6 +300,83 @@ def operation_result_http_status(result: 'OperationResult') -> int:
 # ============================================
 # Ops Helpers
 # ============================================
+
+
+# ============================================
+# Routed*Result → HTTP Renderers (BL-070 AP-A)
+# ============================================
+
+# Failure-class → HTTP status. Shared by the read + write renderers; the
+# failure-class vocabulary is identical across route_read / route_write
+# (operation_router._FC_*). Anything not listed falls to 500 — a router
+# failure_class without a mapping is an internal error, never a silent
+# 200 OK. Mirrors the AP-A-0 renderer table.
+_ROUTED_ERROR_STATUS = {
+    "edit_invalid": 422,
+    "edit_validation_failed": 422,
+    "s1_unavailable": 503,
+    "limits_unavailable": 503,
+    "hub_unavailable": 503,
+    "hash_unavailable": 503,
+    "unsupported_action": 400,
+}
+
+
+def _routed_error_to_http(routed) -> tuple[int, dict]:
+    """Map a Routed*Result with outcome='error' to (status_code, body).
+
+    Shared by routed_read_to_http and routed_write_to_http — the
+    failure-class vocabulary is identical on both sides. Status from
+    _ROUTED_ERROR_STATUS (default 500). The body surfaces failure_class +
+    reason for debugging; diagnostics are flattened on top.
+    edit_validation_failed carries per-edit details in
+    diagnostics['edit_details'] (set by the router), so no special-case
+    extraction is needed here.
+    """
+    failure_class = routed.failure_class
+    status_code = _ROUTED_ERROR_STATUS.get(failure_class, 500)
+    body: dict = {"status": "error"}
+    if routed.reason is not None:
+        body["reason"] = routed.reason
+    if failure_class is not None:
+        body["failure_class"] = failure_class
+    body.update(routed.diagnostics or {})
+    return status_code, body
+
+
+def routed_read_to_http(routed: 'RoutedReadResult') -> tuple[int, dict]:
+    """Render a RoutedReadResult to (status_code, body) per the AP-A-0 table.
+
+    outcome is the primary discriminator:
+      - success            → 200, data + diagnostics flattened
+      - denied             → 403, reason verbatim (binary denied +
+                             anti-enumeration: the not_found-family is
+                             denied, not 404; exact reason stays in body)
+      - session_required   → 202, read mirror of write pending_confirmation
+      - error              → shared failure-class mapper
+    """
+    outcome = routed.outcome
+    if outcome == "success":
+        body: dict = {"status": "success"}
+        body.update(routed.data or {})
+        body.update(routed.diagnostics or {})
+        return 200, body
+    if outcome == "denied":
+        body = {"status": "denied"}
+        if routed.reason is not None:
+            body["reason"] = routed.reason
+        body.update(routed.diagnostics or {})
+        return 403, body
+    if outcome == "session_required":
+        body = {"status": "session_required"}
+        if routed.reason is not None:
+            body["reason"] = routed.reason
+        if routed.meta:
+            body["meta"] = dict(routed.meta)
+        body.update(routed.diagnostics or {})
+        return 202, body
+    # outcome == "error"
+    return _routed_error_to_http(routed)
 
 def normalize_path(path: str) -> str:
     """
