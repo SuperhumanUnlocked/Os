@@ -136,3 +136,25 @@ def create_session(adapter):
     return adapter.access_service.session_manager.create_session(
         adapter.client_id, rev
     )
+
+
+def approve_session_request(adapter):
+    """Simulate the full operator-approval workflow for a pending session_request.
+
+    Mirrors the two-step contract of the ops HTTP endpoint
+    (Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py):
+
+      1. session_request_store.approve(client_id) — removes the pending row
+         and logs an executed_requests entry with result='approved'. This is
+         what makes check_request_status() return 'approved' to route_poll.
+      2. session_manager.create_session(client_id, revision) — activates
+         the session so the consumer's repeated tool call succeeds.
+
+    Used by AP-6.1 consumer-poll cycle tests that need the workflow-store
+    side-effects, not just an active auth session.
+    """
+    svc = adapter.access_service
+    session_req = svc.session_request_store.approve(adapter.client_id)
+    rev = svc.session_store.get_current_root_revision()
+    svc.session_manager.create_session(adapter.client_id, rev)
+    return session_req

@@ -1,9 +1,11 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.57.0  
-**Date:** 2026-05-23  
+**Version:** v0.62.0  
+**Date:** 2026-05-25  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)
+
+
 
 ---
 
@@ -133,6 +135,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-055 | Registry Seed / Reconstructability | EC | S0 | NEW | CROSS | M | IDEA | 2026-05-01 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
 | BL-065 | Test-Suite Plausibility & Sinnhaftigkeits-Audit | CROSS | — | RESEARCH | CROSS | M | IDEA | 2026-05-13 |
+| BL-069 | Gepetto MCP Tooling Adapter Audit & Optimization (gepetto-access + HTTP-Adapter) | INFRA | — | RESEARCH | CROSS | M | IDEA | 2026-05-24 |
 
 ### Cluster G — Research & Spikes
 
@@ -151,9 +154,13 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-05V | `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen) | MK | — | REF | LOCAL | M | IDEA | 2026-05-02 |
 | BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings) | M2 | — | REF | LOCAL | M | IDEA | 2026-05-23 |
-| BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung | EC | S1 | REF | CROSS | M | IDEA | 2026-05-05 |
+| BL-05Z | Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops) | EC + M2 | S1 | ARCH | CROSS | M | IDEA | 2026-05-24 |
 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
+| BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) | EC + MK | S1+MK | ARCH | CROSS | L | IDEA | 2026-05-28 |
+| BL-063 | Correlation ID Discipline (Cross-Service Tracing) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
+| BL-071 | OperationRouter Execution-Pfad-Unifizierung (auto-approve + pending durch einen WriteExecutor-Pfad) | M2 | M2 | REF | LOCAL | M | READY | 2026-06-02 |
+| BL-072 | Post-BL-070 Architecture Consolidation (Router-Split + Approval-Workflow Unification) | M2 + EC | M2 | ARCH | CROSS | L | READY | 2026-06-02 |
 
 ---
 
@@ -224,7 +231,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### BL-036 — Multi-device setup (second device, laptop workflow)
 
-**Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-05-06 | `PROTECTED`
+**Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-05-23 | `PROTECTED`
 
 - **Vision:** Multi-Client-Architektur produktiv machen — zweites Device (ProArt P16) deploybar, Operator-Workflow "neuer Client = DB-Eintrag + Agent-Deployment + Profile in DB" funktioniert ohne Code-Änderungen am Backend. Erste Device parallel zur zweiten läuft als Single-Active-pro-Client. ProArt ist Test-Case und produktiver Konsument.
 - **Genesis:** BL-036 stand seit Phase 3.4 als vage "second device, laptop workflow"-Vision im Backlog. **Während BL-051 AP-10.5c (UI Per-Client-Restructure)** wurde 2026-05-06 sichtbar, dass das Backend heute strukturell single-client ist (RuntimeManager-Singleton, `/heavy/*`-Endpoints ohne `slot_id`-Argument, Agent-URL hardcoded aus Config statt DB). AP-10.5c hat den Frontend-Code Multi-Client-strukturiert vorbereitet (Akkordeon-pro-Client, n=1 funktional), aber die Backend-Architektur muss in einem eigenen, Triangle-reviewten BL umgesetzt werden. BL-036 wird damit von vager Vision zur konkreten Backend-Konsolidierung mit ProArt als Erst-Konsumenten.
@@ -270,6 +277,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Agent-Auto-Discovery / mDNS / Service-Discovery — explizite DB-Eintrag-Variante ist die einfachere
   - Multi-Operator (mehrere Operator-UIs gleichzeitig) — separate Sicherheits-Frage
 - **Carry-over from earlier vision:** Original vision (Phase 3.4 Era) bezog sich auf BL-002 und WP-3.4.1 als Vorbedingungen. Beide sind heute durch BL-046 Slice 1+2 und BL-051 abgedeckt; BL-036 erbt damit den vollen post-BL-051-Kontext.
+- **Input from BL-05Y v1.5 AP-0 (2026-05-23): Workspace-Root-Change Race-Window.** BL-05Y verlegt den `access_service.py` Reject-Sweep (`handle_workspace_root_change`) auf `OperationResult`-Konsum und behandelt heute `outcome == "not_pending"` nur als `logger.debug` — keine Eskalation. Begründung: im IST-Setup (per-client Workspace-Root + sequenzielles Client-Verhalten + Solo-Operator) ist die Race effektiv unerreichbar. **BL-036 ändert genau diese drei Constraints** (Multi-Device, möglicherweise Multi-Operator, parallele Aktivität pro Client-Slot). Bei BL-036 Concept-Phase prüfen: Soll der Reject-Sweep `not_pending` während Workspace-Root-Change als Integritäts-Verletzung eskalieren (harter Fail vs. Operator-Warnung vs. Rollback des Root-Change)? Triangle-Frage, betrifft `Gepetto/EC/file_service/access_service.py` Reject-Sweep-Loop. Quelle: BL-05Y Concept v1.5 §6.2.
 
 ---
 
@@ -441,32 +449,49 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-058 — MCP/HTTP Adapter S1-Routing-Erzwingung
+### BL-05Z — Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops)
 
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-05
+**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-24
 
-- **Trigger:** Smoke-Finding F3 aus BL-051 AP-10.5b Pre-Smoke (2026-05-04, kritisch eingestuft, als Carry-Over bestätigt). Behauptung aus dem AP-10.5b-Handoff (Block 3c-Code-Lese): Der MCP-Adapter ruft `AccessService.check_access` direkt in-process auf, nicht über HTTP zu S1. Daraus folgt: wenn der S1-FastAPI-Service down ist, während der MCP-Adapter-Prozess weiter läuft (separate Prozesse, separate Lifecycles), können MCP-Tool-Calls auf Auto-Approve weiterhin ausgeführt werden. Audit-Logging und Policy-Re-Checks finden in dieser Konstellation nicht statt, weil der S1-Prozess, der das Logging und die zentrale Policy-Auswertung macht, nicht läuft. Das ist ein Sicherheits-Gap: Operator hat keine Möglichkeit, MCP-Aktivität zu tracken, wenn Gepetto down ist.
-- **Verification status:** Behauptung steht als Code-Lese-Notiz im Handoff, ist **nicht** durch Live-Test reproduziert worden. Erste Aufgabe in einem zukünftigen AP wäre die IST-Verifikation: MCP-Adapter-Prozess läuft, S1-Service stoppen, beobachten ob MCP-Tool-Calls weiter durchgehen.
-- **Question:** Wie soll der Daten-Flow zwischen MCP-Adapter und S1 strukturiert werden, damit S1 zwingend Single Point of Audit/Policy ist?
-- **Architectural shape (preliminary, not authoritative):**
-  - **Soll-Eigenschaft 1:** S1 ist alleinige Policy- und Audit-Stelle. Beide Adapter (HTTP + MCP) sind reine Wire-Clients dagegen.
-  - **Soll-Eigenschaft 2:** S1-down = beide Adapter blocken hart, kein Adapter-internes Fallback.
-  - **Soll-Eigenschaft 3:** Symmetrie zwischen HTTP- und MCP-Pfad in Bezug auf Authoritativität von S1 (Option A aus AP-10.5b-Concept v0.8.9 ist die Basis).
-  - Konkrete Implementations-Variante (HTTP-Client gegen S1-FastAPI vs. RPC-ähnliche Variante mit eigenem Wire-Format vs. Domain-Socket) ist Concept-Entscheidung, nicht hier.
-- **Affected Files (preliminary, falls Aktivierung):**
-  - EDIT: `Gepetto/EC/file_service/adapters/mcp_adapter.py` (1836 Zeilen, Stand 2026-05-13) — in-process `AccessService`-Aufrufe ersetzt durch HTTP-Calls gegen S1-Endpoints.
-  - EDIT: MCP-Adapter-Bootstrap — keine `AccessService`-Bibliotheks-Instanziierung mehr im MCP-Prozess.
-  - EDIT: Polling-Logik (`_poll_for_session`, `_poll_for_write_approval`) — muss über HTTP-Endpoints gegen S1 polling betreiben statt in-process. Eventuell entstehen dafür neue S1-Endpoints (`/ops/sessions/{id}/poll`, `/ops/pending/{id}/poll`).
-  - NEW: Tests für S1-down-Verhalten beider Adapter (HTTP-Adapter hängt vom S1-Prozess strukturell ab; ob er heute schon korrekt fail-closed ist, ist im Rahmen dieses BLs zu verifizieren).
-  - DOCS: Sicherheits-Section in Target_Architecture.md oder eigenes Sicherheits-Dokument: "S1 ist Single Point of Audit; Adapter sind nicht Audit-autonom".
-- **Estimated effort:** M–L. Reine Code-Verschiebung wäre S, aber Polling-Logik mit Pending-Session-/Write-Approval-Workflows über HTTP statt in-process aufzubauen erfordert sorgfältige Test-Coverage. Triangle-Review-pflichtig.
-- **Why this is its own BL:** Touches die Sicherheits-Architektur an einer Stelle, die bisher unterspezifiziert war (in-process-Bibliotheks-Coupling als Implementation, ohne dass die Architektur-Dokumentation die Implikationen für S1-down-Szenarien festhält). Eigenes BL erlaubt sauberen Triangle-Review-Pass und IST-Verifikation als ersten Schritt, bevor Code geschrieben wird.
+- **Trigger:** BL-05Y AP-3 entry analysis 2026-05-24. Beim Plan, den MCP-Write-Poll-Pfad auf `OperationResult.as_dict()` umzustellen, surfaced eine Architektur-Asymmetrie größer als BL-05Y-Scope: MCP-Tool-Responses tragen heute **drei distinkte Response-Vokabulare** unter überladenen Wire-Keys. Aus Client-Sicht ist jede Tool-Antwort dieselbe logische Frage ("was ist mit meinem Request passiert?"); die drei internen Sprachen reflektieren Implementations-Nähte, nicht Client-Semantik. BL-05Y AP-3 macht die Asymmetrie am Wire sichtbar (separater `outcome`-Key für Hub-Domain); BL-05Z konsolidiert.
+- **The three vocabularies today:**
+
+| Source | Axis | Examples |
+|---|---|---|
+| `AccessDecision.status` (sync gatekeeper) | Permission | `allow`, `denied`, `session_required`, `pending_confirmation` |
+| `OperationResult.outcome` (async Hub) | Domain | `executed`, `rejected`, `expired`, `failed`, `pending`, `approved` |
+| `file_ops`/`write_executor` (post-exec) | Filesystem | `success`, `error` |
+
+- **Goal:** Ein einheitliches Response-Vokabular Hub-seitig. Alle Adapter (MCP, HTTP, künftig gRPC/WebSocket) konsumieren *dieselbe* Shape und übersetzen nur protokoll-spezifisch. Eliminiert Outcome-Knowledge-Duplikation über Adapter hinweg (selbes Ziel wie BL-05Y, aber für die Pre-Approval / Read-Path-Achse, die BL-05Y bewusst ausgespart hat).
+- **Architectural shape (preliminary, Concept-Triangle decides):**
+  - **Option A:** `OperationOutcome` Literal erweitern um Permission-Axis-Werte (`allow`, `denied`, `session_required`). Ein Vokabular. Klar, aber das Hub-Domain-Konzept verwässert (`allow` ist keine Hub-Operation).
+  - **Option B:** Neuer Union-Type `SystemResponse = OperationResult | AccessOutcome`, beide tragen die 6 Diagnose-Felder, beide haben `as_dict()`. Adapter konsumieren via Duck-Typing (vorbereitet durch BL-05Y AP-3 `diagnostics_dict`-Generalisierung). Zwei Klassen, aber gleiche Wire-Shape.
+  - **Option C:** Neue Wrapper-Klasse `ToolResponse` hält entweder eine `AccessDecision` oder ein `OperationResult` und exponiert eine einheitliche `as_dict()`-API. Translation-Layer als eigene Klasse.
+  - Triangle-Pflicht: ja, da fundamentale Vokabular-Entscheidung mit Wirkung auf jeden Tool-Call-Response-Boundary.
+- **Affected Files (preliminary):**
+  - `Gepetto/M2/flow/operation_result.py` (Vokabular-Erweiterung oder neue Wrapper-Klasse)
+  - `Gepetto/EC/file_service/access_service.py` (~15 `AccessDecision`-Konstruktor-Sites, Return-Type von `check_access` umstellen)
+  - `Gepetto/EC/file_service/adapters/http_common.py` (`decision_to_http` → unified `result_to_http`)
+  - `Gepetto/EC/file_service/adapters/mcp_adapter.py` (Read-Path-`handle_*`-Methoden konsumieren neuen Type; Write-Path schon durch BL-05Y AP-3 auf neue Shape)
+  - `Gepetto/EC/file_service/adapters/http_endpoints_*.py` (8+ Files, mechanische Konsumenten)
+  - Tests: `test_mcp_governance.py`, `test_mcp_edit.py`, `test_mcp_delete.py`, `test_http_adapter.py`, `test_workspace_root_per_client.py` (~50 Asserts)
+- **What BL-05Y AP-3 already prepared:**
+  - Separate Wire-Keys (`status` für AccessDecision/file_ops, `outcome` für OperationResult) — Asymmetrie am Wire sichtbar gemacht
+  - `diagnostics_dict()` Duck-typed — Diagnose-Extraktion entkoppelt von Response-Vokabular
+  - `OperationResult.as_dict()` als Adapter-Konsum-Pattern etabliert
+  - `_response_with_diagnostics` Override-Mechanik entfernt
+- **Open questions for Concept phase:**
+  - Welche Option (A/B/C oder andere) für die Vereinigung? Triangle.
+  - Wo lebt die Translation? Hub-seitig oder Adapter-seitig? (Hub-seitig konsolidiert mehr, Adapter-seitig erhalt die heutige Trennung der Verantwortlichkeiten.)
+  - Bleibt das Wire-Format flach (alle Felder top-level) oder nested (`{vocabulary: "...", response: {...}}`)?
+  - Wie wird die Migration durchgeführt — Big-Bang oder per-Adapter (HTTP zuerst, MCP danach)?
+- **Estimated Aufwand:** M (geschnitten in 6-8 APs, mit AP-0 Concept + Triangle-Pass am Anfang).
+- **Why IDEA:** Concept- und Triangle-Pass stehen aus. Drei defensible Vereinigungs-Optionen, Migrations-Strategie offen.
+- **Dependencies:** **BL-05Y merged.** BL-05Z baut direkt auf BL-05Y-Closure auf und nutzt die in BL-05Y vorbereiteten Mechanismen (separate Wire-Keys, Duck-typed diagnostics_dict, OperationResult-Adapter-Konsum-Pattern). Sequence: BL-05Y → BL-05Z (Phase A: A1 → A2).
 - **Not in scope:**
-  - Refactor von `mcp_adapter.py` aus File-Size-Gründen (>1000 Zeilen). Das gehört zu BL-053 (Documentation Refresh Sweep), wo Code ohnehin gelesen wird.
-  - Audit-Log-Format-Änderungen in S1.
-  - Multi-Process-Isolation-Diskussion auf OS-Ebene (Container, User-IDs etc.).
-- **Dependencies:** **BL-051 fully merged** (Pflicht, weil AccessDecision-Vertrag aus AP-10.5b stabil sein muss als Grundlage). Beste Position: nach AP-11 (Cleanup), weil dort alter Code retired wird und neue Strukturierung präziser ansetzen kann.
-- **Input from BL-053 Phase III (PIII-11, 2026-05-13):** `mcp_adapter.py` ist 1836 LOC und damit über master.md §2 Refactor-Schwelle (~1000). BL-058 fasst alle 11 `handle_*`-Methoden grundlegend an (HTTP-Cutover) und baut die Polling-Logik strukturell um. Concept-Phase soll entscheiden, ob File-Split (mögliche Achsen: Read- vs Write-Handler-Mixin, Polling-Modul, Diagnostics+Audit-Helper-Modul) im selben Surgical Event mitgemacht wird oder als separater Folge-BL nach BL-058-Closure spawned. σ-Pivot-Argument für gleichzeitig: HTTP-Cutover ist der Konsument, der das Refactoring fachlich erzwingt. Argument für separat: BL-058 ist bereits Sicherheits-kritisch und Triangle-pflichtig — Aufpumpen könnte Sequence-Position destabilisieren.
+  - Reaktion auf neue Vokabular-Klassen außerhalb der Tool-Response-Achse (Audit-Events, Telemetry — die haben eigene Vokabulare und sind separate Architektur-Themen).
+  - HTTP-Status-Code-Mapping-Änderungen über das hinaus, was Vokabular-Konsolidierung nötig macht (BL-05Y hat TQ-2 dort schon entschieden).
+  - Wire-Protokoll-Wechsel (kein Umstieg auf JSON-RPC, gRPC, etc. — nur Vokabular-Konsolidierung im bestehenden MCP/HTTP-Wire-Format).
 
 ---
 
@@ -519,13 +544,18 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-062 — Identity & Trust Model
+### BL-062 — Identity, Trust & Client Topology
 
-**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
+**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-28 (Scope-Erweiterung)
 
 - **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befunde S-10, S-11 in `workspace/Governance_Process.md` v2.0). Zwei verbundene Trust-Lücken im IST-Stand: **(S-10)** `internal_0` (Gepetto_UI) trägt alle vier Authz-Flags (`governance_authorized`, `worker_authorized`, `registry_authorized`, `ollama_authorized` — obwohl `ollama_authorized=0` heute, das ist nur Default). Wer `X-Client-Id: internal_0` an Ops-Endpoints sendet, hat Vollzugriff. Trust-Modell: Header-basiert, ohne Signatur. Bei Multi-Device (BL-036) schickt ProArt `X-Client-Id: internal_0`, ist aber nicht der Original-Bootstrap. Zwei Maschinen, eine Identität. **(S-11)** External-Client-Identität kommt als `X-Client-Id` aus dem MCP-Adapter, ohne Signatur, ohne Replay-Schutz. Implizites Trust auf den Adapter selbst. Bei Hinzunahme weiterer External-Adapter (Cursor, weitere MCP-Varianten) skaliert das Modell schlecht.
 - **Background:** BL-058 (MCP/HTTP Adapter S1-Routing-Erzwingung) adressiert einen Teil davon (S1 als Single-Point-of-Audit, beide Adapter sind reine Wire-Clients), aber **nicht** die Identitäts-Authentifizierung an sich. BL-058 erzwingt, dass der Adapter über S1 geht; BL-062 erzwingt, dass der Adapter beweisen kann, **wer** er ist.
-- **Goal:** Klarer Identitäts-Vertrag pro Client-Slot. Optionen für das Concept: signierte Tokens (HMAC oder Public-Key), bestimmte Bootstrap-Mechanik für `internal_0` mit Maschinen-Bindung, Adapter-spezifische Sub-Identitäten (z.B. `external_1.adapter_id=claude_desktop_xyz`). Triangle-Review entscheidet, welche Variante.
+- **Goal:** BL-062 trägt **drei zusammenhängende Sub-Goals** (alle adressieren denselben Code-Bereich: `MK/governance/` + `clients`-Tabelle + Identitäts-Pfad in den Adaptern):
+  - **I. Identitäts-Vertrag (S-10, S-11) — ursprünglicher Kern:** Klarer Identitäts-Vertrag pro Client. Optionen für das Concept: signierte Tokens (HMAC oder Public-Key), bestimmte Bootstrap-Mechanik für `internal_0` mit Maschinen-Bindung, Adapter-spezifische Sub-Identitäten (z.B. `external_1.adapter_id=claude_desktop_xyz`). Ohne diesen Vertrag ist die `client_id` nur eine Header-Behauptung (`X-Client-Id`), siehe BL-070 Concept §2.3.
+  - **II. Topologie-Flexibilisierung — Client-Logik-Refactor (BL-070 IST, 2026-05-28):** Das 7-Slot-Universum (`external_1..3`, `internal_0..3`) ist heute Python-hartcodiert in `Gepetto.MK.governance.slots`; SQLite-CHECK auf `client_id` ist bewusst nicht gesetzt (Schema-Kommentar: "SQLite cannot ALTER CHECK constraints without a full table rebuild"). Daraus folgt heute: **keine neuen Clients zur Laufzeit ergänzbar ohne Code-Change.** Ziel: Clients müssen einfach hinzugefügt werden können (CLI/API zum Anlegen, Lifecycle anlegen/deaktivieren/löschen, Validierung über Schema/Daten statt Python-Whitelist). Hängt eng mit Sub-Goal I zusammen: dynamische Topologie ohne Identitäts-Verifikation würde die Trust-Lücke vergrößern, nicht schließen.
+  - **III. Schema-Hygiene-Prinzip (BL-070 IST, 2026-05-28):** Konstitutive Discipline: **jedes Feld in `clients` muss aktive Konsumenten im Code haben**. Verifizierter Verstoß: `ollama_authorized` ist empirisch tot (0 Konsumenten Codebase-weit — komplette CRUD-Instrumentierung in Schema/Model/Store/CLI/Tests, aber kein `if client.ollama_authorized` in irgendeinem Service-Pfad). Decision: füllen oder entfernen. Zusätzlich: `CHECK (... IN (0,1))`-Constraints für die vier Authz-Flags nachrüsten (asymmetrisch zu den anderen Bool-Spalten, die alle die Constraint tragen). Plus: Bootstrap-Operator-Pfad dokumentieren (versteckter `internal_0` als einziger Default-Operator).
+
+  Triangle-Review entscheidet pro Sub-Goal die Realisierungs-Variante. Die drei Sub-Goals dürfen in eigene APs aufgeteilt werden, müssen aber **gemeinsam concepted** werden, weil sie denselben Code-Bereich berühren und sich gegenseitig bedingen (z.B. Topologie-Flexibilisierung verschiebt das Schema, was die Hygiene-Migration mitbestimmt; Identity-Vertrag muss wissen, wie Clients angelegt werden).
 - **Risk Axis:** C (sich ändernde Clients) primär. Trust-Modell ist zentral für Multi-Device und Multi-External-Adapter.
 - **Affected Files (preliminary, abhängig von Concept-Entscheidung):**
   - EDIT: `Gepetto/EC/file_service/adapters/http_common.py` (`extract_client_id` und Validierungs-Pfad)
@@ -533,12 +563,16 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - NEW: Identitäts-Provisioning-Mechanik (CLI-Subcommand, Token-Store, je nach Variante)
   - EDIT: `Gepetto.MK.governance.bootstrap` falls `internal_0`-Initialisierung Maschinen-bindend wird
   - DOCS: Sicherheits-Section in `Target_Architecture.md` oder eigenes Sicherheits-Dokument
-- **Estimated effort:** M. Triangle-Review-Pflicht (Sicherheits-Architektur).
+- **Estimated effort:** L (Scope-Erweiterung 2026-05-28 nach BL-070 IST: Topologie + Schema-Hygiene zusätzlich zu Identity/Trust). Triangle-Review-Pflicht (Sicherheits-Architektur + Topologie-Architektur).
 - **Why this is its own BL:** Cross-cutting Sicherheits-Thema, betrifft sowohl Bootstrap-Identität (internal_0) als auch External-Adapter-Trust. Eigenes BL erlaubt sauberen Concept-Schreibungs-Pass plus Triangle-Review, bevor Code geschrieben wird.
 - **Not in scope:**
   - Encryption/TLS auf Wire-Ebene (orthogonal, eigenes BL).
   - Audit-Log-Format-Änderungen (BL-058 oder eigenes BL).
 - **Dependencies:** **BL-051 fully merged**, **BL-036 Concept ready** (Multi-Device-Design beeinflusst Identitäts-Modell), idealerweise **BL-058 abgeschlossen oder co-designed** (S1 als Single-Point-of-Audit als Voraussetzung für sinnvolle Identitäts-Verifikation).
+- **Concrete IST Findings (BL-070 IST, 2026-05-28) — Belege für die drei Sub-Goals:**
+  1. **(Sub-Goal III) Schema-Hygiene Authz-Flags:** `clients.{ollama,worker,governance,registry}_authorized` sind `INTEGER NOT NULL DEFAULT 0` **ohne** `CHECK (... IN (0,1))`-Constraint — asymmetrisch zu `visible_in_ui`, `allow_full_file`, `read_auto_approve`, `write_auto_approve` (alle mit Constraint). Authz-Flags akzeptieren beliebige Integer. Wird im BL-062-Concept als Schema-Migration adressiert.
+  2. **(Sub-Goal III) `ollama_authorized` empirisch tot:** Codebase-weite Suche bestätigt **0 Konsumenten**: vollständig in Schema/Model (`models.py:48`)/Store (`store.py:132`)/CLI (`cli.py:153,189`)/Flag-Liste (`tooling.py:80`)/Tests instrumentiert, aber kein einziger Service-Code-Pfad prüft `client.ollama_authorized`. Im Seed ist es zudem bei keinem Slot gesetzt. Concept-Entscheidung ist binär: entweder mit operativer Bedeutung füllen (Inference-Gate konkret spezifizieren und implementieren) oder Feld entfernen (Migration removes column, Model/Store/CLI/Tests vereinfachen sich). Default-Empfehlung: entfernen, falls niemand sich an den Use-Case erinnert; Vorrats-Felder erzeugen Cognitive Load ohne Gegenwert.
+  3. **(Sub-Goal I + III) Operator-Pfad post-Seed leer außer verstecktem Admin:** Post-Seed hat nur `internal_0` (Bootstrap-Admin "Gepetto_UI", `visible_in_ui=0`) `governance_authorized=1`. Alle sichtbaren Slots sind authz-blank — Operator-Identitäten entstehen erst durch explizite CLI-Edits. Vermutlich Absicht (least-privilege bootstrap), aber dokumentations-würdig und formalisierungs-würdig: in einer frischen DB kann niemand außer dem versteckten `internal_0` governance-Operationen ausführen. Identity-Vertrag (Sub-Goal I) muss das Bootstrap-Verhalten formalisieren; Topologie-Flexibilisierung (Sub-Goal II) muss klären, wie neue Operator-Identitäten erzeugt werden.
 
 ---
 
@@ -671,3 +705,186 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Drops oder Konsolidierungen selbst (Folge-BLs)
   - Live-Smoke-Test-Strategie (separater Aspekt; Pytest != Live-System per Phase-4.3-Smoke-Lehre)
   - Pytest-Infrastructure-Refactors (z.B. Fixture-Konsolidierung) — das wäre separates Hygiene-Item
+
+---
+
+### BL-069 — Gepetto MCP Tooling Adapter Audit & Optimization
+
+**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-06-02
+
+- **Input from BL-070 AP-A/AP-B (2026-06-02):** `http_common.py` ist durch die AP-A-Renderer (`routed_read_to_http`/`routed_write_to_http`/`_routed_error_to_http`) und die AP-B-Worker-Schleuse (`extract_and_validate_worker_self_read`) gewachsen. **LOC-Watch:** bei >500 Zeilen Split-Kandidat (BL-070 Concept §3 A.4). Zusätzlich für das Symmetrie-Audit (Sub-question 3): die neue `/access_read`-Route (Whole-File) und der Worker-Self-Read auf `GET /ops/pending/{id}` müssen gegen die MCP-Surface geprüft werden.
+
+- **Trigger:** Aufgekommen 2026-05-24 während BL-05Y AP-2b Implementation. Operator-Beobachtung: Claude greift wiederholt zu `fs-local`-Tools, obwohl Memory #6 `gepetto-access` als Default vorschreibt. Drift-Analyse zeigte, dass die Ursache nicht reine Disziplin-Schwäche ist, sondern dass einzelne `fs-local`-Tools im praktischen AI-Gebrauch tatsächlich ergonomischer/effizienter sind als ihre `gepetto-access`-Entsprechungen, und in einigen Fällen `gepetto-access` Equivalente fehlen. Ziel: gepetto-access (MCP-Adapter) UND die HTTP-Adapter-Pendants auf Vollständigkeit, Effizienz und Token-Freundlichkeit auditieren.
+
+- **Topic:** Vollständiges Audit der Gepetto-eigenen Tooling-Adapter mit dem Ziel, dass keine AI mehr zu fremden Tools greifen muss, weil eigene überlegen sind. Adapter-Symmetrie: MCP (`gepetto-access`) und HTTP (S1 file_service) sollen funktional und ergonomisch gleichwertig sein.
+
+- **Motivation:** Zielgruppe ist ausschließlich AI. Jede Drift-Triggernde Ergonomie-Lücke ist ein produktivitätsrelevanter Bug. Tokens sind die Hauptknappheit; jede Round-Trip-Reduktion und jeder Response-Format-Gewinn rechnet sich über die Lebenszeit der Adapter unmittelbar.
+
+- **Sub-questions to clarify before commitment:**
+  1. **Befehlsvollständigkeit:** Welche sinnvollen File-Operations fehlen heute? Erster Befund (BL-05Y AP-2b): `access_stat` / `access_file_info` (Existenz + Metadata in einem Call ohne Read-Misuse), `access_read_multi` mit `full=true` oder Volltext-Default (heute Default-80-Zeilen-Limit zwingt zu Workarounds bei Bootstrap-Reads), möglicherweise weitere bei systematischer Sichtung.
+  2. **Response-Format-Effizienz:** Wie verbrauchen heutige Responses Tokens? Beispiele: `access_search_content` mit `truncated: true` ohne Total-Match-Count zwingt zu Spekulation; redundante Metadaten in jedem Tool-Response (z.B. `client_id`, `client_workspace_root`, `approval_outcome` in jeder Antwort — wann nötig, wann Lärm?); ist `git-style diff`-Output bei `access_edit` immer optimal oder bei Bulk-Edits kompakter aggregierbar?
+  3. **Symmetrie MCP ↔ HTTP:** Welche Funktionen hat heute der eine Adapter, die der andere nicht hat? HTTP-Endpoints in `Gepetto/EC/file_service/adapters/http_endpoints_*` müssen mit der MCP-Surface in `Gepetto/EC/file_service/adapters/mcp_adapter.py` symmetrisch sein, damit AI-Konsumenten beider Wege (z.B. Worker Bee via HTTP vs. Claude via MCP) gleichwertige Möglichkeiten haben. Drift hier ist Coding-Invariant #1 (Interface First) Verletzung.
+  4. **Reflex-Trigger-Identifikation:** Konkrete Listen, welche `fs-local`/`bash`-Tool-Aufrufe Claude in der Praxis statt `gepetto-access` macht und warum (Default-Lese-Limits, fehlende Tools, ungewohnte Parameter-Namen, Diff-Output etc.). Memory #6 erfasst nur das Verhalten — das Audit findet die strukturellen Ursachen.
+  5. **HTTP-Adapter-API-Ergonomie:** HTTP-Caller (Worker Bee, UI, künftige Adapter) sind ebenfalls AI-Konsumenten. Gleiche Effizienz-/Token-Disziplin gilt: Response-Shapes, Error-Surfaces, Read/Write-Symmetrie. BL-064 (Discriminated-Union-Schema für `/execute`-class Endpoints) ist verwandt aber Domain-spezifisch; BL-069 ist tooling-spezifisch.
+
+- **Initial Examples (from BL-05Y AP-2b observation, non-exhaustive):**
+
+  **Befehls-Lücken (MCP-Side, `gepetto-access`):**
+  - `access_stat` / `access_file_info` fehlt — Existenz+Größe+mtime in einem Call. Heute Workaround: `access_read_preview lines=1` (semantisches Misuse).
+  - `access_read_multi` Default-80-Zeilen-Limit zu eng für Bootstrap-Read von langen Dokumenten (master.md, Konzepte, Code-Files). Vorschlag: `full=true` Parameter oder per-Path `lines`-Override, oder lines=None = Volltext.
+  - `access_list` Output-Format vs. `fs-local:list_directory` `[FILE]`/`[DIR]`-Prefixe: zu vergleichen, ob Klarheit gleichwertig.
+
+  **Response-Token-Effizienz:**
+  - `access_search_content` `truncated: true` + `match_count: 20` ohne Total-Match-Count — AI weiß nicht, ob feinerer Filter nötig oder ob 20 ausreichend sind.
+  - Audit-Metadaten (`client_id`, `client_workspace_root`, `requested_path_kind`, `approval_mode`, `approval_outcome`) in *jedem* Tool-Response — bei `auto`-Approval und stabilem Workspace-Root sind diese 4-5 Felder pure Token-Last. Idee: Audit-Felder nur bei Abweichungen vom Erwartungswert (z.B. `approval_outcome != "approved"`) oder nur in expliziten Debug-Modi.
+
+  **HTTP-Adapter-Pendant (`Gepetto/EC/file_service/adapters/http_endpoints_*`):**
+  - Symmetrie zu MCP prüfen: welche `access_*`-Operations sind über HTTP verfügbar, welche nicht?
+  - Response-Shapes: heute z.T. `{"status": "success", "data": {...}}`-Pattern, z.T. direkte DTOs — Konsistenz-Audit.
+  - Error-Shapes: dito (siehe BL-064 für /execute, hier für tooling-Endpoints).
+
+- **Expected Output:** Audit-Bericht (~3-5 Seiten) mit:
+  - (a) Liste fehlender Befehle (MCP + HTTP), priorisiert nach AI-Use-Case-Häufigkeit
+  - (b) Liste ergonomischer Schwächen mit Reflex-Trigger-Identifikation (welche fs-local/bash-Reflexe sie auslösen)
+  - (c) Response-Format-Optimierungsvorschläge mit Token-Schätzung
+  - (d) Symmetrie-Lücken MCP↔HTTP mit Konvergenz-Empfehlungen
+  - (e) Vorschlag für Folge-BLs (Implementation), gruppiert nach Aufwand/Impact
+
+  Aus dem Bericht entstehen 0..N Implementation-BLs.
+
+- **Triangle-Review-Pflicht:** Ja, vor Implementation. Tooling-Adapter sind Coding-Invariant #1 (Interface First) Territorium; Änderungen am Interface betreffen ALLE AI-Konsumenten (Claude, ChatGPT, Gemini, Worker Bees, künftige Agents). Audit-Methodik und Priorisierungs-Kriterien sind Concept-Level.
+
+- **Affected Components (preliminary):**
+  - MCP-Side: `Gepetto/EC/file_service/adapters/mcp_adapter.py` (gepetto-access tool definitions), `Gepetto/MK/policies/worker_governance.yaml` (falls Policy-relevant)
+  - HTTP-Side: `Gepetto/EC/file_service/adapters/http_endpoints_fileops.py`, `http_endpoints_ops_pending.py`, weitere `http_endpoints_*.py` falls existent
+  - DTOs: `Gepetto/EC/file_service/dtos/`
+  - Tests: alle adapter-tests in `Gepetto/EC/file_service/tests/`
+
+- **Estimated Aufwand:** M für den Audit selbst (1-2 Sessions mit systematischer Tool-Surface-Sichtung + Response-Analyse). Implementation-Folge-BLs separat geschnitten, einzeln vermutlich S-M.
+
+- **Dependencies:** Keine harten. Logisch sinnvoll nach BL-05Y-Closure (HTTP-Adapter werden in AP-3 bis AP-6 ohnehin angefasst — Audit kann auf den Post-BL-05Y-Stand aufbauen). Synergie mit **BL-058** (MCP/HTTP Adapter S1-Routing-Erzwingung — adressiert Sicherheits-Aspekt der gleichen Adapter-Surfaces), **BL-064** (/execute Response Contract — adressiert Response-Shape-Disziplin für eine spezifische Endpoint-Klasse).
+
+- **Why IDEA:** Audit-Scope, Befehlsvollständigkeits-Kriterien und Token-Optimierungs-Schwelle sind Concept-Level-Fragen. Pre-Audit-Triangle-Review nötig, weil Tooling-Interfaces ALLE AI-Konsumenten betreffen.
+
+- **Not in scope:**
+  - S1-Routing-Erzwingung-Sicherheitsaspekt (BL-058)
+  - /execute-class Response Contracts (BL-064 — Domain-Endpoint-spezifisch, nicht Tooling)
+  - Pytest-Infrastructure (BL-065)
+  - Profile-Generator und Container-Tooling (BL-050)
+  - Implementation der gefundenen Optimierungen — das sind Folge-BLs
+
+---
+
+### BL-071 — OperationRouter Execution-Pfad-Unifizierung
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-28 (ausgegliedert aus BL-070)
+
+- **Trigger:** BL-058 AP-3 Input + BL-070 IST-Aufnahme (2026-05-28). `OperationRouter` hat heute zwei Execution-Wege für dieselbe Write-Operation: auto-approved writes laufen direkt durch `file_ops.write_file/append_file/delete_file` (`_dispatch_auto_approve_write` + auto-Branch in `_dispatch_edit`), pending writes durch `ConfirmationHub → WriteExecutor → file_ops` (`_dispatch_pending_write`). Beides ist lebender Code, aber dieselbe logische Operation wird auf zwei Pfaden ausgeführt — Drift-Quelle (z.B. Hash-Discipline, Exception-Mapping, Diagnostics nur in einem Pfad gepflegt).
+
+- **Abgrenzung zu BL-070:** BL-070 (HTTP-Adapter-Konsolidierung) löst die *Adapter-seitige* Asymmetrie automatisch mit, weil die dünnen Handler nur noch `route_write` rufen und den Fork nicht mehr sehen. BL-071 ist die *Router-interne* Restschuld: die zwei Execution-Wege unter `route_write` zu einem zusammenführen. Reine M²-Subsystem-Arbeit (`operation_router.py` + `WriteExecutor`), kein EC/HTTP-Bezug.
+
+- **Sequence position:** **NACH BL-070.** Solange die Adapter noch migriert werden, bleibt die Router-Innenseite stabil; erst wenn alle Konsumenten über `route_write` laufen, lohnt der interne Umbau ohne paralleles Risiko.
+
+- **Goal:** Auto-approve und pending teilen sich einen gemeinsamen Execution-Pfad durch `WriteExecutor`. Konkret: `WriteExecutor.execute()` akzeptiert content-from-memory (heute liest es `payload_file: Path`) — entweder als content-in-memory-Variante oder via synthetic-request-Konstruktor. Dann routen `_dispatch_auto_approve_write` und der auto-Branch von `_dispatch_edit` durch denselben `WriteExecutor`-Aufruf wie der pending-Pfad. Ein Execution-Weg, eine Stelle für Hash/Exception/Diagnostics-Discipline.
+
+- **Affected Components (preliminary):**
+  - EDIT: `Gepetto/M2/flow/write_executor.py` (oder analoge Verortung) — `execute()` um content-in-memory erweitern.
+  - EDIT: `Gepetto/M2/flow/operation_router.py` — `_dispatch_auto_approve_write` + `_dispatch_edit` auto-Branch auf gemeinsamen `WriteExecutor`-Pfad umstellen; toter direkter `file_ops`-Aufruf fällt im selben Commit.
+  - EDIT: Tests — Router-Write-Tests auf den unifizierten Pfad anpassen.
+
+- **Dead-Code-Disziplin:** Der bisherige direkte `file_ops`-Schreibaufruf im auto-approve-Branch fällt im selben Commit wie der Ersatz (gemeinsamer `WriteExecutor`-Pfad) — kein deferred Cleanup.
+
+- **Estimated Aufwand:** M. Single-Subsystem, klar abgegrenzt.
+
+- **Triangle-Pflicht:** JA — berührt die Execution-Schicht der Write-Pipeline (WriteExecutor-Contract-Änderung). Kein Authz/Identity-Bezug, aber Architektur-relevant.
+
+- **Dependencies:**
+  - **BL-070 closed** (Adapter laufen vollständig über `route_write`, Router-Innenseite kann gefahrlos umgebaut werden).
+
+- **Not in scope:**
+  - HTTP-Adapter-Konsolidierung (→ BL-070)
+  - Action-Registry (→ BL-070)
+  - Worker-Authz (→ BL-070)
+
+- **Why IDEA:** Concept-Phase steht aus, BL-070 muss erst durch.
+
+
+---
+
+### BL-071 — OperationRouter Execution-Pfad-Unifizierung
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-28 (ausgegliedert aus BL-070)
+
+- **Trigger:** BL-058 AP-3 Input + BL-070 IST-Aufnahme (2026-05-28). `OperationRouter` hat heute zwei Execution-Wege für dieselbe Write-Operation: auto-approved writes laufen direkt durch `file_ops.write_file/append_file/delete_file` (`_dispatch_auto_approve_write` + auto-Branch in `_dispatch_edit`), pending writes durch `ConfirmationHub → WriteExecutor → file_ops` (`_dispatch_pending_write`). Beides ist lebender Code, aber dieselbe logische Operation wird auf zwei Pfaden ausgeführt — Drift-Quelle (z.B. Hash-Discipline, Exception-Mapping, Diagnostics nur in einem Pfad gepflegt).
+
+- **Abgrenzung zu BL-070:** BL-070 (HTTP-Adapter-Konsolidierung) löst die *Adapter-seitige* Asymmetrie automatisch mit, weil die dünnen Handler nur noch `route_write` rufen und den Fork nicht mehr sehen. BL-071 ist die *Router-interne* Restschuld: die zwei Execution-Wege unter `route_write` zu einem zusammenführen. Reine M²-Subsystem-Arbeit (`operation_router.py` + `WriteExecutor`), kein EC/HTTP-Bezug.
+
+- **Sequence position:** **NACH BL-070.** Solange die Adapter noch migriert werden, bleibt die Router-Innenseite stabil; erst wenn alle Konsumenten über `route_write` laufen, lohnt der interne Umbau ohne paralleles Risiko.
+
+- **Goal:** Auto-approve und pending teilen sich einen gemeinsamen Execution-Pfad durch `WriteExecutor`. Konkret: `WriteExecutor.execute()` akzeptiert content-from-memory (heute liest es `payload_file: Path`) — entweder als content-in-memory-Variante oder via synthetic-request-Konstruktor. Dann routen `_dispatch_auto_approve_write` und der auto-Branch von `_dispatch_edit` durch denselben `WriteExecutor`-Aufruf wie der pending-Pfad. Ein Execution-Weg, eine Stelle für Hash-/Exception-/Diagnostics-Discipline.
+
+- **Affected Components (preliminary):**
+  - EDIT: `Gepetto/M2/flow/write_executor.py` (Verortung in Concept-Phase verifizieren) — `execute()` um content-in-memory erweitern.
+  - EDIT: `Gepetto/M2/flow/operation_router.py` — `_dispatch_auto_approve_write` + `_dispatch_edit` auto-Branch auf gemeinsamen `WriteExecutor`-Pfad umstellen; direkter `file_ops`-Schreibaufruf fällt im selben Commit.
+  - EDIT: Tests — Router-Write-Tests auf den unifizierten Pfad anpassen.
+
+- **Dead-Code-Disziplin:** Der bisherige direkte `file_ops`-Schreibaufruf im auto-approve-Branch fällt im selben Commit wie der Ersatz (gemeinsamer `WriteExecutor`-Pfad) — kein deferred Cleanup.
+
+- **Estimated Aufwand:** M. Single-Subsystem, klar abgegrenzt.
+
+- **Triangle-Pflicht:** JA — berührt die Execution-Schicht der Write-Pipeline (WriteExecutor-Contract-Änderung). Kein Authz-/Identity-Bezug, aber architektur-relevant.
+
+- **Dependencies:**
+  - **BL-070 closed** (Adapter laufen vollständig über `route_write`, Router-Innenseite kann gefahrlos umgebaut werden).
+
+- **Not in scope:**
+  - HTTP-Adapter-Konsolidierung (→ BL-070)
+  - Action-Registry (→ BL-070)
+  - Worker-Authz (→ BL-070)
+
+- **Why IDEA:** Concept-Phase steht aus, BL-070 muss erst durch.
+
+
+---
+
+### BL-072 — Post-BL-070 Architecture Consolidation
+
+**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-28 (ausgegliedert aus BL-070 Concept-Phase + OQ-4 + Workflow-Asymmetrie-Befund)
+
+- **Trigger:** Zwei zusammenhängende M²-Konsolidierungs-Themen, die in der BL-070-Concept-Phase identifiziert wurden, aber bewusst NICHT in BL-070 reingezogen werden (würden BL-070 HTTP-Thinness-Fokus verwässern, gegen Triangle-Empfehlung). Beide leben im M²-Subsystem, berühren `operation_router.py`, sind voneinander unabhängig realisierbar.
+
+- **Sub-Goal I — OperationRouter internal structure (>1000 LOC):** BL-058 hat `OperationRouter` als M²-Routing-Knoten etabliert; die Datei hat 1279 Zeilen, über master.md §2 Refactor-Schwelle (~1000 LOC). Param-Typen-Maps, Read-Routing, Write-Routing (auto + pending), Poll-Routing, Dispatch-Helper leben alle in einer Datei. Ziel: interne Struktur in mehrere Sub-Module aufteilen (params/results, read-routing, write-routing, poll-routing, registry-integration), öffentliche `route_*`-API stabil. Reine Code-Organisation, kein Verhaltens-Change.
+
+- **Sub-Goal II — Approval-Workflow Unification (Session ∪ Pending):** BL-070 IST 2026-05-28 hat verifiziert (`access_service.py:1207ff` vs `:1287ff`): Read- und Write-Workflows haben unterschiedliche Approval-Mechanismen — Read nutzt `session_store` (stateful "Lese-Session", batch-Approval, 4 Outcomes: auto / session-allow / session-required / denied), Write nutzt `confirmation_hub` (per-request Pending-Confirmation, 2 Outcomes: auto / pending). Zwei separat gewachsene Subsysteme für denselben konzeptionellen Schritt "Operator approved Action". Concept-Frage: lassen sich beide hinter eine gemeinsame Approval-Layer-Abstraktion bringen, oder ist die Risk-Asymmetrie (low-risk Reads → batch-Session, high-risk Writes → per-request) bewusst und soll erhalten bleiben (dann: Asymmetrie in `master.md` formalisieren statt verändern)? Concept-Phase entscheidet, Triangle-Review obligatorisch.
+
+- **Abgrenzung zu BL-071:** BL-071 unifiziert die Execution-Pfade *unter* `route_write` (auto via `file_ops` direkt vs pending via Hub → `WriteExecutor`). BL-072 Sub-Goal II unifiziert die *Approval*-Pfade auf höherer Ebene (Session vs Pending als Approval-Mechanismus). Verwandte Achsen, aber verschiedene Schichten.
+
+- **Sequence position:** **NACH BL-070 (zwingend) und idealerweise NACH BL-071.** BL-070 konsumiert die Router-API — soll während BL-072 nicht in Bewegung sein. BL-071 sollte vor Sub-Goal II durch sein, weil Execution-Pfad-Klarheit den Approval-Workflow-Umbau vereinfacht.
+
+- **Reihenfolge der Sub-Goals:** erst I (mechanisch, klein, M-Effort), dann II (konzeptionell, groß, L-Effort). Wenn Concept-Phase nahelegt, dass die zwei Sub-Goals unabhängig genug sind, können sie in zwei separate BLs gesplittet werden (BL-072a, BL-072b).
+
+- **Goal:** Konsolidierte M²-Architektur post-BL-070:
+  - **I.** `operation_router.py` < 1000 LOC, klare Sub-Modul-Grenzen, `route_*`-API stabil.
+  - **II.** Ein einheitlicher Approval-Layer **oder** dokumentierte bewusste Asymmetrie zwischen Read-Session und Write-Pending (mit klarer Architektur-Begründung in `master.md` / Target_Architecture).
+
+- **Triangle-Pflicht:** JA — Sub-Goal II berührt fundamentale Workflow-Architektur (Approval-Mechanismus über Subsysteme hinweg). Sub-Goal I könnte ohne Triangle gemacht werden (reiner mechanischer Refactor), wird aber im BL-072-Concept mitgeführt wegen Nähe zu Sub-Goal II.
+
+- **Affected Components (preliminary):**
+  - EDIT: `Gepetto/M2/flow/operation_router.py` (beide Sub-Goals)
+  - NEW: weitere `Gepetto/M2/flow/`-Module für Sub-Goal I (params/results, read-routing, write-routing, poll-routing)
+  - EDIT: `Gepetto/M2/flow/session_store.py` und `Gepetto/EC/file_service/confirmation_hub.py` (Sub-Goal II)
+  - EDIT: `Gepetto/EC/file_service/access_service.py` (Routing-Logik zwischen Session und Pending, Sub-Goal II)
+
+- **Estimated Aufwand:** L (Sub-Goal II dominiert). Sub-Goal I alleine wäre M.
+
+- **Dependencies:**
+  - **BL-070 closed** (Router-API stabil für Adapter-Konsumenten).
+  - **BL-071 closed** idealerweise (Execution-Pfad-Sauberkeit vor Approval-Workflow-Umbau).
+
+- **Not in scope:**
+  - HTTP-Adapter-Konsolidierung (→ BL-070)
+  - Action-Registry (→ BL-070)
+  - Worker-Authz (→ BL-070)
+  - Execution-Pfad-Unifizierung unter `route_write` (→ BL-071)
+
+- **Why IDEA:** Concept-Phase steht aus, BL-070 (+ BL-071) müssen erst durch.

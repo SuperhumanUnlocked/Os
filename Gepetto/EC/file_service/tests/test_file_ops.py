@@ -273,6 +273,34 @@ class TestFileOperations:
         assert len(result.content.encode('utf-8')) <= 20
         assert result.truncated is True
     
+    def test_read_file_no_limit(self):
+        """read_file returns the whole file without limits"""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        result = self.file_ops.read_file("test.txt", limits=limits)
+
+        assert result.lines_returned == 5
+        assert result.total_lines == 5
+        assert result.truncated is False
+        assert "Line 1" in result.content
+        assert "Line 5" in result.content
+
+    def test_read_file_ignores_max_lines(self):
+        """read_file returns all lines even when max_lines is set"""
+        limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
+        result = self.file_ops.read_file("test.txt", limits=limits)
+
+        assert result.lines_returned == 5
+        assert result.truncated is False
+        assert "Line 5" in result.content
+
+    def test_read_file_with_byte_limit(self):
+        """read_file enforces max_bytes as the hard cap"""
+        limits = ClientLimits(max_lines=0, max_bytes=20, allow_full_file=False)
+        result = self.file_ops.read_file("test.txt", limits=limits)
+
+        assert len(result.content.encode('utf-8')) <= 20
+        assert result.truncated is True
+
     def test_read_tail_no_limit(self):
         """Read tail without limits"""
         limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
@@ -340,6 +368,146 @@ class TestFileOperations:
         assert result.truncated is True
         assert result.truncation_marker is not None
         assert "more lines" in result.truncation_marker
+
+
+class TestCalculateFileHash:
+    """Test FileOperations.calculate_file_hash (BL-058 AP-3.4a)."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def test_hash_known_content(self):
+        """Hash of known content matches precomputed SHA256."""
+        target = self.workspace / "hello.txt"
+        target.write_text("hello", encoding="utf-8")
+        # SHA256(b"hello") = 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+        result = FileOperations.calculate_file_hash(target)
+        assert result == "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+
+    def test_hash_empty_file(self):
+        """Empty file hashes to SHA256 of empty bytes."""
+        target = self.workspace / "empty.txt"
+        target.write_bytes(b"")
+        # SHA256(b"") = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        result = FileOperations.calculate_file_hash(target)
+        assert result == "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+    def test_hash_missing_file_raises(self):
+        """Hash of missing file raises FileNotFoundError."""
+        target = self.workspace / "nonexistent.txt"
+        with pytest.raises(FileNotFoundError):
+            FileOperations.calculate_file_hash(target)
+
+
+class TestDeleteFile:
+    """Test FileOperations.delete_file (BL-058 AP-3.4c: actually deletes)."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations(self.workspace)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def test_delete_existing_file_removes_target(self):
+        """delete_file removes the file from disk and returns metadata."""
+        target = self.workspace / "victim.txt"
+        target.write_text("goodbye", encoding="utf-8")
+        assert target.exists()
+
+        result = self.file_ops.delete_file("victim.txt")
+
+        assert not target.exists()
+        assert result["path"] == "victim.txt"
+        assert result["bytes_deleted"] == len(b"goodbye")
+
+    def test_delete_returns_path_and_bytes_deleted_only(self):
+        """Return dict contains exactly path and bytes_deleted (no abs_path)."""
+        target = self.workspace / "small.txt"
+        target.write_text("x", encoding="utf-8")
+
+        result = self.file_ops.delete_file("small.txt")
+
+        assert set(result.keys()) == {"path", "bytes_deleted"}
+
+    def test_delete_missing_file_raises_and_no_side_effect(self):
+        """Missing file raises FileNotFoundError without touching anything."""
+        (self.workspace / "sibling.txt").write_text("untouched", encoding="utf-8")
+        with pytest.raises(FileNotFoundError):
+            self.file_ops.delete_file("nonexistent.txt")
+        # Sibling must remain untouched.
+        assert (self.workspace / "sibling.txt").exists()
+
+    def test_delete_directory_raises(self):
+        """Directory path raises IsADirectoryError, directory is preserved."""
+        target_dir = self.workspace / "mydir"
+        target_dir.mkdir()
+        (target_dir / "keep.txt").write_text("keep", encoding="utf-8")
+
+        with pytest.raises(IsADirectoryError):
+            self.file_ops.delete_file("mydir")
+
+        assert target_dir.is_dir()
+        assert (target_dir / "keep.txt").exists()
+
+    def test_delete_boundary_violation_raises(self):
+        """Path outside workspace raises PathValidationError."""
+        with pytest.raises(PathValidationError):
+            self.file_ops.delete_file("../etc/passwd")
+
+    def test_delete_empty_file(self):
+        """Empty file deletes cleanly with bytes_deleted=0."""
+        target = self.workspace / "empty.txt"
+        target.write_bytes(b"")
+
+        result = self.file_ops.delete_file("empty.txt")
+
+        assert not target.exists()
+        assert result["bytes_deleted"] == 0
+
+
+class TestEditFilePurity:
+    """Regression guard: edit_file must NOT mutate disk (BL-058 AP-3.3 Gemini guard).
+
+    The router calls edit_file before branching auto-approve vs pending.
+    If edit_file ever writes the target, a pending edit would silently
+    materialize before approval. This test pins the in-memory semantics.
+    """
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations(self.workspace)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def test_edit_file_does_not_mutate_disk(self):
+        """After successful edit_file, the target file still contains the original."""
+        from Gepetto.EC.file_service.file_ops import EditOperation
+
+        target = self.workspace / "sample.txt"
+        original_content = "hello world"
+        target.write_text(original_content, encoding="utf-8")
+        original_mtime = target.stat().st_mtime_ns
+
+        result = self.file_ops.edit_file(
+            "sample.txt",
+            [EditOperation("world", "there")],
+        )
+
+        # Result reflects the post-edit content.
+        assert result["content_after"] == "hello there"
+        # Disk is untouched.
+        on_disk = target.read_text(encoding="utf-8")
+        assert on_disk == original_content
+        # mtime unchanged (no write occurred).
+        assert target.stat().st_mtime_ns == original_mtime
 
 
 if __name__ == "__main__":

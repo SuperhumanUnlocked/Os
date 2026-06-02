@@ -73,6 +73,22 @@ def mock_file_ops(temp_dir):
     # Mock write_file and append_file
     file_ops.write_file = Mock(return_value={"status": "success"})
     file_ops.append_file = Mock(return_value={"status": "success"})
+
+    # Mock delete_file: emulate the real semantics (BL-058 AP-3.4c).
+    # delete_file now validates + deletes, returning {path, bytes_deleted}.
+    def delete_file_side_effect(path):
+        resolved = temp_dir["workspace_root"] / path
+        if ".." in str(path):
+            raise PathValidationError("Path traversal not allowed")
+        if not resolved.exists():
+            raise FileNotFoundError(f"File not found: {path}")
+        if resolved.is_dir():
+            raise IsADirectoryError(f"Cannot delete directory: {path}")
+        size = resolved.stat().st_size
+        resolved.unlink()
+        return {"path": path, "bytes_deleted": size}
+
+    file_ops.delete_file = Mock(side_effect=delete_file_side_effect)
     
     return file_ops
 
@@ -318,3 +334,26 @@ def test_execute_write_with_payload_none_hard_error(write_executor, temp_dir):
     assert result["status"] == "error"
     assert "requires payload" in result["error"]
     assert "payload_file is None" in result["error"]
+
+
+def test_execute_edit_writes_content_after(write_executor, mock_file_ops, temp_dir):
+    """BL-058 AP-3.3: edit action writes payload (== content_after) to target."""
+    payload_file = temp_dir["payload_dir"] / "req_edit01.txt"
+    payload_file.write_text("materialized content", encoding="utf-8")
+
+    request = {
+        "action": "edit",
+        "path": "edit_target.txt",
+        "payload_file": str(payload_file),
+        "payload_hash": "sha256:cafe",
+    }
+
+    result = write_executor.execute(request)
+
+    assert result["status"] == "success"
+    assert result["bytes_written"] == len("materialized content".encode("utf-8"))
+    # Edit dispatches to file_ops.write_file with the payload content.
+    mock_file_ops.write_file.assert_called_once()
+    call_args = mock_file_ops.write_file.call_args[0]
+    assert call_args[0] == "edit_target.txt"
+    assert call_args[1] == "materialized content"

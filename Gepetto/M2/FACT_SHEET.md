@@ -55,7 +55,8 @@ POST /execute {message, runtime, model_id, ...}
 |-----------|---------|
 | `service.py` | FastAPI app, port 8200, lifespan loads policies + service URLs, mandatory Registry DB |
 | `flow.ExecutionRouter` | S0-based routing decision (decide_route) + forwards (forward_to_s5, forward_to_s2, forward_to_s2_ollama) |
-| `flow.ConfirmationHub` | S1 pending write queue (create / approve / reject / cleanup) — used by S1 file_service |
+| `flow.ConfirmationHub` | S1 pending write queue lifecycle (create / approve / reject / cleanup); approve/reject/get return typed `OperationResult` |
+| `flow.OperationResult` | Frozen dataclass for Hub call results (`outcome`, `current_status`, `failure_class`, `reason`, `resolved_by`, `resolved_at`, `details`); shared vocabulary between Hub and HTTP/MCP adapters |
 | `policy.GovernanceBundle` | Assembles MK policy + RuntimeInstance fields into S5 `/run` request body |
 | `policy.WorkerPolicy` | Loads `worker_policy.yaml`, evaluates permissions and limits per client |
 | `identity.SessionManager` | External client session lifecycle (create, validate, expire) |
@@ -140,6 +141,7 @@ Gepetto/M2/
 ├── flow/
 │   ├── execution_router.py     # decide_route + forward_to_s5/s2/s2_ollama + normalize_s2_response
 │   ├── confirmation_hub.py     # S1 pending write queue (create/approve/reject lifecycle)
+│   ├── operation_result.py     # Hub call-result dataclass (outcome / current_status / failure_class / reason / ...)
 │   └── tests/
 ├── identity/
 │   ├── session_manager.py      # Session lifecycle (create, validate, expire)

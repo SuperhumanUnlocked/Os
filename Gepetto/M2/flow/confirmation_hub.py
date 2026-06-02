@@ -37,15 +37,18 @@ Manages the lifecycle of pending write/append/edit/delete operations with:
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 import hashlib
+import json
 import uuid
 import warnings
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Tuple
 
 from Gepetto.M2.flow.stores.pending_store import (
     ApprovalResult,
     PendingWriteRequest,
 )
 from Gepetto.M2.flow.stores.sqlite_pending_store import SQLitePendingStore
+from Gepetto.M2.flow.validation_outcome import ValidationOutcome
+from Gepetto.M2.flow.operation_result import FailureClass, OperationResult
 
 
 class ConfirmationHub:
@@ -168,150 +171,378 @@ class ConfirmationHub:
         records = self.store.list_by_status("pending", client_id=client_id)
         return [self._record_to_pending_dict(r) for r in records]
 
-    def get_request(self, request_id: str) -> Optional[Dict]:
+    def get_request(self, request_id: str) -> OperationResult:
         """
-        Get a single request by ID.
+        Get a single request by ID as OperationResult.
 
-        Returns metadata without payload content (for Ops API).
+        Returns OperationResult with current_status reflecting the DB row.
+        Outcome is terminal-only: populated for terminal states (executed /
+        rejected / expired / failed); None for pending / approved records
+        (the operation has not produced an outcome yet). Missing records
+        return outcome="not_found" with current_status=None.
+
+        Terminal reason and failure_class are reconstructed from
+        record.result_json via the _record_terminal_fields helper (BL-05Y
+        AP-4b Revision F); the helper is tolerant of malformed/missing
+        JSON and yields (None, None) in those cases.
+
         Used by HTTP Ops endpoints to get requesting_client_id for the
-        Actor≠Actor gate.
+        Actor≠Actor gate. Adapter-level diagnostics (payload_hash, paths,
+        etc.) live in details when present.
 
         Args:
             request_id: Request ID to retrieve
 
         Returns:
-            Request dict with metadata (no payload content)
-            None if request not found
+            OperationResult. operation="get" always; outcome is set only for
+            terminal states.
         """
         record = self.store.get(request_id)
         if record is None:
-            return None
-        return self._record_to_detail_dict(record)
+            return OperationResult(
+                operation="get",
+                outcome="not_found",
+                request_id=request_id,
+            )
 
-    def approve_request(self, request_id: str, approved_by: str = "admin") -> Dict:
+        # Outcome is terminal-only on the Read-Path. Pending/approved records
+        # are not yet terminal — the operation has no outcome yet (BL-05Y AP-4b
+        # Revision F clarification). For terminal states, outcome mirrors
+        # current_status. Unknown statuses fall through to "failed" defensively.
+        terminal_status_to_outcome = {
+            "rejected": "rejected",
+            "expired": "expired",
+            "executed": "executed",
+            "failed": "failed",
+        }
+        if record.status in ("pending", "approved"):
+            outcome = None
+        else:
+            outcome = terminal_status_to_outcome.get(record.status, "failed")
+        reason, failure_class = self._record_terminal_fields(record)
+        return self._record_to_operation_result(
+            record,
+            operation="get",
+            outcome=outcome,
+            failure_class=failure_class,
+            reason=reason,
+            details={
+                "client_id": record.client_id,
+                "action": record.action,
+                "path": record.path,
+                "payload_hash": record.payload_hash,
+                "target_pre_hash": record.target_pre_hash,
+                "created_at": record.created_at,
+                "expires_at": record.expires_at,
+                "payload_bytes": record.payload_bytes,
+            },
+        )
+
+    def approve_request(self, request_id: str, approved_by: str = "admin") -> OperationResult:
         """
         Approve and execute a pending request.
 
-        Args:
-            request_id: Request ID to approve
-            approved_by: Who approved (for audit)
+        Returns OperationResult. operation="approve". Outcomes:
+          - "executed":     full success (approved + executed + marked_executed)
+          - "failed":       integrity (hash mismatch) or domain (path/executor failure)
+                            after the record was transitioned via store.approve;
+                            record is now terminal-failed
+          - "not_found":    record absent at approve attempt
+          - "not_pending":  race lost (someone else resolved first); current_status
+                            + resolved_by/_at populated from store.get
+          - "expired":      record was pending but past expires_at; store.approve
+                            transitioned it to expired
 
-        Returns:
-            {"status": "success", "result": {...}}  on success
-            {"status": "error", "reason": "..."}    on any failure
+        BL-05X TQ-3 ordering (AP-2b correction): store.approve runs FIRST,
+        then validation. This ensures hash-mismatch and path-validation failures
+        terminate the record via store.mark_failed (terminal status "failed"),
+        not via store.reject on a pending record. See concept v1.6 §5.1.
 
         Process:
-            1. Fetch record from store; verify it exists and is pending
-            2. Verify payload_hash (payload file unchanged?)
-            3. Optional: Verify target_pre_hash (target file unchanged?)
-            4. store.approve(...) — transitions pending → approved
-               (atomic, expiry-aware)
-            5. WriteExecutor.execute()
-            6. store.mark_executed(...) or store.mark_failed(...)
-            7. Cleanup payload on terminal state
-
-        Integrity checks (return error BEFORE store.approve):
-            - payload_hash mismatch → reason="payload_modified", payload cleaned
-            - target_pre_hash mismatch → reason="target_modified", payload cleaned
-              (BL-05X behavioural drift: legacy kept payload "for retry"; no
-              retry workflow exists, so payload is cleaned for symmetry.)
+            1. Fetch record. Missing → not_found.
+            2. store.approve(...) atomically transitions pending → approved
+               (or returns NOT_PENDING / EXPIRED / NOT_FOUND).
+            3. _verify_payload_hash. Failure → store.mark_failed,
+               cleanup payload, return outcome=failed/integrity.
+            4. _verify_target_pre_hash. Failure → store.mark_failed,
+               cleanup payload, return outcome=failed (integrity or domain
+               per ValidationOutcome.failure_class).
+            5. WriteExecutor.execute(). Success → store.mark_executed +
+               cleanup payload, return outcome=executed. Failure →
+               store.mark_failed + cleanup payload, return outcome=failed/domain.
         """
+        # 1. Fetch record (cheap not_found check before touching store.approve)
         record = self.store.get(request_id)
         if record is None:
-            return {"status": "error", "reason": f"Request not found: {request_id}"}
-        if record.status != "pending":
-            return {"status": "error", "reason": f"Request not pending: {record.status}"}
+            return OperationResult(
+                operation="approve",
+                outcome="not_found",
+                request_id=request_id,
+            )
 
-        # Verify payload integrity (skip for payload-less actions like delete)
-        if record.payload_hash is not None:
-            payload_file = self.payload_dir / f"{request_id}.txt"
-            if not self._verify_hash(payload_file, record.payload_hash):
-                # Payload modified → reject via store, cleanup payload
-                self.store.reject(
-                    request_id,
-                    resolved_by="system",
-                    reason="payload_modified",
-                )
-                self._cleanup_payload(request_id)
-                return {"status": "error", "reason": "Payload hash mismatch (file modified)"}
-
-        # Optional: Verify target integrity
-        if record.target_pre_hash:
-            # Validate path first (CRITICAL!)
-            try:
-                from Gepetto.EC.file_service.file_ops import FileOperations
-                file_ops = FileOperations(self.workspace_root)
-                target_path = file_ops.validate_and_resolve_path(record.path)
-            except Exception as e:
-                return {"status": "error", "reason": f"Path validation failed: {e}"}
-
-            if target_path.exists():
-                if not self._verify_hash(target_path, record.target_pre_hash):
-                    # Target modified → reject via store, cleanup payload
-                    # (BL-05X behavioural drift, see method docstring)
-                    self.store.reject(
-                        request_id,
-                        resolved_by="system",
-                        reason="target_modified",
-                    )
-                    self._cleanup_payload(request_id)
-                    return {"status": "error", "reason": "Target file changed since request (retry with new request)"}
-
-        # Transition pending → approved (atomic, expiry-aware)
+        # 2. Atomic transition pending → approved (BL-05X TQ-3: approve FIRST)
         approve_result = self.store.approve(request_id, resolved_by=approved_by)
-        if approve_result is not ApprovalResult.SUCCESS:
-            return self._map_failure(approve_result, request_id, action="approve")
 
-        # Execute the operation. WriteExecutor consumes the same dict shape
-        # that the legacy 'created_event' carried; build it from the record.
+        if approve_result is ApprovalResult.NOT_FOUND:
+            return OperationResult(
+                operation="approve",
+                outcome="not_found",
+                request_id=request_id,
+            )
+
+        if approve_result is ApprovalResult.NOT_PENDING:
+            # Race lost. Re-read for resolved_by/_at diagnostics.
+            fresh = self.store.get(request_id)
+            if fresh is None:
+                return OperationResult(
+                    operation="approve",
+                    outcome="not_found",
+                    request_id=request_id,
+                    reason="Request disappeared after transition conflict",
+                )
+            return self._record_to_operation_result(
+                fresh,
+                operation="approve",
+                outcome="not_pending",
+            )
+
+        if approve_result is ApprovalResult.EXPIRED:
+            fresh = self.store.get(request_id)
+            if fresh is None:
+                return OperationResult(
+                    operation="approve",
+                    outcome="expired",
+                    request_id=request_id,
+                    current_status="expired",
+                )
+            return self._record_to_operation_result(
+                fresh,
+                operation="approve",
+                outcome="expired",
+            )
+
+        if approve_result is not ApprovalResult.SUCCESS:
+            # Defensive: any other unexpected enum value
+            return OperationResult(
+                operation="approve",
+                outcome="failed",
+                request_id=request_id,
+                failure_class="domain",
+                reason=f"Unexpected store result: {approve_result}",
+            )
+
+        # 3. Validate payload hash (record now in 'approved' state)
+        payload_check = self._verify_payload_hash(record)
+        if not payload_check.ok:
+            self.store.mark_failed(
+                request_id,
+                error=payload_check.reason or "payload_modified",
+                failure_class=payload_check.failure_class,
+            )
+            self._cleanup_payload(request_id)
+            return OperationResult(
+                operation="approve",
+                outcome="failed",
+                request_id=request_id,
+                current_status="failed",
+                failure_class=payload_check.failure_class,
+                reason=payload_check.reason,
+                details=dict(payload_check.details),
+            )
+
+        # 4. Validate target pre-hash + path domain validation
+        target_check = self._verify_target_pre_hash(record)
+        if not target_check.ok:
+            self.store.mark_failed(
+                request_id,
+                error=target_check.reason or "target_or_path_invalid",
+                failure_class=target_check.failure_class,
+            )
+            self._cleanup_payload(request_id)
+            return OperationResult(
+                operation="approve",
+                outcome="failed",
+                request_id=request_id,
+                current_status="failed",
+                failure_class=target_check.failure_class,
+                reason=target_check.reason,
+                details=dict(target_check.details),
+            )
+
+        # 5. Execute via WriteExecutor
         created_event = self._record_to_executor_event(record)
         result = self.write_executor.execute(created_event)
 
         if result.get("status") == "success":
-            details = {
+            executed_details = {
                 "written_bytes": result.get("bytes_written") or result.get("bytes_deleted") or 0,
                 "target_hash_after": result.get("target_hash_after"),
-                "result": result,
+                "executor_status": "success",
             }
-            self.store.mark_executed(request_id, details)
-            # Cleanup payload on success
+            self.store.mark_executed(request_id, executed_details)
             self._cleanup_payload(request_id)
-            return {"status": "success", "result": result}
-        else:
-            self.store.mark_failed(
-                request_id,
-                error=str(result.get("reason") or result.get("error") or "execution_failed"),
+            # Re-read record to surface accurate resolved_by/_at on the result.
+            # Symmetric to the reject_request SUCCESS path: the store is the
+            # single source of truth for terminal-state diagnostics, including
+            # the actual approving actor passed via store.approve(resolved_by=).
+            # (BL-05Y AP-4a IST-Revision D: Hub-API truth-flow symmetry.)
+            fresh = self.store.get(request_id)
+            if fresh is None:
+                # Should not happen post-mark_executed; defensive fallback.
+                return OperationResult(
+                    operation="approve",
+                    outcome="executed",
+                    request_id=request_id,
+                    current_status="executed",
+                    details=executed_details,
+                )
+            return self._record_to_operation_result(
+                fresh,
+                operation="approve",
+                outcome="executed",
+                details=executed_details,
             )
-            # Cleanup payload on failed execution too (BL-05X TQ-3 contract)
-            self._cleanup_payload(request_id)
-            return {"status": "error", "result": result}
 
-    def reject_request(self, request_id: str, reason: Optional[str] = None) -> Dict:
+        # Executor reported failure (domain-level: business logic refused write)
+        executor_reason = str(
+            result.get("reason") or result.get("error") or "execution_failed"
+        )
+        self.store.mark_failed(
+            request_id,
+            error=executor_reason,
+            failure_class="domain",
+        )
+        self._cleanup_payload(request_id)
+        # Re-read record for resolved_by/_at on the failed-terminal result.
+        fresh = self.store.get(request_id)
+        failed_details = {
+            "executor_status": result.get("status"),
+            "executor_reason": executor_reason,
+        }
+        if fresh is None:
+            # Defensive fallback.
+            return OperationResult(
+                operation="approve",
+                outcome="failed",
+                request_id=request_id,
+                current_status="failed",
+                failure_class="domain",
+                reason=executor_reason,
+                details=failed_details,
+            )
+        return self._record_to_operation_result(
+            fresh,
+            operation="approve",
+            outcome="failed",
+            failure_class="domain",
+            reason=executor_reason,
+            details=failed_details,
+        )
+
+    def reject_request(
+        self,
+        request_id: str,
+        reason: Optional[str] = None,
+        rejected_by: str = "admin",
+    ) -> OperationResult:
         """
         Reject a pending request.
 
         Args:
             request_id: Request ID to reject
             reason: Optional rejection reason
+            rejected_by: Client identifier of the rejecting actor.
+                Default "admin" preserved for backwards compatibility;
+                HTTP/MCP adapters should pass the actual approving client_id
+                so OperationResult.resolved_by reflects truth, not a hardcoded
+                placeholder. (BL-05Y AP-4a IST-Revision D.)
 
         Returns:
-            {"status": "success"} on success
-            {"status": "error", "reason": "..."} on failure
+            OperationResult. operation="reject".
+            On SUCCESS: outcome="rejected", current_status="rejected".
+            On NOT_FOUND: outcome="not_found", current_status=None.
+            On NOT_PENDING: outcome="not_pending" with current_status + resolved_by/_at
+                from a follow-up store.get() (so race-lost callers see who won).
+                If the record vanished between transition and get: outcome="not_found".
+            On EXPIRED: outcome="expired", current_status="expired".
 
         Process:
             1. store.reject(...) — transitions pending → rejected (atomic)
-            2. Cleanup payload file
+            2. Cleanup payload file on SUCCESS
+            3. Map ApprovalResult to OperationResult
         """
         result = self.store.reject(
             request_id,
-            resolved_by="admin",
+            resolved_by=rejected_by,
             reason=reason,
         )
-        if result is not ApprovalResult.SUCCESS:
-            return self._map_failure(result, request_id, action="reject")
 
-        self._cleanup_payload(request_id)
-        return {"status": "success"}
+        if result is ApprovalResult.SUCCESS:
+            self._cleanup_payload(request_id)
+            # Re-read record to surface accurate current_status + resolved_*.
+            record = self.store.get(request_id)
+            if record is None:
+                # Should not happen post-SUCCESS; defensive fallback.
+                return OperationResult(
+                    operation="reject",
+                    outcome="rejected",
+                    request_id=request_id,
+                    current_status="rejected",
+                )
+            return self._record_to_operation_result(
+                record,
+                operation="reject",
+                outcome="rejected",
+                reason=reason,
+            )
+
+        if result is ApprovalResult.NOT_FOUND:
+            return OperationResult(
+                operation="reject",
+                outcome="not_found",
+                request_id=request_id,
+            )
+
+        if result is ApprovalResult.NOT_PENDING:
+            # Race lost — fetch record so caller sees who/when resolved it.
+            record = self.store.get(request_id)
+            if record is None:
+                return OperationResult(
+                    operation="reject",
+                    outcome="not_found",
+                    request_id=request_id,
+                    reason="Request disappeared after transition conflict",
+                )
+            return self._record_to_operation_result(
+                record,
+                operation="reject",
+                outcome="not_pending",
+            )
+
+        if result is ApprovalResult.EXPIRED:
+            # store.reject transitioned an expired-pending record to expired.
+            record = self.store.get(request_id)
+            if record is None:
+                return OperationResult(
+                    operation="reject",
+                    outcome="expired",
+                    request_id=request_id,
+                    current_status="expired",
+                )
+            return self._record_to_operation_result(
+                record,
+                operation="reject",
+                outcome="expired",
+            )
+
+        # Defensive: NOT_APPROVED should never come back from store.reject
+        return OperationResult(
+            operation="reject",
+            outcome="failed",
+            request_id=request_id,
+            failure_class="domain",
+            reason=f"Unexpected store result: {result}",
+        )
 
     def cleanup_expired_requests(self) -> int:
         """
@@ -332,24 +563,6 @@ class ConfirmationHub:
     # ------------------------------------------------------------------
     # Internal mapping helpers
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _map_failure(result: ApprovalResult, request_id: str, *, action: str) -> Dict:
-        """Map non-SUCCESS ApprovalResult into the legacy dict-error shape.
-
-        The legacy reason strings are preserved for HTTP/MCP-callsite
-        compatibility. BL-05Y will replace this with OperationResult.
-        """
-        if result is ApprovalResult.NOT_FOUND:
-            return {"status": "error", "reason": f"Request not found: {request_id}"}
-        if result is ApprovalResult.NOT_PENDING:
-            return {"status": "error", "reason": f"Request not pending: {request_id}"}
-        if result is ApprovalResult.NOT_APPROVED:
-            return {"status": "error", "reason": f"Request not approved: {request_id}"}
-        if result is ApprovalResult.EXPIRED:
-            return {"status": "error", "reason": f"Request expired: {request_id}"}
-        # Defensive fallback (should never happen)
-        return {"status": "error", "reason": f"{action} failed: {result}"}
 
     @staticmethod
     def _record_to_pending_dict(record) -> Dict:
@@ -381,6 +594,81 @@ class ConfirmationHub:
             "payload_bytes": record.payload_bytes,
         }
 
+    def _record_terminal_fields(
+        self,
+        record,
+    ) -> Tuple[Optional[str], Optional[FailureClass]]:
+        """Reconstruct terminal (reason, failure_class) from record.result_json.
+
+        BL-05Y AP-4b Revision F: the Read-Path must surface what the Write-Path
+        produced. Rejected records carry ``{"reason": <str>}``; failed records
+        carry ``{"error": <str>, "failed_at": <iso>, "failure_class": <str>}``.
+        For any other status (pending/approved/executed/expired) both fields
+        are None.
+
+        Read-Path is tolerant: missing/malformed ``result_json`` yields
+        ``(None, None)`` rather than raising. Pre-AP-4b legacy ``failed``
+        records lack ``failure_class`` in the persisted JSON; they read as
+        ``failure_class=None``. New records always carry it (Store contract).
+        """
+        if record.status not in ("rejected", "failed"):
+            return None, None
+
+        try:
+            payload = json.loads(record.result_json or "{}")
+        except (json.JSONDecodeError, TypeError):
+            return None, None
+        if not isinstance(payload, dict):
+            return None, None
+
+        if record.status == "rejected":
+            reason = payload.get("reason")
+            return (reason if isinstance(reason, str) else None), None
+
+        # status == "failed"
+        reason = payload.get("error")
+        failure_class = payload.get("failure_class")
+        return (
+            reason if isinstance(reason, str) else None,
+            failure_class if failure_class in ("domain", "integrity") else None,
+        )
+
+    def _record_to_operation_result(
+        self,
+        record,
+        *,
+        operation,
+        outcome,
+        failure_class=None,
+        reason=None,
+        details=None,
+    ) -> OperationResult:
+        """Mechanically map a PendingWriteRecord to OperationResult.
+
+        Mechanical record enrichment only — callers decide operation, outcome,
+        failure_class, reason and details semantically. This helper just
+        copies record fields and parses ISO-string timestamps to datetime.
+
+        Parses record.resolved_at (ISO string from store) to datetime via
+        datetime.fromisoformat(). A None resolved_at stays None. A malformed
+        ISO string propagates ValueError as system/data corruption per §5.1.
+        """
+        resolved_at_dt = None
+        if record.resolved_at:
+            resolved_at_dt = datetime.fromisoformat(record.resolved_at)
+
+        return OperationResult(
+            operation=operation,
+            outcome=outcome,
+            request_id=record.request_id,
+            current_status=record.status,
+            resolved_by=record.resolved_by,
+            resolved_at=resolved_at_dt,
+            reason=reason,
+            failure_class=failure_class,
+            details=details or {},
+        )
+
     def _record_to_executor_event(self, record) -> Dict:
         """Build the dict shape WriteExecutor consumes from a record.
 
@@ -409,6 +697,108 @@ class ConfirmationHub:
             "target_pre_hash": record.target_pre_hash,
             "expires_at": record.expires_at,
         }
+
+    # ------------------------------------------------------------------
+    # Validation helpers (AP-2b — return ValidationOutcome, no exceptions)
+    # ------------------------------------------------------------------
+
+    def _verify_payload_hash(self, record) -> ValidationOutcome:
+        """Verify the on-disk payload file matches the recorded hash.
+
+        Returns ValidationOutcome(ok) for payload-less actions (delete) or
+        when the hash matches. Returns failure with failure_class='integrity'
+        on mismatch.
+
+        System errors (OSError, PermissionError on file read) propagate as
+        Python exceptions per concept v1.6 §5.1 — they are not converted
+        into ValidationOutcome failures.
+        """
+        # Payload-less actions (delete) have no hash to verify
+        if record.payload_hash is None:
+            return ValidationOutcome(status="ok")
+
+        payload_file = self.payload_dir / f"{record.request_id}.txt"
+        if not payload_file.exists():
+            return ValidationOutcome(
+                status="payload_modified",
+                failure_class="integrity",
+                reason="Payload hash mismatch (file modified)",
+                details={
+                    "expected": record.payload_hash,
+                    "actual": None,
+                    "payload_file": str(payload_file),
+                },
+            )
+
+        actual = self._calculate_hash(payload_file)
+        if actual != record.payload_hash:
+            return ValidationOutcome(
+                status="payload_modified",
+                failure_class="integrity",
+                reason="Payload hash mismatch (file modified)",
+                details={
+                    "expected": record.payload_hash,
+                    "actual": actual,
+                    "payload_file": str(payload_file),
+                },
+            )
+
+        return ValidationOutcome(status="ok")
+
+    def _verify_target_pre_hash(self, record) -> ValidationOutcome:
+        """Verify the target file (if recorded) matches the recorded pre-hash.
+
+        Three sub-cases:
+        - No target_pre_hash recorded → ok (no check requested)
+        - Path validation fails on domain grounds → path_invalid (domain)
+        - Target file absent at approve time → ok (race window between
+          record-time and approve-time; recorded behaviour preserved)
+        - Hash mismatch → target_modified (integrity)
+
+        System errors (OSError on file read) propagate as Python exceptions.
+        Path-validation exceptions are caught and classified as domain-level
+        path_invalid; OSError-type exceptions from os.path internals are
+        NOT caught (they propagate to HTTP 500 path per concept §5.1).
+        """
+        if not record.target_pre_hash:
+            return ValidationOutcome(status="ok")
+
+        # Domain path validation — validate_and_resolve_path raises on
+        # workspace-boundary violations; we classify those as path_invalid.
+        try:
+            from Gepetto.EC.file_service.file_ops import FileOperations
+            file_ops = FileOperations(self.workspace_root)
+            target_path = file_ops.validate_and_resolve_path(record.path)
+        except (OSError, PermissionError):
+            # System-level path errors propagate — per §5.1
+            raise
+        except Exception as e:
+            return ValidationOutcome(
+                status="path_invalid",
+                failure_class="domain",
+                reason=f"Path validation failed: {e}",
+                details={"path": record.path},
+            )
+
+        if not target_path.exists():
+            # Race window: target was present when recorded, gone by approve.
+            # Recorded behaviour preserves this as ok (proceed with write).
+            return ValidationOutcome(status="ok")
+
+        actual = self._calculate_hash(target_path)
+        if actual != record.target_pre_hash:
+            return ValidationOutcome(
+                status="target_modified",
+                failure_class="integrity",
+                reason="Target file changed since request (retry with new request)",
+                details={
+                    "expected": record.target_pre_hash,
+                    "actual": actual,
+                    "path": str(target_path),
+                },
+            )
+
+        return ValidationOutcome(status="ok")
 
     # ------------------------------------------------------------------
     # Private payload + hash helpers (unchanged from legacy)

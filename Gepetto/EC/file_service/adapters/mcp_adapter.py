@@ -20,6 +20,7 @@
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.FileService.AccessService"
+#   - "Gepetto.M2.Flow.OperationRouter"
 #   - "Gepetto.M2.Flow.ConfirmationHub"
 # DependsOn:
 #   - "pip:fastmcp@2.14.0"
@@ -35,6 +36,9 @@ Read Tools:
 - access_read_preview: Read first N lines
 - access_read_tail: Read last N lines
 - access_read_range: Read line range
+- access_read_multi: Read first N lines of multiple files
+- access_search_content: Grep-like content search
+- access_tree: Recursive directory tree
 
 Write Tools:
 - access_write: Overwrite file (requires confirmation)
@@ -50,9 +54,7 @@ Security:
 
 import sys
 import os
-import json
 import time
-import hashlib
 from pathlib import Path
 from typing import Optional
 
@@ -61,12 +63,63 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 # Same-domain imports: EC/file_service
-from ..access_service import AccessService, AccessDecision
-from ..file_ops import FileOperations, ClientLimits, PathValidationError, EditOperation, EditValidationError
-from .http_common import diagnostics_dict
+from ..access_service import AccessService
+from ..file_ops import EditOperation
 
 # Cross-domain imports: M2 components
-from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
+from Gepetto.M2.flow.operation_params import (
+    DeleteParams,
+    EditDryRunParams,
+    EditParams,
+    ListParams,
+    ReadFileParams,
+    ReadParams,
+    ReadPreviewParams,
+    ReadRangeParams,
+    ReadTailParams,
+    SearchContentParams,
+    TreeParams,
+    WriteContentParams,
+)
+from Gepetto.M2.flow.operation_router import (
+    OperationRouter,
+    RoutedPollResult,
+    RoutedReadResult,
+)
+
+
+# Per-action MCP tool annotations (BL-070 AP-C). The 8 read tools share
+# one read-only instance; writes differ only in destructiveHint (append
+# is non-destructive). access_poll is not a file action and keeps its
+# inline annotation. edit_dry_run is the dry_run flag on access_edit,
+# not a tool -> registry-only, no entry here.
+_READ_ONLY_ANNOTATION = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+_MCP_ANNOTATIONS: dict[str, ToolAnnotations] = {
+    "read": _READ_ONLY_ANNOTATION,
+    "list": _READ_ONLY_ANNOTATION,
+    "read_preview": _READ_ONLY_ANNOTATION,
+    "read_tail": _READ_ONLY_ANNOTATION,
+    "read_range": _READ_ONLY_ANNOTATION,
+    "search_content": _READ_ONLY_ANNOTATION,
+    "read_multi": _READ_ONLY_ANNOTATION,
+    "tree": _READ_ONLY_ANNOTATION,
+    "write": ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True,
+        idempotentHint=False, openWorldHint=False,
+    ),
+    "append": ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False,
+        idempotentHint=False, openWorldHint=False,
+    ),
+    "edit": ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True,
+        idempotentHint=False, openWorldHint=False,
+    ),
+    "delete": ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True,
+        idempotentHint=False, openWorldHint=False,
+    ),
+}
 
 
 class MCPAdapter:
@@ -76,13 +129,20 @@ class MCPAdapter:
     Coordinates between FastMCP and Access Service components.
     """
     
-    # Polling configuration.
-    # Session polling: binary approval, fast turnaround expected
-    SESSION_POLL_INTERVAL = 3   # seconds between polls
-    SESSION_POLL_MAX = 30       # max wait time
-    # Write polling: human review, stay under ~60s client timeout
-    WRITE_POLL_INTERVAL = 5     # seconds between polls
-    WRITE_POLL_MAX = 45         # max wait time
+    # BL-058 AP-6.1 — Fast-Path polling configuration.
+    # The adapter holds a short server-side fast-path on top of the
+    # consumer-poll model: if approval lands within FAST_PATH_MAX_SECONDS
+    # the response is the transparent terminal (success / denied / error);
+    # otherwise the adapter returns a structured Pending response with
+    # `meta.poll_tool = "access_poll"` and the consumer takes over polling.
+    #
+    # Read=3s / Write=5s retry_after hints reflect the typical operator
+    # latency: read-session approvals are binary clicks; write approvals
+    # often require content review.
+    FAST_PATH_MAX_SECONDS = 5
+    FAST_PATH_POLL_INTERVAL = 1
+    RETRY_AFTER_READ_SECONDS = 3
+    RETRY_AFTER_WRITE_SECONDS = 5
     
     def __init__(
         self,
@@ -123,6 +183,15 @@ class MCPAdapter:
         # Get components
         self.file_ops = self.access_service.file_ops
         self.confirmation_hub = self.access_service.confirmation_hub
+
+        # Operation router (BL-058 AP-4.2): one router per adapter
+        # process, sharing the three dependencies above. Rebuilt by
+        # _ensure_config_freshness when file_ops is replaced.
+        self.router = OperationRouter(
+            access_service=self.access_service,
+            file_ops=self.file_ops,
+            confirmation_hub=self.confirmation_hub,
+        )
     
     # ========================================================================
     # JIT Config Freshness
@@ -164,6 +233,16 @@ class MCPAdapter:
                 self.file_ops = self.access_service.file_ops
                 self.client_limits = self.access_service.get_client_limits(self.client_id)
                 self.client = self.access_service.mk_store.get_client(self.client_id)
+
+                # Rebuild the router so it points at the new file_ops
+                # instance. access_service and confirmation_hub stay
+                # identity-stable across reload (confirmation_hub is
+                # re-wired in place, not re-instantiated).
+                self.router = OperationRouter(
+                    access_service=self.access_service,
+                    file_ops=self.file_ops,
+                    confirmation_hub=self.confirmation_hub,
+                )
                 
                 self._last_config_sig = current_sig
                 
@@ -177,236 +256,458 @@ class MCPAdapter:
                       file=sys.stderr, flush=True)
     
     # ========================================================================
-    # All governance now handled by AccessService.check_access()
+    # All governance now handled by OperationRouter.route_read / route_write
+    # (BL-058). Adapter holds AccessService only for bootstrap/reload.
     # ========================================================================
-    
-    def _session_required_response(self, decision: AccessDecision) -> dict:
+
+    # ============================================================================
+    # Approval Polling — read-only observation of pending_confirmation
+    # states; never creates or modifies approvals. Session-required polling
+    # now lives in _handle_session_required (read path goes through router).
+    # ============================================================================
+
+    # ============================================================================
+    # BL-058 AP-6.1 — Fast-Path Polling + Consumer-Poll
+    # ============================================================================
+    #
+    # Polling lives in two places now:
+    #
+    #   1. Server-side fast-path (this section) — a short, in-call loop
+    #      bounded by FAST_PATH_MAX_SECONDS. Resolves transparently into
+    #      success / denied / error for the typical "operator clicks
+    #      within seconds" case. On timeout, the adapter returns a
+    #      structured Pending response and hands control back to the
+    #      consumer.
+    #
+    #   2. Consumer-side poll (via access_poll tool) — the LLM consumer
+    #      polls explicitly using the request_id returned in the Pending
+    #      response. Each poll is a single zero-state call into
+    #      OperationRouter.route_poll; the router consults the existing
+    #      backing stores and reports current state.
+    #
+    # The fast-path is a transparency-and-token-efficiency UX choice for
+    # the MCP transport: small LLMs benefit from skipping a round-trip
+    # when approval is fast. HTTP-Adapter (BL-070) makes its own UX
+    # decision (likely no fast-path).
+
+    def _fast_path_poll(
+        self,
+        request_id: str,
+        retry_interval: int,
+    ) -> RoutedPollResult:
+        """Short server-side poll loop, bounded by FAST_PATH_MAX_SECONDS.
+
+        Symmetric across read-session and write-pending: both anchor
+        types flow through OperationRouter.route_poll, which dispatches
+        on the request_id prefix internally. Returns the most recent
+        RoutedPollResult; the caller distinguishes terminal vs
+        still-pending and builds the wire response accordingly.
+
+        The retry_interval parameter exists so callers can tune the poll
+        cadence per anchor type if needed; the default semantics are
+        "poll every retry_interval seconds for up to FAST_PATH_MAX_SECONDS".
+        Today both call sites pass FAST_PATH_POLL_INTERVAL (1s), giving
+        five polls before timeout.
         """
-        Build standardized session_required response.
-        
-        Handles both old (session_id in meta) and new (request flow) patterns.
-        
-        Args:
-            decision: AccessDecision with status="session_required"
-        
-        Returns:
-            MCP response dict with status, session_id, message, and meta
+        elapsed = 0
+        # Initial state: assume still pending (the caller has just
+        # observed a session_required / pending_confirmation outcome).
+        # Concrete outcome is rewritten on each loop iteration.
+        result: RoutedPollResult = RoutedPollResult(outcome="session_required")
+        while elapsed < self.FAST_PATH_MAX_SECONDS:
+            time.sleep(retry_interval)
+            elapsed += retry_interval
+
+            result = self.router.route_poll(self.client_id, request_id)
+
+            # Terminal in either direction — stop polling.
+            if result.outcome not in (
+                "session_required",
+                "pending_confirmation",
+            ):
+                print(
+                    f"MCP Adapter: fast-path poll resolved -> "
+                    f"{result.outcome} after {elapsed}s",
+                    file=sys.stderr, flush=True,
+                )
+                return result
+
+        print(
+            f"MCP Adapter: fast-path poll timeout after {elapsed}s "
+            f"(consumer-poll handoff)",
+            file=sys.stderr, flush=True,
+        )
+        return result
+
+    # ============================================================================
+    # Wire Mapping: RoutedReadResult → MCP Tool Response
+    # ============================================================================
+
+    def _routed_read_to_mcp_response(
+        self,
+        routed: RoutedReadResult,
+        action: str,
+        params: ReadParams,
+    ) -> dict:
+        """Central mapper from RoutedReadResult to MCP-tool-response shape.
+
+        Routing-logic terminal outcomes (success/denied/error) flow to
+        small build helpers. session_required triggers in-place fast-path
+        polling via _handle_session_required, which itself terminates by
+        building a final response — no recursion into this mapper.
+
+        BL-058 AP-4.4. The action + params arguments enable transparent
+        re-routing from the fast-path helper on approved session without
+        param reconstruction (OQ-A) and let _build_success_response
+        inject params.path when the underlying file_ops method does not
+        include it in its data (FileOpResult-based reads: read_preview /
+        read_tail / read_range).
         """
+        if routed.outcome == "success":
+            return self._build_success_response(routed, params=params)
+        if routed.outcome == "denied":
+            return self._build_denied_response(routed)
+        if routed.outcome == "session_required":
+            return self._handle_session_required(action, params)
+        # outcome == "error"
+        return self._build_error_response(routed)
+
+    def _build_denied_response(self, routed) -> dict:
+        """Compose a denied response shared by read + write paths.
+
+        BL-058 AP-5.2. The denied wire shape is identical across read,
+        write, and the session-poll terminal-denied branch: status,
+        optional reason, then diagnostics flattened on top. Extracted
+        from the read-inline form to remove the duplicate occurrence in
+        _handle_session_required and to let write handlers share the
+        same compose path.
+        """
+        response: dict = {"status": "denied"}
+        if routed.reason is not None:
+            response["reason"] = routed.reason
+        response.update(routed.diagnostics or {})
+        return response
+
+    def _build_success_response(
+        self,
+        routed,
+        params=None,
+    ) -> dict:
+        """Compose a success response with explicit merge order.
+
+        Shared by read + write paths (BL-058 AP-5.2). Order: status →
+        data → path-from-params (if missing) → diagnostics. On
+        collisions, diagnostics keys win. Known collision set today:
+        empty (data and diagnostics carry disjoint keys).
+
+        The path injection covers FileOpResult-returning reads
+        (read_preview / read_tail / read_range) whose data does not
+        carry path. Write data always carries path, so the injection is
+        a no-op there. Skipped when data already provides path or
+        params has no path attribute (e.g. ReadMultiParams or none).
+        """
+        response: dict = {"status": "success"}
+        response.update(routed.data or {})
+        if (
+            params is not None
+            and "path" not in response
+            and hasattr(params, "path")
+        ):
+            response["path"] = params.path
+        response.update(routed.diagnostics or {})
+        return response
+
+    def _build_error_response(self, routed) -> dict:
+        """Compose an error response with failure_class surfaced.
+
+        Shared by read + write paths. BL-058 AP-4.4 / OQ-B: failure_class
+        must be visible on the wire so the F3 smoke can assert
+        s1_unavailable end-to-end. The wider response-vocabulary
+        consolidation is BL-05Z work; this is debug-surfacing, not
+        vocabulary design.
+        """
+        response: dict = {
+            "status": "error",
+            "message": routed.reason or routed.failure_class or "operation_failed",
+            "failure_class": routed.failure_class,
+        }
+        response.update(routed.diagnostics or {})
+        return response
+
+    def _routed_write_to_mcp_response(self, routed) -> dict:
+        """Central mapper from RoutedWriteResult to MCP-tool-response shape.
+
+        BL-058 AP-5.2. Symmetric to _routed_read_to_mcp_response but
+        without action/params: the write-side fast-path polls the Hub
+        by request_id and returns terminal results to the caller
+        directly — no re-routing context needed. The three-field
+        contract (data/diagnostics/meta) is consumed entirely from
+        `routed`.
+        """
+        if routed.outcome == "success":
+            return self._build_success_response(routed)
+        if routed.outcome == "denied":
+            return self._build_denied_response(routed)
+        if routed.outcome == "pending_confirmation":
+            return self._handle_pending_confirmation(routed)
+        # outcome == "error"
+        return self._build_error_response(routed)
+
+    def _handle_pending_confirmation(self, routed) -> dict:
+        """Drive the write-side fast-path polling for pending_confirmation.
+
+        BL-058 AP-6.1. Runs the server-side fast-path via _fast_path_poll
+        and dispatches on the terminal outcome:
+
+          - success / rejected / expired / error: build the terminal
+            wire response transparently (the consumer sees the same
+            shape it would on the synchronous auto-approve path).
+          - still pending after FAST_PATH_MAX_SECONDS: build the
+            structured Pending response and hand control to the
+            consumer (access_poll).
+
+        Asymmetric to _handle_session_required (read side): no
+        re-routing of the original write call is needed — the Hub holds
+        the materialized operation and executes it on approval, so the
+        success outcome from route_poll already carries the executed
+        OperationResult payload.
+        """
+        poll = self._fast_path_poll(
+            routed.request_id,
+            self.FAST_PATH_POLL_INTERVAL,
+        )
+
+        if poll.outcome == "success":
+            # The Hub-executed OperationResult lives in poll.data.
+            # Merge the original write diagnostics so the consumer
+            # sees the same diagnostic surface as the synchronous
+            # auto-approve path.
+            response = dict(poll.data or {})
+            response.update(routed.diagnostics or {})
+            return response
+        if poll.outcome == "rejected":
+            return {
+                "status": "rejected",
+                "reason": poll.reason,
+                **(routed.diagnostics or {}),
+            }
+        if poll.outcome == "expired":
+            return {
+                "status": "expired",
+                **(routed.diagnostics or {}),
+            }
+        if poll.outcome == "error":
+            return {
+                "status": "error",
+                "failure_class": poll.failure_class,
+                "message": poll.reason or poll.failure_class or "operation_failed",
+                **(routed.diagnostics or {}),
+            }
+
+        # Still pending after fast-path timeout — consumer takes over.
+        return self._build_pending_response(routed)
+
+    def _build_pending_response(self, routed) -> dict:
+        """Compose a write-side pending_confirmation response for consumer-poll.
+
+        BL-058 AP-6.1. The wire payload now carries the consumer-poll
+        contract in meta:
+          - request_id          : Hub-issued UUID, the polling anchor
+          - request_kind        : 'write_operation' (explicit
+                                  discriminator; consumers don't infer
+                                  from request_id syntax)
+          - retry_after_seconds : suggested cadence for consumer-poll
+          - poll_tool           : 'access_poll' (MCP-specific; HTTP
+                                  uses poll_endpoint in BL-070)
+
+        Existing routed.data / routed.meta payloads are preserved (edit
+        pending carries diff + edits_applied in data; all pending kinds
+        carry expires_in_minutes in meta).
+        """
+        meta: dict = dict(routed.meta or {})
+        meta.update({
+            "request_id": routed.request_id,
+            "request_kind": "write_operation",
+            "retry_after_seconds": self.RETRY_AFTER_WRITE_SECONDS,
+            "poll_tool": "access_poll",
+        })
+        return {
+            "status": "pending_confirmation",
+            **(routed.data or {}),
+            **(routed.diagnostics or {}),
+            "meta": meta,
+        }
+
+    def _handle_session_required(
+        self,
+        action: str,
+        params: ReadParams,
+    ) -> dict:
+        """Drive the read-side fast-path polling for session_required.
+
+        BL-058 AP-6.1. Runs the server-side fast-path via _fast_path_poll
+        on the synthetic session anchor and dispatches on the terminal
+        outcome:
+
+          - approved: re-route the original read through route_read so
+                     the now-active session resolves to the real file
+                     content. This is the transparent-success path —
+                     the consumer never sees the intermediate approved
+                     state. (Token efficiency for both small and large
+                     LLMs.)
+          - denied / error: build the terminal wire response
+                     transparently.
+          - still pending after FAST_PATH_MAX_SECONDS: build the
+                     structured Pending response and hand control to
+                     the consumer (access_poll).
+
+        The synthetic request_id 'session:<client_id>' encodes the
+        polling anchor; route_poll dispatches on the prefix to the
+        session-store path.
+        """
+        request_id = f"session:{self.client_id}"
+        poll = self._fast_path_poll(
+            request_id,
+            self.FAST_PATH_POLL_INTERVAL,
+        )
+
+        if poll.outcome == "approved":
+            # Transparent re-routing: the consumer asked to read a file;
+            # the session is now active; we deliver the file content as
+            # the response, exactly as if the session had been there from
+            # the start. This skips a consumer-side round-trip on the
+            # common fast-approval path.
+            routed = self.router.route_read(self.client_id, action, params)
+            return self._routed_read_to_mcp_response(routed, action, params)
+        if poll.outcome == "denied":
+            return {
+                "status": "denied",
+                "reason": poll.reason,
+            }
+        if poll.outcome == "error":
+            return {
+                "status": "error",
+                "failure_class": poll.failure_class,
+                "message": poll.reason or poll.failure_class or "operation_failed",
+            }
+
+        # Still pending after fast-path timeout — consumer takes over.
+        return self._build_session_required_response(poll, request_id)
+
+    def _build_session_required_response(
+        self,
+        poll: RoutedPollResult,
+        request_id: str,
+    ) -> dict:
+        """Compose a read-side session_required response for consumer-poll.
+
+        BL-058 AP-6.1. The wire payload carries the consumer-poll
+        contract in meta:
+          - request_id          : synthetic 'session:<client_id>' anchor
+          - request_kind        : 'read_session' (explicit discriminator)
+          - retry_after_seconds : suggested cadence for consumer-poll
+          - poll_tool           : 'access_poll'
+
+        Any meta payload from route_poll (e.g. requested_at, reason
+        from the underlying session-request store) is preserved.
+        """
+        meta: dict = dict(poll.meta or {})
+        meta.update({
+            "request_id": request_id,
+            "request_kind": "read_session",
+            "retry_after_seconds": self.RETRY_AFTER_READ_SECONDS,
+            "poll_tool": "access_poll",
+        })
         return {
             "status": "session_required",
-            "session_id": decision.meta.get("session_id") if decision.meta else None,
-            "message": f"Read session required for {self.client_id}",
-            "meta": decision.meta or {}
+            "meta": meta,
         }
-    
-    def _calculate_file_hash(self, file_path: Path) -> str:
-        """
-        Calculate SHA256 hash of file content.
-        
-        Args:
-            file_path: Path to file
-        
-        Returns:
-            Hash string in format "sha256:<hex>"
-        """
-        sha256 = hashlib.sha256()
-        with file_path.open('rb') as f:
-            while chunk := f.read(8192):
-                sha256.update(chunk)
-        return f"sha256:{sha256.hexdigest()}"
-    
+
     # ============================================================================
-    # Approval Polling — read-only observation of session_required and
-    # pending_confirmation states; never creates or modifies approvals.
+    # Consumer Poll Entry — access_poll tool implementation
     # ============================================================================
-    
-    def _poll_for_session(self, initial_decision, action: str, path: str):
+
+    def handle_poll(self, request_id: str) -> dict:
+        """Handle access_poll tool call.
+
+        BL-058 AP-6.1. Thin wrapper over router.route_poll. The router
+        is the single source of truth for poll status across both MCP
+        and HTTP transports (BL-070); the adapter only translates the
+        RoutedPollResult to the MCP wire shape.
+
+        Wire mapping:
+          - approved              : status='approved', meta.repeat_original_call=True
+                                    (consumer repeats the original tool call
+                                    — sessions are entitlement tokens, not
+                                    operation caches)
+          - session_required      : status='session_required', meta carries
+                                    poll context
+          - pending_confirmation  : status='pending_confirmation', meta carries
+                                    poll context
+          - denied / rejected     : status=<outcome>
+          - expired               : status='expired'
+          - success               : status='success', data carries the
+                                    executed OperationResult payload
+          - error                 : status='error', failure_class carries
+                                    the structured vocabulary
+                                    (ownership_violation is the typical case)
         """
-        Poll for session approval after session_required.
-        
-        Re-calls check_access() every SESSION_POLL_INTERVAL seconds.
-        Returns as soon as status changes from session_required,
-        or returns initial_decision on timeout.
-        
-        Args:
-            initial_decision: The session_required AccessDecision
-            action: Original action (read_preview, list, etc.)
-            path: Original path
-        
-        Returns:
-            AccessDecision — allow if approved, original if timeout
-        """
-        elapsed = 0
-        while elapsed < self.SESSION_POLL_MAX:
-            time.sleep(self.SESSION_POLL_INTERVAL)
-            elapsed += self.SESSION_POLL_INTERVAL
-            
-            decision = self.access_service.check_access(
-                self.client_id, action, path
-            )
-            
-            if decision.status != "session_required":
-                print(f"MCP Adapter: session poll resolved -> {decision.status} "
-                      f"after {elapsed}s", file=sys.stderr, flush=True)
-                return decision
-        
-        print(f"MCP Adapter: session poll timeout after {elapsed}s",
-              file=sys.stderr, flush=True)
-        return initial_decision
-    
-    def _poll_for_write_approval(self, request_id: str, decision: AccessDecision):
-        """
-        Poll for write/append request approval or rejection.
-        
-        Calls confirmation_hub.get_request() every
-        WRITE_POLL_INTERVAL seconds. Returns result dict if resolved,
-        None if timeout (caller returns pending_confirmation).
-        
-        Post-BL-05X: ConfirmationHub is SQLite-backed; multi-process
-        consistency is provided by SQLite WAL + busy_timeout, so no
-        explicit reload step is needed before each poll read.
-        
-        Returned dicts carry diagnostic fields (client_id, resolved_path,
-        client_workspace_root, requested_path_kind) from the original
-        AccessDecision plus adapter-specific approval_mode/approval_outcome
-        overrides:
-          - executed         → workflow + approved
-          - rejected         → workflow + rejected
-          - other terminal   → workflow + pending
-        ConfirmationHub-asynchrony makes these adapter knowledge:
-        check_access() returned pending_confirmation; the resolution
-        happened later, when the operator acted on the pending request.
-        
-        Args:
-            request_id: The pending request ID
-            decision:   The pending_confirmation AccessDecision that
-                        produced this poll. Used by
-                        _response_with_diagnostics() for symmetric
-                        diagnostic propagation.
-        
-        Returns:
-            dict with status if resolved, None on timeout
-        """
-        elapsed = 0
-        while elapsed < self.WRITE_POLL_MAX:
-            time.sleep(self.WRITE_POLL_INTERVAL)
-            elapsed += self.WRITE_POLL_INTERVAL
-            
-            request = self.confirmation_hub.get_request(request_id)
-            
-            if request is None:
-                # NOTE: Current implementation assumption —
-                # ConfirmationHub cleans up requests only after
-                # successful execution. If cleanup behavior changes,
-                # this inference must be revisited.
-                print(f"MCP Adapter: write poll -> executed (request gone) "
-                      f"after {elapsed}s", file=sys.stderr, flush=True)
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": "executed",
-                        "request_id": request_id,
-                        "message": "Write operation was approved and executed.",
-                    },
-                    override_mode="workflow",
-                    override_outcome="approved",
-                )
-            
-            if request["status"] == "executed":
-                print(f"MCP Adapter: write poll -> executed after {elapsed}s",
-                      file=sys.stderr, flush=True)
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": "executed",
-                        "request_id": request_id,
-                        "message": "Write approved and executed.",
-                    },
-                    override_mode="workflow",
-                    override_outcome="approved",
-                )
-            
-            if request["status"] == "rejected":
-                reason = request.get("reason", "Request rejected")
-                print(f"MCP Adapter: write poll -> rejected ({reason}) "
-                      f"after {elapsed}s", file=sys.stderr, flush=True)
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": "rejected",
-                        "request_id": request_id,
-                        "reason": reason,
-                    },
-                    override_mode="workflow",
-                    override_outcome="rejected",
-                )
-            
-            if request["status"] not in ("pending",):
-                # Any other terminal state (expired, execution_failed)
-                print(f"MCP Adapter: write poll -> {request['status']} "
-                      f"after {elapsed}s", file=sys.stderr, flush=True)
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": request["status"],
-                        "request_id": request_id,
-                    },
-                    override_mode="workflow",
-                    override_outcome="pending",
-                )
-        
-        print(f"MCP Adapter: write poll timeout after {elapsed}s",
-              file=sys.stderr, flush=True)
-        return None
-    
-    # ============================================================================
-    # Diagnostics Helper
-    # ============================================================================
-    
-    def _response_with_diagnostics(
-        self,
-        decision: AccessDecision,
-        response: dict,
-        *,
-        override_mode: Optional[str] = None,
-        override_outcome: Optional[str] = None,
-    ) -> dict:
-        """
-        Build a new response dict augmented with diagnostic fields from
-        the AccessDecision.
-        
-        Symmetric with the HTTP success path: uses diagnostics_dict()
-        from http_common so client_id, approval_mode, approval_outcome,
-        resolved_path, client_workspace_root, and requested_path_kind
-        appear identically across HTTP 200 responses and MCP tool
-        responses.
-        
-        AccessDecision is the single source of truth for approval_mode and
-        approval_outcome. The MCP adapter overrides these fields ONLY in
-        the write-polling specialcase: the ConfirmationHub-asynchrony
-        resolves AFTER check_access() returned, so executed/rejected/timeout
-        outcomes are adapter knowledge that check_access could not have
-        produced.
-        
-        Args:
-            decision:         AccessDecision from check_access().
-            response:         Base response dict (e.g. {"status": "success",
-                              "path": ..., "content": ...}).
-            override_mode:    If set, replaces approval_mode from decision.
-            override_outcome: If set, replaces approval_outcome from decision.
-        
-        Returns:
-            New dict = {**response, **diagnostics_dict(decision)} with
-            optional overrides applied last. Does not mutate the input
-            response dict. If both response and diagnostics carry
-            client_id, the diagnostics value wins (canonical).
-        """
-        out = {**response, **diagnostics_dict(decision)}
-        if override_mode is not None:
-            out["approval_mode"] = override_mode
-        if override_outcome is not None:
-            out["approval_outcome"] = override_outcome
-        return out
+        self._ensure_config_freshness()
+
+        poll = self.router.route_poll(self.client_id, request_id)
+
+        if poll.outcome == "approved":
+            return {
+                "status": "approved",
+                "meta": dict(poll.meta or {}),
+            }
+        if poll.outcome == "session_required":
+            return {
+                "status": "session_required",
+                "meta": {
+                    **(poll.meta or {}),
+                    "request_id": request_id,
+                    "request_kind": "read_session",
+                    "retry_after_seconds": self.RETRY_AFTER_READ_SECONDS,
+                    "poll_tool": "access_poll",
+                },
+            }
+        if poll.outcome == "pending_confirmation":
+            return {
+                "status": "pending_confirmation",
+                "meta": {
+                    **(poll.meta or {}),
+                    "request_id": request_id,
+                    "request_kind": "write_operation",
+                    "retry_after_seconds": self.RETRY_AFTER_WRITE_SECONDS,
+                    "poll_tool": "access_poll",
+                },
+            }
+        if poll.outcome == "denied":
+            return {
+                "status": "denied",
+                "reason": poll.reason,
+            }
+        if poll.outcome == "rejected":
+            return {
+                "status": "rejected",
+                "reason": poll.reason,
+            }
+        if poll.outcome == "expired":
+            return {
+                "status": "expired",
+            }
+        if poll.outcome == "success":
+            return {
+                "status": "success",
+                **(poll.data or {}),
+            }
+        # outcome == "error" (ownership_violation, hub_unavailable, ...)
+        return {
+            "status": "error",
+            "failure_class": poll.failure_class,
+            "message": poll.reason or poll.failure_class or "operation_failed",
+        }
     
     # ============================================================================
     # Read Operations
@@ -415,346 +716,102 @@ class MCPAdapter:
     def handle_list(self, path: str) -> dict:
         """Handle access_list tool call."""
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper (granular action!)
-        decision = self.access_service.check_access(self.client_id, "list", path)
-        
-        # Poll for session approval if needed.
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "list", path)
-        
-        # Handle non-success decisions
-        if decision.status != "allow":
-            # Format response based on decision
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": decision.status,
-                        "reason": decision.reason,
-                    },
-                )
-        
-        # Execute operation (decision.status == "allow")
-        try:
-            result = self.file_ops.list_directory(path, self.client_limits)
-            
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    **result,
-                },
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        params = ListParams(path=path)
+        routed = self.router.route_read(self.client_id, "list", params)
+        return self._routed_read_to_mcp_response(routed, "list", params)
+
+    def handle_read(self, path: str) -> dict:
+        """Handle access_read tool call."""
+        self._ensure_config_freshness()
+        params = ReadFileParams(path=path)
+        routed = self.router.route_read(self.client_id, "read", params)
+        return self._routed_read_to_mcp_response(routed, "read", params)
+
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_preview tool call."""
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper (granular action!)
-        decision = self.access_service.check_access(self.client_id, "read_preview", path)
-        
-        # Poll for session approval if needed.
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "read_preview", path)
-        
-        # Handle non-success decisions
-        if decision.status != "allow":
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-        
-        # Execute operation (decision.status == "allow")
-        try:
-            result = self.file_ops.read_preview(path, lines, self.client_limits)
-            
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    "path": path,
-                    "content": result.content,
-                    "lines_returned": result.lines_returned,
-                    "total_lines": result.total_lines,
-                    "truncated": result.truncated,
-                    "truncation_marker": result.truncation_marker,
-                },
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        params = ReadPreviewParams(path=path, lines=lines)
+        routed = self.router.route_read(self.client_id, "read_preview", params)
+        return self._routed_read_to_mcp_response(routed, "read_preview", params)
+
     def handle_read_tail(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_tail tool call."""
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper (granular action!)
-        decision = self.access_service.check_access(self.client_id, "read_tail", path)
-        
-        # Poll for session approval if needed.
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "read_tail", path)
-        
-        # Handle non-success decisions
-        if decision.status != "allow":
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-        
-        # Execute operation (decision.status == "allow")
-        try:
-            result = self.file_ops.read_tail(path, lines, self.client_limits)
-            
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    "path": path,
-                    "content": result.content,
-                    "lines_returned": result.lines_returned,
-                    "total_lines": result.total_lines,
-                    "truncated": result.truncated,
-                    "truncation_marker": result.truncation_marker,
-                },
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        params = ReadTailParams(path=path, lines=lines)
+        routed = self.router.route_read(self.client_id, "read_tail", params)
+        return self._routed_read_to_mcp_response(routed, "read_tail", params)
+
     def handle_read_range(self, path: str, start: int, end: int) -> dict:
         """Handle access_read_range tool call."""
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper (granular action!)
-        decision = self.access_service.check_access(self.client_id, "read_range", path)
-        
-        # Poll for session approval if needed.
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "read_range", path)
-        
-        # Handle non-success decisions
-        if decision.status != "allow":
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-        
-        # Execute operation (decision.status == "allow")
-        try:
-            result = self.file_ops.read_range(path, start, end, self.client_limits)
-            
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    "path": path,
-                    "content": result.content,
-                    "lines_returned": result.lines_returned,
-                    "total_lines": result.total_lines,
-                    "truncated": result.truncated,
-                    "truncation_marker": result.truncation_marker,
-                },
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        params = ReadRangeParams(path=path, start=start, end=end)
+        routed = self.router.route_read(self.client_id, "read_range", params)
+        return self._routed_read_to_mcp_response(routed, "read_range", params)
+
     def handle_search_content(self, query: str, path: str = ".",
                               file_pattern: str = "*", max_results: int = 20,
                               context_lines: int = 2) -> dict:
         """Handle access_search_content tool call"""
         self._ensure_config_freshness()
-        
-        decision = self.access_service.check_access(
-            self.client_id, "search_content", path
+        params = SearchContentParams(
+            path=path,
+            query=query,
+            file_pattern=file_pattern,
+            max_results=max_results,
+            context_lines=context_lines,
         )
-        
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "search_content", path)
-        
-        if decision.status != "allow":
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-        
-        try:
-            result = self.file_ops.search_content(
-                query=query,
-                path=path,
-                file_pattern=file_pattern,
-                max_results=max_results,
-                context_lines=context_lines,
-            )
-            
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "success", **result},
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        routed = self.router.route_read(self.client_id, "search_content", params)
+        return self._routed_read_to_mcp_response(routed, "search_content", params)
+
     def handle_read_multi(self, paths: list[str], lines: int = 80) -> dict:
-        """Handle access_read_multi tool call"""
+        """Handle access_read_multi tool call.
+
+        Aggregator: iterates over the requested paths and dispatches each
+        single read via the router as a read_preview operation. The
+        per-path governance check, dispatch, exception mapping, and
+        wire-encoding all live in the router + wire mapper; this method
+        only owns multi-path aggregation semantics (partial-failure,
+        total counts). See BL-058 v2.0 §4.9.
+        """
         self._ensure_config_freshness()
-        
+
         results = []
         for p in paths:
-            # Per-file governance check
-            decision = self.access_service.check_access(
-                self.client_id, "read_preview", p
+            params = ReadPreviewParams(path=p, lines=lines)
+            routed = self.router.route_read(self.client_id, "read_preview", params)
+            per_path = self._routed_read_to_mcp_response(
+                routed, "read_preview", params,
             )
-            
-            if decision.status == "session_required":
-                decision = self._poll_for_session(decision, "read_preview", p)
-            
-            if decision.status != "allow":
-                results.append(
-                    self._response_with_diagnostics(
-                        decision,
-                        {
-                            "path": p,
-                            "status": decision.status,
-                            "reason": decision.reason,
-                        },
-                    )
-                )
-                continue
-            
-            try:
-                result = self.file_ops.read_preview(p, lines, self.client_limits)
-                results.append(
-                    self._response_with_diagnostics(
-                        decision,
-                        {
-                            "path": p,
-                            "status": "success",
-                            "content": result.content,
-                            "lines_returned": result.lines_returned,
-                            "total_lines": result.total_lines,
-                            "truncated": result.truncated,
-                        },
-                    )
-                )
-            except PathValidationError as e:
-                results.append(
-                    self._response_with_diagnostics(
-                        decision,
-                        {"path": p, "status": "denied", "reason": str(e)},
-                    )
-                )
-            except Exception as e:
-                results.append({"path": p, "status": "error", "reason": str(e)})
-        
+            # Ensure each per-path entry carries its path even on
+            # outcomes where the wire mapper did not set one
+            # (denied/error paths leave path absent).
+            per_path.setdefault("path", p)
+            results.append(per_path)
+
         return {
             "status": "success",
             "results": results,
             "total_requested": len(paths),
             "total_success": sum(1 for r in results if r["status"] == "success"),
         }
-    
+
     def handle_tree(self, path: str = ".", max_depth: int = 3,
                      exclude_patterns: list[str] = None) -> dict:
         """Handle access_tree tool call"""
         self._ensure_config_freshness()
-        
-        decision = self.access_service.check_access(self.client_id, "tree", path)
-        
-        if decision.status == "session_required":
-            decision = self._poll_for_session(decision, "tree", path)
-        
-        if decision.status != "allow":
-            if decision.status == "session_required":
-                return self._response_with_diagnostics(
-                    decision,
-                    self._session_required_response(decision),
-                )
-            else:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-        
-        try:
-            result = self.file_ops.directory_tree(
-                path,
-                max_depth=max_depth,
-                exclude_patterns=exclude_patterns,
-            )
-            
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "success", **result},
-            )
-        
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": str(e)},
-            )
-        except Exception as e:
-            return {"status": "error", "message": str(e)}
-    
+        # Preserve the caller's intent: None means "use file_ops default
+        # excludes" (__pycache__, .git, etc.), empty list means "no
+        # excludes". TreeParams.exclude_patterns carries the same
+        # distinction down to the router and file_ops.
+        params = TreeParams(
+            path=path,
+            max_depth=max_depth,
+            exclude_patterns=(
+                tuple(exclude_patterns) if exclude_patterns is not None else None
+            ),
+        )
+        routed = self.router.route_read(self.client_id, "tree", params)
+        return self._routed_read_to_mcp_response(routed, "tree", params)
     # ============================================================================
     # Write Operations
     # ============================================================================
@@ -763,202 +820,25 @@ class MCPAdapter:
         """
         Handle access_write tool call.
         
-        Dual-path:
-        - write_auto_approve=True  → execute directly → success
-        - write_auto_approve=False → ConfirmationHub → pending → poll
-        
-        Args:
-            path: Relative path to file
-            content: New file content
-        
-        Returns:
-            {"status": "success"/"pending_confirmation"/"denied", ...}
+        Thin adapter: delegates all governance, file ops, and pending-
+        confirmation orchestration to the OperationRouter. Wire shaping
+        and pending-confirmation polling live in the wire-mapper helpers.
         """
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "write", path)
-        
-        # Handle access denial.
-        if decision.status == "denied":
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": decision.reason},
-            )
-        
-        # Auto-approved: execute directly.
-        if decision.status == "allow":
-            try:
-                self.file_ops.validate_and_resolve_path(path)
-            except PathValidationError as e:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": f"Invalid path: {e}", "path": path},
-                )
-            
-            self.file_ops.write_file(path, content)
-            bytes_written = len(content.encode('utf-8'))
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "success", "path": path, "bytes_written": bytes_written},
-            )
-        
-        # Pending confirmation: validate path and create request
-        
-        # Validate path (CRITICAL!)
-        try:
-            target_path = self.file_ops.validate_and_resolve_path(path)
-        except PathValidationError as e:
-            # Path validation failed
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "denied",
-                    "reason": f"Invalid path: {e}",
-                    "path": path,
-                },
-            )
-        
-        # Calculate target_pre_hash if file exists
-        target_pre_hash = None
-        if target_path.exists():
-            target_pre_hash = self._calculate_file_hash(target_path)
-        
-        # Create Pending Request
-        request_id = self.confirmation_hub.create_request(
-            client_id=self.client_id,
-            action="write",
-            path=path,
-            content=content,
-            target_pre_hash=target_pre_hash
-        )
-        
-        # Poll for write approval.
-        poll_result = self._poll_for_write_approval(request_id, decision)
-        if poll_result is not None:
-            return poll_result
-        
-        # Timeout: return pending as before (backward compatible)
-        return self._response_with_diagnostics(
-            decision,
-            {
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "message": f"Write to {path} requires confirmation. Use access_admin to approve.",
-                "path": path,
-                "expires_in_minutes": self.confirmation_hub.timeout_minutes,
-            },
-        )
+        params = WriteContentParams(path=path, content=content)
+        routed = self.router.route_write(self.client_id, "write", params)
+        return self._routed_write_to_mcp_response(routed)
     
     def handle_append(self, path: str, content: str) -> dict:
         """
         Handle access_append tool call.
         
-        Dual-path:
-        - write_auto_approve=True  → execute directly → success
-        - write_auto_approve=False → ConfirmationHub → pending → poll
-        - Append to non-existent file → denied
-        
-        Args:
-            path: Relative path to file
-            content: Content to append
-        
-        Returns:
-            {"status": "success"/"pending_confirmation"/"denied", ...}
+        Thin adapter: delegates to OperationRouter.route_write.
         """
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "append", path)
-        
-        # Handle access denial.
-        if decision.status == "denied":
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": decision.reason},
-            )
-        
-        # Auto-approved: execute directly.
-        if decision.status == "allow":
-            try:
-                target_path = self.file_ops.validate_and_resolve_path(path)
-            except PathValidationError as e:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": f"Invalid path: {e}", "path": path},
-                )
-            
-            if not target_path.exists():
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": "denied",
-                        "reason": f"Cannot append to non-existent file: {path}",
-                        "path": path,
-                    },
-                )
-            
-            self.file_ops.append_file(path, content)
-            bytes_written = len(content.encode('utf-8'))
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "success", "path": path, "bytes_written": bytes_written},
-            )
-        
-        # Pending confirmation: validate path and create request
-        
-        # Validate path (CRITICAL!)
-        try:
-            target_path = self.file_ops.validate_and_resolve_path(path)
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "denied",
-                    "reason": f"Invalid path: {e}",
-                    "path": path,
-                },
-            )
-        
-        # Append requires existing file
-        if not target_path.exists():
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "denied",
-                    "reason": f"Cannot append to non-existent file: {path}",
-                    "path": path,
-                },
-            )
-        
-        # Calculate target_pre_hash (REQUIRED for append!)
-        target_pre_hash = self._calculate_file_hash(target_path)
-        
-        # Create Pending Request
-        request_id = self.confirmation_hub.create_request(
-            client_id=self.client_id,
-            action="append",
-            path=path,
-            content=content,
-            target_pre_hash=target_pre_hash
-        )
-        
-        # Poll for write approval.
-        poll_result = self._poll_for_write_approval(request_id, decision)
-        if poll_result is not None:
-            return poll_result
-        
-        # Timeout: return pending as before (backward compatible)
-        return self._response_with_diagnostics(
-            decision,
-            {
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "message": f"Append to {path} requires confirmation. Use access_admin to approve.",
-                "path": path,
-                "expires_in_minutes": self.confirmation_hub.timeout_minutes,
-            },
-        )
+        params = WriteContentParams(path=path, content=content)
+        routed = self.router.route_write(self.client_id, "append", params)
+        return self._routed_write_to_mcp_response(routed)
     
     # ============================================================================
     # Edit Operations
@@ -992,242 +872,44 @@ class MCPAdapter:
         
         # --- Governance ---
         if dry_run:
-            # Dry-run: use read_preview access path (session gate, no pending)
-            # Pragmatic governance reuse for the dry-run path.
-            decision = self.access_service.check_access(
-                self.client_id, "read_preview", path
+            # Dry-run is a state-less read action (BL-058 AP-3.3:
+            # edit_dry_run is routed via route_read). The router handles
+            # session_gate, in-memory diff materialization, and exception
+            # mapping; the adapter only translates wire shape.
+            params = EditDryRunParams(path=path, edits=tuple(operations))
+            routed = self.router.route_read(
+                self.client_id, "edit_dry_run", params,
             )
-            
-            if decision.status == "session_required":
-                decision = self._poll_for_session(decision, "read_preview", path)
-            
-            if decision.status != "allow":
-                if decision.status == "session_required":
-                    return self._response_with_diagnostics(
-                        decision,
-                        self._session_required_response(decision),
-                    )
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": decision.status, "reason": decision.reason},
-                )
-            
-            # Execute edit (pure logic, no disk write)
-            try:
-                result = self.file_ops.edit_file(path, operations)
-            except EditValidationError as e:
-                return {
-                    "status": "error",
-                    "error": "edit_validation_failed",
-                    "message": str(e),
-                    "details": e.details,
-                }
-            except PathValidationError as e:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": str(e)},
-                )
-            except (FileNotFoundError, ValueError) as e:
-                return {"status": "error", "message": str(e)}
-            except Exception as e:
-                return {"status": "error", "message": str(e)}
-            
-            # Success: return preview
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    "dry_run": True,
-                    "path": result["path"],
-                    "diff": result["diff"],
-                    "edits_preview": result["edits_applied"],
-                },
+            response = self._routed_read_to_mcp_response(
+                routed, "edit_dry_run", params,
             )
-        
+            # Adapter-side wire shaping: dry_run replies historically
+            # carry dry_run=True and the diff payload remapped to
+            # edits_preview. Preserve that on success.
+            if response.get("status") == "success":
+                response["dry_run"] = True
+                if "edits_applied" in response:
+                    response["edits_preview"] = response.pop("edits_applied")
+            return response
+
         else:
-            # Write flow: edit governance → validate → pending_confirmation
-            decision = self.access_service.check_access(
-                self.client_id, "edit", path
-            )
-            
-            if decision.status == "denied":
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": decision.reason},
-                )
-            
-            # Validate + compute content_after BEFORE creating pending request
-            try:
-                result = self.file_ops.edit_file(path, operations)
-            except EditValidationError as e:
-                return {
-                    "status": "error",
-                    "error": "edit_validation_failed",
-                    "message": str(e),
-                    "details": e.details,
-                }
-            except PathValidationError as e:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": str(e)},
-                )
-            except (FileNotFoundError, ValueError) as e:
-                return {"status": "error", "message": str(e)}
-            except Exception as e:
-                return {"status": "error", "message": str(e)}
-            
-            # Auto-approved: write content_after directly.
-            if decision.status == "allow":
-                self.file_ops.write_file(path, result["content_after"])
-                return self._response_with_diagnostics(
-                    decision,
-                    {
-                        "status": "success",
-                        "path": result["path"],
-                        "diff": result["diff"],
-                        "edits_applied": result["edits_applied"],
-                    },
-                )
-            
-            # Pending confirmation: create request with content_after
-            
-            # Calculate target_pre_hash
-            try:
-                target_path = self.file_ops.validate_and_resolve_path(path)
-                target_pre_hash = self._calculate_file_hash(target_path)
-            except PathValidationError as e:
-                return self._response_with_diagnostics(
-                    decision,
-                    {"status": "denied", "reason": str(e)},
-                )
-            
-            # Create pending request with computed content_after
-            request_id = self.confirmation_hub.create_request(
-                client_id=self.client_id,
-                action="write",  # WriteExecutor knows "write" = overwrite with content
-                path=path,
-                content=result["content_after"],
-                target_pre_hash=target_pre_hash
-            )
-            
-            # Poll for approval
-            poll_result = self._poll_for_write_approval(request_id, decision)
-            if poll_result is not None:
-                return poll_result
-            
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "pending_confirmation",
-                    "request_id": request_id,
-                    "message": f"Edit to {path} requires confirmation. Use access_admin to approve.",
-                    "path": path,
-                    "diff": result["diff"],
-                    "edits_applied": result["edits_applied"],
-                    "expires_in_minutes": self.confirmation_hub.timeout_minutes,
-                },
-            )
+            # Write flow: thin delegation to router.route_write with
+            # action='edit'. Router materializes content_after via
+            # file_ops.edit_file, then auto-approves or pending-creates.
+            params = EditParams(path=path, edits=tuple(operations))
+            routed = self.router.route_write(self.client_id, "edit", params)
+            return self._routed_write_to_mcp_response(routed)
     
     def handle_delete(self, path: str) -> dict:
         """
         Handle access_delete tool call.
         
-        Dual-path:
-        - write_auto_approve=True  → delete directly → success
-        - write_auto_approve=False → ConfirmationHub → pending → poll
-        - Directories not supported
-        
-        Args:
-            path: Relative path to file
-        
-        Returns:
-            {"status": "success"/"pending_confirmation"/"denied"/"error", ...}
+        Thin adapter: delegates to OperationRouter.route_write.
         """
         self._ensure_config_freshness()
-        
-        # Check access via central gatekeeper
-        decision = self.access_service.check_access(self.client_id, "delete", path)
-        
-        # Handle access denial or file-not-found (from check_access)
-        if decision.status == "denied":
-            return self._response_with_diagnostics(
-                decision,
-                {"status": "denied", "reason": decision.reason},
-            )
-        
-        # Validate file exists and is deletable
-        try:
-            meta = self.file_ops.delete_file(path)
-        except FileNotFoundError:
-            return {
-                "status": "error", "error": "file_not_found",
-                "message": f"File not found: {path}"
-            }
-        except IsADirectoryError:
-            return {
-                "status": "error", "error": "directory_not_supported",
-                "message": f"Cannot delete directories: {path}"
-            }
-        except PathValidationError as e:
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "denied",
-                    "reason": f"Invalid path: {e}",
-                    "path": path,
-                },
-            )
-        except Exception as e:
-            return {
-                "status": "error", "error": "validation_failed",
-                "message": str(e)
-            }
-        
-        # Auto-approved: delete directly.
-        if decision.status == "allow":
-            abs_path = meta["abs_path"]
-            file_size = meta["size"]
-            abs_path.unlink()
-            return self._response_with_diagnostics(
-                decision,
-                {
-                    "status": "success",
-                    "path": meta.get("path", path),
-                    "bytes_deleted": file_size,
-                },
-            )
-        
-        # Pending confirmation: ConfirmationHub workflow
-        
-        # Calculate target_pre_hash (for pending request)
-        target_pre_hash = self._calculate_file_hash(meta["abs_path"])
-        
-        # Create pending request (content=None for delete)
-        request_id = self.confirmation_hub.create_request(
-            client_id=self.client_id,
-            action="delete",
-            path=path,
-            content=None,
-            target_pre_hash=target_pre_hash
-        )
-        
-        # Poll for write approval.
-        poll_result = self._poll_for_write_approval(request_id, decision)
-        if poll_result is not None:
-            return poll_result
-        
-        # Timeout: return pending
-        return self._response_with_diagnostics(
-            decision,
-            {
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "message": f"Delete of {path} requires confirmation. Use access_admin to approve.",
-                "path": path,
-                "target_pre_hash": target_pre_hash,
-                "expires_in_minutes": self.confirmation_hub.timeout_minutes,
-            },
-        )
+        params = DeleteParams(path=path)
+        routed = self.router.route_write(self.client_id, "delete", params)
+        return self._routed_write_to_mcp_response(routed)
 
 
 def main():
@@ -1264,27 +946,32 @@ def main():
     # Read Tools
     # ============================================================================
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["list"])
     def access_list(path: str) -> dict:
         """List directory contents for a relative workspace path."""
         return adapter.handle_list(path)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["read"])
+    def access_read(path: str) -> dict:
+        """Read the complete contents of a file. Path is relative."""
+        return adapter.handle_read(path)
+    
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_preview"])
     def access_read_preview(path: str, lines: int = 80) -> dict:
         """Read the first N lines of a file for a quick preview. Path is relative."""
         return adapter.handle_read_preview(path, lines)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_tail"])
     def access_read_tail(path: str, lines: int = 80) -> dict:
         """Read the last N lines of a file. Useful for logs and recent entries."""
         return adapter.handle_read_tail(path, lines)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_range"])
     def access_read_range(path: str, start: int, end: int) -> dict:
         """Read a line range from a file. Lines are 1-based and inclusive."""
         return adapter.handle_read_range(path, start, end)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["search_content"])
     def access_search_content(
         query: str,
         path: str = ".",
@@ -1297,7 +984,7 @@ def main():
             query, path, file_pattern, max_results, context_lines
         )
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_multi"])
     def access_read_multi(
         paths: list[str],
         lines: int = 80,
@@ -1305,7 +992,7 @@ def main():
         """Read first N lines of multiple files. Returns partial results on per-file errors."""
         return adapter.handle_read_multi(paths, lines)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["tree"])
     def access_tree(
         path: str = ".",
         max_depth: int = 3,
@@ -1318,17 +1005,17 @@ def main():
     # Write Tools
     # ============================================================================
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["write"])
     def access_write(path: str, content: str) -> dict:
         """Overwrite a file completely. Requires human approval before execution."""
         return adapter.handle_write(path, content)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["append"])
     def access_append(path: str, content: str) -> dict:
         """Append content to an existing file. Requires human approval before execution."""
         return adapter.handle_append(path, content)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["edit"])
     def access_edit(
         path: str,
         edits: list[dict],
@@ -1337,10 +1024,32 @@ def main():
         """Apply search-and-replace edits. Set dry_run=True to preview changes without writing."""
         return adapter.handle_edit(path, edits, dry_run)
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False))
+    @mcp.tool(annotations=_MCP_ANNOTATIONS["delete"])
     def access_delete(path: str) -> dict:
         """Delete a file. Requires human approval. Directories not supported."""
         return adapter.handle_delete(path)
+    
+    # ============================================================================
+    # Poll Tool (BL-058 AP-6.1)
+    # ============================================================================
+    
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    def access_poll(request_id: str) -> dict:
+        """Poll the status of a pending operation by request_id.
+        
+        Use this when a previous tool call returned status='pending_confirmation'
+        or status='session_required' with a request_id in meta. Returns the
+        current state of the operation.
+        
+        On approved (read-session): meta.repeat_original_call=True signals
+        that you should repeat the original read tool call with the same
+        parameters; the now-active session will deliver the file content.
+        
+        On success (write): the executed operation result is in data.
+        On pending: meta.retry_after_seconds suggests when to poll again.
+        On denied/rejected/expired/error: terminal, do not retry.
+        """
+        return adapter.handle_poll(request_id)
     
     # Run server
     mcp.run()

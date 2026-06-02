@@ -514,41 +514,95 @@ def _s1_202_response(request_id: str = "req-abc123") -> MagicMock:
     return resp
 
 
-def _poll_executed_response() -> MagicMock:
-    """Simulate poll endpoint returning executed status."""
+def _poll_detail_response(
+    *,
+    current_status: str,
+    outcome: str | None = None,
+    reason: str | None = None,
+    failure_class: str | None = None,
+    resolved_by: str | None = None,
+    resolved_at: str | None = None,
+    request_id: str = "req-abc123",
+) -> MagicMock:
+    """Build a 200 poll response mirroring ``PendingRequestDetailDTO``
+    (BL-05Y AP-4b Revision F wire shape: current_status always populated,
+    outcome terminal-only, failure_class/reason/resolved_by/resolved_at
+    populated for terminal records). Optional fields default to None so
+    the Hub-side ``response_model_exclude_none=False`` discipline is
+    preserved in the mock.
+    """
     resp = MagicMock()
     resp.status_code = 200
     resp.json.return_value = {
         "status": "success",
-        "request": {"status": "executed", "request_id": "req-abc123"}
+        "request": {
+            "request_id": request_id,
+            "current_status": current_status,
+            "outcome": outcome,
+            "reason": reason,
+            "failure_class": failure_class,
+            "resolved_by": resolved_by,
+            "resolved_at": resolved_at,
+        },
     }
     return resp
+
+
+def _poll_executed_response() -> MagicMock:
+    """Simulate poll endpoint returning executed terminal record."""
+    return _poll_detail_response(
+        current_status="executed",
+        outcome="executed",
+        resolved_by="operator_test",
+        resolved_at="2026-05-24T22:00:00Z",
+    )
 
 
 def _poll_rejected_response(reason: str = "Not approved") -> MagicMock:
-    """Simulate poll endpoint returning rejected status."""
-    resp = MagicMock()
-    resp.status_code = 200
-    resp.json.return_value = {
-        "status": "success",
-        "request": {"status": "rejected", "reason": reason}
-    }
-    return resp
+    """Simulate poll endpoint returning rejected terminal record."""
+    return _poll_detail_response(
+        current_status="rejected",
+        outcome="rejected",
+        reason=reason,
+        resolved_by="operator_test",
+        resolved_at="2026-05-24T22:00:00Z",
+    )
 
 
 def _poll_pending_response() -> MagicMock:
-    """Simulate poll endpoint returning still-pending status."""
-    resp = MagicMock()
-    resp.status_code = 200
-    resp.json.return_value = {
-        "status": "success",
-        "request": {"status": "pending"}
-    }
-    return resp
+    """Simulate poll endpoint returning still-pending record."""
+    return _poll_detail_response(
+        current_status="pending",
+        outcome=None,
+    )
+
+
+def _poll_failed_response(
+    reason: str = "hash mismatch",
+    failure_class: str = "integrity",
+) -> MagicMock:
+    """Simulate poll endpoint returning failed terminal record (AP-6)."""
+    return _poll_detail_response(
+        current_status="failed",
+        outcome="failed",
+        reason=reason,
+        failure_class=failure_class,
+        resolved_by="operator_test",
+        resolved_at="2026-05-24T22:00:00Z",
+    )
+
+
+def _poll_expired_response() -> MagicMock:
+    """Simulate poll endpoint returning expired terminal record (AP-6)."""
+    return _poll_detail_response(
+        current_status="expired",
+        outcome="expired",
+    )
 
 
 def _poll_404_response() -> MagicMock:
-    """Simulate poll returning 404 (request gone = executed)."""
+    """Simulate poll returning 404 (request truly not found; the
+    pre-BL-05Y inference "404 = executed" is removed by AP-6)."""
     resp = MagicMock()
     resp.status_code = 404
     return resp
@@ -599,12 +653,15 @@ class TestBlockingPollForWrite:
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
-    def test_202_poll_404_treated_as_executed(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
-        """HTTP 202 → poll → 404 (request gone) → treated as executed."""
+    def test_202_poll_404_returns_not_found_error(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """HTTP 202 → poll → 404 → error envelope (BL-05Y AP-6: the
+        pre-BL-05Y inference "404 = executed" is removed; after AP-4b,
+        terminal records persist with structured outcome via the 200-path,
+        so 404 means truly absent)."""
         mock_pf.return_value = _preflight_pass()
         mock_llm.side_effect = [
             _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
-            _llm_stop_response("Done."),
+            _llm_stop_response("Not found."),
         ]
         mock_post.return_value = _s1_202_response()
         mock_get.return_value = _poll_404_response()
@@ -612,8 +669,8 @@ class TestBlockingPollForWrite:
         result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
 
         assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "success"
-        assert result.tool_call_log[0]["was_error"] is False
+        assert result.tool_call_log[0]["status"] == "error"
+        assert result.tool_call_log[0]["was_error"] is True
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
@@ -682,6 +739,78 @@ class TestBlockingPollForWrite:
         assert result.tool_call_log[0]["status"] == "error"
         assert result.tool_call_log[0]["was_error"] is True
         mock_get.assert_not_called()  # No poll attempted
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_poll_failed_integrity(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """HTTP 202 → poll → outcome=failed + failure_class=integrity →
+        error envelope carries the failure class + reason (BL-05Y AP-6)."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("Hash mismatch reported."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_failed_response(
+            reason="payload hash mismatch",
+            failure_class="integrity",
+        )
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "error"
+        assert result.tool_call_log[0]["was_error"] is True
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_poll_failed_domain(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """HTTP 202 → poll → outcome=failed + failure_class=domain →
+        error envelope distinguishable from integrity failure (BL-05Y AP-6)."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("Domain failure reported."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_failed_response(
+            reason="target pre-hash mismatch",
+            failure_class="domain",
+        )
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "error"
+        assert result.tool_call_log[0]["was_error"] is True
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_poll_expired(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """HTTP 202 → poll → outcome=expired → dedicated error envelope
+        (BL-05Y AP-6)."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("Expired."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_expired_response()
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "error"
+        assert result.tool_call_log[0]["was_error"] is True
 
 
 # ============================================================================

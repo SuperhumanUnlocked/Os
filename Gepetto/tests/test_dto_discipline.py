@@ -116,14 +116,14 @@ UI_STABLE_ENDPOINTS = {
         "path": "/ops/pending/{request_id}/approve",
         "file": "Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py",
         "function": "approve_request",
-        "expected": "PendingApproveResponse",
+        "expected": "PendingOperationResultDTO",
     },
     "EC.file_service POST /ops/pending/{request_id}/reject": {
         "method": "POST",
         "path": "/ops/pending/{request_id}/reject",
         "file": "Gepetto/EC/file_service/adapters/http_endpoints_ops_pending.py",
         "function": "reject_request",
-        "expected": "PendingRejectResponse",
+        "expected": "PendingOperationResultDTO",
     },
     "EC.file_service GET /ops/sessions/list": {
         "method": "GET",

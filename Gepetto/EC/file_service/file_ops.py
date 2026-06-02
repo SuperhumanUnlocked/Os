@@ -37,6 +37,7 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Optional, List
 import difflib
+import hashlib
 import os
 
 
@@ -262,6 +263,66 @@ class FileOperations:
             "total_items": len(files) + len(directories)
         }
     
+    def read_file(
+        self,
+        path: str,
+        limits: ClientLimits
+    ) -> FileOpResult:
+        """
+        Read the complete file (all lines) with byte-limit enforcement.
+
+        Whole-file read: ignores max_lines (reading the entire file is the
+        point); max_bytes still applies as the hard safety cap. Mirrors
+        read_preview without the line slicing.
+
+        Args:
+            path: Relative path to file
+            limits: Client limits
+
+        Returns:
+            FileOpResult with content and metadata
+
+        Raises:
+            PathValidationError: Path escapes workspace
+            FileNotFoundError: File doesn't exist
+        """
+        abs_path, rel_path = resolve_and_validate_path(
+            self.workspace_root, path
+        )
+
+        if not abs_path.exists():
+            raise FileNotFoundError(f"File not found: {rel_path}")
+
+        if not abs_path.is_file():
+            raise ValueError(f"Not a file: {rel_path}")
+
+        # Read entire file
+        with open(abs_path, 'r', encoding='utf-8') as f:
+            all_lines = f.readlines()
+
+        total_lines = len(all_lines)
+        content = ''.join(all_lines)
+
+        # Apply byte limit (the only governance cap for whole-file reads;
+        # max_lines is intentionally ignored).
+        truncated_by_bytes = False
+        if limits.max_bytes > 0 and len(content.encode('utf-8')) > limits.max_bytes:
+            content, truncated_by_bytes = truncate_to_bytes_safe(
+                content, limits.max_bytes
+            )
+
+        truncation_marker = None
+        if truncated_by_bytes:
+            truncation_marker = "[... truncated to byte limit]"
+
+        return FileOpResult(
+            content=content,
+            lines_returned=total_lines,
+            total_lines=total_lines,
+            truncated=truncated_by_bytes,
+            truncation_marker=truncation_marker
+        )
+
     def read_preview(
         self, 
         path: str, 
@@ -893,16 +954,14 @@ class FileOperations:
     
     def delete_file(self, path: str) -> dict:
         """
-        Validate path and return metadata for deletion. Does NOT delete.
-        
-        The actual deletion is performed by WriteExecutor after approval.
-        
+        Validate path and delete the target file.
+
         Args:
             path: Workspace-relative path
-        
+
         Returns:
-            {"path": rel_path, "abs_path": Path, "size": int}
-        
+            {"path": rel_path, "bytes_deleted": int}
+
         Raises:
             FileNotFoundError: If file does not exist
             IsADirectoryError: If path is a directory
@@ -911,17 +970,19 @@ class FileOperations:
         abs_path, rel_path = resolve_and_validate_path(
             self.workspace_root, path
         )
-        
+
         if not abs_path.exists():
             raise FileNotFoundError(f"File not found: {rel_path}")
-        
+
         if abs_path.is_dir():
             raise IsADirectoryError(f"Cannot delete directory: {rel_path}")
-        
+
+        bytes_deleted = abs_path.stat().st_size
+        abs_path.unlink()
+
         return {
             "path": str(rel_path),
-            "abs_path": abs_path,   # internal use only, not in tool response
-            "size": abs_path.stat().st_size
+            "bytes_deleted": bytes_deleted,
         }
     
     @staticmethod
@@ -933,4 +994,25 @@ class FileOperations:
             fromfile=f"a/{path}",
             tofile=f"b/{path}",
         ))
+
+    @staticmethod
+    def calculate_file_hash(abs_path: Path) -> str:
+        """
+        Calculate SHA256 hash of file content.
+
+        Args:
+            abs_path: Absolute path to file (caller validates).
+
+        Returns:
+            Hash string in format "sha256:<hex>".
+
+        Raises:
+            FileNotFoundError: file does not exist
+            OSError: file unreadable
+        """
+        sha256 = hashlib.sha256()
+        with abs_path.open('rb') as f:
+            while chunk := f.read(8192):
+                sha256.update(chunk)
+        return f"sha256:{sha256.hexdigest()}"
 

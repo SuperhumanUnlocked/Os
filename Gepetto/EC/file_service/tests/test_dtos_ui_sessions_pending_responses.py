@@ -20,8 +20,8 @@
 # Calls:
 #   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingListResponse"
 #   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingDetailResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingApproveResponse"
-#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingRejectResponse"
+#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingOperationResultDTO"
+#   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingRejectRequest"
 #   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingRequestDetailDTO"
 # DependsOn:
 #   - "pip:pytest@8.0.0"
@@ -45,10 +45,10 @@ import pytest
 from pydantic import ValidationError
 
 from Gepetto.EC.file_service.dtos.ui.sessions import (
-    PendingApproveResponse,
     PendingDetailResponse,
     PendingListResponse,
-    PendingRejectResponse,
+    PendingOperationResultDTO,
+    PendingRejectRequest,
     PendingRequestDTO,
     PendingRequestDetailDTO,
 )
@@ -77,7 +77,7 @@ def _detail_payload() -> dict:
     """IST-shape of ConfirmationHub.get_request()'s return dict."""
     return {
         "request_id": "req_8f3a2c91",
-        "status": "pending",
+        "current_status": "pending",
         "client_id": "external_1",
         "action": "write",
         "path": "workspace/notes/draft.md",
@@ -118,12 +118,77 @@ class TestPendingRequestDetailDTO:
             PendingRequestDetailDTO(**payload)
 
     def test_status_accepts_any_string(self):
-        """Domain status from ConfirmationHub is intentionally not narrowed."""
-        for status_val in ("pending", "executed", "rejected", "expired"):
+        """current_status is a PendingStatus Literal post-Revision F.
+
+        BL-05Y AP-4b Revision F: the legacy ``status: str`` was renamed to
+        ``current_status: PendingStatus`` for symmetry with
+        :class:`PendingOperationResultDTO`. The Literal narrows the wire
+        contract — only valid DB statuses are accepted.
+        """
+        for status_val in ("pending", "approved", "rejected", "expired", "executed", "failed"):
             payload = _detail_payload()
-            payload["status"] = status_val
+            payload["current_status"] = status_val
             dto = PendingRequestDetailDTO(**payload)
-            assert dto.status == status_val
+            assert dto.current_status == status_val
+
+    def test_status_rejects_unknown_value(self):
+        """PendingStatus Literal rejects strings outside the DB-status enum."""
+        payload = _detail_payload()
+        payload["current_status"] = "unknown_status"
+        with pytest.raises(ValidationError):
+            PendingRequestDetailDTO(**payload)
+
+    def test_outcome_fields_absent_in_pending_phase(self):
+        """Optional outcome fields default to None when not provided in payload.
+
+        Note: the *endpoint* populates ``outcome="pending"`` for pending
+        records (the Hub reports current state honestly). At the DTO level
+        all outcome fields remain Optional and default to None when omitted,
+        so the model accepts both shapes.
+        """
+        dto = PendingRequestDetailDTO(**_detail_payload())
+        assert dto.outcome is None
+        assert dto.failure_class is None
+        assert dto.reason is None
+        assert dto.resolved_by is None
+        assert dto.resolved_at is None
+
+    def test_outcome_fields_populated_terminal_rejected(self):
+        """Terminal rejected: outcome + resolved_by/_at + reason populate."""
+        payload = _detail_payload()
+        payload["current_status"] = "rejected"
+        payload["outcome"] = "rejected"
+        payload["reason"] = "operator declined"
+        payload["resolved_by"] = "admin_alice"
+        payload["resolved_at"] = "2026-05-10T14:25:00.000000+00:00"
+        dto = PendingRequestDetailDTO(**payload)
+        assert dto.outcome == "rejected"
+        assert dto.reason == "operator declined"
+        assert dto.resolved_by == "admin_alice"
+        assert dto.resolved_at is not None
+        # failure_class stays None for rejected (only set on failed).
+        assert dto.failure_class is None
+
+    def test_outcome_fields_populated_terminal_failed(self):
+        """Terminal failed: outcome + failure_class + reason populate."""
+        payload = _detail_payload()
+        payload["current_status"] = "failed"
+        payload["outcome"] = "failed"
+        payload["failure_class"] = "integrity"
+        payload["reason"] = "payload hash mismatch"
+        payload["resolved_by"] = "admin_bob"
+        payload["resolved_at"] = "2026-05-10T14:30:00.000000+00:00"
+        dto = PendingRequestDetailDTO(**payload)
+        assert dto.outcome == "failed"
+        assert dto.failure_class == "integrity"
+        assert dto.reason == "payload hash mismatch"
+
+    def test_failure_class_rejects_unknown(self):
+        """FailureClass Literal narrows to {domain, integrity}."""
+        payload = _detail_payload()
+        payload["failure_class"] = "system"
+        with pytest.raises(ValidationError):
+            PendingRequestDetailDTO(**payload)
 
     def test_extra_field_rejected(self):
         """Domain-zu-DTO drift fence."""
@@ -212,87 +277,178 @@ class TestPendingDetailResponse:
 
 
 # ============================================================================
-# PendingApproveResponse \u2014 POST .../approve
+# PendingOperationResultDTO \u2014 POST .../approve, POST .../reject
 # ============================================================================
+#
+# Mirror of OperationResult on the HTTP boundary. Replaces the legacy
+# PendingApproveResponse / PendingRejectResponse (BL-05Y AP-4a S1+S2+S3 +
+# IST-Revision D). Field discipline: Pflicht=operation+outcome+request_id,
+# everything else Optional (consistent with OperationResult.as_dict() filter
+# from AP-3 Revision B). No correlation_id (header-only per S2 \u03b3). No
+# message (display strings are UI concern per S3).
 
 
-class TestPendingApproveResponse:
+class TestPendingOperationResultDTO:
 
-    def test_construction(self):
-        resp = PendingApproveResponse(
-            status="executed",
+    def test_minimal_construction(self):
+        """Only Pflicht fields: operation + outcome + request_id."""
+        resp = PendingOperationResultDTO(
+            operation="approve",
+            outcome="executed",
             request_id="req_8f3a2c91",
-            correlation_id="corr-abc123",
-            message="Request approved and executed",
         )
-        assert resp.status == "executed"
-        assert resp.message == "Request approved and executed"
+        assert resp.operation == "approve"
+        assert resp.outcome == "executed"
+        assert resp.request_id == "req_8f3a2c91"
+        assert resp.current_status is None
+        assert resp.resolved_by is None
 
-    def test_status_must_be_executed(self):
-        """Domain-specific Literal: \"success\" or other values rejected.
-        Pin-test against IST drift D-B."""
+    def test_full_construction(self):
+        """All fields populated \u2014 typical post-approval shape."""
+        resp = PendingOperationResultDTO(
+            operation="approve",
+            outcome="executed",
+            request_id="req_8f3a2c91",
+            current_status="executed",
+            resolved_by="internal_0",
+            resolved_at="2026-05-24T14:30:00+00:00",
+            reason=None,
+            failure_class=None,
+            details={"bytes_written": 1024},
+        )
+        assert resp.resolved_by == "internal_0"
+        # datetime parsing from ISO 8601 string (Pydantic v2 native)
+        assert resp.resolved_at is not None
+        assert resp.resolved_at.year == 2026
+        assert resp.details == {"bytes_written": 1024}
+
+    def test_failure_shape(self):
+        """failed outcome with failure_class \u2014 typical 422 / 200 path."""
+        resp = PendingOperationResultDTO(
+            operation="approve",
+            outcome="failed",
+            request_id="req_1",
+            current_status="failed",
+            reason="Payload hash mismatch",
+            failure_class="integrity",
+        )
+        assert resp.outcome == "failed"
+        assert resp.failure_class == "integrity"
+
+    def test_race_lost_shape(self):
+        """not_pending outcome with resolved_by/at \u2014 typical 409 path."""
+        resp = PendingOperationResultDTO(
+            operation="approve",
+            outcome="not_pending",
+            request_id="req_1",
+            current_status="rejected",
+            resolved_by="internal_1",
+            resolved_at="2026-05-24T14:29:50+00:00",
+        )
+        assert resp.outcome == "not_pending"
+        assert resp.current_status == "rejected"
+        assert resp.resolved_by == "internal_1"
+
+    def test_invalid_outcome_rejected(self):
+        """OperationOutcome Literal: arbitrary strings rejected."""
         with pytest.raises(ValidationError):
-            PendingApproveResponse(
-                status="success",
+            PendingOperationResultDTO(
+                operation="approve",
+                outcome="banana",  # not in Literal
                 request_id="r1",
-                correlation_id="c1",
-                message="m",
             )
 
-    def test_all_fields_required(self):
-        """No optional fields \u2014 every key must be present."""
+    def test_invalid_operation_rejected(self):
+        """OperationName Literal: arbitrary strings rejected."""
         with pytest.raises(ValidationError):
-            PendingApproveResponse(status="executed", request_id="r1")
+            PendingOperationResultDTO(
+                operation="frobnicate",  # not in Literal
+                outcome="executed",
+                request_id="r1",
+            )
 
     def test_extra_field_rejected(self):
+        """extra=forbid: drift-guard against Hub adding silent fields."""
         with pytest.raises(ValidationError):
-            PendingApproveResponse(
-                status="executed",
+            PendingOperationResultDTO(
+                operation="approve",
+                outcome="executed",
                 request_id="r1",
-                correlation_id="c1",
-                message="m",
                 rogue="drift",
             )
 
-
-# ============================================================================
-# PendingRejectResponse \u2014 POST .../reject
-# ============================================================================
-
-
-class TestPendingRejectResponse:
-
-    def test_construction(self):
-        resp = PendingRejectResponse(
-            status="rejected",
-            request_id="req_8f3a2c91",
-            correlation_id="corr-abc123",
-            message="Request rejected and removed",
-        )
-        assert resp.status == "rejected"
-        assert resp.message == "Request rejected and removed"
-
-    def test_status_must_be_rejected(self):
-        """Domain-specific Literal: \"success\"/\"executed\" rejected.
-        Pin-test against IST drift D-B."""
+    def test_pflicht_fields_required(self):
+        """operation, outcome, request_id must all be present."""
         with pytest.raises(ValidationError):
-            PendingRejectResponse(
-                status="executed",
+            PendingOperationResultDTO(operation="approve", outcome="executed")
+        with pytest.raises(ValidationError):
+            PendingOperationResultDTO(outcome="executed", request_id="r1")
+        with pytest.raises(ValidationError):
+            PendingOperationResultDTO(operation="approve", request_id="r1")
+
+    def test_no_correlation_id_field(self):
+        """correlation_id is NOT in this DTO (S2 \u03b3): lives in X-Request-ID
+        response header, not in body. extra=forbid rejects it."""
+        with pytest.raises(ValidationError):
+            PendingOperationResultDTO(
+                operation="approve",
+                outcome="executed",
                 request_id="r1",
-                correlation_id="c1",
-                message="m",
+                correlation_id="corr-abc",
             )
 
-    def test_all_fields_required(self):
+    def test_no_message_field(self):
+        """message is NOT in this DTO (S3): display strings are UI concern.
+        extra=forbid rejects it."""
         with pytest.raises(ValidationError):
-            PendingRejectResponse(status="rejected", request_id="r1")
+            PendingOperationResultDTO(
+                operation="approve",
+                outcome="executed",
+                request_id="r1",
+                message="Approved",
+            )
+
+    def test_construction_from_operation_result_as_dict(self):
+        """DTO construction from OperationResult.as_dict() output.
+
+        Verifies the contract: endpoints do PendingOperationResultDTO(**result.as_dict())
+        and this works for any OperationResult shape (minimal, productive, failure, race).
+        """
+        from Gepetto.M2.flow.operation_result import OperationResult
+        from datetime import datetime, timezone
+
+        result = OperationResult(
+            operation="approve",
+            outcome="executed",
+            request_id="req_1",
+            current_status="executed",
+            resolved_by="internal_0",
+            resolved_at=datetime(2026, 5, 24, 14, 30, tzinfo=timezone.utc),
+            details={"bytes_written": 256},
+        )
+        dto = PendingOperationResultDTO(**result.as_dict())
+        assert dto.outcome == "executed"
+        assert dto.resolved_by == "internal_0"
+        assert dto.details == {"bytes_written": 256}
+
+
+# ============================================================================
+# PendingRejectRequest \u2014 optional body for POST .../reject
+# ============================================================================
+
+
+class TestPendingRejectRequest:
+
+    def test_empty_body(self):
+        """reason is Optional, defaults to None."""
+        body = PendingRejectRequest()
+        assert body.reason is None
+
+    def test_with_reason(self):
+        body = PendingRejectRequest(reason="Stale draft")
+        assert body.reason == "Stale draft"
 
     def test_extra_field_rejected(self):
+        """extra=forbid: drift-guard against UI sending extra fields."""
         with pytest.raises(ValidationError):
-            PendingRejectResponse(
-                status="rejected",
-                request_id="r1",
-                correlation_id="c1",
-                message="m",
-                rogue="drift",
-            )
+            PendingRejectRequest(reason="r", rogue="drift")

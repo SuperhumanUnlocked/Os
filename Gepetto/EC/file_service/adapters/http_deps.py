@@ -35,19 +35,6 @@ Design Decision:
 from fastapi import Request
 
 
-def get_access_service(request: Request):
-    """
-    Get AccessService from app.state.
-    
-    Usage in endpoints:
-        async def my_endpoint(
-            svc: AccessService = Depends(get_access_service)
-        ):
-            decision = svc.check_access(...)
-    """
-    return request.app.state.access_service
-
-
 def get_config(request: Request):
     """
     Get config dict from app.state.
@@ -59,3 +46,20 @@ def get_config(request: Request):
             workspace = config["workspace"]["root"]
     """
     return request.app.state.config
+
+
+def get_operation_router(request: Request):
+    """
+    Get the OperationRouter from app.state.
+
+    BL-070 AP-A: HTTP read/write handlers consume route_read / route_write
+    instead of re-implementing the routing sequence inline (symmetric to
+    the MCP adapter, BL-058).
+
+    Usage in endpoints:
+        async def my_endpoint(
+            router = Depends(get_operation_router)
+        ):
+            result = router.route_read(...)
+    """
+    return request.app.state.operation_router

@@ -249,10 +249,31 @@ def _poll_for_write_approval(
     Mirrors MCP adapter's _poll_for_write_approval() pattern.
     Polls GET /ops/pending/{request_id} every WRITE_POLL_INTERVAL seconds.
 
-    Outcomes:
-      - executed (status or 404/gone) → success envelope
-      - rejected → error envelope
-      - timeout → error envelope (WRITE_APPROVAL_TIMEOUT)
+    Wire contract (BL-05Y AP-4b + AP-6): ``PendingRequestDetailDTO`` carries
+    ``current_status`` (DB row state, always populated) and ``outcome``
+    (terminal-only domain outcome: None for pending/approved, populated for
+    executed/rejected/expired/failed). Terminal records additionally carry
+    ``failure_class``, ``reason``, ``resolved_by`` and ``resolved_at`` — the
+    Hub has already reconstructed these via ``_record_terminal_fields``; the
+    Worker only reads what the Hub already classified.
+
+    Polling outcomes:
+      - ``current_status`` in {pending, approved} → continue polling
+      - ``outcome == "executed"``                 → success envelope
+      - ``outcome == "rejected"``                 → error envelope with reason
+      - ``outcome == "failed"``                   → error envelope with
+                                                    failure_class + reason
+      - ``outcome == "expired"``                  → error envelope
+      - HTTP 404                                  → error envelope (request
+                                                    truly not found; the
+                                                    pre-BL-05Y
+                                                    "404-treats-as-executed"
+                                                    inference is removed —
+                                                    after AP-4b, terminal
+                                                    records persist with
+                                                    structured outcome and
+                                                    404 means absent)
+      - poll loop exhausted                       → WRITE_APPROVAL_TIMEOUT
     """
     elapsed = 0
     while elapsed < WRITE_POLL_MAX:
@@ -267,26 +288,42 @@ def _poll_for_write_approval(
             )
 
             if resp.status_code == 404:
-                # Request gone = executed (same inference as MCP adapter)
-                logger.info("Write poll: request gone (404) after %ds → executed", elapsed)
-                data = "Write operation approved and executed."
-                envelope = make_success_envelope(
+                # Request truly not found. The pre-BL-05Y inference
+                # "404 = executed" no longer holds: after AP-4b, terminal
+                # records persist in the DB and surface with structured
+                # outcome via the 200-path. A 404 here means the request
+                # is genuinely absent (cleaned up, never existed, or DB
+                # rolled back between 202 and poll).
+                logger.warning("Write poll: request not found (404) after %ds", elapsed)
+                envelope = make_error_envelope(
                     trace_ref=trace_ref,
-                    data=data,
-                    original_chars=len(data),
-                    truncated=False,
-                    max_chars=max_result_chars,
+                    error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                    message=f"Write request {request_id} not found during poll",
+                    retryable=False,
                 )
                 return _envelope_to_result(envelope)
 
             if resp.status_code == 200:
                 body = resp.json()
                 request_data = body.get("request", {})
-                status = request_data.get("status", "")
+                current_status = request_data.get("current_status", "")
+                outcome = request_data.get("outcome")
 
-                if status == "executed":
+                # Non-terminal states — keep polling.
+                if current_status in ("pending", "approved"):
+                    continue
+
+                # Terminal states — read Hub-reconstructed fields.
+                resolved_by = request_data.get("resolved_by")
+                reason = request_data.get("reason")
+                failure_class = request_data.get("failure_class")
+
+                if outcome == "executed":
                     logger.info("Write poll: executed after %ds", elapsed)
-                    data = "Write operation approved and executed."
+                    if resolved_by:
+                        data = f"Write operation executed (approved by {resolved_by})."
+                    else:
+                        data = "Write operation approved and executed."
                     envelope = make_success_envelope(
                         trace_ref=trace_ref,
                         data=data,
@@ -296,29 +333,52 @@ def _poll_for_write_approval(
                     )
                     return _envelope_to_result(envelope)
 
-                if status == "rejected":
-                    reason = request_data.get("reason", "Request rejected")
-                    logger.info("Write poll: rejected after %ds: %s", elapsed, reason)
+                if outcome == "rejected":
+                    detail = reason or "Request rejected"
+                    by_clause = f" by {resolved_by}" if resolved_by else ""
+                    logger.info("Write poll: rejected after %ds: %s", elapsed, detail)
                     envelope = make_error_envelope(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
-                        message=f"Write rejected: {reason}",
+                        message=f"Write rejected{by_clause}: {detail}",
                         retryable=False,
                     )
                     return _envelope_to_result(envelope)
 
-                if status not in ("pending",):
-                    # Any other terminal state (expired, execution_failed)
-                    logger.info("Write poll: %s after %ds", status, elapsed)
+                if outcome == "failed":
+                    detail = reason or "unknown failure"
+                    class_clause = f" ({failure_class})" if failure_class else ""
+                    logger.info("Write poll: failed%s after %ds: %s", class_clause, elapsed, detail)
                     envelope = make_error_envelope(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
-                        message=f"Write request terminal status: {status}",
+                        message=f"Write failed{class_clause}: {detail}",
                         retryable=False,
                     )
                     return _envelope_to_result(envelope)
 
-                # status == "pending" → continue polling
+                if outcome == "expired":
+                    logger.info("Write poll: expired after %ds", elapsed)
+                    envelope = make_error_envelope(
+                        trace_ref=trace_ref,
+                        error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                        message="Write request expired before approval",
+                        retryable=False,
+                    )
+                    return _envelope_to_result(envelope)
+
+                # Unknown terminal outcome — record current_status fallback.
+                logger.warning(
+                    "Write poll: unexpected terminal current_status=%s outcome=%s after %ds",
+                    current_status, outcome, elapsed,
+                )
+                envelope = make_error_envelope(
+                    trace_ref=trace_ref,
+                    error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                    message=f"Write request terminal status: {current_status}",
+                    retryable=False,
+                )
+                return _envelope_to_result(envelope)
 
             else:
                 # Unexpected HTTP status — continue polling (transient)

@@ -41,11 +41,24 @@ from pydantic import BaseModel, Field
 from .http_common import (
     extract_client_id,
     validate_client_id_for_ip,
-    decision_to_http,
-    diagnostics_dict,
+    routed_read_to_http,
+    routed_write_to_http,
 )
-from .http_deps import get_access_service
-from ..file_ops import PathValidationError, EditOperation, EditValidationError
+from .http_deps import get_operation_router
+from ..file_ops import EditOperation
+from Gepetto.M2.flow.operation_params import (
+    ListParams,
+    ReadFileParams,
+    ReadPreviewParams,
+    ReadTailParams,
+    ReadRangeParams,
+    SearchContentParams,
+    TreeParams,
+    WriteContentParams,
+    DeleteParams,
+    EditDryRunParams,
+    EditParams,
+)
 
 
 # ============================================
@@ -73,6 +86,10 @@ class ReadRangeRequest(BaseModel):
     path: str
     start: int
     end: int
+
+class ReadFileRequest(BaseModel):
+    client_id: Optional[str] = None  # Optional, header primary
+    path: str
 
 class WriteRequest(BaseModel):
     client_id: Optional[str] = None  # Optional, header primary
@@ -127,60 +144,33 @@ class ReadMultiRequest(BaseModel):
 async def fs_list(
     req: ListRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
     """List directory contents."""
-    # Extract client_id (header primary, body fallback)
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id is allowed for this IP
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
-    
-    # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "list", req.path)
-    if decision.status != "allow":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    # Get client limits
-    limits = svc.get_client_limits(client_id)
-    
-    # Execute list
-    try:
-        result = svc.file_ops.list_directory(req.path, limits)
-        return {"status": "success", "path": req.path, **result, **diagnostics_dict(decision)}
-    except PathValidationError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error",
-            "error": "PathValidationError",
-            "message": str(e)
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
+
+    result = router.route_read(client_id, "list", ListParams(path=req.path))
+    status_code, body = routed_read_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_edit")
 async def fs_edit(
     req: EditRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
-    """
-    Edit file (search-and-replace) — dual-path.
+    """Edit file (search-and-replace) — dual-path via the router.
 
-    dry_run=True  → read governance, returns preview/diff (always 200).
-    dry_run=False → write governance:
-      Auto-approved → validate + write to disk → 200.
-      Pending → validate + ConfirmationHub with content_after → 202.
+    dry_run=True  → route_read('edit_dry_run'): read governance, preview only.
+    dry_run=False → route_write('edit'): auto-approve 200 / pending 202.
     """
     client_id, error = extract_client_id(request, req.client_id)
     if error:
@@ -191,383 +181,241 @@ async def fs_edit(
     if error:
         return JSONResponse(status_code=403, content=error)
 
-    # Convert Pydantic EditItems to file_ops EditOperations
-    operations = [EditOperation(e.old_text, e.new_text) for e in req.edits]
+    operations = tuple(EditOperation(e.old_text, e.new_text) for e in req.edits)
 
-    # --- Dry-run path: read governance only ---
     if req.dry_run:
-        decision = svc.check_access(client_id, "read_preview", req.path)
-        if decision.status != "allow":
-            status_code, response = decision_to_http(decision)
-            return JSONResponse(status_code=status_code, content=response)
-
-        try:
-            result = svc.file_ops.edit_file(req.path, operations)
-        except EditValidationError as e:
-            return JSONResponse(status_code=422, content={
-                "status": "error",
-                "error": "edit_validation_failed",
-                "message": str(e),
-                "details": e.details,
-            })
-        except (PathValidationError, FileNotFoundError, ValueError) as e:
-            return JSONResponse(status_code=400, content={
-                "status": "error",
-                "message": str(e)
-            })
-
-        return JSONResponse(status_code=200, content={
-            "status": "success",
-            "dry_run": True,
-            "path": result["path"],
-            "diff": result["diff"],
-            "edits_applied": result["edits_applied"],
-            **diagnostics_dict(decision),
-        })
-
-    # --- Write path: edit governance ---
-    decision = svc.check_access(client_id, "edit", req.path)
-    if decision.status == "denied":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-
-    # Validate + compute content_after BEFORE creating pending or writing
-    try:
-        result = svc.file_ops.edit_file(req.path, operations)
-    except EditValidationError as e:
-        return JSONResponse(status_code=422, content={
-            "status": "error",
-            "error": "edit_validation_failed",
-            "message": str(e),
-            "details": e.details,
-        })
-    except (PathValidationError, FileNotFoundError, ValueError) as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error",
-            "message": str(e)
-        })
-
-    try:
-        if decision.status == "allow":
-            # Auto-approved: write content_after directly to disk
-            svc.file_ops.write_file(req.path, result["content_after"])
-            return JSONResponse(status_code=200, content={
+        result = router.route_read(
+            client_id, "edit_dry_run", EditDryRunParams(path=req.path, edits=operations)
+        )
+        status_code, body = routed_read_to_http(result)
+        if result.outcome == "success":
+            # Preserve the dry_run contract: flag + preview fields only
+            # (content_after stays internal, not part of the preview).
+            data = result.data or {}
+            body = {
                 "status": "success",
-                "path": result["path"],
-                "diff": result["diff"],
-                "edits_applied": result["edits_applied"],
-                **diagnostics_dict(decision),
-            })
-        else:
-            # Pending: ConfirmationHub with content_after as payload
-            request_id = svc.confirmation_hub.create_request(
-                client_id=client_id,
-                action="write",  # WriteExecutor uses "write" = overwrite
-                path=req.path,
-                content=result["content_after"]
-            )
-            return JSONResponse(status_code=202, content={
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "path": result["path"],
-                "diff": result["diff"],
-                "edits_applied": result["edits_applied"],
-                "message": "Edit requires confirmation.",
-                **diagnostics_dict(decision),
-            })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
+                "dry_run": True,
+                "path": data.get("path"),
+                "diff": data.get("diff"),
+                "edits_applied": data.get("edits_applied"),
+                **(result.diagnostics or {}),
+            }
+        return JSONResponse(status_code=status_code, content=body)
+
+    result = router.route_write(
+        client_id, "edit", EditParams(path=req.path, edits=operations)
+    )
+    status_code, body = routed_write_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_read_preview")
 async def fs_read_preview(
     req: ReadRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
     """Read first N lines of a file."""
-    # Extract client_id
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id for IP
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
-    
-    # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "read_preview", req.path)
-    if decision.status != "allow":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    # Get client limits
-    limits = svc.get_client_limits(client_id)
-    
-    # Execute read
-    try:
-        result = svc.file_ops.read_preview(req.path, req.lines, limits)
-        return {"status": "success", **result.to_dict(), **diagnostics_dict(decision)}
-    except PathValidationError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error",
-            "error": "PathValidationError",
-            "message": str(e)
-        })
-    except FileNotFoundError:
-        return JSONResponse(status_code=400, content={
-            "status": "error",
-            "error": "FileNotFoundError",
-            "message": f"File not found: {req.path}"
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
+
+    result = router.route_read(
+        client_id, "read_preview", ReadPreviewParams(path=req.path, lines=req.lines)
+    )
+    status_code, body = routed_read_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_read_tail")
 async def fs_read_tail(
     req: ReadRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
     """Read last N lines of a file."""
-    # Extract client_id
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id for IP
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
-    
-    # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "read_tail", req.path)
-    if decision.status != "allow":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    limits = svc.get_client_limits(client_id)
-    
-    try:
-        result = svc.file_ops.read_tail(req.path, req.lines, limits)
-        return {"status": "success", **result.to_dict(), **diagnostics_dict(decision)}
-    except PathValidationError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": "PathValidationError", "message": str(e)
-        })
-    except FileNotFoundError:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": "FileNotFoundError", "message": f"File not found: {req.path}"
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error", "error": type(e).__name__, "message": str(e)
-        })
+
+    result = router.route_read(
+        client_id, "read_tail", ReadTailParams(path=req.path, lines=req.lines)
+    )
+    status_code, body = routed_read_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_read_range")
 async def fs_read_range(
     req: ReadRangeRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
     """Read specific line range from a file."""
-    # Extract client_id
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
-    
-    # Validate client_id for IP
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
-    
-    # Check access via central gatekeeper
-    decision = svc.check_access(client_id, "read_range", req.path)
-    if decision.status != "allow":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    limits = svc.get_client_limits(client_id)
-    
-    try:
-        result = svc.file_ops.read_range(req.path, req.start, req.end, limits)
-        return {"status": "success", **result.to_dict(), **diagnostics_dict(decision)}
-    except PathValidationError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": "PathValidationError", "message": str(e)
-        })
-    except FileNotFoundError:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": "FileNotFoundError", "message": f"File not found: {req.path}"
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error", "error": type(e).__name__, "message": str(e)
-        })
+
+    result = router.route_read(
+        client_id, "read_range", ReadRangeParams(path=req.path, start=req.start, end=req.end)
+    )
+    status_code, body = routed_read_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
+
+
+@router.post("/access_read")
+async def fs_read(
+    req: ReadFileRequest,
+    request: Request,
+    router = Depends(get_operation_router)
+):
+    """Read entire file (all lines, byte-capped). BL-070 AP-C0/AP-A."""
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+
+    result = router.route_read(client_id, "read", ReadFileParams(path=req.path))
+    status_code, body = routed_read_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_tree")
 async def access_tree(
     req: TreeRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
     """Recursive directory tree with depth limit."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
-    
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
-    
-    decision = svc.check_access(client_id, "tree", req.path)
-    if decision.status != "allow":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    try:
-        result = svc.file_ops.directory_tree(
-            req.path,
+
+    result = router.route_read(
+        client_id,
+        "tree",
+        TreeParams(
+            path=req.path,
             max_depth=req.max_depth,
-            exclude_patterns=req.exclude_patterns
-        )
-        return {"status": "success", **result, **diagnostics_dict(decision)}
-    except PathValidationError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": "PathValidationError", "message": str(e)
-        })
-    except (FileNotFoundError, NotADirectoryError) as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": type(e).__name__, "message": str(e)
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error", "error": type(e).__name__, "message": str(e)
-        })
+            exclude_patterns=tuple(req.exclude_patterns),
+        ),
+    )
+    status_code, body = routed_read_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_search_content")
 async def access_search_content(
     req: SearchContentRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
     """Search for text within files (grep-like)."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
-    
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
-    
-    decision = svc.check_access(client_id, "search_content", req.path)
-    if decision.status != "allow":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    try:
-        result = svc.file_ops.search_content(
-            query=req.query,
+
+    result = router.route_read(
+        client_id,
+        "search_content",
+        SearchContentParams(
             path=req.path,
+            query=req.query,
             file_pattern=req.file_pattern,
             max_results=req.max_results,
-            context_lines=req.context_lines
-        )
-        return {"status": "success", **result, **diagnostics_dict(decision)}
-    except PathValidationError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": "PathValidationError", "message": str(e)
-        })
-    except (FileNotFoundError, NotADirectoryError) as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error", "error": type(e).__name__, "message": str(e)
-        })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error", "error": type(e).__name__, "message": str(e)
-        })
+            context_lines=req.context_lines,
+        ),
+    )
+    status_code, body = routed_read_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_read_multi")
 async def access_read_multi(
     req: ReadMultiRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
-    """Read first N lines of multiple files. Per-file governance check."""
+    """Read first N lines of multiple files. Per-file routing via route_read.
+
+    read_multi is deferred in the router (no batch route), so the adapter
+    aggregates: one route_read("read_preview", ...) per path, mapped into
+    the per-file result shape. The router's per-call client-limits lookup
+    is the documented BL-070 cost (vs the old single hoisted fetch);
+    negligible for the capped paths list — batch-read is BL-071.
+    """
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
-    
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
-    
-    limits = svc.get_client_limits(client_id)
+
     results = []
-    
     for p in req.paths:
-        # Governance check PER FILE
-        decision = svc.check_access(client_id, "read_preview", p)
-        if decision.status != "allow":
-            results.append({
-                "path": p,
-                "status": decision.status,
-                "reason": decision.reason
-            })
-            continue
-        
-        try:
-            result = svc.file_ops.read_preview(p, req.lines, limits)
+        routed = router.route_read(
+            client_id, "read_preview", ReadPreviewParams(path=p, lines=req.lines)
+        )
+        if routed.outcome == "success":
+            d = routed.data or {}
             results.append({
                 "path": p,
                 "status": "success",
-                "content": result.content,
-                "lines_returned": result.lines_returned,
-                "total_lines": result.total_lines,
-                "truncated": result.truncated
+                "content": d.get("content"),
+                "lines_returned": d.get("lines_returned"),
+                "total_lines": d.get("total_lines"),
+                "truncated": d.get("truncated"),
             })
-        except PathValidationError as e:
-            results.append({"path": p, "status": "denied", "reason": str(e)})
-        except FileNotFoundError:
+        elif routed.outcome == "session_required":
+            results.append({"path": p, "status": "session_required", "reason": routed.reason})
+        elif routed.outcome == "denied":
+            results.append({"path": p, "status": "denied", "reason": routed.reason})
+        else:  # error
             results.append({
-                "path": p, "status": "error",
-                "error": "FileNotFoundError",
-                "message": f"File not found: {p}"
+                "path": p,
+                "status": "error",
+                "reason": routed.reason,
+                "failure_class": routed.failure_class,
             })
-        except Exception as e:
-            results.append({
-                "path": p, "status": "error",
-                "error": type(e).__name__,
-                "message": str(e)
-            })
-    
+
     total_success = sum(1 for r in results if r["status"] == "success")
-    
+
     return {
         "status": "success",
         "results": results,
         "total_requested": len(req.paths),
-        "total_success": total_success
+        "total_success": total_success,
     }
 
 
@@ -579,126 +427,55 @@ async def access_read_multi(
 async def fs_write(
     req: WriteRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
-    """
-    Write file — dual-path.
-    Auto-approved → execute directly → 200.
-    Pending → ConfirmationHub → 202.
-    """
+    """Write file (overwrite) — auto-approve 200 / pending 202 via route_write."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
-    
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
-    
-    decision = svc.check_access(client_id, "write", req.path)
-    if decision.status == "denied":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    try:
-        if decision.status == "allow":
-            # Auto-approved: execute directly
-            result = svc.file_ops.write_file(req.path, req.content)
-            return JSONResponse(status_code=200, content={
-                "status": "success",
-                "path": req.path,
-                "bytes_written": len(req.content.encode('utf-8')),
-                **diagnostics_dict(decision),
-            })
-        else:
-            # Pending: ConfirmationHub workflow
-            request_id = svc.confirmation_hub.create_request(
-                client_id=client_id,
-                action="write",
-                path=req.path,
-                content=req.content
-            )
-            return JSONResponse(status_code=202, content={
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "message": f"Write requires confirmation.",
-                **diagnostics_dict(decision),
-            })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
+
+    result = router.route_write(
+        client_id, "write", WriteContentParams(path=req.path, content=req.content)
+    )
+    status_code, body = routed_write_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_append")
 async def fs_append(
     req: WriteRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
-    """
-    Append to file — dual-path.
-    Auto-approved → execute directly → 200.
-    Pending → ConfirmationHub → 202.
-    """
+    """Append to file — auto-approve 200 / pending 202 via route_write."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
         return JSONResponse(status_code=status_code, content=error)
-    
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return JSONResponse(status_code=403, content=error)
-    
-    decision = svc.check_access(client_id, "append", req.path)
-    if decision.status == "denied":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-    
-    try:
-        if decision.status == "allow":
-            result = svc.file_ops.append_file(req.path, req.content)
-            return JSONResponse(status_code=200, content={
-                "status": "success",
-                "path": req.path,
-                "bytes_written": len(req.content.encode('utf-8')),
-                **diagnostics_dict(decision),
-            })
-        else:
-            request_id = svc.confirmation_hub.create_request(
-                client_id=client_id,
-                action="append",
-                path=req.path,
-                content=req.content
-            )
-            return JSONResponse(status_code=202, content={
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "message": f"Append requires confirmation.",
-                **diagnostics_dict(decision),
-            })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
+
+    result = router.route_write(
+        client_id, "append", WriteContentParams(path=req.path, content=req.content)
+    )
+    status_code, body = routed_write_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
 
 
 @router.post("/access_delete")
 async def fs_delete(
     req: DeleteRequest,
     request: Request,
-    svc = Depends(get_access_service)
+    router = Depends(get_operation_router)
 ):
-    """
-    Delete file — dual-path.
-    Auto-approved → delete directly → 200.
-    Pending → ConfirmationHub → 202.
-    Directories not supported.
-    """
+    """Delete file — auto-approve 200 / pending 202 via route_write. Directories not supported."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
@@ -708,61 +485,6 @@ async def fs_delete(
     if error:
         return JSONResponse(status_code=403, content=error)
 
-    decision = svc.check_access(client_id, "delete", req.path)
-    if decision.status == "denied":
-        status_code, response = decision_to_http(decision)
-        return JSONResponse(status_code=status_code, content=response)
-
-    # Validate file exists and is a file (not directory)
-    try:
-        delete_info = svc.file_ops.delete_file(req.path)
-    except FileNotFoundError as e:
-        return JSONResponse(status_code=404, content={
-            "status": "error",
-            "message": str(e)
-        })
-    except IsADirectoryError as e:
-        return JSONResponse(status_code=400, content={
-            "status": "error",
-            "message": str(e)
-        })
-    except PathValidationError as e:
-        return JSONResponse(status_code=403, content={
-            "status": "denied",
-            "reason": str(e)
-        })
-
-    try:
-        if decision.status == "allow":
-            # Auto-approved: delete directly
-            abs_path = delete_info["abs_path"]
-            file_size = delete_info["size"]
-            abs_path.unlink()
-            return JSONResponse(status_code=200, content={
-                "status": "success",
-                "path": delete_info["path"],
-                "bytes_deleted": file_size,
-                **diagnostics_dict(decision),
-            })
-        else:
-            # Pending: ConfirmationHub workflow
-            request_id = svc.confirmation_hub.create_request(
-                client_id=client_id,
-                action="delete",
-                path=req.path,
-                content=None
-            )
-            return JSONResponse(status_code=202, content={
-                "status": "pending_confirmation",
-                "request_id": request_id,
-                "path": delete_info["path"],
-                "size": delete_info["size"],
-                "message": "Delete requires confirmation.",
-                **diagnostics_dict(decision),
-            })
-    except Exception as e:
-        return JSONResponse(status_code=500, content={
-            "status": "error",
-            "error": type(e).__name__,
-            "message": str(e)
-        })
+    result = router.route_write(client_id, "delete", DeleteParams(path=req.path))
+    status_code, body = routed_write_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)

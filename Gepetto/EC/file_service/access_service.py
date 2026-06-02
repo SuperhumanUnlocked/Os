@@ -56,6 +56,7 @@ import yaml
 import os
 import sys
 import sqlite3
+import logging
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Optional, Tuple, Literal, Any
@@ -66,6 +67,7 @@ from Gepetto.M2.identity.session_manager import SessionManager
 from Gepetto.M2.identity.stores.sqlite_session_store import SQLiteSessionStore
 from Gepetto.M2.identity.stores.sqlite_session_request_store import SQLiteSessionRequestStore
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
+from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
 
 # Cross-domain imports: MK governance (read-only)
 from Gepetto.MK.governance.store import MKStore
@@ -74,6 +76,8 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 # Same-domain imports: EC/file_service components (S1)
 from .file_ops import FileOperations, ClientLimits
 from .write_executor import WriteExecutor
+
+logger = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -90,21 +94,8 @@ SESSION_REQUEST_DENY_GRACE_SECONDS = 60
 
 # Whitelist of action verbs accepted by check_access. Defense-in-depth
 # fence: unknown actions return denied with reason 'unknown_action'.
-# Keep in sync with the action branches below (read family,
-# list/tree/search_content, write/append/edit/delete).
-VALID_ACTIONS = frozenset({
-    "read",
-    "read_preview",
-    "read_tail",
-    "read_range",
-    "list",
-    "tree",
-    "search_content",
-    "write",
-    "append",
-    "edit",
-    "delete",
-})
+# SSOT: the routable action set is ActionRegistry.REGISTRY (BL-070 AP-C).
+VALID_ACTIONS = frozenset(REGISTRY.keys())
 
 
 # ============================================================================
@@ -420,10 +411,13 @@ class AccessService:
             
             # Reconcile to 'failed'. mark_failed() handles result_json
             # serialisation (including "failed_at") via the store's
-            # field-truncation pipeline.
+            # field-truncation pipeline. failure_class="domain" (BL-05Y
+            # AP-4b Revision F): interrupted execution is a domain-level
+            # incomplete-delivery condition, not a data-integrity failure.
             self.confirmation_hub.store.mark_failed(
                 record.request_id,
                 error="execution interrupted by service restart",
+                failure_class="domain",
             )
             # Clean up the payload file (defensive: payload may still
             # exist if the previous instance crashed before cleanup).
@@ -718,8 +712,21 @@ class AccessService:
                 req["request_id"],
                 reason=WORKSPACE_ROOT_CHANGE_REJECT_REASON,
             )
-            if result.get("status") == "success":
+            if result.outcome == "rejected":
                 pending_writes_rejected += 1
+            elif result.outcome == "not_pending":
+                # Race lost: another path resolved this request first.
+                # In IST per-client + sequential client setup the race is
+                # effectively unreachable; log at debug for forensic
+                # visibility if future Multi-Device / Multi-Operator setups
+                # change this (BL-05Y §6.2).
+                logger.debug(
+                    "workspace_root_change reject_request race lost: "
+                    "request_id=%s, current_status=%s, resolved_by=%s",
+                    req["request_id"],
+                    result.current_status,
+                    result.resolved_by,
+                )
 
         # 3. Drop pending read-session-approval requests for this client.
         # SQLiteSessionRequestStore has no per-record reject API; the
@@ -1098,7 +1105,7 @@ class AccessService:
         # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
         # Prevents session requests for non-existent paths.
         # Uses the canonicalised resolved_path from Step 0b — no re-resolve.
-        if action in ("read_preview", "read_tail", "read_range"):
+        if action in ("read_preview", "read_tail", "read_range", "edit_dry_run"):
             if not resolved_path.exists():
                 return AccessDecision(
                     status="denied",
@@ -1165,103 +1172,94 @@ class AccessService:
                     **diagnostics,
                 )
         
-        # 2) Read gate (ALL client types)
-        #    client.read_auto_approve=True  → skip gate entirely
-        #    client.read_auto_approve=False → external: session workflow,
-        #                                     local/admin: denied
+        # 2) Read gate (ALL client types, symmetrically)
+        #    client.read_auto_approve=True  → skip gate entirely (auto path)
+        #    client.read_auto_approve=False → session workflow:
+        #                                       active session    → allow (session path)
+        #                                       recent denial     → denied
+        #                                       no session        → session_required
+        #
+        # Policy depends solely on read_auto_approve + session state.
+        # client_type is NOT a read-policy axis (BL-058 AP-3.1).
         #
         # read_path_taken records whether the read came in via auto-approve,
         # via an active session, or via a non-read action. For non-read
         # actions control would not reach here — writes return earlier.
         read_path_taken: Optional[str] = None
-        is_read_action = action in (
-            "read_preview", "read_tail", "read_range",
-            "list", "tree", "search_content", "read",
-        )
+        is_read_action = REGISTRY[action].category is ActionCategory.READ
         if is_read_action and client.read_auto_approve:
             read_path_taken = "auto"
 
         if is_read_action and not client.read_auto_approve:
-            if client_type == "external":
-                # External: session gate — create request, wait for approval
-                current_revision = self.session_store.get_current_root_revision()
-                session_id = self.session_manager.check_session(client_id, current_revision)
-                if not session_id:
-                    # Respect a recent denial. If the most recent
-                    # session_request for this client was denied within
-                    # the grace window, return denied instead of
-                    # re-creating a pending request. This prevents the
-                    # deny -> re-pend infinite loop. After the grace
-                    # window, drop the stale denied row and proceed with
-                    # a fresh pending request.
-                    last_denial = self.session_request_store.get_latest_denial(client_id)
-                    if last_denial is not None:
-                        elapsed = (datetime.now() - last_denial).total_seconds()
-                        if elapsed < SESSION_REQUEST_DENY_GRACE_SECONDS:
-                            return AccessDecision(
-                                status="denied",
-                                client_id=client_id,
-                                client_type=client_type,
-                                action=action,
-                                path=path,
-                                reason="session_request_recently_denied",
-                                meta={
-                                    "denied_at": last_denial.isoformat(),
-                                    "grace_seconds": SESSION_REQUEST_DENY_GRACE_SECONDS,
-                                    "retry_after_seconds": int(
-                                        SESSION_REQUEST_DENY_GRACE_SECONDS - elapsed
-                                    )
-                                },
-                                **{
-                                    **diagnostics,
-                                    "approval_mode": "workflow",
-                                    # 'denied' (not 'rejected') — 'rejected'
-                                    # is reserved for ConfirmationHub.
-                                    "approval_outcome": "denied",
-                                },
-                            )
-                        # Grace window elapsed — clear the stale denied row
-                        # so the upsert below can create a fresh pending row.
-                        self.session_request_store.delete(client_id)
-                    
-                    req = self.session_request_store.upsert(
-                        client_id=client_id,
-                        source_ip="unknown",  # TODO: Pass from adapter context
-                        scopes=["read"],
-                        reason="MCP read operation"
-                    )
-                    return AccessDecision(
-                        status="session_required",
-                        client_id=client_id,
-                        client_type=client_type,
-                        action=action,
-                        path=path,
-                        reason="no_active_session_pending_approval",
-                        meta={
-                            "request_created": True,
-                            "requested_at": req.requested_at.isoformat()
-                        },
-                        **{
-                            **diagnostics,
-                            "approval_mode": "workflow",
-                            "approval_outcome": "pending",
-                        },
-                    )
-                # Refresh session activity
-                self.session_manager.refresh_session(client_id)
-                # session-hit path — final allow will carry approval_mode='session'.
-                read_path_taken = "session"
-            else:
-                # Local/admin: read not auto-approved → denied
+            # Session gate (uniform across client_types).
+            current_revision = self.session_store.get_current_root_revision()
+            session_id = self.session_manager.check_session(client_id, current_revision)
+            if not session_id:
+                # Respect a recent denial. If the most recent
+                # session_request for this client was denied within
+                # the grace window, return denied instead of
+                # re-creating a pending request. This prevents the
+                # deny -> re-pend infinite loop. After the grace
+                # window, drop the stale denied row and proceed with
+                # a fresh pending request.
+                last_denial = self.session_request_store.get_latest_denial(client_id)
+                if last_denial is not None:
+                    elapsed = (datetime.now() - last_denial).total_seconds()
+                    if elapsed < SESSION_REQUEST_DENY_GRACE_SECONDS:
+                        return AccessDecision(
+                            status="denied",
+                            client_id=client_id,
+                            client_type=client_type,
+                            action=action,
+                            path=path,
+                            reason="session_request_recently_denied",
+                            meta={
+                                "denied_at": last_denial.isoformat(),
+                                "grace_seconds": SESSION_REQUEST_DENY_GRACE_SECONDS,
+                                "retry_after_seconds": int(
+                                    SESSION_REQUEST_DENY_GRACE_SECONDS - elapsed
+                                )
+                            },
+                            **{
+                                **diagnostics,
+                                "approval_mode": "workflow",
+                                # 'denied' (not 'rejected') — 'rejected'
+                                # is reserved for ConfirmationHub.
+                                "approval_outcome": "denied",
+                            },
+                        )
+                    # Grace window elapsed — clear the stale denied row
+                    # so the upsert below can create a fresh pending row.
+                    self.session_request_store.delete(client_id)
+
+                req = self.session_request_store.upsert(
+                    client_id=client_id,
+                    source_ip="unknown",  # TODO: Pass from adapter context
+                    scopes=["read"],
+                    reason="read operation"
+                )
                 return AccessDecision(
-                    status="denied",
+                    status="session_required",
                     client_id=client_id,
                     client_type=client_type,
                     action=action,
                     path=path,
-                    reason="read_not_auto_approved",
-                    **diagnostics,
+                    reason="no_active_session_pending_approval",
+                    meta={
+                        "request_created": True,
+                        "requested_at": req.requested_at.isoformat()
+                    },
+                    **{
+                        **diagnostics,
+                        "approval_mode": "workflow",
+                        "approval_outcome": "pending",
+                    },
                 )
+            # Refresh session activity
+            self.session_manager.refresh_session(client_id)
+            # session-hit path — final allow will carry approval_mode='session'.
+            read_path_taken = "session"
+
         
         # 3) Per-client governance via MKStore (workspace_root +
         #    auto-approve flags) is the sole authorization surface. The
@@ -1269,7 +1267,7 @@ class AccessService:
         #    flags below replace the zone-based deny path.
         
         # 4) Write/Append/Edit/Delete → auto-approve or pending_confirmation
-        if action in ("write", "append", "edit", "delete"):
+        if REGISTRY[action].category is ActionCategory.WRITE:
             if client.write_auto_approve:
                 return AccessDecision(
                     status="allow",
@@ -1317,6 +1315,23 @@ class AccessService:
                 "approval_outcome": "approved",
             },
         )
+    
+    def check_session_request_status(self, client_id: str) -> Optional[dict]:
+        """
+        Return current status of the read-session-approval request for ``client_id``.
+        
+        Thin pass-through to ``session_request_store.check_request_status``.
+        Used by ``OperationRouter.route_poll`` to dispatch read-session pollings
+        without giving the router direct store access. Maintains the established
+        Router → AccessService → Store layering (BL-058 §2).
+        
+        Returns:
+            dict with ``status`` field ("pending" / "approved" / "denied" / ...)
+            and context (``requested_at`` / ``executed_at``, ``reason`` / ``action``)
+            if a request or executed-log entry exists for the client. ``None`` if
+            no request was ever created.
+        """
+        return self.session_request_store.check_request_status(client_id)
     
     def get_client_limits(self, client_id: str):
         """

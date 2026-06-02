@@ -485,16 +485,23 @@ class SQLitePendingStore:
         self,
         request_id: str,
         error: str,
+        *,
+        failure_class: str,
     ) -> ApprovalResult:
         """Transition approved -> failed.
 
-        Wraps `error` into {"error": <str>, "failed_at": <iso>} and
-        serialises via the field-truncation pipeline. Stored
+        Wraps `error` + `failure_class` into
+        ``{"error": <str>, "failed_at": <iso>, "failure_class": <str>}``
+        and serialises via the field-truncation pipeline. Stored
         result_json is always valid JSON.
 
         resolved_at is NOT modified — TQ-2 invariant (see mark_executed).
         """
-        details = {"error": error, "failed_at": _iso(_utc_now())}
+        details = {
+            "error": error,
+            "failed_at": _iso(_utc_now()),
+            "failure_class": failure_class,
+        }
         result_json = _serialise_details(details, audit_keys=("failed_at",))
         return self._transition_from_approved(
             request_id=request_id,

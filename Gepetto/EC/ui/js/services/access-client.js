@@ -18,6 +18,24 @@ class WorkspaceRootError extends Error {
   }
 }
 
+/**
+ * Structured error for pending-operation mutation endpoints (approve / reject).
+ * Carries HTTP status and the full response body so callers can render a
+ * specific message (race-lost, domain failure, etc.) instead of a generic
+ * fallback. Body shape varies by status:
+ *   - 409/422: `PendingOperationResultDTO` (carries `outcome`, `reason`,
+ *     `resolved_by`, `resolved_at`, `failure_class`, ...)
+ *   - 400/403/404/500: legacy `{ status, error, message }` shape
+ */
+class PendingOperationError extends Error {
+  constructor({ status, message, body }) {
+    super(message || `HTTP ${status}`);
+    this.name = 'PendingOperationError';
+    this.status = status;     // numeric HTTP status (409, 422, ...)
+    this.body = body || null; // full parsed body (DTO or legacy shape)
+  }
+}
+
 class AccessClient extends GepettoApiClient {
   constructor() {
     const baseUrl = ServiceRegistry.getAccessBaseUrl();
@@ -60,7 +78,7 @@ class AccessClient extends GepettoApiClient {
     // NO body - approval is header-only client_id
     const response = await this.request('POST', `/ops/pending/${requestId}/approve`);
     if (!response.ok) {
-      throw new Error(`Failed to approve request: ${requestId}`);
+      await this._throwPendingError(response, requestId, 'approve');
     }
     return await response.json();
   }
@@ -74,9 +92,57 @@ class AccessClient extends GepettoApiClient {
     // NO body - rejection is header-only client_id
     const response = await this.request('POST', `/ops/pending/${requestId}/reject`);
     if (!response.ok) {
-      throw new Error(`Failed to reject request: ${requestId}`);
+      await this._throwPendingError(response, requestId, 'reject');
     }
     return await response.json();
+  }
+
+  /**
+   * Parse the response body of a failed approve/reject request and throw a
+   * `PendingOperationError` whose `message` carries the most informative
+   * backend text available. Body shapes handled (BL-05Y AP-5):
+   *   - 409/422: `PendingOperationResultDTO` — prefer `reason`, then a
+   *     synthesized race-lost line if `outcome === 'not_pending'` and
+   *     `resolved_by` is populated, otherwise `outcome` itself.
+   *   - 400/403/404/500: legacy `{ status, error, message }` — prefer
+   *     `message`, then `error`.
+   *   - Unparseable body or fully empty: fall back to the legacy fixstring
+   *     so the caller's toast still reads naturally.
+   *
+   * Never throws on the parse itself; resilience over precision.
+   */
+  async _throwPendingError(response, requestId, action) {
+    let body = null;
+    try {
+      body = await response.json();
+    } catch (_parseErr) {
+      body = null;
+    }
+
+    let message = null;
+    if (body && typeof body === 'object') {
+      if (body.reason) {
+        message = body.reason;
+      } else if (body.outcome === 'not_pending' && body.resolved_by) {
+        const when = body.resolved_at ? ` at ${body.resolved_at}` : '';
+        message = `Already resolved by ${body.resolved_by}${when}`;
+      } else if (body.message) {
+        message = body.message;
+      } else if (body.error) {
+        message = body.error;
+      } else if (body.outcome) {
+        message = `outcome=${body.outcome}`;
+      }
+    }
+    if (!message) {
+      message = `Failed to ${action} request: ${requestId}`;
+    }
+
+    throw new PendingOperationError({
+      status: response.status,
+      message,
+      body,
+    });
   }
 
   /**

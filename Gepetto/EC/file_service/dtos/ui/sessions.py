@@ -27,9 +27,17 @@
 
 """S1 UI DTOs covering the sessions and pending-request surfaces."""
 
-from typing import List, Literal, Optional
+from datetime import datetime
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict
+
+from Gepetto.M2.flow.operation_result import (
+    FailureClass,
+    OperationName,
+    OperationOutcome,
+    PendingStatus,
+)
 
 
 class PendingRequestDTO(BaseModel):
@@ -149,16 +157,27 @@ class PendingRequestDetailDTO(BaseModel):
     ``get_pending_requests()``; see :class:`PendingRequestDTO` for
     the List form). Detail form has hash + bytes fields for forensic
     traceability; no ``preview`` field by IST.
+
+    Outcome fields layer onto the pending-phase metadata. ``current_status``
+    is always populated (the DB has a status for every record). ``outcome``
+    is terminal-only: the Hub returns it set only for terminal states
+    (executed / rejected / expired / failed); for pending and approved
+    records it stays None — the operation has no outcome yet. Terminal-only
+    fields (``failure_class``, ``reason``, ``resolved_by``, ``resolved_at``)
+    follow the same rule. Wire shape per AP-2b-ii required-nullable
+    discipline: all fields always present on the wire, ``null`` when not
+    populated. HTTP polling clients (Worker Bee) check ``outcome`` against
+    None to determine whether the operation has terminated.
+
+    BL-05Y AP-4b Revision F: ``status`` renamed to ``current_status`` for
+    symmetry with :class:`PendingOperationResultDTO`. No vocabulary doubling.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     request_id: str
-    # Domain status from ConfirmationHub (e.g. "pending", "executed",
-    # "rejected"). Intentionally not narrowed to a Literal: the Detail
-    # endpoint returns the request regardless of state, so any
-    # ConfirmationHub status value is valid here.
-    status: str
+    # DB-side current status — always populated (every record has a status).
+    current_status: PendingStatus
     client_id: str
     action: str
     path: str
@@ -167,6 +186,66 @@ class PendingRequestDetailDTO(BaseModel):
     created_at: str
     expires_at: str
     payload_bytes: int
+    # Outcome — terminal-only. None for pending / approved (operation not
+    # yet terminated); populated for executed / rejected / expired / failed.
+    outcome: Optional[OperationOutcome] = None
+    # Terminal-only detail fields — populated only for the terminal status
+    # they apply to. None otherwise. Wire shape carries ``null`` for None
+    # values (AP-2b-ii required-nullable discipline; the endpoint does NOT
+    # use response_model_exclude_none).
+    failure_class: Optional[FailureClass] = None
+    reason: Optional[str] = None
+    resolved_by: Optional[str] = None
+    resolved_at: Optional[datetime] = None
+
+
+class PendingOperationResultDTO(BaseModel):
+    """HTTP wire representation of ``OperationResult`` for mutation endpoints.
+
+    Mirrors ``Gepetto.M2.flow.operation_result.OperationResult`` 1:1 — the
+    domain result of ConfirmationHub.approve_request / reject_request
+    translated to the HTTP boundary. Adapter-specific tracking (correlation
+    id) lives in HTTP headers, not in this DTO (BL-05Y AP-4a S2 decision):
+    the existing ``X-Request-ID`` response header (set by
+    ``request_id_middleware`` in ``http_adapter.py``) is the canonical source.
+
+    Field discipline (concept §3 TQ-1): emitted only when populated. Endpoints
+    use ``response_model=PendingOperationResultDTO`` with
+    ``response_model_exclude_none=True`` so the wire output stays compact and
+    consistent with ``OperationResult.as_dict()``-filtered shape from AP-3
+    (Revision B).
+
+    HTTP status code is set per TQ-2 table via ``operation_result_to_pending_dto``
+    in ``http_common.py`` (single source of truth for status mapping).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    operation: OperationName
+    outcome: OperationOutcome
+    request_id: str
+    current_status: Optional[PendingStatus] = None
+    resolved_by: Optional[str] = None
+    resolved_at: Optional[datetime] = None
+    reason: Optional[str] = None
+    failure_class: Optional[FailureClass] = None
+    details: Optional[Dict[str, Any]] = None
+
+
+class PendingRejectRequest(BaseModel):
+    """Optional request body for ``POST /ops/pending/{id}/reject``.
+
+    Accepts a structured rejection reason from the operator (UI / Worker Bee).
+    Body itself is optional on the endpoint — callers without a reason can
+    omit the body entirely; FastAPI then synthesizes a default instance with
+    ``reason=None``. This preserves backwards compatibility with existing
+    HTTP clients that POST without a body (BL-05Y AP-4a IST-Revision D:
+    structured reason replaces the historical None-default data-loss).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Optional[str] = None
 
 
 class PendingListResponse(BaseModel):
@@ -191,38 +270,6 @@ class PendingDetailResponse(BaseModel):
 
     status: Literal["success"]
     request: PendingRequestDetailDTO
-
-
-class PendingApproveResponse(BaseModel):
-    """Response shape for POST /ops/pending/{request_id}/approve.
-
-    Inner ``status`` is the domain-specific ``"executed"`` rather
-    than the generic ``"success"`` (matches IST and existing HTTP
-    tests).
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    status: Literal["executed"]
-    request_id: str
-    correlation_id: str
-    message: str
-
-
-class PendingRejectResponse(BaseModel):
-    """Response shape for POST /ops/pending/{request_id}/reject.
-
-    Inner ``status`` is the domain-specific ``"rejected"`` rather
-    than the generic ``"success"`` (matches IST and existing HTTP
-    tests).
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    status: Literal["rejected"]
-    request_id: str
-    correlation_id: str
-    message: str
 
 
 # ============================================

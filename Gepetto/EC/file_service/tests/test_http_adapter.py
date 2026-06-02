@@ -194,6 +194,18 @@ class TestHTTPAdapter:
         assert data["status"] == "success"
         assert "content" in data
         assert "Line 1" in data["content"]
+
+    def test_access_read_returns_full_content(self):
+        """BL-070: /access_read returns the whole file (route_read('read'))."""
+        response = self.client.post(
+            "/access_read",
+            json={"client_id": "internal_2", "path": "test.txt"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert "content" in data
+        assert "Line 1" in data["content"]
     
     def test_write_returns_pending_not_executed(self):
         """Test that write operation returns 202 pending, never executes directly"""
@@ -798,7 +810,17 @@ logging:
         assert "path" in req
         assert "created_at" in req
         assert "expires_at" in req
-        assert "status" in req
+        # BL-05Y AP-4b Revision F: `status` renamed to `current_status`.
+        assert "current_status" in req
+        # Pending phase — outcome is terminal-only (Option 2): the Hub returns
+        # outcome=None for pending records, the operation has no outcome yet.
+        # Wire shape per AP-2b-ii required-nullable discipline: all fields
+        # always present, null when not populated.
+        assert req["outcome"] is None
+        assert req["failure_class"] is None
+        assert req["reason"] is None
+        assert req["resolved_by"] is None
+        assert req["resolved_at"] is None
         # Detail form has hash + bytes fields (List form does not).
         assert isinstance(req["payload_hash"], str)
         assert req["payload_hash"]  # non-empty
@@ -809,7 +831,35 @@ logging:
         # MUST NOT have payload content
         assert "content" not in req
         assert "payload" not in req
-    
+
+    def test_ops_pending_detail_terminal_rejected_carries_outcome(self, app_with_pending):
+        """BL-05Y AP-4b Revision F: rejected request's detail-poll returns
+        outcome + reason + resolved_by/_at fields.
+        """
+        app, client, request_ids = app_with_pending
+        # Reject the first pending request.
+        reject_response = client.post(
+            f"/ops/pending/{request_ids[0]}/reject",
+            headers={"X-Access-Client-Id": "internal_0"},
+            json={"reason": "operator declined"},
+        )
+        assert reject_response.status_code == 200
+
+        # Poll detail.
+        response = client.get(
+            f"/ops/pending/{request_ids[0]}",
+            headers={"X-Access-Client-Id": "internal_0"}
+        )
+        assert response.status_code == 200
+        req = response.json()["request"]
+        assert req["current_status"] == "rejected"
+        assert req["outcome"] == "rejected"
+        assert req["reason"] == "operator declined"
+        assert req["resolved_by"] == "internal_0"
+        assert req["resolved_at"] is not None
+        # failure_class stays null for rejected (only set on failed).
+        assert req["failure_class"] is None
+
     def test_ops_pending_detail_not_found_returns_404(self, app_with_pending):
         """GET /ops/pending/{id} returns 404 for non-existent request."""
         app, client, request_ids = app_with_pending
@@ -823,6 +873,85 @@ logging:
         data = response.json()
         assert data["status"] == "error"
         assert data["error"] == "NotFound"
+
+    # ------------------------------------------------------------------
+    # BL-070 AP-B — Worker-Self-Read on GET /ops/pending/{id}
+    # Fixture capabilities (canonical seed): internal_2 = pure worker
+    # (worker=1, gov=0, owns request_ids[1]); external_1 = non-cap
+    # (owns request_ids[0]); internal_0 = dual (worker=1, gov=1).
+    # ------------------------------------------------------------------
+
+    def test_worker_reads_own_request_returns_200(self, app_with_pending):
+        """(a) Pure worker (internal_2) reads its OWN request via the
+        worker-self-read path, without governance."""
+        app, client, request_ids = app_with_pending
+        response = client.get(
+            f"/ops/pending/{request_ids[1]}",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert response.status_code == 200
+        req = response.json()["request"]
+        assert req["request_id"] == request_ids[1]
+        assert req["client_id"] == "internal_2"
+
+    def test_worker_reads_foreign_request_returns_403(self, app_with_pending):
+        """(b) Pure worker reads a foreign request → 403 (owner-match fails,
+        governance fallback denies)."""
+        app, client, request_ids = app_with_pending
+        response = client.get(
+            f"/ops/pending/{request_ids[0]}",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert response.status_code == 403
+
+    def test_worker_unknown_id_identical_to_foreign(self, app_with_pending):
+        """(c) Anti-IDOR: a pure worker reading an unknown id gets a response
+        identical to reading a foreign id — no existence leak, never 404."""
+        app, client, request_ids = app_with_pending
+        foreign = client.get(
+            f"/ops/pending/{request_ids[0]}",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        unknown = client.get(
+            "/ops/pending/REQ-nonexistent",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert foreign.status_code == 403
+        assert unknown.status_code == foreign.status_code
+        assert unknown.json() == foreign.json()
+
+    def test_non_worker_non_gov_returns_403(self, app_with_pending):
+        """(d) A non-worker, non-governance client (external_1) is denied
+        regardless of ownership."""
+        app, client, request_ids = app_with_pending
+        response = client.get(
+            f"/ops/pending/{request_ids[1]}",
+            headers={"X-Access-Client-Id": "external_1"},
+        )
+        assert response.status_code == 403
+
+    def test_dual_carrier_reads_foreign_via_governance(self, app_with_pending):
+        """(e) A dual carrier (internal_0: worker + governance) whose
+        owner-match fails still reads a foreign request via the governance
+        fallback → 200."""
+        app, client, request_ids = app_with_pending
+        response = client.get(
+            f"/ops/pending/{request_ids[0]}",
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        assert response.status_code == 200
+        assert response.json()["request"]["client_id"] == "external_1"
+
+    def test_worker_cannot_approve_returns_403(self, app_with_pending):
+        """(f) Worker-self-read does not extend to approval: a worker
+        (internal_2) attempting to approve is denied by the governance gate.
+        Self-approval stays impossible."""
+        app, client, request_ids = app_with_pending
+        response = client.post(
+            f"/ops/pending/{request_ids[1]}/approve",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert response.status_code == 403
 
 
 @pytest.fixture
@@ -957,7 +1086,7 @@ class TestOpsActionEndpoints:
     # ========================================
     
     def test_ops_approve_success(self, app_with_pending):
-        """Approve executes request and returns 200."""
+        """Approve executes request and returns 200 with OperationResult shape."""
         app, client, request_ids = app_with_pending
         
         # Approve first pending request (internal_2 write)
@@ -968,10 +1097,15 @@ class TestOpsActionEndpoints:
         
         assert response.status_code == 200
         data = response.json()
-        assert data["status"] == "executed"
+        # New wire shape: OperationResult mirror (BL-05Y AP-4a)
+        assert data["outcome"] == "executed"
+        assert data["operation"] == "approve"
         assert data["request_id"] == request_ids[0]
-        assert "correlation_id" in data
-        assert data["message"] == "Request approved and executed"
+        # IST-Revision D: resolved_by reflects actual approver, not hardcoded "admin"
+        assert data["resolved_by"] == "internal_0"
+        # correlation_id moved from body to X-Request-ID response header
+        assert "X-Request-ID" in response.headers
+        assert "correlation_id" not in data
     
     def test_ops_approve_unauthorized_client(self, app_with_pending):
         """Client without governance_authorized returns 403 (Layer 3 authz)."""
@@ -1078,11 +1212,64 @@ class TestOpsActionEndpoints:
         
         assert response.status_code == 200
         data = response.json()
-        assert data["status"] == "rejected"
+        # New wire shape: OperationResult mirror (BL-05Y AP-4a)
+        assert data["outcome"] == "rejected"
+        assert data["operation"] == "reject"
         assert data["request_id"] == request_ids[1]
-        assert "correlation_id" in data
-        assert data["message"] == "Request rejected and removed"
+        # IST-Revision D: resolved_by reflects actual rejecter, not hardcoded "admin"
+        assert data["resolved_by"] == "internal_0"
+        # correlation_id moved from body to X-Request-ID response header
+        assert "X-Request-ID" in response.headers
+        assert "correlation_id" not in data
     
+    def test_ops_reject_with_reason_body_propagates(self, app_with_pending):
+        """Reject with structured reason body propagates reason through to result.
+
+        BL-05Y AP-4a IST-Revision D: reject endpoint now accepts an optional
+        PendingRejectRequest body so operators (UI / Worker Bee) can attach a
+        structured rejection reason. Previously the endpoint accepted no body,
+        and the Hub recorded reason=None for every HTTP reject — data loss
+        between operator intent and persisted record.
+        """
+        app, client, request_ids = app_with_pending
+
+        response = client.post(
+            f"/ops/pending/{request_ids[1]}/reject",
+            headers={"X-Access-Client-Id": "internal_0"},
+            json={"reason": "Stale draft, superseded by req X"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["outcome"] == "rejected"
+        # The operator's reason propagates end-to-end through the result.
+        assert data["reason"] == "Stale draft, superseded by req X"
+        assert data["resolved_by"] == "internal_0"
+
+    def test_ops_reject_without_body_preserves_backwards_compat(self, app_with_pending):
+        """Reject without body still works (legacy callers): reason omitted.
+
+        BL-05Y AP-4a: PendingRejectRequest body is optional on the endpoint.
+        Callers that POST without a JSON body get reason=None propagated to
+        the Hub — identical to the pre-AP-4a behaviour. Backwards-compat for
+        existing tests and clients (UI may not send a reason in v1).
+        """
+        app, client, request_ids = app_with_pending
+
+        # POST with no body at all
+        response = client.post(
+            f"/ops/pending/{request_ids[1]}/reject",
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["outcome"] == "rejected"
+        # No reason in the response — field is filtered out by
+        # response_model_exclude_none=True because Hub stored reason=None.
+        assert "reason" not in data
+
+
     def test_ops_reject_unauthorized_client(self, app_with_pending):
         """Client without governance_authorized returns 403 (Layer 3 authz)."""
         app, client, request_ids = app_with_pending

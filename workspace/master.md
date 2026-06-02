@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.83.1
-**Date:** 2026-05-23
+**Version:** v1.89.0
+**Date:** 2026-06-02
 **Maintainer:** Mirko Kubin
 
 ---
@@ -31,9 +31,9 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 **Target Architecture:** See `Workspace/Target_Architecture.md` (v1.1) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
 
-**Coding Invariants:** See `Workspace/Coding_Invariants.md` (v1.0) for the ten code-level rules that apply across every domain. Every concept includes a Coding Invariants Check at Lifecycle Step 4b — *after* Triangle Review, as a quality optimization step on the matured concept. Reading the document earlier is discouraged because it would constrain the solution space during free design exploration.
+**Coding Invariants:** See `Workspace/Coding_Invariants.md` (v1.0) for the ten code-level rules that apply across every domain. Every concept is mentally checked against these at Lifecycle Step 4b — *after* Triangle Review, as a quality-optimization pass on the matured concept. The check influences the concept where it finds gaps (adjustments land in the relevant AP). Passing checks are not separately documented in the concept — the concept itself reflects the result. Reading the document earlier is discouraged because it would constrain the solution space during free design exploration.
 
-**Governance Process:** See `Workspace/Governance_Process.md` (v3.0) for the normative governance contract (Single Source of Truth, UI as Intent Surface + Read-Only Consumer, Encapsulation Boundary + DTO Mandate, Lifecycle Discipline, Workflow Order by Client Type). Every concept that touches identity, trust, approval, workspace boundary, UI consumption of governance state, or code-element lifecycle includes a Governance Process Check at Lifecycle Step 4c — *after* Triangle Review, parallel to the Coding Invariants Check. Same rationale: reading the document earlier would constrain the solution space during free design exploration.
+**Governance Process:** See `Workspace/Governance_Process.md` (v3.0) for the normative governance contract (Single Source of Truth, UI as Intent Surface + Read-Only Consumer, Encapsulation Boundary + DTO Mandate, Lifecycle Discipline, Workflow Order by Client Type). Every concept that touches identity, trust, approval, workspace boundary, UI consumption of governance state, or code-element lifecycle is mentally checked against these at Lifecycle Step 4c — *after* Triangle Review, parallel to the Coding Invariants Check. The check influences the concept where it finds gaps (adjustments land in the relevant AP). Passing checks are not separately documented in the concept. Same rationale: reading the document earlier would constrain the solution space during free design exploration.
 
 **Phase 4 Strategic Framework:** See `Workspace/Phase4_Strategic_Framework.md` (v0.5) for the Cognitive Architecture — Dual-Node Context Separation strategy. Covers second compute node (ProArt P16), memory/context management, and Architect/Executor protocol.
 
@@ -55,8 +55,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | **2b. Gate** | Concept Justification Gate (see below). ≥1 concrete, evidenced YES required. | Claude | Gate result |
 | **3. IST + Concept** | Claude analyzes codebase, creates development concept as **chat artifact** (NOT to repo!). | Claude | Concept artifact v0.1 |
 | **4. Triangle Review** | Concept sent to ChatGPT + Gemini. Integrate feedback. Iterate until all satisfied. | Mirko + all AIs | Concept vN (APPROVED) |
-| **4b. Coding Invariants Check** | Self-assess Triangle-approved concept against `Coding_Invariants.md`. Discuss FAILs explicitly (FAIL does not auto-block; forces documented decision). Quality optimization step, not a pre-filter. | Claude drafts, Mirko accepts | Filled gate table in concept |
-| **4c. Governance Process Check** | Self-assess Triangle-approved concept against `Governance_Process.md` (only if concept touches identity, trust, approval, workspace boundary, UI consumption of governance state, or code-element lifecycle). Discuss FAILs explicitly (FAIL does not auto-block; forces documented decision). Quality optimization step, not a pre-filter. Symmetric to 4b. | Claude drafts, Mirko accepts | Filled gate table in concept |
+| **4b. Coding Invariants Check** | Mental check of Triangle-approved concept against `Coding_Invariants.md`. Gaps trigger concept adjustments in the relevant AP; FAILs that aren't fixed become operator-accepted trade-offs noted in the AP. Quality optimization, not a pre-filter. No separate gate table in the concept — the concept itself reflects the result. | Claude drafts, Mirko accepts | Concept adjustments (if any) |
+| **4c. Governance Process Check** | Mental check of Triangle-approved concept against `Governance_Process.md` (only if concept touches identity, trust, approval, workspace boundary, UI consumption of governance state, or code-element lifecycle). Gaps trigger concept adjustments in the relevant AP. Symmetric to 4b. No separate gate table in the concept. | Claude drafts, Mirko accepts | Concept adjustments (if any) |
 | **5. Persist** | Only the final approved version is written to `workspace/`. Feature branch opened. | Claude + Mirko | WP file in repo + branch |
 | **6. Execute** | Implementation in work packages (APs). Per AP: code → commit → next AP. | Claude (code) + Mirko (commits) | Commits on feature branch |
 | **7. Verify** | E2E smoke test on target environment | Mirko | Tests passed |
@@ -348,16 +348,18 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Strategic Sequence (Re-Sequenced 2026-05-22, post BL-05X-Split):**
+**Strategic Sequence (Re-Sequenced 2026-05-25, post BL-05Y scope-disclaim):**
 
-Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, strategische Architektur-Items danach.
+BL-05Y closed with scope disclaimer (Hub-Outcome-Konsolidierung delivered, Adapter-Thinness NOT delivered — see BL-05Y v1.13 Revision H). Adapter-Konsolidierung wird in BL-058 (done) und BL-070 nachgeholt. BL-058 closed 2026-05-27 (MCP-Adapter Routing-Konsolidierung in M² via `operation_router.py`, Konsumenten-Poll-Surface live-verifiziert). BL-070 closed 2026-06-02 (HTTP-Adapter Routing-Konsolidierung: alle 12 HTTP-Handler dünn via M² `route_read`/`route_write`, Worker-Self-Read auf `GET /ops/pending/{id}`, Action-Registry; Live-Smoke mit lokalem Modell grün, `feature/bl-05y` Sammel-Container via `--no-ff` nach `master` gemerged). 1838 grün. BL-05Z verschoben, weil Vocabulary-Konsolidierung anders aussieht wenn Routing in M² lebt.
 
 *Phase A — Operative Cohort (Quick-Win, kleinste zuerst):*
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-05Y | M | Outcome-Consolidation (Hub liefert OperationResult, baut auf BL-05X auf) |
-| A2 | BL-063 | M | Correlation ID Discipline (Cross-Service) |
+| A1 | BL-05Y | (closed, scope-disclaimed) | Hub-Outcome-Konsolidierung erreicht; Adapter-Konsolidierung verfehlt. Branch `feature/bl-05y` bleibt offen bis A3 durch. |
+| A2 | BL-058 | (closed 2026-05-27) | MCP-Adapter Routing-Konsolidierung in M² Hub via `operation_router.py`. Konsumenten-Poll-Surface (AP-6.1) live-verifiziert. |
+| A3 | BL-070 | (closed 2026-06-02) | HTTP-Adapter Routing-Konsolidierung in M². 12 Handler dünn, Worker-Self-Read, Action-Registry. 1838 grün, Live-Smoke grün, `--no-ff`-Merge nach `master`. |
+| A4 | BL-05Z | M | Response Vocabulary Consolidation. Evtl. nach A3 revidiert. |
 
 *Parked (out-of-sequence, kein Trigger erfüllt):* BL-05V (GovernanceTooling-Aufteilung — Veto-Bedingungen siehe BacklogMaster).
 
@@ -366,18 +368,17 @@ Optimiert auf schnelle Backlog-Reduktion: kleinste/mechanischste Items zuerst, s
 | # | Item | Form |
 |---|------|------|
 | B1 | BL-060 | PathResolver — I/O-Komponenten Workspace-stateless |
-| B2 | BL-058 | MCP/HTTP Adapter S1-Routing-Erzwingung (Sicherheit) |
-| B3 | BL-062 | Identity & Trust Model (Sicherheit, hängt teils an B2) |
-| B4 | BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings; Triangle für UTC/localtime + Header-Changelog-Policy) |
-| B5 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
-| B6 | BL-036 | Multi-device setup (XL) |
-| B7 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
+| B2 | BL-062 | Identity & Trust Model |
+| B3 | BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings; Triangle für UTC/localtime + Header-Changelog-Policy) |
+| B4 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
+| B5 | BL-036 | Multi-device setup (XL) |
+| B6 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
 
 *Off-Strategic-Sequence (langfristige Vision):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
 Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **BL-05Y** (Outcome-Consolidation). Konzept: `workspace/BL-05Y_Outcome_Consolidation.md`. Baut auf BL-05X-Closure auf (Hub liefert heute Dict-Returns; BL-05Y ersetzt das durch strukturierte `OperationResult`).
+**Active WP:** **none** — BL-070 closed 2026-06-02. `feature/bl-05y` Sammel-Container (BL-05Y + BL-058 + BL-070) via `--no-ff` nach `master` gemerged. Nächstes Pick: **BL-05Z** (Phase A4, Response Vocabulary Consolidation — evtl. nach BL-070 revidiert).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -391,14 +392,15 @@ Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strat
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1581 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05X Closure 2026-05-23, master). Vorher 1573 (BL-068 Closure). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **1838 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-070 AP-A+AP-B, 2026-06-02, `feature/bl-05y`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-070 | 2026-06-02 | HTTP-Adapter Routing-Konsolidierung in M² (HTTP-Seite zu BL-058). AP-C0: Whole-File-`read` Drift-Repair. AP-C: zentrale `ActionRegistry` (SSOT, 3 Felder `name`/`category`/`params_type`) + Param-Leaf-Modul `operation_params.py` (Circular-Import zwischen `action_registry` und `operation_router` gelöst). AP-A: alle 12 HTTP-Handler dünn via `route_read`/`route_write` (inkl. neue `/access_read` Whole-File-Route + `read_multi`-Aggregator); `decision_to_http` + `diagnostics_dict` + orphaned `get_access_service` + tote Importe eliminiert, `http_endpoints_fileops.py` rein Wire-Transport. AP-B: Worker-Self-Read auf `GET /ops/pending/{id}` — neue `extract_and_validate_worker_self_read`-Schleuse (4-Layer: capability `worker_authorized` + Owner-Match gegen persistierten `pending.details['client_id']`, Anti-Spoof), worker-first → gov-Fallback, Anti-IDOR (unbekannte ID == fremde ID, nie 404 für Worker), structured-log-Audit (Pre-Epoptis-Form). approve/reject bleiben gov-gated → Selbst-Approval strukturell unmöglich. (e-eigener)-Test bewusst weggelassen (Option 1: capability-basierter (a)-Test deckt Worker-Grant ab; internal_0 ist auto-approve, kann keinen Pending besitzen). Gemini-Triangle: kein Eskalations-Bedarf (Verhalten durch B.3-Matrix gepinnt). Edit-Fehler-Wire an MCP/Router-Standard angeglichen (`error`→`failure_class`, `details`→`edit_details`). Live-Smoke mit lokalem Modell grün (Tool-Feedback-Pfad verifiziert: LLM unterscheidet geschrieben/nicht). Tests 1814 → 1838. `feature/bl-05y` Sammel-Container (BL-05Y + BL-058 + BL-070) via `--no-ff` nach `master`. |
+| BL-058 | 2026-05-27 | MCP-Adapter Routing-Konsolidierung in M². `operation_router.py` als Routing-Knoten mit `route_read`/`route_write`/`route_poll`; MCP-Adapter auf Hub-Konsum reduziert. AP-6.1 Konsumenten-Poll-Surface: Fast-Path (5s) löst Approval transparent auf, bei Timeout Pending-Response (`session_required`/`pending_confirmation`) mit `meta.request_id`/`meta.poll_tool=access_poll`/`meta.retry_after_seconds`; Konsument pollt via `access_poll`, bei `approved` `meta.repeat_original_call`. Wire-Cleanup: Top-Level-`request_id` aus Pending-Response entfernt, `meta.request_id` ist kanonisch. Live-verifiziert (Read-Cycle + Write/Delete-Cycle + Boundary + Auto-Approve, beide Modi). Tests 1723 → 1814. Branch `feature/bl-05y` (Sammel-Container, Merge nach BL-070). |
 | BL-05X | 2026-05-23 | Pending Storage SQLite Migration. 11 APs auf `feature/bl-05x`. AP-0–AP-4 Schema-Baseline + `PendingStore`-Contract + `SQLitePendingStore`-Backend (UTC-Discipline, Ghost-Approval & JSON-Corruption Rifts geschlossen). AP-5 `ConfirmationHub` 643 → ~370 LOC, JSONL-Backend raus, `self.state` raus, 6 Public Methods auf Store-Calls, Dict-Return-Shape erhalten via `_map_failure()`-SSOT, deterministischer Payload-Pfad, `access_service.py` Constructor `queue_file` → `db_file`, 7 `state[...]`-Asserts in `test_workspace_root_per_client.py` migriert. AP-6 `test_confirmation_hub.py` Rewrite 692 → ~350 LOC (4 JSONL-Tests gelöscht, 11 migriert, `target_modified`-Test umbenannt + Assertion gedreht). **Verhaltens-Drift `target_modified`:** Payload wird jetzt gelöscht statt für nicht-existenten Retry-Workflow behalten. AP-7 `scripts/bl05x_pre_migration_check.py` Standalone-Pre-Cutover-Check (Live-Lauf: 69 terminal records, 0 in-flight, cutover safe) + 4 `hub.reload()`-Caller-Removal (3 HTTP, 1 MCP) + MCP-Docstring-Update. AP-8 7 Mock-Stellen in `test_mcp_governance.py` + `hub.reload()`-Methode gelöscht; Startup-Maintenance (Concept TQ-2 + TQ-3) implementiert: `AccessService.__init__(run_startup_maintenance=False)`-Kwarg (HTTP-Adapter setzt True, MCP nimmt Default), Stale-approved Reconciliation (300s grace), Orphan-Payload-Sweep (1h grace, chunked, 30s timeout), 9 neue Unit-Tests. Tests 1573 → 1581 (+8 netto). Hub Public API bleibt Dict-Return (`_map_failure()` SSOT) — BL-05Y wird das durch `OperationResult` ersetzen. |
-| BL-068 | 2026-05-22 | AuditLogger Retirement (σ-pivot-mechanisch, chat-resident, no Triangle). Eigener Branch `feature/bl-068` von master. AP-1 Konzept v1.2 (Writer-Pfade A+B getrennt, Affected Components durchnummeriert, AP-2 in 4 Substeps). AP-2 Code+Tests+Configs (1 Commit, 27 Files): `M2/audit_logger.py` (216 LOC) + `M2/tests/test_worker_audit.py` (200 LOC) gelöscht, `AuditLogger`-Refs aus `confirmation_hub.py` / `access_service.py` / `write_executor.py` / 4 HTTP-Endpoint-Files (61 `log_with_context`-Calls) / `mcp_adapter.py` (Constructor + Init + `_write_audit_log`-Methode + 33 Call-Sites) entfernt, `audit_log_path` aus 3 Produktiv-YAMLs + 6 Test-Configs gestrippt, `test_workspace_root_per_client._make_app` von 3-Tuple-Workaround auf sauberes 2-Tuple. Bonus-Cleanup: 11 tote `start_time = time.time()`-Zuweisungen + `datetime`-Import in `mcp_adapter.py`, Zombie-Pfade in `test_stagnation.py` (`policy_engine.py` / `audit_logger.py`) durch existente M²-Files ersetzt. AP-3 Doc-Refresh (1 Commit, 2 Files): `access-service-factsheet.md` + `M2/FACT_SHEET.md` Audit-Refs raus. AP-4 Live-Smoke grün (Service-Start ohne `audit_log_path`, MCP read+write+delete im Workflow-Modus durchgelaufen, repo-grep `AuditLogger`/`access_log.jsonl`/`audit_log_path` nur noch in `workspace/Finished/` + `Z_Archiv/`). Tests 1586 → 1573 (−9 `test_worker_audit` + 4 audit-assertion-Tests aus AP-2a-Iteration). Memory-Lehre: Import-Drop niemals nach `<module>.<method>` greppen, immer nach `<module>.` (mit Punkt) — sonst werden andere Methods desselben Moduls übersehen (mein Drop von `import time` traf `time.sleep` in beiden Poll-Loops, 27 Test-Failures). |
 
 ### Blockers
 
