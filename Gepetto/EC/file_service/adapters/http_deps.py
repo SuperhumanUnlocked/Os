@@ -35,19 +35,6 @@ Design Decision:
 from fastapi import Request
 
 
-def get_access_service(request: Request):
-    """
-    Get AccessService from app.state.
-    
-    Usage in endpoints:
-        async def my_endpoint(
-            svc: AccessService = Depends(get_access_service)
-        ):
-            decision = svc.check_access(...)
-    """
-    return request.app.state.access_service
-
-
 def get_config(request: Request):
     """
     Get config dict from app.state.
