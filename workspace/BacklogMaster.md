@@ -155,7 +155,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-05V | `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen) | MK | — | REF | LOCAL | M | IDEA | 2026-05-02 |
 | BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings) | M2 | — | REF | LOCAL | M | IDEA | 2026-05-23 |
 | BL-05Z | Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops) | EC + M2 | S1 | ARCH | CROSS | M | IDEA | 2026-05-24 |
-| BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | M | IDEA | 2026-05-08 |
+| BL-060 | PathResolver — I/O-Komponenten Workspace-stateless | EC | S1 | REF | CROSS | L | IDEA | 2026-06-02 |
 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) | EC + MK | S1+MK | ARCH | CROSS | L | IDEA | 2026-05-28 |
 | BL-063 | Correlation ID Discipline (Cross-Service Tracing) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
