@@ -29,11 +29,11 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 **Components:** Worker Bees (local LLM instances), Queens (cloud AIs: ChatGPT, Claude), CORDIS (knowledge base), Gateway (auth/governance), Access Service (filesystem governance), Router vNext (LLM routing), UI (Gepetto Workbench).
 
-**Target Architecture:** See `Workspace/Target_Architecture.md` (v1.1) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
+**Target Architecture:** See `Workspace/Target_Architecture.md` (v1.3) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
 
-**Coding Invariants:** See `Workspace/Coding_Invariants.md` (v1.0) for the ten code-level rules that apply across every domain. Every concept is mentally checked against these at Lifecycle Step 4b — *after* Triangle Review, as a quality-optimization pass on the matured concept. The check influences the concept where it finds gaps (adjustments land in the relevant AP). Passing checks are not separately documented in the concept — the concept itself reflects the result. Reading the document earlier is discouraged because it would constrain the solution space during free design exploration.
+**Coding Invariants:** See `Workspace/Coding_Invariants.md` (v1.0) — ten code-level rules across every domain. Checked at Lifecycle Step 4b (see §2).
 
-**Governance Process:** See `Workspace/Governance_Process.md` (v3.0) for the normative governance contract (Single Source of Truth, UI as Intent Surface + Read-Only Consumer, Encapsulation Boundary + DTO Mandate, Lifecycle Discipline, Workflow Order by Client Type). Every concept that touches identity, trust, approval, workspace boundary, UI consumption of governance state, or code-element lifecycle is mentally checked against these at Lifecycle Step 4c — *after* Triangle Review, parallel to the Coding Invariants Check. The check influences the concept where it finds gaps (adjustments land in the relevant AP). Passing checks are not separately documented in the concept. Same rationale: reading the document earlier would constrain the solution space during free design exploration.
+**Governance Process:** See `Workspace/Governance_Process.md` (v3.0) — normative governance contract (SSOT, UI as Intent Surface + Read-Only Consumer, Encapsulation Boundary + DTO Mandate, Lifecycle Discipline, Workflow Order by Client Type). Checked at Lifecycle Step 4c (see §2).
 
 **Phase 4 Strategic Framework:** See `Workspace/Phase4_Strategic_Framework.md` (v0.5) for the Cognitive Architecture — Dual-Node Context Separation strategy. Covers second compute node (ProArt P16), memory/context management, and Architect/Executor protocol.
 
@@ -163,7 +163,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | `D:\Lab\Gepetto\EC\registry\` | S0 Service Registry |
 | `D:\Lab\Gepetto\EC\caddy\` | Caddy proxy + Caddyfile (S4) |
 | `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub, service.py |
-| `D:\Lab\Gepetto\MK\policies\` | Policy configs (zones.yaml, worker_policy.yaml, worker_governance.yaml). `clients.yaml` retired in BL-046 Slice 1 E-1 (2026-04-26) — client state lives in `Gepetto/MK/governance/data/governance.db`. `worker_governance.yaml` wird in BL-046 Slice 2 Compact Phase 5 retired (Daten wandern in `runtime_instances`-Spalten). |
+| `D:\Lab\Gepetto\MK\policies\` | Policy configs (zones.yaml, worker_policy.yaml, worker_governance.yaml). Client state lives in `Gepetto/MK/governance/data/governance.db` (not `clients.yaml`). `worker_governance.yaml` slated for retirement (data → `runtime_instances` columns). |
 | `D:\Lab\Gepetto\config\` | Config Layer (runtime.json, loader.py) |
 | `D:\Lab\Z_Archiv\` | Archived legacy code + old root files (gitignored) |
 | `D:\Lab\Spark\profiles\` | Shell scripts per runtime profile |
@@ -286,7 +286,7 @@ Component details live in each module's Fact Sheet. Active components:
 
 ### Target Architecture Reference
 
-**Document:** `workspace/Target_Architecture.md` (v1.1)
+**Document:** `workspace/Target_Architecture.md` (v1.3)
 **Rule:** Read Target Architecture ONLY at final concept validation (Quality Gate). Do NOT read during concept development — focus on functionality first, validate structure last.
 
 ### Portability & ENV Bridge
@@ -356,16 +356,13 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Strategic Sequence (Re-Sequenced 2026-05-25, post BL-05Y scope-disclaim):**
 
-BL-05Y closed with scope disclaimer (Hub-Outcome-Konsolidierung delivered, Adapter-Thinness NOT delivered — see BL-05Y v1.13 Revision H). Adapter-Konsolidierung wird in BL-058 (done) und BL-070 nachgeholt. BL-058 closed 2026-05-27 (MCP-Adapter Routing-Konsolidierung in M² via `operation_router.py`, Konsumenten-Poll-Surface live-verifiziert). BL-070 closed 2026-06-02 (HTTP-Adapter Routing-Konsolidierung: alle 12 HTTP-Handler dünn via M² `route_read`/`route_write`, Worker-Self-Read auf `GET /ops/pending/{id}`, Action-Registry; Live-Smoke mit lokalem Modell grün, `feature/bl-05y` Sammel-Container via `--no-ff` nach `master` gemerged). 1838 grün. BL-05Z verschoben, weil Vocabulary-Konsolidierung anders aussieht wenn Routing in M² lebt.
+BL-05Z verschoben, weil Vocabulary-Konsolidierung anders aussieht wenn Routing in M² lebt.
 
 *Phase A — Operative Cohort (Quick-Win, kleinste zuerst):*
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| A1 | BL-05Y | (closed, scope-disclaimed) | Hub-Outcome-Konsolidierung erreicht; Adapter-Konsolidierung verfehlt. Branch `feature/bl-05y` bleibt offen bis A3 durch. |
-| A2 | BL-058 | (closed 2026-05-27) | MCP-Adapter Routing-Konsolidierung in M² Hub via `operation_router.py`. Konsumenten-Poll-Surface (AP-6.1) live-verifiziert. |
-| A3 | BL-070 | (closed 2026-06-02) | HTTP-Adapter Routing-Konsolidierung in M². 12 Handler dünn, Worker-Self-Read, Action-Registry. 1838 grün, Live-Smoke grün, `--no-ff`-Merge nach `master`. |
-| A4 | BL-05Z | M | Response Vocabulary Consolidation. Evtl. nach A3 revidiert. |
+| A4 | BL-05Z | M | Response Vocabulary Consolidation. Evtl. nach BL-070 revidiert. |
 
 *Parked (out-of-sequence, kein Trigger erfüllt):* BL-05V (GovernanceTooling-Aufteilung — Veto-Bedingungen siehe BacklogMaster).
 
@@ -389,7 +386,7 @@ Referenz: `BacklogMaster.md` (Cluster-I + Detail Cards) für Inventar. Die Strat
 **Document Hierarchy (Pflicht-Read pro WP):**
 
 *Active anchor documents (post-BL-051):*
-1. `workspace/Governance_Process.md` (v2.0, IST-Snapshot nach BL-051 Phase 2)
+1. `workspace/Governance_Process.md` (v3.0)
 2. `workspace/Target_Architecture.md` (v1.3) — Soll-Architektur, Quality Gate
 3. `workspace/Coding_Invariants.md` (v1.0) — code-level rules
 4. `workspace/BacklogMaster.md` — Strategic Sequence + BL-Index (read on demand, NOT during bootstrap)
