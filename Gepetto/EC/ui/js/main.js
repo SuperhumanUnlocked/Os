@@ -122,12 +122,20 @@ DependsOn: []
     }
     
     try {
-      const pending = await globalAccessClient.listPending(200);
-      const count = pending.pending_requests?.length || 0;
+      // Count both pending sources — same as the Governance panel list — so the
+      // badge reflects write pendings AND session requests (single source of
+      // truth for "open workflows").
+      const [writeData, sessionData] = await Promise.all([
+        globalAccessClient.listPending(200),
+        globalAccessClient.getSessionRequests()
+      ]);
+      const writeCount = writeData.pending_requests?.length || 0;
+      const sessionCount = sessionData.requests?.length || 0;
+      const count = writeCount + sessionCount;
       
       if (count === 0) {
         badge.style.display = 'none';
-      } else if (count === 200) {
+      } else if (writeCount >= 200) {
         badge.textContent = '200+';
         badge.style.display = 'inline';
       } else {
@@ -143,9 +151,11 @@ DependsOn: []
   setInterval(updateHealthStatus, 30000);
   setInterval(updatePendingBadge, 10000);
   
-  // Initial calls
-  updateHealthStatus();
-  updatePendingBadge();
+  // Initial calls.
+  // Badge poll must run AFTER the first health check resolves — otherwise it
+  // reads an unknown Access status, early-returns, and the badge stays hidden
+  // until a later tick (which made it look tab-dependent).
+  updateHealthStatus().then(() => updatePendingBadge());
   
   // Export for panel access
   window.updatePendingBadge = updatePendingBadge;

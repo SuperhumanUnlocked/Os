@@ -193,7 +193,12 @@ class GovernancePanel {
       refreshBtn.addEventListener('click', () => this.refreshPending());
     }
     
-    // Initial data load
+    // Initial data load.
+    // DOM was just rebuilt to placeholders; clear the diff-key so the first
+    // refresh always repaints. Otherwise the "unchanged" guard in
+    // refreshPending() skips the re-render and the list stays on the loading
+    // placeholder after switching back into the Governance tab.
+    this.lastPendingKey = null;
     await this.refreshPending();
     await this.refreshSessions();
     await this.refreshClientSettings();
