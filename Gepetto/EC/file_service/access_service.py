@@ -76,6 +76,7 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 # Same-domain imports: EC/file_service components (S1)
 from .file_ops import FileOperations, ClientLimits
 from .write_executor import WriteExecutor
+from .pending_maintenance import run_pending_store_maintenance
 
 logger = logging.getLogger(__name__)
 
@@ -336,199 +337,15 @@ class AccessService:
         # Only the HTTP adapter sets run_startup_maintenance=True; the MCP
         # adapter and tests use the default False. See Concept §3 TQ-2/TQ-3.
         if run_startup_maintenance:
-            self._run_pending_store_maintenance()
+            run_pending_store_maintenance(
+                self.confirmation_hub.store, self.confirmation_hub.payload_dir
+            )
     
     def _load_yaml(self, filename: str) -> Dict:
         """Load YAML configuration file from config_dir."""
         path = os.path.join(self.config_dir, filename)
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
-    
-    # ------------------------------------------------------------------
-    # BL-05X AP-8c: Pending-store startup maintenance
-    # ------------------------------------------------------------------
-    
-    # Stale-approved reconciliation grace window (Concept §3 TQ-2 v1.5).
-    # Records approved within this window are left alone (may be in
-    # legitimate execution by another instance). Older records are
-    # reconciled to 'failed'.
-    _STALE_APPROVED_GRACE_SECONDS = 300
-    
-    # Orphan payload sweep threshold (Concept §3 TQ-3).
-    # Files younger than this may be in-flight uploads in another
-    # process and are not touched.
-    _ORPHAN_PAYLOAD_GRACE_SECONDS = 3600
-    
-    # Sweep safety limits (Concept §3 TQ-3 “Sweep safety”).
-    _ORPHAN_SWEEP_BATCH = 500
-    _ORPHAN_SWEEP_TIMEOUT_SECONDS = 30
-    
-    def _run_pending_store_maintenance(self) -> None:
-        """BL-05X AP-8c entry point for startup maintenance.
-        
-        Runs (in order):
-          1. Stale-approved reconciliation (Concept §3 TQ-2)
-          2. Orphan payload sweep (Concept §3 TQ-3)
-        
-        Called from __init__ only when run_startup_maintenance=True
-        (HTTP-adapter deployment).
-        """
-        self._reconcile_stale_approved()
-        self._sweep_orphan_payloads()
-    
-    def _reconcile_stale_approved(self) -> None:
-        """Transition stale 'approved' records to 'failed' (Concept §3 TQ-2).
-        
-        A record stuck in 'approved' for longer than the grace window
-        likely belongs to a previous service instance that crashed mid-
-        execution. Reconciling it to 'failed' (with a structured error
-        in result_json) keeps the state machine clean and surfaces the
-        record to operator review. Records within the grace window are
-        left alone — they may be in legitimate execution by another
-        running instance.
-        """
-        now = datetime.now(timezone.utc)
-        cutoff = now - timedelta(seconds=self._STALE_APPROVED_GRACE_SECONDS)
-        
-        approved_records = self.confirmation_hub.store.list_by_status("approved")
-        reconciled = 0
-        for record in approved_records:
-            # resolved_at carries the approve() timestamp (TQ-2 invariant:
-            # preserved across approved → executed/failed). We compare
-            # against resolved_at because that is the moment the record
-            # became 'approved'; created_at would be wrong.
-            if record.resolved_at is None:
-                continue
-            try:
-                approved_at = datetime.fromisoformat(record.resolved_at)
-            except ValueError:
-                continue
-            if approved_at >= cutoff:
-                # Within grace window — may be in legitimate execution
-                continue
-            
-            # Reconcile to 'failed'. mark_failed() handles result_json
-            # serialisation (including "failed_at") via the store's
-            # field-truncation pipeline. failure_class="domain" (BL-05Y
-            # AP-4b Revision F): interrupted execution is a domain-level
-            # incomplete-delivery condition, not a data-integrity failure.
-            self.confirmation_hub.store.mark_failed(
-                record.request_id,
-                error="execution interrupted by service restart",
-                failure_class="domain",
-            )
-            # Clean up the payload file (defensive: payload may still
-            # exist if the previous instance crashed before cleanup).
-            payload_file = self.confirmation_hub.payload_dir / f"{record.request_id}.txt"
-            if payload_file.exists():
-                try:
-                    payload_file.unlink()
-                except OSError:
-                    pass
-            reconciled += 1
-        
-        if reconciled > 0:
-            print(
-                f"[AccessService] Startup: reconciled {reconciled} "
-                f"stale 'approved' record(s) to 'failed'"
-            )
-    
-    def _sweep_orphan_payloads(self) -> None:
-        """Delete orphan payload files (Concept §3 TQ-3).
-        
-        Orphan = payload file in payload_dir without a corresponding
-        pending_writes row, AND older than _ORPHAN_PAYLOAD_GRACE_SECONDS.
-        The grace window prevents accidental deletion of in-flight
-        uploads being written by another process.
-        
-        Chunked scan with hard timeout; an incomplete sweep is logged
-        but does not block startup. Subsequent restarts continue cleanup.
-        """
-        payload_dir = self.confirmation_hub.payload_dir
-        if not payload_dir.exists():
-            return
-        
-        # Build the set of known request_ids from the store. We scan
-        # ALL non-terminal-or-payload-bearing statuses; conservatively
-        # we just enumerate the entire pending_writes table because
-        # payload files are addressed by request_id and any row may
-        # reference one. Cheap at current row counts.
-        known_ids: set[str] = set()
-        for status in ("pending", "approved", "executed", "failed",
-                       "rejected", "expired"):
-            for record in self.confirmation_hub.store.list_by_status(status):
-                known_ids.add(record.request_id)
-        
-        now = datetime.now(timezone.utc)
-        grace_cutoff_ts = (now - timedelta(
-            seconds=self._ORPHAN_PAYLOAD_GRACE_SECONDS)
-        ).timestamp()
-        
-        deadline = time.monotonic() + self._ORPHAN_SWEEP_TIMEOUT_SECONDS
-        deleted = 0
-        scanned = 0
-        timed_out = False
-        
-        # iterdir() is lazy on Windows; we batch our own time-check.
-        batch: list = []
-        for entry in payload_dir.iterdir():
-            batch.append(entry)
-            if len(batch) < self._ORPHAN_SWEEP_BATCH:
-                continue
-            scanned += len(batch)
-            deleted += self._sweep_batch(batch, known_ids, grace_cutoff_ts)
-            batch.clear()
-            if time.monotonic() >= deadline:
-                timed_out = True
-                break
-        else:
-            # Final partial batch
-            if batch:
-                scanned += len(batch)
-                deleted += self._sweep_batch(
-                    batch, known_ids, grace_cutoff_ts
-                )
-        
-        if deleted > 0 or timed_out:
-            msg = (
-                f"[AccessService] Startup: orphan payload sweep "
-                f"scanned={scanned} deleted={deleted}"
-            )
-            if timed_out:
-                msg += f" (TIMEOUT after {self._ORPHAN_SWEEP_TIMEOUT_SECONDS}s)"
-            print(msg)
-    
-    def _sweep_batch(
-        self,
-        batch,
-        known_ids: set,
-        grace_cutoff_ts: float,
-    ) -> int:
-        """Delete orphan files in a single batch. Returns deleted count."""
-        deleted = 0
-        for entry in batch:
-            if not entry.is_file():
-                continue
-            # Payload files are named '<request_id>.txt' (see
-            # ConfirmationHub.create_request). Skip anything else.
-            if entry.suffix != ".txt":
-                continue
-            request_id = entry.stem
-            if request_id in known_ids:
-                continue
-            try:
-                mtime = entry.stat().st_mtime
-            except OSError:
-                continue
-            if mtime > grace_cutoff_ts:
-                # Within grace window — may be in-flight upload
-                continue
-            try:
-                entry.unlink()
-                deleted += 1
-            except OSError:
-                pass
-        return deleted
     
     def reload_config(self) -> None:
         """
