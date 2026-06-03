@@ -55,7 +55,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 import logging
-import os
 
 logger = logging.getLogger(__name__)
 
@@ -78,8 +77,10 @@ class ResolvedPath:
 @dataclass(frozen=True)
 class PathResolutionError:
     """Typed rejection. `code` is the machine-actionable failure class;
-    `detail` carries the human-readable specifics (e.g. the precise drive
-    mismatch). This taxonomy is the resolver's communication channel."""
+    `detail` carries the human-readable specifics. `resolved` carries the
+    escaping absolute path for `outside_client_root` (so the consumer can
+    report WHERE it escaped without re-resolving); None for the other codes.
+    This taxonomy is the resolver's communication channel."""
     code: Literal[
         "outside_client_root",
         "invalid_path",
@@ -89,6 +90,7 @@ class PathResolutionError:
     requested_path: str
     client_root: str | None
     detail: str
+    resolved: Path | None = None
 
 
 def resolve(
@@ -160,23 +162,21 @@ def resolve(
         abs_drive and root_drive and abs_drive != root_drive
     ):
         detail = f"path anchor/drive mismatch: '{abs_drive}' vs '{root_drive}'"
-        _emit_boundary_event("boundary_rejected", requested_path, root_resolved, detail)
+        _emit_boundary_event(requested_path, root_resolved, detail)
         return PathResolutionError(
             "outside_client_root", requested_path, str(client_root), detail,
+            resolved=full_resolved,
         )
 
     # --- 3b. Containment: the single security verdict.
     try:
         relative = full_resolved.relative_to(root_resolved)
     except ValueError:
-        symlink_caused = _escape_is_symlink_caused(
-            root_resolved, requested_path, full_resolved
-        )
-        event = "symlink_escape_rejected" if symlink_caused else "boundary_rejected"
         detail = f"resolved path escapes client_root: {full_resolved}"
-        _emit_boundary_event(event, requested_path, root_resolved, detail)
+        _emit_boundary_event(requested_path, root_resolved, detail)
         return PathResolutionError(
             "outside_client_root", requested_path, str(client_root), detail,
+            resolved=full_resolved,
         )
 
     # --- 4. Success. Canonical forward-slash relative (stable output contract).
@@ -188,41 +188,17 @@ def resolve(
     )
 
 
-def _escape_is_symlink_caused(
-    root_resolved: Path,
-    requested_path: str,
-    full_resolved: Path,
-) -> bool:
-    """Best-effort observability label, never the deny verdict.
-
-    An escape is symlink-caused when the path stays inside the root under pure
-    lexical normalization (no link-following) but escapes once symlinks are
-    resolved. An absolute input or a '..'-escape is lexical, not link-caused.
-    NEEDS-EPOPTIS-CONTRACT.
-    """
-    req = Path(requested_path)
-    if req.is_absolute():
-        return False
-    lexical = Path(os.path.normpath(str(root_resolved / req)))
-    try:
-        lexical.relative_to(root_resolved)
-        return True
-    except ValueError:
-        return False
-
-
 def _emit_boundary_event(
-    event: str,
     requested_path: str,
     client_root: Path,
     detail: str,
 ) -> None:
     """Security-relevant boundary-reject event, emitted at the decision point.
-    Until Epoptis defines an event contract this is a structured log line.
-    NEEDS-EPOPTIS-CONTRACT.
+    A single structured log line -- Epoptis can define a richer event contract
+    (including any sub-classification, e.g. symlink vs traversal) once a
+    consumer for that distinction exists. NEEDS-EPOPTIS-CONTRACT.
     """
     logger.warning(
-        "path_resolver boundary reject event=%s requested_path=%r "
-        "client_root=%r detail=%s",
-        event, requested_path, str(client_root), detail,
+        "path_resolver boundary_rejected requested_path=%r client_root=%r detail=%s",
+        requested_path, str(client_root), detail,
     )

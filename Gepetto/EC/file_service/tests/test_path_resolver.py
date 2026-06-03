@@ -122,6 +122,19 @@ def test_absolute_input_outside_root_escapes(client_root, tmp_path):
     assert result.code == "outside_client_root"
 
 
+def test_outside_error_carries_resolved_path(client_root, tmp_path):
+    """outside_client_root carries the escaping resolved path so the consumer
+    reports WHERE it escaped without re-resolving."""
+    outside = tmp_path / "outside_carry" / "secret.txt"
+    outside.parent.mkdir()
+
+    result = resolve(client_root, str(outside))
+
+    assert isinstance(result, PathResolutionError)
+    assert result.code == "outside_client_root"
+    assert result.resolved == outside.resolve()
+
+
 # ----------------------------------------------------------------------------
 # Symlink escape (Concept Test 2) -- the technical crux
 # ----------------------------------------------------------------------------
@@ -163,7 +176,7 @@ def test_symlink_escape_existing_target(client_root, tmp_path):
 
 
 # ----------------------------------------------------------------------------
-# Windows drive / UNC mismatch (Union from _is_within_client_root)
+# Windows drive / UNC mismatch
 # ----------------------------------------------------------------------------
 
 def test_drive_mismatch_denies(client_root):
@@ -188,6 +201,7 @@ def test_missing_root_denies(tmp_path):
     result = resolve(missing, "a.txt")
     assert isinstance(result, PathResolutionError)
     assert result.code == "root_missing"
+    assert result.resolved is None
 
 
 def test_empty_root_denies():
@@ -243,16 +257,7 @@ def test_resolution_error_is_frozen():
 # Observability events (NEEDS-EPOPTIS-CONTRACT)
 # ----------------------------------------------------------------------------
 
-def test_plain_escape_emits_boundary_event(client_root, caplog):
+def test_escape_emits_boundary_event(client_root, caplog):
     with caplog.at_level(logging.WARNING):
         resolve(client_root, "../../etc/passwd")
-    assert any("event=boundary_rejected" in r.getMessage() for r in caplog.records)
-
-
-def test_symlink_escape_emits_symlink_event(client_root, tmp_path, caplog):
-    outside = tmp_path / "outside_evt"
-    outside.mkdir()
-    _symlink_or_skip(client_root / "link", outside)
-    with caplog.at_level(logging.WARNING):
-        resolve(client_root, "link/secret")
-    assert any("event=symlink_escape_rejected" in r.getMessage() for r in caplog.records)
+    assert any("boundary_rejected" in r.getMessage() for r in caplog.records)

@@ -59,7 +59,7 @@ import time
 import logging
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-from typing import Dict, Optional, Tuple, Literal, Any
+from typing import Dict, Optional, Literal, Any
 from dataclasses import dataclass
 
 # Cross-domain imports: M2 components (Governance)
@@ -77,6 +77,7 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 from .file_ops import FileOperations, ClientLimits
 from .write_executor import WriteExecutor
 from .pending_maintenance import run_pending_store_maintenance
+from . import path_resolver
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +208,21 @@ class AccessDecision:
     requested_path_kind: Optional[str] = None
     approval_mode: Optional[str] = None
     approval_outcome: Optional[str] = None
+
+
+def _resolution_error_reason(err: "path_resolver.PathResolutionError") -> str:
+    """Map a PathResolutionError code to the AccessDecision.reason string.
+
+    `outside_client_root` keeps the historical `workspace_boundary_violation`
+    prefix (anchored by tests + the agent-facing diagnostic). Root-validity
+    failures are a misconfiguration, not an attack -> distinct reason. No
+    production code switches on the reason prefix (grep-verified).
+    """
+    if err.code == "outside_client_root":
+        return f"workspace_boundary_violation: {err.detail}"
+    if err.code in ("root_missing", "root_not_directory"):
+        return f"workspace_root_invalid: {err.detail}"
+    return f"invalid_path: {err.detail}"
 
 
 class AccessService:
@@ -664,116 +680,6 @@ class AccessService:
             affected_pending_request_ids=affected_pending_request_ids,
         )
     
-    def _is_within_client_root(
-        self,
-        client_root: str,
-        requested_path: str,
-    ) -> Tuple[bool, Optional[Path], str, str]:
-        """
-        Per-client workspace-root boundary check.
-        
-        Resolves both the client's workspace_root and the requested
-        path, then checks containment with Windows-aware drive
-        and UNC handling. Used by check_access Step 0b for per-client
-        boundary enforcement.
-        
-        The global self.workspace_root is intentionally NOT consulted
-        (no defense-in-depth ceiling — the per-client root is the boundary).
-        
-        Args:
-            client_root: client.workspace_root from MK governance (must
-                         not be None — caller is responsible for the
-                         NULL-check earlier in check_access Step 0a).
-            requested_path: Path from client (relative or absolute).
-        
-        Returns:
-            (is_valid, resolved_path, error_msg, requested_path_kind)
-            
-            On success: (True, resolved_path, "", kind).
-            On failure: (False, resolved_path_or_None, reason_string, kind).
-            
-            resolved_path is the canonicalized requested path; callers
-            (Step 0.5 file-existence checks) reuse it instead of
-            re-resolving from raw input.
-
-            requested_path_kind is one of:
-                'relative' — input was relative, joined to client_root
-                             before resolution;
-                'absolute' — input was absolute, resolved directly.
-            Determined BEFORE the try/except so it is always available
-            even when resolution fails.
-        """
-        # Determine kind up-front so it is always available, even if
-        # path resolution raises.
-        try:
-            requested_path_kind = (
-                "absolute" if Path(requested_path).is_absolute() else "relative"
-            )
-        except Exception:
-            # Pathlib raised on the raw string — treat as relative for
-            # diagnostics purposes; the resolver below will produce the
-            # actual error reason.
-            requested_path_kind = "relative"
-
-        try:
-            # 1. Resolve client root (handles symlinks in the root path)
-            client_root_path = Path(client_root).resolve()
-            
-            # 2. Convert requested path to absolute
-            req_path = Path(requested_path)
-            
-            if not req_path.is_absolute():
-                # Relative path: join with client root, then resolve
-                abs_path = (client_root_path / req_path).resolve()
-            else:
-                # Absolute path: resolve directly
-                abs_path = req_path.resolve()
-            
-            # 3. WINDOWS: Check drive letters match (UNC paths may have
-            #    empty drive — handle gracefully, identical to the
-            #    global helper's logic).
-            if hasattr(abs_path, 'drive') and hasattr(client_root_path, 'drive'):
-                abs_drive = abs_path.drive.lower() if abs_path.drive else ""
-                root_drive = client_root_path.drive.lower() if client_root_path.drive else ""
-                
-                # One has drive, other doesn't — DENY
-                if bool(abs_drive) != bool(root_drive):
-                    return (
-                        False,
-                        abs_path,
-                        f"path drive mismatch: '{abs_drive}' vs '{root_drive}'",
-                        requested_path_kind,
-                    )
-                
-                # Both have drives but different — DENY
-                if abs_drive and root_drive and abs_drive != root_drive:
-                    return (
-                        False,
-                        abs_path,
-                        f"path on different drive: {abs_drive} != {root_drive}",
-                        requested_path_kind,
-                    )
-            
-            # 4. Boundary check
-            try:
-                abs_path.relative_to(client_root_path)
-                return (True, abs_path, "", requested_path_kind)
-            except ValueError:
-                return (
-                    False,
-                    abs_path,
-                    "path outside client workspace root",
-                    requested_path_kind,
-                )
-                
-        except Exception as e:
-            return (
-                False,
-                None,
-                f"path resolution failed: {e}",
-                requested_path_kind,
-            )
-    
     # ========================================================================
     # Client Settings
     # ========================================================================
@@ -807,9 +713,9 @@ class AccessService:
                   - None                  → unknown_client
                   - display_name is None  → unoccupied_slot
                   - workspace_root None   → no_workspace_assigned
-            0b. Per-client workspace boundary check via
-                _is_within_client_root. The global self.workspace_root
-                is NOT consulted (no Safety Ceiling).
+            0b. Per-client workspace boundary check via path_resolver.resolve.
+                The global self.workspace_root is NOT consulted (no Safety
+                Ceiling) — the per-client root is the boundary.
             0.5 File existence + type check (BEFORE session gate!)
             2. Session gate (external + read_* and list)
             3. Per-client governance: write/read auto-approve flags decide
@@ -879,40 +785,54 @@ class AccessService:
         
         # 0b) PER-CLIENT WORKSPACE BOUNDARY CHECK.
         #     The per-client root is THE boundary — no defence-in-depth via
-        #     self.workspace_root.
-        is_valid, resolved_path, error_msg, requested_path_kind = self._is_within_client_root(
-            client.workspace_root, path
-        )
+        #     self.workspace_root. PathResolver (S1/EC) is the single technical
+        #     validation: it returns a ResolvedPath or a typed
+        #     PathResolutionError. The ResolvedPath stays EC-internal — only its
+        #     flat string projections travel onto the wire-bound AccessDecision.
+        try:
+            requested_path_kind = (
+                "absolute" if Path(path).is_absolute() else "relative"
+            )
+        except Exception:
+            requested_path_kind = "relative"
 
-        # Bundle resolver diagnostics so every AccessDecision below this
-        # point carries `resolved_path`, `client_workspace_root`, and
-        # `requested_path_kind`. This lets callers distinguish
-        # file-not-found-because-deleted from file-not-found-because-
-        # root-changed without re-running the resolver. Identity-only
-        # failure paths above (unknown_client, unoccupied_slot,
-        # no_workspace_assigned) leave these fields None.
-        #
-        # Resolver-stage denials (boundary, file_not_found, etc.) carry
-        # approval_mode='none' + approval_outcome='denied' — the approval
-        # pathway never came into play.
-        diagnostics = {
-            "resolved_path": str(resolved_path) if resolved_path is not None else None,
-            "client_workspace_root": client.workspace_root,
-            "requested_path_kind": requested_path_kind,
-            "approval_mode": "none",
-            "approval_outcome": "denied",
-        }
-        
-        if not is_valid:
+        resolution = path_resolver.resolve(client.workspace_root, path)
+
+        if isinstance(resolution, path_resolver.PathResolutionError):
             return AccessDecision(
                 status="denied",
                 client_id=client_id,
                 client_type=client_type,
                 action=action,
                 path=path,
-                reason=f"workspace_boundary_violation: {error_msg}",
-                **diagnostics,
+                reason=_resolution_error_reason(resolution),
+                resolved_path=(
+                    str(resolution.resolved)
+                    if resolution.resolved is not None else None
+                ),
+                client_workspace_root=client.workspace_root,
+                requested_path_kind=requested_path_kind,
+                approval_mode="none",
+                approval_outcome="denied",
             )
+
+        # ResolvedPath: EC-internal local. resolved_path (a Path) feeds the
+        # Step 0.5 existence checks below; the DTO carries only flat strings.
+        resolved_path = resolution.absolute
+
+        # Bundle resolver diagnostics so every Step 0.5 denial below carries
+        # `resolved_path`, `client_workspace_root`, and `requested_path_kind`,
+        # letting callers distinguish file-not-found-because-deleted from
+        # file-not-found-because-root-changed without re-resolving. Identity-
+        # only failures above leave these None. approval_mode/outcome default
+        # to none/denied for the Step 0.5 denials.
+        diagnostics = {
+            "resolved_path": str(resolution.absolute),
+            "client_workspace_root": client.workspace_root,
+            "requested_path_kind": requested_path_kind,
+            "approval_mode": "none",
+            "approval_outcome": "denied",
+        }
         
         # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
         # Prevents session requests for non-existent paths.
