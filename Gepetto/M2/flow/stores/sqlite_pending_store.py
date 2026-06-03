@@ -261,6 +261,7 @@ class SQLitePendingStore:
             resolved_at=row["resolved_at"],
             resolved_by=row["resolved_by"],
             result_json=row["result_json"],
+            client_root_at_request=row["client_root_at_request"],
         )
 
     # ------------------------------------------------------------------
@@ -273,12 +274,22 @@ class SQLitePendingStore:
         Maps sqlite3.IntegrityError on PK collision to
         DuplicateRequestError per the PendingStore contract.
         """
+        # AP-4a: new records MUST carry the request-time client-root snapshot
+        # (app-layer NOT-NULL). The DB column is nullable only so legacy rows
+        # may stay NULL -> the Hub drift-gate reads NULL as
+        # client_root_unverifiable. A created row can never lack the snapshot.
+        if not request.client_root_at_request:
+            raise ValueError(
+                "client_root_at_request must be a non-empty string "
+                f"(request_id={request.request_id!r})"
+            )
+
         sql = (
             "INSERT INTO pending_writes ("
             "request_id, client_id, action, path, payload_hash, "
             "payload_bytes, preview, target_pre_hash, status, "
-            "created_at, expires_at"
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)"
+            "created_at, expires_at, client_root_at_request"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)"
         )
         params = (
             request.request_id,
@@ -291,6 +302,7 @@ class SQLitePendingStore:
             request.target_pre_hash,
             request.created_at,
             request.expires_at,
+            request.client_root_at_request,
         )
         try:
             with self._connect() as conn:

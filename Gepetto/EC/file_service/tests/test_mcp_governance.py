@@ -632,8 +632,12 @@ class TestConsumerPollLoop:
 
         # Step 3: operator approves via the hub. The hub executes the
         # write synchronously inside approve_request.
+        record = mcp_adapter.confirmation_hub.store.get(request_id)
+        assert record.client_root_at_request  # router persisted the snapshot
         mcp_adapter.confirmation_hub.approve_request(
-            request_id, approved_by="test_operator",
+            request_id,
+            approved_by="test_operator",
+            current_client_root=record.client_root_at_request,
         )
 
         # Step 4: consumer polls → success with executed payload.

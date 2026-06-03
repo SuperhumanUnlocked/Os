@@ -353,6 +353,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
             action="write",
             path="sample.txt",
             content="ignored",
+            client_root_at_request=str(workspace),
         )
 
         result = svc.apply_workspace_root_change_for_client(
@@ -393,12 +394,14 @@ class TestApplyWorkspaceRootChangeIdempotent:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
         int_req = svc.confirmation_hub.create_request(
             client_id="internal_2",
             action="write",
             path="sample.txt",
             content="y",
+            client_root_at_request=str(workspace),
         )
 
         new_root = workspace.parent / "new_root"
@@ -436,6 +439,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
 
         new_root = workspace.parent / "new_root"
@@ -492,12 +496,14 @@ class TestApplyWorkspaceRootChangeIdempotent:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
         int_req = svc.confirmation_hub.create_request(
             client_id="internal_2",
             action="write",
             path="sample.txt",
             content="y",
+            client_root_at_request=str(workspace),
         )
 
         new_root = workspace.parent / "new_root_c"
@@ -536,6 +542,7 @@ class TestPreviewWorkspaceRootChange:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
 
         dto = svc.preview_workspace_root_change_for_client(
@@ -583,12 +590,14 @@ class TestPreviewWorkspaceRootChange:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
         req_id_b = svc.confirmation_hub.create_request(
             client_id="external_1",
             action="write",
             path="sample.txt",
             content="y",
+            client_root_at_request=str(workspace),
         )
 
         new_root = workspace.parent / "new_root_p2"
@@ -927,6 +936,7 @@ class TestApplyWorkspaceRootPathValidation:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
         bogus = workspace.parent / "nope"
         with pytest.raises(WorkspaceRootValidationError):

@@ -374,6 +374,8 @@ def test_route_write_pending_creates_hub_request(
     # Hub must receive the literal action (no edit-style rewriting in 3.2).
     call_kwargs = hub.create_request.call_args.kwargs
     assert call_kwargs["action"] == action
+    # Block-3 carrier: router forwards the per-client root snapshot verbatim.
+    assert call_kwargs["client_root_at_request"] == "/abs"
     # No file_ops mutation in pending path.
     assert not getattr(file_ops, fileops_method).called
 

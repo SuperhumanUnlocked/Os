@@ -771,6 +771,10 @@ class OperationRouter:
                 path=path,
                 content=content,
                 target_pre_hash=pre_hash,
+                # BL-060 AP-4a: request-time per-client root snapshot for the
+                # Hub drift-gate. Authoritative value from check_access
+                # (decision.client_workspace_root), carried via diagnostics.
+                client_root_at_request=diagnostics["client_workspace_root"],
             )
         except Exception:
             return RoutedWriteResult(
@@ -940,6 +944,9 @@ class OperationRouter:
                 path=path,
                 content=content_after,
                 target_pre_hash=pre_hash,
+                # BL-060 AP-4a: request-time per-client root snapshot (see
+                # _dispatch_pending_write); authoritative via diagnostics.
+                client_root_at_request=diagnostics["client_workspace_root"],
             )
         except Exception:
             return RoutedWriteResult(

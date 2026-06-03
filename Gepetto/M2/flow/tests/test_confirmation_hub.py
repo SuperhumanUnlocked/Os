@@ -34,6 +34,9 @@ Tests:
 6. cleanup_expired_requests → marks expired, cleans payloads
 7. content=None (delete) infrastructure
 8. get_pending_requests shape + pending filter + client_id filter
+9. drift-gate (BL-060 AP-4a): client_root_changed rejection, two
+   client_root_unverifiable triggers (empty current root, legacy NULL
+   snapshot), and the current_client_root carrier in the executor event
 """
 
 import json
@@ -44,9 +47,22 @@ from unittest.mock import Mock
 
 import pytest
 
-from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
+from Gepetto.M2.flow.confirmation_hub import (
+    ConfirmationHub,
+    CLIENT_ROOT_CHANGED_REASON,
+    CLIENT_ROOT_UNVERIFIABLE_REASON,
+)
 from Gepetto.EC.file_service.write_executor import WriteExecutor
 from Gepetto.EC.file_service.test_support import apply_access_migrations
+
+
+# BL-060 AP-4a: lexical stand-in roots for the drift-gate. The gate is a
+# normcase+normpath string compare with NO filesystem access, so these need
+# not be real paths — only consistent across create/approve in a pass case.
+# A pass case uses CLIENT_ROOT on both sides; OTHER_CLIENT_ROOT drives the
+# client_root_changed mismatch test.
+CLIENT_ROOT = "/clients/test_client"
+OTHER_CLIENT_ROOT = "/clients/other_client"
 
 
 @pytest.fixture
@@ -62,8 +78,9 @@ def temp_dir(tmp_path):
 
     db_file = data_dir / "access.db"
 
-    # Apply the access.db migrations (001_initial + 002_pending_writes)
-    # so the pending_writes table exists before any store call.
+    # Apply the access.db migrations (001_initial + 002_pending_writes +
+    # 003_pending_client_root) so the pending_writes table — including the
+    # client_root_at_request column — exists before any store call.
     apply_access_migrations(db_file)
 
     return {
@@ -116,6 +133,7 @@ def test_create_request_creates_row_and_payload(confirmation_hub, temp_dir):
         path="test.txt",
         content="Hello World",
         target_pre_hash=None,
+        client_root_at_request=CLIENT_ROOT,
     )
 
     # request_id format
@@ -152,6 +170,7 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
         action="write",
         path="test.txt",
         content="Test Content",
+        client_root_at_request=CLIENT_ROOT,
     )
 
     mock_write_executor.execute.return_value = {
@@ -159,7 +178,9 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
         "bytes_written": 12,
     }
 
-    result = confirmation_hub.approve_request(request_id, approved_by="admin")
+    result = confirmation_hub.approve_request(
+        request_id, approved_by="admin", current_client_root=CLIENT_ROOT
+    )
 
     assert result.outcome == "executed"
     assert result.current_status == "executed"
@@ -196,6 +217,7 @@ def test_approve_request_propagates_approved_by_to_result(
         action="write",
         path="test.txt",
         content="Test Content",
+        client_root_at_request=CLIENT_ROOT,
     )
 
     mock_write_executor.execute.return_value = {
@@ -203,7 +225,9 @@ def test_approve_request_propagates_approved_by_to_result(
         "bytes_written": 12,
     }
 
-    result = confirmation_hub.approve_request(request_id, approved_by="internal_0")
+    result = confirmation_hub.approve_request(
+        request_id, approved_by="internal_0", current_client_root=CLIENT_ROOT
+    )
 
     assert result.outcome == "executed"
     # Truth-flow: the approving actor surfaces on the result, not just in
@@ -224,13 +248,14 @@ def test_approve_request_payload_hash_mismatch_rejects(confirmation_hub, temp_di
         action="write",
         path="test.txt",
         content="Original Content",
+        client_root_at_request=CLIENT_ROOT,
     )
 
     # Modify payload file to break hash
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     payload_file.write_text("Modified Content", encoding='utf-8')
 
-    result = confirmation_hub.approve_request(request_id)
+    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
 
     assert result.outcome == "failed"
     assert result.failure_class == "integrity"
@@ -272,12 +297,13 @@ def test_approve_request_target_hash_mismatch_rejects_and_cleans(confirmation_hu
         path="test.txt",
         content="Append Content",
         target_pre_hash=target_pre_hash,
+        client_root_at_request=CLIENT_ROOT,
     )
 
     # Modify target file (break pre-hash)
     target_file.write_text("Modified Target", encoding='utf-8')
 
-    result = confirmation_hub.approve_request(request_id)
+    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
 
     assert result.outcome == "failed"
     assert result.failure_class == "integrity"
@@ -308,6 +334,7 @@ def test_reject_request_updates_state_and_cleans(confirmation_hub, temp_dir):
         action="write",
         path="test.txt",
         content="Test Content",
+        client_root_at_request=CLIENT_ROOT,
     )
 
     result = confirmation_hub.reject_request(request_id, reason="manual rejection")
@@ -342,6 +369,7 @@ def test_reject_request_propagates_rejected_by(
         action="write",
         path="test.txt",
         content="Test Content",
+        client_root_at_request=CLIENT_ROOT,
     )
 
     result = confirmation_hub.reject_request(
@@ -374,6 +402,7 @@ def test_cleanup_expired_marks_and_cleans(confirmation_hub, temp_dir):
         action="write",
         path="test.txt",
         content="Test Content",
+        client_root_at_request=CLIENT_ROOT,
     )
 
     # Force expiry directly in the DB
@@ -414,6 +443,7 @@ def test_create_request_content_none_no_payload_file(confirmation_hub, temp_dir)
         path="doomed.txt",
         content=None,
         target_pre_hash="sha256:abc123",
+        client_root_at_request=CLIENT_ROOT,
     )
 
     # No payload file
@@ -436,6 +466,7 @@ def test_create_request_with_content_still_works(confirmation_hub, temp_dir):
         action="write",
         path="test.txt",
         content="Hello World",
+        client_root_at_request=CLIENT_ROOT,
     )
 
     payload_files = list(temp_dir["payload_dir"].iterdir())
@@ -461,9 +492,10 @@ def test_approve_request_content_none_skips_payload_hash(confirmation_hub, temp_
         action="delete",
         path="doomed.txt",
         content=None,
+        client_root_at_request=CLIENT_ROOT,
     )
 
-    result = confirmation_hub.approve_request(request_id)
+    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
     assert result.outcome == "executed"
     assert result.current_status == "executed"
     assert result.details["written_bytes"] == 9
@@ -483,12 +515,14 @@ def test_get_pending_requests_shape_and_pending_filter(confirmation_hub):
         action="write",
         path="test1.txt",
         content="Content 1",
+        client_root_at_request=CLIENT_ROOT,
     )
     confirmation_hub.create_request(
         client_id="chatgpt_desktop",
         action="append",
         path="test2.txt",
         content="Content 2",
+        client_root_at_request=CLIENT_ROOT,
     )
 
     pending = confirmation_hub.get_pending_requests()
@@ -505,7 +539,7 @@ def test_get_pending_requests_shape_and_pending_filter(confirmation_hub):
         assert "preview" in req
 
     request_id = pending[0]["request_id"]
-    confirmation_hub.approve_request(request_id)
+    confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
 
     pending_after = confirmation_hub.get_pending_requests()
     assert len(pending_after) == 1
@@ -519,12 +553,14 @@ def test_get_pending_requests_client_id_filter(confirmation_hub):
         action="write",
         path="test1.txt",
         content="Content 1",
+        client_root_at_request=CLIENT_ROOT,
     )
     confirmation_hub.create_request(
         client_id="chatgpt_desktop",
         action="append",
         path="test2.txt",
         content="Content 2",
+        client_root_at_request=CLIENT_ROOT,
     )
 
     all_pending = confirmation_hub.get_pending_requests()
@@ -553,6 +589,7 @@ def test_get_request_rejected_reconstructs_reason(confirmation_hub):
         action="write",
         path="reject_test.txt",
         content="Some content",
+        client_root_at_request=CLIENT_ROOT,
     )
     confirmation_hub.reject_request(
         request_id, reason="operator declined", rejected_by="admin"
@@ -576,11 +613,12 @@ def test_get_request_failed_reconstructs_failure_class(confirmation_hub, temp_di
         action="write",
         path="fail_test.txt",
         content="Original Content",
+        client_root_at_request=CLIENT_ROOT,
     )
     # Force a failed terminal state via payload tampering.
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     payload_file.write_text("Tampered Content", encoding='utf-8')
-    approve_result = confirmation_hub.approve_request(request_id)
+    approve_result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
     assert approve_result.outcome == "failed"
     assert approve_result.failure_class == "integrity"
 
@@ -607,6 +645,7 @@ def test_get_request_pending_has_no_outcome(confirmation_hub):
         action="write",
         path="pending_test.txt",
         content="Some content",
+        client_root_at_request=CLIENT_ROOT,
     )
 
     result = confirmation_hub.get_request(request_id)
@@ -631,6 +670,7 @@ def test_get_request_tolerates_malformed_result_json(confirmation_hub, monkeypat
         action="write",
         path="malformed_test.txt",
         content="Some content",
+        client_root_at_request=CLIENT_ROOT,
     )
     confirmation_hub.reject_request(request_id, reason="will be corrupted", rejected_by="admin")
 
@@ -653,3 +693,137 @@ def test_get_request_tolerates_malformed_result_json(confirmation_hub, monkeypat
     # Tolerant read: malformed JSON yields None for both fields.
     assert result.reason is None
     assert result.failure_class is None
+
+
+# ============================================================================
+# BL-060 AP-4a: approval-time drift-gate
+#
+# A pending whose per-client workspace root cannot be confirmed equal to the
+# request-time snapshot must NOT execute. The gate runs before store.approve
+# (record still pending), reuses reject_request, and produces a REJECTION
+# (status 'rejected', failure_class None) — never a 'failed' integrity/domain
+# outcome. Two unverifiable triggers are distinguished from a genuine change.
+# ============================================================================
+
+def test_approve_drift_changed_rejects(confirmation_hub, mock_write_executor):
+    """Approval-time root mismatch rejects deterministically (no execution).
+
+    The request-time snapshot no longer equals the current per-client root.
+    Outcome is a rejection (rejection class, not failure); the WriteExecutor
+    is never reached because the gate precedes store.approve.
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="write",
+        path="test.txt",
+        content="Test Content",
+        client_root_at_request=CLIENT_ROOT,
+    )
+
+    result = confirmation_hub.approve_request(
+        request_id, current_client_root=OTHER_CLIENT_ROOT
+    )
+
+    assert result.outcome == "rejected"
+    assert result.reason == CLIENT_ROOT_CHANGED_REASON
+    assert result.current_status == "rejected"
+    # Rejection class, not a failure: a drift rejection carries no failure_class.
+    assert result.failure_class is None
+    # Executor never reached — the gate runs before store.approve.
+    assert not mock_write_executor.execute.called
+
+    record = confirmation_hub.store.get(request_id)
+    assert record.status == "rejected"
+
+
+def test_approve_unverifiable_missing_current_root_rejects(
+    confirmation_hub, mock_write_executor
+):
+    """No current root supplied at approval → unverifiable rejection.
+
+    With no current per-client root to compare against, the gate cannot
+    confirm the snapshot and rejects with client_root_unverifiable rather
+    than guessing. (HTTP-side None collapses to the same empty-string gate.)
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="write",
+        path="test.txt",
+        content="Test Content",
+        client_root_at_request=CLIENT_ROOT,
+    )
+
+    result = confirmation_hub.approve_request(request_id, current_client_root="")
+
+    assert result.outcome == "rejected"
+    assert result.reason == CLIENT_ROOT_UNVERIFIABLE_REASON
+    assert result.current_status == "rejected"
+    assert not mock_write_executor.execute.called
+
+
+def test_approve_unverifiable_legacy_null_snapshot_rejects(
+    confirmation_hub, temp_dir, mock_write_executor
+):
+    """Legacy row with NULL snapshot → unverifiable rejection.
+
+    Migration 003 adds client_root_at_request with no backfill, so rows that
+    predate it carry NULL. Such a row has no request-time snapshot to compare,
+    so approval rejects with client_root_unverifiable even when a valid current
+    root is supplied. Simulated by nulling the column directly — store.create
+    guards against NULL/empty on insert, so this can only arise as legacy data.
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="write",
+        path="test.txt",
+        content="Test Content",
+        client_root_at_request=CLIENT_ROOT,
+    )
+
+    import sqlite3
+    conn = sqlite3.connect(temp_dir["db_file"])
+    try:
+        conn.execute(
+            "UPDATE pending_writes SET client_root_at_request = NULL WHERE request_id = ?",
+            (request_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+
+    assert result.outcome == "rejected"
+    assert result.reason == CLIENT_ROOT_UNVERIFIABLE_REASON
+    assert result.current_status == "rejected"
+    assert not mock_write_executor.execute.called
+
+
+def test_approve_carries_current_client_root_to_executor_event(
+    confirmation_hub, mock_write_executor
+):
+    """Successful approval carries the validated current root into the executor event.
+
+    Additive carrier (BL-060 AP-4a): _record_to_executor_event injects
+    current_client_root into the dict handed to WriteExecutor.execute. The
+    still-stateful executor ignores it this AP; AP-4b makes it resolve the
+    target path against this root. This pins the carrier's presence on the
+    event so AP-4b can rely on it.
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="write",
+        path="test.txt",
+        content="Test Content",
+        client_root_at_request=CLIENT_ROOT,
+    )
+    mock_write_executor.execute.return_value = {
+        "status": "success",
+        "bytes_written": 12,
+    }
+
+    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+
+    assert result.outcome == "executed"
+    event = mock_write_executor.execute.call_args.args[0]
+    assert event["current_client_root"] == CLIENT_ROOT

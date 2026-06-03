@@ -105,6 +105,7 @@ class PendingWriteRequest:
     target_pre_hash: Optional[str]
     created_at: str
     expires_at: str
+    client_root_at_request: str
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,7 @@ class PendingWriteRecord:
     resolved_at: Optional[str]
     resolved_by: Optional[str]
     result_json: Optional[str]
+    client_root_at_request: Optional[str] = None
 
 
 class PendingStore(Protocol):

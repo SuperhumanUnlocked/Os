@@ -275,9 +275,21 @@ async def approve_request(request: Request, request_id: str, response: Response)
         # Actor≠Actor violated → 403
         return error_resp
     
+    # BL-060 AP-4a: resolve the request-owner's CURRENT per-client root for
+    # the Hub drift-gate. Authoritative source is MK governance via
+    # access_service; the Hub stays governance-free and only string-compares.
+    # None (owner gone / no root) -> Hub rejects client_root_unverifiable.
+    svc = request.app.state.access_service
+    _owner = svc.mk_store.get_client(requesting_client_id)
+    current_client_root = _owner.workspace_root if _owner is not None else None
+
     # Layer 5: Approve via hub, consume OperationResult
     try:
-        result = hub.approve_request(request_id, approved_by=client_id)
+        result = hub.approve_request(
+            request_id,
+            approved_by=client_id,
+            current_client_root=current_client_root,
+        )
     except Exception as e:
         # True system error (DB, disk, OS) — not an OperationResult outcome
         return JSONResponse(

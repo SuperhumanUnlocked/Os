@@ -38,6 +38,7 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
+import os
 import uuid
 import warnings
 from typing import Optional, Dict, List, Tuple
@@ -49,6 +50,37 @@ from Gepetto.M2.flow.stores.pending_store import (
 from Gepetto.M2.flow.stores.sqlite_pending_store import SQLitePendingStore
 from Gepetto.M2.flow.validation_outcome import ValidationOutcome
 from Gepetto.M2.flow.operation_result import FailureClass, OperationResult
+
+
+# --- BL-060 AP-4a: ConfirmationHub drift-gate reject reasons ------------------
+# AI orientation. Three reasons cover "the per-client workspace root is not in
+# a state where this pending write may execute". They live in DIFFERENT layers
+# and are intentionally NOT unified into one string:
+#   rejected_workspace_change  (EC, access_service) -- PROACTIVE pending
+#       rejection during the per-client root-change sweep (push, change-time).
+#   client_root_changed        (Hub, here)          -- APPROVAL-TIME snapshot
+#       mismatch: the request-time root no longer equals the current root
+#       (pull, defensive backstop).
+#   client_root_unverifiable   (Hub, here)          -- no comparison value:
+#       a legacy row with a NULL snapshot, or no current root supplied at
+#       approval.
+# The Hub MUST NOT import the EC constant -- that would create a Hub->EC import
+# the layering forbids. Complementary reasons across layers, not one
+# single-string truth to merge (sigma-pivot: no consumer distinguishes-then-
+# unifies them yet; revisit only when an Epoptis event contract needs it).
+CLIENT_ROOT_CHANGED_REASON = "client_root_changed"
+CLIENT_ROOT_UNVERIFIABLE_REASON = "client_root_unverifiable"
+
+
+def _normalize_root(root: str) -> str:
+    """Lexical root normalisation for the drift-gate string compare.
+
+    normcase + normpath only -- purely lexical, NO filesystem access and NO
+    PathResolver (the Hub stays M2-only). Removes false-positive
+    client_root_changed from cosmetic differences (slash direction, case on
+    Windows, trailing separator); a genuine root change still compares unequal.
+    """
+    return os.path.normcase(os.path.normpath(root))
 
 
 class ConfirmationHub:
@@ -104,7 +136,9 @@ class ConfirmationHub:
                        action: str,
                        path: str,
                        content: Optional[str],
-                       target_pre_hash: Optional[str] = None) -> str:
+                       target_pre_hash: Optional[str] = None,
+                       *,
+                       client_root_at_request: str) -> str:
         """
         Create a pending write/append/edit/delete request.
 
@@ -114,6 +148,9 @@ class ConfirmationHub:
             path: Target path (workspace-relative)
             content: Payload content (None for delete)
             target_pre_hash: Optional hash of current target file
+            client_root_at_request: Per-client workspace root at request time
+                (BL-060 AP-4a). Snapshot for the approval-time drift-gate;
+                keyword-only and required — every caller must supply it.
 
         Returns:
             request_id
@@ -154,6 +191,7 @@ class ConfirmationHub:
             target_pre_hash=target_pre_hash,
             created_at=now.isoformat(),
             expires_at=expires_at.isoformat(),
+            client_root_at_request=client_root_at_request,
         ))
 
         return request_id
@@ -238,7 +276,7 @@ class ConfirmationHub:
             },
         )
 
-    def approve_request(self, request_id: str, approved_by: str = "admin") -> OperationResult:
+    def approve_request(self, request_id: str, approved_by: str = "admin", *, current_client_root: str) -> OperationResult:
         """
         Approve and execute a pending request.
 
@@ -278,6 +316,33 @@ class ConfirmationHub:
                 operation="approve",
                 outcome="not_found",
                 request_id=request_id,
+            )
+
+        # 1b. AP-4a drift-gate (BL-060 §3.3) -- runs BEFORE store.approve so a
+        #     boundary drift is a deterministic REJECTION (status 'rejected',
+        #     not 'failed'): a request whose per-client root moved since
+        #     creation was never valid to approve. Lexical-normalised string
+        #     compare only -- no PathResolver, no filesystem, no EC import (the
+        #     Hub stays M2-only). Rare in normal operation (the EC root-change
+        #     sweep proactively rejects pendings at change-time with
+        #     'rejected_workspace_change'); this is the approval-time backstop
+        #     plus the sole path for the legacy/unverifiable case. Reuses
+        #     reject_request: the approve attempt deterministically results in
+        #     a rejection; consumers key on outcome='rejected', not operation
+        #     (which is 'reject' here). No inline store.reject/cleanup dup.
+        if not record.client_root_at_request or not current_client_root:
+            return self.reject_request(
+                request_id,
+                reason=CLIENT_ROOT_UNVERIFIABLE_REASON,
+                rejected_by=approved_by,
+            )
+        if _normalize_root(record.client_root_at_request) != _normalize_root(
+            current_client_root
+        ):
+            return self.reject_request(
+                request_id,
+                reason=CLIENT_ROOT_CHANGED_REASON,
+                rejected_by=approved_by,
             )
 
         # 2. Atomic transition pending → approved (BL-05X TQ-3: approve FIRST)
@@ -370,7 +435,7 @@ class ConfirmationHub:
             )
 
         # 5. Execute via WriteExecutor
-        created_event = self._record_to_executor_event(record)
+        created_event = self._record_to_executor_event(record, current_client_root)
         result = self.write_executor.execute(created_event)
 
         if result.get("status") == "success":
@@ -669,7 +734,7 @@ class ConfirmationHub:
             details=details or {},
         )
 
-    def _record_to_executor_event(self, record) -> Dict:
+    def _record_to_executor_event(self, record, current_client_root) -> Dict:
         """Build the dict shape WriteExecutor consumes from a record.
 
         WriteExecutor expects the legacy 'created_event' dict — this builds
@@ -696,6 +761,11 @@ class ConfirmationHub:
             "preview": record.preview,
             "target_pre_hash": record.target_pre_hash,
             "expires_at": record.expires_at,
+            # BL-060 AP-4a carrier: the validated current per-client root
+            # (== the request-time snapshot, the drift-gate just confirmed it).
+            # Additive -- the still-stateful WriteExecutor ignores this until
+            # AP-4b makes it resolve the target path against this root.
+            "current_client_root": current_client_root,
         }
 
     # ------------------------------------------------------------------
