@@ -126,7 +126,7 @@ def reconcile_stale_approved(store, payload_dir: Path) -> None:
 
     if reconciled > 0:
         print(
-            f"[AccessService] Startup: reconciled {reconciled} "
+            f"[PendingMaintenance] Startup: reconciled {reconciled} "
             f"stale 'approved' record(s) to 'failed'"
         )
 
@@ -188,7 +188,7 @@ def sweep_orphan_payloads(store, payload_dir: Path) -> None:
 
     if deleted > 0 or timed_out:
         msg = (
-            f"[AccessService] Startup: orphan payload sweep "
+            f"[PendingMaintenance] Startup: orphan payload sweep "
             f"scanned={scanned} deleted={deleted}"
         )
         if timed_out:
