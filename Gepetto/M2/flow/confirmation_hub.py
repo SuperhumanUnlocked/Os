@@ -537,22 +537,6 @@ class ConfirmationHub:
             "preview": record.preview,
         }
 
-    @staticmethod
-    def _record_to_detail_dict(record) -> Dict:
-        """Map a PendingWriteRecord to the legacy get_request dict."""
-        return {
-            "request_id": record.request_id,
-            "status": record.status,
-            "client_id": record.client_id,
-            "action": record.action,
-            "path": record.path,
-            "payload_hash": record.payload_hash,
-            "target_pre_hash": record.target_pre_hash,
-            "created_at": record.created_at,
-            "expires_at": record.expires_at,
-            "payload_bytes": record.payload_bytes,
-        }
-
     def _record_terminal_fields(
         self,
         record,
@@ -704,12 +688,6 @@ class ConfirmationHub:
             while chunk := f.read(8192):
                 sha256.update(chunk)
         return f"sha256:{sha256.hexdigest()}"
-
-    def _verify_hash(self, file_path: Path, expected_hash: str) -> bool:
-        """Verify file hash matches expected."""
-        if not file_path.exists():
-            return False
-        return self._calculate_hash(file_path) == expected_hash
 
     def _cleanup_payload(self, request_id: str) -> None:
         """Delete temp payload file deterministically by request_id."""
