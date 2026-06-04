@@ -531,9 +531,8 @@ def test_route_write_pending_write_existing_target_has_pre_hash() -> None:
 def test_route_write_pending_resolve_error_denied() -> None:
     """PathResolver returning a boundary error -> denied/path_validation_error/race.
 
-    BL-060 AP-4b: the boundary check moved from file_ops.validate_and_resolve_path
-    (which raised) to the module-level PathResolver (which returns a typed
-    PathResolutionError). The router maps that to the same denied/race shape.
+    The module-level PathResolver returns a typed PathResolutionError on a
+    boundary violation; the router maps that to the denied/race shape.
     """
     router, _, _, _ = _make_router(
         decision=_make_decision("pending_confirmation"),

@@ -13,9 +13,8 @@
 # Status: "Active"
 # Summary: >
 #   Hub-internal validation result contract for BL-05Y AP-2a/AP-2b.
-#   Returned by ConfirmationHub validation helpers (_verify_payload_hash,
-#   _verify_target_pre_hash). Consumed only by the Hub orchestrator;
-#   never crosses the adapter boundary.
+#   Returned by ConfirmationHub validation helpers and consumed only by
+#   the Hub orchestrator; never crosses the adapter boundary.
 # DocID: "d3e4f5a6b7c8901234567890abcdef34"
 # Visibility: "Visible"
 # Calls: []

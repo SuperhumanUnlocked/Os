@@ -91,8 +91,7 @@ class WriteExecutor:
 
         Pipeline:
             P0. resolve target against current_client_root (PathResolver).
-                Resolution failure -> domain (mirrors the retired Hub
-                _verify_target_pre_hash path_invalid -> domain arm).
+                Resolution failure -> domain.
             P1. target pre-hash (if recorded): target absent -> proceed
                 (race window tolerated, recorded behaviour); mismatch ->
                 integrity failure BEFORE any mutation.

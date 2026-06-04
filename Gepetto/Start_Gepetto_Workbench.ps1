@@ -31,10 +31,6 @@
     Version: 2.1.0
     Phase: 2.10b.2 (Bug Fix)
     Author: Claude (Implementation), ChatGPT (Review)
-    Change: 2.1.0: Export GEPETTO_WORKSPACE_ROOT for Access Service.
-            2.0.0: Config Layer integration, ports/hosts from runtime config,
-            ENV exports for Caddy, startup.log with resolved config.
-            Original 1.1.0: Windows Terminal panes with automatic fallback
 #>
 
 param(

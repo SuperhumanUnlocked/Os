@@ -86,12 +86,9 @@ async def lifespan(app: FastAPI):
     # Use raw service_config dict, not the Config object!
     app.state.config = app.state.access_service.service_config
 
-    # BL-070 AP-A: one OperationRouter per adapter process, sharing the
-    # AccessService's file_ops + confirmation_hub (symmetric to the MCP
-    # adapter, BL-058). HTTP lifecycle is static: unlike the MCP adapter,
-    # the HTTP path has no per-request config-freshness check and never
-    # replaces file_ops at runtime (no reload_config trigger on this side),
-    # so the router is built once and never needs rebuilding.
+    # One OperationRouter per adapter process, sharing the AccessService's
+    # file_ops + confirmation_hub. The HTTP lifecycle is static: the router
+    # is built once and never rebuilt (no runtime config reload).
     _svc = app.state.access_service
     app.state.operation_router = OperationRouter(
         access_service=_svc,
