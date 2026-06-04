@@ -13,8 +13,8 @@
 # Status: "Active"
 # Summary: >
 #   Pending-store startup maintenance: stale-approved reconciliation
-#   (Concept TQ-2) and orphan payload sweep (Concept TQ-3). Workspace-
-#   stateless — operates on an injected PendingStore + payload_dir.
+#   and orphan payload sweep. Workspace-stateless — operates on an
+#   injected PendingStore + payload_dir.
 # DocID: "b7c8d9e0f1a2334455667788990aabbc"
 # Visibility: "Visible"
 # Calls:
@@ -25,9 +25,8 @@
 """
 Pending-store startup maintenance.
 
-Extracted from AccessService (BL-060 AP-1). Workspace-stateless: the
-functions take a PendingStore and the payload directory explicitly, so
-they carry no workspace_root and no service state.
+Workspace-stateless: the functions take a PendingStore and the payload
+directory explicitly, so they carry no workspace_root and no service state.
 
 - reconcile_stale_approved: transition records stuck in 'approved'
   beyond the grace window to 'failed'.
@@ -43,28 +42,26 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 
-# Stale-approved reconciliation grace window (Concept §3 TQ-2 v1.5).
+# Stale-approved reconciliation grace window.
 # Records approved within this window are left alone (may be in
 # legitimate execution by another instance). Older records are
 # reconciled to 'failed'.
 _STALE_APPROVED_GRACE_SECONDS = 300
 
-# Orphan payload sweep threshold (Concept §3 TQ-3).
+# Orphan payload sweep threshold.
 # Files younger than this may be in-flight uploads in another
 # process and are not touched.
 _ORPHAN_PAYLOAD_GRACE_SECONDS = 3600
 
-# Sweep safety limits (Concept §3 TQ-3 “Sweep safety”).
+# Sweep safety limits.
 _ORPHAN_SWEEP_BATCH = 500
 _ORPHAN_SWEEP_TIMEOUT_SECONDS = 30
 
 
 def run_pending_store_maintenance(store, payload_dir: Path) -> None:
-    """BL-05X AP-8c entry point for startup maintenance.
-
-    Runs (in order):
-      1. Stale-approved reconciliation (Concept §3 TQ-2)
-      2. Orphan payload sweep (Concept §3 TQ-3)
+    """Startup-maintenance entry point. Runs, in order:
+      1. Stale-approved reconciliation
+      2. Orphan payload sweep
 
     Called from AccessService.__init__ only when
     run_startup_maintenance=True (HTTP-adapter deployment).
@@ -74,7 +71,7 @@ def run_pending_store_maintenance(store, payload_dir: Path) -> None:
 
 
 def reconcile_stale_approved(store, payload_dir: Path) -> None:
-    """Transition stale 'approved' records to 'failed' (Concept §3 TQ-2).
+    """Transition stale 'approved' records to 'failed'.
 
     A record stuck in 'approved' for longer than the grace window
     likely belongs to a previous service instance that crashed mid-
@@ -90,8 +87,8 @@ def reconcile_stale_approved(store, payload_dir: Path) -> None:
     approved_records = store.list_by_status("approved")
     reconciled = 0
     for record in approved_records:
-        # resolved_at carries the approve() timestamp (TQ-2 invariant:
-        # preserved across approved → executed/failed). We compare
+        # resolved_at carries the approve() timestamp (invariant: preserved
+        # across approved → executed/failed). We compare
         # against resolved_at because that is the moment the record
         # became 'approved'; created_at would be wrong.
         if record.resolved_at is None:
@@ -106,9 +103,9 @@ def reconcile_stale_approved(store, payload_dir: Path) -> None:
 
         # Reconcile to 'failed'. mark_failed() handles result_json
         # serialisation (including "failed_at") via the store's
-        # field-truncation pipeline. failure_class="domain" (BL-05Y
-        # AP-4b Revision F): interrupted execution is a domain-level
-        # incomplete-delivery condition, not a data-integrity failure.
+        # field-truncation pipeline. failure_class="domain": interrupted
+        # execution is a domain-level incomplete-delivery condition, not a
+        # data-integrity failure.
         store.mark_failed(
             record.request_id,
             error="execution interrupted by service restart",
@@ -132,7 +129,7 @@ def reconcile_stale_approved(store, payload_dir: Path) -> None:
 
 
 def sweep_orphan_payloads(store, payload_dir: Path) -> None:
-    """Delete orphan payload files (Concept §3 TQ-3).
+    """Delete orphan payload files.
 
     Orphan = payload file in payload_dir without a corresponding
     pending_writes row, AND older than _ORPHAN_PAYLOAD_GRACE_SECONDS.

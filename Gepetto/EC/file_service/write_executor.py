@@ -27,11 +27,10 @@
 """
 Write Executor - Approved Operation Execution
 
-Executes write/append/edit/delete operations after approval. Pipeline
-(BL-060 AP-4b): resolve -> verify target pre-hash -> mutate. The target
-pre-hash check moved here from ConfirmationHub so it sits adjacent to the
-mutation (closing the former Hub-step-4 -> executor TOCTOU window); the
-payload-hash check stays in the Hub (it owns the payload).
+Executes write/append/edit/delete operations after approval. Pipeline:
+resolve -> verify target pre-hash -> mutate. The target pre-hash check lives
+here (adjacent to the mutation) to keep the Hub-step-4 -> executor TOCTOU
+window closed; the payload-hash check stays in the Hub (it owns the payload).
 
 Stateless: the constructor takes only file_ops. The target path is resolved
 via PathResolver against `current_client_root` from the event (the
@@ -53,18 +52,12 @@ class WriteExecutor:
     """
     Executes approved write/append/edit/delete operations.
 
-    Separated from ConfirmationHub for clean architecture. The Hub verifies
-    what it holds (payload integrity); this executor verifies what it touches
-    (target pre-hash) and performs the mutation.
+    Verification split: the Hub verifies what it holds (payload integrity);
+    this executor verifies what it touches (target pre-hash) and mutates.
     """
 
     def __init__(self, file_ops: FileOperations):
-        """
-        Initialize WriteExecutor.
-
-        Args:
-            file_ops: stateless FileOperations instance.
-        """
+        """Stateless: takes only a FileOperations instance."""
         self.file_ops = file_ops
 
     def execute(self, request: Dict) -> Dict:
@@ -99,8 +92,8 @@ class WriteExecutor:
 
         Note:
             Payload-hash verification happens in ConfirmationHub (it owns the
-            payload). System errors from the pre-hash read (OSError/
-            PermissionError) propagate per concept §5.1.
+            payload). System errors from the pre-hash read (OSError /
+            PermissionError) propagate.
         """
         action = request["action"]
         path = request["path"]
@@ -120,7 +113,7 @@ class WriteExecutor:
         #   - no target_pre_hash      -> skip
         #   - target absent at exec   -> proceed (race window tolerated)
         #   - mismatch                -> integrity failure, no mutation
-        # OSError/PermissionError on the hash read propagate (per §5.1).
+        # OSError/PermissionError on the hash read propagate.
         target_pre_hash = request.get("target_pre_hash")
         if target_pre_hash:
             abs_target = resolved.absolute
@@ -162,7 +155,7 @@ class WriteExecutor:
                     "bytes_deleted": result["bytes_deleted"],
                 }
 
-            # WRITE/APPEND/EDIT: require payload file (R4 defensive assertion).
+            # WRITE/APPEND/EDIT: require a payload file (defensive guard).
             if request.get("payload_file") is None:
                 return {
                     "status": "error",
@@ -179,10 +172,9 @@ class WriteExecutor:
             elif action == "append":
                 self.file_ops.append_file(resolved, content)
             elif action == "edit":
-                # Hub stores edit payloads with the materialized
-                # content_after (BL-058 AP-3.3). Apply as a write of the
-                # final content; semantically an edit, mechanically an
-                # overwrite with the post-edit text.
+                # Hub stores edit payloads as the materialized content_after,
+                # so apply as a write of the final content: semantically an
+                # edit, mechanically an overwrite with the post-edit text.
                 self.file_ops.write_file(resolved, content)
             else:
                 return {
