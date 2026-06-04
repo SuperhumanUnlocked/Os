@@ -26,30 +26,12 @@
 #   - "pip:fastmcp@2.14.0"
 # ---
 
-"""
-MCP Adapter for Access Service
+"""MCP server adapter for external LLM clients (Claude/ChatGPT Desktop).
 
-Provides MCP server for external LLM clients (Claude Desktop, ChatGPT Desktop).
-
-Read Tools:
-- access_list: List directory contents
-- access_read_preview: Read first N lines
-- access_read_tail: Read last N lines
-- access_read_range: Read line range
-- access_read_multi: Read first N lines of multiple files
-- access_search_content: Grep-like content search
-- access_tree: Recursive directory tree
-
-Write Tools:
-- access_write: Overwrite file (requires confirmation)
-- access_append: Append to file (requires confirmation)
-- access_edit: Search-and-replace edits (requires confirmation)
-- access_delete: Delete file (requires confirmation)
-
-Security:
-- Session-based read approval for external clients
-- Path validation (CRITICAL!)
-- Output limits (max_lines, max_bytes)
+Read tools (list, read, preview, tail, range, multi, search, tree) and
+write tools (write, append, edit, delete — all require confirmation).
+External-client reads are session-gated; path validation and output
+limits (max_lines / max_bytes) apply throughout.
 """
 
 import sys
@@ -88,11 +70,10 @@ from Gepetto.M2.flow.operation_router import (
 )
 
 
-# Per-action MCP tool annotations (BL-070 AP-C). The 8 read tools share
-# one read-only instance; writes differ only in destructiveHint (append
-# is non-destructive). access_poll is not a file action and keeps its
-# inline annotation. edit_dry_run is the dry_run flag on access_edit,
-# not a tool -> registry-only, no entry here.
+# Per-action MCP tool annotations. The 8 read tools share one read-only
+# instance; writes differ only in destructiveHint (append is
+# non-destructive). access_poll keeps its inline annotation. edit_dry_run
+# is the dry_run flag on access_edit, not a tool -> no entry here.
 _READ_ONLY_ANNOTATION = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 _MCP_ANNOTATIONS: dict[str, ToolAnnotations] = {
     "read": _READ_ONLY_ANNOTATION,
@@ -123,22 +104,16 @@ _MCP_ANNOTATIONS: dict[str, ToolAnnotations] = {
 
 
 class MCPAdapter:
-    """
-    MCP Adapter for Access Service
+    """MCP adapter — coordinates FastMCP with the Access Service / OperationRouter."""
     
-    Coordinates between FastMCP and Access Service components.
-    """
-    
-    # BL-058 AP-6.1 — Fast-Path polling configuration.
-    # The adapter holds a short server-side fast-path on top of the
-    # consumer-poll model: if approval lands within FAST_PATH_MAX_SECONDS
-    # the response is the transparent terminal (success / denied / error);
-    # otherwise the adapter returns a structured Pending response with
-    # `meta.poll_tool = "access_poll"` and the consumer takes over polling.
-    #
-    # Read=3s / Write=5s retry_after hints reflect the typical operator
-    # latency: read-session approvals are binary clicks; write approvals
-    # often require content review.
+    # Fast-path polling configuration. The adapter holds a short
+    # server-side fast-path on top of the consumer-poll model: if approval
+    # lands within FAST_PATH_MAX_SECONDS the response is the transparent
+    # terminal (success / denied / error); otherwise it returns a
+    # structured Pending response (meta.poll_tool = "access_poll") and the
+    # consumer takes over polling. Read=3s / Write=5s retry_after hints
+    # reflect operator latency: read approvals are binary clicks, write
+    # approvals often need content review.
     FAST_PATH_MAX_SECONDS = 5
     FAST_PATH_POLL_INTERVAL = 1
     RETRY_AFTER_READ_SECONDS = 3
@@ -149,15 +124,10 @@ class MCPAdapter:
         client_id: str,
         mk_db_path: Optional[Path] = None,
     ):
-        """
-        Initialize MCP Adapter.
-        
-        Args:
-            client_id:  Client identifier from ACCESS_CLIENT_ID env var
-            mk_db_path: Optional path to MK/governance.db. If None, the
-                        AccessService resolves to the repo-relative
-                        default. Tests pass an ephemeral governance.db
-                        built by ``make_test_governance_db``.
+        """Initialize the adapter for client_id (from ACCESS_CLIENT_ID).
+
+        mk_db_path: if None, AccessService resolves the repo-relative
+        default; tests pass an ephemeral governance.db (make_test_governance_db).
         """
         self.client_id = client_id
         
@@ -180,10 +150,9 @@ class MCPAdapter:
         self.file_ops = self.access_service.file_ops
         self.confirmation_hub = self.access_service.confirmation_hub
 
-        # Operation router (BL-058 AP-4.2): one router per adapter
-        # process, sharing the three dependencies above. Built once at
-        # adapter init — the router is static (symmetric to the HTTP
-        # adapter); changing operations/handlers requires a restart.
+        # One OperationRouter per adapter process, sharing the three
+        # dependencies above. Built once at init — static (symmetric to
+        # the HTTP adapter); changing operations/handlers needs a restart.
         self.router = OperationRouter(
             access_service=self.access_service,
             file_ops=self.file_ops,
@@ -191,39 +160,29 @@ class MCPAdapter:
         )
     
     # ========================================================================
-    # All governance now handled by OperationRouter.route_read / route_write
-    # (BL-058). Adapter holds AccessService only for bootstrap.
+    # All governance handled by OperationRouter.route_read / route_write.
+    # Adapter holds AccessService only for bootstrap.
     # ========================================================================
 
     # ============================================================================
-    # Approval Polling — read-only observation of pending_confirmation
-    # states; never creates or modifies approvals. Session-required polling
-    # now lives in _handle_session_required (read path goes through router).
-    # ============================================================================
-
-    # ============================================================================
-    # BL-058 AP-6.1 — Fast-Path Polling + Consumer-Poll
+    # Fast-Path Polling + Consumer-Poll
     # ============================================================================
     #
-    # Polling lives in two places now:
+    # Polling lives in two places:
     #
     #   1. Server-side fast-path (this section) — a short, in-call loop
     #      bounded by FAST_PATH_MAX_SECONDS. Resolves transparently into
-    #      success / denied / error for the typical "operator clicks
-    #      within seconds" case. On timeout, the adapter returns a
-    #      structured Pending response and hands control back to the
-    #      consumer.
+    #      success / denied / error for the typical "operator clicks within
+    #      seconds" case. On timeout, returns a structured Pending response
+    #      and hands control back to the consumer.
     #
-    #   2. Consumer-side poll (via access_poll tool) — the LLM consumer
-    #      polls explicitly using the request_id returned in the Pending
-    #      response. Each poll is a single zero-state call into
-    #      OperationRouter.route_poll; the router consults the existing
-    #      backing stores and reports current state.
+    #   2. Consumer-side poll (via access_poll) — the LLM consumer polls
+    #      explicitly with the request_id from the Pending response. Each
+    #      poll is a single zero-state call into OperationRouter.route_poll.
     #
-    # The fast-path is a transparency-and-token-efficiency UX choice for
-    # the MCP transport: small LLMs benefit from skipping a round-trip
-    # when approval is fast. HTTP-Adapter (BL-070) makes its own UX
-    # decision (likely no fast-path).
+    # The fast-path is a transparency/token-efficiency UX choice for the MCP
+    # transport: small LLMs benefit from skipping a round-trip when approval
+    # is fast. The HTTP adapter makes its own UX decision.
 
     def _fast_path_poll(
         self,
@@ -291,9 +250,9 @@ class MCPAdapter:
         polling via _handle_session_required, which itself terminates by
         building a final response — no recursion into this mapper.
 
-        BL-058 AP-4.4. The action + params arguments enable transparent
+        The action + params arguments enable transparent
         re-routing from the fast-path helper on approved session without
-        param reconstruction (OQ-A) and let _build_success_response
+        param reconstruction and let _build_success_response
         inject params.path when the underlying file_ops method does not
         include it in its data (FileOpResult-based reads: read_preview /
         read_tail / read_range).
@@ -310,12 +269,9 @@ class MCPAdapter:
     def _build_denied_response(self, routed) -> dict:
         """Compose a denied response shared by read + write paths.
 
-        BL-058 AP-5.2. The denied wire shape is identical across read,
-        write, and the session-poll terminal-denied branch: status,
-        optional reason, then diagnostics flattened on top. Extracted
-        from the read-inline form to remove the duplicate occurrence in
-        _handle_session_required and to let write handlers share the
-        same compose path.
+        The denied wire shape is identical across read, write, and the
+        session-poll terminal-denied branch: status, optional reason, then
+        diagnostics flattened on top.
         """
         response: dict = {"status": "denied"}
         if routed.reason is not None:
@@ -330,7 +286,7 @@ class MCPAdapter:
     ) -> dict:
         """Compose a success response with explicit merge order.
 
-        Shared by read + write paths (BL-058 AP-5.2). Order: status →
+        Shared by read + write paths. Order: status →
         data → path-from-params (if missing) → diagnostics. On
         collisions, diagnostics keys win. Known collision set today:
         empty (data and diagnostics carry disjoint keys).
@@ -355,11 +311,8 @@ class MCPAdapter:
     def _build_error_response(self, routed) -> dict:
         """Compose an error response with failure_class surfaced.
 
-        Shared by read + write paths. BL-058 AP-4.4 / OQ-B: failure_class
-        must be visible on the wire so the F3 smoke can assert
-        s1_unavailable end-to-end. The wider response-vocabulary
-        consolidation is BL-05Z work; this is debug-surfacing, not
-        vocabulary design.
+        Shared by read + write paths. failure_class is surfaced on the wire
+        for debugging (e.g. s1_unavailable end-to-end).
         """
         response: dict = {
             "status": "error",
@@ -372,7 +325,7 @@ class MCPAdapter:
     def _routed_write_to_mcp_response(self, routed) -> dict:
         """Central mapper from RoutedWriteResult to MCP-tool-response shape.
 
-        BL-058 AP-5.2. Symmetric to _routed_read_to_mcp_response but
+        Symmetric to _routed_read_to_mcp_response but
         without action/params: the write-side fast-path polls the Hub
         by request_id and returns terminal results to the caller
         directly — no re-routing context needed. The three-field
@@ -391,7 +344,7 @@ class MCPAdapter:
     def _handle_pending_confirmation(self, routed) -> dict:
         """Drive the write-side fast-path polling for pending_confirmation.
 
-        BL-058 AP-6.1. Runs the server-side fast-path via _fast_path_poll
+        Runs the server-side fast-path via _fast_path_poll
         and dispatches on the terminal outcome:
 
           - success / rejected / expired / error: build the terminal
@@ -445,7 +398,7 @@ class MCPAdapter:
     def _build_pending_response(self, routed) -> dict:
         """Compose a write-side pending_confirmation response for consumer-poll.
 
-        BL-058 AP-6.1. The wire payload now carries the consumer-poll
+        The wire payload now carries the consumer-poll
         contract in meta:
           - request_id          : Hub-issued UUID, the polling anchor
           - request_kind        : 'write_operation' (explicit
@@ -480,7 +433,7 @@ class MCPAdapter:
     ) -> dict:
         """Drive the read-side fast-path polling for session_required.
 
-        BL-058 AP-6.1. Runs the server-side fast-path via _fast_path_poll
+        Runs the server-side fast-path via _fast_path_poll
         on the synthetic session anchor and dispatches on the terminal
         outcome:
 
@@ -536,7 +489,7 @@ class MCPAdapter:
     ) -> dict:
         """Compose a read-side session_required response for consumer-poll.
 
-        BL-058 AP-6.1. The wire payload carries the consumer-poll
+        The wire payload carries the consumer-poll
         contract in meta:
           - request_id          : synthetic 'session:<client_id>' anchor
           - request_kind        : 'read_session' (explicit discriminator)
@@ -565,9 +518,9 @@ class MCPAdapter:
     def handle_poll(self, request_id: str) -> dict:
         """Handle access_poll tool call.
 
-        BL-058 AP-6.1. Thin wrapper over router.route_poll. The router
+        Thin wrapper over router.route_poll. The router
         is the single source of truth for poll status across both MCP
-        and HTTP transports (BL-070); the adapter only translates the
+        and HTTP transports; the adapter only translates the
         RoutedPollResult to the MCP wire shape.
 
         Wire mapping:
@@ -698,7 +651,7 @@ class MCPAdapter:
         per-path governance check, dispatch, exception mapping, and
         wire-encoding all live in the router + wire mapper; this method
         only owns multi-path aggregation semantics (partial-failure,
-        total counts). See BL-058 v2.0 §4.9.
+        total counts).
         """
         results = []
         for p in paths:
@@ -741,23 +694,13 @@ class MCPAdapter:
     # ============================================================================
     
     def handle_write(self, path: str, content: str) -> dict:
-        """
-        Handle access_write tool call.
-        
-        Thin adapter: delegates all governance, file ops, and pending-
-        confirmation orchestration to the OperationRouter. Wire shaping
-        and pending-confirmation polling live in the wire-mapper helpers.
-        """
+        """Handle access_write: delegate to OperationRouter.route_write (wire shaping in helpers)."""
         params = WriteContentParams(path=path, content=content)
         routed = self.router.route_write(self.client_id, "write", params)
         return self._routed_write_to_mcp_response(routed)
     
     def handle_append(self, path: str, content: str) -> dict:
-        """
-        Handle access_append tool call.
-        
-        Thin adapter: delegates to OperationRouter.route_write.
-        """
+        """Handle access_append: delegate to OperationRouter.route_write."""
         params = WriteContentParams(path=path, content=content)
         routed = self.router.route_write(self.client_id, "append", params)
         return self._routed_write_to_mcp_response(routed)
@@ -767,14 +710,9 @@ class MCPAdapter:
     # ============================================================================
     
     def handle_edit(self, path: str, edits: list[dict], dry_run: bool = False) -> dict:
-        """
-        Handle access_edit tool call.
-        
-        Two flows:
-          dry_run=True  → read_preview governance, returns preview + diff
-          dry_run=False → edit governance (write policy), pending_confirmation
-        
-        Validation errors are returned BEFORE creating any pending request.
+        """Handle access_edit. dry_run=True routes via read_preview (preview+diff);
+        dry_run=False uses write policy (pending_confirmation). Input validation
+        runs before any pending request is created.
         """
         # --- Input validation (adapter boundary) ---
         if not isinstance(edits, list) or len(edits) == 0:
@@ -792,8 +730,8 @@ class MCPAdapter:
         
         # --- Governance ---
         if dry_run:
-            # Dry-run is a state-less read action (BL-058 AP-3.3:
-            # edit_dry_run is routed via route_read). The router handles
+            # Dry-run is a state-less read action (edit_dry_run is routed
+            # via route_read). The router handles
             # session_gate, in-memory diff materialization, and exception
             # mapping; the adapter only translates wire shape.
             params = EditDryRunParams(path=path, edits=tuple(operations))
@@ -821,22 +759,14 @@ class MCPAdapter:
             return self._routed_write_to_mcp_response(routed)
     
     def handle_delete(self, path: str) -> dict:
-        """
-        Handle access_delete tool call.
-        
-        Thin adapter: delegates to OperationRouter.route_write.
-        """
+        """Handle access_delete: delegate to OperationRouter.route_write."""
         params = DeleteParams(path=path)
         routed = self.router.route_write(self.client_id, "delete", params)
         return self._routed_write_to_mcp_response(routed)
 
 
 def main():
-    """
-    Main entry point for MCP server.
-    
-    Requires ACCESS_CLIENT_ID environment variable.
-    """
+    """MCP server entry point. Requires ACCESS_CLIENT_ID env var."""
     # Check for client ID
     client_id = os.getenv("ACCESS_CLIENT_ID")
     
@@ -949,7 +879,7 @@ def main():
         return adapter.handle_delete(path)
     
     # ============================================================================
-    # Poll Tool (BL-058 AP-6.1)
+    # Poll Tool
     # ============================================================================
     
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
