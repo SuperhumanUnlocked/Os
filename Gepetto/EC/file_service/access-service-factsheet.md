@@ -134,8 +134,6 @@ Flags are mutated through `GovernanceTooling` (the sole writer for governance.db
 | `http.port` | HTTP API port (default: 8100) |
 | `http.allowed_ips` | IP whitelist for HTTP access |
 | `http.ip_client_binding` | IP→Client-ID mapping |
-| `http.ops.visible_client_ids` | Who can see pending requests |
-| `http.ops.approve_client_ids` | Who can approve/reject |
 
 ---
 

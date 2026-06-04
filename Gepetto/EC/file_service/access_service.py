@@ -628,11 +628,9 @@ class AccessService:
     # ========================================================================
     # Client Settings
     # ========================================================================
-    # Legacy in-memory client_settings was retired. Client state (identity,
-    # authz, approvals, limits) lives in MK/governance.db and is read via
-    # self.mk_store. YAML-mirror authz (approve_client_ids /
-    # visible_client_ids) is retired; governance_authorized is the single
-    # source of truth for /ops/* authorization.
+    # Client state (identity, authz, approvals, limits) lives in
+    # MK/governance.db, read via self.mk_store. /ops/* authorization is
+    # gated by governance_authorized.
     
     # ========================================================================
     # Core Gatekeeper (Step 0 - Central Access Control)

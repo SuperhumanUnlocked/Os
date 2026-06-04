@@ -44,7 +44,7 @@ class AccessClient extends GepettoApiClient {
   }
 
   /**
-   * List pending write requests (server-side filtered by visible_client_ids)
+   * List pending write requests.
    * @param {number} limit - Max number of results (default 50, max 100)
    * @returns {Promise<object>} { status: "success", count: N, pending_requests: [...] }
    */

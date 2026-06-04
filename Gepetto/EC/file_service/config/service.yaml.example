@@ -1,95 +1,57 @@
-# Gepetto Access Service Configuration - EXAMPLE
-# Version: 1.0.0 (ACCESS-4)
+# Gepetto Access Service Configuration — EXAMPLE
 #
-# SETUP INSTRUCTIONS:
-# 1. Copy this file to service.yaml:
-#    cp service.yaml.example service.yaml
-# 2. Edit service.yaml for your deployment environment
-# 3. NEVER commit service.yaml (it's in .gitignore)
+# SETUP:
+#   1. Copy this file to service.yaml in the same directory:
+#        cp service.yaml.example service.yaml
+#   2. Adjust allowed_ips / ip_client_binding for your environment.
+#   3. service.yaml is gitignored (machine-specific); never commit it.
 #
-# This example contains SAFE DEFAULTS for development.
-# Production deployments require environment-specific configuration.
+# Per-client workspace roots and /ops/* authorization live in
+# MK/governance.db, not in this file.
 
 service:
-  name: "Gepetto Access Service"
-  version: "1.0.0"
-  description: "Central filesystem governance layer for Gepetto OS"
-
-workspace:
-  # Bootstrap-Anker für I/O-Komponenten (FileOperations, WriteExecutor,
-  # ConfirmationHub) beim Service-Start. Operative Workspace-Boundary ist
-  # per-Client (governance.db.clients.workspace_root) — dieser Wert ist
-  # nicht mehr per UI änderbar (Endpoint /ops/workspace/set retired in
-  # BL-051 AP-11d). BL-060 löst den Bootstrap-Anker via PathResolver ab.
-  # IMPORTANT: Change this to your actual workspace path
-  root: "D:\\Lab"  # ← Change to your workspace path
+  name: Gepetto Access Service
+  version: 1.0.0
+  description: Central filesystem governance layer for Gepetto OS
 
 http:
-  # HTTP interface for Spark LLMs (Phase 2.4 - ACCESS-4)
-  # Phase 2.9: Enabled for UI integration via Caddy reverse proxy
-  enabled: true  # Required for Caddy integration
-  
-  # SECURITY: Use 127.0.0.1 for localhost-only, 0.0.0.0 for network access
-  # Phase 2.9: Bind to 0.0.0.0 to accept Caddy proxy connections
-  host: "0.0.0.0"  # Accept connections via Caddy proxy
-  
+  enabled: true
+  host: 0.0.0.0
   port: 8100
-  
-  # IP whitelist for network access (Layer 1 Security)
-  # IMPORTANT: Exact string match only, no CIDR in v1
-  # PRODUCTION: Add your Spark/UI host IPs here
   allowed_ips:
-    - "127.0.0.1"        # Localhost IPv4 (always safe)
-    - "::1"              # Localhost IPv6 (required for Caddy proxy)
-    # - "192.168.x.x"    # ← Add your network IPs here
-  
-  # IP → Client-ID Binding (Layer 2 Security)
-  # Maps IP addresses to allowed client_ids (BL-046 Slice 1: slot IDs)
-  # Request with client_id not in this mapping → denied
-  # CRITICAL: access_admin client has been removed — admin ops only via UI
-  # Slot mapping (BL-046):
-  #   internal_0 = Gepetto_UI (admin)
-  #   internal_2 = Spark (local_remote)
-  #   external_1 = Claude (external)
-  #   external_2 = ChatGPT (external)
+    - 127.0.0.1
+    - "::1"
+    # Add Spark IP here if needed, e.g.:
+    # - 192.168.x.x
   ip_client_binding:
+    # Slot IDs: internal_0 = Gepetto_UI/admin, internal_2 = Spark,
+    # external_1 = Claude, external_2 = ChatGPT.
     "127.0.0.1":
-      - "internal_2"       # Spark — local testing
-      - "internal_0"       # Gepetto_UI — UI approvals
+      - internal_2
+      - internal_0
     "::1":
-      - "internal_0"       # Gepetto_UI via Caddy proxy
-      - "external_1"       # Claude via Caddy (if MCP enabled)
-      - "external_2"       # ChatGPT via Caddy (if MCP enabled)
-    # "192.168.x.x":       # ← Add your Spark IP binding here
-    #   - "internal_2"
-  
-  # Operations Endpoints (Phase 2.6 - WP-C1)
-  # Management API for pending requests and audit logs
-  # Phase 2.9: Enabled for UI integration via Caddy
+      - internal_0
+      - external_1
+      - external_2
+    # Add Spark IP binding here if needed, e.g.:
+    # "192.168.x.x":
+    #   - internal_2
+
   ops:
-    enabled: true  # Enabled for UI Ops panel
+    enabled: true
 
 mcp:
-  # MCP interface for Claude/ChatGPT (Phase 2.4 - ACCESS-2)
-  enabled: false  # Enable when using Claude Desktop MCP
-  # MCP runs on localhost via stdio, no additional config needed
+  enabled: false
 
 sessions:
-  # Session timeout for external clients (in minutes)
-  timeout_minutes: 240  # 4 hours
-  
-  # Cleanup interval for expired sessions (in minutes)
+  timeout_minutes: 240
   cleanup_interval_minutes: 60
 
 confirmations:
-  # Default timeout for pending write requests (in minutes)
   default_timeout_minutes: 60
 
 logging:
-  # Log level (DEBUG, INFO, WARNING, ERROR)
-  level: "INFO"
-  
-  # Log rotation (future improvement)
+  level: INFO
   rotation:
     enabled: false
     max_size_mb: 100

@@ -20,7 +20,7 @@
 #
 # SECURITY NOTE:
 #   Default allowed_ips = localhost only. This is intentional.
-#   Add remote IPs (e.g. 192.168.50.197 for Spark) only if needed.
+#   Add remote IPs (e.g. 192.168.x.x for Spark) only if needed.
 
 service:
   name: Gepetto Access Service
@@ -35,10 +35,10 @@ http:
     - 127.0.0.1
     - "::1"
     # Add Spark IP here if needed, e.g.:
-    # - 192.168.50.197
+    # - 192.168.x.x
   ip_client_binding:
-    # BL-046 Slice 1: slot IDs (internal_0 = Gepetto_UI/admin,
-    # internal_2 = Spark, external_1 = Claude, external_2 = ChatGPT)
+    # Slot IDs: internal_0 = Gepetto_UI/admin, internal_2 = Spark,
+    # external_1 = Claude, external_2 = ChatGPT.
     "127.0.0.1":
       - internal_2
       - internal_0
@@ -47,7 +47,7 @@ http:
       - external_1
       - external_2
     # Add Spark IP binding here if needed, e.g.:
-    # "192.168.50.197":
+    # "192.168.x.x":
     #   - internal_2
 
   ops:
