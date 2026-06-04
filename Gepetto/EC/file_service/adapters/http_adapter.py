@@ -26,24 +26,14 @@
 # ---
 
 """
-HTTP Adapter for Access Service
+HTTP adapter for Spark-based LLM filesystem access. Separate process,
+shared config, own AccessService instance.
 
-Provides HTTP API for Spark-based LLM access to the filesystem.
-Runs as separate process with shared config and separate service instance.
-
-Security Layers:
-1. IP Allowlist (exact match)
-2. IP→Client-ID Binding
-3. Per-client governance via MKStore (workspace_root + auto-approve flags)
-4. Write Confirmation (pending unless write_auto_approve is true)
-
-Key Design Decisions:
-- Config via app.state + startup event (not global)
-- IP allowlist: exact match only (no CIDR in v1)
-- IP→client_id binding enforced
-- Adapter logic inline (like MCP), no imaginary handlers
-- request_id + client_ip in all audit entries
-- Header-first identity (X-Access-Client-Id primary, body fallback)
+Security layers:
+1. IP allowlist (exact match, no CIDR)
+2. IP→client-id binding
+3. Per-client governance via MKStore (workspace_root + auto-approve)
+4. Write confirmation (pending unless write_auto_approve)
 """
 
 from fastapi import FastAPI, Request, Depends
@@ -56,14 +46,13 @@ from pathlib import Path
 # Same-domain imports: EC/file_service
 from ..access_service import AccessService
 
-# Cross-domain import: M2 routing node (BL-070 AP-A)
+# Cross-domain import: M2 routing node
 from Gepetto.M2.flow.operation_router import OperationRouter
 
 # Local adapter imports
 from .http_deps import get_config
-# Note: check_actor_non_identity (formerly check_ops_authorization) is
-# imported directly by the M2/flow router that needs it. http_adapter does
-# not call it.
+# Note: check_actor_non_identity is imported directly by the M2/flow
+# router that needs it; http_adapter does not call it.
 from .http_endpoints_fileops import router as fileops_router
 from .http_endpoints_ops_clients import router as ops_clients_router
 from .http_endpoints_ops_pending import router as ops_pending_router
@@ -104,7 +93,6 @@ async def lifespan(app: FastAPI):
     print(f"  Listening: {host}:{port}")
     print(f"  Allowed IPs: {allowed_ips}")
     
-    # Register Ops routes conditionally
     _register_ops_routes(app)
     
     yield
@@ -141,12 +129,10 @@ app.include_router(ops_clients_router)
 
 @app.middleware("http")
 async def ip_allowlist_middleware(request: Request, call_next):
-    """
-    Layer 1: Block requests from non-whitelisted IPs.
-    Uses exact string matching (no CIDR in v1).
-    
-    NOTE: IP allowlist uses request.client.host (direct LAN, no proxy).
-    If proxy/forwarding needed later: implement X-Forwarded-For logic.
+    """Layer 1: block non-allowlisted IPs (exact match, no CIDR).
+
+    Uses request.client.host (direct LAN, no proxy); add X-Forwarded-For
+    handling if a proxy is introduced.
     """
     # Health endpoint always allowed (for monitoring)
     if request.url.path == "/health":
@@ -188,7 +174,7 @@ async def health(
     request: Request,
     config: dict = Depends(get_config)
 ):
-    """Health check with config sanity info (using Depends)."""
+    """Health check with config sanity info."""
     return {
         "status": "healthy",
         "service": "Gepetto Access Service",
@@ -204,12 +190,7 @@ async def health(
 # ============================================
 
 def _register_ops_routes(app_instance: FastAPI):
-    """
-    Register Ops routes conditionally (only if enabled).
-    
-    If ops.enabled is false, routes are NOT mounted (clean 404).
-    Note: /ops/pending/* is now handled by ops_pending_router (included above).
-    """
+    """Emit the startup ENABLED/DISABLED log line for Ops endpoints."""
     config = app_instance.state.config
     ops_enabled = config.get('http', {}).get('ops', {}).get('enabled', False)
     
@@ -228,31 +209,15 @@ def create_app(
     config_dir: Path = None,
     mk_db_path: Path = None,
 ) -> FastAPI:
-    """
-    Factory for creating testable app instances.
-    
-    Use this in tests to inject a custom config directory.
-    Production uses the global `app` instance with default config.
-    
-    Args:
-        config_dir:   Optional config directory path. If None, uses default.
-        mk_db_path:   Optional MK/governance.db path. If None, AccessService
-                      resolves to the repo-relative default. Tests pass an
-                      ephemeral governance.db produced by
-                      ``Gepetto.MK.governance.testing.make_test_governance_db``.
-    
-    Returns:
-        FastAPI app instance ready for TestClient
-    
-    Example:
-        from adapters.http_adapter import create_app
-        app = create_app(test_config_dir, mk_db_path=test_governance_db)
-        client = TestClient(app)
-    
-    Note:
-        State is set SYNCHRONOUSLY (not in lifespan) to ensure
-        middleware can access app.state immediately. This is the
-        recommended pattern for testable FastAPI apps.
+    """Factory for testable app instances — injects a custom config dir.
+
+    Production uses the global ``app``; tests use this. ``mk_db_path``: if
+    None, AccessService resolves the repo-relative default; tests pass an
+    ephemeral governance.db from
+    ``Gepetto.MK.governance.testing.make_test_governance_db``.
+
+    State is set synchronously (not in lifespan) so middleware can access
+    app.state immediately.
     """
     # Determine config path
     if config_dir:
@@ -274,7 +239,7 @@ def create_app(
     )
     new_app.state.config = new_app.state.access_service.service_config
 
-    # BL-070 AP-A: OperationRouter built synchronously alongside the
+    # OperationRouter built synchronously alongside the
     # service (same static-lifecycle rationale as the lifespan path).
     _svc = new_app.state.access_service
     new_app.state.operation_router = OperationRouter(

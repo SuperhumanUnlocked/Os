@@ -21,15 +21,8 @@
 #   - "pip:fastapi@0.104.1"
 # ---
 
-"""
-FileOps HTTP Endpoints Router
-
-Handles all /access_* endpoints:
-- Read operations: access_list, access_read_preview, access_read_tail, access_read_range
-- Write operations: access_write, access_append (ALWAYS pending confirmation)
-
-Extracted from http_adapter.py as part of modularization effort.
-All endpoints use Depends for dependency injection.
+"""HTTP router for the /access_* FileOps endpoints — reads plus writes.
+Writes route through the confirmation path (auto-approve or pending).
 """
 
 from fastapi import APIRouter, Request, Depends
@@ -284,7 +277,7 @@ async def fs_read(
     request: Request,
     router = Depends(get_operation_router)
 ):
-    """Read entire file (all lines, byte-capped). BL-070 AP-C0/AP-A."""
+    """Read entire file (all lines, byte-capped)."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
@@ -365,13 +358,12 @@ async def access_read_multi(
     request: Request,
     router = Depends(get_operation_router)
 ):
-    """Read first N lines of multiple files. Per-file routing via route_read.
+    """Read first N lines of multiple files — per-file routing via route_read.
 
-    read_multi is deferred in the router (no batch route), so the adapter
-    aggregates: one route_read("read_preview", ...) per path, mapped into
-    the per-file result shape. The router's per-call client-limits lookup
-    is the documented BL-070 cost (vs the old single hoisted fetch);
-    negligible for the capped paths list — batch-read is BL-071.
+    The router has no batch route, so the adapter aggregates one
+    route_read("read_preview") per path into the per-file result shape.
+    Cost: a per-call client-limits lookup, negligible for the capped paths
+    list; a batch route is deferred.
     """
     client_id, error = extract_client_id(request, req.client_id)
     if error:
@@ -420,7 +412,7 @@ async def access_read_multi(
 
 
 # ============================================
-# Write Endpoints (ALWAYS PENDING)
+# Write Endpoints
 # ============================================
 
 @router.post("/access_write")

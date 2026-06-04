@@ -24,19 +24,13 @@
 #   - "pip:pydantic@2.5.3"
 # ---
 
-"""
-Ops Client Settings HTTP Endpoints Router
+"""HTTP router for /ops/clients/* — list governance slots and update
+per-slot auto-approve flags + workspace_root.
 
-Handles /ops/clients/* endpoints:
-- GET  /ops/clients           → list all 7 governance slots
-- PUT  /ops/clients/{slot_id} → update read/write auto-approve flags
-
-Security: Authorization runs via extract_and_validate_ops_client (Layer 1
-header + Layer 2 IP binding + Layer 3 MKStore.governance_authorized).
-
-Data source: MK/governance.db via AccessService.mk_store (read) and
-GovernanceTooling(AccessService.mk_db_path) (write). The legacy
-clients.yaml + access.db.client_settings are not consulted.
+Authorization via extract_and_validate_ops_client (header + IP binding +
+MKStore.governance_authorized). Data source: MK/governance.db —
+mk_store (read), GovernanceTooling (write); legacy clients.yaml +
+access.db.client_settings are not consulted.
 """
 
 from typing import List, Optional
@@ -82,9 +76,8 @@ class UpdateClientSettingsRequest(BaseModel):
 class UpdateWorkspaceRootRequest(BaseModel):
     """Request body for PUT /ops/clients/{slot_id}/workspace_root.
 
-    The single mandatory field carries the new per-client filesystem
-    root. Empty / whitespace-only values are rejected at the endpoint
-    layer (400) before reaching ``GovernanceTooling.set_workspace_root``.
+    Empty / whitespace-only workspace_root is rejected at the endpoint
+    (400) before reaching GovernanceTooling.set_workspace_root.
     """
     workspace_root: str
 
@@ -119,18 +112,9 @@ def _client_to_dto(client) -> GovernanceClientDTO:
 
 @router.get("", response_model=GovernanceClientListResponse)
 async def get_client_settings(request: Request):
-    """
-    List all 7 governance slots.
-
-    No filter — the caller is already governance-authorized (Layer 3
-    in extract_and_validate_ops_client). Empty/reserved slots are
-    included so the UI can show them as adoptable placeholders.
-
-    Returns:
-        200: GovernanceClientListResponse
-        400: Missing client_id header
-        403: IP binding fails OR caller is unknown / unoccupied /
-             not governance_authorized
+    """List all 7 governance slots — no filter (the caller is already
+    governance-authorized). Empty/reserved slots are included so the UI
+    can show them as adoptable placeholders.
     """
     # Extract & validate caller (Layer 1+2+3)
     client_id, error_resp = extract_and_validate_ops_client(request)
@@ -152,20 +136,12 @@ async def update_client_settings(
     req: UpdateClientSettingsRequest,
     request: Request
 ):
-    """
-    Update read/write auto-approve flags for a specific governance slot.
+    """Update read/write auto-approve flags for a governance slot.
 
-    Changes apply to new operations only (INV-4). The actor recorded in
-    the audit trail is the caller (X-Access-Client-Id), not the slot
-    being modified.
-
-    Returns:
-        200: {"status": "success", "slot_id": ..., "updated": {...}}
-        400: Missing client_id header OR all-None payload
-        403: IP binding fails OR caller is unknown / unoccupied /
-             not governance_authorized
-        404: slot_id is not a valid governance slot
-        409: slot_id is a valid slot but is unoccupied (display_name IS NULL)
+    Applies to new operations only. The audited actor is the caller
+    (X-Access-Client-Id), not the modified slot. Endpoint-specific codes:
+    404 unknown slot, 409 unoccupied slot (display_name NULL), 400 all-None
+    payload. Shared auth codes via extract_and_validate_ops_client.
     """
     # Extract & validate caller (Layer 1+2+3)
     client_id, error_resp = extract_and_validate_ops_client(request)
@@ -232,31 +208,14 @@ async def update_workspace_root(
 ):
     """Update per-client workspace_root.
 
-    Idempotent: when the proposed value already matches
-    ``client.workspace_root``, no sessions or pending requests are
-    invalidated (no-side-effect rule).
+    Idempotent: if the proposed value matches client.workspace_root,
+    nothing is invalidated. On a real change, side-effects are scoped to
+    slot_id only (other clients untouched). Optional X-Correlation-Id is
+    propagated to the audit event.
 
-    Side-effects on a real change are scoped to ``slot_id`` only —
-    other clients' sessions and pending requests are untouched.
-
-    The optional ``X-Correlation-Id`` header is propagated to the audit
-    event for cross-system traceability.
-
-    Returns:
-        200: {"status": "success", "slot_id": ..., "result": {...}}
-        400: Missing/empty workspace_root OR caller header missing OR
-             new_root is structurally invalid.
-             Body for invalid-root cases:
-             {"error": <reason>, "message": <human readable>}
-             Reasons:
-               - workspace_root_not_found
-               - workspace_root_not_directory
-               - workspace_root_invalid
-        403: IP binding fails OR caller is unknown / unoccupied /
-             not governance_authorized
-        404: slot_id is not a valid governance slot
-        409: slot_id is a valid slot but is unoccupied
-             (display_name IS NULL)
+    Endpoint-specific codes: 404 unknown slot, 409 unoccupied slot, 400
+    empty/invalid workspace_root (reasons: workspace_root_not_found /
+    _not_directory / _invalid). Shared auth codes via the ops gate.
     """
     # Extract & validate caller (Layer 1+2+3).
     client_id, error_resp = extract_and_validate_ops_client(request)
@@ -330,32 +289,17 @@ async def preview_workspace_root(
     req: UpdateWorkspaceRootRequest,
     request: Request,
 ):
-    """Preview side-effects of a per-client workspace_root change.
+    """Preview the side-effects of a per-client workspace_root change (read-only).
 
-    Read-only. Returns a :class:`WorkspaceRootChangePreviewDTO` describing
-    exactly what the corresponding ``PUT /ops/clients/{slot_id}/workspace_root``
-    would invalidate, across the three orthogonal pending-state stores:
+    Describes what the corresponding PUT would invalidate across the three
+    pending-state stores: active session (SessionStore), pending
+    read-session request (SQLiteSessionRequestStore), and pending
+    write-confirmations (ConfirmationHub, 0..N). Advisory only — apply
+    recomputes at commit time, no snapshot token is exchanged. Identity
+    preview (proposed == current) returns empty lists.
 
-      1. Active session in ``SessionStore`` (PK ``client_id``).
-      2. Pending read-session-approval request in
-         ``SQLiteSessionRequestStore`` (PK ``client_id``).
-      3. Pending write-confirmation requests in ``ConfirmationHub`` (0..N).
-
-    Preview is **advisory** — the apply call recomputes affected sessions
-    and pending requests at commit time. No snapshot token is exchanged
-    between preview and apply.
-
-    Identity preview (``proposed_root == current``) returns empty lists
-    and all ``would_invalidate_*`` flags ``False``.
-
-    Returns:
-        200: {"status": "success", "slot_id": ..., "preview": {...}}
-        400: Missing/empty workspace_root OR caller header missing
-        403: IP binding fails OR caller is unknown / unoccupied /
-             not governance_authorized
-        404: slot_id is not a valid governance slot
-        409: slot_id is a valid slot but is unoccupied
-             (display_name IS NULL)
+    Endpoint-specific codes: 404 unknown slot, 409 unoccupied slot. Shared
+    auth codes via the ops gate.
     """
     # Extract & validate caller (Layer 1+2+3).
     client_id, error_resp = extract_and_validate_ops_client(request)
