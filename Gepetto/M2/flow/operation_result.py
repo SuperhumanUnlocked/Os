@@ -12,21 +12,19 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Domain result contract for BL-05Y Outcome Consolidation. Produced by
-#   ConfirmationHub and translated by protocol adapters (HTTP, MCP).
-#   This module contains domain vocabulary, not HTTP/MCP DTOs.
+#   Domain result contract produced by ConfirmationHub and translated by
+#   protocol adapters (HTTP, MCP). This module contains domain vocabulary,
+#   not HTTP/MCP DTOs.
 # DocID: "b1c2d3e4f5a6789012345678901234ab"
 # Visibility: "Visible"
 # Calls: []
 # DependsOn: []
 # ---
 
-"""Domain result contract for BL-05Y Outcome Consolidation.
+"""Domain result contract: ConfirmationHub outcome vocabulary.
 
 Produced by ConfirmationHub and translated by protocol adapters.
 This module contains domain vocabulary, not HTTP/MCP DTOs.
-
-See: workspace/BL-05Y_Outcome_Consolidation.md v1.5 §3 TQ-1, §5.1, §6.9
 """
 
 from __future__ import annotations
@@ -82,7 +80,7 @@ OperationOutcome = Literal[
 
 Failures collapse to `outcome="failed"` with `failure_class` distinguishing
 domain from integrity. System errors do not appear here — they propagate
-as Python exceptions per §5.1.
+as Python exceptions.
 """
 
 
@@ -94,7 +92,7 @@ PendingStatus = Literal[
     "executed",
     "failed",
 ]
-"""DB-row status. Matches the BL-05X SQLite CHECK constraint exactly.
+"""DB-row status. Matches the SQLite CHECK constraint exactly.
 
 The persisted state of the request. Authoritative source for terminality
 (see TERMINAL_STATUSES + is_terminal()).
@@ -113,7 +111,7 @@ FailureClass = Literal[
              Caller should re-upload payload.
 
 System errors (DB down, disk full, lock timeout) bypass this entirely
-and raise as Python exceptions per §5.1.
+and raise as Python exceptions.
 """
 
 
@@ -172,7 +170,7 @@ class OperationResult:
     def as_dict(self) -> dict[str, Any]:
         """Serialize to a plain dict (datetime -> ISO 8601 string).
 
-        Field discipline by outcome category (concept §3 TQ-1): only fields
+        Field discipline by outcome category: only fields
         with informational value for the current outcome are emitted. Pflicht
         fields (operation, outcome, request_id) are always present; optional
         fields are omitted when None; details is omitted when empty.

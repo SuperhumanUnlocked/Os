@@ -12,23 +12,21 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Hub-internal validation result contract for BL-05Y AP-2a/AP-2b.
-#   Returned by ConfirmationHub validation helpers and consumed only by
-#   the Hub orchestrator; never crosses the adapter boundary.
+#   Hub-internal validation result contract returned by ConfirmationHub
+#   validation helpers and consumed only by the Hub orchestrator; never
+#   crosses the adapter boundary.
 # DocID: "d3e4f5a6b7c8901234567890abcdef34"
 # Visibility: "Visible"
 # Calls: []
 # DependsOn: []
 # ---
 
-"""Hub-internal validation result contract for BL-05Y.
+"""Hub-internal validation result contract.
 
 Returned by ConfirmationHub validation helpers and consumed by the Hub
-orchestrator to compose OperationResult. This contract is strictly
-internal — it never crosses the adapter boundary (HTTP/MCP). Adapter-
-facing semantics live in OperationResult.
-
-See: workspace/BL-05Y_Outcome_Consolidation.md v1.6 §5.1
+orchestrator to compose OperationResult. Strictly internal — never crosses
+the adapter boundary (HTTP/MCP). Adapter-facing semantics live in
+OperationResult.
 """
 
 from __future__ import annotations
@@ -56,7 +54,7 @@ ValidationStatus = Literal[
 - path_invalid:     Domain-level path validation failure (e.g. path outside
                     workspace). System-level path failures (OSError,
                     PermissionError) bypass this contract entirely and
-                    propagate as exceptions per §5.1.
+                    propagate as exceptions.
 """
 
 
