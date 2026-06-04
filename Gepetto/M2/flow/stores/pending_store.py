@@ -261,8 +261,7 @@ class PendingStore(Protocol):
                 classification (``"domain"`` or ``"integrity"``) preserved
                 across persistence so terminal-record reads can reconstruct
                 ``OperationResult.failure_class``. No default — every Hub
-                call-site knows the class semantically (BL-05Y AP-4b
-                Revision F).
+                call-site knows the class semantically.
 
         Returns:
             SUCCESS, NOT_APPROVED, or NOT_FOUND.
