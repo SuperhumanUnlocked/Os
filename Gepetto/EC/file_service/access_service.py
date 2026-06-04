@@ -324,23 +324,24 @@ class AccessService:
         # auto-approve flags.
         self.mk_store = MKStore(self.mk_db_path)
         
-        # Initialize file operations
-        self.file_ops = FileOperations(self.workspace_root)
+        # Initialize file operations (stateless: boundary resolved upstream)
+        self.file_ops = FileOperations()
         
-        # Initialize write executor
+        # Payload dir for pending writes (BL-05X). Workspace-independent;
+        # the WriteExecutor and the Hub share it (BL-060 AP-4b).
+        payload_dir = data_dir / "pending_payloads"
+        payload_dir.mkdir(exist_ok=True)
+        
+        # Initialize write executor (stateless: resolves targets against the
+        # request-time per-client root carried in the executor event).
         self.write_executor = WriteExecutor(
-            workspace_root=self.workspace_root,
             file_ops=self.file_ops,
         )
         
         # Initialize confirmation hub (SQLite-backed via BL-05X)
-        payload_dir = data_dir / "pending_payloads"
-        payload_dir.mkdir(exist_ok=True)
-        
         self.confirmation_hub = ConfirmationHub(
             db_file=db_file,
             payload_dir=payload_dir,
-            workspace_root=self.workspace_root,
             config=self.service_config,
             write_executor=self.write_executor,
         )
@@ -393,16 +394,17 @@ class AccessService:
             # Fallback: Use raw path if resolve() fails (UNC edge case)
             self.workspace_root = Path(root_str)
         
-        # 3. Re-instantiate all file-I/O components (no stale references)
-        self.file_ops = FileOperations(self.workspace_root)
+        # 3. Re-instantiate all file-I/O components (no stale references).
+        #    BL-060 AP-4b: components are workspace-stateless; the rebuild no
+        #    longer threads a workspace_root (reload_config itself is retired
+        #    in AP-6a -- only its construction calls are kept signature-clean).
+        self.file_ops = FileOperations()
         
         self.write_executor = WriteExecutor(
-            workspace_root=self.workspace_root,
             file_ops=self.file_ops,
         )
         
         # Re-wire ConfirmationHub (NOT re-instantiated: preserves queue state)
-        self.confirmation_hub.workspace_root = self.workspace_root
         self.confirmation_hub.write_executor = self.write_executor
     
     def apply_workspace_root_change_for_client(

@@ -98,7 +98,6 @@ class ConfirmationHub:
     def __init__(self,
                  db_file: Path,
                  payload_dir: Path,
-                 workspace_root: Path,
                  config: dict,
                  write_executor):  # WriteExecutor instance
         """
@@ -109,13 +108,11 @@ class ConfirmationHub:
                 provisioned via Persistence Framework migration
                 002_pending_writes.sql.
             payload_dir: Directory for temp payload files.
-            workspace_root: Workspace root for validation.
             config: Service configuration (timeout etc.).
             write_executor: WriteExecutor instance.
         """
         self.db_file = db_file
         self.payload_dir = payload_dir
-        self.workspace_root = workspace_root
         # Defensive config loading with fallback default
         confirmations_config = config.get('confirmations', {})
         self.timeout_minutes = confirmations_config.get('default_timeout_minutes', 60)
@@ -302,12 +299,12 @@ class ConfirmationHub:
                (or returns NOT_PENDING / EXPIRED / NOT_FOUND).
             3. _verify_payload_hash. Failure → store.mark_failed,
                cleanup payload, return outcome=failed/integrity.
-            4. _verify_target_pre_hash. Failure → store.mark_failed,
-               cleanup payload, return outcome=failed (integrity or domain
-               per ValidationOutcome.failure_class).
-            5. WriteExecutor.execute(). Success → store.mark_executed +
-               cleanup payload, return outcome=executed. Failure →
-               store.mark_failed + cleanup payload, return outcome=failed/domain.
+            4. WriteExecutor.execute() (resolve → target pre-hash → mutate;
+               BL-060 AP-4b). Success → store.mark_executed + cleanup
+               payload, return outcome=executed. Failure → store.mark_failed
+               + cleanup payload, return outcome=failed with the executor's
+               failure_class (integrity for a target pre-hash mismatch,
+               domain otherwise).
         """
         # 1. Fetch record (cheap not_found check before touching store.approve)
         record = self.store.get(request_id)
@@ -415,26 +412,11 @@ class ConfirmationHub:
                 details=dict(payload_check.details),
             )
 
-        # 4. Validate target pre-hash + path domain validation
-        target_check = self._verify_target_pre_hash(record)
-        if not target_check.ok:
-            self.store.mark_failed(
-                request_id,
-                error=target_check.reason or "target_or_path_invalid",
-                failure_class=target_check.failure_class,
-            )
-            self._cleanup_payload(request_id)
-            return OperationResult(
-                operation="approve",
-                outcome="failed",
-                request_id=request_id,
-                current_status="failed",
-                failure_class=target_check.failure_class,
-                reason=target_check.reason,
-                details=dict(target_check.details),
-            )
-
-        # 5. Execute via WriteExecutor
+        # 4. Execute via WriteExecutor. The target pre-hash check moved into
+        #    the executor (BL-060 AP-4b: resolve → target pre-hash → mutate),
+        #    adjacent to the mutation. The executor returns a classified
+        #    failure (integrity / domain); the failure mapping below
+        #    reproduces the same failed/<class> shape the old Hub step 4 did.
         created_event = self._record_to_executor_event(record, current_client_root)
         result = self.write_executor.execute(created_event)
 
@@ -468,14 +450,19 @@ class ConfirmationHub:
                 details=executed_details,
             )
 
-        # Executor reported failure (domain-level: business logic refused write)
+        # Executor reported failure. failure_class is the executor's:
+        # 'integrity' for a target pre-hash mismatch (the check moved into
+        # the executor in BL-060 AP-4b), 'domain' for path-resolution or any
+        # other refusal. The executor's details (expected/actual/path for an
+        # integrity mismatch) are surfaced verbatim.
         executor_reason = str(
             result.get("reason") or result.get("error") or "execution_failed"
         )
+        executor_failure_class = result.get("failure_class") or "domain"
         self.store.mark_failed(
             request_id,
             error=executor_reason,
-            failure_class="domain",
+            failure_class=executor_failure_class,
         )
         self._cleanup_payload(request_id)
         # Re-read record for resolved_by/_at on the failed-terminal result.
@@ -484,6 +471,8 @@ class ConfirmationHub:
             "executor_status": result.get("status"),
             "executor_reason": executor_reason,
         }
+        if result.get("details"):
+            failed_details.update(result["details"])
         if fresh is None:
             # Defensive fallback.
             return OperationResult(
@@ -491,7 +480,7 @@ class ConfirmationHub:
                 outcome="failed",
                 request_id=request_id,
                 current_status="failed",
-                failure_class="domain",
+                failure_class=executor_failure_class,
                 reason=executor_reason,
                 details=failed_details,
             )
@@ -499,7 +488,7 @@ class ConfirmationHub:
             fresh,
             operation="approve",
             outcome="failed",
-            failure_class="domain",
+            failure_class=executor_failure_class,
             reason=executor_reason,
             details=failed_details,
         )
@@ -738,33 +727,28 @@ class ConfirmationHub:
         """Build the dict shape WriteExecutor consumes from a record.
 
         WriteExecutor expects the legacy 'created_event' dict — this builds
-        it from a PendingWriteRecord. payload_file is set to the on-disk
-        path; WriteExecutor reads it from there.
+        it from a PendingWriteRecord. payload_file is the absolute on-disk
+        path (the Hub owns payload_dir; the executor reads it directly).
         """
         if record.payload_hash is not None:
-            payload_file_rel = str(
-                (self.payload_dir / f"{record.request_id}.txt").relative_to(
-                    self.workspace_root.parent
-                )
-            )
+            payload_file_abs = str(self.payload_dir / f"{record.request_id}.txt")
         else:
-            payload_file_rel = None
+            payload_file_abs = None
 
         return {
             "request_id": record.request_id,
             "client_id": record.client_id,
             "action": record.action,
             "path": record.path,
-            "payload_file": payload_file_rel,
+            "payload_file": payload_file_abs,
             "payload_hash": record.payload_hash,
             "payload_bytes": record.payload_bytes,
             "preview": record.preview,
             "target_pre_hash": record.target_pre_hash,
             "expires_at": record.expires_at,
-            # BL-060 AP-4a carrier: the validated current per-client root
+            # BL-060 AP-4b carrier: the validated current per-client root
             # (== the request-time snapshot, the drift-gate just confirmed it).
-            # Additive -- the still-stateful WriteExecutor ignores this until
-            # AP-4b makes it resolve the target path against this root.
+            # The WriteExecutor resolves the target path against this root.
             "current_client_root": current_client_root,
         }
 
@@ -810,61 +794,6 @@ class ConfirmationHub:
                     "expected": record.payload_hash,
                     "actual": actual,
                     "payload_file": str(payload_file),
-                },
-            )
-
-        return ValidationOutcome(status="ok")
-
-    def _verify_target_pre_hash(self, record) -> ValidationOutcome:
-        """Verify the target file (if recorded) matches the recorded pre-hash.
-
-        Three sub-cases:
-        - No target_pre_hash recorded → ok (no check requested)
-        - Path validation fails on domain grounds → path_invalid (domain)
-        - Target file absent at approve time → ok (race window between
-          record-time and approve-time; recorded behaviour preserved)
-        - Hash mismatch → target_modified (integrity)
-
-        System errors (OSError on file read) propagate as Python exceptions.
-        Path-validation exceptions are caught and classified as domain-level
-        path_invalid; OSError-type exceptions from os.path internals are
-        NOT caught (they propagate to HTTP 500 path per concept §5.1).
-        """
-        if not record.target_pre_hash:
-            return ValidationOutcome(status="ok")
-
-        # Domain path validation — validate_and_resolve_path raises on
-        # workspace-boundary violations; we classify those as path_invalid.
-        try:
-            from Gepetto.EC.file_service.file_ops import FileOperations
-            file_ops = FileOperations(self.workspace_root)
-            target_path = file_ops.validate_and_resolve_path(record.path)
-        except (OSError, PermissionError):
-            # System-level path errors propagate — per §5.1
-            raise
-        except Exception as e:
-            return ValidationOutcome(
-                status="path_invalid",
-                failure_class="domain",
-                reason=f"Path validation failed: {e}",
-                details={"path": record.path},
-            )
-
-        if not target_path.exists():
-            # Race window: target was present when recorded, gone by approve.
-            # Recorded behaviour preserves this as ok (proceed with write).
-            return ValidationOutcome(status="ok")
-
-        actual = self._calculate_hash(target_path)
-        if actual != record.target_pre_hash:
-            return ValidationOutcome(
-                status="target_modified",
-                failure_class="integrity",
-                reason="Target file changed since request (retry with new request)",
-                details={
-                    "expected": record.target_pre_hash,
-                    "actual": actual,
-                    "path": str(target_path),
                 },
             )
 

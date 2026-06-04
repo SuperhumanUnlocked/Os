@@ -142,7 +142,8 @@ class TestMCPJITReload:
         result = mcp_adapter.handle_list(".")
 
         assert str(mcp_adapter.access_service.workspace_root) == str(new_workspace)
-        assert str(mcp_adapter.file_ops.workspace_root) == str(new_workspace)
+        # BL-060 AP-4b: file_ops is workspace-stateless (no workspace_root
+        # attribute); the reload swaps only the AccessService global attr.
 
     def test_jit_no_reload_when_config_unchanged(self, mcp_adapter):
         """No reload triggered when service.yaml has not changed"""

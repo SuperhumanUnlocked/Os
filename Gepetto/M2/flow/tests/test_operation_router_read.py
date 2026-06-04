@@ -27,6 +27,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, Mock
 
@@ -34,6 +35,7 @@ import pytest
 
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.file_ops import FileOperations, PathValidationError
+from Gepetto.EC.file_service.path_resolver import ResolvedPath
 # `opr` below is operation_params (param dataclasses; canonical home,
 # BL-070 AP-C). OperationRouter comes from operation_router via op_router.
 from Gepetto.M2.flow import operation_params as opr
@@ -60,6 +62,15 @@ def _make_decision(status: str, **overrides: Any) -> AccessDecision:
     }
     defaults.update(overrides)
     return AccessDecision(**defaults)
+
+
+@pytest.fixture(autouse=True)
+def _patch_path_resolver(monkeypatch):
+    """BL-060 AP-4b: route_read resolves the boundary via the module-level
+    PathResolver before dispatch. Replace it with a mock the harness drives;
+    real resolution against the synthetic '/abs' root is not the unit under
+    test here (covered by test_path_resolver.py)."""
+    monkeypatch.setattr(op_router, "resolve_path", MagicMock(name="resolve_path"))
 
 
 def _make_router(
@@ -108,6 +119,14 @@ def _make_router(
             method.return_value = (
                 file_ops_return if file_ops_return is not None else {"ok": True}
             )
+
+    # BL-060 AP-4b: route_read resolves the boundary via the patched
+    # PathResolver before dispatch; stateless file_ops consumes the
+    # ResolvedPath. Reads never touch .exists()/.is_dir() in the router, so a
+    # plain stand-in absolute path suffices here.
+    op_router.resolve_path.return_value = ResolvedPath(
+        absolute=Path("/abs/x"), relative="x", client_root=Path("/abs"),
+    )
 
     router = op_router.OperationRouter(
         access_service=access_service,
@@ -408,7 +427,7 @@ def test_route_read_edit_dry_run_success() -> None:
     assert result.data == dry_run_result
     file_ops.edit_file.assert_called_once()
     call_args = file_ops.edit_file.call_args
-    assert call_args[0][0] == "/x"
+    assert call_args[0][0].relative == "x"
     assert call_args[0][1] == [EditOperation("old", "new")]
 
 

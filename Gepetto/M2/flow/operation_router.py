@@ -51,6 +51,11 @@ from Gepetto.EC.file_service.file_ops import (
     FileOperations,
     PathValidationError,
 )
+from Gepetto.EC.file_service.path_resolver import (
+    PathResolutionError,
+    ResolvedPath,
+    resolve as resolve_path,
+)
 from Gepetto.M2.flow.action_registry import ActionCategory, REGISTRY
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.operation_params import (
@@ -423,9 +428,22 @@ class OperationRouter:
                 diagnostics=diagnostics,
             )
 
+        # Step 6b: resolve the boundary once at dispatch entry (BL-060
+        # AP-4b). PathResolver replaces file_ops' internal validation; a
+        # resolution failure here is a race (the per-client root moved
+        # between check_access and dispatch) -> denied/race, the same shape
+        # the old PathValidationError arm produced.
+        resolved = resolve_path(decision.client_workspace_root, path)
+        if isinstance(resolved, PathResolutionError):
+            return RoutedReadResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics={**diagnostics, "race_after_access_check": True},
+            )
+
         # Step 7: dispatch + map known file_ops exceptions.
         try:
-            raw = self._dispatch_read(action, params, limits)
+            raw = self._dispatch_read(action, params, resolved, limits)
         except PathValidationError:
             return RoutedReadResult(
                 outcome="denied",
@@ -495,52 +513,55 @@ class OperationRouter:
         self,
         action: str,
         params: ReadParams,
+        resolved: ResolvedPath,
         limits: Any,
     ) -> Any:
         """Call the FileOperations method matching the action.
 
         Action/params compatibility is guaranteed by route_read step 1.
         read_multi is filtered out in step 2 and never reaches here.
+        `resolved` is the boundary-resolved target built in route_read step
+        6b; stateless file_ops consumes it instead of the raw path.
         """
         if action == "list":
-            return self._file_ops.list_directory(params.path, limits)  # type: ignore[attr-defined]
+            return self._file_ops.list_directory(resolved, limits)
         if action == "read":
-            return self._file_ops.read_file(params.path, limits)  # type: ignore[attr-defined]
+            return self._file_ops.read_file(resolved, limits)
         if action == "read_preview":
             return self._file_ops.read_preview(
-                params.path, params.lines, limits  # type: ignore[attr-defined]
+                resolved, params.lines, limits  # type: ignore[attr-defined]
             )
         if action == "read_tail":
             return self._file_ops.read_tail(
-                params.path, params.lines, limits  # type: ignore[attr-defined]
+                resolved, params.lines, limits  # type: ignore[attr-defined]
             )
         if action == "read_range":
             return self._file_ops.read_range(
-                params.path, params.start, params.end, limits  # type: ignore[attr-defined]
+                resolved, params.start, params.end, limits  # type: ignore[attr-defined]
             )
         if action == "search_content":
             # file_ops.search_content signature:
-            # (query, path, file_pattern, max_results, context_lines,
+            # (resolved, query, file_pattern, max_results, context_lines,
             #  max_file_size_bytes). ClientLimits carries max_lines/
             # max_bytes/allow_full_file -- nothing tunable for the
             # search byte ceiling, so the file_ops default (1MB) stands.
             return self._file_ops.search_content(
+                resolved,
                 params.query,  # type: ignore[attr-defined]
-                params.path,  # type: ignore[attr-defined]
                 params.file_pattern,  # type: ignore[attr-defined]
                 params.max_results,  # type: ignore[attr-defined]
                 params.context_lines,  # type: ignore[attr-defined]
             )
         if action == "tree":
             # file_ops.directory_tree signature:
-            # (path, max_depth, max_entries, exclude_patterns). Use
+            # (resolved, max_depth, max_entries, exclude_patterns). Use
             # exclude_patterns= kwarg to guard against future positional
             # reorders. max_entries left at its file_ops default (1000).
             # exclude_patterns is passed through verbatim: None lets
             # file_ops apply its default exclude list, () means "no
             # excludes" (explicit override).
             return self._file_ops.directory_tree(
-                params.path,  # type: ignore[attr-defined]
+                resolved,
                 params.max_depth,  # type: ignore[attr-defined]
                 exclude_patterns=(
                     list(params.exclude_patterns)  # type: ignore[attr-defined]
@@ -552,7 +573,7 @@ class OperationRouter:
             # edit_file is pure: in-memory replace, no disk write.
             # limits unused (no read-byte/line limits for diff materialization).
             return self._file_ops.edit_file(
-                params.path,  # type: ignore[attr-defined]
+                resolved,
                 list(params.edits),  # type: ignore[attr-defined]
             )
         # Should be unreachable -- step 1 + 2 in route_read filter all
@@ -650,17 +671,26 @@ class OperationRouter:
         path = params.path  # type: ignore[attr-defined]
         race_diag = {**diagnostics, "race_after_access_check": True}
 
+        # Resolve the boundary (BL-060 AP-4b); stateless file_ops consumes it.
+        resolved = resolve_path(diagnostics["client_workspace_root"], path)
+        if isinstance(resolved, PathResolutionError):
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics=race_diag,
+            )
+
         try:
             if action == "write":
                 raw = self._file_ops.write_file(
-                    path, params.content,  # type: ignore[attr-defined]
+                    resolved, params.content,  # type: ignore[attr-defined]
                 )
             elif action == "append":
                 raw = self._file_ops.append_file(
-                    path, params.content,  # type: ignore[attr-defined]
+                    resolved, params.content,  # type: ignore[attr-defined]
                 )
             elif action == "delete":
-                raw = self._file_ops.delete_file(path)
+                raw = self._file_ops.delete_file(resolved)
             else:
                 # Unreachable: validated in route_write step 1 + edit-filter.
                 return RoutedWriteResult(
@@ -717,15 +747,15 @@ class OperationRouter:
         path = params.path  # type: ignore[attr-defined]
         race_diag = {**diagnostics, "race_after_access_check": True}
 
-        # P1: re-resolve path (boundary check at this moment).
-        try:
-            target_abs = self._file_ops.validate_and_resolve_path(path)
-        except PathValidationError:
+        # P1: resolve path (boundary check at this moment, BL-060 AP-4b).
+        resolved = resolve_path(diagnostics["client_workspace_root"], path)
+        if isinstance(resolved, PathResolutionError):
             return RoutedWriteResult(
                 outcome="denied",
                 reason=_R_PATH_VALIDATION_ERROR,
                 diagnostics=race_diag,
             )
+        target_abs = resolved.absolute
 
         target_exists = target_abs.exists()
 
@@ -856,9 +886,19 @@ class OperationRouter:
                 diagnostics=diagnostics,
             )
 
+        # Resolve the boundary once (BL-060 AP-4b); stateless file_ops below
+        # (edit_file / write_file) and the 4b pre-hash all consume it.
+        resolved = resolve_path(diagnostics["client_workspace_root"], path)
+        if isinstance(resolved, PathResolutionError):
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics=race_diag_base,
+            )
+
         # 3. Materialize content_after (pure: no disk write).
         try:
-            edit_result = self._file_ops.edit_file(path, list(params.edits))
+            edit_result = self._file_ops.edit_file(resolved, list(params.edits))
         except EditValidationError as e:
             return RoutedWriteResult(
                 outcome="error",
@@ -897,7 +937,7 @@ class OperationRouter:
         # 4a. Allow: write content_after directly.
         if decision.status == "allow":
             try:
-                self._file_ops.write_file(path, content_after)
+                self._file_ops.write_file(resolved, content_after)
             except PathValidationError:
                 return RoutedWriteResult(
                     outcome="denied",
@@ -921,14 +961,7 @@ class OperationRouter:
             )
 
         # 4b. Pending: pre-hash + hub.create_request(action='edit').
-        try:
-            target_abs = self._file_ops.validate_and_resolve_path(path)
-        except PathValidationError:
-            return RoutedWriteResult(
-                outcome="denied",
-                reason=_R_PATH_VALIDATION_ERROR,
-                diagnostics=race_diag_base,
-            )
+        target_abs = resolved.absolute
         try:
             pre_hash = self._file_ops.calculate_file_hash(target_abs)
         except Exception:

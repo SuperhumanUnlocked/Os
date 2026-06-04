@@ -40,7 +40,6 @@ Tests:
 """
 
 import json
-import hashlib
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from unittest.mock import Mock
@@ -114,7 +113,6 @@ def confirmation_hub(temp_dir, mock_config, mock_write_executor):
     return ConfirmationHub(
         db_file=temp_dir["db_file"],
         payload_dir=temp_dir["payload_dir"],
-        workspace_root=temp_dir["workspace_root"],
         config=mock_config,
         write_executor=mock_write_executor,
     )
@@ -275,33 +273,39 @@ def test_approve_request_payload_hash_mismatch_rejects(confirmation_hub, temp_di
 
 
 # ============================================================================
-# Test 4: approve_request with target_pre_hash mismatch → rejects, cleans payload
-# (BL-05X behavioural drift: legacy kept payload "for retry"; no retry
-# workflow exists, so payload is now cleaned for symmetry)
+# Test 4: executor-reported target integrity failure → hub maps to failed/
+# integrity and cleans payload. The target pre-hash check itself moved into
+# the WriteExecutor (BL-060 AP-4b); end-to-end detection lives in
+# test_write_executor.py — this pins the Hub's mapping of the executor result.
 # ============================================================================
 
-def test_approve_request_target_hash_mismatch_rejects_and_cleans(confirmation_hub, temp_dir):
-    """Target hash mismatch rejects and cleans payload (post-BL-05X drift)."""
-
-    target_file = temp_dir["workspace_root"] / "test.txt"
-    target_file.write_text("Original Target", encoding='utf-8')
-
-    sha256 = hashlib.sha256()
-    with target_file.open('rb') as f:
-        sha256.update(f.read())
-    target_pre_hash = f"sha256:{sha256.hexdigest()}"
+def test_approve_request_target_hash_mismatch_rejects_and_cleans(
+    confirmation_hub, temp_dir, mock_write_executor
+):
+    """Executor 'integrity' failure → hub maps to failed/integrity + cleans payload."""
 
     request_id = confirmation_hub.create_request(
         client_id="test_client",
         action="append",
         path="test.txt",
         content="Append Content",
-        target_pre_hash=target_pre_hash,
+        target_pre_hash="sha256:recorded_at_request",
         client_root_at_request=CLIENT_ROOT,
     )
 
-    # Modify target file (break pre-hash)
-    target_file.write_text("Modified Target", encoding='utf-8')
+    # The WriteExecutor owns the target pre-hash check now (BL-060 AP-4b) and
+    # reports a classified integrity failure; the Hub must surface it verbatim
+    # as failed/integrity with the executor's reason.
+    mock_write_executor.execute.return_value = {
+        "status": "error",
+        "failure_class": "integrity",
+        "error": "Target file changed since request (retry with new request)",
+        "details": {
+            "expected": "sha256:recorded_at_request",
+            "actual": "sha256:actual_now",
+            "path": "/clients/test_client/test.txt",
+        },
+    }
 
     result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
 
@@ -310,14 +314,13 @@ def test_approve_request_target_hash_mismatch_rejects_and_cleans(confirmation_hu
     assert result.current_status == "failed"
     assert "target file changed" in (result.reason or "").lower()
 
-    # BL-05X TQ-3 ordering (AP-2b correction): target-mismatch after store.approve
-    # transitions via mark_failed → status='failed', result_json carries 'error'.
+    # mark_failed → status='failed', result_json carries 'error'.
     record = confirmation_hub.store.get(request_id)
     assert record.status == "failed"
     rj = json.loads(record.result_json)
     assert "target file changed" in rj["error"].lower()
 
-    # BL-05X drift: payload is NOW cleaned (legacy kept it)
+    # Payload cleaned on failure.
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     assert not payload_file.exists()
 
