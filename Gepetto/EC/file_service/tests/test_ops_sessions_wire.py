@@ -90,10 +90,6 @@ def app_with_session_request(tmp_path):
 service:
   name: "Test Access Service"
   version: "1.0.0"
-workspace:
-  root: "{str(workspace).replace(chr(92), '/')}"
-  allowed_roots:
-    - "{str(workspace).replace(chr(92), '/')}"
 http:
   enabled: true
   host: "127.0.0.1"

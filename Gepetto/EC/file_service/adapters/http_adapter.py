@@ -106,7 +106,6 @@ async def lifespan(app: FastAPI):
     print(f"Access Service HTTP Adapter starting...")
     print(f"  Listening: {host}:{port}")
     print(f"  Allowed IPs: {allowed_ips}")
-    print(f"  Workspace: {app.state.config['workspace']['root']}")
     
     # Register Ops routes conditionally
     _register_ops_routes(app)
@@ -199,8 +198,6 @@ async def health(
         "version": "1.0.0",
         "http_enabled": config["http"]["enabled"],
         "ip_allowlist_count": len(config["http"]["allowed_ips"]),
-        "workspace_configured": bool(config["workspace"]["root"]),
-        "workspace_root": config["workspace"]["root"],
     }
 
 

@@ -122,12 +122,6 @@ $env:GEPETTO_M2_PORT          = $M2Port
 $env:GEPETTO_WORKERBEE_HOST   = $WBHost
 $env:GEPETTO_WORKERBEE_PORT   = $WBPort
 $env:GEPETTO_UI_ROOT          = $Config.paths.ui_root
-if (-not [string]::IsNullOrWhiteSpace($Config.workspace_root)) {
-    $env:GEPETTO_WORKSPACE_ROOT = $Config.workspace_root
-} else {
-    # Empty means "unset — let Access Service decide via service.yaml" (Bug 2.10b fix)
-    Remove-Item Env:\GEPETTO_WORKSPACE_ROOT -ErrorAction SilentlyContinue
-}
 
 # Export Spark endpoint for Router (if configured beyond default)
 $env:GEPETTO_SPARK_ENDPOINT = $Config.spark.endpoint
@@ -163,8 +157,6 @@ Write-StartupLog "WorkerBee:     ${WBHost}:${WBPort}"
 Write-StartupLog "UI Root:       $($Config.paths.ui_root)"
 Write-StartupLog "Spark:         $($Config.spark.endpoint)"
 Write-StartupLog "Spark Host:    $($SparkUri.Host)"
-$resolvedWorkspace = if ($env:GEPETTO_WORKSPACE_ROOT) { $env:GEPETTO_WORKSPACE_ROOT } else { "(from service.yaml)" }
-Write-StartupLog "Workspace:     $resolvedWorkspace"
 Write-StartupLog "Python:        $VenvPython"
 
 # ============================================================================

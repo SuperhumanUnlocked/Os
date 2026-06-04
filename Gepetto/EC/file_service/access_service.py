@@ -161,8 +161,7 @@ class AccessDecision:
                                  resolver did not run, e.g. unknown
                                  client / unoccupied slot).
         client_workspace_root:   the per-client root the resolver used
-                                 (DB value at decision time, not the
-                                 process-global self.workspace_root).
+                                 (the DB value at decision time).
         requested_path_kind:     'relative' or 'absolute' — describes
                                  how the input path was interpreted.
     All three are set on BOTH success and failure when resolver info
@@ -283,18 +282,6 @@ class AccessService:
         # governance via MKStore replaces zone-based policy evaluation.
         self.service_config = self._load_yaml('service.yaml')
         
-        # Extract workspace root: ENV override > service.yaml
-        workspace_root_str = (
-            os.environ.get('GEPETTO_WORKSPACE_ROOT')
-            or self.service_config.get('workspace', {}).get('root', '')
-        )
-        if not workspace_root_str:
-            raise ValueError(
-                "workspace.root not configured. "
-                "Create config/service.yaml from service.yaml.template "
-                "or set GEPETTO_WORKSPACE_ROOT environment variable."
-            )
-        self.workspace_root = Path(workspace_root_str)
         session_timeout = self.service_config['sessions']['timeout_minutes']
         
         # Data directory setup (BEFORE component init)
@@ -364,49 +351,6 @@ class AccessService:
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
     
-    def reload_config(self) -> None:
-        """
-        Reload config files and reinitialize workspace-root-dependent components.
-        
-        FULL RELOAD:
-        - Reloads service.yaml
-        - ENV-first root resolution (consistent with __init__)
-        - Re-instantiates WriteExecutor (no stale file_ops references)
-        - Re-wires ConfirmationHub (preserves in-flight queue state)
-        
-        MKStore is NOT rebuilt: the governance DB path does not change
-        through config reload, and MKStore holds no cached state.
-        """
-        # 1. Reload config files
-        self.service_config = self._load_yaml('service.yaml')
-        
-        old_root = self.workspace_root
-        
-        # 2. ENV-first root resolution (consistent with __init__)
-        root_str = (
-            os.environ.get('GEPETTO_WORKSPACE_ROOT')
-            or self.service_config.get('workspace', {}).get('root', '')
-        )
-        
-        try:
-            self.workspace_root = Path(root_str).resolve()
-        except Exception:
-            # Fallback: Use raw path if resolve() fails (UNC edge case)
-            self.workspace_root = Path(root_str)
-        
-        # 3. Re-instantiate all file-I/O components (no stale references).
-        #    BL-060 AP-4b: components are workspace-stateless; the rebuild no
-        #    longer threads a workspace_root (reload_config itself is retired
-        #    in AP-6a -- only its construction calls are kept signature-clean).
-        self.file_ops = FileOperations()
-        
-        self.write_executor = WriteExecutor(
-            file_ops=self.file_ops,
-        )
-        
-        # Re-wire ConfirmationHub (NOT re-instantiated: preserves queue state)
-        self.confirmation_hub.write_executor = self.write_executor
-    
     def apply_workspace_root_change_for_client(
         self,
         slot_id: str,
@@ -440,9 +384,8 @@ class AccessService:
              appropriate; no central audit sink in this service after
              BL-068).
 
-        ``self.workspace_root`` (global) is intentionally NOT touched —
-        per-client roots live in ``governance.db.clients.workspace_root``
-        and ``check_access`` reads them from there.
+        Per-client roots live in ``governance.db.clients.workspace_root``;
+        ``check_access`` reads them from there.
 
         Args:
             slot_id: Target slot ID (one of the seven canonical slots).
@@ -716,8 +659,8 @@ class AccessService:
                   - display_name is None  → unoccupied_slot
                   - workspace_root None   → no_workspace_assigned
             0b. Per-client workspace boundary check via path_resolver.resolve.
-                The global self.workspace_root is NOT consulted (no Safety
-                Ceiling) — the per-client root is the boundary.
+                The per-client root is the boundary (no Safety Ceiling /
+                global fallback root).
             0.5 File existence + type check (BEFORE session gate!)
             2. Session gate (external + read_* and list)
             3. Per-client governance: write/read auto-approve flags decide
@@ -786,8 +729,8 @@ class AccessService:
         client_type = client.client_type
         
         # 0b) PER-CLIENT WORKSPACE BOUNDARY CHECK.
-        #     The per-client root is THE boundary — no defence-in-depth via
-        #     self.workspace_root. PathResolver (S1/EC) is the single technical
+        #     The per-client root is THE boundary — there is no global
+        #     fallback root. PathResolver (S1/EC) is the single technical
         #     validation: it returns a ResolvedPath or a typed
         #     PathResolutionError. The ResolvedPath stays EC-internal — only its
         #     flat string projections travel onto the wire-bound AccessDecision.
@@ -1107,7 +1050,6 @@ def test_config_loading():
         service = AccessService()
         
         print(f"✅ Service Config Loaded")
-        print(f"   Workspace Root: {service.workspace_root}")
         print(f"   Session Timeout: {service.service_config['sessions']['timeout_minutes']} minutes")
         
         # Clients come from MKStore

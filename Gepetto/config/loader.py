@@ -48,7 +48,6 @@ ENV_OVERRIDES = {
     "GEPETTO_CADDY_HOST":      ("services.caddy.host",    str),
     "GEPETTO_CADDY_PORT":      ("services.caddy.port",    int),
     "GEPETTO_SPARK_ENDPOINT":  ("spark.endpoint",         str),
-    "GEPETTO_WORKSPACE_ROOT":  ("workspace_root",         str),
     "GEPETTO_UI_ROOT":         ("paths.ui_root",          str),
 }
 
@@ -232,18 +231,10 @@ def load_config(
                         f"(expected {cast_type.__name__})."
                     )
 
-    # 4. workspace_root: only default if key is entirely missing.
-    #    Empty string ("") means "unset — let services decide" and must NOT be
-    #    overridden with a default — the start script exports this as ENV, and a
-    #    bundle-root-relative default would silently shadow service-local
-    #    service.yaml workspace settings.
-    if "workspace_root" not in config:
-        config["workspace_root"] = ""
-
-    # 5. Add BundleRoot to config
+    # 4. Add BundleRoot to config
     config["_bundle_root"] = str(bundle_root)
 
-    # 6. Normalize paths
+    # 5. Normalize paths
     if normalize_paths:
         config = _normalize_paths(config, bundle_root)
         # Preserve _bundle_root after normalization

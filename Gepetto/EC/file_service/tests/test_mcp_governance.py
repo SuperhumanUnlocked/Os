@@ -63,28 +63,6 @@ class TestMCPGovernanceInit:
         assert mcp_adapter.router._file_ops is mcp_adapter.file_ops
         assert mcp_adapter.router._confirmation_hub is mcp_adapter.confirmation_hub
 
-    def test_router_rebuilt_on_config_reload(self, mcp_adapter):
-        """BL-058 AP-4.2 / Z6: when _ensure_config_freshness detects a
-        config change and reload_config replaces file_ops with a new
-        instance, the router must be rebuilt so it no longer holds the
-        stale file_ops reference."""
-        old_router = mcp_adapter.router
-        old_file_ops = mcp_adapter.file_ops
-
-        # Force the freshness check to trigger by invalidating the
-        # cached signature; the actual yaml mtime/size does not need to
-        # change for this test — the divergence is what matters.
-        mcp_adapter._last_config_sig = (0.0, -1)
-        mcp_adapter._ensure_config_freshness()
-
-        # reload_config re-instantiates file_ops (verified against
-        # access_service.reload_config Z582), so adapter.file_ops must
-        # have moved to a new object and the router must point at the
-        # new one.
-        assert mcp_adapter.file_ops is not old_file_ops
-        assert mcp_adapter.router is not old_router
-        assert mcp_adapter.router._file_ops is mcp_adapter.file_ops
-
 
 class TestMCPSessionEnforcement:
     """Session gate enforcement for external clients."""
@@ -116,68 +94,6 @@ class TestMCPSessionEnforcement:
         """Read without session should return session_required"""
         result = mcp_adapter.handle_read_preview("test.txt", lines=5)
         assert result['status'] == 'session_required'
-
-
-class TestMCPJITReload:
-    """JIT config freshness tests (Phase 2.10d)."""
-
-    def test_jit_reload_on_workspace_root_change(self, mcp_adapter, temp_workspace):
-        """Config change in service.yaml triggers reload on next tool call"""
-        create_session(mcp_adapter)
-
-        original_root = str(mcp_adapter.access_service.workspace_root)
-        assert original_root == str(temp_workspace['workspace'])
-
-        new_workspace = temp_workspace['workspace'].parent / "new_root"
-        new_workspace.mkdir()
-        (new_workspace / "marker.txt").write_text("I am new root")
-
-        service_yaml = temp_workspace['config_dir'] / "service.yaml"
-        with open(service_yaml, 'r') as f:
-            config = yaml.safe_load(f)
-        config['workspace']['root'] = str(new_workspace)
-        with open(service_yaml, 'w') as f:
-            yaml.dump(config, f)
-
-        result = mcp_adapter.handle_list(".")
-
-        assert str(mcp_adapter.access_service.workspace_root) == str(new_workspace)
-        # BL-060 AP-4b: file_ops is workspace-stateless (no workspace_root
-        # attribute); the reload swaps only the AccessService global attr.
-
-    def test_jit_no_reload_when_config_unchanged(self, mcp_adapter):
-        """No reload triggered when service.yaml has not changed"""
-        initial_sig = mcp_adapter._last_config_sig
-        mcp_adapter._ensure_config_freshness()
-        assert mcp_adapter._last_config_sig == initial_sig
-
-    def test_jit_fail_open_on_bad_config(self, mcp_adapter, temp_workspace):
-        """Bad config file should not crash adapter (fail-open)"""
-        service_yaml = temp_workspace['config_dir'] / "service.yaml"
-        service_yaml.write_text("{{{{ invalid yaml !@#$", encoding='utf-8')
-
-        old_root = str(mcp_adapter.access_service.workspace_root)
-        mcp_adapter._ensure_config_freshness()
-        assert str(mcp_adapter.access_service.workspace_root) == old_root
-
-    def test_all_handlers_call_ensure_config_freshness(self, mcp_adapter):
-        """Every handle_* method must call _ensure_config_freshness as first action."""
-        handler_methods = [
-            name for name in dir(mcp_adapter)
-            if name.startswith('handle_') and callable(getattr(mcp_adapter, name))
-        ]
-
-        assert len(handler_methods) >= 6, (
-            f"Expected at least 6 handle_* methods, found {len(handler_methods)}: {handler_methods}"
-        )
-
-        for method_name in handler_methods:
-            method = getattr(mcp_adapter, method_name)
-            source = inspect.getsource(method)
-            assert '_ensure_config_freshness()' in source, (
-                f"{method_name} does not call _ensure_config_freshness()! "
-                f"All handlers must check config freshness before execution."
-            )
 
 
 class TestMCPWriteAutoApprove:
@@ -773,7 +689,6 @@ class TestMCPResponseDiagnostics:
         """
         env_patch = {
             'ACCESS_CLIENT_ID': 'internal_2',
-            'GEPETTO_WORKSPACE_ROOT': str(temp_workspace['workspace']),
         }
         with patch.dict('os.environ', env_patch):
             with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:

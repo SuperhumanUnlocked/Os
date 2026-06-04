@@ -72,7 +72,6 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 | `spark.health_defaults` | Backoff schedule + timeout | 900s timeout |
 | `ollama.endpoint` | Ollama URL | `http://127.0.0.1:11434` |
 | `ollama.health_url` | Ollama health probe | `http://127.0.0.1:11434/api/tags` |
-| `workspace_root` | Workspace root override | `""` (unset — services decide) |
 | `ui.open_browser` | Auto-open browser on start | `true` |
 
 ### ENV Overrides
@@ -86,7 +85,6 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 | `GEPETTO_CADDY_HOST` | `services.caddy.host` | str | |
 | `GEPETTO_CADDY_PORT` | `services.caddy.port` | int | |
 | `GEPETTO_SPARK_ENDPOINT` | `spark.endpoint` | str | |
-| `GEPETTO_WORKSPACE_ROOT` | `workspace_root` | str | |
 | `GEPETTO_UI_ROOT` | `paths.ui_root` | str | **Must be absolute** (`ENV_ABSOLUTE_ONLY` guard) |
 | `GEPETTO_ROOT` | BundleRoot resolution | path | Bypass marker-file walk; must point at a dir containing `config/runtime.json` |
 
@@ -96,7 +94,6 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 
 - **BundleRoot:** Auto-detected by walking up from `__file__` looking for `config/runtime.json` marker. Overridable via `GEPETTO_ROOT`.
 - **Path normalization:** Keys under `paths.*` are resolved to OS-native absolute paths relative to BundleRoot (when `normalize_paths=True`, default).
-- **Empty-string preservation:** `workspace_root: ""` means "unset — let services decide" and is NOT replaced with a default. Only a fully missing key gets defaulted.
 - **Secret redaction:** `print_resolved_config()` redacts values whose key matches `secret`, `token`, `password`, `key`, or `credential`.
 - **No machine-specific IPs in Git:** `runtime.local.json` is gitignored; safe default = `127.0.0.1`.
 
@@ -120,7 +117,6 @@ S1 Access, M², S5 Worker, Caddy receive config values via ENV exported by the s
 - **Safe default `127.0.0.1`** — without Spark connectivity, services run in degraded mode.
 - **ENV wins** — `Start_Gepetto_Workbench.ps1` exports ENV from config; ENV overrides everything.
 - **`GEPETTO_UI_ROOT` must be absolute** — relative path raises `ValueError` at load time.
-- **`workspace_root=""` is sticky** — defaulting it would override service-local `service.yaml` values via the start script ENV export.
 
 ---
 

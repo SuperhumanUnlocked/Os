@@ -54,20 +54,12 @@ from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
-@pytest.fixture(autouse=True)
-def _clean_env(monkeypatch):
-    """Prevent GEPETTO_WORKSPACE_ROOT leaks between tests."""
-    monkeypatch.delenv("GEPETTO_WORKSPACE_ROOT", raising=False)
-    yield
-
-
 def _build_min_config(workspace: Path) -> Path:
     """Write a minimal service.yaml inside workspace/config and return config_dir."""
     config_dir = workspace / "config"
     config_dir.mkdir()
     svc = {
         "service": {"name": "Bootstrap Test", "version": "1.0.0"},
-        "workspace": {"root": str(workspace)},
         "sessions": {"timeout_minutes": 240},
         "logging": {"level": "INFO"},
     }

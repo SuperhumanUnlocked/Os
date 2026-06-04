@@ -47,13 +47,6 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 # Fixtures
 # ============================================================================
 
-@pytest.fixture(autouse=True)
-def clean_env(monkeypatch):
-    """Prevent env leaks."""
-    monkeypatch.delenv("GEPETTO_WORKSPACE_ROOT", raising=False)
-    yield
-
-
 @pytest.fixture
 def ws(tmp_path):
     """Create workspace with config + ephemeral governance.db for client settings tests.
@@ -75,7 +68,6 @@ def ws(tmp_path):
     # service.yaml
     svc = {
         "service": {"name": "Test", "version": "1.0.0"},
-        "workspace": {"root": str(workspace)},
         "sessions": {"timeout_minutes": 240},
         "logging": {
             "level": "INFO",
@@ -253,7 +245,6 @@ class TestDualPathWriteEndpoints:
     def _create_configs(self):
         svc = {
             "service": {"name": "Test", "version": "1.0.0"},
-            "workspace": {"root": str(self.workspace)},
             "http": {
                 "enabled": True,
                 "host": "0.0.0.0",

@@ -165,10 +165,6 @@ class MCPAdapter:
         config_path = Path(__file__).parent.parent / "config"
         self.access_service = AccessService(config_path, mk_db_path=mk_db_path)
         
-        # JIT config freshness tracking
-        self._config_yaml_path = config_path / "service.yaml"
-        self._last_config_sig = self._get_config_signature()
-        
         # Get client via MKStore. The client snapshot is read directly
         # from governance.db.
         self.client = self.access_service.mk_store.get_client(client_id)
@@ -185,8 +181,9 @@ class MCPAdapter:
         self.confirmation_hub = self.access_service.confirmation_hub
 
         # Operation router (BL-058 AP-4.2): one router per adapter
-        # process, sharing the three dependencies above. Rebuilt by
-        # _ensure_config_freshness when file_ops is replaced.
+        # process, sharing the three dependencies above. Built once at
+        # adapter init — the router is static (symmetric to the HTTP
+        # adapter); changing operations/handlers requires a restart.
         self.router = OperationRouter(
             access_service=self.access_service,
             file_ops=self.file_ops,
@@ -194,70 +191,8 @@ class MCPAdapter:
         )
     
     # ========================================================================
-    # JIT Config Freshness
-    # ========================================================================
-    
-    def _get_config_signature(self) -> tuple:
-        """
-        Get (mtime, size) signature of service.yaml.
-        
-        Uses tuple for robustness against Windows FS mtime resolution edge cases.
-        """
-        try:
-            st = self._config_yaml_path.stat()
-            return (st.st_mtime, st.st_size)
-        except FileNotFoundError:
-            return (0.0, 0)
-    
-    def _ensure_config_freshness(self):
-        """
-        JIT freshness check — called before every tool execution.
-        
-        Synchronous, thread-safe (runs in same execution flow as tool).
-        os.stat() is cheap and OS-cached on local FS; overhead negligible
-        compared to file ops.
-        
-        Fail-open: on reload error, keeps old config and logs warning.
-        """
-        current_sig = self._get_config_signature()
-        if current_sig != self._last_config_sig:
-            old_root = str(self.access_service.workspace_root)
-            
-            try:
-                # Reload config + rebuild all components
-                self.access_service.reload_config()
-                
-                # Refresh ALL cached references.
-                # MCPAdapter caches exactly: file_ops, client_limits, client.
-                # No other AccessService refs are held locally.
-                self.file_ops = self.access_service.file_ops
-                self.client_limits = self.access_service.get_client_limits(self.client_id)
-                self.client = self.access_service.mk_store.get_client(self.client_id)
-
-                # Rebuild the router so it points at the new file_ops
-                # instance. access_service and confirmation_hub stay
-                # identity-stable across reload (confirmation_hub is
-                # re-wired in place, not re-instantiated).
-                self.router = OperationRouter(
-                    access_service=self.access_service,
-                    file_ops=self.file_ops,
-                    confirmation_hub=self.confirmation_hub,
-                )
-                
-                self._last_config_sig = current_sig
-                
-                new_root = str(self.access_service.workspace_root)
-                if old_root != new_root:
-                    print(f"MCP Adapter: workspace root changed {old_root} → {new_root}",
-                          file=sys.stderr, flush=True)
-            except Exception as e:
-                # Fail-open: keep old config, log warning, continue serving
-                print(f"MCP Adapter: reload_config failed, keeping old config: {e}",
-                      file=sys.stderr, flush=True)
-    
-    # ========================================================================
     # All governance now handled by OperationRouter.route_read / route_write
-    # (BL-058). Adapter holds AccessService only for bootstrap/reload.
+    # (BL-058). Adapter holds AccessService only for bootstrap.
     # ========================================================================
 
     # ============================================================================
@@ -652,8 +587,6 @@ class MCPAdapter:
                                     the structured vocabulary
                                     (ownership_violation is the typical case)
         """
-        self._ensure_config_freshness()
-
         poll = self.router.route_poll(self.client_id, request_id)
 
         if poll.outcome == "approved":
@@ -715,35 +648,30 @@ class MCPAdapter:
     
     def handle_list(self, path: str) -> dict:
         """Handle access_list tool call."""
-        self._ensure_config_freshness()
         params = ListParams(path=path)
         routed = self.router.route_read(self.client_id, "list", params)
         return self._routed_read_to_mcp_response(routed, "list", params)
 
     def handle_read(self, path: str) -> dict:
         """Handle access_read tool call."""
-        self._ensure_config_freshness()
         params = ReadFileParams(path=path)
         routed = self.router.route_read(self.client_id, "read", params)
         return self._routed_read_to_mcp_response(routed, "read", params)
 
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_preview tool call."""
-        self._ensure_config_freshness()
         params = ReadPreviewParams(path=path, lines=lines)
         routed = self.router.route_read(self.client_id, "read_preview", params)
         return self._routed_read_to_mcp_response(routed, "read_preview", params)
 
     def handle_read_tail(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_tail tool call."""
-        self._ensure_config_freshness()
         params = ReadTailParams(path=path, lines=lines)
         routed = self.router.route_read(self.client_id, "read_tail", params)
         return self._routed_read_to_mcp_response(routed, "read_tail", params)
 
     def handle_read_range(self, path: str, start: int, end: int) -> dict:
         """Handle access_read_range tool call."""
-        self._ensure_config_freshness()
         params = ReadRangeParams(path=path, start=start, end=end)
         routed = self.router.route_read(self.client_id, "read_range", params)
         return self._routed_read_to_mcp_response(routed, "read_range", params)
@@ -752,7 +680,6 @@ class MCPAdapter:
                               file_pattern: str = "*", max_results: int = 20,
                               context_lines: int = 2) -> dict:
         """Handle access_search_content tool call"""
-        self._ensure_config_freshness()
         params = SearchContentParams(
             path=path,
             query=query,
@@ -773,8 +700,6 @@ class MCPAdapter:
         only owns multi-path aggregation semantics (partial-failure,
         total counts). See BL-058 v2.0 §4.9.
         """
-        self._ensure_config_freshness()
-
         results = []
         for p in paths:
             params = ReadPreviewParams(path=p, lines=lines)
@@ -798,7 +723,6 @@ class MCPAdapter:
     def handle_tree(self, path: str = ".", max_depth: int = 3,
                      exclude_patterns: list[str] = None) -> dict:
         """Handle access_tree tool call"""
-        self._ensure_config_freshness()
         # Preserve the caller's intent: None means "use file_ops default
         # excludes" (__pycache__, .git, etc.), empty list means "no
         # excludes". TreeParams.exclude_patterns carries the same
@@ -824,7 +748,6 @@ class MCPAdapter:
         confirmation orchestration to the OperationRouter. Wire shaping
         and pending-confirmation polling live in the wire-mapper helpers.
         """
-        self._ensure_config_freshness()
         params = WriteContentParams(path=path, content=content)
         routed = self.router.route_write(self.client_id, "write", params)
         return self._routed_write_to_mcp_response(routed)
@@ -835,7 +758,6 @@ class MCPAdapter:
         
         Thin adapter: delegates to OperationRouter.route_write.
         """
-        self._ensure_config_freshness()
         params = WriteContentParams(path=path, content=content)
         routed = self.router.route_write(self.client_id, "append", params)
         return self._routed_write_to_mcp_response(routed)
@@ -854,8 +776,6 @@ class MCPAdapter:
         
         Validation errors are returned BEFORE creating any pending request.
         """
-        self._ensure_config_freshness()
-        
         # --- Input validation (adapter boundary) ---
         if not isinstance(edits, list) or len(edits) == 0:
             return {"status": "error", "message": "edits must be a non-empty list"}
@@ -906,7 +826,6 @@ class MCPAdapter:
         
         Thin adapter: delegates to OperationRouter.route_write.
         """
-        self._ensure_config_freshness()
         params = DeleteParams(path=path)
         routed = self.router.route_write(self.client_id, "delete", params)
         return self._routed_write_to_mcp_response(routed)

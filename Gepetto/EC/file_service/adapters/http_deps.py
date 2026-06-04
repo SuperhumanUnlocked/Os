@@ -43,7 +43,7 @@ def get_config(request: Request):
         async def my_endpoint(
             config: dict = Depends(get_config)
         ):
-            workspace = config["workspace"]["root"]
+            http_enabled = config["http"]["enabled"]
     """
     return request.app.state.config
 

@@ -70,7 +70,6 @@ def bundle_root(tmp_path):
             "endpoint": "http://192.168.50.197:8000",
             "timeout_ms": 5000,
         },
-        "workspace_root": "",
         "ui": {"open_browser": True},
     }
     (config_dir / "runtime.json").write_text(
@@ -246,19 +245,6 @@ class TestLoadConfig:
         # bundle_root fixture has no local file by default
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
         assert config["services"]["access"]["port"] == 8100
-
-    def test_workspace_root_default(self, bundle_root, clean_env):
-        """Empty workspace_root stays empty (services decide)."""
-        config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config["workspace_root"] == ""
-
-    def test_workspace_root_explicit(self, bundle_root, clean_env):
-        """Explicit workspace_root is preserved."""
-        local = {"workspace_root": "/custom/workspace"}
-        local_path = bundle_root / "config" / "runtime.local.json"
-        local_path.write_text(json.dumps(local), encoding="utf-8")
-        config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config["workspace_root"] == "/custom/workspace"
 
     def test_env_precedence_over_local(self, bundle_root, clean_env):
         """ENV beats runtime.local.json."""

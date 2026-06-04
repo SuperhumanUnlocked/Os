@@ -133,10 +133,6 @@ class TestHTTPAdapter:
                 "name": "Test Access Service",
                 "version": "1.0.0"
             },
-            "workspace": {
-                "root": str(self.workspace),
-                "allowed_roots": [str(self.workspace)]
-            },
             "http": {
                 "enabled": True,
                 "host": "0.0.0.0",
@@ -391,9 +387,6 @@ service:
   name: "Test Access Service"
   version: "1.0.0"
 
-workspace:
-  root: "{str(tmp_path).replace(chr(92), '/')}"
-
 http:
   enabled: true
   host: "127.0.0.1"
@@ -497,9 +490,6 @@ service:
   name: "Test Access Service"
   version: "1.0.0"
 
-workspace:
-  root: "{str(tmp_path).replace(chr(92), '/')}"
-
 http:
   enabled: true
   host: "127.0.0.1"
@@ -585,9 +575,6 @@ class TestOpsReadEndpoints:
 service:
   name: "Test Access Service"
   version: "1.0.0"
-
-workspace:
-  root: "{str(tmp_path).replace(chr(92), '/')}"
 
 http:
   enabled: true
@@ -732,8 +719,6 @@ logging:
 service:
   name: "Test"
   version: "1.0.0"
-workspace:
-  root: "{str(tmp_path).replace(chr(92), '/')}"
 http:
   enabled: true
   host: "127.0.0.1"
@@ -982,10 +967,6 @@ def app_with_pending(tmp_path):
 service:
   name: "Test Access Service"
   version: "1.0.0"
-workspace:
-  root: "{str(workspace).replace(chr(92), '/')}"
-  allowed_roots:
-    - "{str(workspace).replace(chr(92), '/')}"
 http:
   enabled: true
   host: "127.0.0.1"
@@ -1171,7 +1152,7 @@ class TestOpsActionEndpoints:
         assert data["error"] == "Forbidden"
         assert "Actor\u2260Actor" in data["reason"]
     
-    def test_ops_approve_writes_file(self, app_with_pending):
+    def test_ops_approve_writes_file(self, app_with_pending, tmp_path):
         """Approve actually executes the write operation."""
         app, client, request_ids = app_with_pending
         
@@ -1191,7 +1172,7 @@ class TestOpsActionEndpoints:
         assert response_approve.status_code == 200
         
         # Verify file exists
-        workspace_root = app.state.config["workspace"]["root"]
+        workspace_root = tmp_path / "workspace"
         full_path = Path(workspace_root) / pending_path.lstrip('/')
         assert full_path.exists(), f"File should exist after approve: {full_path}"
         assert full_path.read_text() == "Test write content"

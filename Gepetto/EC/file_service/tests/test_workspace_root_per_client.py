@@ -96,7 +96,6 @@ def _write_service_yaml(
 
     cfg = {
         "service": {"name": "Test Access Service", "version": "0.1.0"},
-        "workspace": {"root": str(workspace)},
         "sessions": {"timeout_minutes": 240},
         "confirmations": {"default_timeout_minutes": 60},
         "logging": {
@@ -1319,3 +1318,77 @@ class TestApprovalModeOutcome:
         assert d4.reason == "unoccupied_slot"
         assert d4.approval_mode == "none"
         assert d4.approval_outcome == "denied"
+
+
+# ============================================
+# TestGlobalRootAndConfigRetirement (2 tests)
+# The global workspace root and its config block are fully retired:
+# GEPETTO_WORKSPACE_ROOT is inert, AccessService holds no workspace_root,
+# and a service.yaml without a `workspace:` block boots and serves.
+# ============================================
+
+class TestGlobalRootAndConfigRetirement:
+    """Global-root + config-block retirement guards."""
+
+    def test_global_root_env_is_inert_and_attribute_gone(self, tmp_path, monkeypatch):
+        """GEPETTO_WORKSPACE_ROOT points at a fake root, but the per-client
+        root still governs: a read inside the client root is allowed, a read
+        under the fake env root is rejected as a boundary violation, and the
+        service carries no workspace_root attribute (zombie-state guard).
+        """
+        fake_root = tmp_path / "fake_env_root"
+        fake_root.mkdir()
+        (fake_root / "decoy.txt").write_text("decoy\n")
+        monkeypatch.setenv("GEPETTO_WORKSPACE_ROOT", str(fake_root))
+
+        workspace = _make_workspace(tmp_path)
+        _, svc = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+
+        # Zombie-state guard: the global attribute is gone for good.
+        assert not hasattr(svc, "workspace_root")
+
+        # A path inside the per-client root is governed by that root, not
+        # by the env var: the read is allowed.
+        inside = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path="sample.txt",
+        )
+        assert inside.status == "allow"
+
+        # The fake env root is not a valid root: an absolute path under it
+        # is rejected as a boundary violation despite the env var being set.
+        outside = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path=str(fake_root / "decoy.txt"),
+        )
+        assert outside.status == "denied"
+        assert outside.reason is not None
+        assert "workspace_boundary_violation" in outside.reason
+
+    def test_service_boots_without_workspace_block(self, tmp_path):
+        """A service.yaml with no `workspace:` block boots cleanly and serves
+        a per-client read end-to-end.
+        """
+        workspace = _make_workspace(tmp_path)
+        client, svc = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        # _write_service_yaml emits no workspace block — the booted config
+        # carries no such key, yet the service came up.
+        assert "workspace" not in client.app.state.config
+
+        # And it actually serves: a read inside the per-client root works.
+        decision = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path="sample.txt",
+        )
+        assert decision.status == "allow"
