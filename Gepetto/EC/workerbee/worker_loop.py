@@ -257,17 +257,48 @@ def _strip_governance_fields(data: str | None) -> str | None:
     return json.dumps(cleaned, ensure_ascii=False)
 
 
+def _lean_error_message(message: str | None) -> str | None:
+    """Compact an error message for the model: if it carries a raw S1 response
+    body, drop the governance wrapper and keep the reason, so the model is not
+    fed diagnostics it then confabulates over. The full message stays in the
+    log. Messages without an embedded JSON body pass through unchanged."""
+    if not message:
+        return message
+    start = message.find("{")
+    if start == -1:
+        return message
+    prefix, blob = message[:start], message[start:]
+    try:
+        body = json.loads(blob)
+    except (json.JSONDecodeError, ValueError):
+        return message
+    if not isinstance(body, dict):
+        return message
+    reason = body.get("reason")
+    if reason:
+        return f"{prefix}{reason}".rstrip()
+    cleaned = {k: v for k, v in body.items() if k not in _GOVERNANCE_DIAGNOSTIC_FIELDS}
+    return f"{prefix}{json.dumps(cleaned, ensure_ascii=False)}"
+
+
 def _llm_tool_content(result: dict[str, Any]) -> dict[str, Any]:
-    """Lean projection of a tool result for the LLM messages array. Telemetry
-    (trace_ref, processing_stage, char counts) stays in the full result for the
-    log; the S1 governance wrapper is stripped from the data body. The full
-    result keeps everything."""
-    lean: dict[str, Any] = {"status": result["status"]}
+    """Lean projection of a tool result for the LLM messages array. The model
+    sees only decision-relevant fields: status, payload (success), and a compact
+    error/reject signal with a structured ``retryable`` hint. Telemetry
+    (trace_ref, processing_stage, char counts) and the S1 governance wrapper stay
+    in the full result for the log, not re-sent to the model each turn."""
+    status = result["status"]
+    lean: dict[str, Any] = {"status": status}
     if "data" in result:
         lean["data"] = _strip_governance_fields(result["data"])
-    for key in ("error_type", "message"):
-        if key in result:
-            lean[key] = result[key]
+    if "error_type" in result:
+        lean["error_type"] = result["error_type"]
+    if "message" in result:
+        lean["message"] = _lean_error_message(result["message"])
+    if status == "rejected":
+        lean["retryable"] = False
+    elif status == "error":
+        lean["retryable"] = result.get("error_type") == ToolErrorType.TOOL_TIMEOUT.value
     return lean
 
 

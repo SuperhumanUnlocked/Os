@@ -51,6 +51,7 @@ from Gepetto.EC.workerbee.worker_loop import (
     WRITE_POLL_INTERVAL,
     WRITE_POLL_MAX,
     _GOVERNANCE_DIAGNOSTIC_FIELDS,
+    _lean_error_message,
     _llm_tool_content,
     _reject_message,
     estimate_tokens,
@@ -1053,19 +1054,21 @@ class TestLLMToolContentProjection:
     def test_error_keeps_status_type_message(self):
         full = {
             "status": "error", "trace_ref": "toolcall-0002",
-            "error_type": "tool_timeout", "message": "timed out", "retryable": True,
+            "error_type": "tool_timeout", "message": "timed out",
         }
         assert _llm_tool_content(full) == {
             "status": "error", "error_type": "tool_timeout", "message": "timed out",
+            "retryable": True,
         }
 
     def test_rejected_keeps_status_message(self):
         full = {
             "status": "rejected", "trace_ref": "toolcall-0003",
-            "message": "Write rejected: operator_rejected", "retryable": False,
+            "message": "Write rejected: operator_rejected",
         }
         assert _llm_tool_content(full) == {
             "status": "rejected", "message": "Write rejected: operator_rejected",
+            "retryable": False,
         }
 
 
@@ -1138,3 +1141,74 @@ class TestRejectMessages:
 
     def test_none_reason_has_safe_fallback(self):
         assert _reject_message(None) == "Write rejected: request rejected"
+
+
+# ============================================================================
+# Option-2: Compact error message + structured retryable hint
+# ============================================================================
+
+
+class TestLeanErrorMessageAndRetryable:
+    """The model gets a compact error message (no governance soup) plus a
+    structured retryable hint so it stops retrying terminal rejects."""
+
+    def test_error_message_extracts_reason_drops_governance(self):
+        body = json.dumps({
+            "status": "denied", "reason": "zone_denied",
+            "approval_mode": "workflow", "approval_outcome": "denied",
+            "client_id": "internal_2", "resolved_path": "D:\\Lab\\x",
+        })
+        assert _lean_error_message(f"HTTP 403: {body}") == "HTTP 403: zone_denied"
+
+    def test_error_message_strips_governance_when_no_reason(self):
+        body = json.dumps({
+            "status": "denied", "approval_outcome": "denied", "client_id": "internal_2",
+        })
+        msg = _lean_error_message(f"HTTP 403: {body}")
+        assert "approval_outcome" not in msg
+        assert "client_id" not in msg
+        assert "denied" in msg
+
+    def test_error_message_plain_passes_through(self):
+        assert _lean_error_message("Tool call timed out after 15s") == "Tool call timed out after 15s"
+
+    def test_error_message_none_passes_through(self):
+        assert _lean_error_message(None) is None
+
+    def test_error_message_unparseable_body_passes_through(self):
+        # Truncated/garbled JSON must not throw — message passes through.
+        assert _lean_error_message("HTTP 500: {not valid json") == "HTTP 500: {not valid json"
+
+    def test_reject_is_not_retryable(self):
+        full = {"status": "rejected", "trace_ref": "tc-r", "message": "Rejected."}
+        assert _llm_tool_content(full)["retryable"] is False
+
+    def test_timeout_error_is_retryable(self):
+        full = {"status": "error", "trace_ref": "tc-t",
+                "error_type": "tool_timeout", "message": "timed out"}
+        assert _llm_tool_content(full)["retryable"] is True
+
+    def test_http_error_is_not_retryable(self):
+        full = {"status": "error", "trace_ref": "tc-h",
+                "error_type": "tool_http_error", "message": "HTTP 403: denied"}
+        assert _llm_tool_content(full)["retryable"] is False
+
+    def test_success_has_no_retryable(self):
+        full = {"status": "success", "trace_ref": "tc-s", "data": "ok"}
+        assert "retryable" not in _llm_tool_content(full)
+
+    def test_governance_soup_never_reaches_model_on_error(self):
+        # The smoke regression: a read error carried approval_mode/outcome into
+        # the model context, which the model then confabulated over. Guard: the
+        # projected message is clean of every governance field.
+        body = json.dumps({
+            "reason": "zone_denied", "approval_mode": "workflow",
+            "approval_outcome": "denied", "client_id": "internal_2",
+            "resolved_path": "D:\\Lab\\x", "client_workspace_root": "D:\\Lab",
+            "requested_path_kind": "relative",
+        })
+        full = {"status": "error", "trace_ref": "tc-g",
+                "error_type": "tool_http_error", "message": f"HTTP 403: {body}"}
+        projected = _llm_tool_content(full)["message"]
+        for field in _GOVERNANCE_DIAGNOSTIC_FIELDS:
+            assert field not in projected
