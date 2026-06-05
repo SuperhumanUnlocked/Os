@@ -13,7 +13,7 @@
 # Status: "Active"
 # Summary: >
 #   Direct store-level tests for SQLitePendingStore. Covers the
-#   client_root_at_request column (BL-060 AP-4a): create()/get()
+#   client_root_at_request column: create()/get()
 #   round-trip and the non-empty-snapshot create guard.
 # DocID: "d1e2f3a4b5c6789012345678901234ab"
 # Visibility: "Visible"
@@ -21,10 +21,10 @@
 #   - "pip:pytest@7.4.0"
 # ---
 
-"""SQLitePendingStore unit tests (BL-060 AP-4a).
+"""SQLitePendingStore unit tests.
 
 The store gained the client_root_at_request column in migration 003.
-These tests pin the two store-contract facts that BL-060 relies on:
+These tests pin the two store-contract facts the write-path relies on:
 
   1. The snapshot round-trips: create() persists it and get() reads it
      back verbatim (the _row_to_record mapping is correct).

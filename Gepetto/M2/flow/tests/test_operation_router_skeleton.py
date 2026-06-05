@@ -12,8 +12,8 @@
 # Maturity: "1 - Experimental"
 # Status: "Active"
 # Summary: >
-#   Structural skeleton tests for operation_router (BL-058 AP-1).
-#   No behavioral coverage -- begins in AP-2. BL-070 AP-C: the param
+#   Structural skeleton tests for operation_router.
+#   No behavioral coverage. The param
 #   dataclasses moved to operation_params (canonical home); the public-
 #   symbol guard is split to assert each symbol against its real module.
 # DocID: "bl058-op-router-tests-001"
@@ -25,7 +25,7 @@
 #   - "pip:pytest"
 # ---
 
-"""Skeleton tests for operation_router (BL-058 AP-1)."""
+"""Skeleton tests for operation_router."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ from Gepetto.M2.flow import operation_params as op
 from Gepetto.M2.flow import operation_router as opr
 
 
-# BL-070 AP-C: param dataclasses are owned by operation_params; router
+# Param dataclasses are owned by operation_params; router
 # types (OperationRouter + the Routed* results) by operation_router.
 # The guard asserts each symbol against its canonical module.
 PARAM_SYMBOLS = [
@@ -194,7 +194,7 @@ def test_router_construction_with_three_deps() -> None:
 def test_public_api_minimal() -> None:
     """Public API is exactly {route_read, route_write, route_poll}.
 
-    BL-058 AP-6.1: route_poll added as the third public router method,
+    route_poll is the third public router method,
     symmetric to the two operation-axes. Status-dispatching for pending
     operations lives in the router (not in the adapters) so MCP and HTTP
     consumers share a single source of truth via RoutedPollResult.

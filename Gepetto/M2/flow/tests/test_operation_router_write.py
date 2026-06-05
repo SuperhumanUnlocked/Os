@@ -12,9 +12,9 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Behavioral tests for OperationRouter.route_write (BL-058 AP-3.2).
-#   Covers write/append/delete via auto-approve + pending workflow.
-#   Edit is deferred to AP-3.3.
+#   Behavioral tests for OperationRouter.route_write.
+#   Covers write/append/delete + edit via auto-approve + pending
+#   workflow.
 # DocID: "bl058-op-router-write-tests-001"
 # Visibility: "Visible"
 # Calls:
@@ -23,7 +23,7 @@
 #   - "pip:pytest"
 # ---
 
-"""Behavioral tests for route_write (BL-058 AP-3.2)."""
+"""Behavioral tests for route_write."""
 
 from __future__ import annotations
 
@@ -39,8 +39,8 @@ from Gepetto.EC.file_service.path_resolver import (
     PathResolutionError,
     ResolvedPath,
 )
-# `opr` below is operation_params (param dataclasses; canonical home,
-# BL-070 AP-C). OperationRouter comes from operation_router via op_router.
+# `opr` below is operation_params (param dataclasses; canonical home).
+# OperationRouter comes from operation_router via op_router.
 from Gepetto.M2.flow import operation_params as opr
 from Gepetto.M2.flow import operation_router as op_router
 
@@ -69,7 +69,7 @@ def _make_decision(status: str, **overrides: Any) -> AccessDecision:
 
 @pytest.fixture(autouse=True)
 def _patch_path_resolver(monkeypatch):
-    """BL-060 AP-4b: route_write resolves the boundary via the module-level
+    """route_write resolves the boundary via the module-level
     PathResolver before dispatch. Replace it with a mock the harness drives;
     real resolution against the synthetic '/abs' root is not the unit under
     test here (covered by test_path_resolver.py)."""
@@ -128,7 +128,7 @@ def _make_router(
     # The router calls op_router.resolve_path(root, path) at dispatch entry and
     # consumes the result: a ResolvedPath whose .absolute carries the
     # exists/is_dir knobs, or a PathResolutionError (boundary race) when
-    # resolve_error is set. file_ops is stateless (BL-060 AP-4b) and no longer
+    # resolve_error is set. file_ops is stateless and no longer
     # owns path validation.
     target_mock = MagicMock()
     target_mock.exists.return_value = target_exists
@@ -586,7 +586,7 @@ def test_route_write_pending_hub_receives_delete_action_with_none_content() -> N
 
 
 # ----------------------------------------------------------------------
-# AP-5.1: pending-confirmation companion fields in meta.
+# Pending-confirmation companion fields in meta.
 # ----------------------------------------------------------------------
 
 @pytest.mark.parametrize("action,params", [
@@ -640,7 +640,7 @@ def test_route_write_pending_write_append_meta_no_target_pre_hash(action, params
 
 
 # ----------------------------------------------------------------------
-# Edit dispatch (BL-058 AP-3.3): materialize content_after, then
+# Edit dispatch: materialize content_after, then
 # auto-approve via write_file or pending with action='edit'.
 # ----------------------------------------------------------------------
 
@@ -697,7 +697,7 @@ def test_route_write_edit_pending_creates_hub_request_with_edit_action() -> None
     assert result.outcome == "pending_confirmation"
     assert result.request_id == "req_abc123"
     call_kwargs = hub.create_request.call_args.kwargs
-    assert call_kwargs["action"] == "edit"   # AP-3.3 / OQ-5: edit verbatim
+    assert call_kwargs["action"] == "edit"   # edit verbatim
     assert call_kwargs["content"] == "new c"
     assert call_kwargs["target_pre_hash"] is not None
     # write_file NOT called in pending path.
@@ -725,7 +725,7 @@ def test_route_write_edit_pending_no_filesystem_mutation() -> None:
 
 
 def test_route_write_edit_pending_data_carries_diff_and_meta_carries_expires() -> None:
-    """AP-5.1: edit-pending puts diff/edits_applied in data (not diagnostics),
+    """edit-pending puts diff/edits_applied in data (not diagnostics),
     and expires_in_minutes in meta."""
     router, _, file_ops, hub = _make_router(
         decision=_make_decision("pending_confirmation"),

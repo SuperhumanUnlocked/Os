@@ -21,7 +21,7 @@
 #   - "pip:pytest@7.4.0"
 # ---
 
-"""OperationResult Contract Unit Tests (BL-05Y AP-1).
+"""OperationResult Contract Unit Tests.
 
 Tests:
 1. Construction with minimal + full field set
@@ -293,7 +293,7 @@ def test_as_dict_shape_full():
 def test_as_dict_datetime_none_omitted():
     """as_dict() omits resolved_at when None.
 
-    Field discipline (concept §3 TQ-1): optional fields with no informational
+    Field discipline: optional fields with no informational
     value are not emitted. Consumers use result.get("resolved_at").
     """
     result = OperationResult(

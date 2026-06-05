@@ -12,7 +12,7 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Behavioral tests for OperationRouter.route_read (BL-058 AP-2).
+#   Behavioral tests for OperationRouter.route_read.
 #   Covers 6 read actions via parametrized success dispatch + branch
 #   coverage (denied, session_required, exceptions, edge cases).
 # DocID: "bl058-op-router-read-tests-001"
@@ -23,7 +23,7 @@
 #   - "pip:pytest"
 # ---
 
-"""Behavioral tests for route_read (BL-058 AP-2)."""
+"""Behavioral tests for route_read."""
 
 from __future__ import annotations
 
@@ -36,8 +36,8 @@ import pytest
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.file_ops import FileOperations, PathValidationError
 from Gepetto.EC.file_service.path_resolver import ResolvedPath
-# `opr` below is operation_params (param dataclasses; canonical home,
-# BL-070 AP-C). OperationRouter comes from operation_router via op_router.
+# `opr` below is operation_params (param dataclasses; canonical home).
+# OperationRouter comes from operation_router via op_router.
 from Gepetto.M2.flow import operation_params as opr
 from Gepetto.M2.flow import operation_router as op_router
 
@@ -66,7 +66,7 @@ def _make_decision(status: str, **overrides: Any) -> AccessDecision:
 
 @pytest.fixture(autouse=True)
 def _patch_path_resolver(monkeypatch):
-    """BL-060 AP-4b: route_read resolves the boundary via the module-level
+    """route_read resolves the boundary via the module-level
     PathResolver before dispatch. Replace it with a mock the harness drives;
     real resolution against the synthetic '/abs' root is not the unit under
     test here (covered by test_path_resolver.py)."""
@@ -89,7 +89,7 @@ def _make_router(
     access_service = MagicMock()
     # spec=FileOperations enforces signature compatibility on every
     # dispatched call. Catches positional/keyword mismatches that a
-    # bare MagicMock() would silently accept (BL-058 AP-4.5 fallout:
+    # bare MagicMock() would silently accept (e.g.
     # search_content / directory_tree args were swapped and only
     # surfaced when the adapter switched to the real FileOperations).
     file_ops = MagicMock(spec=FileOperations)
@@ -120,7 +120,7 @@ def _make_router(
                 file_ops_return if file_ops_return is not None else {"ok": True}
             )
 
-    # BL-060 AP-4b: route_read resolves the boundary via the patched
+    # route_read resolves the boundary via the patched
     # PathResolver before dispatch; stateless file_ops consumes the
     # ResolvedPath. Reads never touch .exists()/.is_dir() in the router, so a
     # plain stand-in absolute path suffices here.
@@ -398,7 +398,7 @@ def test_route_read_unsupported_return_type_caught() -> None:
 
 
 # ----------------------------------------------------------------------
-# edit_dry_run (BL-058 AP-3.3): routes via route_read, calls
+# edit_dry_run: routes via route_read, calls
 # file_ops.edit_file without limits, returns diff payload.
 # ----------------------------------------------------------------------
 

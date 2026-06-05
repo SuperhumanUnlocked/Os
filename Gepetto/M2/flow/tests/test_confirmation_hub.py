@@ -12,7 +12,7 @@
 # Status: "Active"
 # Summary: >
 #   Unit tests for ConfirmationHub: SQLite-backed state machine,
-#   integrity checks, payload management. Post-BL-05X (AP-6).
+#   integrity checks, payload management.
 # DocID: "a1b2c3d4e5f6789012345678901234567890abcd"
 # Visibility: "Visible"
 # Calls: []
@@ -21,20 +21,18 @@
 # ---
 
 """
-ConfirmationHub Unit Tests (post-BL-05X)
+ConfirmationHub Unit Tests
 
 Tests:
 1. create_request → store row + payload file created
 2. approve_request success → executes, cleans payload, store status=executed
 3. approve_request with payload_hash mismatch → rejects, cleans payload
-4. approve_request with target_pre_hash mismatch → rejects, cleans payload
-   (BL-05X behavioural drift: legacy kept payload; no retry workflow ever
-   existed, so payload is now cleaned for symmetry)
+4. approve_request with target_pre_hash mismatch → failed/integrity, cleans payload
 5. reject_request → updates store status, persists reason, cleans payload
 6. cleanup_expired_requests → marks expired, cleans payloads
 7. content=None (delete) infrastructure
 8. get_pending_requests shape + pending filter + client_id filter
-9. drift-gate (BL-060 AP-4a): client_root_changed rejection, two
+9. drift-gate: client_root_changed rejection, two
    client_root_unverifiable triggers (empty current root, legacy NULL
    snapshot), and the current_client_root carrier in the executor event
 """
@@ -55,7 +53,7 @@ from Gepetto.EC.file_service.write_executor import WriteExecutor
 from Gepetto.EC.file_service.test_support import apply_access_migrations
 
 
-# BL-060 AP-4a: lexical stand-in roots for the drift-gate. The gate is a
+# Lexical stand-in roots for the drift-gate. The gate is a
 # normcase+normpath string compare with NO filesystem access, so these need
 # not be real paths — only consistent across create/approve in a pass case.
 # A pass case uses CLIENT_ROOT on both sides; OTHER_CLIENT_ROOT drives the
@@ -204,11 +202,11 @@ def test_approve_request_propagates_approved_by_to_result(
 ):
     """approve_request passes approved_by to the store and back through the result.
 
-    Pin-test for BL-05Y AP-4a IST-Revision D (Hub-API truth-flow symmetry):
+    Pin-test for Hub-API truth-flow symmetry:
     the approve_request success path re-reads the record after mark_executed
     so OperationResult.resolved_by reflects the actual approving actor rather
     than being silently dropped. Without this, HTTP/MCP callers cannot tell
-    who approved a write — the AP-2b mechanical migration left this hole.
+    who approved a write.
     """
     request_id = confirmation_hub.create_request(
         client_id="test_client",
@@ -260,7 +258,7 @@ def test_approve_request_payload_hash_mismatch_rejects(confirmation_hub, temp_di
     assert result.current_status == "failed"
     assert "hash mismatch" in (result.reason or "").lower()
 
-    # BL-05X TQ-3 ordering (AP-2b correction): hash-mismatch after store.approve
+    # Ordering invariant: hash-mismatch after store.approve
     # transitions via mark_failed → status='failed', result_json carries 'error',
     # NOT 'reason' (mark_failed schema).
     record = confirmation_hub.store.get(request_id)
@@ -275,7 +273,7 @@ def test_approve_request_payload_hash_mismatch_rejects(confirmation_hub, temp_di
 # ============================================================================
 # Test 4: executor-reported target integrity failure → hub maps to failed/
 # integrity and cleans payload. The target pre-hash check itself moved into
-# the WriteExecutor (BL-060 AP-4b); end-to-end detection lives in
+# the WriteExecutor; end-to-end detection lives in
 # test_write_executor.py — this pins the Hub's mapping of the executor result.
 # ============================================================================
 
@@ -293,7 +291,7 @@ def test_approve_request_target_hash_mismatch_rejects_and_cleans(
         client_root_at_request=CLIENT_ROOT,
     )
 
-    # The WriteExecutor owns the target pre-hash check now (BL-060 AP-4b) and
+    # The WriteExecutor owns the target pre-hash check now and
     # reports a classified integrity failure; the Hub must surface it verbatim
     # as failed/integrity with the executor's reason.
     mock_write_executor.execute.return_value = {
@@ -362,10 +360,8 @@ def test_reject_request_propagates_rejected_by(
 ):
     """reject_request passes rejected_by to the store and back through the result.
 
-    Pin-test for BL-05Y AP-4a IST-Revision D (Hub-API truth-flow):
-    rejected_by is the new parameter on reject_request. Previously the Hub
-    hardcoded resolved_by="admin" regardless of caller — HTTP rejects always
-    looked like admin rejected. Now the caller's identity propagates end-to-end.
+    Pin-test for Hub-API truth-flow: rejected_by propagates the caller's
+    identity end-to-end (not a hardcoded "admin").
     """
     request_id = confirmation_hub.create_request(
         client_id="test_client",
@@ -579,7 +575,7 @@ def test_get_pending_requests_client_id_filter(confirmation_hub):
 
 
 # ============================================================================
-# BL-05Y AP-4b Revision F: get_request Read-Path-Wahrheit
+# get_request Read-Path-Wahrheit
 #
 # Verifies that terminal records reconstruct reason + failure_class from
 # result_json into the returned OperationResult.
@@ -626,7 +622,7 @@ def test_get_request_failed_reconstructs_failure_class(confirmation_hub, temp_di
     assert approve_result.failure_class == "integrity"
 
     # Now read it back via get_request — the Read-Path must reconstruct
-    # both failure_class and reason from result_json (BL-05Y AP-4b Revision F).
+    # both failure_class and reason from result_json.
     result = confirmation_hub.get_request(request_id)
 
     assert result.outcome == "failed"
@@ -639,7 +635,7 @@ def test_get_request_failed_reconstructs_failure_class(confirmation_hub, temp_di
 def test_get_request_pending_has_no_outcome(confirmation_hub):
     """get_request on a pending record returns outcome=None (terminal-only on Read-Path).
 
-    BL-05Y AP-4b Revision F: outcome is set only for terminal records.
+    Outcome is set only for terminal records.
     Pending and approved records leave outcome=None because the operation
     has not yet produced an outcome.
     """
@@ -664,7 +660,7 @@ def test_get_request_pending_has_no_outcome(confirmation_hub):
 def test_get_request_tolerates_malformed_result_json(confirmation_hub, monkeypatch):
     """Read-Path helper returns (None, None) on malformed result_json instead of raising.
 
-    Future-drift safety net (BL-05Y AP-4b Revision F): a worker-bee that
+    Future-drift safety net: a worker-bee that
     writes via an older code path could leave non-JSON in result_json.
     The Read-Path remains usable.
     """
@@ -699,7 +695,7 @@ def test_get_request_tolerates_malformed_result_json(confirmation_hub, monkeypat
 
 
 # ============================================================================
-# BL-060 AP-4a: approval-time drift-gate
+# Approval-time drift-gate
 #
 # A pending whose per-client workspace root cannot be confirmed equal to the
 # request-time snapshot must NOT execute. The gate runs before store.approve
@@ -807,11 +803,9 @@ def test_approve_carries_current_client_root_to_executor_event(
 ):
     """Successful approval carries the validated current root into the executor event.
 
-    Additive carrier (BL-060 AP-4a): _record_to_executor_event injects
-    current_client_root into the dict handed to WriteExecutor.execute. The
-    still-stateful executor ignores it this AP; AP-4b makes it resolve the
-    target path against this root. This pins the carrier's presence on the
-    event so AP-4b can rely on it.
+    Carrier: _record_to_executor_event injects current_client_root into the
+    dict handed to WriteExecutor.execute, which resolves the target path
+    against this root. This pins the carrier's presence on the event.
     """
     request_id = confirmation_hub.create_request(
         client_id="test_client",

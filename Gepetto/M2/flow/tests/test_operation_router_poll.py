@@ -12,7 +12,7 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Behavioral tests for OperationRouter.route_poll (BL-058 AP-6.1).
+#   Behavioral tests for OperationRouter.route_poll.
 #   Covers the two anchor kinds (session:<cid> and Hub-UUID), the
 #   anti-IDOR ownership_violation collapse, the read-session approved
 #   repeat_original_call signal, and the router non-blocking
@@ -25,7 +25,7 @@
 #   - "pip:pytest"
 # ---
 
-"""Behavioral tests for route_poll (BL-058 AP-6.1).
+"""Behavioral tests for route_poll.
 
 Test scope is the router-internal dispatch + outcome mapping; the
 MCP-Adapter fast-path UX is tested separately in
