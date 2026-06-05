@@ -87,6 +87,7 @@ ACCESS_CLIENT_ID = "internal_2"
 # Write approval polling (AD-3.17)
 WRITE_POLL_INTERVAL = 5   # seconds between polls
 WRITE_POLL_MAX = 45        # max wait time
+WRITE_POLL_MAX_SERVER_ERRORS = 3  # consecutive poll 5xx before failing fast (vs. masking as timeout)
 
 
 # ============================================================================
@@ -362,6 +363,7 @@ def _poll_for_write_approval(
       - poll loop exhausted                       → WRITE_APPROVAL_TIMEOUT
     """
     elapsed = 0
+    server_errors = 0
     while elapsed < WRITE_POLL_MAX:
         time.sleep(WRITE_POLL_INTERVAL)
         elapsed += WRITE_POLL_INTERVAL
@@ -394,7 +396,9 @@ def _poll_for_write_approval(
                 current_status = request_data.get("current_status", "")
                 outcome = request_data.get("outcome")
 
-                # Non-terminal states — keep polling.
+                # Non-terminal states — keep polling. A healthy 200 response
+                # clears the consecutive server-error counter.
+                server_errors = 0
                 if current_status in ("pending", "approved"):
                     continue
 
@@ -455,8 +459,22 @@ def _poll_for_write_approval(
                 return _envelope_to_result(envelope)
 
             else:
-                # Unexpected HTTP status — continue polling (transient)
-                logger.warning("Write poll: unexpected HTTP %d after %ds", resp.status_code, elapsed)
+                # Unexpected HTTP status. A single 5xx may be a transient blip,
+                # but a persistent server error must not be masked as a timeout
+                # (it was: a delete detail-GET 500'd every tick → 45s "timeout").
+                # Fail fast after a few consecutive errors with a clear cause.
+                server_errors += 1
+                logger.warning(
+                    "Write poll: unexpected HTTP %d after %ds (%d consecutive)",
+                    resp.status_code, elapsed, server_errors,
+                )
+                if server_errors >= WRITE_POLL_MAX_SERVER_ERRORS:
+                    envelope = make_error_envelope(
+                        trace_ref=trace_ref,
+                        error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                        message=f"Poll endpoint returned HTTP {resp.status_code} repeatedly — server error, not a timeout",
+                    )
+                    return _envelope_to_result(envelope)
 
         except httpx.TimeoutException:
             logger.warning("Write poll: poll request timeout after %ds", elapsed)

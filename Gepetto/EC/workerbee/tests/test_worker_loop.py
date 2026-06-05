@@ -612,6 +612,14 @@ def _poll_404_response() -> MagicMock:
     return resp
 
 
+def _poll_500_response() -> MagicMock:
+    """Simulate poll endpoint returning a server error (5xx), used to verify
+    consecutive-error fail-fast vs. masking a persistent 500 as a timeout."""
+    resp = MagicMock()
+    resp.status_code = 500
+    return resp
+
+
 class TestWritePollConstants:
     """Verify polling constants."""
 
@@ -746,6 +754,62 @@ class TestBlockingPollForWrite:
         assert result.tool_call_log[0]["status"] == "error"
         assert result.tool_call_log[0]["was_error"] is True
         # 45s / 5s = 9 polls
+        assert mock_get.call_count == 9
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_poll_persistent_500_fails_fast(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """HTTP 202 → poll → every tick 500 → fail fast after
+        WRITE_POLL_MAX_SERVER_ERRORS (3) consecutive errors, not a 45s
+        timeout. Mirrors the delete detail-GET incident where a persistent
+        500 was masked as WRITE_APPROVAL_TIMEOUT for the full 9 polls."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("Server error."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_500_response()  # Always 500
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "error"
+        assert result.tool_call_log[0]["was_error"] is True
+        # Fail fast after 3 consecutive 5xx, not the full 9-poll timeout.
+        assert mock_get.call_count == 3
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_poll_intermittent_500_resets_counter(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """A healthy 200 between 5xx blips resets the consecutive-error counter:
+        500, 500, pending repeated never reaches 3-in-a-row, so the poll runs
+        to the normal timeout instead of failing fast — transient blips are
+        tolerated."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("Timed out."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.side_effect = [
+            _poll_500_response(),
+            _poll_500_response(),
+            _poll_pending_response(),
+        ] * 3  # 9 polls, never 3 consecutive 5xx
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "error"
+        assert result.tool_call_log[0]["was_error"] is True
+        # Each pending-200 resets the counter → no early abort → full 9 polls.
         assert mock_get.call_count == 9
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
