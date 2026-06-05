@@ -103,6 +103,15 @@ class TestPendingRequestDetailDTO:
         assert dto.target_pre_hash == "sha256:000000000000"
         assert dto.payload_bytes == 1024
 
+    def test_payload_hash_can_be_none(self):
+        """Delete records carry no payload — payload_hash must accept None.
+        The detail DTO was too strict (payload_hash: str) and 500'd on every
+        delete detail GET, which the worker poll then read as a timeout."""
+        payload = _detail_payload()
+        payload["payload_hash"] = None
+        dto = PendingRequestDetailDTO(**payload)
+        assert dto.payload_hash is None
+
     def test_target_pre_hash_can_be_none(self):
         """Required-nullable: key must be present, value may be None."""
         payload = _detail_payload()

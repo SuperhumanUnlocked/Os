@@ -180,7 +180,7 @@ class PendingRequestDetailDTO(BaseModel):
     client_id: str
     action: str
     path: str
-    payload_hash: str
+    payload_hash: Optional[str]
     target_pre_hash: Optional[str]
     created_at: str
     expires_at: str
