@@ -11,7 +11,7 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Unit tests for WriteExecutor (BL-060 AP-4b): workspace-stateless executor
+#   Unit tests for WriteExecutor: workspace-stateless executor
 #   that resolves the target against current_client_root (real PathResolver),
 #   verifies target pre-hash, then mutates via file_ops. file_ops is mocked;
 #   path resolution uses the real resolver against a real temp workspace.
@@ -33,7 +33,7 @@ Tests:
 5. UTF-8 content handling
 6. delete branch, payload-None hard error, edit, unknown action
 
-BL-060 AP-4b: the executor takes only file_ops; it resolves the target via
+The executor takes only file_ops; it resolves the target via
 the real PathResolver against request['current_client_root']. file_ops
 methods receive a ResolvedPath (not a raw path string).
 """
@@ -77,7 +77,7 @@ def mock_file_ops(temp_dir):
     file_ops.write_file = Mock(return_value={"status": "success"})
     file_ops.append_file = Mock(return_value={"status": "success"})
 
-    # delete_file emulates the real BL-058 AP-3.4c semantics on a ResolvedPath.
+    # delete_file emulates the real delete semantics on a ResolvedPath.
     def delete_file_side_effect(resolved):
         abs_path = resolved.absolute
         if not abs_path.exists():
@@ -297,11 +297,11 @@ def test_unknown_action_type(write_executor, temp_dir):
 
 
 # ============================================================================
-# WP-6a: Delete Branch + Defensive Assertion Tests
+# Delete Branch + Defensive Assertion Tests
 # ============================================================================
 
 def test_execute_delete_removes_file(write_executor, temp_dir):
-    """WP-6a: execute with action=delete removes file and returns bytes_deleted"""
+    """Execute with action=delete removes file and returns bytes_deleted."""
     # Create target file
     target_file = temp_dir["workspace_root"] / "to_delete.txt"
     target_file.write_text("delete me", encoding='utf-8')
@@ -324,7 +324,7 @@ def test_execute_delete_removes_file(write_executor, temp_dir):
 
 
 def test_execute_write_with_payload_none_hard_error(write_executor, temp_dir):
-    """WP-6a R4: write action with payload_file=None returns hard error"""
+    """Write action with payload_file=None returns hard error."""
     request = {
         "action": "write",
         "path": "test.txt",
@@ -341,7 +341,7 @@ def test_execute_write_with_payload_none_hard_error(write_executor, temp_dir):
 
 
 def test_execute_edit_writes_content_after(write_executor, mock_file_ops, temp_dir):
-    """BL-058 AP-3.3: edit action writes payload (== content_after) to target."""
+    """Edit action writes payload (== content_after) to target."""
     payload_file = temp_dir["payload_dir"] / "req_edit01.txt"
     payload_file.write_text("materialized content", encoding="utf-8")
 
@@ -365,7 +365,7 @@ def test_execute_edit_writes_content_after(write_executor, mock_file_ops, temp_d
 
 
 # ============================================================================
-# BL-060 AP-4b: target pre-hash moved into the executor
+# Target pre-hash check (owned by the executor)
 # ============================================================================
 
 def test_target_pre_hash_mismatch_integrity_failure(write_executor, mock_file_ops, temp_dir):

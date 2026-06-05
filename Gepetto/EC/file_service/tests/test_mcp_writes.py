@@ -34,7 +34,7 @@ class TestMCPWrites:
     def test_access_write_external_client_pending(self, mock_sleep, mcp_adapter, temp_workspace):
         """Pending write surfaces the consumer-poll wire contract.
 
-        BL-058 AP-6.1: pending_confirmation responses carry the polling
+        Pending_confirmation responses carry the polling
         anchor (request_id) plus the consumer-poll contract in `meta`
         (request_kind, retry_after_seconds, poll_tool) and the pending
         companion field expires_in_minutes.

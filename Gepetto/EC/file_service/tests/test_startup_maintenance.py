@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "AccessService Startup Maintenance Tests (BL-05X AP-8c)"
+# Title: "AccessService Startup Maintenance Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.StartupMaintenance.Tests"
@@ -11,9 +11,9 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Unit tests for the pending-store startup maintenance hooks added
-#   in BL-05X AP-8c: stale-approved reconciliation (Concept TQ-2) and
-#   orphan payload sweep (Concept TQ-3). Tests build AccessService via
+#   Unit tests for the pending-store startup maintenance hooks:
+#   stale-approved reconciliation and orphan payload sweep. Tests build
+#   AccessService via
 #   the shared temp_workspace fixture and exercise the helpers
 #   directly; HTTP-vs-MCP single-owner discipline is verified by
 #   constructing AccessService with run_startup_maintenance=False
@@ -26,7 +26,7 @@
 # ---
 
 """
-Startup maintenance tests for BL-05X AP-8c.
+Startup maintenance tests.
 
 Covers:
 - Stale-approved reconciliation transitions records older than
@@ -107,7 +107,7 @@ def _write_payload(svc: AccessService, request_id: str,
 
 
 # ============================================================================
-# Stale-approved reconciliation (Concept TQ-2)
+# Stale-approved reconciliation
 # ============================================================================
 
 def test_reconcile_stale_approved_transitions_old_record(temp_workspace):
@@ -162,7 +162,7 @@ def test_reconcile_stale_approved_no_op_on_pending(temp_workspace):
 
 
 # ============================================================================
-# Orphan payload sweep (Concept TQ-3)
+# Orphan payload sweep
 # ============================================================================
 
 def test_orphan_payload_sweep_deletes_old_orphan(temp_workspace):

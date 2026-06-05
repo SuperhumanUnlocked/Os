@@ -30,7 +30,7 @@ class TestMCPDelete:
     def test_delete_existing_file_pending(self, mock_sleep, mcp_adapter, temp_workspace):
         """Existing file: pending_confirmation with consumer-poll wire contract.
 
-        BL-058 AP-6.1: pending_confirmation responses carry the
+        Pending_confirmation responses carry the
         consumer-poll contract in `meta` (request_id, request_kind,
         retry_after_seconds, poll_tool) plus the pending companion fields
         (expires_in_minutes, target_pre_hash for delete). The file must
@@ -54,7 +54,7 @@ class TestMCPDelete:
         # knows its own input path).
         assert 'resolved_path' in result
 
-        # Consumer-poll contract (BL-058 AP-6.1 wire fields).
+        # Consumer-poll contract (wire fields).
         meta = result['meta']
         assert meta['request_kind'] == 'write_operation'
         assert meta['retry_after_seconds'] > 0
@@ -97,7 +97,7 @@ class TestMCPDelete:
     def test_delete_approved_executes(self, mock_sleep, mcp_adapter, temp_workspace):
         """Fast-path poll resolves to executed: handler returns executed outcome.
 
-        BL-058 AP-6.1: confirmation_hub.get_request is mocked so the
+        The confirmation_hub.get_request is mocked so the
         router's `_route_poll_hub` sees a terminal executed state on
         the first fast-path iteration. The OperationResult mock carries
         details[client_id] so the router's anti-IDOR owner check passes.
@@ -132,7 +132,7 @@ class TestMCPDelete:
         """Fast-path poll resolves to rejected: handler returns rejected and
         the target file survives on disk (no hub-side execution).
 
-        BL-058 AP-6.1: rejected outcome carries reason verbatim from the
+        Rejected outcome carries reason verbatim from the
         Hub's OperationResult. details[client_id] satisfies the router's
         anti-IDOR owner check.
         """

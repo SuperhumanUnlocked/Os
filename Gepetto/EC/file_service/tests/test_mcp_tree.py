@@ -109,7 +109,7 @@ class TestMCPTree:
         create_session(mcp_adapter)
 
         # file_ops.directory_tree called directly to exercise the max_entries
-        # knob handle_tree doesn't expose. file_ops is stateless (BL-060 AP-4b),
+        # knob handle_tree doesn't expose. file_ops is stateless,
         # so resolve the boundary first and hand it the ResolvedPath.
         resolved = resolve_path(temp_workspace['workspace'], ".")
         result = mcp_adapter.file_ops.directory_tree(resolved, max_entries=2)

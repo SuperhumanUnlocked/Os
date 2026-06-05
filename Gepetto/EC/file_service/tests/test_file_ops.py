@@ -12,7 +12,7 @@
 # Status: "Active"
 # Summary: >
 #   Unit tests for file_ops.py: truncation and all read/write operations
-#   with limit enforcement. file_ops is workspace-stateless (BL-060 AP-4b):
+#   with limit enforcement. file_ops is workspace-stateless:
 #   methods consume a ResolvedPath built via the real PathResolver. Boundary
 #   rejection is tested in test_path_resolver.py, not here.
 # Version: "0.1.0"
@@ -34,7 +34,7 @@ Tests cover:
 - Read whole-file / preview / tail / range with limits
 - Hash, delete, edit-purity
 
-Workspace-statelessness (BL-060 AP-4b): every path-taking file_ops method
+Workspace-statelessness: every path-taking file_ops method
 takes a ResolvedPath. Tests resolve through the real PathResolver via the
 _rp() helper, so they exercise the same boundary contract as production.
 Boundary-escape rejection is covered by test_path_resolver.py.
@@ -70,7 +70,7 @@ except ImportError:
 def _rp(workspace, rel: str) -> ResolvedPath:
     """Test helper: build a ResolvedPath via the real PathResolver.
 
-    file_ops is workspace-stateless (BL-060 AP-4b) — every path-taking method
+    file_ops is workspace-stateless — every path-taking method
     consumes a ResolvedPath. Tests resolve through the real resolver so they
     exercise the same boundary contract production uses. The resolver checks
     the boundary only (not target existence), so non-existent targets still
@@ -307,7 +307,7 @@ class TestFileOperations:
 
 
 class TestCalculateFileHash:
-    """Test FileOperations.calculate_file_hash (BL-058 AP-3.4a)."""
+    """Test FileOperations.calculate_file_hash."""
 
     def setup_method(self):
         self.temp_dir = tempfile.mkdtemp()
@@ -340,7 +340,7 @@ class TestCalculateFileHash:
 
 
 class TestDeleteFile:
-    """Test FileOperations.delete_file (BL-058 AP-3.4c: actually deletes)."""
+    """Test FileOperations.delete_file (actually deletes)."""
 
     def setup_method(self):
         self.temp_dir = tempfile.mkdtemp()
@@ -403,7 +403,7 @@ class TestDeleteFile:
 
 
 class TestEditFilePurity:
-    """Regression guard: edit_file must NOT mutate disk (BL-058 AP-3.3 Gemini guard).
+    """Regression guard: edit_file must NOT mutate disk.
 
     The router calls edit_file before branching auto-approve vs pending.
     If edit_file ever writes the target, a pending edit would silently

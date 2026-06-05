@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "S1 UI DTO Tests \u2014 Pending Response Wrappers (BL-05Y AP-2b-ii)"
+# Title: "S1 UI DTO Tests \u2014 Pending Response Wrappers"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests.DtosUiSessionsPendingResponses"
@@ -12,7 +12,7 @@
 # Status: "Active"
 # Summary: >
 #   Unit tests for the four /ops/pending/* response wrapper DTOs and
-#   the new PendingRequestDetailDTO item DTO (BL-05Y AP-2b-ii). Field
+#   the new PendingRequestDetailDTO item DTO. Field
 #   discipline, extra="forbid" enforcement, Literal validation, and
 #   Detail-vs-List shape distinction.
 # DocID: "bl05y-ap2bii-test-dtos-001"
@@ -28,7 +28,7 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""Tests for the S1 pending response wrapper DTOs (BL-05Y AP-2b-ii).
+"""Tests for the S1 pending response wrapper DTOs.
 
 The four top-level wrappers are the DTO discipline-hook surface for
 the four /ops/pending/* endpoints. PendingRequestDetailDTO is a new
@@ -118,10 +118,9 @@ class TestPendingRequestDetailDTO:
             PendingRequestDetailDTO(**payload)
 
     def test_status_accepts_any_string(self):
-        """current_status is a PendingStatus Literal post-Revision F.
+        """current_status is a PendingStatus Literal.
 
-        BL-05Y AP-4b Revision F: the legacy ``status: str`` was renamed to
-        ``current_status: PendingStatus`` for symmetry with
+        ``current_status: PendingStatus`` mirrors
         :class:`PendingOperationResultDTO`. The Literal narrows the wire
         contract — only valid DB statuses are accepted.
         """
@@ -199,7 +198,7 @@ class TestPendingRequestDetailDTO:
 
     def test_preview_field_rejected(self):
         """Detail form must NOT carry `preview` (List-only field).
-        Pin-test against AP-2b-ii Detail-vs-List separation."""
+        Pin-test against the Detail-vs-List separation."""
         payload = _detail_payload()
         payload["preview"] = "should not be here"
         with pytest.raises(ValidationError):
@@ -233,7 +232,7 @@ class TestPendingListResponse:
             PendingListResponse(status="error", count=0, pending_requests=[])
 
     def test_count_required(self):
-        """`count` is required (not optional). Pin-test against IST drift D-C."""
+        """`count` is required (not optional). Pin-test against silent drift."""
         with pytest.raises(ValidationError):
             PendingListResponse(status="success", pending_requests=[])
 
@@ -280,12 +279,10 @@ class TestPendingDetailResponse:
 # PendingOperationResultDTO \u2014 POST .../approve, POST .../reject
 # ============================================================================
 #
-# Mirror of OperationResult on the HTTP boundary. Replaces the legacy
-# PendingApproveResponse / PendingRejectResponse (BL-05Y AP-4a S1+S2+S3 +
-# IST-Revision D). Field discipline: Pflicht=operation+outcome+request_id,
-# everything else Optional (consistent with OperationResult.as_dict() filter
-# from AP-3 Revision B). No correlation_id (header-only per S2 \u03b3). No
-# message (display strings are UI concern per S3).
+# Mirror of OperationResult on the HTTP boundary. Field discipline:
+# Pflicht=operation+outcome+request_id, everything else Optional (consistent
+# with OperationResult.as_dict() filter). No correlation_id (header-only). No
+# message (display strings are UI concern).
 
 
 class TestPendingOperationResultDTO:
@@ -387,7 +384,7 @@ class TestPendingOperationResultDTO:
             PendingOperationResultDTO(operation="approve", request_id="r1")
 
     def test_no_correlation_id_field(self):
-        """correlation_id is NOT in this DTO (S2 \u03b3): lives in X-Request-ID
+        """correlation_id is NOT in this DTO: lives in X-Request-ID
         response header, not in body. extra=forbid rejects it."""
         with pytest.raises(ValidationError):
             PendingOperationResultDTO(
@@ -398,7 +395,7 @@ class TestPendingOperationResultDTO:
             )
 
     def test_no_message_field(self):
-        """message is NOT in this DTO (S3): display strings are UI concern.
+        """message is NOT in this DTO: display strings are UI concern.
         extra=forbid rejects it."""
         with pytest.raises(ValidationError):
             PendingOperationResultDTO(

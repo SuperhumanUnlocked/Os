@@ -53,9 +53,9 @@ def temp_workspace(tmp_path):
     # Data directory
     (workspace / "data").mkdir()
 
-    # BL-05X AP-2: prepare access.db schema via persistence framework
-    # before any AccessService / MCPAdapter / TestClient instantiates the
-    # stores. The M² stores no longer create their schema in _init_db().
+    # Prepare access.db schema via persistence framework before any
+    # AccessService / MCPAdapter / TestClient instantiates the stores. The
+    # M² stores no longer create their schema in _init_db().
     apply_access_migrations(workspace / "data" / "access.db")
     
     # service.yaml
@@ -139,7 +139,7 @@ def approve_session_request(adapter):
       2. session_manager.create_session(client_id, revision) — activates
          the session so the consumer's repeated tool call succeeds.
 
-    Used by AP-6.1 consumer-poll cycle tests that need the workflow-store
+    Used by consumer-poll cycle tests that need the workflow-store
     side-effects, not just an active auth session.
     """
     svc = adapter.access_service

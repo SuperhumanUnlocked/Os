@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "Client Settings Tests (WP 3.3b)"
+# Title: "Client Settings Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.Tests.ClientSettings"
@@ -10,7 +10,7 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Tests for WP 3.3b client settings DB, approval policy wiring,
+#   Tests for client settings DB, approval policy wiring,
 #   and /ops/clients API endpoints.
 # Version: "1.0.0"
 # DocID: "test-client-settings-001"
@@ -21,13 +21,13 @@
 # ---
 
 """
-Tests for WP 3.3b — Client Settings & Approval Policy.
+Tests for Client Settings & Approval Policy.
 
 Coverage:
   #4  check_access() step 4 policy-driven (auto vs pending)
-  #5  Zone deny overrides auto-approve (INV-1)
-  #8  Dual-Path Write Endpoints (WP 3.3b AP-3a)
-  #8  Read Auto-Approve: Session Gate Bypass (WP 3.3b bugfix)
+  #5  Zone deny overrides auto-approve
+  #8  Dual-Path Write Endpoints
+  #8  Read Auto-Approve: Session Gate Bypass
 """
 
 import sqlite3
@@ -101,7 +101,7 @@ def ws(tmp_path):
         ],
     )
 
-    # BL-05X AP-2: AccessService no longer creates schema on construction
+    # AccessService no longer creates schema on construction
     # (the M² store _init_db() methods were removed). Tests must prepare
     # access.db via the persistence framework before AccessService runs
     # its startup cleanup queries against the new tables.
@@ -188,7 +188,7 @@ class TestCheckAccessStep4:
 
 
 # ============================================================================
-# #8 Dual-Path Write Endpoints (WP 3.3b AP-3a)
+# #8 Dual-Path Write Endpoints
 # ============================================================================
 
 
@@ -201,7 +201,7 @@ class TestDualPathWriteEndpoints:
         (self.workspace / "test.txt").write_text("line one\nline two\nline three\n")
         (self.workspace / "data").mkdir()
 
-        # BL-05X AP-2: prepare access.db schema via persistence framework
+        # Prepare access.db schema via persistence framework
         # before create_app() instantiates AccessService internally.
         apply_access_migrations(self.workspace / "data" / "access.db")
 
@@ -434,7 +434,7 @@ class TestDualPathWriteEndpoints:
 
 
 # ============================================================================
-# #8 Read Auto-Approve: Session Gate Bypass (WP 3.3b bugfix)
+# #8 Read Auto-Approve: Session Gate Bypass
 # ============================================================================
 
 
@@ -472,9 +472,8 @@ class TestReadAutoApproveBypass:
         assert decision.status == "allow"
 
     def test_local_read_auto_false_requires_session(self, svc, gov_tooling):
-        """internal_2 with read_auto_approve=False -> session_required (BL-058 AP-3.1).
+        """internal_2 with read_auto_approve=False -> session_required.
 
-        Previously denied with reason 'read_not_auto_approved' (INV-4).
         Symmetry with external: client_type is no longer a read-policy axis.
         """
         gov_tooling.set_approval("internal_2", read=False, actor="test")
@@ -483,14 +482,14 @@ class TestReadAutoApproveBypass:
         assert decision.reason == "no_active_session_pending_approval"
 
     def test_local_list_auto_false_requires_session(self, svc, gov_tooling):
-        """internal with read_auto=False -> list session_required (BL-058 AP-3.1)."""
+        """internal with read_auto=False -> list session_required."""
         gov_tooling.set_approval("internal_3", read=False, actor="test")
         decision = svc.check_access("internal_3", "list", ".")
         assert decision.status == "session_required"
         assert decision.reason == "no_active_session_pending_approval"
 
     def test_local_tree_auto_false_requires_session(self, svc, gov_tooling):
-        """internal with read_auto=False -> tree session_required (BL-058 AP-3.1)."""
+        """internal with read_auto=False -> tree session_required."""
         gov_tooling.set_approval("internal_2", read=False, actor="test")
         decision = svc.check_access("internal_2", "tree", ".")
         assert decision.status == "session_required"
@@ -512,8 +511,8 @@ class TestReadAutoApproveBypass:
     def test_runtime_toggle_read_auto_local(self, svc, gov_tooling):
         """Toggling read_auto_approve at runtime affects next read (local).
 
-        Post BL-058 AP-3.1: internal client toggles through session_required
-        (symmetric to external), not denied.
+        Internal client toggles through session_required (symmetric to
+        external).
         """
         assert svc.check_access("internal_2", "read_preview", "test.txt").status == "allow"
         gov_tooling.set_approval("internal_2", read=False, actor="test")
@@ -523,7 +522,7 @@ class TestReadAutoApproveBypass:
 
 
 class TestEditDryRunGovernance:
-    """check_access for edit_dry_run treats it as a read action (BL-058 AP-3.3).
+    """check_access for edit_dry_run treats it as a read action.
 
     edit_dry_run is state-less from the target's perspective, so its policy
     follows read_auto_approve + session state — symmetric to read_preview.

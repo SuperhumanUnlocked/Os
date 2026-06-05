@@ -10,7 +10,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Verifies the BL-05X AP-2 contract: AccessService consumes a
+#   Verifies the bootstrap contract: AccessService consumes a
 #   migrated access.db prepared via the persistence framework
 #   (apply_access_migrations). The M² stores no longer create their
 #   schema in _init_db(); the schema must come from the migration
@@ -27,7 +27,7 @@
 # ---
 
 """
-BL-05X AP-2 Bootstrap Contract Tests
+Bootstrap Contract Tests
 
 Locks in the new test/production bootstrap pattern introduced when the
 M² store _init_db() methods were removed:

@@ -49,7 +49,7 @@ def client_root(tmp_path):
 
 
 # ----------------------------------------------------------------------------
-# Happy path + stable relative output (Concept Test 6)
+# Happy path + stable relative output
 # ----------------------------------------------------------------------------
 
 def test_relative_inside_root_resolves(client_root):
@@ -136,7 +136,7 @@ def test_outside_error_carries_resolved_path(client_root, tmp_path):
 
 
 # ----------------------------------------------------------------------------
-# Symlink escape (Concept Test 2) -- the technical crux
+# Symlink escape -- the technical crux
 # ----------------------------------------------------------------------------
 
 def _symlink_or_skip(link: Path, target: Path):

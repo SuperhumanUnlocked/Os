@@ -78,7 +78,7 @@ class TestHTTPAdapter:
         # Create data directory
         (self.workspace / "data").mkdir()
 
-        # BL-05X AP-2: prepare access.db schema via persistence framework
+        # Prepare access.db schema via persistence framework
         # before AccessService instantiates the M² stores (which no longer
         # create their schema in _init_db()).
         apply_access_migrations(self.workspace / "data" / "access.db")
@@ -192,7 +192,7 @@ class TestHTTPAdapter:
         assert "Line 1" in data["content"]
 
     def test_access_read_returns_full_content(self):
-        """BL-070: /access_read returns the whole file (route_read('read'))."""
+        """/access_read returns the whole file (route_read('read'))."""
         response = self.client.post(
             "/access_read",
             json={"client_id": "internal_2", "path": "test.txt"},
@@ -367,12 +367,7 @@ class TestHTTPAdapter:
 
 
 class TestOpsEndpointsStubs:
-    """
-    Smoke tests for Ops endpoints (Phase 2.6 - WP-C1).
-    
-    Commit 1: Stubs return 501 when enabled.
-    Commit 2: Full implementation.
-    """
+    """Smoke tests for Ops endpoints."""
     
     @pytest.fixture
     def config_with_ops_enabled(self, tmp_path):
@@ -556,7 +551,7 @@ logging:
 
 class TestOpsReadEndpoints:
     """
-    Tests for Ops Read endpoints (Phase 2.6 - WP-C1.2 Phase 1).
+    Tests for Ops Read endpoints.
     
     GET /ops/pending (list)
     GET /ops/pending/{request_id} (detail)
@@ -795,11 +790,10 @@ logging:
         assert "path" in req
         assert "created_at" in req
         assert "expires_at" in req
-        # BL-05Y AP-4b Revision F: `status` renamed to `current_status`.
         assert "current_status" in req
         # Pending phase — outcome is terminal-only (Option 2): the Hub returns
         # outcome=None for pending records, the operation has no outcome yet.
-        # Wire shape per AP-2b-ii required-nullable discipline: all fields
+        # Required-nullable wire discipline: all fields
         # always present, null when not populated.
         assert req["outcome"] is None
         assert req["failure_class"] is None
@@ -818,8 +812,8 @@ logging:
         assert "payload" not in req
 
     def test_ops_pending_detail_terminal_rejected_carries_outcome(self, app_with_pending):
-        """BL-05Y AP-4b Revision F: rejected request's detail-poll returns
-        outcome + reason + resolved_by/_at fields.
+        """Rejected request's detail-poll returns outcome + reason +
+        resolved_by/_at fields.
         """
         app, client, request_ids = app_with_pending
         # Reject the first pending request.
@@ -860,7 +854,7 @@ logging:
         assert data["error"] == "NotFound"
 
     # ------------------------------------------------------------------
-    # BL-070 AP-B — Worker-Self-Read on GET /ops/pending/{id}
+    # Worker-Self-Read on GET /ops/pending/{id}
     # Fixture capabilities (canonical seed): internal_2 = pure worker
     # (worker=1, gov=0, owns request_ids[1]); external_1 = non-cap
     # (owns request_ids[0]); internal_0 = dual (worker=1, gov=1).
@@ -1060,7 +1054,7 @@ logging:
 
 
 class TestOpsActionEndpoints:
-    """Test Ops action endpoints (approve/reject) - Phase 2."""
+    """Test Ops action endpoints (approve/reject)."""
     
     # ========================================
     # APPROVE TESTS
@@ -1078,11 +1072,11 @@ class TestOpsActionEndpoints:
         
         assert response.status_code == 200
         data = response.json()
-        # New wire shape: OperationResult mirror (BL-05Y AP-4a)
+        # Wire shape: OperationResult mirror
         assert data["outcome"] == "executed"
         assert data["operation"] == "approve"
         assert data["request_id"] == request_ids[0]
-        # IST-Revision D: resolved_by reflects actual approver, not hardcoded "admin"
+        # resolved_by reflects actual approver, not hardcoded "admin"
         assert data["resolved_by"] == "internal_0"
         # correlation_id moved from body to X-Request-ID response header
         assert "X-Request-ID" in response.headers
@@ -1193,11 +1187,11 @@ class TestOpsActionEndpoints:
         
         assert response.status_code == 200
         data = response.json()
-        # New wire shape: OperationResult mirror (BL-05Y AP-4a)
+        # Wire shape: OperationResult mirror
         assert data["outcome"] == "rejected"
         assert data["operation"] == "reject"
         assert data["request_id"] == request_ids[1]
-        # IST-Revision D: resolved_by reflects actual rejecter, not hardcoded "admin"
+        # resolved_by reflects actual rejecter, not hardcoded "admin"
         assert data["resolved_by"] == "internal_0"
         # correlation_id moved from body to X-Request-ID response header
         assert "X-Request-ID" in response.headers
@@ -1206,11 +1200,8 @@ class TestOpsActionEndpoints:
     def test_ops_reject_with_reason_body_propagates(self, app_with_pending):
         """Reject with structured reason body propagates reason through to result.
 
-        BL-05Y AP-4a IST-Revision D: reject endpoint now accepts an optional
-        PendingRejectRequest body so operators (UI / Worker Bee) can attach a
-        structured rejection reason. Previously the endpoint accepted no body,
-        and the Hub recorded reason=None for every HTTP reject — data loss
-        between operator intent and persisted record.
+        The reject endpoint accepts an optional PendingRejectRequest body so
+        operators (UI / Worker Bee) can attach a structured rejection reason.
         """
         app, client, request_ids = app_with_pending
 
@@ -1230,10 +1221,10 @@ class TestOpsActionEndpoints:
     def test_ops_reject_without_body_preserves_backwards_compat(self, app_with_pending):
         """Reject without body still works (legacy callers): reason omitted.
 
-        BL-05Y AP-4a: PendingRejectRequest body is optional on the endpoint.
-        Callers that POST without a JSON body get reason=None propagated to
-        the Hub — identical to the pre-AP-4a behaviour. Backwards-compat for
-        existing tests and clients (UI may not send a reason in v1).
+        PendingRejectRequest body is optional on the endpoint. Callers that
+        POST without a JSON body get reason=None propagated to the Hub.
+        Backwards-compat for existing tests and clients (UI may not send a
+        reason in v1).
         """
         app, client, request_ids = app_with_pending
 

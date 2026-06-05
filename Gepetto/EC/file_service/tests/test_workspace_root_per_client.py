@@ -450,7 +450,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
         )
 
         # The reject_request call records reason in store.result_json as JSON;
-        # decode and read it back via the store (canonical surface post-BL-05X).
+        # decode and read it back via the store (canonical surface).
         import json as _json
         rejected_record = svc.confirmation_hub.store.get(req_id)
         assert rejected_record.status == "rejected"
@@ -789,10 +789,9 @@ class TestEndpointsHttpContract:
     def test_get_clients_returns_governance_dto_shape(self, tmp_path):
         """GET /ops/clients projects rows through GovernanceClientDTO.
 
-        Pin-test for Edit 6: shape includes is_bound + workspace_root
-        and excludes the legacy *_authorized + policy_role + runtime
-        fields. Mirrors test_ops_authz.test_ops_clients_get_authorized
-        but lives here for AP-6 traceability.
+        Pin-test: shape includes is_bound + workspace_root and excludes
+        the legacy *_authorized + policy_role + runtime fields. Mirrors
+        test_ops_authz.test_ops_clients_get_authorized.
         """
         client, _ = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
         resp = client.get(
