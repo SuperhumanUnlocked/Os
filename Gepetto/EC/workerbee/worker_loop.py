@@ -64,6 +64,7 @@ from .result_envelope import (
     WorkerResult,
     WorkerTaskRequest,
     make_error_envelope,
+    make_rejected_envelope,
     make_success_envelope,
     make_worker_result,
 )
@@ -260,7 +261,7 @@ def _poll_for_write_approval(
     Polling outcomes:
       - ``current_status`` in {pending, approved} → continue polling
       - ``outcome == "executed"``                 → success envelope
-      - ``outcome == "rejected"``                 → error envelope with reason
+      - ``outcome == "rejected"``                 → rejected envelope (not an error)
       - ``outcome == "failed"``                   → error envelope with
                                                     failure_class + reason
       - ``outcome == "expired"``                  → error envelope
@@ -337,11 +338,9 @@ def _poll_for_write_approval(
                     detail = reason or "Request rejected"
                     by_clause = f" by {resolved_by}" if resolved_by else ""
                     logger.info("Write poll: rejected after %ds: %s", elapsed, detail)
-                    envelope = make_error_envelope(
+                    envelope = make_rejected_envelope(
                         trace_ref=trace_ref,
-                        error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                         message=f"Write rejected{by_clause}: {detail}",
-                        retryable=False,
                     )
                     return _envelope_to_result(envelope)
 
@@ -674,7 +673,7 @@ def run_worker_task(
                 stagnation.record_tool_call(tool_name, args, was_error)
 
                 # Write-ops counter (INV-2)
-                if not was_error and tool_name in WRITE_TOOL_NAMES:
+                if result_dict.get("status") == "success" and tool_name in WRITE_TOOL_NAMES:
                     write_ops_count += 1
                     if write_ops_count >= max_write_ops:
                         logger.warning(

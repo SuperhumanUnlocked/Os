@@ -678,7 +678,8 @@ class TestBlockingPollForWrite:
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     def test_202_poll_rejected(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
-        """HTTP 202 → poll → rejected → error envelope, LLM sees rejection."""
+        """HTTP 202 → poll → rejected → rejected envelope (governance decision,
+        not a tool error); LLM sees the rejection and stops."""
         mock_pf.return_value = _preflight_pass()
         mock_llm.side_effect = [
             _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
@@ -690,8 +691,35 @@ class TestBlockingPollForWrite:
         result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
 
         assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "error"
-        assert result.tool_call_log[0]["was_error"] is True
+        assert result.tool_call_log[0]["status"] == "rejected"
+        assert result.tool_call_log[0]["was_error"] is False
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_three_rejects_varied_paths_no_stagnation(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """Three consecutive rejected writes with varied paths are governance
+        decisions, not tool errors — they must not trip consecutive-errors
+        stagnation. Mirrors the live incident where a worker varied the path
+        after each reject and aborted on the third."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "a.txt", "content": "x"}),
+            _llm_tool_call_response("access_write", {"path": "b.txt", "content": "x"}),
+            _llm_tool_call_response("access_write", {"path": "c.txt", "content": "x"}),
+            _llm_stop_response("All three writes were rejected; stopping."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_rejected_response("Policy violation")
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.total_tool_calls == 3
+        assert all(e["status"] == "rejected" for e in result.tool_call_log)
+        assert all(e["was_error"] is False for e in result.tool_call_log)
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
