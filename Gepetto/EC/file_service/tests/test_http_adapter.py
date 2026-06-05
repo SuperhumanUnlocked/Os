@@ -1218,13 +1218,13 @@ class TestOpsActionEndpoints:
         assert data["reason"] == "Stale draft, superseded by req X"
         assert data["resolved_by"] == "internal_0"
 
-    def test_ops_reject_without_body_preserves_backwards_compat(self, app_with_pending):
-        """Reject without body still works (legacy callers): reason omitted.
+    def test_ops_reject_without_body_defaults_reason(self, app_with_pending):
+        """Reject without a body still works and now carries a default reason.
 
-        PendingRejectRequest body is optional on the endpoint. Callers that
-        POST without a JSON body get reason=None propagated to the Hub.
-        Backwards-compat for existing tests and clients (UI may not send a
-        reason in v1).
+        PendingRejectRequest body stays optional on the endpoint (bodyless
+        POST → 200, the backwards-compat the UI relies on). With no operator
+        text supplied, the Hub fills in OPERATOR_REJECT_REASON so the consumer
+        never sees a null reason; a body-supplied reason still wins.
         """
         app, client, request_ids = app_with_pending
 
@@ -1237,9 +1237,9 @@ class TestOpsActionEndpoints:
         assert response.status_code == 200
         data = response.json()
         assert data["outcome"] == "rejected"
-        # No reason in the response — field is filtered out by
-        # response_model_exclude_none=True because Hub stored reason=None.
-        assert "reason" not in data
+        # Bodyless reject → Hub-supplied default reason (a human declined via
+        # the UI), never null.
+        assert data["reason"] == "operator_rejected"
 
 
     def test_ops_reject_unauthorized_client(self, app_with_pending):

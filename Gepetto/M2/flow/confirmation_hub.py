@@ -63,6 +63,11 @@ from Gepetto.M2.flow.operation_result import FailureClass, OperationResult
 CLIENT_ROOT_CHANGED_REASON = "client_root_changed"
 CLIENT_ROOT_UNVERIFIABLE_REASON = "client_root_unverifiable"
 
+# Fallback when a manual reject carries no operator-supplied reason: a human
+# declined via the UI, which IS the reason. A specific reason passed through the
+# request body wins over this default.
+OPERATOR_REJECT_REASON = "operator_rejected"
+
 
 def _normalize_root(root: str) -> str:
     """Lexical root normalisation for the drift-gate string compare.
@@ -439,6 +444,10 @@ class ConfirmationHub:
                 If the record vanished between transition and get: outcome="not_found".
             On EXPIRED: outcome="expired", current_status="expired".
         """
+        # A reject always carries a reason; a missing one means a human declined
+        # via the UI without supplying text. System rejects (drift/sweep) pass
+        # their own reason and are unaffected.
+        reason = reason or OPERATOR_REJECT_REASON
         result = self.store.reject(
             request_id,
             resolved_by=rejected_by,

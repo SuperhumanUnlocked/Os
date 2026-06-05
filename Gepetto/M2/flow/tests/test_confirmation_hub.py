@@ -48,6 +48,7 @@ from Gepetto.M2.flow.confirmation_hub import (
     ConfirmationHub,
     CLIENT_ROOT_CHANGED_REASON,
     CLIENT_ROOT_UNVERIFIABLE_REASON,
+    OPERATOR_REJECT_REASON,
 )
 from Gepetto.EC.file_service.write_executor import WriteExecutor
 from Gepetto.EC.file_service.test_support import apply_access_migrations
@@ -353,6 +354,31 @@ def test_reject_request_updates_state_and_cleans(confirmation_hub, temp_dir):
     # Payload cleaned
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     assert not payload_file.exists()
+
+
+def test_reject_request_defaults_reason_when_omitted(confirmation_hub):
+    """A reject with no supplied reason falls back to OPERATOR_REJECT_REASON.
+
+    A manual reject must never surface reason=None to the consumer; the
+    operator's UI decline IS the reason. The default lands on both the direct
+    result and the persisted result_json (the poll path reads the latter).
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="test_client",
+        action="write",
+        path="test.txt",
+        content="Test Content",
+        client_root_at_request=CLIENT_ROOT,
+    )
+
+    result = confirmation_hub.reject_request(request_id)
+
+    assert result.outcome == "rejected"
+    assert result.reason == OPERATOR_REJECT_REASON
+
+    record = confirmation_hub.store.get(request_id)
+    rj = json.loads(record.result_json)
+    assert rj["reason"] == OPERATOR_REJECT_REASON
 
 
 def test_reject_request_propagates_rejected_by(
