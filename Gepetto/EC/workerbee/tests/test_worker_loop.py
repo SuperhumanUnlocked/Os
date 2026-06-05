@@ -50,6 +50,7 @@ from Gepetto.EC.workerbee.result_envelope import (
 from Gepetto.EC.workerbee.worker_loop import (
     WRITE_POLL_INTERVAL,
     WRITE_POLL_MAX,
+    _llm_tool_content,
     estimate_tokens,
     extract_think_block,
     run_worker_task,
@@ -1029,3 +1030,38 @@ class TestWriteOpsCounter:
 
         assert result.termination == "write_limit_exceeded"
         assert result.final_answer is None
+
+
+# ============================================================================
+# AP-9 Ebene 1: LLM-Facing Payload Projection
+# ============================================================================
+
+
+class TestLLMToolContentProjection:
+    """Lean LLM projection keeps status + payload, drops telemetry."""
+
+    def test_success_keeps_status_and_data_only(self):
+        full = {
+            "status": "success", "trace_ref": "toolcall-0001",
+            "data": "file contents", "processing_stage": "raw",
+            "original_chars": 13, "delivered_chars": 13,
+        }
+        assert _llm_tool_content(full) == {"status": "success", "data": "file contents"}
+
+    def test_error_keeps_status_type_message(self):
+        full = {
+            "status": "error", "trace_ref": "toolcall-0002",
+            "error_type": "tool_timeout", "message": "timed out", "retryable": True,
+        }
+        assert _llm_tool_content(full) == {
+            "status": "error", "error_type": "tool_timeout", "message": "timed out",
+        }
+
+    def test_rejected_keeps_status_message(self):
+        full = {
+            "status": "rejected", "trace_ref": "toolcall-0003",
+            "message": "Write rejected: operator_rejected", "retryable": False,
+        }
+        assert _llm_tool_content(full) == {
+            "status": "rejected", "message": "Write rejected: operator_rejected",
+        }

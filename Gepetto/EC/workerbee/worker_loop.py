@@ -233,6 +233,17 @@ def _envelope_to_result(envelope) -> dict[str, Any]:
     return d
 
 
+def _llm_tool_content(result: dict[str, Any]) -> dict[str, Any]:
+    """Lean projection of a tool result for the LLM messages array. Telemetry
+    (trace_ref, processing_stage, char counts, retryable) stays in the full
+    result for the log but is not re-sent to the model on every turn."""
+    lean: dict[str, Any] = {"status": result["status"]}
+    for key in ("data", "error_type", "message"):
+        if key in result:
+            lean[key] = result[key]
+    return lean
+
+
 # ============================================================================
 # Write Approval Polling (AD-3.17)
 # ============================================================================
@@ -315,16 +326,12 @@ def _poll_for_write_approval(
                     continue
 
                 # Terminal states — read Hub-reconstructed fields.
-                resolved_by = request_data.get("resolved_by")
                 reason = request_data.get("reason")
                 failure_class = request_data.get("failure_class")
 
                 if outcome == "executed":
                     logger.info("Write poll: executed after %ds", elapsed)
-                    if resolved_by:
-                        data = f"Write operation executed (approved by {resolved_by})."
-                    else:
-                        data = "Write operation approved and executed."
+                    data = "Write operation approved and executed."
                     envelope = make_success_envelope(
                         trace_ref=trace_ref,
                         data=data,
@@ -336,11 +343,10 @@ def _poll_for_write_approval(
 
                 if outcome == "rejected":
                     detail = reason or "Request rejected"
-                    by_clause = f" by {resolved_by}" if resolved_by else ""
                     logger.info("Write poll: rejected after %ds: %s", elapsed, detail)
                     envelope = make_rejected_envelope(
                         trace_ref=trace_ref,
-                        message=f"Write rejected{by_clause}: {detail}",
+                        message=f"Write rejected: {detail}",
                     )
                     return _envelope_to_result(envelope)
 
@@ -651,7 +657,7 @@ def run_worker_task(
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc_id,
-                    "content": json.dumps(result_dict, ensure_ascii=False),
+                    "content": json.dumps(_llm_tool_content(result_dict), ensure_ascii=False),
                 })
 
                 total_tool_calls += 1
