@@ -50,7 +50,9 @@ from Gepetto.EC.workerbee.result_envelope import (
 from Gepetto.EC.workerbee.worker_loop import (
     WRITE_POLL_INTERVAL,
     WRITE_POLL_MAX,
+    _GOVERNANCE_DIAGNOSTIC_FIELDS,
     _llm_tool_content,
+    _reject_message,
     estimate_tokens,
     extract_think_block,
     run_worker_task,
@@ -1065,3 +1067,74 @@ class TestLLMToolContentProjection:
         assert _llm_tool_content(full) == {
             "status": "rejected", "message": "Write rejected: operator_rejected",
         }
+
+
+# ============================================================================
+# AP-9 Ebene 2: Governance-Wrapper Stripping (LLM body) + Reject Messages
+# ============================================================================
+
+
+class TestGovernanceFieldStripping:
+    """S1 governance diagnostics are stripped from the LLM body; the full
+    result keeps them for telemetry/log."""
+
+    _GOV = {
+        "resolved_path": "D:\\Lab\\a.txt",
+        "client_workspace_root": "D:\\Lab",
+        "requested_path_kind": "relative",
+        "approval_mode": "auto",
+        "approval_outcome": "approved",
+        "client_id": "external_1",
+    }
+
+    def test_denylist_is_exactly_the_six_governance_fields(self):
+        # Worker-owned denylist: if S1 adds a diagnostic field, this guard
+        # fails and the list is updated deliberately (no silent passthrough).
+        assert set(_GOVERNANCE_DIAGNOSTIC_FIELDS) == {
+            "resolved_path", "client_workspace_root", "requested_path_kind",
+            "approval_mode", "approval_outcome", "client_id",
+        }
+
+    def test_strips_governance_fields_keeps_tool_payload(self):
+        body = {**self._GOV, "entries": ["a.txt", "b.txt"]}
+        full = {"status": "success", "trace_ref": "tc-1", "data": json.dumps(body)}
+        cleaned = json.loads(_llm_tool_content(full)["data"])
+        assert cleaned == {"entries": ["a.txt", "b.txt"]}
+
+    def test_full_result_data_not_mutated(self):
+        original = json.dumps({**self._GOV, "entries": ["a.txt"]})
+        full = {"status": "success", "trace_ref": "tc-2", "data": original}
+        _llm_tool_content(full)
+        assert full["data"] == original  # log keeps the wrapper
+
+    def test_non_json_data_passes_through(self):
+        full = {"status": "success", "trace_ref": "tc-3", "data": "plain file contents"}
+        assert _llm_tool_content(full)["data"] == "plain file contents"
+
+    def test_json_without_governance_fields_unchanged(self):
+        body = {"entries": ["a.txt"], "count": 1}
+        full = {"status": "success", "trace_ref": "tc-4", "data": json.dumps(body)}
+        assert json.loads(_llm_tool_content(full)["data"]) == body
+
+
+class TestRejectMessages:
+    """Reason-specific reject text so the model states the real cause instead
+    of confabulating a path/boundary explanation."""
+
+    def test_operator_rejected_disclaims_boundary_error(self):
+        msg = _reject_message("operator_rejected")
+        assert "operator" in msg.lower()
+        assert "boundary" in msg.lower()  # explicitly NOT a path/boundary error
+
+    def test_each_known_reason_has_specific_prose(self):
+        for reason in ("operator_rejected", "client_root_changed",
+                       "client_root_unverifiable", "rejected_workspace_change"):
+            msg = _reject_message(reason)
+            assert msg
+            assert reason not in msg  # specific prose, not the raw reason code
+
+    def test_unknown_reason_falls_back_to_raw(self):
+        assert _reject_message("some_new_reason") == "Write rejected: some_new_reason"
+
+    def test_none_reason_has_safe_fallback(self):
+        assert _reject_message(None) == "Write rejected: request rejected"

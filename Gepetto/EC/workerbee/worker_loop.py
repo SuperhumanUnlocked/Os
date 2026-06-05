@@ -147,7 +147,6 @@ def execute_tool_call(
             trace_ref=trace_ref,
             error_type=ToolErrorType.UNKNOWN_TOOL.value,
             message=f"Tool '{tool_name}' not found. Available: {ALL_TOOL_NAMES}",
-            retryable=False,
         )
         return _envelope_to_result(envelope)
 
@@ -182,7 +181,6 @@ def execute_tool_call(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message="HTTP 202 but no request_id in response",
-                    retryable=False,
                 )
                 return _envelope_to_result(envelope)
             logger.info("Tool %s returned 202 (pending), polling request %s",
@@ -195,7 +193,6 @@ def execute_tool_call(
                 trace_ref=trace_ref,
                 error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                 message=f"HTTP {resp.status_code}: {resp.text[:500]}",
-                retryable=resp.status_code >= 500,
             )
             return _envelope_to_result(envelope)
     except httpx.TimeoutException:
@@ -203,7 +200,6 @@ def execute_tool_call(
             trace_ref=trace_ref,
             error_type=ToolErrorType.TOOL_TIMEOUT.value,
             message=f"Tool call timed out after {TOOL_REQUEST_TIMEOUT}s",
-            retryable=True,
         )
         return _envelope_to_result(envelope)
     except Exception as e:
@@ -211,7 +207,6 @@ def execute_tool_call(
             trace_ref=trace_ref,
             error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
             message=str(e)[:500],
-            retryable=False,
         )
         return _envelope_to_result(envelope)
 
@@ -228,20 +223,68 @@ def _envelope_to_result(envelope) -> dict[str, Any]:
         d["error_type"] = envelope.error_type
     if envelope.message:
         d["message"] = envelope.message
-    if envelope.retryable is not None:
-        d["retryable"] = envelope.retryable
     return d
+
+
+# Governance diagnostics injected by S1 (AP-10.5b) onto every response. They
+# serve operators/adapters and must not enter the LLM context — the worker
+# strips this known wrapper, the inverse of the S1 injection. Worker-owned
+# denylist by design (no import from access_service): if S1 adds a new
+# diagnostic field, the guard test fails and this list is updated deliberately.
+_GOVERNANCE_DIAGNOSTIC_FIELDS = (
+    "resolved_path",
+    "client_workspace_root",
+    "requested_path_kind",
+    "approval_mode",
+    "approval_outcome",
+    "client_id",
+)
+
+
+def _strip_governance_fields(data: str | None) -> str | None:
+    """Remove the S1 governance wrapper from a tool result body. The tool-
+    specific payload (read/list/search/tree) is left untouched. Returns the
+    input unchanged if it is not a JSON object."""
+    if not data:
+        return data
+    try:
+        body = json.loads(data)
+    except (json.JSONDecodeError, ValueError):
+        return data
+    if not isinstance(body, dict) or not any(k in body for k in _GOVERNANCE_DIAGNOSTIC_FIELDS):
+        return data
+    cleaned = {k: v for k, v in body.items() if k not in _GOVERNANCE_DIAGNOSTIC_FIELDS}
+    return json.dumps(cleaned, ensure_ascii=False)
 
 
 def _llm_tool_content(result: dict[str, Any]) -> dict[str, Any]:
     """Lean projection of a tool result for the LLM messages array. Telemetry
-    (trace_ref, processing_stage, char counts, retryable) stays in the full
-    result for the log but is not re-sent to the model on every turn."""
+    (trace_ref, processing_stage, char counts) stays in the full result for the
+    log; the S1 governance wrapper is stripped from the data body. The full
+    result keeps everything."""
     lean: dict[str, Any] = {"status": result["status"]}
-    for key in ("data", "error_type", "message"):
+    if "data" in result:
+        lean["data"] = _strip_governance_fields(result["data"])
+    for key in ("error_type", "message"):
         if key in result:
             lean[key] = result[key]
     return lean
+
+
+_REJECT_MESSAGES = {
+    "operator_rejected": "Write rejected by the operator. This is a final human decision, not a path or workspace-boundary error.",
+    "client_root_changed": "Write rejected: the client workspace root changed after the request was made. Submit a new request.",
+    "client_root_unverifiable": "Write rejected: the original client workspace root could not be verified. Submit a new request.",
+    "rejected_workspace_change": "Write rejected: the workspace root changed after the request was made. Submit a new request.",
+}
+
+
+def _reject_message(reason: str | None) -> str:
+    """Reason-specific reject message so the model states the real cause instead
+    of confabulating a path/boundary explanation. Falls back to the raw reason."""
+    if reason in _REJECT_MESSAGES:
+        return _REJECT_MESSAGES[reason]
+    return f"Write rejected: {reason or 'request rejected'}"
 
 
 # ============================================================================
@@ -311,7 +354,6 @@ def _poll_for_write_approval(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message=f"Write request {request_id} not found during poll",
-                    retryable=False,
                 )
                 return _envelope_to_result(envelope)
 
@@ -342,11 +384,10 @@ def _poll_for_write_approval(
                     return _envelope_to_result(envelope)
 
                 if outcome == "rejected":
-                    detail = reason or "Request rejected"
-                    logger.info("Write poll: rejected after %ds: %s", elapsed, detail)
+                    logger.info("Write poll: rejected after %ds: %s", elapsed, reason or "no reason")
                     envelope = make_rejected_envelope(
                         trace_ref=trace_ref,
-                        message=f"Write rejected: {detail}",
+                        message=_reject_message(reason),
                     )
                     return _envelope_to_result(envelope)
 
@@ -358,7 +399,6 @@ def _poll_for_write_approval(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                         message=f"Write failed{class_clause}: {detail}",
-                        retryable=False,
                     )
                     return _envelope_to_result(envelope)
 
@@ -368,7 +408,6 @@ def _poll_for_write_approval(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                         message="Write request expired before approval",
-                        retryable=False,
                     )
                     return _envelope_to_result(envelope)
 
@@ -381,7 +420,6 @@ def _poll_for_write_approval(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message=f"Write request terminal status: {current_status}",
-                    retryable=False,
                 )
                 return _envelope_to_result(envelope)
 
@@ -400,7 +438,6 @@ def _poll_for_write_approval(
         trace_ref=trace_ref,
         error_type=ToolErrorType.WRITE_APPROVAL_TIMEOUT.value,
         message=f"Write approval timed out after {WRITE_POLL_MAX}s",
-        retryable=False,
     )
     return _envelope_to_result(envelope)
 
@@ -640,7 +677,6 @@ def run_worker_task(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.INVALID_JSON.value,
                         message=f"Invalid JSON arguments: {args_raw[:200]}",
-                        retryable=False,
                     ))
                     was_error = True
                 else:
