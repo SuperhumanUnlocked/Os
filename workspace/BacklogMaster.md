@@ -236,6 +236,17 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 **Not yet inventoried:** the MCP channel (AP1) and the chat/S2 channel (AP2) — no verified findings yet; these are the content of their respective APs.
 
+**Target — enterprise-grade tool-result contract (AP4 concept input):**
+The current tool-result protocol is informal/lossy: HTTP status conflated with semantics; the structured failure class lives as a substring in the error message (recovered by ad-hoc JSON parse); `retryable` overloads transient / call-terminal / task-terminal into one boolean. Enterprise target:
+- **Typed, versioned outcome envelope** (closed enums; RFC-7807 Problem-Details + domain taxonomy): `outcome` (success/denied/pending/error), `failure_class` (AP-2 `PathResolutionError` codes promoted to first-class fields), `terminal_scope` (none/call/task), an explicit `retry` policy (not an overloaded bool), a `remediation` hint (machine- + model-readable, e.g. "use a workspace-relative path"), `correlation_id`/`trace_ref`.
+- **Transport/semantics separation + single anti-corruption decode layer:** one place maps the S1 wire response to the typed domain outcome; model projection, loop controller, and audit all consume the typed object — no per-call string parsing.
+- **Declarative, governed loop control:** a policy table over `(failure_class, terminal_scope) → action`, with thresholds in `worker_policy.yaml` (versioned, governed) — not constructor constants or heuristic counters.
+- **Correlation / idempotency:** each logical operation carries identity → "repeat vs. new attempt" is known, not guessed via tool+bucket heuristics.
+- **Typed audit events** on every terminal denial (MK is a governance system) — structured, not log strings.
+- **Versioned contract** so S1 and S5 evolve independently.
+
+**Cheap bridge to the tactical fix (BL-060 Befund 2):** S1 already computes the structured class (AP-2) but flattens it into the `reason` string. Surfacing `failure_class` + `terminal_scope` as first-class fields in the S1 deny body (small `routed_*_to_http` change) lets the Befund-2 terminal-failure controller read fields instead of parsing strings — same control logic, no later rewrite. This is the concrete migration path from the tactical guard to the enterprise contract.
+
 ---
 
 ### BL-028 — Research: alternative tool access for local LLMs
