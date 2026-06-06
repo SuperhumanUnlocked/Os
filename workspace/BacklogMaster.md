@@ -533,38 +533,6 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 
 ---
 
-### BL-060 — PathResolver — I/O-Komponenten Workspace-stateless
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
-
-- **Trigger:** Aufgekommen bei BL-051 AP-11d Pre-Build Code-Survey 2026-05-08. AP-11d retired die operative Workspace-Achse (Endpoint-Router `/ops/workspace/*`, tote Methoden `apply_workspace_root_change`/`_update_workspace_root_in_config`/`_is_within_workspace`/`get_workspace_root`). Aber: `self.workspace_root` als Service-Attribut bleibt als Bootstrap-Anker für `FileOperations`, `WriteExecutor`, `ConfirmationHub`, weil diese Komponenten heute single-instance sind und beim Service-Start ein `workspace_root`-Konstruktor-Argument verlangen. service.yaml `workspace.root` und `GEPETTO_WORKSPACE_ROOT` ENV bleiben deshalb als Bootstrap-Quelle. Konzeptionell schwach: BL-051 §2.7 S3 sagt "per-Client-Root IST die Boundary", aber auf der I/O-Ausführungsebene gibt es noch einen globalen Workspace-Begriff.
-- **Goal:** Zentrale `PathResolver`-Komponente macht `(client_id, requested_path) → AbsolutePath | RejectionReason`. `check_access` ruft `PathResolver` auf statt selbst Pfad-Resolution zu machen. `FileOperations`/`WriteExecutor`/`ConfirmationHub` werden Workspace-stateless — sie nehmen nur absolute Pfade, kein `workspace_root`-Konstruktor-Argument mehr. `self.workspace_root`, service.yaml `workspace.root`, `GEPETTO_WORKSPACE_ROOT` ENV final retired.
-- **Why this is its own BL:** Architektur-Entscheidung über Komponenten-Vertrag (I/O-Komponenten kennen keinen Workspace mehr). Triangle-Review-Pflicht. Nicht in BL-051 hineinquetschen, weil AP-11/12 Aufräum- und Closure-Phase ist und dieser Refactor eigene Concept-Schreibung plus Test-Surface-Anpassung erfordert.
-- **Affected Files (preliminary):**
-  - NEW: `Gepetto/EC/file_service/path_resolver.py` (zentrale Komponente)
-  - EDIT: `Gepetto/EC/file_service/access_service.py` (`self.workspace_root` weg, `_is_within_client_root` in `PathResolver` migriert, `check_access` Step 0b umgestellt)
-  - EDIT: `Gepetto/EC/file_service/file_ops.py` (Konstruktor-Signatur ohne `workspace_root`)
-  - EDIT: `Gepetto/EC/file_service/write_executor.py` (analog)
-  - EDIT: `Gepetto/EC/file_service/confirmation_hub.py` (`workspace_root`-Attribut weg)
-  - EDIT: `Gepetto/config/loader.py` (`GEPETTO_WORKSPACE_ROOT` ENV-Mapping weg)
-  - DELETE: `workspace.root`-Field aus `service.yaml.example` und `service.yaml.template`
-  - EDIT: Tests in `test_granular_actions.py`, `conftest.py`, weitere File-Service-Tests (ENV-Fixture-Cleanup)
-- **Estimated effort:** M. Triangle-Review-Pflicht (Architektur-Entscheidung). Code-Änderung vergleichbar mit AP-11a oder AP-11c, aber zusätzliche Concept-Phase davor.
-- **Not in scope:**
-  - Änderung am per-Client-Workspace-Modell selbst (`governance.db.clients.workspace_root` bleibt unverändert).
-  - Pfad-Resolution-Caching oder Performance-Optimierung (eigenes BL falls nötig).
-- **Dependencies:** **BL-051 fully merged.** Verlangt insbesondere AP-11d-Closure (operative Achse retired) und AP-12/13/14-Closure (Process-Doc v2.0 plus Live-Smoke), damit der IST-Stand sauber definiert ist gegen den BL-060 ansetzt.
-
-- **Input (2026-06-02, `access_service.py` Refactor-Analyse — Scope-Erweiterung):** `access_service.py` reißt die `master.md §2`-Refactor-Schwelle (1407 rohe Zeilen > 1000; Operator-Ruling 2026-06-02: **rohe** Zeilen zählen, Größe = Struktur-Smell wegen AI-Lesbarkeit/Drift). BL-060 öffnet die Datei ohnehin strukturell (PathResolver-Extraktion) — daher hier mit-erledigen statt die Datei mehrfach anzufassen:
-  - **(i) Maintenance-Block extrahieren:** der BL-05X-Startup-Maintenance-Block (`_run_pending_store_maintenance` + `_reconcile_stale_approved` + `_sweep_orphan_payloads` + `_sweep_batch` + zugehörige `_STALE_APPROVED_*`/`_ORPHAN_*`-Konstanten, ~180 Z) ist in sich geschlossen und wird von keinem anderen BL berührt → konfliktfrei in eigenes Modul (`pending_store_maintenance.py` o.ä.) heben, `AccessService` ruft es per Delegat.
-  - **(ii) Comment-Hygiene nach AI-as-reader-Standard (~100 Z):** inline Historie/Provenienz-Tags raus (`(BL-…)`, `(Concept §…)`, `(Gemini recommendation)` etc. → git + Concept-Docs), code-nachsprechende Step-Labels raus, BL-Pointer-Rationale in ausformulierte Invarianten umwandeln. Invarianten-/WHY-Docs bleiben (z.B. `AccessDecision` approval-axis-Semantik, „validation-before-idempotency“, „0=unlimited“) — das ist der eigentliche AI-Wert. V1.4-Header (`Calls`/`DependsOn`) unangetastet.
-  - **LOC-Re-Measure am BL-060-Close:** falls `access_service.py` danach noch >1000 rohe Zeilen → gezielter Split-BL als eigener WP.
-  - **Effort dadurch eher M → L.**
-  - **Bereits erledigt (2026-06-02, separater chore-Commit — in BL-060 NICHT wiederholen):** toter `import sqlite3` entfernt, `datetime`/`time`-Imports auf Modul-Ebene konsolidiert.
-  - **Comment-Standard ist codebase-weit, nicht BL-060-lokal:** das Prinzip („Kommentare adressieren AI; nur was nicht aus dem Code rekonstruierbar ist — Invariante / WHY / Cross-Component-Contract / Navigations-Karte; raus: Historie, Nacherzählung, Risk-Theater“, Erweiterung der `master.md`-Regel „if it's not actionable → delete it“) lebt jetzt in `master.md §2` (Comment Rule) als codebase-weite Konvention. BL-060 ist die erste Anwendung.
-
----
-
 ### BL-064 — M² /execute Response Contract
 
 **Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
