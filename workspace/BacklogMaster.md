@@ -94,7 +94,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-026 | System prompt / bootstrap visible + editable in UI | EC | UI | FEAT | CROSS | M | IDEA | 2026-03-24 |
+| BL-026 | System communication — inventory, consolidation + UI-editable prompt | EC | UI | FEAT | CROSS | L | READY | 2026-06-06 |
 
 ### Cluster C — Governance & Security
 
@@ -201,13 +201,40 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-026 — System prompt / bootstrap visible + editable in UI
+### BL-026 — System communication — inventory, consolidation + UI-editable prompt
 
-**Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-04-12
+**Type:** `FEAT` | **Maturity:** `READY` | **Last verified:** 2026-06-06
 
-- **Goal:** Operator can view/modify Worker system prompt from Workbench UI. Governance question: should operators override MK instructions?
-- **Constraint (Triangle 2026-04-12):** Only context *additions* to system prompt, never MK-core-prompt replacement. Operator must not bypass `worker_governance.yaml` security directives.
-- **Deferred:** Will be addressed as part of the broader LLM Memory Handling concept. Not a standalone UI feature.
+- **Goal:** Transparency, efficiency, and flexibility in system communication. Inventory, consolidate, and optimize all system texts and tool messages sent to LLMs — cloud AI via MCP, and local LLMs via the chat and worker paths — then expose the worker system prompt as a governed, UI-editable surface.
+- **Constraint (Triangle 2026-04-12):** Only context *additions* to the system prompt, never MK-core-prompt replacement. Operator must not bypass `worker_governance.yaml` security directives. Drives the layered target structure: MK-core (governed, operator-immutable) + operator additions (UI-editable, append-only) + runtime injection (workspace_root etc.) + the structured tool-result protocol.
+
+**AP breakdown:**
+- **AP0** — Open branch `feature/bl-026`.
+- **AP1** — Inventory (read-only): MCP channel to cloud AI — all system/tool texts the cloud model receives.
+- **AP2** — Inventory (read-only): chat channel S2 Router → local LLM.
+- **AP3** — Inventory (read-only): worker channel M2→S5→vLLM (incl. S1 tool-result texts relayed by the worker).
+- **AP4** — Concept (**Triangle**): consolidated, layered, compressed communication structure; a separate track per channel; compression validated against smoke behaviour, not terseness (small local models need explicit scaffolding).
+- **AP5** — Implementation (fan-out): AP5a authorship consolidation (move hardcoded strings out of `worker_loop.py` into the governed bundle); AP5b cache-invalidation / reload; further sub-APs per concept.
+- **AP6** — UI implementation (additions-only, governed surface).
+- **AP7** — Smoke (M2 restart + re-smoke, all channels).
+- **AP8** — Merge (`--no-ff`, branch close).
+
+**Findings — worker channel (S5), from BL-060 live analysis:**
+- **System message** = `bootstrap.system_prompt`, sourced live from `MK/policies/worker_instructions.yaml` (`worker_instructions.system_prompt`) — NOT the worker default. Loaded once at M2 startup (`lifespan`), cached in `app.state`; mapped to the bootstrap by `M2/flow/execution_router.py`; injected as `messages[0]` by `worker_loop.py`. Sent to S5 once per `/run`, re-sent to the LLM every turn.
+- **User-turn prefix** (`pre_task_context`) = `worker_instructions.codebase_overview` (same yaml).
+- **Inline workspace-rules block** — HARDCODED in `worker_loop.py` (workspace root / paths relative / no absolute paths). Second authorship location, not in the yaml.
+- **Tool schemas** — via `format_openai_tools`, delivered through the OpenAI `tools` param (not prompt text).
+- **Per-tool-result projection** — `_llm_tool_content`: `status`, `data`/`message`, `error_type`, structured `retryable`. Per turn.
+- **Reject messages** — `_REJECT_MESSAGES` + `_reject_message` (4 reasons). HARDCODED.
+- **Error compaction** — `_lean_error_message`: relays the S1 deny/error reason to the LLM (strips the governance wrapper).
+- **Result envelopes** — `result_envelope.py` (rejected/error) + the worker poll fail-fast server-error envelope. HARDCODED strings.
+
+**Cross-cutting findings:**
+- **Undocumented protocol:** `retryable` and the whole tool-result protocol (`status`/`error_type`) are explained to the model NOWHERE — verified workspace-wide (1446 files). Lives only in code + tests. Any prose compression (e.g. shortening reject texts) must first document the protocol in the prompt, or it removes the model's only signal.
+- **Authorship fragmentation:** local-LLM system text originates from ≥3 places — the governed yaml, hardcoded strings in `worker_loop.py`, and the tool schemas. Only the yaml is governed/editable; the hardcoded strings are invisible to governance and to any future UI. Consolidation (AP5a) is a prerequisite for the UI (AP6).
+- **Cache lifecycle:** the yaml is loaded once at M2 startup with no per-request reload → edits require an M2 restart. UI live-editability (AP6) must solve reload + cache invalidation (AP5b).
+
+**Not yet inventoried:** the MCP channel (AP1) and the chat/S2 channel (AP2) — no verified findings yet; these are the content of their respective APs.
 
 ---
 
