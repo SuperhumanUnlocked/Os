@@ -96,7 +96,6 @@ def _write_service_yaml(
 
     cfg = {
         "service": {"name": "Test Access Service", "version": "0.1.0"},
-        "workspace": {"root": str(workspace)},
         "sessions": {"timeout_minutes": 240},
         "confirmations": {"default_timeout_minutes": 60},
         "logging": {
@@ -353,6 +352,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
             action="write",
             path="sample.txt",
             content="ignored",
+            client_root_at_request=str(workspace),
         )
 
         result = svc.apply_workspace_root_change_for_client(
@@ -393,12 +393,14 @@ class TestApplyWorkspaceRootChangeIdempotent:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
         int_req = svc.confirmation_hub.create_request(
             client_id="internal_2",
             action="write",
             path="sample.txt",
             content="y",
+            client_root_at_request=str(workspace),
         )
 
         new_root = workspace.parent / "new_root"
@@ -436,6 +438,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
 
         new_root = workspace.parent / "new_root"
@@ -447,7 +450,7 @@ class TestApplyWorkspaceRootChangeIdempotent:
         )
 
         # The reject_request call records reason in store.result_json as JSON;
-        # decode and read it back via the store (canonical surface post-BL-05X).
+        # decode and read it back via the store (canonical surface).
         import json as _json
         rejected_record = svc.confirmation_hub.store.get(req_id)
         assert rejected_record.status == "rejected"
@@ -492,12 +495,14 @@ class TestApplyWorkspaceRootChangeIdempotent:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
         int_req = svc.confirmation_hub.create_request(
             client_id="internal_2",
             action="write",
             path="sample.txt",
             content="y",
+            client_root_at_request=str(workspace),
         )
 
         new_root = workspace.parent / "new_root_c"
@@ -536,6 +541,7 @@ class TestPreviewWorkspaceRootChange:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
 
         dto = svc.preview_workspace_root_change_for_client(
@@ -583,12 +589,14 @@ class TestPreviewWorkspaceRootChange:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
         req_id_b = svc.confirmation_hub.create_request(
             client_id="external_1",
             action="write",
             path="sample.txt",
             content="y",
+            client_root_at_request=str(workspace),
         )
 
         new_root = workspace.parent / "new_root_p2"
@@ -781,10 +789,9 @@ class TestEndpointsHttpContract:
     def test_get_clients_returns_governance_dto_shape(self, tmp_path):
         """GET /ops/clients projects rows through GovernanceClientDTO.
 
-        Pin-test for Edit 6: shape includes is_bound + workspace_root
-        and excludes the legacy *_authorized + policy_role + runtime
-        fields. Mirrors test_ops_authz.test_ops_clients_get_authorized
-        but lives here for AP-6 traceability.
+        Pin-test: shape includes is_bound + workspace_root and excludes
+        the legacy *_authorized + policy_role + runtime fields. Mirrors
+        test_ops_authz.test_ops_clients_get_authorized.
         """
         client, _ = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
         resp = client.get(
@@ -927,6 +934,7 @@ class TestApplyWorkspaceRootPathValidation:
             action="write",
             path="sample.txt",
             content="x",
+            client_root_at_request=str(workspace),
         )
         bogus = workspace.parent / "nope"
         with pytest.raises(WorkspaceRootValidationError):
@@ -1309,3 +1317,77 @@ class TestApprovalModeOutcome:
         assert d4.reason == "unoccupied_slot"
         assert d4.approval_mode == "none"
         assert d4.approval_outcome == "denied"
+
+
+# ============================================
+# TestGlobalRootAndConfigRetirement (2 tests)
+# The global workspace root and its config block are fully retired:
+# GEPETTO_WORKSPACE_ROOT is inert, AccessService holds no workspace_root,
+# and a service.yaml without a `workspace:` block boots and serves.
+# ============================================
+
+class TestGlobalRootAndConfigRetirement:
+    """Global-root + config-block retirement guards."""
+
+    def test_global_root_env_is_inert_and_attribute_gone(self, tmp_path, monkeypatch):
+        """GEPETTO_WORKSPACE_ROOT points at a fake root, but the per-client
+        root still governs: a read inside the client root is allowed, a read
+        under the fake env root is rejected as a boundary violation, and the
+        service carries no workspace_root attribute (zombie-state guard).
+        """
+        fake_root = tmp_path / "fake_env_root"
+        fake_root.mkdir()
+        (fake_root / "decoy.txt").write_text("decoy\n")
+        monkeypatch.setenv("GEPETTO_WORKSPACE_ROOT", str(fake_root))
+
+        workspace = _make_workspace(tmp_path)
+        _, svc = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+
+        # Zombie-state guard: the global attribute is gone for good.
+        assert not hasattr(svc, "workspace_root")
+
+        # A path inside the per-client root is governed by that root, not
+        # by the env var: the read is allowed.
+        inside = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path="sample.txt",
+        )
+        assert inside.status == "allow"
+
+        # The fake env root is not a valid root: an absolute path under it
+        # is rejected as a boundary violation despite the env var being set.
+        outside = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path=str(fake_root / "decoy.txt"),
+        )
+        assert outside.status == "denied"
+        assert outside.reason is not None
+        assert "workspace_boundary_violation" in outside.reason
+
+    def test_service_boots_without_workspace_block(self, tmp_path):
+        """A service.yaml with no `workspace:` block boots cleanly and serves
+        a per-client read end-to-end.
+        """
+        workspace = _make_workspace(tmp_path)
+        client, svc = _make_app(
+            tmp_path,
+            [_OCCUPIED_EXTERNAL_AUTHORIZED],
+            workspace=workspace,
+        )
+        # _write_service_yaml emits no workspace block — the booted config
+        # carries no such key, yet the service came up.
+        assert "workspace" not in client.app.state.config
+
+        # And it actually serves: a read inside the per-client root works.
+        decision = svc.check_access(
+            client_id="external_1",
+            action="read_preview",
+            path="sample.txt",
+        )
+        assert decision.status == "allow"

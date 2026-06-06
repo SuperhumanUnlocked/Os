@@ -1,0 +1,24 @@
+-- ============================================================
+-- S1 Access Service: Pending Writes — client_root_at_request
+-- ============================================================
+-- BL-060 AP-4a.
+--
+-- Adds the request-time per-client workspace-root snapshot used by the
+-- ConfirmationHub drift-gate at approval (BL-060 concept §3.3). At approval
+-- the snapshot is compared (lexically normalised) against the current
+-- MK-governance root for the client:
+--   mismatch -> reject client_root_changed   (deterministic, status 'rejected')
+--   NULL     -> reject client_root_unverifiable
+--
+-- Column is nullable, NO default, NO backfill -- BY DESIGN:
+--   - New rows: the store INSERT enforces a non-empty value (app-layer
+--     NOT-NULL), so a row can never be created without the snapshot.
+--   - Legacy rows (created before this migration): stay NULL. The
+--     request-time root was never recorded and cannot be reconstructed;
+--     writing the *current* root would fake "no drift" for a possibly
+--     already-drifted request. NULL is the honest "unverifiable" marker.
+--
+-- All timestamps elsewhere in this table are UTC ISO-8601 strings; this
+-- column is a filesystem path string and is not time-normalised.
+
+ALTER TABLE pending_writes ADD COLUMN client_root_at_request TEXT;

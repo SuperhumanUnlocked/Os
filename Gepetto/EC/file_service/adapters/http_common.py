@@ -20,15 +20,10 @@
 #   - "pip:fastapi@0.104.1"
 # ---
 
-"""
-HTTP Common Utilities
-
-Shared functions for HTTP adapter and routers.
-Extracted to avoid circular imports between adapter and endpoint modules.
-
-Functions:
-- extract_client_id: Header-first, body-fallback extraction
-- validate_client_id_for_ip: IP binding validation
+"""Shared HTTP helpers for the adapter and routers: client-id identity
+(extract / IP-binding / ops-gates) and the OperationResult /
+Routed*Result → HTTP status+body renderers. Extracted to avoid circular
+imports between adapter and endpoint modules.
 """
 
 from fastapi import Request
@@ -40,21 +35,10 @@ if TYPE_CHECKING:
 
 
 def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[Optional[str], Optional[dict]]:
+    """Resolve client_id, header-first (X-Access-Client-Id canonical /
+    X-Client-Id legacy) with body fallback. Both present and differing →
+    identity-mismatch error. Returns (client_id, None) or (None, error_dict).
     """
-    Extract client_id with Header-first, Body-fallback logic.
-    
-    Priority:
-    1. X-Access-Client-Id header (primary)
-    2. body.client_id (fallback)
-    
-    If both present and different: 403 (identity mismatch)
-    
-    Returns: (client_id, error_response)
-    - If valid: (client_id, None)
-    - If error: (None, error_dict)
-    """
-    # Header-first with fallback (tolerant to both header names)
-    # Priority: X-Access-Client-Id (canonical) or X-Client-Id (legacy/UI)
     header_client_id = (
         request.headers.get("X-Access-Client-Id")
         or request.headers.get("X-Client-Id")
@@ -81,9 +65,8 @@ def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[
 
 
 def validate_client_id_for_ip(request: Request, client_id: str) -> Optional[dict]:
-    """
-    Layer 2: Validate client_id is allowed for this IP.
-    Returns error response dict if invalid, None if valid.
+    """Layer 2: client_id must be allowed for this IP (ip_client_binding).
+    Returns an error dict if not, None if valid.
     """
     config = request.app.state.config
     client_ip = request.state.client_ip
@@ -101,40 +84,11 @@ def validate_client_id_for_ip(request: Request, client_id: str) -> Optional[dict
 
 
 def operation_result_http_status(result: 'OperationResult') -> int:
-    """
-    Map an OperationResult to its HTTP status code per BL-05Y §3 TQ-2.
-
-    Single source of truth for the TQ-2 status mapping. Mutation endpoints
-    (POST /ops/pending/{id}/approve, /reject) and any future OperationResult-
-    consuming HTTP path call this helper instead of inlining the mapping.
-
-    Centralisation per BL-05Y AP-4a: prevents the TQ-2 table from drifting
-    into two parallel if/elif chains across endpoints — the kind of adapter
-    schimmel that BL-05Y is removing, not reintroducing.
-
-    Status mapping (concept v1.9 §3 TQ-2):
-      - executed / approved / rejected / expired  → 200
-      - created / pending                         → 202
-      - not_pending / not_approved                → 409  (race-lost / state conflict)
-      - not_found                                 → 404
-      - failed + failure_class="domain"           → 200
-      - failed + failure_class="integrity"        → 422
-
-    True system errors (DB, disk, OS) propagate as Python exceptions through
-    the Hub and are caught at the endpoint as HTTP 500. They never reach this
-    helper — see concept §5.1.
-
-    Args:
-        result: OperationResult from a Hub mutation call.
-
-    Returns:
-        HTTP status code (int).
-
-    Raises:
-        ValueError: if outcome == "failed" without a valid failure_class.
-                    Per concept §3 TQ-1, failed must carry failure_class;
-                    a missing one is a Hub-contract violation and is surfaced
-                    loudly rather than mapped silently to a default code.
+    """Map an OperationResult to its HTTP status — SSOT for the mutation
+    endpoints (approve/reject) so the mapping never forks into parallel
+    if/elif chains. System errors (DB/disk/OS) never reach here; they
+    propagate as exceptions → HTTP 500 at the endpoint. A 'failed' outcome
+    without a valid failure_class raises (Hub-contract violation).
     """
     outcome = result.outcome
 
@@ -166,19 +120,14 @@ def operation_result_http_status(result: 'OperationResult') -> int:
 
 
 # ============================================
-# Ops Helpers
-# ============================================
-
-
-# ============================================
-# Routed*Result → HTTP Renderers (BL-070 AP-A)
+# Routed*Result → HTTP Renderers
 # ============================================
 
 # Failure-class → HTTP status. Shared by the read + write renderers; the
 # failure-class vocabulary is identical across route_read / route_write
 # (operation_router._FC_*). Anything not listed falls to 500 — a router
 # failure_class without a mapping is an internal error, never a silent
-# 200 OK. Mirrors the AP-A-0 renderer table.
+# 200 OK.
 _ROUTED_ERROR_STATUS = {
     "edit_invalid": 422,
     "edit_validation_failed": 422,
@@ -213,7 +162,7 @@ def _routed_error_to_http(routed) -> tuple[int, dict]:
 
 
 def routed_read_to_http(routed: 'RoutedReadResult') -> tuple[int, dict]:
-    """Render a RoutedReadResult to (status_code, body) per the AP-A-0 table.
+    """Render a RoutedReadResult to (status_code, body).
 
     outcome is the primary discriminator:
       - success            → 200, data + diagnostics flattened
@@ -248,7 +197,7 @@ def routed_read_to_http(routed: 'RoutedReadResult') -> tuple[int, dict]:
 
 
 def routed_write_to_http(routed: 'RoutedWriteResult') -> tuple[int, dict]:
-    """Render a RoutedWriteResult to (status_code, body) per the AP-A-0 table.
+    """Render a RoutedWriteResult to (status_code, body).
 
     Symmetric to routed_read_to_http:
       - success              → 200, data + diagnostics flattened
@@ -283,18 +232,9 @@ def routed_write_to_http(routed: 'RoutedWriteResult') -> tuple[int, dict]:
     return _routed_error_to_http(routed)
 
 def normalize_path(path: str) -> str:
-    """
-    Segment-based canonical path normalization for Ops responses.
-    
-    Rules:
-    - Must be relative (no leading /)
-    - No absolute paths
-    - No drive letters (C:, D:, etc.)
-    - No '..' segments (path traversal)
-    - Forward slashes only (PurePosixPath)
-    
-    Raises:
-        ValueError: If path violates any rule
+    """Canonicalise a relative path; raise ValueError on violations
+    (absolute path, drive letter, '..' traversal). Returns forward-slash
+    form (PurePosixPath).
     """
     from pathlib import PurePosixPath
     
@@ -321,38 +261,13 @@ def normalize_path(path: str) -> str:
 
 
 def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Optional['JSONResponse']]:
-    """
-    Extract client_id for Ops endpoints (Header-only, NO body).
-    Validates IP binding AND governance authorization.
-    
-    Three-layer authorization:
-      Layer 1: Header extraction (X-Access-Client-Id or X-Client-Id)
-      Layer 2: IP binding (validate_client_id_for_ip against ip_client_binding)
-      Layer 3: Governance authorization (MKStore.governance_authorized)
-    
-    Layer 3 applies to ALL /ops/* routes via this single helper:
-      - /ops/clients/*   (EC/file_service)
-      - /ops/pending/*   (M2/flow, includes approve/reject)
-      - /ops/sessions/*  (M2/identity)
-    
-    Failure modes (all 403):
-      - unknown_client          : client_id not present in MK/governance.db
-      - unoccupied_slot         : slot exists but display_name IS NULL
-      - not_governance_authorized: occupied slot but governance_authorized=0
-    
-    DB-level errors (FileNotFoundError, sqlite3 errors) propagate -> FastAPI 500.
-    This is intentional fail-closed: a governance DB outage must alarm the
-    operator, not be masked as a benign 403.
-    
-    Args:
-        request: FastAPI request
-    
-    Returns:
-        tuple: (client_id, error_response)
-        - If valid: (client_id, None)
-        - If error: (None, JSONResponse)
-    
-    Security note: Ops endpoints use NO body client_id.
+    """Header-only client_id gate for all /ops/* routes (no body fallback).
+
+    Layers: header → IP binding → MKStore.governance_authorized. Denials
+    (403): unknown_client, unoccupied_slot (display_name NULL),
+    not_governance_authorized; missing header → 400. DB errors propagate as
+    500 — fail-closed, a governance-DB outage must alarm, not mask as 403.
+    Returns (client_id, None) or (None, JSONResponse).
     """
     from fastapi.responses import JSONResponse
     
@@ -403,35 +318,16 @@ def extract_and_validate_worker_self_read(
     request: Request,
     owner_client_id: Optional[str],
 ) -> tuple[Optional[str], Optional['JSONResponse']]:
-    """
-    Extract client_id for the Worker-Self-Read path on GET /ops/pending/{id}
-    (Header-only, NO body). Parallel to extract_and_validate_ops_client, but
-    Layer 3 checks worker_authorized (not governance_authorized) and a Layer 4
-    owner-match restricts the read to the client's own request.
+    """Header-only gate for the worker self-read on GET /ops/pending/{id}.
 
-    Four-layer authorization:
-      Layer 1: Header extraction (X-Access-Client-Id or X-Client-Id)
-      Layer 2: IP binding (validate_client_id_for_ip)
-      Layer 3: Worker capability (MKStore.worker_authorized)
-      Layer 4: Owner-match against the server-persisted request owner
-
-    Capability-based: no hardcoded client_id checks. Works for any
-    worker_authorized carrier (internal_2 pure, internal_0 dual, future grants).
-
-    Anti-Spoof: owner_client_id MUST be the persisted client_id of the
-    PendingRequest (caller passes hub.get_request(id).details['client_id']),
-    never a wire-supplied value. For an unknown request the caller passes
-    None, which fails Layer 4.
-
-    Anti-IDOR: on the self-read path the handler discards this error and falls
-    back to extract_and_validate_ops_client, so the surfaced denial always
-    originates from the governance gate. Unknown id and foreign id thus yield
-    an identical response without any obfuscation logic here.
-
-    Returns:
-        tuple: (client_id, error_response)
-        - If granted: (client_id, None)
-        - If denied:  (None, JSONResponse)
+    Layers: header → IP binding → MKStore.worker_authorized → owner-match.
+    Capability-based (any worker_authorized carrier, no hardcoded ids).
+    Owner-match is anti-spoof: owner_client_id is the server-persisted
+    request owner (hub.get_request(id).details['client_id']), never
+    wire-supplied; unknown id → None → fails. Anti-IDOR: the handler
+    discards this error and falls back to the governance gate, so unknown
+    and foreign ids return an identical denial.
+    Returns (client_id, None) or (None, JSONResponse).
     """
     from fastapi.responses import JSONResponse
 
@@ -487,31 +383,10 @@ def check_actor_non_identity(
     approving_client_id: str,
     requesting_client_id: str,
 ) -> Optional['JSONResponse']:
-    """
-    Enforce Actor≠Actor governance invariant: a client may not approve
-    or reject its own request.
-    
-    Splits the previous check_ops_authorization helper into two distinct
-    concepts:
-    
-      1. Ops authorization ("may this client perform Ops?")
-         → lives in extract_and_validate_ops_client (Layer 3,
-           MKStore.governance_authorized)
-      2. Actor non-identity ("may this client approve its own request?")
-         → stays here, separate, irreducible
-    
-    Splitting them clarifies the security model: authorization decides
-    *who* may call Ops at all; this invariant decides *what* an authorized
-    actor may not do.
-    
-    Args:
-        approving_client_id:  Client performing approve/reject
-        requesting_client_id: Client who created the request
-    
-    Returns:
-        None if invariant holds, JSONResponse(403) if violated.
-    
-    Governance Invariant: Requesting client ≠ Approving client.
+    """Enforce the Actor≠Actor invariant: a client may not approve or reject
+    its own request — orthogonal to ops-authorization (which gates who may
+    call /ops at all). Returns None if the invariant holds, JSONResponse(403)
+    if violated.
     """
     from fastapi.responses import JSONResponse
     

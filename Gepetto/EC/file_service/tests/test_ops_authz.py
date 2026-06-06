@@ -79,7 +79,6 @@ def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
     """
     cfg = {
         "service": {"name": "Test Access Service", "version": "0.1.0"},
-        "workspace": {"root": str(workspace)},
         "sessions": {"timeout_minutes": 240},
         "confirmations": {"default_timeout_minutes": 60},
         "logging": {

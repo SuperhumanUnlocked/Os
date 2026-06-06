@@ -32,24 +32,12 @@
 # ---
 
 """
-Access Service - Central Filesystem Governance
+Access Service - central filesystem-governance gatekeeper.
 
-Purpose: Request dispatch with session-gate and per-client governance
-Dependencies: session_manager.py, MKStore, config YAMLs
-Run: python access_service.py --test-config (for testing)
-Error Handling: Returns structured responses, returns structured decisions to adapters
-
-Request Flow:
-1. Client request arrives (client_id, action, path)
-2. Resolve client_id → client_type via MKStore
-3. IF external + read: Check session (return session_required if missing)
-4. Apply per-client governance (workspace_root + auto-approve flags)
-5. Return decision: allow, deny, require_confirmation, session_required
-
-Example:
-  request("claude_desktop", "read", "workspace/Status.md")
-  → No session: {"status": "session_required", "session_id": "sess_abc"}
-  → With session: {"status": "allow", "content": "..."}
+`check_access(client_id, action, path)` returns an AccessDecision; per-client
+governance (workspace_root + auto-approve flags) via MKStore is the sole
+authorization surface. Run `python access_service.py --test-config` for a
+standalone config smoke-check.
 """
 
 import yaml
@@ -59,7 +47,7 @@ import time
 import logging
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-from typing import Dict, Optional, Tuple, Literal, Any
+from typing import Dict, Optional, Literal, Any
 from dataclasses import dataclass
 
 # Cross-domain imports: M2 components (Governance)
@@ -76,6 +64,8 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 # Same-domain imports: EC/file_service components (S1)
 from .file_ops import FileOperations, ClientLimits
 from .write_executor import WriteExecutor
+from .pending_maintenance import run_pending_store_maintenance
+from . import path_resolver
 
 logger = logging.getLogger(__name__)
 
@@ -88,13 +78,13 @@ logger = logging.getLogger(__name__)
 # repeated check_access calls return denied/session_request_recently_denied
 # instead of creating a fresh pending request. After the grace period, the
 # stale denied row is cleaned up and a new pending request is created.
-# Prevents the deny -> re-pend -> deny -> re-pend infinite loop (F2).
+# Prevents the deny -> re-pend -> deny -> re-pend infinite loop.
 SESSION_REQUEST_DENY_GRACE_SECONDS = 60
 
 
 # Whitelist of action verbs accepted by check_access. Defense-in-depth
 # fence: unknown actions return denied with reason 'unknown_action'.
-# SSOT: the routable action set is ActionRegistry.REGISTRY (BL-070 AP-C).
+# SSOT: the routable action set is ActionRegistry.REGISTRY.
 VALID_ACTIONS = frozenset(REGISTRY.keys())
 
 
@@ -146,51 +136,22 @@ class WorkspaceRootValidationError(ValueError):
 @dataclass
 class AccessDecision:
     """
-    Central access decision result.
-    
-    Returned by AccessService.check_access() to provide a deterministic
-    decision that adapters translate into responses.
+    Deterministic decision from check_access(); adapters translate it into responses.
 
-    Diagnostics fields carry resolver context so callers can distinguish
-    file-not-found-because-deleted from file-not-found-because-root-changed
-    without re-running the resolver:
-        resolved_path:           absolute, canonicalised path the
-                                 resolver produced (None when the
-                                 resolver did not run, e.g. unknown
-                                 client / unoccupied slot).
-        client_workspace_root:   the per-client root the resolver used
-                                 (DB value at decision time, not the
-                                 process-global self.workspace_root).
-        requested_path_kind:     'relative' or 'absolute' — describes
-                                 how the input path was interpreted.
-    All three are set on BOTH success and failure when resolver info
-    is available; they remain None for identity-only failure paths.
+    Diagnostics triple (resolved_path / client_workspace_root /
+    requested_path_kind) carries resolver context so callers can tell
+    file-not-found-because-deleted from -because-root-changed without
+    re-resolving. Set on success and failure alike; None on identity-only
+    failures (resolver never ran).
 
-    Approval-axis fields describe HOW the decision was reached, separate
-    from WHAT the decision was (status). Both are orthogonal: a successful
-    read may be `auto+approved`, `session+approved`, or `workflow+approved`
-    — the same status, three different paths.
-        approval_mode:    'auto'     — bypassed approval workflow
-                          'session'  — served by an active read-session
-                          'workflow' — went through pending approval
-                                       (request created, approved, rejected,
-                                       or denied within grace window)
-                          'none'     — no approval pathway applies (deny
-                                       happened before any approval logic,
-                                       e.g. unknown_client, policy_deny,
-                                       boundary violation, file_not_found)
-        approval_outcome: 'approved' — access granted
-                          'denied'   — access refused (incl. operator deny
-                                       within grace window for read sessions)
-                          'rejected' — ConfirmationHub-specific: operator
-                                       actively rejected a pending
-                                       write-confirmation. Set ONLY by the
-                                       MCP adapter after polling resolves
-                                       to a `rejected` request status.
-                          'pending'  — awaiting operator decision
-                                       (session_required or pending_confirmation)
-    Both fields are None for AccessDecisions where the approval axis is
-    not yet meaningful (identity-only failures above the approval logic).
+    approval_mode / approval_outcome are an orthogonal HOW axis, separate from
+    status (the WHAT) — the same `allow` can be auto / session / workflow:
+        approval_mode:    auto | session | workflow | none
+                          ('none' = denied before any approval logic ran)
+        approval_outcome: approved | denied | pending | rejected
+                          ('rejected' is ConfirmationHub-only — set by the MCP
+                          adapter after a poll resolves to a rejected request)
+    Both None where the approval axis is not yet meaningful (identity-only failures).
     """
     status: DecisionStatus
     client_id: str
@@ -206,6 +167,21 @@ class AccessDecision:
     requested_path_kind: Optional[str] = None
     approval_mode: Optional[str] = None
     approval_outcome: Optional[str] = None
+
+
+def _resolution_error_reason(err: "path_resolver.PathResolutionError") -> str:
+    """Map a PathResolutionError code to the AccessDecision.reason string.
+
+    `outside_client_root` keeps the historical `workspace_boundary_violation`
+    prefix (anchored by tests + the agent-facing diagnostic). Root-validity
+    failures are a misconfiguration, not an attack -> distinct reason. No
+    production code switches on the reason prefix (grep-verified).
+    """
+    if err.code == "outside_client_root":
+        return f"workspace_boundary_violation: {err.detail}"
+    if err.code in ("root_missing", "root_not_directory"):
+        return f"workspace_root_invalid: {err.detail}"
+    return f"invalid_path: {err.detail}"
 
 
 class AccessService:
@@ -234,10 +210,9 @@ class AccessService:
                           Whether to run pending-store maintenance
                           (stale-approved reconciliation + orphan-payload
                           sweep) during __init__. Default False — only the
-                          HTTP adapter sets True. See Concept §3 TQ-2/TQ-3:
-                          maintenance is single-owner in the current
-                          multi-process deployment to avoid races between
-                          HTTP and MCP processes on the shared payload dir.
+                          HTTP adapter sets True; maintenance is single-owner
+                          to avoid races between HTTP and MCP processes on
+                          the shared payload dir.
         """
         if config_dir is None:
             config_dir = os.path.join(os.path.dirname(__file__), 'config')
@@ -262,22 +237,9 @@ class AccessService:
         
         # Load YAML configuration.
         # MKStore is the source of truth for client identity, authz flags,
-        # approvals, and limits. Zone-based policy was retired — per-client
-        # governance via MKStore replaces zone-based policy evaluation.
+        # approvals, and limits (no zone-based policy).
         self.service_config = self._load_yaml('service.yaml')
         
-        # Extract workspace root: ENV override > service.yaml
-        workspace_root_str = (
-            os.environ.get('GEPETTO_WORKSPACE_ROOT')
-            or self.service_config.get('workspace', {}).get('root', '')
-        )
-        if not workspace_root_str:
-            raise ValueError(
-                "workspace.root not configured. "
-                "Create config/service.yaml from service.yaml.template "
-                "or set GEPETTO_WORKSPACE_ROOT environment variable."
-            )
-        self.workspace_root = Path(workspace_root_str)
         session_timeout = self.service_config['sessions']['timeout_minutes']
         
         # Data directory setup (BEFORE component init)
@@ -293,7 +255,7 @@ class AccessService:
         self.session_request_store = SQLiteSessionRequestStore(db_file)
         self.session_manager = SessionManager(self.session_store, session_timeout)
         
-        # Startup cleanup (Gemini recommendation)
+        # Startup cleanup.
         cleaned_exec = self.session_request_store.cleanup_old_executed(hours=24)
         if cleaned_exec > 0:
             print(f"[AccessService] Startup: cleaned {cleaned_exec} old executed_requests")
@@ -307,23 +269,24 @@ class AccessService:
         # auto-approve flags.
         self.mk_store = MKStore(self.mk_db_path)
         
-        # Initialize file operations
-        self.file_ops = FileOperations(self.workspace_root)
+        # Initialize file operations (stateless: boundary resolved upstream)
+        self.file_ops = FileOperations()
         
-        # Initialize write executor
-        self.write_executor = WriteExecutor(
-            workspace_root=self.workspace_root,
-            file_ops=self.file_ops,
-        )
-        
-        # Initialize confirmation hub (SQLite-backed via BL-05X)
+        # Payload dir for pending writes. Workspace-independent;
+        # the WriteExecutor and the Hub share it.
         payload_dir = data_dir / "pending_payloads"
         payload_dir.mkdir(exist_ok=True)
         
+        # Initialize write executor (stateless: resolves targets against the
+        # request-time per-client root carried in the executor event).
+        self.write_executor = WriteExecutor(
+            file_ops=self.file_ops,
+        )
+        
+        # Initialize confirmation hub (SQLite-backed).
         self.confirmation_hub = ConfirmationHub(
             db_file=db_file,
             payload_dir=payload_dir,
-            workspace_root=self.workspace_root,
             config=self.service_config,
             write_executor=self.write_executor,
         )
@@ -332,245 +295,20 @@ class AccessService:
         # for MCPAdapter via session_store / session_request_store.
         self.db_file = db_file
 
-        # BL-05X AP-8c: Startup maintenance on the pending-writes store.
-        # Only the HTTP adapter sets run_startup_maintenance=True; the MCP
-        # adapter and tests use the default False. See Concept §3 TQ-2/TQ-3.
+        # Startup maintenance on the pending-writes store. Only the HTTP
+        # adapter sets run_startup_maintenance=True; the MCP adapter and
+        # tests use the default False (single-owner to avoid cross-process
+        # races on the shared payload dir).
         if run_startup_maintenance:
-            self._run_pending_store_maintenance()
+            run_pending_store_maintenance(
+                self.confirmation_hub.store, self.confirmation_hub.payload_dir
+            )
     
     def _load_yaml(self, filename: str) -> Dict:
         """Load YAML configuration file from config_dir."""
         path = os.path.join(self.config_dir, filename)
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
-    
-    # ------------------------------------------------------------------
-    # BL-05X AP-8c: Pending-store startup maintenance
-    # ------------------------------------------------------------------
-    
-    # Stale-approved reconciliation grace window (Concept §3 TQ-2 v1.5).
-    # Records approved within this window are left alone (may be in
-    # legitimate execution by another instance). Older records are
-    # reconciled to 'failed'.
-    _STALE_APPROVED_GRACE_SECONDS = 300
-    
-    # Orphan payload sweep threshold (Concept §3 TQ-3).
-    # Files younger than this may be in-flight uploads in another
-    # process and are not touched.
-    _ORPHAN_PAYLOAD_GRACE_SECONDS = 3600
-    
-    # Sweep safety limits (Concept §3 TQ-3 “Sweep safety”).
-    _ORPHAN_SWEEP_BATCH = 500
-    _ORPHAN_SWEEP_TIMEOUT_SECONDS = 30
-    
-    def _run_pending_store_maintenance(self) -> None:
-        """BL-05X AP-8c entry point for startup maintenance.
-        
-        Runs (in order):
-          1. Stale-approved reconciliation (Concept §3 TQ-2)
-          2. Orphan payload sweep (Concept §3 TQ-3)
-        
-        Called from __init__ only when run_startup_maintenance=True
-        (HTTP-adapter deployment).
-        """
-        self._reconcile_stale_approved()
-        self._sweep_orphan_payloads()
-    
-    def _reconcile_stale_approved(self) -> None:
-        """Transition stale 'approved' records to 'failed' (Concept §3 TQ-2).
-        
-        A record stuck in 'approved' for longer than the grace window
-        likely belongs to a previous service instance that crashed mid-
-        execution. Reconciling it to 'failed' (with a structured error
-        in result_json) keeps the state machine clean and surfaces the
-        record to operator review. Records within the grace window are
-        left alone — they may be in legitimate execution by another
-        running instance.
-        """
-        now = datetime.now(timezone.utc)
-        cutoff = now - timedelta(seconds=self._STALE_APPROVED_GRACE_SECONDS)
-        
-        approved_records = self.confirmation_hub.store.list_by_status("approved")
-        reconciled = 0
-        for record in approved_records:
-            # resolved_at carries the approve() timestamp (TQ-2 invariant:
-            # preserved across approved → executed/failed). We compare
-            # against resolved_at because that is the moment the record
-            # became 'approved'; created_at would be wrong.
-            if record.resolved_at is None:
-                continue
-            try:
-                approved_at = datetime.fromisoformat(record.resolved_at)
-            except ValueError:
-                continue
-            if approved_at >= cutoff:
-                # Within grace window — may be in legitimate execution
-                continue
-            
-            # Reconcile to 'failed'. mark_failed() handles result_json
-            # serialisation (including "failed_at") via the store's
-            # field-truncation pipeline. failure_class="domain" (BL-05Y
-            # AP-4b Revision F): interrupted execution is a domain-level
-            # incomplete-delivery condition, not a data-integrity failure.
-            self.confirmation_hub.store.mark_failed(
-                record.request_id,
-                error="execution interrupted by service restart",
-                failure_class="domain",
-            )
-            # Clean up the payload file (defensive: payload may still
-            # exist if the previous instance crashed before cleanup).
-            payload_file = self.confirmation_hub.payload_dir / f"{record.request_id}.txt"
-            if payload_file.exists():
-                try:
-                    payload_file.unlink()
-                except OSError:
-                    pass
-            reconciled += 1
-        
-        if reconciled > 0:
-            print(
-                f"[AccessService] Startup: reconciled {reconciled} "
-                f"stale 'approved' record(s) to 'failed'"
-            )
-    
-    def _sweep_orphan_payloads(self) -> None:
-        """Delete orphan payload files (Concept §3 TQ-3).
-        
-        Orphan = payload file in payload_dir without a corresponding
-        pending_writes row, AND older than _ORPHAN_PAYLOAD_GRACE_SECONDS.
-        The grace window prevents accidental deletion of in-flight
-        uploads being written by another process.
-        
-        Chunked scan with hard timeout; an incomplete sweep is logged
-        but does not block startup. Subsequent restarts continue cleanup.
-        """
-        payload_dir = self.confirmation_hub.payload_dir
-        if not payload_dir.exists():
-            return
-        
-        # Build the set of known request_ids from the store. We scan
-        # ALL non-terminal-or-payload-bearing statuses; conservatively
-        # we just enumerate the entire pending_writes table because
-        # payload files are addressed by request_id and any row may
-        # reference one. Cheap at current row counts.
-        known_ids: set[str] = set()
-        for status in ("pending", "approved", "executed", "failed",
-                       "rejected", "expired"):
-            for record in self.confirmation_hub.store.list_by_status(status):
-                known_ids.add(record.request_id)
-        
-        now = datetime.now(timezone.utc)
-        grace_cutoff_ts = (now - timedelta(
-            seconds=self._ORPHAN_PAYLOAD_GRACE_SECONDS)
-        ).timestamp()
-        
-        deadline = time.monotonic() + self._ORPHAN_SWEEP_TIMEOUT_SECONDS
-        deleted = 0
-        scanned = 0
-        timed_out = False
-        
-        # iterdir() is lazy on Windows; we batch our own time-check.
-        batch: list = []
-        for entry in payload_dir.iterdir():
-            batch.append(entry)
-            if len(batch) < self._ORPHAN_SWEEP_BATCH:
-                continue
-            scanned += len(batch)
-            deleted += self._sweep_batch(batch, known_ids, grace_cutoff_ts)
-            batch.clear()
-            if time.monotonic() >= deadline:
-                timed_out = True
-                break
-        else:
-            # Final partial batch
-            if batch:
-                scanned += len(batch)
-                deleted += self._sweep_batch(
-                    batch, known_ids, grace_cutoff_ts
-                )
-        
-        if deleted > 0 or timed_out:
-            msg = (
-                f"[AccessService] Startup: orphan payload sweep "
-                f"scanned={scanned} deleted={deleted}"
-            )
-            if timed_out:
-                msg += f" (TIMEOUT after {self._ORPHAN_SWEEP_TIMEOUT_SECONDS}s)"
-            print(msg)
-    
-    def _sweep_batch(
-        self,
-        batch,
-        known_ids: set,
-        grace_cutoff_ts: float,
-    ) -> int:
-        """Delete orphan files in a single batch. Returns deleted count."""
-        deleted = 0
-        for entry in batch:
-            if not entry.is_file():
-                continue
-            # Payload files are named '<request_id>.txt' (see
-            # ConfirmationHub.create_request). Skip anything else.
-            if entry.suffix != ".txt":
-                continue
-            request_id = entry.stem
-            if request_id in known_ids:
-                continue
-            try:
-                mtime = entry.stat().st_mtime
-            except OSError:
-                continue
-            if mtime > grace_cutoff_ts:
-                # Within grace window — may be in-flight upload
-                continue
-            try:
-                entry.unlink()
-                deleted += 1
-            except OSError:
-                pass
-        return deleted
-    
-    def reload_config(self) -> None:
-        """
-        Reload config files and reinitialize workspace-root-dependent components.
-        
-        FULL RELOAD:
-        - Reloads service.yaml
-        - ENV-first root resolution (consistent with __init__)
-        - Re-instantiates WriteExecutor (no stale file_ops references)
-        - Re-wires ConfirmationHub (preserves in-flight queue state)
-        
-        MKStore is NOT rebuilt: the governance DB path does not change
-        through config reload, and MKStore holds no cached state.
-        """
-        # 1. Reload config files
-        self.service_config = self._load_yaml('service.yaml')
-        
-        old_root = self.workspace_root
-        
-        # 2. ENV-first root resolution (consistent with __init__)
-        root_str = (
-            os.environ.get('GEPETTO_WORKSPACE_ROOT')
-            or self.service_config.get('workspace', {}).get('root', '')
-        )
-        
-        try:
-            self.workspace_root = Path(root_str).resolve()
-        except Exception:
-            # Fallback: Use raw path if resolve() fails (UNC edge case)
-            self.workspace_root = Path(root_str)
-        
-        # 3. Re-instantiate all file-I/O components (no stale references)
-        self.file_ops = FileOperations(self.workspace_root)
-        
-        self.write_executor = WriteExecutor(
-            workspace_root=self.workspace_root,
-            file_ops=self.file_ops,
-        )
-        
-        # Re-wire ConfirmationHub (NOT re-instantiated: preserves queue state)
-        self.confirmation_hub.workspace_root = self.workspace_root
-        self.confirmation_hub.write_executor = self.write_executor
     
     def apply_workspace_root_change_for_client(
         self,
@@ -580,72 +318,29 @@ class AccessService:
         actor: str = "admin",
         correlation_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Apply a per-client workspace_root change.
+        """Apply a per-client workspace_root change. Returns a summary dict
+        (status ok|noop + counts of invalidated sessions/pending requests).
 
-        Side-effects are scoped to the target slot: sessions and pending
-        requests of OTHER clients are untouched.
-
-        Idempotent: when ``new_root`` already equals ``client.workspace_root``
-        the call short-circuits before any session/pending invalidation.
+        Scoped to the target slot — other clients untouched. Idempotent: an
+        equal new_root short-circuits to noop before any invalidation.
 
         Side-effect order on a real change:
-          1. ``GovernanceTooling.set_workspace_root`` writes the new root.
-          2. Pending **write-confirmation** requests in ConfirmationHub
-             (per-client) are rejected with reason
-             ``WORKSPACE_ROOT_CHANGE_REJECT_REASON``. The rejection is
-             recorded as a state transition in the ConfirmationHub
-             SQLite-backed pending store via
-             ``ConfirmationHub.reject_request``.
-          3. Pending **read-session-approval** requests in
-             ``session_request_store`` are deleted (no per-record reject
-             API exists; PRIMARY KEY is ``client_id``).
-          4. The active session in ``session_store`` is deleted.
-          5. ``correlation_id`` is threaded through the call chain for
-             cross-system traceability (logged by callers / adapters as
-             appropriate; no central audit sink in this service after
-             BL-068).
+          1. GovernanceTooling.set_workspace_root writes the new root.
+          2. Pending write-confirmation requests for this client are rejected
+             (reason WORKSPACE_ROOT_CHANGE_REJECT_REASON) via the Hub — the
+             rejection is the observable record, no separate audit sink.
+          3. Pending read-session-approval request is deleted (PK client_id,
+             no per-record reject API).
+          4. The active session is deleted.
+          5. correlation_id is threaded through for traceability.
 
-        ``self.workspace_root`` (global) is intentionally NOT touched —
-        per-client roots live in ``governance.db.clients.workspace_root``
-        and ``check_access`` reads them from there.
+        Invariant: new_root is validated BEFORE the idempotency check and
+        BEFORE any side-effect — an invalid root is rejected even when equal
+        to the current value (idempotency must not preserve a broken root).
 
-        Args:
-            slot_id: Target slot ID (one of the seven canonical slots).
-            new_root: New workspace root for this slot. Validated by
-                     ``GovernanceTooling.set_workspace_root`` (rejects
-                     empty / whitespace-only strings).
-            actor: Logical operator name written to ``updated_by``.
-            correlation_id: Optional ``X-Correlation-Id`` value, threaded
-                           through the call chain for traceability.
-
-        Returns:
-            Dict summarising the change. Keys:
-                status: ``"ok"`` | ``"noop"``
-                slot_id: echo of the input
-                old_root: previous value (may be ``None``)
-                new_root: applied value (echo of the input)
-                pending_writes_rejected: count of ConfirmationHub
-                    requests rejected.
-                session_requests_cleared: ``0`` or ``1`` (one row max
-                    per client by schema).
-                sessions_revoked: ``0`` or ``1``.
-                correlation_id: echo of the input (or ``None``).
-
-        Raises:
-            ValueError: ``slot_id`` is unknown, unoccupied, or
-                       ``new_root`` is empty / whitespace-only
-                       (propagated from ``GovernanceTooling``).
-            WorkspaceRootValidationError: ``new_root`` is structurally
-                       invalid. Subclass of ``ValueError``. Carries a
-                       ``reason`` code:
-                         - ``workspace_root_not_found``
-                         - ``workspace_root_not_directory``
-                         - ``workspace_root_invalid``
-                       Validation runs BEFORE the idempotency check and
-                       BEFORE any side-effect (no session/pending
-                       invalidation, no DB write) — an invalid root is
-                       rejected even when it equals ``client.workspace_root``
-                       (idempotency must not preserve a broken root).
+        Raises ValueError (unknown/unoccupied slot, empty new_root) or
+        WorkspaceRootValidationError (structurally invalid new_root — a
+        ValueError subclass carrying a reason code; see its docstring).
         """
         client = self.mk_store.get_client(slot_id)
         if client is None:
@@ -711,10 +406,10 @@ class AccessService:
                 pending_writes_rejected += 1
             elif result.outcome == "not_pending":
                 # Race lost: another path resolved this request first.
-                # In IST per-client + sequential client setup the race is
-                # effectively unreachable; log at debug for forensic
+                # In the current per-client + sequential setup the race is
+                # effectively unreachable; logged at debug for forensic
                 # visibility if future Multi-Device / Multi-Operator setups
-                # change this (BL-05Y §6.2).
+                # change this.
                 logger.debug(
                     "workspace_root_change reject_request race lost: "
                     "request_id=%s, current_status=%s, resolved_by=%s",
@@ -757,39 +452,16 @@ class AccessService:
         slot_id: str,
         proposed_root: str,
     ) -> "WorkspaceRootChangePreviewDTO":
-        """Preview the side-effects of a per-client workspace_root change.
+        """Read-only preview of what apply_workspace_root_change_for_client
+        would invalidate: the active session, the pending read-session-approval
+        request, and the pending write-confirmation requests for the slot.
+        Returns a WorkspaceRootChangePreviewDTO.
 
-        Read-only: no DB writes, no session/pending invalidation. Returns
-        a :class:`WorkspaceRootChangePreviewDTO` describing exactly what
-        the corresponding ``apply_workspace_root_change_for_client`` call
-        would invalidate, across the three orthogonal pending-state
-        stores:
+        Advisory only — apply recomputes at commit time, no snapshot token is
+        exchanged. Identity case (proposed_root == current) returns empty lists
+        and all would_invalidate_* flags False.
 
-          1. Active session in ``SessionStore`` (PRIMARY KEY ``client_id``,
-             so the list holds 0 or 1 entry).
-          2. Pending read-session-approval request in
-             ``SQLiteSessionRequestStore`` (PRIMARY KEY ``client_id``,
-             so a flag is sufficient).
-          3. Pending write-confirmation requests in ``ConfirmationHub``
-             SQLite-backed pending store (0..N per slot).
-
-        Preview is **advisory** — the apply call recomputes affected
-        sessions and pending requests at commit time. No snapshot token
-        is exchanged.
-
-        When ``proposed_root == client.workspace_root``: returns a DTO
-        with empty lists and all ``would_invalidate_*`` flags set to
-        ``False`` (idempotent identity preview).
-
-        Args:
-            slot_id: Target slot ID.
-            proposed_root: Hypothetical new workspace root.
-
-        Returns:
-            ``WorkspaceRootChangePreviewDTO``.
-
-        Raises:
-            ValueError: ``slot_id`` is unknown or unoccupied.
+        Raises ValueError if the slot is unknown or unoccupied.
         """
         # Lazy import to avoid circular dependency at module import time:
         # the DTO module imports nothing from access_service, but importing
@@ -847,157 +519,35 @@ class AccessService:
             affected_pending_request_ids=affected_pending_request_ids,
         )
     
-    def _is_within_client_root(
-        self,
-        client_root: str,
-        requested_path: str,
-    ) -> Tuple[bool, Optional[Path], str, str]:
-        """
-        Per-client workspace-root boundary check.
-        
-        Resolves both the client's workspace_root and the requested
-        path, then checks containment with Windows-aware drive
-        and UNC handling. Used by check_access Step 0b for per-client
-        boundary enforcement.
-        
-        The global self.workspace_root is intentionally NOT consulted
-        (no defense-in-depth ceiling — the per-client root is the boundary).
-        
-        Args:
-            client_root: client.workspace_root from MK governance (must
-                         not be None — caller is responsible for the
-                         NULL-check earlier in check_access Step 0a).
-            requested_path: Path from client (relative or absolute).
-        
-        Returns:
-            (is_valid, resolved_path, error_msg, requested_path_kind)
-            
-            On success: (True, resolved_path, "", kind).
-            On failure: (False, resolved_path_or_None, reason_string, kind).
-            
-            resolved_path is the canonicalized requested path; callers
-            (Step 0.5 file-existence checks) reuse it instead of
-            re-resolving from raw input.
-
-            requested_path_kind is one of:
-                'relative' — input was relative, joined to client_root
-                             before resolution;
-                'absolute' — input was absolute, resolved directly.
-            Determined BEFORE the try/except so it is always available
-            even when resolution fails.
-        """
-        # Determine kind up-front so it is always available, even if
-        # path resolution raises.
-        try:
-            requested_path_kind = (
-                "absolute" if Path(requested_path).is_absolute() else "relative"
-            )
-        except Exception:
-            # Pathlib raised on the raw string — treat as relative for
-            # diagnostics purposes; the resolver below will produce the
-            # actual error reason.
-            requested_path_kind = "relative"
-
-        try:
-            # 1. Resolve client root (handles symlinks in the root path)
-            client_root_path = Path(client_root).resolve()
-            
-            # 2. Convert requested path to absolute
-            req_path = Path(requested_path)
-            
-            if not req_path.is_absolute():
-                # Relative path: join with client root, then resolve
-                abs_path = (client_root_path / req_path).resolve()
-            else:
-                # Absolute path: resolve directly
-                abs_path = req_path.resolve()
-            
-            # 3. WINDOWS: Check drive letters match (UNC paths may have
-            #    empty drive — handle gracefully, identical to the
-            #    global helper's logic).
-            if hasattr(abs_path, 'drive') and hasattr(client_root_path, 'drive'):
-                abs_drive = abs_path.drive.lower() if abs_path.drive else ""
-                root_drive = client_root_path.drive.lower() if client_root_path.drive else ""
-                
-                # One has drive, other doesn't — DENY
-                if bool(abs_drive) != bool(root_drive):
-                    return (
-                        False,
-                        abs_path,
-                        f"path drive mismatch: '{abs_drive}' vs '{root_drive}'",
-                        requested_path_kind,
-                    )
-                
-                # Both have drives but different — DENY
-                if abs_drive and root_drive and abs_drive != root_drive:
-                    return (
-                        False,
-                        abs_path,
-                        f"path on different drive: {abs_drive} != {root_drive}",
-                        requested_path_kind,
-                    )
-            
-            # 4. Boundary check
-            try:
-                abs_path.relative_to(client_root_path)
-                return (True, abs_path, "", requested_path_kind)
-            except ValueError:
-                return (
-                    False,
-                    abs_path,
-                    "path outside client workspace root",
-                    requested_path_kind,
-                )
-                
-        except Exception as e:
-            return (
-                False,
-                None,
-                f"path resolution failed: {e}",
-                requested_path_kind,
-            )
-    
     # ========================================================================
     # Client Settings
     # ========================================================================
-    # Legacy in-memory client_settings was retired. Client state (identity,
-    # authz, approvals, limits) lives in MK/governance.db and is read via
-    # self.mk_store. YAML-mirror authz (approve_client_ids /
-    # visible_client_ids) is retired; governance_authorized is the single
-    # source of truth for /ops/* authorization.
+    # Client state (identity, authz, approvals, limits) lives in
+    # MK/governance.db, read via self.mk_store. /ops/* authorization is
+    # gated by governance_authorized.
     
     # ========================================================================
     # Core Gatekeeper (Step 0 - Central Access Control)
     # ========================================================================
     
     def check_access(self, client_id: str, action: str, path: str) -> AccessDecision:
-        """
-        Central access control gatekeeper.
-        
-        Performs all governance checks and returns a deterministic decision.
-        Adapters MUST use this method instead of calling policy/session directly.
-        
-        Args:
-            client_id: Client identifier (e.g., 'claude_desktop', 'spark_llm')
-            action: Action type (granular: 'list', 'read_preview', 'read_tail', 'read_range', 'write', 'append', 'edit')
-            path: Relative path from workspace root
-        
-        Returns:
-            AccessDecision with status and metadata
-        
+        """Central access-control gatekeeper: runs all governance checks and
+        returns a deterministic AccessDecision. Adapters MUST go through this,
+        not policy/session directly.
+
         Decision Flow (per-client boundary):
-            0a. Client lookup via MKStore. Reasons:
-                  - None                  → unknown_client
-                  - display_name is None  → unoccupied_slot
-                  - workspace_root None   → no_workspace_assigned
-            0b. Per-client workspace boundary check via
-                _is_within_client_root. The global self.workspace_root
-                is NOT consulted (no Safety Ceiling).
-            0.5 File existence + type check (BEFORE session gate!)
-            2. Session gate (external + read_* and list)
-            3. Per-client governance: write/read auto-approve flags decide
-            4. Write/Append/Edit → pending_confirmation (only if write_auto_approve is false)
-            5. Read allowed → allow
+            0a. Client lookup (MKStore): None → unknown_client;
+                display_name None → unoccupied_slot;
+                workspace_root None → no_workspace_assigned.
+            0b. Per-client boundary check via path_resolver.resolve — the
+                per-client root is the only boundary (no global fallback).
+            0.5 File existence + type check (BEFORE the session gate).
+            2.  Session gate for non-auto-approve reads (uniform across
+                client types).
+            3.  Per-client governance: read/write auto-approve flags decide.
+            4.  Write/append/edit/delete → pending_confirmation unless
+                write_auto_approve.
+            5.  Read allowed → allow.
         """
         # 0) ACTION WHITELIST (defense-in-depth fence).
         #    Validate the action verb here — BEFORE any client lookup or
@@ -1061,41 +611,55 @@ class AccessService:
         client_type = client.client_type
         
         # 0b) PER-CLIENT WORKSPACE BOUNDARY CHECK.
-        #     The per-client root is THE boundary — no defence-in-depth via
-        #     self.workspace_root.
-        is_valid, resolved_path, error_msg, requested_path_kind = self._is_within_client_root(
-            client.workspace_root, path
-        )
+        #     The per-client root is THE boundary — there is no global
+        #     fallback root. PathResolver (S1/EC) is the single technical
+        #     validation: it returns a ResolvedPath or a typed
+        #     PathResolutionError. The ResolvedPath stays EC-internal — only its
+        #     flat string projections travel onto the wire-bound AccessDecision.
+        try:
+            requested_path_kind = (
+                "absolute" if Path(path).is_absolute() else "relative"
+            )
+        except Exception:
+            requested_path_kind = "relative"
 
-        # Bundle resolver diagnostics so every AccessDecision below this
-        # point carries `resolved_path`, `client_workspace_root`, and
-        # `requested_path_kind`. This lets callers distinguish
-        # file-not-found-because-deleted from file-not-found-because-
-        # root-changed without re-running the resolver. Identity-only
-        # failure paths above (unknown_client, unoccupied_slot,
-        # no_workspace_assigned) leave these fields None.
-        #
-        # Resolver-stage denials (boundary, file_not_found, etc.) carry
-        # approval_mode='none' + approval_outcome='denied' — the approval
-        # pathway never came into play.
-        diagnostics = {
-            "resolved_path": str(resolved_path) if resolved_path is not None else None,
-            "client_workspace_root": client.workspace_root,
-            "requested_path_kind": requested_path_kind,
-            "approval_mode": "none",
-            "approval_outcome": "denied",
-        }
-        
-        if not is_valid:
+        resolution = path_resolver.resolve(client.workspace_root, path)
+
+        if isinstance(resolution, path_resolver.PathResolutionError):
             return AccessDecision(
                 status="denied",
                 client_id=client_id,
                 client_type=client_type,
                 action=action,
                 path=path,
-                reason=f"workspace_boundary_violation: {error_msg}",
-                **diagnostics,
+                reason=_resolution_error_reason(resolution),
+                resolved_path=(
+                    str(resolution.resolved)
+                    if resolution.resolved is not None else None
+                ),
+                client_workspace_root=client.workspace_root,
+                requested_path_kind=requested_path_kind,
+                approval_mode="none",
+                approval_outcome="denied",
             )
+
+        # ResolvedPath: EC-internal local. resolved_path (a Path) feeds the
+        # Step 0.5 existence checks below; the DTO carries only flat strings.
+        resolved_path = resolution.absolute
+
+        # Bundle resolver diagnostics so every Step 0.5 denial below carries
+        # `resolved_path`, `client_workspace_root`, and `requested_path_kind`,
+        # letting callers distinguish file-not-found-because-deleted from
+        # file-not-found-because-root-changed without re-resolving. Identity-
+        # only failures above leave these None. approval_mode/outcome default
+        # to none/denied for the Step 0.5 denials.
+        diagnostics = {
+            "resolved_path": str(resolution.absolute),
+            "client_workspace_root": client.workspace_root,
+            "requested_path_kind": requested_path_kind,
+            "approval_mode": "none",
+            "approval_outcome": "denied",
+        }
         
         # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
         # Prevents session requests for non-existent paths.
@@ -1175,7 +739,7 @@ class AccessService:
         #                                       no session        → session_required
         #
         # Policy depends solely on read_auto_approve + session state.
-        # client_type is NOT a read-policy axis (BL-058 AP-3.1).
+        # client_type is NOT a read-policy axis.
         #
         # read_path_taken records whether the read came in via auto-approve,
         # via an active session, or via a non-read action. For non-read
@@ -1312,38 +876,20 @@ class AccessService:
         )
     
     def check_session_request_status(self, client_id: str) -> Optional[dict]:
-        """
-        Return current status of the read-session-approval request for ``client_id``.
-        
-        Thin pass-through to ``session_request_store.check_request_status``.
-        Used by ``OperationRouter.route_poll`` to dispatch read-session pollings
-        without giving the router direct store access. Maintains the established
-        Router → AccessService → Store layering (BL-058 §2).
-        
-        Returns:
-            dict with ``status`` field ("pending" / "approved" / "denied" / ...)
-            and context (``requested_at`` / ``executed_at``, ``reason`` / ``action``)
-            if a request or executed-log entry exists for the client. ``None`` if
-            no request was ever created.
+        """Current status of the read-session-approval request for ``client_id``
+        (dict with status + context, or None if none was ever created).
+
+        Thin pass-through to session_request_store; lets
+        OperationRouter.route_poll dispatch read-session polls without direct
+        store access, keeping the Router → AccessService → Store layering.
         """
         return self.session_request_store.check_request_status(client_id)
     
     def get_client_limits(self, client_id: str):
-        """
-        Get client limits for file operations.
-        
-        Reads from MKStore. Preserves the legacy ``0 = unlimited``
-        semantics — the governance schema stores ``max_lines`` /
-        ``max_bytes`` as ``NOT NULL DEFAULT 0`` and ClientLimits
-        interprets 0 as "unlimited". Returns None for unknown or
-        unoccupied slots (caller treats as "no client").
-        
-        Args:
-            client_id: Slot identifier (e.g. 'external_1', 'internal_2').
-        
-        Returns:
-            ClientLimits object, or None if the slot is unknown or
-            unoccupied (display_name NULL).
+        """ClientLimits from MKStore, or None for unknown/unoccupied slots.
+
+        Preserves `0 = unlimited`: the governance schema stores max_lines /
+        max_bytes as NOT NULL DEFAULT 0, and ClientLimits reads 0 as unlimited.
         """
         client = self.mk_store.get_client(client_id)
         if client is None or client.display_name is None:
@@ -1368,7 +914,6 @@ def test_config_loading():
         service = AccessService()
         
         print(f"✅ Service Config Loaded")
-        print(f"   Workspace Root: {service.workspace_root}")
         print(f"   Session Timeout: {service.service_config['sessions']['timeout_minutes']} minutes")
         
         # Clients come from MKStore

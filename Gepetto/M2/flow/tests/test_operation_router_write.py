@@ -12,9 +12,9 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Behavioral tests for OperationRouter.route_write (BL-058 AP-3.2).
-#   Covers write/append/delete via auto-approve + pending workflow.
-#   Edit is deferred to AP-3.3.
+#   Behavioral tests for OperationRouter.route_write.
+#   Covers write/append/delete + edit via auto-approve + pending
+#   workflow.
 # DocID: "bl058-op-router-write-tests-001"
 # Visibility: "Visible"
 # Calls:
@@ -23,10 +23,11 @@
 #   - "pip:pytest"
 # ---
 
-"""Behavioral tests for route_write (BL-058 AP-3.2)."""
+"""Behavioral tests for route_write."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, Mock
 
@@ -34,8 +35,12 @@ import pytest
 
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.file_ops import PathValidationError
-# `opr` below is operation_params (param dataclasses; canonical home,
-# BL-070 AP-C). OperationRouter comes from operation_router via op_router.
+from Gepetto.EC.file_service.path_resolver import (
+    PathResolutionError,
+    ResolvedPath,
+)
+# `opr` below is operation_params (param dataclasses; canonical home).
+# OperationRouter comes from operation_router via op_router.
 from Gepetto.M2.flow import operation_params as opr
 from Gepetto.M2.flow import operation_router as op_router
 
@@ -62,6 +67,15 @@ def _make_decision(status: str, **overrides: Any) -> AccessDecision:
     return AccessDecision(**defaults)
 
 
+@pytest.fixture(autouse=True)
+def _patch_path_resolver(monkeypatch):
+    """route_write resolves the boundary via the module-level
+    PathResolver before dispatch. Replace it with a mock the harness drives;
+    real resolution against the synthetic '/abs' root is not the unit under
+    test here (covered by test_path_resolver.py)."""
+    monkeypatch.setattr(op_router, "resolve_path", MagicMock(name="resolve_path"))
+
+
 def _make_router(
     *,
     decision: AccessDecision | None = None,
@@ -74,7 +88,7 @@ def _make_router(
     target_is_dir: bool = False,
     hash_raises: Exception | None = None,
     hash_value: str = "sha256:deadbeef",
-    validate_raises: Exception | None = None,
+    resolve_error: PathResolutionError | None = None,
 ) -> tuple[op_router.OperationRouter, MagicMock, MagicMock, MagicMock]:
     """Build a router with mocked dependencies.
 
@@ -110,14 +124,21 @@ def _make_router(
         else:
             method.return_value = default_return
 
-    # Configure validate_and_resolve_path + calculate_file_hash for pending.
+    # Configure the (patched) PathResolver + calculate_file_hash for pending.
+    # The router calls op_router.resolve_path(root, path) at dispatch entry and
+    # consumes the result: a ResolvedPath whose .absolute carries the
+    # exists/is_dir knobs, or a PathResolutionError (boundary race) when
+    # resolve_error is set. file_ops is stateless and no longer
+    # owns path validation.
     target_mock = MagicMock()
     target_mock.exists.return_value = target_exists
     target_mock.is_dir.return_value = target_is_dir
-    if validate_raises is not None:
-        file_ops.validate_and_resolve_path.side_effect = validate_raises
+    if resolve_error is not None:
+        op_router.resolve_path.return_value = resolve_error
     else:
-        file_ops.validate_and_resolve_path.return_value = target_mock
+        op_router.resolve_path.return_value = ResolvedPath(
+            absolute=target_mock, relative="x", client_root=Path("/abs"),
+        )
 
     if hash_raises is not None:
         file_ops.calculate_file_hash.side_effect = hash_raises
@@ -374,6 +395,8 @@ def test_route_write_pending_creates_hub_request(
     # Hub must receive the literal action (no edit-style rewriting in 3.2).
     call_kwargs = hub.create_request.call_args.kwargs
     assert call_kwargs["action"] == action
+    # Block-3 carrier: router forwards the per-client root snapshot verbatim.
+    assert call_kwargs["client_root_at_request"] == "/abs"
     # No file_ops mutation in pending path.
     assert not getattr(file_ops, fileops_method).called
 
@@ -505,11 +528,17 @@ def test_route_write_pending_write_existing_target_has_pre_hash() -> None:
     assert call_kwargs["target_pre_hash"] == "sha256:cafe"
 
 
-def test_route_write_pending_validate_path_error_denied() -> None:
-    """validate_and_resolve_path raising PathValidationError -> denied/race."""
+def test_route_write_pending_resolve_error_denied() -> None:
+    """PathResolver returning a boundary error -> denied/path_validation_error/race.
+
+    The module-level PathResolver returns a typed PathResolutionError on a
+    boundary violation; the router maps that to the denied/race shape.
+    """
     router, _, _, _ = _make_router(
         decision=_make_decision("pending_confirmation"),
-        validate_raises=PathValidationError("traversal"),
+        resolve_error=PathResolutionError(
+            "outside_client_root", "../etc", "/abs", "resolved path escapes client_root",
+        ),
     )
     result = router.route_write(
         client_id="c1",
@@ -557,7 +586,7 @@ def test_route_write_pending_hub_receives_delete_action_with_none_content() -> N
 
 
 # ----------------------------------------------------------------------
-# AP-5.1: pending-confirmation companion fields in meta.
+# Pending-confirmation companion fields in meta.
 # ----------------------------------------------------------------------
 
 @pytest.mark.parametrize("action,params", [
@@ -611,7 +640,7 @@ def test_route_write_pending_write_append_meta_no_target_pre_hash(action, params
 
 
 # ----------------------------------------------------------------------
-# Edit dispatch (BL-058 AP-3.3): materialize content_after, then
+# Edit dispatch: materialize content_after, then
 # auto-approve via write_file or pending with action='edit'.
 # ----------------------------------------------------------------------
 
@@ -668,7 +697,7 @@ def test_route_write_edit_pending_creates_hub_request_with_edit_action() -> None
     assert result.outcome == "pending_confirmation"
     assert result.request_id == "req_abc123"
     call_kwargs = hub.create_request.call_args.kwargs
-    assert call_kwargs["action"] == "edit"   # AP-3.3 / OQ-5: edit verbatim
+    assert call_kwargs["action"] == "edit"   # edit verbatim
     assert call_kwargs["content"] == "new c"
     assert call_kwargs["target_pre_hash"] is not None
     # write_file NOT called in pending path.
@@ -696,7 +725,7 @@ def test_route_write_edit_pending_no_filesystem_mutation() -> None:
 
 
 def test_route_write_edit_pending_data_carries_diff_and_meta_carries_expires() -> None:
-    """AP-5.1: edit-pending puts diff/edits_applied in data (not diagnostics),
+    """edit-pending puts diff/edits_applied in data (not diagnostics),
     and expires_in_minutes in meta."""
     router, _, file_ops, hub = _make_router(
         decision=_make_decision("pending_confirmation"),

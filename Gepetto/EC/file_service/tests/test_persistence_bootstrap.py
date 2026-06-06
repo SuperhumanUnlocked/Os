@@ -10,7 +10,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Verifies the BL-05X AP-2 contract: AccessService consumes a
+#   Verifies the bootstrap contract: AccessService consumes a
 #   migrated access.db prepared via the persistence framework
 #   (apply_access_migrations). The M² stores no longer create their
 #   schema in _init_db(); the schema must come from the migration
@@ -27,7 +27,7 @@
 # ---
 
 """
-BL-05X AP-2 Bootstrap Contract Tests
+Bootstrap Contract Tests
 
 Locks in the new test/production bootstrap pattern introduced when the
 M² store _init_db() methods were removed:
@@ -54,20 +54,12 @@ from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
-@pytest.fixture(autouse=True)
-def _clean_env(monkeypatch):
-    """Prevent GEPETTO_WORKSPACE_ROOT leaks between tests."""
-    monkeypatch.delenv("GEPETTO_WORKSPACE_ROOT", raising=False)
-    yield
-
-
 def _build_min_config(workspace: Path) -> Path:
     """Write a minimal service.yaml inside workspace/config and return config_dir."""
     config_dir = workspace / "config"
     config_dir.mkdir()
     svc = {
         "service": {"name": "Bootstrap Test", "version": "1.0.0"},
-        "workspace": {"root": str(workspace)},
         "sessions": {"timeout_minutes": 240},
         "logging": {"level": "INFO"},
     }

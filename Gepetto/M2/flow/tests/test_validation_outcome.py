@@ -21,7 +21,7 @@
 #   - "pip:pytest@7.4.0"
 # ---
 
-"""ValidationOutcome Contract Unit Tests (BL-05Y AP-2a).
+"""ValidationOutcome Contract Unit Tests.
 
 Tests:
 1. Construction with minimal + full field set + failure-shape
@@ -203,6 +203,6 @@ def test_all_failure_classes_accepted(failure_class):
 
 def test_failure_class_none_for_ok():
     """Convention: failure_class is None for ok status. Not enforced by
-    type system but documented in §5.1 — test guards the convention."""
+    type system; test guards the convention."""
     outcome = ValidationOutcome(status="ok")
     assert outcome.failure_class is None

@@ -51,7 +51,7 @@ class TestMCPGovernanceInit:
         assert isinstance(mcp_adapter.client_limits, ClientLimits)
 
     def test_adapter_has_operation_router(self, mcp_adapter):
-        """BL-058 AP-4.2: adapter constructs OperationRouter wired to
+        """Adapter constructs OperationRouter wired to
         access_service, file_ops, and confirmation_hub."""
         from Gepetto.M2.flow.operation_router import OperationRouter
         assert isinstance(mcp_adapter.router, OperationRouter)
@@ -62,28 +62,6 @@ class TestMCPGovernanceInit:
         assert mcp_adapter.router._access_service is mcp_adapter.access_service
         assert mcp_adapter.router._file_ops is mcp_adapter.file_ops
         assert mcp_adapter.router._confirmation_hub is mcp_adapter.confirmation_hub
-
-    def test_router_rebuilt_on_config_reload(self, mcp_adapter):
-        """BL-058 AP-4.2 / Z6: when _ensure_config_freshness detects a
-        config change and reload_config replaces file_ops with a new
-        instance, the router must be rebuilt so it no longer holds the
-        stale file_ops reference."""
-        old_router = mcp_adapter.router
-        old_file_ops = mcp_adapter.file_ops
-
-        # Force the freshness check to trigger by invalidating the
-        # cached signature; the actual yaml mtime/size does not need to
-        # change for this test — the divergence is what matters.
-        mcp_adapter._last_config_sig = (0.0, -1)
-        mcp_adapter._ensure_config_freshness()
-
-        # reload_config re-instantiates file_ops (verified against
-        # access_service.reload_config Z582), so adapter.file_ops must
-        # have moved to a new object and the router must point at the
-        # new one.
-        assert mcp_adapter.file_ops is not old_file_ops
-        assert mcp_adapter.router is not old_router
-        assert mcp_adapter.router._file_ops is mcp_adapter.file_ops
 
 
 class TestMCPSessionEnforcement:
@@ -118,69 +96,8 @@ class TestMCPSessionEnforcement:
         assert result['status'] == 'session_required'
 
 
-class TestMCPJITReload:
-    """JIT config freshness tests (Phase 2.10d)."""
-
-    def test_jit_reload_on_workspace_root_change(self, mcp_adapter, temp_workspace):
-        """Config change in service.yaml triggers reload on next tool call"""
-        create_session(mcp_adapter)
-
-        original_root = str(mcp_adapter.access_service.workspace_root)
-        assert original_root == str(temp_workspace['workspace'])
-
-        new_workspace = temp_workspace['workspace'].parent / "new_root"
-        new_workspace.mkdir()
-        (new_workspace / "marker.txt").write_text("I am new root")
-
-        service_yaml = temp_workspace['config_dir'] / "service.yaml"
-        with open(service_yaml, 'r') as f:
-            config = yaml.safe_load(f)
-        config['workspace']['root'] = str(new_workspace)
-        with open(service_yaml, 'w') as f:
-            yaml.dump(config, f)
-
-        result = mcp_adapter.handle_list(".")
-
-        assert str(mcp_adapter.access_service.workspace_root) == str(new_workspace)
-        assert str(mcp_adapter.file_ops.workspace_root) == str(new_workspace)
-
-    def test_jit_no_reload_when_config_unchanged(self, mcp_adapter):
-        """No reload triggered when service.yaml has not changed"""
-        initial_sig = mcp_adapter._last_config_sig
-        mcp_adapter._ensure_config_freshness()
-        assert mcp_adapter._last_config_sig == initial_sig
-
-    def test_jit_fail_open_on_bad_config(self, mcp_adapter, temp_workspace):
-        """Bad config file should not crash adapter (fail-open)"""
-        service_yaml = temp_workspace['config_dir'] / "service.yaml"
-        service_yaml.write_text("{{{{ invalid yaml !@#$", encoding='utf-8')
-
-        old_root = str(mcp_adapter.access_service.workspace_root)
-        mcp_adapter._ensure_config_freshness()
-        assert str(mcp_adapter.access_service.workspace_root) == old_root
-
-    def test_all_handlers_call_ensure_config_freshness(self, mcp_adapter):
-        """Every handle_* method must call _ensure_config_freshness as first action."""
-        handler_methods = [
-            name for name in dir(mcp_adapter)
-            if name.startswith('handle_') and callable(getattr(mcp_adapter, name))
-        ]
-
-        assert len(handler_methods) >= 6, (
-            f"Expected at least 6 handle_* methods, found {len(handler_methods)}: {handler_methods}"
-        )
-
-        for method_name in handler_methods:
-            method = getattr(mcp_adapter, method_name)
-            source = inspect.getsource(method)
-            assert '_ensure_config_freshness()' in source, (
-                f"{method_name} does not call _ensure_config_freshness()! "
-                f"All handlers must check config freshness before execution."
-            )
-
-
 class TestMCPWriteAutoApprove:
-    """MCP Write auto-approve respects client settings (INV-4)."""
+    """MCP Write auto-approve respects client settings."""
 
     def test_write_auto_approved_executes_directly(self, mcp_adapter, temp_workspace):
         """write_auto_approve=True → write executes directly, no pending request."""
@@ -272,17 +189,8 @@ class TestMCPWriteAutoApprove:
 class TestMCPPolling:
     """Adapter-side polling behavior.
 
-    BL-058 AP-6.1 (Pending-Surface-Korrektur) re-shaped the polling model:
-    blocking adapter-side loops were replaced by a 5s fast-path + consumer
-    poll handoff. The legacy T1-T10 polling tests were deleted in AP-6.1
-    step 3b because their substance moved to:
-      * router-level `route_poll` tests (Gepetto/M2/flow/tests/...)
-      * fast-path tests (this file, AP-6.1 step 4)
-      * consumer-loop integration tests (AP-6.1 step 4)
-
-    What remains in this class is the denial short-circuit invariant:
-    a denied access decision MUST NOT trigger any polling. That assertion
-    is shape-stable across the old and new models and stays here.
+    The denial short-circuit invariant: a denied access decision MUST NOT
+    trigger any polling.
     """
 
     @patch('time.sleep')
@@ -305,7 +213,7 @@ class TestMCPPolling:
         mock_sleep.assert_not_called()
 
     def test_handle_poll_maps_routed_result_to_mcp_response(self, mcp_adapter):
-        """BL-058 AP-6.1: handle_poll maps each RoutedPollResult outcome to
+        """handle_poll maps each RoutedPollResult outcome to
         the documented MCP wire shape.
 
         Pure wire-mapping test — the router is mocked to control the
@@ -407,7 +315,7 @@ class TestMCPPolling:
     def test_fast_path_resolves_within_window_returns_success(
         self, mock_sleep, mcp_adapter, temp_workspace,
     ):
-        """BL-058 AP-6.1: when route_poll returns terminal success inside the
+        """When route_poll returns terminal success inside the
         5s fast-path window, the consumer sees the synchronous wire shape
         (executed OperationResult payload merged with write diagnostics) —
         no Pending-Response, no consumer-poll handoff.
@@ -450,7 +358,7 @@ class TestMCPPolling:
     def test_fast_path_timeout_returns_pending_with_request_kind(
         self, mock_sleep, mcp_adapter, temp_workspace,
     ):
-        """BL-058 AP-6.1: when the 5s fast-path elapses without a terminal
+        """When the 5s fast-path elapses without a terminal
         outcome, the adapter builds the consumer-poll Pending-Response.
 
         Wire contract pinned by this test:
@@ -499,7 +407,7 @@ class TestMCPPolling:
     def test_fast_path_helper_handles_both_read_and_write_pending(
         self, mock_sleep, mcp_adapter,
     ):
-        """BL-058 AP-6.1: _fast_path_poll is symmetric — the same helper
+        """_fast_path_poll is symmetric — the same helper
         bedient read-session AND write-pending entry paths.
 
         Verified by triggering the helper from both call sites with a
@@ -551,7 +459,7 @@ class TestMCPPolling:
 
 
 class TestConsumerPollLoop:
-    """BL-058 AP-6.1: end-to-end consumer-poll cycles.
+    """End-to-end consumer-poll cycles.
 
     Integration tests that exercise the full Pending-Surface contract:
     initial tool call → fast-path timeout → consumer receives Pending-
@@ -632,8 +540,12 @@ class TestConsumerPollLoop:
 
         # Step 3: operator approves via the hub. The hub executes the
         # write synchronously inside approve_request.
+        record = mcp_adapter.confirmation_hub.store.get(request_id)
+        assert record.client_root_at_request  # router persisted the snapshot
         mcp_adapter.confirmation_hub.approve_request(
-            request_id, approved_by="test_operator",
+            request_id,
+            approved_by="test_operator",
+            current_client_root=record.client_root_at_request,
         )
 
         # Step 4: consumer polls → success with executed payload.
@@ -768,7 +680,6 @@ class TestMCPResponseDiagnostics:
         """
         env_patch = {
             'ACCESS_CLIENT_ID': 'internal_2',
-            'GEPETTO_WORKSPACE_ROOT': str(temp_workspace['workspace']),
         }
         with patch.dict('os.environ', env_patch):
             with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
@@ -795,10 +706,9 @@ class TestMCPResponseDiagnostics:
 
 # ============================================
 # TestMCPWireMapping
-# BL-058 AP-4.4: wire mapping helpers translate RoutedReadResult into
-# MCP tool response shape. Helpers are tested with synthetic
-# RoutedReadResult values; full integration through the handlers is
-# covered by the existing per-handler tests once AP-4.5 wires them up.
+# Wire mapping helpers translate RoutedReadResult into MCP tool response
+# shape. Helpers are tested with synthetic RoutedReadResult values; full
+# integration through the handlers is covered by the per-handler tests.
 # ============================================
 
 
@@ -831,9 +741,8 @@ class TestMCPWireMapping:
         assert response["approval_outcome"] == "approved"
 
     def test_build_error_response_surfaces_failure_class(self, mcp_adapter):
-        """BL-058 AP-4.4 / OQ-B: failure_class is visible on the wire.
-        Used by the F3 smoke (Concept v0.2 §6 scenario 4) to assert
-        s1_unavailable end-to-end."""
+        """failure_class is visible on the wire. Used by the F3 smoke to
+        assert s1_unavailable end-to-end."""
         from Gepetto.M2.flow.operation_router import RoutedReadResult
 
         routed = RoutedReadResult(
@@ -850,7 +759,7 @@ class TestMCPWireMapping:
         assert response["resolved_path"] == "/abs/x"
 
     def test_build_denied_response_shape_stable_for_read(self, mcp_adapter):
-        """BL-058 AP-5.2: extracted _build_denied_response keeps the
+        """_build_denied_response keeps the
         read-side denied wire shape 1:1 (status, reason, diagnostics)."""
         from Gepetto.M2.flow.operation_router import RoutedReadResult
 
@@ -870,7 +779,7 @@ class TestMCPWireMapping:
         assert response["approval_mode"] == "auto"
 
     def test_build_denied_response_shape_stable_for_write(self, mcp_adapter):
-        """BL-058 AP-5.2: same helper composes the write-side denied wire
+        """The same helper composes the write-side denied wire
         identically (drives the read+write share)."""
         from Gepetto.M2.flow.operation_router import RoutedWriteResult
 
@@ -890,7 +799,7 @@ class TestMCPWireMapping:
         assert response["race_after_access_check"] is True
 
     def test_routed_write_to_mcp_response_dispatches_success(self, mcp_adapter):
-        """BL-058 AP-5.2: success routes through _build_success_response."""
+        """Success routes through _build_success_response."""
         from Gepetto.M2.flow.operation_router import RoutedWriteResult
 
         routed = RoutedWriteResult(
@@ -906,7 +815,7 @@ class TestMCPWireMapping:
         assert response["resolved_path"] == "/abs/x.txt"
 
     def test_routed_write_to_mcp_response_dispatches_denied(self, mcp_adapter):
-        """BL-058 AP-5.2: denied routes through _build_denied_response."""
+        """Denied routes through _build_denied_response."""
         from Gepetto.M2.flow.operation_router import RoutedWriteResult
 
         routed = RoutedWriteResult(
@@ -921,7 +830,7 @@ class TestMCPWireMapping:
         assert response["resolved_path"] == "/abs/x"
 
     def test_routed_write_to_mcp_response_dispatches_error(self, mcp_adapter):
-        """BL-058 AP-5.2: error routes through _build_error_response."""
+        """Error routes through _build_error_response."""
         from Gepetto.M2.flow.operation_router import RoutedWriteResult
 
         routed = RoutedWriteResult(
@@ -938,7 +847,7 @@ class TestMCPWireMapping:
 
 
 class TestF3AccessServiceFailureSmoke:
-    """BL-058 AP-4.6 F3 smoke (Concept v0.2 §6 scenario 4).
+    """F3 smoke for AccessService failure.
 
     End-to-end integration: when the underlying AccessService.check_access
     raises a generic exception (Service-Outage simulation), the routed
@@ -991,7 +900,7 @@ class TestF3AccessServiceFailureSmoke:
     def test_check_access_exception_surfaces_s1_unavailable_on_writes(
         self, mcp_adapter, handler_name, handler_args,
     ):
-        """BL-058 AP-5.5 F3 smoke (write side, Concept v2.0 §10 scenario 4).
+        """F3 smoke (write side).
 
         AccessService.check_access raises -> wire response carries
         status=error, failure_class=s1_unavailable; AND no file_ops

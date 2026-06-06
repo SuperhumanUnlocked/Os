@@ -78,6 +78,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 - **Artifact-first:** Concepts live as chat artifacts until Triangle-approved. Only the final approved version is persisted to the repo.
 - **Work Packages (APs):** Every concept is split into APs (AP-0 = branch, AP-1..n = implementation, AP-last = docs/merge). APs are token-safe — a chat can be interrupted after any completed AP.
+- **Commit Gate (per AP):** The full test-suite path (Golden Path §3) green is the commit gate for *every* AP, not just the AP's scoped tests. Scoped runs are inner-loop feedback only — they verify the unchecked hypothesis "I only touched X".
 - **AP granularity:** APs must be small enough to be implemented in 1–2 AI responses. If more, split further.
 - **Token limits:** If a chat approaches token limits, the current AP must be completed and a handoff created before starting a new chat.
 - **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle, open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). Closed only when result is integrated back.
@@ -360,9 +361,8 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| 1 | BL-060 | L | PathResolver — I/O-Komponenten Workspace-stateless (+ `access_service.py` >1000 LOC: Maintenance-Block-Extraktion + Comment-Hygiene) |
-| 2 | BL-071 | M | OperationRouter Execution-Pfad-Unifizierung (auto ∪ pending durch `WriteExecutor`) |
-| 3 | BL-072 | L | Router-Split (>1000 LOC) + Approval-Workflow-Unification (Session ∪ Pending) |
+| 1 | **BL-071** (NÄCHSTES) | M | OperationRouter Execution-Pfad-Unifizierung (auto ∪ pending durch `WriteExecutor`) |
+| 2 | BL-072 | L | Router-Split (>1000 LOC) + Approval-Workflow-Unification (Session ∪ Pending) |
 
 Alle drei berühren dieselbe Write-Pipeline (`write_executor` / `confirmation_hub` / `operation_router` / `access_service`) → ein Sammel-Branch, BL-Disziplin pro BL, Live-Smoke + `--no-ff` am Ende. Reihenfolge: 060 (Komponenten stateless) → 071 (Execution unifizieren) → 072 (Router-Split + Approval).
 
@@ -384,7 +384,7 @@ Alle drei berühren dieselbe Write-Pipeline (`write_executor` / `confirmation_hu
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **none** — BL-070 closed 2026-06-02, `feature/bl-05y` Sammel-Container (BL-05Y + BL-058 + BL-070) via `--no-ff` nach `master` gemerged. Nächstes Pick: **BL-060** (Write-Pipeline-Cluster Lead) — kippt auf Active, sobald `feature/bl-060` offen ist.
+**Active WP:** **none** — BL-060 closed 2026-06-06, `feature/bl-060` via `--no-ff` nach `master` gemerged. Nächstes Pick: **BL-071** (OperationRouter Execution-Pfad-Unifizierung).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -398,12 +398,13 @@ Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strateg
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1838 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-070 AP-A+AP-B, 2026-06-02, `feature/bl-05y`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **1880 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-060 Close, 2026-06-06, `feature/bl-060`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-060 | 2026-06-06 | PathResolver — I/O-Komponenten Workspace-stateless. `FileOperations`/`WriteExecutor`/`ConfirmationHub` workspace-stateless via zentralem `PathResolver`; globaler `workspace_root` + `GEPETTO_WORKSPACE_ROOT` retired; `access_service.py` Maintenance-Block extrahiert + Comment-Hygiene. Close-out-Bugfixes: approved-Delete Detail-500 (`payload_hash` nullable in Pending-Detail-DTO) + Worker-Poll-Härtung (Fail-Fast nach 3 konsekutiven 5xx statt 45s-Timeout-Maskierung). Befund 2 (out-of-boundary-Read Turn-Loop) diagnostiziert → dauerhafte Loop-Control in BL-026 gefaltet (akzeptierte bekannte Einschränkung). Tests 1838 → 1880. `feature/bl-060` via `--no-ff` nach `master`. |
 | BL-070 | 2026-06-02 | HTTP-Adapter Routing-Konsolidierung in M² (HTTP-Seite zu BL-058). AP-C0: Whole-File-`read` Drift-Repair. AP-C: zentrale `ActionRegistry` (SSOT, 3 Felder `name`/`category`/`params_type`) + Param-Leaf-Modul `operation_params.py` (Circular-Import zwischen `action_registry` und `operation_router` gelöst). AP-A: alle 12 HTTP-Handler dünn via `route_read`/`route_write` (inkl. neue `/access_read` Whole-File-Route + `read_multi`-Aggregator); `decision_to_http` + `diagnostics_dict` + orphaned `get_access_service` + tote Importe eliminiert, `http_endpoints_fileops.py` rein Wire-Transport. AP-B: Worker-Self-Read auf `GET /ops/pending/{id}` — neue `extract_and_validate_worker_self_read`-Schleuse (4-Layer: capability `worker_authorized` + Owner-Match gegen persistierten `pending.details['client_id']`, Anti-Spoof), worker-first → gov-Fallback, Anti-IDOR (unbekannte ID == fremde ID, nie 404 für Worker), structured-log-Audit (Pre-Epoptis-Form). approve/reject bleiben gov-gated → Selbst-Approval strukturell unmöglich. (e-eigener)-Test bewusst weggelassen (Option 1: capability-basierter (a)-Test deckt Worker-Grant ab; internal_0 ist auto-approve, kann keinen Pending besitzen). Gemini-Triangle: kein Eskalations-Bedarf (Verhalten durch B.3-Matrix gepinnt). Edit-Fehler-Wire an MCP/Router-Standard angeglichen (`error`→`failure_class`, `details`→`edit_details`). Live-Smoke mit lokalem Modell grün (Tool-Feedback-Pfad verifiziert: LLM unterscheidet geschrieben/nicht). Tests 1814 → 1838. `feature/bl-05y` Sammel-Container (BL-05Y + BL-058 + BL-070) via `--no-ff` nach `master`. |
 | BL-058 | 2026-05-27 | MCP-Adapter Routing-Konsolidierung in M². `operation_router.py` als Routing-Knoten mit `route_read`/`route_write`/`route_poll`; MCP-Adapter auf Hub-Konsum reduziert. AP-6.1 Konsumenten-Poll-Surface: Fast-Path (5s) löst Approval transparent auf, bei Timeout Pending-Response (`session_required`/`pending_confirmation`) mit `meta.request_id`/`meta.poll_tool=access_poll`/`meta.retry_after_seconds`; Konsument pollt via `access_poll`, bei `approved` `meta.repeat_original_call`. Wire-Cleanup: Top-Level-`request_id` aus Pending-Response entfernt, `meta.request_id` ist kanonisch. Live-verifiziert (Read-Cycle + Write/Delete-Cycle + Boundary + Auto-Approve, beide Modi). Tests 1723 → 1814. Branch `feature/bl-05y` (Sammel-Container, Merge nach BL-070). |
 | BL-05X | 2026-05-23 | Pending Storage SQLite Migration. 11 APs auf `feature/bl-05x`. AP-0–AP-4 Schema-Baseline + `PendingStore`-Contract + `SQLitePendingStore`-Backend (UTC-Discipline, Ghost-Approval & JSON-Corruption Rifts geschlossen). AP-5 `ConfirmationHub` 643 → ~370 LOC, JSONL-Backend raus, `self.state` raus, 6 Public Methods auf Store-Calls, Dict-Return-Shape erhalten via `_map_failure()`-SSOT, deterministischer Payload-Pfad, `access_service.py` Constructor `queue_file` → `db_file`, 7 `state[...]`-Asserts in `test_workspace_root_per_client.py` migriert. AP-6 `test_confirmation_hub.py` Rewrite 692 → ~350 LOC (4 JSONL-Tests gelöscht, 11 migriert, `target_modified`-Test umbenannt + Assertion gedreht). **Verhaltens-Drift `target_modified`:** Payload wird jetzt gelöscht statt für nicht-existenten Retry-Workflow behalten. AP-7 `scripts/bl05x_pre_migration_check.py` Standalone-Pre-Cutover-Check (Live-Lauf: 69 terminal records, 0 in-flight, cutover safe) + 4 `hub.reload()`-Caller-Removal (3 HTTP, 1 MCP) + MCP-Docstring-Update. AP-8 7 Mock-Stellen in `test_mcp_governance.py` + `hub.reload()`-Methode gelöscht; Startup-Maintenance (Concept TQ-2 + TQ-3) implementiert: `AccessService.__init__(run_startup_maintenance=False)`-Kwarg (HTTP-Adapter setzt True, MCP nimmt Default), Stale-approved Reconciliation (300s grace), Orphan-Payload-Sweep (1h grace, chunked, 30s timeout), 9 neue Unit-Tests. Tests 1573 → 1581 (+8 netto). Hub Public API bleibt Dict-Return (`_map_failure()` SSOT) — BL-05Y wird das durch `OperationResult` ersetzen. |

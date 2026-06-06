@@ -335,7 +335,7 @@ class TestEditGovernance:
         )
 
         assert result['status'] == 'error'
-        # BL-058 AP-5.4 K3 wire vocabulary: error -> failure_class
-        # (router-side standard; symmetric to edit_dry_run since AP-4.5).
+        # Wire vocabulary: error -> failure_class (router-side standard;
+        # symmetric to edit_dry_run).
         assert result['failure_class'] == 'edit_validation_failed'
         assert len(requests_captured) == 0

@@ -21,16 +21,12 @@
 # DependsOn: []
 # ---
 
-"""Routing parameter dataclasses (BL-070 AP-C).
+"""Routing parameter dataclasses (discriminated union).
 
-Extracted from operation_router.py to break the import cycle introduced by
-the ActionRegistry (registry references params_type; router references the
-registry). This module is a leaf: it imports only EditOperation from EC's
-file_ops and is imported by action_registry, operation_router, and the wire
-adapters.
-
-Param hierarchy (discriminated union). All params are frozen+slots;
-collection defaults use tuple, not list.
+Leaf module: imports only EditOperation from EC's file_ops, and must not
+import action_registry or operation_router (both reference it — importing
+back would reintroduce the cycle). All params are frozen+slots; collection
+defaults use tuple, not list.
 """
 
 from __future__ import annotations

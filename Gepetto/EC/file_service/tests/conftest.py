@@ -33,13 +33,6 @@ from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
-@pytest.fixture(autouse=True)
-def clean_workspace_env(monkeypatch):
-    """Prevents GEPETTO_WORKSPACE_ROOT leaks between tests."""
-    monkeypatch.delenv("GEPETTO_WORKSPACE_ROOT", raising=False)
-    yield
-
-
 @pytest.fixture
 def temp_workspace(tmp_path):
     """Temp workspace + config dir + governance.db.
@@ -60,9 +53,9 @@ def temp_workspace(tmp_path):
     # Data directory
     (workspace / "data").mkdir()
 
-    # BL-05X AP-2: prepare access.db schema via persistence framework
-    # before any AccessService / MCPAdapter / TestClient instantiates the
-    # stores. The M² stores no longer create their schema in _init_db().
+    # Prepare access.db schema via persistence framework before any
+    # AccessService / MCPAdapter / TestClient instantiates the stores. The
+    # M² stores no longer create their schema in _init_db().
     apply_access_migrations(workspace / "data" / "access.db")
     
     # service.yaml
@@ -70,9 +63,6 @@ def temp_workspace(tmp_path):
         'service': {
             'name': 'Test Access Service',
             'version': '0.1.0'
-        },
-        'workspace': {
-            'root': str(workspace)
         },
         'sessions': {
             'timeout_minutes': 240
@@ -118,7 +108,6 @@ def mcp_adapter(temp_workspace):
     """MCPAdapter on slot external_1 (Claude, no auto-approve)."""
     env_patch = {
         'ACCESS_CLIENT_ID': 'external_1',
-        'GEPETTO_WORKSPACE_ROOT': str(temp_workspace['workspace']),
     }
     with patch.dict('os.environ', env_patch):
         with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
@@ -150,7 +139,7 @@ def approve_session_request(adapter):
       2. session_manager.create_session(client_id, revision) — activates
          the session so the consumer's repeated tool call succeeds.
 
-    Used by AP-6.1 consumer-poll cycle tests that need the workflow-store
+    Used by consumer-poll cycle tests that need the workflow-store
     side-effects, not just an active auth session.
     """
     svc = adapter.access_service

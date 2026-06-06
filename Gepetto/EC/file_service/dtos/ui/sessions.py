@@ -164,13 +164,12 @@ class PendingRequestDetailDTO(BaseModel):
     (executed / rejected / expired / failed); for pending and approved
     records it stays None — the operation has no outcome yet. Terminal-only
     fields (``failure_class``, ``reason``, ``resolved_by``, ``resolved_at``)
-    follow the same rule. Wire shape per AP-2b-ii required-nullable
-    discipline: all fields always present on the wire, ``null`` when not
-    populated. HTTP polling clients (Worker Bee) check ``outcome`` against
+    follow the same rule. Wire shape: all fields always present on the
+    wire, ``null`` when not populated. HTTP polling clients (Worker Bee) check ``outcome`` against
     None to determine whether the operation has terminated.
 
-    BL-05Y AP-4b Revision F: ``status`` renamed to ``current_status`` for
-    symmetry with :class:`PendingOperationResultDTO`. No vocabulary doubling.
+    ``current_status`` is named for symmetry with
+    :class:`PendingOperationResultDTO` (no vocabulary doubling).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -181,7 +180,7 @@ class PendingRequestDetailDTO(BaseModel):
     client_id: str
     action: str
     path: str
-    payload_hash: str
+    payload_hash: Optional[str]
     target_pre_hash: Optional[str]
     created_at: str
     expires_at: str
@@ -191,7 +190,7 @@ class PendingRequestDetailDTO(BaseModel):
     outcome: Optional[OperationOutcome] = None
     # Terminal-only detail fields — populated only for the terminal status
     # they apply to. None otherwise. Wire shape carries ``null`` for None
-    # values (AP-2b-ii required-nullable discipline; the endpoint does NOT
+    # values (required-nullable discipline; the endpoint does NOT
     # use response_model_exclude_none).
     failure_class: Optional[FailureClass] = None
     reason: Optional[str] = None
@@ -205,17 +204,16 @@ class PendingOperationResultDTO(BaseModel):
     Mirrors ``Gepetto.M2.flow.operation_result.OperationResult`` 1:1 — the
     domain result of ConfirmationHub.approve_request / reject_request
     translated to the HTTP boundary. Adapter-specific tracking (correlation
-    id) lives in HTTP headers, not in this DTO (BL-05Y AP-4a S2 decision):
+    id) lives in HTTP headers, not in this DTO:
     the existing ``X-Request-ID`` response header (set by
     ``request_id_middleware`` in ``http_adapter.py``) is the canonical source.
 
-    Field discipline (concept §3 TQ-1): emitted only when populated. Endpoints
+    Field discipline: emitted only when populated. Endpoints
     use ``response_model=PendingOperationResultDTO`` with
     ``response_model_exclude_none=True`` so the wire output stays compact and
-    consistent with ``OperationResult.as_dict()``-filtered shape from AP-3
-    (Revision B).
+    consistent with ``OperationResult.as_dict()``-filtered shape.
 
-    HTTP status code is set per TQ-2 table via ``operation_result_to_pending_dto``
+    HTTP status code is set via ``operation_result_to_pending_dto``
     in ``http_common.py`` (single source of truth for status mapping).
     """
 
@@ -239,8 +237,7 @@ class PendingRejectRequest(BaseModel):
     Body itself is optional on the endpoint — callers without a reason can
     omit the body entirely; FastAPI then synthesizes a default instance with
     ``reason=None``. This preserves backwards compatibility with existing
-    HTTP clients that POST without a body (BL-05Y AP-4a IST-Revision D:
-    structured reason replaces the historical None-default data-loss).
+    HTTP clients that POST without a body.
     """
 
     model_config = ConfigDict(extra="forbid")

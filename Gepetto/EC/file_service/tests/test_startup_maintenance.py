@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "AccessService Startup Maintenance Tests (BL-05X AP-8c)"
+# Title: "AccessService Startup Maintenance Tests"
 # DocType: "Test"
 # System: "Gepetto"
 # Component: "Gepetto.EC.FileService.StartupMaintenance.Tests"
@@ -11,9 +11,9 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Unit tests for the pending-store startup maintenance hooks added
-#   in BL-05X AP-8c: stale-approved reconciliation (Concept TQ-2) and
-#   orphan payload sweep (Concept TQ-3). Tests build AccessService via
+#   Unit tests for the pending-store startup maintenance hooks:
+#   stale-approved reconciliation and orphan payload sweep. Tests build
+#   AccessService via
 #   the shared temp_workspace fixture and exercise the helpers
 #   directly; HTTP-vs-MCP single-owner discipline is verified by
 #   constructing AccessService with run_startup_maintenance=False
@@ -26,7 +26,7 @@
 # ---
 
 """
-Startup maintenance tests for BL-05X AP-8c.
+Startup maintenance tests.
 
 Covers:
 - Stale-approved reconciliation transitions records older than
@@ -52,6 +52,10 @@ from pathlib import Path
 import pytest
 
 from Gepetto.EC.file_service.access_service import AccessService
+from Gepetto.EC.file_service.pending_maintenance import (
+    reconcile_stale_approved,
+    sweep_orphan_payloads,
+)
 
 
 def _build_service(temp_workspace, *,
@@ -103,7 +107,7 @@ def _write_payload(svc: AccessService, request_id: str,
 
 
 # ============================================================================
-# Stale-approved reconciliation (Concept TQ-2)
+# Stale-approved reconciliation
 # ============================================================================
 
 def test_reconcile_stale_approved_transitions_old_record(temp_workspace):
@@ -115,7 +119,7 @@ def test_reconcile_stale_approved_transitions_old_record(temp_workspace):
                     resolved_at=old_resolved)
     payload = _write_payload(svc, "req_stale01")
 
-    svc._reconcile_stale_approved()
+    reconcile_stale_approved(svc.confirmation_hub.store, svc.confirmation_hub.payload_dir)
 
     record = svc.confirmation_hub.store.get("req_stale01")
     assert record is not None
@@ -137,7 +141,7 @@ def test_reconcile_stale_approved_preserves_fresh_record(temp_workspace):
                     resolved_at=fresh_resolved)
     payload = _write_payload(svc, "req_fresh01")
 
-    svc._reconcile_stale_approved()
+    reconcile_stale_approved(svc.confirmation_hub.store, svc.confirmation_hub.payload_dir)
 
     record = svc.confirmation_hub.store.get("req_fresh01")
     assert record.status == "approved"
@@ -151,14 +155,14 @@ def test_reconcile_stale_approved_no_op_on_pending(temp_workspace):
 
     _insert_pending(svc, "req_pend01", status="pending", resolved_at=None)
 
-    svc._reconcile_stale_approved()
+    reconcile_stale_approved(svc.confirmation_hub.store, svc.confirmation_hub.payload_dir)
 
     record = svc.confirmation_hub.store.get("req_pend01")
     assert record.status == "pending"
 
 
 # ============================================================================
-# Orphan payload sweep (Concept TQ-3)
+# Orphan payload sweep
 # ============================================================================
 
 def test_orphan_payload_sweep_deletes_old_orphan(temp_workspace):
@@ -168,7 +172,7 @@ def test_orphan_payload_sweep_deletes_old_orphan(temp_workspace):
     # No DB row; payload file aged past 1h grace
     orphan = _write_payload(svc, "req_orphan01", age_seconds=4000)
 
-    svc._sweep_orphan_payloads()
+    sweep_orphan_payloads(svc.confirmation_hub.store, svc.confirmation_hub.payload_dir)
 
     assert not orphan.exists()
 
@@ -179,7 +183,7 @@ def test_orphan_payload_sweep_preserves_fresh_orphan(temp_workspace):
 
     fresh_orphan = _write_payload(svc, "req_orphan02", age_seconds=60)
 
-    svc._sweep_orphan_payloads()
+    sweep_orphan_payloads(svc.confirmation_hub.store, svc.confirmation_hub.payload_dir)
 
     assert fresh_orphan.exists()
 
@@ -193,7 +197,7 @@ def test_orphan_payload_sweep_preserves_known_request(temp_workspace):
     # store has a row for this request_id.
     known_payload = _write_payload(svc, "req_known01", age_seconds=10000)
 
-    svc._sweep_orphan_payloads()
+    sweep_orphan_payloads(svc.confirmation_hub.store, svc.confirmation_hub.payload_dir)
 
     assert known_payload.exists()
 
@@ -207,7 +211,7 @@ def test_orphan_payload_sweep_skips_non_txt_files(temp_workspace):
     backdate = time.time() - 10000
     os.utime(weird, (backdate, backdate))
 
-    svc._sweep_orphan_payloads()
+    sweep_orphan_payloads(svc.confirmation_hub.store, svc.confirmation_hub.payload_dir)
 
     assert weird.exists()
 

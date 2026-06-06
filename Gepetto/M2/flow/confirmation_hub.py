@@ -14,8 +14,8 @@
 # Summary: >
 #   Manages pending write/append/edit/delete requests with governance-grade
 #   integrity. SQLite-backed state machine via SQLitePendingStore with
-#   hash-verified payload integrity. Public API preserved (dict returns);
-#   ApprovalResult enum mapped internally.
+#   hash-verified payload integrity. Mixed return surface: OperationResult for
+#   get/approve/reject, legacy str/list/int for create/list/cleanup.
 # DocID: "c4d5e6f7a8b9012345678901abcdef23"
 # Visibility: "Visible"
 # Calls: []
@@ -23,21 +23,19 @@
 #   - "pip:pyyaml@6.0.1"
 # ---
 
-"""
-Confirmation Hub - Pending Write Request Management
+"""Confirmation Hub — pending write/append/edit/delete request lifecycle.
 
-Manages the lifecycle of pending write/append/edit/delete operations with:
-- SQLite-backed state machine via SQLitePendingStore (BL-05X)
-- Payload integrity verification (SHA256 hash)
-- Optional target pre-hash for race condition prevention
-- Cleanup policy: every terminal-state record (rejected/expired/executed/
-  failed) gets its payload file deleted
+SQLite-backed state machine (SQLitePendingStore) with SHA256 payload-integrity
+verification and an optional target pre-hash. Cleanup policy: every
+terminal-state record (rejected/expired/executed/failed) has its payload file
+deleted.
 """
 
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
+import os
 import uuid
 import warnings
 from typing import Optional, Dict, List, Tuple
@@ -51,39 +49,50 @@ from Gepetto.M2.flow.validation_outcome import ValidationOutcome
 from Gepetto.M2.flow.operation_result import FailureClass, OperationResult
 
 
-class ConfirmationHub:
-    """
-    Manages pending write/append/edit/delete requests with governance-grade
-    integrity.
+# Drift-gate reject reasons. Three reasons cover "the per-client workspace root
+# is not in a state where this pending write may execute"; they live in
+# DIFFERENT layers and are intentionally NOT unified:
+#   rejected_workspace_change  (EC, access_service) -- PROACTIVE rejection
+#       during the per-client root-change sweep (push, change-time).
+#   client_root_changed        (Hub, here)          -- APPROVAL-TIME snapshot
+#       mismatch: request-time root != current root (pull, defensive backstop).
+#   client_root_unverifiable   (Hub, here)          -- no comparison value:
+#       legacy row with NULL snapshot, or no current root supplied at approval.
+# The Hub MUST NOT import the EC constant -- that Hub->EC import is forbidden by
+# layering. Complementary reasons across layers; no consumer needs them merged.
+CLIENT_ROOT_CHANGED_REASON = "client_root_changed"
+CLIENT_ROOT_UNVERIFIABLE_REASON = "client_root_unverifiable"
 
-    SQLite-backed state machine (via SQLitePendingStore) with payload-hash
-    verification. Public methods return dicts in the legacy shape — the
-    underlying ApprovalResult enum is mapped to {"status": "success"|"error",
-    "reason": ...} so callers (HTTP/MCP adapters) need no changes in this BL.
-    BL-05Y will replace dict-returns with structured OperationResult.
+# Fallback when a manual reject carries no operator-supplied reason: a human
+# declined via the UI, which IS the reason. A specific reason passed through the
+# request body wins over this default.
+OPERATOR_REJECT_REASON = "operator_rejected"
+
+
+def _normalize_root(root: str) -> str:
+    """Lexical root normalisation for the drift-gate string compare.
+
+    normcase + normpath only -- purely lexical, NO filesystem access and NO
+    PathResolver (the Hub stays M2-only). Removes false-positive
+    client_root_changed from cosmetic differences (slash direction, case on
+    Windows, trailing separator); a genuine root change still compares unequal.
     """
+    return os.path.normcase(os.path.normpath(root))
+
+
+class ConfirmationHub:
+    """SQLite-backed state machine for pending write/append/edit/delete requests, with payload-hash integrity."""
 
     def __init__(self,
                  db_file: Path,
                  payload_dir: Path,
-                 workspace_root: Path,
                  config: dict,
                  write_executor):  # WriteExecutor instance
-        """
-        Initialize ConfirmationHub.
-
-        Args:
-            db_file: Path to access.db (SQLite); pending_writes table
-                provisioned via Persistence Framework migration
-                002_pending_writes.sql.
-            payload_dir: Directory for temp payload files.
-            workspace_root: Workspace root for validation.
-            config: Service configuration (timeout etc.).
-            write_executor: WriteExecutor instance.
+        """Initialize the hub. db_file's pending_writes table is provisioned
+        via Persistence migration 002_pending_writes.sql.
         """
         self.db_file = db_file
         self.payload_dir = payload_dir
-        self.workspace_root = workspace_root
         # Defensive config loading with fallback default
         confirmations_config = config.get('confirmations', {})
         self.timeout_minutes = confirmations_config.get('default_timeout_minutes', 60)
@@ -104,26 +113,14 @@ class ConfirmationHub:
                        action: str,
                        path: str,
                        content: Optional[str],
-                       target_pre_hash: Optional[str] = None) -> str:
-        """
-        Create a pending write/append/edit/delete request.
+                       target_pre_hash: Optional[str] = None,
+                       *,
+                       client_root_at_request: str) -> str:
+        """Create a pending request; returns the request_id (str).
 
-        Args:
-            client_id: Client requesting the operation
-            action: "write", "append", "edit", or "delete"
-            path: Target path (workspace-relative)
-            content: Payload content (None for delete)
-            target_pre_hash: Optional hash of current target file
-
-        Returns:
-            request_id
-
-        Process:
-            1. Generate request_id
-            2. Store content in temp file (payload_dir/<request_id>.txt)
-            3. Calculate payload_hash
-            4. Generate preview (first 200 chars)
-            5. Insert pending_writes row via store.create()
+        content is None for delete. client_root_at_request (keyword-only,
+        required) snapshots the per-client root for the approval-time
+        drift-gate.
         """
         request_id = f"req_{uuid.uuid4().hex[:12]}"
 
@@ -154,20 +151,13 @@ class ConfirmationHub:
             target_pre_hash=target_pre_hash,
             created_at=now.isoformat(),
             expires_at=expires_at.isoformat(),
+            client_root_at_request=client_root_at_request,
         ))
 
         return request_id
 
     def get_pending_requests(self, client_id: Optional[str] = None) -> List[Dict]:
-        """
-        List pending requests (status == 'pending').
-
-        Args:
-            client_id: Optional filter by client
-
-        Returns:
-            List of request dicts with current state. Empty list if none.
-        """
+        """List pending requests (status=='pending') as dicts; optional client_id filter."""
         records = self.store.list_by_status("pending", client_id=client_id)
         return [self._record_to_pending_dict(r) for r in records]
 
@@ -182,20 +172,12 @@ class ConfirmationHub:
         return outcome="not_found" with current_status=None.
 
         Terminal reason and failure_class are reconstructed from
-        record.result_json via the _record_terminal_fields helper (BL-05Y
-        AP-4b Revision F); the helper is tolerant of malformed/missing
+        record.result_json via the _record_terminal_fields helper; the helper is tolerant of malformed/missing
         JSON and yields (None, None) in those cases.
 
         Used by HTTP Ops endpoints to get requesting_client_id for the
         Actor≠Actor gate. Adapter-level diagnostics (payload_hash, paths,
         etc.) live in details when present.
-
-        Args:
-            request_id: Request ID to retrieve
-
-        Returns:
-            OperationResult. operation="get" always; outcome is set only for
-            terminal states.
         """
         record = self.store.get(request_id)
         if record is None:
@@ -206,9 +188,9 @@ class ConfirmationHub:
             )
 
         # Outcome is terminal-only on the Read-Path. Pending/approved records
-        # are not yet terminal — the operation has no outcome yet (BL-05Y AP-4b
-        # Revision F clarification). For terminal states, outcome mirrors
-        # current_status. Unknown statuses fall through to "failed" defensively.
+        # are not yet terminal — the operation has no outcome yet. For terminal
+        # states, outcome mirrors current_status. Unknown statuses fall through
+        # to "failed" defensively.
         terminal_status_to_outcome = {
             "rejected": "rejected",
             "expired": "expired",
@@ -238,7 +220,7 @@ class ConfirmationHub:
             },
         )
 
-    def approve_request(self, request_id: str, approved_by: str = "admin") -> OperationResult:
+    def approve_request(self, request_id: str, approved_by: str = "admin", *, current_client_root: str) -> OperationResult:
         """
         Approve and execute a pending request.
 
@@ -253,23 +235,10 @@ class ConfirmationHub:
           - "expired":      record was pending but past expires_at; store.approve
                             transitioned it to expired
 
-        BL-05X TQ-3 ordering (AP-2b correction): store.approve runs FIRST,
-        then validation. This ensures hash-mismatch and path-validation failures
-        terminate the record via store.mark_failed (terminal status "failed"),
-        not via store.reject on a pending record. See concept v1.6 §5.1.
-
-        Process:
-            1. Fetch record. Missing → not_found.
-            2. store.approve(...) atomically transitions pending → approved
-               (or returns NOT_PENDING / EXPIRED / NOT_FOUND).
-            3. _verify_payload_hash. Failure → store.mark_failed,
-               cleanup payload, return outcome=failed/integrity.
-            4. _verify_target_pre_hash. Failure → store.mark_failed,
-               cleanup payload, return outcome=failed (integrity or domain
-               per ValidationOutcome.failure_class).
-            5. WriteExecutor.execute(). Success → store.mark_executed +
-               cleanup payload, return outcome=executed. Failure →
-               store.mark_failed + cleanup payload, return outcome=failed/domain.
+        Ordering invariant: store.approve runs FIRST, then validation — so
+        hash-mismatch and path-validation failures terminate via
+        store.mark_failed (status "failed"), never via store.reject on a
+        still-pending record.
         """
         # 1. Fetch record (cheap not_found check before touching store.approve)
         record = self.store.get(request_id)
@@ -280,7 +249,32 @@ class ConfirmationHub:
                 request_id=request_id,
             )
 
-        # 2. Atomic transition pending → approved (BL-05X TQ-3: approve FIRST)
+        # 1b. Drift-gate runs BEFORE store.approve so a boundary drift is a
+        #     deterministic REJECTION (status 'rejected', not 'failed'): a
+        #     request whose per-client root moved since creation was never
+        #     valid to approve. Lexical string compare only -- no PathResolver,
+        #     no filesystem, no EC import (Hub stays M2-only). The EC
+        #     root-change sweep proactively rejects pendings at change-time
+        #     ('rejected_workspace_change'); this is the approval-time backstop
+        #     plus the sole path for the legacy/unverifiable case. Reuses
+        #     reject_request (consumers key on outcome='rejected', not
+        #     operation, which is 'reject' here).
+        if not record.client_root_at_request or not current_client_root:
+            return self.reject_request(
+                request_id,
+                reason=CLIENT_ROOT_UNVERIFIABLE_REASON,
+                rejected_by=approved_by,
+            )
+        if _normalize_root(record.client_root_at_request) != _normalize_root(
+            current_client_root
+        ):
+            return self.reject_request(
+                request_id,
+                reason=CLIENT_ROOT_CHANGED_REASON,
+                rejected_by=approved_by,
+            )
+
+        # 2. Atomic transition pending → approved (approve FIRST, then validate)
         approve_result = self.store.approve(request_id, resolved_by=approved_by)
 
         if approve_result is ApprovalResult.NOT_FOUND:
@@ -350,27 +344,11 @@ class ConfirmationHub:
                 details=dict(payload_check.details),
             )
 
-        # 4. Validate target pre-hash + path domain validation
-        target_check = self._verify_target_pre_hash(record)
-        if not target_check.ok:
-            self.store.mark_failed(
-                request_id,
-                error=target_check.reason or "target_or_path_invalid",
-                failure_class=target_check.failure_class,
-            )
-            self._cleanup_payload(request_id)
-            return OperationResult(
-                operation="approve",
-                outcome="failed",
-                request_id=request_id,
-                current_status="failed",
-                failure_class=target_check.failure_class,
-                reason=target_check.reason,
-                details=dict(target_check.details),
-            )
-
-        # 5. Execute via WriteExecutor
-        created_event = self._record_to_executor_event(record)
+        # 4. Execute via WriteExecutor (owns the resolve → target pre-hash →
+        #    mutate ordering, pre-hash check adjacent to the mutation). The
+        #    executor returns a classified failure (integrity / domain); the
+        #    mapping below turns it into the failed/<class> response shape.
+        created_event = self._record_to_executor_event(record, current_client_root)
         result = self.write_executor.execute(created_event)
 
         if result.get("status") == "success":
@@ -381,11 +359,10 @@ class ConfirmationHub:
             }
             self.store.mark_executed(request_id, executed_details)
             self._cleanup_payload(request_id)
-            # Re-read record to surface accurate resolved_by/_at on the result.
-            # Symmetric to the reject_request SUCCESS path: the store is the
-            # single source of truth for terminal-state diagnostics, including
-            # the actual approving actor passed via store.approve(resolved_by=).
-            # (BL-05Y AP-4a IST-Revision D: Hub-API truth-flow symmetry.)
+            # Re-read record to surface accurate resolved_by/_at: the store is
+            # the single source of truth for terminal-state diagnostics,
+            # including the actual approving actor passed via
+            # store.approve(resolved_by=). Symmetric to reject_request SUCCESS.
             fresh = self.store.get(request_id)
             if fresh is None:
                 # Should not happen post-mark_executed; defensive fallback.
@@ -403,14 +380,18 @@ class ConfirmationHub:
                 details=executed_details,
             )
 
-        # Executor reported failure (domain-level: business logic refused write)
+        # Executor reported failure. failure_class is the executor's:
+        # 'integrity' for a target pre-hash mismatch, 'domain' for
+        # path-resolution or any other refusal. The executor's details
+        # (expected/actual/path for an integrity mismatch) are surfaced verbatim.
         executor_reason = str(
             result.get("reason") or result.get("error") or "execution_failed"
         )
+        executor_failure_class = result.get("failure_class") or "domain"
         self.store.mark_failed(
             request_id,
             error=executor_reason,
-            failure_class="domain",
+            failure_class=executor_failure_class,
         )
         self._cleanup_payload(request_id)
         # Re-read record for resolved_by/_at on the failed-terminal result.
@@ -419,6 +400,8 @@ class ConfirmationHub:
             "executor_status": result.get("status"),
             "executor_reason": executor_reason,
         }
+        if result.get("details"):
+            failed_details.update(result["details"])
         if fresh is None:
             # Defensive fallback.
             return OperationResult(
@@ -426,7 +409,7 @@ class ConfirmationHub:
                 outcome="failed",
                 request_id=request_id,
                 current_status="failed",
-                failure_class="domain",
+                failure_class=executor_failure_class,
                 reason=executor_reason,
                 details=failed_details,
             )
@@ -434,7 +417,7 @@ class ConfirmationHub:
             fresh,
             operation="approve",
             outcome="failed",
-            failure_class="domain",
+            failure_class=executor_failure_class,
             reason=executor_reason,
             details=failed_details,
         )
@@ -448,14 +431,9 @@ class ConfirmationHub:
         """
         Reject a pending request.
 
-        Args:
-            request_id: Request ID to reject
-            reason: Optional rejection reason
-            rejected_by: Client identifier of the rejecting actor.
-                Default "admin" preserved for backwards compatibility;
-                HTTP/MCP adapters should pass the actual approving client_id
-                so OperationResult.resolved_by reflects truth, not a hardcoded
-                placeholder. (BL-05Y AP-4a IST-Revision D.)
+        rejected_by defaults to "admin" (legacy placeholder); HTTP/MCP adapters
+        pass the actual rejecting client_id so OperationResult.resolved_by
+        reflects truth.
 
         Returns:
             OperationResult. operation="reject".
@@ -465,12 +443,11 @@ class ConfirmationHub:
                 from a follow-up store.get() (so race-lost callers see who won).
                 If the record vanished between transition and get: outcome="not_found".
             On EXPIRED: outcome="expired", current_status="expired".
-
-        Process:
-            1. store.reject(...) — transitions pending → rejected (atomic)
-            2. Cleanup payload file on SUCCESS
-            3. Map ApprovalResult to OperationResult
         """
+        # A reject always carries a reason; a missing one means a human declined
+        # via the UI without supplying text. System rejects (drift/sweep) pass
+        # their own reason and are unaffected.
+        reason = reason or OPERATOR_REJECT_REASON
         result = self.store.reject(
             request_id,
             resolved_by=rejected_by,
@@ -545,16 +522,7 @@ class ConfirmationHub:
         )
 
     def cleanup_expired_requests(self) -> int:
-        """
-        Bulk-expire overdue pending requests and clean up their payloads.
-
-        Returns:
-            Number of requests expired by this call.
-
-        Process:
-            1. store.expire_overdue() — bulk transitions pending → expired
-            2. For each expired request_id, delete the payload file
-        """
+        """Bulk-expire overdue pending requests, delete their payloads; returns the count expired."""
         expired_ids = self.store.expire_overdue()
         for request_id in expired_ids:
             self._cleanup_payload(request_id)
@@ -578,38 +546,17 @@ class ConfirmationHub:
             "preview": record.preview,
         }
 
-    @staticmethod
-    def _record_to_detail_dict(record) -> Dict:
-        """Map a PendingWriteRecord to the legacy get_request dict."""
-        return {
-            "request_id": record.request_id,
-            "status": record.status,
-            "client_id": record.client_id,
-            "action": record.action,
-            "path": record.path,
-            "payload_hash": record.payload_hash,
-            "target_pre_hash": record.target_pre_hash,
-            "created_at": record.created_at,
-            "expires_at": record.expires_at,
-            "payload_bytes": record.payload_bytes,
-        }
-
     def _record_terminal_fields(
         self,
         record,
     ) -> Tuple[Optional[str], Optional[FailureClass]]:
         """Reconstruct terminal (reason, failure_class) from record.result_json.
 
-        BL-05Y AP-4b Revision F: the Read-Path must surface what the Write-Path
-        produced. Rejected records carry ``{"reason": <str>}``; failed records
-        carry ``{"error": <str>, "failed_at": <iso>, "failure_class": <str>}``.
-        For any other status (pending/approved/executed/expired) both fields
-        are None.
-
-        Read-Path is tolerant: missing/malformed ``result_json`` yields
-        ``(None, None)`` rather than raising. Pre-AP-4b legacy ``failed``
-        records lack ``failure_class`` in the persisted JSON; they read as
-        ``failure_class=None``. New records always carry it (Store contract).
+        Rejected records carry ``{"reason": <str>}``; failed records carry
+        ``{"error": <str>, "failed_at": <iso>, "failure_class": <str>}``. Any
+        other status yields (None, None). Tolerant: missing/malformed
+        result_json yields (None, None) rather than raising. Legacy failed
+        records without failure_class read as None; new records always carry it.
         """
         if record.status not in ("rejected", "failed"):
             return None, None
@@ -645,13 +592,10 @@ class ConfirmationHub:
     ) -> OperationResult:
         """Mechanically map a PendingWriteRecord to OperationResult.
 
-        Mechanical record enrichment only — callers decide operation, outcome,
-        failure_class, reason and details semantically. This helper just
-        copies record fields and parses ISO-string timestamps to datetime.
-
-        Parses record.resolved_at (ISO string from store) to datetime via
-        datetime.fromisoformat(). A None resolved_at stays None. A malformed
-        ISO string propagates ValueError as system/data corruption per §5.1.
+        Record enrichment only — callers decide operation/outcome/
+        failure_class/reason/details semantically. Parses record.resolved_at
+        (ISO string) to datetime; None stays None; a malformed string
+        propagates ValueError as data corruption.
         """
         resolved_at_dt = None
         if record.resolved_at:
@@ -669,49 +613,46 @@ class ConfirmationHub:
             details=details or {},
         )
 
-    def _record_to_executor_event(self, record) -> Dict:
+    def _record_to_executor_event(self, record, current_client_root) -> Dict:
         """Build the dict shape WriteExecutor consumes from a record.
 
         WriteExecutor expects the legacy 'created_event' dict — this builds
-        it from a PendingWriteRecord. payload_file is set to the on-disk
-        path; WriteExecutor reads it from there.
+        it from a PendingWriteRecord. payload_file is the absolute on-disk
+        path (the Hub owns payload_dir; the executor reads it directly).
         """
         if record.payload_hash is not None:
-            payload_file_rel = str(
-                (self.payload_dir / f"{record.request_id}.txt").relative_to(
-                    self.workspace_root.parent
-                )
-            )
+            payload_file_abs = str(self.payload_dir / f"{record.request_id}.txt")
         else:
-            payload_file_rel = None
+            payload_file_abs = None
 
         return {
             "request_id": record.request_id,
             "client_id": record.client_id,
             "action": record.action,
             "path": record.path,
-            "payload_file": payload_file_rel,
+            "payload_file": payload_file_abs,
             "payload_hash": record.payload_hash,
             "payload_bytes": record.payload_bytes,
             "preview": record.preview,
             "target_pre_hash": record.target_pre_hash,
             "expires_at": record.expires_at,
+            # Carrier for the validated current per-client root (== the
+            # request-time snapshot the drift-gate just confirmed); the
+            # WriteExecutor resolves the target path against this root.
+            "current_client_root": current_client_root,
         }
 
     # ------------------------------------------------------------------
-    # Validation helpers (AP-2b — return ValidationOutcome, no exceptions)
+    # Validation helpers (return ValidationOutcome, no exceptions)
     # ------------------------------------------------------------------
 
     def _verify_payload_hash(self, record) -> ValidationOutcome:
         """Verify the on-disk payload file matches the recorded hash.
 
-        Returns ValidationOutcome(ok) for payload-less actions (delete) or
-        when the hash matches. Returns failure with failure_class='integrity'
-        on mismatch.
-
-        System errors (OSError, PermissionError on file read) propagate as
-        Python exceptions per concept v1.6 §5.1 — they are not converted
-        into ValidationOutcome failures.
+        Returns ValidationOutcome(ok) for payload-less actions (delete) or a
+        hash match; failure_class='integrity' on mismatch. System errors
+        (OSError/PermissionError on read) propagate as exceptions, not
+        ValidationOutcome failures.
         """
         # Payload-less actions (delete) have no hash to verify
         if record.payload_hash is None:
@@ -745,63 +686,8 @@ class ConfirmationHub:
 
         return ValidationOutcome(status="ok")
 
-    def _verify_target_pre_hash(self, record) -> ValidationOutcome:
-        """Verify the target file (if recorded) matches the recorded pre-hash.
-
-        Three sub-cases:
-        - No target_pre_hash recorded → ok (no check requested)
-        - Path validation fails on domain grounds → path_invalid (domain)
-        - Target file absent at approve time → ok (race window between
-          record-time and approve-time; recorded behaviour preserved)
-        - Hash mismatch → target_modified (integrity)
-
-        System errors (OSError on file read) propagate as Python exceptions.
-        Path-validation exceptions are caught and classified as domain-level
-        path_invalid; OSError-type exceptions from os.path internals are
-        NOT caught (they propagate to HTTP 500 path per concept §5.1).
-        """
-        if not record.target_pre_hash:
-            return ValidationOutcome(status="ok")
-
-        # Domain path validation — validate_and_resolve_path raises on
-        # workspace-boundary violations; we classify those as path_invalid.
-        try:
-            from Gepetto.EC.file_service.file_ops import FileOperations
-            file_ops = FileOperations(self.workspace_root)
-            target_path = file_ops.validate_and_resolve_path(record.path)
-        except (OSError, PermissionError):
-            # System-level path errors propagate — per §5.1
-            raise
-        except Exception as e:
-            return ValidationOutcome(
-                status="path_invalid",
-                failure_class="domain",
-                reason=f"Path validation failed: {e}",
-                details={"path": record.path},
-            )
-
-        if not target_path.exists():
-            # Race window: target was present when recorded, gone by approve.
-            # Recorded behaviour preserves this as ok (proceed with write).
-            return ValidationOutcome(status="ok")
-
-        actual = self._calculate_hash(target_path)
-        if actual != record.target_pre_hash:
-            return ValidationOutcome(
-                status="target_modified",
-                failure_class="integrity",
-                reason="Target file changed since request (retry with new request)",
-                details={
-                    "expected": record.target_pre_hash,
-                    "actual": actual,
-                    "path": str(target_path),
-                },
-            )
-
-        return ValidationOutcome(status="ok")
-
     # ------------------------------------------------------------------
-    # Private payload + hash helpers (unchanged from legacy)
+    # Private payload + hash helpers
     # ------------------------------------------------------------------
 
     def _calculate_hash(self, file_path: Path) -> str:
@@ -811,12 +697,6 @@ class ConfirmationHub:
             while chunk := f.read(8192):
                 sha256.update(chunk)
         return f"sha256:{sha256.hexdigest()}"
-
-    def _verify_hash(self, file_path: Path, expected_hash: str) -> bool:
-        """Verify file hash matches expected."""
-        if not file_path.exists():
-            return False
-        return self._calculate_hash(file_path) == expected_hash
 
     def _cleanup_payload(self, request_id: str) -> None:
         """Delete temp payload file deterministically by request_id."""

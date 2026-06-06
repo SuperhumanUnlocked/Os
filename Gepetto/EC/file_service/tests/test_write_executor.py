@@ -11,8 +11,10 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Unit tests for WriteExecutor: clean execution layer with path validation,
-#   file operations delegation, and error handling.
+#   Unit tests for WriteExecutor: workspace-stateless executor
+#   that resolves the target against current_client_root (real PathResolver),
+#   verifies target pre-hash, then mutates via file_ops. file_ops is mocked;
+#   path resolution uses the real resolver against a real temp workspace.
 # DocID: "b2c3d4e5f6a789012345678901234567890abcde"
 # Visibility: "Visible"
 # Calls: []
@@ -24,19 +26,24 @@
 WriteExecutor Unit Tests
 
 Tests:
-1. execute write → calls file_ops.write_file
+1. execute write → calls file_ops.write_file with a ResolvedPath
 2. execute append → calls file_ops.append_file
-3. path validation via file_ops
+3. boundary-escaping path → domain error from the resolver, no mutation
 4. file_ops error propagation
 5. UTF-8 content handling
+6. delete branch, payload-None hard error, edit, unknown action
+
+The executor takes only file_ops; it resolves the target via
+the real PathResolver against request['current_client_root']. file_ops
+methods receive a ResolvedPath (not a raw path string).
 """
 
 import pytest
 from pathlib import Path
-from unittest.mock import Mock, MagicMock
+from unittest.mock import Mock
 
 from Gepetto.EC.file_service.write_executor import WriteExecutor
-from Gepetto.EC.file_service.file_ops import FileOperations, PathValidationError
+from Gepetto.EC.file_service.file_ops import FileOperations
 
 
 @pytest.fixture
@@ -57,49 +64,39 @@ def temp_dir(tmp_path):
 
 @pytest.fixture
 def mock_file_ops(temp_dir):
-    """Mock FileOperations"""
+    """Mock FileOperations.
+
+    The executor resolves the target via the real PathResolver, then calls
+    these stateless file_ops methods with a ResolvedPath. write_file /
+    append_file just record the call; delete_file emulates the real
+    semantics (operating on resolved.absolute) so the delete test can assert
+    the file is actually removed.
+    """
     file_ops = Mock(spec=FileOperations)
-    
-    # Mock validate_and_resolve_path
-    def validate_path(path):
-        # Simple validation: just resolve to workspace_root / path
-        resolved = temp_dir["workspace_root"] / path
-        if ".." in str(path):
-            raise PathValidationError("Path traversal not allowed")
-        return resolved
-    
-    file_ops.validate_and_resolve_path = Mock(side_effect=validate_path)
-    
-    # Mock write_file and append_file
+
     file_ops.write_file = Mock(return_value={"status": "success"})
     file_ops.append_file = Mock(return_value={"status": "success"})
 
-    # Mock delete_file: emulate the real semantics (BL-058 AP-3.4c).
-    # delete_file now validates + deletes, returning {path, bytes_deleted}.
-    def delete_file_side_effect(path):
-        resolved = temp_dir["workspace_root"] / path
-        if ".." in str(path):
-            raise PathValidationError("Path traversal not allowed")
-        if not resolved.exists():
-            raise FileNotFoundError(f"File not found: {path}")
-        if resolved.is_dir():
-            raise IsADirectoryError(f"Cannot delete directory: {path}")
-        size = resolved.stat().st_size
-        resolved.unlink()
-        return {"path": path, "bytes_deleted": size}
+    # delete_file emulates the real delete semantics on a ResolvedPath.
+    def delete_file_side_effect(resolved):
+        abs_path = resolved.absolute
+        if not abs_path.exists():
+            raise FileNotFoundError(f"File not found: {resolved.relative}")
+        if abs_path.is_dir():
+            raise IsADirectoryError(f"Cannot delete directory: {resolved.relative}")
+        size = abs_path.stat().st_size
+        abs_path.unlink()
+        return {"path": resolved.relative, "bytes_deleted": size}
 
     file_ops.delete_file = Mock(side_effect=delete_file_side_effect)
-    
+
     return file_ops
 
 
 @pytest.fixture
-def write_executor(temp_dir, mock_file_ops):
-    """Create WriteExecutor instance for testing"""
-    return WriteExecutor(
-        workspace_root=temp_dir["workspace_root"],
-        file_ops=mock_file_ops,
-    )
+def write_executor(mock_file_ops):
+    """Create WriteExecutor instance for testing (stateless: file_ops only)."""
+    return WriteExecutor(file_ops=mock_file_ops)
 
 
 # ============================================================================
@@ -117,6 +114,7 @@ def test_execute_write_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     request = {
         "action": "write",
         "path": "test.txt",
+        "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": str(payload_file),
         "payload_hash": "sha256:abc123"
     }
@@ -128,10 +126,10 @@ def test_execute_write_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     assert result["status"] == "success"
     assert result["bytes_written"] == len("Test Content".encode('utf-8'))
     
-    # Verify file_ops.write_file was called
+    # Verify file_ops.write_file was called with a ResolvedPath + content.
     assert mock_file_ops.write_file.called
     call_args = mock_file_ops.write_file.call_args[0]
-    assert call_args[0] == "test.txt"
+    assert call_args[0].relative == "test.txt"
     assert call_args[1] == "Test Content"
 
 
@@ -146,10 +144,12 @@ def test_execute_append_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     payload_file = temp_dir["payload_dir"] / "req_test456.txt"
     payload_file.write_text("Append Content", encoding='utf-8')
     
-    # Create request dict
+    # Create request dict. target_pre_hash is recorded but the target does
+    # not exist on disk -> pre-hash check is skipped (race-window tolerance).
     request = {
         "action": "append",
         "path": "test.txt",
+        "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": str(payload_file),
         "payload_hash": "sha256:def456",
         "target_pre_hash": "sha256:original123"
@@ -162,44 +162,42 @@ def test_execute_append_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     assert result["status"] == "success"
     assert result["bytes_written"] == len("Append Content".encode('utf-8'))
     
-    # Verify file_ops.append_file was called
+    # Verify file_ops.append_file was called with a ResolvedPath + content.
     assert mock_file_ops.append_file.called
     call_args = mock_file_ops.append_file.call_args[0]
-    assert call_args[0] == "test.txt"
+    assert call_args[0].relative == "test.txt"
     assert call_args[1] == "Append Content"
 
 
 # ============================================================================
-# Test 3: path validation via file_ops
+# Test 3: boundary-escaping path → domain error from resolver, no mutation
 # ============================================================================
 
-def test_path_validation_via_file_ops(write_executor, mock_file_ops, temp_dir):
-    """Test that path validation happens via file_ops"""
+def test_path_resolution_failure_domain_error(write_executor, mock_file_ops, temp_dir):
+    """A path escaping the client root is rejected by the PathResolver before
+    any mutation; the executor surfaces it as a domain failure."""
     
     # Create payload file
     payload_file = temp_dir["payload_dir"] / "req_test789.txt"
     payload_file.write_text("Test Content", encoding='utf-8')
     
-    # Create request with path traversal attempt
+    # Request with path traversal attempt; the real resolver rejects it.
     request = {
         "action": "write",
         "path": "../../../etc/passwd",
+        "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": str(payload_file),
         "payload_hash": "sha256:abc123"
     }
     
-    # Mock file_ops to raise PathValidationError
-    mock_file_ops.validate_and_resolve_path.side_effect = PathValidationError("Path traversal not allowed")
-    
     # Execute
     result = write_executor.execute(request)
     
-    # Verify error
+    # Verify domain failure, no mutation attempted.
     assert result["status"] == "error"
-    assert "Path traversal" in result["error"]
-    
-    # Verify validate_and_resolve_path was called
-    assert mock_file_ops.validate_and_resolve_path.called
+    assert result["failure_class"] == "domain"
+    assert "Path validation failed" in result["error"]
+    assert not mock_file_ops.write_file.called
 
 
 # ============================================================================
@@ -207,7 +205,7 @@ def test_path_validation_via_file_ops(write_executor, mock_file_ops, temp_dir):
 # ============================================================================
 
 def test_file_ops_error_propagation(write_executor, mock_file_ops, temp_dir):
-    """Test that errors from file_ops are propagated correctly"""
+    """Test that errors from file_ops are propagated as a domain failure."""
     
     # Create payload file
     payload_file = temp_dir["payload_dir"] / "req_error123.txt"
@@ -217,6 +215,7 @@ def test_file_ops_error_propagation(write_executor, mock_file_ops, temp_dir):
     request = {
         "action": "write",
         "path": "test.txt",
+        "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": str(payload_file),
         "payload_hash": "sha256:abc123"
     }
@@ -229,6 +228,7 @@ def test_file_ops_error_propagation(write_executor, mock_file_ops, temp_dir):
     
     # Verify error propagation
     assert result["status"] == "error"
+    assert result["failure_class"] == "domain"
     assert "Disk full" in result["error"]
 
 
@@ -248,6 +248,7 @@ def test_utf8_content_handling(write_executor, mock_file_ops, temp_dir):
     request = {
         "action": "write",
         "path": "utf8_test.txt",
+        "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": str(payload_file),
         "payload_hash": "sha256:abc123"
     }
@@ -282,6 +283,7 @@ def test_unknown_action_type(write_executor, temp_dir):
     request = {
         "action": "rename",  # Not supported
         "path": "test.txt",
+        "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": str(payload_file),
         "payload_hash": "sha256:abc123"
     }
@@ -295,11 +297,11 @@ def test_unknown_action_type(write_executor, temp_dir):
 
 
 # ============================================================================
-# WP-6a: Delete Branch + Defensive Assertion Tests
+# Delete Branch + Defensive Assertion Tests
 # ============================================================================
 
 def test_execute_delete_removes_file(write_executor, temp_dir):
-    """WP-6a: execute with action=delete removes file and returns bytes_deleted"""
+    """Execute with action=delete removes file and returns bytes_deleted."""
     # Create target file
     target_file = temp_dir["workspace_root"] / "to_delete.txt"
     target_file.write_text("delete me", encoding='utf-8')
@@ -308,6 +310,7 @@ def test_execute_delete_removes_file(write_executor, temp_dir):
     request = {
         "action": "delete",
         "path": "to_delete.txt",
+        "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": None,
         "payload_hash": None
     }
@@ -321,10 +324,11 @@ def test_execute_delete_removes_file(write_executor, temp_dir):
 
 
 def test_execute_write_with_payload_none_hard_error(write_executor, temp_dir):
-    """WP-6a R4: write action with payload_file=None returns hard error"""
+    """Write action with payload_file=None returns hard error."""
     request = {
         "action": "write",
         "path": "test.txt",
+        "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": None,
         "payload_hash": None
     }
@@ -337,13 +341,14 @@ def test_execute_write_with_payload_none_hard_error(write_executor, temp_dir):
 
 
 def test_execute_edit_writes_content_after(write_executor, mock_file_ops, temp_dir):
-    """BL-058 AP-3.3: edit action writes payload (== content_after) to target."""
+    """Edit action writes payload (== content_after) to target."""
     payload_file = temp_dir["payload_dir"] / "req_edit01.txt"
     payload_file.write_text("materialized content", encoding="utf-8")
 
     request = {
         "action": "edit",
         "path": "edit_target.txt",
+        "current_client_root": str(temp_dir["workspace_root"]),
         "payload_file": str(payload_file),
         "payload_hash": "sha256:cafe",
     }
@@ -355,5 +360,45 @@ def test_execute_edit_writes_content_after(write_executor, mock_file_ops, temp_d
     # Edit dispatches to file_ops.write_file with the payload content.
     mock_file_ops.write_file.assert_called_once()
     call_args = mock_file_ops.write_file.call_args[0]
-    assert call_args[0] == "edit_target.txt"
+    assert call_args[0].relative == "edit_target.txt"
     assert call_args[1] == "materialized content"
+
+
+# ============================================================================
+# Target pre-hash check (owned by the executor)
+# ============================================================================
+
+def test_target_pre_hash_mismatch_integrity_failure(write_executor, mock_file_ops, temp_dir):
+    """A recorded target_pre_hash that no longer matches the on-disk target
+    yields an integrity failure BEFORE any mutation."""
+    # Create the target so the pre-hash check actually runs.
+    target_file = temp_dir["workspace_root"] / "drifted.txt"
+    target_file.write_text("current content", encoding="utf-8")
+
+    payload_file = temp_dir["payload_dir"] / "req_drift.txt"
+    payload_file.write_text("new content", encoding="utf-8")
+
+    # The mock reports a hash that differs from the recorded target_pre_hash.
+    mock_file_ops.calculate_file_hash = Mock(return_value="sha256:actual_now")
+
+    request = {
+        "action": "write",
+        "path": "drifted.txt",
+        "current_client_root": str(temp_dir["workspace_root"]),
+        "payload_file": str(payload_file),
+        "payload_hash": "sha256:payload",
+        "target_pre_hash": "sha256:recorded_at_request",
+    }
+
+    result = write_executor.execute(request)
+
+    assert result["status"] == "error"
+    assert result["failure_class"] == "integrity"
+    assert result["details"]["expected"] == "sha256:recorded_at_request"
+    assert result["details"]["actual"] == "sha256:actual_now"
+    # No mutation on integrity failure.
+    assert not mock_file_ops.write_file.called
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

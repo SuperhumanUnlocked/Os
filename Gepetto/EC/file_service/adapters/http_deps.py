@@ -20,46 +20,21 @@
 #   - "pip:fastapi@0.104.1"
 # ---
 
-"""
-Dependency Injection for HTTP Adapter
-
-Provides Depends-compatible functions to access app.state components.
-Keeps routers testable and avoids app.state wildcard access.
-
-Design Decision:
-- Each function returns a component from request.app.state
-- No caching, no singleton logic - just pure access
-- Routers use Depends(get_*) instead of request.app.state.*
+"""Depends-compatible accessors for app.state components — keeps routers
+testable and avoids wildcard app.state access.
 """
 
 from fastapi import Request
 
 
 def get_config(request: Request):
-    """
-    Get config dict from app.state.
-    
-    Usage in endpoints:
-        async def my_endpoint(
-            config: dict = Depends(get_config)
-        ):
-            workspace = config["workspace"]["root"]
-    """
+    """Config dict from app.state."""
     return request.app.state.config
 
 
 def get_operation_router(request: Request):
-    """
-    Get the OperationRouter from app.state.
-
-    BL-070 AP-A: HTTP read/write handlers consume route_read / route_write
-    instead of re-implementing the routing sequence inline (symmetric to
-    the MCP adapter, BL-058).
-
-    Usage in endpoints:
-        async def my_endpoint(
-            router = Depends(get_operation_router)
-        ):
-            result = router.route_read(...)
+    """OperationRouter from app.state. HTTP read/write handlers consume
+    route_read / route_write instead of reimplementing routing inline
+    (symmetric to the MCP adapter).
     """
     return request.app.state.operation_router

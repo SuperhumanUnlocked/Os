@@ -99,19 +99,17 @@ def _sample_request() -> WorkerTaskRequest:
 
 
 class TestErrorEnvelope:
-    """Error envelopes have status + error_type + message + retryable."""
+    """Error envelopes have status + error_type + message."""
 
     def test_error_has_required_fields(self):
         env = make_error_envelope(
             trace_ref="tc-001",
             error_type=ToolErrorType.UNKNOWN_TOOL.value,
             message="Tool 'foo' not found",
-            retryable=False,
         )
         assert env.status == "error"
         assert env.error_type == "unknown_tool"
         assert env.message == "Tool 'foo' not found"
-        assert env.retryable is False
         assert env.trace_ref == "tc-001"
 
     def test_error_has_no_success_fields(self):
@@ -119,7 +117,6 @@ class TestErrorEnvelope:
             trace_ref="tc-002",
             error_type=ToolErrorType.TOOL_TIMEOUT.value,
             message="Timeout",
-            retryable=True,
         )
         assert env.data is None
         assert env.processing_stage is None
@@ -228,7 +225,6 @@ class TestReservedPipelineFields:
             trace_ref="tc-022",
             error_type="unknown_tool",
             message="nope",
-            retryable=False,
         )
         assert env.source_stage is None
         assert env.compression_method is None

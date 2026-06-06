@@ -11,13 +11,16 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Unit tests for file_ops.py including path validation, truncation,
-#   and all read operations with limit enforcement.
+#   Unit tests for file_ops.py: truncation and all read/write operations
+#   with limit enforcement. file_ops is workspace-stateless:
+#   methods consume a ResolvedPath built via the real PathResolver. Boundary
+#   rejection is tested in test_path_resolver.py, not here.
 # Version: "0.1.0"
 # DocID: "a2b3c4d5e6f7889012345678901234ab"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.FileService.FileOps"
+#   - "Gepetto.EC.FileService.PathResolver"
 # DependsOn:
 #   - "pip:pytest@7.4.3"
 # ---
@@ -26,10 +29,15 @@
 Unit Tests for File Operations
 
 Tests cover:
-- Path validation and escape prevention
 - UTF-8 safe truncation
 - List directory
-- Read preview/tail/range with limits
+- Read whole-file / preview / tail / range with limits
+- Hash, delete, edit-purity
+
+Workspace-statelessness: every path-taking file_ops method
+takes a ResolvedPath. Tests resolve through the real PathResolver via the
+_rp() helper, so they exercise the same boundary contract as production.
+Boundary-escape rejection is covered by test_path_resolver.py.
 """
 
 import pytest
@@ -44,10 +52,9 @@ try:
         FileOperations,
         ClientLimits,
         FileOpResult,
-        resolve_and_validate_path,
         truncate_to_bytes_safe,
-        PathValidationError
     )
+    from ..path_resolver import resolve as _resolve_path, ResolvedPath
 except ImportError:
     import sys
     sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -55,95 +62,24 @@ except ImportError:
         FileOperations,
         ClientLimits,
         FileOpResult,
-        resolve_and_validate_path,
         truncate_to_bytes_safe,
-        PathValidationError
     )
+    from path_resolver import resolve as _resolve_path, ResolvedPath
 
 
-class TestPathValidation:
-    """Test path validation and escape prevention"""
-    
-    def setup_method(self):
-        """Create temporary workspace"""
-        self.temp_dir = tempfile.mkdtemp()
-        self.workspace = Path(self.temp_dir)
-        
-        # Create test structure
-        (self.workspace / "subdir").mkdir()
-        (self.workspace / "file.txt").write_text("test")
-    
-    def teardown_method(self):
-        """Cleanup temporary workspace"""
-        shutil.rmtree(self.temp_dir)
-    
-    def test_valid_path(self):
-        """Valid paths should resolve correctly"""
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace, "file.txt"
-        )
-        
-        assert abs_path.exists()
-        assert rel_path == "file.txt"
-    
-    def test_valid_subdirectory_path(self):
-        """Paths in subdirectories should work"""
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace, "subdir"
-        )
-        
-        assert abs_path.is_dir()
-        assert rel_path == "subdir"
-    
-    def test_parent_escape_attempt(self):
-        """Parent directory escape should be blocked"""
-        with pytest.raises(PathValidationError):
-            resolve_and_validate_path(self.workspace, "../etc/passwd")
-    
-    def test_absolute_path_attempt(self):
-        """Absolute paths should be blocked"""
-        with pytest.raises(PathValidationError):
-            resolve_and_validate_path(self.workspace, "/etc/passwd")
-    
-    @pytest.mark.skipif(
-        not hasattr(os, 'symlink'),
-        reason="Symlinks not supported"
-    )
-    def test_symlink_escape_attempt(self):
-        """Symlinks escaping workspace should be blocked"""
-        # Create symlink to outside workspace
-        outside_file = Path(tempfile.gettempdir()) / "outside.txt"
-        outside_file.write_text("outside")
-        
-        symlink = self.workspace / "escape_link"
-        try:
-            try:
-                symlink.symlink_to(outside_file)
-            except OSError as e:
-                # Windows requires admin rights for symlinks
-                if "required privilege" in str(e).lower() or "1314" in str(e):
-                    pytest.skip("Symlink creation requires admin rights on Windows")
-                raise
-            
-            with pytest.raises(PathValidationError):
-                resolve_and_validate_path(self.workspace, "escape_link")
-        finally:
-            if symlink.exists():
-                symlink.unlink()
-            if outside_file.exists():
-                outside_file.unlink()
-    
-    def test_normalized_slashes(self):
-        """Relative path should use forward slashes"""
-        (self.workspace / "a").mkdir()
-        (self.workspace / "a" / "b").mkdir()
-        
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace, "a/b"
-        )
-        
-        assert "\\" not in rel_path
-        assert rel_path == "a/b"
+def _rp(workspace, rel: str) -> ResolvedPath:
+    """Test helper: build a ResolvedPath via the real PathResolver.
+
+    file_ops is workspace-stateless — every path-taking method
+    consumes a ResolvedPath. Tests resolve through the real resolver so they
+    exercise the same boundary contract production uses. The resolver checks
+    the boundary only (not target existence), so non-existent targets still
+    yield a ResolvedPath and the operational FileNotFoundError surfaces from
+    the file_ops method, exactly as in production.
+    """
+    result = _resolve_path(workspace, rel)
+    assert isinstance(result, ResolvedPath), f"unexpected resolution: {result}"
+    return result
 
 
 class TestTruncation:
@@ -197,7 +133,7 @@ class TestFileOperations:
         """Create temporary workspace with test files"""
         self.temp_dir = tempfile.mkdtemp()
         self.workspace = Path(self.temp_dir)
-        self.file_ops = FileOperations(self.workspace)
+        self.file_ops = FileOperations()
         
         # Create test files
         self.test_file = self.workspace / "test.txt"
@@ -217,7 +153,7 @@ class TestFileOperations:
     def test_list_directory_root(self):
         """List root directory"""
         limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
-        result = self.file_ops.list_directory(".", limits)
+        result = self.file_ops.list_directory(_rp(self.workspace, "."), limits)
         
         assert result["path"] == "."
         assert result["total_items"] == 3  # test.txt, large.txt, subdir
@@ -227,7 +163,7 @@ class TestFileOperations:
     def test_list_directory_subdirectory(self):
         """List subdirectory"""
         limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
-        result = self.file_ops.list_directory("subdir", limits)
+        result = self.file_ops.list_directory(_rp(self.workspace, "subdir"), limits)
         
         assert result["path"] == "subdir"
         assert len(result["files"]) == 1
@@ -238,12 +174,12 @@ class TestFileOperations:
         limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
         
         with pytest.raises(FileNotFoundError):
-            self.file_ops.list_directory("nonexistent", limits)
+            self.file_ops.list_directory(_rp(self.workspace, "nonexistent"), limits)
     
     def test_read_preview_no_limit(self):
         """Read preview without limits"""
         limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
-        result = self.file_ops.read_preview("test.txt", lines=3, limits=limits)
+        result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=3, limits=limits)
         
         assert result.lines_returned == 3
         assert result.total_lines == 5
@@ -255,7 +191,7 @@ class TestFileOperations:
     def test_read_preview_with_line_limit(self):
         """Read preview with max_lines limit"""
         limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
-        result = self.file_ops.read_preview("test.txt", lines=10, limits=limits)
+        result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
         
         # Should enforce max_lines=2
         assert result.lines_returned == 2
@@ -267,7 +203,7 @@ class TestFileOperations:
     def test_read_preview_with_byte_limit(self):
         """Read preview with max_bytes limit"""
         limits = ClientLimits(max_lines=100, max_bytes=20, allow_full_file=False)
-        result = self.file_ops.read_preview("test.txt", lines=10, limits=limits)
+        result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
         
         # Should enforce max_bytes=20
         assert len(result.content.encode('utf-8')) <= 20
@@ -276,7 +212,7 @@ class TestFileOperations:
     def test_read_file_no_limit(self):
         """read_file returns the whole file without limits"""
         limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
-        result = self.file_ops.read_file("test.txt", limits=limits)
+        result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
         assert result.lines_returned == 5
         assert result.total_lines == 5
@@ -287,7 +223,7 @@ class TestFileOperations:
     def test_read_file_ignores_max_lines(self):
         """read_file returns all lines even when max_lines is set"""
         limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
-        result = self.file_ops.read_file("test.txt", limits=limits)
+        result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
         assert result.lines_returned == 5
         assert result.truncated is False
@@ -296,7 +232,7 @@ class TestFileOperations:
     def test_read_file_with_byte_limit(self):
         """read_file enforces max_bytes as the hard cap"""
         limits = ClientLimits(max_lines=0, max_bytes=20, allow_full_file=False)
-        result = self.file_ops.read_file("test.txt", limits=limits)
+        result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
         assert len(result.content.encode('utf-8')) <= 20
         assert result.truncated is True
@@ -304,7 +240,7 @@ class TestFileOperations:
     def test_read_tail_no_limit(self):
         """Read tail without limits"""
         limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
-        result = self.file_ops.read_tail("test.txt", lines=2, limits=limits)
+        result = self.file_ops.read_tail(_rp(self.workspace, "test.txt"), lines=2, limits=limits)
         
         assert result.lines_returned == 2
         assert result.total_lines == 5
@@ -316,7 +252,7 @@ class TestFileOperations:
     def test_read_tail_with_line_limit(self):
         """Read tail with max_lines limit"""
         limits = ClientLimits(max_lines=1, max_bytes=0, allow_full_file=False)
-        result = self.file_ops.read_tail("test.txt", lines=10, limits=limits)
+        result = self.file_ops.read_tail(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
         
         # Should enforce max_lines=1
         assert result.lines_returned == 1
@@ -326,7 +262,7 @@ class TestFileOperations:
     def test_read_range_valid(self):
         """Read valid line range"""
         limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
-        result = self.file_ops.read_range("test.txt", start=2, end=4, limits=limits)
+        result = self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=2, end=4, limits=limits)
         
         assert result.lines_returned == 3  # Lines 2, 3, 4
         assert "Line 2" in result.content
@@ -337,7 +273,7 @@ class TestFileOperations:
     def test_read_range_with_limit(self):
         """Read range with max_lines limit"""
         limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
-        result = self.file_ops.read_range("test.txt", start=1, end=10, limits=limits)
+        result = self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=1, end=10, limits=limits)
         
         # Should enforce max_lines=2
         assert result.lines_returned == 2
@@ -348,22 +284,22 @@ class TestFileOperations:
         limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
         
         with pytest.raises(ValueError):
-            self.file_ops.read_range("test.txt", start=0, end=5, limits=limits)
+            self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=0, end=5, limits=limits)
         
         with pytest.raises(ValueError):
-            self.file_ops.read_range("test.txt", start=5, end=2, limits=limits)
+            self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=5, end=2, limits=limits)
     
     def test_read_nonexistent_file(self):
         """Reading nonexistent file should raise error"""
         limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
         
         with pytest.raises(FileNotFoundError):
-            self.file_ops.read_preview("nonexistent.txt", lines=10, limits=limits)
+            self.file_ops.read_preview(_rp(self.workspace, "nonexistent.txt"), lines=10, limits=limits)
     
     def test_truncation_marker(self):
         """Truncation marker should be generated correctly"""
         limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
-        result = self.file_ops.read_preview("large.txt", lines=10, limits=limits)
+        result = self.file_ops.read_preview(_rp(self.workspace, "large.txt"), lines=10, limits=limits)
         
         assert result.truncated is True
         assert result.truncation_marker is not None
@@ -371,7 +307,7 @@ class TestFileOperations:
 
 
 class TestCalculateFileHash:
-    """Test FileOperations.calculate_file_hash (BL-058 AP-3.4a)."""
+    """Test FileOperations.calculate_file_hash."""
 
     def setup_method(self):
         self.temp_dir = tempfile.mkdtemp()
@@ -404,12 +340,12 @@ class TestCalculateFileHash:
 
 
 class TestDeleteFile:
-    """Test FileOperations.delete_file (BL-058 AP-3.4c: actually deletes)."""
+    """Test FileOperations.delete_file (actually deletes)."""
 
     def setup_method(self):
         self.temp_dir = tempfile.mkdtemp()
         self.workspace = Path(self.temp_dir)
-        self.file_ops = FileOperations(self.workspace)
+        self.file_ops = FileOperations()
 
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
@@ -420,7 +356,7 @@ class TestDeleteFile:
         target.write_text("goodbye", encoding="utf-8")
         assert target.exists()
 
-        result = self.file_ops.delete_file("victim.txt")
+        result = self.file_ops.delete_file(_rp(self.workspace, "victim.txt"))
 
         assert not target.exists()
         assert result["path"] == "victim.txt"
@@ -431,7 +367,7 @@ class TestDeleteFile:
         target = self.workspace / "small.txt"
         target.write_text("x", encoding="utf-8")
 
-        result = self.file_ops.delete_file("small.txt")
+        result = self.file_ops.delete_file(_rp(self.workspace, "small.txt"))
 
         assert set(result.keys()) == {"path", "bytes_deleted"}
 
@@ -439,7 +375,7 @@ class TestDeleteFile:
         """Missing file raises FileNotFoundError without touching anything."""
         (self.workspace / "sibling.txt").write_text("untouched", encoding="utf-8")
         with pytest.raises(FileNotFoundError):
-            self.file_ops.delete_file("nonexistent.txt")
+            self.file_ops.delete_file(_rp(self.workspace, "nonexistent.txt"))
         # Sibling must remain untouched.
         assert (self.workspace / "sibling.txt").exists()
 
@@ -450,29 +386,24 @@ class TestDeleteFile:
         (target_dir / "keep.txt").write_text("keep", encoding="utf-8")
 
         with pytest.raises(IsADirectoryError):
-            self.file_ops.delete_file("mydir")
+            self.file_ops.delete_file(_rp(self.workspace, "mydir"))
 
         assert target_dir.is_dir()
         assert (target_dir / "keep.txt").exists()
-
-    def test_delete_boundary_violation_raises(self):
-        """Path outside workspace raises PathValidationError."""
-        with pytest.raises(PathValidationError):
-            self.file_ops.delete_file("../etc/passwd")
 
     def test_delete_empty_file(self):
         """Empty file deletes cleanly with bytes_deleted=0."""
         target = self.workspace / "empty.txt"
         target.write_bytes(b"")
 
-        result = self.file_ops.delete_file("empty.txt")
+        result = self.file_ops.delete_file(_rp(self.workspace, "empty.txt"))
 
         assert not target.exists()
         assert result["bytes_deleted"] == 0
 
 
 class TestEditFilePurity:
-    """Regression guard: edit_file must NOT mutate disk (BL-058 AP-3.3 Gemini guard).
+    """Regression guard: edit_file must NOT mutate disk.
 
     The router calls edit_file before branching auto-approve vs pending.
     If edit_file ever writes the target, a pending edit would silently
@@ -482,7 +413,7 @@ class TestEditFilePurity:
     def setup_method(self):
         self.temp_dir = tempfile.mkdtemp()
         self.workspace = Path(self.temp_dir)
-        self.file_ops = FileOperations(self.workspace)
+        self.file_ops = FileOperations()
 
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
@@ -497,7 +428,7 @@ class TestEditFilePurity:
         original_mtime = target.stat().st_mtime_ns
 
         result = self.file_ops.edit_file(
-            "sample.txt",
+            _rp(self.workspace, "sample.txt"),
             [EditOperation("world", "there")],
         )
 

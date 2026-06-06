@@ -121,7 +121,7 @@ class ToolResultEnvelope:
     are present with value None — never omitted.
     """
     # --- Always present ---
-    status: str                          # "success" or "error"
+    status: str                          # "success" | "error" | "rejected"
     trace_ref: str                       # e.g. "toolcall-0042"
 
     # --- Success fields ---
@@ -138,7 +138,6 @@ class ToolResultEnvelope:
     # --- Error fields ---
     error_type: str | None = None        # ToolErrorType value
     message: str | None = None           # Human-readable description
-    retryable: bool | None = None        # Guides loop: retry or pass to LLM
 
 
 def make_success_envelope(
@@ -177,7 +176,6 @@ def make_error_envelope(
     trace_ref: str,
     error_type: str,
     message: str,
-    retryable: bool,
 ) -> ToolResultEnvelope:
     """Create an error envelope for a failed tool call."""
     return ToolResultEnvelope(
@@ -185,7 +183,16 @@ def make_error_envelope(
         trace_ref=trace_ref,
         error_type=error_type,
         message=message,
-        retryable=retryable,
+    )
+
+
+def make_rejected_envelope(trace_ref: str, message: str) -> ToolResultEnvelope:
+    """Governance-decision envelope: operator-rejected write. Terminal, not an
+    error — excluded from stagnation, surfaced to the LLM as a final outcome."""
+    return ToolResultEnvelope(
+        status="rejected",
+        trace_ref=trace_ref,
+        message=message,
     )
 
 

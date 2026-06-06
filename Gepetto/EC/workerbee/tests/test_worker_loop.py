@@ -50,6 +50,10 @@ from Gepetto.EC.workerbee.result_envelope import (
 from Gepetto.EC.workerbee.worker_loop import (
     WRITE_POLL_INTERVAL,
     WRITE_POLL_MAX,
+    _GOVERNANCE_DIAGNOSTIC_FIELDS,
+    _lean_error_message,
+    _llm_tool_content,
+    _reject_message,
     estimate_tokens,
     extract_think_block,
     run_worker_task,
@@ -608,6 +612,14 @@ def _poll_404_response() -> MagicMock:
     return resp
 
 
+def _poll_500_response() -> MagicMock:
+    """Simulate poll endpoint returning a server error (5xx), used to verify
+    consecutive-error fail-fast vs. masking a persistent 500 as a timeout."""
+    resp = MagicMock()
+    resp.status_code = 500
+    return resp
+
+
 class TestWritePollConstants:
     """Verify polling constants."""
 
@@ -678,7 +690,8 @@ class TestBlockingPollForWrite:
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     def test_202_poll_rejected(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
-        """HTTP 202 → poll → rejected → error envelope, LLM sees rejection."""
+        """HTTP 202 → poll → rejected → rejected envelope (governance decision,
+        not a tool error); LLM sees the rejection and stops."""
         mock_pf.return_value = _preflight_pass()
         mock_llm.side_effect = [
             _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
@@ -690,8 +703,35 @@ class TestBlockingPollForWrite:
         result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
 
         assert result.termination == "final_answer"
-        assert result.tool_call_log[0]["status"] == "error"
-        assert result.tool_call_log[0]["was_error"] is True
+        assert result.tool_call_log[0]["status"] == "rejected"
+        assert result.tool_call_log[0]["was_error"] is False
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_three_rejects_varied_paths_no_stagnation(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """Three consecutive rejected writes with varied paths are governance
+        decisions, not tool errors — they must not trip consecutive-errors
+        stagnation. Mirrors the live incident where a worker varied the path
+        after each reject and aborted on the third."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "a.txt", "content": "x"}),
+            _llm_tool_call_response("access_write", {"path": "b.txt", "content": "x"}),
+            _llm_tool_call_response("access_write", {"path": "c.txt", "content": "x"}),
+            _llm_stop_response("All three writes were rejected; stopping."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_rejected_response("Policy violation")
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.total_tool_calls == 3
+        assert all(e["status"] == "rejected" for e in result.tool_call_log)
+        assert all(e["was_error"] is False for e in result.tool_call_log)
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
@@ -714,6 +754,62 @@ class TestBlockingPollForWrite:
         assert result.tool_call_log[0]["status"] == "error"
         assert result.tool_call_log[0]["was_error"] is True
         # 45s / 5s = 9 polls
+        assert mock_get.call_count == 9
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_poll_persistent_500_fails_fast(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """HTTP 202 → poll → every tick 500 → fail fast after
+        WRITE_POLL_MAX_SERVER_ERRORS (3) consecutive errors, not a 45s
+        timeout. Mirrors the delete detail-GET incident where a persistent
+        500 was masked as WRITE_APPROVAL_TIMEOUT for the full 9 polls."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("Server error."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.return_value = _poll_500_response()  # Always 500
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "error"
+        assert result.tool_call_log[0]["was_error"] is True
+        # Fail fast after 3 consecutive 5xx, not the full 9-poll timeout.
+        assert mock_get.call_count == 3
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_202_poll_intermittent_500_resets_counter(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """A healthy 200 between 5xx blips resets the consecutive-error counter:
+        500, 500, pending repeated never reaches 3-in-a-row, so the poll runs
+        to the normal timeout instead of failing fast — transient blips are
+        tolerated."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("Timed out."),
+        ]
+        mock_post.return_value = _s1_202_response()
+        mock_get.side_effect = [
+            _poll_500_response(),
+            _poll_500_response(),
+            _poll_pending_response(),
+        ] * 3  # 9 polls, never 3 consecutive 5xx
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "error"
+        assert result.tool_call_log[0]["was_error"] is True
+        # Each pending-200 resets the counter → no early abort → full 9 polls.
         assert mock_get.call_count == 9
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
@@ -1001,3 +1097,182 @@ class TestWriteOpsCounter:
 
         assert result.termination == "write_limit_exceeded"
         assert result.final_answer is None
+
+
+# ============================================================================
+# AP-9 Ebene 1: LLM-Facing Payload Projection
+# ============================================================================
+
+
+class TestLLMToolContentProjection:
+    """Lean LLM projection keeps status + payload, drops telemetry."""
+
+    def test_success_keeps_status_and_data_only(self):
+        full = {
+            "status": "success", "trace_ref": "toolcall-0001",
+            "data": "file contents", "processing_stage": "raw",
+            "original_chars": 13, "delivered_chars": 13,
+        }
+        assert _llm_tool_content(full) == {"status": "success", "data": "file contents"}
+
+    def test_error_keeps_status_type_message(self):
+        full = {
+            "status": "error", "trace_ref": "toolcall-0002",
+            "error_type": "tool_timeout", "message": "timed out",
+        }
+        assert _llm_tool_content(full) == {
+            "status": "error", "error_type": "tool_timeout", "message": "timed out",
+            "retryable": True,
+        }
+
+    def test_rejected_keeps_status_message(self):
+        full = {
+            "status": "rejected", "trace_ref": "toolcall-0003",
+            "message": "Write rejected: operator_rejected",
+        }
+        assert _llm_tool_content(full) == {
+            "status": "rejected", "message": "Write rejected: operator_rejected",
+            "retryable": False,
+        }
+
+
+# ============================================================================
+# AP-9 Ebene 2: Governance-Wrapper Stripping (LLM body) + Reject Messages
+# ============================================================================
+
+
+class TestGovernanceFieldStripping:
+    """S1 governance diagnostics are stripped from the LLM body; the full
+    result keeps them for telemetry/log."""
+
+    _GOV = {
+        "resolved_path": "D:\\Lab\\a.txt",
+        "client_workspace_root": "D:\\Lab",
+        "requested_path_kind": "relative",
+        "approval_mode": "auto",
+        "approval_outcome": "approved",
+        "client_id": "external_1",
+    }
+
+    def test_denylist_is_exactly_the_six_governance_fields(self):
+        # Worker-owned denylist: if S1 adds a diagnostic field, this guard
+        # fails and the list is updated deliberately (no silent passthrough).
+        assert set(_GOVERNANCE_DIAGNOSTIC_FIELDS) == {
+            "resolved_path", "client_workspace_root", "requested_path_kind",
+            "approval_mode", "approval_outcome", "client_id",
+        }
+
+    def test_strips_governance_fields_keeps_tool_payload(self):
+        body = {**self._GOV, "entries": ["a.txt", "b.txt"]}
+        full = {"status": "success", "trace_ref": "tc-1", "data": json.dumps(body)}
+        cleaned = json.loads(_llm_tool_content(full)["data"])
+        assert cleaned == {"entries": ["a.txt", "b.txt"]}
+
+    def test_full_result_data_not_mutated(self):
+        original = json.dumps({**self._GOV, "entries": ["a.txt"]})
+        full = {"status": "success", "trace_ref": "tc-2", "data": original}
+        _llm_tool_content(full)
+        assert full["data"] == original  # log keeps the wrapper
+
+    def test_non_json_data_passes_through(self):
+        full = {"status": "success", "trace_ref": "tc-3", "data": "plain file contents"}
+        assert _llm_tool_content(full)["data"] == "plain file contents"
+
+    def test_json_without_governance_fields_unchanged(self):
+        body = {"entries": ["a.txt"], "count": 1}
+        full = {"status": "success", "trace_ref": "tc-4", "data": json.dumps(body)}
+        assert json.loads(_llm_tool_content(full)["data"]) == body
+
+
+class TestRejectMessages:
+    """Reason-specific reject text so the model states the real cause instead
+    of confabulating a path/boundary explanation."""
+
+    def test_operator_rejected_disclaims_boundary_error(self):
+        msg = _reject_message("operator_rejected")
+        assert "operator" in msg.lower()
+        assert "boundary" in msg.lower()  # explicitly NOT a path/boundary error
+
+    def test_each_known_reason_has_specific_prose(self):
+        for reason in ("operator_rejected", "client_root_changed",
+                       "client_root_unverifiable", "rejected_workspace_change"):
+            msg = _reject_message(reason)
+            assert msg
+            assert reason not in msg  # specific prose, not the raw reason code
+
+    def test_unknown_reason_falls_back_to_raw(self):
+        assert _reject_message("some_new_reason") == "Write rejected: some_new_reason"
+
+    def test_none_reason_has_safe_fallback(self):
+        assert _reject_message(None) == "Write rejected: request rejected"
+
+
+# ============================================================================
+# Option-2: Compact error message + structured retryable hint
+# ============================================================================
+
+
+class TestLeanErrorMessageAndRetryable:
+    """The model gets a compact error message (no governance soup) plus a
+    structured retryable hint so it stops retrying terminal rejects."""
+
+    def test_error_message_extracts_reason_drops_governance(self):
+        body = json.dumps({
+            "status": "denied", "reason": "zone_denied",
+            "approval_mode": "workflow", "approval_outcome": "denied",
+            "client_id": "internal_2", "resolved_path": "D:\\Lab\\x",
+        })
+        assert _lean_error_message(f"HTTP 403: {body}") == "HTTP 403: zone_denied"
+
+    def test_error_message_strips_governance_when_no_reason(self):
+        body = json.dumps({
+            "status": "denied", "approval_outcome": "denied", "client_id": "internal_2",
+        })
+        msg = _lean_error_message(f"HTTP 403: {body}")
+        assert "approval_outcome" not in msg
+        assert "client_id" not in msg
+        assert "denied" in msg
+
+    def test_error_message_plain_passes_through(self):
+        assert _lean_error_message("Tool call timed out after 15s") == "Tool call timed out after 15s"
+
+    def test_error_message_none_passes_through(self):
+        assert _lean_error_message(None) is None
+
+    def test_error_message_unparseable_body_passes_through(self):
+        # Truncated/garbled JSON must not throw — message passes through.
+        assert _lean_error_message("HTTP 500: {not valid json") == "HTTP 500: {not valid json"
+
+    def test_reject_is_not_retryable(self):
+        full = {"status": "rejected", "trace_ref": "tc-r", "message": "Rejected."}
+        assert _llm_tool_content(full)["retryable"] is False
+
+    def test_timeout_error_is_retryable(self):
+        full = {"status": "error", "trace_ref": "tc-t",
+                "error_type": "tool_timeout", "message": "timed out"}
+        assert _llm_tool_content(full)["retryable"] is True
+
+    def test_http_error_is_not_retryable(self):
+        full = {"status": "error", "trace_ref": "tc-h",
+                "error_type": "tool_http_error", "message": "HTTP 403: denied"}
+        assert _llm_tool_content(full)["retryable"] is False
+
+    def test_success_has_no_retryable(self):
+        full = {"status": "success", "trace_ref": "tc-s", "data": "ok"}
+        assert "retryable" not in _llm_tool_content(full)
+
+    def test_governance_soup_never_reaches_model_on_error(self):
+        # The smoke regression: a read error carried approval_mode/outcome into
+        # the model context, which the model then confabulated over. Guard: the
+        # projected message is clean of every governance field.
+        body = json.dumps({
+            "reason": "zone_denied", "approval_mode": "workflow",
+            "approval_outcome": "denied", "client_id": "internal_2",
+            "resolved_path": "D:\\Lab\\x", "client_workspace_root": "D:\\Lab",
+            "requested_path_kind": "relative",
+        })
+        full = {"status": "error", "trace_ref": "tc-g",
+                "error_type": "tool_http_error", "message": f"HTTP 403: {body}"}
+        projected = _llm_tool_content(full)["message"]
+        for field in _GOVERNANCE_DIAGNOSTIC_FIELDS:
+            assert field not in projected

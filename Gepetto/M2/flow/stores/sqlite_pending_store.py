@@ -36,11 +36,10 @@ Connection strategy: per-call context manager (mirrors the existing
 identity/stores pattern, see sqlite_session_store.py / sqlite_session_
 request_store.py). Connection-level PRAGMAs are NOT set here — the
 Persistence Framework bootstrap establishes journal_mode=WAL at DB
-open time, and that setting persists. The per-call timeout=5.0
-corresponds to TQ-4's busy_timeout=5000ms requirement.
+open time, and that setting persists. The per-call timeout=5.0 is the
+busy_timeout=5000ms requirement for multi-process WAL contention.
 
-DRY note: _connect() duplicates patterns also found in the two identity
-stores. De-duplication is deferred to BL-05W (see BL-05X concept §4).
+_connect() duplicates the identity-store pattern; de-duplication is deferred.
 """
 
 from __future__ import annotations
@@ -65,7 +64,7 @@ from Gepetto.M2.flow.stores.pending_store import (
 # with SQLite >= 3.37 in its built-in sqlite3 module.
 _MIN_SQLITE = (3, 35, 0)
 
-# Truncation contract for result_json (TQ-2 v1.5).
+# Truncation contract for result_json.
 # FIELD_MAX:    per-string-field hard cap, suffix included.
 # TOTAL_MAX:    serialised-result defensive backstop.
 # TRUNC_SUFFIX: appended to truncated strings; itself fits inside FIELD_MAX.
@@ -113,23 +112,15 @@ def _serialise_details(
     *,
     audit_keys: tuple[str, ...],
 ) -> str:
-    """Field-truncation pipeline for result_json (TQ-2 v1.5).
+    """Field-truncation pipeline for result_json.
 
-    Process:
-      1. Truncate each top-level string field whose length exceeds
-         FIELD_MAX. Non-string fields and dict/list values pass through
-         unchanged (top-level string truncation only — deep walking is
-         out of scope per TQ-2).
-      2. If any truncation occurred, set details["truncated"] = True
-         and emit ONE aggregate warning.
-      3. json.dumps with ensure_ascii=False.
-      4. Defensive backstop: if serialised result exceeds TOTAL_MAX,
-         replace with a minimal fallback dict that preserves audit
-         timestamps (executed_at / failed_at) from the original input.
-         Emit a separate warning for the total-fallback case.
-
-    The function mutates its `details` argument in place. Callers that
-    must not mutate the input are responsible for copying first.
+    Two stages: (1) truncate each top-level string field over FIELD_MAX
+    (top-level strings only — no deep walking; non-string/nested values
+    pass through), set details["truncated"]=True if any was cut; (2) if the
+    serialised result still exceeds TOTAL_MAX, replace with a minimal
+    fallback dict preserving the audit timestamps (executed_at/failed_at).
+    Each stage emits one warning. Mutates `details` in place — callers that
+    must not mutate copy first.
     """
     any_truncated = False
     for key, value in list(details.items()):
@@ -172,24 +163,16 @@ def _serialise_details(
 class SQLitePendingStore:
     """SQLite backend for PendingStore.
 
-    Conforms structurally to the PendingStore Protocol defined in
-    pending_store.py. Not declared via 'PendingStore' inheritance
-    because Protocol-based duck typing is the contract style chosen
-    in the BL-05X concept.
+    Conforms structurally to the PendingStore Protocol (duck typing, no
+    explicit inheritance — the chosen contract style).
     """
 
     def __init__(self, db_file: Path | str):
-        """Initialise the store against an existing access.db.
+        """Initialise against an existing access.db (pending_writes table
+        provisioned by Persistence migration 002_pending_writes.sql).
 
-        Args:
-            db_file: Path to access.db. The pending_writes table is
-                expected to exist (provisioned by Persistence Framework
-                migration 002_pending_writes.sql via AP-3).
-
-        Raises:
-            RuntimeError: if the runtime sqlite3 module is built
-                against SQLite < 3.35 — the RETURNING clause used in
-                expire_overdue would not be supported.
+        Raises RuntimeError if runtime SQLite < 3.35 — expire_overdue needs
+        the RETURNING clause.
         """
         if sqlite3.sqlite_version_info < _MIN_SQLITE:
             raise RuntimeError(
@@ -204,28 +187,21 @@ class SQLitePendingStore:
     def _connect(self) -> Iterator[sqlite3.Connection]:
         """Connection context manager — per-call open/close.
 
-        Pattern mirrors the existing identity stores in shape, but with
-        one intentional divergence: isolation_level=None. This puts the
-        connection into SQLite-autocommit mode and yields explicit
-        BEGIN/COMMIT/ROLLBACK control to the caller. The PendingStore is
-        a state machine; multi-statement transitions (TQ-6 approve/reject
-        two-statement pattern) require an explicit BEGIN IMMEDIATE that
-        Python's default sqlite3 wrapper would interfere with.
+        Intentional divergence from the identity stores: isolation_level=None
+        puts the connection in SQLite-autocommit mode and yields explicit
+        BEGIN/COMMIT/ROLLBACK control. The state-machine transitions need an
+        explicit BEGIN IMMEDIATE that Python's default sqlite3 wrapper would
+        interfere with.
 
-        Conventions inside this store:
+        Conventions in this store:
           - Single-statement methods (create, get) rely on per-statement
-            SQLite autocommit and do NOT call commit() explicitly.
-          - Multi-statement state transitions MUST wrap their work in
-            an explicit BEGIN IMMEDIATE / COMMIT / ROLLBACK block.
+            autocommit and do NOT call commit() explicitly.
+          - Multi-statement state transitions MUST wrap their work in an
+            explicit BEGIN IMMEDIATE / COMMIT / ROLLBACK block.
 
-        This divergence from identity/stores/ is intentional and
-        documented. BL-05W will decide whether to lift this style into
-        a shared store convention or keep PendingStore as the outlier.
-
-        PRAGMAs are not set here: journal_mode=WAL is established once
-        by Persistence Framework bootstrap and persists across
-        connections. timeout=5.0 enforces TQ-4's busy_timeout=5000ms
-        requirement for multi-process WAL contention.
+        PRAGMAs are not set here: journal_mode=WAL is established once by
+        Persistence Framework bootstrap and persists across connections.
+        timeout=5.0 is the busy_timeout=5000ms for multi-process WAL contention.
         """
         conn = sqlite3.connect(
             self.db_file,
@@ -261,10 +237,11 @@ class SQLitePendingStore:
             resolved_at=row["resolved_at"],
             resolved_by=row["resolved_by"],
             result_json=row["result_json"],
+            client_root_at_request=row["client_root_at_request"],
         )
 
     # ------------------------------------------------------------------
-    # PendingStore — implemented in AP-4b-1
+    # PendingStore — create / get
     # ------------------------------------------------------------------
 
     def create(self, request: PendingWriteRequest) -> None:
@@ -273,12 +250,22 @@ class SQLitePendingStore:
         Maps sqlite3.IntegrityError on PK collision to
         DuplicateRequestError per the PendingStore contract.
         """
+        # New records MUST carry the request-time client-root snapshot
+        # (app-layer NOT-NULL). The DB column is nullable only so legacy rows
+        # may stay NULL -> the Hub drift-gate reads NULL as
+        # client_root_unverifiable. A created row can never lack the snapshot.
+        if not request.client_root_at_request:
+            raise ValueError(
+                "client_root_at_request must be a non-empty string "
+                f"(request_id={request.request_id!r})"
+            )
+
         sql = (
             "INSERT INTO pending_writes ("
             "request_id, client_id, action, path, payload_hash, "
             "payload_bytes, preview, target_pre_hash, status, "
-            "created_at, expires_at"
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)"
+            "created_at, expires_at, client_root_at_request"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)"
         )
         params = (
             request.request_id,
@@ -291,6 +278,7 @@ class SQLitePendingStore:
             request.target_pre_hash,
             request.created_at,
             request.expires_at,
+            request.client_root_at_request,
         )
         try:
             with self._connect() as conn:
@@ -311,7 +299,7 @@ class SQLitePendingStore:
         return self._row_to_record(row) if row is not None else None
 
     # ------------------------------------------------------------------
-    # PendingStore — to be implemented in AP-4b-2 .. AP-4b-4
+    # PendingStore — state transitions
     # ------------------------------------------------------------------
 
     def approve(
@@ -320,7 +308,7 @@ class SQLitePendingStore:
         resolved_by: str,
         now_utc: Optional[datetime] = None,
     ) -> ApprovalResult:
-        """Transition pending -> approved (TQ-6 two-statement pattern).
+        """Transition pending -> approved (two-statement pattern).
 
         See PendingStore.approve for contract. Implementation enforces
         `expires_at >= now_utc` inside the same BEGIN IMMEDIATE that
@@ -385,20 +373,16 @@ class SQLitePendingStore:
         reason: Optional[str] = None,
         now_utc: Optional[datetime] = None,
     ) -> ApprovalResult:
-        """Transition pending -> rejected (TQ-6 two-statement pattern).
+        """Transition pending -> rejected (two-statement pattern).
 
         See PendingStore.reject for contract. Structurally identical to
-        approve() — same expires_at enforcement, same two-statement
-        pattern, same EXPIRED semantics.
+        approve() — same expires_at enforcement, two-statement pattern, and
+        EXPIRED semantics.
 
-        Reason persistence (R2-mini, AP-4b-2):
-        If `reason` is provided, it is wrapped as {"reason": reason}
-        and serialised via json.dumps. No length cap is applied in this
-        slice — AP-4b-3 routes this through the canonical field-truncation
-        pipeline (FIELD_MAX=1000, TOTAL_MAX=2000, TRUNC_SUFFIX). Current
-        real-world reasons are constant short strings (e.g.
-        WORKSPACE_ROOT_CHANGE_REJECT_REASON, 26 chars), so the missing
-        cap has no operational impact until 4b-3 lands.
+        A non-None reason is stored as {"reason": reason} via direct
+        json.dumps (no field-truncation pipeline here, unlike
+        mark_executed/mark_failed); real reasons are short constant strings,
+        so no length cap is needed.
         """
         now = now_utc if now_utc is not None else _utc_now()
         now_iso = _iso(now)
@@ -466,9 +450,9 @@ class SQLitePendingStore:
         and JSON serialisation are handled internally; stored
         result_json is always valid JSON.
 
-        resolved_at is NOT modified — TQ-2 invariant: resolved_at marks
-        the FIRST non-pending transition (set by approve()) and is
-        preserved across approved -> executed.
+        resolved_at is NOT modified: it marks the FIRST non-pending
+        transition (set by approve()) and is preserved across
+        approved -> executed.
         """
         # Caller-immutable: shallow copy before any mutation
         details = dict(details)
@@ -495,7 +479,7 @@ class SQLitePendingStore:
         and serialises via the field-truncation pipeline. Stored
         result_json is always valid JSON.
 
-        resolved_at is NOT modified — TQ-2 invariant (see mark_executed).
+        resolved_at is NOT modified (see mark_executed).
         """
         details = {
             "error": error,
@@ -518,9 +502,9 @@ class SQLitePendingStore:
     ) -> ApprovalResult:
         """Shared transition for mark_executed / mark_failed.
 
-        Both methods perform the same SQL shape (approved -> target,
-        only result_json + status change; resolved_at/resolved_by are
-        PRESERVED per TQ-2). Differences live above this call.
+        Same SQL shape (approved -> target; only result_json + status
+        change, resolved_at/resolved_by PRESERVED). Differences live above
+        this call.
         """
         with self._connect() as conn:
             try:

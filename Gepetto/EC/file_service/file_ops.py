@@ -12,8 +12,9 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Transport-neutral file operations with limit enforcement and path validation.
-#   Shared by MCP and HTTP adapters for consistent behavior.
+#   Transport-neutral file operations with limit enforcement. Workspace-
+#   stateless: every method consumes a ResolvedPath (boundary already
+#   resolved by PathResolver upstream); holds no workspace_root.
 # Version: "0.1.0"
 # DocID: "f1e2d3c4b5a6978890abcdef12345678"
 # Visibility: "Visible"
@@ -25,12 +26,22 @@
 Access Service File Operations
 
 Provides transport-neutral file operations with:
-- Path validation and escape prevention
 - Limit enforcement (max_lines, max_bytes)
 - UTF-8 safe truncation
 - Metadata tracking
 
-Used by both MCP and HTTP adapters for consistent behavior.
+Workspace-stateless: the per-client boundary is resolved by
+PathResolver before these methods are called. Each method receives a
+ResolvedPath and uses:
+- .absolute    for I/O,
+- .relative    for single-target output,
+- .client_root ONLY for relativizing already-enumerated children
+               (list_directory / search_content / directory_tree) -- never
+               to re-resolve a request path or reconstruct a target.
+
+Operational target-existence checks (read must exist, write-new must not,
+delete must exist) stay here, per operation. Used by both MCP and HTTP
+adapters for consistent behavior.
 """
 
 from dataclasses import dataclass, asdict
@@ -40,14 +51,12 @@ import difflib
 import hashlib
 import os
 
+from Gepetto.EC.file_service.path_resolver import ResolvedPath
+
 
 @dataclass
 class ClientLimits:
-    """
-    Client limits from MK governance.
-    
-    Single source of truth for file operation constraints.
-    """
+    """Client limits from MK governance — SSOT for file-op constraints."""
     max_lines: int        # 0 = unlimited
     max_bytes: int        # 0 = unlimited
     allow_full_file: bool
@@ -55,11 +64,7 @@ class ClientLimits:
 
 @dataclass
 class FileOpResult:
-    """
-    Transport-neutral file operation result
-    
-    Adapters format this into MCP/HTTP responses.
-    """
+    """Transport-neutral file-op result; adapters format it into MCP/HTTP responses."""
     content: str
     lines_returned: int
     total_lines: int
@@ -72,7 +77,12 @@ class FileOpResult:
 
 
 class PathValidationError(Exception):
-    """Raised when path validation fails"""
+    """Raised when path validation fails.
+
+    A file_ops-internal OPERATIONAL error class (defense-in-depth for races),
+    NOT a boundary signal — boundary rejection is PathResolutionError, returned
+    (not raised) by PathResolver upstream.
+    """
     pass
 
 
@@ -94,71 +104,11 @@ class EditValidationError(Exception):
         self.details = details
 
 
-def resolve_and_validate_path(
-    workspace_root: Path, 
-    requested_path: str
-) -> tuple[Path, str]:
-    """
-    Resolve and validate that path stays inside workspace_root.
-    
-    CRITICAL SECURITY: Prevents path traversal attacks.
-    
-    Args:
-        workspace_root: Absolute path to workspace
-        requested_path: User-supplied relative path
-    
-    Returns:
-        (absolute_path, canonical_relative_path)
-    
-    Raises:
-        PathValidationError: If path escapes workspace
-    
-    Examples:
-        >>> resolve_and_validate_path(Path("D:/ai"), "workspace/Status.md")
-        (Path("D:/ai/workspace/Status.md"), "workspace/Status.md")
-        
-        >>> resolve_and_validate_path(Path("D:/ai"), "../etc/passwd")
-        PathValidationError: Path escapes workspace
-    """
-    workspace_resolved = workspace_root.resolve()
-    
-    # Construct full path and resolve (follows symlinks, normalizes ..)
-    full_path = (workspace_root / requested_path).resolve()
-    
-    # Check if inside workspace
-    try:
-        relative = full_path.relative_to(workspace_resolved)
-    except ValueError:
-        raise PathValidationError(
-            f"Path escapes workspace: {requested_path}"
-        )
-    
-    # Return absolute path and canonical relative (with forward slashes)
-    canonical_relative = str(relative).replace("\\", "/")
-    
-    return full_path, canonical_relative
-
-
 def truncate_to_bytes_safe(content: str, max_bytes: int) -> tuple[str, bool]:
-    """
-    Truncate content to max_bytes without breaking UTF-8 encoding.
-    
-    Strategy: Slice to max_bytes, then decode with 'ignore' to skip 
-    partial UTF-8 sequences at the end.
-    
-    Args:
-        content: String to truncate
-        max_bytes: Maximum bytes (UTF-8 encoded)
-    
-    Returns:
-        (truncated_content, was_truncated)
-    
-    Examples:
-        >>> truncate_to_bytes_safe("Hello", 100)
-        ("Hello", False)
-        
-        >>> truncate_to_bytes_safe("Hello" * 100, 50)
-        ("HelloHelloHelloHelloHelloHelloHelloHelloHelloHel", True)
+    """Truncate content to max_bytes without breaking UTF-8 encoding.
+
+    Slice to max_bytes, then decode with errors='ignore' to drop the partial
+    UTF-8 sequence at the cut. Returns (truncated_content, was_truncated).
     """
     encoded = content.encode('utf-8')
     
@@ -177,58 +127,26 @@ def truncate_to_bytes_safe(content: str, max_bytes: int) -> tuple[str, bool]:
 class FileOperations:
     """
     Transport-neutral file operations with limit enforcement.
-    
-    All methods return FileOpResult for consistent adapter formatting.
+
+    Workspace-stateless: holds no workspace_root. Every path-taking method
+    receives a ResolvedPath (boundary resolved upstream by PathResolver).
+    All methods return FileOpResult / dict for consistent adapter formatting.
     """
-    
-    def __init__(self, workspace_root: Path):
-        """
-        Initialize with workspace root.
-        
-        Args:
-            workspace_root: Absolute path to workspace
-        """
-        self.workspace_root = workspace_root.resolve()
-    
-    def validate_and_resolve_path(self, path: str) -> Path:
-        """
-        Validate and resolve path (wrapper for standalone function).
-        
-        Args:
-            path: Relative path to validate
-        
-        Returns:
-            Absolute resolved path
-        
-        Raises:
-            PathValidationError: If path escapes workspace
-        """
-        abs_path, _ = resolve_and_validate_path(self.workspace_root, path)
-        return abs_path
-    
+
+    def __init__(self) -> None:
+        """Initialize. Stateless: no workspace_root, no per-instance state."""
+        pass
+
     def list_directory(
-        self, 
-        path: str,
+        self,
+        resolved: ResolvedPath,
         limits: ClientLimits
     ) -> dict:
+        """List directory contents → dict with 'files' and 'directories'.
+        Children are relativized against resolved.client_root.
         """
-        List directory contents.
-        
-        Args:
-            path: Relative path to directory
-            limits: Client limits (for future filtering)
-        
-        Returns:
-            dict with 'files' and 'directories' lists
-        
-        Raises:
-            PathValidationError: Path escapes workspace
-            FileNotFoundError: Path doesn't exist
-            NotADirectoryError: Path is not a directory
-        """
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace_root, path
-        )
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
         
         if not abs_path.exists():
             raise FileNotFoundError(f"Path not found: {rel_path}")
@@ -240,7 +158,7 @@ class FileOperations:
         directories = []
         
         for item in sorted(abs_path.iterdir()):
-            item_rel = str(item.relative_to(self.workspace_root)).replace("\\", "/")
+            item_rel = str(item.relative_to(resolved.client_root)).replace("\\", "/")
             
             if item.is_dir():
                 directories.append({
@@ -265,30 +183,16 @@ class FileOperations:
     
     def read_file(
         self,
-        path: str,
+        resolved: ResolvedPath,
         limits: ClientLimits
     ) -> FileOpResult:
+        """Read the complete file with byte-limit enforcement.
+
+        Whole-file read: ignores max_lines (the whole file is the point);
+        max_bytes still applies as the hard safety cap.
         """
-        Read the complete file (all lines) with byte-limit enforcement.
-
-        Whole-file read: ignores max_lines (reading the entire file is the
-        point); max_bytes still applies as the hard safety cap. Mirrors
-        read_preview without the line slicing.
-
-        Args:
-            path: Relative path to file
-            limits: Client limits
-
-        Returns:
-            FileOpResult with content and metadata
-
-        Raises:
-            PathValidationError: Path escapes workspace
-            FileNotFoundError: File doesn't exist
-        """
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace_root, path
-        )
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
 
         if not abs_path.exists():
             raise FileNotFoundError(f"File not found: {rel_path}")
@@ -324,29 +228,14 @@ class FileOperations:
         )
 
     def read_preview(
-        self, 
-        path: str, 
+        self,
+        resolved: ResolvedPath,
         lines: int,
         limits: ClientLimits
     ) -> FileOpResult:
-        """
-        Read first N lines from file with limit enforcement.
-        
-        Args:
-            path: Relative path to file
-            lines: Requested number of lines
-            limits: Client limits
-        
-        Returns:
-            FileOpResult with content and metadata
-        
-        Raises:
-            PathValidationError: Path escapes workspace
-            FileNotFoundError: File doesn't exist
-        """
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace_root, path
-        )
+        """Read the first N lines, enforcing max_lines + max_bytes."""
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
         
         if not abs_path.exists():
             raise FileNotFoundError(f"File not found: {rel_path}")
@@ -398,29 +287,14 @@ class FileOperations:
         )
     
     def read_tail(
-        self, 
-        path: str, 
+        self,
+        resolved: ResolvedPath,
         lines: int,
         limits: ClientLimits
     ) -> FileOpResult:
-        """
-        Read last N lines from file with limit enforcement.
-        
-        Args:
-            path: Relative path to file
-            lines: Requested number of lines
-            limits: Client limits
-        
-        Returns:
-            FileOpResult with content and metadata
-        
-        Raises:
-            PathValidationError: Path escapes workspace
-            FileNotFoundError: File doesn't exist
-        """
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace_root, path
-        )
+        """Read the last N lines, enforcing max_lines + max_bytes."""
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
         
         if not abs_path.exists():
             raise FileNotFoundError(f"File not found: {rel_path}")
@@ -472,34 +346,17 @@ class FileOperations:
         )
     
     def read_range(
-        self, 
-        path: str, 
-        start: int, 
+        self,
+        resolved: ResolvedPath,
+        start: int,
         end: int,
         limits: ClientLimits
     ) -> FileOpResult:
+        """Read an inclusive 1-based line range, enforcing max_lines + max_bytes.
+        Raises ValueError on an invalid range.
         """
-        Read line range from file with limit enforcement.
-        
-        Line numbers are 1-based (like text editors).
-        
-        Args:
-            path: Relative path to file
-            start: Start line (1-based, inclusive)
-            end: End line (1-based, inclusive)
-            limits: Client limits
-        
-        Returns:
-            FileOpResult with content and metadata
-        
-        Raises:
-            PathValidationError: Path escapes workspace
-            FileNotFoundError: File doesn't exist
-            ValueError: Invalid line range
-        """
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace_root, path
-        )
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
         
         if not abs_path.exists():
             raise FileNotFoundError(f"File not found: {rel_path}")
@@ -556,23 +413,10 @@ class FileOperations:
             truncation_marker=truncation_marker
         )
     
-    def write_file(self, path: str, content: str) -> dict:
-        """
-        Write content to file (overwrite).
-        
-        Args:
-            path: Relative path to file
-            content: Content to write
-        
-        Returns:
-            dict with status and metadata
-        
-        Raises:
-            PathValidationError: Path escapes workspace
-        """
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace_root, path
-        )
+    def write_file(self, resolved: ResolvedPath, content: str) -> dict:
+        """Overwrite the file with content (creates parent dirs)."""
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
         
         # Ensure parent directory exists
         abs_path.parent.mkdir(parents=True, exist_ok=True)
@@ -597,35 +441,20 @@ class FileOperations:
     
     def search_content(
         self,
+        resolved: ResolvedPath,
         query: str,
-        path: str = ".",
         file_pattern: str = "*",
         max_results: int = 20,
         context_lines: int = 2,
         max_file_size_bytes: int = 1_048_576,
     ) -> dict:
+        """Recursive case-insensitive text search (grep-like) under the resolved
+        directory. Skips binary, oversized, and VCS/build dirs; match paths are
+        relativized against resolved.client_root. Returns matches + counts +
+        truncated flag.
         """
-        Search for text within files (grep-like).
-        
-        Args:
-            query: Text to search for (case-insensitive)
-            path: Relative directory to search in
-            file_pattern: Glob pattern for filenames (e.g. "*.py")
-            max_results: Hard limit on matches returned
-            context_lines: Lines of context before/after match
-            max_file_size_bytes: Skip files larger than this
-        
-        Returns:
-            dict with matches list, count, and truncated flag
-        
-        Raises:
-            PathValidationError: Path escapes workspace
-            FileNotFoundError: Path doesn't exist
-            NotADirectoryError: Path is not a directory
-        """
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace_root, path
-        )
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
         
         if not abs_path.exists():
             raise FileNotFoundError(f"Path not found: {rel_path}")
@@ -691,7 +520,7 @@ class FileOperations:
                         ctx_end = min(len(lines), line_idx + context_lines + 1)
                         
                         file_rel = str(
-                            file_path.relative_to(self.workspace_root)
+                            file_path.relative_to(resolved.client_root)
                         ).replace("\\", "/")
                         
                         matches.append({
@@ -723,34 +552,20 @@ class FileOperations:
     
     def directory_tree(
         self,
-        path: str,
+        resolved: ResolvedPath,
         max_depth: int = 3,
         max_entries: int = 1000,
         exclude_patterns: Optional[List[str]] = None,
     ) -> dict:
-        """
-        Build recursive directory tree.
-        
-        Args:
-            path: Relative path to root directory
-            max_depth: Maximum recursion depth (0 = root only)
-            max_entries: Hard limit on total entries returned
-            exclude_patterns: Directory names to skip
-        
-        Returns:
-            dict with tree structure, entry count, truncated flag
-        
-        Raises:
-            PathValidationError: Path escapes workspace
-            FileNotFoundError: Path doesn't exist
-            NotADirectoryError: Path is not a directory
+        """Build a recursive directory tree (max_depth, max_entries caps;
+        default-excludes VCS/build dirs). Entry paths are relativized against
+        resolved.client_root. Returns tree + entry_count + truncated flag.
         """
         if exclude_patterns is None:
             exclude_patterns = ["__pycache__", ".git", "node_modules", "venv"]
         
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace_root, path
-        )
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
         
         if not abs_path.exists():
             raise FileNotFoundError(f"Path not found: {rel_path}")
@@ -760,6 +575,7 @@ class FileOperations:
         
         entry_count = [0]  # mutable counter for nested closure
         truncated = [False]
+        client_root = resolved.client_root
         
         def walk(dir_path: Path, current_depth: int) -> list:
             if truncated[0]:
@@ -784,7 +600,7 @@ class FileOperations:
                     continue
                 
                 entry_count[0] += 1
-                item_rel = str(item.relative_to(self.workspace_root)).replace("\\", "/")
+                item_rel = str(item.relative_to(client_root)).replace("\\", "/")
                 
                 if item.is_dir():
                     node = {
@@ -820,24 +636,10 @@ class FileOperations:
             "max_entries": max_entries,
         }
     
-    def append_file(self, path: str, content: str) -> dict:
-        """
-        Append content to file.
-        
-        Args:
-            path: Relative path to file
-            content: Content to append
-        
-        Returns:
-            dict with status and metadata
-        
-        Raises:
-            PathValidationError: Path escapes workspace
-            FileNotFoundError: File doesn't exist
-        """
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace_root, path
-        )
+    def append_file(self, resolved: ResolvedPath, content: str) -> dict:
+        """Append content to an existing file (FileNotFoundError if absent)."""
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
         
         if not abs_path.exists():
             raise FileNotFoundError(f"Cannot append to non-existent file: {rel_path}")
@@ -857,38 +659,22 @@ class FileOperations:
     
     def edit_file(
         self,
-        path: str,
+        resolved: ResolvedPath,
         edits: list[EditOperation],
     ) -> dict:
-        """
-        Apply search-and-replace edits to a file. Pure logic — does NOT write to disk.
-        
-        Validates all edits atomically before applying any. Returns the modified
-        content and a unified diff for the caller (adapter) to decide on next steps.
-        
-        Args:
-            path: Relative path to file
-            edits: List of EditOperation (old_text → new_text)
-        
-        Returns:
-            dict with keys: path, content_after, diff, edits_applied
-        
-        Raises:
-            PathValidationError: Path escapes workspace
-            FileNotFoundError: File doesn't exist
-            ValueError: File is not a regular file, is binary, exceeds size limit,
-                        or edits list is empty
-            EditValidationError: One or more edits failed validation (not found,
-                                 multiple matches). Contains per-edit details.
+        """Apply search-and-replace edits. Pure logic — does NOT write to disk;
+        returns content_after + a unified diff for the adapter to act on.
+
+        Validates ALL edits atomically before applying any. Raises
+        EditValidationError (per-edit details: not_found / multiple_matches) or
+        ValueError (empty edits / not a file / binary / over size limit).
         """
         # 0) Input guard
         if not edits:
             raise ValueError("edits list must not be empty")
         
-        # 1) Path validation
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace_root, path
-        )
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
         
         # 2) File existence
         if not abs_path.exists():
@@ -952,24 +738,12 @@ class FileOperations:
             "edits_applied": len(edits),
         }
     
-    def delete_file(self, path: str) -> dict:
+    def delete_file(self, resolved: ResolvedPath) -> dict:
+        """Delete the target file. Raises IsADirectoryError on a directory,
+        FileNotFoundError if absent.
         """
-        Validate path and delete the target file.
-
-        Args:
-            path: Workspace-relative path
-
-        Returns:
-            {"path": rel_path, "bytes_deleted": int}
-
-        Raises:
-            FileNotFoundError: If file does not exist
-            IsADirectoryError: If path is a directory
-            PathValidationError: If path is outside workspace
-        """
-        abs_path, rel_path = resolve_and_validate_path(
-            self.workspace_root, path
-        )
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
 
         if not abs_path.exists():
             raise FileNotFoundError(f"File not found: {rel_path}")
@@ -997,22 +771,9 @@ class FileOperations:
 
     @staticmethod
     def calculate_file_hash(abs_path: Path) -> str:
-        """
-        Calculate SHA256 hash of file content.
-
-        Args:
-            abs_path: Absolute path to file (caller validates).
-
-        Returns:
-            Hash string in format "sha256:<hex>".
-
-        Raises:
-            FileNotFoundError: file does not exist
-            OSError: file unreadable
-        """
+        """SHA256 of file content as "sha256:<hex>" (caller validates abs_path)."""
         sha256 = hashlib.sha256()
         with abs_path.open('rb') as f:
             while chunk := f.read(8192):
                 sha256.update(chunk)
         return f"sha256:{sha256.hexdigest()}"
-

@@ -16,9 +16,8 @@
 #   (MCP, HTTP). Consumes AccessService.check_access as policy
 #   contract, dispatches to FileOperations, orchestrates
 #   ConfirmationHub for write approvals. Transport-neutral.
-#   route_read implemented for 6 read actions + edit_dry_run
-#   (AP-2, AP-3.3); route_write implemented for write/append/
-#   delete (AP-3.2) and edit (AP-3.3).
+#   route_read covers 6 read actions + edit_dry_run; route_write
+#   covers write/append/delete and edit.
 # DocID: "bl058-op-router-001"
 # Visibility: "Visible"
 # Calls:
@@ -28,16 +27,13 @@
 # DependsOn: []
 # ---
 
-"""Operation Router (BL-058 AP-3.3).
+"""Operation Router.
 
 route_read routes 6 read actions plus edit_dry_run end-to-end. route_write
 routes write/append/delete via dispatch helpers and edit via a dedicated
 helper that materializes content_after before branching on auto-approve
 vs pending. The Hub receives action='edit' verbatim; the WriteExecutor
 maps it to a write of the materialized content_after.
-
-See workspace/BL-058_MCP_Adapter_Routing_Konsolidation.md (concept v2.0)
-and the AP-3 concept artifact.
 """
 
 from __future__ import annotations
@@ -51,6 +47,11 @@ from Gepetto.EC.file_service.file_ops import (
     FileOperations,
     PathValidationError,
 )
+from Gepetto.EC.file_service.path_resolver import (
+    PathResolutionError,
+    ResolvedPath,
+    resolve as resolve_path,
+)
 from Gepetto.M2.flow.action_registry import ActionCategory, REGISTRY
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.operation_params import (
@@ -60,7 +61,7 @@ from Gepetto.M2.flow.operation_params import (
 )
 
 
-# Outcome literals (router-public; provisional, may converge in BL-05Z).
+# Outcome literals (router-public; provisional).
 # Distinct from OperationResult.outcome (Hub state) and
 # AccessDecision.status (policy decision).
 
@@ -82,23 +83,21 @@ PollOutcome = Literal[
     "expired",               # hub request expired
     "error",                 # ownership_violation, etc.
 ]
-"""Router-public poll outcome (BL-058 AP-6.1). Covers the union of
+"""Router-public poll outcome. Covers the union of
 read-session and write-pending terminal states. `approved` is the
 read-session-active signal: consumer is expected to repeat the original
 read call (sessions store no original params; the store is an
 entitlement token, not an operation cache)."""
 
 
-# Failure-class vocabulary (module-private).
-# Inline-Strings stayed in route_read's match arms during early drafts,
-# but pinning them as constants protects against typo-drift across the
-# growing test surface. BL-05Z may consolidate across modules.
+# Failure-class vocabulary (module-private). Pinned as constants to protect
+# against typo-drift across the test surface.
 _FC_ACTION_PARAM_MISMATCH = "action_param_mismatch"
 _FC_UNSUPPORTED_ACTION = "unsupported_action"
 _FC_S1_UNAVAILABLE = "s1_unavailable"
 """External failure class for any AccessService decision-path failure,
-including in-process exceptions. Name reflects external-facing semantics
-(per BL-058 concept Section 3), not transport state."""
+including in-process exceptions. Name reflects external-facing semantics,
+not transport state."""
 _FC_UNEXPECTED_PENDING_ON_READ = "unexpected_pending_on_read"
 _FC_UNEXPECTED_SESSION_REQUIRED_ON_WRITE = "unexpected_session_required_on_write"
 _FC_ACCESS_DECISION_ERROR = "access_decision_error"
@@ -109,9 +108,9 @@ _FC_EDIT_VALIDATION_FAILED = "edit_validation_failed"
 _FC_EDIT_INVALID = "edit_invalid"
 _FC_OPERATION_FAILED = "operation_failed"
 _FC_OWNERSHIP_VIOLATION = "ownership_violation"
-"""BL-058 AP-6.1: emitted by route_poll for both foreign-owner and
-unknown-request_id cases. Anti-IDOR: not-found and foreign-owner must
-be indistinguishable from outside."""
+"""Emitted by route_poll for both foreign-owner and unknown-request_id
+cases. Anti-IDOR: not-found and foreign-owner must be indistinguishable
+from outside."""
 
 
 # Reason vocabulary (module-private; stable strings, not raw str(exc)).
@@ -123,8 +122,8 @@ _R_NOT_A_DIRECTORY = "not_a_directory"
 _R_IS_DIRECTORY = "is_directory"
 
 
-# Param hierarchy lives in operation_params (BL-070 AP-C leaf extraction);
-# imported above for the route_* signatures.
+# Param hierarchy lives in operation_params; imported above for the
+# route_* signatures.
 
 
 # Result classes (transport-neutral).
@@ -176,8 +175,8 @@ class RoutedWriteResult:
     (auto-approve path).
 
     Three-field separation identical to RoutedReadResult; see that
-    class for the data/diagnostics/meta contract. As of AP-5.1, `meta`
-    carries pending-confirmation companion fields: `expires_in_minutes`
+    class for the data/diagnostics/meta contract. `meta` carries
+    pending-confirmation companion fields: `expires_in_minutes`
     (all pending actions) and `target_pre_hash` (delete pending only).
     Edit-pending also populates `data` with diff + edits_applied (the
     edit was validated and content_after was materialized; only
@@ -212,7 +211,7 @@ class RoutedWriteResult:
 
 @dataclass(frozen=True, slots=True)
 class RoutedPollResult:
-    """Poll result (BL-058 AP-6.1).
+    """Poll result.
 
     Union of read-session and write-pending terminal states. Emitted by
     OperationRouter.route_poll(client_id, request_id); consumed by the
@@ -265,8 +264,8 @@ class RoutedPollResult:
         return out
 
 
-# Router-known-action whitelist + param-type validation now come from
-# REGISTRY (BL-070 AP-C): actions absent from REGISTRY (or in the wrong
+# Router-known-action whitelist + param-type validation come from
+# REGISTRY: actions absent from REGISTRY (or in the wrong
 # category for the route) return outcome="denied", reason="unknown_action"
 # without consulting check_access (router validates structurally,
 # check_access validates policy).
@@ -276,8 +275,8 @@ def _diagnostics_from_decision(decision: AccessDecision) -> dict[str, Any]:
     """Build adapter-consumable diagnostics dict from an AccessDecision.
 
     AccessDecision has no diagnostics_dict() helper (verified against
-    access_service.py). This router-local builder is the fallback per
-    AP-2 concept Section 3.4 -- AccessDecision itself stays untouched.
+    access_service.py). This router-local builder is the fallback --
+    AccessDecision itself stays untouched.
 
     This builder is the sole producer of the diagnostic surface: the HTTP
     renderers (http_common.routed_*_to_http) flatten routed.diagnostics
@@ -319,11 +318,9 @@ def _normalize_read_result(raw: Any) -> dict[str, Any]:
 class OperationRouter:
     """Routing node for filesystem operations.
 
-    Public API (Z1): only route_read + route_write. All future methods
-    must be `_`-prefixed.
-
-    AP-2: route_read fully implemented for 6 read actions. read_multi
-    deferred via structured error result. AP-3: route_write.
+    Public API: only route_read + route_write (+ route_poll). All other
+    methods are `_`-prefixed. read_multi is deferred via a structured
+    error result.
     """
 
     def __init__(
@@ -423,9 +420,22 @@ class OperationRouter:
                 diagnostics=diagnostics,
             )
 
+        # Step 6b: resolve the boundary once at dispatch entry.
+        # PathResolver replaces file_ops' internal validation; a
+        # resolution failure here is a race (the per-client root moved
+        # between check_access and dispatch) -> denied/race, the same shape
+        # the old PathValidationError arm produced.
+        resolved = resolve_path(decision.client_workspace_root, path)
+        if isinstance(resolved, PathResolutionError):
+            return RoutedReadResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics={**diagnostics, "race_after_access_check": True},
+            )
+
         # Step 7: dispatch + map known file_ops exceptions.
         try:
-            raw = self._dispatch_read(action, params, limits)
+            raw = self._dispatch_read(action, params, resolved, limits)
         except PathValidationError:
             return RoutedReadResult(
                 outcome="denied",
@@ -495,52 +505,55 @@ class OperationRouter:
         self,
         action: str,
         params: ReadParams,
+        resolved: ResolvedPath,
         limits: Any,
     ) -> Any:
         """Call the FileOperations method matching the action.
 
         Action/params compatibility is guaranteed by route_read step 1.
         read_multi is filtered out in step 2 and never reaches here.
+        `resolved` is the boundary-resolved target built in route_read step
+        6b; stateless file_ops consumes it instead of the raw path.
         """
         if action == "list":
-            return self._file_ops.list_directory(params.path, limits)  # type: ignore[attr-defined]
+            return self._file_ops.list_directory(resolved, limits)
         if action == "read":
-            return self._file_ops.read_file(params.path, limits)  # type: ignore[attr-defined]
+            return self._file_ops.read_file(resolved, limits)
         if action == "read_preview":
             return self._file_ops.read_preview(
-                params.path, params.lines, limits  # type: ignore[attr-defined]
+                resolved, params.lines, limits  # type: ignore[attr-defined]
             )
         if action == "read_tail":
             return self._file_ops.read_tail(
-                params.path, params.lines, limits  # type: ignore[attr-defined]
+                resolved, params.lines, limits  # type: ignore[attr-defined]
             )
         if action == "read_range":
             return self._file_ops.read_range(
-                params.path, params.start, params.end, limits  # type: ignore[attr-defined]
+                resolved, params.start, params.end, limits  # type: ignore[attr-defined]
             )
         if action == "search_content":
             # file_ops.search_content signature:
-            # (query, path, file_pattern, max_results, context_lines,
+            # (resolved, query, file_pattern, max_results, context_lines,
             #  max_file_size_bytes). ClientLimits carries max_lines/
             # max_bytes/allow_full_file -- nothing tunable for the
             # search byte ceiling, so the file_ops default (1MB) stands.
             return self._file_ops.search_content(
+                resolved,
                 params.query,  # type: ignore[attr-defined]
-                params.path,  # type: ignore[attr-defined]
                 params.file_pattern,  # type: ignore[attr-defined]
                 params.max_results,  # type: ignore[attr-defined]
                 params.context_lines,  # type: ignore[attr-defined]
             )
         if action == "tree":
             # file_ops.directory_tree signature:
-            # (path, max_depth, max_entries, exclude_patterns). Use
+            # (resolved, max_depth, max_entries, exclude_patterns). Use
             # exclude_patterns= kwarg to guard against future positional
             # reorders. max_entries left at its file_ops default (1000).
             # exclude_patterns is passed through verbatim: None lets
             # file_ops apply its default exclude list, () means "no
             # excludes" (explicit override).
             return self._file_ops.directory_tree(
-                params.path,  # type: ignore[attr-defined]
+                resolved,
                 params.max_depth,  # type: ignore[attr-defined]
                 exclude_patterns=(
                     list(params.exclude_patterns)  # type: ignore[attr-defined]
@@ -552,7 +565,7 @@ class OperationRouter:
             # edit_file is pure: in-memory replace, no disk write.
             # limits unused (no read-byte/line limits for diff materialization).
             return self._file_ops.edit_file(
-                params.path,  # type: ignore[attr-defined]
+                resolved,
                 list(params.edits),  # type: ignore[attr-defined]
             )
         # Should be unreachable -- step 1 + 2 in route_read filter all
@@ -641,7 +654,7 @@ class OperationRouter:
         """Execute auto-approved write/append/delete via file_ops.
 
         Edit is filtered out in route_write; this helper handles the three
-        AP-3.2 actions. Each branch maps known file_ops exceptions to
+        non-edit actions. Each branch maps known file_ops exceptions to
         stable router vocabulary; the path-validation/file-not-found/
         is-directory exceptions arrive as denied/<reason>/race because
         check_access's pre-checks already cleared the target. A miss here
@@ -650,17 +663,26 @@ class OperationRouter:
         path = params.path  # type: ignore[attr-defined]
         race_diag = {**diagnostics, "race_after_access_check": True}
 
+        # Resolve the boundary; stateless file_ops consumes it.
+        resolved = resolve_path(diagnostics["client_workspace_root"], path)
+        if isinstance(resolved, PathResolutionError):
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics=race_diag,
+            )
+
         try:
             if action == "write":
                 raw = self._file_ops.write_file(
-                    path, params.content,  # type: ignore[attr-defined]
+                    resolved, params.content,  # type: ignore[attr-defined]
                 )
             elif action == "append":
                 raw = self._file_ops.append_file(
-                    path, params.content,  # type: ignore[attr-defined]
+                    resolved, params.content,  # type: ignore[attr-defined]
                 )
             elif action == "delete":
-                raw = self._file_ops.delete_file(path)
+                raw = self._file_ops.delete_file(resolved)
             else:
                 # Unreachable: validated in route_write step 1 + edit-filter.
                 return RoutedWriteResult(
@@ -717,15 +739,15 @@ class OperationRouter:
         path = params.path  # type: ignore[attr-defined]
         race_diag = {**diagnostics, "race_after_access_check": True}
 
-        # P1: re-resolve path (boundary check at this moment).
-        try:
-            target_abs = self._file_ops.validate_and_resolve_path(path)
-        except PathValidationError:
+        # P1: resolve path (boundary check at this moment).
+        resolved = resolve_path(diagnostics["client_workspace_root"], path)
+        if isinstance(resolved, PathResolutionError):
             return RoutedWriteResult(
                 outcome="denied",
                 reason=_R_PATH_VALIDATION_ERROR,
                 diagnostics=race_diag,
             )
+        target_abs = resolved.absolute
 
         target_exists = target_abs.exists()
 
@@ -771,6 +793,10 @@ class OperationRouter:
                 path=path,
                 content=content,
                 target_pre_hash=pre_hash,
+                # Request-time per-client root snapshot for the Hub
+                # drift-gate. Authoritative value from check_access
+                # (decision.client_workspace_root), carried via diagnostics.
+                client_root_at_request=diagnostics["client_workspace_root"],
             )
         except Exception:
             return RoutedWriteResult(
@@ -779,9 +805,9 @@ class OperationRouter:
                 diagnostics=diagnostics,
             )
 
-        # AP-5.1: pending companion fields in meta. expires_in_minutes
-        # always; target_pre_hash only for delete (write/append do not
-        # expose it on the wire historically).
+        # Pending companion fields in meta: expires_in_minutes always;
+        # target_pre_hash only for delete (write/append do not expose it
+        # on the wire).
         meta: dict[str, Any] = {
             "expires_in_minutes": self._confirmation_hub.timeout_minutes,
         }
@@ -802,20 +828,11 @@ class OperationRouter:
     ) -> RoutedWriteResult:
         """Route an edit: materialize content_after, then auto-approve or pending.
 
-        Structure:
-        1. check_access (fail-closed on exception)
-        2. branch on decision.status:
-           - denied/session_required/other -> short-circuit
-           - allow/pending -> continue
-        3. file_ops.edit_file(...) -> result['content_after'] + diff
-           known exceptions surface as denied/race or error/edit_*
-        4. Allow: file_ops.write_file(path, content_after) -> success
-           Pending: hub.create_request(action='edit', content=content_after,
-                    target_pre_hash=...) -> pending_confirmation
-
-        Edit-action semantics (BL-058 AP-3.3 / OQ-5): the Hub sees
-        action='edit' verbatim. WriteExecutor maps 'edit' to a write of
-        the materialized content_after.
+        check_access → edit_file materializes content_after + diff (pure, no
+        write) → allow writes content_after directly; pending stages a hub
+        request. Edit-action semantics: the Hub sees action='edit' verbatim,
+        and WriteExecutor maps 'edit' to a write of the materialized
+        content_after.
         """
         path = params.path
         race_diag_base: dict[str, Any] = {}
@@ -852,9 +869,19 @@ class OperationRouter:
                 diagnostics=diagnostics,
             )
 
+        # Resolve the boundary once; stateless file_ops below (edit_file /
+        # write_file) and the pre-hash all consume it.
+        resolved = resolve_path(diagnostics["client_workspace_root"], path)
+        if isinstance(resolved, PathResolutionError):
+            return RoutedWriteResult(
+                outcome="denied",
+                reason=_R_PATH_VALIDATION_ERROR,
+                diagnostics=race_diag_base,
+            )
+
         # 3. Materialize content_after (pure: no disk write).
         try:
-            edit_result = self._file_ops.edit_file(path, list(params.edits))
+            edit_result = self._file_ops.edit_file(resolved, list(params.edits))
         except EditValidationError as e:
             return RoutedWriteResult(
                 outcome="error",
@@ -893,7 +920,7 @@ class OperationRouter:
         # 4a. Allow: write content_after directly.
         if decision.status == "allow":
             try:
-                self._file_ops.write_file(path, content_after)
+                self._file_ops.write_file(resolved, content_after)
             except PathValidationError:
                 return RoutedWriteResult(
                     outcome="denied",
@@ -917,14 +944,7 @@ class OperationRouter:
             )
 
         # 4b. Pending: pre-hash + hub.create_request(action='edit').
-        try:
-            target_abs = self._file_ops.validate_and_resolve_path(path)
-        except PathValidationError:
-            return RoutedWriteResult(
-                outcome="denied",
-                reason=_R_PATH_VALIDATION_ERROR,
-                diagnostics=race_diag_base,
-            )
+        target_abs = resolved.absolute
         try:
             pre_hash = self._file_ops.calculate_file_hash(target_abs)
         except Exception:
@@ -940,6 +960,9 @@ class OperationRouter:
                 path=path,
                 content=content_after,
                 target_pre_hash=pre_hash,
+                # Request-time per-client root snapshot (see
+                # _dispatch_pending_write); authoritative via diagnostics.
+                client_root_at_request=diagnostics["client_workspace_root"],
             )
         except Exception:
             return RoutedWriteResult(
@@ -962,15 +985,15 @@ class OperationRouter:
 
 
     # ====================================================================
-    # BL-058 AP-6.1 — Poll dispatch
+    # Poll dispatch
     # ====================================================================
     #
     # route_poll is non-blocking and zero-state: it consults the existing
     # backing stores (session_request_store via AccessService, hub.get_request)
     # and maps their state to a RoutedPollResult. The 5s fast-path used by
     # the MCP-Adapter is implemented adapter-side (transport UX decision);
-    # the router never sleeps. HTTP-Adapter (BL-070) makes its own UX
-    # decision and may not poll at all.
+    # the router never sleeps. The HTTP adapter makes its own UX decision
+    # and may not poll at all.
 
     _SESSION_ANCHOR_PREFIX = "session:"
 
@@ -994,8 +1017,8 @@ class OperationRouter:
         from outside. Owner-check runs first in both branches; only after
         ownership is confirmed is state revealed.
 
-        ``access_poll`` (MCP wire) and the HTTP poll endpoint (BL-070) both
-        flow into this method. Returns RoutedPollResult; the as_dict()
+        ``access_poll`` (MCP wire) and the HTTP poll endpoint both flow
+        into this method. Returns RoutedPollResult; the as_dict()
         serialization is the adapter's concern.
         """
         # Anchor dispatch.

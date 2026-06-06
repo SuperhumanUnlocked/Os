@@ -20,17 +20,9 @@
 #   - "pip:fastapi@0.104.1"
 # ---
 
-"""
-Ops Sessions HTTP Endpoints Router
-
-Handles all /ops/sessions/* endpoints:
-- List active sessions (read-only)
-- Revoke sessions (destructive)
-- List pending session requests
-- Approve/deny session requests (creates/destroys sessions)
-
-Extracted from http_adapter.py as part of modularization effort.
-All endpoints use Depends for dependency injection.
+"""HTTP router for /ops/sessions/* — list active sessions (read-only),
+revoke (destructive), list session requests, approve/deny requests
+(create/destroy sessions).
 """
 
 from fastapi import APIRouter, Request
@@ -75,19 +67,7 @@ class RevokeSessionRequest(BaseModel):
 
 @router.get("/list", response_model=SessionsListResponse)
 async def get_sessions_list(request: Request):
-    """
-    List all active sessions.
-    
-    Security:
-    - Requires valid client_id (header)
-    - IP binding validated
-    - Read-only operation
-    
-    Returns:
-        200: {"sessions": [{...}, {...}]}
-        400: Missing client_id
-        403: IP not allowed or client_id binding failed
-    """
+    """List all active sessions (read-only)."""
     # Extract & validate client_id
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
@@ -109,23 +89,7 @@ async def get_sessions_list(request: Request):
 
 @router.post("/revoke", response_model=SessionRevokeResponse)
 async def revoke_session(req: RevokeSessionRequest, request: Request):
-    """
-    Revoke session for a client (idempotent).
-    
-    Security:
-    - Requires valid client_id (header)
-    - IP binding validated
-    - governance_authorized validated (via extract_and_validate_ops_client)
-    - Idempotent (returns false if session doesn't exist)
-    
-    Body:
-        {"client_id": "external_1"}
-    
-    Returns:
-        200: {"status": "ok", "revoked": true/false}
-        400: Missing client_id
-        403: Not authorized
-    """
+    """Revoke a client's session — idempotent (revoked=false if none existed)."""
     # Extract & validate client_id (the one performing the action)
     calling_client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
@@ -147,13 +111,7 @@ async def revoke_session(req: RevokeSessionRequest, request: Request):
 
 @router.get("/requests", response_model=SessionRequestsListResponse)
 async def list_session_requests(request: Request):
-    """
-    List pending session requests.
-    
-    Returns:
-        200: {"status": "success", "count": N, "requests": [...]}
-        403: Not authorized
-    """
+    """List pending session requests."""
     # Extract & validate client_id
     calling_client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
@@ -173,24 +131,12 @@ async def list_session_requests(request: Request):
 
 @router.post("/requests/approve", response_model=SessionRequestApproveResponse)
 async def approve_session_request(req: dict, request: Request):
-    """
-    Approve session request → create active session.
-    
-    Body:
-        {"target_client_id": "external_1"}
-    
-    Returns:
-        200: {"status": "ok", "approved": true, "session": {...}}
-        400: Missing target_client_id, invalid request, or unknown extra fields
-        403: Not authorized
-        404: Request not found
-    
-    Body validation:
-        ``req: dict`` signature is preserved for wire-stable 400 (instead
-        of FastAPI's default 422 on typed body). SessionRequestActionRequest
-        uses ``extra="forbid"`` intentionally: previously tolerated unknown
-        body fields now produce 400. Accepted as contract hardening for an
-        ops endpoint.
+    """Approve a session request → create an active session.
+
+    req: dict (not a typed body) is intentional: it keeps a wire-stable 400
+    instead of FastAPI's 422, and SessionRequestActionRequest's
+    extra="forbid" turns unknown fields into 400. Endpoint-specific: 404 if
+    the request is not found.
     """
     # Extract & validate calling client
     calling_client_id, error_resp = extract_and_validate_ops_client(request)
@@ -235,23 +181,11 @@ async def approve_session_request(req: dict, request: Request):
 
 @router.post("/requests/deny", response_model=SessionRequestDenyResponse)
 async def deny_session_request(req: dict, request: Request):
-    """
-    Deny session request → cleanup without creating session.
-    
-    Body:
-        {"target_client_id": "external_1"}
-    
-    Returns:
-        200: {"status": "ok", "denied": true}
-        400: Missing target_client_id or unknown extra fields
-        403: Not authorized
-    
-    Body validation:
-        ``req: dict`` signature is preserved for wire-stable 400 (instead
-        of FastAPI's default 422 on typed body). SessionRequestActionRequest
-        uses ``extra="forbid"`` intentionally: previously tolerated unknown
-        body fields now produce 400. Accepted as contract hardening for an
-        ops endpoint.
+    """Deny a session request → cleanup, no session created.
+
+    req: dict (not a typed body) keeps a wire-stable 400 instead of 422;
+    SessionRequestActionRequest's extra="forbid" turns unknown fields into
+    400.
     """
     # Extract & validate calling client
     calling_client_id, error_resp = extract_and_validate_ops_client(request)

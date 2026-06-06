@@ -129,20 +129,11 @@ Flags are mutated through `GovernanceTooling` (the sole writer for governance.db
 
 | Key | Purpose |
 |-----|---------|
-| `workspace.root` | Workspace root (overridden by `GEPETTO_WORKSPACE_ROOT` ENV) |
 | `sessions.timeout_minutes` | Session TTL (default: 240 = 4h) |
 | `confirmations.default_timeout_minutes` | Pending write timeout (default: 60) |
 | `http.port` | HTTP API port (default: 8100) |
 | `http.allowed_ips` | IP whitelist for HTTP access |
 | `http.ip_client_binding` | IP→Client-ID mapping |
-| `http.ops.visible_client_ids` | Who can see pending requests |
-| `http.ops.approve_client_ids` | Who can approve/reject |
-
-### ENV Overrides
-
-| ENV Variable | Overrides | Purpose |
-|--------------|-----------|---------|
-| `GEPETTO_WORKSPACE_ROOT` | `service.yaml → workspace.root` | Portability / default fallback when per-client `workspace_root` is NULL |
 
 ---
 
@@ -151,7 +142,7 @@ Flags are mutated through `GovernanceTooling` (the sole writer for governance.db
 ```
 Request → check_access(client_id, action, path)
   ↓
-0. Per-client workspace_root resolution → falls back to service.yaml when null
+0. Per-client workspace_root resolution → NULL: denied (no_workspace_assigned)
    Workspace boundary check → Outside root: denied
   ↓
 0.5. Existence + Type check (BEFORE session gate!)
@@ -180,19 +171,6 @@ Request → check_access(client_id, action, path)
 ```
 
 Decision flow uses a single governance source (governance.db via MKStore) for all per-client flags. No zone policy layer (PolicyEngine retired in BL-051 AP-11a). Auto-approval is a binary per-slot decision; granularity per action is achieved through separate read/write flags.
-
----
-
-## reload_config() Behavior
-
-Full reload of service.yaml + fresh component instances:
-
-1. Reloads `service.yaml`
-2. ENV-first root resolution (`GEPETTO_WORKSPACE_ROOT` > `service.yaml`)
-3. Re-instantiates: FileOperations, WriteExecutor
-4. Re-wires ConfirmationHub (preserves in-flight queue state)
-5. Re-opens MKStore against `governance.db` (per-client flags refreshed on next `check_access`)
-6. Audit log entry for config_reloaded
 
 ---
 

@@ -24,13 +24,10 @@
 # DependsOn: []
 # ---
 
-"""Action registry (BL-070 AP-C).
+"""Action registry: SSOT for filesystem action classification.
 
-Replaces five scattered, comment-synchronized classification sites
-(VALID_ACTIONS, is_read_action tuple, write-branch tuple in access_service;
-_READ_PARAM_TYPES / _WRITE_PARAM_TYPES in operation_router) with one
-REGISTRY. ActionSpec carries exactly three fields; anything else (MCP
-annotations, file_ops method) lives where its layer allows.
+ActionSpec carries exactly three fields; anything else (MCP annotations,
+file_ops method mapping) lives where its layer allows.
 """
 
 from __future__ import annotations

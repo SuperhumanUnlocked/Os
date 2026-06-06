@@ -20,17 +20,8 @@
 #   - "pip:fastapi@0.104.1"
 # ---
 
-"""
-Ops Pending HTTP Endpoints Router
-
-Handles all /ops/pending/* endpoints:
-- List pending requests
-- Get request details
-- Approve request (with Actor≠Actor check)
-- Reject request (with Actor≠Actor check)
-
-Extracted from http_adapter.py as part of modularization effort.
-All endpoints use Depends for dependency injection.
+"""HTTP router for /ops/pending/* — list, detail, approve, reject pending
+write requests. Approve/reject enforce the Actor≠Actor check.
 """
 
 import logging
@@ -72,17 +63,8 @@ logger = logging.getLogger(__name__)
 
 @router.get("", response_model=PendingListResponse)
 async def get_pending_list(request: Request, limit: int = 50):
-    """
-    List pending requests.
-    
-    Returns metadata only (NO payload content).
-    
-    Args:
-        limit: Max number of results (default 50, max 100)
-    
-    Returns:
-        200: List of pending requests (may be empty)
-        403: IP not allowed or client_id binding failed
+    """List pending requests — metadata only, no payload content.
+    limit is capped at 100.
     """
     # Extract and validate client_id (uses existing helpers)
     client_id, error = extract_and_validate_ops_client(request)
@@ -128,29 +110,16 @@ async def get_pending_list(request: Request, limit: int = 50):
     response_model=PendingDetailResponse,
 )
 async def get_pending_detail(request: Request, request_id: str):
-    """
-    Get single pending request details (metadata only, NO payload).
+    """Get a single pending request's details — metadata only, no payload.
 
-    Authorization (BL-070 AP-B) — two parallel paths, worker first:
-      1. Worker-Self-Read: a worker_authorized client may read its OWN
-         request (owner-match against the persisted owner), even without
-         governance. Capability-based, no hardcoded client_id.
-      2. Governance fallback: a governance_authorized client may read ANY
-         request (existing behaviour, incl. 404 on unknown id).
-
-    Anti-IDOR: for a non-governance client the governance fallback returns
-    403 before the not_found→404 check, so a worker reading a foreign id and
-    a worker reading an unknown id yield an identical response — no existence
-    leak. Owner-match never uses a wire-supplied owner.
-
-    Args:
-        request_id: Pending request ID
-
-    Returns:
-        200: Request metadata (no payload content)
-        404: Unknown id (governance path only)
-        403: Not authorized (worker non-owner / unknown id / non-capable)
-        400: Missing client_id header
+    Two authorization paths, worker first: (1) Worker-Self-Read — a
+    worker_authorized client may read its OWN request (owner-match against
+    the persisted owner, capability-based, no hardcoded id), even without
+    governance; (2) Governance fallback — a governance_authorized client may
+    read ANY request (incl. 404 on unknown id). Anti-IDOR: for a
+    non-governance client the fallback returns 403 before the not_found→404
+    check, so a foreign id and an unknown id are indistinguishable (no
+    existence leak). Owner-match never uses a wire-supplied owner.
     """
     # Single fetch up front: the persisted owner is needed for the worker
     # self-read gate, and the request is needed to build the response on
@@ -194,7 +163,7 @@ async def get_pending_detail(request: Request, request_id: str):
 
     # Build DTO from OperationResult: details carries the metadata fields,
     # current_status carries the DB status, outcome fields populate for
-    # terminal records (BL-05Y AP-4b Revision F). Normalize path on a copy.
+    # terminal records. Normalize path on a copy.
     item = {
         "request_id": pending.request_id,
         "current_status": pending.current_status,
@@ -223,29 +192,18 @@ async def get_pending_detail(request: Request, request_id: str):
     response_model_exclude_none=True,
 )
 async def approve_request(request: Request, request_id: str, response: Response):
-    """
-    Approve and execute pending request.
-    
-    Security Layers:
-    1. IP Allowlist (middleware)
-    2. Extract & validate client_id (IP binding + governance_authorized)
-    3. Request existence check (404)
-    4. Actor≠Actor check (403)
-    5. Execute via Hub; consume OperationResult; map outcome → HTTP status
-       per BL-05Y §3 TQ-2 (operation_result_http_status).
-    
-    Truth-flow (BL-05Y AP-4a IST-Revision D):
-    - `client_id` is passed to the Hub as `approved_by`, so OperationResult.
-      resolved_by reflects the actual approving actor, not a hardcoded "admin".
-    - OperationResult is consumed end-to-end; race-lost (not_pending) and
-      failures (failed) are mapped to 409 / 422 instead of being masked as
-      static "executed".
-    
-    Returns:
-        Per TQ-2 table. 200 / 202 / 409 / 422 are OperationResult-shaped
-        (PendingOperationResultDTO). 400 / 403 / 404 are pre-Hub Layer 2/3/4
-        errors using the legacy JSONResponse shape. 500 is a true exception
-        from the Hub (DB, disk, OS).
+    """Approve and execute a pending request.
+
+    Auth chain: IP allowlist (middleware) → extract_and_validate_ops_client
+    → existence (404) → Actor≠Actor (403). Then execute via the Hub, consume
+    the OperationResult, map outcome → HTTP status (operation_result_http_status).
+
+    Truth-flow: client_id is passed to the Hub as approved_by, so
+    OperationResult.resolved_by is the real approving actor (not a hardcoded
+    "admin"); race-lost (not_pending) and failed outcomes map to 409 / 422,
+    not masked as a static "executed". Response shapes: 200/202/409/422 are
+    OperationResult-shaped (PendingOperationResultDTO); 400/403/404 are
+    pre-Hub errors (legacy JSONResponse); 500 is a true Hub exception.
     """
     # Layer 2: Extract & validate client_id
     client_id, error_resp = extract_and_validate_ops_client(request)
@@ -275,9 +233,21 @@ async def approve_request(request: Request, request_id: str, response: Response)
         # Actor≠Actor violated → 403
         return error_resp
     
+    # Resolve the request-owner's CURRENT per-client root for the Hub
+    # drift-gate. Authoritative source is MK governance via access_service;
+    # the Hub stays governance-free and only string-compares. None (owner
+    # gone / no root) -> Hub rejects client_root_unverifiable.
+    svc = request.app.state.access_service
+    _owner = svc.mk_store.get_client(requesting_client_id)
+    current_client_root = _owner.workspace_root if _owner is not None else None
+
     # Layer 5: Approve via hub, consume OperationResult
     try:
-        result = hub.approve_request(request_id, approved_by=client_id)
+        result = hub.approve_request(
+            request_id,
+            approved_by=client_id,
+            current_client_root=current_client_root,
+        )
     except Exception as e:
         # True system error (DB, disk, OS) — not an OperationResult outcome
         return JSONResponse(
@@ -301,30 +271,16 @@ async def reject_request(
     response: Response,
     body: Optional[PendingRejectRequest] = None,
 ):
-    """
-    Reject pending request.
-    
-    Security Layers (identical to approve):
-    1. IP Allowlist (middleware)
-    2. Extract & validate client_id (IP binding + governance_authorized)
-    3. Request existence check (404)
-    4. Actor≠Actor check (403)
-    5. Reject via Hub; consume OperationResult; map outcome → HTTP status
-       per BL-05Y §3 TQ-2.
-    
-    Truth-flow (BL-05Y AP-4a IST-Revision D):
-    - `client_id` is passed to the Hub as `rejected_by`, so OperationResult.
-      resolved_by reflects the actual rejecting actor, not a hardcoded "admin".
-    - Optional request body (PendingRejectRequest) carries a structured `reason`
-      from operator (UI / Worker Bee) to the Hub. Body is optional — legacy
-      callers without body get reason=None, preserved as today.
-    - OperationResult consumed end-to-end; race-lost (not_pending) mapped to 409.
-    
-    Returns:
-        Per TQ-2 table. 200 / 202 / 409 / 422 are OperationResult-shaped
-        (PendingOperationResultDTO). 400 / 403 / 404 are pre-Hub Layer 2/3/4
-        errors using the legacy JSONResponse shape. 500 is a true exception
-        from the Hub.
+    """Reject a pending request. Auth chain identical to approve (IP allowlist
+    → ops gate → existence 404 → Actor≠Actor 403), then reject via the Hub,
+    consume the OperationResult, map outcome → HTTP status.
+
+    Truth-flow: client_id → Hub as rejected_by (resolved_by is the real
+    rejecting actor, not "admin"). Optional body (PendingRejectRequest)
+    carries a structured reason; without a body, reason=None (legacy-safe).
+    race-lost (not_pending) maps to 409. Response shapes: 200/202/409/422
+    OperationResult-shaped; 400/403/404 pre-Hub (legacy JSONResponse); 500 a
+    true Hub exception.
     """
     # Layer 2: Extract & validate client_id
     client_id, error_resp = extract_and_validate_ops_client(request)

@@ -23,6 +23,7 @@
 from unittest.mock import patch
 
 from .conftest import create_session
+from ..path_resolver import resolve as resolve_path
 
 
 class TestMCPTree:
@@ -107,8 +108,11 @@ class TestMCPTree:
 
         create_session(mcp_adapter)
 
-        # file_ops.directory_tree called directly: handle_tree just passes through.
-        result = mcp_adapter.file_ops.directory_tree(".", max_entries=2)
+        # file_ops.directory_tree called directly to exercise the max_entries
+        # knob handle_tree doesn't expose. file_ops is stateless,
+        # so resolve the boundary first and hand it the ResolvedPath.
+        resolved = resolve_path(temp_workspace['workspace'], ".")
+        result = mcp_adapter.file_ops.directory_tree(resolved, max_entries=2)
 
         assert result['truncated'] is True
         assert result['entry_count'] == 2

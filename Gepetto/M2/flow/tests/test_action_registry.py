@@ -12,7 +12,7 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Tests for the action classification registry (BL-070 AP-C): key set,
+#   Tests for the action classification registry: key set,
 #   name/key consistency, READ/WRITE partition, params_type hierarchy,
 #   and the MCP-annotations <= registry cross-check.
 # DocID: "bl070-action-registry-tests-001"
@@ -24,7 +24,7 @@
 #   - "pip:pytest"
 # ---
 
-"""Tests for the action registry (BL-070 AP-C)."""
+"""Tests for the action registry."""
 
 from __future__ import annotations
 
