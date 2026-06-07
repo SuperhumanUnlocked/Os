@@ -21,14 +21,7 @@
 #   - "pip:pytest@7.4.3"
 # ---
 
-import json
-import yaml
-from pathlib import Path
-from unittest.mock import Mock, patch
-
-from Gepetto.EC.file_service.access_service import AccessDecision
-from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
-from Gepetto.EC.file_service.file_ops import EditOperation, EditValidationError
+from unittest.mock import patch
 
 from .conftest import create_session
 
