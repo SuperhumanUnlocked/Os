@@ -27,7 +27,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from typing import Optional
 
 import pytest

@@ -13,7 +13,6 @@ Sprint: 2
 import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import AsyncMock, MagicMock, patch
-import httpx
 
 from Gepetto.EC.router.service import app
 
