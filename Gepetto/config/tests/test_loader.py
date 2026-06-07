@@ -36,8 +36,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent.parent))
 
 from Gepetto.config.loader import (
-    ENV_ABSOLUTE_ONLY,
-    ENV_OVERRIDES,
     _deep_merge,
     _get_nested,
     _set_nested,
