@@ -32,7 +32,6 @@ Coverage:
   - S5 /health returns healthy
 """
 
-import json
 from unittest.mock import patch
 
 import pytest

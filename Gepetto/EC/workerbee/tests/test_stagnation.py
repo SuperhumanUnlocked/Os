@@ -33,7 +33,7 @@ Coverage:
 
 import pytest
 
-from Gepetto.EC.workerbee.stagnation import StagnationResult, StagnationTracker
+from Gepetto.EC.workerbee.stagnation import StagnationTracker
 
 
 # ============================================================================
