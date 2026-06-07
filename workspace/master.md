@@ -355,13 +355,19 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Strategic Sequence (Re-Sequenced 2026-06-02, post BL-070 close):**
+**Strategic Sequence (Re-Sequenced 2026-06-07 — BL-065 vorgezogen):**
 
-*Active line — Write-Pipeline Consolidation (Sammel-Branch `feature/bl-060`, thematischer Cluster):*
+*Active line — Test-Suite Audit & Cleanup (Sammel-Branch `feature/bl-065`, vorgezogen — entlastet den Write-Pipeline-Cluster, da Full-Suite = Commit-Gate):*
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| 1 | **BL-071** (NÄCHSTES) | M | OperationRouter Execution-Pfad-Unifizierung (auto ∪ pending durch `WriteExecutor`) |
+| 1 | **BL-065** (AKTIV) | L (XL-Risiko) | Test-Suite Audit & Cleanup — tote Tests (P1), Schicht-Redundanz (P2), Verantwortlichkeit dokumentieren. Konzept: `BL-065_Test-Suite_Audit_and_Cleanup.md` |
+
+*Nächster Cluster — Write-Pipeline Consolidation (Sammel-Branch `feature/bl-060` gemerged, Cluster offen):*
+
+| # | BL | Effort | Charakter |
+|---|----|--------|-----------|
+| 1 | **BL-071** (nächstes im Cluster) | M | OperationRouter Execution-Pfad-Unifizierung (auto ∪ pending durch `WriteExecutor`) |
 | 2 | BL-072 | L | Router-Split (>1000 LOC) + Approval-Workflow-Unification (Session ∪ Pending) |
 
 Alle drei berühren dieselbe Write-Pipeline (`write_executor` / `confirmation_hub` / `operation_router` / `access_service`) → ein Sammel-Branch, BL-Disziplin pro BL, Live-Smoke + `--no-ff` am Ende. Reihenfolge: 060 (Komponenten stateless) → 071 (Execution unifizieren) → 072 (Router-Split + Approval).
@@ -384,7 +390,7 @@ Alle drei berühren dieselbe Write-Pipeline (`write_executor` / `confirmation_hu
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **none** — BL-060 closed 2026-06-06, `feature/bl-060` via `--no-ff` nach `master` gemerged. Nächstes Pick: **BL-071** (OperationRouter Execution-Pfad-Unifizierung).
+**Active WP:** **BL-065** — Test-Suite Audit & Cleanup. Sammel-Branch `feature/bl-065` (trägt BL-065 + Hardening-Folge), vorgezogen vor dem Write-Pipeline-Cluster. Konzept: `BL-065_Test-Suite_Audit_and_Cleanup.md`. Danach: **BL-071**.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
