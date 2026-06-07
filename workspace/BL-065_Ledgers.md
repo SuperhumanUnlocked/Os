@@ -15,6 +15,7 @@ Pro Drop: Datei · Test · Klasse · Grund · Evidence · Replacement · Layer �
 | AP-4 | — | — | keine Drops — file_service Core (6 Files) import-rein; Hygiene: 7 tote Imports raus (os×2, pytest×2, Path, FileOpResult, sqlite3) | grep-bestätigt: 0 Body-Refs | — | L1–L4 | — | — |
 | AP-5 | — | — | keine Drops — ops_authz import-rein; ops_sessions_wire: 1 toter Import raus (datetime) | grep-bestätigt: 0 Body-Refs | — | L4/L6 | — | — |
 | AP-6 | — | — | keine Drops — http_adapter (1410 LOC, Riese) import-rein; 1 toter Import raus (GovernanceTooling) | grep-bestätigt: nur Zeile 59 | — | L4 | — | — |
+| AP-7 | — | — | keine Drops — workspace_root_per_client (1393 LOC, Riese) import-rein; 1 toter Import raus (json, Top-Level verdeckt durch lokales `import json as _json`) | grep-bestätigt: nur Zeile 53 | — | L3/L4/L5 | — | — |
 
 ## 2. Canonical Coverage Map
 
@@ -33,6 +34,8 @@ Pro WL-Pfad: „Verhalten X kanonisch in Datei Y / Test Z auf Layer N." (Ernte a
 | WL-3 | /ops/pending list+detail Wire (required-nullable, preview List-only, hash/bytes Detail-only, terminal-rejected outcome, 404) | `test_http_adapter.py::TestOpsReadEndpoints` | L4 |
 | WL-3 | approve→execute (Write materialisiert) / reject→remove, OperationResult-Wire (resolved_by, X-Request-ID) | `test_http_adapter.py::TestOpsActionEndpoints` | L4 |
 | WL-3/WL-6 | worker-self-read a–f (owner-match vs gov-fallback, anti-IDOR, kein Existenz-Leak) | `test_http_adapter.py::TestOpsReadEndpoints` | L4 |
+| WL-6 | GET /ops/clients GovernanceClientDTO-Shape (present is_bound/workspace_root; absent governance_authorized/policy_role/max_lines) | kanonisch `test_ops_authz.py::test_ops_clients_get_authorized`; **P2-DROP-KANDIDAT**: `test_workspace_root_per_client.py::test_get_clients_returns_governance_dto_shape` = selbst-deklarierter Mirror, gleiche L4-Assertion + Fixture → droppbare Seite | L4 |
+| WL-6 | AccessDecision-Diagnostics (resolved_path/client_workspace_root/requested_path_kind) + approval_mode/outcome-Matrix | Decision-Ebene L3 volle Matrix in `test_workspace_root_per_client.py::TestAccessDecisionDiagnostics`+`TestApprovalModeOutcome`; Wire-Forwarding L4 (2 Punkte) in `test_http_adapter.py::TestHttpResponseDiagnostics` — Cross-Layer, beide behalten | L3/L4 |
 
 ## 3. Observation Ledger
 
