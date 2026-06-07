@@ -39,7 +39,6 @@ methods receive a ResolvedPath (not a raw path string).
 """
 
 import pytest
-from pathlib import Path
 from unittest.mock import Mock
 
 from Gepetto.EC.file_service.write_executor import WriteExecutor

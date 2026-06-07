@@ -30,7 +30,6 @@ Coverage:
   #8  Read Auto-Approve: Session Gate Bypass
 """
 
-import sqlite3
 import tempfile
 import shutil
 import yaml

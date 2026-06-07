@@ -43,7 +43,6 @@ Boundary-escape rejection is covered by test_path_resolver.py.
 import pytest
 import tempfile
 import shutil
-import os
 from pathlib import Path
 
 # Import with flexible package/script handling
@@ -51,7 +50,6 @@ try:
     from ..file_ops import (
         FileOperations,
         ClientLimits,
-        FileOpResult,
         truncate_to_bytes_safe,
     )
     from ..path_resolver import resolve as _resolve_path, ResolvedPath
@@ -61,7 +59,6 @@ except ImportError:
     from file_ops import (
         FileOperations,
         ClientLimits,
-        FileOpResult,
         truncate_to_bytes_safe,
     )
     from path_resolver import resolve as _resolve_path, ResolvedPath
