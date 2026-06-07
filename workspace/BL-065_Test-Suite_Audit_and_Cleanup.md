@@ -10,9 +10,11 @@ Test-Suite verschlanken & lesbar machen: tote Tests raus, Schicht-Redundanz kons
 ## 1. Regelwerk (unveränderlich)
 
 **Phasen-Achsen:**
-- **P1** = Test↔Code (lokal, file-rein): tote Tests + Hygiene. Kein Test-Vergleich.
-- **P2** = Test↔Test (cross-reference, pfad-basiert): Schicht-Redundanz.
+- **P1** = Test↔Code (lokal, file-rein): tote Tests + Hygiene + Schnitt. Trifft keine Redundanz-Entscheidung, erntet aber P2-Kandidaten in die Coverage Map / Observation Ledger (kein Drop).
+- **P2** = Test↔Test (cross-reference, pfad-basiert): Schicht-Redundanz-Entscheidung auf der in P1 vorbefüllten Coverage Map.
 - **P3** = nur Befund-Register. Hardening-Umsetzung erst nach Komplexitäts-Entscheid (§3). Logik je AP identisch (Analyse→Vorschlag→Triangle→Reparatur), ob Folge-AP oder eigenes BL.
+
+**Asymmetrie P1/P2:** P1 schneidet (file-rein), P2 entscheidet Redundanz (cross-file). P1 erntet P2-Material beim ohnehin nötigen semantischen Lesen mit — kein Redundanz-Drop, bevor der ganze Pfad gelesen ist.
 
 **Test Responsibility Model** — jeder Test trägt eine Schicht:
 
@@ -49,7 +51,7 @@ Redundanz *zwischen* Schichten ist nicht automatisch Redundanz (gleiche Assertio
 
 ## 3. AP-Plan (Untercluster wegen Tool-Budget)
 
-**Schnitt-Regel:** ≤ ~8 Files oder ~2000 LOC pro AP; Riesen (>1000 LOC) solo. Bei Budget-Druck weiter splitten — Gate dokumentiert Stand. Pro AP: Analyse → Abstimmung → file-reine Commits → Full-Suite-Gate → Netto-Bilanz → Ledger.
+**Schnitt-Regel:** ≤ ~8 Files oder ~2000 LOC pro AP; Riesen (>1000 LOC) solo. Bei Budget-Druck weiter splitten — Gate dokumentiert Stand. Pro AP: Analyse (inkl. P2-Kandidaten-Ernte in die Coverage Map) → Abstimmung → file-reine Commits → Full-Suite-Gate → Netto-Bilanz → Ledger.
 
 **AP-0:** Branch `feature/bl-065` anlegen · Backlog-Eintrag reklassifizieren · Coverage-Baseline + Suite-Laufzeit messen (pytest-cov).
 
@@ -76,7 +78,7 @@ Redundanz *zwischen* Schichten ist nicht automatisch Redundanz (gleiche Assertio
 
 | AP | Inhalt |
 |---|---|
-| P2-a | WL-2 Write: alle Schichten lesen → Befund + Coverage Map |
+| P2-a | WL-2 Write: in P1 vorbefüllte Coverage Map prüfen, fehlende Schichten nachlesen → Redundanz-Befund |
 | P2-b | WL-2 Reparatur: Konsolidierung, file-reine Commits, behaltende Seite vor Drop |
 | P2-c | WL-3 Poll: lesen → Befund |
 | P2-d | WL-3 Reparatur |

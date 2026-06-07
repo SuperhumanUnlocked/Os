@@ -15,11 +15,11 @@ Pro Drop: Datei · Test · Klasse · Grund · Evidence · Replacement · Layer �
 
 ## 2. Canonical Coverage Map
 
-Pro WL-Pfad: „Verhalten X kanonisch in Datei Y / Test Z auf Layer N." (Füllung ab P2.)
+Pro WL-Pfad: „Verhalten X kanonisch in Datei Y / Test Z auf Layer N." (Ernte ab P1, Entscheidung in P2.)
 
 | WL | Verhalten | Kanonisch in | Layer |
 |---|---|---|---|
-| — | (P2-Eingang) | — | — |
+| — | (P1-Ernte / P2-Entscheidung) | — | — |
 
 ## 3. Observation Ledger
 
