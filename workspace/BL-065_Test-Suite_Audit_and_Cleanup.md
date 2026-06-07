@@ -9,12 +9,14 @@ Test-Suite verschlanken & lesbar machen: tote Tests raus, Schicht-Redundanz kons
 
 ## 1. Regelwerk (unveränderlich)
 
-**Phasen-Achsen:**
-- **P1** = Test↔Code (lokal, file-rein): tote Tests + Hygiene + Schnitt. Trifft keine Redundanz-Entscheidung, erntet aber P2-Kandidaten in die Coverage Map / Observation Ledger (kein Drop).
-- **P2** = Test↔Test (cross-reference, pfad-basiert): Schicht-Redundanz-Entscheidung auf der in P1 vorbefüllten Coverage Map.
-- **P3** = nur Befund-Register. Hardening-Umsetzung erst nach Komplexitäts-Entscheid (§3). Logik je AP identisch (Analyse→Vorschlag→Triangle→Reparatur), ob Folge-AP oder eigenes BL.
+**Drei Achsen (nicht zwei):**
+- **Tot** (Dead-Trigger, alle 5) — relational zu „Bedarf": nichts braucht den Test mehr. Schnitt-Achse P1.
+- **Redundant** (Drop, alle 4) — relational zu „Deckung": ein anderer Test deckt dieselbe Verhaltensregel auf gleicher/höherer Schicht. **Nur innerhalb eines Verhaltenspfads möglich** — der Redundanz-Graph ist block-diagonal (ein Write-Test und ein Profiles-Test sind strukturell unvergleichbar). 1880×1880 kollabiert auf „innerhalb jedes WL".
+- **Wirksam** (erste Klasse, vormals P3-Qualität) — **lokal**, pro Test: fängt dieser Test überhaupt eine Mutation? Braucht keinen Partner, keine Partition. Ein lebender, einzigartiger Test kann trotzdem wertlos sein (assertion-los, übermockt, tautologisch) — gegen Tot- und Redundanz-Achse immun.
 
-**Asymmetrie P1/P2:** P1 schneidet (file-rein), P2 entscheidet Redundanz (cross-file). P1 erntet P2-Material beim ohnehin nötigen semantischen Lesen mit — kein Redundanz-Drop, bevor der ganze Pfad gelesen ist.
+**Phasen:** **P1** (Test↔Code, file-rein) ✓ abgeschlossen. Danach **eine Konsolidierungs-Phase** (vormals P2+P3, integriert): Redundanz + Wirksamkeit gemeinsam, weil beide beim selben Lesen anfallen. Zwei Tracks, weil die Achsen verschieden partitionieren (Detail §3).
+
+**Ernte-Asymmetrie:** P1 hat Redundanz-Kandidaten in die Coverage Map geerntet (ohne Drop). Die Konsolidierungs-Phase erntet Wirksamkeits-Befunde beim ohnehin nötigen Lesen mit — kein Redundanz-Drop, bevor der ganze Pfad gelesen ist.
 
 **Test Responsibility Model** — jeder Test trägt eine Schicht:
 
@@ -33,7 +35,9 @@ Redundanz *zwischen* Schichten ist nicht automatisch Redundanz (gleiche Assertio
 
 **Redundanz Drop — alle 4:** (1) gleiche Verhaltensregel · (2) gleiche Schicht · (3) gleicher Failure-Mode inkl. Setup/Fixture-Äquivalenz · (4) benannter kanonischer Replacement-Test. Sonst konsolidieren via Parametrisierung (Edge-Cases auf Logik-Schicht, Wire-Test auf 1-Pfad-Durchstich ausdünnen).
 
-**Mutations-Frage pro Drop:** „Welche Codeänderung fängt dieser Test, und fängt der Replacement sie auch?" Keine Antwort → behalten. **Im Zweifel: behalten.**
+**Mutations-Frage (bidirektional):** Beim Redundanz-Drop defensiv: „Welche Codeänderung fängt dieser Test, und fängt der Replacement sie auch?" — keine Antwort → behalten (Keep-Guard). Aktiv pro lebendem Test: „fängt dieser Test überhaupt eine Mutation?" — keine → **Wirksamkeits-Befund** (nicht „unantastbar", sondern Wertlos-Kandidat: Assertion härten, Mock entfernen, oder Drop wenn anderswo wirksam gedeckt). **Im Zweifel beim Redundanz-Drop: behalten. Beim Wirksamkeits-Befund: notieren, nicht raten.**
+
+**Wirksamkeits-Triage (Hand, nicht Tool):** Reparatur greift nur bei klaren Signalen — assertion-los, asserts-the-mock, übermockt-bis-failsicher, tautologisch. Voll-rigoroses Mutation-Testing (mutmut/cosmic-ray) ist außerhalb Scope (eigenes BL).
 
 **Kommentar-Hygiene (P1, subtraktiv, risikolos):** Kommentare = Orientierung für AI-Leser (Claude/lokales LLM), nicht für Compliance-Auditor. Raus: Was-Kommentare (Code-Dopplung), Regulierungs-Ballast. Behalten/knapp: das *Warum*. V1.4-Header bleibt. Fehlende Orientierung → Ledger, nicht nachdokumentieren.
 
@@ -55,7 +59,7 @@ Redundanz *zwischen* Schichten ist nicht automatisch Redundanz (gleiche Assertio
 
 **AP-0:** Branch `feature/bl-065` anlegen · Backlog-Eintrag reklassifizieren · Coverage-Baseline + Suite-Laufzeit messen (pytest-cov).
 
-**Phase 1 — Test↔Code, Hotspots zuerst:**
+**Phase 1 — Test↔Code, Hotspots zuerst (✓ abgeschlossen: 19 APs, 10 Cluster, 0 Test-Drops, 42 tote Importe, Baseline 1880 stabil):**
 
 | AP | Untercluster | Files | LOC |
 |---|---|---|---|
@@ -74,21 +78,35 @@ Redundanz *zwischen* Schichten ist nicht automatisch Redundanz (gleiche Assertio
 | 13 | router · Sprint-2-Altlast (chat_integration/engine/ollama/ollama_lifecycle) + dtos/dto_factory/ui_param/s2_registry | 8 | ~2700 |
 | 14+ | redundanz-arme Cluster: je 1 AP pro Cluster (workerbee, registry, MK, persistence, config+tests); worker_loop 1278 solo | — | — |
 
-**Phase 2 — Test↔Test, Kern WL-2 + WL-3:**
+**Konsolidierungs-Phase — Redundanz + Wirksamkeit (integriert):**
 
-| AP | Inhalt |
-|---|---|
-| P2-a | WL-2 Write: in P1 vorbefüllte Coverage Map prüfen, fehlende Schichten nachlesen → Redundanz-Befund |
-| P2-b | WL-2 Reparatur: Konsolidierung, file-reine Commits, behaltende Seite vor Drop |
-| P2-c | WL-3 Poll: lesen → Befund |
-| P2-d | WL-3 Reparatur |
-| P2-e | Coverage-Abschluss-Pass (additiv, aus Register) |
+**AP-Einheit = ein Verhalten = ein geschlossener Sub-Cluster** (alle Schichten genau eines Verhaltens). Analyse **und** Reparatur in derselben AP, ein file-reiner Commit, Full-Suite-Gate. Klein genug für Self-Containment, groß genug dass der Redundanz-Befund im Paket fällt (Partner nicht außerhalb). Ein Verhalten, nicht eine Datei (eine Datei allein hat den Partner nicht), nicht ein ganzer WL-Pfad (zu groß). Coverage-Map-Zeilen sind die vorab enumerierten Sub-Cluster.
 
-**Gate nach WL-3 (Scope-Entscheidung):** hoher Netto-Effekt → WL-1/4/5/6 als BL-065b · mäßig → zurück zu BL-071.
+Zwei Tracks (Redundanz relational → nur innerhalb Pfad; Wirksamkeit lokal → jeder Test):
 
-**Stop/Go nach P1-Hotspots & jedem WL-Pfad:** Suite grün · Netto-Bilanz · Ledger komplett · Coverage Map aktuell · Operator-OK. Unsicherheit steigt → Fallback report-only.
+*Track A — verwandte Pfade (Redundanz + Wirksamkeit), nach Dichte (Coverage-Map-Einträge: WL-2=9 · WL-3=7 · WL-6=6 · WL-4=4 · WL-1=2 · WL-5=2):*
 
-**Phase 3 & Hardening-Entscheid (nach P2):** Qualitäts-Findings aus dem Observation Ledger bewerten. **Wenige/simpel** → Folge-APs in BL-065 (Sammel-Branch trägt sie). **Viele/komplex** → eigenes BL (saubere Erfolgs-Klammer — Hardening ist umschreibend, nicht subtraktiv, verwässert sonst die Drop-Bilanz). Jeder Hardening-AP thematisch: ein Schwerpunkt komplett, Analyse → Vorschlag → Triangle → Reparatur.
+| Paket | Verhalten | Geschlossenes Set (Schichten) |
+|---|---|---|
+| W-hash | target_pre_hash Lifecycle | router create-forward → executor approve-check → hub map (L3 / L3 / L3·L5) |
+| W-purity | Edit-Purity no-mutation | file_ops L1 · router L3 · http_adapter L4 |
+| W-decision | auto-vs-pending 200/202 + no-side-effect Wire | client_settings L3 · http_adapter L4 |
+| W-dispatch | route_write Dispatch → file_ops | operation_router_write · write_executor L3 |
+| (WL-3 Poll) | bei Poll-Eintritt aus Coverage Map schneiden | router_poll · confirmation_hub · pending_store · startup_maintenance · mcp_governance |
+| R-gate | check_access existence/type **vor** session-gate | granular_actions L3·L5 · route_read L3 · MCP read-tools L4 |
+| (WL-4/5/6) | datengetrieben nach Gate | — |
+
+AP-Einheit = Pfad-Verhalten, nicht Datei; Files erscheinen mehrfach (http_adapter in W-decision/W-purity + WL-3 + WL-6) → pro Paket nur die zugehörigen Test-Klassen lesen.
+
+*Track B — unverwandte Cluster (Wirksamkeit-only, kein Cross-Ref, per-File):* workerbee · registry · MK · persistence · config+tests (P1-belegt redundanz-frei: 0 WL-Einträge geerntet) **+** der einschichtige Read-Rest (7-action-Dispatch · meta-defensive-copy · diagnostics · edit_dry_run no-mutate, alle router_read-lokal → kein Partner). Leichtgewichtige Triage auf P1-Signale, kein voller Hand-Audit.
+
+**WL-7-Kandidat:** `forward_*`-Familie (execution_router · ap10_m2_routing · messages_passthrough · dynamic_endpoint; S2/S5-Execution-Forward, gemeinsames httpx-Mock) — außerhalb WL-1–6, Observation-geerntet. Als Track-A-Paket führen oder fallen lassen — Entscheid bei Eintritt.
+
+**Reihenfolge:** Track A nach Dichte (W-Pakete → Poll → Read/WL-4/5/6), Track B parallel/Filler.
+
+**Gate nach jedem Paket:** Suite grün · Netto-Bilanz (Drop/Fix/Keep + Datei-Liste) · Ledger komplett · Coverage Map aktuell · Operator-OK. Unsicherheit steigt → Fallback report-only. Scope-Cut datengetrieben paketweise.
+
+**Offene kritische Fragen (→ Triangle, datengetriebene Bestätigung — blockiert den Start nicht):** (1) verwässert der Wirksamkeits-Schnitt die subtraktive Drop-Bilanz / die saubere Erfolgs-Klammer? (2) ist Hand-Wirksamkeits-Urteil ohne Mutation-Tool rigoros genug oder produziert es subjektive Drops? (3) Track-B-Triage leichtgewichtig vs. eigenes Mutation-BL.
 
 ---
 
@@ -104,10 +122,11 @@ Gate = **Full-Suite grün** + Netto-Bilanz pro AP (`X gedroppt, Y ergänzt → n
 |---|---|---|---|
 | **WL-2** | Write/Delete/Edit | mcp_writes/delete/edit · router_write · write_executor · http_adapter | **Kern** |
 | **WL-3** | Poll/Pending | router_poll · confirmation_hub · pending_store · startup_maintenance · mcp_governance | **Kern** |
-| WL-1 | Read | mcp_reads/multi/search/tree · router_read · granular_actions | später |
+| WL-1 | Read | mcp_reads/multi/search/tree · router_read · granular_actions | R-gate-Paket + Rest→Track B |
 | WL-4 | DTO-Contract | dtos_ui ×2 · 3 Wrapper · dto_factory · ui_param_schema · dtos_ui_profiles · dto_discipline | später |
 | WL-5 | Profiles-API | api_profiles · profiles_api · ap10_m2_routing | später |
 | WL-6 | /ops/* Wire | ops_authz · ops_sessions_wire · http_adapter · workspace_root_per_client | später |
+| WL-7? | S2/S5-Execution-Forward | execution_router · ap10_m2_routing · messages_passthrough · dynamic_endpoint (forward_*-Familie) | Kandidat |
 
 ---
 
