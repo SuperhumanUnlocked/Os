@@ -92,7 +92,7 @@ Redundanz *zwischen* Schichten ist nicht automatisch Redundanz (gleiche Assertio
 
 ## 4. Baseline & Metriken
 
-Gate = **Full-Suite grün** + Netto-Bilanz pro AP (`X gedroppt, Y ergänzt → netto Z` + Datei-Liste). Erfolg gemessen an Vorher/Nachher: **Branch-Coverage %** (stabil = sauber geschnitten, Abfall = zu tief) + **Suite-Laufzeit**. Start-Baseline: 1880 grün.
+Gate = **Full-Suite grün** + Netto-Bilanz pro AP (`X gedroppt, Y ergänzt → netto Z` + Datei-Liste). Erfolg gemessen an Vorher/Nachher: **Branch-Coverage %** (stabil = sauber geschnitten, Abfall = zu tief) + **Suite-Laufzeit**. Start-Baseline (2026-06-07): **1880 grün · Branch-Coverage 69 % · 40,75 s** (8646 Stmts / 2210 Branches). Mess-Setup: `--cov=Gepetto` + `.coveragerc` (branch=True; tests/conftest/venv omit) — Nachher-Pass mit identischem Setup.
 
 ---
 
