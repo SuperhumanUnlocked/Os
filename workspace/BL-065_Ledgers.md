@@ -13,6 +13,7 @@ Pro Drop: Datei · Test · Klasse · Grund · Evidence · Replacement · Layer �
 | AP-2 | — | — | keine Drops — JIT-freshness-Verdacht gegenstandslos (reload/JIT-Tests bereits in BL-05X entfernt) | `freshness`/`reload` nur im Header, nicht im Body | — | — | — | — |
 | AP-3 | — | — | keine Drops — 4 DTO-Contract-Files import-rein; Hygiene: 21 redundante Banner raus, 5 orientierungstragende behalten | — | — | L2 | — | — |
 | AP-4 | — | — | keine Drops — file_service Core (6 Files) import-rein; Hygiene: 7 tote Imports raus (os×2, pytest×2, Path, FileOpResult, sqlite3) | grep-bestätigt: 0 Body-Refs | — | L1–L4 | — | — |
+| AP-5 | — | — | keine Drops — ops_authz import-rein; ops_sessions_wire: 1 toter Import raus (datetime) | grep-bestätigt: 0 Body-Refs | — | L4/L6 | — | — |
 
 ## 2. Canonical Coverage Map
 
@@ -24,6 +25,9 @@ Pro WL-Pfad: „Verhalten X kanonisch in Datei Y / Test Z auf Layer N." (Ernte a
 | WL-2 | Executor-Dispatch write/append/edit/delete → file_ops | `test_write_executor.py` | L3 |
 | WL-2 | target_pre_hash Integrity-Check | `test_write_executor.py::test_target_pre_hash_mismatch_integrity_failure` (Wire-Key `details` vs BL-070 `edit_details`) | L3 |
 | WL-2 | Edit-Purity (kein Disk-Mutate vor Approval) | `test_file_ops.py::TestEditFilePurity` (L1); Wire-Recheck in `test_edit_pending_returns_202` (L4) | L1/L4 |
+| WL-6 | /ops/* zentrale authz-Gate (→403 not_governance_authorized / unoccupied_slot) über clients/pending/workspace/sessions | `test_ops_authz.py` | L4 |
+| WL-6 | Actor≠Actor Self-Approval-Guard | `test_ops_authz.py::TestActorNonIdentityRegression` (Unit-level; einziges Coverage, kein /ops/pending/{id}/approve-e2e) — Cross-Ref WL-3 | L3 |
+| WL-6 | /ops/sessions/* Wire-Shape (status-Literale, field-presence, 400-not-422, extra=forbid) | `test_ops_sessions_wire.py`; DTO-Cross-Ref `ActiveSessionDTO`(7)/`SessionRequestDTO`(6) in AP-3-DTO-Files (L2) → WL-4 später | L4/L6 |
 
 ## 3. Observation Ledger
 
