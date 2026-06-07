@@ -50,7 +50,6 @@ let bound slots inherit the default or override per-slot via
 SlotActivation(workspace_root=...).
 """
 
-import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
