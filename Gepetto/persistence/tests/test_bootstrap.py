@@ -44,7 +44,6 @@ from pathlib import Path
 import pytest
 
 from Gepetto.persistence.bootstrap import (
-    BootstrapResult,
     BootstrapState,
     check,
 )
