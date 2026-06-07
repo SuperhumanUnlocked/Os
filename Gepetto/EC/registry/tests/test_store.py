@@ -37,17 +37,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import tempfile
-from pathlib import Path
 
 import pytest
 
 from Gepetto.EC.registry.models import RuntimeInstance
-from Gepetto.EC.registry.store import (
-    VALID_STATUSES,
-    VALID_TRANSITIONS,
-    RegistryStore,
-)
+from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 
 

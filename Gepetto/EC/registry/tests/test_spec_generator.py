@@ -26,8 +26,6 @@ without the BL-050 work.
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from Gepetto.EC.registry.spec_generator import (
