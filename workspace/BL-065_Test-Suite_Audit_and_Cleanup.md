@@ -12,7 +12,7 @@ Test-Suite verschlanken & lesbar machen: tote Tests raus, Schicht-Redundanz kons
 **Drei Achsen (nicht zwei):**
 - **Tot** (Dead-Trigger, alle 5) — relational zu „Bedarf": nichts braucht den Test mehr. Schnitt-Achse P1.
 - **Redundant** (Drop, alle 4) — relational zu „Deckung": ein anderer Test deckt dieselbe Verhaltensregel auf gleicher/höherer Schicht. **Nur innerhalb eines Verhaltenspfads möglich** — der Redundanz-Graph ist block-diagonal (ein Write-Test und ein Profiles-Test sind strukturell unvergleichbar). 1880×1880 kollabiert auf „innerhalb jedes WL".
-- **Wirksam** (erste Klasse, vormals P3-Qualität) — **lokal**, pro Test: fängt dieser Test überhaupt eine Mutation? Braucht keinen Partner, keine Partition. Ein lebender, einzigartiger Test kann trotzdem wertlos sein (assertion-los, übermockt, tautologisch) — gegen Tot- und Redundanz-Achse immun.
+- **Wirksam** (das Substrat der anderen beiden, erste Klasse) — **lokal**, pro Test: fängt dieser Test überhaupt eine Mutation? Die Frage liegt schon unter jedem Redundanz-Drop (deckt der Replacement, was dieser fängt?) — Wirksamkeit verschmutzt die Bilanz also nicht, sie trägt sie. Als *eigenständige* Achse fängt sie zusätzlich, was Tot/Redundanz strukturell nicht sehen: ein lebender, einzigartiger, aber wertloser Test (assertion-los, übermockt, tautologisch).
 
 **Phasen:** **P1** (Test↔Code, file-rein) ✓ abgeschlossen. Danach **eine Konsolidierungs-Phase** (vormals P2+P3, integriert): Redundanz + Wirksamkeit gemeinsam, weil beide beim selben Lesen anfallen. Zwei Tracks, weil die Achsen verschieden partitionieren (Detail §3).
 
@@ -37,7 +37,11 @@ Redundanz *zwischen* Schichten ist nicht automatisch Redundanz (gleiche Assertio
 
 **Mutations-Frage (bidirektional):** Beim Redundanz-Drop defensiv: „Welche Codeänderung fängt dieser Test, und fängt der Replacement sie auch?" — keine Antwort → behalten (Keep-Guard). Aktiv pro lebendem Test: „fängt dieser Test überhaupt eine Mutation?" — keine → **Wirksamkeits-Befund** (nicht „unantastbar", sondern Wertlos-Kandidat: Assertion härten, Mock entfernen, oder Drop wenn anderswo wirksam gedeckt). **Im Zweifel beim Redundanz-Drop: behalten. Beim Wirksamkeits-Befund: notieren, nicht raten.**
 
-**Wirksamkeits-Triage (Hand, nicht Tool):** Reparatur greift nur bei klaren Signalen — assertion-los, asserts-the-mock, übermockt-bis-failsicher, tautologisch. Voll-rigoroses Mutation-Testing (mutmut/cosmic-ray) ist außerhalb Scope (eigenes BL).
+**Verifikations-Protokoll (Wirksamkeits-Achse).** „Suite grün" ist gegen einen falschen Wirksamkeits-Drop blind — drum eine eigene, falsifizierbare Schranke statt Augenmaß:
+- **Hand-Mutation = Pflicht-Gate vor jedem Wirksamkeits-Drop/-Fix.** Das vom Test benannte Verhalten in der Produktion absichtlich mutieren (lokal, nicht committed) → nur diesen Test laufen → **rot = wirksam, behalten** (Augenmaß lag falsch); **grün = der Test verfehlt seinen eigenen Vertrag → Drop/Strengthen.** Mutation zurück. Verifikation nie überspringen.
+- **mutmut/cosmic-ray = Discovery-Sweep, fall-zu-fall.** Findet *ungeflaggte* Lücken (wertlos-aussehende Tests; Stellen wo kein Test eine Mutation fängt) — was die Hand-Mutation prinzipiell nicht sieht (sie feuert nur auf Verdächtige). Objektiver Trigger = Cluster-Dichte/Kritikalität: Hotspots (file_service, M2) ja; dünne Cluster (Track B) nein. Datengetrieben am Paket-Gate.
+
+Hand-Mutation beweist „verfehlt *seine* Mutation", nicht „verfehlt alle" — für Drop-Entscheide der richtige Maßstab (mutiere, was der Test benennt). Triage-Signale: assertion-los, asserts-the-mock, übermockt-bis-failsicher, tautologisch.
 
 **Kommentar-Hygiene (P1, subtraktiv, risikolos):** Kommentare = Orientierung für AI-Leser (Claude/lokales LLM), nicht für Compliance-Auditor. Raus: Was-Kommentare (Code-Dopplung), Regulierungs-Ballast. Behalten/knapp: das *Warum*. V1.4-Header bleibt. Fehlende Orientierung → Ledger, nicht nachdokumentieren.
 
@@ -98,7 +102,7 @@ Zwei Tracks (Redundanz relational → nur innerhalb Pfad; Wirksamkeit lokal → 
 
 AP-Einheit = Pfad-Verhalten, nicht Datei; Files erscheinen mehrfach (http_adapter in W-decision/W-purity + WL-3 + WL-6) → pro Paket nur die zugehörigen Test-Klassen lesen.
 
-*Track B — unverwandte Cluster (Wirksamkeit-only, kein Cross-Ref, per-File):* workerbee · registry · MK · persistence · config+tests (P1-belegt redundanz-frei: 0 WL-Einträge geerntet) **+** der einschichtige Read-Rest (7-action-Dispatch · meta-defensive-copy · diagnostics · edit_dry_run no-mutate, alle router_read-lokal → kein Partner). Leichtgewichtige Triage auf P1-Signale, kein voller Hand-Audit.
+*Track B — unverwandte Cluster (Wirksamkeit-only, kein Cross-Ref, per-File):* workerbee · registry · MK · persistence · config+tests (P1-belegt redundanz-frei: 0 WL-Einträge geerntet) **+** der einschichtige Read-Rest (7-action-Dispatch · meta-defensive-copy · diagnostics · edit_dry_run no-mutate, alle router_read-lokal → kein Partner). Hand-Mutation-Gate pro Drop wie überall; mutmut-Discovery hier *nicht* (dünn) — Findung über P1-Signale + Hand-Verifikation.
 
 **WL-7-Kandidat:** `forward_*`-Familie (execution_router · ap10_m2_routing · messages_passthrough · dynamic_endpoint; S2/S5-Execution-Forward, gemeinsames httpx-Mock) — außerhalb WL-1–6, Observation-geerntet. Als Track-A-Paket führen oder fallen lassen — Entscheid bei Eintritt.
 
@@ -106,7 +110,7 @@ AP-Einheit = Pfad-Verhalten, nicht Datei; Files erscheinen mehrfach (http_adapte
 
 **Gate nach jedem Paket:** Suite grün · Netto-Bilanz (Drop/Fix/Keep + Datei-Liste) · Ledger komplett · Coverage Map aktuell · Operator-OK. Unsicherheit steigt → Fallback report-only. Scope-Cut datengetrieben paketweise.
 
-**Offene kritische Fragen (→ Triangle, datengetriebene Bestätigung — blockiert den Start nicht):** (1) verwässert der Wirksamkeits-Schnitt die subtraktive Drop-Bilanz / die saubere Erfolgs-Klammer? (2) ist Hand-Wirksamkeits-Urteil ohne Mutation-Tool rigoros genug oder produziert es subjektive Drops? (3) Track-B-Triage leichtgewichtig vs. eigenes Mutation-BL.
+**Feststehende Entscheidungen (Triangle-Fragen aufgelöst):** (1) Wirksamkeit ist Substrat, kein separater Kontaminant — Bilanz bleibt sauber via getrennter Drop/Fix/Keep-Zählung. (2) Rigor kommt aus dem Verifikations-Protokoll (§1), nicht aus Augenmaß: Hand-Mutation als Pflicht-Gate, mutmut als fall-zu-fall-Discovery nach Cluster-Dichte. (3) **Alles in BL-065** — kein Ausweich-BL; volles Mutation-Testing hier erlaubt, Track B wird hier fertig.
 
 ---
 
