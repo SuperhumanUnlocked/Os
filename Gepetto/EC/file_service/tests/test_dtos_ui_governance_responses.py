@@ -54,11 +54,6 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
 )
 
 
-# ============================================================================
-# Helpers
-# ============================================================================
-
-
 def _client_dto(client_id: str = "external_1", bound: bool = True) -> GovernanceClientDTO:
     """Build a representative GovernanceClientDTO for use in list wrappers."""
     return GovernanceClientDTO(
@@ -99,11 +94,6 @@ def _preview_dto() -> WorkspaceRootChangePreviewDTO:
     )
 
 
-# ============================================================================
-# GovernanceClientUpdateEcho \u2014 inner helper
-# ============================================================================
-
-
 class TestGovernanceClientUpdateEcho:
     """Inner echo DTO returned by PUT /ops/clients/{slot_id}; both fields default to None."""
 
@@ -127,11 +117,6 @@ class TestGovernanceClientUpdateEcho:
                 read_auto_approve=True,
                 rogue_field="should_fail",
             )
-
-
-# ============================================================================
-# WorkspaceRootChangeResult \u2014 inner helper
-# ============================================================================
 
 
 class TestWorkspaceRootChangeResult:
@@ -179,11 +164,6 @@ class TestWorkspaceRootChangeResult:
             WorkspaceRootChangeResult(**payload)
 
 
-# ============================================================================
-# GovernanceClientListResponse \u2014 GET /ops/clients
-# ============================================================================
-
-
 class TestGovernanceClientListResponse:
     """GET /ops/clients response wrapper. status='success', clients[] of GovernanceClientDTO."""
 
@@ -221,11 +201,6 @@ class TestGovernanceClientListResponse:
                 clients=[],
                 rogue="drift",
             )
-
-
-# ============================================================================
-# GovernanceClientUpdateResponse \u2014 PUT /ops/clients/{slot_id}
-# ============================================================================
 
 
 class TestGovernanceClientUpdateResponse:
@@ -269,11 +244,6 @@ class TestGovernanceClientUpdateResponse:
             )
 
 
-# ============================================================================
-# WorkspaceRootChangeResponse \u2014 PUT .../workspace_root
-# ============================================================================
-
-
 class TestWorkspaceRootChangeResponse:
     """PUT /ops/clients/{slot_id}/workspace_root response wrapper. Nested WorkspaceRootChangeResult."""
 
@@ -308,11 +278,6 @@ class TestWorkspaceRootChangeResponse:
                 result=WorkspaceRootChangeResult(**_result_payload()),
                 rogue="drift",
             )
-
-
-# ============================================================================
-# WorkspaceRootChangePreviewResponse \u2014 POST .../workspace_root/preview
-# ============================================================================
 
 
 class TestWorkspaceRootChangePreviewResponse:
