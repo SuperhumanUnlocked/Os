@@ -33,8 +33,6 @@ AP-11: Messages Passthrough Tests.
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
-
 from Gepetto.M2.flow.execution_router import (
     forward_to_s2,
     forward_to_s2_ollama,

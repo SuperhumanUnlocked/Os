@@ -42,7 +42,6 @@ S5 RunRequest model tests are in EC/workerbee/tests/test_run_request_endpoint.py
 (AD-3.8: M2 must not import EC.workerbee).
 """
 
-import json
 from unittest.mock import MagicMock, patch
 
 import pytest
