@@ -49,6 +49,12 @@ Gepetto/CORDIS/data/snapshots/
 cache/
 *.cache
 .pytest_cache/
+
+# Coverage (pytest-cov / coverage.py output — .coveragerc bleibt getrackt)
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
 *.pyc
 *.pyo
 

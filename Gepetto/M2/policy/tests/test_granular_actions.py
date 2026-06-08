@@ -39,7 +39,6 @@ Fix: Added existence/type checks BEFORE session gate
 import pytest
 from pathlib import Path
 import tempfile
-import os
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.test_support import apply_access_migrations

@@ -28,14 +28,7 @@ class TestMCPDelete:
 
     @patch('time.sleep')  # prevent real fast-path delay
     def test_delete_existing_file_pending(self, mock_sleep, mcp_adapter, temp_workspace):
-        """Existing file: pending_confirmation with consumer-poll wire contract.
-
-        Pending_confirmation responses carry the
-        consumer-poll contract in `meta` (request_id, request_kind,
-        retry_after_seconds, poll_tool) plus the pending companion fields
-        (expires_in_minutes, target_pre_hash for delete). The file must
-        remain untouched until an operator decision lands.
-        """
+        """Existing file: pending_confirmation; file stays untouched until an operator decision, response carries the poll contract."""
         target = temp_workspace['workspace'] / "to_delete.txt"
         target.write_text("doomed content", encoding='utf-8')
 
@@ -46,7 +39,6 @@ class TestMCPDelete:
         assert result['approval_mode'] == 'workflow'
         assert result['approval_outcome'] == 'pending'
 
-        # Polling anchor in meta.
         assert 'meta' in result
         assert result['meta']['request_id'].startswith('req_')
 
@@ -54,7 +46,6 @@ class TestMCPDelete:
         # knows its own input path).
         assert 'resolved_path' in result
 
-        # Consumer-poll contract (wire fields).
         meta = result['meta']
         assert meta['request_kind'] == 'write_operation'
         assert meta['retry_after_seconds'] > 0

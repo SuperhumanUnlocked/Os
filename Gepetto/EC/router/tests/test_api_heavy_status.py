@@ -28,8 +28,6 @@ Endpoint smoke test for GET /api/heavy/status post-mediator-switch.
 
 from __future__ import annotations
 
-from typing import Optional
-
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

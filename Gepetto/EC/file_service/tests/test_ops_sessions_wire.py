@@ -44,7 +44,6 @@ Coverage targets per endpoint:
                                            400 on missing/extra
 """
 
-from datetime import datetime
 from pathlib import Path
 
 import pytest

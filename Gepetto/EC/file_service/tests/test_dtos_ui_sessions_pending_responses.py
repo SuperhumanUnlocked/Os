@@ -54,11 +54,6 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
 )
 
 
-# ============================================================================
-# Helpers
-# ============================================================================
-
-
 def _list_item_payload() -> dict:
     """IST-shape of a single ConfirmationHub.get_pending_requests() item."""
     return {

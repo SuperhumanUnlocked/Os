@@ -39,7 +39,6 @@ Obsolete (removed in Phase 3.1):
 """
 
 import json
-import pytest
 from unittest.mock import MagicMock
 
 from Gepetto.EC.registry.models import RuntimeInstance

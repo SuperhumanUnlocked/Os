@@ -21,8 +21,6 @@
 #   - "pip:pytest@7.4.3"
 # ---
 
-import yaml
-import inspect
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -30,7 +28,6 @@ import pytest
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
-from Gepetto.M2.flow.operation_result import OperationResult
 from Gepetto.M2.flow.operation_router import (
     RoutedPollResult,
     RoutedReadResult,

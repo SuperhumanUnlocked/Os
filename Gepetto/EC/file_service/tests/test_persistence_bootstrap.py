@@ -45,7 +45,6 @@ store constructors.
 
 from pathlib import Path
 
-import pytest
 import sqlite3
 import yaml
 

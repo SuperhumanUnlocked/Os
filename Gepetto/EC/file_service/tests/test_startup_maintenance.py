@@ -49,8 +49,6 @@ import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-import pytest
-
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.pending_maintenance import (
     reconcile_stale_approved,

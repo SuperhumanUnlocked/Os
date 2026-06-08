@@ -38,15 +38,12 @@ import time
 import pytest
 
 from Gepetto.EC.workerbee.result_envelope import (
-    BootstrapSlots,
     GovernanceBundle,
     Limits,
     Permissions,
-    ProcessingStage,
     ProfileInfo,
     Termination,
     ToolErrorType,
-    ToolResultEnvelope,
     WorkerErrorType,
     WorkerResult,
     WorkerTaskRequest,

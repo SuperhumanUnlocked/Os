@@ -34,17 +34,13 @@ Coverage:
 import json
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from Gepetto.EC.workerbee.execution_profiles import ExecutionProfile
 from Gepetto.EC.workerbee.preflight import PreflightCheck, PreflightResult
 from Gepetto.EC.workerbee.result_envelope import (
-    BootstrapSlots,
     GovernanceBundle,
     Limits,
     Permissions,
     ProfileInfo,
-    Termination,
     WorkerTaskRequest,
 )
 from Gepetto.EC.workerbee.worker_loop import (

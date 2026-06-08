@@ -40,7 +40,6 @@ from pathlib import Path
 import pytest
 
 from Gepetto.persistence.runner import (
-    Migration,
     MigrationError,
     MigrationRunner,
     _split_sql,

@@ -39,9 +39,6 @@ Key verifications:
   - set_runtimes_config singleton behavior
 """
 
-import json
-import os
-
 import pytest
 
 from Gepetto.EC.registry.models import RuntimeInstance

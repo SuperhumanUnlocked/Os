@@ -42,19 +42,11 @@ from Gepetto.EC.file_service.dtos.ui import (
 )
 
 
-# ============================================
-# Helpers
-# ============================================
-
 def _examples(dto_cls) -> list[dict]:
     """Pull the ``json_schema_extra.examples`` list for a DTO class."""
     schema_extra = dto_cls.model_config.get("json_schema_extra", {})
     return schema_extra.get("examples", [])
 
-
-# ============================================
-# GovernanceClientDTO
-# ============================================
 
 class TestGovernanceClientDTO:
     """Contract for the curated UI projection of an MK Governance client."""
@@ -217,10 +209,6 @@ class TestGovernanceClientDTO:
             )
 
 
-# ============================================
-# WorkspaceRootChangePreviewDTO
-# ============================================
-
 class TestWorkspaceRootChangePreviewDTO:
     """Contract for the workspace-root preview response."""
 
@@ -308,10 +296,6 @@ class TestWorkspaceRootChangePreviewDTO:
             WorkspaceRootChangePreviewDTO.model_validate(example)
 
 
-# ============================================
-# PendingRequestDTO
-# ============================================
-
 class TestPendingRequestDTO:
     """Pending-write-request UI projection. Source: ``ConfirmationHub.get_pending_requests`` (Gepetto/M2/flow/confirmation_hub.py)."""
 
@@ -384,10 +368,6 @@ class TestPendingRequestDTO:
         for example in examples:
             PendingRequestDTO.model_validate(example)
 
-
-# ============================================
-# ActiveSessionDTO
-# ============================================
 
 class TestActiveSessionDTO:
     """Active-session UI projection. Source: ``SessionData.to_dict`` (Gepetto/M2/identity/stores/session_store.py)."""

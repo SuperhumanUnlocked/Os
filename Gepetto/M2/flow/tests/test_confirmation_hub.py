@@ -38,7 +38,6 @@ Tests:
 """
 
 import json
-from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from unittest.mock import Mock
 

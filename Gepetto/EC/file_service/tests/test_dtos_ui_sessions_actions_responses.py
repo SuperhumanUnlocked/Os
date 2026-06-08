@@ -64,11 +64,6 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
 )
 
 
-# ============================================================================
-# Helpers
-# ============================================================================
-
-
 def _session_request_payload() -> dict:
     """IST-shape of a single SessionRequest.to_dict() item.
 
@@ -101,11 +96,6 @@ def _active_session_payload() -> dict:
     }
 
 
-# ============================================================================
-# SessionRequestDTO \u2014 item DTO for /ops/sessions/requests list
-# ============================================================================
-
-
 class TestSessionRequestDTO:
     """Item DTO mirroring SessionRequest.to_dict()."""
 
@@ -136,11 +126,6 @@ class TestSessionRequestDTO:
             SessionRequestDTO(**payload)
 
 
-# ============================================================================
-# SessionsListResponse \u2014 GET /ops/sessions/list
-# ============================================================================
-
-
 class TestSessionsListResponse:
     """GET /ops/sessions/list response wrapper. status='success', no count field."""
 
@@ -165,11 +150,6 @@ class TestSessionsListResponse:
             SessionsListResponse(status="success", sessions=[], count=0)
 
 
-# ============================================================================
-# SessionRevokeResponse \u2014 POST /ops/sessions/revoke
-# ============================================================================
-
-
 class TestSessionRevokeResponse:
     """POST /ops/sessions/revoke response wrapper. status='ok', revoked: single bool (not list of IDs)."""
 
@@ -190,11 +170,6 @@ class TestSessionRevokeResponse:
     def test_extra_field_forbidden(self):
         with pytest.raises(ValidationError):
             SessionRevokeResponse(status="ok", revoked=True, message="x")
-
-
-# ============================================================================
-# SessionRequestsListResponse \u2014 GET /ops/sessions/requests
-# ============================================================================
 
 
 class TestSessionRequestsListResponse:
@@ -228,11 +203,6 @@ class TestSessionRequestsListResponse:
             SessionRequestsListResponse(
                 status="success", count=0, requests=[], page=1
             )
-
-
-# ============================================================================
-# SessionRequestApproveResponse \u2014 POST /ops/sessions/requests/approve
-# ============================================================================
 
 
 class TestSessionRequestApproveResponse:
@@ -292,11 +262,6 @@ class TestSessionRequestApproveResponse:
             )
 
 
-# ============================================================================
-# SessionRequestDenyResponse \u2014 POST /ops/sessions/requests/deny
-# ============================================================================
-
-
 class TestSessionRequestDenyResponse:
     """POST /ops/sessions/requests/deny response wrapper. status='ok', denied: bool. No request_id echo."""
 
@@ -319,11 +284,6 @@ class TestSessionRequestDenyResponse:
             SessionRequestDenyResponse(
                 status="ok", denied=True, request_id="req_x"
             )
-
-
-# ============================================================================
-# SessionRequestActionRequest \u2014 shared body DTO for approve+deny
-# ============================================================================
 
 
 class TestSessionRequestActionRequest:

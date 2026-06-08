@@ -11,7 +11,7 @@ Sprint: 2
 """
 
 import pytest
-from unittest.mock import MagicMock, AsyncMock
+from unittest.mock import AsyncMock
 from dataclasses import dataclass
 from datetime import datetime, UTC
 
