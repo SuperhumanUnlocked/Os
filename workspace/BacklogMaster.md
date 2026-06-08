@@ -157,7 +157,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) | EC + MK | S1+MK | ARCH | CROSS | L | IDEA | 2026-05-28 |
 | BL-063 | Correlation ID Discipline (Cross-Service Tracing) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
-| BL-071 | OperationRouter Execution-Pfad-Unifizierung (auto-approve + pending durch einen WriteExecutor-Pfad) | M2 | M2 | REF | LOCAL | M | READY | 2026-06-02 |
+| BL-071 | OperationRouter Execution-Pfad-Unifizierung (auto-approve + pending durch einen WriteExecutor-Pfad) | M2 + EC | M2 | REF | CROSS | M | READY | 2026-06-08 |
 | BL-072 | Post-BL-070 Architecture Consolidation (Router-Split + Approval-Workflow Unification) | M2 + EC | M2 | ARCH | CROSS | L | READY | 2026-06-02 |
 
 ---
@@ -516,6 +516,7 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
   - `Gepetto/EC/file_service/adapters/mcp_adapter.py` (Read-Path-`handle_*`-Methoden konsumieren neuen Type; Write-Path schon durch BL-05Y AP-3 auf neue Shape)
   - `Gepetto/EC/file_service/adapters/http_endpoints_*.py` (8+ Files, mechanische Konsumenten)
   - Tests: `test_mcp_governance.py`, `test_mcp_edit.py`, `test_mcp_delete.py`, `test_http_adapter.py`, `test_workspace_root_per_client.py` (~50 Asserts)
+- **Inkonsistenz-Befund (BL-071 Mini-IST, 2026-06-08):** Die Vokabular-Tabelle oben nennt `write_executor` als dritte Quelle (Filesystem-Achse `success`/`error`), aber die Affected-Files-Liste führt `Gepetto/EC/file_service/write_executor.py` nicht. Concept-Phase muss auflösen: (a) das einheitliche Vokabular reicht bis in die Executor-Return-Shape → `write_executor.py` gehört in Affected Files; oder (b) der Executor-`success`/`error`-Output wird ausschließlich Hub-seitig konsumiert/übersetzt (`OperationResult`-Mapping in `confirmation_hub.py`) → Executor bleibt unberührt, die Tabelle ist dann als „Vokabular-Quelle, nicht Touch-Site“ zu lesen. Bezug zu BL-071: dort wird der Executor-Pfad ohnehin angefasst (Execution-Unifizierung); Reihenfolge BL-071 vor BL-05Z hält die Return-Shape beim BL-05Z-Start stabil.
 - **What BL-05Y AP-3 already prepared:**
   - Separate Wire-Keys (`status` für AccessDecision/file_ops, `outcome` für OperationResult) — Asymmetrie am Wire sichtbar gemacht
   - `diagnostics_dict()` Duck-typed — Diagnose-Extraktion entkoppelt von Response-Vokabular
@@ -769,18 +770,18 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 
 ### BL-071 — OperationRouter Execution-Pfad-Unifizierung
 
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-06-02 (ausgegliedert aus BL-070; BL-070 closed → Dependency erfüllt)
+**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-06-08 (Mini-IST: `WriteExecutor`-Verortung korrigiert, Scope LOCAL→CROSS; ausgegliedert aus BL-070, BL-070 closed → Dependency erfüllt)
 
 - **Trigger:** BL-058 AP-3 Input + BL-070 IST-Aufnahme (2026-05-28). `OperationRouter` hat heute zwei Execution-Wege für dieselbe Write-Operation: auto-approved writes laufen direkt durch `file_ops.write_file/append_file/delete_file` (`_dispatch_auto_approve_write` + auto-Branch in `_dispatch_edit`), pending writes durch `ConfirmationHub → WriteExecutor → file_ops` (`_dispatch_pending_write`). Beides ist lebender Code, aber dieselbe logische Operation wird auf zwei Pfaden ausgeführt — Drift-Quelle (z.B. Hash-Discipline, Exception-Mapping, Diagnostics nur in einem Pfad gepflegt).
 
-- **Abgrenzung zu BL-070:** BL-070 (HTTP-Adapter-Konsolidierung) löst die *Adapter-seitige* Asymmetrie automatisch mit, weil die dünnen Handler nur noch `route_write` rufen und den Fork nicht mehr sehen. BL-071 ist die *Router-interne* Restschuld: die zwei Execution-Wege unter `route_write` zu einem zusammenführen. Reine M²-Subsystem-Arbeit (`operation_router.py` + `WriteExecutor`), kein EC/HTTP-Bezug.
+- **Abgrenzung zu BL-070:** BL-070 (HTTP-Adapter-Konsolidierung) löst die *Adapter-seitige* Asymmetrie automatisch mit, weil die dünnen Handler nur noch `route_write` rufen und den Fork nicht mehr sehen. BL-071 ist die *Router-interne* Restschuld: die zwei Execution-Wege unter `route_write` zu einem zusammenführen. **Cross-Domain (Mini-IST 2026-06-08):** der M²-Router (`operation_router.py`) ruft den EC-`WriteExecutor` (`Gepetto/EC/file_service/write_executor.py`) — *kein* reines M²-Subsystem. Kein HTTP-Adapter-Bezug, aber EC/file_service ist beteiligt, daher Scope CROSS statt LOCAL.
 
 - **Sequence position:** **NACH BL-070.** Solange die Adapter noch migriert werden, bleibt die Router-Innenseite stabil; erst wenn alle Konsumenten über `route_write` laufen, lohnt der interne Umbau ohne paralleles Risiko.
 
 - **Goal:** Auto-approve und pending teilen sich einen gemeinsamen Execution-Pfad durch `WriteExecutor`. Konkret: `WriteExecutor.execute()` akzeptiert content-from-memory (heute liest es `payload_file: Path`) — entweder als content-in-memory-Variante oder via synthetic-request-Konstruktor. Dann routen `_dispatch_auto_approve_write` und der auto-Branch von `_dispatch_edit` durch denselben `WriteExecutor`-Aufruf wie der pending-Pfad. Ein Execution-Weg, eine Stelle für Hash-/Exception-/Diagnostics-Discipline.
 
 - **Affected Components (preliminary):**
-  - EDIT: `Gepetto/M2/flow/write_executor.py` (Verortung in Concept-Phase verifizieren) — `execute()` um content-in-memory erweitern.
+  - EDIT: `Gepetto/EC/file_service/write_executor.py` (Verortung verifiziert 2026-06-08) — `execute()` um content-from-memory erweitern. Heute liest es `payload_file: Path`; der auto-Pfad hält content im Speicher (`params.content`), hat keinen Temp-File und keinen `payload_hash`-Contract (den prüft heute der Hub, der im auto-Fall fehlt).
   - EDIT: `Gepetto/M2/flow/operation_router.py` — `_dispatch_auto_approve_write` + `_dispatch_edit` auto-Branch auf gemeinsamen `WriteExecutor`-Pfad umstellen; direkter `file_ops`-Schreibaufruf fällt im selben Commit.
   - EDIT: Tests — Router-Write-Tests auf den unifizierten Pfad anpassen.
 
