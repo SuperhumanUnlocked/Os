@@ -132,6 +132,7 @@ def _make_router(
         access_service=access_service,
         file_ops=file_ops,
         confirmation_hub=Mock(),
+        write_executor=Mock(),
     )
     return router, access_service, file_ops
 

@@ -273,6 +273,17 @@ class RuntimeLaunchPanel {
     }
   }
 
+  /**
+   * Load the RuntimeProfileDTO cache only if it is empty. Lets other panels
+   * (e.g. ChatView) hydrate on demand without depending on this panel having
+   * been activated this session, and without re-running the full loadProfiles()
+   * side effects when the cache is already warm.
+   */
+  async ensureProfilesLoaded() {
+    if (Array.isArray(this.profiles) && this.profiles.length > 0) return;
+    await this.loadProfiles();
+  }
+
   async loadProfiles() {
     try {
       const dtos = await this.runtimeClient.getProfiles();

@@ -183,10 +183,11 @@ def test_as_dict_diagnostics_defensive_copy() -> None:
     assert write.diagnostics == {"original": "value"}
 
 
-def test_router_construction_with_three_deps() -> None:
-    """OperationRouter accepts the three required dependencies."""
+def test_router_construction_with_four_deps() -> None:
+    """OperationRouter accepts the four required dependencies."""
     router = opr.OperationRouter(
         access_service=Mock(), file_ops=Mock(), confirmation_hub=Mock(),
+        write_executor=Mock(),
     )
     assert router is not None
 

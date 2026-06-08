@@ -942,3 +942,63 @@ class TestF3AccessServiceFailureSmoke:
         mcp_adapter.file_ops.delete_file.assert_not_called()
         mcp_adapter.file_ops.edit_file.assert_not_called()
         mcp_adapter.confirmation_hub.create_request.assert_not_called()
+
+
+class TestMCPWriteUnifiedPath:
+    """BL-071 L4 evidence: auto and pending writes share one WriteExecutor
+    core. These full-stack tests (real AccessService / router / hub /
+    file_ops, real disk) complement the L3 router units and the L-EC
+    executor units.
+    """
+
+    @patch('time.sleep')
+    def test_pending_write_new_stages_no_pre_hash(
+        self, mock_sleep, mcp_adapter, temp_workspace,
+    ):
+        """write-new pending stages target_pre_hash=None (L4 companion to the
+        L3 router unit); a write onto an existing file stages a hash."""
+        create_session(mcp_adapter)
+
+        # New file: no drift window, so no pre-hash staged.
+        new = mcp_adapter.handle_write("brand_new.txt", "x")
+        assert new['status'] == 'pending_confirmation'
+        rec_new = mcp_adapter.confirmation_hub.store.get(new['meta']['request_id'])
+        assert rec_new.target_pre_hash is None
+
+        # Existing file: pre-hash staged so the Hub can detect target drift.
+        (temp_workspace['workspace'] / "already.txt").write_text("old", encoding='utf-8')
+        existing = mcp_adapter.handle_write("already.txt", "y")
+        assert existing['status'] == 'pending_confirmation'
+        rec_exist = mcp_adapter.confirmation_hub.store.get(existing['meta']['request_id'])
+        assert rec_exist.target_pre_hash is not None
+
+    @patch('time.sleep')
+    def test_auto_and_pending_same_content_same_final_file(
+        self, mock_sleep, mcp_adapter, temp_workspace,
+    ):
+        """Identical content via the auto path and via the pending path lands
+        identical bytes on disk — both flow through the one execution core."""
+        create_session(mcp_adapter)
+        content = "identical bytes\n"
+
+        # Pending path first (external_1 default write_auto_approve=False).
+        pend = mcp_adapter.handle_write("eq_pending.txt", content)
+        assert pend['status'] == 'pending_confirmation'
+        request_id = pend['meta']['request_id']
+        record = mcp_adapter.confirmation_hub.store.get(request_id)
+        mcp_adapter.confirmation_hub.approve_request(
+            request_id,
+            approved_by="test_operator",
+            current_client_root=record.client_root_at_request,
+        )
+
+        # Auto path: flip the same client to write auto-approve.
+        GovernanceTooling(temp_workspace['governance_db']).set_approval(
+            "external_1", write=True, actor="test",
+        )
+        auto = mcp_adapter.handle_write("eq_auto.txt", content)
+        assert auto['status'] == 'success'
+
+        pending_bytes = (temp_workspace['workspace'] / "eq_pending.txt").read_text()
+        auto_bytes = (temp_workspace['workspace'] / "eq_auto.txt").read_text()
+        assert pending_bytes == auto_bytes == content

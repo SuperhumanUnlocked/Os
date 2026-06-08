@@ -387,8 +387,19 @@ class ChatView {
       const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
       modelId = rtPanel?.getActiveModelId?.(this.panel.slotId) || 'Ollama';
     } else {
-      const dto = this._getActiveProfileDto();
-      modelId = dto?.model_id || this.lastStatus?.active_profile_id;
+      let dto = this._getActiveProfileDto();
+      if (!dto && this.lastStatus?.active_profile_id) {
+        // Cold profiles cache (chat-first session after a hard reload):
+        // hydrate on demand instead of depending on RuntimeLaunch having
+        // been activated this session.
+        const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
+        await rtPanel?.ensureProfilesLoaded?.();
+        dto = this._getActiveProfileDto();
+      }
+      // profile_id is NOT a valid model_id for /execute (registry matches on
+      // model_id); leaving modelId undefined lets the guard below fire cleanly
+      // instead of sending a profile_id that 404s.
+      modelId = dto?.model_id;
     }
     if (!modelId) {
       this.showSystemMessage('\u26A0\uFE0F Could not resolve active model. Check RuntimeLaunch.');

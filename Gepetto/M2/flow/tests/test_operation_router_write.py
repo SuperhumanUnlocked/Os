@@ -34,7 +34,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from Gepetto.EC.file_service.access_service import AccessDecision
-from Gepetto.EC.file_service.file_ops import PathValidationError
+from Gepetto.EC.file_service.file_ops import EditOperation, EditValidationError
 from Gepetto.EC.file_service.path_resolver import (
     PathResolutionError,
     ResolvedPath,
@@ -151,10 +151,25 @@ def _make_router(
     else:
         confirmation_hub.create_request.return_value = hub_request_id
 
+    # WriteExecutor (alpha: explicit 4th dependency). The auto path calls
+    # execute_from_content; default to a success core result carrying the
+    # canonical rel path. Tests override return_value to drive the reason_code
+    # error-mapping branches. Both byte fields are present so the success
+    # default satisfies write/append (bytes_written) and delete (bytes_deleted)
+    # reshaping without per-test setup.
+    write_executor = MagicMock()
+    write_executor.execute_from_content.return_value = {
+        "status": "success",
+        "path": "x",
+        "bytes_written": 10,
+        "bytes_deleted": 7,
+    }
+
     router = op_router.OperationRouter(
         access_service=access_service,
         file_ops=file_ops,
         confirmation_hub=confirmation_hub,
+        write_executor=write_executor,
     )
     return router, access_service, file_ops, confirmation_hub
 
@@ -281,96 +296,72 @@ PRODUCTIVE_WRITE_ACTIONS = [
 
 @pytest.mark.parametrize("action,params,fileops_method", PRODUCTIVE_WRITE_ACTIONS)
 def test_route_write_auto_approve_success(action, params, fileops_method) -> None:
-    """Each auto-approved write action dispatches to the correct file_ops method."""
+    """Auto-approve dispatches through the WriteExecutor; the core success is
+    reshaped to the historical file_ops data shape (wire byte-identical)."""
     router, _, file_ops, hub = _make_router(decision=_make_decision("allow"))
     result = router.route_write(client_id="c1", action=action, params=params)
 
     assert result.outcome == "success"
-    assert result.data is not None
-    assert isinstance(result.data, dict)
-    assert getattr(file_ops, fileops_method).called
+    assert router._write_executor.execute_from_content.called
+    # Router no longer mutates via file_ops directly on the auto path.
+    assert not getattr(file_ops, fileops_method).called
     assert not hub.create_request.called  # auto-approve must not call hub
+    # Wire-shape preserved: path always present; byte field per action;
+    # the core's delete status/action are dropped for the wire.
+    assert result.data["path"] == "x"
+    if action == "delete":
+        assert result.data["bytes_deleted"] == 7
+        assert "action" not in result.data
+        assert "status" not in result.data
+    else:
+        assert result.data["status"] == "success"
+        assert result.data["bytes_written"] == 10
 
 
 # ----------------------------------------------------------------------
 # Auto-approve error paths
 # ----------------------------------------------------------------------
 
-@pytest.mark.parametrize("action,params,fileops_method", PRODUCTIVE_WRITE_ACTIONS)
-def test_route_write_auto_approve_path_validation_error(
-    action, params, fileops_method,
+# §3.4 Core-error -> RoutedWriteResult mapping. The three "race" reason_codes
+# collapse to denied/<reason>/race_after_access_check; operation_failed to
+# error/operation_failed. This tests the router's mapping (L3); the reason_code
+# *production* is the executor's job (test_write_executor.py, L-EC).
+_CORE_ERROR_ROWS = [
+    ("path_validation", "denied", "path_validation_error"),
+    ("file_not_found", "denied", "file_not_found"),
+    ("is_directory", "denied", "is_directory"),
+    ("operation_failed", "error", None),
+]
+
+
+@pytest.mark.parametrize("reason_code,outcome,reason", _CORE_ERROR_ROWS)
+@pytest.mark.parametrize("action,params", [
+    ("write", opr.WriteContentParams(path="/x", content="y")),
+    ("delete", opr.DeleteParams(path="/x")),
+    ("edit", opr.EditParams(path="/x", edits=(EditOperation("old", "new"),))),
+])
+def test_route_write_core_error_mapping(
+    action, params, reason_code, outcome, reason,
 ) -> None:
-    """PathValidationError from file_ops -> denied/path_validation_error/race."""
-    router, _, _, _ = _make_router(
-        decision=_make_decision("allow"),
-        file_ops_raises={fileops_method: PathValidationError("escape")},
-    )
+    """Router maps the executor's typed reason_code to the wire shape (3.4).
+    Shared by plain auto-write and edit-auto via _core_error_to_routed_write;
+    reason_code *production* lives in the executor suite (L-EC). This is L3."""
+    router, _, file_ops, _ = _make_router(decision=_make_decision("allow"))
+    # edit-auto materializes content_after first, then calls the executor.
+    file_ops.edit_file.return_value = _edit_result()
+    router._write_executor.execute_from_content.return_value = {
+        "status": "error",
+        "failure_class": "domain",
+        "reason_code": reason_code,
+        "error": "boom",
+    }
     result = router.route_write(client_id="c1", action=action, params=params)
-    assert result.outcome == "denied"
-    assert result.reason == "path_validation_error"
-    assert result.diagnostics.get("race_after_access_check") is True
-
-
-def test_route_write_auto_approve_append_file_not_found() -> None:
-    """FileNotFoundError on append -> denied/file_not_found/race."""
-    router, _, _, _ = _make_router(
-        decision=_make_decision("allow"),
-        file_ops_raises={"append_file": FileNotFoundError("gone")},
-    )
-    result = router.route_write(
-        client_id="c1",
-        action="append",
-        params=opr.WriteContentParams(path="/x", content="y"),
-    )
-    assert result.outcome == "denied"
-    assert result.reason == "file_not_found"
-    assert result.diagnostics.get("race_after_access_check") is True
-
-
-def test_route_write_auto_approve_delete_file_not_found() -> None:
-    """FileNotFoundError on delete -> denied/file_not_found/race."""
-    router, _, _, _ = _make_router(
-        decision=_make_decision("allow"),
-        file_ops_raises={"delete_file": FileNotFoundError("gone")},
-    )
-    result = router.route_write(
-        client_id="c1",
-        action="delete",
-        params=opr.DeleteParams(path="/x"),
-    )
-    assert result.outcome == "denied"
-    assert result.reason == "file_not_found"
-
-
-def test_route_write_auto_approve_delete_is_directory() -> None:
-    """IsADirectoryError on delete -> denied/is_directory/race."""
-    router, _, _, _ = _make_router(
-        decision=_make_decision("allow"),
-        file_ops_raises={"delete_file": IsADirectoryError("is dir")},
-    )
-    result = router.route_write(
-        client_id="c1",
-        action="delete",
-        params=opr.DeleteParams(path="/x"),
-    )
-    assert result.outcome == "denied"
-    assert result.reason == "is_directory"
-    assert result.diagnostics.get("race_after_access_check") is True
-
-
-def test_route_write_auto_approve_generic_exception() -> None:
-    """Generic Exception from file_ops -> error/operation_failed."""
-    router, _, _, _ = _make_router(
-        decision=_make_decision("allow"),
-        file_ops_raises={"write_file": RuntimeError("disk full")},
-    )
-    result = router.route_write(
-        client_id="c1",
-        action="write",
-        params=opr.WriteContentParams(path="/x", content="y"),
-    )
-    assert result.outcome == "error"
-    assert result.failure_class == "operation_failed"
+    assert result.outcome == outcome
+    if outcome == "denied":
+        assert result.reason == reason
+        assert result.diagnostics.get("race_after_access_check") is True
+    else:
+        assert result.failure_class == "operation_failed"
 
 
 # ----------------------------------------------------------------------
@@ -641,10 +632,8 @@ def test_route_write_pending_write_append_meta_no_target_pre_hash(action, params
 
 # ----------------------------------------------------------------------
 # Edit dispatch: materialize content_after, then
-# auto-approve via write_file or pending with action='edit'.
+# auto-approve via the WriteExecutor or pending with action='edit'.
 # ----------------------------------------------------------------------
-
-from Gepetto.EC.file_service.file_ops import EditOperation, EditValidationError
 
 
 def _edit_result(content_after="new content", diff="-old\n+new"):
@@ -657,7 +646,8 @@ def _edit_result(content_after="new content", diff="-old\n+new"):
 
 
 def test_route_write_edit_auto_approve_success() -> None:
-    """Edit auto-approve: edit_file -> write_file(content_after) -> success."""
+    """Edit auto-approve: edit_file materializes content_after, the executor
+    writes it under action='edit'; data keeps the edit shape from edit_result."""
     router, _, file_ops, _ = _make_router(decision=_make_decision("allow"))
     file_ops.edit_file.return_value = _edit_result()
 
@@ -672,10 +662,13 @@ def test_route_write_edit_auto_approve_success() -> None:
     assert result.outcome == "success"
     assert result.data["diff"] == "-old\n+new"
     assert result.data["edits_applied"] == 1
-    # write_file called with content_after.
-    file_ops.write_file.assert_called_once()
-    call_args = file_ops.write_file.call_args
-    assert call_args[0][1] == "new content"
+    # Executor receives the materialized content_after under action='edit'.
+    router._write_executor.execute_from_content.assert_called_once()
+    call_kwargs = router._write_executor.execute_from_content.call_args.kwargs
+    assert call_kwargs["action"] == "edit"
+    assert call_kwargs["content"] == "new content"
+    # Router no longer writes content_after directly via file_ops on the auto path.
+    assert not file_ops.write_file.called
 
 
 def test_route_write_edit_pending_creates_hub_request_with_edit_action() -> None:

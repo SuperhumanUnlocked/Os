@@ -95,6 +95,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-026 | System communication — inventory, consolidation + UI-editable prompt | EC | UI | FEAT | CROSS | L | READY | 2026-06-06 |
+| BL-073 | Shared RuntimeProfile cache/service (decouple ChatView from RuntimeLaunch panel) | EC | UI | REF | CROSS | M | INSUFFICIENT | 2026-06-08 |
 
 ### Cluster C — Governance & Security
 
@@ -157,7 +158,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) | EC + MK | S1+MK | ARCH | CROSS | L | IDEA | 2026-05-28 |
 | BL-063 | Correlation ID Discipline (Cross-Service Tracing) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-05-08 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
-| BL-071 | OperationRouter Execution-Pfad-Unifizierung (auto-approve + pending durch einen WriteExecutor-Pfad) | M2 + EC | M2 | REF | CROSS | M | READY | 2026-06-08 |
 | BL-072 | Post-BL-070 Architecture Consolidation (Router-Split + Approval-Workflow Unification) | M2 + EC | M2 | ARCH | CROSS | L | READY | 2026-06-02 |
 
 ---
@@ -766,53 +766,6 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
   - Profile-Generator und Container-Tooling (BL-050)
   - Implementation der gefundenen Optimierungen — das sind Folge-BLs
 
----
-
-### BL-071 — OperationRouter Execution-Pfad-Unifizierung
-
-**Type:** `REF` | **Maturity:** `READY` | **Last verified:** 2026-06-08 (Mini-IST: `WriteExecutor`-Verortung korrigiert, Scope LOCAL→CROSS; ausgegliedert aus BL-070, BL-070 closed → Dependency erfüllt)
-
-- **Trigger:** BL-058 AP-3 Input + BL-070 IST-Aufnahme (2026-05-28). `OperationRouter` hat heute zwei Execution-Wege für dieselbe Write-Operation: auto-approved writes laufen direkt durch `file_ops.write_file/append_file/delete_file` (`_dispatch_auto_approve_write` + auto-Branch in `_dispatch_edit`), pending writes durch `ConfirmationHub → WriteExecutor → file_ops` (`_dispatch_pending_write`). Beides ist lebender Code, aber dieselbe logische Operation wird auf zwei Pfaden ausgeführt — Drift-Quelle (z.B. Hash-Discipline, Exception-Mapping, Diagnostics nur in einem Pfad gepflegt).
-
-- **Abgrenzung zu BL-070:** BL-070 (HTTP-Adapter-Konsolidierung) löst die *Adapter-seitige* Asymmetrie automatisch mit, weil die dünnen Handler nur noch `route_write` rufen und den Fork nicht mehr sehen. BL-071 ist die *Router-interne* Restschuld: die zwei Execution-Wege unter `route_write` zu einem zusammenführen. **Cross-Domain (Mini-IST 2026-06-08):** der M²-Router (`operation_router.py`) ruft den EC-`WriteExecutor` (`Gepetto/EC/file_service/write_executor.py`) — *kein* reines M²-Subsystem. Kein HTTP-Adapter-Bezug, aber EC/file_service ist beteiligt, daher Scope CROSS statt LOCAL.
-
-- **Sequence position:** **NACH BL-070.** Solange die Adapter noch migriert werden, bleibt die Router-Innenseite stabil; erst wenn alle Konsumenten über `route_write` laufen, lohnt der interne Umbau ohne paralleles Risiko.
-
-- **Goal:** Auto-approve und pending teilen sich einen gemeinsamen Execution-Pfad durch `WriteExecutor`. Konkret (Triangle-Beschluss 2026-06-08, siehe unten): geteilter Execution-Core im `WriteExecutor` + zwei dünne Adapter. `_dispatch_auto_approve_write` und der auto-Branch von `_dispatch_edit` routen durch den Content-Adapter, der pending-Pfad durch den Event-Adapter. Ein Execution-Weg, eine Stelle für Hash-/Exception-/Diagnostics-Discipline.
-
-- **Triangle-Beschluss (2026-06-08) — Plan of Record: Option C (pure Core + Adapter).** ChatGPT + Gemini deckungsgleich; A (XOR-Parameter) und B (synthetic Temp-File) verworfen. Tragendes Argument: Domänen-Disziplin — der EC-`WriteExecutor` bleibt workflow-agnostisch, kein M²-Aufrufer-Wissen im Contract (*nicht* BL-05Z-getrieben; BL-05Z fasst den Executor strukturell nicht an). Beschlossene Shape:
-  1. Router führt keine direkte `file_ops`-Write-Mutation mehr aus.
-  2. `WriteExecutor`: geteilter Core (content-agnostisch, `target_pre_hash` als Parameter); edit→write-Mapping lebt **einmal** im Core (löst die heutige Dreifach-Kodierung).
-  3. Pending → `execute_from_event` (payload_file + payload_hash, heutige Semantik unverändert).
-  4. Auto → `execute_from_content` (content-in-memory, kein Temp-File, kein I/O-Overhead).
-  5. `target_pre_hash=None` nur für **synchronen** auto-Pfad — Invariante; kippt, falls auto je async/queued wird (dann pre-hash zwingend). Notiz gehört an den künftigen async-Trigger, nicht in BL-071.
-  6. Executor-Result **einmal im Router** in `RoutedWriteResult` gemappt (Adapter fängt, Core sauber); Vokabular-Konsolidierung bleibt BL-05Z.
-  7. Tests: Semantik gegen den Core (Executor-Suite); Router-auto-dispatch-Tests → Contract-Tests; additive L4-Lücke (`write-new→None`) mitnehmen.
-  - **Probe-2 verifiziert (2026-06-08):** `payload_hash` wird vom Executor nicht konsumiert (`execute()` liest ihn nie); alle Konsumenten leben in der Pending-Lineage (`pending_writes`-Row + `PendingRequestDetailDTO.payload_hash`, bereits `Optional`). Kein geteilter Post-Exec-Listener, den der auto-Pfad speist → C sicher, Event-Adapter bleibt byte-identisch.
-
-- **Affected Components (preliminary):**
-  - EDIT: `Gepetto/EC/file_service/write_executor.py` (Verortung verifiziert 2026-06-08) — Option-C-Refactor: geteilter Core (`_mutate`, content-agnostisch, pre-hash als Parameter) + zwei Adapter `execute_from_event` (pending, heutige `execute()`-Semantik) und `execute_from_content` (auto, content-in-memory). API-Bruch berührt den Hub-Aufruf (`confirmation_hub.py:352`) — im selben AP-Commit.
-  - EDIT: `Gepetto/M2/flow/operation_router.py` — `_dispatch_auto_approve_write` + `_dispatch_edit` auto-Branch auf gemeinsamen `WriteExecutor`-Pfad umstellen; direkter `file_ops`-Schreibaufruf fällt im selben Commit.
-  - EDIT: Tests — Router-Write-Tests auf den unifizierten Pfad anpassen.
-
-- **Dead-Code-Disziplin:** Der bisherige direkte `file_ops`-Schreibaufruf im auto-approve-Branch fällt im selben Commit wie der Ersatz (gemeinsamer `WriteExecutor`-Pfad) — kein deferred Cleanup.
-
-- **Estimated Aufwand:** M. Single-Subsystem, klar abgegrenzt.
-
-- **Triangle-Pflicht:** JA — berührt die Execution-Schicht der Write-Pipeline (WriteExecutor-Contract-Änderung). Kein Authz-/Identity-Bezug, aber architektur-relevant.
-
-- **Dependencies:**
-  - **BL-070 closed** (Adapter laufen vollständig über `route_write`, Router-Innenseite kann gefahrlos umgebaut werden).
-
-- **Not in scope:**
-  - HTTP-Adapter-Konsolidierung (→ BL-070)
-  - Action-Registry (→ BL-070)
-  - Worker-Authz (→ BL-070)
-
-- **Why READY:** Dependency BL-070 closed; Scope + Sequence definiert; Options-Triangle abgeschlossen (Plan of Record: Option C, Probe-2 verifiziert). Offen nur: Concept-Ausarbeitung (Core-/Adapter-Signaturen + AP-Schnitt) beim WP-Start.
-
-- **Test-Input (Test-Suite-Audit, 2026-06-07):** Der auto/approve-Execution-Split spiegelt sich 1:1 in den Tests — `test_route_write_auto_approve_success` (router → `file_ops` direkt) vs `test_execute_{write/append/delete/edit}_*` (WriteExecutor → `file_ops`). Heute zwei reale Prod-Pfade, beide Test-Sets nötig. **Sobald BL-071 auto durch den WriteExecutor unifiziert, werden die router-auto-dispatch-Tests Konsolidierungs-Kandidat** (ein Pfad → ein Test-Set). Nebenbefund für den Umbau: write-existing→hash ist an L4 (MCP) + L3 (router) getestet, write-new→None nur an L3 — additive Coverage-Lücke (kein L4-Pendant), beim Pfad-Rework mitnehmen.
-
 
 ---
 
@@ -857,3 +810,32 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
   - Execution-Pfad-Unifizierung unter `route_write` (→ BL-071)
 
 - **Why READY:** Dependency BL-070 closed; Scope, Sub-Goals + Sequence definiert. Concept + Triangle beim WP-Start; BL-071 idealerweise davor.
+
+---
+
+### BL-073 — Shared RuntimeProfile cache/service (decouple ChatView from RuntimeLaunch panel)
+
+**Type:** `REF` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-06-08
+
+- **Trigger:** Aufgedeckt beim Write-Workflow-Re-Test (Hard-Reload). Chat löste die kanonische `model_id` nur über `rtPanel.profiles` auf — ein Cache, der ausschließlich als Seiteneffekt von `RuntimeLaunchPanel.activate() → loadProfiles()` befüllt wird. Nach einem Hard-Reload (chat-first, RuntimeLaunch nie aktiviert) blieb der Cache leer; der alte `|| active_profile_id`-Fallback schickte dann die profile_id als model_id an `/execute` → `404 model_not_found` ("No instance found for model_id 'vllm-…'"). Der `chat-view.js`-Header markiert die Kopplung selbst als Smell ("PANEL-API COUPLING").
+
+- **Bereits behoben (taktisch, in `feature/bl-071` mitgenommen, commit-getrennt):**
+  - Fix (1): `chat-view.js` Heavy-Pfad ohne `|| active_profile_id`-Fallback — eine profile_id geht nie mehr als model_id raus; der bestehende Guard ("Check RuntimeLaunch") feuert sauber.
+  - Fix A: `chat-view.js` hydriert den Cache beim Senden on-demand via neuer `RuntimeLaunchPanel.ensureProfilesLoaded()` (lädt nur, wenn leer). Chat ist nicht mehr auf eine vorherige RuntimeLaunch-Aktivierung angewiesen.
+  - Der akute Bug ist damit zu. BL-073 ist die saubere architektonische Härtung, **kein Live-Bug mehr**.
+
+- **Current State:** `RuntimeProfileDTO[]` lebt als `this.profiles` im `RuntimeLaunchPanel`, gefüllt durch `loadProfiles()` (nur in dessen `activate()`). `ChatView._getActiveProfileDto()` greift über `window.serviceHub.getPanel('runtime-launch').profiles` quer in den fremden Panel-State — Cross-Panel-Kopplung über einen Aktivierungs-Seiteneffekt.
+
+- **Target State:** `RuntimeProfileDTO[]` in einen geteilten Store/Service am `serviceHub` heben, einmal beim App-Bootstrap geladen, von ChatView **und** RuntimeLaunchPanel als gemeinsamer SSOT konsumiert (kein Panel greift mehr in fremden Panel-State). Beseitigt die im Header markierte "PANEL-API COUPLING".
+
+- **Affected Files (preliminary):**
+  - `Gepetto/EC/ui/js/panels/chat-view.js` — Auflösung auf den Shared-Store umstellen (`_getActiveProfileDto` + on-demand-Hydrate entfällt zugunsten des Stores).
+  - `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` — `loadProfiles()`/`this.profiles`/`ensureProfilesLoaded()` auf den Shared-Store umstellen (Konsument statt Owner).
+  - `Gepetto/EC/ui/js/services/` — neuer Profile-Store/Service (Verortung in der Concept-Phase).
+  - serviceHub-Bootstrap — einmaliger Initial-Load + Invalidation-Strategie.
+
+- **Triangle-Pflicht:** JA (Operator-Entscheidung beim BL-071-Close) — Cross-Panel-Vertrag + Bootstrap-Reihenfolge, konzept-würdig.
+
+- **Verifikation:** UI-only (pytest-blind). Smoke: Hard-Reload chat-first → senden ohne RuntimeLaunch-Besuch; RuntimeLaunch-Start/Stop weiterhin korrekt.
+
+- **Why INSUFFICIENT:** Root-Cause + Ziel klar, taktischer Fix live. Offen: Store-Form, Verortung am serviceHub, Load-Timing + Cache-Invalidation → Concept + Triangle beim WP-Start.

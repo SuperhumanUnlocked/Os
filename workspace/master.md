@@ -355,14 +355,13 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Strategic Sequence (BL-065 closed 2026-06-07 — Test-Suite-Audit verified-clean, gemerged):**
+**Strategic Sequence (BL-071 closed 2026-06-08 — Execution-Pfad unifiziert, gemerged):**
 
 *Active line — Write-Pipeline Consolidation (Sammel-Branch `feature/bl-060` gemerged, Cluster offen):*
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| 1 | **BL-071** (AKTIV) | M | OperationRouter Execution-Pfad-Unifizierung (auto ∪ pending durch `WriteExecutor`) |
-| 2 | BL-072 | L | Router-Split (>1000 LOC) + Approval-Workflow-Unification (Session ∪ Pending) |
+| 1 | **BL-072** (AKTIV) | L | Router-Split (>1000 LOC) + Approval-Workflow-Unification (Session ∪ Pending) |
 
 Alle drei berühren dieselbe Write-Pipeline (`write_executor` / `confirmation_hub` / `operation_router` / `access_service`) → ein Sammel-Branch, BL-Disziplin pro BL, Live-Smoke + `--no-ff` am Ende. Reihenfolge: 060 (Komponenten stateless) → 071 (Execution unifizieren) → 072 (Router-Split + Approval).
 
@@ -384,7 +383,7 @@ Alle drei berühren dieselbe Write-Pipeline (`write_executor` / `confirmation_hu
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **BL-071** — OperationRouter Execution-Pfad-Unifizierung (auto ∪ pending durch `WriteExecutor`). Sammel-Branch `feature/bl-060` (Write-Pipeline-Cluster). Concept + Triangle beim WP-Start. Danach: **BL-072**. *(BL-065 Test-Suite-Audit closed 2026-06-07 — WL-2 verified-clean, P1 42 tote Importe entfernt, Observations an BL-071/BL-05W angedockt.)*
+**Active WP:** **BL-072** — Post-BL-070 Architecture Consolidation (Router-Split >1000 LOC + Approval-Workflow Unification Session ∪ Pending). Sammel-Branch `feature/bl-060` (Write-Pipeline-Cluster). Concept + Triangle beim WP-Start. *(BL-071 Execution-Pfad-Unifizierung closed 2026-06-08 — auto ∪ pending laufen durch den WriteExecutor-Core; gemerged.)*
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -398,12 +397,13 @@ Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strateg
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1880 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-060 Close, 2026-06-06, `feature/bl-060`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **1894 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-071 Close, 2026-06-08, `feature/bl-071`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-071 | 2026-06-08 | OperationRouter Execution-Pfad-Unifizierung. auto + edit-auto + pending laufen jetzt durch den WriteExecutor-Core (`_execute_core`: resolve → pre-hash → mutate); Adapter `execute_from_event` (pending) / `execute_from_content` (auto); direkter `file_ops`-Write im Router entfernt; Core-Result → `RoutedWriteResult` über typisierten `reason_code` (kein Substring-Parsing); Router bekommt `WriteExecutor` als 4. Dependency (α); edit→write-Mapping einmalig im Core. AP-3 Test-Konsolidierung: Router-auto-dispatch → Contract-Tests, Mutations-Semantik bei der Executor-Suite, additive L4-Lücke `write-new→None` ergänzt. Tests 1880 → 1894. Live-Smoke grün (write/edit auto + write/delete pending). Close-out: zwei UI-Fixes auf dem Branch mitgenommen (Pending-Badge zeigt spezifische Action; chat model_id-Resolve gehärtet gegen Hard-Reload-Race) + BL-073 als architektonische Folge angelegt. `feature/bl-071` via `--no-ff` nach master. |
 | BL-060 | 2026-06-06 | PathResolver — I/O-Komponenten Workspace-stateless. `FileOperations`/`WriteExecutor`/`ConfirmationHub` workspace-stateless via zentralem `PathResolver`; globaler `workspace_root` + `GEPETTO_WORKSPACE_ROOT` retired; `access_service.py` Maintenance-Block extrahiert + Comment-Hygiene. Close-out-Bugfixes: approved-Delete Detail-500 (`payload_hash` nullable in Pending-Detail-DTO) + Worker-Poll-Härtung (Fail-Fast nach 3 konsekutiven 5xx statt 45s-Timeout-Maskierung). Befund 2 (out-of-boundary-Read Turn-Loop) diagnostiziert → dauerhafte Loop-Control in BL-026 gefaltet (akzeptierte bekannte Einschränkung). Tests 1838 → 1880. `feature/bl-060` via `--no-ff` nach `master`. |
 | BL-070 | 2026-06-02 | HTTP-Adapter Routing-Konsolidierung in M² (HTTP-Seite zu BL-058). AP-C0: Whole-File-`read` Drift-Repair. AP-C: zentrale `ActionRegistry` (SSOT, 3 Felder `name`/`category`/`params_type`) + Param-Leaf-Modul `operation_params.py` (Circular-Import zwischen `action_registry` und `operation_router` gelöst). AP-A: alle 12 HTTP-Handler dünn via `route_read`/`route_write` (inkl. neue `/access_read` Whole-File-Route + `read_multi`-Aggregator); `decision_to_http` + `diagnostics_dict` + orphaned `get_access_service` + tote Importe eliminiert, `http_endpoints_fileops.py` rein Wire-Transport. AP-B: Worker-Self-Read auf `GET /ops/pending/{id}` — neue `extract_and_validate_worker_self_read`-Schleuse (4-Layer: capability `worker_authorized` + Owner-Match gegen persistierten `pending.details['client_id']`, Anti-Spoof), worker-first → gov-Fallback, Anti-IDOR (unbekannte ID == fremde ID, nie 404 für Worker), structured-log-Audit (Pre-Epoptis-Form). approve/reject bleiben gov-gated → Selbst-Approval strukturell unmöglich. (e-eigener)-Test bewusst weggelassen (Option 1: capability-basierter (a)-Test deckt Worker-Grant ab; internal_0 ist auto-approve, kann keinen Pending besitzen). Gemini-Triangle: kein Eskalations-Bedarf (Verhalten durch B.3-Matrix gepinnt). Edit-Fehler-Wire an MCP/Router-Standard angeglichen (`error`→`failure_class`, `details`→`edit_details`). Live-Smoke mit lokalem Modell grün (Tool-Feedback-Pfad verifiziert: LLM unterscheidet geschrieben/nicht). Tests 1814 → 1838. `feature/bl-05y` Sammel-Container (BL-05Y + BL-058 + BL-070) via `--no-ff` nach `master`. |
 | BL-058 | 2026-05-27 | MCP-Adapter Routing-Konsolidierung in M². `operation_router.py` als Routing-Knoten mit `route_read`/`route_write`/`route_poll`; MCP-Adapter auf Hub-Konsum reduziert. AP-6.1 Konsumenten-Poll-Surface: Fast-Path (5s) löst Approval transparent auf, bei Timeout Pending-Response (`session_required`/`pending_confirmation`) mit `meta.request_id`/`meta.poll_tool=access_poll`/`meta.retry_after_seconds`; Konsument pollt via `access_poll`, bei `approved` `meta.repeat_original_call`. Wire-Cleanup: Top-Level-`request_id` aus Pending-Response entfernt, `meta.request_id` ist kanonisch. Live-verifiziert (Read-Cycle + Write/Delete-Cycle + Boundary + Auto-Approve, beide Modi). Tests 1723 → 1814. Branch `feature/bl-05y` (Sammel-Container, Merge nach BL-070). |
