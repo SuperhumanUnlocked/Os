@@ -83,6 +83,7 @@ async def lifespan(app: FastAPI):
         access_service=_svc,
         file_ops=_svc.file_ops,
         confirmation_hub=_svc.confirmation_hub,
+        write_executor=_svc.write_executor,
     )
     
     host = app.state.config["http"]["host"]
@@ -246,6 +247,7 @@ def create_app(
         access_service=_svc,
         file_ops=_svc.file_ops,
         confirmation_hub=_svc.confirmation_hub,
+        write_executor=_svc.write_executor,
     )
     
     # Register middleware (same logic as global app)

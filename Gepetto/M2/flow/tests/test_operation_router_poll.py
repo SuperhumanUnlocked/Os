@@ -104,6 +104,7 @@ def _make_router(
         access_service=access_service,
         file_ops=file_ops,
         confirmation_hub=confirmation_hub,
+        write_executor=MagicMock(),
     )
     return router, access_service, confirmation_hub
 

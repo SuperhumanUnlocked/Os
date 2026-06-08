@@ -52,6 +52,7 @@ from Gepetto.EC.file_service.path_resolver import (
     ResolvedPath,
     resolve as resolve_path,
 )
+from Gepetto.EC.file_service.write_executor import WriteExecutor
 from Gepetto.M2.flow.action_registry import ActionCategory, REGISTRY
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.operation_params import (
@@ -328,10 +329,12 @@ class OperationRouter:
         access_service: AccessService,
         file_ops: FileOperations,
         confirmation_hub: ConfirmationHub,
+        write_executor: WriteExecutor,
     ) -> None:
         self._access_service = access_service
         self._file_ops = file_ops
         self._confirmation_hub = confirmation_hub
+        self._write_executor = write_executor
 
     def route_read(
         self,
@@ -651,73 +654,95 @@ class OperationRouter:
         params: WriteParams,
         diagnostics: dict[str, Any],
     ) -> RoutedWriteResult:
-        """Execute auto-approved write/append/delete via file_ops.
+        """Execute auto-approved write/append/delete via the shared WriteExecutor.
 
         Edit is filtered out in route_write; this helper handles the three
-        non-edit actions. Each branch maps known file_ops exceptions to
-        stable router vocabulary; the path-validation/file-not-found/
-        is-directory exceptions arrive as denied/<reason>/race because
-        check_access's pre-checks already cleared the target. A miss here
-        means the world changed between check_access and dispatch.
+        non-edit actions. The executor owns resolve + mutate (P0+P2) and
+        returns a typed reason_code; _core_error_to_routed_write maps it to
+        the router vocabulary. A path_validation / file_not_found /
+        is_directory here is a post-access race (check_access's pre-checks
+        already cleared the target) -> denied/<reason>/race.
+
+        Invariant -- target_pre_hash=None: auto-approved writes execute
+        synchronously right after the access decision, so there is no
+        approval/queue window and thus no target-drift to guard. If this path
+        ever becomes async/queued/retried, the caller MUST supply a pre-hash
+        (execute_from_content would then need a target_pre_hash argument).
         """
-        path = params.path  # type: ignore[attr-defined]
+        # content-in-memory for write/append; delete carries none.
+        content = (
+            None if action == "delete"
+            else params.content  # type: ignore[attr-defined]
+        )
+        core = self._write_executor.execute_from_content(
+            action=action,
+            path=params.path,  # type: ignore[attr-defined]
+            current_client_root=diagnostics["client_workspace_root"],
+            content=content,
+        )
+        if core.get("status") != "success":
+            return self._core_error_to_routed_write(core, diagnostics)
+
+        # Reshape the core success to the historical file_ops data shape so the
+        # wire body stays byte-identical (BL-071 changes no response
+        # vocabulary): write/append -> {status, path, bytes_written};
+        # delete -> {path, bytes_deleted} (the core's status/action are dropped
+        # for the wire). path is the canonical resolved.relative carried by the
+        # core, never params.path.
+        if action == "delete":
+            data: dict[str, Any] = {
+                "path": core["path"],
+                "bytes_deleted": core["bytes_deleted"],
+            }
+        else:
+            data = {
+                "status": "success",
+                "path": core["path"],
+                "bytes_written": core["bytes_written"],
+            }
+        return RoutedWriteResult(
+            outcome="success",
+            data=data,
+            diagnostics=diagnostics,
+        )
+
+    def _core_error_to_routed_write(
+        self,
+        core: dict[str, Any],
+        diagnostics: dict[str, Any],
+    ) -> RoutedWriteResult:
+        """Map a WriteExecutor error result to RoutedWriteResult (concept 3.4).
+
+        Shared by the plain auto-write and the edit auto-branch -- both consume
+        the executor's typed reason_code (never substrings). path_validation /
+        file_not_found / is_directory are post-access races ->
+        denied/<reason>/race. operation_failed (and a defensive integrity
+        failure_class, unreachable on the auto path since target_pre_hash=None)
+        -> error/operation_failed.
+        """
+        reason_code = core.get("reason_code")
         race_diag = {**diagnostics, "race_after_access_check": True}
-
-        # Resolve the boundary; stateless file_ops consumes it.
-        resolved = resolve_path(diagnostics["client_workspace_root"], path)
-        if isinstance(resolved, PathResolutionError):
+        if reason_code == "path_validation":
             return RoutedWriteResult(
                 outcome="denied",
                 reason=_R_PATH_VALIDATION_ERROR,
                 diagnostics=race_diag,
             )
-
-        try:
-            if action == "write":
-                raw = self._file_ops.write_file(
-                    resolved, params.content,  # type: ignore[attr-defined]
-                )
-            elif action == "append":
-                raw = self._file_ops.append_file(
-                    resolved, params.content,  # type: ignore[attr-defined]
-                )
-            elif action == "delete":
-                raw = self._file_ops.delete_file(resolved)
-            else:
-                # Unreachable: validated in route_write step 1 + edit-filter.
-                return RoutedWriteResult(
-                    outcome="error",
-                    failure_class=_FC_OPERATION_FAILED,
-                    diagnostics=diagnostics,
-                )
-        except PathValidationError:
-            return RoutedWriteResult(
-                outcome="denied",
-                reason=_R_PATH_VALIDATION_ERROR,
-                diagnostics=race_diag,
-            )
-        except FileNotFoundError:
+        if reason_code == "file_not_found":
             return RoutedWriteResult(
                 outcome="denied",
                 reason=_R_FILE_NOT_FOUND,
                 diagnostics=race_diag,
             )
-        except IsADirectoryError:
+        if reason_code == "is_directory":
             return RoutedWriteResult(
                 outcome="denied",
                 reason=_R_IS_DIRECTORY,
                 diagnostics=race_diag,
             )
-        except Exception:
-            return RoutedWriteResult(
-                outcome="error",
-                failure_class=_FC_OPERATION_FAILED,
-                diagnostics=diagnostics,
-            )
-
         return RoutedWriteResult(
-            outcome="success",
-            data=dict(raw) if isinstance(raw, dict) else None,
+            outcome="error",
+            failure_class=_FC_OPERATION_FAILED,
             diagnostics=diagnostics,
         )
 
@@ -917,22 +942,22 @@ class OperationRouter:
 
         content_after = edit_result["content_after"]
 
-        # 4a. Allow: write content_after directly.
+        # 4a. Allow: write content_after via the shared WriteExecutor.
+        #     action="edit" is preserved as the requested action (the core
+        #     maps edit->write internally); the success data keeps the edit
+        #     shape (path/diff/edits_applied) from edit_result, not the core's
+        #     bytes_written -- BL-071 changes no edit-auto wire. The core runs
+        #     with target_pre_hash=None (synchronous post-access write, no
+        #     drift window; see _dispatch_auto_approve_write).
         if decision.status == "allow":
-            try:
-                self._file_ops.write_file(resolved, content_after)
-            except PathValidationError:
-                return RoutedWriteResult(
-                    outcome="denied",
-                    reason=_R_PATH_VALIDATION_ERROR,
-                    diagnostics=race_diag_base,
-                )
-            except Exception:
-                return RoutedWriteResult(
-                    outcome="error",
-                    failure_class=_FC_OPERATION_FAILED,
-                    diagnostics=diagnostics,
-                )
+            core = self._write_executor.execute_from_content(
+                action="edit",
+                path=path,
+                current_client_root=diagnostics["client_workspace_root"],
+                content=content_after,
+            )
+            if core.get("status") != "success":
+                return self._core_error_to_routed_write(core, diagnostics)
             return RoutedWriteResult(
                 outcome="success",
                 data={

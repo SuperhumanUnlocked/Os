@@ -157,6 +157,7 @@ class MCPAdapter:
             access_service=self.access_service,
             file_ops=self.file_ops,
             confirmation_hub=self.confirmation_hub,
+            write_executor=self.access_service.write_executor,
         )
     
     # ========================================================================

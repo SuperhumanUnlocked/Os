@@ -152,9 +152,10 @@ class WriteExecutor:
         Content-agnostic: callers supply content already in memory (None for
         delete). Returns the classified result shape:
 
-          success (write/append/edit): {"status":"success", "bytes_written"}
+          success (write/append/edit): {"status":"success", "path",
+                                        "bytes_written"}
           success (delete):            {"status":"success","action":"delete",
-                                        "bytes_deleted"}
+                                        "path", "bytes_deleted"}
           error:                       {"status":"error",
                                         "failure_class":"integrity"|"domain",
                                         "reason_code": <typed>, "error",
@@ -219,6 +220,7 @@ class WriteExecutor:
                 return {
                     "status": "success",
                     "action": "delete",
+                    "path": resolved.relative,
                     "bytes_deleted": result["bytes_deleted"],
                 }
 
@@ -250,6 +252,7 @@ class WriteExecutor:
 
             return {
                 "status": "success",
+                "path": resolved.relative,
                 "bytes_written": len(content.encode("utf-8")),
             }
 
