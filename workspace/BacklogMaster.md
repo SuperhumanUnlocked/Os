@@ -134,7 +134,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-054 | Database Resilience & Recovery Strategy | INFRA | — | SPIKE | CROSS | M | IDEA | 2026-05-01 |
 | BL-055 | Registry Seed / Reconstructability | EC | S0 | NEW | CROSS | M | IDEA | 2026-05-01 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
-| BL-065 | Test-Suite Plausibility & Sinnhaftigkeits-Audit | CROSS | — | RESEARCH | CROSS | M | IDEA | 2026-05-13 |
 | BL-069 | Gepetto MCP Tooling Adapter Audit & Optimization (gepetto-access + HTTP-Adapter) | INFRA | — | RESEARCH | CROSS | M | IDEA | 2026-05-24 |
 
 ### Cluster G — Research & Spikes
@@ -465,10 +464,10 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
   - **C2 — `print()` in Produktiv-`__init__` statt strukturiertem Logger.** `access_service.py:308–311` benutzt `print(f"[AccessService] Startup: cleaned ...")` in produktivem Init-Code. Repo-weite Sondierung steht aus — vermutlich gibt es mehr Stellen. Eigenständiger Sweep nötig: Klassifizierung (Debug / Status / Error / CLI-Output), Logger-Pattern (gibt es Repo-Konvention?), mechanische Umsetzung.
   - **C4 — Toter `'expired'`-Status im `SessionData` CHECK-Constraint.** `sqlite_session_store.py:50` deklariert `CHECK(status IN ('active', 'expired', 'terminated'))`, aber `cleanup_expired` (Zeile 198–204) macht hartes `DELETE` statt `UPDATE status='expired'`. Status ist im Code unerreichbar, im Schema dokumentiert — Schema-Lüge. Entscheidung: Soft-Delete (`UPDATE status='expired'` + konsumierende Queries prüfen) oder Hard-Delete (CHECK-Constraint auf `'active' | 'terminated'` schrumpfen). Hat Audit-Implikationen.
   - **C5 — File-Header-Changelog-Pflege — retire oder weiterpflegen?** `sqlite_session_request_store.py:7–11` hat Header-Changelog von Januar 2025; File wurde seitdem mehrfach durch BLs angefasst ohne Changelog-Update. Vermutlich repo-weit ähnliches Bild. Strategische Frage: User-Memory-Linie ist klar ("history lives in git", "no historical BL references in fact sheets") — ist File-Header-Changelog die nächste konsequente Stufe (retiren) oder bleibt sie? Falls retiren: repo-weiter Grep + mechanisches Entfernen.
-  - **Test-Suite-Hygiene (aus BL-065 Audit, 2026-06-07) — eigene Triage-Charge, NICHT Session-Store:**
+  - **Test-Suite-Hygiene (aus Test-Suite-Audit, 2026-06-07) — eigene Triage-Charge, NICHT Session-Store:**
     - **Header-/Pin-/Doku-Drift** (verwandt zu C5 Header-Changelog-Retirement): DependsOn `pip:pytest@7.4.3` veraltet (Suite läuft 8.x) in allen 7 MCP-Tool-Tests; pytest-Pin streut 7.4.0/7.4.3/8.0.0 über die 6 AP-4-Files; `test_mcp_governance.py` Header-Summary nennt entfernte Features (JIT config freshness, polling T1-T10); literaler `\u2014` statt Em-Dash in 4 DTO-Test-Files; non-V1.4 Sprint-2-Header in test_chat_integration/test_engine/test_ollama.
     - **Hardening:** ResourceWarning unclosed sqlite, Root-Cause `persistence/runner.py:413` (Prod-Code, nicht Test); `sys.path.insert` + nicht-package-relative Imports in `test_session_manager.py` + `test_session_request_store.py` (gleiches Identity-Store-Territorium wie B1/B2); assertion-loser `test_dynamic_endpoint.py::test_no_env_no_config_returns_none` (fängt keine Mutation — reparieren oder droppen).
-    - **Verwaiste Test-Konsolidierungs-Kandidaten** (aufgreifen falls Test-Audit wieder läuft): (a) `forward_*`-Familie (execution_router/ap10_m2_routing/messages_passthrough/dynamic_endpoint, gemeinsames httpx-Mock, S2/S5-Execution-Forward, nicht in WL-1–6); (b) WL-6 `GET /ops/clients` DTO-Mirror — `test_workspace_root_per_client::test_get_clients_returns_governance_dto_shape` spiegelt `test_ops_authz::test_ops_clients_get_authorized` (gleiche L4-Assertion+Fixture), in BL-065 als Drop verifiziert aber deferred (1 Test).
+    - **Verwaiste Test-Konsolidierungs-Kandidaten** (aufgreifen falls Test-Audit wieder läuft): (a) `forward_*`-Familie (execution_router/ap10_m2_routing/messages_passthrough/dynamic_endpoint, gemeinsames httpx-Mock, S2/S5-Execution-Forward, nicht in WL-1–6); (b) WL-6 `GET /ops/clients` DTO-Mirror — `test_workspace_root_per_client::test_get_clients_returns_governance_dto_shape` spiegelt `test_ops_authz::test_ops_clients_get_authorized` (gleiche L4-Assertion+Fixture), im Test-Suite-Audit als Drop verifiziert aber deferred (1 Test).
 - **Why one BL, not five:**
   - **B1+B2 belong together** — beide berühren die zwei `sqlite_session_*_store.py` Files, beide ändern `_connect()` und/oder Datetime-Handling. Splitting würde künstliche Schnitte ins gleiche Code-Territorium machen.
   - **C2, C4, C5 are separable** — jeweils eigene Charakteristik (repo-weiter Sweep / Schema-Frage / Strategie-Frage). Bei Konzept-Ausarbeitung wahrscheinlich Splitting in eigene Folge-BLs (Logging Discipline Sweep für C2, Header Changelog Retirement falls C5-Entscheidung dafür) — Nummern erst bei Anlage vergeben.
@@ -698,34 +697,6 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 
 ---
 
-### BL-065 — Test-Suite Plausibility & Sinnhaftigkeits-Audit
-
-**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-13
-
-- **Trigger:** Aufgekommen 2026-05-13 während BL-053 Phase-III Watch-Item-Review. Watch-Item aus AP-I-6 (`test_s2_registry.py` Cutover-Pin-Konsolidierung, 3 Methoden als Cutover-Pins für Lifecycle-Store-Migration nach abgeschlossenem Cutover) sollte ursprünglich "bei nächster Test-Suite-Pflege" mitgezogen werden. Operator-Beobachtung: viele Tests stammen aus Sprint-Phasen vor dem Assessment-Center-Konzept (BL-046, BL-051, früher) und enthalten ähnliche Cutover-Pins, Sprint-Spezifika, Smoke-Reste oder Redundanzen. Watch-Item zu eng — das ist kein punktuelles Cleanup, sondern ein systematisches Audit-Thema.
-- **Topic:** Plausibilitäts- und Sinnhaftigkeits-Audit der gesamten Pytest-Suite (1715 Tests Stand 2026-05-13) in `Gepetto/`-Repo. Pro Test die Frage: lebt das noch sinnvoll, oder ist es Sprint-Pin / Cutover-Pin / Dead-Trigger / Redundanz?
-- **Motivation:** Die Test-Suite ist die einzige automatisierte Verifikations-Linie der Codebase. Tests, die produktiv keinen Wert mehr liefern (z.B. Cutover-Pins nach abgeschlossenem Cutover, Smoke-Tests für längst gedroppte Endpoints, redundante Coverage durch BL-Hilfs-Tests), belasten den Pytest-Lauf, verschleiern echte Coverage-Lücken und erschweren das Lesen der Suite für neue Änderungen. Ein systematischer Pass kann die Suite verschlanken und gleichzeitig Lücken identifizieren, wo Coverage fehlt.
-- **Sub-questions to clarify before commitment:**
-  1. **Audit-Methodik:** File-by-File walk-through, oder Cluster-basiert (Sprint-Pins zuerst, dann Redundanzen, dann Smoke-Reste)? Stichprobe oder Vollabdeckung?
-  2. **Bewertungs-Kriterien:** Was qualifiziert einen Test als "nicht mehr sinnvoll"? Beispiele: prüft Cutover-Pfad ohne aktiven Konsumenten; prüft Endpoint/Methode, die nicht mehr existiert; dupliziert Coverage eines anderen Tests; Sprint-spezifisch ohne Generalisierungs-Wert.
-  3. **Coverage-Lücken:** Audit findet vermutlich nicht nur tote Tests, sondern auch Bereiche mit unzureichender Coverage. Wie werden Lücken klassifiziert und priorisiert?
-  4. **Spawning-Strategie:** Audit produziert vermutlich N Cluster (Drop-Kandidaten, Konsolidierungs-Kandidaten, Coverage-Lücken). Jeder Cluster ein Folge-BL, oder gemeinsamer Cleanup-BL nach Audit?
-  5. **Risk-Profil:** Test-Drop ist riskant — ein Test kann unentdeckte Regressionen verhindern, deren Fehlen niemand bemerkt bis das Verhalten produktiv bricht. Welche Schwelle für "sicher droppbar" vs. "unsicher, behalten"?
-- **Expected Output:** Audit-Bericht (vermutlich 2-3 Seiten) mit klassifizierten Befunden: (a) Liste der droppbaren Tests mit Begründung, (b) Liste der konsolidierbaren Test-Cluster mit Vorschlag, (c) Liste identifizierter Coverage-Lücken mit Priorität. Aus dem Bericht entstehen 0..N Folge-BLs für die konkrete Umsetzung. Der Audit selbst entfernt keine Tests.
-- **Triangle-Review-Pflicht:** Ja. Test-Suite ist die einzige automatisierte Verifikations-Linie. Audit-Methodik und Drop-Kriterien sollten reviewt sein, bevor Drops ausgeführt werden.
-- **Affected Components:**
-  - `Gepetto/config/tests/`, `Gepetto/EC/**/tests/`, `Gepetto/M2/tests/`, `Gepetto/persistence/tests/`, `Gepetto/MK/**/tests/`, `Gepetto/tests/` (alle 1715 Pytest-Files in Scope)
-  - Folge-BLs greifen je nach Cluster auf einzelne Test-Dateien zu
-- **Estimated Aufwand:** M für den Audit-Bericht (1-2 Sessions mit Cluster-orientiertem Walkthrough). Folge-BLs sind separat geschnitten.
-- **Dependencies:** Keine harten. Logisch sinnvoll nach BL-053-Closure, weil Phase-I die Sprint-Lehre aus dem Production-Code entfernt hat — die Test-Side-Bereinigung ist der Spiegel davon.
-- **Why IDEA:** Audit-Methodik, Bewertungs-Kriterien und Risk-Schwelle sind Concept-Level-Fragen, nicht Implementation. Pre-Audit-Triangle-Review nötig.
-- **Not in scope:**
-  - Drops oder Konsolidierungen selbst (Folge-BLs)
-  - Live-Smoke-Test-Strategie (separater Aspekt; Pytest != Live-System per Phase-4.3-Smoke-Lehre)
-  - Pytest-Infrastructure-Refactors (z.B. Fixture-Konsolidierung) — das wäre separates Hygiene-Item
-
----
-
 ### BL-069 — Gepetto MCP Tooling Adapter Audit & Optimization
 
 **Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-06-02
@@ -787,7 +758,7 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 - **Not in scope:**
   - S1-Routing-Erzwingung-Sicherheitsaspekt (BL-058)
   - /execute-class Response Contracts (BL-064 — Domain-Endpoint-spezifisch, nicht Tooling)
-  - Pytest-Infrastructure (BL-065)
+  - Pytest-Infrastructure-Refactors (separates Hygiene-Thema, kein aktives BL)
   - Profile-Generator und Container-Tooling (BL-050)
   - Implementation der gefundenen Optimierungen — das sind Folge-BLs
 
@@ -826,7 +797,7 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 
 - **Why READY:** Dependency BL-070 closed; Scope + Sequence definiert. Concept + Triangle beim WP-Start.
 
-- **Test-Input (BL-065 Audit, 2026-06-07):** Der auto/approve-Execution-Split spiegelt sich 1:1 in den Tests — `test_route_write_auto_approve_success` (router → `file_ops` direkt) vs `test_execute_{write/append/delete/edit}_*` (WriteExecutor → `file_ops`). Heute zwei reale Prod-Pfade, beide Test-Sets nötig. **Sobald BL-071 auto durch den WriteExecutor unifiziert, werden die router-auto-dispatch-Tests Konsolidierungs-Kandidat** (ein Pfad → ein Test-Set). Nebenbefund für den Umbau: write-existing→hash ist an L4 (MCP) + L3 (router) getestet, write-new→None nur an L3 — additive Coverage-Lücke (kein L4-Pendant), beim Pfad-Rework mitnehmen.
+- **Test-Input (Test-Suite-Audit, 2026-06-07):** Der auto/approve-Execution-Split spiegelt sich 1:1 in den Tests — `test_route_write_auto_approve_success` (router → `file_ops` direkt) vs `test_execute_{write/append/delete/edit}_*` (WriteExecutor → `file_ops`). Heute zwei reale Prod-Pfade, beide Test-Sets nötig. **Sobald BL-071 auto durch den WriteExecutor unifiziert, werden die router-auto-dispatch-Tests Konsolidierungs-Kandidat** (ein Pfad → ein Test-Set). Nebenbefund für den Umbau: write-existing→hash ist an L4 (MCP) + L3 (router) getestet, write-new→None nur an L3 — additive Coverage-Lücke (kein L4-Pendant), beim Pfad-Rework mitnehmen.
 
 
 ---
