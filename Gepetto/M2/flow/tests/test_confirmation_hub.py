@@ -101,7 +101,7 @@ def mock_config():
 def mock_write_executor():
     """Mock WriteExecutor"""
     executor = Mock(spec=WriteExecutor)
-    executor.execute = Mock(return_value={"status": "success", "bytes_written": 100})
+    executor.execute_from_event = Mock(return_value={"status": "success", "bytes_written": 100})
     return executor
 
 
@@ -169,7 +169,7 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
         client_root_at_request=CLIENT_ROOT,
     )
 
-    mock_write_executor.execute.return_value = {
+    mock_write_executor.execute_from_event.return_value = {
         "status": "success",
         "bytes_written": 12,
     }
@@ -181,7 +181,7 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
     assert result.outcome == "executed"
     assert result.current_status == "executed"
     assert result.details["written_bytes"] == 12
-    assert mock_write_executor.execute.called
+    assert mock_write_executor.execute_from_event.called
 
     # Store state transitioned to executed
     record = confirmation_hub.store.get(request_id)
@@ -216,7 +216,7 @@ def test_approve_request_propagates_approved_by_to_result(
         client_root_at_request=CLIENT_ROOT,
     )
 
-    mock_write_executor.execute.return_value = {
+    mock_write_executor.execute_from_event.return_value = {
         "status": "success",
         "bytes_written": 12,
     }
@@ -294,7 +294,7 @@ def test_approve_request_target_hash_mismatch_rejects_and_cleans(
     # The WriteExecutor owns the target pre-hash check now and
     # reports a classified integrity failure; the Hub must surface it verbatim
     # as failed/integrity with the executor's reason.
-    mock_write_executor.execute.return_value = {
+    mock_write_executor.execute_from_event.return_value = {
         "status": "error",
         "failure_class": "integrity",
         "error": "Target file changed since request (retry with new request)",
@@ -507,7 +507,7 @@ def test_approve_request_content_none_skips_payload_hash(confirmation_hub, temp_
     target_file = temp_dir["workspace_root"] / "doomed.txt"
     target_file.write_text("delete me", encoding='utf-8')
 
-    confirmation_hub.write_executor.execute = Mock(
+    confirmation_hub.write_executor.execute_from_event = Mock(
         return_value={"status": "success", "action": "delete", "bytes_deleted": 9}
     )
 
@@ -754,7 +754,7 @@ def test_approve_drift_changed_rejects(confirmation_hub, mock_write_executor):
     # Rejection class, not a failure: a drift rejection carries no failure_class.
     assert result.failure_class is None
     # Executor never reached — the gate runs before store.approve.
-    assert not mock_write_executor.execute.called
+    assert not mock_write_executor.execute_from_event.called
 
     record = confirmation_hub.store.get(request_id)
     assert record.status == "rejected"
@@ -782,7 +782,7 @@ def test_approve_unverifiable_missing_current_root_rejects(
     assert result.outcome == "rejected"
     assert result.reason == CLIENT_ROOT_UNVERIFIABLE_REASON
     assert result.current_status == "rejected"
-    assert not mock_write_executor.execute.called
+    assert not mock_write_executor.execute_from_event.called
 
 
 def test_approve_unverifiable_legacy_null_snapshot_rejects(
@@ -820,7 +820,7 @@ def test_approve_unverifiable_legacy_null_snapshot_rejects(
     assert result.outcome == "rejected"
     assert result.reason == CLIENT_ROOT_UNVERIFIABLE_REASON
     assert result.current_status == "rejected"
-    assert not mock_write_executor.execute.called
+    assert not mock_write_executor.execute_from_event.called
 
 
 def test_approve_carries_current_client_root_to_executor_event(
@@ -829,7 +829,7 @@ def test_approve_carries_current_client_root_to_executor_event(
     """Successful approval carries the validated current root into the executor event.
 
     Carrier: _record_to_executor_event injects current_client_root into the
-    dict handed to WriteExecutor.execute, which resolves the target path
+    dict handed to WriteExecutor.execute_from_event, which resolves the target path
     against this root. This pins the carrier's presence on the event.
     """
     request_id = confirmation_hub.create_request(
@@ -839,7 +839,7 @@ def test_approve_carries_current_client_root_to_executor_event(
         content="Test Content",
         client_root_at_request=CLIENT_ROOT,
     )
-    mock_write_executor.execute.return_value = {
+    mock_write_executor.execute_from_event.return_value = {
         "status": "success",
         "bytes_written": 12,
     }
@@ -847,5 +847,5 @@ def test_approve_carries_current_client_root_to_executor_event(
     result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
 
     assert result.outcome == "executed"
-    event = mock_write_executor.execute.call_args.args[0]
+    event = mock_write_executor.execute_from_event.call_args.args[0]
     assert event["current_client_root"] == CLIENT_ROOT

@@ -349,7 +349,7 @@ class ConfirmationHub:
         #    executor returns a classified failure (integrity / domain); the
         #    mapping below turns it into the failed/<class> response shape.
         created_event = self._record_to_executor_event(record, current_client_root)
-        result = self.write_executor.execute(created_event)
+        result = self.write_executor.execute_from_event(created_event)
 
         if result.get("status") == "success":
             executed_details = {

@@ -15,6 +15,8 @@
 #   that resolves the target against current_client_root (real PathResolver),
 #   verifies target pre-hash, then mutates via file_ops. file_ops is mocked;
 #   path resolution uses the real resolver against a real temp workspace.
+#   These tests exercise the pending adapter (execute_from_event); the auto
+#   adapter (execute_from_content) and the shared core are covered in AP-3.
 # DocID: "b2c3d4e5f6a789012345678901234567890abcde"
 # Visibility: "Visible"
 # Calls: []
@@ -34,8 +36,9 @@ Tests:
 6. delete branch, payload-None hard error, edit, unknown action
 
 The executor takes only file_ops; it resolves the target via
-the real PathResolver against request['current_client_root']. file_ops
-methods receive a ResolvedPath (not a raw path string).
+the real PathResolver against event['current_client_root']. file_ops
+methods receive a ResolvedPath (not a raw path string). These tests drive
+the pending adapter execute_from_event(event).
 """
 
 import pytest
@@ -119,7 +122,7 @@ def test_execute_write_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     }
     
     # Execute
-    result = write_executor.execute(request)
+    result = write_executor.execute_from_event(request)
     
     # Verify result
     assert result["status"] == "success"
@@ -155,7 +158,7 @@ def test_execute_append_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     }
     
     # Execute
-    result = write_executor.execute(request)
+    result = write_executor.execute_from_event(request)
     
     # Verify result
     assert result["status"] == "success"
@@ -190,7 +193,7 @@ def test_path_resolution_failure_domain_error(write_executor, mock_file_ops, tem
     }
     
     # Execute
-    result = write_executor.execute(request)
+    result = write_executor.execute_from_event(request)
     
     # Verify domain failure, no mutation attempted.
     assert result["status"] == "error"
@@ -223,7 +226,7 @@ def test_file_ops_error_propagation(write_executor, mock_file_ops, temp_dir):
     mock_file_ops.write_file.side_effect = Exception("Disk full")
     
     # Execute
-    result = write_executor.execute(request)
+    result = write_executor.execute_from_event(request)
     
     # Verify error propagation
     assert result["status"] == "error"
@@ -253,7 +256,7 @@ def test_utf8_content_handling(write_executor, mock_file_ops, temp_dir):
     }
     
     # Execute
-    result = write_executor.execute(request)
+    result = write_executor.execute_from_event(request)
     
     # Verify success
     assert result["status"] == "success"
@@ -288,7 +291,7 @@ def test_unknown_action_type(write_executor, temp_dir):
     }
     
     # Execute
-    result = write_executor.execute(request)
+    result = write_executor.execute_from_event(request)
     
     # Verify error
     assert result["status"] == "error"
@@ -314,7 +317,7 @@ def test_execute_delete_removes_file(write_executor, temp_dir):
         "payload_hash": None
     }
     
-    result = write_executor.execute(request)
+    result = write_executor.execute_from_event(request)
     
     assert result["status"] == "success"
     assert result["action"] == "delete"
@@ -332,7 +335,7 @@ def test_execute_write_with_payload_none_hard_error(write_executor, temp_dir):
         "payload_hash": None
     }
     
-    result = write_executor.execute(request)
+    result = write_executor.execute_from_event(request)
     
     assert result["status"] == "error"
     assert "requires payload" in result["error"]
@@ -352,7 +355,7 @@ def test_execute_edit_writes_content_after(write_executor, mock_file_ops, temp_d
         "payload_hash": "sha256:cafe",
     }
 
-    result = write_executor.execute(request)
+    result = write_executor.execute_from_event(request)
 
     assert result["status"] == "success"
     assert result["bytes_written"] == len("materialized content".encode("utf-8"))
@@ -389,7 +392,7 @@ def test_target_pre_hash_mismatch_integrity_failure(write_executor, mock_file_op
         "target_pre_hash": "sha256:recorded_at_request",
     }
 
-    result = write_executor.execute(request)
+    result = write_executor.execute_from_event(request)
 
     assert result["status"] == "error"
     assert result["failure_class"] == "integrity"
