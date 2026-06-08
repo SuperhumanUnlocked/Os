@@ -778,10 +778,20 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 
 - **Sequence position:** **NACH BL-070.** Solange die Adapter noch migriert werden, bleibt die Router-Innenseite stabil; erst wenn alle Konsumenten über `route_write` laufen, lohnt der interne Umbau ohne paralleles Risiko.
 
-- **Goal:** Auto-approve und pending teilen sich einen gemeinsamen Execution-Pfad durch `WriteExecutor`. Konkret: `WriteExecutor.execute()` akzeptiert content-from-memory (heute liest es `payload_file: Path`) — entweder als content-in-memory-Variante oder via synthetic-request-Konstruktor. Dann routen `_dispatch_auto_approve_write` und der auto-Branch von `_dispatch_edit` durch denselben `WriteExecutor`-Aufruf wie der pending-Pfad. Ein Execution-Weg, eine Stelle für Hash-/Exception-/Diagnostics-Discipline.
+- **Goal:** Auto-approve und pending teilen sich einen gemeinsamen Execution-Pfad durch `WriteExecutor`. Konkret (Triangle-Beschluss 2026-06-08, siehe unten): geteilter Execution-Core im `WriteExecutor` + zwei dünne Adapter. `_dispatch_auto_approve_write` und der auto-Branch von `_dispatch_edit` routen durch den Content-Adapter, der pending-Pfad durch den Event-Adapter. Ein Execution-Weg, eine Stelle für Hash-/Exception-/Diagnostics-Discipline.
+
+- **Triangle-Beschluss (2026-06-08) — Plan of Record: Option C (pure Core + Adapter).** ChatGPT + Gemini deckungsgleich; A (XOR-Parameter) und B (synthetic Temp-File) verworfen. Tragendes Argument: Domänen-Disziplin — der EC-`WriteExecutor` bleibt workflow-agnostisch, kein M²-Aufrufer-Wissen im Contract (*nicht* BL-05Z-getrieben; BL-05Z fasst den Executor strukturell nicht an). Beschlossene Shape:
+  1. Router führt keine direkte `file_ops`-Write-Mutation mehr aus.
+  2. `WriteExecutor`: geteilter Core (content-agnostisch, `target_pre_hash` als Parameter); edit→write-Mapping lebt **einmal** im Core (löst die heutige Dreifach-Kodierung).
+  3. Pending → `execute_from_event` (payload_file + payload_hash, heutige Semantik unverändert).
+  4. Auto → `execute_from_content` (content-in-memory, kein Temp-File, kein I/O-Overhead).
+  5. `target_pre_hash=None` nur für **synchronen** auto-Pfad — Invariante; kippt, falls auto je async/queued wird (dann pre-hash zwingend). Notiz gehört an den künftigen async-Trigger, nicht in BL-071.
+  6. Executor-Result **einmal im Router** in `RoutedWriteResult` gemappt (Adapter fängt, Core sauber); Vokabular-Konsolidierung bleibt BL-05Z.
+  7. Tests: Semantik gegen den Core (Executor-Suite); Router-auto-dispatch-Tests → Contract-Tests; additive L4-Lücke (`write-new→None`) mitnehmen.
+  - **Probe-2 verifiziert (2026-06-08):** `payload_hash` wird vom Executor nicht konsumiert (`execute()` liest ihn nie); alle Konsumenten leben in der Pending-Lineage (`pending_writes`-Row + `PendingRequestDetailDTO.payload_hash`, bereits `Optional`). Kein geteilter Post-Exec-Listener, den der auto-Pfad speist → C sicher, Event-Adapter bleibt byte-identisch.
 
 - **Affected Components (preliminary):**
-  - EDIT: `Gepetto/EC/file_service/write_executor.py` (Verortung verifiziert 2026-06-08) — `execute()` um content-from-memory erweitern. Heute liest es `payload_file: Path`; der auto-Pfad hält content im Speicher (`params.content`), hat keinen Temp-File und keinen `payload_hash`-Contract (den prüft heute der Hub, der im auto-Fall fehlt).
+  - EDIT: `Gepetto/EC/file_service/write_executor.py` (Verortung verifiziert 2026-06-08) — Option-C-Refactor: geteilter Core (`_mutate`, content-agnostisch, pre-hash als Parameter) + zwei Adapter `execute_from_event` (pending, heutige `execute()`-Semantik) und `execute_from_content` (auto, content-in-memory). API-Bruch berührt den Hub-Aufruf (`confirmation_hub.py:352`) — im selben AP-Commit.
   - EDIT: `Gepetto/M2/flow/operation_router.py` — `_dispatch_auto_approve_write` + `_dispatch_edit` auto-Branch auf gemeinsamen `WriteExecutor`-Pfad umstellen; direkter `file_ops`-Schreibaufruf fällt im selben Commit.
   - EDIT: Tests — Router-Write-Tests auf den unifizierten Pfad anpassen.
 
@@ -799,7 +809,7 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
   - Action-Registry (→ BL-070)
   - Worker-Authz (→ BL-070)
 
-- **Why READY:** Dependency BL-070 closed; Scope + Sequence definiert. Concept + Triangle beim WP-Start.
+- **Why READY:** Dependency BL-070 closed; Scope + Sequence definiert; Options-Triangle abgeschlossen (Plan of Record: Option C, Probe-2 verifiziert). Offen nur: Concept-Ausarbeitung (Core-/Adapter-Signaturen + AP-Schnitt) beim WP-Start.
 
 - **Test-Input (Test-Suite-Audit, 2026-06-07):** Der auto/approve-Execution-Split spiegelt sich 1:1 in den Tests — `test_route_write_auto_approve_success` (router → `file_ops` direkt) vs `test_execute_{write/append/delete/edit}_*` (WriteExecutor → `file_ops`). Heute zwei reale Prod-Pfade, beide Test-Sets nötig. **Sobald BL-071 auto durch den WriteExecutor unifiziert, werden die router-auto-dispatch-Tests Konsolidierungs-Kandidat** (ein Pfad → ein Test-Set). Nebenbefund für den Umbau: write-existing→hash ist an L4 (MCP) + L3 (router) getestet, write-new→None nur an L3 — additive Coverage-Lücke (kein L4-Pendant), beim Pfad-Rework mitnehmen.
 
