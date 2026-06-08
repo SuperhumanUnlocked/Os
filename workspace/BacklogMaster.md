@@ -558,6 +558,7 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
   - Änderungen am Routing-Algorithmus (`decide_route`).
   - Streaming-Responses (BL-041).
 - **Dependencies:** **BL-051 fully merged**, **BL-061 closed** (DTO-Pattern in M² etabliert, dient als Grundlage). Synergie mit **BL-063** (Correlation ID Discipline) — wenn BL-063 vor BL-064 läuft, kann der DTO `correlation_id` als Pflichtfeld führen.
+- **Andock BL-026 (2026-06-08):** BL-026 AP4 entwirft einen typed, versioned outcome envelope (`failure_class`, `terminal_scope`, `correlation_id`/`trace_ref`, RFC-7807) für die Tool-Result-Achse (S1→S5→LLM). BL-064s Discriminated-Union-Vertrag für `/execute` (M²→S2/S5) ist dasselbe Vertragsmuster und überlappt am Envelope-/Error-Feld-Set. Concept-Phase: Feld-Taxonomie an der BL-026-AP4-Grundform ausrichten statt unabhängig erfinden — sonst zwei divergierende Envelope-Designs durch Triangle. Offene Architektur-Frage (separate Stance vor Edit): ist BL-026 AP4 der Vertrags-Owner, von dem BL-064 und BL-05Z spezialisieren?
 
 ---
 
@@ -613,6 +614,7 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
   - Distributed-Tracing-Backend (Jaeger, Tempo etc.) — das wäre eine Epoptis-Frage und eigenes BL.
   - Log-Aggregation (eigenes BL, ggf. Teil von Epoptis).
 - **Dependencies:** **BL-051 fully merged** (DTO-Verträge stabil als Anker). Synergisch mit BL-058 (S1-Audit) und BL-062 (Identity — IDs können mit Identity-Tokens kombiniert werden).
+- **Andock BL-026 (2026-06-08):** BL-026 AP4-Target fordert `correlation_id`/`trace_ref` als First-Class-Feld im Tool-Result-Envelope. BL-063 ist der deklarierte Cross-Service-Owner für genau dieses Feld. Owner-Klärung: läuft BL-063 vor BL-026, konsumiert BL-026 das ID-Format; sonst definiert BL-026 vorläufig und BL-063 adoptiert. In beiden Reihenfolgen ein gemeinsames Format, nicht zwei.
 
 ---
 
@@ -752,6 +754,7 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 - **Estimated Aufwand:** M für den Audit selbst (1-2 Sessions mit systematischer Tool-Surface-Sichtung + Response-Analyse). Implementation-Folge-BLs separat geschnitten, einzeln vermutlich S-M.
 
 - **Dependencies:** Keine harten. Logisch sinnvoll nach BL-05Y-Closure (HTTP-Adapter werden in AP-3 bis AP-6 ohnehin angefasst — Audit kann auf den Post-BL-05Y-Stand aufbauen). Synergie mit **BL-058** (MCP/HTTP Adapter S1-Routing-Erzwingung — adressiert Sicherheits-Aspekt der gleichen Adapter-Surfaces), **BL-064** (/execute Response Contract — adressiert Response-Shape-Disziplin für eine spezifische Endpoint-Klasse).
+- **Andock BL-026 (2026-06-08):** BL-026 AP1–AP3 (Inventory der System-/Tool-Texte über MCP/Chat/Worker-Kanäle) sichtet dieselben Tool-Response-Shapes wie das BL-069-Audit (Sub-questions 1+2: Befehlsvollständigkeit, Response-Token-Effizienz, `retryable`, redundante Audit-Metadaten). Reihenfolge: BL-069 vor BL-026 AP4 ODER Merge des Audits in BL-026 AP1–AP3 — sonst doppelte Sichtung derselben Surface. Concept-Phase BL-026 entscheidet Merge vs. Vorlauf.
 
 - **Why IDEA:** Audit-Scope, Befehlsvollständigkeits-Kriterien und Token-Optimierungs-Schwelle sind Concept-Level-Fragen. Pre-Audit-Triangle-Review nötig, weil Tooling-Interfaces ALLE AI-Konsumenten betreffen.
 
