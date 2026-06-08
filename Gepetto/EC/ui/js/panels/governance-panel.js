@@ -299,8 +299,9 @@ class GovernancePanel {
   }
 
   renderRequestCard(item) {
+    const writeLabel = (item.action || 'write').toUpperCase();
     const typeLabels = {
-      write: '<span class="request-type write">WRITE</span>',
+      write: `<span class="request-type write">${writeLabel}</span>`,
       session: '<span class="request-type session">SESSION</span>',
       unknown: '<span class="request-type unknown">UNKNOWN</span>'
     };
