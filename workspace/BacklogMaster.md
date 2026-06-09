@@ -88,7 +88,9 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### Cluster A — Refactoring Sprint (small, fast, low-risk)
 
-*(empty)*
+| ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
+|----|-------|--------|------|------|-------|------|----------|------|
+| BL-074 | OperationRouter dispatch param-narrowing (retire `# type: ignore[attr-defined]`) | M2 | Flow | REF | LOCAL | S | IDEA | 2026-06-09 |
 
 ### Cluster B — UI/UX Polish
 
@@ -517,6 +519,7 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
   - `Gepetto/EC/file_service/adapters/http_endpoints_*.py` (8+ Files, mechanische Konsumenten)
   - Tests: `test_mcp_governance.py`, `test_mcp_edit.py`, `test_mcp_delete.py`, `test_http_adapter.py`, `test_workspace_root_per_client.py` (~50 Asserts)
 - **Inkonsistenz-Befund (BL-071 Mini-IST, 2026-06-08):** Die Vokabular-Tabelle oben nennt `write_executor` als dritte Quelle (Filesystem-Achse `success`/`error`), aber die Affected-Files-Liste führt `Gepetto/EC/file_service/write_executor.py` nicht. Concept-Phase muss auflösen: (a) das einheitliche Vokabular reicht bis in die Executor-Return-Shape → `write_executor.py` gehört in Affected Files; oder (b) der Executor-`success`/`error`-Output wird ausschließlich Hub-seitig konsumiert/übersetzt (`OperationResult`-Mapping in `confirmation_hub.py`) → Executor bleibt unberührt, die Tabelle ist dann als „Vokabular-Quelle, nicht Touch-Site“ zu lesen. Bezug zu BL-071: dort wird der Executor-Pfad ohnehin angefasst (Execution-Unifizierung); Reihenfolge BL-071 vor BL-05Z hält die Return-Shape beim BL-05Z-Start stabil.
+- **Andock F1 (BL-072 Mini-IST, 2026-06-09):** Die drei `Routed*Result.as_dict()` in `operation_router.py` (ab BL-072 AP-1 in `routed_results.py`) sind near-identical — omit-None + defensive Copy, Unterschied nur in den Optional-Feldern. M2-DTO-seitiges Pendant derselben Serializer-Triplikation: Kandidat für den Shared-Serializer, sobald BL-05Z die Wire-Shape vereinheitlicht. Nicht separat fixen — die Relocation in BL-072 AP-1 bleibt verbatim. Wire-Output ist contract-getestet (`test_mcp_governance.py` handle_*-Mapping).
 - **What BL-05Y AP-3 already prepared:**
   - Separate Wire-Keys (`status` für AccessDecision/file_ops, `outcome` für OperationResult) — Asymmetrie am Wire sichtbar gemacht
   - `diagnostics_dict()` Duck-typed — Diagnose-Extraktion entkoppelt von Response-Vokabular
@@ -839,3 +842,17 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 - **Verifikation:** UI-only (pytest-blind). Smoke: Hard-Reload chat-first → senden ohne RuntimeLaunch-Besuch; RuntimeLaunch-Start/Stop weiterhin korrekt.
 
 - **Why INSUFFICIENT:** Root-Cause + Ziel klar, taktischer Fix live. Offen: Store-Form, Verortung am serviceHub, Load-Timing + Cache-Invalidation → Concept + Triangle beim WP-Start.
+
+---
+
+### BL-074 — OperationRouter dispatch param-narrowing (retire `# type: ignore[attr-defined]`)
+
+**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-06-09
+
+- **Trigger:** BL-072 Mini-IST (2026-06-09). `operation_router.py` greift in `route_read`/`_dispatch_read`/`route_write`/`_dispatch_*` durchgängig auf `params.path`/`.content`/`.lines`/… mit `# type: ignore[attr-defined]` zu, weil `ReadParams`/`WriteParams` Union-Typen sind und der per-Action-Subtyp statisch nicht eingegrenzt wird. Type-Checker-Lärm, kein Runtime-Bug.
+- **Current State:** Die strukturelle Action→Param-Garantie liegt in `route_*` Step 1 (REGISTRY-Lookup `params_type` + `isinstance`-Check), aber der Typ wird danach nicht narrowed → jeder Attribut-Zugriff trägt ein `# type: ignore[attr-defined]`.
+- **Target State:** Narrowing-Strategie, sodass die `# type: ignore[attr-defined]` entfallen. Optionen offen (Concept): per-Action `cast` an der Dispatch-Entry, `TypeGuard`-Helper, oder Umbau des `operation_params`-Modells (getrennte Dispatch-Signaturen statt Union-Param).
+- **Affected Files (preliminary):** `Gepetto/M2/flow/operation_router.py`, ggf. `Gepetto/M2/flow/operation_params.py`.
+- **Triangle-Pflicht:** NEIN (lokale Typing-Hygiene, kein Vertrag).
+- **Verifikation:** Full-Suite grün (verhaltens-erhaltend); eigentliches Erfolgssignal ist der Wegfall der `# type: ignore[attr-defined]` unter statischem Type-Check.
+- **Why IDEA:** Befund dokumentiert, Narrowing-Ansatz offen. Kein Andock an bestehende BLs (BL-05Z = Output-Vokabular, BL-05W = Session-Stores, BL-072 = Relocation/Approval, kein Typing-Cleanup) → eigenständiger Cluster-A-Kandidat.
