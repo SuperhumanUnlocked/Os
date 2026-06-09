@@ -103,9 +103,7 @@ def write_executor(mock_file_ops):
     return WriteExecutor(file_ops=mock_file_ops)
 
 
-# ============================================================================
 # Test 1: execute write → calls file_ops.write_file
-# ============================================================================
 
 def test_execute_write_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     """Test that execute write operation calls file_ops.write_file"""
@@ -137,9 +135,7 @@ def test_execute_write_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     assert call_args[1] == "Test Content"
 
 
-# ============================================================================
 # Test 2: execute append → calls file_ops.append_file
-# ============================================================================
 
 def test_execute_append_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     """Test that execute append operation calls file_ops.append_file"""
@@ -173,9 +169,7 @@ def test_execute_append_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     assert call_args[1] == "Append Content"
 
 
-# ============================================================================
 # Test 3: boundary-escaping path → domain error from resolver, no mutation
-# ============================================================================
 
 def test_path_resolution_failure_domain_error(write_executor, mock_file_ops, temp_dir):
     """A path escaping the client root is rejected by the PathResolver before
@@ -204,9 +198,7 @@ def test_path_resolution_failure_domain_error(write_executor, mock_file_ops, tem
     assert not mock_file_ops.write_file.called
 
 
-# ============================================================================
 # Test 4: file_ops error propagation
-# ============================================================================
 
 def test_file_ops_error_propagation(write_executor, mock_file_ops, temp_dir):
     """Test that errors from file_ops are propagated as a domain failure."""
@@ -236,9 +228,7 @@ def test_file_ops_error_propagation(write_executor, mock_file_ops, temp_dir):
     assert "Disk full" in result["error"]
 
 
-# ============================================================================
 # Test 5: UTF-8 content handling
-# ============================================================================
 
 def test_utf8_content_handling(write_executor, mock_file_ops, temp_dir):
     """Test that UTF-8 content with special characters is handled correctly"""
@@ -272,9 +262,7 @@ def test_utf8_content_handling(write_executor, mock_file_ops, temp_dir):
     assert call_args[1] == content_utf8
 
 
-# ============================================================================
 # Additional Test: Unknown action type
-# ============================================================================
 
 def test_unknown_action_type(write_executor, temp_dir):
     """Test that unknown action type returns error"""
@@ -300,9 +288,7 @@ def test_unknown_action_type(write_executor, temp_dir):
     assert "Unknown action" in result["error"]
 
 
-# ============================================================================
 # Delete Branch + Defensive Assertion Tests
-# ============================================================================
 
 def test_execute_delete_removes_file(write_executor, temp_dir):
     """Execute with action=delete removes file and returns bytes_deleted."""
@@ -368,9 +354,7 @@ def test_execute_edit_writes_content_after(write_executor, mock_file_ops, temp_d
     assert call_args[1] == "materialized content"
 
 
-# ============================================================================
 # Target pre-hash check (owned by the executor)
-# ============================================================================
 
 def test_target_pre_hash_mismatch_integrity_failure(write_executor, mock_file_ops, temp_dir):
     """A recorded target_pre_hash that no longer matches the on-disk target
@@ -404,9 +388,7 @@ def test_target_pre_hash_mismatch_integrity_failure(write_executor, mock_file_op
     assert not mock_file_ops.write_file.called
 
 
-# ============================================================================
 # Auto adapter: execute_from_content (content in memory, target_pre_hash=None)
-# ============================================================================
 
 def test_execute_from_content_write_carries_path(write_executor, mock_file_ops, temp_dir):
     """Auto write: success result carries the canonical rel path + bytes_written."""
@@ -457,9 +439,7 @@ def test_execute_from_content_never_checks_pre_hash(write_executor, mock_file_op
     assert not mock_file_ops.calculate_file_hash.called
 
 
-# ============================================================================
 # Typed reason_code production (the discriminator the router maps on, 3.3)
-# ============================================================================
 
 def test_reason_code_path_validation(write_executor, temp_dir):
     """Boundary escape -> reason_code=path_validation."""

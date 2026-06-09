@@ -63,8 +63,8 @@ from Gepetto.M2.flow.operation_params import (
     TreeParams,
     WriteContentParams,
 )
-from Gepetto.M2.flow.operation_router import (
-    OperationRouter,
+from Gepetto.M2.flow.operation_router import OperationRouter
+from Gepetto.M2.flow.routed_results import (
     RoutedPollResult,
     RoutedReadResult,
 )
@@ -160,30 +160,17 @@ class MCPAdapter:
             write_executor=self.access_service.write_executor,
         )
     
-    # ========================================================================
-    # All governance handled by OperationRouter.route_read / route_write.
-    # Adapter holds AccessService only for bootstrap.
-    # ========================================================================
+    # All governance via OperationRouter.route_read / route_write; the adapter
+    # holds AccessService only for bootstrap.
 
-    # ============================================================================
-    # Fast-Path Polling + Consumer-Poll
-    # ============================================================================
-    #
-    # Polling lives in two places:
-    #
-    #   1. Server-side fast-path (this section) — a short, in-call loop
-    #      bounded by FAST_PATH_MAX_SECONDS. Resolves transparently into
-    #      success / denied / error for the typical "operator clicks within
-    #      seconds" case. On timeout, returns a structured Pending response
-    #      and hands control back to the consumer.
-    #
-    #   2. Consumer-side poll (via access_poll) — the LLM consumer polls
-    #      explicitly with the request_id from the Pending response. Each
-    #      poll is a single zero-state call into OperationRouter.route_poll.
-    #
-    # The fast-path is a transparency/token-efficiency UX choice for the MCP
-    # transport: small LLMs benefit from skipping a round-trip when approval
-    # is fast. The HTTP adapter makes its own UX decision.
+    # Fast-Path Polling + Consumer-Poll. Polling lives in two places:
+    #   1. Server-side fast-path (this section): short in-call loop bounded by
+    #      FAST_PATH_MAX_SECONDS, resolves transparently to success/denied/error;
+    #      on timeout returns a structured Pending response and hands off.
+    #   2. Consumer-side poll (access_poll): consumer polls with the request_id,
+    #      each a single zero-state OperationRouter.route_poll call.
+    # The fast-path is a transparency/token-efficiency UX choice for MCP (small
+    # LLMs skip a round-trip when approval is fast); HTTP decides its own UX.
 
     def _fast_path_poll(
         self,
@@ -234,9 +221,7 @@ class MCPAdapter:
         )
         return result
 
-    # ============================================================================
-    # Wire Mapping: RoutedReadResult → MCP Tool Response
-    # ============================================================================
+    # Wire Mapping: RoutedReadResult → MCP Tool Response.
 
     def _routed_read_to_mcp_response(
         self,
@@ -512,9 +497,7 @@ class MCPAdapter:
             "meta": meta,
         }
 
-    # ============================================================================
-    # Consumer Poll Entry — access_poll tool implementation
-    # ============================================================================
+    # Consumer Poll Entry — access_poll tool implementation.
 
     def handle_poll(self, request_id: str) -> dict:
         """Handle access_poll tool call.
@@ -596,9 +579,7 @@ class MCPAdapter:
             "message": poll.reason or poll.failure_class or "operation_failed",
         }
     
-    # ============================================================================
-    # Read Operations
-    # ============================================================================
+    # Read Operations.
     
     def handle_list(self, path: str) -> dict:
         """Handle access_list tool call."""
@@ -690,9 +671,7 @@ class MCPAdapter:
         )
         routed = self.router.route_read(self.client_id, "tree", params)
         return self._routed_read_to_mcp_response(routed, "tree", params)
-    # ============================================================================
-    # Write Operations
-    # ============================================================================
+    # Write Operations.
     
     def handle_write(self, path: str, content: str) -> dict:
         """Handle access_write: delegate to OperationRouter.route_write (wire shaping in helpers)."""
@@ -706,9 +685,7 @@ class MCPAdapter:
         routed = self.router.route_write(self.client_id, "append", params)
         return self._routed_write_to_mcp_response(routed)
     
-    # ============================================================================
-    # Edit Operations
-    # ============================================================================
+    # Edit Operations.
     
     def handle_edit(self, path: str, edits: list[dict], dry_run: bool = False) -> dict:
         """Handle access_edit. dry_run=True routes via read_preview (preview+diff);
@@ -792,9 +769,7 @@ def main():
     # Create FastMCP server
     mcp = FastMCP("Gepetto Access Service")
     
-    # ============================================================================
-    # Read Tools
-    # ============================================================================
+    # Read Tools.
     
     @mcp.tool(annotations=_MCP_ANNOTATIONS["list"])
     def access_list(path: str) -> dict:
@@ -851,9 +826,7 @@ def main():
         """Recursive directory tree. Set max_depth to limit traversal."""
         return adapter.handle_tree(path, max_depth, exclude_patterns)
     
-    # ============================================================================
-    # Write Tools
-    # ============================================================================
+    # Write Tools.
     
     @mcp.tool(annotations=_MCP_ANNOTATIONS["write"])
     def access_write(path: str, content: str) -> dict:
@@ -879,9 +852,7 @@ def main():
         """Delete a file. Requires human approval. Directories not supported."""
         return adapter.handle_delete(path)
     
-    # ============================================================================
-    # Poll Tool
-    # ============================================================================
+    # Poll Tool.
     
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def access_poll(request_id: str) -> dict:

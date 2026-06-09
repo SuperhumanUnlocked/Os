@@ -116,9 +116,7 @@ def confirmation_hub(temp_dir, mock_config, mock_write_executor):
     )
 
 
-# ============================================================================
 # Test 1: create_request → store row + payload file created
-# ============================================================================
 
 def test_create_request_creates_row_and_payload(confirmation_hub, temp_dir):
     """create_request inserts a pending row and writes the payload file."""
@@ -154,9 +152,7 @@ def test_create_request_creates_row_and_payload(confirmation_hub, temp_dir):
     assert payload_file.read_text(encoding='utf-8') == "Hello World"
 
 
-# ============================================================================
 # Test 2: approve_request success → executes, cleans payload
-# ============================================================================
 
 def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir, mock_write_executor):
     """Successful approval executes the operation and cleans the payload."""
@@ -232,9 +228,7 @@ def test_approve_request_propagates_approved_by_to_result(
     assert result.resolved_at is not None
 
 
-# ============================================================================
 # Test 3: approve_request with payload_hash mismatch → rejects, cleans payload
-# ============================================================================
 
 def test_approve_request_payload_hash_mismatch_rejects(confirmation_hub, temp_dir):
     """Payload hash mismatch causes rejection and payload cleanup."""
@@ -270,12 +264,10 @@ def test_approve_request_payload_hash_mismatch_rejects(confirmation_hub, temp_di
     assert not payload_file.exists()
 
 
-# ============================================================================
 # Test 4: executor-reported target integrity failure → hub maps to failed/
 # integrity and cleans payload. The target pre-hash check itself moved into
 # the WriteExecutor; end-to-end detection lives in
 # test_write_executor.py — this pins the Hub's mapping of the executor result.
-# ============================================================================
 
 def test_approve_request_target_hash_mismatch_rejects_and_cleans(
     confirmation_hub, temp_dir, mock_write_executor
@@ -323,9 +315,7 @@ def test_approve_request_target_hash_mismatch_rejects_and_cleans(
     assert not payload_file.exists()
 
 
-# ============================================================================
 # Test 5: reject_request → updates state, cleans payload
-# ============================================================================
 
 def test_reject_request_updates_state_and_cleans(confirmation_hub, temp_dir):
     """reject_request transitions to rejected, persists reason, cleans payload."""
@@ -414,9 +404,7 @@ def test_reject_request_propagates_rejected_by(
     assert record.resolved_by == "internal_0"
 
 
-# ============================================================================
 # Test 6: cleanup_expired_requests → marks expired, cleans payloads
-# ============================================================================
 
 def test_cleanup_expired_marks_and_cleans(confirmation_hub, temp_dir):
     """Expired requests are transitioned to expired and their payloads removed."""
@@ -455,9 +443,7 @@ def test_cleanup_expired_marks_and_cleans(confirmation_hub, temp_dir):
     assert not payload_file.exists()
 
 
-# ============================================================================
 # content=None (delete) infrastructure
-# ============================================================================
 
 def test_create_request_content_none_no_payload_file(confirmation_hub, temp_dir):
     """create_request with content=None creates no payload file on disk."""
@@ -528,9 +514,7 @@ def test_approve_request_content_none_skips_payload_hash(confirmation_hub, temp_
     assert record.status == "executed"
 
 
-# ============================================================================
 # get_pending_requests() — shape, pending filter, client_id filter
-# ============================================================================
 
 def test_get_pending_requests_shape_and_pending_filter(confirmation_hub):
     """get_pending_requests() returns required fields and filters non-pending out."""
@@ -599,12 +583,10 @@ def test_get_pending_requests_client_id_filter(confirmation_hub):
     assert chatgpt_pending[0]["client_id"] == "chatgpt_desktop"
 
 
-# ============================================================================
 # get_request Read-Path-Wahrheit
 #
 # Verifies that terminal records reconstruct reason + failure_class from
 # result_json into the returned OperationResult.
-# ============================================================================
 
 def test_get_request_rejected_reconstructs_reason(confirmation_hub):
     """get_request on a rejected record surfaces the operator reason."""
@@ -719,7 +701,6 @@ def test_get_request_tolerates_malformed_result_json(confirmation_hub, monkeypat
     assert result.failure_class is None
 
 
-# ============================================================================
 # Approval-time drift-gate
 #
 # A pending whose per-client workspace root cannot be confirmed equal to the
@@ -727,7 +708,6 @@ def test_get_request_tolerates_malformed_result_json(confirmation_hub, monkeypat
 # (record still pending), reuses reject_request, and produces a REJECTION
 # (status 'rejected', failure_class None) — never a 'failed' integrity/domain
 # outcome. Two unverifiable triggers are distinguished from a genuine change.
-# ============================================================================
 
 def test_approve_drift_changed_rejects(confirmation_hub, mock_write_executor):
     """Approval-time root mismatch rejects deterministically (no execution).

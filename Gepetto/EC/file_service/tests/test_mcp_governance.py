@@ -28,7 +28,7 @@ import pytest
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
-from Gepetto.M2.flow.operation_router import (
+from Gepetto.M2.flow.routed_results import (
     RoutedPollResult,
     RoutedReadResult,
     RoutedWriteResult,
@@ -644,13 +644,11 @@ class TestSessionRequestDenyGrace:
         assert store.count() == 1
 
 
-# ============================================
 # TestMCPResponseDiagnostics
 # MCP tool responses carry the 6 diagnostic fields
 # (client_id, resolved_path, client_workspace_root,
 # requested_path_kind, approval_mode, approval_outcome) symmetrically
 # with the HTTP success path (decision_to_http + diagnostics_dict).
-# ============================================
 
 
 class TestMCPResponseDiagnostics:
@@ -701,12 +699,10 @@ class TestMCPResponseDiagnostics:
         assert result['requested_path_kind'] == 'relative'
 
 
-# ============================================
 # TestMCPWireMapping
 # Wire mapping helpers translate RoutedReadResult into MCP tool response
 # shape. Helpers are tested with synthetic RoutedReadResult values; full
 # integration through the handlers is covered by the per-handler tests.
-# ============================================
 
 
 class TestMCPWireMapping:
@@ -716,8 +712,6 @@ class TestMCPWireMapping:
         """Success response carries status, data fields, and diagnostics; on
         key collisions, diagnostics wins (mirrors legacy
         _response_with_diagnostics order)."""
-        from Gepetto.M2.flow.operation_router import RoutedReadResult
-
         routed = RoutedReadResult(
             outcome="success",
             data={"content": "abc", "lines_returned": 3, "path": "x.txt"},
@@ -740,8 +734,6 @@ class TestMCPWireMapping:
     def test_build_error_response_surfaces_failure_class(self, mcp_adapter):
         """failure_class is visible on the wire. Used by the F3 smoke to
         assert s1_unavailable end-to-end."""
-        from Gepetto.M2.flow.operation_router import RoutedReadResult
-
         routed = RoutedReadResult(
             outcome="error",
             failure_class="s1_unavailable",
@@ -758,8 +750,6 @@ class TestMCPWireMapping:
     def test_build_denied_response_shape_stable_for_read(self, mcp_adapter):
         """_build_denied_response keeps the
         read-side denied wire shape 1:1 (status, reason, diagnostics)."""
-        from Gepetto.M2.flow.operation_router import RoutedReadResult
-
         routed = RoutedReadResult(
             outcome="denied",
             reason="boundary_violation",
@@ -778,8 +768,6 @@ class TestMCPWireMapping:
     def test_build_denied_response_shape_stable_for_write(self, mcp_adapter):
         """The same helper composes the write-side denied wire
         identically (drives the read+write share)."""
-        from Gepetto.M2.flow.operation_router import RoutedWriteResult
-
         routed = RoutedWriteResult(
             outcome="denied",
             reason="path_validation_error",
@@ -797,8 +785,6 @@ class TestMCPWireMapping:
 
     def test_routed_write_to_mcp_response_dispatches_success(self, mcp_adapter):
         """Success routes through _build_success_response."""
-        from Gepetto.M2.flow.operation_router import RoutedWriteResult
-
         routed = RoutedWriteResult(
             outcome="success",
             data={"path": "x.txt", "bytes_written": 12},
@@ -813,8 +799,6 @@ class TestMCPWireMapping:
 
     def test_routed_write_to_mcp_response_dispatches_denied(self, mcp_adapter):
         """Denied routes through _build_denied_response."""
-        from Gepetto.M2.flow.operation_router import RoutedWriteResult
-
         routed = RoutedWriteResult(
             outcome="denied",
             reason="boundary_violation",
@@ -828,8 +812,6 @@ class TestMCPWireMapping:
 
     def test_routed_write_to_mcp_response_dispatches_error(self, mcp_adapter):
         """Error routes through _build_error_response."""
-        from Gepetto.M2.flow.operation_router import RoutedWriteResult
-
         routed = RoutedWriteResult(
             outcome="error",
             failure_class="s1_unavailable",
