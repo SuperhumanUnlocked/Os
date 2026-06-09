@@ -361,7 +361,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| 1 | **BL-072** (AKTIV) | L | Router-Split (>1000 LOC) + Approval-Workflow-Unification (Session ∪ Pending) |
+| 1 | **BL-072** (AKTIV — Phase 2) | M | Approval-Workflow-Unification (Session ∪ Pending). Phase 1 (Router-Split + BL-071-Comment-Hygiene) gemerged. |
 
 Alle drei berühren dieselbe Write-Pipeline (`write_executor` / `confirmation_hub` / `operation_router` / `access_service`) → ein Sammel-Branch, BL-Disziplin pro BL, Live-Smoke + `--no-ff` am Ende. Reihenfolge: 060 (Komponenten stateless) → 071 (Execution unifizieren) → 072 (Router-Split + Approval).
 
@@ -383,7 +383,7 @@ Alle drei berühren dieselbe Write-Pipeline (`write_executor` / `confirmation_hu
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **BL-072** — Post-BL-070 Architecture Consolidation (Router-Split >1000 LOC + Approval-Workflow Unification Session ∪ Pending). Sammel-Branch `feature/bl-060` (Write-Pipeline-Cluster). Concept + Triangle beim WP-Start. *(BL-071 Execution-Pfad-Unifizierung closed 2026-06-08 — auto ∪ pending laufen durch den WriteExecutor-Core; gemerged.)*
+**Active WP:** **BL-072 Phase 2** — Approval-Workflow-Unification (Session ∪ Pending), Triangle-pflichtig. Arbeitsfläche: `route_write`/`_dispatch_pending_write`/`_dispatch_edit` + `route_poll`/`_route_poll_*`. Concept + Triangle beim Phase-2-Start. *(Phase 1 gemerged 2026-06-09: Router-Split — Result-Contract nach `routed_results.py`, `operation_router.py` 1224→983 — + Comment-Hygiene über die BL-071-Files; Suite 1894, `--no-ff`.)*
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
