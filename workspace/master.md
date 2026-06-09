@@ -355,25 +355,22 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-**Strategic Sequence (BL-071 closed 2026-06-08 — Execution-Pfad unifiziert, gemerged):**
+**Strategic Sequence (BL-072 closed 2026-06-09 — Write-Pipeline Consolidation Cluster komplett: 060 → 071 → 072 gemerged):**
 
-*Active line — Write-Pipeline Consolidation (Sammel-Branch `feature/bl-060` gemerged, Cluster offen):*
+*Active line:*
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| 1 | **BL-072** (AKTIV — Phase 2) | M | Approval-Workflow-Unification (Session ∪ Pending). Phase 1 (Router-Split + BL-071-Comment-Hygiene) gemerged. |
-
-Alle drei berühren dieselbe Write-Pipeline (`write_executor` / `confirmation_hub` / `operation_router` / `access_service`) → ein Sammel-Branch, BL-Disziplin pro BL, Live-Smoke + `--no-ff` am Ende. Reihenfolge: 060 (Komponenten stateless) → 071 (Execution unifizieren) → 072 (Router-Split + Approval).
+| 1 | **BL-05W** (AKTIV) | S/M | Session-Store Hygiene & Triage-Sammler (Triangle für UTC/localtime + Header-Changelog-Policy). |
 
 *Phase B — weitere Strategic Architecture Items (Triangle-Pflicht), nach dem Cluster:*
 
 | # | Item | Form |
 |---|------|------|
 | B1 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) |
-| B2 | BL-05W | Session-Store Hygiene & Triage-Sammler (Triangle für UTC/localtime + Header-Changelog-Policy) |
-| B3 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
-| B4 | BL-036 | Multi-device setup (XL) |
-| B5 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
+| B2 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
+| B3 | BL-036 | Multi-device setup (XL) |
+| B4 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
 
 *Deferred:* BL-05Z (Response Vocabulary Consolidation) — Re-Scope nach der Pfad-Konsolidierung; Prämisse durch Routing-in-M² verschoben, entschärft sich evtl. durch BL-071/072.
 
@@ -383,7 +380,7 @@ Alle drei berühren dieselbe Write-Pipeline (`write_executor` / `confirmation_hu
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **BL-072 Phase 2** — Approval-Workflow-Unification (Session ∪ Pending), Triangle-pflichtig. Arbeitsfläche: `route_write`/`_dispatch_pending_write`/`_dispatch_edit` + `route_poll`/`_route_poll_*`. Concept + Triangle beim Phase-2-Start. *(Phase 1 gemerged 2026-06-09: Router-Split — Result-Contract nach `routed_results.py`, `operation_router.py` 1224→983 — + Comment-Hygiene über die BL-071-Files; Suite 1894, `--no-ff`.)*
+**Active WP:** **BL-05W** — Session-Store Hygiene & Triage-Sammler. Triangle für UTC/localtime-Diskussion + Header-Changelog-Policy. Concept + Triangle beim WP-Start.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -397,17 +394,17 @@ Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strateg
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1894 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-071 Close, 2026-06-08, `feature/bl-071`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **1894 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-072 Close, 2026-06-09, `feature/bl-072`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
-### Last Completed (recent 3)
+### Last Completed (recent 5)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-072 | 2026-06-09 | Write-Pipeline Consolidation Abschluss (Sammel-Branch `feature/bl-072`). **Phase 1** (REF, kein Triangle): Result-Contract (Vokabular + 3 DTOs + 2 Helper) aus `operation_router.py` nach `routed_results.py` extrahiert (1224 → 983 LOC) + Comment-Hygiene über die BL-071-Write-Pipeline-Files. **Phase 2** (Approval-Workflow, Triangle-pflichtig): Entscheidung statt Umbau — die Asymmetrie Read=Session-Entitlement (zeitboxierte Batch-Berechtigung, keine Param-Speicherung) vs Write=Per-Incident-Escrow (exakter Inhalt + `target_pre_hash`-Drift-Gate, einmalige Ausführung) ist **bewusst** und bleibt; es sind zwei verschiedene Schritte, nicht zweimal derselbe. Begründung: Governance R2.4 weist beiden bereits getrennte Revocation-Semantik zu, und das Drift-Gate ist das stärkste Erhaltungsargument gegen einen Merge. Kein Code-Change in Phase 2. Vokabular-Konvergenz → BL-05Z, Session-Store-Hygiene → BL-05W. Poll-Surface war bereits unifiziert (`route_poll`, Anchor-Prefix-Dispatch). Suite 1894 / 0 Drops. `feature/bl-072` via `--no-ff` nach master. |
 | BL-071 | 2026-06-08 | OperationRouter Execution-Pfad-Unifizierung. auto + edit-auto + pending laufen jetzt durch den WriteExecutor-Core (`_execute_core`: resolve → pre-hash → mutate); Adapter `execute_from_event` (pending) / `execute_from_content` (auto); direkter `file_ops`-Write im Router entfernt; Core-Result → `RoutedWriteResult` über typisierten `reason_code` (kein Substring-Parsing); Router bekommt `WriteExecutor` als 4. Dependency (α); edit→write-Mapping einmalig im Core. AP-3 Test-Konsolidierung: Router-auto-dispatch → Contract-Tests, Mutations-Semantik bei der Executor-Suite, additive L4-Lücke `write-new→None` ergänzt. Tests 1880 → 1894. Live-Smoke grün (write/edit auto + write/delete pending). Close-out: zwei UI-Fixes auf dem Branch mitgenommen (Pending-Badge zeigt spezifische Action; chat model_id-Resolve gehärtet gegen Hard-Reload-Race) + BL-073 als architektonische Folge angelegt. `feature/bl-071` via `--no-ff` nach master. |
 | BL-060 | 2026-06-06 | PathResolver — I/O-Komponenten Workspace-stateless. `FileOperations`/`WriteExecutor`/`ConfirmationHub` workspace-stateless via zentralem `PathResolver`; globaler `workspace_root` + `GEPETTO_WORKSPACE_ROOT` retired; `access_service.py` Maintenance-Block extrahiert + Comment-Hygiene. Close-out-Bugfixes: approved-Delete Detail-500 (`payload_hash` nullable in Pending-Detail-DTO) + Worker-Poll-Härtung (Fail-Fast nach 3 konsekutiven 5xx statt 45s-Timeout-Maskierung). Befund 2 (out-of-boundary-Read Turn-Loop) diagnostiziert → dauerhafte Loop-Control in BL-026 gefaltet (akzeptierte bekannte Einschränkung). Tests 1838 → 1880. `feature/bl-060` via `--no-ff` nach `master`. |
 | BL-070 | 2026-06-02 | HTTP-Adapter Routing-Konsolidierung in M² (HTTP-Seite zu BL-058). AP-C0: Whole-File-`read` Drift-Repair. AP-C: zentrale `ActionRegistry` (SSOT, 3 Felder `name`/`category`/`params_type`) + Param-Leaf-Modul `operation_params.py` (Circular-Import zwischen `action_registry` und `operation_router` gelöst). AP-A: alle 12 HTTP-Handler dünn via `route_read`/`route_write` (inkl. neue `/access_read` Whole-File-Route + `read_multi`-Aggregator); `decision_to_http` + `diagnostics_dict` + orphaned `get_access_service` + tote Importe eliminiert, `http_endpoints_fileops.py` rein Wire-Transport. AP-B: Worker-Self-Read auf `GET /ops/pending/{id}` — neue `extract_and_validate_worker_self_read`-Schleuse (4-Layer: capability `worker_authorized` + Owner-Match gegen persistierten `pending.details['client_id']`, Anti-Spoof), worker-first → gov-Fallback, Anti-IDOR (unbekannte ID == fremde ID, nie 404 für Worker), structured-log-Audit (Pre-Epoptis-Form). approve/reject bleiben gov-gated → Selbst-Approval strukturell unmöglich. (e-eigener)-Test bewusst weggelassen (Option 1: capability-basierter (a)-Test deckt Worker-Grant ab; internal_0 ist auto-approve, kann keinen Pending besitzen). Gemini-Triangle: kein Eskalations-Bedarf (Verhalten durch B.3-Matrix gepinnt). Edit-Fehler-Wire an MCP/Router-Standard angeglichen (`error`→`failure_class`, `details`→`edit_details`). Live-Smoke mit lokalem Modell grün (Tool-Feedback-Pfad verifiziert: LLM unterscheidet geschrieben/nicht). Tests 1814 → 1838. `feature/bl-05y` Sammel-Container (BL-05Y + BL-058 + BL-070) via `--no-ff` nach `master`. |
 | BL-058 | 2026-05-27 | MCP-Adapter Routing-Konsolidierung in M². `operation_router.py` als Routing-Knoten mit `route_read`/`route_write`/`route_poll`; MCP-Adapter auf Hub-Konsum reduziert. AP-6.1 Konsumenten-Poll-Surface: Fast-Path (5s) löst Approval transparent auf, bei Timeout Pending-Response (`session_required`/`pending_confirmation`) mit `meta.request_id`/`meta.poll_tool=access_poll`/`meta.retry_after_seconds`; Konsument pollt via `access_poll`, bei `approved` `meta.repeat_original_call`. Wire-Cleanup: Top-Level-`request_id` aus Pending-Response entfernt, `meta.request_id` ist kanonisch. Live-verifiziert (Read-Cycle + Write/Delete-Cycle + Boundary + Auto-Approve, beide Modi). Tests 1723 → 1814. Branch `feature/bl-05y` (Sammel-Container, Merge nach BL-070). |
-| BL-05X | 2026-05-23 | Pending Storage SQLite Migration. 11 APs auf `feature/bl-05x`. AP-0–AP-4 Schema-Baseline + `PendingStore`-Contract + `SQLitePendingStore`-Backend (UTC-Discipline, Ghost-Approval & JSON-Corruption Rifts geschlossen). AP-5 `ConfirmationHub` 643 → ~370 LOC, JSONL-Backend raus, `self.state` raus, 6 Public Methods auf Store-Calls, Dict-Return-Shape erhalten via `_map_failure()`-SSOT, deterministischer Payload-Pfad, `access_service.py` Constructor `queue_file` → `db_file`, 7 `state[...]`-Asserts in `test_workspace_root_per_client.py` migriert. AP-6 `test_confirmation_hub.py` Rewrite 692 → ~350 LOC (4 JSONL-Tests gelöscht, 11 migriert, `target_modified`-Test umbenannt + Assertion gedreht). **Verhaltens-Drift `target_modified`:** Payload wird jetzt gelöscht statt für nicht-existenten Retry-Workflow behalten. AP-7 `scripts/bl05x_pre_migration_check.py` Standalone-Pre-Cutover-Check (Live-Lauf: 69 terminal records, 0 in-flight, cutover safe) + 4 `hub.reload()`-Caller-Removal (3 HTTP, 1 MCP) + MCP-Docstring-Update. AP-8 7 Mock-Stellen in `test_mcp_governance.py` + `hub.reload()`-Methode gelöscht; Startup-Maintenance (Concept TQ-2 + TQ-3) implementiert: `AccessService.__init__(run_startup_maintenance=False)`-Kwarg (HTTP-Adapter setzt True, MCP nimmt Default), Stale-approved Reconciliation (300s grace), Orphan-Payload-Sweep (1h grace, chunked, 30s timeout), 9 neue Unit-Tests. Tests 1573 → 1581 (+8 netto). Hub Public API bleibt Dict-Return (`_map_failure()` SSOT) — BL-05Y wird das durch `OperationResult` ersetzen. |
 
 ### Blockers
 
