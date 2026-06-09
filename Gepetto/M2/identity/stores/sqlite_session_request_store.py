@@ -14,7 +14,7 @@
 #   - stores/session_request_store.py
 # interfaces:
 #   provides: [SQLiteSessionRequestStore]
-#   consumes: [SessionRequestStore, SessionRequestData]
+#   consumes: [SessionRequest]
 # ---
 
 import json
@@ -23,11 +23,11 @@ from pathlib import Path
 from datetime import datetime, timezone
 from typing import Optional, List
 
-from .session_request_store import SessionRequestStore, SessionRequest
+from .session_request_store import SessionRequest
 from ._sqlite_conn import connect as _sqlite_connect
 
 
-class SQLiteSessionRequestStore(SessionRequestStore):
+class SQLiteSessionRequestStore:
     """
     SQLite-based session request storage.
     
