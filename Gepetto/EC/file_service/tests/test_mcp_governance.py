@@ -644,13 +644,11 @@ class TestSessionRequestDenyGrace:
         assert store.count() == 1
 
 
-# ============================================
 # TestMCPResponseDiagnostics
 # MCP tool responses carry the 6 diagnostic fields
 # (client_id, resolved_path, client_workspace_root,
 # requested_path_kind, approval_mode, approval_outcome) symmetrically
 # with the HTTP success path (decision_to_http + diagnostics_dict).
-# ============================================
 
 
 class TestMCPResponseDiagnostics:
@@ -701,12 +699,10 @@ class TestMCPResponseDiagnostics:
         assert result['requested_path_kind'] == 'relative'
 
 
-# ============================================
 # TestMCPWireMapping
 # Wire mapping helpers translate RoutedReadResult into MCP tool response
 # shape. Helpers are tested with synthetic RoutedReadResult values; full
 # integration through the handlers is covered by the per-handler tests.
-# ============================================
 
 
 class TestMCPWireMapping:
