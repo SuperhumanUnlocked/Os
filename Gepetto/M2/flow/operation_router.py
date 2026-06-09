@@ -89,11 +89,9 @@ from Gepetto.M2.flow.routed_results import (
 )
 
 
-# Router-known-action whitelist + param-type validation come from
-# REGISTRY: actions absent from REGISTRY (or in the wrong
-# category for the route) return outcome="denied", reason="unknown_action"
-# without consulting check_access (router validates structurally,
-# check_access validates policy).
+# Router validates structurally (REGISTRY: action-whitelist + param-type),
+# check_access validates policy. Unknown / miscategorized action -> denied
+# without consulting check_access.
 
 
 class OperationRouter:
@@ -315,11 +313,8 @@ class OperationRouter:
                 resolved, params.start, params.end, limits  # type: ignore[attr-defined]
             )
         if action == "search_content":
-            # file_ops.search_content signature:
-            # (resolved, query, file_pattern, max_results, context_lines,
-            #  max_file_size_bytes). ClientLimits carries max_lines/
-            # max_bytes/allow_full_file -- nothing tunable for the
-            # search byte ceiling, so the file_ops default (1MB) stands.
+            # Search byte ceiling is not in ClientLimits -- file_ops default
+            # (1MB) stands.
             return self._file_ops.search_content(
                 resolved,
                 params.query,  # type: ignore[attr-defined]
@@ -328,13 +323,8 @@ class OperationRouter:
                 params.context_lines,  # type: ignore[attr-defined]
             )
         if action == "tree":
-            # file_ops.directory_tree signature:
-            # (resolved, max_depth, max_entries, exclude_patterns). Use
-            # exclude_patterns= kwarg to guard against future positional
-            # reorders. max_entries left at its file_ops default (1000).
-            # exclude_patterns is passed through verbatim: None lets
-            # file_ops apply its default exclude list, () means "no
-            # excludes" (explicit override).
+            # exclude_patterns kwarg: None = file_ops default excludes,
+            # () = explicit "no excludes". max_entries at file_ops default.
             return self._file_ops.directory_tree(
                 resolved,
                 params.max_depth,  # type: ignore[attr-defined]
@@ -463,12 +453,10 @@ class OperationRouter:
         if core.get("status") != "success":
             return self._core_error_to_routed_write(core, diagnostics)
 
-        # Reshape the core success to the historical file_ops data shape so the
-        # wire body stays byte-identical (BL-071 changes no response
-        # vocabulary): write/append -> {status, path, bytes_written};
-        # delete -> {path, bytes_deleted} (the core's status/action are dropped
-        # for the wire). path is the canonical resolved.relative carried by the
-        # core, never params.path.
+        # Reshape core success to the historical file_ops wire shape (kept
+        # byte-identical): write/append -> {status, path, bytes_written};
+        # delete -> {path, bytes_deleted}. path is the core's canonical
+        # resolved.relative, never params.path.
         if action == "delete":
             data: dict[str, Any] = {
                 "path": core["path"],
@@ -722,12 +710,10 @@ class OperationRouter:
         content_after = edit_result["content_after"]
 
         # 4a. Allow: write content_after via the shared WriteExecutor.
-        #     action="edit" is preserved as the requested action (the core
-        #     maps edit->write internally); the success data keeps the edit
-        #     shape (path/diff/edits_applied) from edit_result, not the core's
-        #     bytes_written -- BL-071 changes no edit-auto wire. The core runs
-        #     with target_pre_hash=None (synchronous post-access write, no
-        #     drift window; see _dispatch_auto_approve_write).
+        #     action="edit" preserved (core maps edit->write internally); success
+        #     data keeps the edit shape (path/diff/edits_applied), not the core's
+        #     bytes_written. Core runs target_pre_hash=None (synchronous
+        #     post-access write, no drift window; see _dispatch_auto_approve_write).
         if decision.status == "allow":
             core = self._write_executor.execute_from_content(
                 action="edit",
@@ -788,16 +774,10 @@ class OperationRouter:
         )
 
 
-    # ====================================================================
-    # Poll dispatch
-    # ====================================================================
-    #
-    # route_poll is non-blocking and zero-state: it consults the existing
+    # Poll dispatch. route_poll is non-blocking + zero-state: consults the
     # backing stores (session_request_store via AccessService, hub.get_request)
-    # and maps their state to a RoutedPollResult. The 5s fast-path used by
-    # the MCP-Adapter is implemented adapter-side (transport UX decision);
-    # the router never sleeps. The HTTP adapter makes its own UX decision
-    # and may not poll at all.
+    # and maps to RoutedPollResult. The 5s fast-path is adapter-side
+    # (transport UX); the router never sleeps.
 
     _SESSION_ANCHOR_PREFIX = "session:"
 
