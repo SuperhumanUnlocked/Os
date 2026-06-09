@@ -59,9 +59,7 @@ from .http_endpoints_ops_pending import router as ops_pending_router
 from .http_endpoints_ops_sessions import router as ops_sessions_router
 
 
-# ============================================
-# Lifespan (Config via app.state)
-# ============================================
+# Lifespan (Config via app.state).
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -108,9 +106,7 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# ============================================
-# Include Routers
-# ============================================
+# Include Routers.
 
 # FileOps router (/access_*)
 app.include_router(fileops_router)
@@ -124,9 +120,7 @@ app.include_router(ops_sessions_router)
 # Ops Clients router (/ops/clients/*)
 app.include_router(ops_clients_router)
 
-# ============================================
-# Middleware
-# ============================================
+# Middleware.
 
 @app.middleware("http")
 async def ip_allowlist_middleware(request: Request, call_next):
@@ -166,9 +160,7 @@ async def request_id_middleware(request: Request, call_next):
     return response
 
 
-# ============================================
-# Endpoints: Health & Config
-# ============================================
+# Endpoints: Health & Config.
 
 @app.get("/health")
 async def health(
@@ -186,9 +178,7 @@ async def health(
 
 
 
-# ============================================
-# Ops Routes Registration
-# ============================================
+# Ops Routes Registration.
 
 def _register_ops_routes(app_instance: FastAPI):
     """Emit the startup ENABLED/DISABLED log line for Ops endpoints."""
@@ -202,9 +192,7 @@ def _register_ops_routes(app_instance: FastAPI):
     print("  Ops endpoints: ENABLED")
 
 
-# ============================================
-# Factory for Testing
-# ============================================
+# Factory for Testing.
 
 def create_app(
     config_dir: Path = None,
@@ -289,9 +277,7 @@ def create_app(
     return new_app
 
 
-# ============================================
-# Main
-# ============================================
+# Main.
 
 def main():
     """Run HTTP adapter as standalone process."""

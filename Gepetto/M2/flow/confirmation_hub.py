@@ -104,9 +104,7 @@ class ConfirmationHub:
         # SQLite-backed pending store
         self.store = SQLitePendingStore(db_file)
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
+    # Public API.
 
     def create_request(self,
                        client_id: str,
@@ -528,9 +526,7 @@ class ConfirmationHub:
             self._cleanup_payload(request_id)
         return len(expired_ids)
 
-    # ------------------------------------------------------------------
-    # Internal mapping helpers
-    # ------------------------------------------------------------------
+    # Internal mapping helpers.
 
     @staticmethod
     def _record_to_pending_dict(record) -> Dict:
@@ -642,9 +638,7 @@ class ConfirmationHub:
             "current_client_root": current_client_root,
         }
 
-    # ------------------------------------------------------------------
-    # Validation helpers (return ValidationOutcome, no exceptions)
-    # ------------------------------------------------------------------
+    # Validation helpers (return ValidationOutcome, no exceptions).
 
     def _verify_payload_hash(self, record) -> ValidationOutcome:
         """Verify the on-disk payload file matches the recorded hash.
@@ -686,9 +680,7 @@ class ConfirmationHub:
 
         return ValidationOutcome(status="ok")
 
-    # ------------------------------------------------------------------
-    # Private payload + hash helpers
-    # ------------------------------------------------------------------
+    # Private payload + hash helpers.
 
     def _calculate_hash(self, file_path: Path) -> str:
         """SHA256 hash of file content, format 'sha256:<hex>'."""

@@ -25,24 +25,15 @@
 # DependsOn: []
 # ---
 
-"""
-Write Executor - Approved Operation Execution
+"""Write Executor - Approved Operation Execution.
 
-One execution path for write/append/edit/delete, reached through two adapters:
-
-  execute_from_event(event)     pending path. Reads content from the absolute
-                                payload temp-file (the Hub owns the payload
-                                dir), carries target_pre_hash from the event.
-                                The payload-hash was already verified by the
-                                Hub; this adapter never sees a PendingRecord.
-  execute_from_content(...)     auto-approve path. Content already in memory,
-                                no temp-file, target_pre_hash=None.
-
-Both delegate to _execute_core, which runs resolve -> target pre-hash ->
-mutate and classifies failures with a typed reason_code (consumed as fields
-by the router) plus failure_class (consumed by the Hub). Stateless: the
-constructor takes only file_ops; the target is resolved via PathResolver
-against current_client_root.
+One execution path (_execute_core: resolve -> target pre-hash -> mutate) for
+write/append/edit/delete, reached through two adapters: execute_from_event
+(pending; reads the payload temp-file) and execute_from_content (auto; content
+in memory, no pre-hash). Failures get a typed reason_code (router consumes as
+fields) plus failure_class (Hub maps to failed/<class>). Stateless: constructor
+takes only file_ops; target resolved via PathResolver against
+current_client_root.
 """
 
 from pathlib import Path
@@ -70,9 +61,7 @@ class WriteExecutor:
         """Stateless: takes only a FileOperations instance."""
         self.file_ops = file_ops
 
-    # ------------------------------------------------------------------
-    # Adapters (one per caller world)
-    # ------------------------------------------------------------------
+    # Adapters (one per caller world).
 
     def execute_from_event(self, event: Dict) -> Dict:
         """Pending path: build core inputs from a Hub-built created-event.
@@ -135,9 +124,7 @@ class WriteExecutor:
             target_pre_hash=None,
         )
 
-    # ------------------------------------------------------------------
-    # Shared execution core
-    # ------------------------------------------------------------------
+    # Shared execution core.
 
     def _execute_core(
         self,
