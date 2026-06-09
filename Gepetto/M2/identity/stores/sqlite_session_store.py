@@ -14,7 +14,7 @@
 # ---
 
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List
 
 from .session_store import SessionStore, SessionData
@@ -61,7 +61,7 @@ class SQLiteSessionStore(SessionStore):
                 UPDATE workspace_config 
                 SET value = ?, updated_at = ?
                 WHERE key = 'root_revision'
-            """, (str(new_revision), datetime.now().isoformat()))
+            """, (str(new_revision), datetime.now(timezone.utc).isoformat()))
             
             conn.commit()
             return new_revision

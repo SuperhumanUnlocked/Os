@@ -20,7 +20,7 @@
 import json
 import uuid
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List
 
 from .session_request_store import SessionRequestStore, SessionRequest
@@ -149,7 +149,7 @@ class SQLiteSessionRequestStore(SessionRequestStore):
                 f"exec_{uuid.uuid4().hex[:16]}",
                 client_id,
                 "session_request",
-                datetime.now().isoformat(),
+                datetime.now(timezone.utc).isoformat(),
                 "approved"
             ))
             
@@ -175,7 +175,7 @@ class SQLiteSessionRequestStore(SessionRequestStore):
                 f"exec_{uuid.uuid4().hex[:16]}",
                 client_id,
                 "session_request",
-                datetime.now().isoformat(),
+                datetime.now(timezone.utc).isoformat(),
                 "denied"
             ))
             
@@ -264,7 +264,7 @@ class SQLiteSessionRequestStore(SessionRequestStore):
         Returns:
             SessionRequest object
         """
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         scopes_final = scopes or ["read"]
         reason_final = reason or "MCP read operation"
         
@@ -311,14 +311,14 @@ class SQLiteSessionRequestStore(SessionRequestStore):
             Number of requests cleaned up
         """
         with self._connect() as conn:
-            # Note: Use 'localtime' since Python datetime.now() is local, not UTC.
-            # The modifier string is built in Python and bound as a parameter
-            # so the SQL itself is static (no f-string interpolation into SQL).
+            # Timestamps are written UTC-aware (datetime.now(timezone.utc));
+            # compare against UTC now(). The modifier string is built in Python
+            # and bound as a parameter so the SQL itself is static.
             modifier = f"-{int(max_age_minutes)} minutes"
             cursor = conn.execute("""
                 DELETE FROM session_requests 
                 WHERE status = 'pending' 
-                AND datetime(requested_at) < datetime('now', 'localtime', ?)
+                AND datetime(requested_at) < datetime('now', ?)
             """, (modifier,))
             conn.commit()
             return cursor.rowcount
@@ -353,13 +353,13 @@ class SQLiteSessionRequestStore(SessionRequestStore):
     def cleanup_old_executed(self, hours: int = 24) -> int:
         """Cleanup old executed log entries"""
         with self._connect() as conn:
-            # Use 'localtime' to match Python datetime.now().
+            # Timestamps are written UTC-aware; compare against UTC now().
             # The modifier string is built in Python and bound as a parameter
-            # so the SQL itself is static (no f-string interpolation into SQL).
+            # so the SQL itself is static.
             modifier = f"-{int(hours)} hours"
             cursor = conn.execute("""
                 DELETE FROM executed_requests 
-                WHERE datetime(executed_at) < datetime('now', 'localtime', ?)
+                WHERE datetime(executed_at) < datetime('now', ?)
             """, (modifier,))
             conn.commit()
             return cursor.rowcount

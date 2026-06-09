@@ -260,7 +260,7 @@ class AccessService:
         if cleaned_exec > 0:
             print(f"[AccessService] Startup: cleaned {cleaned_exec} old executed_requests")
         
-        cleaned_sessions = self.session_store.cleanup_expired(datetime.now())
+        cleaned_sessions = self.session_store.cleanup_expired(datetime.now(timezone.utc))
         if cleaned_sessions > 0:
             print(f"[AccessService] Startup: cleaned {cleaned_sessions} expired sessions")
         
@@ -763,7 +763,7 @@ class AccessService:
                 # a fresh pending request.
                 last_denial = self.session_request_store.get_latest_denial(client_id)
                 if last_denial is not None:
-                    elapsed = (datetime.now() - last_denial).total_seconds()
+                    elapsed = (datetime.now(timezone.utc) - last_denial).total_seconds()
                     if elapsed < SESSION_REQUEST_DENY_GRACE_SECONDS:
                         return AccessDecision(
                             status="denied",

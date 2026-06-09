@@ -38,7 +38,7 @@ Session Flow:
 """
 
 from typing import Optional, Dict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import uuid
 
 # Support both package import and direct execution
@@ -104,7 +104,7 @@ class SessionManager:
             return None
         
         # Check if expired
-        if session.expires_at < datetime.now():
+        if session.expires_at < datetime.now(timezone.utc):
             session.status = "expired"
             self.store.delete(client_id)
             return None
@@ -127,7 +127,7 @@ class SessionManager:
             New session ID
         """
         session_id = f"sess_{uuid.uuid4().hex[:16]}"
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         expires_at = now + self.timeout_delta
         
         session = SessionData(
@@ -161,7 +161,7 @@ class SessionManager:
             return False
         
         # Update activity and extend expiration
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         session.last_activity = now
         session.expires_at = now + self.timeout_delta
         
@@ -204,4 +204,4 @@ class SessionManager:
         Returns:
             Number of sessions cleaned up
         """
-        return self.store.cleanup_expired(datetime.now())
+        return self.store.cleanup_expired(datetime.now(timezone.utc))
