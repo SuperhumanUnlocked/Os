@@ -258,11 +258,11 @@ class AccessService:
         # Startup cleanup.
         cleaned_exec = self.session_request_store.cleanup_old_executed(hours=24)
         if cleaned_exec > 0:
-            print(f"[AccessService] Startup: cleaned {cleaned_exec} old executed_requests")
+            logger.info("Startup: cleaned %s old executed_requests", cleaned_exec)
         
         cleaned_sessions = self.session_store.cleanup_expired(datetime.now(timezone.utc))
         if cleaned_sessions > 0:
-            print(f"[AccessService] Startup: cleaned {cleaned_sessions} expired sessions")
+            logger.info("Startup: cleaned %s expired sessions", cleaned_sessions)
         
         # MKStore — read-only typed access to MK/governance.db.
         # Sole authorization surface for per-client workspace_root and

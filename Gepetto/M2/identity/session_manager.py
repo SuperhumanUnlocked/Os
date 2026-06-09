@@ -39,6 +39,7 @@ Session Flow:
 
 from typing import Optional, Dict
 from datetime import datetime, timedelta, timezone
+import logging
 import uuid
 
 # Support both package import and direct execution
@@ -46,6 +47,8 @@ try:
     from .stores.session_store import SessionStore, SessionData
 except ImportError:
     from stores.session_store import SessionStore, SessionData
+
+logger = logging.getLogger(__name__)
 
 
 class SessionManager:
@@ -97,9 +100,10 @@ class SessionManager:
         
         # Revision-Check (nicht String-Compare!)
         if session.workspace_root_revision != current_revision:
-            print(f"[SessionManager] Session invalidated: revision mismatch")
-            print(f"  Session revision: {session.workspace_root_revision}")
-            print(f"  Current revision: {current_revision}")
+            logger.info(
+                "Session invalidated for %s: revision mismatch (session=%s, current=%s)",
+                client_id, session.workspace_root_revision, current_revision,
+            )
             self.terminate_session(client_id)
             return None
         
