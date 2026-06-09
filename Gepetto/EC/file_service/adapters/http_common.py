@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
     from Gepetto.M2.flow.operation_result import OperationResult
-    from Gepetto.M2.flow.operation_router import RoutedReadResult, RoutedWriteResult
+    from Gepetto.M2.flow.routed_results import RoutedReadResult, RoutedWriteResult
 
 
 def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[Optional[str], Optional[dict]]:

@@ -63,8 +63,8 @@ from Gepetto.M2.flow.operation_params import (
     TreeParams,
     WriteContentParams,
 )
-from Gepetto.M2.flow.operation_router import (
-    OperationRouter,
+from Gepetto.M2.flow.operation_router import OperationRouter
+from Gepetto.M2.flow.routed_results import (
     RoutedPollResult,
     RoutedReadResult,
 )
