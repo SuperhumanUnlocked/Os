@@ -13,13 +13,12 @@
 #   consumes: [SessionStore, SessionData]
 # ---
 
-import sqlite3
 from pathlib import Path
 from datetime import datetime
 from typing import Optional, List
-from contextlib import contextmanager
 
 from .session_store import SessionStore, SessionData
+from ._sqlite_conn import connect as _sqlite_connect
 
 
 class SQLiteSessionStore(SessionStore):
@@ -34,29 +33,9 @@ class SQLiteSessionStore(SessionStore):
     def __init__(self, db_file: Path):
         self.db_file = db_file
     
-    @contextmanager
     def _connect(self):
-        """Connection context manager with per-connection PRAGMAs"""
-        conn = sqlite3.connect(
-            self.db_file,
-            check_same_thread=False,
-            timeout=10.0,
-            isolation_level='DEFERRED'
-        )
-        conn.row_factory = sqlite3.Row
-        
-        try:
-            # Per-connection PRAGMAs (ChatGPT correction)
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA busy_timeout=10000")
-            conn.execute("PRAGMA synchronous=NORMAL")  # WAL-optimized
-            
-            yield conn
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+        """Open a store connection (shared profile; see _sqlite_conn)."""
+        return _sqlite_connect(self.db_file)
     
     def get_current_root_revision(self) -> int:
         """Get current workspace root revision"""

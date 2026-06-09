@@ -17,15 +17,14 @@
 #   consumes: [SessionRequestStore, SessionRequestData]
 # ---
 
-import sqlite3
 import json
 import uuid
 from pathlib import Path
 from datetime import datetime
 from typing import Optional, List
-from contextlib import contextmanager
 
 from .session_request_store import SessionRequestStore, SessionRequest
+from ._sqlite_conn import connect as _sqlite_connect
 
 
 class SQLiteSessionRequestStore(SessionRequestStore):
@@ -38,28 +37,9 @@ class SQLiteSessionRequestStore(SessionRequestStore):
     def __init__(self, db_file: Path):
         self.db_file = db_file
     
-    @contextmanager
     def _connect(self):
-        """Connection context manager with per-connection PRAGMAs"""
-        conn = sqlite3.connect(
-            self.db_file,
-            check_same_thread=False,
-            timeout=10.0,
-            isolation_level='DEFERRED'
-        )
-        conn.row_factory = sqlite3.Row
-        
-        try:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA busy_timeout=10000")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            
-            yield conn
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+        """Open a store connection (shared profile; see _sqlite_conn)."""
+        return _sqlite_connect(self.db_file)
     
     def get(self, client_id: str) -> Optional[SessionRequest]:
         """Get pending request by client_id"""
