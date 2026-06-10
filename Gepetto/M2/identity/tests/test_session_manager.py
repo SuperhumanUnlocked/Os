@@ -32,7 +32,7 @@ Tests:
 """
 
 import pytest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import sys
 import os
 
@@ -102,7 +102,7 @@ def test_session_timeout(session_manager):
     
     # Manually expire the session
     session = short_manager.store.get("claude_desktop")
-    session.expires_at = datetime.now() - timedelta(seconds=1)
+    session.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
     short_manager.store.set("claude_desktop", session)
     
     # Check session (should return None)
@@ -193,7 +193,7 @@ def test_cleanup_expired_sessions():
     
     # Manually expire
     session = store.get("claude_desktop")
-    session.expires_at = datetime.now() - timedelta(seconds=1)
+    session.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
     store.set("claude_desktop", session)
     
     # Cleanup

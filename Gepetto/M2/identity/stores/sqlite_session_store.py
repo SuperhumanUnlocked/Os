@@ -13,13 +13,12 @@
 #   consumes: [SessionStore, SessionData]
 # ---
 
-import sqlite3
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List
-from contextlib import contextmanager
 
 from .session_store import SessionStore, SessionData
+from ._sqlite_conn import connect as _sqlite_connect
 
 
 class SQLiteSessionStore(SessionStore):
@@ -34,29 +33,9 @@ class SQLiteSessionStore(SessionStore):
     def __init__(self, db_file: Path):
         self.db_file = db_file
     
-    @contextmanager
     def _connect(self):
-        """Connection context manager with per-connection PRAGMAs"""
-        conn = sqlite3.connect(
-            self.db_file,
-            check_same_thread=False,
-            timeout=10.0,
-            isolation_level='DEFERRED'
-        )
-        conn.row_factory = sqlite3.Row
-        
-        try:
-            # Per-connection PRAGMAs (ChatGPT correction)
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA busy_timeout=10000")
-            conn.execute("PRAGMA synchronous=NORMAL")  # WAL-optimized
-            
-            yield conn
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+        """Open a store connection (shared profile; see _sqlite_conn)."""
+        return _sqlite_connect(self.db_file)
     
     def get_current_root_revision(self) -> int:
         """Get current workspace root revision"""
@@ -82,7 +61,7 @@ class SQLiteSessionStore(SessionStore):
                 UPDATE workspace_config 
                 SET value = ?, updated_at = ?
                 WHERE key = 'root_revision'
-            """, (str(new_revision), datetime.now().isoformat()))
+            """, (str(new_revision), datetime.now(timezone.utc).isoformat()))
             
             conn.commit()
             return new_revision
@@ -105,7 +84,6 @@ class SQLiteSessionStore(SessionStore):
                 started_at=datetime.fromisoformat(row['started_at']),
                 last_activity=datetime.fromisoformat(row['last_activity']),
                 expires_at=datetime.fromisoformat(row['expires_at']),
-                status=row['status']
             )
     
     def set(self, client_id: str, session: SessionData) -> None:
@@ -114,8 +92,8 @@ class SQLiteSessionStore(SessionStore):
             conn.execute("""
                 INSERT OR REPLACE INTO sessions 
                 (client_id, session_id, workspace_root_revision, 
-                 started_at, last_activity, expires_at, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                 started_at, last_activity, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?)
             """, (
                 client_id,
                 session.session_id,
@@ -123,7 +101,6 @@ class SQLiteSessionStore(SessionStore):
                 session.started_at.isoformat(),
                 session.last_activity.isoformat(),
                 session.expires_at.isoformat(),
-                session.status
             ))
             conn.commit()
     
@@ -152,7 +129,7 @@ class SQLiteSessionStore(SessionStore):
         """Get all active sessions"""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM sessions WHERE status = 'active'"
+                "SELECT * FROM sessions"
             ).fetchall()
             
             return [
@@ -163,7 +140,6 @@ class SQLiteSessionStore(SessionStore):
                     started_at=datetime.fromisoformat(row['started_at']),
                     last_activity=datetime.fromisoformat(row['last_activity']),
                     expires_at=datetime.fromisoformat(row['expires_at']),
-                    status=row['status']
                 )
                 for row in rows
             ]

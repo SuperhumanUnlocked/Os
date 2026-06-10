@@ -35,7 +35,7 @@ import pytest
 from pathlib import Path
 import tempfile
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
@@ -152,7 +152,7 @@ def test_clear_removes_all(store):
 def test_cleanup_expired_removes_old(store):
     """cleanup_expired() removes requests older than max_age"""
     # Create old request (simulate by manual SQL insert)
-    old_time = (datetime.now() - timedelta(minutes=65)).isoformat()
+    old_time = (datetime.now(timezone.utc) - timedelta(minutes=65)).isoformat()
     
     with store._connect() as conn:
         conn.execute("""
@@ -256,9 +256,9 @@ def test_get_latest_denial_returns_executed_at(store):
     
     # Create + deny
     store.upsert("test_client", "192.168.1.100")
-    before = datetime.now()
+    before = datetime.now(timezone.utc)
     assert store.deny("test_client") is True
-    after = datetime.now()
+    after = datetime.now(timezone.utc)
     
     # get_latest_denial returns a timestamp within [before, after]
     denial_time = store.get_latest_denial("test_client")

@@ -38,7 +38,8 @@ Session Flow:
 """
 
 from typing import Optional, Dict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+import logging
 import uuid
 
 # Support both package import and direct execution
@@ -46,6 +47,8 @@ try:
     from .stores.session_store import SessionStore, SessionData
 except ImportError:
     from stores.session_store import SessionStore, SessionData
+
+logger = logging.getLogger(__name__)
 
 
 class SessionManager:
@@ -97,20 +100,16 @@ class SessionManager:
         
         # Revision-Check (nicht String-Compare!)
         if session.workspace_root_revision != current_revision:
-            print(f"[SessionManager] Session invalidated: revision mismatch")
-            print(f"  Session revision: {session.workspace_root_revision}")
-            print(f"  Current revision: {current_revision}")
+            logger.info(
+                "Session invalidated for %s: revision mismatch (session=%s, current=%s)",
+                client_id, session.workspace_root_revision, current_revision,
+            )
             self.terminate_session(client_id)
             return None
         
         # Check if expired
-        if session.expires_at < datetime.now():
-            session.status = "expired"
+        if session.expires_at < datetime.now(timezone.utc):
             self.store.delete(client_id)
-            return None
-        
-        # Check status
-        if session.status != "active":
             return None
         
         return session.session_id
@@ -127,7 +126,7 @@ class SessionManager:
             New session ID
         """
         session_id = f"sess_{uuid.uuid4().hex[:16]}"
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         expires_at = now + self.timeout_delta
         
         session = SessionData(
@@ -137,7 +136,6 @@ class SessionManager:
             started_at=now,
             last_activity=now,
             expires_at=expires_at,
-            status="active"
         )
         
         self.store.set(client_id, session)
@@ -157,11 +155,11 @@ class SessionManager:
         """
         session = self.store.get(client_id)
         
-        if not session or session.status != "active":
+        if not session:
             return False
         
         # Update activity and extend expiration
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         session.last_activity = now
         session.expires_at = now + self.timeout_delta
         
@@ -183,7 +181,6 @@ class SessionManager:
         if not session:
             return False
         
-        session.status = "terminated"
         self.store.delete(client_id)
         return True
     
@@ -204,4 +201,4 @@ class SessionManager:
         Returns:
             Number of sessions cleaned up
         """
-        return self.store.cleanup_expired(datetime.now())
+        return self.store.cleanup_expired(datetime.now(timezone.utc))

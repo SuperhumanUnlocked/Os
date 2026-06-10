@@ -188,10 +188,10 @@ class TestOpsSessionsList:
         assert len(data["sessions"]) == 1
         item = data["sessions"][0]
         assert item["client_id"] == "internal_2"
-        # ActiveSessionDTO fields (7).
+        # ActiveSessionDTO fields (6).
         for field in [
             "session_id", "client_id", "workspace_root_revision",
-            "started_at", "last_activity", "expires_at", "status",
+            "started_at", "last_activity", "expires_at",
         ]:
             assert field in item, f"missing field {field!r}"
 

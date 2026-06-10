@@ -48,7 +48,6 @@ class SessionData:
         started_at: datetime,
         last_activity: datetime,
         expires_at: datetime,
-        status: str = "active"
     ):
         self.session_id = session_id
         self.client_id = client_id
@@ -56,7 +55,6 @@ class SessionData:
         self.started_at = started_at
         self.last_activity = last_activity
         self.expires_at = expires_at
-        self.status = status  # "active", "expired", "terminated"
     
     def to_dict(self) -> Dict:
         """Convert to dictionary for serialization"""
@@ -67,7 +65,6 @@ class SessionData:
             "started_at": self.started_at.isoformat(),
             "last_activity": self.last_activity.isoformat(),
             "expires_at": self.expires_at.isoformat(),
-            "status": self.status
         }
 
 

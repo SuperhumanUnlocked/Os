@@ -92,7 +92,6 @@ def _active_session_payload() -> dict:
         "started_at": "2026-05-10T13:18:42.001000+00:00",
         "last_activity": "2026-05-10T14:22:11.482000+00:00",
         "expires_at": "2026-05-10T15:18:42.001000+00:00",
-        "status": "active",
     }
 
 

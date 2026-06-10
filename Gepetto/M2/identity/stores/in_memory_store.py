@@ -137,10 +137,7 @@ class InMemorySessionStore(SessionStore):
             # Reload from file (multi-process sync)
             if self.store_file:
                 self._load_from_file_locked()
-            return [
-                session for session in self._sessions.values()
-                if session.status == "active"
-            ]
+            return list(self._sessions.values())
     
     def cleanup_expired(self, current_time: datetime) -> int:
         """
@@ -161,7 +158,6 @@ class InMemorySessionStore(SessionStore):
             ]
             
             for client_id in expired_clients:
-                self._sessions[client_id].status = "expired"
                 del self._sessions[client_id]
             
             if expired_clients and self.store_file:
@@ -217,7 +213,6 @@ class InMemorySessionStore(SessionStore):
                     started_at=started_at,
                     last_activity=last_activity,
                     expires_at=expires_at,
-                    status=session_data['status']
                 )
         
         except json.JSONDecodeError as e:
