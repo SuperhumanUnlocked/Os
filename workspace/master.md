@@ -361,7 +361,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | # | BL | Effort | Charakter |
 |---|----|--------|-----------|
-| 1 | **BL-05W** (AKTIV) | S/M | Session-Store Hygiene & Triage-Sammler (Triangle für UTC/localtime + Header-Changelog-Policy). |
+| 1 | **BL-05W** (AKTIV) | S/M | Session-Store Hygiene & Triage-Sammler. Intern phasiert, kein Triangle (lokale Schema-/Logging-Hygiene; einzig C5 evtl. kurze Konvention). B1/B2/Phase-2/C2 ✅; C4 (sessions.status-Spalte entfernen, Konzept fertig) + C5 (Header-Changelog-Policy) offen. |
 
 *Phase B — weitere Strategic Architecture Items (Triangle-Pflicht), nach dem Cluster:*
 
@@ -380,7 +380,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** **BL-05W** — Session-Store Hygiene & Triage-Sammler. Triangle für UTC/localtime-Diskussion + Header-Changelog-Policy. Concept + Triangle beim WP-Start.
+**Active WP:** **BL-05W** — Session-Store Hygiene & Triage-Sammler auf `feature/bl-05w` (gepusht, ungemerged; ein `--no-ff` am BL-Ende). Intern phasiert, kein Triangle. Erledigt: B1 (SQLite-Connection-Helper), B2 (Read/Session-UTC-Cutover, `access.db` geleert), Phase 2 (toter In-Memory-SessionRequestStore), C2 (print→Logger). Offen: C4 (`sessions.status`-Spalte + CHECK + Index entfernen — migrationsbehaftet, A2-Konzept fertig im Handoff), C5 (Header-Changelog-Policy). Detail + C4-Umsetzungskonzept im BL-05W-Handoff.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
