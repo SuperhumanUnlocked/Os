@@ -155,7 +155,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-05V | `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen) | MK | — | REF | LOCAL | M | IDEA | 2026-05-02 |
-| BL-05W | Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings) | M2 | — | REF | LOCAL | M | IDEA | 2026-05-23 |
 | BL-05Z | Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops) | EC + M2 | S1 | ARCH | CROSS | M | IDEA | 2026-05-24 |
 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) | EC + MK | S1+MK | ARCH | CROSS | L | IDEA | 2026-05-28 |
 | BL-063 | Correlation ID Discipline (Cross-Service Tracing) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-05-08 |
@@ -451,43 +450,6 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
   - Mechanische Repository-Surface-Trennung in EC Registry (das ist BL-051 AP-2 Scope, mit eigener Klasse `RuntimeLifecycleStore`).
   - `MKStore` (Read-Aggregat) — bleibt unberührt.
 - **Dependencies:** BL-051 fully merged (damit `GovernanceTooling.set_workspace_root` als Schreib-Surface produktiv ist und dieselbe Klasse zur Aufteilung steht).
-
----
-
-### BL-05W — Session-Store Hygiene & Triage-Sammler (post-BL-05X Findings)
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-23
-
-- **Trigger:** BL-05X v1.4 Pre-Implementation IST-Refresh (2026-05-23). Während der Affected-Components-Verifikation surfaced mehrere Findings, die thematisch um die M²-Identity-Stores liegen, aber größer sind als BL-05X-Beifang. Zwei davon (B1, B2) berühren denselben Code-Bereich; drei weitere (C2, C4, C5) sind unabhängige Themen mit eigener Charakteristik. BL-05W ist zunächst **Triage-Sammler** — die Frage, ob alle fünf Findings in einem Konzept landen oder weiter aufgesplittet werden, wird bei Konzept-Ausarbeitung entschieden.
-- **Findings (collected, not yet triaged):**
-  - **B1 — `_connect()`-Duplikation in beiden M²-Identity-Stores.** `sqlite_session_store.py:91–113` und `sqlite_session_request_store.py:83–104` sind 1:1-Kopien (identische PRAGMAs, identische Indentation, identische Connection-Mechanik). DRY-Verletzung. Nach BL-05X Persistence-Framework-Adoption sind die per-connection PRAGMAs zudem redundant (Framework setzt sie beim Bootstrap). Refactor-Ziel: PRAGMAs ins Framework heben, `_connect()` radikal kürzen (oder in eine geteilte Base-Helper).
-  - **B2 — UTC/localtime-Mismatch zwischen Hub und Stores.** `confirmation_hub.py:643` benutzt `datetime.now(timezone.utc)`, `sqlite_session_request_store.py:184/220` benutzt `datetime.now()` ohne tzinfo und `'localtime'` in SQL-Datetime-Arithmetik (Zeilen 381, 421). v1.2.0-Changelog bestätigt: "Fixed timezone bug in cleanup_expired (use localtime instead of UTC)" — das war damals ein lokaler Fix, hat aber den Mix über DB-Files hinweg zementiert. Triangle-Frage: Soll Gepetto repo-weit auf UTC vereinheitlicht werden, was passiert mit Altdaten in `executed_requests`-Log, akzeptieren wir dass cleanup-Logik im Switch-Moment leicht anders zählt?
-  - **C2 — `print()` in Produktiv-`__init__` statt strukturiertem Logger.** `access_service.py:308–311` benutzt `print(f"[AccessService] Startup: cleaned ...")` in produktivem Init-Code. Repo-weite Sondierung steht aus — vermutlich gibt es mehr Stellen. Eigenständiger Sweep nötig: Klassifizierung (Debug / Status / Error / CLI-Output), Logger-Pattern (gibt es Repo-Konvention?), mechanische Umsetzung.
-  - **C4 — Toter `'expired'`-Status im `SessionData` CHECK-Constraint.** `sqlite_session_store.py:50` deklariert `CHECK(status IN ('active', 'expired', 'terminated'))`, aber `cleanup_expired` (Zeile 198–204) macht hartes `DELETE` statt `UPDATE status='expired'`. Status ist im Code unerreichbar, im Schema dokumentiert — Schema-Lüge. Entscheidung: Soft-Delete (`UPDATE status='expired'` + konsumierende Queries prüfen) oder Hard-Delete (CHECK-Constraint auf `'active' | 'terminated'` schrumpfen). Hat Audit-Implikationen.
-  - **C5 — File-Header-Changelog-Pflege — retire oder weiterpflegen?** `sqlite_session_request_store.py:7–11` hat Header-Changelog von Januar 2025; File wurde seitdem mehrfach durch BLs angefasst ohne Changelog-Update. Vermutlich repo-weit ähnliches Bild. Strategische Frage: User-Memory-Linie ist klar ("history lives in git", "no historical BL references in fact sheets") — ist File-Header-Changelog die nächste konsequente Stufe (retiren) oder bleibt sie? Falls retiren: repo-weiter Grep + mechanisches Entfernen.
-  - **Test-Suite-Hygiene (aus Test-Suite-Audit, 2026-06-07) — eigene Triage-Charge, NICHT Session-Store:**
-    - **Header-/Pin-/Doku-Drift** (verwandt zu C5 Header-Changelog-Retirement): DependsOn `pip:pytest@7.4.3` veraltet (Suite läuft 8.x) in allen 7 MCP-Tool-Tests; pytest-Pin streut 7.4.0/7.4.3/8.0.0 über die 6 AP-4-Files; `test_mcp_governance.py` Header-Summary nennt entfernte Features (JIT config freshness, polling T1-T10); literaler `\u2014` statt Em-Dash in 4 DTO-Test-Files; non-V1.4 Sprint-2-Header in test_chat_integration/test_engine/test_ollama.
-    - **Hardening:** ResourceWarning unclosed sqlite, Root-Cause `persistence/runner.py:413` (Prod-Code, nicht Test); `sys.path.insert` + nicht-package-relative Imports in `test_session_manager.py` + `test_session_request_store.py` (gleiches Identity-Store-Territorium wie B1/B2); assertion-loser `test_dynamic_endpoint.py::test_no_env_no_config_returns_none` (fängt keine Mutation — reparieren oder droppen).
-    - **Verwaiste Test-Konsolidierungs-Kandidaten** (aufgreifen falls Test-Audit wieder läuft): (a) `forward_*`-Familie (execution_router/ap10_m2_routing/messages_passthrough/dynamic_endpoint, gemeinsames httpx-Mock, S2/S5-Execution-Forward, nicht in WL-1–6); (b) WL-6 `GET /ops/clients` DTO-Mirror — `test_workspace_root_per_client::test_get_clients_returns_governance_dto_shape` spiegelt `test_ops_authz::test_ops_clients_get_authorized` (gleiche L4-Assertion+Fixture), im Test-Suite-Audit als Drop verifiziert aber deferred (1 Test).
-- **Why one BL, not five:**
-  - **B1+B2 belong together** — beide berühren die zwei `sqlite_session_*_store.py` Files, beide ändern `_connect()` und/oder Datetime-Handling. Splitting würde künstliche Schnitte ins gleiche Code-Territorium machen.
-  - **C2, C4, C5 are separable** — jeweils eigene Charakteristik (repo-weiter Sweep / Schema-Frage / Strategie-Frage). Bei Konzept-Ausarbeitung wahrscheinlich Splitting in eigene Folge-BLs (Logging Discipline Sweep für C2, Header Changelog Retirement falls C5-Entscheidung dafür) — Nummern erst bei Anlage vergeben.
-  - **BL-05W bündelt sie**, damit nichts vergessen geht. Triage findet im Konzept-Step statt, nicht im Backlog-Eintrag.
-- **Affected Files (preliminary):**
-  - `Gepetto/M2/identity/stores/sqlite_session_store.py` (B1, C4)
-  - `Gepetto/M2/identity/stores/sqlite_session_request_store.py` (B1, B2, C5)
-  - `Gepetto/M2/flow/confirmation_hub.py` (B2 — wenn UTC repo-weit vereinheitlicht wird, ist Hub mit-Konsument)
-  - `Gepetto/EC/file_service/access_service.py` (C2)
-  - **Repo-weit (falls C2 / C5 als Sweep umgesetzt):** unbekannte Anzahl Files, AP-1 muss sondieren.
-- **Triangle-Review-Pflicht:** **JA**, mindestens für B2 (UTC/localtime hat Migrations-Implikationen) und C5 (strategische Entscheidung mit Repo-Wirkung). B1, C2, C4 sind technisch klar genug für σ-pivot-mechanische Umsetzung, profitieren aber von Triangle-Sichtkontrolle wenn sie im selben Konzept-Bundle landen.
-- **Sequence position relative to BL-05X:** **Nach BL-05X.** B1 berührt die PRAGMAs, die BL-05X-AP-2 nicht antastet (Konzept v1.4 §4 dokumentiert das explizit als "BL-05W's territory"). BL-05X-Closure liefert außerdem das Persistence-Framework-Fundament, gegen das B1 sauberer arbeiten kann. B2 ist orthogonal zu BL-05X (Datetime-Semantik), Reihenfolge inhaltlich egal — aber operativ einfacher nach BL-05X (eine Migration nach der anderen).
-- **Estimated Aufwand:** M, mit Risiko zu L falls C2 / C5 als repo-weite Sweeps zum aktuellen Konzept hinzukommen. Gehört explizit in Phase B (architektonisch wegen B2-Triangle), nicht Phase A.
-- **Why IDEA:** Triage-Entscheidung steht aus (alles ein Konzept vs. Aufsplittung), B2-Triangle-Fragen sind nicht beantwortet, C5 ist strategische Entscheidung, repo-weite Sondierung für C2 + C5 fehlt.
-- **Dependencies:** BL-05X merged.
-- **Not in scope (already covered by BL-05X):**
-  - `_init_db()`-Neutralisierung in den beiden Stores (BL-05X-AP-2).
-  - f-string SQL → Parameter in `cleanup_expired` / `cleanup_old_executed` (BL-05X-AP-1 Beifang).
-  - `access_service.py` Header-Summary "audit logging" raus (BL-05X-AP-1 Beifang).
 
 ---
 
