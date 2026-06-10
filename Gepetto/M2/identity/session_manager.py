@@ -109,12 +109,7 @@ class SessionManager:
         
         # Check if expired
         if session.expires_at < datetime.now(timezone.utc):
-            session.status = "expired"
             self.store.delete(client_id)
-            return None
-        
-        # Check status
-        if session.status != "active":
             return None
         
         return session.session_id
@@ -141,7 +136,6 @@ class SessionManager:
             started_at=now,
             last_activity=now,
             expires_at=expires_at,
-            status="active"
         )
         
         self.store.set(client_id, session)
@@ -161,7 +155,7 @@ class SessionManager:
         """
         session = self.store.get(client_id)
         
-        if not session or session.status != "active":
+        if not session:
             return False
         
         # Update activity and extend expiration
@@ -187,7 +181,6 @@ class SessionManager:
         if not session:
             return False
         
-        session.status = "terminated"
         self.store.delete(client_id)
         return True
     

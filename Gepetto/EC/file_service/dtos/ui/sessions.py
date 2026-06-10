@@ -98,9 +98,7 @@ class ActiveSessionDTO(BaseModel):
 
     ``workspace_root_revision`` ties the session to the workspace-root
     revision under which it was created — the basis for invalidation on
-    root changes. ``status`` is the legacy SessionStore enum (``active`` /
-    ``expired`` / ``terminated``); a list endpoint typically returns only
-    ``active`` rows but the field is preserved on the DTO for forward-compat.
+    root changes.
     """
 
     model_config = ConfigDict(
@@ -113,7 +111,6 @@ class ActiveSessionDTO(BaseModel):
                     "started_at": "2026-05-03T13:18:42.001000+00:00",
                     "last_activity": "2026-05-03T14:22:11.482000+00:00",
                     "expires_at": "2026-05-03T15:18:42.001000+00:00",
-                    "status": "active",
                 }
             ]
         }
@@ -125,7 +122,6 @@ class ActiveSessionDTO(BaseModel):
     started_at: str
     last_activity: str
     expires_at: str
-    status: str
 
 
 # ============================================

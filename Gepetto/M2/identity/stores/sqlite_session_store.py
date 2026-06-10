@@ -84,7 +84,6 @@ class SQLiteSessionStore(SessionStore):
                 started_at=datetime.fromisoformat(row['started_at']),
                 last_activity=datetime.fromisoformat(row['last_activity']),
                 expires_at=datetime.fromisoformat(row['expires_at']),
-                status=row['status']
             )
     
     def set(self, client_id: str, session: SessionData) -> None:
@@ -93,8 +92,8 @@ class SQLiteSessionStore(SessionStore):
             conn.execute("""
                 INSERT OR REPLACE INTO sessions 
                 (client_id, session_id, workspace_root_revision, 
-                 started_at, last_activity, expires_at, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                 started_at, last_activity, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?)
             """, (
                 client_id,
                 session.session_id,
@@ -102,7 +101,6 @@ class SQLiteSessionStore(SessionStore):
                 session.started_at.isoformat(),
                 session.last_activity.isoformat(),
                 session.expires_at.isoformat(),
-                session.status
             ))
             conn.commit()
     
@@ -131,7 +129,7 @@ class SQLiteSessionStore(SessionStore):
         """Get all active sessions"""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM sessions WHERE status = 'active'"
+                "SELECT * FROM sessions"
             ).fetchall()
             
             return [
@@ -142,7 +140,6 @@ class SQLiteSessionStore(SessionStore):
                     started_at=datetime.fromisoformat(row['started_at']),
                     last_activity=datetime.fromisoformat(row['last_activity']),
                     expires_at=datetime.fromisoformat(row['expires_at']),
-                    status=row['status']
                 )
                 for row in rows
             ]
