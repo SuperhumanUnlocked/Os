@@ -195,7 +195,6 @@ def _make_session(client_id: str, workspace_root_revision: int = 1) -> SessionDa
         started_at=now,
         last_activity=now,
         expires_at=now + timedelta(minutes=240),
-        status="active",
     )
 
 

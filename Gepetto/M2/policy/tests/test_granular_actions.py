@@ -240,17 +240,9 @@ def test_read_preview_with_session_allowed(access_service):
     current_revision = access_service.session_store.get_current_root_revision()
     session_id = access_service.session_manager.create_session("external_1", current_revision)
     
-    # Step 4: Set session to active (bypass pending state for test)
+    # Step 4: Verify the session exists (active-by-existence; no status field)
     session = access_service.session_store.get("external_1")
     assert session is not None, "Session should exist"
-    
-    # Mark as active by updating status in DB directly
-    with access_service.session_store._connect() as conn:
-        conn.execute(
-            "UPDATE sessions SET status = 'active' WHERE client_id = ?",
-            ("external_1",)
-        )
-        conn.commit()
     
     # Step 5: Now check_access should allow
     decision = access_service.check_access(

@@ -379,7 +379,6 @@ class TestActiveSessionDTO:
         "started_at",
         "last_activity",
         "expires_at",
-        "status",
     }
 
     def test_fields_match_contract(self):
@@ -393,7 +392,6 @@ class TestActiveSessionDTO:
         assert hints["started_at"] is str
         assert hints["last_activity"] is str
         assert hints["expires_at"] is str
-        assert hints["status"] is str
 
     def test_construction(self):
         dto = ActiveSessionDTO(
@@ -403,10 +401,8 @@ class TestActiveSessionDTO:
             started_at="2026-05-03T13:18:42.001000+00:00",
             last_activity="2026-05-03T14:22:11.482000+00:00",
             expires_at="2026-05-03T15:18:42.001000+00:00",
-            status="active",
         )
         assert dto.workspace_root_revision == 7
-        assert dto.status == "active"
 
     def test_revision_must_be_int(self):
         """workspace_root_revision is an int; strings raise ValidationError."""
@@ -418,7 +414,6 @@ class TestActiveSessionDTO:
                 started_at="2026-05-03T13:18:42.001000+00:00",
                 last_activity="2026-05-03T14:22:11.482000+00:00",
                 expires_at="2026-05-03T15:18:42.001000+00:00",
-                status="active",
             )
 
     def test_examples_validate_against_schema(self):
