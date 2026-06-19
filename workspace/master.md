@@ -370,8 +370,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 *Deferred:* BL-05Z (Response Vocabulary Consolidation) — Re-Scope nach der Pfad-Konsolidierung; Prämisse durch Routing-in-M² verschoben, entschärft sich evtl. durch BL-071/072.
 
-*Parked (kein Trigger erfüllt):* BL-05V (GovernanceTooling-Aufteilung — Veto-Bedingungen siehe BacklogMaster).
-
 *Off-Strategic-Sequence (langfristige Vision):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.

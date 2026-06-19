@@ -154,7 +154,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-05V | `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen) | MK | — | REF | LOCAL | M | IDEA | 2026-05-02 |
 | BL-05Z | Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops) | EC + M2 | S1 | ARCH | CROSS | M | IDEA | 2026-05-24 |
 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) | EC + MK | S1+MK | ARCH | CROSS | L | IDEA | 2026-05-28 |
 | BL-063 | Correlation ID Discipline (Cross-Service Tracing) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-05-08 |
@@ -421,38 +420,6 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 
 ---
 
-### BL-05V — `GovernanceTooling`-Aufteilung (separate Repository-Klassen für MK-Schreibflächen)
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-02
-
-- **Trigger:** BL-051 closure. Catch-Up reserved during Concept v0.8.2-Patch (2026-05-02 Operator-Plausibilitäts-Lauf).
-- **Background:** BL-051 v0.8.1 plante mechanische Repository-Surface-Trennung in MK über neue Klasse `ClientGovernanceStore` (Triangle Pass 2 Resolution: ChatGPT-Punkt-3 + DeepSeek-Punkt-2c). v0.8.2-Patch (Operator-Resolution 2026-05-02) hat diese Trennung in MK auf Import-Guard reduziert: `GovernanceTooling` bleibt einzige MK-Schreibfläche, S2 wird mechanisch via Import-Guard-Test ferngehalten. Begründung: keine konkreten neuen Konsumenten in BL-051; im Solo-Operator-Kontext liefert Import-Guard gleichwertige Sicherheit ohne Klassen-Mehrkosten. EC Registry-Trennung (`RuntimeLifecycleStore` als eigene Klasse) bleibt mechanisch wie geplant.
-- **Question:** Wann (wenn überhaupt) wird die mechanische Aufteilung von `GovernanceTooling` in mehrere Repository-Klassen tatsächlich nötig?
-- **Trigger-Bedingungen für Aktivierung (mindestens eine):**
-  - **(a) Mehrere konkurrierende Schreibflächen:** Ein neuer EC- oder M²-Konsument muss MK-Daten schreiben, der semantisch klar getrennt von S1/Ops ist (z.B. ein Spark-Agent-getriebener Auto-Provisioning-Pfad).
-  - **(b) `GovernanceTooling` zu fett:** Datei überschreitet ~600 Zeilen oder hat mehr als ~10 Schreibmethoden — das Refactor-Trigger-Limit nach `master.md` §2 (1000 Zeilen ist die formale Grenze, aber MK-Tooling als zentrale Sicherheits-Surface verdient strengere Disziplin).
-  - **(c) Multi-User-Konzept aktiviert:** Wenn aus Solo-Operator-Setup ein Multi-User-System wird, ist Klassen-Trennung als zusätzliche Sicherungsschicht angezeigt (Veto-Dokumentation §8.11 erwähnt diesen Fall explizit als Anlass für eigenes Konzept).
-  - **(d) Triangle Review eines Folge-BLs fordert es:** Wenn ChatGPT/DeepSeek/Gemini bei einem konkreten Folge-Konzept die Aufweichung als Risiko markieren und einen konkreten Konsumenten-Anlass aufzeigen.
-- **Two outcomes possible:**
-  - **(a) Aktivierung:** Eine oder mehrere Trigger-Bedingungen erfüllt. Aufteilung in `ClientGovernanceStore` (Trust + Workspace-Boundary) + ggf. `MigrationTooling` (`migrate_from_yaml` und Migrations-Helfer). Aufwand laut v0.8.2-Erwägung: 6–8h über 1–2 Sessions, berührt 8 Import-Sites (3 Produktion + 5 Tests), inklusive Tests-Refactor und Methoden-Kapselung-Tests.
-  - **(b) Permanent ge-veto-t:** Keine Trigger-Bedingung erfüllt nach 12+ Monaten. Item wird aus dem Backlog gelöscht (gemäß Retirement-Rule). Import-Guard bleibt als primärer Schutz.
-- **Affected Files (preliminary, falls Aktivierung):**
-  - NEU: `Gepetto/MK/governance/governance_store.py` (oder als Sub-Modul) — `ClientGovernanceStore`
-  - NEU (optional): `Gepetto/MK/governance/migration_tooling.py` — `MigrationTooling` mit `migrate_from_yaml`
-  - EDIT: `Gepetto/MK/governance/tooling.py` — schrumpft auf bestehende Trust-Schreiber, oder wird ganz retired
-  - EDIT: `Gepetto/MK/governance/cli.py` — 7 Subcommands neu verdrahtet auf neue Klassen-Surface
-  - EDIT: `Gepetto/MK/governance/testing.py` — `SlotActivation`-Mechanik anpassen
-  - EDIT (3 Produktion): `Gepetto/EC/file_service/adapters/http_endpoints_ops_clients.py` (1 Aufruf-Site)
-  - EDIT (5 Tests): `test_tooling.py` (~30 Stellen), `test_client_settings.py`, `test_http_adapter.py`, `test_mcp_governance.py`, `test_cli.py`, `test_yaml_migration.py`
-  - NEU: Methoden-Kapselung-Tests pro neue Klasse, Import-Guard-Tests für neue Klassen
-- **Why this is its own BL:** Aufwand 6–8h pro Aktivierung, berührt 8+ Files, betrifft Test-Refactor in S1- und MK-Tests. Wäre zu groß für einen In-Flight-AP. Kann nur mit klarem Trigger-Anlass produktiv ausgeführt werden — vorausschauende Aufteilung ohne Konsumenten ist YAGNI.
-- **Not in scope:**
-  - Mechanische Repository-Surface-Trennung in EC Registry (das ist BL-051 AP-2 Scope, mit eigener Klasse `RuntimeLifecycleStore`).
-  - `MKStore` (Read-Aggregat) — bleibt unberührt.
-- **Dependencies:** BL-051 fully merged (damit `GovernanceTooling.set_workspace_root` als Schreib-Surface produktiv ist und dieselbe Klasse zur Aufteilung steht).
-
----
-
 ### BL-05Z — Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops)
 
 **Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-24
@@ -552,6 +519,7 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
   - Encryption/TLS auf Wire-Ebene (orthogonal, eigenes BL).
   - Audit-Log-Format-Änderungen (BL-058 oder eigenes BL).
 - **Dependencies:** **BL-051 fully merged**, **BL-036 Concept ready** (Multi-Device-Design beeinflusst Identitäts-Modell), idealerweise **BL-058 abgeschlossen oder co-designed** (S1 als Single-Point-of-Audit als Voraussetzung für sinnvolle Identitäts-Verifikation).
+- **Andock BL-05V (2026-06-19):** BL-05V (`GovernanceTooling`-Surface-Trennung) aufgelöst — die Multi-Schreiber-Trigger (a)/(c) sind im Operator-only-Schreibmodell strukturell ausgeschlossen (nur der Operator schreibt Governance-Config, sequenziell, über eine Schreibfläche; kein selbst-schreibendes Device/Agent). Verbleibende Erwägung hier verankert: Sub-Goal II führt Client-Lifecycle-Schreiboperationen (anlegen/deaktivieren/löschen) in `Gepetto/MK/governance/tooling.py` ein. `GovernanceTooling` trägt heute 6 Schreibmethoden; die mechanische Aufteilungs-Schwelle (>10 Methoden oder >600 Zeilen, strenger als die 1000-Zeilen-Regel wegen zentraler MK-Sicherheits-Surface) ist der einzige verbleibende Trigger. Falls die neuen Lifecycle-Methoden die Surface über die Schwelle treiben, die Repository-Surface-Trennung (`ClientGovernanceStore` für Trust + Workspace-Boundary, ggf. `MigrationTooling`) im selben Concept mitentscheiden statt als Folge-BL. Import-Guard (S2 fern von der MK-Schreibfläche) bleibt unabhängig davon primärer Schutz.
 - **Concrete IST Findings (BL-070 IST, 2026-05-28) — Belege für die drei Sub-Goals:**
   1. **(Sub-Goal III) Schema-Hygiene Authz-Flags:** `clients.{ollama,worker,governance,registry}_authorized` sind `INTEGER NOT NULL DEFAULT 0` **ohne** `CHECK (... IN (0,1))`-Constraint — asymmetrisch zu `visible_in_ui`, `allow_full_file`, `read_auto_approve`, `write_auto_approve` (alle mit Constraint). Authz-Flags akzeptieren beliebige Integer. Wird im BL-062-Concept als Schema-Migration adressiert.
   2. **(Sub-Goal III) `ollama_authorized` empirisch tot:** Codebase-weite Suche bestätigt **0 Konsumenten**: vollständig in Schema/Model (`models.py:48`)/Store (`store.py:132`)/CLI (`cli.py:153,189`)/Flag-Liste (`tooling.py:80`)/Tests instrumentiert, aber kein einziger Service-Code-Pfad prüft `client.ollama_authorized`. Im Seed ist es zudem bei keinem Slot gesetzt. Concept-Entscheidung ist binär: entweder mit operativer Bedeutung füllen (Inference-Gate konkret spezifizieren und implementieren) oder Feld entfernen (Migration removes column, Model/Store/CLI/Tests vereinfachen sich). Default-Empfehlung: entfernen, falls niemand sich an den Use-Case erinnert; Vorrats-Felder erzeugen Cognitive Load ohne Gegenwert.
