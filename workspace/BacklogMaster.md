@@ -154,9 +154,9 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-05Z | Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops) | EC + M2 | S1 | ARCH | CROSS | M | IDEA | 2026-05-24 |
+| BL-05Z | Response Vocabulary Consolidation (Permission ∪ Domain; re-scoped, + Corr-ID-Feld) | EC + M2 | S1 | ARCH | CROSS | M | INSUFFICIENT | 2026-06-19 |
 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) | EC + MK | S1+MK | ARCH | CROSS | L | IDEA | 2026-05-28 |
-| BL-063 | Correlation ID Discipline (Cross-Service Tracing) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-05-08 |
+| BL-063 | Correlation ID Discipline (Propagations-Rest; Feld → BL-05Z) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-06-19 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
 
 ---
@@ -420,9 +420,11 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 
 ---
 
-### BL-05Z — Response Vocabulary Consolidation (AccessDecision ∪ OperationResult ∪ file_ops)
+### BL-05Z — Response Vocabulary Consolidation (Permission ∪ Domain; re-scoped)
 
-**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-24
+**Type:** `ARCH` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-06-19
+
+- **Re-Scope (2026-06-19, Backlog-Triage):** Drei → zwei Vokabulare. Die Filesystem-Achse (`file_ops` `success`/`error`) ist durch die Write-Pipeline-Konsolidierung (BL-060→071→072) bereits absorbiert: Fehler kollabieren Hub-seitig in `outcome="failed"` + `failure_class` (`domain`/`integrity`), System-Fehler propagieren als Exceptions (grep-bestätigt in `operation_result.py`). Verbleibende Asymmetrie: Permission-Achse (`AccessDecision.status` — erlaubt/`denied`/`session_required`/`pending_confirmation`, sync Gatekeeper, v.a. Read-Pfad) vs. Domain-Achse (`OperationResult.outcome`, async Hub, Write-Pfad). Die Umschlag-Grundform existiert bereits halb (`outcome`+`failure_class`); BL-05Z führt sie fertig und wird damit De-facto-Owner des Vertrags. **Aus BL-063 integriert:** das Correlation-ID-Feld als First-Class-Feld des Umschlags (nur das Feld — die Cross-Service-Propagation bleibt BL-063-Rest). **Sequenz:** BL-05Z (Abschluss BL-060→071→072→05Z) → BL-026 (LLM-Tool-Result-Envelope als Erweiterung) → BL-064 (`/execute` adoptiert das Muster).
 
 - **Trigger:** BL-05Y AP-3 entry analysis 2026-05-24. Beim Plan, den MCP-Write-Poll-Pfad auf `OperationResult.as_dict()` umzustellen, surfaced eine Architektur-Asymmetrie größer als BL-05Y-Scope: MCP-Tool-Responses tragen heute **drei distinkte Response-Vokabulare** unter überladenen Wire-Keys. Aus Client-Sicht ist jede Tool-Antwort dieselbe logische Frage ("was ist mit meinem Request passiert?"); die drei internen Sprachen reflektieren Implementations-Nähte, nicht Client-Semantik. BL-05Y AP-3 macht die Asymmetrie am Wire sichtbar (separater `outcome`-Key für Hub-Domain); BL-05Z konsolidiert.
 - **The three vocabularies today:**
@@ -431,7 +433,7 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 |---|---|---|
 | `AccessDecision.status` (sync gatekeeper) | Permission | `allow`, `denied`, `session_required`, `pending_confirmation` |
 | `OperationResult.outcome` (async Hub) | Domain | `executed`, `rejected`, `expired`, `failed`, `pending`, `approved` |
-| `file_ops`/`write_executor` (post-exec) | Filesystem | `success`, `error` |
+| `file_ops`/`write_executor` (post-exec) | Filesystem | `success`, `error` — **absorbiert durch BL-071/072** → `outcome=failed`+`failure_class` |
 
 - **Goal:** Ein einheitliches Response-Vokabular Hub-seitig. Alle Adapter (MCP, HTTP, künftig gRPC/WebSocket) konsumieren *dieselbe* Shape und übersetzen nur protokoll-spezifisch. Eliminiert Outcome-Knowledge-Duplikation über Adapter hinweg (selbes Ziel wie BL-05Y, aber für die Pre-Approval / Read-Path-Achse, die BL-05Y bewusst ausgespart hat).
 - **Architectural shape (preliminary, Concept-Triangle decides):**
@@ -527,9 +529,11 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 
 ---
 
-### BL-063 — Correlation ID Discipline
+### BL-063 — Correlation ID Discipline (Propagations-Rest)
 
-**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
+**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-06-19
+
+- **Re-Scope (2026-06-19, Backlog-Triage):** Das Correlation-ID-**Feld** ist in BL-05Z integriert (First-Class-Feld des Umschlag-Vertrags). Hier verbleibt nur die **Cross-Service-Propagations-Disziplin**: dieselbe ID durchgängig erzeugen/weiterreichen/loggen über UI → M² → S2/S5 → Spark-Agent → Container. Nicht in BL-05Z auflösbar, weil die Propagation laut eigener Begründung alle Services betrifft (kein Tracing-Owner-Service). Im Solo-Operator-Setup ohne aktiven End-to-End-Tracing-Bedarf vermutlich Vorrats-Arbeit → **Park-Kandidat**, nicht vor konkretem Tracing-/Debug-Bedarf ziehen.
 
 - **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befund S-15 in `workspace/Governance_Process.md` v2.0). Nur S1 setzt durchgängig Correlation-IDs. M² und S2 haben keine durchgängige Propagation. Bei verteilten Workflows (`/execute` → S2 → Spark-Agent → Container) ist Tracing nicht durchgängig. `Target_Architecture.md` §14 fordert es; v1.0 §8.1 hatte es als deferred markiert; BL-051 hat es nicht angegangen.
 - **Goal:** Jede UI-Operation trägt eine Correlation-ID, die durch alle Services propagiert wird (UI → M² → S5/S2 → Spark-Agent → Container). Format und Propagations-Mechanik (HTTP-Header? Request-Body-Field?) als Concept zu klären. Empfänger-Services geben die ID in Logs, Audit-Einträge und ggf. Response-Headers zurück.
