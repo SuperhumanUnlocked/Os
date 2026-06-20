@@ -1,0 +1,165 @@
+# BL-075 — Tool-Result Envelope & Governed Loop Control
+
+**Concept Version:** 1.0 — Triangle-approved (2 Runden: ChatGPT + Gemini, beide Go), persistiert 2026-06-20 (aus Draft v0.3)
+**Date:** 2026-06-20
+**Author:** Claude (IST + Draft)
+**Type:** ARCH · Scope CROSS · Size L · Triangle-Pflicht: erfüllt
+**Envelope-Linie:** bestehender `routed_results`-Vertrag → **BL-075** → BL-064. Läuft **vor** BL-026.
+
+---
+
+## 1. Context
+
+Das Tool-Ergebnis, das der lokale Worker-LLM pro Turn sieht, ist heute informell und lossy: HTTP-Status mit Semantik vermischt, Fehlerklasse als Substring, `retryable` als überladener Boolean. Die Loop-Control darauf ist rein heuristisch + modell-kooperativ und gegen Boundary-Denials strukturell blind (BL-060-Burn). BL-075 hebt das Tool-Ergebnis auf einen typisierten, versionierten Vertrag und baut darauf eine server-seitige, autoritative Loop-Control.
+
+**Konsumenten (σ-Pivot):** BL-026 erbt Taxonomie + `terminal_scope`; BL-064 adoptiert das Envelope-Muster (M²→S2/S5).
+**Abgrenzung:** `correlation_id` = Owner BL-063; BL-075 nutzt lokal `trace_ref`.
+
+---
+
+## 2. IST-Befund (code-verifiziert, 2026-06-20)
+
+**2.1 Datenfluss** — Worker (S5) ruft S1 direkt per HTTP (`worker_loop.execute_tool_call`), nicht über M²-OperationRouter. S1-Endpoints nutzen intern den Router + `routed_results`, rendern über `http_common.routed_read_to_http`.
+
+**2.2 Envelope heute** — `ToolResultEnvelope`: `status` (`success`/`error`/`rejected`), `trace_ref`, `data`, `error_type`, `message`. Keine Fehlerklasse.
+
+**2.3 Doppelter Signalverlust** — (a) `routed_read_to_http` rendert `outcome="denied"` → HTTP 403 **ohne `failure_class`** (Klasse nur auf dem `error`-Pfad). (b) `worker_loop.execute_tool_call` kollabiert jeden Nicht-200/202 in generischen `TOOL_HTTP_ERROR`.
+
+**2.4 `retryable`** advisorisch — keine Loop-Logik konsumiert es.
+
+**2.5 Governance-Gap** — `StagnationTracker()` mit hartcodierten Defaults (`3/3/2`); `GovernanceBundle.Limits` trägt die `stagnation_detection`-Schwellen **nicht**; Grep: null Produktiv-Leser. Totes Config. **Card-Korrektur:** `worker_policy.yaml` ist **nicht NEU**.
+
+**2.6 BL-060-Burn** — out-of-boundary 403 → `error`, `consecutive_errors=1`; eingestreuter Erfolg resetet; variierter Pfad entkommt `identical_calls`; Loop bis `max_turns=15`.
+
+**2.7 Taxonomie-IST** — Resolver kennt vier Codes (`outside_client_root`, `invalid_path`, `root_missing`, `root_not_directory`), **kein `file_not_found`** → out-of-root immer als `outside_client_root` vor FS-Zugriff gestoppt; **kein „out-of-root not-found".** In-root `file_not_found` heute inkonsistent (Read-Gate `denied` / Write-Executor `error`). `DecisionStatus` enthält bereits `"error"`, Existenzprüfung sitzt im Gate → Solution B wäre Relabel, kein Gate-Refactor (→ AP-7).
+
+**2.8 Bestehende Bausteine** — `routed_results.py` trägt `failure_class`+`reason` First-Class (erweitern); `_REJECT_MESSAGES`-Keys = task-terminale Taxonomie; `make_rejected_envelope` schon „excluded from stagnation".
+
+---
+
+## 3. Design
+
+### 3.1 Typisierter Vertrag (Envelope-Erweiterung)
+`outcome` (success/denied/error/rejected) · `failure_class` (geschlossenes Enum) · `terminal_scope` (none/call/task) · `retry` (§3.3) · `remediation` · `schema_version` · `trace_ref`.
+
+**Invarianten by-construction:** Die Taxonomie-Tabelle (§3.5) ist Single Source. Envelope-Konstruktion leitet `terminal_scope` **und** `retry` aus der Klasse ab — widersprüchliche Zustände (`task` + `retry.allowed=true`) sind nicht konstruierbar. Keine Konventions-Invariante, die brechen kann.
+
+### 3.2 Single Anti-Corruption-Decode-Layer (AP-2)
+Eine testbare Einheit mappt S1-Wire-Response → typisiertes Domain-Outcome; Modell-Projektion, Loop-Controller, Audit konsumieren das typisierte Objekt. **Data-driven:** das `reason → failure_class → terminal_scope/budget`-Mapping lebt in `worker_policy.yaml` (§3.4), nicht in ACL-Python. Der ACL bleibt dumm/data-driven; Ops mappt neue S1-Gründe ohne S5-Redeploy. Erfordert: S1 hebt `failure_class`+`terminal_scope` auf dem `denied`-Pfad in den Body.
+**Unknown-Fallback:** unbekannte Wire-Klasse → Sentinel `UNKNOWN`, behandelt als **Kompatibilitäts-Alarm** (§3.5), Audit feuert, kein Crash.
+
+### 3.3 `retry`-Schema
+`allowed: bool` · `kind: none|immediate|backoff|after_operator_action` · `max_attempts: int|null` · `backoff_ms: int|null` · `reason: enum`.
+`after_operator_action` ist **projektions-deskriptiv** (für Modell/User-Anzeige) — es hält den Worker-Loop **nie** am Leben. Der einzige sanktionierte Wait-State ist das bestehende Pending-Confirmation-202-Poll-Protokoll.
+
+### 3.4 Governed Loop Control — eine Fläche, drei Sektionen
+Governte `worker_policy.yaml`, über AP-3s unified Bundle-Transport zu S5:
+
+1. `reason_map` — S1-`reason`-String → `failure_class` (data-driven ACL)
+2. `failure_class_actions` — `failure_class` → `{terminal_scope, retry, budget}`
+3. `turn_degeneration` — `max_empty_turns`, `max_identical_signature` (nicht-semantische Checks; **`empty_turns` ist kein `failure_class`-Event** und gehört bewusst in eine eigene Sektion, nicht in die Tabelle)
+
+**Drei Budgets**, gekapselt in *einem in-memory* `LoopControlState`-Objekt pro Task (Kohäsion + Testbarkeit, **keine** Serialisierung/Persistenz bis ein konkreter Konsument existiert — σ-Pivot):
+
+| Budget | Reset durch Erfolg? | Fängt |
+|--------|---------------------|-------|
+| `same_failure_class_budget` | **nein** | Boundary-Denials mit variierten Pfaden (der BL-060-Kern) |
+| `same_call_signature_budget` | teilweise | identische Tool-Args |
+| `transient_retry_budget` | nein, pro Tool/Klasse | `s1_unavailable`, Timeout |
+
+Abbruch: `TERMINAL_DENIAL_LOOP`. Der semantische Controller liest alle drei Sektionen; es gibt **einen** Mechanismus, der `StagnationTracker` ist als Autorität abgelöst (§5 AP-5).
+
+### 3.5 Taxonomie (gepinnt, ein kanonisches Outcome je Klasse)
+
+| failure_class | outcome | terminal_scope | Budget |
+|---|---|---|---|
+| `operator_rejected`, `client_root_changed`, `client_root_unverifiable`, `rejected_workspace_change` | **`rejected`** | `task` | — (sofort Stopp) |
+| `workspace_boundary_violation` / `outside_client_root` | `denied` | `call` | N=2, success-resilient |
+| `file_not_found` (in-root) | eigene Domänenklasse (Option C, via `reason_map`) | `call` | N=3 |
+| `path_validation_error`, `invalid_path`, `not_a_directory`, `is_directory`, `unsupported_action`, `unknown_tool`, `invalid_json` | `error` | `call` | N=3 |
+| `s1_unavailable`, `hub_unavailable`, `limits_unavailable`, `hash_unavailable`, `tool_timeout` | `error` | `none` | `transient_retry_budget` |
+| **`UNKNOWN`** (Sentinel) | `error` | `call` | **max_attempts=1**; Remediation: „nicht denselben Call wiederholen — Argumente anpassen oder stoppen" |
+
+- Alle vier Reject-Klassen → **`rejected`** (kein Slash): code-aligned, laufen heute schon durch `make_rejected_envelope`. Grenzfall `client_root_unverifiable` (argumentierbar `error`) — Default `rejected` zur Erhaltung des Ist-Verhaltens; Umklassifizierung nur als bewusste Entscheidung.
+- `denied` bleibt reserviert für Governance/Boundary-Refusals.
+- `file_not_found` = **Option C** über `reason_map` (kein S1-Eingriff); forward-kompatibel zu Solution B — landet B, fliegt der `reason_map`-Eintrag raus, Domänenmodell identisch.
+- `UNKNOWN` ist **kein** „du kannst korrigieren"-Signal, sondern Kompatibilitäts-Alarm: genau ein angepasster Versuch, dann Stopp.
+
+### 3.6 Audit
+Typisierte **pre-Epoptis** Audit-Events auf terminale Denials. Epoptis bleibt Future-Owner des Sink-/Event-Contracts (Target Architecture: Epoptis beobachtet, entscheidet nicht).
+
+---
+
+## 4. Entschiedene Punkte (Triangle 2 Runden + Operator)
+
+| Frage | Entscheidung |
+|---|---|
+| Replace/Augment | **Replace verbindlicher End-State**, Augment-first gebaut; **keine Off-Ramp** — `empty_turns` als `turn_degeneration`-Sektion designt; Schutz = Regression-Smoke (AP-6) |
+| Decode-Verortung | Worker-Decode + S1-`denied`-Body-Fix; Mapping data-driven in YAML |
+| Taxonomie | `file_not_found` = Option C; `outside_client_root` N=2; Reject-Klassen → `rejected`; UNKNOWN restriktiv |
+| Budget N | Boundary N=2, allg. call N=3, transient separat; success-resilient |
+| State-Form | `LoopControlState` in-memory, gekapselt, **ohne** Serialisierung (σ-Pivot) |
+| Versionierung | `schema_version`-Feld |
+| Solution B | nicht in BL-075 — read-only AP-7 B-Impact-IST, Ergebnis → BL-064-Card |
+
+---
+
+## 5. AP-Breakdown
+
+| AP | Inhalt |
+|----|--------|
+| **AP-0** | Branch `feature/bl-075` |
+| **AP-1** | Typisierter Vertrag (Felder First-Class auf Envelope + `routed_results`, by-construction-Invarianten); S1 hebt `failure_class`+`terminal_scope` auf dem `denied`-Pfad |
+| **AP-2** | Anti-Corruption-Decode-Layer (testbare Einheit, data-driven `reason_map`, Option-C-Split, UNKNOWN-Fallback); pre-Epoptis Audit-Events |
+| **AP-3** | Governance-Gap-Fix: unified governter Loop-Policy-Transport (YAML→M²→Bundle→S5) mit allen drei Sektionen; ersetzt hartcodierte Tracker-Defaults |
+| **AP-4** | Semantische Failure-Class-Control + drei Budgets in `LoopControlState`; Kurzschluss vor dem Degenerations-Check (BL-060-Fix, isoliert smoke-bar) |
+| **AP-5** | **Replace-Abschluss (verbindlich):** `empty_turns` → `turn_degeneration`-Sektion, `same_call_signature` übernimmt `identical_calls`, `StagnationTracker` als Autorität retiren, toter Code im selben Commit |
+| **AP-6** | **Zwei Smokes:** (a) Semantic-Stop (Boundary N+1, task-terminal Turn 1, transient retry per Policy); (b) Regression (empty turns, identical calls — fängt Unknown-Unknowns, die der Tracker bisher abdeckte) |
+| **AP-7** | **B-Impact-IST (read-only):** volle Blast-Radius-Enumeration von Solution B (S1-Relabel `file_not_found` denied→error): Relabel-Sites, `_ROUTED_ERROR_STATUS`-Map (`→404`), in-root Wire-Wechsel 403→404, MCP-/`/execute`-Konsumenten, Test-Surface. Output: Bericht + Home-Empfehlung. **Kein Code.** |
+| **AP-8** | Merge (`--no-ff`) + Docs: master.md §6; BacklogMaster-Korrekturen (worker_policy.yaml nicht NEU + Governance-Gap-Befund); B-Entscheidung aus AP-7 in BL-064-Card |
+
+**Sequenz:** AP-3 vor AP-4. AP-7 nach AP-6.
+
+---
+
+## 6. Affected Files (preliminary)
+
+| File | Rolle | AP |
+|------|-------|----|
+| `Gepetto/EC/workerbee/result_envelope.py` | Envelope-Erweiterung, Enums, `schema_version`, by-construction-Konstruktion | 1 |
+| `Gepetto/EC/workerbee/worker_loop.py` | Decode-Layer, Projektion, Loop-Control, `LoopControlState`, Tracker-Retire | 2,4,5 |
+| `Gepetto/EC/workerbee/stagnation.py` | `empty_turns`/`identical`-Migration + Tracker-Retire | 5 |
+| `Gepetto/M2/flow/routed_results.py` | `failure_class`+`terminal_scope` First-Class | 1 |
+| `Gepetto/EC/file_service/adapters/http_common.py` | `routed_read_to_http` hebt Felder auf `denied`-Pfad | 1 |
+| `Gepetto/MK/policies/worker_policy.yaml` | drei Sektionen (`reason_map`, `failure_class_actions`, `turn_degeneration`) | 3,4,5 |
+| Bundle-Transport (M²→S5) | `GovernanceBundle`-Erweiterung | 3,4 |
+| `Gepetto/EC/file_service/access_service.py` | **nur Lese-Ziel der AP-7-Analyse**, kein Edit in BL-075 | 7 |
+| Tests | Vertrag, Decode, Taxonomie, Budgets, Transport, Degeneration | alle |
+
+---
+
+## 7. Dependencies
+`routed_results.py` existiert (BL-070/071/072 merged). Vor BL-026; feeds BL-064 (inkl. AP-7-B-Entscheidung). `correlation_id` = BL-063.
+
+---
+
+## 8. Risks & Fallback
+- **pytest-blinder Worker-Loop:** Verhaltensbeweis am Live-Smoke (AP-6, beide Smoke-Klassen nicht-verhandelbar).
+- **Taxonomie-Falschzuordnung:** konservative Budgets + gepinnte Outcomes §3.5.
+- **Budget-Kalibrierung:** governed in YAML, ohne Code-Change justierbar.
+- **Fallback:** AP-1+AP-2+AP-3 eigenständig wertvoll (sauberer Vertrag + Decode + lebende Governance), falls AP-4/AP-5 in der Umsetzung blockieren.
+
+---
+
+## 9. Coding-Invariants / Governance-Process (4b/4c — vor Umsetzung)
+Encapsulation/DTO-Mandat (typisierter Vertrag über S1↔S5); Governance-Process (Loop-Policy MK-owned, governed, versioniert — kein S5-Self-Write); Invarianten by-construction statt Konvention.
+
+---
+
+## 10. Testing Checklist
+Scoped Tests pro AP. **Full-Suite-Gate** (1894-Baseline) als Commit-Gate jedes AP. Smoke (AP-6): Semantic-Stop + Regression getrennt.
+
+---
+
+## 11. Handoff
+Branch `feature/bl-075`, Sammel-fähig, ein `--no-ff`-Merge nach AP-6. AP-7 produziert den B-Impact-Bericht, AP-8 verankert die Entscheidung in BL-064. Pflicht-Read pro Impl-AP: dieses Concept (+ `routed_results`/`access_service`-IST für AP-7).

@@ -361,7 +361,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | # | BL | Rolle |
 |---|----|----|
-| 1 | BL-075 | Tool-Result Envelope & Governed Loop Control — READY; behebt den BL-060-Befund-2-Burn und definiert die Fehlerklassen-Taxonomie + `terminal_scope`, die 2 und 3 erben. Vertrag (`routed_results.py`) existiert, wird erweitert. |
+| 1 | BL-075 | Tool-Result Envelope & Governed Loop Control — ACTIVE WP (`feature/bl-075`, Triangle-approved 2026-06-20); behebt den BL-060-Befund-2-Burn und definiert die Fehlerklassen-Taxonomie + `terminal_scope`, die 2 und 3 erben. Vertrag (`routed_results.py`) existiert, wird erweitert. |
 | 2 | BL-064 | M² /execute Response Contract — adoptiert das Envelope-Muster an der zweiten Boundary (M²→S2/S5); reine Adoption (M). |
 | 3 | BL-026 | System-Kommunikation (Prompt/Comms/UI) — konsumiert die Taxonomie aus 1 (Reject-Wortlaut, Protokoll-Doku); größtes der drei, daher zuletzt. |
 
@@ -369,7 +369,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** *(none)* — BL-05W merged 2026-06-10 (`feature/bl-05w`, `--no-ff`). Nächste Arbeit: BL-075 (Envelope-Linie), siehe Aktiv-Sequenz oben.
+**Active WP:** **BL-075** — Tool-Result Envelope & Governed Loop Control. Branch `feature/bl-075` offen; Concept `workspace/BL-075_Tool-Result_Envelope.md` (Triangle-approved 2026-06-20). Umsetzung AP-0..AP-8 (Replace-End-State, Governance-Gap-Fix = AP-3, B-Impact-IST = AP-7).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
