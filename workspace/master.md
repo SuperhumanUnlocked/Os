@@ -368,9 +368,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 | B3 | BL-036 | Multi-device setup (XL) |
 | B4 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
 
-*Envelope/Response-Contract-Linie (Triangle-Pflicht; Konsolidierung vor Konsum):* BL-05Z (re-scoped — Permission∪Domain auf die bestehende `outcome`+`failure_class`-Grundform, inkl. Correlation-ID-Feld aus BL-063; Abschluss der Write-Pipeline-Konsolidierung BL-060→071→072→05Z, De-facto-Owner des Umschlag-Vertrags) → BL-026 (LLM-Tool-Result-Envelope als Erweiterung der Grundform) → BL-064 (`/execute`/`resolve-preview` adoptiert das Muster, eigene Boundary → reine Adoption, daher am Schluss). Filesystem-Achse bereits durch BL-071/072 absorbiert.
+*Envelope/Response-Contract-Linie:* Der transport-neutrale Umschlag-Vertrag existiert bereits als `Gepetto/M2/flow/routed_results.py` (Routed{Read,Write,Poll}Result, `outcome`+`failure_class`) — Kern durch BL-060→070→071→072 erledigt, beide Adapter konsumieren ihn, `AccessDecision`/`OperationResult` leaken nicht in die Adapter. Verbleibend: BL-026 (erweitert den Vertrag um die LLM-Felder `terminal_scope`/`retry`/`remediation` + zieht das Correlation-ID-Feld; AP4 Triangle) → BL-064 (`/execute`/`resolve-preview` adoptiert das Muster, eigene Boundary → reine Adoption, daher am Schluss).
 
-*Park-Kandidat:* BL-063 (Correlation ID Discipline) — Feld in BL-05Z integriert; verbleibender Cross-Service-Propagations-Rest (UI→M²→S2/S5→Spark→Container) ist im Solo-Setup vermutlich Vorrats-Arbeit, separat bewerten.
+*Park-Kandidat:* BL-063 (Correlation ID Discipline) — Feld zu BL-026 verschoben; verbleibender Cross-Service-Propagations-Rest (UI→M²→S2/S5→Spark→Container) ist im Solo-Setup vermutlich Vorrats-Arbeit, separat bewerten.
 
 *Off-Strategic-Sequence (langfristige Vision):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
 

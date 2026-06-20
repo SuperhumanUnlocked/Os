@@ -154,9 +154,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-05Z | Response Vocabulary Consolidation (Permission ∪ Domain; re-scoped, + Corr-ID-Feld) | EC + M2 | S1 | ARCH | CROSS | M | INSUFFICIENT | 2026-06-19 |
 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) | EC + MK | S1+MK | ARCH | CROSS | L | IDEA | 2026-05-28 |
-| BL-063 | Correlation ID Discipline (Propagations-Rest; Feld → BL-05Z) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-06-19 |
+| BL-063 | Correlation ID Discipline (Propagations-Rest; Feld → BL-026) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-06-19 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
 
 ---
@@ -244,6 +243,8 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 - **Versioned contract** so S1 and S5 evolve independently.
 
 **Worker-channel loop control = BL-026 deliverable (AP5; decision 2026-06):** the durable terminal-failure control is built **once, here** — governed and on the typed contract — not as a separate tactical guard in BL-060. Shape: per-`failure_class` budgets, with *call-terminal* classes (`workspace_boundary_violation`/`outside_client_root`) allowing bounded self-correction before abort, and *task-terminal* classes (`operator_rejected`, `client_root_changed`, `client_root_unverifiable`) stopping immediately; abort reason `TERMINAL_DENIAL_LOOP`. Requires `failure_class` + `terminal_scope` as first-class fields — S1 already computes the class (AP-2) but flattens it into the `reason` string, so surfacing it as fields (small `routed_*_to_http` change) is part of this deliverable; the controller reads fields, not parsed strings. **Until this lands, the BL-060 Befund-2 4-min burn is an accepted, documented known limitation** (robustness/UX/compute, not safety/correctness) — deliberately no interim throwaway counter.
+
+- **Andock — Envelope-Vertrag existiert bereits (BL-05Z aufgelöst, 2026-06-19):** Der transport-neutrale Outcome-Vertrag, auf den AP4/AP5 aufsetzen, existiert schon als `Gepetto/M2/flow/routed_results.py` (Routed{Read,Write,Poll}Result mit `outcome`+`failure_class`, drei bewusst getrennte Outcome-Literale). BL-026 *erweitert* diesen Vertrag um die LLM-Felder (`terminal_scope`, `retry`-Policy, `remediation`) — schafft ihn nicht neu. Das ursprünglich vorgelagerte Vokabular-BL (BL-05Z) ist aufgelöst: sein Kern (Vokabular-Vereinheitlichung + Adapter-Entduplikation) war durch BL-070/071/072 bereits getilgt, beide Adapter konsumieren den Vertrag, `AccessDecision` leakt in keinen Adapter. Das `correlation_id`-Feld (oben im Target) wird hier als First-Class-Feld eingezogen; die Cross-Service-*Propagation* derselben ID bleibt BL-063 (geparkt).
 
 ---
 
@@ -420,56 +421,6 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 
 ---
 
-### BL-05Z — Response Vocabulary Consolidation (Permission ∪ Domain; re-scoped)
-
-**Type:** `ARCH` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-06-19
-
-- **Re-Scope (2026-06-19, Backlog-Triage):** Drei → zwei Vokabulare. Die Filesystem-Achse (`file_ops` `success`/`error`) ist durch die Write-Pipeline-Konsolidierung (BL-060→071→072) bereits absorbiert: Fehler kollabieren Hub-seitig in `outcome="failed"` + `failure_class` (`domain`/`integrity`), System-Fehler propagieren als Exceptions (grep-bestätigt in `operation_result.py`). Verbleibende Asymmetrie: Permission-Achse (`AccessDecision.status` — erlaubt/`denied`/`session_required`/`pending_confirmation`, sync Gatekeeper, v.a. Read-Pfad) vs. Domain-Achse (`OperationResult.outcome`, async Hub, Write-Pfad). Die Umschlag-Grundform existiert bereits halb (`outcome`+`failure_class`); BL-05Z führt sie fertig und wird damit De-facto-Owner des Vertrags. **Aus BL-063 integriert:** das Correlation-ID-Feld als First-Class-Feld des Umschlags (nur das Feld — die Cross-Service-Propagation bleibt BL-063-Rest). **Sequenz:** BL-05Z (Abschluss BL-060→071→072→05Z) → BL-026 (LLM-Tool-Result-Envelope als Erweiterung) → BL-064 (`/execute` adoptiert das Muster).
-
-- **Trigger:** BL-05Y AP-3 entry analysis 2026-05-24. Beim Plan, den MCP-Write-Poll-Pfad auf `OperationResult.as_dict()` umzustellen, surfaced eine Architektur-Asymmetrie größer als BL-05Y-Scope: MCP-Tool-Responses tragen heute **drei distinkte Response-Vokabulare** unter überladenen Wire-Keys. Aus Client-Sicht ist jede Tool-Antwort dieselbe logische Frage ("was ist mit meinem Request passiert?"); die drei internen Sprachen reflektieren Implementations-Nähte, nicht Client-Semantik. BL-05Y AP-3 macht die Asymmetrie am Wire sichtbar (separater `outcome`-Key für Hub-Domain); BL-05Z konsolidiert.
-- **The three vocabularies today:**
-
-| Source | Axis | Examples |
-|---|---|---|
-| `AccessDecision.status` (sync gatekeeper) | Permission | `allow`, `denied`, `session_required`, `pending_confirmation` |
-| `OperationResult.outcome` (async Hub) | Domain | `executed`, `rejected`, `expired`, `failed`, `pending`, `approved` |
-| `file_ops`/`write_executor` (post-exec) | Filesystem | `success`, `error` — **absorbiert durch BL-071/072** → `outcome=failed`+`failure_class` |
-
-- **Goal:** Ein einheitliches Response-Vokabular Hub-seitig. Alle Adapter (MCP, HTTP, künftig gRPC/WebSocket) konsumieren *dieselbe* Shape und übersetzen nur protokoll-spezifisch. Eliminiert Outcome-Knowledge-Duplikation über Adapter hinweg (selbes Ziel wie BL-05Y, aber für die Pre-Approval / Read-Path-Achse, die BL-05Y bewusst ausgespart hat).
-- **Architectural shape (preliminary, Concept-Triangle decides):**
-  - **Option A:** `OperationOutcome` Literal erweitern um Permission-Axis-Werte (`allow`, `denied`, `session_required`). Ein Vokabular. Klar, aber das Hub-Domain-Konzept verwässert (`allow` ist keine Hub-Operation).
-  - **Option B:** Neuer Union-Type `SystemResponse = OperationResult | AccessOutcome`, beide tragen die 6 Diagnose-Felder, beide haben `as_dict()`. Adapter konsumieren via Duck-Typing (vorbereitet durch BL-05Y AP-3 `diagnostics_dict`-Generalisierung). Zwei Klassen, aber gleiche Wire-Shape.
-  - **Option C:** Neue Wrapper-Klasse `ToolResponse` hält entweder eine `AccessDecision` oder ein `OperationResult` und exponiert eine einheitliche `as_dict()`-API. Translation-Layer als eigene Klasse.
-  - Triangle-Pflicht: ja, da fundamentale Vokabular-Entscheidung mit Wirkung auf jeden Tool-Call-Response-Boundary.
-- **Affected Files (preliminary):**
-  - `Gepetto/M2/flow/operation_result.py` (Vokabular-Erweiterung oder neue Wrapper-Klasse)
-  - `Gepetto/EC/file_service/access_service.py` (~15 `AccessDecision`-Konstruktor-Sites, Return-Type von `check_access` umstellen)
-  - `Gepetto/EC/file_service/adapters/http_common.py` (`decision_to_http` → unified `result_to_http`)
-  - `Gepetto/EC/file_service/adapters/mcp_adapter.py` (Read-Path-`handle_*`-Methoden konsumieren neuen Type; Write-Path schon durch BL-05Y AP-3 auf neue Shape)
-  - `Gepetto/EC/file_service/adapters/http_endpoints_*.py` (8+ Files, mechanische Konsumenten)
-  - Tests: `test_mcp_governance.py`, `test_mcp_edit.py`, `test_mcp_delete.py`, `test_http_adapter.py`, `test_workspace_root_per_client.py` (~50 Asserts)
-- **Inkonsistenz-Befund (BL-071 Mini-IST, 2026-06-08):** Die Vokabular-Tabelle oben nennt `write_executor` als dritte Quelle (Filesystem-Achse `success`/`error`), aber die Affected-Files-Liste führt `Gepetto/EC/file_service/write_executor.py` nicht. Concept-Phase muss auflösen: (a) das einheitliche Vokabular reicht bis in die Executor-Return-Shape → `write_executor.py` gehört in Affected Files; oder (b) der Executor-`success`/`error`-Output wird ausschließlich Hub-seitig konsumiert/übersetzt (`OperationResult`-Mapping in `confirmation_hub.py`) → Executor bleibt unberührt, die Tabelle ist dann als „Vokabular-Quelle, nicht Touch-Site“ zu lesen. Bezug zu BL-071: dort wird der Executor-Pfad ohnehin angefasst (Execution-Unifizierung); Reihenfolge BL-071 vor BL-05Z hält die Return-Shape beim BL-05Z-Start stabil.
-- **Andock F1 (BL-072 Mini-IST, 2026-06-09):** Die drei `Routed*Result.as_dict()` in `operation_router.py` (ab BL-072 AP-1 in `routed_results.py`) sind near-identical — omit-None + defensive Copy, Unterschied nur in den Optional-Feldern. M2-DTO-seitiges Pendant derselben Serializer-Triplikation: Kandidat für den Shared-Serializer, sobald BL-05Z die Wire-Shape vereinheitlicht. Nicht separat fixen — die Relocation in BL-072 AP-1 bleibt verbatim. Wire-Output ist contract-getestet (`test_mcp_governance.py` handle_*-Mapping).
-- **What BL-05Y AP-3 already prepared:**
-  - Separate Wire-Keys (`status` für AccessDecision/file_ops, `outcome` für OperationResult) — Asymmetrie am Wire sichtbar gemacht
-  - `diagnostics_dict()` Duck-typed — Diagnose-Extraktion entkoppelt von Response-Vokabular
-  - `OperationResult.as_dict()` als Adapter-Konsum-Pattern etabliert
-  - `_response_with_diagnostics` Override-Mechanik entfernt
-- **Open questions for Concept phase:**
-  - Welche Option (A/B/C oder andere) für die Vereinigung? Triangle.
-  - Wo lebt die Translation? Hub-seitig oder Adapter-seitig? (Hub-seitig konsolidiert mehr, Adapter-seitig erhalt die heutige Trennung der Verantwortlichkeiten.)
-  - Bleibt das Wire-Format flach (alle Felder top-level) oder nested (`{vocabulary: "...", response: {...}}`)?
-  - Wie wird die Migration durchgeführt — Big-Bang oder per-Adapter (HTTP zuerst, MCP danach)?
-- **Estimated Aufwand:** M (geschnitten in 6-8 APs, mit AP-0 Concept + Triangle-Pass am Anfang).
-- **Why IDEA:** Concept- und Triangle-Pass stehen aus. Drei defensible Vereinigungs-Optionen, Migrations-Strategie offen.
-- **Dependencies:** **BL-05Y merged.** BL-05Z baut direkt auf BL-05Y-Closure auf und nutzt die in BL-05Y vorbereiteten Mechanismen (separate Wire-Keys, Duck-typed diagnostics_dict, OperationResult-Adapter-Konsum-Pattern). Sequence: BL-05Y → BL-05Z (Phase A: A1 → A2).
-- **Not in scope:**
-  - Reaktion auf neue Vokabular-Klassen außerhalb der Tool-Response-Achse (Audit-Events, Telemetry — die haben eigene Vokabulare und sind separate Architektur-Themen).
-  - HTTP-Status-Code-Mapping-Änderungen über das hinaus, was Vokabular-Konsolidierung nötig macht (BL-05Y hat TQ-2 dort schon entschieden).
-  - Wire-Protokoll-Wechsel (kein Umstieg auf JSON-RPC, gRPC, etc. — nur Vokabular-Konsolidierung im bestehenden MCP/HTTP-Wire-Format).
-
----
-
 ### BL-064 — M² /execute Response Contract
 
 **Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
@@ -533,7 +484,7 @@ The current tool-result protocol is informal/lossy: HTTP status conflated with s
 
 **Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-06-19
 
-- **Re-Scope (2026-06-19, Backlog-Triage):** Das Correlation-ID-**Feld** ist in BL-05Z integriert (First-Class-Feld des Umschlag-Vertrags). Hier verbleibt nur die **Cross-Service-Propagations-Disziplin**: dieselbe ID durchgängig erzeugen/weiterreichen/loggen über UI → M² → S2/S5 → Spark-Agent → Container. Nicht in BL-05Z auflösbar, weil die Propagation laut eigener Begründung alle Services betrifft (kein Tracing-Owner-Service). Im Solo-Operator-Setup ohne aktiven End-to-End-Tracing-Bedarf vermutlich Vorrats-Arbeit → **Park-Kandidat**, nicht vor konkretem Tracing-/Debug-Bedarf ziehen.
+- **Re-Scope (2026-06-19, Backlog-Triage):** Das Correlation-ID-**Feld** ist BL-026 zugeschlagen (First-Class-Feld des bereits existierenden Umschlag-Vertrags `routed_results.py`). Hier verbleibt nur die **Cross-Service-Propagations-Disziplin**: dieselbe ID durchgängig erzeugen/weiterreichen/loggen über UI → M² → S2/S5 → Spark-Agent → Container. Nicht in BL-026 auflösbar, weil die Propagation laut eigener Begründung alle Services betrifft (kein Tracing-Owner-Service). Im Solo-Operator-Setup ohne aktiven End-to-End-Tracing-Bedarf vermutlich Vorrats-Arbeit → **Park-Kandidat**, nicht vor konkretem Tracing-/Debug-Bedarf ziehen.
 
 - **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befund S-15 in `workspace/Governance_Process.md` v2.0). Nur S1 setzt durchgängig Correlation-IDs. M² und S2 haben keine durchgängige Propagation. Bei verteilten Workflows (`/execute` → S2 → Spark-Agent → Container) ist Tracing nicht durchgängig. `Target_Architecture.md` §14 fordert es; v1.0 §8.1 hatte es als deferred markiert; BL-051 hat es nicht angegangen.
 - **Goal:** Jede UI-Operation trägt eine Correlation-ID, die durch alle Services propagiert wird (UI → M² → S5/S2 → Spark-Agent → Container). Format und Propagations-Mechanik (HTTP-Header? Request-Body-Field?) als Concept zu klären. Empfänger-Services geben die ID in Logs, Audit-Einträge und ggf. Response-Headers zurück.
