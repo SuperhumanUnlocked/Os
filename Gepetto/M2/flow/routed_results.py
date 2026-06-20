@@ -44,9 +44,11 @@ from typing import Any, Literal, Optional
 from Gepetto.EC.file_service.access_service import AccessDecision
 
 
-# Outcome literals (router-public; provisional).
-# Distinct from OperationResult.outcome (Hub state) and
-# AccessDecision.status (policy decision).
+# Outcome literals (router-public). Distinct from OperationResult.outcome
+# (Hub state) and AccessDecision.status (policy decision). Deliberately three
+# separate literals, not one union: Read excludes pending_confirmation
+# (confirmation is write-only), Write excludes session_required, and Poll is
+# the terminal union of both. Merging would forfeit per-operation type-safety.
 
 ReadOutcome = Literal["success", "denied", "session_required", "error"]
 """Router-public read outcome. No `pending_confirmation` -- confirmation
