@@ -357,26 +357,19 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Strategic Sequence (BL-05W closed 2026-06-10 — Session-Store Hygiene done, C5 dropped; BL-072 closed 2026-06-09 — Write-Pipeline Consolidation Cluster komplett: 060 → 071 → 072 gemerged):**
 
-*Active line:* keine aktive WP — die Active-Line ist leer. Nächste Arbeit kommt aus Phase B.
+*Aktiv-Sequenz (festgelegt 2026-06-19) — Envelope/Response-Contract-Linie:*
 
-*Phase B — Strategic Architecture Items (Triangle-Pflicht):*
+| # | BL | Rolle |
+|---|----|----|
+| 1 | BL-075 | Tool-Result Envelope & Governed Loop Control — READY; behebt den BL-060-Befund-2-Burn und definiert die Fehlerklassen-Taxonomie + `terminal_scope`, die 2 und 3 erben. Vertrag (`routed_results.py`) existiert, wird erweitert. |
+| 2 | BL-064 | M² /execute Response Contract — adoptiert das Envelope-Muster an der zweiten Boundary (M²→S2/S5); reine Adoption (M). |
+| 3 | BL-026 | System-Kommunikation (Prompt/Comms/UI) — konsumiert die Taxonomie aus 1 (Reject-Wortlaut, Protokoll-Doku); größtes der drei, daher zuletzt. |
 
-| # | Item | Form |
-|---|------|------|
-| B1 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) |
-| B2 | BL-055 → BL-054 → BL-056 | Database Resilience Sequence |
-| B3 | BL-036 | Multi-device setup (XL) |
-| B4 | BL-050 + BL-052 gekoppelt | Profile Generator + Phase 4.1.1 Reactivation |
-
-*Envelope/Response-Contract-Linie:* Der transport-neutrale Umschlag-Vertrag existiert bereits als `Gepetto/M2/flow/routed_results.py` (Routed{Read,Write,Poll}Result, `outcome`+`failure_class`) — Kern durch BL-060→070→071→072 erledigt, beide Adapter konsumieren ihn, `AccessDecision`/`OperationResult` leaken nicht in die Adapter. Verbleibend: BL-075 (Tool-Result-Envelope + governed Loop-Control — erweitert den Vertrag um `terminal_scope`/`retry`/`remediation` + zieht das Correlation-ID-Feld, behebt den BL-060-Befund-2-Burn; Triangle) → BL-064 (`/execute`/`resolve-preview` adoptiert das Muster, eigene Boundary → reine Adoption, daher am Schluss).
-
-*Park-Kandidat:* BL-063 (Correlation ID Discipline) — Feld zu BL-075 verschoben; verbleibender Cross-Service-Propagations-Rest (UI→M²→S2/S5→Spark→Container) ist im Solo-Setup vermutlich Vorrats-Arbeit, separat bewerten.
-
-*Off-Strategic-Sequence (langfristige Vision):* BL-014 (CORDIS rebuild), BL-029 (Domain restructuring), BL-041 (EC/Router streaming).
+*Danach bewusst offen:* Die weitere Sequenzierung wird **nach Abschluss dieser drei** neu diskutiert und festgelegt — mit dem dann Gelernten statt als Vorrats-Planung. Das Inventar der offenen Items (Architektur-Strang BL-062 / DB-Resilience BL-054-055-056 / Multi-Device BL-036 / Profile BL-050+052; Correlation-Owner BL-063; Vision BL-014/029/041) lebt als Cluster + Detail Cards im BacklogMaster; die technischen Abhängigkeiten (BL-055 vor BL-054/056, BL-062 braucht BL-036-Concept) stehen in den jeweiligen Cards.
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** *(none)* — BL-05W merged 2026-06-10 (`feature/bl-05w`, `--no-ff`). Nächste Arbeit: Phase B (Triangle-Pflicht), siehe Strategic Sequence oben.
+**Active WP:** *(none)* — BL-05W merged 2026-06-10 (`feature/bl-05w`, `--no-ff`). Nächste Arbeit: BL-075 (Envelope-Linie), siehe Aktiv-Sequenz oben.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -392,15 +385,13 @@ Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strateg
 
 **Test Baseline:** **1894 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05W Close, 2026-06-10, `feature/bl-05w`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
-### Last Completed (recent 5)
+### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-05W | 2026-06-10 | Session-Store Hygiene & Triage-Sammler (Branch `feature/bl-05w`, intern phasiert, kein Triangle). B1: geteilter SQLite-Connection-Helper (`stores/_sqlite_conn.py`), beide Identity-Stores delegieren. B2: Read/Session-Seite auf UTC vereinheitlicht — Cutover-Clear (`access.db`-ephemere Tabellen einmalig geleert, naive↔aware ist alles-oder-nichts, kein Read-Shim). Phase 2: toter In-Memory-`SessionRequestStore` entfernt (~300 LOC, `SessionRequest`-Dataclass bleibt, `SQLiteSessionRequestStore` standalone). C2: vier `print()` → Logger (`access_service`/`session_manager`). C4: Schema-Lüge `sessions.status` vollständig entfernt (Spalte + CHECK + Index + Dataclass-Feld + DTO-Feld + tote Laufzeit-Pfade) — Status war semantisch tot (Hard-DELETE statt Statuswechsel → immer `'active'`; Zeilen-Existenz = aktiv, `expires_at` = Wahrheit). Table-Rebuild via `004_drop_sessions_status.sql` (`001` immutable), sechs Code-Stationen + DTO + Tests file-pure; Migration live appliziert, Live-Smoke grün. Auto-Backup-Idee (pre-migration Snapshot im Runner) an BL-054 angedockt. C5 (Header-Changelog-Policy) gestrichen. Suite 1894 / 0 Drops. `feature/bl-05w` via `--no-ff` nach master. |
-| BL-072 | 2026-06-09 | Write-Pipeline Consolidation Abschluss (Sammel-Branch `feature/bl-072`). **Phase 1** (REF, kein Triangle): Result-Contract (Vokabular + 3 DTOs + 2 Helper) aus `operation_router.py` nach `routed_results.py` extrahiert (1224 → 983 LOC) + Comment-Hygiene über die BL-071-Write-Pipeline-Files. **Phase 2** (Approval-Workflow, Triangle-pflichtig): Entscheidung statt Umbau — die Asymmetrie Read=Session-Entitlement (zeitboxierte Batch-Berechtigung, keine Param-Speicherung) vs Write=Per-Incident-Escrow (exakter Inhalt + `target_pre_hash`-Drift-Gate, einmalige Ausführung) ist **bewusst** und bleibt; es sind zwei verschiedene Schritte, nicht zweimal derselbe. Begründung: Governance R2.4 weist beiden bereits getrennte Revocation-Semantik zu, und das Drift-Gate ist das stärkste Erhaltungsargument gegen einen Merge. Kein Code-Change in Phase 2. Vokabular-Konvergenz → BL-05Z, Session-Store-Hygiene → BL-05W. Poll-Surface war bereits unifiziert (`route_poll`, Anchor-Prefix-Dispatch). Suite 1894 / 0 Drops. `feature/bl-072` via `--no-ff` nach master. |
-| BL-071 | 2026-06-08 | OperationRouter Execution-Pfad-Unifizierung. auto + edit-auto + pending laufen jetzt durch den WriteExecutor-Core (`_execute_core`: resolve → pre-hash → mutate); Adapter `execute_from_event` (pending) / `execute_from_content` (auto); direkter `file_ops`-Write im Router entfernt; Core-Result → `RoutedWriteResult` über typisierten `reason_code` (kein Substring-Parsing); Router bekommt `WriteExecutor` als 4. Dependency (α); edit→write-Mapping einmalig im Core. AP-3 Test-Konsolidierung: Router-auto-dispatch → Contract-Tests, Mutations-Semantik bei der Executor-Suite, additive L4-Lücke `write-new→None` ergänzt. Tests 1880 → 1894. Live-Smoke grün (write/edit auto + write/delete pending). Close-out: zwei UI-Fixes auf dem Branch mitgenommen (Pending-Badge zeigt spezifische Action; chat model_id-Resolve gehärtet gegen Hard-Reload-Race) + BL-073 als architektonische Folge angelegt. `feature/bl-071` via `--no-ff` nach master. |
-| BL-060 | 2026-06-06 | PathResolver — I/O-Komponenten Workspace-stateless. `FileOperations`/`WriteExecutor`/`ConfirmationHub` workspace-stateless via zentralem `PathResolver`; globaler `workspace_root` + `GEPETTO_WORKSPACE_ROOT` retired; `access_service.py` Maintenance-Block extrahiert + Comment-Hygiene. Close-out-Bugfixes: approved-Delete Detail-500 (`payload_hash` nullable in Pending-Detail-DTO) + Worker-Poll-Härtung (Fail-Fast nach 3 konsekutiven 5xx statt 45s-Timeout-Maskierung). Befund 2 (out-of-boundary-Read Turn-Loop) diagnostiziert → dauerhafte Loop-Control in BL-026 gefaltet (akzeptierte bekannte Einschränkung). Tests 1838 → 1880. `feature/bl-060` via `--no-ff` nach `master`. |
-| BL-070 | 2026-06-02 | HTTP-Adapter Routing-Konsolidierung in M² (HTTP-Seite zu BL-058). AP-C0: Whole-File-`read` Drift-Repair. AP-C: zentrale `ActionRegistry` (SSOT, 3 Felder `name`/`category`/`params_type`) + Param-Leaf-Modul `operation_params.py` (Circular-Import zwischen `action_registry` und `operation_router` gelöst). AP-A: alle 12 HTTP-Handler dünn via `route_read`/`route_write` (inkl. neue `/access_read` Whole-File-Route + `read_multi`-Aggregator); `decision_to_http` + `diagnostics_dict` + orphaned `get_access_service` + tote Importe eliminiert, `http_endpoints_fileops.py` rein Wire-Transport. AP-B: Worker-Self-Read auf `GET /ops/pending/{id}` — neue `extract_and_validate_worker_self_read`-Schleuse (4-Layer: capability `worker_authorized` + Owner-Match gegen persistierten `pending.details['client_id']`, Anti-Spoof), worker-first → gov-Fallback, Anti-IDOR (unbekannte ID == fremde ID, nie 404 für Worker), structured-log-Audit (Pre-Epoptis-Form). approve/reject bleiben gov-gated → Selbst-Approval strukturell unmöglich. (e-eigener)-Test bewusst weggelassen (Option 1: capability-basierter (a)-Test deckt Worker-Grant ab; internal_0 ist auto-approve, kann keinen Pending besitzen). Gemini-Triangle: kein Eskalations-Bedarf (Verhalten durch B.3-Matrix gepinnt). Edit-Fehler-Wire an MCP/Router-Standard angeglichen (`error`→`failure_class`, `details`→`edit_details`). Live-Smoke mit lokalem Modell grün (Tool-Feedback-Pfad verifiziert: LLM unterscheidet geschrieben/nicht). Tests 1814 → 1838. `feature/bl-05y` Sammel-Container (BL-05Y + BL-058 + BL-070) via `--no-ff` nach `master`. |
+| BL-05W | 2026-06-10 | Session-Store-Hygiene: geteilter SQLite-Connection-Helper, Read/Session-Seite auf UTC vereinheitlicht, toter In-Memory-`SessionRequestStore` (~300 LOC) und die tote Spalte `sessions.status` entfernt (Migration `004`). Suite 1894, `--no-ff` gemerged. |
+| BL-072 | 2026-06-09 | Write-Pipeline-Consolidation-Abschluss: Result-Contract aus `operation_router.py` nach `routed_results.py` extrahiert (1224→983 LOC); Triangle-Entscheidung — die Read/Write-Approval-Asymmetrie (Session-Entitlement vs. Per-Incident-Escrow mit Drift-Gate) bleibt bewusst getrennt. Suite 1894, `--no-ff` gemerged. |
+| BL-071 | 2026-06-08 | OperationRouter-Execution-Pfad unifiziert: auto/edit-auto/pending laufen durch den WriteExecutor-Core, direkter `file_ops`-Write im Router entfernt, typisierter `reason_code` statt Substring-Parsing. Tests 1880→1894, `--no-ff` gemerged. |
 
 ### Blockers
 
@@ -408,6 +399,6 @@ Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strateg
 
 ### Backlog
 
-**Document:** `workspace/BacklogMaster.md`. Strategic Sequence siehe oben (Active line + Phase B). Backlog-Details bei Bedarf direkt lesen.
+**Document:** `workspace/BacklogMaster.md`. Strategic Sequence siehe oben (Aktiv-Sequenz). Backlog-Details bei Bedarf direkt lesen.
 
 **Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested or when consulting Strategic Sequence.

@@ -156,7 +156,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) | EC + MK | S1+MK | ARCH | CROSS | L | IDEA | 2026-05-28 |
-| BL-063 | Correlation ID Discipline (Propagations-Rest; Feld → BL-075) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-06-19 |
+| BL-063 | Correlation ID Discipline (Owner: Format + Feld + Propagation) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-06-19 |
 | BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
 | BL-075 | Tool-Result Envelope & Governed Loop Control (Split aus BL-026) | EC + M2 | S5 | ARCH | CROSS | L | READY | 2026-06-19 |
 
@@ -234,7 +234,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 **Not yet inventoried:** the MCP channel (AP1) and the chat/S2 channel (AP2) — no verified findings yet; these are the content of their respective APs.
 
-**Strang 2 ausgegliedert → BL-075 (2026-06-19):** Der typisierte Tool-Result-Vertrag (`outcome`/`failure_class`/`terminal_scope`/`retry`/`remediation`/`correlation_id`), der Single-Anti-Corruption-Decode-Layer, die governed Loop-Control gegen den BL-060-Befund-2-Burn und die typisierten Audit-Events sind nach **BL-075** ausgegliedert. BL-075 läuft **vor** BL-026, weil dessen Protokoll-Dokumentation im Prompt und die Reject-/Error-Text-Konsolidierung (AP5a) die dort definierte Fehlerklassen-Taxonomie + `terminal_scope` erben. Der Vertrag selbst (`routed_results.py`) existiert bereits (BL-070/071/072); BL-075 erweitert ihn. — In den Worker-Findings oben gehören `_llm_tool_content`, `_lean_error_message`, die Result-Envelopes und die Reject-*Taxonomie* zu BL-075; der Reject-*Wortlaut* und die Prompt-Texte bleiben BL-026.
+**Strang 2 ausgegliedert → BL-075 (2026-06-19):** Der typisierte Tool-Result-Vertrag (`outcome`/`failure_class`/`terminal_scope`/`retry`/`remediation`), der Single-Anti-Corruption-Decode-Layer, die governed Loop-Control gegen den BL-060-Befund-2-Burn und die typisierten Audit-Events sind nach **BL-075** ausgegliedert. BL-075 läuft **vor** BL-026, weil dessen Protokoll-Dokumentation im Prompt und die Reject-/Error-Text-Konsolidierung (AP5a) die dort definierte Fehlerklassen-Taxonomie + `terminal_scope` erben. Der Vertrag selbst (`routed_results.py`) existiert bereits (BL-070/071/072); BL-075 erweitert ihn. — In den Worker-Findings oben gehören `_llm_tool_content`, `_lean_error_message`, die Result-Envelopes und die Reject-*Taxonomie* zu BL-075; der Reject-*Wortlaut* und die Prompt-Texte bleiben BL-026.
 
 ---
 
@@ -433,7 +433,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Änderungen am Routing-Algorithmus (`decide_route`).
   - Streaming-Responses (BL-041).
 - **Dependencies:** **BL-051 fully merged**, **BL-061 closed** (DTO-Pattern in M² etabliert, dient als Grundlage). Synergie mit **BL-063** (Correlation ID Discipline) — wenn BL-063 vor BL-064 läuft, kann der DTO `correlation_id` als Pflichtfeld führen.
-- **Andock BL-026 (2026-06-08):** BL-026 AP4 entwirft einen typed, versioned outcome envelope (`failure_class`, `terminal_scope`, `correlation_id`/`trace_ref`, RFC-7807) für die Tool-Result-Achse (S1→S5→LLM). BL-064s Discriminated-Union-Vertrag für `/execute` (M²→S2/S5) ist dasselbe Vertragsmuster und überlappt am Envelope-/Error-Feld-Set. Concept-Phase: Feld-Taxonomie an der BL-026-AP4-Grundform ausrichten statt unabhängig erfinden — sonst zwei divergierende Envelope-Designs durch Triangle. Offene Architektur-Frage (separate Stance vor Edit): ist BL-026 AP4 der Vertrags-Owner, von dem BL-064 und BL-05Z spezialisieren?
+- **Andock BL-075 (2026-06-19):** BL-075 hebt den Tool-Result-Envelope (`failure_class`, `terminal_scope`, `retry`, `remediation`, RFC-7807) auf der Achse S1→S5→LLM. BL-064s Discriminated-Union-Vertrag für `/execute` (M²→S2/S5) ist dasselbe Vertragsmuster und überlappt am Envelope-/Error-Feld-Set. Vertrags-Owner ist `routed_results.py` (transport-neutral), von dem BL-075 erweitert und BL-064 adoptiert — Feld-Taxonomie daran ausrichten statt unabhängig erfinden, sonst zwei divergierende Designs durch Triangle. Das `correlation_id`-Feld kommt von BL-063 (Owner).
 
 ---
 
@@ -470,11 +470,11 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-063 — Correlation ID Discipline (Propagations-Rest)
+### BL-063 — Correlation ID Discipline
 
 **Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-06-19
 
-- **Re-Scope (2026-06-19, Backlog-Triage):** Das Correlation-ID-**Feld** ist BL-075 zugeschlagen (First-Class-Feld des bereits existierenden Umschlag-Vertrags `routed_results.py`). Hier verbleibt nur die **Cross-Service-Propagations-Disziplin**: dieselbe ID durchgängig erzeugen/weiterreichen/loggen über UI → M² → S2/S5 → Spark-Agent → Container. Nicht in BL-075 auflösbar, weil die Propagation laut eigener Begründung alle Services betrifft (kein Tracing-Owner-Service). Im Solo-Operator-Setup ohne aktiven End-to-End-Tracing-Bedarf vermutlich Vorrats-Arbeit → **Park-Kandidat**, nicht vor konkretem Tracing-/Debug-Bedarf ziehen.
+- **Owner-Klärung (2026-06-19, Backlog-Triage):** BL-063 ist der **alleinige Owner des Correlation-Themas** — Format, Feld und Cross-Service-Propagation als ein kohärentes Ganzes. Das `correlation_id`-Feld wird **hier** definiert, nicht vorläufig in BL-075: BL-075 nutzt nur das bestehende lokale `trace_ref`. Grund für die Bündelung: ein Feld ohne Propagation ist ein halbes Feature, und zwei Orte (Feld hier, Propagation dort) riskieren divergierende Formate. Scope: dieselbe ID durchgängig erzeugen/weiterreichen/loggen über UI → M² → S2/S5 → Spark-Agent → Container. Im Solo-Operator-Setup ohne aktiven End-to-End-Tracing-Bedarf vermutlich Vorrats-Arbeit → **Park-Kandidat**, nicht vor konkretem Tracing-/Debug-Bedarf ziehen.
 
 - **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befund S-15 in `workspace/Governance_Process.md` v2.0). Nur S1 setzt durchgängig Correlation-IDs. M² und S2 haben keine durchgängige Propagation. Bei verteilten Workflows (`/execute` → S2 → Spark-Agent → Container) ist Tracing nicht durchgängig. `Target_Architecture.md` §14 fordert es; v1.0 §8.1 hatte es als deferred markiert; BL-051 hat es nicht angegangen.
 - **Goal:** Jede UI-Operation trägt eine Correlation-ID, die durch alle Services propagiert wird (UI → M² → S5/S2 → Spark-Agent → Container). Format und Propagations-Mechanik (HTTP-Header? Request-Body-Field?) als Concept zu klären. Empfänger-Services geben die ID in Logs, Audit-Einträge und ggf. Response-Headers zurück.
@@ -492,7 +492,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Distributed-Tracing-Backend (Jaeger, Tempo etc.) — das wäre eine Epoptis-Frage und eigenes BL.
   - Log-Aggregation (eigenes BL, ggf. Teil von Epoptis).
 - **Dependencies:** **BL-051 fully merged** (DTO-Verträge stabil als Anker). Synergisch mit BL-058 (S1-Audit) und BL-062 (Identity — IDs können mit Identity-Tokens kombiniert werden).
-- **Andock BL-026 (2026-06-08):** BL-026 AP4-Target fordert `correlation_id`/`trace_ref` als First-Class-Feld im Tool-Result-Envelope. BL-063 ist der deklarierte Cross-Service-Owner für genau dieses Feld. Owner-Klärung: läuft BL-063 vor BL-026, konsumiert BL-026 das ID-Format; sonst definiert BL-026 vorläufig und BL-063 adoptiert. In beiden Reihenfolgen ein gemeinsames Format, nicht zwei.
+- **Andock BL-075 (2026-06-19):** Der Tool-Result-Envelope (BL-075) braucht ein Korrelations-Feld, nutzt dafür aber das bestehende lokale `trace_ref`. Das system-weite `correlation_id` definiert BL-063 als Owner; falls BL-063 nach BL-075 läuft, bindet es `trace_ref` ins durchgängige Format ein. Ein Format, nicht zwei.
 
 ---
 
@@ -685,7 +685,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Affected Files (preliminary):** `Gepetto/M2/flow/operation_router.py`, ggf. `Gepetto/M2/flow/operation_params.py`.
 - **Triangle-Pflicht:** NEIN (lokale Typing-Hygiene, kein Vertrag).
 - **Verifikation:** Full-Suite grün (verhaltens-erhaltend); eigentliches Erfolgssignal ist der Wegfall der `# type: ignore[attr-defined]` unter statischem Type-Check.
-- **Why IDEA:** Befund dokumentiert, Narrowing-Ansatz offen. Kein Andock an bestehende BLs (BL-05Z = Output-Vokabular, BL-05W = Session-Stores, BL-072 = Relocation/Approval, kein Typing-Cleanup) → eigenständiger Cluster-A-Kandidat.
+- **Why IDEA:** Befund dokumentiert, Narrowing-Ansatz offen. Kein Andock an bestehende BLs (BL-075 = Envelope/Loop-Control, BL-05W = Session-Stores, BL-072 = Relocation/Approval, kein Typing-Cleanup) → eigenständiger Cluster-A-Kandidat.
 
 ---
 
@@ -702,37 +702,12 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - `_REJECT_MESSAGES`/`_reject_message` sind der Grenzfall: nach Ablehnungsgrund geschlüsselt (`operator_rejected`, `client_root_changed`, `client_root_unverifiable`, `rejected_workspace_change`) — die Keys **sind** die Fehlerklassen-Taxonomie (→ BL-075), die Prosa-Formulierung der Texte gehört zu BL-026.
   - Der transport-neutrale Vertrag `Gepetto/M2/flow/routed_results.py` (Routed{Read,Write,Poll}Result, `outcome`+`failure_class`) ist die bestehende Grundform; BL-075 surfacet `failure_class`+`terminal_scope` als First-Class-Felder (S1 berechnet die Klasse bereits, flacht sie aber in den `reason`-String — kleine `routed_*_to_http`-Änderung).
 - **Target — typed tool-result contract:**
-  - Typisierter, versionierter Outcome-Envelope (closed enums; RFC-7807 + Domain-Taxonomie): `outcome`, `failure_class` (PathResolutionError-Codes als First-Class-Felder), `terminal_scope` (none/call/task), explizite `retry`-Policy (kein überladener Bool), `remediation`-Hinweis, `correlation_id`/`trace_ref`.
+  - Typisierter, versionierter Outcome-Envelope (closed enums; RFC-7807 + Domain-Taxonomie): `outcome`, `failure_class` (PathResolutionError-Codes als First-Class-Felder), `terminal_scope` (none/call/task), explizite `retry`-Policy (kein überladener Bool), `remediation`-Hinweis, `trace_ref` (lokale Korrelation; das system-weite `correlation_id` ist **nicht** hier, sondern Owner BL-063).
   - Single Anti-Corruption-Decode-Layer: eine Stelle mappt die S1-Wire-Response auf das typisierte Domain-Outcome; Modell-Projektion, Loop-Controller und Audit konsumieren das typisierte Objekt — kein per-Call-String-Parsing.
   - Typisierte Audit-Events auf jede terminale Denial. Versionierter Vertrag, sodass S1 und S5 unabhängig evolvieren.
 - **Governed Loop Control (Kern-Deliverable):** Deklarative Policy-Tabelle `(failure_class, terminal_scope) → action` mit Thresholds in `worker_policy.yaml` (versioniert, governed) — nicht Konstruktor-Konstanten/Heuristik-Counter. Call-terminale Klassen (`workspace_boundary_violation`/`outside_client_root`) erlauben bounded Self-Correction vor Abbruch; task-terminale Klassen (`operator_rejected`, `client_root_changed`, `client_root_unverifiable`) stoppen sofort; Abbruchgrund `TERMINAL_DENIAL_LOOP`. Server-seitig + autoritativ, unabhängig von Modell-Kooperation.
 - **Affected Files (preliminary):** `Gepetto/EC/workerbee/worker_loop.py` (Decode/Projektion/Loop), `Gepetto/EC/workerbee/result_envelope.py` (Envelope-Erweiterung), `Gepetto/M2/flow/routed_results.py` (`failure_class`+`terminal_scope` First-Class), `worker_policy.yaml` (NEU, Loop-Policy), zugehörige Tests.
-- **Aus BL-063 integriert:** das `correlation_id`-Feld als First-Class-Feld des Envelopes (`trace_ref` ist der Vorläufer). Die Cross-Service-Propagation bleibt BL-063 (geparkt).
-- **Dependencies:** `routed_results.py`-Vertrag existiert (BL-070/071/072 merged). Läuft **vor** BL-026. Envelope-Linie: bestehender Vertrag → BL-075 → BL-064.
-- **Triangle-Pflicht:** ja (AP-Concept) — typisierter Vertrag über die S1↔S5-Boundary + governed Policy; Owner-erweiternde Entscheidung, die BL-064 als Muster adoptiert.
-- **Why READY:** IST code-bestätigt, Trennlinie scharf, Vertrags-Grundform existiert. Concept-Pass entscheidet Envelope-Form + Policy-Schema.
-
----
-
-### BL-075 — Tool-Result Envelope & Governed Loop Control
-
-**Type:** `ARCH` | **Maturity:** `READY` | **Last verified:** 2026-06-19
-
-- **Herkunft:** Split aus BL-026 (2026-06-19). BL-026 koppelte zwei verschiedene Naturen — Prompt/Comms/UI (bleibt BL-026) und den typisierten Tool-Result-Vertrag + Loop-Control (dieses BL). Trennlinie code-bestätigt (siehe IST). Läuft **vor** BL-026: dessen Protokoll-Dokumentation im Prompt und die Konsolidierung der Reject-/Error-Texte erben die hier definierte Fehlerklassen-Taxonomie + `terminal_scope`.
-- **Goal:** Das Tool-Ergebnis, das der lokale Worker-LLM pro Turn sieht, von informell/lossy auf einen typisierten, versionierten Vertrag heben — und darauf eine autoritative, server-seitige Loop-Control bauen, die den BL-060-Befund-2-Burn behebt.
-- **Problem (heute):** HTTP-Status mit Semantik vermischt; Fehlerklasse lebt als Substring im Error-Text (ad-hoc JSON-Parse); `retryable` überlädt transient / call-terminal / task-terminal in einen Boolean. Loop-Abbruch heuristisch + modell-kooperativ — ein out-of-boundary Read wird von S1 schnell denied, das Modell re-issued ihn mit variierten Pfaden, die Stagnations-Heuristik verfehlt das, der Loop brennt seine 15 Turns (~4 min) ins Leere.
-- **IST-Schnittführung (code-bestätigt, 2026-06-19):**
-  - Strang-2-Code in `Gepetto/EC/workerbee/worker_loop.py`: `_envelope_to_result`, `_strip_governance_fields` (Anti-Corruption-Decode des S1-Governance-Wrappers), `_lean_error_message`, `_llm_tool_content` (Lean-Projektion mit `status`/`data`/`error_type`/`retryable`). Die `retryable`-Logik (rejected→False, error→Timeout-Check) ist der überladene Boolean, der ersetzt wird.
-  - Der Result-Envelope existiert bereits als `ToolResultEnvelope` (`status`, `trace_ref`, `data`, `processing_stage`, `error_type`, `message`) — `trace_ref` ist ein Correlation-Vorläufer. BL-075 erweitert diesen, baut nicht neu.
-  - `_REJECT_MESSAGES`/`_reject_message` sind der Grenzfall: nach Ablehnungsgrund geschlüsselt (`operator_rejected`, `client_root_changed`, `client_root_unverifiable`, `rejected_workspace_change`) — die Keys **sind** die Fehlerklassen-Taxonomie (→ BL-075), die Prosa-Formulierung der Texte gehört zu BL-026.
-  - Der transport-neutrale Vertrag `Gepetto/M2/flow/routed_results.py` (Routed{Read,Write,Poll}Result, `outcome`+`failure_class`) ist die bestehende Grundform; BL-075 surfacet `failure_class`+`terminal_scope` als First-Class-Felder (S1 berechnet die Klasse bereits, flacht sie aber in den `reason`-String — kleine `routed_*_to_http`-Änderung).
-- **Target — typed tool-result contract:**
-  - Typisierter, versionierter Outcome-Envelope (closed enums; RFC-7807 + Domain-Taxonomie): `outcome`, `failure_class` (PathResolutionError-Codes als First-Class-Felder), `terminal_scope` (none/call/task), explizite `retry`-Policy (kein überladener Bool), `remediation`-Hinweis, `correlation_id`/`trace_ref`.
-  - Single Anti-Corruption-Decode-Layer: eine Stelle mappt die S1-Wire-Response auf das typisierte Domain-Outcome; Modell-Projektion, Loop-Controller und Audit konsumieren das typisierte Objekt — kein per-Call-String-Parsing.
-  - Typisierte Audit-Events auf jede terminale Denial. Versionierter Vertrag, sodass S1 und S5 unabhängig evolvieren.
-- **Governed Loop Control (Kern-Deliverable):** Deklarative Policy-Tabelle `(failure_class, terminal_scope) → action` mit Thresholds in `worker_policy.yaml` (versioniert, governed) — nicht Konstruktor-Konstanten/Heuristik-Counter. Call-terminale Klassen (`workspace_boundary_violation`/`outside_client_root`) erlauben bounded Self-Correction vor Abbruch; task-terminale Klassen (`operator_rejected`, `client_root_changed`, `client_root_unverifiable`) stoppen sofort; Abbruchgrund `TERMINAL_DENIAL_LOOP`. Server-seitig + autoritativ, unabhängig von Modell-Kooperation.
-- **Affected Files (preliminary):** `Gepetto/EC/workerbee/worker_loop.py` (Decode/Projektion/Loop), `Gepetto/EC/workerbee/result_envelope.py` (Envelope-Erweiterung), `Gepetto/M2/flow/routed_results.py` (`failure_class`+`terminal_scope` First-Class), `worker_policy.yaml` (NEU, Loop-Policy), zugehörige Tests.
-- **Aus BL-063 integriert:** das `correlation_id`-Feld als First-Class-Feld des Envelopes (`trace_ref` ist der Vorläufer). Die Cross-Service-Propagation bleibt BL-063 (geparkt).
+- **Correlation (Owner = BL-063):** BL-075 nutzt für lokale Korrelation das bereits existierende `trace_ref` und führt **kein** system-weites `correlation_id` ein. Format, Feld-Einführung und Propagation sind als ein kohärentes Thema bei BL-063 — dort einmal definiert, statt hier vorläufig.
 - **Dependencies:** `routed_results.py`-Vertrag existiert (BL-070/071/072 merged). Läuft **vor** BL-026. Envelope-Linie: bestehender Vertrag → BL-075 → BL-064.
 - **Triangle-Pflicht:** ja (AP-Concept) — typisierter Vertrag über die S1↔S5-Boundary + governed Policy; Owner-erweiternde Entscheidung, die BL-064 als Muster adoptiert.
 - **Why READY:** IST code-bestätigt, Trennlinie scharf, Vertrags-Grundform existiert. Concept-Pass entscheidet Envelope-Form + Policy-Schema.
